@@ -1,8 +1,8 @@
-# Status — 2026-12-11
+# Status — 2026-12-13
 
 ## Compiler
 
-- One opcode table drives scalar-fact invalidation and Lean transfer decoding.
+- One opcode table drives scalar-fact invalidation and Lean decoding.
   The gate checks 48 fields, loans and slots.
 - Direct calls refuse provable overflow.
 - [Unit laws](units.md) replay cold and warm for Reader exits, the 256-byte
@@ -16,37 +16,37 @@
 - Both engines enforce [cross-unit guards](language.md#function-specifications).
 - [Ceilings](language.md#declared-authority-ceilings) preserve callers after in-ceiling edits.
 - [Arena brands](language.md#branded-arena-handles) refuse foreign handles.
-- Both engines run [World pipes and Unix listeners](language.md#world-and-capabilities).
+- [World pipes and Unix listeners](language.md#world-and-capabilities) run on both engines.
 - Borrowed and owned dyn passed five IR refusals and 24 Rust drop-order comparisons.
   [Trait objects](language.md#owned-trait-objects)
 - Checked calls allow helper appends to `?Drop` batches and refuse payload
   extraction or alias escape. [IR](ir.md#linear-structs-and-containers)
-- Sealed derives link from defining units. Local generic members check membership.
+- Sealed derives link from defining units. Local generics check membership.
 - Private edits preserve sealed Reader, Stack and Vault clients.
   [Package rule](../formal/package-rule.md)
 - Ordered owned packages prove integer and small fieldless-enum comparisons.
   [Package checking](ir.md#checked-owned-family-packages)
 - Const nominal types and checked array products lower to [monomorphic IR](language.md#inference-generics-and-traits).
 - `disjoint_mut(i, j)` lends Vec, array and slice elements. Affine `swap_remove`
-  and `insert` use checked source operations.
+  and `insert` use checked source.
   [Qualification](../tests/disjoint-loans/README.md)
 - Fixed-array borrows use checked slots for in-bounds literals.
-- Ordinary lifetimes carry two checked disjoint mutable results from one exclusive input.
+- Ordinary lifetimes carry two disjoint mutable results from one exclusive input.
   [Return contracts](../tests/transport/README.md)
 - Source BinaryHeap and stable Vec sort_by_key preserve affine payloads.
   [Ordering, permutation and cleanup](../tests/collection-ordering/README.md)
 - Fixed arrays support consuming iteration. Cleanup refuses mixed whole and partial moves.
   [Drop and refusal controls](../tests/affine-arrays/README.md)
-- Private checker edits [reuse neighboring units](units.md#real-compiler-checker-partition).
-- Warm replay took 9.52 s and parsing reused 312/313 packs.
-  [Warm recheck](../bench/compiler-warm-check.md) · [Unit scale](../bench/unit-scale.md)
+- Private edits [reuse units](units.md#real-compiler-checker-partition).
+  [Warm replay](../bench/compiler-warm-check.md) reused 312/313 parse packs in 9.52 s.
 - `contracts-unchanged` accepts moved guards and atomically refuses graph edits or deletion.
   [Checked editing](structure.md#inspecting-function-specifications)
 - Checked cells preserve 112 objects and 7,352 item identities.
   [Pinned census](real-programs.md#checked-cells-in-the-pinned-census)
 - [Sealed invariants](ir.md#mutable-sealed-invariants) check owner boundaries and discharge Reader checks.
-- UEFI M1 owns page tables and runs a checked ring-3 child with affine frames.
-  [Machine contract](uefi.md#m1-memory-and-child-route)
+- [UEFI M1](uefi.md#m1-memory-and-child-route) owns page tables and runs a checked ring-3 child with affine frames.
+- [HTTP header rejection](../tests/beyond-census/21-universal-http-rejection/NOTE.md)
+  reaches the status caller under stated frame and allocator premises.
 
 ## Next
 

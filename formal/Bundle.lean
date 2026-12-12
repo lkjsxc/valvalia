@@ -20,6 +20,30 @@ private def blocks (closed : List (List String)) (body : List String) :
     else if body.isEmpty != ((words s).head? == some "fn") then none
     else blocks closed (s :: body) ss
 
+private def primitivePrefix := ["type \"()\" unit", "type \"bool\" bool", "type \"i32\" int 32 signed",
+  "type \"i64\" int 64 signed", "type \"usize\" int 64 unsigned", "type \"u8\" int 8 unsigned",
+  "type \"f64\" f64"]
+
+/-- The raw function section in a production-checked file. Clients looking up
+    types beyond the primitive prefix must decode the prelude itself. -/
+def functionSection (lines : List String) : Option (List String) := do
+  let "velvalia-ir 1" :: rest := lines | none
+  let (_, rest) := rest.span (fun s => (words s).head? == some "source")
+  guard (rest.take primitivePrefix.length == primitivePrefix)
+  let (_, bodies) := rest.span fun s =>
+    ["type", "variant", "endtype", "seal-members", "destructor"].contains ((words s).headD "")
+  pure bodies
+
+/-- Stop at the selected zero-based function ordinal. Whole-file admission is
+    the caller's responsibility. The checker never renumbers functions. -/
+def functionAt (ordinal : Nat) (rows : List String) : Option (List String) := do
+  let header :: rest := rows | none
+  guard ((words header).head? == some "fn")
+  let (body, "endfn" :: remaining) := rest.span (· != "endfn") | none
+  match ordinal with
+  | 0 => some (header :: body)
+  | n + 1 => functionAt n remaining
+
 def parse (lines : List String) : Option Table := do
   let "velvalia-ir 1" :: rest := lines | none
   let (_, rest) := rest.span (fun s => (words s).head? == some "source")
@@ -35,8 +59,7 @@ def parse (lines : List String) : Option Table := do
       guard (types.length == t + 1 && !members.any (·.1 == t) && decide (fs.Pairwise (· < ·)))
       members := members ++ [(t,fs)]
     | _ => none
-  guard (types.take 7 == ["type \"()\" unit", "type \"bool\" bool", "type \"i32\" int 32 signed",
-    "type \"i64\" int 64 signed", "type \"usize\" int 64 unsigned", "type \"u8\" int 8 unsigned", "type \"f64\" f64"])
+  guard (types.take primitivePrefix.length == primitivePrefix)
   let bodies ← blocks [] [] rest
   guard (members.all fun (_,slots) => slots.all (· < bodies.length))
   return ⟨types, bodies, members⟩
