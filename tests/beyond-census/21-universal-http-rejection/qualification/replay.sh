@@ -15,7 +15,7 @@ trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 export LEAN_PATH=$work
 
-# Verify the inherited sources before translating their namespace for this replay.
+# Verify the inherited sources before adapting them for this replay.
 cp "$prior/modules.txt" .
 printf '%s  modules.txt\n' 2222c5ac080cdba22513f70b48a9505dd802ec787c8375fe8e7f158454cba054 |
     sha256sum --check --status
@@ -24,6 +24,7 @@ while read -r name digest; do
     printf '%s  %s\n' "$digest" "$name" >> sources.sha256
 done < modules.txt
 sha256sum --check --status sources.sha256
+patch --batch --fuzz=0 --no-backup-if-mismatch ParserCleanup.lean "$qual/parser-cleanup-site.patch"
 while read -r name digest; do
     sed -i 's/\<Lkj\>/Vva/g' "$name"
 done < modules.txt

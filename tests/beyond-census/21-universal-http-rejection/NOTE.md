@@ -158,7 +158,7 @@ reload, cleanup bypasses and changes to the drop or copy instructions.
 To reproduce the linked image, set `compiler` to the absolute path of the
 bootstrapped Velvalia M1 compiler, SHA-256
 `67757fce99cf0d705756e1b6fcd08094b14f9160a2900b9b34d2b1dd585f1c87`.
-Put Lean 4.19.0, Python 3 and GNU `objdump` on PATH and start in the proof
+Put Lean 4.19.0, Python 3, GNU `objdump` and `patch` on PATH and start in the proof
 checkout.
 
 ```sh
@@ -186,10 +186,12 @@ header in that same memory, cleanup releases exactly the observed owners
 and the saved caller receives 400. To rebuild the combined
 proof, set `prior_sources` to the extracted `physical-117.tar.gz` source
 archive with its ordered `modules.txt`. The [replay script](qualification/replay.sh)
-verifies the historical manifest and every source, translates the namespace
-in a temporary directory, then rebuilds all 126 modules with an empty
-import path. It builds the checked IR and ELF from the current provider and
-generates the frame and copy-site tables from that ELF.
+verifies the historical manifest and every source. In a temporary directory
+it translates the namespace and parameterizes the cleanup lemma by the copy
+address supplied by the certificate. The linked proof binds that address and
+source slot to the generated table. The script builds the checked IR and ELF
+from the current provider, generates the frame and copy-site tables from that
+ELF, and rebuilds all 126 modules with an empty import path.
 
 ## One memory from caller to result
 
