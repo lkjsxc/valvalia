@@ -153,6 +153,7 @@ gate_parallel_suites() {
     parallel_step 2 program-directory timeout --kill-after=10s "${check_timeout[600]}" bash tools/program-directory-test.sh "$check_binary"
     parallel_step 2 http timeout --kill-after=10s "${check_timeout[600]}" sh tools/http-test.sh --compiler "$check_binary" --seconds 0 --out target/gate/http-profiles
     parallel_step 2 journal timeout --kill-after=10s "${check_timeout[600]}" sh tools/http-journal-cases.sh --compiler "$check_binary"
+    parallel_step 1 history timeout --kill-after=10s "${check_timeout[600]}" sh tools/history-test.sh --compiler "$check_binary"
     parallel_step 2 stop timeout --kill-after=10s "${check_timeout[600]}" sh tools/http-stop.sh --compiler "$check_binary"
     parallel_step 2 stop-interpreter timeout --kill-after=10s "${check_timeout[600]}" sh tools/http-stop.sh --compiler "$check_binary" --engine interpreter
     parallel_step 2 site timeout --kill-after=10s "${check_timeout[600]}" sh tools/http-site-test.sh --compiler "$check_binary" --offline

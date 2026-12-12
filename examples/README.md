@@ -489,6 +489,63 @@ schedule. A process crash exercises commit ordering and repeatable recovery.
 The stable-storage promise also requires a filesystem and storage device that
 honor successful sync operations; this campaign does not emulate a host power cut.
 
+## Guarded history reference
+
+[`history/main.vva`](history/main.vva) keeps one reference under a granted
+`Directory`. The reference can move only from the tip the caller names, and a
+caller-chosen action ID makes a retry safe. Each process reads one request line
+on stdin and writes at most one reply line:
+
+| Request | Replies |
+| --- | --- |
+| `init HISTORY REF` | `written 0 TIP`, or `exists` |
+| `advance ACTION TIP REF EVENT` | `recorded N TIP_N`, `action-conflict`, `written N NEW_TIP` or `stale N CURRENT_TIP CURRENT_REF` |
+| `show` | `HISTORY N TIP REF` |
+
+`advance` checks in that order. A known action with the same TIP, REF and EVENT
+gets its original record back, however far the tip has moved since. The same
+action with other bytes gets `action-conflict`. A current TIP appends a record.
+Any other TIP gets `stale` and writes nothing. HISTORY and ACTION are 1 to 64
+bytes of `[A-Za-z0-9._-]`. TIP and REF are 64 lowercase hex digits, and REF is
+opaque. EVENT is the rest of the line, at most 4,096 bytes. `no-history`,
+`invalid` and `damaged` answer any request they apply to.
+
+```sh
+mkdir -p target/history-data
+target/velvalia build examples/history -o target/history
+export VELVALIA_HISTORY_STATE=target/history-data
+echo "init demo $(printf '0%.0s' $(seq 64))" | target/history
+echo show | target/history
+```
+
+The state is `lock`, `log` and `head` ([`history_store.vva`](history/history_store.vva)).
+Every record holds the SHA-256 of the record before it, an action ID (the history
+ID in record 0), the REF and the event. Its last 32 bytes are the SHA-256 of
+everything before them, and that digest is the tip. A record counts once it is
+complete and synced. `head` caches the last index, the log length and the tip,
+using the journal store's write order: sync the record, then stage, sync and
+rename `head` and sync the directory. Under the writer lock, opening checks the
+whole log against `head`. It adopts complete linked records beyond `head` and
+truncates an incomplete tail. A bad checksum, a broken link or a `head` beyond
+the log answers every request with `damaged` and writes nothing, giving the
+reason on stderr. A failed write or sync prints `uncertain` on stderr, exits 1
+and sends no reply; the next opening settles the log. A reply other than
+`written` leaves `log` and `head` with the same inode, size and bytes when there
+is nothing to repair.
+
+```sh
+sh tools/history-test.sh --compiler target/velvalia
+```
+
+The test builds `main` and the `cut` test entry, which stops a write in the
+middle of the record, after the record sync (by making head publication fail)
+or after `head`, without a reply. It runs the same requests on native and
+interpreter. It checks a stale rival, retries after each cut, known-action
+answers after the tip moves, a flipped byte and two logs cut below `head`. Both
+transcripts and every resulting log must be identical. The slice has no
+revision objects, merge, network, authentication or witness. Each process
+loads the whole log, and a power cut or failing sync is not exercised.
+
 ## Documentation-origin candidate
 
 `site/main.vva` embeds the exact twelve-path public documentation snapshot and computes
