@@ -1,11 +1,64 @@
 # Warm re-check of one implementation body
 
+## Definition replay and unspecialized bodies (2026-12-13)
+
+The [current protocol](compiler-warm-check.protocol.md) checks source
+`bb4bc3ae29229780dcd5db43b3240e8bebadb6db` with stored-seed fixed point
+`67757fce99cf0d705756e1b6fcd08094b14f9160a2900b9b34d2b1dd585f1c87`.
+Each cell is one process on a shared Linux x86-64 host with source and stores
+on tmpfs. Only the store is cold. Load varies, so the times describe this
+run and cannot establish a speed change from earlier revisions.
+
+Two runs agreed on counts and exit status in all 32 timed checks, including
+four ceiling refusals. The table gives the second run. Its subsequent untimed
+index build reached the 900 s watchdog. The protocol now allows extra time
+for that control. Counts in the last three columns describe the warm edit.
+Each method row changes the same literal in `Counter::count`. The unused
+variants replace the only call with a field read.
+
+| Root | Cold base (s) | Warm base (s) | Warm edit (s) | Cold edit (s) | Definitions fresh / reused | Functions rebuilt | IR bodies checked |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| document | 2.44 | 1.63 | 1.73 | 2.38 | 2036 / 0 | 104 | 104 |
+| document-units | 3.86 | 0.83 | 2.48 | 3.47 | — | — | — |
+| compiler | 179.08 | 72.70 | 77.26 | 163.64 | 1 / 7883 | 1 | 29228 |
+| generic | 1.75 | 0.64 | 1.32 | 2.12 | 2013 / 0 | 2 | 2 |
+| generic-unused | 2.07 | 0.73 | 1.72 | 1.86 | 2013 / 0 | 1 | 1 |
+| plain | 1.86 | 0.92 | 0.85 | 1.66 | 1 / 2012 | 1 | 2 |
+| plain-unused | 2.13 | 0.74 | 1.61 | 2.23 | 2013 / 0 | 1 | 1 |
+
+The unchanged warm checks reused all 2,013 definitions in each method
+case. After an edit only the called plain method replayed incrementally.
+The [frontend](../src/elaborate/incremental.vva) excludes generic methods
+and requires a saved instance for a changed plain method. Neither unused
+method produced an instance. Each edit left the exported `probe` unchanged.
+An invalid addition in either unused method still failed at its definition
+with `E_TYPE` on warm and cold checks.
+
+Each process can replay frontend work from disk. It starts without a prior
+checked program, so the independent checker verifies every IR body even on
+an unchanged warm check. The historical proof reuse counts below apply to
+their original producers. The unit route separately counts authenticated
+unit admissions.
+
+The compiler edit reused 361 of 362 parsed files. Its measured frontend
+phases took 2.176 s and the body checker took 69.738 s. Peak RSS was
+1,458,468 KiB. Load averages went from 10.11/14.53/14.98 to 10.50/13.73/14.67.
+The 83,686,665-byte warm and cold exports matched. Only instructions in
+`check::driver::Stats::finish` differed from the original.
+
+For the document edit the frontend reused 51 of 52 parsed files and
+elaborated all 2,036 definitions. Splitting the same document at `revise`
+checked only `revision` and reused `app`. Widening the trait slot ceiling
+failed on both routes with warm and empty stores.
+
+## Historical one-body comparison
+
 A same-shape edit to `driver::Stats::finish` took 9.52 s from a warm store,
 down from 42.03 s for the matched baseline on the same host. The frontend
 rebuilt one definition and the independent checker rechecked one IR body.
-The target was at most 15 s. [Protocol and reproduction](compiler-warm-check.protocol.md)
+The target was at most 15 s.
 
-## Measurements
+### Measurements
 
 Both producers checked source revision `9c8db30f920aed6fd647877e6d74f35a3cb3a2f8`
 with the source workspace and stores on tmpfs. The baseline producer SHA-256
@@ -82,7 +135,7 @@ The change stabilizes the declared host-operation contract. Different non-host
 intrinsic facts, generic template bodies or source-projection positions retain
 their existing invalidation behavior.
 
-## Replay and admission
+## Historical replay and admission
 
 The candidate binds the implementation owner and its declaration bytes in the
 frontend checkpoint. Ordinary inference reconstructs changed methods against

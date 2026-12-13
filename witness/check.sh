@@ -30,6 +30,7 @@ if command -v rustup >/dev/null 2>&1; then
 else
     witness_rustc=$(command -v rustc)
 fi
+bash witness/packages.sh target/velvalia "$witness_rustc"
 target/velvalia test tests/conformance --witness "$witness_rustc"
 RUSTC="$witness_rustc" bash tools/core-facade-test.sh target/velvalia --witness
 bash tools/directory-rename-new-test.sh target/velvalia --witness "$witness_rustc"
