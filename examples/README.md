@@ -544,7 +544,51 @@ interpreter. It checks a stale rival, retries after each cut, known-action
 answers after the tip moves, a flipped byte and two logs cut below `head`. Both
 transcripts and every resulting log must be identical. The slice has no
 revision objects, merge, network, authentication or witness. Each process
-loads the whole log, and a power cut or failing sync is not exercised.
+loads the whole log.
+
+### Storage faults
+
+```sh
+sudo -n bash tools/history-fault-test.sh        # root: loop device, dm-flakey, dm-error, ext4
+bash tools/history-fault-test.sh --dry-run      # no root: SIGKILL and an injected EIO instead
+```
+
+The root run builds `main` as the repository owner. For each case it makes a fresh
+ext4 on a dm device over a loop file in one `/tmp` directory, runs `init demo` (and,
+for `C` cases, `advance A`), and has gdb stop the next writer at an exact syscall.
+While the writer is stopped, a power cut loads dm-flakey `drop_writes` and kills the
+writer. The filesystem is then unmounted with writes still dropped and remounted on
+the linear table. A failing sync loads dm-error and resumes the writer, which must
+exit 1 with `uncertain` and no reply. The linear table comes back, the same request
+runs again on the same mount, and then a power cut follows.
+
+After the remount, the raw `log` must be a byte prefix of the reference log and no
+shorter than the required level. `show` must answer one of the allowed levels, leave
+`log` and `head` byte-equal to the reference for that level and remove `.head-next`.
+A retry must answer `written` below the top level and `recorded` (or `exists`) at it.
+Level N means N records: `init` writes level 1, `A` level 2 and `C` level 3.
+
+| Case | Fault at (fd) | Required level |
+| --- | --- | --- |
+| `init-dir` | cut, entry of fsync 1 (directory, after creating `log`) | 0 (`no-history`) |
+| `init-record` | cut, entry of fsync 2 (`log`) | 0 or 1 |
+| `init-synced` | cut, return of fsync 2 (`log`) | 1 |
+| `init-ack` | cut at `exit`, after `written 0` | 1 |
+| `init-record-eio` | dm-error at fsync 2 (`log`) | 0 or 1; 1 if the same-mount retry replied |
+| `c-record` | cut, entry of fsync 1 (`log`) | 2 or 3 |
+| `c-synced` | cut, return of fsync 1 (`log`) | 3 |
+| `c-staged` | cut, entry of fsync 2 (`.head-next`) | 3 |
+| `c-head-synced` | cut, return of fsync 2 (`.head-next`) | 3 |
+| `c-renamed` | cut, entry of fsync 3 (directory, after the rename) | 3 |
+| `c-dir-synced` | cut, return of fsync 3 (directory) | 3 |
+| `c-ack` | cut at `exit`, after `written 2` | 3 |
+| `c-record-eio` | dm-error at fsync 1 (`log`) | 2 or 3; 3 if the same-mount retry replied |
+| `c-head-eio` | dm-error at fsync 2 (`.head-next`) | 3 |
+| `c-dir-eio` | dm-error at fsync 3 (directory) | 3 |
+
+The script prints one PASS or FAIL line per case and removes every mount, dm and
+loop device and module it added on any exit. The dry run checks the stop points and
+the case logic. It does not show device behaviour.
 
 ## Documentation-origin candidate
 
