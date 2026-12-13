@@ -423,7 +423,8 @@ needs no compiler. [Ancestry join](ancestry-join/README.md) proves that an
 accepted normalized join certificate preserves the cell-wise ancestry
 representation of either predecessor and keeps every incoming restriction.
 Independent ghost histories refute four weakened joins. Its file binder
-checks packets against complete quoted IR. The current fixtures are
+checks packets against complete quoted IR and refuses, as a whole, any file
+outside the Slice 1 fragment. The current fixtures are
 hand-authored; binding production captures is the next step.
 
 ## UEFI M1 frame conservation

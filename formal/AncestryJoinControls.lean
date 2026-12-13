@@ -764,17 +764,31 @@ def sigmaWeak : Sigma :=
     borrowEdges := []
     needs := [] }
 
+/-- Every `Represents` field except `permissions`. -/
+def RepresentsExceptPermissions (g : Context) (w : World) (a : AState) (s : Sigma) : Prop :=
+  a.reachable = true ∧ stateOK g a = true ∧ GhostWF w s ∧
+  (∀ r ∈ s.refs, ∃ l ∈ a.loans,
+    l.holder = r.holder ∧ l.mutable = r.mutable ∧
+    ∃ bound ∈ l.sources, SourceMatches w bound r.address) ∧
+  (∀ r ∈ s.refs, ∀ b ∈ s.blockers, Needed s r b →
+    ∃ l ∈ a.loans, l.holder = r.holder ∧
+      ∃ p ∈ l.parents, MatchesKey p.key b ∧ RestrictionCovers w a p.key b)
+
 /-- A whole-owner reference with a source-qualified parent: the weak relation
     imposes no obligation through the `whole` witness, while the cell-wise
-    relation exposes the missing ancestry at `leftCell`. -/
+    relation exposes the missing ancestry at `leftCell`. The witness is
+    otherwise a genuine representation (feasible, well-shaped, ghost
+    well-formed, source-complete, restriction-complete), so the cell-wise
+    permission field alone separates the two specifications. -/
 theorem weak_representation_counterexample :
     WeakPermissions pairWorld weakState sigmaWeak ∧
+    RepresentsExceptPermissions weakContext pairWorld weakState sigmaWeak ∧
     ¬ Represents weakContext pairWorld weakState sigmaWeak := by
-  constructor
+  have rows : weakState.loans =
+      [row h false [whole, first] [{ key := liveKey p, definite := true, only := [first] }],
+       row p false [first] []] := by decide +kernel
+  refine ⟨?_, ⟨by decide +kernel, by decide +kernel, ghostB_sound (by decide +kernel), ?_, ?_⟩, ?_⟩
   · intro r hr l hl lh
-    have rows : weakState.loans =
-        [row h false [whole, first] [{ key := liveKey p, definite := true, only := [first] }],
-         row p false [first] []] := by decide +kernel
     rw [rows] at hl
     simp only [sigmaWeak, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hr hl
     rcases hr with rfl | rfl <;> rcases hl with rfl | rfl
@@ -788,6 +802,16 @@ theorem weak_representation_counterexample :
     · refine ⟨first, by decide +kernel, matchesB_sound (by decide +kernel), ?_⟩
       intro q hq
       simp [row] at hq
+  · intro r hr
+    rw [rows]
+    simp only [sigmaWeak, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hr
+    rcases hr with rfl | rfl
+    · exact ⟨row h false [whole, first] [{ key := liveKey p, definite := true, only := [first] }],
+        by decide +kernel, rfl, rfl, whole, by decide +kernel, matchesB_sound (by decide +kernel)⟩
+    · exact ⟨row p false [first] [], by decide +kernel, rfl, rfl, first, by decide +kernel,
+        matchesB_sound (by decide +kernel)⟩
+  · intro r _ b _ need
+    simp [Needed, sigmaWeak] at need
   · intro rep
     have hl : row h false [whole, first]
         [{ key := liveKey p, definite := true, only := [first] }] ∈ weakState.loans := by
