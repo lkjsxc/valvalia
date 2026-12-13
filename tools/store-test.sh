@@ -480,6 +480,80 @@ if "$compiler" test "$source_directory/cases" --jobs 2 --store "$store" --store-
     fail "changed test expectation replayed an old pass"
 fi
 
+# One input, two independent choices of inlining. A same-size dependency
+# edit invalidates both outcomes even when the root and refusal are unchanged.
+pair="$source_directory/paired"
+mkdir "$pair"
+cp tests/conformance/ir/dead_bad_operand.vvair "$pair/invalid.vvair"
+cat > "$pair/value.vva" <<'SOURCE'
+// expect: value 42
+mod answer;
+pub fn probe() -> i64 { answer::value() }
+SOURCE
+printf 'pub fn value() -> i64 { 42 }\n' > "$pair/answer.vva"
+cat > "$pair/reject.vva" <<'SOURCE'
+// expect: reject E_PARSE
+pub fn probe( {
+SOURCE
+paired() {
+    "$compiler" test "$pair" --also-default --inline-limit 64 --stats --store "$store" --store-key "$key" \
+        > "$test_directory/pair-$1.out" 2> "$test_directory/pair-$1.log"
+}
+for option in --stats --no-opt; do
+    if "$compiler" test "$pair" --also-default "$option" > /dev/null 2> "$test_directory/pair-usage.log"; then
+        fail 'accepted paired policies without a positive inline limit'
+    fi
+    grep -Fq 'E_USAGE --also-default' "$test_directory/pair-usage.log" || fail 'missing pairing usage error'
+done
+paired cold
+grep -Fq '3 cases, 12 route checks, 0 pending' "$test_directory/pair-cold.out" || fail 'missing paired observations'
+(( $(field "$test_directory/pair-cold.log" test_shared_front) == 2 &&
+   $(field "$test_directory/pair-cold.log" test_rerun) == 6 &&
+   $(field "$test_directory/pair-cold.log" check_attempts) == 4 + $(field "$test_directory/pair-cold.log" inline_attempts) &&
+   $(field "$test_directory/pair-cold.log" inline_accepted) > 0 )) || fail 'paired cold checks'
+paired warm
+(( $(field "$test_directory/pair-warm.log" test_reused) == 6 )) || fail 'paired warm outcomes'
+sed -i 's/42/43/' "$pair/answer.vva"
+if paired changed; then fail 'changed paired module replayed a stale result'; fi
+(( $(field "$test_directory/pair-changed.log" test_rerun) == 2 &&
+   $(field "$test_directory/pair-changed.log" test_reused) == 4 &&
+   $(field "$test_directory/pair-changed.log" test_shared_front) == 1 )) || fail 'paired module invalidation'
+for engine in native interpreter; do
+    [[ $(grep -Fc "value.vva $engine: expected value 42, got 43" "$test_directory/pair-changed.log") == 2 ]] ||
+        fail "missing changed module verdicts on $engine"
+done
+
+# With either policy cached, compile only the missing policy.
+# Compare each reference against the observation at the same limit.
+ref="$test_directory/ref"
+mkdir "$ref"
+printf '// expect: compare\n// reference: %s/model.vva\npub fn probe() -> i64 { 42 }\n' "$ref" > "$ref/a.vva"
+printf 'pub fn probe() -> i64 { 42 }\n' > "$ref/model.vva"
+for policy in default explicit; do
+    partition="$test_directory/$policy"
+    mkdir "$partition"
+    flags=()
+    if [[ $policy = explicit ]]; then flags=(--inline-limit 64); fi
+    run_ref() {
+        "$compiler" test "$ref" --store "$partition" --store-key "$key" --stats "$@" > "$test_directory/ref.out" 2> "$test_directory/ref.log"
+    }
+    run_ref "${flags[@]}"
+    run_ref --also-default --inline-limit 64
+    grep -Fq '1 cases, 8 route checks, 0 pending' "$test_directory/ref.out"
+    (( $(field "$test_directory/ref.log" test_reused) == 2 &&
+       $(field "$test_directory/ref.log" test_rerun) == 2 &&
+       $(field "$test_directory/ref.log" test_shared_front) == 0 )) || fail "partially warm $policy"
+    run_ref --also-default --inline-limit 64
+    (( $(field "$test_directory/ref.log" test_reused) == 4 )) || fail 'missing warmed reference observations'
+done
+sed -i 's/42/44/' "$ref/model.vva"
+if run_ref --also-default --inline-limit 64; then fail 'reference mismatch accepted'; fi
+(( $(field "$test_directory/ref.log" test_reused) == 2 &&
+   $(field "$test_directory/ref.log" test_rerun) == 2 )) || fail 'reference-only edit did not invalidate exactly both affected requests'
+for variant in default 'inline-limit 64'; do
+    grep -Fq "FAIL [$variant] $ref/a.vva: independent reference $ref/model.vva differs" "$test_directory/ref.log" || fail "missing reference mismatch for $variant"
+done
+
 # Fixed private stdout/stderr captures are closed observations, including writes
 # reached through calls and custom cleanup. Both checked graphs must prove this.
 mkdir "$source_directory/captured"
@@ -628,8 +702,14 @@ pub fn probe() -> i64 { 42 }
 SOURCE
 printf 'run\tprobe\t%s/R0003-native-resource.vva\n' "$source_directory" > "$test_directory/resource-batch"
 for pass in first repeated; do
-    (ulimit -n 10; exec "$compiler" batch "$test_directory/resource-batch" --engines native \
-        --store "$store" --store-key "$key" --stats) \
+    (
+        # The ten slots include only stdin, stdout and stderr at entry.
+        # Do not charge inherited timer and job locks to this fixture.
+        exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
+        ulimit -n 10
+        exec "$compiler" batch "$test_directory/resource-batch" --engines native \
+            --store "$store" --store-key "$key" --stats
+    ) \
         > "$test_directory/resource-$pass.out" 2> "$test_directory/resource-$pass.log"
     grep -Eq '"checkStatus":0,"status":[1-9][0-9]*.*E_(IO|HOST)' "$test_directory/resource-$pass.out" ||
         fail "descriptor refusal did not reach native execution setup"

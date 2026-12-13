@@ -610,6 +610,7 @@ fn workers(
     store_key: &Option<String>,
     stats: bool,
     inline_limit: Option<usize>,
+    also_default: bool,
     store_capacity: usize,
     input_limit: usize,
     no_library: bool,
@@ -631,9 +632,11 @@ fn workers(
             let mode = if case.kind == "reject" || case.kind == "check" { "check" } else { "run" };
             requests.push_str(&format!("{mode}\t{}\t{}\n", case.entry, case.path));
             indices.push(index);
+            if also_default { indices.push(index); }
             if !case.reference.is_empty() {
                 requests.push_str(&format!("run\t{}\t{}\n", case.entry, case.reference));
                 indices.push(index);
+                if also_default { indices.push(index); }
             }
             index += jobs;
         }
@@ -667,6 +670,7 @@ fn workers(
             args.push("--store-key".as_bytes().to_vec()); args.push(path.as_bytes().to_vec());
         }
         if stats { args.push("--stats".as_bytes().to_vec()); }
+        if also_default { args.push("--also-default".as_bytes().to_vec()); }
         if let Some(limit) = inline_limit {
             args.push("--inline-limit".as_bytes().to_vec()); args.push(format!("{limit}").into_bytes());
         }
@@ -688,12 +692,13 @@ fn run_inner(
     store_key: &Option<String>,
     stats: bool,
     inline_limit: Option<usize>,
+    also_default: bool,
     store_capacity: usize,
     input_limit: usize,
     no_library: bool,
     configuration: crate::ast::BuildConfiguration,
 ) -> Result<(usize, usize, usize), String> {
-    let active = workers(world, directory, temporary, cases, jobs, engines, source_directory, library_directory, store_directory, store_key, stats, inline_limit, store_capacity, input_limit, no_library, configuration)?;
+    let active = workers(world, directory, temporary, cases, jobs, engines, source_directory, library_directory, store_directory, store_key, stats, inline_limit, also_default, store_capacity, input_limit, no_library, configuration)?;
     let mut passed = 0usize;
     let mut pending = 0usize;
     let mut failed = 0usize;
@@ -714,31 +719,38 @@ fn run_inner(
             if actual.index >= worker.indices.len() || !engines.contains(&actual.engine) {
                 return Err("E_TEST worker returned unexpected case or engine".to_string());
             }
+            // The producer writes one record per engine in request order.
+            // Reject a duplicate even if another row is missing.
+            if actual.index != count / engines.len() || actual.engine != engines[count % engines.len()] {
+                return Err("E_TEST worker observation out of sequence".to_string());
+            }
             let case = &cases[worker.indices[actual.index]];
+            let variant = if !also_default { String::new() }
+                else if actual.index % 2usize == 0usize { " [default]".to_string() }
+                else { format!(" [inline-limit {}]", inline_limit.unwrap()) };
             match verify(case, &actual) {
                 Ok(true) => pending += 1,
                 Ok(false) => passed += 1,
                 Err(problem) => {
                     failed += 1;
-                    world.stderr().write(format!("FAIL {} {}: {problem}\n", case.path, actual.engine).as_bytes());
+                    world.stderr().write(format!("FAIL{variant} {} {}: {problem}\n", case.path, actual.engine).as_bytes());
                 }
             }
             if let Some(previous) = observed.get(&actual.index) {
-                if previous.engine == actual.engine {
-                    return Err("E_TEST duplicate worker observation".to_string());
-                }
                 if !same_source(previous, &actual) {
                     failed += 1;
-                    world.stderr().write(format!("FAIL {}: native/interpreter outcomes differ\n", case.path).as_bytes());
+                    world.stderr().write(format!("FAIL{variant} {}: native/interpreter outcomes differ\n", case.path).as_bytes());
                 }
             }
             if !case.reference.is_empty() {
-                let identity = worker.indices[actual.index];
+                let identity = if also_default {
+                    worker.indices[actual.index] * 2usize + actual.index % 2usize
+                } else { worker.indices[actual.index] };
                 let found = {
                     if let Some(previous) = references.get(&identity) {
                         if !same(previous, &actual) {
                             failed += 1;
-                            world.stderr().write(format!("FAIL {}: independent reference {} differs\n", case.path, case.reference).as_bytes());
+                            world.stderr().write(format!("FAIL{variant} {}: independent reference {} differs\n", case.path, case.reference).as_bytes());
                         }
                         true
                     } else { false }
@@ -766,6 +778,7 @@ pub fn run_stored(
     store_key: &Option<String>,
     stats: bool,
     inline_limit: Option<usize>,
+    also_default: bool,
     store_capacity: usize,
     input_limit: usize,
     no_library: bool,
@@ -788,7 +801,7 @@ pub fn run_stored(
     let result = match parent.open_directory(&temporary) {
         Err(errno) => Err(io("worker directory", errno)),
         Ok(mut directory) => {
-            let result = run_inner(world, &mut directory, &temporary, &cases, jobs, engines, source_directory, library_directory, store_directory, store_key, stats, inline_limit, store_capacity, input_limit, no_library, configuration);
+            let result = run_inner(world, &mut directory, &temporary, &cases, jobs, engines, source_directory, library_directory, store_directory, store_key, stats, inline_limit, also_default, store_capacity, input_limit, no_library, configuration);
             for worker in 0..jobs {
                 let _ = directory.remove(&format!("worker-{worker}"));
             }

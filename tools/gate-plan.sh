@@ -71,7 +71,7 @@ gate_plan() {
     # Preparation and every consumer must see the same compiler and artifacts.
     gate_same_shard tool-build toolchain world || return 1
     gate_same_shard closed-build closed-semantics closed-proof-attacks semantic-structure semantic-host || return 1
-    gate_same_shard generate generated optimized-generated || return 1
+    gate_same_shard generate generated || return 1
     # Keep the original six-scope / 131-control audit intact.
     gate_same_shard macro-origins-native macro-origins-expression macro-origins-statement macro-origins-type-fragment-lexical || return 1
 }

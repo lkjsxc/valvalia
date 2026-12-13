@@ -33,6 +33,7 @@ struct Options {
     index: bool,
     query: crate::semantic_query::Options,
     roundtrip: bool,
+    also_default: bool,
     inline_limit: Option<usize>,
     jobs: usize,
     witness: Option<String>,
@@ -62,7 +63,7 @@ struct Options {
 }
 
 fn usage() -> &'static str {
-    "velvalia check|build|check-units|build-units|build-entries|run|test|ir|authority|residual|query|edit|compare|certificate <source.vva|program.vvair|directory> [options]\n\nFind a definition and its dependencies/users together in an indexed snapshot:\n  query --kind neighborhood --id math::increment\n  (Use the task's declaration or .vva path; supply SOURCE/store selectors if not injected.)\n\n  check  Check all source or input IR\n  build  Write a static Linux x86-64 executable\n  build-entries  Write multiple entry images and matched authority reports\n  check-units  Independently check source units through authenticated interfaces\n  build-units  Check units and stream a static executable from admitted objects\n  build-child  Write a transfer-only ELF and authenticated .admission\n  image-authority  Authenticate exact child bytes and canonical checked slots\n  run    Execute main (or probe); bytes after -- are program arguments\n  test   Run #[test] functions through native and interpreter routes\n  ir     Write checked velvalia IR\n  authority  Report entry grants and reachable checked-IR effects\n  residual  List post-acquisition instruction traps in a checked function closure\n  query  Inspect authenticated definitions and dependencies\n  edit   Check and publish an identity-addressed transaction (--request JSON or --against SOURCE)\n  compare  Compare checked meaning with --against SOURCE\n  certificate  Certify checked changes with --against PARENT\n  delta  Print frequent accepted forms that differ from Rust\n\n  --target x86_64-uefi         Admit, build or model a UEFI entry\n  --target velvalia-user      Build the checked ring-3 image\n  --user-image PATH           Embed a velvalia-user image in a UEFI memory route\n  --entry NAME                 Select an entry\n  --artifact NAME=ENTRY       Select an image for build-entries; -o names its directory\n  --grant NAME[=VALUE]          Grant an owned entry capability (repeatable)\n  --engine native|interpreter  Select the execution route\n  -o PATH                     Write an artifact or IR\n  --stats                     Report phase times, counts and peak RSS\n  --blocker-sets              Observe independent blockers after source check refusal\n  --profile                   Sample CPU to OUTPUT.samples.PID in built programs\n  --profile-ir PATH           Write the exact selected native IR beside a profiled build\n  --copy-sites                Report profile sites with --profile-ir, --limit and --bytes\n  --index                     Publish a structural snapshot during a stored build\n  --kind QUESTION             Select query (see query --help)\n  --id ID                     Select an identity (default crate)\n  --snapshot HEX              Pin an immutable source snapshot\n  --cursor HEX                Continue the same authenticated question\n  --depth N --limit N --bytes N  Bound traversal, fact count and answer bytes\n  --inline-limit N            Recheck inlining of bodies with at most N IR operations\n  --no-opt                    Keep original checked IR for native emission\n  profile SAMPLES             Report top self and inclusive functions\n  --jobs N                    Native test workers (1..8)\n  --witness RUSTC             Compare marked cases with optional rustc\n  --source-dir DIR            Grant a root for source reads\n  --debug-assertions on|off    Select source cfg(debug_assertions), default on\n  --macro-provider CRATE:ALIAS=PATH  Select an explicit macro provider source root\n  --macro-provider-dependency OWNER:ALIAS=CRATE  Bind a provider dependency to a selected crate\n  --macro-provider-generated OWNER=PATH  Select one generated source file beneath --source-dir\n  --macro-provider-env OWNER:NAME=VALUE  Select an include-path environment value for a provider\n  --library-dir DIR           Use explicit library sources\n  --no-library                Compile without the source library\n  --runtime-source PATH       Use an explicit source runtime\n  --store DIR                 Reuse authenticated work beneath this Directory\n  --store-key PATH            Grant a private 32-byte key outside source roots\n  --image-key PATH            Private child-admission key outside all source grants\n  --admission PATH            Child admission record (default IMAGE.admission)\n  --store-bytes N             Bound disposable bytes (default 268435456)\n  --no-store                  Disable stored reuse\n  --input-bytes N             Bound cumulative source/include or one IR input (default 134217728)\n  --manifest-bytes N          Bound a program or unit manifest (default 16777216)\n  --unit-provider PATH         Select a separate raw IR provider for check or interpreter run\n  --unchecked-ir              Interpret raw IR for checker testing\n  runtime-ir                  Write the checked source runtime as IR\n  check-library               Check every source library body\n\nUnit manifests under --source-dir: literal UNITS (name=path), DEPENDS (name=dependency),\nENTRY (module::function). Group mutual recursion in one unit; use crate::UNIT.\nUnit commands require --store and private --store-key. build-units accepts -o/--grant;\nno --inline-limit. Nongeneric bodies link through interfaces; generics remain templates.\n\nScalar runs print the value; floats print exact bits as f32:0x01234567 or f64:0x0123456789abcdef.\n"
+    "velvalia check|build|check-units|build-units|build-entries|run|test|ir|authority|residual|query|edit|compare|certificate <source.vva|program.vvair|directory> [options]\n\nFind a definition and its dependencies/users together in an indexed snapshot:\n  query --kind neighborhood --id math::increment\n  (Use the task's declaration or .vva path; supply SOURCE/store selectors if not injected.)\n\n  check  Check all source or input IR\n  build  Write a static Linux x86-64 executable\n  build-entries  Write multiple entry images and matched authority reports\n  check-units  Independently check source units through authenticated interfaces\n  build-units  Check units and stream a static executable from admitted objects\n  build-child  Write a transfer-only ELF and authenticated .admission\n  image-authority  Authenticate exact child bytes and canonical checked slots\n  run    Execute main (or probe); bytes after -- are program arguments\n  test   Run #[test] functions through native and interpreter routes\n  ir     Write checked velvalia IR\n  authority  Report entry grants and reachable checked-IR effects\n  residual  List post-acquisition instruction traps in a checked function closure\n  query  Inspect authenticated definitions and dependencies\n  edit   Check and publish an identity-addressed transaction (--request JSON or --against SOURCE)\n  compare  Compare checked meaning with --against SOURCE\n  certificate  Certify checked changes with --against PARENT\n  delta  Print frequent accepted forms that differ from Rust\n\n  --target x86_64-uefi         Admit, build or model a UEFI entry\n  --target velvalia-user      Build the checked ring-3 image\n  --user-image PATH           Embed a velvalia-user image in a UEFI memory route\n  --entry NAME                 Select an entry\n  --artifact NAME=ENTRY       Select an image for build-entries; -o names its directory\n  --grant NAME[=VALUE]          Grant an owned entry capability (repeatable)\n  --engine native|interpreter  Select the execution route\n  -o PATH                     Write an artifact or IR\n  --stats                     Report phase times, counts and peak RSS\n  --blocker-sets              Observe independent blockers after source check refusal\n  --profile                   Sample CPU to OUTPUT.samples.PID in built programs\n  --profile-ir PATH           Write the exact selected native IR beside a profiled build\n  --copy-sites                Report profile sites with --profile-ir, --limit and --bytes\n  --index                     Publish a structural snapshot during a stored build\n  --kind QUESTION             Select query (see query --help)\n  --id ID                     Select an identity (default crate)\n  --snapshot HEX              Pin an immutable source snapshot\n  --cursor HEX                Continue the same authenticated question\n  --depth N --limit N --bytes N  Bound traversal, fact count and answer bytes\n  --inline-limit N            Recheck inlining of bodies with at most N IR operations\n  --also-default              Test expectations at default and explicit --inline-limit\n  --no-opt                    Keep original checked IR for native emission\n  profile SAMPLES             Report top self and inclusive functions\n  --jobs N                    Native test workers (1..8)\n  --witness RUSTC             Compare marked cases with optional rustc\n  --source-dir DIR            Grant a root for source reads\n  --debug-assertions on|off    Select source cfg(debug_assertions), default on\n  --macro-provider CRATE:ALIAS=PATH  Select an explicit macro provider source root\n  --macro-provider-dependency OWNER:ALIAS=CRATE  Bind a provider dependency to a selected crate\n  --macro-provider-generated OWNER=PATH  Select one generated source file beneath --source-dir\n  --macro-provider-env OWNER:NAME=VALUE  Select an include-path environment value for a provider\n  --library-dir DIR           Use explicit library sources\n  --no-library                Compile without the source library\n  --runtime-source PATH       Use an explicit source runtime\n  --store DIR                 Reuse authenticated work beneath this Directory\n  --store-key PATH            Grant a private 32-byte key outside source roots\n  --image-key PATH            Private child-admission key outside all source grants\n  --admission PATH            Child admission record (default IMAGE.admission)\n  --store-bytes N             Bound disposable bytes (default 268435456)\n  --no-store                  Disable stored reuse\n  --input-bytes N             Bound cumulative source/include or one IR input (default 134217728)\n  --manifest-bytes N          Bound a program or unit manifest (default 16777216)\n  --unit-provider PATH         Select a separate raw IR provider for check or interpreter run\n  --unchecked-ir              Interpret raw IR for checker testing\n  runtime-ir                  Write the checked source runtime as IR\n  check-library               Check every source library body\n\nUnit manifests under --source-dir: literal UNITS (name=path), DEPENDS (name=dependency),\nENTRY (module::function). Group mutual recursion in one unit; use crate::UNIT.\nUnit commands require --store and private --store-key. build-units accepts -o/--grant;\nno --inline-limit. Nongeneric bodies link through interfaces; generics remain templates.\n\nScalar runs print the value; floats print exact bits as f32:0x01234567 or f64:0x0123456789abcdef.\n"
 }
 
 fn delta() -> &'static str {
@@ -117,6 +118,7 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
         index: false,
         query: crate::semantic_query::Options::new(),
         roundtrip: false,
+        also_default: false,
         inline_limit: None,
         jobs: 1,
         witness: None,
@@ -164,6 +166,7 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
             "--index" => out.index = true,
             "--help" | "-h" => out.command = "--help".to_string(),
             "--roundtrip" => out.roundtrip = true,
+            "--also-default" => out.also_default = true,
             "--no-opt" => out.inline_limit = Some(0),
             "--unchecked-ir" => out.unchecked = true,
             "--observe" => out.observe = true,
@@ -304,6 +307,10 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
         && out.command != "query"
     {
         return Err("E_USAGE expected check|build|check-units|build-units|build-entries|run|test|ir|authority|residual|query".to_string());
+    }
+    if out.also_default && (out.inline_limit.unwrap_or(0usize) == 0usize || out.witness.is_some()
+        || !(out.command == "test" || (out.command == "batch" && out.roundtrip))) {
+        return Err("E_USAGE --also-default requires expectation tests and a positive --inline-limit".to_string());
     }
     if matches!(out.command.as_str(), "build-child" | "image-authority") {
         if out.image_key.is_none() { return Err("E_USAGE child image commands require --image-key outside source grants".to_string()); }
@@ -824,9 +831,14 @@ fn compile(
     stats: &mut Stats,
     memo: &mut Memo,
 ) -> Result<crate::check::Selection, String> {
+    // A failed transaction guard cannot supply a reusable source snapshot.
+    memo.valid_inputs = false;
     let stamps = structure::consistency::capture(world, options)?;
     let result = compile_snapshot(world, options, stats, memo);
-    structure::consistency::verify(world, &stamps)?;
+    if let Err(problem) = structure::consistency::verify(world, &stamps) {
+        memo.valid_inputs = false;
+        return Err(problem);
+    }
     result
 }
 
@@ -1570,8 +1582,26 @@ fn batch(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Mem
         } else {
             Some(columns[1].to_string())
         };
+        batch_row(world, options, stats, memo, &mut runtime, index, request)?;
+    }
+    Ok(0)
+}
+
+// Both variants are one request for one source snapshot in this compiler
+// process. Only its pre-inlining IR (or source refusal) lives across variants.
+// Nothing survives the row. Store plans, checks and executions stay distinct.
+fn batch_row(
+    world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Memo,
+    runtime: &mut Option<runtime::Runtime>, row: usize, mut request: Options,
+) -> Result<(), String> {
+    let mut shared: Option<Result<ir::Program, String>> = None;
+    let variants = if options.also_default { 2usize } else { 1usize };
+    for variant in 0usize..variants {
+        let index = row * variants + variant;
+        let first = options.also_default && variant == 0usize;
+        request.inline_limit = if first { None } else { options.inline_limit };
         if request.runtime_source.is_some() {
-            runtime = None;
+            *runtime = None;
             memo.runtime_input = None;
         }
         if let Some(bytes) = memo.lookup(world, &request, "test", stats) {
@@ -1584,8 +1614,23 @@ fn batch(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Mem
             }
         }
         memo.test_rerun += 1;
-        let checked = match compile(world, &request, stats, memo) {
-            Ok(checked) => checked,
+        let before = memo.check_attempts;
+        let result = if let Some(previous) = shared.take() {
+            memo.test_shared_front += 1usize;
+            match previous {
+                Ok(program) => {
+                    let original = check_reusing(program, memo, request.roundtrip, stats)
+                        .map_err(|errors: Vec<ast::Diagnostic>| ir_failure(&request.path, errors))?;
+                    select_checked(original, &request, stats, memo)
+                }
+                Err(problem) => Err(problem),
+            }
+        } else { compile(world, &request, stats, memo) };
+        let checked = match result {
+            Ok(checked) => {
+                if first { shared = Some(Ok(checked.original().program().clone())); }
+                checked
+            }
             Err(problem) => {
                 let outcome = Outcome {
                     status: 1,
@@ -1598,6 +1643,11 @@ fn batch(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Mem
                     record(world, index, engine, false, &outcome);
                 }
                 if !outcome.diagnostic.contains("E_IO") {
+                    // A refusal before IR checking has no optimization choice.
+                    // Rejected IR still goes through the checker on both routes.
+                    if first && memo.valid_inputs && before == memo.check_attempts {
+                        shared = Some(Err(outcome.diagnostic.clone()));
+                    }
                     let mut outcomes = Vec::new();
                     for _ in &options.engines { outcomes.push(outcome.clone()); }
                     memo.remember(&request, "test", &encode_outcomes(false, &outcomes));
@@ -1641,7 +1691,7 @@ fn batch(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Mem
                 if let Ok(grants) = prepare_grants(
                     checked.original().program(), selected, &request,
                 ) {
-                    ensure_runtime(world, &request, &mut runtime, memo)?;
+                    ensure_runtime(world, &request, runtime, memo)?;
                     let name = &checked.original().program().functions[selected].name;
                     let original = match backend::emit_granted(
                         checked.native().checked(), runtime.as_ref().unwrap(), name, &grants, None, None,
@@ -1707,7 +1757,7 @@ fn batch(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Mem
                                 Some(checked.native().checked()),
                             )
                         } else {
-                            ensure_runtime(world, &request, &mut runtime, memo)?;
+                            ensure_runtime(world, &request, runtime, memo)?;
                             match native_run(
                                 world,
                                 &checked,
@@ -1754,7 +1804,7 @@ fn batch(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Mem
             memo.remember(&request, "test", &encode_outcomes(true, &outcomes));
         }
     }
-    Ok(0)
+    Ok(())
 }
 
 
@@ -2135,11 +2185,12 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
     if options.command == "test" && crate::test_runner::has_cases(world, &options.path, &options.source_directory, options.input_bytes)? {
         return crate::test_runner::run_stored(world, &options.path, options.jobs, &options.engines,
             &options.source_directory, &options.library_directory, &options.store_directory, &options.store_key,
-            options.stats, options.inline_limit, options.store_bytes, options.input_bytes, options.no_library, options.configuration);
+            options.stats, options.inline_limit, options.also_default, options.store_bytes, options.input_bytes, options.no_library, options.configuration);
     }
     if options.command == "batch" {
         return batch(world, options, stats, memo);
     }
+    if options.also_default { return Err("E_USAGE --also-default requires expectation cases".to_string()); }
     if options.command == "check-units" || options.command == "build-units" { return units::run(world, options, stats, memo); }
     if options.command == "build-entries" {
         return build_entries(world, options, stats, memo);
@@ -2450,12 +2501,14 @@ struct Memo {
     valid_inputs: bool,
     input_limit: usize,
     runtime_input: Option<store::Input>,
+    check_attempts: usize,
     checked_reused: usize,
     checked_rechecked: usize,
     checked_local_reused: usize,
     emitted_reused: usize,
     test_reused: usize,
     test_rerun: usize,
+    test_shared_front: usize,
     build_reused: usize,
     inline_calls: usize,
     inline_functions: usize,
@@ -2485,7 +2538,7 @@ impl Memo {
             capture_catalog: options.index, catalog_items_only: false, catalog: None, native_sizes: BTreeMap::new(),
             embedded_sources: Vec::new(),
             inputs: Vec::new(), source_inputs: Vec::new(), input_snapshot: BTreeMap::new(), front_reused: 0, front_definitions: 0, front_functions: 0, valid_inputs: true, runtime_input: None,
-            checked_reused: 0, checked_rechecked: 0, checked_local_reused: 0, emitted_reused: 0, test_reused: 0, test_rerun: 0, build_reused: 0,
+            check_attempts: 0, checked_reused: 0, checked_rechecked: 0, checked_local_reused: 0, emitted_reused: 0, test_reused: 0, test_rerun: 0, test_shared_front: 0, build_reused: 0,
             inline_calls: 0, inline_functions: 0, inline_attempts: 0, inline_accepted: 0, inline_rejected: 0,
         }
     }
@@ -2493,12 +2546,14 @@ impl Memo {
         stats.count("front_reused", self.front_reused);
         stats.count("front_definitions", self.front_definitions);
         stats.count("front_functions", self.front_functions);
+        stats.count("check_attempts", self.check_attempts);
         stats.count("checked_reused", self.checked_reused);
         stats.count("checked_rechecked", self.checked_rechecked);
         stats.count("checked_local_reused", self.checked_local_reused);
         stats.count("emitted_reused", self.emitted_reused);
         stats.count("test_reused", self.test_reused);
         stats.count("test_rerun", self.test_rerun);
+        stats.count("test_shared_front", self.test_shared_front);
         stats.count("build_reused", self.build_reused);
         stats.count("inline_calls", self.inline_calls);
         stats.count("inline_functions", self.inline_functions);
@@ -2729,6 +2784,7 @@ fn check_reusing_with_prior(
     program: ir::Program, memo: &mut Memo, verify: bool,
     prior: Option<&crate::check::CheckedProgram>, stats: &mut Stats,
 ) -> Result<crate::check::Checked, Vec<ast::Diagnostic>> {
+    memo.check_attempts += 1usize;
     // The corpus compares local exact-proof reuse and raw-record-independent admission
     // against ordinary checking, including complete located diagnostics/edits.
     let expected: Option<Option<Vec<ast::Diagnostic>>> =

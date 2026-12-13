@@ -179,11 +179,10 @@ gate_parallel_suites() {
     parallel_step 1 concrete-unit-policy timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-unit-policy-test.sh "$check_binary"
     parallel_step 2 runtime-admission timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-admission-test.sh "$check_binary"
     parallel_step 4 pool-publication timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-publication-test.sh --compiler "$check_binary"
-    parallel_step "$check_suite_jobs" conformance bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[1800]}" "$check_binary" test tests/conformance --stats --jobs "$check_suite_jobs" "${check_reuse[@]}"
+    # Each request feeds the default and inline-64 routes from one source snapshot.
+    parallel_step "$check_suite_jobs" conformance bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[1800]}" "$check_binary" test tests/conformance --stats --jobs "$check_suite_jobs" --also-default --inline-limit 64 "${check_reuse[@]}"
     parallel_step 1 lending-callables timeout --kill-after=10s "${check_timeout[600]}" bash tools/lending-callables-test.sh "$check_binary"
-    parallel_step "$check_suite_jobs" generated bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[600]}" "$check_binary" test target/gate/generated --stats --jobs "$check_suite_jobs" "${check_reuse[@]}"
-    parallel_step "$check_suite_jobs" optimized-conformance bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[1800]}" "$check_binary" test tests/conformance --stats --jobs "$check_suite_jobs" --inline-limit 64 "${check_reuse[@]}"
-    parallel_step "$check_suite_jobs" optimized-generated bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[600]}" "$check_binary" test target/gate/generated --stats --jobs "$check_suite_jobs" --inline-limit 64 "${check_reuse[@]}"
+    parallel_step "$check_suite_jobs" generated bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[600]}" "$check_binary" test target/gate/generated --stats --jobs "$check_suite_jobs" --also-default --inline-limit 64 "${check_reuse[@]}"
     parallel_step "$check_suite_jobs" semantic-structure timeout --kill-after=10s "${check_timeout[600]}" bash tools/closed-semantics.sh "$check_binary" structure
     parallel_step 1 semantic-host semantics
     parallel_step "$check_suite_jobs" semantic-cases bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[600]}" "$check_binary" test tests/semantics --stats --jobs "$check_suite_jobs" "${check_reuse[@]}"

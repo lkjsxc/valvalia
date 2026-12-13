@@ -70,7 +70,7 @@ if ((status == 0)); then
         }
         function emit(line, slot,   pair, result) {
             result = ""
-            while (match(line, /"[[:alnum:]_]+_ms":[0-9]+(\.[0-9]+)?|"test_(reused|rerun)":[0-9]+/)) {
+            while (match(line, /"[[:alnum:]_]+_ms":[0-9]+(\.[0-9]+)?|"test_(reused|rerun|shared_front)":[0-9]+/)) {
                 pair = substr(line, RSTART, RLENGTH)
                 line = substr(line, RSTART+RLENGTH)
                 gsub(/"/, "", pair); sub(/:/, "=", pair)

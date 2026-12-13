@@ -72,6 +72,14 @@ check source/IR byte identity. Select one route with `--engine native` or
 produce one line; failures identify the entry and route. See the
 [case format](tests/conformance/README.md). `--help` lists options; `--stats`
 reports phase times, counts and peak RSS on stderr.
+
+For expectation cases, `test DIR --also-default --inline-limit 64` runs both
+the default and explicit inlining policies. A worker reads one source snapshot
+per request and shares its original IR or a refusal before IR checking.
+Each policy checks the IR independently and retains its own round trips,
+native byte comparisons, engine observations and authenticated store key.
+The worker reports the number of shared front ends as `test_shared_front`.
+
 Source commands accept `--debug-assertions on|off` for `cfg(debug_assertions)`
 and `cfg!(debug_assertions)`. The deterministic default is on; optimization and
 host environment do not choose it. The same selection reaches providers, units,
@@ -213,7 +221,7 @@ including headers, member data, and padding.
 VELVALIA_GATE_JOBS=4 bash tools/check.sh
 ```
 
-The gate accepts 2..4 workers per stream; the HTTP server/client pair needs two.
+The gate uses four workers to exercise the process pool specimens.
 Individual `velvalia test --jobs 1` suites can still run with one worker.
 
 It compares native execution with the independent interpreter, checks serialized

@@ -2,6 +2,9 @@
 
 ## Compiler
 
+- [Paired gate tests](../bench/gate-cost/README.md) ran all 10,538 requests
+  fresh. Conformance and generated cases used 44.5% less CPU across both
+  inlining policies on the matched four-worker run.
 - One opcode table drives scalar-fact invalidation and Lean decoding.
   The gate checks 48 fields, loans and slots.
 - Direct calls refuse provable overflow.

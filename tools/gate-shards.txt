@@ -1,9 +1,9 @@
 # Exact partition of the gate's non-shared suites. See gate-plan.sh.
-# Keep the four-worker conformance runs clear of long single-worker queues.
+# Reserve shard 1 for the four-worker conformance run at both limits.
 # Give the slower shard-8 suites another runner and run bounds on shard 8.
-shard-1 optimized-conformance
-shard-2 process-workers conformance ir-mutation
-shard-3 closed-build generate macro-pattern-recovery closed-semantics closed-proof-attacks semantic-query type-outlives generated-source census-identity program-directory generated optimized-generated semantic-structure semantic-host qualified-paths return-impl-trait const-functions module-path structure-projection http lending-callables
+shard-1 conformance
+shard-2 process-workers generate generated ir-mutation
+shard-3 closed-build macro-pattern-recovery closed-semantics closed-proof-attacks semantic-query type-outlives generated-source census-identity program-directory semantic-structure semantic-host qualified-paths return-impl-trait const-functions module-path structure-projection http lending-callables
 shard-4 macro-origins-native macro-origins-expression macro-origins-statement macro-origins-type-fragment-lexical trait-constants macro-statements object-graphs document-units
 shard-5 associated-query const-generics maybe-sized std-cow wide-scalars outlives-where borrowed-callable macro-providers provider-paths partial-check container-closure structure-require source-units store semantic-cases
 shard-6 opaque-callable-return std-cow-bounds derive-hash derive-hash-origins specification-contracts declarative-macros block-items no-std configuration-origins-native configuration-origins-interpreter core-facade unsafe-footprint trait-default partial-nominal query-store semantic-index-page query-publication directory-publication directory-identity structure-module structure-create-kills structure-edit structure-call catalog-namespace associated-bindings positional-traits type-families trait-method-arguments trait-equality-inference type-defaults-origins numeric-traits operator-traits type-identity history-replay profiler optimizer unit-native cache-budget unit-boundaries resources diagnostic-cases cache-io warm-identity journal history history-revision history-request stop stop-interpreter site desk-events temporary-files tcp-port connect-deadline child-image foreign-session schedule-units unit-certificate certificate-refactor concrete-unit-policy references
