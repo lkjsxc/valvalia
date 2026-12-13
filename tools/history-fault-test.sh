@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Storage faults for the guarded history reference (examples/history).
 #
-#   sudo -n bash tools/history-fault-test.sh [--compiler PATH] [--user NAME] [--case NAME]... [--keep]
-#   bash tools/history-fault-test.sh --dry-run [--compiler PATH] [--case NAME]...
+#   sudo -n bash tools/history-fault-test.sh [--compiler PATH | --binary PATH] [--user NAME] [--case NAME]... [--keep]
+#   bash tools/history-fault-test.sh --dry-run [--compiler PATH | --binary PATH] [--case NAME]...
 #
-# The binary is built as the repository owner (or --user). As root, each case gets a
+# The binary is built as the repository owner (or --user), or taken prebuilt with
+# --binary (a host without a compiler, such as a disposable VM). As root, each case gets a
 # fresh ext4 on a dm device over a loop file in one mktemp directory under /tmp.
 # gdb stops the writer at an exact syscall, the device table is swapped while it is
 # stopped, and the writer is then killed (power cut: dm-flakey drop_writes) or
@@ -26,6 +27,7 @@ unset DEBUGINFOD_URLS
 self=$(readlink -f "$0")
 repo=$(cd "$(dirname "$self")/.." && pwd)
 compiler=$repo/target/velvalia
+prebuilt=
 user=
 dry=false
 keep=false
@@ -34,24 +36,29 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         --dry-run) dry=true; shift ;;
         --keep) keep=true; shift ;;
-        --compiler|--user|--case)
+        --compiler|--binary|--user|--case)
             [ "$#" -ge 2 ] || { echo "missing value for $1" >&2; exit 2; }
-            case "$1" in --compiler) compiler=$2 ;; --user) user=$2 ;; --case) only="$only$2 " ;; esac
+            case "$1" in --compiler) compiler=$2 ;; --binary) prebuilt=$2 ;; --user) user=$2 ;; --case) only="$only$2 " ;; esac
             shift 2 ;;
         *) sed -n '4,5p' "$self" >&2; exit 2 ;;
     esac
 done
 if ! $dry && [ "$(id -u)" -ne 0 ]; then echo "history-fault-test: run as root, or pass --dry-run" >&2; exit 2; fi
-[ -n "$user" ] || user=$(stat -c %U "$repo")
-uid=$(id -u "$user"); gid=$(id -g "$user")
-compiler=$(readlink -f "$compiler")
-[ -x "$compiler" ] || { echo "history-fault-test: no compiler at $compiler" >&2; exit 2; }
+if [ -n "$prebuilt" ]; then
+    prebuilt=$(readlink -f "$prebuilt")
+    [ -x "$prebuilt" ] || { echo "history-fault-test: no binary at $prebuilt" >&2; exit 2; }
+else
+    [ -n "$user" ] || user=$(stat -c %U "$repo")
+    uid=$(id -u "$user"); gid=$(id -g "$user")
+    compiler=$(readlink -f "$compiler")
+    [ -x "$compiler" ] || { echo "history-fault-test: no compiler at $compiler" >&2; exit 2; }
+fi
 for tool in gdb python3 sha256sum cmp; do
     command -v "$tool" >/dev/null || { echo "history-fault-test: missing $tool" >&2; exit 2; }
 done
 if ! $dry; then
     export PATH=$PATH:/usr/sbin:/sbin
-    for tool in dmsetup losetup blockdev mkfs.ext4 e2fsck modprobe rmmod setpriv mountpoint; do
+    for tool in dmsetup losetup blockdev mkfs.ext4 e2fsck modprobe rmmod mountpoint; do
         command -v "$tool" >/dev/null || { echo "history-fault-test: missing $tool" >&2; exit 2; }
     done
 fi
@@ -95,13 +102,18 @@ as_user() {
     fi
 }
 mkdir -p "$W/build" "$W/home"
-[ "$(id -u)" -ne 0 ] || chown "$uid:$gid" "$W/build" "$W/home"
 echo "history-fault-test: $(date -u +%Y-%m-%dT%H:%M:%SZ) kernel $(uname -r) mode $($dry && echo dry-run || echo root)"
-echo "repo $(git -c safe.directory='*' -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown) compiler $(sha256sum "$compiler" | cut -c1-16) user $user"
-(cd "$W/build" && as_user "$compiler" build "$repo/examples/history/main.vva" --library-dir "$repo/library" \
-    --entry main --grant input --grant output --grant errors --grant status \
-    --grant root=env:VELVALIA_HISTORY_STATE -o "$W/build/history") >"$W/build.log" 2>&1 \
-    || { cat "$W/build.log"; echo "history-fault-test: build failed" >&2; exit 1; }
+if [ -n "$prebuilt" ]; then
+    echo "prebuilt binary $prebuilt"
+    cp "$prebuilt" "$W/build/history"
+else
+    [ "$(id -u)" -ne 0 ] || chown "$uid:$gid" "$W/build" "$W/home"
+    echo "repo $(git -c safe.directory='*' -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown) compiler $(sha256sum "$compiler" | cut -c1-16) user $user"
+    (cd "$W/build" && as_user "$compiler" build "$repo/examples/history/main.vva" --library-dir "$repo/library" \
+        --entry main --grant input --grant output --grant errors --grant status \
+        --grant root=env:VELVALIA_HISTORY_STATE -o "$W/build/history") >"$W/build.log" 2>&1 \
+        || { cat "$W/build.log"; echo "history-fault-test: build failed" >&2; exit 1; }
+fi
 bin=$W/build/history
 echo "binary $(sha256sum "$bin" | cut -c1-16)"
 
@@ -214,7 +226,8 @@ fresh() {
     if mountpoint -q "$W/mnt"; then umount "$W/mnt" || return 1; fi
     swap linear || return 1
     mkfs.ext4 -q -F -b 4096 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$dev" || return 1
-    mount -t ext4 "$dev" "$W/mnt" && mkdir "$state"
+    # The caller owns the granted directory, so its creation is made durable here.
+    mount -t ext4 "$dev" "$W/mnt" && mkdir "$state" && sync -f "$state"
 }
 # Power cut: unmount with writes dropped, then mount on the linear table.
 power_cut() {
@@ -228,15 +241,21 @@ power_cut() {
 note() { printf '  %s\n' "$*" >>"$W/case.log"; }
 bad() { note "$*"; return 1; }
 same() { cmp -s "$1" "$2"; }
-# The raw state after remount, before any opening repairs it.
+# The raw state after remount, before any opening repairs it. The bytes of every
+# synced or acknowledged record must be intact. Bytes past them were never
+# acknowledged; a crash or a failed sync may leave anything there, and the opening
+# must settle them (checked by settle).
 raw_check() { # NEED MAX
-    local log=$state/log head=$state/head size k ok
+    local log=$state/log head=$state/head size need_size k ok
     if [ -e "$log" ]; then
         size=$(stat -c %s "$log")
-        note "raw log $size bytes (need >= $(stat -c %s "$W/ref/log.$1"), reference $(stat -c %s "$W/ref/log.$2"))"
-        [ "$size" -le "$(stat -c %s "$W/ref/log.$2")" ] || bad "raw log is longer than the reference" || return 1
-        cmp -s -n "$size" "$log" "$W/ref/log.$2" || bad "raw log is not a byte prefix of the reference: $(cmp -n "$size" "$log" "$W/ref/log.$2" 2>&1 | head -1); tail $(tail -c 64 "$log" | od -An -tx1 | tr -d ' \n' | cut -c1-48)" || return 1
-        [ "$size" -ge "$(stat -c %s "$W/ref/log.$1")" ] || bad "raw log lost synced or acknowledged records" || return 1
+        need_size=$(stat -c %s "$W/ref/log.$1")
+        note "raw log $size bytes (need >= $need_size, reference $(stat -c %s "$W/ref/log.$2"))"
+        [ "$size" -ge "$need_size" ] || bad "raw log lost synced or acknowledged records" || return 1
+        cmp -s -n "$need_size" "$log" "$W/ref/log.$2" || bad "synced or acknowledged bytes changed: $(cmp -n "$need_size" "$log" "$W/ref/log.$2" 2>&1 | head -1); tail $(tail -c 64 "$log" | od -An -tx1 | tr -d ' \n' | cut -c1-48)" || return 1
+        if [ "$size" -gt "$(stat -c %s "$W/ref/log.$2")" ] || ! cmp -s -n "$size" "$log" "$W/ref/log.$2"; then
+            note "raw unconfirmed tail is not reference bytes: $(cmp -n "$size" "$log" "$W/ref/log.$2" 2>&1 | head -1 | sed 's/.*differ: //'); tail $(tail -c 64 "$log" | od -An -tx1 | tr -d ' \n' | cut -c1-48)"
+        fi
     else
         note "raw log absent"
         [ "$1" -eq 0 ] || bad "raw log is missing" || return 1
@@ -280,26 +299,29 @@ settle() { # KIND NEED MAX
 }
 ack_of() { if [ "$1" = init ]; then echo "written 0 $t0"; else echo "written 2 $t2"; fi; }
 
-# name kind syscalls nth phase fault need target
+# name kind syscalls nth phase fault need target follow
+# After a failing sync, "retry" runs the request again on the same mount before the
+# cut; "wait" leaves the filesystem idle past ext4's 5 s periodic commit instead.
 cases='
-init-dir         init    74     1 entry  drop  0 st
-init-record      init    74     2 entry  drop  0 log
-init-synced      init    74     2 return drop  1 log
-init-ack         init    60_231 1 entry  drop  1 -
-init-record-eio  init    74     2 entry  error 0 log
-c-record         advance 74     1 entry  drop  2 log
-c-synced         advance 74     1 return drop  3 log
-c-staged         advance 74     2 entry  drop  3 .head-next
-c-head-synced    advance 74     2 return drop  3 .head-next
-c-renamed        advance 74     3 entry  drop  3 st
-c-dir-synced     advance 74     3 return drop  3 st
-c-ack            advance 60_231 1 entry  drop  3 -
-c-record-eio     advance 74     1 entry  error 2 log
-c-head-eio       advance 74     2 entry  error 3 .head-next
-c-dir-eio        advance 74     3 entry  error 3 st
+init-dir         init    74     1 entry  drop  0 st         -
+init-record      init    74     2 entry  drop  0 log        -
+init-synced      init    74     2 return drop  1 log        -
+init-ack         init    60_231 1 entry  drop  1 -          -
+init-record-eio  init    74     2 entry  error 0 log        retry
+c-record         advance 74     1 entry  drop  2 log        -
+c-synced         advance 74     1 return drop  3 log        -
+c-staged         advance 74     2 entry  drop  3 .head-next -
+c-head-synced    advance 74     2 return drop  3 .head-next -
+c-renamed        advance 74     3 entry  drop  3 st         -
+c-dir-synced     advance 74     3 return drop  3 st         -
+c-ack            advance 60_231 1 entry  drop  3 -          -
+c-record-eio     advance 74     1 entry  error 2 log        retry
+c-record-eio-idle advance 74    1 entry  error 2 log        wait
+c-head-eio       advance 74     2 entry  error 3 .head-next retry
+c-dir-eio        advance 74     3 entry  error 3 st         retry
 '
-run_case() { # NAME KIND SYSCALLS NTH PHASE FAULT NEED TARGET
-    local name=$1 kind=$2 calls=${3//_/ } nth=$4 phase=$5 fault=$6 need=$7 target=$8 max after dmesg_at=0 request
+run_case() { # NAME KIND SYSCALLS NTH PHASE FAULT NEED TARGET THEN
+    local name=$1 kind=$2 calls=${3//_/ } nth=$4 phase=$5 fault=$6 need=$7 target=$8 follow=$9 max after dmesg_at=0 request
     if [ "$kind" = init ]; then max=1; request="init demo ${r[1]}"; else max=3; request=$creq; fi
     fresh || bad "fresh filesystem failed" || return 1
     if [ "$kind" = advance ]; then
@@ -334,6 +356,10 @@ run_case() { # NAME KIND SYSCALLS NTH PHASE FAULT NEED TARGET
         fi
         swap linear || bad "restore linear table failed" || return 1
         echo linear >"$W/table.now"
+        if [ "$follow" = wait ]; then
+            $dry || sleep 7
+            note "no retry; the filesystem stayed idle 7 s past the periodic commit before the cut"
+        else
         # The device is healthy again; the next writer runs on the same mount.
         call "$state" "$request"
         note "retry on the same mount -> ${reply:-(no reply)} [$code] $(head -c 200 "$W/err")"
@@ -342,6 +368,7 @@ run_case() { # NAME KIND SYSCALLS NTH PHASE FAULT NEED TARGET
                 "written 2 $t2"|"recorded 2 $t2"|"written 0 $t0"|exists) need=$max; note "acknowledged on the same mount; the cut below must keep it" ;;
                 *) bad "unexpected reply on the same mount" || return 1 ;;
             esac
+        fi
         fi
     fi
     power_cut || bad "power cut and remount failed" || return 1
@@ -355,12 +382,12 @@ run_case() { # NAME KIND SYSCALLS NTH PHASE FAULT NEED TARGET
 }
 
 pass=0 fail=0
-while read -r name kind calls nth phase fault need target; do
+while read -r name kind calls nth phase fault need target follow; do
     [ -n "$name" ] || continue
     case "$only" in " ") ;; *" $name "*) ;; *) continue ;; esac
     : >"$W/case.log"
     rm -f "$W/table.now"
-    if run_case "$name" "$kind" "$calls" "$nth" "$phase" "$fault" "$need" "$target"; then
+    if run_case "$name" "$kind" "$calls" "$nth" "$phase" "$fault" "$need" "$target" "$follow"; then
         echo "PASS $name ($kind, $fault at syscall ${calls//_/\/} #$nth $phase, need level $need)"
         pass=$((pass + 1))
     else

@@ -7,8 +7,11 @@
 //! the history and carries the first REF; later records name an action.
 //!
 //! `head` caches the last record's index, the log's committed length and its tip.
-//! The log is the authority: opening adopts complete linked records beyond `head`
-//! and truncates an incomplete tail, and refuses anything else it cannot explain.
+//! The log is the authority up to `head`, and opening refuses anything there it
+//! cannot explain. Nothing past `head` was acknowledged. A crash or failed sync can
+//! leave zeros, stale blocks or bytes held only in the page cache there, so opening
+//! truncates what does not frame a record and writes the rest again before
+//! adopting it.
 //! Writes follow examples/journal/journal_store.vva: append and sync the record,
 //! then stage `.head-next`, sync it, rename it over `head` and sync the directory.
 use std::collections::HashMap;
@@ -154,7 +157,7 @@ fn read_head(root: &mut Directory) -> Result<Option<Head>, Fault> {
 }
 impl Store {
     /// Take the writer lock, check the whole log against `head`, then repair only
-    /// what a crash can leave: an incomplete tail or complete records past `head`.
+    /// what a crash or failed sync can leave past `head`.
     pub fn open(mut root: Directory) -> Result<Store, Fault> {
         let mut lock = uncertain(root.open_append("lock"), "open history lock")?;
         uncertain(lock.lock_wait(), "lock history")?;
@@ -168,10 +171,20 @@ impl Store {
         let mut store = Store { root, lock, log: None, records: Vec::new(),
             actions: HashMap::new(), end: 0usize };
         let mut matched = head.is_none();
+        let mut confirmed = 0usize;
         let mut incomplete = false;
         if let Some(file) = &mut log {
             loop {
-                match read_frame(file, store.records.len())? {
+                // Past `head`, bytes that do not frame a record are an unconfirmed tail.
+                let frame = match read_frame(file, store.records.len()) {
+                    Ok(frame) => frame,
+                    Err(Fault::Damaged(reason)) => {
+                        if !matched { return Err(Fault::Damaged(reason)); }
+                        Frame::Incomplete
+                    }
+                    Err(fault) => return Err(fault),
+                };
+                match frame {
                     Frame::End => break,
                     Frame::Incomplete => {
                         incomplete = true;
@@ -199,6 +212,7 @@ impl Store {
                                     return damaged("head does not match its log boundary");
                                 }
                                 matched = true;
+                                confirmed = index + 1usize;
                             }
                         }
                     }
@@ -206,12 +220,26 @@ impl Store {
             }
         }
         if !matched { return damaged("head points beyond the log"); }
-        let behind = match &head {
-            Some(head) => head.end != store.end,
-            None => !store.records.is_empty(),
+        let start = match &head {
+            Some(head) => head.end,
+            None => 0usize,
         };
+        let behind = store.end != start;
         if let Some(file) = &mut log {
-            if incomplete { uncertain(file.truncate(store.end), "truncate incomplete history tail")?; }
+            if behind {
+                // After a failed sync these bytes may exist only in clean cached pages,
+                // which a later sync does not write. Write them again before adopting.
+                let mut bytes: Vec<u8> = Vec::new();
+                for index in confirmed..store.records.len() {
+                    let record = &store.records[index];
+                    let (encoded, _) = encode(index, &record.prev, &record.reference, &record.name, &record.event);
+                    bytes.extend_from_slice(&encoded);
+                }
+                uncertain(file.truncate(start), "truncate unconfirmed history")?;
+                uncertain(file.write_all(&bytes), "rewrite unconfirmed history")?;
+            } else if incomplete {
+                uncertain(file.truncate(store.end), "truncate incomplete history tail")?;
+            }
             if incomplete || behind { uncertain(file.sync(), "sync recovered history log")?; }
         }
         store.log = log;

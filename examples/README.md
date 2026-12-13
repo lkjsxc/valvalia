@@ -525,8 +525,11 @@ everything before them, and that digest is the tip. A record counts once it is
 complete and synced. `head` caches the last index, the log length and the tip,
 using the journal store's write order: sync the record, then stage, sync and
 rename `head` and sync the directory. Under the writer lock, opening checks the
-whole log against `head`. It adopts complete linked records beyond `head` and
-truncates an incomplete tail. A bad checksum, a broken link or a `head` beyond
+whole log against `head`. Nothing past `head` was acknowledged. A crash or a
+failed sync can leave zeros, stale blocks or bytes held only in clean cached
+pages there. So opening truncates whatever past `head` does not frame a record,
+and writes complete linked records past `head` again and syncs them before
+adopting them. A bad checksum up to `head`, a broken link or a `head` beyond
 the log answers every request with `damaged` and writes nothing, giving the
 reason on stderr. A failed write or sync prints `uncertain` on stderr, exits 1
 and sends no reply; the next opening settles the log. A reply other than
@@ -541,7 +544,8 @@ The test builds `main` and the `cut` test entry, which stops a write in the
 middle of the record, after the record sync (by making head publication fail)
 or after `head`, without a reply. It runs the same requests on native and
 interpreter. It checks a stale rival, retries after each cut, known-action
-answers after the tip moves, a flipped byte and two logs cut below `head`. Both
+answers after the tip moves, zeros and a flipped byte past `head`, a flipped
+byte below `head` and two logs cut below `head`. Both
 transcripts and every resulting log must be identical. The slice has no
 revision objects, merge, network, authentication or witness. Each process
 loads the whole log.
@@ -560,10 +564,11 @@ While the writer is stopped, a power cut loads dm-flakey `drop_writes` and kills
 writer. The filesystem is then unmounted with writes still dropped and remounted on
 the linear table. A failing sync loads dm-error and resumes the writer, which must
 exit 1 with `uncertain` and no reply. The linear table comes back, the same request
-runs again on the same mount, and then a power cut follows.
+runs again on the same mount, and then a power cut follows. In `c-record-eio-idle`,
+the filesystem instead stays idle past ext4's 5-second periodic commit before the cut.
 
-After the remount, the raw `log` must be a byte prefix of the reference log and no
-shorter than the required level. `show` must answer one of the allowed levels, leave
+After the remount, the raw `log` must hold the reference bytes of every record at the
+required level. Bytes past them were never acknowledged and may be anything. `show` must answer one of the allowed levels, leave
 `log` and `head` byte-equal to the reference for that level and remove `.head-next`.
 A retry must answer `written` below the top level and `recorded` (or `exists`) at it.
 Level N means N records: `init` writes level 1, `A` level 2 and `C` level 3.
@@ -583,11 +588,14 @@ Level N means N records: `init` writes level 1, `A` level 2 and `C` level 3.
 | `c-dir-synced` | cut, return of fsync 3 (directory) | 3 |
 | `c-ack` | cut at `exit`, after `written 2` | 3 |
 | `c-record-eio` | dm-error at fsync 1 (`log`); the same-mount retry's opening adopts the cached record beyond `head` | 2 or 3; 3 if the same-mount retry replied |
+| `c-record-eio-idle` | dm-error at fsync 1 (`log`), then a periodic commit with no retry | 2 or 3 |
 | `c-head-eio` | dm-error at fsync 2 (`.head-next`) | 3 |
 | `c-dir-eio` | dm-error at fsync 3 (directory) | 3 |
 
-The script prints one PASS or FAIL line per case and removes every mount, dm and
-loop device and module it added on any exit. The dry run checks the stop points and
+The harness syncs the state directory it creates, because the granted directory
+belongs to the caller. The script prints one PASS or FAIL line per case and removes
+every mount, dm and loop device and module it added on any exit. `--binary PATH` runs
+a prebuilt `main` on a host without the compiler. The dry run checks the stop points and
 the case logic. It does not show device behaviour.
 
 ## Documentation-origin candidate

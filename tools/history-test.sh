@@ -134,6 +134,19 @@ scenario() {
         cmp -s "$base/uncut/head" "$base/cut-$cut/head" || fail "cut $cut head differs from one uncut write"
         [ ! -e "$base/cut-$cut/.head-next" ] || fail "cut $cut left a staged head"
     done
+    # Past head nothing was acknowledged. A crash or failed sync can leave zeros or
+    # stale bytes there; opening truncates them instead of answering damaged.
+    mkdir "$base/tail-zeros" "$base/tail-flip"
+    cp "$s/log" "$s/head" "$base/tail-zeros/"
+    head -c $((full - before)) /dev/zero >>"$base/tail-zeros/log"
+    cp "$base/uncut/log" "$s/head" "$base/tail-flip/"
+    printf 'X' | dd of="$base/tail-flip/log" bs=1 seek=$((before + 97)) conv=notrunc status=none
+    for tail in zeros flip; do
+        expect "$base/tail-$tail" show "demo 1 $t1 $r1"
+        cmp -s "$s/log" "$base/tail-$tail/log" || fail "tail $tail was not truncated to head"
+        expect "$base/tail-$tail" "$c" "written 2 $t2"
+        cmp -s "$base/uncut/log" "$base/tail-$tail/log" || fail "tail $tail retry differs from one uncut write"
+    done
 
     # After the tip moves, known actions answer from their own records.
     s=$base/uncut
