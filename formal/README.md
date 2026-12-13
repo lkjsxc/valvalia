@@ -416,6 +416,16 @@ source rule.
 through aggregate loans, descriptor replacement and the selected callee's
 checked write summary.
 
+## Ancestry join (Slice 1)
+
+Run `LEAN=/path/to/lean sh formal/check-ancestry-join.sh` with Lean 4.19.0; it
+needs no compiler. [Ancestry join](ancestry-join/README.md) proves that an
+accepted normalized join certificate preserves the cell-wise ancestry
+representation of either predecessor and keeps every incoming restriction.
+Independent ghost histories refute four weakened joins. Its file binder
+checks packets against complete quoted IR. The current fixtures are
+hand-authored; binding production captures is the next step.
+
 ## UEFI M1 frame conservation
 
 Run `LEAN=/path/to/lean sh formal/check-m1.sh` with Lean 4.19.0 after

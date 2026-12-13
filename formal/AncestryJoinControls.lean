@@ -728,4 +728,75 @@ theorem regrouping_sound :
   exact ⟨joined_represents active_vacuity_finite.2.2.2.2.2.1 (Or.inr inner),
     joined_represents v (Or.inl genuine_vacuity_positive.2.2.2)⟩
 
+
+/-! ## Shape and weak-specification controls (7.6, 7.7) -/
+
+def emptySourceState : AState := state [row h true [] []]
+def modeMismatch : AState := state [row h false [whole] []]
+
+theorem shape_controls :
+    stateOK scalarContext emptySourceState = false ∧
+    compatible leftAncestry modeMismatch = false ∧
+    validateJoin scalarContext (input leftAncestry modeMismatch)
+      (certificate (joinState leftAncestry modeMismatch)) = false := by
+  decide +kernel
+
+/-- The weaker, rejected specification: permissions checked only on one
+    chosen source witness of the row. -/
+def WeakPermissions (w : World) (a : AState) (s : Sigma) : Prop :=
+  ∀ r ∈ s.refs, ∀ l ∈ a.loans, l.holder = r.holder →
+    ∃ bound ∈ l.sources, SourceMatches w bound r.address ∧
+      ∀ q ∈ l.parents, covers q bound = true →
+        ∀ b ∈ s.blockers, MatchesKey q.key b → Ancestor s.borrowEdges r.token b.token
+
+def weakContext : Context :=
+  { holders := [{ holder := h, mutable := false }, { holder := p, mutable := false }],
+    origins := [owner, leftField, rightField] }
+
+def weakState : AState := state
+  [row h false [whole, first] [{ key := liveKey p, definite := true, only := [first] }],
+   row p false [first] []]
+
+def sigmaWeak : Sigma :=
+  { refs := [concrete h 2 rootCell false, concrete p 1 leftCell false]
+    blockers := [liveBlocker h 2 [rootCell, leftCell, rightCell] false,
+      liveBlocker p 1 [leftCell] false]
+    borrowEdges := []
+    needs := [] }
+
+/-- A whole-owner reference with a source-qualified parent: the weak relation
+    imposes no obligation through the `whole` witness, while the cell-wise
+    relation exposes the missing ancestry at `leftCell`. -/
+theorem weak_representation_counterexample :
+    WeakPermissions pairWorld weakState sigmaWeak ∧
+    ¬ Represents weakContext pairWorld weakState sigmaWeak := by
+  constructor
+  · intro r hr l hl lh
+    have rows : weakState.loans =
+        [row h false [whole, first] [{ key := liveKey p, definite := true, only := [first] }],
+         row p false [first] []] := by decide +kernel
+    rw [rows] at hl
+    simp only [sigmaWeak, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hr hl
+    rcases hr with rfl | rfl <;> rcases hl with rfl | rfl
+    · refine ⟨whole, by decide +kernel, matchesB_sound (by decide +kernel), ?_⟩
+      intro q hq cov
+      simp only [row, List.mem_singleton] at hq
+      subst hq
+      exact absurd cov (by decide +kernel)
+    · exact absurd lh (by decide)
+    · exact absurd lh (by decide)
+    · refine ⟨first, by decide +kernel, matchesB_sound (by decide +kernel), ?_⟩
+      intro q hq
+      simp [row] at hq
+  · intro rep
+    have hl : row h false [whole, first]
+        [{ key := liveKey p, definite := true, only := [first] }] ∈ weakState.loans := by
+      decide +kernel
+    have ancestry := rep.permissions (concrete h 2 rootCell false) (by decide +kernel) _ hl rfl
+      { key := liveKey p, definite := true, only := [first] } (by decide +kernel) leftCell
+      ⟨by decide +kernel, rfl, trivial⟩
+      ⟨rfl, Or.inr ⟨first, by decide +kernel, by decide +kernel, rfl, rfl, trivial⟩⟩
+      (liveBlocker p 1 [leftCell] false) (by decide +kernel) rfl
+    exact no_ancestor_of_no_edge (fun _ m => by simp [sigmaWeak] at m) ancestry
+
 end Vva.AncestryJoin

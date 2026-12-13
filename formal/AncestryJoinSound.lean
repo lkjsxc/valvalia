@@ -999,7 +999,7 @@ theorem foldInv_step {L R : AState} {done acc : List Loan} {r : Loan}
       rw [e, rowFor_holder]; exact fresh r' hr'
     · exact Or.inr e
 
-theorem foldInv_all {L R : AState} (ndL : (L.loans.map Loan.holder).Nodup) :
+theorem foldInv_all {L R : AState} :
     ∀ (todo done acc : List Loan), ((done ++ todo).map Loan.holder).Nodup →
       FoldInv L R done acc → FoldInv L R (done ++ todo) (todo.foldl (joinStep L R) acc)
   | [], done, acc, _, inv => by simpa using inv
@@ -1011,12 +1011,12 @@ theorem foldInv_all {L R : AState} (ndL : (L.loans.map Loan.holder).Nodup) :
           List.mem_cons_self e
       have e : done ++ r :: rest = (done ++ [r]) ++ rest := by simp
       rw [e] at nd ⊢
-      exact foldInv_all ndL rest (done ++ [r]) _ nd (foldInv_step fresh inv)
+      exact foldInv_all rest (done ++ [r]) _ nd (foldInv_step fresh inv)
 
 theorem joinState_fold {L R : AState} (ndL : (L.loans.map Loan.holder).Nodup)
     (ndR : (R.loans.map Loan.holder).Nodup) :
     FoldInv L R R.loans (R.loans.foldl (joinStep L R) L.loans) := by
-  have := foldInv_all (R := R) ndL R.loans [] L.loans (by simpa using ndR)
+  have := foldInv_all (L := L) (R := R) R.loans [] L.loans (by simpa using ndR)
     ⟨ndL, fun x => by simp⟩
   simpa using this
 
