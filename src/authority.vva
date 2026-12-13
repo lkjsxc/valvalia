@@ -547,6 +547,7 @@ pub fn render(checked: &CheckedProgram, report: &Report) -> String {
         if captured {
             text.push_str("  explicit verified NullDevice read/write without ioctl; private readable/writable/seekable stdout/stderr capture memfds\n");
         }
+        text.push_str("  anonymous memfd_create and ftruncate for private scratch and capture memory; no path, so no filesystem write\n");
         text.push_str("  no socket-creation syscalls, descendants, filesystem metadata mutation syscalls or credential changes; reexec retains confinement; runtime files need not be immutable\n");
         if captured { text.push_str("  one-shot captures can be reexecuted inside the same confinement; absolute deadline begins before setup; return only after kill/reap\n"); }
         if persistent { text.push_str("  sessions retain a read-only root descriptor after the start borrow ends; exchanges have one absolute deadline across request and response; idle lifetime is attached to the owner\n"); }

@@ -1320,8 +1320,10 @@ profile permits read/execute access beneath that root, including preexisting
 special files and mutable runtime code, and verified null-device read/write without
 ioctl. Private readable/writable/seekable stdout/stderr capture memfds are also
 explicit handles; their anonymous contents can be reexecuted within the same
-confinement. It denies socket syscalls, descendants, filesystem metadata mutation
-syscalls and credential changes; reexec retains confinement. Zero duration returns EINVAL before a child starts. An absolute monotonic deadline begins before
+confinement. The child may create anonymous memfds and ftruncate them (scratch
+and capture memory such as the compiler's interpreter test route needs); they name
+no path, so they add no filesystem write. It denies socket syscalls, descendants,
+fchmod and the other filesystem metadata mutation syscalls, and credential changes; reexec retains confinement. Zero duration returns EINVAL before a child starts. An absolute monotonic deadline begins before
 setup, and parent death kills the attached child. Output/exit/deadline arrive in an
 owned readable result only after kill/reap. Outside metadata, clocks and entropy
 remain observable; this profile does not claim isolation of all IPC or information

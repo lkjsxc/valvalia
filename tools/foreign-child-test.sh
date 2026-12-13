@@ -63,6 +63,18 @@ for engine in standalone native interpreter; do
     grep -Eq '^\?\? inside.txt$' "$work/output"
     test ! -s "$work/error"
 done
+# Anonymous memory: a velvalia child creates and truncates a memfd; fchmod and spawn get EPERM.
+memory=tests/fixtures/authority/foreign_memory.vva
+"$compiler" build "$memory" --entry confined --library-dir library --no-store --grant files --grant process --grant output -o "$work/memory-child" 2>>"$work/build.err"
+memory_grants=(--grant "tool=$work/memory-child" --grant root=env:VELVALIA_FOREIGN_ROOT --grant sink --grant output)
+"$compiler" build "$memory" --library-dir library --no-store "${memory_grants[@]}" -o "$work/memory" 2>>"$work/build.err"
+for engine in standalone native interpreter; do
+    if [[ "$engine" = standalone ]]; then "$work/memory" >"$work/output" 2>"$work/error"
+    else "$compiler" run "$memory" --library-dir library --no-store "${memory_grants[@]}" --engine "$engine" >"$work/output" 2>"$work/error"
+    fi
+    test ! -s "$work/error"
+    grep -Eq '^ok foreign (anonymous memory: memfd and ftruncate admitted, fchmod and spawn EPERM|kernel unavailable, execution refused: errno [0-9]+)$' "$work/output"
+done
 # A reviewed executable pathname is still required to resolve to a regular file.
 mkfifo "$work/image-fifo"
 "$compiler" build "$fixture" --entry acquire --library-dir library --no-store --grant "tool=$work/image-fifo" --grant _errors -o "$work/acquire" 2>>"$work/build.err"

@@ -207,6 +207,8 @@ static void seccomp_policy(void) {
         ALLOW(getegid), ALLOW(clock_gettime), ALLOW(gettimeofday), ALLOW(time),
         ALLOW(nanosleep), ALLOW(clock_nanosleep), ALLOW(getrandom), ALLOW(uname),
         ALLOW(execve), ALLOW(execveat), ALLOW(exit), ALLOW(exit_group),
+        /* Anonymous scratch and capture memory: no path, so no filesystem write. */
+        ALLOW(memfd_create), ALLOW(ftruncate),
         /* prlimit64 may query this process, but cannot alter another process. */
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prlimit64, 0, 9),
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
@@ -400,6 +402,11 @@ static int probe(const char *root, const char *outside, int after_exec) {
     expect_denied((int)syscall(SYS_vfork), "vfork");
     expect_denied((int)syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0), "clone");
     expect_denied((int)syscall(SYS_clone3, 0, 0), "clone3");
+    int scratch = (int)syscall(SYS_memfd_create, "foreign-scratch", MFD_CLOEXEC);
+    require(scratch >= 0, "anonymous memfd admitted");
+    require(write(scratch, "scratch", 7) == 7 && ftruncate(scratch, 3) == 0, "anonymous memfd ftruncate admitted");
+    expect_denied(fchmod(scratch, 0700), "anonymous memfd fchmod");
+    close(scratch);
     expect_denied(prctl(PR_SET_PDEATHSIG, 0), "clear parent death");
     expect_denied(prctl(PR_SET_NO_NEW_PRIVS, 0, 0, 0, 0), "clear no_new_privs");
     expect_denied((int)syscall(SYS_io_uring_setup, 1, 0), "io_uring");

@@ -85,8 +85,8 @@ Sessions explicitly retain a duplex stdin/stdout channel, the read root and the
 verified null device for stderr. The initial image and setup channel close on
 exec; all other inherited descriptors close. Reports distinguish this channel
 from one-shot writable capture memfds, and disclose root special files, outside
-metadata, clocks/entropy, fixed environment and confined reexecution. The profile
-denies new sockets, descendants, filesystem metadata mutation and privilege
+metadata, clocks/entropy, fixed environment and confined reexecution. The child may
+create and ftruncate anonymous memfds. The profile denies new sockets, descendants, filesystem metadata mutation and privilege
 regain; it does not promise complete IPC/information isolation or host resource
 accounting. Unsupported confinement refuses before foreign code executes.
 
