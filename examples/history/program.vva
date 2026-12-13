@@ -2,5 +2,6 @@
 const SOURCE: &str = "main.vva";
 const ENTRY: &str = "main";
 const GRANTS: &[&str] = &["input", "output", "errors", "status", "root=env:VELVALIA_HISTORY_STATE"];
-// Record and head encoding round trips; tools/history-test.sh runs the processes.
-const CASES: &[&str] = &["history_store.vva"];
+// Record, head and revision encoding round trips. tools/history-test.sh and
+// tools/history-revision-test.sh run the processes.
+const CASES: &[&str] = &["history_store.vva", "objects.vva"];

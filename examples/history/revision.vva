@@ -1,0 +1,577 @@
+//! Revisions over the guarded history reference. Each process reads one request
+//! line on stdin and writes at most one reply line:
+//!
+//!   put      PARENT | none            -> revision ID | incomplete | too-large LIMIT
+//!                                        | invalid-path | unsupported-entry
+//!   get      ID                       -> files N | incomplete | occupied
+//!   submit   ACTION TIP REF EVENT     -> recorded N TIP_N | action-conflict
+//!                                        | stale N TIP REF | incomplete | not-a-child
+//!                                        | gate-failed | written N NEW_TIP
+//!   verify   (no input)               -> verified N | incomplete N | not-a-child N
+//!
+//! `no-history`, `damaged` and `invalid` answer any request they apply to. A failed
+//! I/O step prints `uncertain` on stderr, exits 1 and sends no reply. Every reply
+//! exits 0. The log, `head` and the init/advance/show protocol are those of
+//! main.vva and history_store.vva, unchanged.
+//!
+//! `submit` is the gated way to advance a revision history. After steps 1-4 under
+//! the store lock, it releases the lock, writes REF into a fresh directory under
+//! the scratch grant and runs the granted compiler there as a ForeignCommand:
+//! `test . --no-store --engine interpreter`. Only the interpreter route runs: the
+//! native route must create an executable and a child process, and the foreign
+//! profile denies fchmod and descendants. The compiler's output goes to stderr
+//! only. A pass retakes the lock, repeats steps 1-2 and appends through the store.
+mod history_store;
+mod objects;
+use history_store::{Fault, Store, NAME_LIMIT, EVENT_LIMIT};
+use objects::{Objects, Loaded, Revision, hex, parse_id, segment_ok, read_bounded,
+    BLOB_LIMIT, TREE_LIMIT, FILE_LIMIT, REQUEST_LIMIT, PATH_LIMIT, DEPTH_LIMIT, RECORD_LIMIT};
+use std::collections::BTreeMap;
+use std::foreign;
+
+/// The gate's absolute limit for one compiler run.
+const GATE_NANOSECONDS: usize = 600_000_000_000usize;
+/// Fresh checkout names tried before the gate gives up.
+const CHECKOUT_ATTEMPTS: usize = 8usize;
+
+enum Refusal { TooLarge(String), Path(Vec<u8>), Unsupported(Vec<u8>), Uncertain(String) }
+
+fn uncertain(errors: &mut Stderr, status: &mut ExitStatus, problem: &str) {
+    errors.write(format!("uncertain {problem}\n").as_bytes());
+    status.set_status(1u8);
+}
+fn reply(output: &mut Stdout, text: &str) { output.write(format!("{text}\n").as_bytes()); }
+/// One request line of at most `limit` bytes before its newline. None is invalid.
+fn read_line(input: &mut Stdin, limit: usize) -> Result<Option<Vec<u8>>, i64> {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let count = input.read(&mut chunk)?;
+        if count == 0usize { break; }
+        bytes.extend_from_slice(&chunk[..count]);
+        if bytes.len() > limit + 1usize { return Ok(None); }
+    }
+    if !bytes.is_empty() && bytes[bytes.len() - 1usize] == b'\n' { bytes.pop(); }
+    if bytes.len() > limit || bytes.contains(&b'\n') { return Ok(None); }
+    Ok(Some(bytes))
+}
+fn name(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.is_empty() || bytes.len() > NAME_LIMIT { return None; }
+    for byte in bytes {
+        let b = *byte;
+        let word = (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9');
+        if !word && b != b'.' && b != b'_' && b != b'-' { return None; }
+    }
+    Some(bytes.to_vec())
+}
+fn joined(prefix: &[u8], segment: &[u8]) -> Vec<u8> {
+    let mut path = prefix.to_vec();
+    if !path.is_empty() { path.push(b'/'); }
+    path.extend_from_slice(segment);
+    path
+}
+fn text(bytes: &[u8]) -> String {
+    let mut text = String::new();
+    for byte in bytes { text.push(*byte as char); }
+    text
+}
+
+// ---- put ----
+
+/// Every regular file beneath `directory`, keyed by path bytes.
+fn walk(directory: &mut ReadDirectory, prefix: &[u8], depth: usize,
+    files: &mut BTreeMap<Vec<u8>, Vec<u8>>, total: &mut usize) -> Result<(), Refusal> {
+    let names = match directory.list() {
+        Ok(names) => names,
+        Err(errno) => return Err(Refusal::Uncertain(format!("list tree: errno {errno}"))),
+    };
+    for entry in names {
+        let path = joined(prefix, &entry);
+        if !segment_ok(&entry) { return Err(Refusal::Path(path)); }
+        if path.len() > PATH_LIMIT { return Err(Refusal::TooLarge("path".to_string())); }
+        let entry_name = text(&entry);
+        match directory.open_directory(&entry_name) {
+            Ok(mut child) => {
+                if depth + 1usize >= DEPTH_LIMIT { return Err(Refusal::TooLarge("depth".to_string())); }
+                walk(&mut child, &path, depth + 1usize, files, total)?;
+                continue;
+            }
+            Err(20i64) => {}
+            Err(18i64) => return Err(Refusal::Unsupported(path)),
+            Err(errno) => return Err(Refusal::Uncertain(format!("open tree directory: errno {errno}"))),
+        }
+        let mut file = match directory.open(&entry_name) {
+            Ok(file) => file,
+            Err(22i64) | Err(18i64) => return Err(Refusal::Unsupported(path)),
+            Err(errno) => return Err(Refusal::Uncertain(format!("open tree file: errno {errno}"))),
+        };
+        let bytes = match read_bounded(&mut file, BLOB_LIMIT) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Err(Refusal::TooLarge("blob".to_string())),
+            Err(errno) => return Err(Refusal::Uncertain(format!("read tree file: errno {errno}"))),
+        };
+        if files.len() == FILE_LIMIT { return Err(Refusal::TooLarge("files".to_string())); }
+        *total += bytes.len();
+        if *total > TREE_LIMIT { return Err(Refusal::TooLarge("tree".to_string())); }
+        files.insert(path, bytes);
+    }
+    Ok(())
+}
+/// Request files are the regular files directly in `directory`, in the byte order
+/// of their names. Only their bytes enter the revision.
+fn authored(directory: &mut ReadDirectory, total: &mut usize) -> Result<Vec<Vec<u8>>, Refusal> {
+    let names = match directory.list() {
+        Ok(names) => names,
+        Err(errno) => return Err(Refusal::Uncertain(format!("list requests: errno {errno}"))),
+    };
+    if names.len() > REQUEST_LIMIT { return Err(Refusal::TooLarge("requests".to_string())); }
+    let mut ordered: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    for entry in names {
+        if !segment_ok(&entry) { return Err(Refusal::Path(entry)); }
+        let mut file = match directory.open(&text(&entry)) {
+            Ok(file) => file,
+            Err(22i64) | Err(18i64) => return Err(Refusal::Unsupported(entry)),
+            Err(errno) => return Err(Refusal::Uncertain(format!("open request: errno {errno}"))),
+        };
+        let bytes = match read_bounded(&mut file, BLOB_LIMIT) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Err(Refusal::TooLarge("blob".to_string())),
+            Err(errno) => return Err(Refusal::Uncertain(format!("read request: errno {errno}"))),
+        };
+        *total += bytes.len();
+        if *total > TREE_LIMIT { return Err(Refusal::TooLarge("tree".to_string())); }
+        ordered.insert(entry, bytes);
+    }
+    let mut requests = Vec::new();
+    for (_, bytes) in ordered.iter() { requests.push(bytes.clone()); }
+    Ok(requests)
+}
+/// `put`: store a tree and its requests as one revision.
+pub fn put(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: ExitStatus,
+    mut root: Directory, mut tree: ReadDirectory, mut requests: ReadDirectory) {
+    let line = match read_line(&mut input, 64usize) {
+        Ok(Some(line)) => line,
+        Ok(None) => return reply(&mut output, "invalid"),
+        Err(errno) => return uncertain(&mut errors, &mut status, &format!("read request: errno {errno}")),
+    };
+    let parent = if &line[..] == b"none" { None } else {
+        match parse_id(&line) {
+            Some(id) => Some(id),
+            None => return reply(&mut output, "invalid"),
+        }
+    };
+    let mut files: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    let mut total = 0usize;
+    let mut walked = walk(&mut tree, b"", 0usize, &mut files, &mut total);
+    let mut texts: Vec<Vec<u8>> = Vec::new();
+    if walked.is_ok() {
+        match authored(&mut requests, &mut total) {
+            Ok(found) => texts = found,
+            Err(refusal) => walked = Err(refusal),
+        }
+    }
+    match walked {
+        Ok(()) => {}
+        Err(Refusal::TooLarge(limit)) => return reply(&mut output, &format!("too-large {limit}")),
+        Err(Refusal::Path(path)) => {
+            errors.write(format!("invalid path: {}\n", text(&path)).as_bytes());
+            return reply(&mut output, "invalid-path");
+        }
+        Err(Refusal::Unsupported(path)) => {
+            errors.write(format!("not a regular file or directory: {}\n", text(&path)).as_bytes());
+            return reply(&mut output, "unsupported-entry");
+        }
+        Err(Refusal::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
+    }
+    // The parent must be complete before anything is written.
+    if let Some(id) = &parent {
+        let found = match Objects::find(&mut root) {
+            Ok(found) => found,
+            Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
+                return uncertain(&mut errors, &mut status, &reason),
+        };
+        let mut present = match found {
+            Some(present) => present,
+            None => {
+                errors.write(format!("incomplete: parent {} has no objects\n", hex(id)).as_bytes());
+                return reply(&mut output, "incomplete");
+            }
+        };
+        match present.load(id) {
+            Ok(_) => {}
+            Err(objects::Fault::Incomplete(reason)) => {
+                errors.write(format!("incomplete: {reason}\n").as_bytes());
+                return reply(&mut output, "incomplete");
+            }
+            Err(objects::Fault::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
+        }
+    }
+    let mut store = match Objects::create(&mut root) {
+        Ok(store) => store,
+        Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
+            return uncertain(&mut errors, &mut status, &reason),
+    };
+    let lock = match store.lock() {
+        Ok(lock) => lock,
+        Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
+            return uncertain(&mut errors, &mut status, &reason),
+    };
+    let mut revision = Revision { parents: Vec::new(), files: Vec::new(), requests: Vec::new() };
+    if let Some(id) = parent { revision.parents.push(id); }
+    let mut blobs: Vec<Vec<u8>> = Vec::new();
+    for (path, bytes) in files.iter() {
+        revision.files.push((path.clone(), std::sha256::digest(bytes)));
+        blobs.push(bytes.clone());
+    }
+    for bytes in texts {
+        revision.requests.push(std::sha256::digest(&bytes));
+        blobs.push(bytes);
+    }
+    let record = objects::encode(&revision);
+    blobs.push(record);
+    let mut id = [0u8; 32];
+    for index in 0usize..blobs.len() {
+        let limit = if index + 1usize == blobs.len() { RECORD_LIMIT } else { BLOB_LIMIT };
+        match store.store(&blobs[index], limit) {
+            Ok((stored, _)) => id = stored,
+            Err(objects::Fault::Incomplete(reason)) => {
+                errors.write(format!("incomplete: {reason}\n").as_bytes());
+                return reply(&mut output, "incomplete");
+            }
+            Err(objects::Fault::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
+        }
+    }
+    drop(lock);
+    reply(&mut output, &format!("revision {}", hex(&id)));
+}
+
+// ---- checkouts ----
+
+/// Write a loaded revision's files beneath `directory`, creating directories.
+fn write_tree(directory: &mut Directory, loaded: &Loaded) -> Result<(), String> {
+    for index in 0usize..loaded.revision.files.len() {
+        let path = &loaded.revision.files[index].0;
+        for at in 0usize..path.len() {
+            if path[at] != b'/' { continue; }
+            match directory.create_directory(&text(&path[..at])) {
+                Ok(()) | Err(17i64) => {}
+                Err(errno) => return Err(format!("create checkout directory: errno {errno}")),
+            }
+        }
+        let mut file = match directory.create_new(&text(path)) {
+            Ok(file) => file,
+            Err(errno) => return Err(format!("create checkout file: errno {errno}")),
+        };
+        if let Err(errno) = file.write_all(&loaded.contents[index]) {
+            return Err(format!("write checkout file: errno {errno}"));
+        }
+    }
+    Ok(())
+}
+/// Remove what write_tree created: files, then directories deepest first.
+fn remove_tree(directory: &mut Directory, loaded: &Loaded) -> Result<(), i64> {
+    let mut directories: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+    for (path, _) in &loaded.revision.files {
+        match directory.remove(&text(path)) {
+            Ok(()) | Err(2i64) => {}
+            Err(errno) => return Err(errno),
+        }
+        let mut depth = 0usize;
+        for at in 0usize..path.len() {
+            if path[at] == b'/' {
+                depth += 1usize;
+                directories.insert(path[..at].to_vec(), depth);
+            }
+        }
+    }
+    for level in 0usize..DEPTH_LIMIT {
+        let wanted = DEPTH_LIMIT - level;
+        for (path, depth) in directories.iter() {
+            if *depth != wanted { continue; }
+            match directory.remove_directory(&text(path)) {
+                Ok(()) | Err(2i64) => {}
+                Err(errno) => return Err(errno),
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---- get ----
+
+/// `get`: write one complete revision into an empty directory.
+pub fn get(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: ExitStatus,
+    mut root: ReadDirectory, mut target: Directory) {
+    let line = match read_line(&mut input, 64usize) {
+        Ok(Some(line)) => line,
+        Ok(None) => return reply(&mut output, "invalid"),
+        Err(errno) => return uncertain(&mut errors, &mut status, &format!("read request: errno {errno}")),
+    };
+    let id = match parse_id(&line) {
+        Some(id) => id,
+        None => return reply(&mut output, "invalid"),
+    };
+    let found = match Objects::find_readable(&mut root) {
+        Ok(found) => found,
+        Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
+            return uncertain(&mut errors, &mut status, &reason),
+    };
+    let mut present = match found {
+        Some(present) => present,
+        None => {
+            errors.write(b"incomplete: no objects\n");
+            return reply(&mut output, "incomplete");
+        }
+    };
+    // Every object is read and rehashed before the first write.
+    let loaded = match present.load(&id) {
+        Ok(loaded) => loaded,
+        Err(objects::Fault::Incomplete(reason)) => {
+            errors.write(format!("incomplete: {reason}\n").as_bytes());
+            return reply(&mut output, "incomplete");
+        }
+        Err(objects::Fault::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
+    };
+    match target.open_directory(".") {
+        Ok(mut view) => match view.list() {
+            Ok(names) => if !names.is_empty() { return reply(&mut output, "occupied"); },
+            Err(errno) => return uncertain(&mut errors, &mut status, &format!("list target: errno {errno}")),
+        },
+        Err(errno) => return uncertain(&mut errors, &mut status, &format!("open target: errno {errno}")),
+    }
+    if let Err(problem) = write_tree(&mut target, &loaded) {
+        return uncertain(&mut errors, &mut status, &problem);
+    }
+    reply(&mut output, &format!("files {}", loaded.revision.files.len()));
+}
+
+// ---- submit ----
+
+/// Steps 1 and 2: a known action or a moved tip answers without the gate.
+fn settle(store: &Store, action: &[u8], tip: &[u8; 32], reference: &[u8; 32], event: &[u8]) -> Option<String> {
+    let records = store.records();
+    if records.is_empty() { return Some("no-history".to_string()); }
+    // A known action answers from its own record, however far the tip has moved.
+    if let Some(index) = store.find(action) {
+        let record = &records[index];
+        if record.prev == *tip && record.reference == *reference && record.event == event.to_vec() {
+            return Some(format!("recorded {} {}", index, hex(&record.tip)));
+        }
+        return Some("action-conflict".to_string());
+    }
+    let last = records.len() - 1usize;
+    if records[last].tip != *tip {
+        return Some(format!("stale {} {} {}", last, hex(&records[last].tip), hex(&records[last].reference)));
+    }
+    None
+}
+fn open_store(root: Directory, output: &mut Stdout, errors: &mut Stderr, status: &mut ExitStatus) -> Option<Store> {
+    match Store::open(root) {
+        Ok(store) => Some(store),
+        Err(Fault::Damaged(reason)) => {
+            errors.write(format!("damaged: {reason}\n").as_bytes());
+            reply(output, "damaged");
+            None
+        }
+        Err(Fault::Uncertain(problem)) => {
+            uncertain(errors, status, &problem);
+            None
+        }
+    }
+}
+fn parse_submit(line: &[u8]) -> Option<(Vec<u8>, [u8; 32], [u8; 32], Vec<u8>)> {
+    let mut spaces = [0usize; 3];
+    let mut found = 0usize;
+    let mut at = 0usize;
+    while at < line.len() && found < 3usize {
+        if line[at] == b' ' {
+            spaces[found] = at;
+            found += 1usize;
+        }
+        at += 1usize;
+    }
+    if found != 3usize { return None; }
+    let action = name(&line[..spaces[0]])?;
+    let tip = parse_id(&line[spaces[0] + 1usize..spaces[1]])?;
+    let reference = parse_id(&line[spaces[1] + 1usize..spaces[2]])?;
+    let event = &line[spaces[2] + 1usize..];
+    if event.len() > EVENT_LIMIT { return None; }
+    Some((action, tip, reference, event.to_vec()))
+}
+enum Verdict { Pass, Fail(String) }
+/// Step 5: check REF out under a fresh name, run the compiler there, remove it.
+fn gate(loaded: &Loaded, scratch: &mut Directory, view: &mut ReadDirectory, compiler: &mut ForeignCommand,
+    sink: &mut NullDevice, entropy: &mut Entropy, errors: &mut Stderr) -> Result<Verdict, String> {
+    let mut checkout = String::new();
+    for attempt in 0usize..CHECKOUT_ATTEMPTS + 1usize {
+        if attempt == CHECKOUT_ATTEMPTS { return Err("no fresh checkout name".to_string()); }
+        let mut random = [0u8; 32];
+        if let Err(errno) = entropy.fill(&mut random[..8]) { return Err(format!("checkout name: errno {errno}")); }
+        let candidate = format!("gate-{}", &hex(&random)[..16]);
+        match scratch.create_directory(&candidate) {
+            Ok(()) => {
+                checkout = candidate;
+                break;
+            }
+            Err(17i64) => {}
+            Err(errno) => return Err(format!("create checkout: errno {errno}")),
+        }
+    }
+    let mut tree = match scratch.open_directory(&checkout) {
+        Ok(tree) => tree,
+        Err(errno) => return Err(format!("open checkout: errno {errno}")),
+    };
+    let written = write_tree(&mut tree, loaded);
+    let verdict = match written {
+        Err(problem) => Err(problem),
+        Ok(()) => match view.open_directory(&checkout) {
+            Err(errno) => Err(format!("open checkout view: errno {errno}")),
+            Ok(mut root) => {
+                let arguments = vec![b"test"[..].to_vec(), b"."[..].to_vec(), b"--no-store"[..].to_vec(),
+                    b"--engine"[..].to_vec(), b"interpreter"[..].to_vec()];
+                match foreign::run(compiler, &mut root, sink, &arguments, GATE_NANOSECONDS) {
+                    Err(errno) => Ok(Verdict::Fail(format!("compiler launch failed: errno {errno}"))),
+                    Ok(outcome) => {
+                        errors.write(&outcome.output);
+                        errors.write(&outcome.errors);
+                        if outcome.timed_out { Ok(Verdict::Fail("compiler timed out".to_string())) }
+                        else if let Some(signal) = outcome.signal { Ok(Verdict::Fail(format!("compiler signal {signal}"))) }
+                        else if outcome.exit_code == Some(0u8) { Ok(Verdict::Pass) }
+                        else { Ok(Verdict::Fail(format!("compiler exit {}", outcome.exit_code.unwrap_or(255u8)))) }
+                    }
+                }
+            }
+        },
+    };
+    // The checkout goes whatever the verdict. A leftover is reported, not fatal.
+    let removed = match remove_tree(&mut tree, loaded) {
+        Ok(()) => scratch.remove_directory(&checkout),
+        Err(errno) => Err(errno),
+    };
+    if let Err(errno) = removed {
+        errors.write(format!("gate checkout {checkout} not removed: errno {errno}\n").as_bytes());
+    }
+    verdict
+}
+/// `submit`: advance the history to a complete child revision whose own tree
+/// passes the gate.
+pub fn submit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: ExitStatus,
+    mut root: Directory, mut scratch: Directory, mut view: ReadDirectory, mut compiler: ForeignCommand,
+    mut sink: NullDevice, mut entropy: Entropy) {
+    let line = match read_line(&mut input, 3usize * 65usize + EVENT_LIMIT) {
+        Ok(Some(line)) => line,
+        Ok(None) => return reply(&mut output, "invalid"),
+        Err(errno) => return uncertain(&mut errors, &mut status, &format!("read request: errno {errno}")),
+    };
+    let (action, tip, reference, event) = match parse_submit(&line) {
+        Some(request) => request,
+        None => return reply(&mut output, "invalid"),
+    };
+    // A second handle on the root, for the store opened again after the gate.
+    let again = match root.open_directory(".") {
+        Ok(again) => again,
+        Err(errno) => return uncertain(&mut errors, &mut status, &format!("open history root: errno {errno}")),
+    };
+    let found = match Objects::find(&mut root) {
+        Ok(found) => found,
+        Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
+            return uncertain(&mut errors, &mut status, &reason),
+    };
+    let store = match open_store(root, &mut output, &mut errors, &mut status) {
+        Some(store) => store,
+        None => return,
+    };
+    if let Some(answer) = settle(&store, &action, &tip, &reference, &event) {
+        return reply(&mut output, &answer);
+    }
+    // Step 3: every object of REF is present and rehashes.
+    let mut present = match found {
+        Some(present) => present,
+        None => {
+            errors.write(b"incomplete: no objects\n");
+            return reply(&mut output, "incomplete");
+        }
+    };
+    let loaded = match present.load(&reference) {
+        Ok(loaded) => loaded,
+        Err(objects::Fault::Incomplete(reason)) => {
+            errors.write(format!("incomplete: {reason}\n").as_bytes());
+            return reply(&mut output, "incomplete");
+        }
+        Err(objects::Fault::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
+    };
+    // Step 4: REF's one parent is the REF at the current tip.
+    let current = {
+        let records = store.records();
+        records[records.len() - 1usize].reference
+    };
+    if loaded.revision.parents.len() != 1usize || loaded.revision.parents[0] != current {
+        return reply(&mut output, "not-a-child");
+    }
+    // Step 5 runs without the store lock.
+    drop(store);
+    match gate(&loaded, &mut scratch, &mut view, &mut compiler, &mut sink, &mut entropy, &mut errors) {
+        Ok(Verdict::Pass) => {}
+        Ok(Verdict::Fail(reason)) => {
+            errors.write(format!("gate failed: {reason}\n").as_bytes());
+            return reply(&mut output, "gate-failed");
+        }
+        Err(problem) => return uncertain(&mut errors, &mut status, &problem),
+    }
+    // Step 6: under the lock again, steps 1 and 2 decide whether to append.
+    let mut store = match open_store(again, &mut output, &mut errors, &mut status) {
+        Some(store) => store,
+        None => return,
+    };
+    if let Some(answer) = settle(&store, &action, &tip, &reference, &event) {
+        return reply(&mut output, &answer);
+    }
+    if let Err(Fault::Damaged(problem)) | Err(Fault::Uncertain(problem)) = store.append(reference, action, event) {
+        return uncertain(&mut errors, &mut status, &problem);
+    }
+    let records = store.records();
+    let last = records.len() - 1usize;
+    reply(&mut output, &format!("written {} {}", last, hex(&records[last].tip)));
+}
+
+// ---- verify ----
+
+/// `verify`: every REF is a complete revision and each is the child of the one
+/// before. Adds nothing; opening the store settles a crash-cut tail as in slice 1.
+pub fn verify(mut output: Stdout, mut errors: Stderr, mut status: ExitStatus, mut root: Directory) {
+    let found = match Objects::find(&mut root) {
+        Ok(found) => found,
+        Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
+            return uncertain(&mut errors, &mut status, &reason),
+    };
+    let store = match open_store(root, &mut output, &mut errors, &mut status) {
+        Some(store) => store,
+        None => return,
+    };
+    let records = store.records();
+    if records.is_empty() { return reply(&mut output, "no-history"); }
+    let mut present = match found {
+        Some(present) => present,
+        None => {
+            errors.write(b"incomplete: no objects\n");
+            return reply(&mut output, "incomplete 0");
+        }
+    };
+    for index in 0usize..records.len() {
+        let loaded = match present.load(&records[index].reference) {
+            Ok(loaded) => loaded,
+            Err(objects::Fault::Incomplete(reason)) => {
+                errors.write(format!("incomplete: record {index}: {reason}\n").as_bytes());
+                return reply(&mut output, &format!("incomplete {index}"));
+            }
+            Err(objects::Fault::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
+        };
+        if index != 0usize {
+            let parents = &loaded.revision.parents;
+            if parents.len() != 1usize || parents[0] != records[index - 1usize].reference {
+                return reply(&mut output, &format!("not-a-child {index}"));
+            }
+        }
+    }
+    reply(&mut output, &format!("verified {}", records.len() - 1usize));
+}

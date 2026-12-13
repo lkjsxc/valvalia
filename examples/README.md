@@ -546,9 +546,10 @@ or after `head`, without a reply. It runs the same requests on native and
 interpreter. It checks a stale rival, retries after each cut, known-action
 answers after the tip moves, zeros and a flipped byte past `head`, a flipped
 byte below `head` and two logs cut below `head`. Both
-transcripts and every resulting log must be identical. The slice has no
-revision objects, merge, network, authentication or witness. Each process
-loads the whole log.
+transcripts and every resulting log must be identical. REF is opaque here;
+[history revisions](#history-revisions-and-the-candidate-gate) make it a
+revision ID. The slice has no merge, network, authentication or witness. Each
+process loads the whole log.
 
 ### Storage faults
 
@@ -597,6 +598,64 @@ belongs to the caller. The script prints one PASS or FAIL line per case and remo
 every mount, dm and loop device and module it added on any exit. `--binary PATH` runs
 a prebuilt `main` on a host without the compiler. The dry run checks the stop points and
 the case logic. It does not show device behaviour.
+
+## History revisions and the candidate gate
+
+[`history/revision.vva`](history/revision.vva) turns a REF in that log into a
+revision ID, and admits a revision to the log only after a fresh test of its own
+tree passes. The log, `head` and the `init`, `advance` and `show` protocol are
+unchanged. Each entry reads one request line and writes at most one reply line:
+
+| Entry | Request | Replies |
+| --- | --- | --- |
+| `put` | `PARENT` or `none` | `revision ID`, `incomplete`, `too-large LIMIT`, `invalid-path` or `unsupported-entry` |
+| `get` | `ID` | `files N`, `incomplete` or `occupied` |
+| `submit` | `ACTION TIP REF EVENT` | `recorded N TIP_N`, `action-conflict`, `stale N TIP REF`, `incomplete`, `not-a-child`, `gate-failed` or `written N NEW_TIP` |
+| `verify` | none | `verified N`, `incomplete N` or `not-a-child N` |
+
+`objects/` under the history root holds blobs and revision records, each named
+by the SHA-256 of its bytes ([`objects.vva`](history/objects.vva)). A record
+lists its parent, its files as path and blob ID sorted by path bytes, and its
+authored requests as blob IDs in the byte order of their file names. The revision
+ID is the SHA-256 of the record, so two revisions that differ only in their
+requests have different IDs. The format has two parent slots for later merges;
+`put` writes at most one. An object is staged, synced, renamed without replacing
+and never changed. Every read rehashes it. A missing or changed object is
+`incomplete`, and nothing repairs or skips it.
+
+`put` reads a tree and a request directory through two read-only grants. Paths
+are relative, printable ASCII, with no empty, `.` or `..` segment. Symbolic links
+that stay inside a grant are read as what they point to, because a read-only
+grant cannot tell them apart; links that leave it and special files are
+`unsupported-entry`. The limits refuse by name: `blob` (16 MiB per file or
+request), `tree` (64 MiB per revision), `files` (4,096), `requests` (256),
+`path` (1,024 bytes) and `depth` (16 segments). `get` reads and rehashes every
+object before its first write, and refuses a non-empty directory.
+
+`submit` checks in this order: a known action (`recorded` or `action-conflict`),
+a moved tip (`stale`), REF's objects (`incomplete`), and whether REF's one parent
+is the REF at the current tip (`not-a-child`). It then releases the store lock,
+writes REF into a fresh directory under a scratch grant, and runs the granted
+compiler there as a `ForeignCommand`: `test . --no-store --engine interpreter`,
+within 600 seconds. Only the interpreter route runs, because the native route
+must make an executable and start a child, and the foreign profile denies both.
+A failure answers `gate-failed`. The compiler's output goes to stderr only and is
+in no log record, event or ID. The checkout is removed either way. A pass retakes
+the lock, repeats the first two checks and appends through the store. `verify`
+rechecks the whole log without adding anything.
+
+```sh
+sh tools/history-revision-test.sh --compiler target/velvalia
+```
+
+The test uses the program directories in
+[`tools/fixtures/history-revision`](../tools/fixtures/history-revision). R1 adds
+`refund` and a test that requires `refund(500) == 500`. A revision that clamps
+`norm` to 100 gets `gate-failed`, and one that clamps it to 1000 is written. Two
+children of the same tip are submitted at once in a copy of the state, and exactly
+one is written. The test also removes a blob, flips a byte in another, and checks
+`get` against the tree with `diff -r`. Replies, the log and object names must be
+identical on native and interpreter.
 
 ## Documentation-origin candidate
 

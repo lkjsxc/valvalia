@@ -58,6 +58,8 @@ Prove callable input regions. Both engines check lending `Fn` and `FnMut` origin
 
 ## Programs
 
+History revisions: `examples/history/revision.vva` admits a revision to the guarded history only after its own tree passes `velvalia test --engine interpreter` under ForeignCommand ([section](../examples/README.md#history-revisions-and-the-candidate-gate), suite `history-revision`).
+
 Authenticated `components`/`app` document: native/whole-interpreter output
 parity, in-ceiling method edit rechecks only components, predicate/authority
 changes reject stale authenticated imports.
