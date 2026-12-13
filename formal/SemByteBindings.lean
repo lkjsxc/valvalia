@@ -104,10 +104,10 @@ def tokenChar (c : Nat) : Bool :=
   (48 ≤ c && c ≤ 57) || (65 ≤ c && c ≤ 90) || (97 ≤ c && c ≤ 122) || c == 95
 
 def lexAux : List Nat → Tok → List Tok → Option (List Tok)
-  | [], cur, acc => if cur.isEmpty then none else some (acc ++ [cur.reverse])
+  | [], cur, acc => if cur.isEmpty then none else some (cur.reverse :: acc).reverse
   | c :: rest, cur, acc =>
     if c == 32 then
-      if cur.isEmpty then none else lexAux rest [] (acc ++ [cur.reverse])
+      if cur.isEmpty then none else lexAux rest [] (cur.reverse :: acc)
     else if tokenChar c then lexAux rest (c :: cur) acc
     else none
 

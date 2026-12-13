@@ -1,4 +1,4 @@
-import SemByteValidate
+import SemByteBindings
 
 /-! An untrusted plan proposer. Nothing here is trusted: `validateIR`
 re-derives the source census, symbolically executes the decoded bytes and
@@ -94,5 +94,26 @@ def propose (rows : List String) (functionId : Nat) (image : Image) : Option Pla
   let code ← decode image
   let st ← (sourceCuts f).foldlM (stepCut f image code) ⟨Sym.init image, [], [], []⟩
   some ⟨st.cuts, st.regions⟩
+
+/-- Propose a canonical packet for the expected selection and quoted
+artifacts. The binder and validator re-check everything it says. -/
+def proposePacket (expected : Selection) (quoted : QuotedArtifacts) : Option Packet := do
+  let f ← decodeFunction quoted.irRows expected.functionId
+  let fva := functionVA quoted
+  let bodyVA := fva + prologueLength
+  let bytes := quoted.functionBytes
+  let extent := prologueExtent bytes
+  let bodyLength := bytes.length - prologueLength
+  let image : Image := ⟨bytes.drop prologueLength, bodyVA, extent, quoted.trapAnchor, bodyLength - 5⟩
+  let plan ← propose quoted.irRows expected.functionId image
+  let span : ImageSpan := ⟨quoted.imageIdentity, quoted.rxFileOffset, quoted.rxVirtualBase,
+    quoted.rxFileLength, quoted.functionFileOffset, bytes.length, prologueLength, bodyLength,
+    quoted.trapAnchor, bodyLength - 5⟩
+  let sites := plan.guards.map fun g =>
+    (⟨g.site.pc, g.site.file, g.site.line, g.site.column, g.addPC - bodyVA, g.jnoPC - bodyVA,
+      g.coldPC - bodyVA, g.resume - bodyVA, g.trapJmpPC - bodyVA, g.dest⟩ : SiteRecord)
+  let cuts := (plan.cuts.zip (sourceCuts f)).map fun (c, q) =>
+    (⟨c.cutId, q.pc, c.position, c.locations⟩ : CutRecord)
+  some ⟨expected, span, extent, sites, cuts⟩
 
 end Vva.SemByte.Planner
