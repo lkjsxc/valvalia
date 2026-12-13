@@ -15,6 +15,7 @@ for topic in query edit compare; do
 done
 grep -Fxq 'put the complete JSON in request and omit --request from argv.' "$fixture/edit-help"
 grep -Fq 'contracts-unchanged preserves the checked requires and ensures graphs' "$fixture/edit-help"
+grep -Fq -- '--plan-only' "$fixture/edit-help"
 "$compiler" --help > "$fixture/global-help"
 for file in global-help query-help edit-help; do
     grep -Fq 'query --kind neighborhood --id math::increment' "$fixture/$file"
@@ -44,7 +45,7 @@ cp "$fixture/source/main.vva" "$fixture/before"
 "$compiler" edit "${common[@]}" --request "$fixture/request" --dry-run > "$fixture/preview"
 cmp "$fixture/before" "$fixture/source/main.vva"
 grep -Fxq 'Dry run checked the candidate. Source is unchanged.' "$fixture/preview"
-grep -Fxq 'To apply the edit, repeat the same command with the same inputs and omit --dry-run.' "$fixture/preview"
+grep -Fxq 'To apply the edit, repeat the same command without --dry-run or --plan-only.' "$fixture/preview"
 "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/edit"
 grep -q 'mode=apply$' "$fixture/edit"
 if grep -Fq 'Dry run checked' "$fixture/edit"; then

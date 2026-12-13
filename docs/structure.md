@@ -363,8 +363,8 @@ atomic refusal.
 
 ## One checked request
 
-After a successful dry run, repeat the same edit without `--dry-run` to check
-and publish it. Run the next check on the published source.
+After a successful dry run, remove `--dry-run` and any `--plan-only` flag to
+check and publish the same edit. Run the next check on the published source.
 
 ```sh
 velvalia edit src/main.vva --source-dir . --library-dir library \
@@ -500,7 +500,7 @@ behavior; successful type/ownership checking is not a claim of behavioral
 equivalence.
 
 After the `changed=` lines, `edit --dry-run` reports each added or changed
-item's direct reference targets in the candidate. Removed items have no
+item's recorded direct reference targets in the candidate. Removed items have no
 candidate row. For example, adding `extra` with the body `{ a::norm(5) }` yields
 
 ```text
@@ -510,17 +510,27 @@ candidate row. For example, adding `extra` with the body `{ a::norm(5) }` yields
 
 Rows and their JSON arrays of distinct identities are sorted by identity.
 Targets include qualifications and local bindings. Aliases name their resolved
-target. Generated references stay with the owner recorded by the catalog,
-which can be a macro expansion. `complete` covers only that owner's direct
-source references. `partial-unavailable` lists known targets and leaves other
-references unknown, even when the array is empty. Unresolved spellings add
-no target. A replacement can keep the identity `value@a::norm` while changing
-the result of a call, so compare the changed declarations too.
+target. Generated references stay with the recorded owner, which can be a
+macro expansion. A generic method call can identify the trait member even
+when different instances run different implementations.
 
-The implementation currently captures and checks a whole source program on both
-sides. Dry runs collect the candidate reference catalog even for body and item
-replacement and statement insertion. Applying these operations can use a
-smaller declaration catalog. Total cost still depends on program size.
+`complete` means the catalog recorded references for this owner and all its
+recorded direct sites have targets. An unresolved site or a lexical type
+parameter without a recorded binder target makes the owner
+`partial-unavailable`. For example, `fn id<T>(x: T) -> T { x }` lists the
+binding for `x` and leaves the references to `T` unknown. Unresolved spellings
+add no target. Neither label proves absence of dependencies. The rows exclude
+descendant owners, transitive effects and implicit or builtin selections with
+no source target. Unchanged callers can bind differently, and a replacement
+can keep `value@a::norm` while changing its result.
+
+Use `edit --dry-run --plan-only` when the file plan suffices. This omits the
+target rows and lets candidate checking use the smaller declaration catalog
+unless a macro capture rename needs full reference replay. Both modes check
+the complete candidate and retain the file digests, requirements, checked IR
+identities and transaction report. Reuse counts can differ. The flag requires
+`edit --dry-run`.
+
 Recorded signature dependents are conservative source relations, not yet a
 complete per-definition interface reuse boundary. Scale costs and the first
 resource refusal are in [the ladder](../bench/scale.md).

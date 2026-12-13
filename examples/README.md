@@ -680,9 +680,11 @@ The compiler's `edit` command takes an entry file, so replay currently
 requires `main.vva` at the root.
 
 ```sh
-velvalia edit main.vva --source-dir parent --request request.json --dry-run --no-store
+velvalia edit main.vva --source-dir parent --request request.json --dry-run --plan-only --no-store
 ```
 
+Replay uses the checked file plan and skips optional reference targets.
+A compiler that rejects `--plan-only` fails the request without a retry.
 A nonzero exit, signal or timeout gives `request-refused`. On success, both
 trees must have the same paths. For every changed file, `submit` builds a
 complete line from its quoted path and the two blob IDs. For example, the

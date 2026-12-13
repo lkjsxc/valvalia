@@ -185,6 +185,7 @@ done
 # The forward result is the proposed child. The reverse can differ.
 orders() {
     [ "$(grep -c '^transaction source-before=.* mode=dry-run$' "$work/err")" = 4 ] || fail 'expected four dry runs'
+    if grep -q ' level=source-claim reference-coverage=' "$work/err"; then fail 'unexpected preview targets during replay'; fi
     before=$(sha256sum "$work/left/main.vva" | cut -c1-64)
     after=$(sha256sum "$work/left-$1/main.vva" | cut -c1-64)
     grep -Fxq "\"parent/main.vva\" level=source-claim file before=$before after=$after" "$work/err" || fail 'missing forward result'

@@ -535,7 +535,7 @@ impl Gate {
                     let arguments = if replay {
                         vec![b"edit"[..].to_vec(), b"main.vva"[..].to_vec(), b"--source-dir"[..].to_vec(),
                             b"parent"[..].to_vec(), b"--request"[..].to_vec(), b"request.json"[..].to_vec(),
-                            b"--dry-run"[..].to_vec(), b"--no-store"[..].to_vec()]
+                            b"--dry-run"[..].to_vec(), b"--plan-only"[..].to_vec(), b"--no-store"[..].to_vec()]
                     } else {
                         vec![b"test"[..].to_vec(), b"."[..].to_vec(), b"--no-store"[..].to_vec(),
                             b"--engine"[..].to_vec(), b"interpreter"[..].to_vec()]

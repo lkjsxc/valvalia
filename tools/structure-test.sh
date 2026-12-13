@@ -50,11 +50,27 @@ macro_rules! via { () => { a::norm(5i64) }; }
 fn old() -> i64 { 6i64 }
 pub fn probe() -> i64 { 42i64 }
 SOURCE
+preview() {
+    "$compiler" edit main.vva --source-dir "$fixture/targets" --no-library --no-store --dry-run "$@"
+}
+check_plan() {
+    preview "$@" > "$fixture/plan"
+    preview "$@" --plan-only > "$fixture/only"
+    grep -v ' level=source-claim reference-coverage=' "$fixture/plan" > "$fixture/expected"
+    diff -u "$fixture/expected" "$fixture/only"
+}
 check_targets() {
-    "$compiler" edit main.vva --source-dir "$fixture/targets" --no-library --no-store \
-        --request "$fixture/request" --dry-run > "$fixture/plan"
+    check_plan --request "$fixture/request"
     grep ' level=source-claim reference-coverage=' "$fixture/plan" > "$fixture/rows"
     diff -u - "$fixture/rows"
+}
+refuse_preview() {
+    if preview --request "$fixture/request" > "$fixture/plan" 2> "$fixture/error"; then exit 1; fi
+    if preview --request "$fixture/request" --plan-only > "$fixture/only" 2> "$fixture/only-error"; then exit 1; fi
+    test ! -s "$fixture/plan"
+    test ! -s "$fixture/only"
+    grep -Fq "$1" "$fixture/error"
+    diff -u "$fixture/error" "$fixture/only-error"
 }
 for module in a b; do
     printf '{"version":1,"operations":[{"op":"add-item","id":"crate","source":"pub fn extra() -> i64 { %s::norm(5) }"}]}\n' "$module" > "$fixture/request"
@@ -81,6 +97,106 @@ check_targets <<'ROWS'
 "macro-invocation:0" level=source-claim reference-coverage=partial-unavailable targets=[]
 "value@probe" level=source-claim reference-coverage=complete targets=[]
 ROWS
+# Lexical type parameters shadow the imported nominal. The owner keeps
+# known edges even when the catalog lacks a target for its type parameter.
+cat > "$fixture/targets/main.vva" <<'SOURCE'
+mod other { pub struct T { pub n: i64 } }
+use other::T;
+struct Wrap<T> { inner: T }
+pub fn probe() -> i64 { 42i64 }
+SOURCE
+cat > "$fixture/request" <<'REQUEST'
+{"version":1,"operations":[
+  {"op":"add-item","id":"crate","source":"fn id<T>(x: T) -> T { x }"},
+  {"op":"add-item","id":"crate","source":"impl<T> Wrap<T> { fn pass(x: T) -> T { x } }"},
+  {"op":"add-item","id":"crate","source":"fn nominal(x: T) -> T { x }"}
+]}
+REQUEST
+check_targets <<'ROWS'
+"Wrap<T>::pass" level=source-claim reference-coverage=partial-unavailable targets=["Wrap<T>::pass::param:x"]
+"Wrap<T>::pass::param:x" level=source-claim reference-coverage=complete targets=[]
+"impl:Wrap<T>#722993f1856978d3" level=source-claim reference-coverage=partial-unavailable targets=["type@Wrap"]
+"impl:Wrap<T>#722993f1856978d3::generic:T" level=source-claim reference-coverage=complete targets=[]
+"value@id" level=source-claim reference-coverage=partial-unavailable targets=["value@id::param:x"]
+"value@id::generic:T" level=source-claim reference-coverage=complete targets=[]
+"value@id::param:x" level=source-claim reference-coverage=complete targets=[]
+"value@nominal" level=source-claim reference-coverage=complete targets=["type@other::T","value@nominal::param:x"]
+"value@nominal::param:x" level=source-claim reference-coverage=complete targets=[]
+ROWS
+# Two public hops and a glob lead to the same declaration. A method in
+# an idle or twice-instantiated generic denotes the trait's method.
+cat >> "$fixture/targets/main.vva" <<'SOURCE'
+mod base { pub fn real() -> i64 { 17i64 } }
+mod relay { pub use crate::base::real as first; }
+mod facade { pub use crate::relay::first as second; }
+use facade::*;
+fn facade() -> i64 { 21i64 }
+trait Score { fn score(&self) -> i64; }
+struct A {}
+struct B {}
+impl Score for A { fn score(&self) -> i64 { 1i64 } }
+impl Score for B { fn score(&self) -> i64 { 2i64 } }
+SOURCE
+cat > "$fixture/request" <<'REQUEST'
+{"version":1,"operations":[
+  {"op":"add-item","id":"crate","source":"fn via_glob() -> i64 { second() }"},
+  {"op":"add-item","id":"crate","source":"fn via_path() -> i64 { facade::second() + facade() }"},
+  {"op":"add-item","id":"crate","source":"fn rated<T: Score>(x: T) -> i64 { x.score() }"},
+  {"op":"add-item","id":"crate","source":"fn idle<T: Score>(x: T) -> i64 { x.score() }"},
+  {"op":"replace-body","id":"probe","source":"{ rated(A {}) + rated(B {}) }"}
+]}
+REQUEST
+check_targets <<'ROWS'
+"value@idle" level=source-claim reference-coverage=partial-unavailable targets=["Score::score","type@Score","value@idle::param:x"]
+"value@idle::generic:T" level=source-claim reference-coverage=complete targets=[]
+"value@idle::param:x" level=source-claim reference-coverage=complete targets=[]
+"value@probe" level=source-claim reference-coverage=complete targets=["type@A","type@B","value@rated"]
+"value@rated" level=source-claim reference-coverage=partial-unavailable targets=["Score::score","type@Score","value@rated::param:x"]
+"value@rated::generic:T" level=source-claim reference-coverage=complete targets=[]
+"value@rated::param:x" level=source-claim reference-coverage=complete targets=[]
+"value@via_glob" level=source-claim reference-coverage=complete targets=["value@base::real"]
+"value@via_path" level=source-claim reference-coverage=complete targets=["type@facade","value@base::real","value@facade"]
+ROWS
+cat > "$fixture/request" <<'REQUEST'
+{"version":1,"operations":[
+  {"op":"add-item","id":"crate","source":"fn rated<T: Score>(x: T) -> i64 { x.score() }"},
+  {"op":"replace-body","id":"probe","source":"{ rated(T { n: 2i64 }) }"}
+]}
+REQUEST
+refuse_preview 'E_TRAIT other::T does not implement Score'
+# A checked plan keeps verdicts and the final replay proof. Reject --plan-only
+# before opening a writer, even if the caller supplied an application key.
+if edit --plan-only --store-key "$fixture/key"; then exit 1; fi
+grep -Fq 'E_USAGE --plan-only requires edit --dry-run' "$fixture/error"
+cat > "$fixture/request" <<'REQUEST'
+{"version":1,"operations":[{"op":"replace-body","id":"probe","source":"{ 43i64 }"}],
+ "require":[{"id":"probe","predicate":"same-signature"}]}
+REQUEST
+check_plan --request "$fixture/request"
+grep -Fq 'predicate=same-signature verdict=PROVEN level=checked-ir' "$fixture/only"
+mkdir "$fixture/desired"
+sed 's/{ 42i64 }/{ 43i64 }/' "$fixture/targets/main.vva" > "$fixture/desired/main.vva"
+check_plan --against main.vva --against-source-dir "$fixture/desired"
+grep -Eq '^replay desired=([0-9a-f]{64}) candidate=\1 verified=true operations=1$' "$fixture/only"
+cat > "$fixture/request" <<'REQUEST'
+{"version":1,"operations":[{"op":"replace-item","id":"probe","source":"pub fn probe(n: i64) -> i64 { n }"}],
+ "require":[{"id":"probe","predicate":"same-signature"}]}
+REQUEST
+refuse_preview 'predicate=same-signature verdict=VIOLATED level=checked-ir'
+printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"probe","source":"{ missing() }"}]}' > "$fixture/request"
+refuse_preview E_EDIT_CHECK
+# Changing this captured identifier selects a different rule. Also exercise
+# the successful path, which needs a real after catalog to verify the capture.
+cat > "$fixture/targets/main.vva" <<'SOURCE'
+macro_rules! choose { (renamed) => { 42i64 }; ($value:ident) => { $value }; }
+pub fn probe(value: i64) -> i64 { choose!(value) }
+SOURCE
+cp "$fixture/targets/main.vva" "$fixture/capture"
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"value@probe::param:value","name":"other"}]}' > "$fixture/request"
+check_plan --request "$fixture/request"
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"value@probe::param:value","name":"renamed"}]}' > "$fixture/request"
+refuse_preview 'E_EDIT_REFERENCES capture rule or expansion topology changed'
+cmp "$fixture/capture" "$fixture/targets/main.vva"
 # Insertions select one complete authored statement in its real lexical block.
 cp "$fixture/source/main.vva" "$fixture/main-before-insert"
 cat > "$fixture/source/main.vva" <<'SOURCE'

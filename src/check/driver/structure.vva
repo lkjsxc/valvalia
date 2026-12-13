@@ -7,6 +7,7 @@ struct Request {
     options: Options,
     request: String,
     dry: bool,
+    plan_only: bool,
     recover: bool,
     against: String,
     against_source: Option<String>,
@@ -25,6 +26,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
     arguments.push(b"check"[..].to_vec());
     let mut request = String::new();
     let mut dry = false;
+    let mut plan_only = false;
     let mut recover = false;
     let mut against = String::new();
     let mut against_source = None;
@@ -41,6 +43,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
     while at < values.len() {
         let name = values[at].as_str();
         if name == "--dry-run" { dry = true; }
+        else if name == "--plan-only" { plan_only = true; }
         else if name == "--recover" { recover = true; }
         else if name == "--policy" { policy = true; }
         else if name == "--refactor" { policy = true; refactor = true; }
@@ -61,6 +64,9 @@ fn parse(values: &[String]) -> Result<Request, String> {
             }
         } else { arguments.push(values[at].as_bytes().to_vec()); }
         at += 1usize;
+    }
+    if plan_only && (values[0usize] != "edit" || !dry) {
+        return Err("E_USAGE --plan-only requires edit --dry-run".to_string());
     }
     if against_source.is_some() && against.is_empty() {
         return Err("E_USAGE --against-source-dir requires --against SOURCE".to_string());
@@ -86,7 +92,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
     options.command = "check".to_string();
     options.index = false;
     options.inline_limit = Some(0usize);
-    Ok(Request { options, request, dry, recover, against, against_source, against_library, limit, detail, format, units, against_units, policy, refactor, unit_builds })
+    Ok(Request { options, request, dry, plan_only, recover, against, against_source, against_library, limit, detail, format, units, against_units, policy, refactor, unit_builds })
 }
 fn normal(path: &str) -> String {
     if path.starts_with("./") { path[2usize..].to_string() } else { path.to_string() }
@@ -281,7 +287,7 @@ fn collect_targets(items: &mut BTreeMap<String, ItemReferences>, sites: &[semant
     }
 }
 
-fn source_delta(before: &semantic::Catalog, after: &semantic::Catalog, dry: bool) -> String {
+fn source_delta(before: &semantic::Catalog, after: &semantic::Catalog, report_targets: bool) -> String {
     let mut names: BTreeSet<String> = BTreeSet::new();
     for item in &before.items {
         if !matches!(item.kind.as_str(), "binding" | "call-site") { names.insert(item.identity.clone()); }
@@ -302,7 +308,7 @@ fn source_delta(before: &semantic::Catalog, after: &semantic::Catalog, dry: bool
         };
         if !delta.is_empty() {
             out.push_str(&format!("{} level=source-claim changed={}\n", semantic::quote(&name), delta));
-            if dry {
+            if report_targets {
                 if let Some(item) = right {
                     references.insert(name, ItemReferences {
                         complete: after.references_recorded && item.references_complete,
@@ -477,7 +483,9 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     uncached.store_directory = None;
     let mut after = Memo::new(world, &uncached);
     after.capture_catalog = true;
-    after.catalog_items_only = !request.dry && capture_targets.is_empty();
+    // Capture renames need full replay evidence even when the caller skips the rows.
+    let report_targets = request.dry && !request.plan_only;
+    after.catalog_items_only = !report_targets && capture_targets.is_empty();
     after.private_source_digest = before.private_source_digest;
     after.store = before.store.take();
     replace_snapshot(&before, &mut after, &draft)?;
@@ -509,12 +517,12 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     let mut report = String::new();
     if request.dry {
         report.push_str("Dry run checked the candidate. Source is unchanged.\n");
-        report.push_str("To apply the edit, repeat the same command with the same inputs and omit --dry-run.\n");
+        report.push_str("To apply the edit, repeat the same command without --dry-run or --plan-only.\n");
         report.push_str("Check the updated source after applying the edit.\n");
     }
     report.push_str(&structure_edit::report(&draft));
     report.push_str(&verdicts);
-    report.push_str(&source_delta(&old_catalog, &new_catalog, request.dry));
+    report.push_str(&source_delta(&old_catalog, &new_catalog, report_targets));
     report.push_str(&authority_delta(old.original().checked(), &old_catalog, new.original().checked(), &new_catalog));
     let total = new.original().program().functions.len();
     let counted = after.checked_reused + after.checked_local_reused;

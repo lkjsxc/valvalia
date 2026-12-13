@@ -1058,6 +1058,12 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                 }
                 if path.declaration.is_none() {
                     if family_parameter_reference(&mut result, &files, path, node.span) { continue; }
+                    // The resolver knows a lexical binder is in scope, but this
+                    // path has no recorded binder target. Keep any member edge
+                    // below without claiming coverage of the generic qualifier.
+                    if resolver.generic_path(path, node.span) {
+                        if let Some(index) = result.by_identity.get(&owner) { result.items[*index].references_complete = false; }
+                    }
                     if let Some(target) = self_associated_identity(program, &result, &self_traits, &owner, &path.name) {
                         add_reference(&mut result, &files, owner, target, node.span,
                             leaf_name(&path.name), "associated-type", true);
