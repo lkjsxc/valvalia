@@ -379,9 +379,9 @@ fn stored_holders(state: &State, place: &Place) -> Vec<Place> {
         }
     }
     let mut holders: Vec<Place> = Vec::new();
-    for holder in resolved.parents {
-        if state.loans.get(&holder).is_some() {
-            holders.push(holder);
+    for parent in resolved.parents {
+        if parent.definite && parent.retired.is_none() && state.loans.get(&parent.holder).is_some() {
+            holders.push(parent.holder);
         }
     }
     holders

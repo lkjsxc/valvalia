@@ -725,14 +725,20 @@ owner. A function cannot return while leaking an owned value. Custom destruction
 requires all fields it may inspect to remain initialized.
 
 Shared loans prohibit conflicting writes/moves; exclusive loans also prohibit
-conflicting reads and loans. Reborrows retain parent dependencies.
+conflicting reads and loans. A reborrow keeps each ancestor's original storage
+and access restrictions alive until its last descendant ends. Moving the
+descriptor transfers its ancestry. Dropping or overwriting it gives a later
+occupant of the same storage no permission through the old loan.
 Provenance tracks each reference leaf, its possible source bounds and its storage
 identity. A copied descriptor may outlive the carrier from which it was copied
 only while its actual referent and required parents remain valid.
 
 Branches intersect definite initialization and union possible initialization,
 moved fields and reference origins. A later operation must be valid for every
-possible incoming state. Conditional cleanup occurs where `drop-if` appears.
+possible incoming state. Only ancestry common to the incoming alternatives
+permits access through a parent. Any possible dependency still restricts
+changes to reference storage. See the [ancestry cases](../tests/conformance/loan_ancestry/).
+Conditional cleanup occurs where `drop-if` appears.
 A loop backedge must restore its entry initialization and loan state.
 No fixed-point iteration is required.
 

@@ -395,6 +395,78 @@ struct SourceBound {
     partitions: Vec<(usize, usize)>,
     exact: bool,
 }
+// A live edge follows its holder through moves. When that holder ends,
+// descendants retain the original footprint, including parts outside a
+// projected child. The ending instruction and leaf name the retired loan.
+// No such identity can reach the same instruction on a new iteration:
+// the backedge must restore the complete entry loan state.
+#[derive(Clone, PartialEq, Eq)]
+struct RetiredLoan {
+    instruction: usize,
+    sources: Vec<SourceBound>,
+    mutable: bool,
+}
+#[derive(Clone, PartialEq, Eq)]
+struct Parent {
+    holder: Place,
+    retired: Option<RetiredLoan>,
+    definite: bool,
+}
+impl Parent {
+    fn live(&self, holder: &Place) -> bool {
+        self.retired.is_none() && self.holder == *holder
+    }
+    fn same_loan(&self, other: &Parent) -> bool {
+        self.holder == other.holder && self.retired == other.retired
+    }
+}
+// Along one path any proven link grants access. Across alternatives only
+// common links do. Keep all possible links for storage and lifetime checks.
+fn inherit_parent(parents: &mut Vec<Parent>, parent: &Parent) {
+    for index in 0..parents.len() {
+        if parents[index].same_loan(parent) {
+            parents[index].definite |= parent.definite;
+            return;
+        }
+    }
+    parents.push(parent.clone());
+}
+fn join_parents(parents: &mut Vec<Parent>, other: &[Parent]) {
+    for index in 0..parents.len() {
+        let common = other.iter().any(|p| p.definite && p.same_loan(&parents[index]));
+        parents[index].definite &= common;
+    }
+    for parent in other {
+        if !parents.iter().any(|p| p.same_loan(parent)) {
+            let mut possible = parent.clone();
+            possible.definite = false;
+            parents.push(possible);
+        }
+    }
+}
+fn permits(parents: &[Parent], holder: &Place) -> bool {
+    parents.iter().any(|p| p.definite && p.live(holder))
+}
+fn retire_parent(parents: &mut [Parent], loan: &Loan, instruction: usize) {
+    for index in 0..parents.len() {
+        if parents[index].live(&loan.holder) {
+            parents[index].retired = Some(RetiredLoan {
+                instruction,
+                sources: loan.sources.clone(),
+                mutable: loan.mutable,
+            });
+        }
+    }
+}
+fn rebase_parents(parents: &mut [Parent], from: &Place, to: &Place) {
+    for index in 0..parents.len() {
+        if parents[index].retired.is_none() {
+            let holder = rebase(&parents[index].holder, from, to);
+            parents[index].holder = holder;
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Loan {
     // Diagnostic metadata is deliberately excluded from semantic equality.
@@ -402,7 +474,7 @@ struct Loan {
     holder: Place,
     sources: Vec<SourceBound>,
     mutable: bool,
-    parents: Vec<Place>,
+    parents: Vec<Parent>,
     effects: BTreeSet<scoped::EffectId>,
 }
 impl PartialEq for Loan {
@@ -420,6 +492,7 @@ impl Eq for Loan {}
 /// shared read independent of unrelated loans and of other shared references.
 #[derive(Clone, Default)]
 struct Loans {
+    instruction: usize,
     values: BTreeMap<Place, Loan>,
     holders: BTreeMap<usize, BTreeSet<Place>>,
     targets: BTreeMap<Root, BTreeSet<Place>>,
@@ -464,32 +537,47 @@ impl Loans {
         let holder = loan.holder.clone();
         self.remove(&holder);
         get_or_default(&mut self.holders, holder.local).insert(holder.clone());
-        for source in &loan.sources {
-            get_or_default(&mut self.targets, source.origin.root.clone()).insert(holder.clone());
-            if loan.mutable {
-                get_or_default(&mut self.mutable_targets, source.origin.root.clone())
-                    .insert(holder.clone());
-            }
-        }
+        self.index_sources(&holder, &loan.sources, loan.mutable);
         for parent in &loan.parents {
-            get_or_default(&mut self.parents, parent.local).insert(holder.clone());
+            if let Some(old) = &parent.retired {
+                self.index_sources(&holder, &old.sources, old.mutable);
+            } else {
+                get_or_default(&mut self.parents, parent.holder.local).insert(holder.clone());
+            }
         }
         for effect in &loan.effects {
             get_or_default(&mut self.effects, *effect).insert(holder.clone());
         }
         self.values.insert(holder, loan);
     }
-    fn remove(&mut self, holder: &Place) -> Option<Loan> {
-        let loan = self.values.remove(holder)?;
-        remove_index(&mut self.holders, &holder.local, holder);
-        for source in &loan.sources {
+    fn index_sources(&mut self, holder: &Place, sources: &[SourceBound], mutable: bool) {
+        for source in sources {
+            get_or_default(&mut self.targets, source.origin.root.clone()).insert(holder.clone());
+            if mutable {
+                get_or_default(&mut self.mutable_targets, source.origin.root.clone())
+                    .insert(holder.clone());
+            }
+        }
+    }
+    fn unindex_sources(&mut self, holder: &Place, sources: &[SourceBound], mutable: bool) {
+        for source in sources {
             remove_index(&mut self.targets, &source.origin.root, holder);
-            if loan.mutable {
+            if mutable {
                 remove_index(&mut self.mutable_targets, &source.origin.root, holder);
             }
         }
+    }
+    // Removing an index entry for editing or transfer does not end the loan.
+    fn remove(&mut self, holder: &Place) -> Option<Loan> {
+        let loan = self.values.remove(holder)?;
+        remove_index(&mut self.holders, &holder.local, holder);
+        self.unindex_sources(holder, &loan.sources, loan.mutable);
         for parent in &loan.parents {
-            remove_index(&mut self.parents, &parent.local, holder);
+            if let Some(old) = &parent.retired {
+                self.unindex_sources(holder, &old.sources, old.mutable);
+            } else {
+                remove_index(&mut self.parents, &parent.holder.local, holder);
+            }
         }
         for effect in &loan.effects {
             remove_index(&mut self.effects, effect, holder);
@@ -500,7 +588,12 @@ impl Loans {
         let holders = self.for_holder(place.local);
         for holder in holders {
             if within(&holder, place) {
-                self.remove(&holder);
+                let old = self.remove(&holder).unwrap();
+                for child in self.descendants(holder.local) {
+                    let mut loan = self.remove(&child).unwrap();
+                    retire_parent(&mut loan.parents, &old, self.instruction);
+                    self.push(loan);
+                }
             }
         }
     }
@@ -537,19 +630,19 @@ impl Loans {
         }
         result
     }
-    fn remap_parents(&mut self, from: &Place, to: &Place) {
+    fn descendants(&self, local: usize) -> Vec<Place> {
         let mut holders: Vec<Place> = Vec::new();
-        if let Some(parents) = self.parents.get(&from.local) {
+        if let Some(parents) = self.parents.get(&local) {
             for parent in parents {
                 holders.push(parent.clone());
             }
         }
-        for holder in holders {
+        holders
+    }
+    fn remap_parents(&mut self, from: &Place, to: &Place) {
+        for holder in self.descendants(from.local) {
             let mut loan = self.remove(&holder).unwrap();
-            for index in 0..loan.parents.len() {
-                let parent = rebase(&loan.parents[index], from, to);
-                loan.parents[index] = parent;
-            }
+            rebase_parents(&mut loan.parents, from, to);
             self.push(loan);
         }
     }
@@ -562,7 +655,7 @@ impl PartialEq for Loans {
 impl Eq for Loans {}
 struct ResolvedOrigin {
     sources: Vec<SourceBound>,
-    parents: Vec<Place>,
+    parents: Vec<Parent>,
     effects: BTreeSet<scoped::EffectId>,
     absent: bool,
 }
@@ -683,11 +776,6 @@ fn overlaps_sources(a: &[SourceBound], b: &[SourceBound]) -> bool {
     a.iter().any(|a| b.iter().any(|b| overlaps(&a.origin, &b.origin)
         && !disjoint_partitions(&a.partitions, &b.partitions)))
 }
-fn source_overlaps(sources: &[SourceBound], target: &Origin) -> bool {
-    sources
-        .iter()
-        .any(|source| overlaps(&source.origin, target))
-}
 fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
     let initial = SourceBound {
         partitions: Vec::new(),
@@ -696,7 +784,7 @@ fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
     };
     let mut pending = vec![(
         initial,
-        Vec::<Place>::new(),
+        Vec::<Parent>::new(),
         BTreeSet::<scoped::EffectId>::new(),
     )];
     let mut permissions = Vec::new();
@@ -715,7 +803,7 @@ fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
                         local,
                         projections: source.origin.projections[..index].to_vec(),
                     };
-                    if visited.contains(&holder) {
+                    if permits(&visited, &holder) {
                         continue;
                     }
                     if let Some(loan) = state.loans.get(&holder) {
@@ -731,16 +819,11 @@ fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
         }
         if let Some((index, Some(loan))) = found {
             let mut visited = visited;
-            visited.push(loan.holder.clone());
+            inherit_parent(&mut visited, &Parent {
+                holder: loan.holder.clone(), retired: None, definite: true,
+            });
             for parent in &loan.parents {
-                if !visited.contains(parent) {
-                    visited.push(parent.clone());
-                }
-            }
-            for parent in &visited {
-                if !parents.contains(parent) {
-                    parents.push(parent.clone());
-                }
+                inherit_parent(&mut visited, parent);
             }
             if state.absent_references.contains(&loan.holder) {
                 absent = true;
@@ -760,6 +843,11 @@ fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
         } else if found.is_some() {
             absent = true;
         } else {
+            if sources.is_empty() {
+                parents = visited;
+            } else {
+                join_parents(&mut parents, &visited);
+            }
             sources.push(source);
             permissions.push(effects);
         }
@@ -772,7 +860,7 @@ fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
         absent,
     }
 }
-fn origin(state: &State, place: &Place) -> (Vec<Origin>, Vec<Place>) {
+fn origin(state: &State, place: &Place) -> (Vec<Origin>, Vec<Parent>) {
     let resolved = resolve_origin(state, place);
     (source_origins(&resolved.sources), resolved.parents)
 }
@@ -1049,7 +1137,7 @@ fn common_origin(loans: &[Loan], line: usize) -> Result<Option<ResolvedOrigin>, 
         return Ok(None);
     }
     let mut sources = Vec::new();
-    let mut parents = Vec::new();
+    let mut parents = loans[0].parents.clone();
     let mut effects = loans[0].effects.clone();
     for loan in loans {
         effects = scoped::intersect_permissions(&effects, &loan.effects);
@@ -1062,11 +1150,7 @@ fn common_origin(loans: &[Loan], line: usize) -> Result<Option<ResolvedOrigin>, 
             return Err(error(line, "E_BORROW", "static storage is immutable"));
         }
         sources.extend_from_slice(&loan.sources);
-        for parent in &loan.parents {
-            if !parents.contains(parent) {
-                parents.push(parent.clone());
-            }
-        }
+        join_parents(&mut parents, &loan.parents);
     }
     normalize_sources(&mut sources);
     Ok(Some(ResolvedOrigin {
@@ -1256,11 +1340,13 @@ fn mapped_call_provenance(
             }
             let effects = state.effects.selection_permissions(&selected);
             for loan in selected {
+                if sources.is_empty() {
+                    parents = loan.parents;
+                } else {
+                    join_parents(&mut parents, &loan.parents);
+                }
                 for source in loan.sources {
                     sources.push(source);
-                }
-                for parent in loan.parents {
-                    parents.push(parent);
                 }
                 for site in loan.created {
                     created.push(site);
@@ -1273,8 +1359,6 @@ fn mapped_call_provenance(
                     }
                 }
                 normalize_sources(&mut sources);
-                parents.sort();
-                dedup_adjacent(&mut parents);
                 if !exact {
                     created = site_history(state.site);
                 }
@@ -1394,10 +1478,7 @@ fn remap_parents(state: &mut State, from: &Place, to: &Place) {
 }
 fn remap_carried(loans: &mut [Loan], from: &Place, to: &Place) {
     for index in 0..loans.len() {
-        for parent in 0..loans[index].parents.len() {
-            let next = rebase(&loans[index].parents[parent], from, to);
-            loans[index].parents[parent] = next;
-        }
+        rebase_parents(&mut loans[index].parents, from, to);
     }
 }
 pub(crate) fn place_writable(types: &[Type], function: &Function, place: &Place) -> bool {
@@ -1481,6 +1562,21 @@ fn loan_active(state: &State, loan: &Loan) -> bool {
             )
     })
 }
+fn conflicts(loan: &Loan, parents: &[Parent], sources: &[SourceBound], write: bool) -> bool {
+    if (write || loan.mutable) && overlaps_sources(&loan.sources, sources) {
+        return true;
+    }
+    for parent in &loan.parents {
+        if let Some(old) = &parent.retired {
+            if (write || old.mutable) && overlaps_sources(&old.sources, sources)
+                && !parents.iter().any(|p| p.definite && p.same_loan(parent))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
 fn loan_use(
     state: &State,
     types: &[Type],
@@ -1513,12 +1609,12 @@ fn loan_use(
         let other = state.loans.get(&holder).unwrap();
         if !loan_active(state, other)
             || other.holder == loan.holder
-            || loan.parents.contains(&other.holder)
+            || permits(&loan.parents, &other.holder)
             || exclusive_variants(&loan.holder, &other.holder)
         {
             continue;
         }
-        if (mutable || other.mutable) && overlaps_sources(&loan.sources, &other.sources) {
+        if conflicts(other, &loan.parents, &loan.sources, mutable) {
             return Err(error(
                 line,
                 "E_BORROW",
@@ -1657,18 +1753,17 @@ fn access(
         }
     }
     for parent in &parents {
-        for holder in state.loans.for_target(&Root::Local(parent.local), !write) {
+        if parent.retired.is_some() { continue; }
+        for holder in state.loans.for_target(&Root::Local(parent.holder.local), !write) {
             candidates.insert(holder);
         }
     }
     for holder in candidates {
         let loan = state.loans.get(&holder).unwrap();
-        if !loan_active(state, loan) || loan.holder == *place || parents.contains(&loan.holder) {
+        if !loan_active(state, loan) || loan.holder == *place || permits(&parents, &loan.holder) {
             continue;
         }
-        if (write || loan.mutable)
-            && overlaps_sources(&loan.sources, &resolved.sources)
-        {
+        if conflicts(loan, &parents, &resolved.sources, write) {
             return Err(error(
                 line,
                 "E_BORROW",
@@ -1680,7 +1775,11 @@ fn access(
             ));
         }
         for parent in &parents {
-            if (write || loan.mutable) && source_overlaps(&loan.sources, &holder_origin(parent)) {
+            if parent.retired.is_some() { continue; }
+            let storage = SourceBound {
+                origin: holder_origin(&parent.holder), partitions: Vec::new(), exact: true,
+            };
+            if conflicts(loan, &parents, &[storage], write) {
                 return Err(error(
                     line,
                     "E_BORROW",
@@ -1694,9 +1793,10 @@ fn access(
         }
         if write && view_owner && !within(&loan.holder, place) {
             for parent in &loan.parents {
+                if parent.retired.is_some() { continue; }
                 if targets
                     .iter()
-                    .any(|target| overlaps(&holder_origin(parent), target))
+                    .any(|target| overlaps(&holder_origin(&parent.holder), target))
                 {
                     return Err(error(
                         line,
@@ -1909,9 +2009,7 @@ fn merge(mut a: State, b: State, linear: bool) -> State {
             scoped::join_permissions(&a.effects, &b.effects, a.loans.get(&loan.holder), loan);
         joined.sources.extend_from_slice(&loan.sources);
         normalize_sources(&mut joined.sources);
-        joined.parents.extend_from_slice(&loan.parents);
-        joined.parents.sort();
-        dedup_adjacent(&mut joined.parents);
+        join_parents(&mut joined.parents, &loan.parents);
         joined.created.extend_from_slice(&loan.created);
         joined.created.sort();
         dedup_adjacent(&mut joined.created);
@@ -3133,6 +3231,7 @@ fn check_function_body(
         let line = instruction.line;
         *site = Some((line, instruction.column, instruction.file.unwrap_or(function.file)));
         state.site = Some((line, instruction.column));
+        state.loans.instruction = instruction_index;
         check_shape(program, facts, function, instruction_index, &state)?;
         if state.reachable {
             if let Some(pass) = locals.as_mut() {
@@ -3415,6 +3514,12 @@ fn check_function_body(
                 let empty_vector = state.empty_vectors.contains(&Origin::local(*src));
                 let pop_owner = state.pop_results.get(src).cloned();
                 let destination = resolved.storage(place);
+                // Retire the old destination before copying the incoming
+                // provenance or transferring any links onto its storage.
+                if resolved.exact() && matches!(targets[0].root, Root::Local(_))
+                    && destination != source {
+                    remove_provenance(&mut state, &destination);
+                }
                 let mut carried =
                     carried_provenance(&state, types, function, &source, &destination, line)?;
                 for target in &targets {
@@ -3437,7 +3542,6 @@ fn check_function_body(
                         && is_prefix(&place.projections, &moved.projections))
                 });
                 if resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
-                    remove_provenance(&mut state, &destination);
                     install_provenance(&mut state, carried);
                     validate_stored_view(&state, &targets[0], line)?;
                 }
@@ -3855,7 +3959,9 @@ fn check_function_body(
                     separation::fresh_site(&state, instruction_index, line)?;
                     call_borrows(&mut state, types, function, args, line)?;
                     let place = Place { local: args[0], projections: vec![Projection::Deref] };
-                    let resolved = resolve_origin(&state, &place);
+                    let mut resolved = resolve_origin(&state, &place);
+                    let input = state.loans.get(&Place::local(args[0])).unwrap();
+                    retire_parent(&mut resolved.parents, input, instruction_index);
                     for arg in args { consume(&mut state, types, function, *arg, line)?; }
                     put(&mut state, *dst, line)?;
                     for side in 0..2usize {
@@ -3930,13 +4036,17 @@ fn check_function_body(
                     if let Some((source, mut value, tag)) = incoming {
                         remap_parents(&mut state, &stored, &destination);
                         remap_carried(&mut returned.loans, &stored, &destination);
+                        remap_carried(&mut value.loans, &stored, &destination);
+                        if resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
+                            remove_provenance(&mut state, &stored);
+                        }
                         remap_parents(&mut state, &source, &stored);
                         remap_carried(&mut value.loans, &source, &stored);
+                        remap_carried(&mut returned.loans, &source, &stored);
                         for arg in args {
                             consume(&mut state, types, function, *arg, line)?;
                         }
                         if resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
-                            remove_provenance(&mut state, &stored);
                             install_provenance(&mut state, value);
                             validate_stored_view(&state, &targets[0], line)?;
                         }
