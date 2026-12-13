@@ -229,7 +229,11 @@ if [ -n "${VELVALIA_COMPILER:-}" ]; then
         node "$fixtures/locate-local.mjs" "$name" "$id" "$fresh/$entry.elf" >> "$fresh/captures.txt" ||
             refuse "local locator failed for $entry"
     done
-    grep -v '^#' "$fixtures/captures.txt" | cmp -s - "$fresh/captures.txt" || refuse "checked-in captures differ from a fresh build"
+    # The whole-ELF digest (field 10) embeds the build's source path, so it is
+    # masked; function bytes, offsets, addresses and function digests must match.
+    mask() { awk '$1 == "capture" { $10 = "-" } { print }'; }
+    grep -v '^#' "$fixtures/captures.txt" | mask > "$fresh/expected.txt"
+    mask < "$fresh/captures.txt" | cmp -s "$fresh/expected.txt" - || refuse "checked-in captures differ from a fresh build"
 fi
 
 step "quoting fixtures"

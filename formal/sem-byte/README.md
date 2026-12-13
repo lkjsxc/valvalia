@@ -10,6 +10,7 @@ frame and register state. The proofs rely only on `propext` and
 LEAN=/absolute/path/to/lean-4.19.0/bin/lean sh formal/check-sem-byte.sh
 # optional freshness check of the checked-in fixtures:
 LEAN=... VELVALIA_COMPILER=target/velvalia sh formal/check-sem-byte.sh
+# (the freshness check masks the whole-ELF digest, which embeds the build path)
 # shared auditor regressions alone:
 sh formal/check-axiom-audit-regressions.sh
 ```
