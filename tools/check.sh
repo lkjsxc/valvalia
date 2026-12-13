@@ -11,7 +11,7 @@ fi
 # Scale the outer wall-clock watchdogs for slow hosts. The test programs
 # and the mutator keep their own nontermination checks.
 declare -a check_timeout=()
-for check_seconds in 270 300 600 900 1200 1500 1800; do
+for check_seconds in 270 300 600 900 1200 1500 1800 2700; do
     check_timeout[$check_seconds]="$((check_seconds * check_watchdog_scale))s"
 done
 if [[ "$check_jobs" != 4 ]]; then
