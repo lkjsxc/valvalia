@@ -9,6 +9,7 @@
 //!                                        | unsupported-requests | request-refused
 //!                                        | not-a-replay | gate-unavailable | gate-failed
 //!                                        | written N NEW_TIP
+//!   join     ACTION TIP REF STALE EVENT -> as submit, also not-siblings | join-held
 //!   verify   (no input)               -> verified N | incomplete N | not-a-child N
 //!
 //! `no-history`, `damaged` and `invalid` answer any request they apply to. A failed
@@ -552,20 +553,109 @@ impl Gate {
         verdict
     }
 }
+enum Failure { Refused(String), Uncertain(String) }
+
+fn load_revision(objects: &mut Objects, id: &[u8; 32], errors: &mut Stderr) -> Result<Loaded, Failure> {
+    match objects.load(id) {
+        Ok(loaded) => Ok(loaded),
+        Err(objects::Fault::Incomplete(reason)) => {
+            errors.write(format!("incomplete: {reason}\n").as_bytes());
+            Err(Failure::Refused("incomplete".to_string()))
+        }
+        Err(objects::Fault::Uncertain(problem)) => Err(Failure::Uncertain(problem)),
+    }
+}
+
+impl Gate {
+    fn require(&mut self, tree: &Loaded, request: Option<&[u8]>, errors: &mut Stderr) -> Result<Vec<u8>, Failure> {
+        match self.run(tree, request, errors) {
+            Ok(Verdict::Pass(plan)) => Ok(plan),
+            Ok(Verdict::Refused(answer)) => Err(Failure::Refused(answer)),
+            Err(problem) => Err(Failure::Uncertain(problem)),
+        }
+    }
+    fn replay(&mut self, from: &Loaded, request: &[u8], to: &Loaded, mismatch: &str,
+        errors: &mut Stderr) -> Result<(), Failure> {
+        let plan = self.require(from, Some(request), errors)?;
+        if !matches_plan(&from.revision, &to.revision, &plan) {
+            return Err(Failure::Refused(mismatch.to_string()));
+        }
+        Ok(())
+    }
+    /// A single proposed child is a witness for both orders. Each original
+    /// request must first account for its own sibling from the logged base.
+    fn check_requests(&mut self, objects: &mut Objects, current: &[u8; 32], previous: Option<[u8; 32]>,
+        stale: Option<[u8; 32]>, child: &Loaded, errors: &mut Stderr) -> Result<(), Failure> {
+        if child.requests.is_empty() && stale.is_none() { return Ok(()); }
+        if child.requests.len() != 1usize { return Err(Failure::Refused("unsupported-requests".to_string())); }
+        let parent = load_revision(objects, current, errors)?;
+        let request = child.requests[0].as_slice();
+        if let Some(id) = stale {
+            let base_id = match previous {
+                Some(base_id) => base_id,
+                None => return Err(Failure::Refused("not-siblings".to_string())),
+            };
+            let other = load_revision(objects, &id, errors)?;
+            if id == *current || parent.revision.parents.len() != 1usize || parent.revision.parents[0] != base_id
+                || other.revision.parents.len() != 1usize || other.revision.parents[0] != base_id {
+                return Err(Failure::Refused("not-siblings".to_string()));
+            }
+            if parent.requests.len() != 1usize || other.requests.len() != 1usize {
+                return Err(Failure::Refused("unsupported-requests".to_string()));
+            }
+            if request != other.requests[0].as_slice() { return Err(Failure::Refused("not-a-replay".to_string())); }
+            let base = load_revision(objects, &base_id, errors)?;
+            let original = parent.requests[0].as_slice();
+            self.replay(&base, original, &parent, "not-a-replay", errors)?;
+            self.replay(&base, request, &other, "not-a-replay", errors)?;
+            self.replay(&parent, request, child, "not-a-replay", errors)?;
+            // The stale request is valid on the tip. A refused reverse
+            // edit holds the pair. A failed launch still means unavailable.
+            return match self.replay(&other, original, child, "join-held", errors) {
+                Err(Failure::Refused(answer)) if answer == "request-refused" =>
+                    Err(Failure::Refused("join-held".to_string())),
+                result => result,
+            };
+        }
+        self.replay(&parent, request, child, "not-a-replay", errors)
+    }
+}
+
 /// `submit`: advance the history to a complete child revision whose own tree
 /// passes the gate.
-pub fn submit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: ExitStatus,
-    mut root: Directory, scratch: Directory, view: ReadDirectory, compiler: ForeignCommand,
+pub fn submit(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus,
+    root: Directory, scratch: Directory, view: ReadDirectory, compiler: ForeignCommand,
     sink: NullDevice, entropy: Entropy) {
+    admit(input, output, errors, status, root, Gate { scratch, view, compiler, sink, entropy }, false);
+}
+/// `join`: admit a child of the current revision only if two sibling edits commute.
+pub fn join(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus,
+    root: Directory, scratch: Directory, view: ReadDirectory, compiler: ForeignCommand,
+    sink: NullDevice, entropy: Entropy) {
+    admit(input, output, errors, status, root, Gate { scratch, view, compiler, sink, entropy }, true);
+}
+fn admit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: ExitStatus,
+    mut root: Directory, mut gate: Gate, joining: bool) {
     let line = match read_line(&mut input, 3usize * 65usize + EVENT_LIMIT) {
         Ok(Some(line)) => line,
         Ok(None) => return reply(&mut output, "invalid"),
         Err(errno) => return uncertain(&mut errors, &mut status, &format!("read request: errno {errno}")),
     };
-    let (action, tip, reference, event) = match parse_submit(&line) {
+    let (action, tip, reference, mut event) = match parse_submit(&line) {
         Some(request) => request,
         None => return reply(&mut output, "invalid"),
     };
+    // Bind the stale ID into action retries. A line request to submit or
+    // advance cannot contain LF, so neither can claim a join's record.
+    let stale = if joining {
+        if event.len() < 65usize || event[64] != b' ' { return reply(&mut output, "invalid"); }
+        let id = match parse_id(&event[..64]) {
+            Some(id) => id,
+            None => return reply(&mut output, "invalid"),
+        };
+        event[64] = b'\n';
+        Some(id)
+    } else { None };
     // A second handle on the root, for the store opened again after the gate.
     let again = match root.open_directory(".") {
         Ok(again) => again,
@@ -591,49 +681,32 @@ pub fn submit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut stat
             return reply(&mut output, "incomplete");
         }
     };
-    let loaded = match present.load(&reference) {
+    let loaded = match load_revision(&mut present, &reference, &mut errors) {
         Ok(loaded) => loaded,
-        Err(objects::Fault::Incomplete(reason)) => {
-            errors.write(format!("incomplete: {reason}\n").as_bytes());
-            return reply(&mut output, "incomplete");
-        }
-        Err(objects::Fault::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
+        Err(Failure::Refused(answer)) => return reply(&mut output, &answer),
+        Err(Failure::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
     };
     // Step 4: REF's one parent is the REF at the current tip.
-    let current = {
+    let (current, previous) = {
         let records = store.records();
-        records[records.len() - 1usize].reference
+        let last = records.len() - 1usize;
+        let previous = if last > 0usize { Some(records[last - 1usize].reference) } else { None };
+        (records[last].reference, previous)
     };
     if loaded.revision.parents.len() != 1usize || loaded.revision.parents[0] != current {
         return reply(&mut output, "not-a-child");
     }
     // Step 5 runs without the store lock.
     drop(store);
-    if loaded.requests.len() > 1usize { return reply(&mut output, "unsupported-requests"); }
-    let mut gate = Gate { scratch, view, compiler, sink, entropy };
-    if let Some(request) = loaded.requests.first() {
-        let parent = match present.load(&current) {
-            Ok(parent) => parent,
-            Err(objects::Fault::Incomplete(reason)) => {
-                errors.write(format!("incomplete: {reason}\n").as_bytes());
-                return reply(&mut output, "incomplete");
-            }
-            Err(objects::Fault::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
-        };
-        match gate.run(&parent, Some(request.as_slice()), &mut errors) {
-            Ok(Verdict::Pass(plan)) => {
-                if !matches_plan(&parent.revision, &loaded.revision, &plan) {
-                    return reply(&mut output, "not-a-replay");
-                }
-            }
-            Ok(Verdict::Refused(answer)) => return reply(&mut output, &answer),
-            Err(problem) => return uncertain(&mut errors, &mut status, &problem),
-        }
+    match gate.check_requests(&mut present, &current, previous, stale, &loaded, &mut errors) {
+        Ok(()) => {}
+        Err(Failure::Refused(answer)) => return reply(&mut output, &answer),
+        Err(Failure::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
     }
-    match gate.run(&loaded, None, &mut errors) {
-        Ok(Verdict::Pass(_)) => {}
-        Ok(Verdict::Refused(answer)) => return reply(&mut output, &answer),
-        Err(problem) => return uncertain(&mut errors, &mut status, &problem),
+    match gate.require(&loaded, None, &mut errors) {
+        Ok(_) => {}
+        Err(Failure::Refused(answer)) => return reply(&mut output, &answer),
+        Err(Failure::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
     }
     // Step 6: under the lock again, steps 1 and 2 decide whether to append.
     let mut store = match open_store(again, &mut output, &mut errors, &mut status) {

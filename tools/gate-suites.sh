@@ -155,7 +155,7 @@ gate_parallel_suites() {
     parallel_step 2 journal timeout --kill-after=10s "${check_timeout[600]}" sh tools/http-journal-cases.sh --compiler "$check_binary"
     parallel_step 1 history timeout --kill-after=10s "${check_timeout[600]}" sh tools/history-test.sh --compiler "$check_binary"
     parallel_step 1 history-revision timeout --kill-after=10s "${check_timeout[900]}" sh tools/history-revision-test.sh --compiler "$check_binary"
-    parallel_step 1 history-request timeout --kill-after=10s "${check_timeout[900]}" sh tools/history-request-test.sh --compiler "$check_binary"
+    parallel_step 1 history-request timeout --kill-after=10s "${check_timeout[1800]}" sh tools/history-request-test.sh --compiler "$check_binary"
     parallel_step 2 stop timeout --kill-after=10s "${check_timeout[600]}" sh tools/http-stop.sh --compiler "$check_binary"
     parallel_step 2 stop-interpreter timeout --kill-after=10s "${check_timeout[600]}" sh tools/http-stop.sh --compiler "$check_binary" --engine interpreter
     parallel_step 2 site timeout --kill-after=10s "${check_timeout[600]}" sh tools/http-site-test.sh --compiler "$check_binary" --offline

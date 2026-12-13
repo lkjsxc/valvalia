@@ -611,6 +611,7 @@ unchanged. Each entry reads one request line and writes at most one reply line:
 | `put` | `PARENT` or `none` | `revision ID`, `incomplete`, `too-large LIMIT`, `invalid-path` or `unsupported-entry` |
 | `get` | `ID` | `files N`, `incomplete` or `occupied` |
 | `submit` | `ACTION TIP REF EVENT` | `recorded N TIP_N`, `action-conflict`, `stale N TIP REF`, `incomplete`, `not-a-child`, `unsupported-requests`, `request-refused`, `not-a-replay`, `gate-unavailable`, `gate-failed` or `written N NEW_TIP` |
+| [`join`](history/join.md) | `ACTION TIP REF STALE EVENT` | As for `submit`, plus `not-siblings` and `join-held` |
 | `verify` | none | `verified N`, `incomplete N` or `not-a-child N` |
 
 `objects/` under the history root holds blobs and revision records, each named
@@ -640,8 +641,13 @@ straight to the tests. A [checked revision](#replaying-a-checked-revision)
 must first reproduce its tree. Two or more requests get `unsupported-requests`
 before the compiler runs.
 
+`join` is an explicit request to replay two sibling edits in both orders.
+It appends just the proposed child of the tip when both orders produce that
+tree and its tests pass. Review the tip first. Even when both orders agree,
+[an added caller can change from 6 to 15](history/join.md#what-the-check-can-miss).
+
 Each compiler run uses a fresh checkout under the scratch grant, a confined
-`ForeignCommand` and a 600-second deadline. A launch error in either run gives
+`ForeignCommand` and a 600-second deadline. A launch error in any run gives
 `gate-unavailable`. Compiler output goes only to stderr. The checkout is
 removed after each run. The test command is
 `velvalia test . --no-store --engine interpreter` on REF's own tree.
