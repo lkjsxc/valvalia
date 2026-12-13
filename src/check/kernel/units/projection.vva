@@ -1,9 +1,9 @@
 //! Public boundaries exclude private locals, types and bodies. Sorting by
 //! normalized semantic names keeps arena insertion order out of interface IDs.
-use super::{Interface, Layout};
-use crate::ir;
+use super::{BoundDependencyInput, ForeignFacts, Interface, Layout, ProjectedBody, ProjectedSlot, UnitBindings};
+use crate::{ir, ir_binary, sha256};
 use crate::diagnostic::Diagnostic;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn select(index: usize, selected: &mut [bool], pending: &mut Vec<usize>) -> Result<(), Diagnostic> {
     if index >= selected.len() { return Err(super::problem("unit export index is out of range")); }
@@ -290,4 +290,56 @@ pub(super) fn compact_body(mut program: ir::Program, facts: &super::super::TypeF
         witness.payload = super::mapped(&remap, witness.payload)?;
     }
     Ok((program, super::super::TypeFacts { views, linear, linear_access, opaque_linear, destructors, release_shells }, sources))
+}
+
+// Keep concrete cleanup and ownership observations for each retained foreign
+// slot. The projected IR alone no longer contains all their contributing edges.
+pub(super) fn bound_input(name: &str, program: &ir::Program, bindings: UnitBindings,
+    facts: &super::super::TypeFacts, exports: &[usize], type_exports: &[usize],
+) -> Result<BoundDependencyInput, Diagnostic> {
+    let body = sha256::hex_digest(&ir_binary::write(program));
+    let foreign = bindings.seals.iter().any(|seal| seal.as_ref().is_some_and(|owner| owner.unit.as_str() != name));
+    let specialized = bindings.instances.iter().any(|value| value.is_some());
+    let mut native_ir = body.clone();
+    let projection = if foreign || specialized {
+        let mut candidate = program.clone();
+        for (at, seal) in bindings.seals.iter().enumerate() {
+            if seal.as_ref().is_some_and(|owner| owner.unit.as_str() != name) {
+                super::encoding::remove_member_names(&mut candidate.types[at]);
+            }
+        }
+        native_ir = sha256::hex_digest(&ir_binary::write(&candidate));
+        for (at, instance) in bindings.instances.iter().enumerate() {
+            if instance.is_some() {
+                let f = &mut candidate.functions[at];
+                f.locals.truncate(f.params);
+                f.body.clear();
+            }
+        }
+        for (at, seal) in bindings.seals.iter().enumerate() {
+            if seal.as_ref().is_some_and(|owner| owner.unit.as_str() != name) {
+                opaque_shape(&mut candidate.types[at], &facts.views);
+            }
+        }
+        let (program_view, remapped, sources) = compact_body(candidate, facts)?;
+        let mut slots = Vec::new();
+        for source in sources {
+            let observations = if bindings.seals[source].as_ref().is_some_and(|owner| owner.unit.as_str() != name) {
+                let mut calls = BTreeSet::new();
+                let mut operations = BTreeSet::new();
+                super::effects::cleanup(program, &[false; 0], source, &mut calls, &mut operations);
+                Some(ForeignFacts {
+                    copy: super::super::is_copy(&program.types, source),
+                    data: super::super::is_data(&program.types, source),
+                    calls, operations,
+                })
+            } else { None };
+            slots.push(ProjectedSlot { source, foreign: observations });
+        }
+        Some(ProjectedBody { program: program_view, facts: remapped, slots })
+    } else { None };
+    Ok(BoundDependencyInput {
+        name: name.to_string(), bindings, exports: exports.to_vec(), type_exports: type_exports.to_vec(),
+        body, native_ir, foreign, projection,
+    })
 }

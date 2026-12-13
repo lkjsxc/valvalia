@@ -61,7 +61,7 @@ pub(super) fn store_key(name: &str, input: &str, values: &[Dependency]) -> Strin
 }
 // The stored header always uses the complete IR. Only private member spellings
 // disappear from the link identity: ordered field types and all layouts remain.
-fn remove_member_names(ty: &mut ir::Type) {
+pub(super) fn remove_member_names(ty: &mut ir::Type) {
     if ty.name == "$std::string::String" { return; }
     match &mut ty.kind {
         ir::TypeKind::Struct { fields, .. } => {
@@ -86,88 +86,57 @@ fn link_header(interface: &Interface) -> Vec<u8> {
     ir_binary::write(&program)
 }
 
-// Quotient only foreign aggregates, after their declarations have matched an
-// authenticated owner. All local IR rows, including instructions, scopes,
-// witnesses and destructor bindings, are inputs to both keys.
-pub(super) fn body_keys(name: &str, program: &ir::Program, bindings: &super::UnitBindings,
-    facts: &super::super::TypeFacts, body: &str, exports: &[usize], type_exports: &[usize]) -> Result<(String, String, Option<(ir::Program, super::super::TypeFacts)>), Diagnostic> {
-    let mut semantic = b"velvalia-opaque-admission-2\0"[..].to_vec();
-    let mut native = b"velvalia-native-body-1\0"[..].to_vec();
-    text(&mut semantic, name);
-    text(&mut native, name);
-    let foreign = bindings.seals.iter().any(|seal| seal.as_ref().is_some_and(|owner| owner.unit.as_str() != name));
-    word(&mut semantic, foreign as usize);
-    let mut checked_projection = None;
-    let specialized = bindings.instances.iter().any(|value| value.is_some());
-    if foreign || specialized {
-        let mut projection = program.clone();
-        for at in 0usize..program.types.len() {
-            if let Some(owner) = &bindings.seals[at] {
-                if owner.unit.as_str() != name { remove_member_names(&mut projection.types[at]); }
+// Exhaustive, in projected type order. An added checker vector requires a
+// decision here as well as in compact_body, even when it seems derivable.
+fn type_facts(out: &mut Vec<u8>, facts: &super::CanonicalTypeFacts, at: usize) {
+    let super::super::TypeFacts { views, linear, linear_access, opaque_linear, destructors, release_shells } = facts;
+    word(out, views.at(at) as usize);
+    word(out, linear.at(at) as usize);
+    word(out, linear_access.at(at) as usize);
+    word(out, opaque_linear.at(at) as usize);
+    word(out, destructors[at] as usize);
+    word(out, release_shells[at] as usize);
+}
+fn seal_identity(out: &mut Vec<u8>, owner: &Seal) {
+    text(out, &owner.unit); word(out, owner.slot);
+    text(out, &owner.family); indices(out, &owner.arguments);
+    members(out, owner);
+}
+
+pub(super) fn admission_key(input: &super::BoundDependencyInput) -> String {
+    let mut semantic = b"velvalia-opaque-admission-3\0"[..].to_vec();
+    let bindings = &input.bindings;
+    text(&mut semantic, &input.name);
+    word(&mut semantic, input.foreign as usize);
+    if let Some(candidate) = &input.projection {
+        word(&mut semantic, candidate.slots.len());
+        for (target, slot) in candidate.slots.iter().enumerate() {
+            type_facts(&mut semantic, &candidate.facts, target);
+            let seal = &bindings.seals[slot.source];
+            word(&mut semantic, seal.is_some() as usize);
+            if let Some(owner) = seal { seal_identity(&mut semantic, owner); }
+            if let Some(value) = &slot.foreign {
+                word(&mut semantic, value.copy as usize);
+                word(&mut semantic, value.data as usize);
+                word(&mut semantic, value.calls.len());
+                for target in &value.calls { word(&mut semantic, *target); }
+                word(&mut semantic, value.operations.len());
+                for operation in &value.operations { text(&mut semantic, operation); }
             }
         }
-        text(&mut native, &sha256::hex_digest(&ir_binary::write(&projection)));
-        for at in 0usize..projection.functions.len() {
-            if bindings.instances[at].is_some() {
-                let f = &mut projection.functions[at]; f.locals.truncate(f.params); f.body.clear();
-            }
-        }
-        for at in 0usize..program.types.len() {
-            if let Some(owner) = &bindings.seals[at] {
-                if owner.unit.as_str() != name { super::projection::opaque_shape(&mut projection.types[at], &facts.views); }
-            }
-        }
-        let (candidate, remapped_facts, sources) = super::projection::compact_body(projection, facts)?;
-        word(&mut semantic, sources.len());
-        for (target, source) in sources.iter().enumerate() {
-            // These are precisely the supplemental bitmaps the projected
-            // checker receives after type compaction.
-            word(&mut semantic, remapped_facts.views.at(target) as usize);
-            word(&mut semantic, remapped_facts.destructors[target] as usize);
-            word(&mut semantic, remapped_facts.release_shells[target] as usize);
-            word(&mut semantic, bindings.seals[*source].is_some() as usize);
-            let Some(owner) = &bindings.seals[*source] else { continue; };
-            text(&mut semantic, &owner.unit); word(&mut semantic, owner.slot);
-            text(&mut semantic, &owner.family); indices(&mut semantic, &owner.arguments);
-            members(&mut semantic, owner);
-            if owner.unit.as_str() == name { continue; }
-            word(&mut semantic, super::super::is_copy(&program.types, *source) as usize);
-            word(&mut semantic, super::super::is_data(&program.types, *source) as usize);
-            let mut calls = BTreeSet::new();
-            let mut operations = BTreeSet::new();
-            super::effects::cleanup(program, &[false; 0], *source, &mut calls, &mut operations);
-            word(&mut semantic, calls.len());
-            for target in calls { word(&mut semantic, target); }
-            word(&mut semantic, operations.len());
-            for operation in operations { text(&mut semantic, &operation); }
-        }
-        text(&mut semantic, &sha256::hex_digest(&ir_binary::write(&candidate)));
-        checked_projection = Some((candidate, remapped_facts));
+        text(&mut semantic, &sha256::hex_digest(&ir_binary::write(&candidate.program)));
     } else {
-        text(&mut semantic, body);
-        text(&mut native, body);
+        text(&mut semantic, &input.body);
     }
-    word(&mut native, bindings.seals.len());
-    for at in 0usize..bindings.seals.len() {
-        word(&mut native, bindings.seals[at].is_some() as usize);
-        if let Some(owner) = &bindings.seals[at] {
-            word(&mut native, at); text(&mut native, &owner.unit); word(&mut native, owner.slot);
-            text(&mut native, &owner.family); indices(&mut native, &owner.arguments);
-            members(&mut native, owner);
-        }
-    }
-    word(&mut semantic, bindings.imported.len()); word(&mut native, bindings.imported.len());
+    word(&mut semantic, bindings.imported.len());
     for at in 0usize..bindings.imported.len() {
         word(&mut semantic, bindings.imported[at] as usize);
-        word(&mut native, bindings.imported[at] as usize);
         if bindings.imported[at] {
             let origin = &bindings.origins[at];
             text(&mut semantic, &origin.unit); text(&mut semantic, &origin.name);
             word(&mut semantic, bindings.known_effects[at].len());
             for operation in &bindings.known_effects[at] { text(&mut semantic, operation); }
             mutation_row(&mut semantic, &bindings.known_mutations[at]);
-            text(&mut native, &origin.unit); text(&mut native, &origin.name);
-            text(&mut native, &origin.interface_identity);
         }
     }
     for (at, instance) in bindings.instances.iter().enumerate() {
@@ -179,15 +148,41 @@ pub(super) fn body_keys(name: &str, program: &ir::Program, bindings: &super::Uni
             indices(&mut semantic, &value.arguments); word(&mut semantic, value.frame.representation);
         }
     }
-    indices(&mut semantic, exports);
-    indices(&mut semantic, type_exports);
-    word(&mut native, exports.len());
-    for at in exports { word(&mut native, *at); }
+    indices(&mut semantic, &input.exports);
+    indices(&mut semantic, &input.type_exports);
+    invariants(&mut semantic, &bindings.seals);
+    sha256::hex_digest(&semantic)
+}
+
+// Keep the concrete layout, original dependency generations and bodies. No
+// projected checker input can stand in for the native IR here.
+pub(super) fn native_body(input: &super::BoundDependencyInput) -> String {
+    let mut native = b"velvalia-native-body-1\0"[..].to_vec();
+    let bindings = &input.bindings;
+    text(&mut native, &input.name);
+    text(&mut native, &input.native_ir);
+    word(&mut native, bindings.seals.len());
+    for (at, seal) in bindings.seals.iter().enumerate() {
+        word(&mut native, seal.is_some() as usize);
+        if let Some(owner) = seal {
+            word(&mut native, at);
+            seal_identity(&mut native, owner);
+        }
+    }
+    word(&mut native, bindings.imported.len());
+    for at in 0usize..bindings.imported.len() {
+        word(&mut native, bindings.imported[at] as usize);
+        if bindings.imported[at] {
+            let origin = &bindings.origins[at];
+            text(&mut native, &origin.unit); text(&mut native, &origin.name);
+            text(&mut native, &origin.interface_identity);
+        }
+    }
+    indices(&mut native, &input.exports);
     word(&mut native, bindings.dependencies.len());
     for (unit, identity) in &bindings.dependencies { text(&mut native, unit); text(&mut native, identity); }
-    invariants(&mut semantic, &bindings.seals);
     invariants(&mut native, &bindings.seals);
-    Ok((sha256::hex_digest(&semantic), sha256::hex_digest(&native), checked_projection))
+    sha256::hex_digest(&native)
 }
 fn mutation_path(out: &mut Vec<u8>, path: &[ir::Projection]) {
     word(out, path.len());

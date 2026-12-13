@@ -13,6 +13,56 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
+// Shared read-only inputs for both exact proof comparison and key encoding.
+// Borrow one signature at a time, even on a whole-compiler recheck.
+#[derive(PartialEq)]
+struct CheckTables<'a> {
+    sources: &'a [String],
+    types: &'a [ir::Type],
+    destructors: &'a [(usize, usize)],
+    dyn_witnesses: &'a [ir::DynWitness],
+    function_count: usize,
+}
+fn check_tables(program: &ir::Program) -> CheckTables<'_> {
+    let ir::Program { sources, types, functions, destructors, dyn_witnesses } = program;
+    CheckTables { sources, types, destructors, dyn_witnesses, function_count: functions.len() }
+}
+#[derive(PartialEq)]
+struct CheckSignature<'a> {
+    file: usize,
+    name: &'a String,
+    params: usize,
+    result: usize,
+    return_source: &'a Option<ir::ReturnSource>,
+    authority: &'a Option<ir::AuthorityCeiling>,
+    requires: &'a [ir::SpecClause],
+    ensures: &'a [ir::SpecClause],
+    locals: &'a [ir::Local],
+    test: bool,
+}
+fn check_signature(function: &ir::Function) -> CheckSignature<'_> {
+    let ir::Function { file, name, params, result, return_source, authority, requires, ensures,
+        locals, body: _, test } = function;
+    // Keys may be requested before structural validation.
+    let count = (*params).min(locals.len());
+    CheckSignature { file: *file, name, params: *params, result: *result, return_source,
+        authority, requires, ensures, locals: &locals[..count], test: *test }
+}
+fn check_graph(program: &ir::Program) -> ir::Program {
+    let CheckTables { sources, types, destructors, dyn_witnesses, function_count } = check_tables(program);
+    let mut functions = Vec::new();
+    for at in 0usize..function_count {
+        let CheckSignature { file, name, params, result, return_source, authority,
+            requires, ensures, locals, test } = check_signature(&program.functions[at]);
+        functions.push(ir::Function { file, name: name.clone(), params, result,
+            return_source: return_source.clone(), authority: authority.clone(),
+            requires: requires.to_vec(), ensures: ensures.to_vec(), locals: locals.to_vec(),
+            body: Vec::new(), test });
+    }
+    ir::Program { sources: sources.to_vec(), types: types.to_vec(), functions,
+        destructors: destructors.to_vec(), dyn_witnesses: dyn_witnesses.to_vec() }
+}
+
 #[derive(Clone)]
 pub struct Keys {
     graph: String,
@@ -23,38 +73,14 @@ impl Keys {
     /// Body checking reads the type/destructor graph and explicit callee
     /// contracts, never a callee's body. Validate that graph on every use.
     pub fn new(program: &ir::Program) -> Self {
-        let mut signatures = Vec::new();
-        for function in &program.functions {
-            let mut parameters = Vec::new();
-            for local in function.locals.iter().take(function.params) {
-                parameters.push(local.clone());
-            }
-            signatures.push(ir::Function { authority: function.authority.clone(),
-                requires: function.requires.clone(), ensures: function.ensures.clone(),
-                file: function.file,
-                name: function.name.clone(),
-                params: function.params,
-                result: function.result,
-                return_source: function.return_source.clone(),
-                locals: parameters,
-                body: Vec::new(),
-                test: function.test,
-            });
-        }
-        let shape = ir::Program {
-            sources: program.sources.clone(),
-            types: program.types.clone(),
-            functions: signatures,
-            destructors: program.destructors.clone(),
-            dyn_witnesses: program.dyn_witnesses.clone(),
-        };
+        let shape = check_graph(program);
         let encoded = ir_binary::write(&shape);
         let mut hash = sha256::Sha256::new();
         hash.update(b"velvalia-reuse-graph-1\0");
         hash.update(&encoded);
         // Preserve the explicit return-contract domain in graph identities.
         hash.update(b"\0return-contract-tags\0");
-        for function in &program.functions {
+        for function in &shape.functions {
             let kind = match &function.return_source {
                 None => 0u8,
                 Some(ir::ReturnSource::Parameter { .. }) => 1u8,
@@ -90,19 +116,9 @@ impl Keys {
 /// have passed structure validation. Ordinary body checking reads these shared
 /// inputs and explicit callee contracts, never another function's body.
 pub(crate) fn same_check_graph(left: &ir::Program, right: &ir::Program) -> bool {
-    if left.sources != right.sources || left.types != right.types || left.destructors != right.destructors
-        || left.dyn_witnesses != right.dyn_witnesses
-        || left.functions.len() != right.functions.len() {
-        return false;
-    }
+    if check_tables(left) != check_tables(right) { return false; }
     for (left, right) in left.functions.iter().zip(right.functions.iter()) {
-        if left.file != right.file || left.name != right.name || left.test != right.test
-            || left.params != right.params || left.result != right.result
-            || left.return_source != right.return_source || left.authority != right.authority
-            || left.requires != right.requires || left.ensures != right.ensures
-            || left.locals[..left.params] != right.locals[..right.params] {
-            return false;
-        }
+        if check_signature(left) != check_signature(right) { return false; }
     }
     true
 }

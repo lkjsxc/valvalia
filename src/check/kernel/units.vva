@@ -5,7 +5,7 @@ pub(crate) mod effects;
 pub(super) mod layout;
 mod projection;
 mod packages;
-use crate::{ir, ir_binary, reuse, sha256};
+use crate::{ir, reuse, sha256};
 use super::mutations;
 use crate::diagnostic::Diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
@@ -422,6 +422,38 @@ pub fn check_unit_with_packages(
     check_unit_inner(name, input, program, imports, function_exports, type_exports,
         templates, instances, package_exports, previous).map_err(|error| vec![error])
 }
+// One checked projection owns both the IR and its exact supplemental vectors.
+// Reuse TypeFacts itself so extending the checker also changes this inventory.
+type CanonicalTypeFacts = super::TypeFacts;
+struct ProjectedBody {
+    program: ir::Program,
+    facts: CanonicalTypeFacts,
+    slots: Vec<ProjectedSlot>,
+}
+struct ProjectedSlot {
+    source: usize,
+    foreign: Option<ForeignFacts>,
+}
+struct ForeignFacts {
+    copy: bool,
+    data: bool,
+    calls: BTreeSet<usize>,
+    operations: BTreeSet<String>,
+}
+
+// Constructed only after import and package binding. The concrete digest is
+// captured before erasing private fields or specialized bodies for admission.
+struct BoundDependencyInput {
+    name: String,
+    bindings: UnitBindings,
+    exports: Vec<usize>,
+    type_exports: Vec<usize>,
+    body: String,
+    native_ir: String,
+    foreign: bool,
+    projection: Option<ProjectedBody>,
+}
+
 fn check_unit_inner(
     name: &str, input: &str, program: ir::Program, imports: &[Import],
     function_exports: &[usize], type_exports: &[usize], templates: &[ir::PackageTemplate],
@@ -435,8 +467,10 @@ fn check_unit_inner(
     let local_packages = packages::admit(name, templates)?;
     packages::bind(name, &program, imports, &local_packages, instances, &facts, &mut bindings)?;
     let exported_packages = packages::exports(&local_packages, imports, package_exports)?;
-    let body = sha256::hex_digest(&ir_binary::write(&program));
-    let (admission_key, native_body, projection) = encoding::body_keys(name, &program, &bindings, &facts, &body, function_exports, type_exports)?;
+    let bound = projection::bound_input(name, &program, bindings, &facts, function_exports, type_exports)?;
+    let admission_key = encoding::admission_key(&bound);
+    let native_body = encoding::native_body(&bound);
+    let BoundDependencyInput { bindings, body, projection, .. } = bound;
     // Concrete package bodies can change behind an unchanged abstract contract.
     // Reobserve their protected call sites when this graph can construct such loans.
     let protected_instances = bindings.instances.iter().any(|value| value.is_some())
@@ -511,9 +545,9 @@ fn check_unit_inner(
                     Some(&mut mutation_bodies[index]))?;
                 if admitted_instances[index].is_some() {
                     known_mutations[index] = mutations::conservative(&program.types, &program.functions[index]);
-                } else if let Some((candidate, candidate_facts)) = &projection {
-                    if transferable && super::check_function_observed(candidate, &candidate.functions[index],
-                        candidate_facts, None, Some(&mut projected_bodies[index])).is_err() {
+                } else if let Some(candidate) = &projection {
+                    if transferable && super::check_function_observed(&candidate.program, &candidate.program.functions[index],
+                        &candidate.facts, None, Some(&mut projected_bodies[index])).is_err() {
                         // A program needing more than the projection is still
                         // admitted concretely, but cannot issue a replay receipt.
                         transferable = false;
@@ -524,9 +558,9 @@ fn check_unit_inner(
     }
     let mutation_rows = if reused { known_mutations } else {
         let rows = mutations::finish(&program, &mutation_bodies, known_mutations.clone())?;
-        if let Some((candidate, _)) = &projection {
+        if let Some(candidate) = &projection {
             if transferable {
-                match mutations::finish(candidate, &projected_bodies, known_mutations) {
+                match mutations::finish(&candidate.program, &projected_bodies, known_mutations) {
                     Ok(projected) => {
                         for (index, function) in program.functions.iter().enumerate() {
                             if mutations::opaque(&program.types, function, &rows[index])
