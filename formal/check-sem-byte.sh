@@ -251,10 +251,21 @@ for module in $closure; do
     file=$(source_of "$module")
     "$LEAN" -DwarningAsError=true -o "$deps/$name.olean" "$file" > "$out/build-$name.log" 2>&1 ||
         { tail -n 30 "$out/build-$name.log" >&2; refuse "build failed: $name"; }
-    if [ -s "$out/build-$name.log" ]; then
-        cat "$out/build-$name.log" >&2
-        refuse "unexpected diagnostics while building $name"
-    fi
+    case $module in
+        SemByte*|ProofEvidence|+*)
+            # Proof modules of this suite must build silently.
+            if [ -s "$out/build-$name.log" ]; then
+                cat "$out/build-$name.log" >&2
+                refuse "unexpected output while building $name"
+            fi ;;
+        *)
+            # Pre-existing dependencies may print their own axiom reports;
+            # any diagnostic still refuses (warnings are already errors).
+            if grep -qE '(^|: )(error|warning)' "$out/build-$name.log"; then
+                cat "$out/build-$name.log" >&2
+                refuse "diagnostics while building $name"
+            fi ;;
+    esac
 done
 
 step "32-name axiom audit"
