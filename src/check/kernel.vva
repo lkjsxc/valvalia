@@ -555,6 +555,28 @@ fn retire_parent(parents: &mut [Parent], loan: &Loan, instruction: usize) {
         }
     }
 }
+fn drop_parent(parents: &mut Vec<Parent>, holder: &Place) {
+    let original: Vec<Parent> = std::mem::replace(parents, Vec::new());
+    for parent in original {
+        if !parent.live(holder) {
+            parents.push(parent);
+        }
+    }
+}
+// On an incoming path where a linked holder has no active loan, the link has
+// nothing to excuse, so it holds vacuously for that path's sources.
+fn vacuous_parents(parents: &mut Vec<Parent>, other: &[Parent], active: &BTreeSet<Place>) {
+    for parent in other {
+        if parent.retired.is_none() && !active.contains(&parent.holder)
+            && !parents.iter().any(|p| p.same_loan(parent))
+        {
+            let mut link = parent.clone();
+            link.definite = true;
+            link.only = Vec::new();
+            parents.push(link);
+        }
+    }
+}
 fn rebase_parents(parents: &mut [Parent], from: &Place, to: &Place) {
     for index in 0..parents.len() {
         if parents[index].retired.is_none() {
@@ -688,7 +710,15 @@ impl Loans {
                 let old = self.remove(&holder).unwrap();
                 for child in self.descendants(holder.local) {
                     let mut loan = self.remove(&child).unwrap();
-                    retire_parent(&mut loan.parents, &old, self.instruction);
+                    if old.mutable || overlaps_sources(&old.sources, &loan.sources) {
+                        retire_parent(&mut loan.parents, &old, self.instruction);
+                    } else {
+                        // The child reached a referent outside this shared
+                        // loan through a copied shared reference. Its own
+                        // loan protects that referent; the ended holder's
+                        // storage no longer matters to it.
+                        drop_parent(&mut loan.parents, &old.holder);
+                    }
                     self.push(loan);
                 }
             }
@@ -2117,6 +2147,18 @@ fn merge(mut a: State, b: State, linear: bool) -> State {
         a.loans.remove(&holder);
         a.absent_references.push(holder);
     }
+    let mut active_a: BTreeSet<Place> = BTreeSet::new();
+    for loan in a.loans.values.values() {
+        if loan_active(&a, loan) {
+            active_a.insert(loan.holder.clone());
+        }
+    }
+    let mut active_b: BTreeSet<Place> = BTreeSet::new();
+    for loan in b.loans.values.values() {
+        if loan_active(&b, loan) {
+            active_b.insert(loan.holder.clone());
+        }
+    }
     for loan in b.loans.values.values() {
         if a.loans.get(&loan.holder).is_none() && !loan_active(&b, loan) {
             a.absent_references.push(loan.holder.clone());
@@ -2130,7 +2172,10 @@ fn merge(mut a: State, b: State, linear: bool) -> State {
         joined.effects =
             scoped::join_permissions(&a.effects, &b.effects, a.loans.get(&loan.holder), loan);
         if let Some(prior) = &prior {
-            join_parents(&mut joined.parents, prior, &loan.parents, &loan.sources);
+            let mut right = loan.parents.clone();
+            vacuous_parents(&mut right, &joined.parents, &active_b);
+            vacuous_parents(&mut joined.parents, &loan.parents, &active_a);
+            join_parents(&mut joined.parents, prior, &right, &loan.sources);
         }
         joined.sources.extend_from_slice(&loan.sources);
         normalize_sources(&mut joined.sources);

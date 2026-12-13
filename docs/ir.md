@@ -728,7 +728,9 @@ Shared loans prohibit conflicting writes/moves; exclusive loans also prohibit
 conflicting reads and loans. A reborrow keeps each ancestor's original storage
 and access restrictions alive until its last descendant ends. Moving the
 descriptor transfers its ancestry. Dropping or overwriting it gives a later
-occupant of the same storage no permission through the old loan.
+occupant of the same storage no permission through the old loan. An ended
+shared parent restricts a descendant only where their sources overlap; a
+descendant reached through a copied shared reference keeps its own loan alone.
 Provenance tracks each reference leaf, its possible source bounds and its storage
 identity. A copied descriptor may outlive the carrier from which it was copied
 only while its actual referent and required parents remain valid.
@@ -737,7 +739,8 @@ Branches intersect definite initialization and union possible initialization,
 moved fields and reference origins. A later operation must be valid for every
 possible incoming state. A parent link permits access only to sources that
 come from alternatives which proved it. A source that may also come from an
-alternative without the link gets no permission from it. Any possible
+alternative without the link gets no permission from it, unless the linked
+holder has no loan on that alternative. Any possible
 dependency still restricts changes to reference storage. See the [ancestry cases](../tests/conformance/loan_ancestry/).
 Conditional cleanup occurs where `drop-if` appears.
 A loop backedge must restore its entry initialization and loan state.
