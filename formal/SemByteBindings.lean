@@ -306,7 +306,7 @@ def encPos : CutPosition → String
   | .trap a => "trap " ++ encNat a
   | .returned => "returned"
 
-def encodePacket (p : Packet) : String :=
+def encodePacketTag (sourceBase : String) (p : Packet) : String :=
   let s := p.selection
   let sp := p.span
   let parts : List String :=
@@ -316,7 +316,7 @@ def encodePacket (p : Packet) : String :=
       "image_span", encBytes sp.imageIdentity] ++
     ([sp.rxFileOffset, sp.rxVirtualBase, sp.rxFileLength, sp.functionFileOffset,
       sp.functionLength, sp.bodyOffset, sp.bodyLength, sp.trapAddress, sp.epilogueOffset].map encNat) ++
-    ["frame", encNat p.extent, "0", "sites", encNat p.sites.length] ++
+    ["frame", encNat p.extent, sourceBase, "sites", encNat p.sites.length] ++
     (p.sites.map fun r => " ".intercalate
       ([r.pc, r.file, r.line, r.column, r.add, r.jno, r.cold, r.resume, r.trapJmp, r.dest.val].map encNat)) ++
     ["cuts", encNat p.cuts.length] ++
@@ -325,6 +325,8 @@ def encodePacket (p : Packet) : String :=
         c.locations.map encLoc)) ++
     ["END"]
   " ".intercalate parts
+
+def encodePacket (p : Packet) : String := encodePacketTag "0" p
 
 def packetBytes (s : String) : List Byte := s.toList.map fun c => BitVec.ofNat 8 c.toNat
 
