@@ -735,9 +735,10 @@ only while its actual referent and required parents remain valid.
 
 Branches intersect definite initialization and union possible initialization,
 moved fields and reference origins. A later operation must be valid for every
-possible incoming state. Only ancestry common to the incoming alternatives
-permits access through a parent. Any possible dependency still restricts
-changes to reference storage. See the [ancestry cases](../tests/conformance/loan_ancestry/).
+possible incoming state. A parent link permits access only to sources that
+come from alternatives which proved it. A source that may also come from an
+alternative without the link gets no permission from it. Any possible
+dependency still restricts changes to reference storage. See the [ancestry cases](../tests/conformance/loan_ancestry/).
 Conditional cleanup occurs where `drop-if` appears.
 A loop backedge must restore its entry initialization and loan state.
 No fixed-point iteration is required.

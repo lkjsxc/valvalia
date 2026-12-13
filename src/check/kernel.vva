@@ -406,11 +406,16 @@ struct RetiredLoan {
     sources: Vec<SourceBound>,
     mutable: bool,
 }
+// A definite link with an empty `only` is proven for every source of the
+// value that carries it. After a join it may be proven only for the sources
+// of the alternatives that had it. Those bounds are kept in `only` and do
+// not overlap any source of an alternative that lacked the link.
 #[derive(Clone, PartialEq, Eq)]
 struct Parent {
     holder: Place,
     retired: Option<RetiredLoan>,
     definite: bool,
+    only: Vec<SourceBound>,
 }
 impl Parent {
     fn live(&self, holder: &Place) -> bool {
@@ -419,33 +424,125 @@ impl Parent {
     fn same_loan(&self, other: &Parent) -> bool {
         self.holder == other.holder && self.retired == other.retired
     }
+    // Projection and partition only narrow a bound, so a covered source
+    // stays covered as a place is projected further.
+    fn covers(&self, source: &SourceBound) -> bool {
+        self.definite && (self.only.is_empty() || self.only.iter().any(|bound| {
+            bound.origin.root == source.origin.root
+                && is_prefix(&bound.origin.projections, &source.origin.projections)
+                && bound.partitions.len() <= source.partitions.len()
+                && (0..bound.partitions.len()).all(|index| bound.partitions[index] == source.partitions[index])
+        }))
+    }
+    // Specialize the link to one source of the value that carries it.
+    fn along(&self, source: &SourceBound) -> Parent {
+        let mut parent = self.clone();
+        parent.definite = self.covers(source);
+        parent.only = Vec::new();
+        parent
+    }
 }
-// Along one path any proven link grants access. Across alternatives only
-// common links do. Keep all possible links for storage and lifetime checks.
+// Along one path any proven link grants access.
 fn inherit_parent(parents: &mut Vec<Parent>, parent: &Parent) {
     for index in 0..parents.len() {
         if parents[index].same_loan(parent) {
-            parents[index].definite |= parent.definite;
+            let mut joined = parents[index].clone();
+            if !joined.definite || (parent.definite && parent.only.is_empty()) {
+                joined.only = parent.only.clone();
+            } else if parent.definite && !joined.only.is_empty() {
+                extend_bounds(&mut joined.only, &parent.only);
+            }
+            joined.definite |= parent.definite;
+            parents[index] = joined;
             return;
         }
     }
     parents.push(parent.clone());
 }
-fn join_parents(parents: &mut Vec<Parent>, other: &[Parent]) {
-    for index in 0..parents.len() {
-        let common = other.iter().any(|p| p.definite && p.same_loan(&parents[index]));
-        parents[index].definite &= common;
+fn extend_bounds(bounds: &mut Vec<SourceBound>, more: &[SourceBound]) {
+    bounds.extend_from_slice(more);
+    bounds.sort();
+    dedup_adjacent(bounds);
+}
+// Across alternatives a link grants access only to sources that come from
+// alternatives which proved it. A source that may also come from an
+// alternative without the link loses that permission. Every possible link
+// still restricts storage and lifetime checks.
+fn join_parents(parents: &mut Vec<Parent>, sources: &[SourceBound], other: &[Parent], others: &[SourceBound]) {
+    let original: Vec<Parent> = std::mem::replace(parents, Vec::new());
+    for parent in &original {
+        let mut peer: Option<&Parent> = None;
+        for candidate in other {
+            if candidate.same_loan(parent) {
+                peer = Some(candidate);
+                break;
+            }
+        }
+        parents.push(join_parent(parent, Some(parent), sources, peer, others));
     }
     for parent in other {
-        if !parents.iter().any(|p| p.same_loan(parent)) {
-            let mut possible = parent.clone();
-            possible.definite = false;
-            parents.push(possible);
+        if !original.iter().any(|p| p.same_loan(parent)) {
+            parents.push(join_parent(parent, None, sources, Some(parent), others));
         }
     }
 }
+fn join_parent(
+    link: &Parent, left: Option<&Parent>, sources: &[SourceBound], right: Option<&Parent>, others: &[SourceBound],
+) -> Parent {
+    // Joining a value with itself keeps its links unchanged, so equal loan
+    // states stay equal across joins and at loop backedges.
+    if let (Some(left), Some(right)) = (left, right) {
+        if left == right && sources == others {
+            return left.clone();
+        }
+    }
+    let (proven, unproven) = split_proven(left, sources);
+    let (other_proven, other_unproven) = split_proven(right, others);
+    let mut joined = link.clone();
+    joined.only = Vec::new();
+    joined.definite = unproven.is_empty() && other_unproven.is_empty();
+    if !joined.definite {
+        joined.only = exclusive_bounds(&proven, &other_unproven);
+        extend_bounds(&mut joined.only, &exclusive_bounds(&other_proven, &unproven));
+        joined.definite = !joined.only.is_empty();
+    }
+    joined
+}
+// The sources of one alternative for which a link is proven, and the rest.
+fn split_proven(parent: Option<&Parent>, sources: &[SourceBound]) -> (Vec<SourceBound>, Vec<SourceBound>) {
+    let mut proven = Vec::new();
+    let mut unproven = Vec::new();
+    for source in sources {
+        if parent.is_some_and(|p| p.covers(source)) {
+            proven.push(source.clone());
+        } else {
+            unproven.push(source.clone());
+        }
+    }
+    (proven, unproven)
+}
+fn exclusive_bounds(bounds: &[SourceBound], others: &[SourceBound]) -> Vec<SourceBound> {
+    let mut kept = Vec::new();
+    for bound in bounds {
+        if !overlaps_bound(bound, others) {
+            kept.push(bound.clone());
+        }
+    }
+    kept
+}
+// Cycle guard for one resolution path: the holder already lies on it.
 fn permits(parents: &[Parent], holder: &Place) -> bool {
     parents.iter().any(|p| p.definite && p.live(holder))
+}
+// Sources whose access is not excused by a proven link to `holder`.
+fn unexcused(parents: &[Parent], holder: &Place, sources: &[SourceBound]) -> Vec<SourceBound> {
+    let mut open = Vec::new();
+    for source in sources {
+        if !parents.iter().any(|p| p.live(holder) && p.covers(source)) {
+            open.push(source.clone());
+        }
+    }
+    open
 }
 fn retire_parent(parents: &mut [Parent], loan: &Loan, instruction: usize) {
     for index in 0..parents.len() {
@@ -772,6 +869,9 @@ fn disjoint_partitions(left: &[(usize, usize)], right: &[(usize, usize)]) -> boo
     }
     false
 }
+fn overlaps_bound(a: &SourceBound, b: &[SourceBound]) -> bool {
+    b.iter().any(|b| overlaps(&a.origin, &b.origin) && !disjoint_partitions(&a.partitions, &b.partitions))
+}
 fn overlaps_sources(a: &[SourceBound], b: &[SourceBound]) -> bool {
     a.iter().any(|a| b.iter().any(|b| overlaps(&a.origin, &b.origin)
         && !disjoint_partitions(&a.partitions, &b.partitions)))
@@ -820,11 +920,8 @@ fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
         if let Some((index, Some(loan))) = found {
             let mut visited = visited;
             inherit_parent(&mut visited, &Parent {
-                holder: loan.holder.clone(), retired: None, definite: true,
+                holder: loan.holder.clone(), retired: None, definite: true, only: Vec::new(),
             });
-            for parent in &loan.parents {
-                inherit_parent(&mut visited, parent);
-            }
             if state.absent_references.contains(&loan.holder) {
                 absent = true;
             }
@@ -838,7 +935,13 @@ fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
                         .projections
                         .extend_from_slice(&source.origin.projections[index + 1..]);
                 }
-                pending.push((next, visited.clone(), effects.clone()));
+                // Each pending path follows one source of the loan, so a link
+                // proven for only some sources is definite exactly on theirs.
+                let mut path = visited.clone();
+                for parent in &loan.parents {
+                    inherit_parent(&mut path, &parent.along(bound));
+                }
+                pending.push((next, path, effects.clone()));
             }
         } else if found.is_some() {
             absent = true;
@@ -846,7 +949,8 @@ fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
             if sources.is_empty() {
                 parents = visited;
             } else {
-                join_parents(&mut parents, &visited);
+                let leaf = vec![source.clone()];
+                join_parents(&mut parents, &sources, &visited, &leaf);
             }
             sources.push(source);
             permissions.push(effects);
@@ -1136,10 +1240,10 @@ fn common_origin(loans: &[Loan], line: usize) -> Result<Option<ResolvedOrigin>, 
     if loans.is_empty() {
         return Ok(None);
     }
-    let mut sources = Vec::new();
-    let mut parents = loans[0].parents.clone();
+    let mut sources: Vec<SourceBound> = Vec::new();
+    let mut parents = Vec::new();
     let mut effects = loans[0].effects.clone();
-    for loan in loans {
+    for (index, loan) in loans.iter().enumerate() {
         effects = scoped::intersect_permissions(&effects, &loan.effects);
         if loan.mutable
             && loan
@@ -1149,8 +1253,12 @@ fn common_origin(loans: &[Loan], line: usize) -> Result<Option<ResolvedOrigin>, 
         {
             return Err(error(line, "E_BORROW", "static storage is immutable"));
         }
+        if index == 0 {
+            parents = loan.parents.clone();
+        } else {
+            join_parents(&mut parents, &sources, &loan.parents, &loan.sources);
+        }
         sources.extend_from_slice(&loan.sources);
-        join_parents(&mut parents, &loan.parents);
     }
     normalize_sources(&mut sources);
     Ok(Some(ResolvedOrigin {
@@ -1339,11 +1447,11 @@ fn mapped_call_provenance(
                 }
             }
             let effects = state.effects.selection_permissions(&selected);
-            for loan in selected {
-                if sources.is_empty() {
+            for (index, loan) in selected.into_iter().enumerate() {
+                if index == 0 {
                     parents = loan.parents;
                 } else {
-                    join_parents(&mut parents, &loan.parents);
+                    join_parents(&mut parents, &sources, &loan.parents, &loan.sources);
                 }
                 for source in loan.sources {
                     sources.push(source);
@@ -1562,16 +1670,23 @@ fn loan_active(state: &State, loan: &Loan) -> bool {
             )
     })
 }
+// `sources` excludes those already excused by a live link to `loan`. A
+// retired footprint is excused per source by a proven link to that loan.
 fn conflicts(loan: &Loan, parents: &[Parent], sources: &[SourceBound], write: bool) -> bool {
     if (write || loan.mutable) && overlaps_sources(&loan.sources, sources) {
         return true;
     }
     for parent in &loan.parents {
         if let Some(old) = &parent.retired {
-            if (write || old.mutable) && overlaps_sources(&old.sources, sources)
-                && !parents.iter().any(|p| p.definite && p.same_loan(parent))
-            {
-                return true;
+            if !(write || old.mutable) {
+                continue;
+            }
+            for source in sources {
+                if overlaps_bound(source, &old.sources)
+                    && !parents.iter().any(|p| p.same_loan(parent) && p.covers(source))
+                {
+                    return true;
+                }
             }
         }
     }
@@ -1609,12 +1724,15 @@ fn loan_use(
         let other = state.loans.get(&holder).unwrap();
         if !loan_active(state, other)
             || other.holder == loan.holder
-            || permits(&loan.parents, &other.holder)
             || exclusive_variants(&loan.holder, &other.holder)
         {
             continue;
         }
-        if conflicts(other, &loan.parents, &loan.sources, mutable) {
+        let open = unexcused(&loan.parents, &other.holder, &loan.sources);
+        if open.is_empty() {
+            continue;
+        }
+        if conflicts(other, &loan.parents, &open, mutable) {
             return Err(error(
                 line,
                 "E_BORROW",
@@ -1760,10 +1878,14 @@ fn access(
     }
     for holder in candidates {
         let loan = state.loans.get(&holder).unwrap();
-        if !loan_active(state, loan) || loan.holder == *place || permits(&parents, &loan.holder) {
+        if !loan_active(state, loan) || loan.holder == *place {
             continue;
         }
-        if conflicts(loan, &parents, &resolved.sources, write) {
+        let open = unexcused(&parents, &loan.holder, &resolved.sources);
+        if open.is_empty() {
+            continue;
+        }
+        if conflicts(loan, &parents, &open, write) {
             return Err(error(
                 line,
                 "E_BORROW",
@@ -2000,16 +2122,18 @@ fn merge(mut a: State, b: State, linear: bool) -> State {
             a.absent_references.push(loan.holder.clone());
             continue;
         }
-        let mut joined = if let Some(previous) = a.loans.get(&loan.holder) {
-            previous.clone()
-        } else {
-            loan.clone()
-        };
+        let mut prior: Option<Vec<SourceBound>> = None;
+        if let Some(previous) = a.loans.get(&loan.holder) {
+            prior = Some(previous.sources.clone());
+        }
+        let mut joined = a.loans.get(&loan.holder).cloned().unwrap_or_else(|| loan.clone());
         joined.effects =
             scoped::join_permissions(&a.effects, &b.effects, a.loans.get(&loan.holder), loan);
+        if let Some(prior) = &prior {
+            join_parents(&mut joined.parents, prior, &loan.parents, &loan.sources);
+        }
         joined.sources.extend_from_slice(&loan.sources);
         normalize_sources(&mut joined.sources);
-        join_parents(&mut joined.parents, &loan.parents);
         joined.created.extend_from_slice(&loan.created);
         joined.created.sort();
         dedup_adjacent(&mut joined.created);
