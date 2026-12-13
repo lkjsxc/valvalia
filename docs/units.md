@@ -382,6 +382,30 @@ client retain their ordinary fields. A change to a selected signature,
 original nominal slot or reference-holder path requires a fresh body check.
 Changes to function ordering or diagnostic positions can conservatively miss.
 
+After import and package binding, the kernel constructs one
+`BoundDependencyInput`. For a projected body, the admission encoder and the
+ordinary checker share the compacted program and its `CanonicalTypeFacts`.
+Each retained type contributes six bits in order, each encoded as a
+little-endian 64-bit word in the `velvalia-opaque-admission-3` domain.
+
+| Vector | Observation |
+| --- | --- |
+| `views` | Reference containment |
+| `linear` | Owned must-consume obligation |
+| `linear_access` | Obligation reachable through ownership or a loan |
+| `opaque_linear` | Reachable must-consume owner with no visible payload |
+| `destructors` | Registered destructor |
+| `release_shells` | Shell that can be released without additional cleanup |
+
+Compaction keeps surviving table order. The same map indexes all six
+vectors, including facts inherited from fields that disappeared. Seal
+origins retain their defining unit and slot. An absent member list and an
+explicit empty list have different encodings. Both deny access. The key
+still covers the full projected program, import inventory, imported effects
+and mutations, package instances, export selections and invariant bindings.
+Without a projection, replay also requires the exact input identity.
+The admission domain change leaves the stored interface format intact.
+
 Both paths use current input claims. After refreshed elaboration the kernel
 checks concrete structure, representation access, intrinsic signatures,
 layouts and effects. Native object selection separately binds the concrete IR,
@@ -702,6 +726,14 @@ The ordinary gate runs:
   decoding, structural and ownership attacks, including a three-unit destructor
   reexport, canonical span identities and reauthenticated malformed payloads.
   The current focused run refuses 2,809 deliberate mutants.
+  Its [dependency controls](../tests/fixtures/unit-dependency/controls.vva)
+  also run separately with
+  `sh tools/unit-dependency-test.sh target/velvalia`. They change each
+  supplemental vector independently in the encoder and compare cold and
+  replayed checks of legal nested owners, holder paths, nominal collisions,
+  return exactness and destructor binding. Synthetic rows never enter the
+  checker. A raw success record for an invalid ordinary body still yields
+  the cold diagnostic.
 - `tools/unit-native.sh`: 243 native contract cases covering cross-unit
   execution, wrong domains, stale bodies, ordinal tables, bounded spool frames,
   names larger than 64 KiB, unpublished headers on refusal and preserved custom

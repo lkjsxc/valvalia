@@ -442,6 +442,11 @@ admission and execution, and retain refusal controls for diagnostic changes.
 - Bind exact type, layout, returned views, destruction, authority, target, producer and
  defining linkage in [unit contracts](units.md). Keep `CheckedUnit` separate from
  `CheckedProgram`.
+- Derive ordinary graph equality and encoding from the same tables and
+  parameter-only signatures. Serialize every projected checker fact in its
+  compacted type slot. Exercise each vector independently, since a legal
+  ownership edit can change several together. Keep native keys bound to the
+  concrete program and selected providers.
 - Link nongeneric bodies and private helpers by authenticated identity. Check
  owned-family package templates at abstract T and validate every concrete
  correspondence before reuse. Other generic source templates remain checked at use.
