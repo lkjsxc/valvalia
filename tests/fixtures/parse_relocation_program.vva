@@ -17,7 +17,7 @@ fn compare(workload: &mut Directory, driver: &[u8], records: &mut BTreeMap<Strin
     let providers: Vec<ast::macros::MacroProviderInput> = Vec::new();
     let mut hits = 0usize;
     let mut read = |path: &str| -> Result<Option<Vec<u8>>, String> {
-        if path == "src/driver.vva" { return Ok(Some(driver.to_vec())); }
+        if path == "src/check/driver.vva" { return Ok(Some(driver.to_vec())); }
         if path.starts_with("$std/") {
             let local = format!("library/{}", &path[5..]);
             return read_file(workload, &local);

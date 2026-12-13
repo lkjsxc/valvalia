@@ -1,13 +1,15 @@
 //! Disk-backed source claims against the independent in-memory snapshot oracle.
 pub use std::sha256;
 mod native { pub(crate) mod records; }
-mod driver {
-    pub(crate) mod units {
-        pub(crate) mod inputs;
-        pub(crate) mod inputs_disk;
+mod check {
+    pub(crate) mod driver {
+        pub(crate) mod units {
+            pub(crate) mod inputs;
+            pub(crate) mod inputs_disk;
+        }
     }
 }
-use driver::units::{inputs, inputs_disk};
+use check::driver::units::{inputs, inputs_disk};
 use inputs::Expectation;
 
 pub fn main(mut world: World) {

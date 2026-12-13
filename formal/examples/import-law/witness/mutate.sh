@@ -36,9 +36,9 @@ replace_once() {
     rm -- "$changed"
 }
 
-law=src/driver/units/law.vva
-model=src/driver/units/law/model.vva
-transition=src/driver/units/law/transition.vva
+law=src/check/driver/units/law.vva
+model=src/check/driver/units/law/model.vva
+transition=src/check/driver/units/law/transition.vva
 harness=tools/witness-law-test.sh
 
 cat >> "$law" <<'MUTANT'

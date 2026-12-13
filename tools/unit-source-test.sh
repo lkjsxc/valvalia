@@ -25,7 +25,7 @@ unit_key=$(XDG_STATE_HOME="$unit_key_root" sh tools/store-key.sh)
 unit_root=$(realpath "$unit_fixture")
 # Source-hash reuse must bind fresh loaded bytes and reject A -> B -> A races.
 for unit_engine in native interpreter; do
-    "$unit_compiler" test src/driver/units/inputs_test.vva --library-dir library \
+    "$unit_compiler" test src/check/driver/units/inputs_test.vva --library-dir library \
         --engine "$unit_engine" --jobs 1 --no-store \
         > "$unit_root/inputs-$unit_engine.out" 2> "$unit_root/inputs-$unit_engine.err"
     grep -Fxq -- 'ok 8 tests' "$unit_root/inputs-$unit_engine.out"

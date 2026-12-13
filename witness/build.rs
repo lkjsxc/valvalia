@@ -103,7 +103,7 @@ fn rust_bindings(input: &Path, text: String) -> String {
         out = out.replacen("\nsealed struct Reader<'a>", "\n       struct Reader<'a>", 1);
     }
     if input.ends_with("src/check.vva") {
-        out.push_str("\n#[path = \"driver.rs\"]\npub(crate) mod driver;\n");
+        out.push_str("\n#[path = \"check/driver.rs\"]\npub(crate) mod driver;\n");
     }
     if input.ends_with("src/store.vva") {
         for module in ["budget", "budget_io", "budget_host"] {
@@ -145,10 +145,10 @@ fn rust_bindings(input: &Path, text: String) -> String {
         ("src/source.vva", "File"),
         ("src/native/records.vva", "File, World"),
         ("src/native/units/image_tables.vva", "File"),
-        ("src/driver/uefi.vva", "World"),
-        ("src/driver/units/inputs_disk.vva", "File"),
-        ("src/driver/units/law.vva", "World"),
-        ("src/driver/units/retained.vva", "File"),
+        ("src/check/driver/uefi.vva", "World"),
+        ("src/check/driver/units/inputs_disk.vva", "File"),
+        ("src/check/driver/units/law.vva", "World"),
+        ("src/check/driver/units/retained.vva", "File"),
         ("src/units/plan_disk.vva", "File, World"),
         ("src/store/budget.vva", "Clock, File, World"),
         ("src/store/budget_io.vva", "Clock, Directory, File"),
@@ -157,7 +157,7 @@ fn rust_bindings(input: &Path, text: String) -> String {
             out.push_str(&format!("\nuse crate::host::{{{names}}};\n"));
         }
     }
-    if input.ends_with("src/driver.vva") {
+    if input.ends_with("src/check/driver.vva") {
         out.push_str("\nuse crate::host::{Child, Clock, Directory, File, Listener, Process, World};\n");
         for module in ["structure", "units", "help", "uefi"] {
             out = out.replace(&format!("\nmod {module};\n"),
@@ -168,13 +168,13 @@ fn rust_bindings(input: &Path, text: String) -> String {
         out = out.replace("\npub(crate) mod certificate_names;\n",
             "\n#[path = \"meaning/certificate_names.rs\"]\npub(crate) mod certificate_names;\n");
     }
-    if input.ends_with("src/driver/units/law.vva") {
+    if input.ends_with("src/check/driver/units/law.vva") {
         for module in ["call", "cursor", "model", "signed", "site", "transition"] {
             out = out.replace(&format!("\nmod {module};\n"),
                 &format!("\n#[path = \"law/{module}.rs\"]\nmod {module};\n"));
         }
     }
-    if input.ends_with("src/driver/units.vva") {
+    if input.ends_with("src/check/driver/units.vva") {
         out = out.replace("\npub(super) mod certificate;\n",
             "\n#[path = \"units/certificate.rs\"]\npub(super) mod certificate;\n");
         for module in ["inputs", "inputs_disk", "law", "retained", "review"] {
@@ -182,7 +182,7 @@ fn rust_bindings(input: &Path, text: String) -> String {
                 &format!("\n#[path = \"units/{module}.rs\"]\nmod {module};\n"));
         }
     }
-    if input.ends_with("src/driver/structure.vva") {
+    if input.ends_with("src/check/driver/structure.vva") {
         out = out.replace("use super::{Options, Stats, Memo};",
             "use super::{Options, Stats, Memo};\nuse crate::host::World;");
         out = out.replace("use super::Options;", "use super::Options;\n    use crate::host::World;");
@@ -202,8 +202,7 @@ fn mirror(source: &Path, destination: &Path, rust_modules: bool) -> io::Result<(
         let output = destination.join(entry.file_name());
         let kind = entry.file_type()?;
         if kind.is_symlink() {
-            // The native roots mount the original driver inside the checker.
-            // The Rust bridge compiles the original paths directly.
+            // Source trees hold no directory links; keep any link as a link.
             symlink(fs::read_link(&input)?, &output)?;
         } else if kind.is_dir() {
             mirror(&input, &output, rust_modules)?;
