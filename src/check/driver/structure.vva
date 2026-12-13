@@ -268,7 +268,20 @@ fn certificate(world: &mut World, request: &Request, stats: &mut Stats) -> Resul
     Ok(0u8)
 }
 
-fn source_delta(before: &semantic::Catalog, after: &semantic::Catalog) -> String {
+struct ItemReferences {
+    complete: bool,
+    targets: BTreeSet<String>,
+}
+
+fn collect_targets(items: &mut BTreeMap<String, ItemReferences>, sites: &[semantic::Reference]) {
+    for site in sites {
+        let Some(item) = items.get_mut(&site.owner) else { continue; };
+        if site.target.is_empty() { item.complete = false; }
+        else { item.targets.insert(site.target.clone()); }
+    }
+}
+
+fn source_delta(before: &semantic::Catalog, after: &semantic::Catalog, dry: bool) -> String {
     let mut names: BTreeSet<String> = BTreeSet::new();
     for item in &before.items {
         if !matches!(item.kind.as_str(), "binding" | "call-site") { names.insert(item.identity.clone()); }
@@ -277,6 +290,7 @@ fn source_delta(before: &semantic::Catalog, after: &semantic::Catalog) -> String
         if !matches!(item.kind.as_str(), "binding" | "call-site") { names.insert(item.identity.clone()); }
     }
     let mut out = String::new();
+    let mut references: BTreeMap<String, ItemReferences> = BTreeMap::new();
     for name in names {
         let left = before.by_identity.get(&name).map(|index| &before.items[*index]);
         let right = after.by_identity.get(&name).map(|index| &after.items[*index]);
@@ -288,7 +302,34 @@ fn source_delta(before: &semantic::Catalog, after: &semantic::Catalog) -> String
         };
         if !delta.is_empty() {
             out.push_str(&format!("{} level=source-claim changed={}\n", semantic::quote(&name), delta));
+            if dry {
+                if let Some(item) = right {
+                    references.insert(name, ItemReferences {
+                        complete: after.references_recorded && item.references_complete,
+                        targets: BTreeSet::new(),
+                    });
+                }
+            }
         }
+    }
+    if references.is_empty() { return out; }
+    // Keep direct owners, including expansion owners. An unresolved spelling
+    // may carry a tentative target, which is never a resolved edge.
+    collect_targets(&mut references, &after.references);
+    collect_targets(&mut references, &after.generated_references);
+    for site in &after.unresolved {
+        if let Some(item) = references.get_mut(&site.owner) { item.complete = false; }
+    }
+    for (owner, item) in &references {
+        let coverage = if item.complete { "complete" } else { "partial-unavailable" };
+        out.push_str(&format!("{} level=source-claim reference-coverage={coverage} targets=[", semantic::quote(owner)));
+        let mut first = true;
+        for target in &item.targets {
+            if !first { out.push(','); }
+            out.push_str(&semantic::quote(target));
+            first = false;
+        }
+        out.push_str("]\n");
     }
     out
 }
@@ -436,7 +477,7 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     uncached.store_directory = None;
     let mut after = Memo::new(world, &uncached);
     after.capture_catalog = true;
-    after.catalog_items_only = capture_targets.is_empty();
+    after.catalog_items_only = !request.dry && capture_targets.is_empty();
     after.private_source_digest = before.private_source_digest;
     after.store = before.store.take();
     replace_snapshot(&before, &mut after, &draft)?;
@@ -473,7 +514,7 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     }
     report.push_str(&structure_edit::report(&draft));
     report.push_str(&verdicts);
-    report.push_str(&source_delta(&old_catalog, &new_catalog));
+    report.push_str(&source_delta(&old_catalog, &new_catalog, request.dry));
     report.push_str(&authority_delta(old.original().checked(), &old_catalog, new.original().checked(), &new_catalog));
     let total = new.original().program().functions.len();
     let counted = after.checked_reused + after.checked_local_reused;

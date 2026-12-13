@@ -499,9 +499,28 @@ does not publish source. Body/item replacement may intentionally change
 behavior; successful type/ownership checking is not a claim of behavioral
 equivalence.
 
+After the `changed=` lines, `edit --dry-run` reports each added or changed
+item's direct reference targets in the candidate. Removed items have no
+candidate row. For example, adding `extra` with the body `{ a::norm(5) }` yields
+
+```text
+"value@extra" level=source-claim changed=added
+"value@extra" level=source-claim reference-coverage=complete targets=["type@a","value@a::norm"]
+```
+
+Rows and their JSON arrays of distinct identities are sorted by identity.
+Targets include qualifications and local bindings. Aliases name their resolved
+target. Generated references stay with the owner recorded by the catalog,
+which can be a macro expansion. `complete` covers only that owner's direct
+source references. `partial-unavailable` lists known targets and leaves other
+references unknown, even when the array is empty. Unresolved spellings add
+no target. A replacement can keep the identity `value@a::norm` while changing
+the result of a call, so compare the changed declarations too.
+
 The implementation currently captures and checks a whole source program on both
-sides. Body and item replacement and statement insertion use a smaller declaration
-catalog to skip reference collection. Total cost still depends on program size.
+sides. Dry runs collect the candidate reference catalog even for body and item
+replacement and statement insertion. Applying these operations can use a
+smaller declaration catalog. Total cost still depends on program size.
 Recorded signature dependents are conservative source relations, not yet a
 complete per-definition interface reuse boundary. Scale costs and the first
 resource refusal are in [the ladder](../bench/scale.md).

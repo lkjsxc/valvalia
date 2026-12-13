@@ -35,9 +35,52 @@ edit --dry-run
 snapshot > "$fixture/after"
 cmp "$fixture/before" "$fixture/after"
 grep -q 'mode=dry-run' "$fixture/plan"
+grep -Fxq '"value@a::first" level=source-claim reference-coverage=complete targets=["value@a::first::param:value"]' "$fixture/plan"
 edit --store-key "$fixture/key"
+if grep -q ' reference-coverage=' "$fixture/plan"; then exit 1; fi
 test "$("$compiler" run "$fixture/source/main.vva" --no-library --no-store)" = 43
 cmp "$fixture/source/b.vva" "$fixture/untouched"
+# The same added identity can call either of two declarations with the same name.
+mkdir "$fixture/targets"
+cat > "$fixture/targets/main.vva" <<'SOURCE'
+mod a { pub fn norm(value: i64) -> i64 { value + 1 } }
+mod b { pub fn norm(value: i64) -> i64 { value + 1 } }
+use a::norm as saved;
+macro_rules! via { () => { a::norm(5i64) }; }
+fn old() -> i64 { 6i64 }
+pub fn probe() -> i64 { 42i64 }
+SOURCE
+check_targets() {
+    "$compiler" edit main.vva --source-dir "$fixture/targets" --no-library --no-store \
+        --request "$fixture/request" --dry-run > "$fixture/plan"
+    grep ' level=source-claim reference-coverage=' "$fixture/plan" > "$fixture/rows"
+    diff -u - "$fixture/rows"
+}
+for module in a b; do
+    printf '{"version":1,"operations":[{"op":"add-item","id":"crate","source":"pub fn extra() -> i64 { %s::norm(5) }"}]}\n' "$module" > "$fixture/request"
+    check_targets <<ROWS
+"value@extra" level=source-claim reference-coverage=complete targets=["type@$module","value@${module}::norm"]
+ROWS
+done
+# Sort and deduplicate after alias resolution. Only surviving owners get a row.
+cat > "$fixture/request" <<'REQUEST'
+{"version":1,"operations":[
+  {"op":"replace-body","id":"probe","source":"{ b::norm(saved(b::norm(5))) }"},
+  {"op":"remove-item","id":"old"},
+  {"op":"add-item","id":"crate","source":"pub fn literal() -> i64 { 3i64 }"}
+]}
+REQUEST
+check_targets <<'ROWS'
+"value@literal" level=source-claim reference-coverage=complete targets=[]
+"value@probe" level=source-claim reference-coverage=complete targets=["type@b","value@a::norm","value@b::norm"]
+ROWS
+# Generated calls belong to the expansion. Preserve known edges and coverage.
+printf '%s\n' '{"version":1,"operations":[{"op":"replace-item","id":"probe","source":"pub fn probe() -> i64 { via!() }"}]}' > "$fixture/request"
+check_targets <<'ROWS'
+"macro-expansion:0" level=source-claim reference-coverage=partial-unavailable targets=["macro-definition:0:via","macro-invocation:0","value@a::norm"]
+"macro-invocation:0" level=source-claim reference-coverage=partial-unavailable targets=[]
+"value@probe" level=source-claim reference-coverage=complete targets=[]
+ROWS
 # Insertions select one complete authored statement in its real lexical block.
 cp "$fixture/source/main.vva" "$fixture/main-before-insert"
 cat > "$fixture/source/main.vva" <<'SOURCE'
