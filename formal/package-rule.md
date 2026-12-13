@@ -215,3 +215,41 @@ The decoded Lean theorem covers the original make/take transfers. Borrowed
 results, containers and helper correspondence currently have executable
 controls. Trait witnesses, explicit callbacks, dyn and unspecialized execution
 remain outside the production package rule.
+
+## Optional Rust comparison
+
+At `bb4bc3ae` the native unit suite exercised three package source groups
+with five owner types and thirteen public functions. None reached the
+optional Rust comparison. Among adjacent library workloads, collection
+ordering already had five witness-marked conformance files and consuming
+arrays had one. The package gap spanned ownership, loans and trait bounds
+across a separately compiled client.
+
+Run `bash witness/packages.sh target/velvalia rustc` after bootstrap.
+The [witness](../witness/packages.sh) uses all three source fixture groups
+from the [unit suite](../tools/package-rule-test.sh). Rust compiles the owner
+as a separate library with private fields, removing only the `sealed` keyword.
+The client uses an output adapter for `World` and `Stdout`. Rust at optimization
+levels 0 and 3, the linked unit image and both engines running the exported
+whole-program IR must match the same exact output, including destructor bytes.
+The trapping destructor must fail before the client prints a value, at the
+same source line with the same message. The linked entry can report the trap
+only through its `Stdout` grant. Rust and velvalia have distinct exit codes.
+The clients exercise Vault transfers, Reader and Stack loans, Winner comparisons
+and Duo binder order. Six negative edits compare located move, loan, bound
+and type errors at the owner or client.
+
+The private edit changes one literal in `Winner::choose`, switching from the
+maximum to the first argument. The unchanged client must print `42 -42 7`
+after printing `42 -17 7`, with zero client bodies rechecked. The warm
+executable must equal a fresh build byte for byte. Editing the ordinary
+`max_of` helper itself would invalidate the client's body checks. An unused
+literal would hide stale code from the output comparison.
+
+To reproduce the stale-image control in a scratch copy of the script, insert
+`if [[ $name == first ]]; then cp maximum.elf first.elf; fi` immediately
+before `observe "$name-linked"`. The first build passes and the substituted
+image fails at byte 5 of line 1.
+
+Rust checks shared behavior. Seal privileges, correspondence and cache
+validity remain velvalia obligations.
