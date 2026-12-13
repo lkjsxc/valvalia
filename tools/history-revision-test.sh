@@ -132,10 +132,10 @@ scenario() {
         tip=$t3 last=3 check_at=1 check_ref=$r1 check_tree=r1
     else
         snapshot
-        expect submit "A $t0 $r1 alpha" gate-failed
-        printf 'gate failed: compiler launch failed: errno %s\n' "$launch_errno" |
+        expect submit "A $t0 $r1 alpha" gate-unavailable
+        printf 'gate unavailable: compiler launch failed: errno %s\n' "$launch_errno" |
             cmp - "$work/err" || fail 'wrong launch refusal'
-        unchanged gate-failed
+        unchanged gate-unavailable
         [ -z "$(ls -A "$base/scratch")" ] || fail 'a refused checkout was left'
         expect submit "D $t0 $ok delta" not-a-child
         unchanged replies

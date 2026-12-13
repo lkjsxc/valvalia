@@ -7,8 +7,8 @@
 //!
 //! Record: magic `VVAREV01`, parent count (u64 LE), each parent ID, file count,
 //! each file as path length, path bytes and blob ID, request count, each request
-//! blob ID. Two parent slots are encoded so merges (slice 3) need no new format;
-//! `put` writes at most one. Nothing a compiler prints is in a record.
+//! blob ID. The second parent slot is reserved. `put` writes at most one.
+//! Nothing a compiler prints is in a record.
 //!
 //! An object is staged as `.stage`, synced, renamed to its name without
 //! replacing, and the directory is synced. It is never changed. Every read
@@ -31,7 +31,7 @@ pub const REQUEST_LIMIT: usize = 256usize;
 pub const PATH_LIMIT: usize = 1024usize;
 /// Segments in one path.
 pub const DEPTH_LIMIT: usize = 16usize;
-/// Parent slots in the format. Slice 2 writes and accepts at most one.
+/// Parent slots in the format. Admission requires exactly one.
 pub const PARENT_LIMIT: usize = 2usize;
 /// The largest record the limits above allow.
 pub const RECORD_LIMIT: usize = 8usize + 8usize + PARENT_LIMIT * 32usize + 8usize
@@ -46,6 +46,7 @@ pub struct Revision {
 pub struct Loaded {
     pub revision: Revision,
     pub contents: Vec<Vec<u8>>,
+    pub requests: Vec<Vec<u8>>,
 }
 /// Incomplete answers the request. Uncertain means an I/O step failed, so the
 /// caller must not reply.
@@ -311,14 +312,16 @@ impl Objects {
             }
             contents.push(bytes);
         }
+        let mut requests = Vec::new();
         for request in &revision.requests {
             let bytes = self.read(request, BLOB_LIMIT)?;
             total += bytes.len();
             if total > TREE_LIMIT {
                 return Err(Fault::Incomplete(format!("revision {} exceeds the tree limit", hex(id))));
             }
+            requests.push(bytes);
         }
-        Ok(Loaded { revision, contents })
+        Ok(Loaded { revision, contents, requests })
     }
     /// Store `bytes` under their SHA-256 unless already present. Returns the ID
     /// and whether anything was written. The caller holds `lock()`. A present
