@@ -19,6 +19,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 fixture=tools/fixtures/history-revision
 source=examples/history/revision.vva
+# A host below Landlock ABI 9 must refuse the confined compiler. Never infer
+# lack of host support from the program under test or run a fallback compiler.
+cc -Wall -Wextra -Werror "$fixture/landlock.c" -o "$work/landlock"
+launch_errno=$("$work/landlock")
 stdio="--grant input --grant output --grant errors --grant status"
 state="--grant root=env:VELVALIA_HISTORY_STATE"
 gate="--grant scratch=env:VELVALIA_HISTORY_SCRATCH --grant view=env:VELVALIA_HISTORY_SCRATCH --grant sink --grant entropy"
@@ -123,6 +127,24 @@ scenario() {
     put "$work/z" "$work/none" "$rx"
     rz=$id
 
+    if [ "$launch_errno" = 0 ]; then
+        admit
+        tip=$t3 last=3 check_at=1 check_ref=$r1 check_tree=r1
+    else
+        snapshot
+        expect submit "A $t0 $r1 alpha" gate-failed
+        printf 'gate failed: compiler launch failed: errno %s\n' "$launch_errno" |
+            cmp - "$work/err" || fail 'wrong launch refusal'
+        unchanged gate-failed
+        [ -z "$(ls -A "$base/scratch")" ] || fail 'a refused checkout was left'
+        expect submit "D $t0 $ok delta" not-a-child
+        unchanged replies
+        tip=$t0 last=0 check_at=0 check_ref=$r0 check_tree=r0
+        printf 'ok history-revision %s: confined launch refused, no revision admitted\n' "$engine"
+    fi
+    check_objects
+}
+admit() {
     # The gate admits R1 and Rok and refuses Rbad.
     call submit "A $t0 $r1 alpha"
     t1=${reply#written 1 }
@@ -167,23 +189,24 @@ scenario() {
     t3=${reply#written 3 }
     [ "$code" -eq 0 ] && [ "$reply" = "written 3 $t3" ] || fail "X: '$reply' $(cat "$work/err")"
     snapshot
-
+}
+check_objects() {
     # A missing blob of an unsubmitted revision.
     rm "$base/state/objects/$(blob "$work/z/main.vva")"
-    expect submit "Z $t3 $rz zeta" incomplete
+    expect submit "Z $tip $rz zeta" incomplete
     unchanged incomplete
-    # One flipped byte in a blob of record 1's revision.
-    damaged=$base/state/objects/$(blob "$fixture/r1/main.vva")
+    # Flip a byte in a logged revision, including the initial one on refusal.
+    damaged=$base/state/objects/$(blob "$fixture/$check_tree/main.vva")
     cp "$damaged" "$work/saved"
     chmod u+w "$damaged"
     printf 'X' | dd of="$damaged" bs=1 seek=3 conv=notrunc status=none
-    expect verify '' 'incomplete 1'
+    expect verify '' "incomplete $check_at"
     export VELVALIA_HISTORY_TARGET=$base/refused
     mkdir "$VELVALIA_HISTORY_TARGET"
-    expect get "$r1" incomplete
+    expect get "$check_ref" incomplete
     [ -z "$(ls -A "$VELVALIA_HISTORY_TARGET")" ] || fail 'get wrote before checking every object'
     cp "$work/saved" "$damaged"
-    expect verify '' 'verified 3'
+    expect verify '' "verified $last"
     unchanged verify
 
     # get writes a revision into an empty directory only.
