@@ -17,6 +17,7 @@ open Vva.SemByte.Fixtures
 open Vva.Evidence (Obligation ProofEvidence Claim AdmissionEvidence Evidence AcceptsRefinement)
 
 set_option maxRecDepth 100000
+set_option maxHeartbeats 0
 
 /-! ## Fixture vocabulary -/
 
@@ -59,10 +60,10 @@ def fuel : Nat := 400
 
 def observed (img : Image) (m : Machine) : Machine := run img ((decode img).getD []) fuel m
 
-def agrees (fid : Nat) (img : Image) (m : Machine) (e : SourceExit) : Prop :=
+abbrev agrees (fid : Nat) (img : Image) (m : Machine) (e : SourceExit) : Prop :=
   agreesB rows fid img (stdFrame img) m fuel e = true
 
-def refutes (fid : Nat) (img : Image) (m : Machine) : Prop :=
+abbrev refutes (fid : Nat) (img : Image) (m : Machine) : Prop :=
   refutesB rows fid img (stdFrame img) m fuel = true
 
 theorem refuted {fid img m} (h : refutes fid img m) : ∀ plan, validateIR rows fid img plan = false :=
@@ -88,9 +89,9 @@ def PositiveControls : Prop :=
   BoundPositive pick_b_selection pick_b_quoted (packetBytes pick_b_packet) ∧
   -- Actual destinations, including non-RAX allocations.
   (bindPacket add2_selection add2_quoted (packetBytes add2_packet)).map
-      (fun b => b.plan.guards.map GuardRegion.dest) = some [r8] ∧
+      (fun b => b.plan.guards.map GuardRegion.dest) = some [8] ∧
   (bindPacket pressure_sum_selection pressure_sum_quoted (packetBytes pressure_sum_packet)).map
-      (fun b => b.plan.guards.map GuardRegion.dest) = some [6, 6, 6, rax, r8, r8, r8] ∧
+      (fun b => b.plan.guards.map GuardRegion.dest) = some [6, 6, 6, rax, 8, 8, 8] ∧
   -- Isolated checked add: normal, overflow, signed versus unsigned.
   agrees 0 addImage (mach addImage [w64 7, w64 2]) (.returned (w64 9)) ∧
   agrees 0 addImage (mach addImage [maxW, w64 1]) (.overflow addSite) ∧
@@ -164,7 +165,7 @@ def ArithmeticMutantControls : Prop :=
     (∀ plan, validateIR rows 0 a5 plan = false)
 
 theorem arithmetic_mutant_controls : ArithmeticMutantControls :=
-  ⟨by decide +kernel, by decide +kernel, by decide +kernel, refuted (by decide +kernel),
+  ⟨by decide +kernel, by decide +kernel, by decide +kernel, refuted (m := mach a1 [w64 7, w64 2]) (by decide +kernel),
    by decide +kernel, by decide +kernel, by decide +kernel, refuted (m := mach a2 [maxW, w64 1]) (by decide +kernel),
    by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
      refuted (m := mach a3 [maxW, w64 1]) (by decide +kernel),
@@ -293,7 +294,7 @@ def BindingMutantControls : Prop :=
   -- Malformed packets: trailing payload, missing END, leading zero, double space.
   checkPacket add2_selection add2_quoted (packetBytes (add2_packet ++ " 0")) = .refused .malformedPacket ∧
   checkPacket add2_selection add2_quoted (packetBytes (add2_packet.dropRight 4)) = .refused .malformedPacket ∧
-  checkPacket add2_selection add2_quoted (packetBytes ("SEM_BYTE_1 selection 032" ++ add2_packet.drop 24)) =
+  checkPacket add2_selection add2_quoted (packetBytes ("SEM_BYTE_1 selection 032" ++ add2_packet.drop 23)) =
     .refused .malformedPacket ∧
   checkPacket add2_selection add2_quoted (packetBytes ("SEM_BYTE_1  " ++ add2_packet.drop 11)) =
     .refused .malformedPacket
@@ -395,7 +396,7 @@ def equivalenceObligation (rs : List String) (fa fb : Nat) : Obligation where
 
 def pickInputs : Inputs := snapshot (stdFrame pickAImage) (mach pickAImage [w64 0, w64 1])
 
-def pickAdmitted : Prop :=
+abbrev pickAdmitted : Prop :=
   ((decodeFunction rows 2).map supportedB) = some true ∧ ((decodeFunction rows 4).map supportedB) = some true
 
 def AdmissionNotEquivalence : Prop :=
