@@ -582,7 +582,7 @@ Level N means N records: `init` writes level 1, `A` level 2 and `C` level 3.
 | `c-renamed` | cut, entry of fsync 3 (directory, after the rename) | 3 |
 | `c-dir-synced` | cut, return of fsync 3 (directory) | 3 |
 | `c-ack` | cut at `exit`, after `written 2` | 3 |
-| `c-record-eio` | dm-error at fsync 1 (`log`) | 2 or 3; 3 if the same-mount retry replied |
+| `c-record-eio` | dm-error at fsync 1 (`log`); the same-mount retry's opening adopts the cached record beyond `head` | 2 or 3; 3 if the same-mount retry replied |
 | `c-head-eio` | dm-error at fsync 2 (`.head-next`) | 3 |
 | `c-dir-eio` | dm-error at fsync 3 (directory) | 3 |
 
