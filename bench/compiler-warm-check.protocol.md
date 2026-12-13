@@ -4,7 +4,7 @@ Run from the checkout with a bootstrapped native producer and GNU `time`,
 `timeout`, Bash and `jq` available:
 
 ```sh
-TMPDIR=/dev/shm bash bench/compiler-warm-check.sh target/velvalia 9c8db30f9
+TMPDIR=/dev/shm bash bench/compiler-warm-check.sh target/velvalia bb4bc3ae
 ```
 
 The second argument selects the source revision and defaults to `HEAD`. The
@@ -25,12 +25,17 @@ semantic snapshots for both compiler variants. It sets no process memory cap.
    `revision` retains the trait, its implementations, dyn construction and
    traversal. The manifest declares `app=revision`. The measured boundary is
    between the revision algorithm and its output caller.
-3. Check `src/main.vva` with ordinary `check`. In `driver::Stats::finish`,
+3. Check `src/main.vva` with ordinary `check`. In `check::driver::Stats::finish`,
    change the emitted JSON route label from `compiler` to `frontend`. The
    edit preserves the literal length, the method contract and the caller.
    The compiler is checked as its authored root, with all its source modules.
-4. Change the integer literal in a generic method in a small standalone root.
-   Check that the warmed store still takes the full elaboration path.
+4. Change the integer literal in the generic method `Counter::count<T>`.
+   Check that the warmed store still takes the full elaboration path. Repeat
+   with a plain method whose argument type is fixed to the same `()`.
+5. For each method repeat the edit with its sole call replaced by a field
+   read. Compare the two complete exports, require only `probe` in the IR and
+   verify that it is rechecked. A type error in the uncalled method must still
+   refuse at its definition both with the warmed store and with storage disabled.
 
 Each route checks the baseline into an empty store, checks the unchanged
 baseline again, overwrites the same source path with the body edit and checks
@@ -39,25 +44,36 @@ in a separate empty store. For the document control, the script restores the
 original body and applies the independent ceiling edit, then checks that
 input once against the warmed store and once against an empty store. Each
 cell is one invocation. OS file cache stays in its observed state. There is
-one compiler process at a time and a generous nontermination watchdog. GNU
-`time` records wall time and peak process RSS. The table includes all three
+one compiler process at a time. A 900 s watchdog stopped an untimed compiler
+index build on the shared host. Index builds now allow 2,400 s each, adjustable
+with `VELVALIA_WARM_INDEX_TIMEOUT_SECONDS`. Measured checks retain the 900 s
+watchdog. GNU `time` records wall time and peak process RSS. The table includes all three
 load-average windows immediately before and after each sample.
 
-The ordinary checker reports fresh frontend definition count and reused
-independent IR body proofs. The script subtracts proof hits from the final
-IR function count and checks that count against separate checked IR exports.
-For each ordinary root, it warms a separate store with an `ir` export of the
-baseline, then exports the edited bytes against that store and with `--no-store`.
-It requires byte-identical IR and confirms that the warmed export elaborates as
-many fresh definitions as the warmed check.
-It compares all exported bytes outside the edited implementation's
-instructions and requires exactly one changed implementation. For the ordinary
-authority refusal, the lowered body count stands in for the admitted IR count
-because the checker checks local bodies before reporting authority failure.
-Proof reuse still runs shared validation and required authority derivation.
-The unit route reports authenticated units checked and reused. The manifest has only two
-units. A changed `revision` source requires that unit to be checked, so a
-single fresh check and a single reuse identify `revision` and `app`
+The driver reports fresh and reused frontend definitions, concrete functions
+constructed by the frontend, files parsed and reused, and independent IR body
+checks. The full definition count includes resolved library declarations.
+A definition can produce zero or several concrete bodies. Subtracting IR
+body counts from definition counts cannot measure unused methods. The script
+compares the demanded and uncalled method on the same root.
+
+Each invocation starts a new process. Only a previously checked program
+in the same process can supply a whole-program body proof. For each admitted
+ordinary check, `checked_rechecked` must match the complete exported IR
+function count and both `checked_local_reused` and `checked_reused` must be
+zero. A refused program has no admitted body count.
+
+For each ordinary root, the harness warms a separate store with an `ir` export
+of the baseline, then exports the edited bytes against that store and with
+`--no-store`. It requires byte-identical IR and confirms that the warmed export
+elaborates as many fresh definitions as the warmed check. It matches each
+demanded method by its encoded declaration origin and requires at least one
+changed instruction in that body. All other bytes must match. An unused
+method edit must leave every byte unchanged.
+
+The unit route reports authenticated units checked and reused. The manifest
+has two units. Changing `revision` requires it to be checked, so a single
+fresh check and a single reuse identify `revision` and `app`
 respectively. A dash means the command did not produce that count or phase.
 `frontend_ms` sums loading/parsing, resolution, typing and IR construction
 for ordinary checks, and loading plus elaboration for `check-units`.
@@ -68,9 +84,9 @@ instrumented phase timings, separate from process wall time.
 
 For each admitted baseline and edit, build an authenticated semantic
 snapshot and issue `query --kind authority` pinned to that snapshot. Compare
-the checked authority fact lines byte for byte for both callers of interest
-in each root: `revise` and `main` in the document, `driver::main` and `main`
-in the compiler. Snapshot headers identify different input versions.
+the checked authority fact lines byte for byte for `revise` and `main` in
+the document and `check::driver::main` and `main` in the compiler. Snapshot
+headers identify different input versions.
 
 The document must match the committed output in the baseline on the native
 and interpreter engines. The edited output replaces only the heading marker

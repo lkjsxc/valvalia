@@ -23,7 +23,8 @@
   extraction or alias escape. [IR](ir.md#linear-structs-and-containers)
 - Sealed derives link from defining units. Local generics check membership.
 - Private edits preserve sealed Reader, Stack and Vault clients.
-  [Package rule](../formal/package-rule.md)
+  The [Rust witness](../formal/package-rule.md#optional-rust-comparison) covers
+  all three plus Winner and Duo, six paired refusals and a destructor trap.
 - Ordered owned packages prove integer and small fieldless-enum comparisons.
   [Package checking](ir.md#checked-owned-family-packages)
 - Const nominal types and checked array products lower to [monomorphic IR](language.md#inference-generics-and-traits).
@@ -38,7 +39,9 @@
 - Fixed arrays support consuming iteration. Cleanup refuses mixed whole and partial moves.
   [Drop and refusal controls](../tests/affine-arrays/README.md)
 - Private edits [reuse units](units.md#real-compiler-checker-partition).
-  [Warm replay](../bench/compiler-warm-check.md) reused 312/313 parse packs in 9.52 s.
+  [Warm replay](../bench/compiler-warm-check.md) reused 7,883/7,884 compiler
+  definitions and rechecked 29,228 IR bodies. Both uncalled method edits
+  rebuilt all 2,013 definitions and emitted only the unchanged probe.
 - `contracts-unchanged` accepts moved guards and atomically refuses graph edits or deletion.
   [Checked editing](structure.md#inspecting-function-specifications)
 - Checked cells preserve 112 objects and 7,352 item identities.
@@ -50,8 +53,8 @@
 
 ## Next
 
-Extend witness coverage before library-scale packages. Measure
-definition-only replay and unspecialized bodies.
+Try a library-scale package with a separate Rust client. Measure whether
+an uncalled method edit can replay just its definition.
 
 Prove callable input regions. Both engines check lending `Fn` and `FnMut` origins.
 [Declared regions and closures](language.md#declared-regions-and-closures)
