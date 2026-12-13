@@ -22,6 +22,9 @@ done
 grep -q 'query --help' "$fixture/global-help"
 grep -q 'edit --help' "$fixture/global-help"
 grep -q 'compare --help' "$fixture/global-help"
+# Only the commands that load program.vva list a program directory.
+grep -Fxq 'velvalia check|ir|build|run|test|authority PROGRAM_DIRECTORY [options]' "$fixture/global-help"
+if grep -Fq 'program.vvair|directory>' "$fixture/global-help"; then exit 1; fi
 # Use the first complete JSON request printed by the binary, without a test copy.
 awk '/^{/ {copy=1} copy {print} copy && /^}/ {exit}' "$fixture/edit-help" > "$fixture/request"
 test -s "$fixture/request"
@@ -67,6 +70,13 @@ grep -q 'velvalia edit --help' "$fixture/error"
 if "$compiler" query "${common[@]}" --kind missing > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
 grep -q 'E_QUERY_KIND' "$fixture/error"
 grep -q 'velvalia query --help' "$fixture/error"
+# A transaction names its SOURCE file; a directory gets that route, not a suffix error.
+for topic in edit compare certificate; do
+    if "$compiler" "$topic" "$fixture/source" --no-library --no-store --request "$fixture/request" --against main.vva > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
+    grep -Fq "E_USAGE $topic takes a .vva or .vvair SOURCE; for a program directory pass its SOURCE file with --source-dir DIRECTORY" "$fixture/error"
+done
+if "$compiler" edit renamed.rs --source-dir "$fixture/source" --no-library --no-store --request "$fixture/request" > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
+grep -q 'renamed.rs: E_SOURCE_EXTENSION' "$fixture/error"
 if "$compiler" query "${common[@]}" --kind text --id missing > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
 grep -q 'E_QUERY_ID' "$fixture/error"
 grep -Fq 'then --kind neighborhood --id math::increment' "$fixture/error"

@@ -494,6 +494,14 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
 }
 pub(super) fn run(world: &mut World, values: &[String]) -> Result<u8, String> {
     let request = parse(values)?;
+    // A program directory's review covers its CASES, which a transaction does
+    // not recheck, so these commands name the SOURCE file and its root instead.
+    let path = request.options.path.as_str();
+    if !path.ends_with(".vva") && !path.ends_with(".vvair") {
+        let (_, name) = super::location(path);
+        if name.contains('.') && !name.ends_with('.') { return Err(super::source_extension_error(path)); }
+        return Err(format!("{path}: E_USAGE {} takes a .vva or .vvair SOURCE; for a program directory pass its SOURCE file with --source-dir DIRECTORY", values[0usize]));
+    }
     let mut stats = Stats::new(world, request.options.stats)?;
     let result = if values[0usize] == "compare" { compare(world, &request, &mut stats) }
         else if values[0usize] == "certificate" { certificate(world, &request, &mut stats) }
