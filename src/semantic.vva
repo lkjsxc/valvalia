@@ -1132,6 +1132,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         }
         let mut binding_counts: BTreeMap<(String, String), usize> = BTreeMap::new();
         let mut binding_ids: BTreeMap<usize, String> = BTreeMap::new();
+        let mut first_bindings: BTreeMap<(String, String), usize> = BTreeMap::new();
         for (pattern, node) in program.patterns.iter().enumerate() {
             if generated_patterns.contains_key(&pattern)
                 || macro_sources::canonical_binding(program, pattern) != pattern { continue; }
@@ -1141,6 +1142,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                     if let Some(locals) = local_names.get_mut(&owner) { locals.insert(name.clone()); }
                     let key = (owner.clone(), name.clone());
                     let ordinal = binding_counts.get(&key).copied().unwrap_or(0usize);
+                    if ordinal == 0usize { first_bindings.insert(key.clone(), pattern); }
                     binding_counts.insert(key, ordinal + 1usize);
                     let digest = match result.by_identity.get(&owner) { Some(index) => result.items[*index].body_digest.clone(), None => String::new() };
                     let identity = format!("{}::body:{}::binding:{}:{}", owner, digest, name, ordinal);
@@ -1157,6 +1159,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                 }
             }
         }
+        let let_scopes = let_scopes(program);
         macro_sources::generated_bindings(&mut result, &files, program, &origins, &mut binding_ids, evidence)?;
         macro_sources::generated_locals(&mut result, &files, program, &origins, &binding_ids, evidence);
         macro_renames::append(&mut result, &files, program, &resolver, &origins, &binding_ids, evidence);
@@ -1228,7 +1231,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                     let mut local_target = evidence.as_ref().and_then(|evidence| evidence.locals.get(&expression)).copied();
                     if local_target.is_none() && !typed_owner && matches!(node.kind, a::Expr::Path(_)) {
                         if let Some(function) = source_functions.get(&owner) {
-                            local_target = untyped_local(program, &binding_counts, *function, &owner, &path.name, node.span);
+                            local_target = untyped_local(program, &binding_counts, &first_bindings, &let_scopes, *function, &owner, &path.name, node.span);
                         }
                     }
                     if let Some(target) = local_target {

@@ -437,6 +437,7 @@ pub mod scope {
     pub fn target() -> i64 { 7i64 }
     pub fn unshadowed(target: i64) -> i64 { target }
     pub fn top_local() -> i64 { let target = 3i64; target }
+    pub fn loop_local() -> i64 { let mut i = 0i64; while i < 2i64 { let first = 1i64; i = i + first; } i }
     pub fn shadowed(target: i64) -> i64 { let target = target + 1i64; target }
     pub fn before() -> i64 { let first = target(); let target = 1i64; first + target }
     pub fn initializer() -> i64 { let target = target(); target }
@@ -463,6 +464,19 @@ local_identity=$(sed -n 's/^"\(value@std::scope::top_local::body:[^"]*::binding:
 [[ -n "$local_identity" ]] || fail 'unique top-level library binding identity missing'
 untyped_query type "$local_identity" > "$fixture/untyped-local-type"
 grep -Eq 'fact=type-unavailable' "$fixture/untyped-local-type" || fail 'lexical identity invented an inferred type'
+# A sole simple let inside a nested block proves its later uses in that block.
+untyped_query references std::scope::loop_local > "$fixture/untyped-loop"
+grep -Eq '^"value@std::scope::loop_local::body:[^"]*::binding:first:0".*kind=local-value' "$fixture/untyped-loop" || fail 'unique nested library binding identity missing'
+if grep -Eq 'kind=lexical-name' "$fixture/untyped-loop"; then fail 'proved nested binding remained ambiguous'; fi
+# A user item may share that library local's name: renaming it needs no decision there.
+cat > "$fixture/untyped/rename.vva" <<'SOURCE'
+mod a { pub fn first(value: i64) -> i64 { value + 1i64 } }
+pub fn probe() -> i64 { a::first(1i64) }
+SOURCE
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"value@a::first","name":"increment"}]}' > "$fixture/untyped-rename.json"
+"$compiler" edit rename.vva --source-dir "$fixture/untyped" --library-dir "$fixture/untyped-library" --no-store \
+    --request "$fixture/untyped-rename.json" --dry-run > "$fixture/untyped-rename.out" 2>&1 || { cat "$fixture/untyped-rename.out" >&2; fail 'library local blocked a user rename'; }
+grep -q 'mode=dry-run' "$fixture/untyped-rename.out" || fail 'user rename dry run'
 for identity in shadowed before initializer nested_block closure_shadow; do
     untyped_query references "std::scope::$identity" > "$fixture/untyped-ambiguous"
     grep -Eq 'kind=lexical-name.*claim=partial' "$fixture/untyped-ambiguous" || fail "unproved lexical scope was accepted: $identity"

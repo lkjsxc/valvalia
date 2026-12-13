@@ -574,7 +574,22 @@ fn namespace_following(file: &SourceText, span: a::Span) -> bool {
         && file.tokens[at + 2usize].text != "self"
 }
 
+pub(super) fn let_scopes(program: &a::Program) -> BTreeMap<usize, (a::Span, usize)> {
+    // A simple `let` binding is in scope from the end of its statement to the
+    // end of the block that holds the statement.
+    let mut scopes = BTreeMap::new();
+    for block in &program.blocks {
+        for statement in &block.statements {
+            let a::Stmt::Let { pattern, span, .. } = statement else { continue; };
+            if !matches!(program.patterns[*pattern].kind, a::Pattern::Bind { .. }) { continue; }
+            if span.file == block.span.file { scopes.insert(*pattern, (block.span, span.end)); }
+        }
+    }
+    scopes
+}
+
 pub(super) fn untyped_local(program: &a::Program, bindings: &BTreeMap<(String, String), usize>,
+    first_bindings: &BTreeMap<(String, String), usize>, let_scopes: &BTreeMap<usize, (a::Span, usize)>,
     function: usize, owner: &str, name: &str, span: a::Span) -> Option<LocalTarget> {
     // The caller selected this exact innermost declaration through Owners.
     // A nested function has its own environment; other item owners cannot call
@@ -582,7 +597,8 @@ pub(super) fn untyped_local(program: &a::Program, bindings: &BTreeMap<(String, S
     let function = &program.functions[function];
     let body = &program.blocks[function.body?];
     if span.file != body.span.file || span.start < body.span.start || span.end > body.span.end { return None; }
-    let count = bindings.get(&(owner.to_string(), name.to_string())).copied().unwrap_or(0usize);
+    let key = (owner.to_string(), name.to_string());
+    let count = bindings.get(&key).copied().unwrap_or(0usize);
     let mut parameter = None;
     for (index, value) in function.params.iter().enumerate() {
         if value.name != name { continue; }
@@ -593,12 +609,14 @@ pub(super) fn untyped_local(program: &a::Program, bindings: &BTreeMap<(String, S
     // All patterns, including closure parameters, contribute to count. Even a
     // shadow in an unrelated branch leaves the exact binding unproved here.
     if count != 1usize || parameter.is_some() { return None; }
-    for statement in &body.statements {
-        let a::Stmt::Let { pattern, span: declaration, .. } = statement else { continue; };
-        let a::Pattern::Bind { name: binding, .. } = &program.patterns[*pattern].kind else { continue; };
-        if binding == name && declaration.file == span.file && declaration.end <= span.start {
-            return Some(LocalTarget::Pattern(*pattern));
-        }
+    // The sole binding is a simple `let` at any block depth. The use must sit
+    // after that statement and inside its block; elsewhere the name can still
+    // denote an item, so the site stays an unproved lexical name.
+    let pattern = *first_bindings.get(&key)?;
+    let (block, declared) = *let_scopes.get(&pattern)?;
+    if block.file != span.file || block.start < body.span.start || block.end > body.span.end { return None; }
+    if declared <= span.start && block.start <= span.start && span.end <= block.end {
+        return Some(LocalTarget::Pattern(pattern));
     }
     None
 }
