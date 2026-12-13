@@ -39,6 +39,12 @@ pub fn __velvalia_directory(world: &mut World, path: &str) -> CoreResult<Directo
     world.__velvalia_directory(&bytes)
 }
 
+/// Open a program file by ordinary host resolution, as World.directory does.
+pub fn __velvalia_open_executable(world: &mut World, path: &str) -> CoreResult<File, i64> {
+    let bytes = path_bytes(path)?;
+    world.__velvalia_open_executable(&bytes)
+}
+
 pub fn __velvalia_open(directory: &mut Directory, path: &str) -> CoreResult<File, i64> {
     let bytes = path_bytes(path)?;
     directory.__velvalia_open(&bytes, false)

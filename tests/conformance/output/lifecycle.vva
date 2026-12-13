@@ -38,8 +38,7 @@ pub fn main(mut world: World) {
     ready.watch_stop(&mut first, 2usize).unwrap();
     ready.watch_stop(&mut second, 3usize).unwrap();
     assert!(ready.wait(&mut clock, 0usize).unwrap().is_empty());
-    let mut bin = world.directory("/bin").unwrap();
-    let shell = bin.open("sh").unwrap();
+    let shell = world.open_executable("/bin/sh").unwrap();
     let empty = world.temporary_file().unwrap();
     let mut process = world.process();
     send_stop(&mut process, &shell, &empty, target);

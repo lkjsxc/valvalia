@@ -441,6 +441,7 @@ pub enum IntrinsicOp {
     WorldPipe,
     WorldUnixListen,
     ArenaIncarnation,
+    WorldOpenExecutable,
 }
 impl IntrinsicOp {
     /// Capability-free operations, including execution-local allocation/state.
@@ -586,6 +587,7 @@ impl IntrinsicOp {
             "world_pipe" => Some(IntrinsicOp::WorldPipe),
             "world_unix_listen" => Some(IntrinsicOp::WorldUnixListen),
             "arena_incarnation" => Some(IntrinsicOp::ArenaIncarnation),
+            "world_open_executable" => Some(IntrinsicOp::WorldOpenExecutable),
 
             _ => None,
         }
@@ -722,6 +724,7 @@ impl IntrinsicOp {
             IntrinsicOp::WorldPipe => "world_pipe",
             IntrinsicOp::WorldUnixListen => "world_unix_listen",
             IntrinsicOp::ArenaIncarnation => "arena_incarnation",
+            IntrinsicOp::WorldOpenExecutable => "world_open_executable",
 
         }
     }

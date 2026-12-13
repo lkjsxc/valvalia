@@ -2085,6 +2085,7 @@ fn prepare_program(
         symbols.push((p.argument_copy, "$platform::argument_copy".to_string()));
         symbols.push((p.set_exit_status, "$platform::set_exit_status".to_string()));
         symbols.push((p.directory_open, "$platform::directory_open".to_string()));
+        symbols.push((p.executable_open, "$platform::executable_open".to_string()));
         symbols.push((p.directory_grant_open, "$platform::directory_grant_open".to_string()));
         symbols.push((p.file_open, "$platform::file_open".to_string()));
         symbols.push((p.file_read, "$platform::file_read".to_string()));

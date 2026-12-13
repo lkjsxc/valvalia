@@ -392,6 +392,12 @@ impl Network {
         let (handle, _) = self.request(35, &[grant as u64], path)?;
         Ok(handle as u64)
     }
+    /// Open a read-only file by ordinary host resolution, as an ambient root is.
+    pub fn open_ambient_file(&mut self, world: &mut World, path: &[u8]) -> Result<u64, i64> {
+        self.ensure(world)?;
+        let (handle, _) = self.request(35, &[2u64], path)?;
+        Ok(handle as u64)
+    }
     pub fn open_regular_file(&mut self, directory: u64, path: &[u8]) -> Result<u64, i64> {
         let (identity, _) = self.request(36, &[directory, 2u64], path)?;
         let identity = identity as u64;

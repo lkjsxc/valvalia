@@ -129,7 +129,7 @@ fn emit_storage(a: &mut Assembler, labels: &[Label], reply: Label, invalid: Labe
     a.immediate(A, 0o600);
     a.bind(ordinary_mode);
     a.store(BP, SCRATCH + 8, A);
-    a.immediate(A, 0x0a);
+    a.immediate(A, 0x0e); // RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS.
     a.store(BP, SCRATCH + 16, A);
     a.mov(SI, R14);
     a.mov(D, R15);

@@ -1061,27 +1061,10 @@ fn clean(directory: &mut Directory) -> Result<(), String> {
     Ok(())
 }
 
+// Host programs (and /bin/sh -> dash style links) resolve through World,
+// never through a Directory, whose descendants never follow a link.
 fn open_executable(world: &mut World, path: &str) -> Result<File, String> {
-    let mut slash = None;
-    let bytes = path.as_bytes();
-    let mut index = 0usize;
-    while index < bytes.len() {
-        if bytes[index] == b'/' {
-            slash = Some(index);
-        }
-        index = index + 1;
-    }
-    let parent: String = match slash {
-        Some(0) => "/".to_string(),
-        Some(at) => path[..at].to_string(),
-        None => ".".to_string(),
-    };
-    let name: String = match slash {
-        Some(at) => path[at + 1..].to_string(),
-        None => path.to_string(),
-    };
-    let mut directory = io_result(world.directory(&parent), &format!("compiler directory"))?;
-    match directory.open(&name) {
+    match world.open_executable(path) {
         Ok(file) => Ok(file),
         Err(errno) => Err(format!("open compiler: errno {errno}")),
     }

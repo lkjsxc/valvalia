@@ -72,13 +72,27 @@ pub(super) fn emit(a: &mut Assembler, labels: &[Label], reply: Label, invalid: L
         path(a, invalid, false);
         if index == 0 {
             let ambient = a.label();
+            let ambient_file = a.label();
+            let grant = a.label();
             let done = a.label();
             a.load(C, BP, REQUEST + 8);
             a.test(C, true);
             a.condition(4, ambient);
+            a.immediate(A, 2);
+            a.compare(C, A);
+            a.condition(4, ambient_file);
             a.immediate(A, 1);
             a.compare(C, A);
-            a.condition(5, invalid);
+            a.condition(4, grant);
+            a.jump(invalid);
+            a.bind(ambient_file);
+            // World.open_executable: ordinary host resolution, like an ambient root.
+            a.immediate(DI, (-100i64) as u64);
+            a.immediate(D, 0x80000); // O_RDONLY | O_CLOEXEC.
+            a.immediate(R10, 0);
+            syscall(a, 257);
+            a.jump(done);
+            a.bind(grant);
             a.immediate(R11, 257);
             a.store(BP, super::broker::LAST_OPERATION, R11);
             a.lea(SP, SP, -ROOT_PATH_BYTES);
@@ -117,7 +131,7 @@ pub(super) fn emit(a: &mut Assembler, labels: &[Label], reply: Label, invalid: L
                 a.store(BP, SCRATCH, A);
                 a.bind(read_only);
             }
-            a.immediate(A, 0x0a); // RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS.
+            a.immediate(A, 0x0e); // RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS.
             a.store(BP, SCRATCH + 16, A);
             a.load(C, BP, SCRATCH);
             a.load(R8, BP, SCRATCH + 8);
@@ -277,7 +291,8 @@ pub(super) fn beneath(a: &mut Assembler, label: Label) {
     a.store(BP, -40, R8);
     a.store(BP, -72, C);
     a.store(BP, -64, R8);
-    a.immediate(A, 10);
+    // Every host refuses every symlink component, matching the ENOSYS fallback.
+    a.immediate(A, 0x0e); // RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS.
     a.store(BP, -56, A);
     a.lea(D, BP, -72);
     a.immediate(R10, 24);

@@ -16,8 +16,7 @@ fn copy(world: &mut World, program: &File, bytes: &[u8], output: &File, errors: 
 }
 
 pub fn main(mut world: World) {
-    let mut tools = world.directory("/bin").unwrap();
-    let program = tools.open("sh").unwrap();
+    let program = world.open_executable("/bin/sh").unwrap();
     let output = world.stdout_file().unwrap().duplicate().unwrap();
     let errors = world.stderr_file().unwrap().duplicate().unwrap();
     world.stdout().write(b"before|");

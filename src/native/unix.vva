@@ -75,6 +75,12 @@ fn connect_beneath(a: &mut Assembler, p: Platform) {
     a.mov(DI,A); a.lea(SI,BP,-320); syscall(a,5); a.test(A,true); a.condition(8,cleanup);
     a.load_width(A,BP,-296,4,false); a.immediate(C,0xf000); a.rr(0x21,A,C,true);
     a.immediate(C,0xc000); a.compare(A,C); a.condition(4,is_socket);
+    // O_PATH|O_NOFOLLOW may return a final link even under RESOLVE_NO_SYMLINKS;
+    // refuse it with the ELOOP the descriptor fallback reports for the same leaf.
+    let not_link=a.label();
+    a.immediate(C,0xa000); a.compare(A,C); a.condition(5,not_link);
+    a.immediate(A,(-40i64) as u64); a.jump(cleanup);
+    a.bind(not_link);
     a.immediate(A,(-88i64) as u64); a.jump(cleanup);
     a.bind(is_socket);
     let prefix=b"/proc/self/fd/";

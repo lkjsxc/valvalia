@@ -124,7 +124,9 @@ for parents in distinct alias; do
         apply
         [[ -f "$project/one/added.vva" && -f "$project/two/added.vva" ]]
     else
-        refuse E_EDIT_PARENT_ALIAS
+        # Descendant opens refuse the in-root directory link with ELOOP (40) on every host.
+        refuse 'errno 40'
+        [[ ! -e "$project/one/added.vva" ]]
     fi
 done
 

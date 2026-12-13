@@ -18,8 +18,7 @@ pub fn main(mut world: World) {
     assert!(closed.rewind().is_err());
     assert!(closed.set_executable().is_err());
     drop(closed);
-    let mut directory = world.directory("/bin").unwrap();
-    let executable = directory.open("sh").unwrap();
+    let executable = world.open_executable("/bin/sh").unwrap();
     let script = format!("test ! -e /proc/self/fd/{which}");
     let arguments = vec!["-c".as_bytes().to_vec(), script.as_bytes().to_vec()];
     let mut process = world.process();

@@ -17,5 +17,8 @@ pub fn main(mut root: Directory, mut output: Stdout) {
     assert!(file.read_to_end().unwrap().as_slice() == b"alpha\nbe");
     assert!(file.modified_nanoseconds().unwrap() > 0usize);
     assert!(root.open_append("link").is_err());
+    // Writable descendant opens also refuse an in-root symlink on every host.
+    match root.open("link") { Ok(_) => assert!(false), Err(errno) => assert!(errno == 40i64) }
+    match root.create("link") { Ok(_) => assert!(false), Err(errno) => assert!(errno == 40i64) }
     output.write(b"ok file seek\n");
 }

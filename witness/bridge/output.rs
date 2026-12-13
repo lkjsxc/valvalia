@@ -322,6 +322,12 @@ impl World {
             handle: files::open_directory(path)?,
         })
     }
+    pub fn open_executable(&mut self, path: &str) -> Result<File, i64> {
+        self.__velvalia_open_executable(&files::path_bytes(path)?)
+    }
+    pub fn __velvalia_open_executable(&mut self, path: &[u8]) -> Result<File, i64> {
+        Ok(File { handle: Some(files::open_executable(path)?) })
+    }
     pub fn set_exit_status(&mut self, status: u8) {
         self.status.set(status);
     }
@@ -924,6 +930,14 @@ pub(crate) mod files {
         owned(descriptor)
     }
 
+    pub fn open_executable(bytes: &[u8]) -> Result<std::fs::File, i64> {
+        let path = path(bytes)?;
+        // Ordinary host resolution, as World.directory chooses a root.
+        let descriptor =
+            retry(|| unsafe { syscall(257, -100_i64, path.as_ptr(), 0x80000_i64, 0_i64) })?;
+        owned(descriptor)
+    }
+
     pub fn open_file(
         directory: &std::fs::File,
         bytes: &[u8],
@@ -933,7 +947,7 @@ pub(crate) mod files {
         let how = OpenHow {
             flags: if create { 0x80241 } else { 0x80000 },
             mode: if create { 0o666 } else { 0 },
-            resolve: 0x0a, // RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS
+            resolve: 0x0e, // RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS (rule B)
         };
         // No fallback: an older kernel reports ENOSYS instead of weakening
         // authority by resolving a path outside the held directory.
@@ -951,7 +965,7 @@ pub(crate) mod files {
 
     pub fn open_regular(directory: &std::fs::File, bytes: &[u8]) -> Result<std::fs::File, i64> {
         let path = path(bytes)?;
-        let how = OpenHow { flags: 0x280000, mode: 0, resolve: 0x0a };
+        let how = OpenHow { flags: 0x280000, mode: 0, resolve: 0x0e };
         let identity = owned(retry(|| unsafe {
             syscall(437, i64::from(directory.as_raw_fd()), path.as_ptr(),
                 &how as *const OpenHow, std::mem::size_of::<OpenHow>() as i64)
@@ -978,7 +992,7 @@ pub(crate) mod files {
         let how = OpenHow {
             flags: if append { 0xa0442 } else { 0x800c2 },
             mode: 0o666,
-            resolve: 0x0a,
+            resolve: 0x0e,
         };
         let descriptor = retry(|| unsafe {
             syscall(437, i64::from(directory.as_raw_fd()), path.as_ptr(),
@@ -989,7 +1003,7 @@ pub(crate) mod files {
 
     pub fn open_private(directory: &std::fs::File, bytes: &[u8]) -> Result<std::fs::File, i64> {
         let path = path(bytes)?;
-        let how = OpenHow { flags: 0x800c2, mode: 0o600, resolve: 0x0a };
+        let how = OpenHow { flags: 0x800c2, mode: 0o600, resolve: 0x0e };
         owned(retry(|| unsafe {
             syscall(437, i64::from(directory.as_raw_fd()), path.as_ptr(),
                 &how as *const OpenHow, std::mem::size_of::<OpenHow>() as i64)
@@ -1286,7 +1300,7 @@ pub(crate) mod files {
         let how = OpenHow {
             flags: 0x90000,
             mode: 0,
-            resolve: 0x0a,
+            resolve: 0x0e,
         };
         owned(retry(|| unsafe {
             syscall(

@@ -69,7 +69,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     reject_closed(a);
     a.store(BP, -24, C);
     a.store(BP, -16, R8); // Caller selects ordinary 0666 or atomic private 0600.
-    a.immediate(A, 0x0a); // RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS.
+    a.immediate(A, 0x0e); // RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS.
     a.store(BP, -8, A);
     path(a, invalid);
     a.load(C, BP, -24);
@@ -118,7 +118,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     a.store(BP, -24, A);
     a.immediate(A, 0);
     a.store(BP, -16, A);
-    a.immediate(A, 0x0a);
+    a.immediate(A, 0x0e); // RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS.
     a.store(BP, -8, A);
     a.address(SI, dot);
     a.immediate(D, 2);
@@ -266,7 +266,8 @@ pub(super) fn beneath(a: &mut Assembler, p: Platform) {
     a.store(BP, -40, R8);
     a.store(BP, -112, C);
     a.store(BP, -104, R8);
-    a.immediate(A, 0x0a);
+    // Every host refuses every symlink component, matching the ENOSYS fallback.
+    a.immediate(A, 0x0e); // RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS.
     a.store(BP, -96, A);
     a.lea(D, BP, -112);
     a.immediate(R10, 24);

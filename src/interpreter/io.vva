@@ -1066,6 +1066,14 @@ impl<H: Host> Interpreter<'_, H> {
                 let opened = self.host.open_directory(&path);
                 self.io_open_result(types, opened, TypeKind::Directory)?
             }
+            ir::IntrinsicOp::WorldOpenExecutable if values.len() == 2 => {
+                self.io_authority(values, TypeKind::World)?;
+                let types = self.io_open_types(result, TypeKind::File)?;
+                let path = self.io_buffer(values, 1, false)?;
+                let path = self.bytes(&path)?;
+                let opened = self.host.open_executable(&path);
+                self.io_open_result(types, opened, TypeKind::File)?
+            }
             ir::IntrinsicOp::DirectoryCreateNew | ir::IntrinsicOp::DirectoryCreatePrivate | ir::IntrinsicOp::DirectoryOpenAppend if values.len() == 2 => {
                 let authority = self.io_authority(values, TypeKind::Directory)?;
                 let types = self.io_open_types(result, TypeKind::File)?;

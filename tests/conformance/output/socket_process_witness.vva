@@ -13,8 +13,7 @@ pub fn main(mut world: World) {
     let mut target = world.connector("127.0.0.1", listener.port().unwrap()).unwrap();
     let mut peer = target.connect().unwrap();
     let accepted = listener.accept().unwrap();
-    let mut tools = world.directory("/bin").unwrap();
-    let executable = tools.open("sh").unwrap();
+    let executable = world.open_executable("/bin/sh").unwrap();
     let errors = world.temporary_file().unwrap();
     let result = world.temporary_file().unwrap();
     // Shell builtins avoid a self-executed witness harness's private case selector.

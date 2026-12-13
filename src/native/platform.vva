@@ -53,6 +53,7 @@ pub struct Platform {
     pub environment_copy: Label,
     pub set_exit_status: Label,
     pub directory_open: Label,
+    pub executable_open: Label,
     pub directory_grant_open: Label,
     pub file_open: Label,
     pub file_read: Label,
@@ -182,6 +183,7 @@ impl Platform {
             environment_copy: a.label(),
             set_exit_status: a.label(),
             directory_open: a.label(),
+            executable_open: a.label(),
             directory_grant_open: a.label(),
             file_open: a.label(),
             file_read: a.label(),
@@ -857,6 +859,19 @@ fn io(a: &mut Assembler, p: Platform) {
     path(a, invalid);
     a.immediate(DI, (-100i64) as u64);
     a.immediate(D, 0x290000);
+    a.immediate(R10, 0);
+    super::diagnostics::operation(a, 257);
+    syscall_retry(a, 257);
+    a.jump(open_result);
+
+    // World.open_executable resolves like World.directory, opening a read-only file.
+    a.bind(p.executable_open);
+    super::diagnostics::operation(a, 1000);
+    a.mov(D, SI);
+    a.mov(SI, DI);
+    path(a, invalid);
+    a.immediate(DI, (-100i64) as u64);
+    a.immediate(D, 0x80000); // O_RDONLY | O_CLOEXEC.
     a.immediate(R10, 0);
     super::diagnostics::operation(a, 257);
     syscall_retry(a, 257);

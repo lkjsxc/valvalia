@@ -238,6 +238,13 @@ impl Body<'_> {
                 self.intrinsic_open_result(dst);
                 return Ok(true);
             }
+            IntrinsicOp::WorldOpenExecutable => {
+                self.read_word(args[1], 0, DI);
+                self.read_word(args[1], 1, SI);
+                self.a.call(self.platform.executable_open);
+                self.intrinsic_open_result(dst);
+                return Ok(true);
+            }
             IntrinsicOp::WorldListen => {
                 self.read_word(args[1], 0, DI);
                 self.read_word(args[1], 1, SI);

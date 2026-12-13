@@ -30,6 +30,11 @@ mkdir "$work/root" "$work/outside"
 printf 'regular' >"$work/root/regular"
 ln -s "$work/outside" "$work/root/escape"
 ln -s "$work/outside/socket" "$work/root/socket-link"
+# A bound, never-listening socket: reaching it gives ECONNREFUSED; a link to it gives ELOOP.
+perl -MSocket -e 'socket(my $s, AF_UNIX, SOCK_STREAM, 0) or die "socket: $!\n"; bind($s, pack_sockaddr_un($ARGV[0])) or die "bind: $!\n"' "$work/root/bound"
+[[ -S "$work/root/bound" ]]
+ln -s bound "$work/root/inner-link"
+cc -std=c11 -O2 -Wall -Wextra -Werror tools/openat2-unavailable.c -o "$work/no-openat2"
 source=tests/fixtures/unix/stream.vva
 for engine in native interpreter; do
     for entry in main directory world; do
@@ -52,8 +57,13 @@ for engine in native interpreter; do
     timeout --kill-after=3s 60s "$work/witness" --tcp "$work/root" -- "$compiler" run "$source" --library-dir library --no-store --entry wrong_socket --engine "$engine" --grant @TCP@ --grant "root=$work/root" >"$work/output" 2>"$work/witness.err"
     grep -qx 42 "$work/output"
     printf 'ok Unix %s: live path replacement stays pinned; TCP rights refusal closes consumed owners\n' "$engine"
-    "$compiler" run "$source" --library-dir library --no-store --entry confined --engine "$engine" --grant "root=$work/root" >"$work/output" 2>"$work/error"
-    grep -qx 42 "$work/output"
+    for launcher in "" "$work/no-openat2"; do
+        command=("$compiler" run "$source" --library-dir library --no-store --entry confined --engine "$engine" --grant "root=$work/root")
+        if [[ -n "$launcher" ]]; then command=("$launcher" "${command[@]}"); fi
+        "${command[@]}" >"$work/output" 2>"$work/error"
+        grep -qx 42 "$work/output"
+    done
+    printf 'ok Unix %s: final socket links refuse with ELOOP with and without openat2\n' "$engine"
 done
 "$compiler" build "$source" --library-dir library --no-store --grant socket=unix:env:VELVALIA_UNIX_TEST_SOCKET --grant root=env:VELVALIA_UNIX_TEST_ROOT --grant clock --grant ready -o "$work/standalone" >"$work/output" 2>"$work/error"
 timeout --kill-after=3s 60s "$work/witness" "$work/root" --close-stdin -- "$work/standalone" >"$work/output" 2>"$work/witness.err"

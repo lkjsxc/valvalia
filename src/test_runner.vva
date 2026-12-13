@@ -962,6 +962,35 @@ fn witness_error_matches(metadata: &str, diagnostic: &str) -> bool {
     !found || matches
 }
 
+// Compiler source may use only the stored seed's library, which predates
+// World.open_executable, and a Directory never follows a link. /bin/sh is
+// commonly a link to a shell beside it (dash, bash), so only when sh itself
+// is a link (ELOOP) try those real shells in the World-resolved /bin,
+// skipping one that is absent or also a link; any other refusal stays an
+// error. This is a temporary seed bridge, not link resolution. A refreshed
+// seed lets this become world.open_executable("/bin/sh").
+fn witness_shell(world: &mut World) -> Result<File, String> {
+    let mut bin = world.directory("/bin").map_err(|e: i64| io("/bin", e))?;
+    match bin.open("sh") {
+        Ok(shell) => return Ok(shell),
+        Err(40i64) => {}
+        Err(errno) => return Err(io("/bin/sh", errno)),
+    }
+    // Views stay in locals: an owned array of names would store views.
+    let mut index = 0usize;
+    while index < 2 {
+        let name = if index == 0 { "dash" } else { "bash" };
+        match bin.open(name) {
+            Ok(shell) => return Ok(shell),
+            Err(2i64) => {}
+            Err(40i64) => {}
+            Err(errno) => return Err(io(&format!("/bin/{name}"), errno)),
+        }
+        index += 1;
+    }
+    Err("E_TEST /bin/sh is a link and /bin has no regular dash or bash".to_string())
+}
+
 // The optional host witness executes env by its ordinary path. Some Linux
 // distributions use a multicall env whose identity check rejects execveat(fd).
 fn witness_invoke(
@@ -1089,7 +1118,7 @@ fn witness_inner(
         if !case.witness.is_empty() && case.path.ends_with(".vva") { cases.push(case); }
     }
     if cases.is_empty() { return Err(format!("E_TEST no marked Rust cases in {path}")); }
-    let shell = open_file(world, "/bin/sh")?;
+    let shell = witness_shell(world)?;
     let host = read(world, "witness/bridge/output.rs")?;
     let mut harness = "#![allow(dead_code,unused_imports,unused_variables)]\nmod host {\n".to_string();
     harness.push_str(&host);

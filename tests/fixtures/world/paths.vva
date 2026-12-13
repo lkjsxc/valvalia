@@ -35,7 +35,9 @@ pub fn main(mut world: World) {
     assert_eq!(file_error(directory.open("../outside")), 18);
     assert_eq!(file_error(directory.open("/outside")), 18);
     assert_eq!(file_error(directory.open("missing")), 2);
-    assert_eq!(file_error(directory.open("outward")), 18);
+    // A granted root follows no link: an outward link refuses with ELOOP before
+    // its target is considered.
+    assert_eq!(file_error(directory.open("outward")), 40);
     assert_eq!(file_error(directory.create_new("../outside")), 18);
     assert_eq!(file_error(directory.open_append("../outside")), 18);
     assert_eq!(file_error(directory.create_new("/outside")), 18);
@@ -55,16 +57,17 @@ pub fn main(mut world: World) {
     assert_eq!(file_error(directory.__velvalia_create_private(b"")), 22);
     assert_eq!(file_error(directory.__velvalia_create_private(b"missing-zero")), 22);
     assert_eq!(file_error(directory.__velvalia_create_private(b"a\0b\0")), 22);
-    // Append refuses every final symlink, including an in-root target. Ordinary
-    // reads still resolve in-root links when openat2 is available.
+    // Every final symlink refuses, including an in-root target, for reads too.
     assert_eq!(file_error(directory.open_append("inward")), 40);
+    assert_eq!(file_error(directory.open("inward")), 40);
     let mut append = directory.open_append("inside").unwrap();
 
     assert_eq!(&append.read_to_end().unwrap()[..], b"inside");
     append.sync().unwrap();
     directory.sync().unwrap();
-    let mut inward = directory.open("inward").unwrap();
-    let content = inward.read_to_end().unwrap();
+    // Ordinary paths still resolve: the link's target is reachable by its own name.
+    let mut inside = directory.open("inside").unwrap();
+    let content = inside.read_to_end().unwrap();
     assert_eq!(String::from_utf8(content).unwrap(), "inside");
     let mut out = world.stdout();
     out.write(b"paths ok\n");

@@ -185,7 +185,11 @@ pub fn confined(mut root: Directory) -> usize {
     assert!(root.unix_connect("../socket").is_err());
     assert!(root.unix_connect("/socket").is_err());
     assert!(root.unix_connect("escape/socket").is_err());
-    assert!(root.unix_connect("socket-link").is_err());
+    // Any final link refuses with ELOOP on both kernel routes, even one naming
+    // a real in-root socket; a bound socket and a regular file are controls.
+    assert_eq!(root.unix_connect("socket-link").err().unwrap(), 40i64);
+    assert_eq!(root.unix_connect("inner-link").err().unwrap(), 40i64);
+    assert_eq!(root.unix_connect("bound").err().unwrap(), 111i64);
     assert_eq!(root.unix_connect("regular").err().unwrap(), 88i64);
     42usize
 }

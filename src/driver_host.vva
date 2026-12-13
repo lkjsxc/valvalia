@@ -687,6 +687,13 @@ impl interpreter::Host for Host<'_, '_> {
         self.insert_handle(Handle::Directory(directory))
     }
 
+    fn open_executable(&mut self, path: &[u8]) -> Result<u64, i64> {
+        let opened = self.network.open_ambient_file(self.world, path);
+        self.last_operation = self.network.failure_operation();
+        let opened = opened?;
+        self.insert_handle(Handle::RemoteFile(opened))
+    }
+
     fn open_file(&mut self, directory: u64, path: &[u8], create: bool) -> Result<u64, i64> {
         let directory = self.directory_handle(directory)?;
         let opened = self.network.open_relative_file(directory, path, create)?;

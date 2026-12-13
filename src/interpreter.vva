@@ -70,6 +70,7 @@ pub trait Host {
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), i64>;
     fn open_directory(&mut self, path: &[u8]) -> Result<u64, i64>;
     fn open_directory_grant(&mut self, _path: &[u8]) -> Result<u64, i64> { Err(38) }
+    fn open_executable(&mut self, _path: &[u8]) -> Result<u64, i64> { Err(38) }
     fn image_buffer(&mut self, _image:u64, _bytes:&[u8])->Result<u64,i64> { Err(95) }
     fn map_readonly_file(&mut self, _file:u64)->Result<(u64,Vec<u8>),i64> { Err(95) }
     fn open_image(&mut self, _bytes: &[u8]) -> Result<u64, i64> { Err(38) }

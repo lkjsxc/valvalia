@@ -40,6 +40,7 @@ gate_parallel_suites() {
     parallel_step 1 closed-proof-attacks timeout --kill-after=10s "${check_timeout[600]}" bash tools/gate-reuse-test.sh "$check_binary"
     parallel_step 1 toolchain toolchain
     parallel_step 1 world world_cases
+    parallel_step 1 witness-shell timeout --kill-after=10s "${check_timeout[300]}" bash tools/witness-shell-test.sh "$check_binary"
     parallel_step 1 semantic-query timeout --kill-after=10s "${check_timeout[600]}" bash tools/semantic-query-test.sh "$check_binary"
     parallel_step 1 associated-query timeout --kill-after=10s "${check_timeout[600]}" bash tools/associated-query-test.sh "$check_binary"
     parallel_step 1 qualified-paths timeout --kill-after=10s "${check_timeout[600]}" bash tools/qualified-paths-test.sh "$check_binary"

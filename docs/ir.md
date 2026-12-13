@@ -547,6 +547,7 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | `environment_copy` | `(&mut environment, &mut [u8]) -> usize`: copy at most the destination length from that same value; return bytes copied, zero when absent. No supplied lookup name or enumeration. |
 | `world_exit_status` | Set the requested u8 process status through an exclusive World or ExitStatus reference; execution and normal cleanup continue, and the last value wins. |
 | `world_directory directory_open directory_open_directory` | Acquire a root Directory from World, or a File/Directory beneath an existing Directory. |
+| `world_open_executable` | `(&mut world, &[u8]) -> Result<file,i64>` opens a NUL-terminated path read-only and close-on-exec by ordinary host resolution, exactly as `world_directory` selects a root, so host links such as /bin -> usr/bin and sh -> dash resolve. It grants no Directory and no descendant path authority. The File is ordinary: opened O_RDONLY with no execute-permission check, which `process_spawn` leaves to the kernel. |
 | `read_directory_open read_directory_open_directory` | `(&mut read_directory, &[u8] path) -> Result<read_file/read_directory, i64>`: exact read-only kinds; only regular files enter ReadFile. No writable File/Directory result substitution is admitted. |
 | `file_seek` | `(&mut file, i64 offset, u8 origin) -> Result<usize,i64>`: origins 0/1/2 are SET/CUR/END; others fail EINVAL. O_APPEND controls writes independently of the seek offset. |
 | `file_modified_nanoseconds` | `(&mut file/read_file) -> Result<usize,i64>`: fstat of that held regular inode; Unix mtime nanoseconds, EINVAL for nonregular, EOVERFLOW for pre-epoch or unrepresentable time. |
@@ -638,12 +639,23 @@ Each wait returns at most 64 events, with no bound on registered handles. A past
 deadline polls once without blocking. EINTR recomputes the remaining absolute
 time. An empty result means the deadline elapsed without a ready event.
 
-Only openat2 ENOSYS selects a stricter openat fallback. It acquires every component
+Every descendant path beneath an acquired Directory/ReadDirectory resolves with openat2
+RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS: a symlink at any component
+refuses with ELOOP (40), even when its target stays beneath the root, so no host follows
+a link during lookup. Only openat2 ENOSYS selects the openat fallback, which also follows
+no link and is otherwise stricter: openat2 admits an in-root `..` and empty components
+(sub/../file, sub//file, a trailing separator) that the fallback refuses. It acquires every component
 with O_NOFOLLOW, keeps each directory inode owned while opening its child, and
 rejects absolute paths, parent/empty components and every symlink, including an
-O_PATH final symlink. Native execution copies the actual validated path length;
+O_PATH final symlink; an intermediate link may report ENOTDIR (20) there instead of ELOOP. A `.` component is admitted by both routes. Unix socket lookup opens the leaf O_PATH|O_NOFOLLOW, which Linux lets return a final link even under RESOLVE_NO_SYMLINKS, so `directory_unix_connect` refuses a link identity with ELOOP itself and any other non-socket with ENOTSOCK (88) on both routes. Native execution copies the actual validated path length;
 the independent broker splits/restores its private request payload. Both return
 host allocation/open errors without a guessed path or component limit.
+The two routes differ in what they prove. openat2 is one kernel-scoped lookup beneath
+the held descriptor. The fallback authorizes each step from the directory descriptor it
+already acquired: it shows descent through those held inodes, not continuous
+reachability from the original root while another process renames directories across
+its boundary, and neither route removes mount or hard-link aliases. Unlink and rename
+act on a basename entry in a resolved parent and never follow that entry.
 ReadDirectory and ReadFile are distinct affine, non-Data kinds. Reading and
 directory enumeration accept their exact kinds; mutating, lock, executable,
 duplicate and writable conversion operations do not. Read opens acquire O_PATH,
@@ -667,7 +679,7 @@ exclusive Directory borrow. These values describe a held kernel directory;
 they may be recycled after release and do not enter semantic/image identities.
 
 Storage creation preserves the Directory's acquired identity and constrains paths
-with openat2 RESOLVE_BENEATH|RESOLVE_NO_MAGICLINKS.
+with openat2 RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS.
 create_new and create_private use O_CREAT|O_EXCL|O_RDWR; open_append uses
 O_CREAT|O_APPEND|O_RDWR|O_NOFOLLOW, never truncates, starts at offset zero, and places each
 write at the current end. A final symlink returns ELOOP (40), even if its target

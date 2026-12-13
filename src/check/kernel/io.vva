@@ -189,6 +189,12 @@ pub(super) fn signature(
                 && bytes(types, args[1], false)
                 && opened(types, result, &TypeKind::Directory)
         }
+        IntrinsicOp::WorldOpenExecutable => {
+            args.len() == 2
+                && authority(types, args[0], &TypeKind::World)
+                && bytes(types, args[1], false)
+                && opened(types, result, &TypeKind::File)
+        }
         IntrinsicOp::WorldPipe => {
             args.len() == 1 && authority(types, args[0], &TypeKind::World) && pipe_result(types, result)
         }

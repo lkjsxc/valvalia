@@ -19,7 +19,8 @@ trap cleanup EXIT
 fail() { printf 'desk capabilities: %s\n' "$*" >&2; exit 1; }
 printf 'desk capabilities load_before '; cat /proc/loadavg
 start=$(date +%s%N)
-bash tools/read-roots-test.sh --compiler "$compiler"
+# The ENOSYS fallback is a separate confinement route: the gate runs it too.
+bash tools/read-roots-test.sh --compiler "$compiler" --confinement
 grants=(--grant args --grant value=DESK_CAPS_TEST --grant input --grant output --grant status)
 "$compiler" build tests/fixtures/authority/command.vva --library-dir library --no-store \
     "${grants[@]}" -o "$case_dir/command"

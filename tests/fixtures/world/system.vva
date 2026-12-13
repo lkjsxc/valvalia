@@ -24,8 +24,7 @@ pub fn main(mut world: World) {
     let start = clock.nanoseconds().unwrap();
     let mut short = [0u8; 8];
     assert_eq!(clock.__velvalia_read(&mut short), -22);
-    let mut shell_directory = world.directory("/bin").unwrap();
-    let executable = shell_directory.open("sh").unwrap();
+    let executable = world.open_executable("/bin/sh").unwrap();
     let mut input = world.temporary_file().unwrap();
     let mut output = world.temporary_file().unwrap();
     let mut errors = world.temporary_file().unwrap();

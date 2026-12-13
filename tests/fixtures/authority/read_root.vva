@@ -13,7 +13,10 @@ pub fn main(mut root: ReadDirectory, mut input: Stdin, mut output: Stdout) {
     let mut nested = root.open_directory("sub").unwrap();
     assert!(nested.open("../snapshot").is_err());
     assert!(nested.open("nested").unwrap().read_to_end().unwrap().as_slice() == b"inside\n");
-    assert!(root.open("inside-link").unwrap().read_to_end().unwrap().as_slice() == b"inside\n");
+    // Every host refuses a symlink at any component, even one that stays beneath the root.
+    match root.open("inside-link") { Ok(_) => assert!(false), Err(errno) => assert!(errno == 40i64) }
+    match root.open("sub-link/nested") { Ok(_) => assert!(false), Err(errno) => assert!(errno == 40i64) }
+    match root.open_directory("sub-link") { Ok(_) => assert!(false), Err(errno) => assert!(errno == 40i64) }
     let mut old = root.open("old-time").unwrap();
     assert!(old.modified_nanoseconds() == Err(75i64));
     assert!(old.read_to_end().unwrap().as_slice() == b"old\n");

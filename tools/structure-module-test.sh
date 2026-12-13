@@ -43,7 +43,7 @@ refuse() {
     fi
     snapshot > "$fixture/after"
     cmp "$fixture/before" "$fixture/after"
-    grep -q 'E_EDIT_' "$fixture/error"
+    grep -Fq "${1:-E_EDIT_}" "$fixture/error"
     test ! -e "$fixture/source/.velvalia-edit.pending"
     test -z "$(find "$fixture/source" -name '*.velvalia-next' -print -quit)"
     cases=$((cases + 1))
@@ -133,23 +133,23 @@ test -f "$fixture/source/left/child.vva"
 test -f "$fixture/source/right/child.vva"
 
 # Parent aliases must refuse for new and existing slots before a durable intent.
+# Descendant opens refuse an in-root directory link with ELOOP (40) on every host.
 reset_source
 printf '%s\n' 'mod keep;' 'mod left {}' 'mod right {}' 'fn main() -> i64 { 0i64 }' > "$fixture/source/main.vva"
 mkdir "$fixture/source/left"
 ln -s left "$fixture/source/right"
 printf '%s\n' '{"version":1,"operations":[{"op":"add-item","id":"left","source":"pub mod child;","projection":{"path":"left/child.vva","source":""}},{"op":"add-item","id":"right","source":"pub mod child;","projection":{"path":"right/child.vva","source":""}}]}' > "$fixture/request"
-refuse
-grep -q 'E_EDIT_PARENT_ALIAS' "$fixture/error"
+refuse 'errno 40'
 printf '%s\n' 'mod keep;' 'mod left;' 'mod right;' 'fn main() -> i64 { left::value() + right::value() }' > "$fixture/source/main.vva"
 printf '%s\n' 'pub fn value() -> i64 { 1i64 }' > "$fixture/source/left/mod.vva"
 printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"left::value","source":"{ 21i64 }"},{"op":"replace-body","id":"right::value","source":"{ 22i64 }"}]}' > "$fixture/request"
-refuse
-grep -q 'E_EDIT_PARENT_ALIAS' "$fixture/error"
-# A captured alias not named by any operation also invalidates the byte overlay.
+# A source that names the link cannot load at all, so editing it refuses as a source error.
+refuse 'E_IO open failed (errno 40)'
+# Even an operation that does not name the linked module refuses the same way.
 printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"left::value","source":"{ 21i64 }"}]}' > "$fixture/request"
-refuse
-grep -q 'E_EDIT_PARENT_ALIAS' "$fixture/error"
-test "$("$compiler" run "$fixture/source/main.vva" --no-library --no-store)" = 2
+refuse 'E_IO open failed (errno 40)'
+if "$compiler" run "$fixture/source/main.vva" --no-library --no-store >/dev/null 2>"$fixture/error"; then exit 1; fi
+grep -q 'errno 40' "$fixture/error"
 
 # Aliases discovered only by the candidate also invalidate the original overlay.
 reset_source
@@ -158,8 +158,7 @@ mkdir "$fixture/source/left"
 ln -s left "$fixture/source/right"
 printf '%s\n' 'pub fn value() -> i64 { 1i64 }' > "$fixture/source/left/mod.vva"
 printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"left::value","source":"{ 21i64 }"},{"op":"add-item","id":"crate","source":"mod right;"},{"op":"replace-body","id":"main","source":"{ left::value() + right::value() }"}]}' > "$fixture/request"
-refuse
-grep -q 'E_EDIT_PARENT_ALIAS' "$fixture/error"
+refuse 'errno 40'
 test "$("$compiler" run "$fixture/source/main.vva" --no-library --no-store)" = 1
 
 # A captured negative library probe can alias a new source-module leaf.
@@ -170,8 +169,7 @@ ln -s left "$fixture/source/library"
 printf '%s\n' 'pub fn retained() -> i64 { 0i64 }' > "$fixture/source/left/lib.vva"
 common=(main.vva --source-dir "$fixture/source" --library-dir "$fixture/source/library" --no-store)
 printf '%s\n' '{"version":1,"operations":[{"op":"add-item","id":"left","source":"pub mod read_io;","projection":{"path":"left/read_io.vva","source":"pub fn value() -> i64 { 42i64 }"}}]}' > "$fixture/request"
-refuse
-grep -q 'E_EDIT_PARENT_ALIAS' "$fixture/error"
+refuse 'E_EDIT_PARENT_ALIAS'
 test ! -e "$fixture/source/left/read_io.vva"
 
 # Final symlink dependencies cannot hide a differently named changed-file alias.
@@ -179,8 +177,8 @@ reset_source
 mv "$fixture/source/keep.vva" "$fixture/source/real.vva"
 ln -s real.vva "$fixture/source/keep.vva"
 printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"main","source":"{ 2i64 }"}]}' > "$fixture/request"
-refuse
-grep -q 'open regular source dependency' "$fixture/error"
+# The source loader already refuses the final link with ELOOP on every host.
+refuse 'E_IO open failed (errno 40)'
 
 # Adding a library body promotes all definitions even after demanded-only reuse.
 reset_source
