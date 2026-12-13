@@ -144,6 +144,31 @@ pub(super) struct RegionBound {
 }
 pub(super) type ClosureKey = (a::ExprId, Vec<usize>, Vec<(String, usize)>);
 pub(super) type FunctionItemKey = (usize, Vec<usize>);
+
+/// Check the definition with an independent region before treating the name
+/// as a binder at the item boundary. No callable bound can import a caller's
+/// fixed region, and no outlives edge can constrain the choice at a call.
+pub(super) fn independent_item_input(source: &a::Program, index: usize) -> bool {
+    let function = &source.functions[index];
+    if function.params.len() != 1 || function.body.is_none()
+        || !function.predicates.is_empty() || !function.outlives.is_empty()
+        || source.function_owner(a::FunctionId { index }) != a::FunctionOwner::Free {
+        return false;
+    }
+    let a::Type::Ref { lifetime, .. } = &source.types[function.params[0].ty].kind else {
+        return false;
+    };
+    let mut declared = false;
+    for parameter in &function.generics {
+        if !parameter.bounds.is_empty() { return false; }
+        if parameter.lifetime {
+            if declared || parameter.name != *lifetime { return false; }
+            declared = true;
+        }
+    }
+    declared
+}
+
 fn function_item_name(source: usize, application: &[usize]) -> String {
     let mut name = format!("$fn-item:d{source}");
     for argument in application {
@@ -168,6 +193,8 @@ pub(super) struct Catalog {
     site_ordinals: BTreeMap<usize, BTreeMap<a::ExprId, usize>>,
     entries: BTreeMap<usize, Closure>,
     pub(super) items: BTreeMap<FunctionItemKey, (usize, usize)>,
+    // The applied declaration, distinct from its forwarding entry.
+    pub(super) fresh_input_targets: BTreeSet<usize>,
     pub(super) assumptions: BTreeMap<usize, Signature>,
     pub(super) assumed_functions: BTreeMap<usize, usize>,
     lending_assumptions: BTreeMap<usize, ir::ReturnLeaf>,
@@ -342,6 +369,41 @@ impl Compiler<'_> {
         ty
     }
 
+    fn check_item_regions(&self, source: usize, arguments: &[usize], result: usize, span: a::Span) -> Result<()> {
+        use super::origins::Label;
+        let declaration = &self.source.functions[source];
+        if independent_item_input(self.source, source) {
+            let a::Type::Ref { lifetime, inner, .. } = &self.source.types[declaration.params[0].ty].kind
+                else { unreachable!() };
+            // Rigid placeholders have empty layouts in the definition program.
+            // They cannot prove that a later application contains no views.
+            let plain = |ty: usize| !self.has_view(ty) && !self.depends_on_rigid(ty);
+            if !self.lifetimes(*inner).is_empty()
+                || !matches!(self.types[arguments[0]].kind, ir::TypeKind::Ref { inner, .. } if plain(inner)) {
+                return Err(err(span, "E_BORROW", "named item input needs a concrete view-free referent"));
+            }
+            let output = &self.source.types[declaration.result].kind;
+            if let a::Type::Ref { lifetime: name, inner, .. } = output {
+                if (name.is_empty() || name == "'_" || name == lifetime)
+                    && self.lifetimes(*inner).is_empty()
+                    && matches!(self.types[result].kind, ir::TypeKind::Ref { inner, .. } if plain(inner)) {
+                    return Ok(());
+                }
+            } else if plain(result) && self.lifetimes(declaration.result).is_empty() {
+                return Ok(());
+            }
+            return Err(err(span, "E_BORROW", "named item result must be owned or borrow its one input"));
+        }
+        for (index, parameter) in declaration.params.iter().enumerate() {
+            for leaf in self.region_leaves(source, parameter.ty, arguments[index]) {
+                if matches!(leaf.label, Label::Static | Label::Lifetime(_)) {
+                    return Err(err(span, "E_BORROW", "named function item has a fixed input region"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// A named item is a distinct zero-field nominal value. Its checked
     /// callable entry forwards to the resolved declaration with no captures.
     /// Neither the type name nor the helper name is a checker premise.
@@ -407,14 +469,14 @@ impl Compiler<'_> {
                 return Err(err(span, "E_TYPE", "named function item parameter differs from its declaration"));
             }
         }
-        // A fixed source region cannot be erased into an ordinary callable.
-        // This slice admits ordinary elided inputs; named and static source
-        // input regions need a callable-region proof before they can be erased.
-        for (index, parameter) in declaration.params.iter().enumerate() {
-            for leaf in self.region_leaves(source, parameter.ty, arguments[index]) {
-                if matches!(leaf.label, super::origins::Label::Static | super::origins::Label::Lifetime(_)) {
-                    return Err(err(span, "E_BORROW", "named function item has a fixed input region"));
-                }
+        self.check_item_regions(source, arguments, result, span)?;
+        if independent_item_input(self.source, source) {
+            self.closures.fresh_input_targets.insert(target);
+            // An explicit lifetime already gives the target a leaf bound.
+            // Observe its body before refining the forwarding entry, just
+            // as for an elided input. A bound alone cannot prove identity.
+            if matches!(contract.return_source, Some(ir::ReturnSource::Leaves(_))) {
+                self.return_inference.insert(target);
             }
         }
         let name = function_item_name(source, application);
@@ -493,8 +555,13 @@ impl Compiler<'_> {
             return None;
         }
         let mut arguments = Vec::new();
-        for local in &entry.locals[1usize..entry.params] { arguments.push(local.ty); }
+        for local in &entry.locals[1usize..entry.params] {
+            if local.ty >= self.types.len() { return None; }
+            arguments.push(local.ty);
+        }
         let result = entry.result;
+        if result >= self.types.len() { return None; }
+        self.check_item_regions(source, &arguments, result, declaration.span).ok()?;
         self.record_function_item(key, ty, function, arguments, result);
         Some(())
     }
@@ -624,6 +691,11 @@ impl Compiler<'_> {
                     let a::Expr::Closure { params, .. } = &self.source.exprs[expression].kind else { unreachable!() };
                     for parameter in params { arguments.push(parameter.ty); }
                 } else {
+                    // Both fresh-bound checking and fixed-region propagation
+                    // see only the obligations left after item admission.
+                    if independent_item_input(self.source, closure.source_function) {
+                        return Vec::new();
+                    }
                     for parameter in &self.source.functions[closure.source_function].params { arguments.push(parameter.ty); }
                 }
                 return vec![RegionBound {

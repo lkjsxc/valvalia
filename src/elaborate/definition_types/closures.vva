@@ -27,6 +27,9 @@ impl Infer<'_, '_> {
             return Err(err(span, "E_TYPE", "named function items do not take associated bindings"));
         }
         let arguments = path.non_lifetime_arguments(self.source);
+        if arguments.len() != path.args.len() && super::super::closures::independent_item_input(self.source, index) {
+            return Err(err(span, "E_BORROW", "a fresh function item lifetime cannot be supplied explicitly"));
+        }
         if !arguments.is_empty() {
             let mut count = 0usize;
             for parameter in &function.generics {

@@ -891,7 +891,9 @@ fn elaborate_definitions(
     for function in &c.return_inference {
         refinement.insert(*function);
     }
-    let mut scoped_roots = BTreeSet::new();
+    // Check the definition's fixed calls even when it has no annotated
+    // local storage. Only item applications introduce this obligation.
+    let mut scoped_roots = c.closures.fresh_input_targets.clone();
     for function in c.scoped_bodies.keys() {
         scoped_roots.insert(*function);
     }

@@ -518,7 +518,12 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
     restore(&mut c, &saved)?;
     // A generic body is replayable here when a saved function item demands it.
     // All saved instances of that declaration still need fresh bodies.
-    for (source, _) in c.closures.items.keys() { changed_generics.remove(source); }
+    for (item, _) in c.closures.items.keys() {
+        // The saved call skeleton does not preserve a proof of the body's
+        // fixed calls. Reconstruct its scoped obligations on a cold pass.
+        if changed.contains(item) && super::closures::independent_item_input(source, *item) { return None; }
+        changed_generics.remove(item);
+    }
     if !changed_generics.is_empty() { return None; }
     if !changed_methods.is_empty() {
         for (index, function) in c.functions.iter().enumerate() {

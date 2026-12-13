@@ -1411,8 +1411,37 @@ type aliases preserve that identity. Separate declarations or applications
 have distinct types even when their callable signatures coincide.
 Specialization uses an ordinary checked call with the selected instance's
 authority and return-origin contracts. Elided reference inputs support
-lending results. Explicitly named or static input regions need a
-callable-region proof before they can be used in these values.
+lending results.
+
+A free function item can also name the lifetime of its only input. For
+example, given `fn lend<'x, T>(v: &'x T) -> &'x T { v }`, the value
+`lend::<i64>` satisfies `for<'a> Fn(&'a i64) -> &'a i64`. Each call chooses
+its own lifetime. The same rule lets `FnMut` lend two different mutable
+inputs while both results are live. A second exclusive loan of the same
+input still conflicts with the first.
+
+The function must declare one lifetime and take one direct reference with
+that lifetime. An item path can supply type and const arguments, but cannot
+select this lifetime explicitly. Its definition must work for every choice
+of the lifetime. A helper that requires a borrow for the full named
+lifetime can receive the input, but cannot receive a short-lived local.
+This form admits no generic bounds or where predicates. After substitution the
+referent must be concrete and contain no views. The result may be view-free
+or a direct reference to concrete view-free data with the same or elided
+lifetime. An unresolved caller type cannot establish this condition.
+
+The checked body determines the origin of a returned view. Returning
+the input itself preserves its identity. Returning an array element
+borrows from the array. A static result cannot satisfy a lending bound
+even when the input and result have the same written lifetime.
+Static inputs, named inputs through aliases, nested views and tied inputs
+remain outside this form. A lifetime that occurs only on the result still
+requires static backing.
+[Shared loans](../tests/conformance/pass/function_items/named_lending.vva),
+[exclusive loans](../tests/conformance/pass/function_items/named_exclusive.vva)
+and [fixed helper refusal](../tests/conformance/fail/function_items/named_fixed_helper.vva)
+exercise these rules.
+
 A callable signature mismatch points to the argument that supplies the item.
 When an unnamed lending result holds a loan, the diagnostic names the resolved
 function item whose call produced the result.

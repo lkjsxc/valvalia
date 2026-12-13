@@ -67,9 +67,12 @@ lead Programs. The [runtime demand table](runtime-demands.md) maps its needs.
 
 Use ordinary source forms and check for large performance regressions.
 Function items use the resolved declaration and concrete type and const
-arguments. Checked calls carry authority and lending contracts. Owned `Fn`
-and `FnMut` objects and generic authority promises follow. Agree on field
-paths and unit opacity with the formal stream before extending checked IR.
+arguments. A function item may choose a fresh input lifetime on each call
+when its definition proves the named lifetime independently of callers and
+the concrete signature preserves that proof. Checked calls carry authority
+and lending contracts. Owned `Fn` and `FnMut` objects and generic authority
+promises follow. Agree on field paths and unit opacity with the formal
+stream before extending checked IR.
 
 ## Build optimizer passes, then measure
 

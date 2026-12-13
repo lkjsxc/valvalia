@@ -8,6 +8,9 @@
 - [Unit laws](units.md) replay cold and warm for Reader exits, the 256-byte
   HTTP call domain and signed Quota bounds.
 - Callable generic items report argument locations or lending callees.
+- Free function items can name one independent input lifetime. Both engines
+  check lending `Fn` and `FnMut` origins.
+  [Declared regions and closures](language.md#declared-regions-and-closures)
 - Trait defaults and mixed-type operators lower to checked calls.
   [Operator cases](../tests/conformance/operator_traits/)
 
@@ -56,7 +59,7 @@
 Try a library-scale package with a separate Rust client. Measure whether
 an uncalled method edit can replay just its definition.
 
-Prove callable input regions. Both engines check lending `Fn` and `FnMut` origins.
+Extend the callable input proof to bounded type parameters and multiple inputs.
 [Declared regions and closures](language.md#declared-regions-and-closures)
 
 ## Programs

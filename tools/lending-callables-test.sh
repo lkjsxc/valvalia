@@ -61,9 +61,34 @@ bound_argument|5:30
 bound_borrowed_argument|7:10
 bound_method_argument|8:39
 CASES
-    expect_refusal "$items/generic_loan_escape.vva" '4:1: E_BORROW local conflicts with shared borrow held by the result of `lend` (created at 7:10)' "${source_args[@]}"
+    while IFS='|' read -r name expected; do
+        expect_refusal "$items/$name.vva" "$expected" "${source_args[@]}"
+        # The generic body already detects this conflict on its own. Check
+        # that the caller also got past the old blanket item refusal.
+        if [[ $name == named_exclusive_overlap ]] && grep -Eq 'named function item has a fixed input region|returned view differs from its declared source' "$work/error"; then
+            cat "$work/error" >&2
+            exit 1
+        fi
+    done <<'CASES'
+generic_loan_escape|4:1: E_BORROW local conflicts with shared borrow held by the result of `lend` (created at 7:10)
+generic_static_input|2:20: E_UNSUPPORTED static lifetime constraints are implemented only for wholly static function outputs
+named_abstract|5:16: E_BORROW named item input needs a concrete view-free referent
+named_alias|6:16: E_BORROW named function item has a fixed input region
+named_bound|5:16: E_BORROW named function item has a fixed input region
+named_escape|4:1: E_BORROW local conflicts with shared borrow held by the result of `lend` (created at 7:10)
+named_exclusive_overlap|7:19: E_BORROW a conflicts with exclusive borrow held by left (created at 6:18)
+named_explicit|5:16: E_BORROW a fresh function item lifetime cannot be supplied explicitly
+named_fixed_helper|6:37: E_BORROW reference origin does not outlive named local region 'x (annotation at 6:5)
+named_method|8:16: E_TYPE unknown value Value::read
+named_nested|7:16: E_BORROW named item input needs a concrete view-free referent
+named_outlives|5:16: E_BORROW named function item has a fixed input region
+named_result_aggregate|5:16: E_BORROW named item result must be owned or borrow its one input
+named_result_only|5:9: E_BORROW returned view differs from its declared source
+named_static_body|5:9: E_UNSUPPORTED static return origins are unsupported for lending callables
+named_tied|5:16: E_BORROW named function item has a fixed input region
+CASES
 
-    for source in "$passing"/*.vva tests/conformance/pass/function_items/generic_lending.vva; do
+    for source in "$passing"/*.vva tests/conformance/pass/function_items/{generic_lending,generic_named_input,named_*}.vva; do
         ir=$work/${source##*/}ir
         "$compiler" ir "$source" "${source_args[@]}" --entry probe --no-store > "$ir"
         "$compiler" check "$ir" --no-store
@@ -80,6 +105,25 @@ CASES
     grep -Fqx 'return-leaf 0 exact 1' "$work/02-hrtb-return.vvair"
     grep -Fqx 'return-leaf 0 bound 1' "$work/27-hrtb-slice.vvair"
     grep -Fqx 'return-leaf 0 exact 2' "$work/alpha_equivalent.vvair"
+    # An array element borrows its input but is not the whole input.
+    grep -Fqx 'return-leaf 0 bound 1' "$work/named_elision.vvair"
+
+    # A named lifetime must keep the argument's origin across the empty
+    # function-item environment. Replacing it with the receiver must fail.
+    for name in named_lending named_exclusive; do
+        mutant=$work/$name-receiver.vvair
+        awk '
+            /^fn / { item = ($2 ~ /^"\$fn-item:.*:Fn"$/) }
+            /^endfn$/ { item = 0 }
+            item && $0 == "return-leaf 0 exact 1" {
+                $0 = "return-leaf 0 exact 0"
+                changes++
+            }
+            { print }
+            END { if (changes != 1) exit 1 }
+        ' "$work/$name.vvair" > "$mutant"
+        expect_refusal "$mutant" '1:1: E_BORROW invalid returned-view source contract'
+    done
 
     # Mutate only the concrete closure body contract, and pass each new file
     # straight to the checker. No source producer participates in admission.
@@ -107,3 +151,50 @@ CASES
     expect_refusal "$mutant" '8:19: E_BORROW a conflicts with exclusive borrow held by left (created at 7:18)'
     printf 'ok lending callables debug=%s\n' "$mode"
 done
+
+# A restored item must retain its argument's origin. Edit each side of
+# the call without changing the declarations or moving the other body.
+umask 077
+mkdir "$work/source" "$work/store"
+head -c 32 /dev/urandom > "$work/key"
+cat > "$work/valid.vva" <<'SOURCE'
+fn lend<'x>(input: &'x i64) -> &'x i64 {
+    let local = 1i64;
+    let spare = &local;
+    input
+}
+fn pass<'a>(input: &'a i64) -> &'a i64 {
+    let local = 2i64;
+    let spare = &local;
+    let item = lend;
+    item(input)
+}
+pub fn probe() -> i64 { *pass(&42i64) }
+SOURCE
+build=(build main.vva --source-dir "$work/source" --library-dir library -o "$work/image")
+store=(--store "$work/store" --store-key "$work/key")
+sed 's/42i64/41i64/' "$work/valid.vva" > "$work/source/main.vva"
+"$compiler" "${build[@]}" "${store[@]}"
+cp "$work/valid.vva" "$work/source/main.vva"
+"$compiler" "${build[@]}" "${store[@]}" --stats 2> "$work/stats"
+grep -Eq '"front_reused":[1-9]' "$work/stats" || { cat "$work/stats" >&2; exit 1; }
+cp "$work/image" "$work/prior"
+"$compiler" "${build[@]}" --no-store
+cmp "$work/prior" "$work/image"
+for edit in 's/item(input)/item(spare)/' 's/^    input$/    spare/'; do
+    sed "$edit" "$work/valid.vva" > "$work/source/main.vva"
+    for route in warm cold; do
+        args=("${store[@]}")
+        if [[ $route == cold ]]; then args=(--no-store); fi
+        status=0
+        "$compiler" "${build[@]}" "${args[@]}" 2> "$work/$route" || status=$?
+        if [[ $status != 1 ]] || ! grep -Fq 'E_BORROW' "$work/$route"; then
+            cat "$work/$route" >&2
+            printf 'FAIL %s item edit %s, expected a borrow refusal\n' "$route" "$edit" >&2
+            exit 1
+        fi
+        cmp "$work/prior" "$work/image"
+    done
+    cmp "$work/warm" "$work/cold"
+done
+printf 'ok lending item edits preserve the prior executable\n'
