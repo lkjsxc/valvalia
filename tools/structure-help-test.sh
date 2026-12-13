@@ -72,7 +72,8 @@ grep -q 'E_QUERY_KIND' "$fixture/error"
 grep -q 'velvalia query --help' "$fixture/error"
 # A transaction names its SOURCE file; a directory gets that route, not a suffix error.
 for topic in edit compare certificate; do
-    if "$compiler" "$topic" "$fixture/source" --no-library --no-store --request "$fixture/request" --against main.vva > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
+    if [[ $topic == edit ]]; then selector=(--request "$fixture/request"); else selector=(--against main.vva --against-source-dir "$fixture/source"); fi
+    if "$compiler" "$topic" "$fixture/source" --no-library --no-store "${selector[@]}" > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
     grep -Fq "E_USAGE $topic takes a .vva or .vvair SOURCE; for a program directory pass its SOURCE file with --source-dir DIRECTORY" "$fixture/error"
 done
 if "$compiler" edit renamed.rs --source-dir "$fixture/source" --no-library --no-store --request "$fixture/request" > "$fixture/out" 2> "$fixture/error"; then exit 1; fi

@@ -438,6 +438,8 @@ pub mod scope {
     pub fn unshadowed(target: i64) -> i64 { target }
     pub fn top_local() -> i64 { let target = 3i64; target }
     pub fn loop_local() -> i64 { let mut i = 0i64; while i < 2i64 { let first = 1i64; i = i + first; } i }
+    pub fn nested_initializer() -> i64 { { let target = target(); target } }
+    pub fn sibling_blocks() -> i64 { { let second = 1i64; let _ = second; } { let second = 2i64; second } }
     pub fn shadowed(target: i64) -> i64 { let target = target + 1i64; target }
     pub fn before() -> i64 { let first = target(); let target = 1i64; first + target }
     pub fn initializer() -> i64 { let target = target(); target }
@@ -468,6 +470,33 @@ grep -Eq 'fact=type-unavailable' "$fixture/untyped-local-type" || fail 'lexical 
 untyped_query references std::scope::loop_local > "$fixture/untyped-loop"
 grep -Eq '^"value@std::scope::loop_local::body:[^"]*::binding:first:0".*kind=local-value' "$fixture/untyped-loop" || fail 'unique nested library binding identity missing'
 if grep -Eq 'kind=lexical-name' "$fixture/untyped-loop"; then fail 'proved nested binding remained ambiguous'; fi
+nested_identity=$(sed -n 's/^"\(value@std::scope::loop_local::body:[^"]*::binding:first:0\)".*kind=local-value.*/\1/p' "$fixture/untyped-loop" | sort -u)
+untyped_query type "$nested_identity" > "$fixture/untyped-nested-type"
+grep -Eq 'fact=type-unavailable' "$fixture/untyped-nested-type" || fail 'nested lexical identity invented an inferred type'
+# Inside its block the use is exact; after the block the same name is an unproved item use.
+untyped_query references std::scope::nested_block > "$fixture/untyped-nested"
+test "$(grep -Ec '^"value@std::scope::nested_block::body:[^"]*::binding:target:0".*kind=local-value' "$fixture/untyped-nested")" = 1 || fail 'nested block use did not resolve to its binding'
+test "$(grep -Ec 'kind=lexical-name.*claim=partial' "$fixture/untyped-nested")" = 1 || fail 'use after the nested block was attributed to its binding'
+# The nested initializer precedes its declaration; only the later tail use is exact.
+untyped_query references std::scope::nested_initializer > "$fixture/untyped-nested-init"
+test "$(grep -Ec '^"value@std::scope::nested_initializer::body:[^"]*::binding:target:0".*kind=local-value' "$fixture/untyped-nested-init")" = 1 || fail 'nested tail use did not resolve'
+test "$(grep -Ec 'kind=lexical-name.*claim=partial' "$fixture/untyped-nested-init")" = 1 || fail 'nested initializer was attributed to its own binding'
+# Sibling blocks bind one name twice: neither use is proved.
+untyped_query references std::scope::sibling_blocks > "$fixture/untyped-siblings"
+test "$(grep -Ec 'kind=lexical-name.*claim=partial' "$fixture/untyped-siblings")" = 2 || fail 'sibling block shadow was proved'
+if grep -Eq 'kind=local-value' "$fixture/untyped-siblings"; then fail 'sibling block binding was claimed exact'; fi
+# Renaming that nested library binding rewrites exactly its declaration and use.
+mkdir "$fixture/local-rename"
+cp "$fixture/untyped/main.vva" "$fixture/local-rename/main.vva"
+mkdir "$fixture/local-rename/lib"
+grep -E '^pub mod scope \{$|^    pub fn (target|loop_local|sibling_blocks)\(' "$fixture/untyped-library/lib.vva" > "$fixture/local-rename/lib/lib.vva"
+printf '}\n' >> "$fixture/local-rename/lib/lib.vva"
+cp "$fixture/local-rename/lib/lib.vva" "$fixture/local-rename-before.vva"
+printf '{"version":1,"operations":[{"op":"rename","id":"%s","name":"step"}]}\n' "$nested_identity" > "$fixture/local-rename.json"
+"$compiler" edit main.vva --source-dir "$fixture/local-rename" --library-dir "$fixture/local-rename/lib" --no-store --store-key "$fixture/key" \
+    --request "$fixture/local-rename.json" > "$fixture/local-rename.out" 2>&1 || { cat "$fixture/local-rename.out" >&2; fail 'nested library binding rename'; }
+grep -q '^transaction sites=2 files=1 identities=2' "$fixture/local-rename.out" || fail 'nested rename site count'
+sed 's/let first = 1i64; i = i + first;/let step = 1i64; i = i + step;/' "$fixture/local-rename-before.vva" | cmp - "$fixture/local-rename/lib/lib.vva" || fail 'nested rename touched another name'
 # A user item may share that library local's name: renaming it needs no decision there.
 cat > "$fixture/untyped/rename.vva" <<'SOURCE'
 mod a { pub fn first(value: i64) -> i64 { value + 1i64 } }

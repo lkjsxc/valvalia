@@ -78,6 +78,18 @@ jq -e '[.unit_claims[]|select(.dependency_changed==true)]|length==7' "$work/s-ge
 jq -e '[.unit_claims[]|select(.dependency_changed==true)]|length==7' "$work/s-interface.unit.json" >/dev/null
 unit s-body s-parent >"$work/s-body.human"
 cat "$work/s-body.human"
+# A unit manifest is admitted by its relative path and contents, not a source suffix.
+for name in UNITS units.manifest; do
+    for variant in s-parent s-body; do
+        rm -rf "$work/m-$variant"
+        cp -R "$work/$variant" "$work/m-$variant"
+        mv "$work/m-$variant/units.vva" "$work/m-$variant/$name"
+    done
+    "$compiler" certificate "$name" --against "$name" --unit-builds --source-dir "$work/m-s-body" \
+        --against-source-dir "$work/m-s-parent" --library-dir "$library" --against-library-dir "$library" \
+        "${store[@]}" >"$work/manifest-name.human"
+    diff -u "$work/s-body.human" "$work/manifest-name.human"
+done
 for variant in s-guard d-guard; do
     parent=${variant:0:1}-parent
     if unit "$variant" "$parent" --policy --limit 0 --format json >"$work/$variant.policy.json" 2>"$work/$variant.policy.err"; then
