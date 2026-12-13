@@ -59,7 +59,7 @@ private theorem digits (n : Nat) (h : n < 2^64) :
 theorem store64_at (mem : Memory) (a : Nat) (w : Word) (i : Nat) (h : i < 8) :
     store64 mem a w (a + i) = byteOf w i := by
   simp only [store64]
-  rw [if_pos (by omega), Nat.add_sub_cancel_left]
+  rw [if_pos ⟨by omega, by omega⟩, Nat.add_sub_cancel_left]
 
 theorem store_load_same (mem : Memory) (a : Nat) (w : Word) :
     load64 (store64 mem a w) a = w := by
@@ -113,6 +113,13 @@ def InSlot (frame : Frame) (d j : Nat) : Prop :=
 
 def InLocalFrame (frame : Frame) (j : Nat) : Prop :=
   frame.base - frame.extent ≤ j ∧ j < frame.base
+
+/-- Constructive case split for addresses outside the local frame (avoids
+`omega` on a negated conjunction, which would use classical reasoning). -/
+theorem outside_cases {frame : Frame} {j : Nat} (h : ¬ InLocalFrame frame j) :
+    j < frame.base - frame.extent ∨ frame.base ≤ j :=
+  if h1 : j < frame.base - frame.extent then .inl h1
+  else .inr (Nat.le_of_not_lt fun h2 => h ⟨Nat.le_of_not_lt h1, h2⟩)
 
 theorem frame_cells_disjoint (frame : Frame) {a b : Nat}
     (space : frame.extent ≤ frame.base)

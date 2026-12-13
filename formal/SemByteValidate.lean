@@ -530,6 +530,24 @@ theorem cut_sound {f : Function} {q : GuardedCut} (member : q ∈ sourceCuts f) 
     exact same ▸ c.property
   · simp at member
 
+theorem range'_lower : ∀ {s n m : Nat}, m ∈ List.range' s n → s ≤ m
+  | _, 0, _, h => by simp [List.range'] at h
+  | s, n + 1, m, h => by
+    simp only [List.range', List.mem_cons] at h
+    cases h with
+    | inl e => exact Nat.le_of_eq e.symm
+    | inr t => exact Nat.le_of_succ_le (range'_lower t)
+
+theorem range'_nodup : ∀ (s n : Nat), (List.range' s n).Nodup
+  | _, 0 => List.nodup_nil
+  | s, n + 1 => by
+    simp only [List.range']
+    exact List.nodup_cons.mpr ⟨fun h => Nat.lt_irrefl s (range'_lower h), range'_nodup (s + 1) n⟩
+
+/-- Constructive replacement for the library's `List.nodup_range`. -/
+theorem range_nodup (n : Nat) : (List.range n).Nodup := by
+  rw [List.range_eq_range']; exact range'_nodup 0 n
+
 theorem accepted_parts {rows : List String} {functionId : Nat} {image : Image} {plan : Plan}
     (accepted : validateIR rows functionId image plan = true) :
     ∃ f code, decodeFunction rows functionId = some f ∧ decode image = some code ∧ Supported f ∧
@@ -541,7 +559,7 @@ theorem accepted_parts {rows : List String} {functionId : Nat} {image : Image} {
     obtain ⟨⟨supported, ids⟩, all⟩ := accepted
     have nd : (plan.cuts.map BoundCut.cutId).Nodup := by
       have := beq_iff_eq.mp ids
-      rw [this]; exact List.nodup_range
+      rw [this]; exact range_nodup _
     refine ⟨f, code, hf, hc, supported, ?_⟩
     intro q member
     obtain ⟨c, cm, cid, ok⟩ := checkAll_sound hc (init_inv f image code plan.guards) all q member
@@ -799,7 +817,7 @@ theorem body_step {image code frame initial s t} (allowed : bodyWritesAllowed im
   have ok := List.all_eq_true.mp allowed n member
   simp only [Bool.or_eq_true, decide_eq_true_eq] at ok
   rcases ok with late | rest
-  · omega
+  · exact absurd before (by omega)
   simp only [Bool.and_eq_true, List.all_eq_true] at rest
   obtain ⟨regsOK, access⟩ := rest
   obtain ⟨isp, ibp, i12, i13, iout⟩ := inv
@@ -850,7 +868,7 @@ theorem body_step {image code frame initial s t} (allowed : bodyWritesAllowed im
     show store64 s.memory (frameAddr s d) (s.regs r) j = initial.memory j
     rw [addrEq]
     have away : j < frame.base - frame.extent ∨ frame.base ≤ j := by
-      unfold InLocalFrame at out; omega
+      exact outside_cases out
     rw [store_outside _ _ _ _ (slot_in_frame entry.space slot away)]
     exact iout j out
 

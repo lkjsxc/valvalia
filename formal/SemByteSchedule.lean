@@ -179,7 +179,7 @@ theorem symStep_sound {image : Image} {code : Code} {frame : Frame} {ρ : Inputs
       · intro j outside
         show store64 m.memory (frame.base - d) (m.regs s) j = mem0 j
         have away : j < frame.base - frame.extent ∨ frame.base ≤ j := by
-          unfold InLocalFrame at outside; omega
+          exact outside_cases outside
         rw [store_outside m.memory (frame.base - d) j (m.regs s) (slot_in_frame ok.space slot away)]
         exact rel.outside j outside
     · contradiction
@@ -497,9 +497,9 @@ theorem running_unique {image : Image} {code : Code} (wf : CodeWellFormed image 
   rcases trace_split ta tb with x | x
   · rcases trace_forward wf x rb with e | lt
     · exact e
-    · omega
+    · exact absurd lt (by rw [pc]; exact Nat.lt_irrefl _)
   · rcases trace_forward wf x ra with e | lt
     · exact e.symm
-    · omega
+    · exact absurd lt (by rw [pc]; exact Nat.lt_irrefl _)
 
 end Vva.SemByte
