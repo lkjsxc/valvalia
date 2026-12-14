@@ -143,11 +143,12 @@ refuse 'errno 40'
 printf '%s\n' 'mod keep;' 'mod left;' 'mod right;' 'fn main() -> i64 { left::value() + right::value() }' > "$fixture/source/main.vva"
 printf '%s\n' 'pub fn value() -> i64 { 1i64 }' > "$fixture/source/left/mod.vva"
 printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"left::value","source":"{ 21i64 }"},{"op":"replace-body","id":"right::value","source":"{ 22i64 }"}]}' > "$fixture/request"
-# A source that names the link cannot load at all, so editing it refuses as a source error.
-refuse 'E_IO open failed (errno 40)'
+# A source that names the link cannot load at all: edit's regular-input route
+# opens the linked parent with no link following, so it refuses as a source error.
+refuse 'E_IO open regular input failed (errno 40)'
 # Even an operation that does not name the linked module refuses the same way.
 printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"left::value","source":"{ 21i64 }"}]}' > "$fixture/request"
-refuse 'E_IO open failed (errno 40)'
+refuse 'E_IO open regular input failed (errno 40)'
 if "$compiler" run "$fixture/source/main.vva" --no-library --no-store >/dev/null 2>"$fixture/error"; then exit 1; fi
 grep -q 'errno 40' "$fixture/error"
 
@@ -177,8 +178,9 @@ reset_source
 mv "$fixture/source/keep.vva" "$fixture/source/real.vva"
 ln -s real.vva "$fixture/source/keep.vva"
 printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"main","source":"{ 2i64 }"}]}' > "$fixture/request"
-# The source loader already refuses the final link with ELOOP on every host.
-refuse 'E_IO open failed (errno 40)'
+# edit admits each input leaf O_PATH|O_NOFOLLOW and fstat sees the link itself,
+# so the final link refuses as a nonregular leaf (EINVAL) before any data read.
+refuse 'keep.vva:1:1: E_IO open regular input failed (errno 22)'
 
 # Adding a library body promotes all definitions even after demanded-only reuse.
 reset_source
