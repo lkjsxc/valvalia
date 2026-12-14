@@ -56,6 +56,7 @@ structure Entry where
   position : Id × Nat
   conditional : Bool
   ref : Id
+  deriving DecidableEq
 
 def entries (n : Node) : List Entry :=
   match n.body with
@@ -96,7 +97,7 @@ theorem DropsAt.edge (h : DropsAt n i cond ref) : (.cleanup, ref) ∈ n.edges :=
   rw [body]
   exact List.mem_filterMap.mpr ⟨_, member, by cases cond <;> rfl⟩
 
-private theorem site_of_entry {e : Entry} (h : e ∈ entries n) :
+theorem site_of_entry {e : Entry} (h : e ∈ entries n) :
     n.key = e.position.1 ∧ DropsAt n e.position.2 e.conditional e.ref := by
   cases hb : n.body with
   | imported _ | cleanup _ _ => simp [entries, hb] at h
