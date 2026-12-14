@@ -8,16 +8,26 @@ import FieldDropRefinement
 /-!
 Instruction coverage for two checked velvalia IR specimens. Run
 `sh formal/check-direct-call-refinement.sh` with LEAN set to Lean 4.19.0.
-The runner supplies CoverageInput, quoting all lines and the file digests.
-The supplied principal and digest must belong to these same checked bytes.
-File I/O, hashing, quotation, authentication, the correctness of the block
-reader and the fixtures' type interpretations remain external premises.
+The runner supplies CoverageInput with the complete ASCII text of each file.
+PinnedInventory combines the measured scope, coverage, typed projections and L1.
+File I/O, hashing, quotation, authentication and the correspondence of these
+readers to the full IR grammar remain external premises.
 Coverage starts at the blocks returned by readBodies. The bounded grammar
 admits unit, return, one-argument direct calls and unconditional root or
-single-field drops. Other rows fail. Require L1 separately on the same graph.
+single-field drops. Other rows fail.
 There is no claim of whole-graph correspondence or execution.
 -/
 namespace Vva.UnitEffects.Coverage
+
+-- Only remove the empty token following a final LF. An empty list cannot
+-- pass Bundle.parse, which requires the file header and primitive prefix.
+def linesOf (text : String) : List String :=
+  match (Input.splitChar '\n' text).reverse with
+  | "" :: rows => rows.reverse
+  | _ => []
+
+def directLines := linesOf directText
+def fieldLines := linesOf fieldText
 
 structure Block (α : Type) where
   name : String
@@ -89,18 +99,20 @@ def gate (scope : UnitKey) (lines : List String) (c : Inventory)
     else none
   else none
 
+def Covered (lines : List String) (c : Inventory) : Prop :=
+  ∃ raw, readBodies lines = some raw ∧ c.bodies.length = raw.length ∧
+    ∀ (i : Nat) (b : Block String), raw[i]? = some b → ∃ d : Block Entry,
+      c.bodies[i]? = some d ∧
+      d.name = b.name ∧ d.locals = b.locals ∧ d.code.length = b.code.length ∧
+      ∀ (j : Nat) line, b.code[j]? = some line → ∃ ins,
+        d.code[j]? = some (ins, j) ∧ parseLine (raw.map Block.name) line = some ins
+
 /-- Reaching either graph verdict requires the exact scope, all bodies in
 order, and exactly one successfully decoded entry at each body ordinal. -/
 theorem coverage {scope : UnitKey} {lines : List String} {c : Inventory}
     {compareGraph : Inventory → Bool} {v : Bool}
     (h : gate scope lines c compareGraph = some v) :
-    c.scope = scope ∧ compareGraph c = v ∧
-    ∃ raw, readBodies lines = some raw ∧ c.bodies.length = raw.length ∧
-      ∀ (i : Nat) (b : Block String), raw[i]? = some b → ∃ d : Block Entry,
-        c.bodies[i]? = some d ∧
-        d.name = b.name ∧ d.locals = b.locals ∧ d.code.length = b.code.length ∧
-        ∀ (j : Nat) line, b.code[j]? = some line → ∃ ins,
-          d.code[j]? = some (ins, j) ∧ parseLine (raw.map Block.name) line = some ins := by
+    c.scope = scope ∧ compareGraph c = v ∧ Covered lines c := by
   unfold gate at h
   split at h
   case isFalse => contradiction
@@ -133,11 +145,10 @@ theorem coverage {scope : UnitKey} {lines : List String} {c : Inventory}
       obtain ⟨op, ordinal⟩ := Prod.mk.inj (Option.some.inj slot)
       exact ⟨e.1, congrArg some (Prod.ext rfl ordinal), op.symm⟩
 
-/-! Project the same inventory into the existing Exact checks. Type tables
-come from the fixtures. The direct artifact has only unprojected drops
-and the field artifact has a single function. -/
+/-! Use the same ordered type section as the body reader. The direct artifact
+has only unprojected drops and the field artifact has a single function. -/
 
-private def calls (c : Inventory) : List Direct.Call :=
+def calls (c : Inventory) : List Direct.Call :=
   c.bodies.flatMap fun b => b.code.filterMap fun
     | ((_, .call _ _ _ target), i) =>
       some ⟨⟨c.scope, b.name, .function⟩, i, ⟨c.scope, target, .function⟩⟩
@@ -148,22 +159,67 @@ private def drops (b : Block Entry) : List FieldDrop.Drop :=
     | ((_, .drop root field), i) => some ⟨i, false, root, field⟩
     | _ => none
 
-private def directExact (g : Graph) (c : Inventory) : Bool :=
-  let ds := c.bodies.flatMap fun b =>
-    (drops b).map fun d => (⟨b.name, d.ordinal, d.root, d.conditional⟩ : TypedDrop.Drop)
-  let locals := c.bodies.map fun b => (b.name, b.locals)
-  let d := { TypedDrop.Fixture.decoded with scope := c.scope, locals, drops := ds }
-  c.bodies.all (fun b => (drops b).all fun s => s.field.isNone) &&
-    decide (Direct.Exact (calls c) g ∧ TypedDrop.Exact d g)
+-- These type and field labels are each one quoted word. Bundle.typeWords
+-- only permits a single quoted label, which would discard the struct case.
+private def typeTokens (row : String) : Option (List String) := do
+  let "type" :: name :: tokens := Input.words row | none
+  let ["", _, ""] := Input.splitChar '"' name | none
+  return tokens
 
-private def fieldExact (cs : List FieldDrop.Claim) (g : Graph) (c : Inventory) : Bool :=
-  match c.bodies with
-  | [b] =>
-    let d := { FieldDrop.Fixture.decoded with
-      scope := c.scope, owner := b.name,
-      locals := b.locals, drops := drops b }
-    decide (Direct.Exact (calls c) g ∧ FieldDrop.Exact d cs g)
-  | _ => false
+private def primitive : List String → Option TypedDrop.Ty
+  | ["unit"] => some .unit
+  | ["bool"] => some .bool
+  | ["f64"] => some .f64
+  | ["file"] => some .file
+  | ["int", width, "signed"] => (number width).map (.int · true)
+  | ["int", width, "unsigned"] => (number width).map (.int · false)
+  | _ => none
+
+private def fieldTypes : List String → Option (List Nat)
+  | [] => some []
+  | name :: index :: rest => do
+    let ["", _, ""] := Input.splitChar '"' name | none
+    return (← number index) :: (← fieldTypes rest)
+  | _ => none
+
+private def aggregate : List String → Option FieldDrop.Ty
+  | ["read_file"] => some (.leaf .readFile)
+  | "struct" :: "move" :: fields => (fieldTypes fields).map .record
+  | tokens => (primitive tokens).map fun
+    | .file => .leaf .file
+    | _ => .leaf .scalar
+
+inductive Decoded where
+  | roots (d : TypedDrop.Decoded)
+  | fields (d : FieldDrop.Decoded)
+
+/-- Preserve every type slot and field position, including repeated indices.
+Do not erase a projection when selecting the root-only relation. -/
+def extract (lines : List String) (c : Inventory) : Option Decoded := do
+  let table ← Bundle.parse lines
+  guard table.members.isEmpty
+  let tokens ← table.types.mapM typeTokens
+  if let some types := tokens.mapM primitive then
+    guard (c.bodies.all fun b => (drops b).all fun s => s.field.isNone)
+    let ds := c.bodies.flatMap fun b =>
+      (drops b).map fun d => (⟨b.name, d.ordinal, d.root, d.conditional⟩ : TypedDrop.Drop)
+    let locals := c.bodies.map fun b => (b.name, b.locals)
+    return .roots ⟨c.scope, types, locals, ds⟩
+  else
+    let [b] := c.bodies | none
+    return .fields ⟨c.scope, b.name, b.locals, ← tokens.mapM aggregate, drops b⟩
+
+def Decoded.Exact (cs : List FieldDrop.Claim) (g : Graph) : Decoded → Prop
+  | .roots d => cs.isEmpty = true ∧ TypedDrop.Exact d g
+  | .fields d => FieldDrop.Exact d cs g
+
+instance (cs : List FieldDrop.Claim) (g : Graph) (d : Decoded) :
+    Decidable (d.Exact cs g) := by
+  cases d <;> unfold Decoded.Exact <;> infer_instance
+
+def compareSites (lines : List String) (cs : List FieldDrop.Claim) (g : Graph)
+    (c : Inventory) : Bool :=
+  (extract lines c).any fun d => decide (Direct.Exact (calls c) g ∧ d.Exact cs g)
 
 namespace Fixture
 
@@ -181,8 +237,10 @@ private def handles : Block Entry :=
   ⟨"release", [9, 0], [(("@11:1", .unit 1), 0), (("@12:1", .drop 0 (some 1)), 1),
     (("@13:1", .drop 0 none), 2), (("@14:1", .ret 1), 3)]⟩
 
-private def direct : Inventory := ⟨TypedDrop.Fixture.decoded.scope, [provider, app]⟩
-private def field : Inventory := ⟨FieldDrop.Fixture.decoded.scope, [handles]⟩
+def direct : Inventory := ⟨TypedDrop.Fixture.decoded.scope, [provider, app]⟩
+def field : Inventory := ⟨FieldDrop.Fixture.decoded.scope, [handles]⟩
+private def directExact := compareSites directLines []
+private def fieldExact := compareSites fieldLines
 private def directCheck := directExact (fixture release)
 private def fieldCheck := fieldExact originalClaims originalGraph
 

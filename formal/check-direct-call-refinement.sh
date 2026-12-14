@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check ordered instruction coverage and call/drop refinement in two pinned artifacts.
+# Check the two pinned artifacts and a separately measured re-emission.
 # LEAN=/absolute/path/to/lean-4.19.0/bin/lean sh formal/check-direct-call-refinement.sh
 set -eu
 umask 077
@@ -18,28 +18,39 @@ cd "$out"
 mkdir src deps
 cp "$here/../tests/fixtures/authority_ceiling/direct.vvair" .
 cp "$here/fixtures/field-drop.vvair" .
+gzip -dc "$here/../seed/velvalia.gz" >velvalia
+chmod 700 velvalia
 sha256sum -c <<'PIN'
+b1f95b5bb52bb06c8ae94c42c80a89c02fb28bfd2be178df4a4611d6b074a227  velvalia
 f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838  direct.vvair
 0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15  field-drop.vvair
 PIN
+./velvalia ir direct.vvair --no-store -o reemitted.vvair
+sha256sum -c <<'PIN'
+f23863ce4b650bad3fc5410c90ccd662bcbce64a8f8c9da267eb4714889ea7a9  reemitted.vvair
+PIN
 
-# Quote every line from the pinned LF-terminated ASCII files. No selection
-# of functions, instructions, ordinals or operands outside Lean.
+# Check, hash and quote the same private copy. The final LF is significant.
+# Keep the direct principal across re-emission. Lean holds the expected pins.
 quote_artifact() {
+    ./velvalia check "$2" --no-store
     digest=$(sha256sum "$2")
-    printf 'def %sScope : UnitKey := ⟨"fixture/%s", "sha256:%s"⟩\n' "$1" "$2" "${digest%% *}"
-    printf 'def %sLines : List String := [\n' "$1"
+    printf 'def %sScope : UnitKey := ⟨"fixture/%s", "sha256:%s"⟩\n' "$1" "$3" "${digest%% *}"
+    printf 'def %sText : String := "' "$1"
+    [ "$(tail -c 1 "$2" | wc -l)" -eq 1 ]
     LC_ALL=C awk '
         /[^ -~]|[\\]/ {exit 1}
-        { gsub(/"/, "\\\""); printf "%s  \"%s\"", NR == 1 ? "" : ",\n", $0 }
-        END {print "]"}
+        { gsub(/"/, "\\\""); printf "%s\\n", $0 }
+        END {print "\""}
     ' "$2"
+    printf '%s\n' "$digest" | sha256sum --status -c
 }
 {
     echo 'import UnitEffects'
     echo 'namespace Vva.UnitEffects.Coverage'
-    quote_artifact direct direct.vvair
-    quote_artifact field field-drop.vvair
+    quote_artifact direct direct.vvair direct.vvair
+    quote_artifact field field-drop.vvair field-drop.vvair
+    quote_artifact reemitted reemitted.vvair direct.vvair
     echo 'end Vva.UnitEffects.Coverage'
 } >src/CoverageInput.lean
 
@@ -55,9 +66,10 @@ src/TypedDropRefinement.lean UnitEffects UnitEffectsCheck DirectCallRefinement
 src/FieldDropRefinement.lean UnitEffects UnitEffectsCheck TypedDropRefinement
 src/CoverageInput.lean UnitEffects
 src/InstructionCoverage.lean Bundle UnitEffectsCheck CoverageInput DirectCallRefinement TypedDropRefinement FieldDropRefinement
+src/PinnedInventory.lean InstructionCoverage
 MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
-    TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage
+    TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage PinnedInventory
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
 done
@@ -107,6 +119,18 @@ Vva.UnitEffects.Coverage.Fixture.out_of_body_ordinal
 Vva.UnitEffects.Coverage.Fixture.order
 Vva.UnitEffects.Coverage.Fixture.wrong_scope
 Vva.UnitEffects.Coverage.Fixture.graph_refusal
+Vva.UnitEffects.Pinned.changed_bytes
+Vva.UnitEffects.Pinned.accepted
+Vva.UnitEffects.Pinned.call_edge
+Vva.UnitEffects.Pinned.Fixture.pins
+Vva.UnitEffects.Pinned.Fixture.extraction
+Vva.UnitEffects.Pinned.Fixture.original
+Vva.UnitEffects.Pinned.Fixture.reemission
+Vva.UnitEffects.Pinned.Fixture.common_substitution
+Vva.UnitEffects.Pinned.Fixture.wrong_principal
+Vva.UnitEffects.Pinned.Fixture.type_changes
+Vva.UnitEffects.Pinned.Fixture.inventory_and_sites
+Vva.UnitEffects.Pinned.Fixture.same_graph
 RESULTS
 sh "$here/check-axioms.sh" imports names audit
 cat audit.log

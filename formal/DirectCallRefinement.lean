@@ -116,20 +116,24 @@ def decodedCalls : List Call :=
 
 def release : Id := ⟨scope, "provider::release", .function⟩
 private def app : Id := ⟨scope, "app::close", .function⟩
-private def ty (i : Nat) : Id := ⟨scope, "t" ++ toString i, .cleanup⟩
+private def ty (unit : UnitKey) (i : Nat) : Id := ⟨unit, "t" ++ toString i, .cleanup⟩
 private def fileRow : Row := [.close "file_close" (by decide +kernel)]
 private def sig : String := "(t7:File)->t0:()"
 
-def fixture (callee : Id) : Graph :=
+-- Reuse the same graph at a different artifact identity for the re-emission control.
+def graphFor (unit : UnitKey) (callee : Id) : Graph :=
   initial ([
-    ⟨release, .defined sig (some fileRow) [⟨0, .drop (ty 7)⟩]⟩,
-    ⟨app, .defined sig (some fileRow) [⟨0, .call callee⟩]⟩] ++
-    ((List.range 7).map fun i => ⟨ty i, .cleanup [] .scalar⟩) ++
-    [⟨ty 7, .cleanup [] (.resource .file)⟩])
+    ⟨{ release with scope := unit }, .defined sig (some fileRow) [⟨0, .drop (ty unit 7)⟩]⟩,
+    ⟨{ app with scope := unit }, .defined sig (some fileRow) [⟨0, .call callee⟩]⟩] ++
+    ((List.range 7).map fun i => ⟨ty unit i, .cleanup [] .scalar⟩) ++
+    [⟨ty unit 7, .cleanup [] (.resource .file)⟩])
 
-def rows : Assignment :=
-  [(release, fileRow), (app, fileRow)] ++
-  ((List.range 7).map fun i => (ty i, [])) ++ [(ty 7, fileRow)]
+def rowsFor (unit : UnitKey) : Assignment :=
+  [({ release with scope := unit }, fileRow), ({ app with scope := unit }, fileRow)] ++
+  ((List.range 7).map fun i => (ty unit i, [])) ++ [(ty unit 7, fileRow)]
+
+def fixture := graphFor scope
+def rows := rowsFor scope
 
 -- Preserve both declarations, the ten rows and the independently supplied
 -- call. Change only the graph operand from provider::release to app::close.
