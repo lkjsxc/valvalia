@@ -34,6 +34,7 @@ for mode in default off; do
     if [[ $mode == off ]]; then opt=(--no-opt); fi
     for engine in native interpreter; do
         "$compiler" run "$work/main.vva" --engine "$engine" --no-store "${image[@]}" "${grants[@]}" "${opt[@]}" | grep -qx 42
+        "$compiler" run "$work/source/main.vva" --engine "$engine" --no-store "${grants[@]}" "${opt[@]}" | grep -qx 22
     done
     "$compiler" build "$work/main.vva" --no-store "${image[@]}" "${grants[@]}" "${opt[@]}" -o "$work/direct"
     "$work/direct"
@@ -56,7 +57,7 @@ if [[ ${2:-} == --debug ]]; then
         timeout -k 5 120 gdb -nx -q -batch -ex 'source tools/native-stack-gdb.py' "$work/$executable" \
             > "$work/debug.log" 2>&1 || { cat "$work/debug.log"; exit 1; }
         grep -qx 'ok emitted native stack boundary checks' "$work/debug.log" || { cat "$work/debug.log"; exit 1; }
-        grep -E 'gap=|R0008|^growth |^profile growth |^guard byte|^ok emitted' "$work/debug.log"
+        grep -E 'gap=|R0008|^trim |^growth |^profile growth |^guard byte|^ok emitted' "$work/debug.log"
     done
     "$compiler" profile "$work"/profile.samples.* > "$work/report"
     grep -F '$platform::grow_stack' "$work/report"

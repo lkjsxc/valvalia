@@ -3,9 +3,30 @@
 # profiling kinds and of reachability in a particular linked specimen.
 use strict;
 use warnings;
+use Digest::SHA qw(sha256_hex);
+
+# The operation list alone cannot establish dominance or count iterations.
+# Bind every module in both trees, including callers, layout and constants
+# in files without a direct Assembler reference. Roles guide review only.
+sub owner {
+    my ($file, $source) = @_;
+    my $role =
+        $file =~ m{/(?:table_)?tests\.vva$} ? 'test' :
+        $file =~ m{^src/x86} ? 'encoder' :
+        $file =~ m{/uefi/user\.vva$} ? 'user' :
+        $file =~ m{/uefi(?:/|\.)} ? 'firmware' :
+        $file =~ m{/(?:cache|units|units/claims)\.vva$} ? 'fragment/link' :
+        $file =~ m{/(?:image_data|records|units/image_tables|units/table_data)\.vva$} ? 'data' :
+        $file =~ m{/profiling\.vva$} ? 'signal' :
+        $file =~ m{/(?:workers|platform|read_region|child_entry|process|entry|foreign|foreign_session|
+                       connect_deadline|environment|lifecycle|network|readiness|storage|unix|diagnostics)\.vva$}x ? 'linux' :
+        'shared';
+    return "owner $file $role " . sha256_hex($source) . "\n";
+}
 
 sub inventory {
     my ($file, $text) = @_;
+    my $source = $text;
     my @rows;
     $text =~ s{//[^\n]*}{}g;
     my $fn = 'module';
@@ -52,11 +73,11 @@ sub inventory {
         next unless @sites;
         push @rows, "$file $fn\n", map { "  $_\n" } @sites;
     }
-    return join('', @rows);
+    return owner($file, $source) . join('', @rows);
 }
 
 sub check_controls {
-    my ($file, $source) = @_;
+    my ($file, $source, $expected) = @_;
     my @changes = (
         ['src/native.vva', 'a.open_frame(bytes);', 'a.push(BP); a.mov(BP,SP); a.lea(SP,SP,-16);'],
         ['src/native/read_region.vva', 'a.bind(p.file_map_readonly); super::helper_frame(a, p, 208);',
@@ -72,18 +93,35 @@ sub check_controls {
         ['src/native/uefi/memory.vva', 'stack_available(a, p, 88, site)', 'stack_available(a, p, 80, site)'],
         ['src/x86.vva', 'self.output(reg);', ''],
         ['src/native/cache.vva', 'VVACODE4', 'VVACODE3'],
+        # Mutations leaving the ordered stack API expressions unchanged.
+        ['src/native/uefi/memory.vva', '[B, BP, R12, R13, R14, R15] { a.veneer_push',
+            '[B, BP, R12, R13, R14, R15, R15] { a.veneer_push'],
+        ['src/native/uefi/memory.vva', 'user::STACK_TOP, 0x202, UCODE', 'user::STACK_TOP, 0, 0x202, UCODE'],
+        ['src/native/uefi/memory.vva', 'a.condition(4, immediate);', 'a.condition(5, immediate);'],
+        ['src/native/workers.vva', 'a.condition(9,waited); super::epilogue', 'a.condition(8,waited); super::epilogue'],
+        ['src/native/read_region.vva', 'super::helper_frame(a, p, 208);', 'if false { super::helper_frame(a, p, 208); }'],
+        ['src/native/process.vva', 'a.condition(3, directory_ready);', 'a.condition(2, directory_ready);'],
+        ['src/native/platform.vva', 'a.condition(4, read_only);', 'a.condition(5, read_only);'],
+        ['src/native/platform.vva', 'a.condition(5, failed);', 'a.condition(4, failed);'],
+        ['src/native/platform.vva', 'let arguments = [DI, SI, D, C, R8, R9];', 'let arguments = [DI, SI, D, C, R8];'],
+        ['src/native/registers.vva', 'let pool = [R8, R9, R10, DI, SI, B, R14, R15];',
+            'let pool = [R8, R9, R10, DI, SI, BP, R14, R15];'],
+        ['src/native/uefi/user.vva', 'const STACK_TOP: u64 = STACK + 4096;', 'const STACK_TOP: u64 = STACK + 8192;'],
+        ['src/native/uefi/memory.vva', 'const IRQ_STACK_TOP: i64 = 0x4000;', 'const IRQ_STACK_TOP: i64 = 0x3000;'],
     );
     for my $test (@changes) {
         my ($path, $old, $new) = @$test;
         next if $file ne $path;
         my $copy = $source;
         $copy =~ s/\Q$old\E/$new/ or die "stale control in $file: $old\n";
-        die "missed stack effect in $file: $new\n" if inventory($file, $source) eq inventory($file, $copy);
+        die "missed stack effect in $file: $new\n" if $expected eq inventory($file, $copy);
     }
 }
 for my $file (@ARGV) {
-    open my $fh, '<', $file or die "$file: $!\n";
+    open my $fh, '<:raw', $file or die "$file: $!\n";
     my $source = do {local $/; <$fh>};
-    check_controls($file, $source);
-    print inventory($file, $source);
+    $source =~ s/\r\n/\n/g;
+    my $expected = inventory($file, $source);
+    check_controls($file, $source, $expected);
+    print $expected;
 }

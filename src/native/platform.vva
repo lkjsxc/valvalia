@@ -332,14 +332,14 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.rr(0x29, DI, C, true);
     a.condition(2, p.stack_exhausted);
     a.immediate(SI, 2 * PAGE_BYTES);
-    acquire_stack(a, p, collision);
+    acquire_stack(a, collision, p.stack_exhausted);
     a.lea(DI, DI, PAGE_BYTES as i64);
     a.immediate(SI, PAGE_BYTES);
     protect(a, 3);
     a.condition(9, installed);
     a.lea(DI, DI, -(PAGE_BYTES as i64));
     a.immediate(SI, 2 * PAGE_BYTES);
-    release_stack(a, p);
+    release_stack(a, p.stack_exhausted);
     a.jump(p.stack_exhausted);
     a.bind(collision);
     a.immediate(C, (-17i64) as u64); // EEXIST on the initial kernel stack.
@@ -504,11 +504,11 @@ fn syscall_retry(a: &mut Assembler, number: u64) {
 
 // DI and SI describe exactly the newly owned interval. Never resume after
 // an ambiguous release, including a failed rollback.
-fn release_stack(a: &mut Assembler, p: Platform) {
+fn release_stack(a: &mut Assembler, lost: Label) {
     a.immediate(A, 11);
     a.syscall();
     a.test(A, true);
-    a.condition(8, p.stack_exhausted);
+    a.condition(8, lost);
 }
 fn protect(a: &mut Assembler, protection: u64) {
     a.immediate(D, protection);
@@ -518,7 +518,7 @@ fn protect(a: &mut Assembler, protection: u64) {
 }
 // Acquire [DI, DI+SI) inaccessible. Older kernels can treat NOREPLACE as
 // an address hint. Release only the mapping actually returned in that case.
-fn acquire_stack(a: &mut Assembler, p: Platform, refused: Label) {
+fn acquire_stack(a: &mut Assembler, refused: Label, lost: Label) {
     let acquired = a.label();
     a.immediate(D, 0);
     a.immediate(R10, 0x104022); // FIXED_NOREPLACE | NORESERVE | PRIVATE | ANONYMOUS
@@ -532,7 +532,7 @@ fn acquire_stack(a: &mut Assembler, p: Platform, refused: Label) {
     a.compare(A, DI);
     a.condition(4, acquired);
     a.mov(DI, A);
-    release_stack(a, p);
+    release_stack(a, lost);
     a.jump(refused);
     a.bind(acquired);
 }
@@ -547,6 +547,8 @@ fn stack(a: &mut Assembler, p: Platform) {
     let rollback = a.label();
     let refused = a.label();
     let halve_initial = a.label();
+    let lost_growth = a.label();
+    let lost_platform = a.label();
     let failed = a.label();
     let restore = a.label();
     a.bind(p.grow_stack);
@@ -581,7 +583,7 @@ fn stack(a: &mut Assembler, p: Platform) {
     a.immediate(C, PAGE_BYTES);
     a.rr(0x29, DI, C, true);
     a.condition(2, refused);
-    acquire_stack(a, p, refused);
+    acquire_stack(a, refused, lost_growth);
     // Enable only newly acquired pages first. A partial mprotect here
     // rolls back with the entire acquisition. Q=P has no such pages.
     a.lea(DI, DI, PAGE_BYTES as i64);
@@ -606,7 +608,7 @@ fn stack(a: &mut Assembler, p: Platform) {
     a.load(SI, CONTEXT, GROW_REQUEST);
     a.lea(DI, STACK_FLOOR, -(PAGE_BYTES as i64));
     a.rr(0x29, DI, SI, true);
-    release_stack(a, p);
+    release_stack(a, lost_growth);
     a.bind(refused);
     a.load(SI, CONTEXT, GROW_REQUEST);
     a.load(D, CONTEXT, GROW_NEEDED);
@@ -635,6 +637,23 @@ fn stack(a: &mut Assembler, p: Platform) {
     a.load(R11, CONTEXT, GROW_RETURN);
     a.jump_register(R11);
 
+    // A positive minimum always comes from stack_check. Its zero-result
+    // edge traps at the active static or inherited site after restoring
+    // the inputs. It never retries or resumes the checked body. The optional
+    // reservation has no such edge and must trap here on lost ownership.
+    a.bind(lost_growth);
+    a.load(D, CONTEXT, GROW_NEEDED);
+    a.test(D, true);
+    a.condition(5, failed);
+    // Bootstrap and the map/remap primitive ABI carry no source span.
+    // Use the same explicit platform fallback as heap exhaustion. Do not
+    // read coordinates left by an earlier unrelated resource intrinsic.
+    a.bind(lost_platform);
+    a.immediate(LINE, 1);
+    a.immediate(FILE, 0);
+    a.immediate(A, 8);
+    a.jump(p.trap);
+
     a.bind(p.trim_stack);
     a.store(CONTEXT, TRIM_RETURN, A);
     a.mov(DI, SP);
@@ -654,7 +673,7 @@ fn stack(a: &mut Assembler, p: Platform) {
     a.load(SI, CONTEXT, GROW_NEEDED);
     a.rr(0x29, SI, STACK_FLOOR, true);
     a.lea(DI, STACK_FLOOR, -(PAGE_BYTES as i64));
-    release_stack(a, p);
+    release_stack(a, lost_platform);
     a.load(STACK_FLOOR, CONTEXT, GROW_NEEDED);
     a.immediate(A, 1);
     a.jump(trimmed);

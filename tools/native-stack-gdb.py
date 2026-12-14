@@ -36,6 +36,9 @@ grow = unique("49894424384d899424e0000000")
 request = unique("4989742448")
 trim = unique("4989842498000000")
 exhausted = unique("4d8b7424204d8b7c2428b808000000")
+# Two five-byte context loads, one immediate and a near jump to p.trap.
+assert code[exhausted-base+15:exhausted-base+20] == bytes.fromhex("e900000000")
+trap = exhausted + 20
 calls = [base + m.start() for m in re.finditer(b"\x0f\x05", code)
          if grow <= base + m.start() < trim]
 acquire, wrong_release, enable, last, rollback = calls
@@ -117,6 +120,19 @@ def start():
     return floor
 
 
+def source_location(site):
+    unit = path.endswith("/warm")
+    filename = "units.vva" if unit and site is None else "main.vva"
+    if site is None:
+        return filename, 1
+    root = os.path.dirname(path)
+    with open(os.path.join(root, "source" if unit else "", filename)) as source:
+        text = source.read()
+    token = {"image_spawn": ".spawn(", "map_readonly": ".map_readonly(",
+             "warm": "let frame ="}[site]
+    return filename, text.count("\n", 0, text.rindex(token)) + 1
+
+
 def finish(status=0, site=None):
     run("continue")
     assert reg("_exitcode") == status
@@ -124,15 +140,7 @@ def finish(status=0, site=None):
     with open(path + ".err") as stream:
         error = stream.read()
     if status == 1:
-        root = os.path.dirname(path)
-        unit = path.endswith("/warm")
-        filename = "units.vva" if unit and site is None else "main.vva"
-        line = 1
-        if site is not None:
-            with open(os.path.join(root, "source" if unit else "", filename)) as source:
-                text = source.read()
-            token = ".spawn(" if site == "image_spawn" else ".map_readonly("
-            line = text.count("\n", 0, text.rindex(token)) + 1
+        filename, line = source_location(site)
         assert error.endswith(f"/{filename}:{line}: R0008 stack exhausted\n"), error
         print(error.strip())
     else:
@@ -318,21 +326,77 @@ def ambiguous():
     finish(1, "map_readonly")
 
 
-def trim_release_refusal():
+def stale_site():
+    # Deliberately leave unrelated terminal coordinates in the helper slots.
+    site = (777).to_bytes(8, "little") + (2).to_bytes(8, "little")
+    gdb.selected_inferior().write_memory(reg("r12")+32, site)
+
+
+def static_rollback_refusal():
+    # Select the large static frame by its charge and source line.
+    _, line = source_location("warm")
+    guards = (m.start() for m in re.finditer(bytes.fromhex("4989e3b8"), code))
+    pc, = [i for i in guards if int.from_bytes(code[i+4:i+8], "little") >= 2*PAGE
+           and code[i+47:i+53] == bytes.fromhex("41be") + line.to_bytes(4, "little")]
+    start()
+    stop(base+pc)
+    floor, top = check()
+    saved = snapshot(ARGS + SAVED)
+    stale_site()
+    gdb.selected_inferior().write_memory(floor, read(reg("rsp"), 8))
+    setreg("rsp", floor)
+    stop(grow)
+    continuation = reg("rax")
+    assert continuation == base+pc+38
+    refuse(last)
+    refuse(rollback)
+    stop(continuation)
+    assert not reg("rax") and snapshot(ARGS + SAVED) == saved
+    assert check() == (floor, top) and reg("rsp") == floor
+    finish(1, "warm")
+
+
+def platform_failure():
+    stop(trap)
+    assert (reg("rax"), reg("r14"), reg("r15")) == (8, 1, 0)
+    finish(126 if child else 1)
+
+
+def reservation_rollback_refusal():
+    run(f"starti >{path}.out 2>{path}.err")
+    stop(request)
+    assert word(reg("r12")+64) == 0
+    stale_site()
+    setreg("rsi", 2*PAGE)
+    refuse(last)
+    refuse(rollback)
+    platform_failure()
+
+
+def trim_release_refusal(primitive, entry):
     initial = start()
-    stop(entries["map_readonly"][0])
+    stop(entries["file_open"][0])
+    stop(word(reg("rsp")))
+    # A completed helper left a real source line in the context. Neither
+    # ordinary primitive carries that site into the terminal trim failure.
+    stale = word(reg("r12")+32)
+    assert stale > 1
     floor, top = check()
     high = reg("rsp") & -PAGE
     assert floor < initial and floor < high < top
-    setreg("rax", switch)
-    setreg("rip", trim)
+    setreg("rip", entry)
+    setreg("rdi", PAGE if primitive == "map" else 0)
+    setreg("rsi", PAGE)
+    setreg("rdx", 2*PAGE)
+    refuse(base + code.index(b"\x0f\x05", entry-base))
+    stop(trim)
     syscall = base + code.index(bytes.fromhex("b80b0000000f05"), trim-base) + 5
     refuse(syscall)
     assert reg("rdi") == floor-PAGE and reg("rsi") == high-floor
     mapped(high-PAGE, high, "---p")
-    stop(exhausted)
     assert reg("r13") == floor
-    finish(1, "map_readonly")
+    print(f"trim {primitive} stale line={stale}")
+    platform_failure()
 
 
 def bootstrap_refusal():
@@ -378,10 +442,13 @@ if profile:
     profile_growth()
 else:
     bootstrap_refusal()
+    reservation_rollback_refusal()
 if not child and not profile:
     helpers()
     guard_fault()
     transactions()
     ambiguous()
-    trim_release_refusal()
+    static_rollback_refusal()
+    trim_release_refusal("map", unique("4989bc2480000000498bb42480000000"))
+    trim_release_refusal("remap", unique("4989bc24800000004989b42488000000"))
 print("ok emitted native stack boundary checks")

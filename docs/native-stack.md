@@ -37,6 +37,12 @@ failed protection change releases the new acquisition. Smaller attempts
 stop at the page-rounded minimum. Trimming first protects the page below
 the page containing SP and then releases the old prefix, including the old
 guard. A failed release is terminal because ownership would be uncertain.
+On a required extension, a failed rollback goes straight to the active
+check's failure branch after restoring its inputs. A static check supplies
+its own coordinates and a helper check uses its inherited coordinates.
+Optional startup reservation and ordinary map and remap trims lack a source
+span. Their terminal releases use file zero, line one even if a previous
+resource call left different coordinates in the context.
 
 Firmware and interrupt veneers have separate stack contracts. UEFI and
 its user image retain fixed stacks. The independent host broker uses the
@@ -47,8 +53,14 @@ kernel stack. None of these paths acquires a managed Linux stack.
 `bash tools/resource-test.sh target/velvalia` checks the memory limits,
 [reviewed emitter sites](../tools/native-stack.sites), assembler refusals,
 direct and unit-linked ELF guards and local worker and file operations.
-Review new raw bytes, calls, aliases and stack mutations before updating the
-inventory. Regenerate it from the repository root with
+The inventory records a SHA-256 digest for every module in the native and
+x86 trees after normalizing CRLF to LF. This includes register selection,
+loop bounds, branch predicates and constants, even in modules without
+assembler calls. Module roles and the operation list help review code,
+data, cached fragments and the separate stack domains. The two ELF
+inspections cover only the specimens they decode. Review the entire
+affected module diff before regenerating the inventory from the repository
+root with
 
 ```sh
 find src/native.vva src/native src/x86.vva src/x86 -name '*.vva' -type f |
@@ -60,8 +72,10 @@ For the Linux boundary checks run
 `bash tools/native-stack-test.sh target/velvalia --debug` with a Python-enabled
 GDB and permission to trace its own processes. The harness varies the idle
 space below a real call by relocating its return word. It exercises the
-emitted cold routines with controlled syscall outcomes, inspects the child's
-mappings and deliberately reads the protected byte in an isolated process.
+emitted cold routines with controlled syscall outcomes and checks the
+reported file and line after a failed release with stale helper coordinates.
+It inspects the child's mappings and deliberately reads the protected
+byte in an isolated process.
 Only this last probe should receive SIGSEGV. A forced SIGPROF at growth
 checks the interrupted SP and PC, the separate signal stack and the
 profiler's attribution of the sample. The direct image authenticates

@@ -243,7 +243,7 @@ class Audit:
                 "runtime outside executable segment")
         linked = b"".join(self.data[lo:hi] for lo, hi in a.primitives)
         require(hashlib.sha256(linked).hexdigest() ==
-                "578bf126f131a5c770adb83200a98b410d3c60eb28cd39acd5da10cfdc113561",
+                "fc354e51ab279628960e5eaeadc320faf25913afbd9c131f79aa177da7a76531",
                 "vector append or linked runtime differs from qualified bytes")
 
     def function(self, fn):
