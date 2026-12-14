@@ -86,6 +86,18 @@ private def graph : Graph :=
 private def accepts (candidate : Inventory) (g : Graph) :=
   check optionalPin optionalText candidate [] ds g assignment
 
+-- This scalar-only descriptor has no cleanup table. Even a real type
+-- slot cannot justify injecting a cleanup node into it.
+theorem no_cleanups :
+    let key : Id := ⟨optionalPin, "t0", .cleanup⟩
+    let extra := initial (⟨key, .cleanup [] .scalar⟩ :: graph.nodes)
+    let rows := (key, []) :: assignment
+    Cleanup.expanded Framing.optional.types = false ∧
+    accepts inv graph = true ∧
+    Pinned.check optionalPin optionalText inv [] extra rows = some true ∧
+    check optionalPin optionalText inv [] ds extra rows = false := by
+  decide +kernel
+
 theorem presence :
     let added := replace graph 0 (some [])
     let removed := replace graph 1 none

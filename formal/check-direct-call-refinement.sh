@@ -76,15 +76,18 @@ src/FieldDropRefinement.lean UnitEffects UnitEffectsCheck TypedDropRefinement
 src/CoverageInput.lean UnitEffects
 src/InstructionCoverage.lean Bundle UnitEffectsCheck CoverageInput DirectCallRefinement TypedDropRefinement FieldDropRefinement
 src/InstructionSites.lean InstructionCoverage
+src/CleanupInventory.lean InstructionCoverage
 src/PinnedInventory.lean InstructionCoverage
 src/ReaderFraming.lean PinnedInventory
-src/ScopedDeclarations.lean ReaderFraming InstructionSites
+src/ScopedDeclarations.lean ReaderFraming InstructionSites CleanupInventory
 src/SiteControls.lean ScopedDeclarations
+src/CleanupControls.lean ScopedDeclarations
 src/DeclaredCeilings.lean ScopedDeclarations
 MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
     TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage InstructionSites \
-    PinnedInventory ReaderFraming ScopedDeclarations SiteControls DeclaredCeilings
+    CleanupInventory PinnedInventory ReaderFraming ScopedDeclarations SiteControls \
+    CleanupControls DeclaredCeilings
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
 done
@@ -154,6 +157,8 @@ Vva.UnitEffects.Framing.Controls.sections
 Vva.UnitEffects.Framing.Controls.refused
 Vva.UnitEffects.Framing.Controls.source_edits
 Vva.UnitEffects.Sites.correspondence
+Vva.UnitEffects.Cleanup.Exact.typeSlot
+Vva.UnitEffects.Cleanup.Exact.node
 Vva.UnitEffects.Scoped.accepted
 Vva.UnitEffects.Scoped.Exact.declaration
 Vva.UnitEffects.Scoped.Exact.function
@@ -162,6 +167,7 @@ Vva.UnitEffects.Scoped.Bound.trace
 Vva.UnitEffects.Scoped.Bound.slots
 Vva.UnitEffects.Scoped.Bound.contract
 Vva.UnitEffects.Scoped.measured
+Vva.UnitEffects.Scoped.cleanups
 Vva.UnitEffects.Scoped.ceiling
 Vva.UnitEffects.Scoped.actions
 Vva.UnitEffects.Scoped.call
@@ -176,10 +182,15 @@ Vva.UnitEffects.Scoped.SiteControls.returns
 Vva.UnitEffects.Scoped.SiteControls.missing
 Vva.UnitEffects.Scoped.SiteControls.surplus
 Vva.UnitEffects.Scoped.SiteControls.targets
+Vva.UnitEffects.Scoped.CleanupControls.surplus
+Vva.UnitEffects.Scoped.CleanupControls.identity
+Vva.UnitEffects.Scoped.CleanupControls.shape
+Vva.UnitEffects.Scoped.CleanupControls.fields
 Vva.UnitEffects.Scoped.Ceilings.removal
 Vva.UnitEffects.Scoped.Ceilings.widening
 Vva.UnitEffects.Scoped.Ceilings.substitution
 Vva.UnitEffects.Scoped.Ceilings.spelling
+Vva.UnitEffects.Scoped.Ceilings.no_cleanups
 Vva.UnitEffects.Scoped.Ceilings.presence
 Vva.UnitEffects.Scoped.Ceilings.coordinated
 RESULTS

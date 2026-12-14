@@ -227,6 +227,10 @@ private def aggregate : List String → Option FieldDrop.Ty
     | .file => .leaf .file
     | _ => .leaf .scalar
 
+/-- Use the same row decoder for field selection and the complete cleanup table. -/
+def cleanupType (row : String) : Option FieldDrop.Ty :=
+  (typeTokens row).bind aggregate
+
 /-- The L1 drop action retains only a cleanup reference. Recover the
 selected type slot from the checked local and, for a projected place, the
 ordered field list. The separate drop proof also checks shape and place. -/
@@ -237,7 +241,7 @@ def dropIndex (types : List String) (locals : List Nat) (root : Nat)
   match field with
   | none => return i
   | some j =>
-    let .record fields ← aggregate (← typeTokens ty) | none
+    let .record fields ← cleanupType ty | none
     let k ← fields[j]?
     guard (k < types.length)
     return k

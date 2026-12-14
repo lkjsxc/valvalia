@@ -1,8 +1,10 @@
 import ReaderFraming
 import InstructionSites
+import CleanupInventory
 
 /-!
-Numeric functions, signatures and declared host ceilings for the measured velvalia IR specimens.
+Numeric functions, signatures, declared host ceilings and cleanup nodes for
+the measured velvalia IR specimens.
 The independent reader accepts only headers ending in " 1 0". Parameter
 zero is the first local, and the result is type zero. The t-index and
 label encoding below is the fixture convention for L1's opaque signature.
@@ -52,8 +54,8 @@ def operands (raw : List (Block String)) (b : Block String) (line : String) : Bo
   | none => false
 
 /-- Table order is immaterial for the supplied declarations and graph.
-Every measured function must be present, even when never called. The
-reverse checks exclude extra indices and extra function nodes. -/
+Every measured function must be present, even when never called. Check
+the cleanup inventory independently of which types are dropped. -/
 def Exact (pin : UnitKey) (types : List String) (raw : List (Block String))
     (ds : List Decl) (g : Graph) :=
   (ds.map Decl.index).Nodup ∧ (ds.map Decl.key).Nodup ∧
@@ -63,7 +65,8 @@ def Exact (pin : UnitKey) (types : List String) (raw : List (Block String))
     (g.node d.key).bind (definition pin types (raw.map Block.name) b g) =
       some (d.signature, b.declared)) ∧
   (∀ n ∈ g.nodes, n.key.kind = .function → n.key ∈ ds.map Decl.key) ∧
-  ∀ b ∈ raw, ∀ line ∈ b.code, operands raw b line = true
+  (∀ b ∈ raw, ∀ line ∈ b.code, operands raw b line = true) ∧
+  Cleanup.Exact pin types g
 
 instance (pin : UnitKey) (types : List String) (raw : List (Block String))
     (ds : List Decl) (g : Graph) : Decidable (Exact pin types raw ds g) := by
@@ -191,6 +194,25 @@ theorem measured (m : Framing.Measured pin l) (h : check pin text c cs ds g a = 
   cases Option.some.inj (layout.symm.trans parsed)
   exact ⟨lines, (Pinned.accepted ok).2.2.2.1, matched⟩
 
+/-- In these layouts the header and source occupy the first two rows.
+Every required type slot has its unique cleanup, and every graph cleanup
+comes from an actual type row of this same measured text. -/
+theorem cleanups (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true) :
+    (∀ i row, Cleanup.expanded l.types = true → l.types[i]? = some row →
+      ∃ n, Cleanup.Bound pin l.types g i row n) ∧
+    ∀ n ∈ g.nodes, n.key.kind = .cleanup → ∃ i row,
+      (linesOf text)[i + 2]? = some row ∧ Cleanup.Bound pin l.types g i row n := by
+  obtain ⟨lines, v, _, _, _, _, _, _, inventory⟩ := measured m h
+  refine ⟨fun _ _ => inventory.typeSlot v, ?_⟩
+  intro n present kind
+  obtain ⟨i, row, bound⟩ := inventory.node v present kind
+  refine ⟨i, row, ?_, bound⟩
+  obtain ⟨inside, _⟩ := List.getElem?_eq_some_iff.mp bound.slot
+  rw [lines, Framing.Layout.rows, Framing.Layout.preludeRows, List.append_assoc]
+  change (l.types ++ l.functions.flatMap Framing.Function.closed)[i]? = some row
+  rw [List.getElem?_append_left inside]
+  exact bound.slot
+
 /-- Every measured definition has a matching graph node. A present node
 without a ceiling gives some none, distinct from a failed lookup and a
 present empty ceiling. No call, reference or graph order is assumed. -/
@@ -250,7 +272,7 @@ theorem call (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true
     rfl
   have parsed : parseLine (raw.map Block.name) line = some (loc, .call dst k arg name) := by
     simpa only [raw, List.map_map, Function.comp_def, Framing.Function.block] using op
-  have typed := matched.2.2.2.2.2 f.block (List.mem_of_getElem? body) line (List.mem_of_getElem? slot)
+  have typed := matched.2.2.2.2.2.1 f.block (List.mem_of_getElem? body) line (List.mem_of_getElem? slot)
   unfold operands at typed
   rw [parsed] at typed
   obtain ⟨target, pos, actual⟩ := any_some typed
