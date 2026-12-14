@@ -227,6 +227,21 @@ private def aggregate : List String → Option FieldDrop.Ty
     | .file => .leaf .file
     | _ => .leaf .scalar
 
+/-- The L1 drop action retains only a cleanup reference. Recover the
+selected type slot from the checked local and, for a projected place, the
+ordered field list. The separate drop proof also checks shape and place. -/
+def dropIndex (types : List String) (locals : List Nat) (root : Nat)
+    (field : Option Nat) : Option Nat := do
+  let i ← locals[root]?
+  let ty ← types[i]?
+  match field with
+  | none => return i
+  | some j =>
+    let .record fields ← aggregate (← typeTokens ty) | none
+    let k ← fields[j]?
+    guard (k < types.length)
+    return k
+
 inductive Decoded where
   | roots (d : TypedDrop.Decoded)
   | fields (d : FieldDrop.Decoded)

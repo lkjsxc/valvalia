@@ -1,4 +1,5 @@
 import ReaderFraming
+import InstructionSites
 
 /-!
 Numeric functions, signatures and declared host ceilings for the measured velvalia IR specimens.
@@ -32,9 +33,12 @@ def signature (types : List String) (b : Block String) : Option String := do
   let result ← typeToken types 0
   return "(" ++ param ++ ")->" ++ result
 
-private def definition (n : Node) : Option (String × Option Row) :=
+-- Check the sites of this very definition against the measured instructions.
+private def definition (pin : UnitKey) (types names : List String) (b : Block String)
+    (g : Graph) (n : Node) : Option (String × Option Row) :=
   match n.body with
-  | .defined sig declared _ => some (sig, declared)
+  | .defined sig declared sites =>
+    if Sites.check pin types names b g sites then some (sig, declared) else none
   | _ => none
 
 -- An argument and destination must use the callee's actual type slots.
@@ -56,7 +60,8 @@ def Exact (pin : UnitKey) (types : List String) (raw : List (Block String))
   (∀ x ∈ raw.zipIdx, x.2 ∈ ds.map Decl.index) ∧
   (∀ d ∈ ds, ∃ b ∈ raw[d.index]?, d.key = ⟨pin, b.name, .function⟩ ∧
     signature types b = some d.signature ∧
-    (g.node d.key).bind definition = some (d.signature, b.declared)) ∧
+    (g.node d.key).bind (definition pin types (raw.map Block.name) b g) =
+      some (d.signature, b.declared)) ∧
   (∀ n ∈ g.nodes, n.key.kind = .function → n.key ∈ ds.map Decl.key) ∧
   ∀ b ∈ raw, ∀ line ∈ b.code, operands raw b line = true
 
@@ -74,7 +79,7 @@ def check (pin : UnitKey) (text : String) (c : Inventory) (cs : List FieldDrop.C
     (readBodies (linesOf text)).any fun raw => decide (Exact pin table.types raw ds g)
 
 variable {pin : UnitKey} {text : String} {c : Inventory} {cs : List FieldDrop.Claim}
-  {ds : List Decl} {g : Graph} {a : Assignment} {types : List String}
+  {ds : List Decl} {g : Graph} {a : Assignment} {types names : List String}
   {raw : List (Block String)} {k : Nat} {b : Block String}
 
 theorem accepted (h : check pin text c cs ds g a = true) :
@@ -86,7 +91,7 @@ theorem accepted (h : check pin text c cs ds g a = true) :
   obtain ⟨bs, read, exactTable⟩ := any_some bodies
   exact ⟨of_decide_eq_true ok, table, bs, parsed, read, of_decide_eq_true exactTable⟩
 
-structure Bound (pin : UnitKey) (types : List String) (ds : List Decl) (g : Graph)
+structure Bound (pin : UnitKey) (types names : List String) (ds : List Decl) (g : Graph)
     (k : Nat) (b : Block String) (d : Decl) (n : Node) : Prop where
   member : d ∈ ds
   index : d.index = k
@@ -95,12 +100,13 @@ structure Bound (pin : UnitKey) (types : List String) (ds : List Decl) (g : Grap
   found : g.node d.key = some n
   present : n ∈ g.nodes
   target : n.key = d.key
-  defined : ∃ sites, n.body = .defined d.signature b.declared sites
+  defined : ∃ sites, n.body = .defined d.signature b.declared sites ∧
+    Sites.check pin types names b g sites = true
   unique : ∀ e ∈ ds, e.index = k ∨ e.key = d.key → e = d
   only : ∀ m ∈ g.nodes, m.key = d.key → m = n
 
 theorem Exact.declaration (h : Exact pin types raw ds g) (v : Valid g a)
-    (slot : raw[k]? = some b) : ∃ d n, Bound pin types ds g k b d n := by
+    (slot : raw[k]? = some b) : ∃ d n, Bound pin types (raw.map Block.name) ds g k b d n := by
   obtain ⟨numbers, keys, complete, checked, _⟩ := h
   obtain ⟨d, member, index⟩ :=
     List.mem_map.mp (complete (b, k) (List.mk_mem_zipIdx_iff_getElem?.mpr slot))
@@ -114,8 +120,9 @@ theorem Exact.declaration (h : Exact pin types raw ds g) (v : Valid g a)
   refine ⟨d, n, member, index, key, mapped, found, present, target, ?_, ?_, ?_⟩
   · unfold definition at sig
     split at sig <;> try contradiction
+    split at sig <;> try contradiction
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj sig)
-    exact ⟨_, by assumption⟩
+    exact ⟨_, by assumption, by assumption⟩
   · intro e he same
     rcases same with num | id
     · exact unique_key numbers he member (num.trans index.symm)
@@ -123,16 +130,17 @@ theorem Exact.declaration (h : Exact pin types raw ds g) (v : Valid g a)
   · intro m hm id
     exact unique_key v.shape.unique.1 hm present (id.trans target.symm)
 
-theorem Bound.declared {d : Decl} {n : Node} (h : Bound pin types ds g k b d n) :
+theorem Bound.declared {d : Decl} {n : Node} (h : Bound pin types names ds g k b d n) :
     n.declared = b.declared := by
-  obtain ⟨_, body⟩ := h.defined
+  obtain ⟨_, body, _⟩ := h.defined
   simp only [Node.declared, body]
 
 /-- The reverse direction covers every function node, including definitions
 that are never called. The index and key select the same measured body. -/
 theorem Exact.function (h : Exact pin types raw ds g) (v : Valid g a) {n : Node}
     (present : n ∈ g.nodes) (kind : n.key.kind = .function) :
-    ∃ i b d, raw[i]? = some b ∧ Bound pin types ds g i b d n ∧ n.declared = b.declared := by
+    ∃ i b d, raw[i]? = some b ∧ Bound pin types (raw.map Block.name) ds g i b d n ∧
+      n.declared = b.declared := by
   obtain ⟨e, mem, key⟩ := List.mem_map.mp (h.2.2.2.2.1 n present kind)
   obtain ⟨b, pos, _⟩ := h.2.2.2.1 e mem
   change raw[e.index]? = some b at pos
@@ -144,11 +152,11 @@ theorem Exact.function (h : Exact pin types raw ds g) (v : Valid g a) {n : Node}
 
 /-- The L1 trace bound is now the one read from this body's authority row. -/
 theorem Bound.trace {d : Decl} {n : Node} {row events : Row} {boundary : Bool}
-    (h : Bound pin types ds g k b d n) (v : Valid g a) (written : b.declared = some row)
+    (h : Bound pin types names ds g k b d n) (v : Valid g a) (written : b.declared = some row)
     (walk : Trace g boundary n events) : Included events row :=
   declared_ceiling_preserved v.checked (h.declared.trans written) walk
 
-theorem Bound.slots {d : Decl} {n : Node} (h : Bound pin types ds g k b d n) :
+theorem Bound.slots {d : Decl} {n : Node} (h : Bound pin types names ds g k b d n) :
     ∃ p param result, b.locals[0]? = some p ∧ typeToken types p = some param ∧
       typeToken types 0 = some result ∧ d.signature = "(" ++ param ++ ")->" ++ result := by
   obtain ⟨p, slot, rest⟩ := Option.bind_eq_some.mp h.mapped
@@ -158,13 +166,13 @@ theorem Bound.slots {d : Decl} {n : Node} (h : Bound pin types ds g k b d n) :
 
 /-- Even through an alias, the L1 contract names the owner, signature and
 optional ceiling of this declaration. Equal signatures never select a key. -/
-theorem Bound.contract {d : Decl} {n : Node} {ref : Id} (h : Bound pin types ds g k b d n)
+theorem Bound.contract {d : Decl} {n : Node} {ref : Id} (h : Bound pin types names ds g k b d n)
     (v : Valid g a) (hit : Resolves g ref n) :
     ∃ s c, summaryAt g a ref = some s ∧ s.contract = some c ∧
       c.binding.function = d.key ∧ c.signature = d.signature ∧
       s.declared = b.declared ∧ c.declared = b.declared := by
   obtain ⟨r, row, _⟩ := (v.shape.nodes n h.present).2.2
-  obtain ⟨sites, body⟩ := h.defined
+  obtain ⟨sites, body, _⟩ := h.defined
   refine ⟨n.summary r, ⟨⟨pin, b.name⟩, d.signature, b.declared, effective n.declared r⟩,
     v.shape.summary_at.mpr ⟨n, r, hit, row, rfl⟩, ?_, h.key.symm, rfl, h.declared, rfl⟩
   simp only [Node.summary, body, h.target, h.key]
@@ -196,6 +204,29 @@ theorem ceiling (m : Framing.Measured pin l) (h : check pin text c cs ds g a = t
   rw [← key, bound.found]
   exact congrArg some bound.declared
 
+/-- Relate every physical instruction in the measured definition to its
+complete list of site actions. Each site in the definition is accounted for
+at an actual row, including in bodies with no calls or drops. -/
+theorem actions (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true)
+    {i : Nat} {f : Framing.Function} (slot : l.functions[i]? = some f) :
+    ∃ d n sites, Bound pin l.types (l.functions.map Framing.Function.name) ds g i f.block d n ∧
+      n.body = .defined d.signature f.block.declared sites ∧
+      (∀ j line, f.code[j]? = some line →
+        (linesOf text)[(l.beforeCode i f).length + j]? = some line ∧
+        ∃ loc op, parseLine (l.functions.map Framing.Function.name) line = some (loc, op) ∧
+          Sites.At pin l.types f.block g j op (Sites.atOrdinal sites j)) ∧
+      ∀ s ∈ sites, s ∈ Sites.atOrdinal sites s.ordinal ∧
+        ∃ line, f.code[s.ordinal]? = some line := by
+  obtain ⟨lines, v, matched⟩ := measured m h
+  obtain ⟨d, n, bound⟩ := matched.declaration v (k := i) (b := f.block)
+    (by rw [List.getElem?_map, slot]; rfl)
+  rw [List.map_map] at bound
+  obtain ⟨sites, body, checked⟩ := bound.defined
+  obtain ⟨forward, back⟩ := Sites.correspondence checked
+  refine ⟨d, n, sites, bound, body, ?_, back⟩
+  intro j line row
+  exact ⟨by rw [lines]; exact Framing.code_row slot row, forward j line row⟩
+
 /-- Start from a physical instruction, recover its numeric target and actual
 argument and result slots, and follow the corresponding edge to that same
 unique definition. No caller-supplied declaration or lookup is assumed. -/
@@ -206,7 +237,8 @@ theorem call (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true
     (linesOf text)[(l.beforeCode i f).length + j]? = some line ∧
     ∃ t p d child, l.functions[k]? = some t ∧ t.name = name ∧
       t.block.locals[0]? = some p ∧ f.block.locals[arg]? = some p ∧
-      f.block.locals[dst]? = some 0 ∧ Bound pin l.types ds g k t.block d child ∧
+      f.block.locals[dst]? = some 0 ∧
+      Bound pin l.types (l.functions.map Framing.Function.name) ds g k t.block d child ∧
       ∃ n ∈ g.nodes, n.key = ⟨pin, f.name, .function⟩ ∧ ∃ ref,
         Direct.CallsAt n j ref ∧ (.function, ref) ∈ n.edges ∧ Resolves g ref child := by
   obtain ⟨lines, v, matched⟩ := measured m h
@@ -227,6 +259,7 @@ theorem call (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true
   obtain ⟨d, child, bound⟩ := matched.declaration v pos
   obtain ⟨n, present, owner, ref, dest, site, edge, resolves, key⟩ :=
     Pinned.call_edge (accepted h).1 read body slot parsed
+  simp only [raw, List.map_map] at bound
   have eq := bound.only dest resolves.1 (by rw [key, bound.key, same])
   rw [List.getElem?_map] at pos
   obtain ⟨t, atIndex, rfl⟩ := Option.map_eq_some'.mp pos
