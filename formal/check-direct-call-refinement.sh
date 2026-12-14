@@ -26,6 +26,10 @@ f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838  direct.vvair
 0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15  field-drop.vvair
 PIN
 ./velvalia ir direct.vvair --no-store -o reemitted.vvair
+./velvalia ir field-drop.vvair --no-store -o field-roundtrip.vvair
+cmp field-drop.vvair field-roundtrip.vvair
+sed -e 's/ file_close$/ "file_close"/' -e 's/^@\([0-9]*\) /@\1:1 /' direct.vvair >canonical
+cmp canonical reemitted.vvair
 sha256sum -c <<'PIN'
 f23863ce4b650bad3fc5410c90ccd662bcbce64a8f8c9da267eb4714889ea7a9  reemitted.vvair
 PIN
@@ -67,9 +71,10 @@ src/FieldDropRefinement.lean UnitEffects UnitEffectsCheck TypedDropRefinement
 src/CoverageInput.lean UnitEffects
 src/InstructionCoverage.lean Bundle UnitEffectsCheck CoverageInput DirectCallRefinement TypedDropRefinement FieldDropRefinement
 src/PinnedInventory.lean InstructionCoverage
+src/ReaderFraming.lean PinnedInventory
 MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
-    TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage PinnedInventory
+    TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage PinnedInventory ReaderFraming
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
 done
@@ -131,9 +136,65 @@ Vva.UnitEffects.Pinned.Fixture.wrong_principal
 Vva.UnitEffects.Pinned.Fixture.type_changes
 Vva.UnitEffects.Pinned.Fixture.inventory_and_sites
 Vva.UnitEffects.Pinned.Fixture.same_graph
+Vva.UnitEffects.Framing.originals
+Vva.UnitEffects.Framing.code_row
+Vva.UnitEffects.Framing.accepted
+Vva.UnitEffects.Framing.Controls.sections
+Vva.UnitEffects.Framing.Controls.refused
+Vva.UnitEffects.Framing.Controls.source_edits
 RESULTS
 sh "$here/check-axioms.sh" imports names audit
 cat audit.log
 for module do
     [ "$module" = CoverageInput ] || cmp "src/$module.lean" "$here/$module.lean"
 done
+
+# Exercise the same layouts and mutations through the actual text reader.
+# This I/O driver is outside the proof. Compare both complete serializations
+# to the checked files before using its variants.
+cat >WriteFrames.lean <<'DRIVER'
+import ReaderFraming
+open Vva.UnitEffects.Framing
+def main : IO Unit := do
+  for (name, layout) in [("direct", direct), ("field-drop", field)] do
+    IO.FS.writeFile (name ++ ".original") (render layout.rows)
+    for p in Controls.probes layout do
+      IO.FS.writeFile (name ++ "-" ++ p.label ++ ".vvair") (render p.rows)
+DRIVER
+"$LEAN" -j1 -DwarningAsError=true --run WriteFrames.lean
+cmp direct.original direct.vvair
+cmp field-drop.original field-drop.vvair
+
+refusal() {
+    file=$1-$2.vvair
+    status=0
+    ./velvalia check "$file" --no-store >actual 2>&1 || status=$?
+    printf '%s:%s:1: %s\n' "$file" "$3" "$4" >expected
+    if [ "$status" -ne 1 ] || ! cmp expected actual; then
+        echo "unexpected checker result for $file (exit $status)" >&2
+        cat actual >&2
+        exit 1
+    fi
+}
+for specimen in direct field-drop; do
+    case $specimen in
+        direct) bound=13; last=25 ;;
+        field-drop) bound=15; last=21 ;;
+    esac
+    # Source records and bounds are optional. At top level sources and
+    # types can follow functions, and a file can have no functions at all.
+    for label in no-source two-sources late-source twice-types late-types no-bound no-bodies extra-body; do
+        ./velvalia check "$specimen-$label.vvair" --no-store
+    done
+    refusal "$specimen" no-header 1 'E_IR_TEXT expected velvalia-ir 1 header'
+    refusal "$specimen" two-headers 2 'E_IR_TEXT expected type or function'
+    refusal "$specimen" lost-quote 2 'E_IR_TEXT unterminated quoted string'
+    refusal "$specimen" no-types 1 'E_IR primitive types are missing'
+    refusal "$specimen" two-bounds "$bound" 'E_IR_TEXT repeated authority bound'
+    refusal "$specimen" repeat-body 1 'E_IR duplicate function name'
+    refusal "$specimen" no-end "$((last - 1))" 'E_IR_TEXT missing endfn'
+    refusal "$specimen" two-ends "$((last + 1))" 'E_IR_TEXT expected type or function'
+    refusal "$specimen" late-op "$((last + 1))" 'E_IR_TEXT expected type or function'
+done
+refusal direct joined 18 'E_IR_TEXT instruction needs @[file/]source-line[:column]'
+echo 'reader framing: matched both files, 16 checker successes and 19 exact refusals'
