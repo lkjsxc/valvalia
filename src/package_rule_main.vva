@@ -719,6 +719,11 @@ fn ordered_package(world: &mut World, context: &native::units::Context<'_>) {
 }
 
 fn main(mut world: World) {
+    let args = world.args();
+    if args.len() == 2usize && args[0usize].as_slice() == b"ord-structural" {
+        structural_controls(&mut world, &String::from_utf8(args[1usize].clone()).unwrap());
+        return;
+    }
     world.stdout().write(b"checking package template admission\n");
     linear_pair(&mut world);
     ordered_binders(&mut world);
@@ -759,4 +764,748 @@ fn main(mut world: World) {
     assert_eq!(errors[0].code, "E_MOVE");
     world.stdout().write(b"ok package abstract non-Copy double use refused\n");
     world.stdout().write(b"ok package rule controls\n");
+}
+
+// Phase A controls use only the plain monomorphic image. Find the exact
+// comparator called by each all-pairs loop, independent of mangled names.
+fn order_target(p: &ir::Program, name: &str) -> (usize, usize, usize) {
+    let subject = p.types.iter().position(|t| t.name == name).unwrap();
+    let ordering = p.types.iter().position(|t| ir::package_ordering(t)).unwrap();
+    let mut selected = None;
+    for f in &p.functions {
+        if !f.name.starts_with("app::pairs<") { continue; }
+        for row in &f.body {
+            if let ir::Op::Call { function, .. } = row.op {
+                let target = &p.functions[function];
+                if target.params == 2usize && target.result == ordering
+                    && matches!(p.types[target.locals[0usize].ty].kind, ir::TypeKind::Ref { inner, mutable: false }
+                        if inner == subject) {
+                    assert!(selected.is_none());
+                    selected = Some(function);
+                }
+            }
+        }
+    }
+    (subject, selected.unwrap(), ordering)
+}
+fn positive_order(world: &mut World, p: &ir::Program, name: &str) -> [usize; 9] {
+    let (subject, target, ordering) = order_target(p, name);
+    match units::Package::inspect_order(p, subject, target, ordering, None) {
+        Ok(stats) => stats,
+        Err(reason) => {
+            world.stderr().write(format!("unexpected refusal for {name} at {target} {reason}\n").as_bytes());
+            panic!("structural comparator was rejected");
+        }
+    }
+}
+fn plain_pairs(world: &mut World, p: &ir::Program) {
+    let domains = "() bool app::Empty app::Four app::Five app::Many app::Pair app::Repeated app::Mixed app::Nested i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize";
+    for name in domains.split(" ") {
+        let stats = positive_order(world, p, name);
+        if name == "app::Four" || name == "app::Five" || name == "app::Many" {
+            let n = if name == "app::Four" { 4usize } else if name == "app::Five" { 5usize } else { 17usize };
+            assert_eq!(stats[0usize], 4usize);
+            assert_eq!(stats[1usize], 20usize * n + 63usize);
+            assert_eq!(stats[2usize], 23usize * n + 59usize);
+            assert_eq!(stats[3usize], 20usize * n + 107usize);
+            assert_eq!(stats[4usize], n * 2usize);
+            assert_eq!(stats[5usize], n);
+            world.stdout().write(format!("visits n={n} functions={} rows={} edges={} transfers={} ranks={} payloads={}\n",
+                stats[0usize], stats[1usize], stats[2usize], stats[3usize], stats[4usize], stats[5usize]).as_bytes());
+        }
+    }
+    let entry = p.functions.iter().position(|f| f.name == "main").unwrap();
+    let mut host: Vec<u8> = Vec::new();
+    let result = interpreter::run(p, entry, &[0u64; 0], &mut host).unwrap();
+    assert!(matches!(result.value, interpreter::Scalar::Int { value: 1006, bits: 64, signed: true }));
+    assert!(host.is_empty());
+    world.stdout().write(b"ok A11 plain interpreter 22 comparators, 706 finite pairs, 300 integer pairs\n");
+}
+fn structural_controls(world: &mut World, path: &str) {
+    let mut directory = world.directory(path).unwrap();
+    let bytes = directory.open("whole.vvair").unwrap().read_to_end().unwrap();
+    let checked = check::check(ir_text::read(&String::from_utf8(bytes).unwrap()).unwrap()).unwrap();
+    let p = checked.program();
+    plain_pairs(world, p);
+    unary_controls(world, p);
+    field_controls(world, p);
+    origin_controls(world, p);
+    role_controls(world);
+    law_controls(world, p);
+    frame_controls(world, p);
+    representation_controls(world, p);
+    budget_controls(world);
+    wrong_oracles(world, p);
+}
+
+fn sign_body(p: &ir::Program, name: &str) -> usize {
+    let (subject, _, _) = order_target(p, name);
+    p.functions.iter().position(|f: &ir::Function| f.params == 2usize && f.result == ir::I32
+        && matches!(p.types[f.locals[0usize].ty].kind, ir::TypeKind::Ref { inner, mutable: false }
+            if inner == subject)).unwrap()
+}
+fn reject_order(world: &mut World, p: &ir::Program, name: &str, expected: &str) {
+    let (subject, function, ordering) = order_target(p, name);
+    let actual = units::Package::inspect_order(p, subject, function, ordering, None).err().unwrap();
+    if actual != expected {
+        world.stderr().write(format!("wrong refusal for {name}, expected {expected}, got {actual}\n").as_bytes());
+        panic!("unexpected order failure");
+    }
+}
+fn erase(f: &mut ir::Function, start: usize, count: usize) {
+    for _ in 0usize..count { f.body.remove(start); }
+}
+
+fn unary_controls(world: &mut World, p: &ir::Program) {
+    for name in "app::Four app::Five app::Many".split(" ") {
+        let sign = sign_body(p, name);
+        let f = &p.functions[sign];
+        let mut hits = 0usize;
+        for (at, row) in f.body.iter().enumerate() {
+            if !matches!(row.op, ir::Op::Int { dst, value: 3 } if f.locals[dst].ty == ir::U64) { continue; }
+            hits += 1usize;
+            let mut wrong = p.clone();
+            if let ir::Op::Int { value, .. } = &mut wrong.functions[sign].body[at].op { *value = 2; }
+            reject_order(world, &wrong, name, "Claim");
+            let mut duplicate = p.clone();
+            if let ir::Op::TagTest { variant, .. } = &mut duplicate.functions[sign].body[at-2usize].op {
+                *variant = 2;
+            }
+            reject_order(world, &duplicate, name, "Coverage");
+            let mut missing = p.clone();
+            erase(&mut missing.functions[sign], at-2usize, 5);
+            reject_order(world, &missing, name, "Coverage");
+        }
+        assert_eq!(hits, 2usize);
+        let mut wrong = p.clone();
+        let compare = f.body.iter().position(|row| matches!(row.op, ir::Op::Binary { op: ir::BinaryOp::Gt, .. })).unwrap();
+        if let ir::Op::Binary { op, .. } = &mut wrong.functions[sign].body[compare].op { *op = ir::BinaryOp::Ge; }
+        reject_order(world, &wrong, name, "Claim");
+        let mut duplicate = p.clone();
+        let last = f.body.len() - 11usize;
+        for index in [last, last + 2usize] {
+            if let ir::Op::TagTest { variant, .. } = &mut duplicate.functions[sign].body[index].op {
+                *variant = 0;
+            }
+        }
+        reject_order(world, &duplicate, name, "Coverage");
+        let mut omitted = p.clone();
+        erase(&mut omitted.functions[sign], last, 10);
+        reject_order(world, &omitted, name, "Coverage");
+    }
+    world.stdout().write(b"ok A1 both ranks, ordinal 3, comparison, duplicate and missing cases\n");
+}
+
+fn field_controls(world: &mut World, p: &ir::Program) {
+    let name = "app::Repeated";
+    let sign = sign_body(p, name);
+    let mut wrong = p.clone();
+    for at in 0usize..wrong.functions[sign].body.len() {
+        if let ir::Op::Borrow { place, .. } = &mut wrong.functions[sign].body[at].op {
+            if let ir::Projection::Field(i) = &mut place.projections[1usize] { *i = 1usize - *i; }
+        }
+    }
+    assert!(check::check(wrong.clone()).is_ok());
+    reject_order(world, &wrong, name, "Claim");
+    let mut skipped = p.clone();
+    erase(&mut skipped.functions[sign], 0, 12);
+    reject_order(world, &skipped, name, "Claim");
+    world.stdout().write(b"ok A2 equal first field, equal-typed field swap and skip\n");
+
+    let name = "app::Mixed";
+    let sign = sign_body(p, name);
+    let start = p.functions[sign].body.iter().position(|row| matches!(row.op, ir::Op::Borrow { .. })).unwrap();
+    let mut wrong = p.clone();
+    if let ir::Op::Borrow { place, .. } = &mut wrong.functions[sign].body[start].op {
+        place.projections[1usize] = ir::Projection::VariantField(2, 1);
+    }
+    reject_order(world, &wrong, name, "Structure");
+    let mut missing = p.clone();
+    erase(&mut missing.functions[sign], start - 4usize, 22);
+    assert!(check::check(missing.clone()).is_ok());
+    reject_order(world, &missing, name, "Coverage");
+    let mut mismatch = p.clone();
+    if let ir::Op::TagTest { variant, .. } = &mut mismatch.functions[sign].body[start-2usize].op {
+        *variant = 0;
+    }
+    assert!(check::check(mismatch.clone()).is_err());
+    reject_order(world, &mismatch, name, "Structure");
+    world.stdout().write(b"ok A3 payload guards, inactive field and omitted variant\n");
+}
+fn origin_controls(world: &mut World, p: &ir::Program) {
+    let (_, root, ordering) = order_target(p, "i32");
+    let mut wrong = p.clone();
+    let ir::Op::Read { dst, .. } = p.functions[root].body[1usize].op else { panic!("right operand"); };
+    wrong.functions[root].body[1usize].op = ir::Op::Int { dst, value: 0 };
+    assert!(check::check(wrong.clone()).is_ok());
+    reject_order(world, &wrong, "i32", "Unsupported IntegerOrigins/v1 threshold or erased origin");
+    for different in "i64 u32".split(" ") {
+        let (subject, _, _) = order_target(p, different);
+        let failure = units::Package::inspect_order(p, subject, root, ordering, None).err().unwrap();
+        assert_eq!(failure, "Claim");
+    }
+    world.stdout().write(b"ok A4 signedness, width, threshold and all integer boundary pairs\n");
+
+    let name = "app::Four";
+    let (_, root, _) = order_target(p, name);
+    let mut calls = Vec::new();
+    for (index, row) in p.functions[root].body.iter().enumerate() {
+        if let ir::Op::Call { function, .. } = row.op { calls.push((index, function)); }
+    }
+    assert_eq!(calls.len(), 2usize);
+    let mut target = p.clone();
+    let first = calls[0usize].0;
+    if let ir::Op::Call { function, .. } = &mut target.functions[root].body[first].op { *function = calls[1usize].1; }
+    assert!(check::check(target.clone()).is_ok());
+    reject_order(world, &target, name, "Claim");
+    let mut swap = p.clone();
+    if let ir::Op::Call { args, .. } = &mut swap.functions[root].body[first].op {
+        let left = args[0usize];
+        args[0usize] = args[1usize];
+        args[1usize] = left;
+    }
+    reject_order(world, &swap, name, "Binding");
+    let mut duplicate = p.clone();
+    if let ir::Op::Borrow { place, .. } = &mut duplicate.functions[root].body[first-1usize].op { place.local = 0; }
+    assert!(check::check(duplicate.clone()).is_ok());
+    reject_order(world, &duplicate, name, "Binding");
+    world.stdout().write(b"ok A5 actual typed call targets and swapped or repeated origins\n");
+}
+
+fn wrong_oracles(world: &mut World, p: &ir::Program) {
+    let name = "bool";
+    let (_, root, _) = order_target(p, name);
+    let entry = p.functions.iter().position(|f| f.name == "app::finite").unwrap();
+    for reverse in [false, true] {
+        let mut wrong = p.clone();
+        for at in 0usize..wrong.functions[root].body.len() {
+            if let ir::Op::Variant { variant, .. } = &mut wrong.functions[root].body[at].op {
+                if reverse { *variant = 2usize - *variant; }
+                else if *variant == 0usize { *variant = 1usize; }
+            }
+        }
+        assert!(check::check(wrong.clone()).is_ok());
+        reject_order(world, &wrong, name, "Claim");
+        let mut host: Vec<u8> = Vec::new();
+        let failure = interpreter::run(&wrong, entry, &[0u64; 0], &mut host).err().unwrap();
+        assert!(failure.message.contains("assertion"));
+    }
+    world.stdout().write(b"ok A11 wrong equality and valid reverse order refused, both fail independent oracle\n");
+}
+
+fn order_draft() -> ir::PackageLawDraft {
+    let subject = ir::BoundTypeExpr::Parameter(0);
+    ir::PackageLawDraft {
+        roles: ir::TemplateRoles { operation: 0, helper: Some(1) },
+        declarations: vec![ir::LawRequirementDecl {
+            id: 17, subject, callable_role: ir::CallableRole::Comparison,
+            signature: ir::AbstractSignature::SharedComparison { input: subject, ordering: 10 },
+            frame: ir::RequiredFrame::ComparatorFrameV1, domain: ir::LawDomain::AllWellFormedValues,
+        }],
+        bindings: vec![ir::LawRequirementBinding {
+            requirement_id: 17, abstract_callable: 2, uses: vec![(1usize, 2usize)],
+        }],
+    }
+}
+fn selected_order() -> ir::PackageInstanceLawDraft {
+    ir::PackageInstanceLawDraft { total_function_substitution: vec![0usize, 1usize, 2usize],
+        requirement_bindings: vec![ir::ActualRequirementBinding { requirement_id: 17, selected_function: 2 }] }
+}
+fn another_site(f: &mut ir::Function) {
+    let a = f.locals.len();
+    let b = a + 1usize;
+    let result = b + 1usize;
+    for index in 2usize..5usize {
+        let local = f.locals[index].clone();
+        f.locals.push(local);
+    }
+    let mut extra = f.body[..3usize].to_vec();
+    if let ir::Op::Borrow { dst, .. } = &mut extra[0usize].op { *dst = a; }
+    if let ir::Op::Borrow { dst, .. } = &mut extra[1usize].op { *dst = b; }
+    if let ir::Op::Call { dst, args, .. } = &mut extra[2usize].op { *dst = result; *args = vec![a, b]; }
+    extra.push(ir::Instruction { op: ir::Op::Drop { place: ir::Place::local(result) },
+        file: None, line: 21, column: 11 });
+    extra.extend_from_slice(&f.body);
+    f.body = extra;
+}
+fn closed_roles(world: &mut World) {
+    let draft = ir::PackageLawDraft { roles: ir::TemplateRoles { operation: 0, helper: None },
+        declarations: Vec::new(), bindings: Vec::new() };
+    let selected = ir::PackageInstanceLawDraft { total_function_substitution: vec![0usize],
+        requirement_bindings: Vec::new() };
+    let mut t = ir::PackageTemplate { family: "Pair".to_string(), operation: "owner::pack".to_string(),
+        parameters: vec![7usize], representation: 8, function: 0, program: load(world, "template-linear-pair") };
+    let p = load(world, "client-linear-pair-copy");
+    let mut r = ir::PackageInstance { provider: "owner".to_string(), family: t.family.clone(),
+        operation: t.operation.clone(), arguments: vec![3usize], representation: 7, function: 0,
+        types: vec![0usize, 1usize, 2usize, 3usize, 4usize, 5usize, 6usize, 3usize, 7usize] };
+    units::Package::inspect_law_instance(&t, &draft, &p, &r, &selected).unwrap();
+    // Distinct rigid binders can be instantiated at the same actual type.
+    if let ir::TypeKind::Struct { must_consume, .. } = &mut t.program.types[7usize].kind {
+        *must_consume = false;
+    }
+    let mut second = t.program.types[7usize].clone();
+    second.name = "U".to_string();
+    t.parameters.push(9usize);
+    t.program.types.push(second);
+    if let ir::TypeKind::Struct { fields, .. } = &mut t.program.types[8usize].kind {
+        fields[1usize].ty = 9usize;
+    }
+    t.program.functions[0usize].locals[1usize].ty = 9usize;
+    r.arguments.push(3usize);
+    r.types.push(3usize);
+    units::Package::inspect_law_instance(&t, &draft, &p, &r, &selected).unwrap();
+    assert_eq!(units::Package::inspect_law_draft(&t, &order_draft()).unwrap_err(), "Structure");
+}
+fn role_controls(world: &mut World) {
+    closed_roles(world);
+    let t = ir::PackageTemplate { family: "Winner".to_string(), operation: "owner::choose".to_string(),
+        parameters: vec![7usize], representation: 8usize, function: 0usize, program: load(world, "template-ord") };
+    let p = load(world, "client-ord");
+    let mut types = indices(7usize);
+    types.extend_from_slice(&[3usize, 7usize, 8usize, 9usize]);
+    let r = ir::PackageInstance { provider: "owner".to_string(), family: t.family.clone(), operation: t.operation.clone(),
+        arguments: vec![3usize], representation: 7usize, function: 0usize, types };
+    let draft = order_draft();
+    let selected = selected_order();
+    units::Package::inspect_law_instance(&t, &draft, &p, &r, &selected).unwrap();
+    let requirement = units::Package::inspect_law_draft(&t, &draft).unwrap().unwrap();
+    let mut other = order_draft();
+    other.declarations[0usize].id = 18;
+    other.bindings[0usize].requirement_id = 18;
+    assert!(units::Package::inspect_law_draft(&t, &other).unwrap().unwrap() != requirement);
+
+    // Move the signature carrier to the first slot. Retain its declaration
+    // and change even the spelling of the unreachable stub.
+    let mut moved = t.clone();
+    moved.program.functions[0usize] = t.program.functions[2usize].clone();
+    moved.program.functions[2usize] = t.program.functions[0usize].clone();
+    moved.program.functions[0usize].body[0usize].op = ir::Op::Trap { message: "stub".to_string() };
+    if let ir::Op::Call { function, .. } = &mut moved.program.functions[1usize].body[2usize].op { *function = 0; }
+    moved.program.types[8usize].seal_members = Some(vec![2usize]);
+    moved.function = 2;
+    let mut remap = order_draft();
+    remap.roles.operation = 2;
+    remap.bindings[0usize].abstract_callable = 0;
+    let mut actual = selected_order();
+    actual.total_function_substitution = vec![2usize, 1usize, 0usize];
+    units::Package::inspect_law_instance(&moved, &remap, &p, &r, &actual).unwrap();
+    assert!(units::Package::inspect_law_draft(&moved, &remap).unwrap().unwrap() == requirement);
+
+    let mut missing = order_draft();
+    missing.declarations.clear();
+    assert_eq!(units::Package::inspect_law_draft(&t, &missing).unwrap_err(), "Structure");
+    missing.bindings.clear();
+    assert_eq!(units::Package::inspect_law_draft(&t, &missing).unwrap_err(), "Structure");
+    let mut duplicate = order_draft();
+    duplicate.declarations.push(draft.declarations[0usize].clone());
+    duplicate.bindings.push(draft.bindings[0usize].clone());
+    assert_eq!(units::Package::inspect_law_draft(&t, &duplicate).unwrap_err(), "Structure");
+    let mut renamed = t.clone();
+    let mut stub = t.program.functions[2usize].clone();
+    stub.name = "extra".to_string();
+    renamed.program.functions.push(stub);
+    assert_eq!(units::Package::inspect_law_draft(&renamed, &draft).unwrap_err(), "Structure");
+    let mut undeclared = t.clone();
+    if let ir::Op::Call { function, .. } = &mut undeclared.program.functions[0usize].body[0usize].op { *function = 2; }
+    assert_eq!(units::Package::inspect_law_draft(&undeclared, &draft).unwrap_err(), "Binding");
+    let mut wrong = order_draft();
+    wrong.declarations[0usize].subject = ir::BoundTypeExpr::Parameter(7);
+    assert_eq!(units::Package::inspect_law_draft(&t, &wrong).unwrap_err(), "Structure");
+    let mut wrong = order_draft();
+    wrong.declarations[0usize].signature = ir::AbstractSignature::SharedComparison {
+        input: ir::BoundTypeExpr::Parameter(0), ordering: 3 };
+    assert_eq!(units::Package::inspect_law_draft(&t, &wrong).unwrap_err(), "Structure");
+
+    let mut alias = selected_order();
+    alias.total_function_substitution[2usize] = 1;
+    alias.requirement_bindings[0usize].selected_function = 1;
+    assert_eq!(units::Package::inspect_law_instance(&t, &draft, &p, &r, &alias).unwrap_err(), "Binding");
+    let mut wrong = selected_order();
+    wrong.requirement_bindings[0usize].selected_function = 3;
+    assert_eq!(units::Package::inspect_law_instance(&t, &draft, &p, &r, &wrong).unwrap_err(), "Binding");
+    wrong.total_function_substitution[2usize] = 3;
+    assert_eq!(units::Package::inspect_law_instance(&t, &draft, &p, &r, &wrong).unwrap_err(), "Binding");
+    let mut short = selected_order();
+    short.total_function_substitution.pop();
+    assert_eq!(units::Package::inspect_law_instance(&t, &draft, &p, &r, &short).unwrap_err(), "Binding");
+
+    let mut twice = t.clone();
+    another_site(&mut twice.program.functions[1usize]);
+    let mut client = p.clone();
+    another_site(&mut client.functions[1usize]);
+    let mut sites = order_draft();
+    sites.bindings[0usize].uses.push((1usize, 6usize));
+    units::Package::inspect_law_instance(&twice, &sites, &client, &r, &selected).unwrap();
+    assert!(units::Package::inspect_law_draft(&twice, &sites).unwrap().unwrap() == requirement);
+    assert_eq!(units::Package::inspect_law_draft(&twice, &draft).unwrap_err(), "Binding");
+    let mut reversed = sites.clone();
+    reversed.bindings[0usize].uses = vec![(1usize, 6usize), (1usize, 2usize)];
+    assert_eq!(units::Package::inspect_law_draft(&twice, &reversed).unwrap_err(), "Binding");
+    if let ir::Op::Call { function, .. } = &mut client.functions[1usize].body[6usize].op { *function = 3; }
+    assert_eq!(units::Package::inspect_law_instance(&twice, &sites, &client, &r, &selected).unwrap_err(), "Binding");
+    world.stdout().write(b"ok A6 explicit role permutation, stub, declarations, aliases, complete two-site map\n");
+}
+
+fn observed_operation(p: &ir::Program, root: usize, name: ir::IntrinsicOp) -> ir::Program {
+    let mut wrong = p.clone();
+    let f = &mut wrong.functions[root];
+    let dst = f.locals.len();
+    f.locals.push(ir::Local { name: "observed".to_string(), ty: ir::U64, mutable: false });
+    f.body.insert(0, ir::Instruction { op: ir::Op::Intrinsic { dst, name, args: Vec::new() },
+        line: 1, column: 1, file: None });
+    f.body.insert(1, ir::Instruction { op: ir::Op::Drop { place: ir::Place::local(dst) },
+        line: 1, column: 1, file: None });
+    wrong
+}
+fn frame_controls(world: &mut World, p: &ir::Program) {
+    let name = "app::Four";
+    let (_, root, _) = order_target(p, name);
+    let unsupported = "Unsupported StructuralEquivalence/v1 instruction";
+    let mut mutable = p.clone();
+    if let ir::Op::Borrow { mutable, .. } = &mut mutable.functions[root].body[0usize].op { *mutable = true; }
+    reject_order(world, &mutable, name, unsupported);
+    // Even an otherwise well-typed, unused mutable loan of a local is
+    // outside this frame. It does not require a host capability.
+    let mut loan = p.clone();
+    let reference = loan.types.len();
+    loan.types.push(ir::Type { name: "&mut scratch".to_string(), seal_members: None,
+        kind: ir::TypeKind::Ref { inner: ir::I32, mutable: true } });
+    let local = loan.functions[root].locals.len();
+    loan.functions[root].locals.push(ir::Local { name: "scratch".to_string(), ty: ir::I32, mutable: true });
+    loan.functions[root].locals.push(ir::Local { name: "loan".to_string(), ty: reference, mutable: false });
+    let mut prefix = vec![
+        ir::Instruction { line: 1, column: 1, file: None, op: ir::Op::Int { dst: local, value: 0 } },
+        ir::Instruction { line: 1, column: 1, file: None, op: ir::Op::Borrow {
+            dst: local + 1usize, place: ir::Place::local(local), mutable: true } },
+        ir::Instruction { line: 1, column: 1, file: None,
+            op: ir::Op::Drop { place: ir::Place::local(local + 1usize) } },
+        ir::Instruction { line: 1, column: 1, file: None, op: ir::Op::Drop { place: ir::Place::local(local) } },
+    ];
+    prefix.extend_from_slice(&loan.functions[root].body);
+    loan.functions[root].body = prefix;
+    assert!(check::check(loan.clone()).is_ok());
+    reject_order(world, &loan, name, "Unsupported StructuralEquivalence/v1 non-value local");
+    // A real, ordinarily typed and grant-free observation of hidden state.
+    let counter = observed_operation(p, root, ir::IntrinsicOp::ArenaIncarnation);
+    assert!(check::check(counter.clone()).is_ok());
+    reject_order(world, &counter, name, unsupported);
+    // The whitelist rejects these opcodes before operand lookup. No host,
+    // address or pointer conversion is executed by the controls.
+    for op in [ir::IntrinsicOp::ListenerAddress, ir::IntrinsicOp::DirectoryIdentity,
+        ir::IntrinsicOp::ClockRead, ir::IntrinsicOp::Cast] {
+        reject_order(world, &observed_operation(p, root, op), name, unsupported);
+    }
+    let mut addresses = p.clone();
+    let dst = addresses.functions[root].locals.len();
+    addresses.functions[root].locals.push(ir::Local { name: "same".to_string(), ty: ir::BOOL, mutable: false });
+    addresses.functions[root].body.insert(0, ir::Instruction { line: 1, column: 1, file: None,
+        op: ir::Op::Binary { dst, op: ir::BinaryOp::Eq, left: 0, right: 1 } });
+    reject_order(world, &addresses, name, unsupported);
+    let mut trapped = p.clone();
+    trapped.functions[root].body = vec![ir::Instruction { file: None, line: 1, column: 1,
+        op: ir::Op::Trap { message: "reached".to_string() } }];
+    reject_order(world, &trapped, name, "Claim");
+    let mut recursive = load(world, "client-ord");
+    if let ir::Op::Call { function, .. } = &mut recursive.functions[2usize].body[0usize].op { *function = 2; }
+    assert_eq!(units::Package::inspect_order(&recursive, 3, 2, 9, None).unwrap_err(),
+        "Unsupported StructuralEquivalence/v1 recursion");
+    let mut looped = p.clone();
+    looped.functions[root].body.extend_from_slice(&[
+        ir::Instruction { file: None, line: 1, column: 1, op: ir::Op::Loop },
+        ir::Instruction { file: None, line: 1, column: 1, op: ir::Op::End },
+    ]);
+    reject_order(world, &looped, name, unsupported);
+    let mut invalid = p.clone();
+    invalid.functions[root].body.push(ir::Instruction { file: None, line: 1, column: 1,
+        op: ir::Op::Int { dst: !0usize, value: 0 } });
+    reject_order(world, &invalid, name, "Structure");
+    let name = "app::Empty";
+    let (subject, root, _) = order_target(p, name);
+    let mut custom = p.clone();
+    if let ir::TypeKind::Struct { copy, .. } = &mut custom.types[subject].kind { *copy = false; }
+    let reference = custom.types.len();
+    custom.types.push(ir::Type { name: "&mut Empty".to_string(), seal_members: None,
+        kind: ir::TypeKind::Ref { inner: subject, mutable: true } });
+    let mut cleanup = custom.functions[root].clone();
+    cleanup.name = "custom cleanup".to_string();
+    cleanup.params = 1;
+    cleanup.result = ir::UNIT;
+    cleanup.locals.truncate(1);
+    cleanup.locals[0usize].ty = reference;
+    cleanup.body = vec![ir::Instruction { file: None, line: 1, column: 1,
+        op: ir::Op::Trap { message: "custom drop".to_string() } }];
+    let slot = custom.functions.len();
+    custom.functions.push(cleanup);
+    custom.destructors.push((subject, slot));
+    reject_order(world, &custom, name, "Unsupported StructuralEquivalence/v1 custom cleanup");
+    world.stdout().write(b"ok A7 mutable loan, address, hidden counter, host, cleanup, trap, loop and recursion\n");
+}
+
+fn representation_controls(world: &mut World, p: &ir::Program) {
+    let name = "app::Nested";
+    let (_, root, _) = order_target(p, name);
+    let reason = "Unsupported StructuralEquivalence/v1 opaque or non-value representation";
+    for key in "app::Nested app::Four".split(" ") {
+        let mut sealed = p.clone();
+        let (subject, _, _) = order_target(p, key);
+        if let ir::TypeKind::Enum { sealed, .. } = &mut sealed.types[subject].kind { *sealed = true; }
+        sealed.types[subject].seal_members = Some(vec![root]);
+        reject_order(world, &sealed, name, reason);
+    }
+    let name = "app::Empty";
+    let (subject, _, _) = order_target(p, name);
+    let mut empty = p.clone();
+    empty.types[subject].kind = ir::TypeKind::Enum { sealed: false, copy: true, variants: Vec::new() };
+    reject_order(world, &empty, name, reason);
+    let mut owner = p.clone();
+    owner.types[subject].kind = ir::TypeKind::Vec { inner: ir::U8 };
+    reject_order(world, &owner, name, reason);
+    world.stdout().write(b"ok A8 nested product and sum, sealed root and child, resource and empty sum\n");
+}
+
+fn budget_controls(world: &mut World) {
+    let mut p = load(world, "client-ord");
+    let alone = units::Package::inspect_order(&p, 3, 2, 9, None).unwrap();
+    let mut root = 2usize;
+    for i in 0usize..260usize {
+        let mut f = p.functions[2usize].clone();
+        f.name = format!("forward{i}");
+        if let ir::Op::Call { function, .. } = &mut f.body[0usize].op { *function = root; }
+        root = p.functions.len();
+        p.functions.push(f);
+    }
+    // Also cross the old body-local slot, row and transfer limits in a
+    // single ordinarily typed function, independently of closure depth.
+    let mut prefix = Vec::new();
+    for i in 0usize..260usize {
+        let dst = p.functions[root].locals.len();
+        p.functions[root].locals.push(ir::Local { name: format!("temporary{i}"), ty: ir::I32, mutable: false });
+        prefix.push(ir::Instruction { file: None, line: 1, column: 1, op: ir::Op::Int { dst, value: 0 } });
+        prefix.push(ir::Instruction { file: None, line: 1, column: 1,
+            op: ir::Op::Drop { place: ir::Place::local(dst) } });
+    }
+    prefix.extend_from_slice(&p.functions[root].body);
+    p.functions[root].body = prefix;
+    assert!(p.functions[root].locals.len() > 64usize && p.functions[root].body.len() > 512usize);
+    let deep = units::Package::inspect_order(&p, 3, root, 9, None).unwrap();
+    assert_eq!(deep[0usize], 262usize);
+    assert!(deep[1usize] > 512usize && deep[3usize] > 512usize);
+    let exact = [deep[6usize], deep[7usize], deep[8usize]];
+    for index in 0usize..3usize {
+        let mut low = exact;
+        low[index] -= 1usize;
+        let error = units::Package::inspect_order(&p, 3, root, 9, Some(low)).unwrap_err();
+        assert!(error.starts_with("ResourceExhausted ") && error.contains("work=") && error.contains("bytes="));
+        assert!(units::Package::inspect_order(&p, 3, 2, 9, None).unwrap() == alone);
+        assert!(units::Package::inspect_order(&p, 3, root, 9, Some(exact)).unwrap() == deep);
+        assert_eq!(units::Package::inspect_order(&p, 3, root, 9, Some(low)).unwrap_err(), error);
+    }
+    let mut sibling = p.functions[2usize].clone();
+    sibling.name = "cycle".to_string();
+    let cycle = p.functions.len();
+    if let ir::Op::Call { function, .. } = &mut sibling.body[0usize].op { *function = cycle; }
+    p.functions.push(sibling);
+    assert!(units::Package::inspect_order(&p, 3, cycle, 9, None).is_err());
+    assert!(units::Package::inspect_order(&p, 3, root, 9, Some(exact)).unwrap() == deep);
+    assert!(units::Package::inspect_order(&p, 3, 2, 9, None).unwrap() == alone);
+    world.stdout().write(format!("ok A9 independent ledgers functions={} rows={} locals={} transfers={} work={} bytes={} peak={}\n",
+        deep[0usize], deep[1usize], p.functions[root].locals.len(), deep[3usize],
+        deep[6usize], deep[7usize], deep[8usize]).as_bytes());
+}
+
+// Test data never enter an interface or the checked proof constructor.
+fn law_form(statement: &[u8]) -> Vec<u8> {
+    let mut bytes = b"velvalia-law-fact-1\0"[..].to_vec();
+    bytes.extend_from_slice(statement);
+    bytes
+}
+fn law_bytes(statement: &[u8]) -> Vec<u8> {
+    let mut bytes = statement.to_vec();
+    bytes.extend_from_slice(&sha256::digest(&law_form(statement)));
+    bytes
+}
+fn malformed(statement: &[u8]) {
+    // Rehash after corruption so a malformed grammar cannot pass this
+    // control on the strength of a failed checksum alone.
+    assert_eq!(units::Package::inspect_law_encoding(&law_bytes(statement)).unwrap_err(), "Certificate");
+}
+fn trust_controls(statement: &[u8]) -> String {
+    let external = (1usize, [7u8; 32]);
+    let foreign = (2usize, [2u8; 32]);
+    let unused = (1usize, [9u8; 32]);
+    let mut graph = vec![(vec![foreign], Vec::new()), (vec![unused], Vec::new()),
+        (vec![external], vec![0usize]), (Vec::new(), vec![0usize, 2usize]),
+        (vec![foreign], vec![2usize, 3usize])];
+    let encoded = units::Package::inspect_law_union(&graph, 4).unwrap();
+    assert_eq!(encoded.len(), 104usize);
+    assert_eq!(encoded[0usize], 2u8);
+    assert_eq!(encoded[8usize], 1u8);
+    assert_eq!(encoded[56usize], 2u8);
+    assert!(encoded[24usize..56usize] == external.1[..]);
+    assert!(encoded[72usize..104usize] == foreign.1[..]);
+    graph[4usize].1 = vec![3usize, 2usize];
+    assert!(units::Package::inspect_law_union(&graph, 4).unwrap() == encoded);
+    graph[0usize].1.push(4usize);
+    assert_eq!(units::Package::inspect_law_union(&graph, 4).unwrap_err(), "Certificate");
+    assert_eq!(units::Package::inspect_law_union(&graph, 5).unwrap_err(), "Certificate");
+    let end = statement.len() - 8usize;
+    let mut with_trust = statement[..end].to_vec();
+    with_trust.extend_from_slice(&encoded);
+    let digest = units::Package::inspect_law_encoding(&law_bytes(&with_trust)).unwrap();
+    assert!(digest != sha256::digest(&law_form(statement)));
+    for offset in [0usize, 8usize, 16usize, 56usize, 64usize] {
+        let mut bad = with_trust.clone();
+        bad[end + offset] = 3u8;
+        malformed(&bad);
+    }
+    let mut duplicate = statement[..end].to_vec();
+    duplicate.extend_from_slice(&encoded[..56usize]);
+    duplicate.extend_from_slice(&encoded[8usize..56usize]);
+    malformed(&duplicate);
+    let mut unordered = statement[..end].to_vec();
+    unordered.extend_from_slice(&encoded[..8usize]);
+    unordered.extend_from_slice(&encoded[56usize..]);
+    unordered.extend_from_slice(&encoded[8usize..56usize]);
+    malformed(&unordered);
+    sha256::hex_digest(&law_form(&with_trust))
+}
+
+fn semantic_controls(statement: &[u8]) {
+    // The concrete key in the i64 vector ends at byte 110. Give two
+    // otherwise identical facts distinct comparator declarations.
+    let mut a = statement.to_vec();
+    let mut b = statement.to_vec();
+    a[78usize] = b'a';
+    b[78usize] = b'b';
+    let mut first = a[..110usize].to_vec();
+    first.extend_from_slice(&sha256::digest(&law_form(&a)));
+    let mut second = b[..110usize].to_vec();
+    second.extend_from_slice(&sha256::digest(&law_form(&b)));
+    let mut header = statement[..335usize].to_vec();
+    header[327usize] = 2u8;
+    let mut sorted = header.clone();
+    sorted.extend_from_slice(&first);
+    sorted.extend_from_slice(&second);
+    sorted.extend_from_slice(&[0u8; 8]);
+    units::Package::inspect_law_encoding(&law_bytes(&sorted)).unwrap();
+    let mut reversed = header.clone();
+    reversed.extend_from_slice(&second);
+    reversed.extend_from_slice(&first);
+    reversed.extend_from_slice(&[0u8; 8]);
+    malformed(&reversed);
+    let mut conflict = sorted.clone();
+    conflict[335usize + first.len() + 78usize] = b'a';
+    malformed(&conflict);
+    // A different subject does not rescue a second definition of a
+    // concrete callable. Both keys remain in increasing byte order.
+    conflict[335usize + first.len() + 39usize] = 128u8;
+    malformed(&conflict);
+    header[327usize] = 1u8;
+    header.extend_from_slice(&statement[..110usize]);
+    header.extend_from_slice(&sha256::digest(&law_form(statement)));
+    header.extend_from_slice(&[0u8; 8]);
+    malformed(&header);
+
+    // Exercise the data grammar's present family and both kinds of
+    // application argument without granting this invented key authority.
+    let mut applied = statement[..94usize].to_vec();
+    applied.extend_from_slice(&[1u8, 0, 0, 0, 0, 0, 0, 0]); // present
+    applied.extend_from_slice(&[1u8, 0, 0, 0, 0, 0, 0, 0]); // one byte
+    applied.push(b'F');
+    applied.extend_from_slice(&[2u8, 0, 0, 0, 0, 0, 0, 0]);
+    let args = applied.len();
+    applied.extend_from_slice(&[1u8, 0, 0, 0, 0, 0, 0, 0]);
+    applied.extend_from_slice(&[3u8; 32]);
+    applied.extend_from_slice(&[2u8, 0, 0, 0, 0, 0, 0, 0]);
+    applied.extend_from_slice(&[4u8; 32]);
+    applied.extend_from_slice(&[5u8; 32]);
+    applied.extend_from_slice(&statement[110usize..]);
+    units::Package::inspect_law_encoding(&law_bytes(&applied)).unwrap();
+    for at in [94usize, 102usize, 111usize, args, args + 40usize] {
+        let mut invalid = applied.clone();
+        invalid[at] = 255u8;
+        malformed(&invalid);
+    }
+}
+
+fn law_controls(world: &mut World, p: &ir::Program) {
+    let mut raw = load(world, "client-ord");
+    let (bytes, owner) = units::Package::inspect_order_record(&raw, 3, 3, 9, None).unwrap();
+    assert_eq!(bytes.len(), 375usize);
+    let statement = bytes[..343usize].to_vec();
+    let public = sha256::hex_digest(&law_form(&statement));
+    assert!(statement[335usize..] == [0u8; 8][..]);
+    assert!(bytes == law_bytes(&statement));
+    let fact = units::Package::inspect_law_encoding(&bytes).unwrap();
+    assert_eq!(owner.len(), 80usize);
+    assert!(owner[..32usize] == fact[..]);
+    assert!(owner[32usize..48usize] == [1u8, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0][..]);
+    let mut wrong_digest = bytes.clone();
+    wrong_digest[343usize] ^= 1u8;
+    assert_eq!(units::Package::inspect_law_encoding(&wrong_digest).unwrap_err(), "Certificate");
+    for size in 0usize..bytes.len() {
+        assert_eq!(units::Package::inspect_law_encoding(&bytes[..size]).unwrap_err(), "Certificate");
+    }
+    malformed(&statement[..335usize]);
+    let mut trailing = statement.clone();
+    trailing.push(0u8);
+    malformed(&trailing);
+    // Pinned fixture offsets cover schema, names, integer tags/width/sign,
+    // option, signature, Ordering, policies, model, premises and trust.
+    for offset in [0usize, 8usize, 16usize, 24usize, 31usize, 39usize, 47usize, 63usize, 94usize,
+        110usize, 142usize, 199usize, 207usize, 215usize, 247usize, 279usize, 287usize, 295usize,
+        327usize, 335usize] {
+        let mut bad = statement.clone();
+        bad[offset] = 255u8;
+        malformed(&bad);
+    }
+    semantic_controls(&statement);
+    let changed = trust_controls(&statement);
+    let stats = units::Package::inspect_order(&raw, 3, 3, 9, None).unwrap();
+    let low = [stats[6usize], stats[7usize], stats[8usize]];
+    assert!(units::Package::inspect_order_record(&raw, 3, 3, 9, Some(low)).unwrap_err()
+        .starts_with("ResourceExhausted statement "));
+    raw.functions[2usize].name = "wrapper".to_string();
+    let wrapper = units::Package::inspect_order_record(&raw, 3, 2, 9, None).unwrap();
+    raw.functions[4usize].name = "unrelated".to_string();
+    assert!(wrapper == units::Package::inspect_order_record(&raw, 3, 2, 9, None).unwrap());
+    raw.functions[3usize].body[0usize].line += 1usize;
+    let modified = units::Package::inspect_order_record(&raw, 3, 2, 9, None).unwrap();
+    assert!(wrapper.0 == modified.0 && wrapper.1 != modified.1);
+    let (same, different) = units::Package::inspect_order_record(&raw, 3, 3, 9, None).unwrap();
+    assert!(same == bytes && different != owner);
+    raw.functions[3usize].body[0usize].line -= 1usize;
+    // Reverse operand order and relation together. The new instructions
+    // establish the same proposition but need new validation evidence.
+    if let ir::Op::Binary { left, right, op, .. } = &mut raw.functions[3usize].body[2usize].op {
+        let previous = *left;
+        *left = *right;
+        *right = previous;
+        *op = ir::BinaryOp::Gt;
+    }
+    let (equivalent, refreshed) = units::Package::inspect_order_record(&raw, 3, 3, 9, None).unwrap();
+    assert!(equivalent == bytes && refreshed != owner && refreshed != different);
+    let (ty, root, order) = order_target(p, "app::Four");
+    let mut fixture = p.clone();
+    fixture.functions[root].name = "fixture_compare".to_string();
+    let (before, _) = units::Package::inspect_order_record(&fixture, ty, root, order, None).unwrap();
+    if let ir::TypeKind::Enum { variants, .. } = &mut fixture.types[ty].kind {
+        variants[0usize].name = "First".to_string();
+    }
+    let (after, _) = units::Package::inspect_order_record(&fixture, ty, root, order, None).unwrap();
+    assert!(before != after);
+    if let ir::TypeKind::Enum { variants, .. } = &mut fixture.types[ty].kind {
+        variants[0usize].name = "B".to_string();
+    }
+    assert_eq!(units::Package::inspect_order_record(&fixture, ty, root, order, None).unwrap_err(), "Binding");
+    let (ty, root, order) = order_target(p, "app::Repeated");
+    let mut product = p.clone();
+    product.functions[root].name = "fixture_compare".to_string();
+    units::Package::inspect_order_record(&product, ty, root, order, None).unwrap();
+    if let ir::TypeKind::Struct { fields, .. } = &mut product.types[ty].kind {
+        fields[0usize].name = "second".to_string();
+    }
+    assert_eq!(units::Package::inspect_order_record(&product, ty, root, order, None).unwrap_err(), "Binding");
+    world.stdout().write(format!("ok A10 data only empty={public} residual={changed}\n").as_bytes());
 }

@@ -146,7 +146,11 @@ fn supported_header(source: &a::Program, s: &a::Struct) -> bool {
         && !s.attrs.iter().any(|attr| attr.name == "derive" && attr.args.iter().any(|name| name == "Copy"))
 }
 
-fn extract(compiler: &Compiler<'_>, program: &ir::Program, function: usize, prefix: &str) -> Option<ir::PackageTemplate> {
+// Keep the source bindings beside the projection, never in the legacy wire
+// records. The substitution here names the actual targets in the verification
+// program. A later monomorphization needs its own, fresh selection.
+pub(super) fn extract(compiler: &Compiler<'_>, program: &ir::Program, function: usize, prefix: &str)
+    -> Option<(ir::PackageTemplate, ir::PackageLawDraft, ir::PackageInstanceLawDraft)> {
     let definition = instance(compiler, function)?;
     let source = definition.source;
     let declaration = &compiler.source.functions[source];
@@ -205,6 +209,13 @@ fn extract(compiler: &Compiler<'_>, program: &ir::Program, function: usize, pref
     row.seal_members = Some(vec![0usize]);
     types[abstract_representation] = row;
     let mut functions = vec![body.clone()];
+    let mut draft = ir::PackageLawDraft {
+        roles: ir::TemplateRoles { operation: 0usize, helper: None },
+        declarations: Vec::new(), bindings: Vec::new(),
+    };
+    let mut selected = ir::PackageInstanceLawDraft {
+        total_function_substitution: vec![function], requirement_bindings: Vec::new(),
+    };
     if body.body.iter().any(|row| matches!(row.op, ir::Op::Call { .. })) {
         let target = helper(body)?;
         let callee = instance(compiler, target)?;
@@ -215,17 +226,35 @@ fn extract(compiler: &Compiler<'_>, program: &ir::Program, function: usize, pref
             if matches!(&row.op, ir::Op::Trap { message } if message == "abstract declared contract") { return None; }
         }
         definition.name = super::semantic::function_origin(compiler.source, callee.source);
+        let helper_slot = functions.len();
+        draft.roles.helper = Some(helper_slot);
+        selected.total_function_substitution.push(target);
         let witness = if ordered {
             let comparison = helper(&definition)?;
             if !ord_callee(compiler, comparison, parameters[0usize]) { return None; }
+            let mut uses = Vec::new();
+            for (at, row) in definition.body.iter().enumerate() {
+                if matches!(row.op, ir::Op::Call { function, .. } if function == comparison) {
+                    uses.push((helper_slot, at));
+                }
+            }
             let mut witness = program.functions[comparison].clone();
             witness.name = "$package:Ord::cmp".to_string();
             witness.body = vec![ir::Instruction { file: None, line: 1usize, column: 1usize,
                 op: ir::Op::Trap { message: "abstract package Ord witness".to_string() } }];
-            Some(witness)
+            Some((witness, comparison, uses))
         } else { None };
         functions.push(definition);
-        if let Some(witness) = witness { functions.push(witness); }
+        if let Some((witness, comparison, uses)) = witness {
+            draft.bindings.push(ir::LawRequirementBinding {
+                requirement_id: 0usize, abstract_callable: functions.len(), uses,
+            });
+            selected.total_function_substitution.push(comparison);
+            selected.requirement_bindings.push(ir::ActualRequirementBinding {
+                requirement_id: 0usize, selected_function: comparison,
+            });
+            functions.push(witness);
+        }
     }
     if ordered && functions.len() != 3usize { return None; }
     let operation = super::semantic::function_origin(compiler.source, source);
@@ -236,15 +265,25 @@ fn extract(compiler: &Compiler<'_>, program: &ir::Program, function: usize, pref
             function.locals[at].ty = collect(program, function.locals[at].ty, &mut types, &mut mapping, 5usize)?;
         }
         function.result = collect(program, function.result, &mut types, &mut mapping, 5usize)?;
+        if draft.bindings.first().is_some_and(|binding| binding.abstract_callable == index) {
+            let subject = ir::BoundTypeExpr::Parameter(0usize);
+            draft.declarations.push(ir::LawRequirementDecl {
+                id: 0usize, subject, callable_role: ir::CallableRole::Comparison,
+                signature: ir::AbstractSignature::SharedComparison { input: subject, ordering: function.result },
+                frame: ir::RequiredFrame::ComparatorFrameV1, domain: ir::LawDomain::AllWellFormedValues,
+            });
+        }
+        // Only the old transport still uses adjacency. No draft metadata
+        // comes from the rewritten rows.
         for at in 0usize..function.body.len() {
             if let ir::Op::Call { function, .. } = &mut function.body[at].op { *function = index + 1usize; }
         }
     }
     let template = ir::Program { sources: program.sources.clone(), types,
         functions, destructors: Vec::new(), dyn_witnesses: Vec::new() };
-    Some(ir::PackageTemplate { family: super::semantic::declaration_path(family), operation,
+    Some((ir::PackageTemplate { family: super::semantic::declaration_path(family), operation,
         parameters: abstract_parameters, representation: abstract_representation,
-        function: 0usize, program: template })
+        function: 0usize, program: template }, draft, selected))
 }
 
 pub(super) fn capture(compiler: &Compiler<'_>, program: &ir::Program,
@@ -252,7 +291,7 @@ pub(super) fn capture(compiler: &Compiler<'_>, program: &ir::Program,
     let mut templates = Vec::new();
     let mut selected = BTreeSet::new();
     for (function, _) in roots {
-        if let Some(template) = extract(compiler, program, *function, prefix) {
+        if let Some((template, _, _)) = extract(compiler, program, *function, prefix) {
             templates.push(template);
             selected.insert(*function);
         }

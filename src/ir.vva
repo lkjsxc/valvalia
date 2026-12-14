@@ -1043,6 +1043,60 @@ pub struct PackageInstance {
     pub types: Vec<usize>,
 }
 
+/// Untrusted, in-memory drafts. These are separate from the stored template,
+/// request, and Program. Slot numbers are relative to the indicated program.
+#[derive(Clone, PartialEq)]
+pub struct TemplateRoles {
+    pub operation: usize,
+    pub helper: Option<usize>,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum BoundTypeExpr { Parameter(usize) }
+#[derive(Clone, Copy, PartialEq)]
+pub enum CallableRole { Comparison }
+#[derive(Clone, Copy, PartialEq)]
+pub enum AbstractSignature {
+    /// Both inputs borrow the same rigid binder. The result is a template type slot.
+    SharedComparison { input: BoundTypeExpr, ordering: usize },
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum RequiredFrame { ComparatorFrameV1 }
+#[derive(Clone, Copy, PartialEq)]
+pub enum LawDomain { AllWellFormedValues }
+#[derive(Clone, PartialEq)]
+pub struct LawRequirementDecl {
+    pub id: usize,
+    pub subject: BoundTypeExpr,
+    pub callable_role: CallableRole,
+    pub signature: AbstractSignature,
+    pub frame: RequiredFrame,
+    pub domain: LawDomain,
+}
+#[derive(Clone, PartialEq)]
+pub struct LawRequirementBinding {
+    pub requirement_id: usize,
+    pub abstract_callable: usize,
+    /// Sorted (template caller, instruction ordinal) pairs, including repeated calls.
+    pub uses: Vec<(usize, usize)>,
+}
+#[derive(Clone, PartialEq)]
+pub struct PackageLawDraft {
+    pub roles: TemplateRoles,
+    pub declarations: Vec<LawRequirementDecl>,
+    pub bindings: Vec<LawRequirementBinding>,
+}
+#[derive(Clone, PartialEq)]
+pub struct ActualRequirementBinding {
+    pub requirement_id: usize,
+    pub selected_function: usize,
+}
+#[derive(Clone, PartialEq)]
+pub struct PackageInstanceLawDraft {
+    /// Indexed by every template function, including signature carriers.
+    pub total_function_substitution: Vec<usize>,
+    pub requirement_bindings: Vec<ActualRequirementBinding>,
+}
+
 /// Local type slots selected by checked template substitution for one call frame.
 #[derive(Clone)]
 pub struct PackageFrame {

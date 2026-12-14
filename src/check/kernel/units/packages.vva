@@ -4,6 +4,9 @@ use crate::{ir, ir_binary, sha256};
 use crate::diagnostic::Diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
 mod comparison;
+mod structural;
+mod law_shape;
+mod law_fact;
 #[derive(Clone)]
 pub(super) struct Instance {
     pub owner: String, pub family: String, pub operation: String,
@@ -535,4 +538,38 @@ pub(super) fn contract(t: &ir::PackageTemplate) -> Result<Vec<u8>, Diagnostic> {
     }
     bytes.push((t.program.functions.len() == 3usize) as u8);
     Ok(bytes)
+}
+
+// Draft controls expose only diagnostics, counts and plain data. Neither a prior
+// interface nor an admission handle can flow through these entry points.
+impl Package {
+    pub(crate) fn inspect_order(program: &ir::Program, subject: usize, function: usize,
+        ordering: usize, limits: Option<[usize; 3]>) -> Result<[usize; 9], String> {
+        let mut meter = structural::Meter::new(limits);
+        let checked = structural::validate(program, subject, function, ordering, &[0usize; 0], &mut meter)
+            .map_err(|e| e.describe())?;
+        Ok(meter.report(checked.functions()))
+    }
+    pub(crate) fn inspect_law_draft(t: &ir::PackageTemplate, draft: &ir::PackageLawDraft)
+        -> Result<Option<[u8; 32]>, String> {
+        law_shape::template(t, draft).map_err(|e| e.describe())?;
+        let Some(decl) = draft.declarations.first() else { return Ok(None); };
+        Ok(Some(law_fact::requirement(decl).map_err(|e| e.describe())?))
+    }
+    pub(crate) fn inspect_law_instance(t: &ir::PackageTemplate, draft: &ir::PackageLawDraft,
+        p: &ir::Program, r: &ir::PackageInstance, selected: &ir::PackageInstanceLawDraft) -> Result<(), String> {
+        law_shape::instance(t, draft, p, r, selected).map_err(|e| e.describe())
+    }
+    pub(crate) fn inspect_order_record(program: &ir::Program, subject: usize, function: usize, ordering: usize,
+        limits: Option<[usize; 3]>) -> Result<(Vec<u8>, Vec<u8>), String> {
+        let mut meter = structural::Meter::new(limits);
+        law_fact::inspect(program, subject, function, ordering, &mut meter).map_err(|e| e.describe())
+    }
+    pub(crate) fn inspect_law_encoding(bytes: &[u8]) -> Result<[u8; 32], String> {
+        law_fact::inspect_encoding(bytes).map_err(|e| e.describe())
+    }
+    pub(crate) fn inspect_law_union(nodes: &[(Vec<(usize, [u8; 32])>, Vec<usize>)], root: usize)
+        -> Result<Vec<u8>, String> {
+        law_fact::inspect_union(nodes, root).map_err(|e| e.describe())
+    }
 }
