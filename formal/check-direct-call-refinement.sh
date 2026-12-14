@@ -72,9 +72,11 @@ src/CoverageInput.lean UnitEffects
 src/InstructionCoverage.lean Bundle UnitEffectsCheck CoverageInput DirectCallRefinement TypedDropRefinement FieldDropRefinement
 src/PinnedInventory.lean InstructionCoverage
 src/ReaderFraming.lean PinnedInventory
+src/ScopedDeclarations.lean ReaderFraming
 MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
-    TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage PinnedInventory ReaderFraming
+    TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage PinnedInventory \
+    ReaderFraming ScopedDeclarations
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
 done
@@ -142,6 +144,19 @@ Vva.UnitEffects.Framing.accepted
 Vva.UnitEffects.Framing.Controls.sections
 Vva.UnitEffects.Framing.Controls.refused
 Vva.UnitEffects.Framing.Controls.source_edits
+Vva.UnitEffects.Scoped.accepted
+Vva.UnitEffects.Scoped.Exact.declaration
+Vva.UnitEffects.Scoped.Bound.slots
+Vva.UnitEffects.Scoped.Bound.contract
+Vva.UnitEffects.Scoped.measured
+Vva.UnitEffects.Scoped.call
+Vva.UnitEffects.Scoped.duplicate
+Vva.UnitEffects.Scoped.Fixture.originals
+Vva.UnitEffects.Scoped.Fixture.direct_contract
+Vva.UnitEffects.Scoped.Fixture.wrong_signature
+Vva.UnitEffects.Scoped.Fixture.duplicate_target
+Vva.UnitEffects.Scoped.Fixture.identities
+Vva.UnitEffects.Scoped.Fixture.call_types
 RESULTS
 sh "$here/check-axioms.sh" imports names audit
 cat audit.log
