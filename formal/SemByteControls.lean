@@ -69,6 +69,41 @@ abbrev refutes (fid : Nat) (img : Image) (m : Machine) : Prop :=
 theorem refuted {fid img m} (h : refutes fid img m) : ∀ plan, validateIR rows fid img plan = false :=
   refutes_sound h
 
+def replaceRow (rs : List String) (old new : String) : List String :=
+  rs.map fun r => if r = old then new else r
+
+def withRows (q : QuotedArtifacts) (rs : List String) : QuotedArtifacts := { q with irRows := rs }
+
+/-- The header row of the function at a numeric ordinal of a quoted IR file. -/
+def headerAt (rs : List String) (ordinal : Nat) : Option String := do
+  let table ← Bundle.parse rs
+  let header :: _ ← table.bodies[ordinal]? | none
+  return header
+
+def selections : List Selection :=
+  [add2_selection, pick_a_selection, pick_b_selection, pressure_selection, pressure_sum_selection]
+
+/-! ### Located metadata fixture (blueprint §3.1)
+
+Derived from the add2 capture: the quoted IR gives `add2` the nonzero default
+file 1 (`fn ... file 1`) and its addition the per-operation override `@2/`,
+and the captured body's cold arm loads the effective file into R15 (body
+offset 40). The add2 identities are kept: the Lean model never recomputes
+host SHA-256, so this fixture qualifies the reader, binder and validator, not
+host identity. -/
+def addHeader : String := "fn \"add2\" 2 3"
+def addRow : String := "@5:5 binary 4 \"+\" 2 3"
+def locatedRows (header add : String) : List String :=
+  replaceRow (replaceRow rows addHeader header) addRow add
+def overrideRows : List String := locatedRows "fn \"add2\" 2 3 file 1" "@2/5:5 binary 4 \"+\" 2 3"
+def defaultRows : List String := locatedRows "fn \"add2\" 2 3 file 1" addRow
+def fileImage (file : Nat) : Image := patched add2_quoted [(40, file)]
+def fileQuoted (rs : List String) (file : Nat) : QuotedArtifacts :=
+  withRows (quotedWith add2_quoted [(40, file)]) rs
+def filePacket (file : Nat) : List Byte :=
+  editPacket add2_packet fun p => { p with sites := p.sites.map fun s => { s with file := file } }
+def fileSite (file : Nat) : Site := ⟨0, 2, file, 5, 5⟩
+
 def addImage : Image := patched add2_quoted []
 def sumImage : Image := patched pressure_sum_quoted []
 def pickAImage : Image := patched pick_a_quoted []
@@ -81,6 +116,16 @@ def sumSite (k : Nat) : Site := ⟨9, 10 + 2 * k, 0, 62, 5⟩
 /-! ## Positive controls -/
 
 def PositiveControls : Prop :=
+  -- Fixed census: each label's expected selection (built from the reviewed
+  -- census, not from its capture) is the IR function of that name and shape;
+  -- the five ordinals and the five function-byte identities are distinct.
+  headerAt rows add2_selection.functionId = some "fn \"add2\" 2 3" ∧
+  headerAt rows pick_a_selection.functionId = some "fn \"pick_a\" 2 3" ∧
+  headerAt rows pick_b_selection.functionId = some "fn \"pick_b\" 2 3" ∧
+  headerAt rows pressure_selection.functionId = some "fn \"pressure\" 4 3" ∧
+  headerAt rows pressure_sum_selection.functionId = some "fn \"pressure_sum\" 4 3" ∧
+  (selections.map Selection.functionId).Nodup ∧
+  (selections.map Selection.functionBytesIdentity).Nodup ∧
   -- Typed bound universal evidence with satisfiable entry.
   BoundPositive pressure_selection pressure_quoted (packetBytes pressure_packet) ∧
   BoundPositive add2_selection add2_quoted (packetBytes add2_packet) ∧
@@ -112,12 +157,30 @@ def PositiveControls : Prop :=
   -- Normal restoration under two different nonzero saved-register valuations.
   agrees 9 sumImage (mach sumImage [w64 1, w64 2, w64 3, w64 4] savedB) (.returned (w64 36)) ∧
   agrees 0 addImage (mach addImage [w64 7, w64 2] savedB) (.returned (w64 9)) ∧
+  -- Located metadata: a nonzero per-operation override and a nonzero default
+  -- file, each bound with typed evidence; default and override stay distinct.
+  BoundPositive add2_selection (fileQuoted overrideRows 2) (filePacket 2) ∧
+  BoundPositive add2_selection (fileQuoted defaultRows 1) (filePacket 1) ∧
+  (decodeFunction overrideRows 0).map (fun f => (f.defaultFile, f.fileOverrides, siteCensus f)) =
+    some (1, [none, none, some 2, none, none, none], [fileSite 2]) ∧
+  (decodeFunction defaultRows 0).map (fun f => (f.defaultFile, f.fileOverrides, siteCensus f)) =
+    some (1, [none, none, none, none, none, none], [fileSite 1]) ∧
+  (decodeFunction (locatedRows addHeader "@0/5:5 binary 4 \"+\" 2 3") 0).map (fun f => (f.defaultFile, f.fileOverrides)) =
+    some (0, [none, none, some 0, none, none, none]) ∧
+  agreesB overrideRows 0 (fileImage 2) (stdFrame (fileImage 2)) (mach (fileImage 2) [maxW, w64 1]) fuel
+    (.overflow (fileSite 2)) = true ∧
+  agreesB overrideRows 0 (fileImage 2) (stdFrame (fileImage 2)) (mach (fileImage 2) [w64 7, w64 2]) fuel
+    (.returned (w64 9)) = true ∧
+  agreesB defaultRows 0 (fileImage 1) (stdFrame (fileImage 1)) (mach (fileImage 1) [minW, negOne]) fuel
+    (.overflow (fileSite 1)) = true ∧
   -- A consistent relocation of the fourth-parameter spill (store and load) passes.
   validateIR rows 9 (patched pressure_sum_quoted [(24, 0xd8), (128, 0xd8)])
     ((Planner.propose rows 9 (patched pressure_sum_quoted [(24, 0xd8), (128, 0xd8)])).getD ⟨[], []⟩) = true
 
 theorem positive_controls : PositiveControls :=
-  ⟨bound_positive (by decide +kernel), bound_positive (by decide +kernel),
+  ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+   by decide +kernel, by decide +kernel,
+   bound_positive (by decide +kernel), bound_positive (by decide +kernel),
    bound_positive (by decide +kernel), bound_positive (by decide +kernel),
    bound_positive (by decide +kernel),
    by decide +kernel, by decide +kernel,
@@ -126,6 +189,9 @@ theorem positive_controls : PositiveControls :=
    by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
    by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
    by decide +kernel, by decide +kernel,
+   bound_positive (by decide +kernel), bound_positive (by decide +kernel),
+   by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+   by decide +kernel,
    by decide +kernel⟩
 
 /-! ## Arithmetic mutants (add2 body) -/
@@ -275,6 +341,12 @@ def BindingMutantControls : Prop :=
     .refused .selectedIdentityMismatch ∧
   checkPacket add2_selection pressure_sum_quoted (packetBytes add2_packet) =
     .refused .selectedIdentityMismatch ∧
+  -- Substitution: pick_a's valid capture and packet cannot stand in for the
+  -- pressure instance, even relabeled to the pressure ordinal.
+  checkPacket pressure_selection pick_a_quoted (packetBytes pick_a_packet) = .refused .selectedIdentityMismatch ∧
+  checkPacket { pick_a_selection with functionId := pressure_selection.functionId } pick_a_quoted
+    (editPacket pick_a_packet fun p => { p with selection := { p.selection with functionId := pressure_selection.functionId } }) =
+    .refused .sourceCensusMismatch ∧
   -- Census: reordered cuts at the same count; changed diagnostic line.
   checkPacket add2_selection add2_quoted (editPacket add2_packet swapCuts) = .refused .sourceCensusMismatch ∧
   checkPacket add2_selection add2_quoted
@@ -291,6 +363,29 @@ def BindingMutantControls : Prop :=
     .refused .invalidInstructionBoundary ∧
   checkPacket add2_selection (quotedWith add2_quoted [(66, 0x90), (67, 0x90), (68, 0x90), (69, 0x90)])
     (packetBytes add2_packet) = .refused .terminalMismatch ∧
+  -- Located metadata: the cold arm's file immediate must be the effective file.
+  (∀ plan, validateIR overrideRows 0 addImage plan = false) ∧
+  (∀ plan, validateIR overrideRows 0 (fileImage 1) plan = false) ∧
+  (∀ plan, validateIR defaultRows 0 (fileImage 2) plan = false) ∧
+  checkPacket add2_selection (fileQuoted overrideRows 2) (filePacket 0) = .refused .sourceCensusMismatch ∧
+  -- Every file index names a row of the quoted source table (52 rows).
+  (decodeFunction (locatedRows "fn \"add2\" 2 3 file 51" addRow) 0).isSome = true ∧
+  decodeFunction (locatedRows "fn \"add2\" 2 3 file 52" addRow) 0 = none ∧
+  decodeFunction (locatedRows addHeader "@52/5:5 binary 4 \"+\" 2 3") 0 = none ∧
+  decodeFunction (rows.filter fun r => !isSourceRow r) 0 = none ∧
+  checkPacket add2_selection (fileQuoted (locatedRows "fn \"add2\" 2 3 file 52" addRow) 52) (filePacket 52) =
+    .refused .unsupportedFragment ∧
+  -- Absent, non-canonical or malformed file metadata.
+  decodeFunction (locatedRows "fn \"add2\" 2 3 file 0" addRow) 0 = none ∧
+  decodeFunction (locatedRows "fn \"add2\" 2 3 file" addRow) 0 = none ∧
+  decodeFunction (locatedRows "fn \"add2\" 2 3 file 01" addRow) 0 = none ∧
+  decodeFunction (locatedRows "fn \"add2\" 2 3 file 1 file 1" addRow) 0 = none ∧
+  decodeFunction (locatedRows "fn \"add2\" 2 3 test" addRow) 0 = none ∧
+  decodeFunction (locatedRows addHeader "@02/5:5 binary 4 \"+\" 2 3") 0 = none ∧
+  decodeFunction (locatedRows addHeader "@/5:5 binary 4 \"+\" 2 3") 0 = none ∧
+  decodeFunction (locatedRows addHeader "@2/5 binary 4 \"+\" 2 3") 0 = none ∧
+  decodeFunction (locatedRows addHeader "@2/1/5:5 binary 4 \"+\" 2 3") 0 = none ∧
+  decodeFunction (locatedRows addHeader "binary 4 \"+\" 2 3") 0 = none ∧
   -- Malformed packets: trailing payload, missing END, leading zero, double space.
   checkPacket add2_selection add2_quoted (packetBytes (add2_packet ++ " 0")) = .refused .malformedPacket ∧
   checkPacket add2_selection add2_quoted (packetBytes (add2_packet.dropRight 4)) = .refused .malformedPacket ∧
@@ -305,6 +400,17 @@ theorem binding_mutant_controls : BindingMutantControls :=
    by decide +kernel, refuted (m := mach t2line [maxW, w64 1]) (by decide +kernel),
    refuted (m := mach t2file [maxW, w64 1]) (by decide +kernel),
    refuted (m := mach t2code [maxW, w64 1]) (by decide +kernel),
+   by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+   by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+   by decide +kernel, by decide +kernel,
+   refutes_sound (rows := overrideRows) (initial := mach addImage [maxW, w64 1]) (fuel := fuel)
+     (frame := stdFrame addImage) (by decide +kernel),
+   refutes_sound (rows := overrideRows) (initial := mach (fileImage 1) [maxW, w64 1]) (fuel := fuel)
+     (frame := stdFrame (fileImage 1)) (by decide +kernel),
+   refutes_sound (rows := defaultRows) (initial := mach (fileImage 2) [maxW, w64 1]) (fuel := fuel)
+     (frame := stdFrame (fileImage 2)) (by decide +kernel),
+   by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+   by decide +kernel,
    by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
    by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
    by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
@@ -334,11 +440,6 @@ theorem decoder_mutant_controls : DecoderMutantControls := by
 
 /-! ## Scope refusals -/
 
-def replaceRow (rs : List String) (old new : String) : List String :=
-  rs.map fun r => if r = old then new else r
-
-def withRows (q : QuotedArtifacts) (rs : List String) : QuotedArtifacts := { q with irRows := rs }
-
 def ScopeRefusalControls : Prop :=
   -- Nearest supported positive.
   checkPacket add2_selection add2_quoted (packetBytes add2_packet) = .accepted ∧
@@ -365,13 +466,32 @@ def ScopeRefusalControls : Prop :=
   (∀ e q b, (semByteObligation e q b).claim = .semByteRefinement ∧
     (semByteObligation e q b).observable = .returnedOrLocatedOverflowWithFrame ∧
     (semByteObligation e q b).projection = .semByteWholeFunctionLocated ∧
-    (semByteObligation e q b).quantifiers = .universal 0 (.words 64) true ∧
-    (∀ n, (semByteObligation e q b).quantifiers ≠ .finite n))
+    (semByteObligation e q b).quantifiers = semByteQuantifiers e q ∧
+    (∀ n, (semByteObligation e q b).quantifiers ≠ .finite n)) ∧
+  -- Its universal count is the decoded selected function's parameter count,
+  -- the same `f.params` the claim quantifies over; an undecodable selection
+  -- names no domain and has no evidence.
+  (∀ e q b, ProofEvidence (semByteObligation e q b) →
+    ∃ f, decodeFunction q.irRows e.functionId = some f ∧ decodeFunction b.rows b.functionId = some f ∧
+      (semByteObligation e q b).quantifiers = .universal f.params (.words 64) true) ∧
+  (∀ e q b, decodeFunction q.irRows e.functionId = none →
+    (semByteObligation e q b).quantifiers = .unselected ∧ ¬ ProofEvidence (semByteObligation e q b)) ∧
+  -- Two and four parameters, and the refused seventh-parameter selection.
+  semByteQuantifiers add2_selection add2_quoted = .universal 2 (.words 64) true ∧
+  semByteQuantifiers pick_b_selection pick_b_quoted = .universal 2 (.words 64) true ∧
+  semByteQuantifiers pressure_selection pressure_quoted = .universal 4 (.words 64) true ∧
+  semByteQuantifiers pressure_sum_selection pressure_sum_quoted = .universal 4 (.words 64) true ∧
+  semByteQuantifiers add2_selection (withRows add2_quoted (replaceRow rows "fn \"add2\" 2 3" "fn \"add2\" 7 3")) =
+    .unselected
 
 theorem scope_refusal_controls : ScopeRefusalControls :=
   ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
    by decide +kernel, by decide +kernel,
-   fun _ _ _ => ⟨rfl, rfl, rfl, rfl, fun _ h => Vva.Evidence.Quantifiers.noConfusion h⟩⟩
+   fun _ _ _ => ⟨rfl, rfl, rfl, rfl, fun _ h => by
+     simp only [semByteObligation, semByteQuantifiers] at h; split at h <;> exact Vva.Evidence.Quantifiers.noConfusion h⟩,
+   fun _ _ _ ev => evidence_arity ev,
+   fun _ _ b h => undecoded_no_evidence b h,
+   by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
 
 /-! ## Admission versus equivalence -/
 

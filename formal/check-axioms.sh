@@ -36,7 +36,11 @@ case $version in
     *) refuse "expected Lean 4.19.0, got: $version" ;;
 esac
 
-# Exact, nonempty, duplicate-free inputs. The parser re-validates names.
+# Exact, nonempty, duplicate-free, LF-terminated inputs (the read loops below
+# would silently drop an unterminated last line). The parser re-validates names.
+for input in "$imports" "$names"; do
+    [ -z "$(tail -c 1 "$input")" ] || refuse "$input does not end with a line feed"
+done
 awk '
     BEGIN { bad = 0 }
     !/^[A-Z][A-Za-z0-9_]*([.][A-Za-z_][A-Za-z0-9_]*)*$/ { print "axiom audit: malformed import: " $0 > "/dev/stderr"; bad = 1 }

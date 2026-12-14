@@ -11,7 +11,7 @@ vocabulary, evidence kind or success inventory. Identities are compared as
 exact byte strings; computing them faithfully is host trust. -/
 namespace Vva.SemByte
 
-open Vva.Evidence (Obligation ProofEvidence Claim)
+open Vva.Evidence (Obligation ProofEvidence Claim Quantifiers)
 
 /-! ## Closed records -/
 
@@ -625,6 +625,14 @@ def SemByteClaim (expected : Selection) (quoted : QuotedArtifacts) (binding : Bi
   BoundData expected quoted binding ∧
     SemByteStatement binding.rows binding.functionId binding.image binding.plan
 
+/-- The universal argument count is the parameter count of the function the
+consumer decodes from the quoted IR at the expected ordinal, never a producer
+field. If that function does not decode, the description names no domain. -/
+def semByteQuantifiers (expected : Selection) (quoted : QuotedArtifacts) : Quantifiers :=
+  match decodeFunction quoted.irRows expected.functionId with
+  | some f => .universal f.params (.words 64) true
+  | none => .unselected
+
 def semByteObligation (expected : Selection) (quoted : QuotedArtifacts) (binding : Binding) :
     Obligation where
   version := 1
@@ -633,7 +641,7 @@ def semByteObligation (expected : Selection) (quoted : QuotedArtifacts) (binding
   projection := .semByteWholeFunctionLocated
   vocabulary := .checkedI64X86Frame
   claim := .semByteRefinement
-  quantifiers := .universal 0 (.words 64) true
+  quantifiers := semByteQuantifiers expected quoted
   observable := .returnedOrLocatedOverflowWithFrame
   premises := [.entryAfterSetup, .admittedSelection]
   artifacts := [⟨.canonicalIR, quoted.irIdentity⟩, ⟨.functionBytes, quoted.functionBytesIdentity⟩,
@@ -659,6 +667,34 @@ theorem bound_refinement
       validateIR binding.rows binding.functionId binding.image binding.plan = true) :
     ProofEvidence (semByteObligation expected quoted binding) :=
   ⟨⟨bind_packet_sound expected quoted packet binding bound, statement_of_valid checked⟩⟩
+
+/-- Evidence fixes the metadata to the claim: the universal count is the
+`params` of the very function whose `Fin params → Word` arguments the claim
+quantifies over. -/
+theorem evidence_arity {expected : Selection} {quoted : QuotedArtifacts} {binding : Binding}
+    (ev : ProofEvidence (semByteObligation expected quoted binding)) :
+    ∃ f, decodeFunction quoted.irRows expected.functionId = some f ∧
+      decodeFunction binding.rows binding.functionId = some f ∧
+      (semByteObligation expected quoted binding).quantifiers = .universal f.params (.words 64) true := by
+  obtain ⟨bound, _⟩ := ev.proof
+  obtain ⟨f, hf, _⟩ := bound.census
+  refine ⟨f, hf, ?_, ?_⟩
+  · rw [bound.rows, bound.functionId]; exact hf
+  · show semByteQuantifiers expected quoted = _
+    simp only [semByteQuantifiers, hf]
+
+/-- A selection that does not decode has no domain and admits no evidence. -/
+theorem undecoded_no_evidence {expected : Selection} {quoted : QuotedArtifacts} (binding : Binding)
+    (none_ : decodeFunction quoted.irRows expected.functionId = none) :
+    (semByteObligation expected quoted binding).quantifiers = .unselected ∧
+      ¬ ProofEvidence (semByteObligation expected quoted binding) := by
+  refine ⟨?_, fun ev => ?_⟩
+  · show semByteQuantifiers expected quoted = _
+    simp only [semByteQuantifiers, none_]
+  · obtain ⟨bound, _⟩ := ev.proof
+    obtain ⟨f, hf, _⟩ := bound.census
+    rw [none_] at hf
+    exact Option.noConfusion hf
 
 theorem check_packet_accepted {expected quoted packet}
     (h : checkPacket expected quoted packet = .accepted) :

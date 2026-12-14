@@ -7,10 +7,13 @@
 # hand-authored fixture source and requires the checked-in IR and captures to
 # be byte-identical (freshness only; the proofs never call the compiler).
 #
-# Phases: pinned import closure, proof-escape scan (with scanner self-tests),
-# required fixture census and identities, isolated warning-as-error build of
-# every module in the closure, the 32-name audit through the shared runner,
-# type-ascription negative control, and the shared auditor regressions.
+# Phases: the closed proof-source policy over the pinned closure (Lean's own
+# header and command parser: exact imports, allowlisted commands, no proof,
+# kernel or elaboration escapes), the reviewed fixture census and identities,
+# quotation, an isolated warning-as-error build of every module, the kernel
+# sweep of every built declaration, the 32-name audit through the shared
+# runner, exact interface identity with the shadow-name control, and the shared
+# auditor and policy regressions.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -63,149 +66,68 @@ for file in "$here"/SemByte*.lean; do
     esac
 done
 
-check_imports() { # check_imports FILE ALLOWED...
-    file=$1; shift
-    allowed=" $* "
-    awk '/^import[ \t]/ { print $2; next } /^[ \t]*$/ || /^\/-/ || /^--/ { next } { exit }' "$file" > "$out/imports.tmp" ||
-        refuse "cannot read imports of $file"
-    while IFS= read -r imported; do
-        case $allowed in
-            *" $imported "*) ;;
-            *) refuse "$file imports $imported outside the pinned closure" ;;
-        esac
-    done < "$out/imports.tmp"
-}
-
 # ---------------------------------------------------------------------------
-# Proof-escape scan. Comments and string/char literals are removed first so
-# that negative log fixtures and documentation do not masquerade as escapes;
-# `decide +native` is matched across whitespace and line breaks.
-strip_lean() {
-    awk '
-    BEGIN { depth = 0; instr = 0 }
-    {
-        line = $0; n = length(line); o = ""; i = 1
-        while (i <= n) {
-            c = substr(line, i, 1); d = substr(line, i, 2)
-            if (depth > 0) {
-                if (d == "/-") { depth++; i += 2; continue }
-                if (d == "-/") { depth--; i += 2; continue }
-                i++; continue
-            }
-            if (instr) {
-                if (c == "\\") { i += 2; continue }
-                if (c == "\"") { instr = 0; o = o " " }
-                i++; continue
-            }
-            if (d == "/-") { depth = 1; i += 2; continue }
-            if (d == "--") break
-            if (c == "\"") { instr = 1; i++; continue }
-            if (c == "\047") {
-                p = (i > 1) ? substr(line, i - 1, 1) : " "
-                if (p !~ /[A-Za-z0-9_.!?\047]/) {
-                    if (substr(line, i + 1, 1) == "\\" && substr(line, i + 3, 1) == "\047") { i += 4; o = o " "; continue }
-                    if (substr(line, i + 2, 1) == "\047") { i += 3; o = o " "; continue }
-                }
-            }
-            o = o c; i++
-        }
-        print o
-    }
-    END { if (depth > 0 || instr) exit 3 }' "$1"
+# Closed proof-source policy (formal/ProofSourcePolicy.lean). Each manifest line
+# is a file followed by the exact modules it may import: Scalar only Init, and
+# every other module only earlier modules of the closure.
+policy() { # policy MANIFEST
+    "$LEAN" --run "$here/ProofSourcePolicy.lean" "$1"
 }
 
-forbidden='sorry|axiom|native_decide|implemented_by|extern|unsafe|ofReduceBool|ofReduceNat|trustCompiler|skipKernelTC|reduceBool|reduceNat'
-
-scan_file() { # scan_file FILE -> 0 clean, 1 escape, 2 error
-    stripped=$out/scan.tmp
-    strip_lean "$1" > "$stripped" || { printf 'sem-byte: cannot strip %s\n' "$1" >&2; return 2; }
-    grep -nwE "$forbidden" "$stripped" > "$out/scan.hits"
-    status=$?
-    case $status in
-        0) sed "s|^|$1: |" "$out/scan.hits" >&2; return 1 ;;
-        1) ;;
-        *) printf 'sem-byte: grep failed with status %s on %s\n' "$status" "$1" >&2; return 2 ;;
-    esac
-    tr '\n\r\t' '   ' < "$stripped" > "$out/scan.flat" || return 2
-    grep -E 'decide[[:space:]]*\+[[:space:]]*native|native[[:space:]]*:=[[:space:]]*true|@\[[[:space:]]*(extern|implemented_by)' \
-        "$out/scan.flat" > /dev/null
-    status=$?
-    case $status in
-        0) printf 'sem-byte: native decision or attribute escape in %s\n' "$1" >&2; return 1 ;;
-        1) return 0 ;;
-        *) printf 'sem-byte: grep failed with status %s on %s\n' "$status" "$1" >&2; return 2 ;;
-    esac
-}
-
-expect_scan() { # expect_scan STATUS LABEL FILE
-    scan_file "$3" 2> "$out/scan.err"
-    got=$?
-    [ "$got" -eq "$1" ] || { cat "$out/scan.err" >&2; refuse "scanner self-test $2: expected status $1, got $got"; }
-}
-
-step "scanner self-tests"
-t=$out/scan-tests
-mkdir -p "$t"
-printf 'theorem a : True := by\n  sorry\n' > "$t/sorry.lean"
-expect_scan 1 sorry "$t/sorry.lean"
-printf 'theorem a : 1 = 1 := by decide\n  +native\n' > "$t/native.lean"
-expect_scan 1 decide-native-across-lines "$t/native.lean"
-printf 'theorem a : 1 = 1 := by decide\t+   native\n' > "$t/native2.lean"
-expect_scan 1 decide-native-whitespace "$t/native2.lean"
-printf 'theorem a : 1 = 1 := by native_decide\n' > "$t/nd.lean"
-expect_scan 1 native_decide "$t/nd.lean"
-printf '@[extern "f"] def f : Nat := 0\n' > "$t/extern.lean"
-expect_scan 1 extern "$t/extern.lean"
-printf 'axiom bad : False\n' > "$t/axiom.lean"
-expect_scan 1 axiom "$t/axiom.lean"
-printf 'unsafe def g : Nat := 0\n' > "$t/unsafe.lean"
-expect_scan 1 unsafe "$t/unsafe.lean"
-printf '/- sorry /- nested native_decide -/ axiom -/\n-- unsafe extern\ndef s : String := "sorry %s" ++ "decide +native"\ndef c : Char := %s"%s\ndef ok : Nat := 1\n' \
-    "$(printf '\134"')" "$(printf "'")" "$(printf "'")" > "$t/clean.lean"
-expect_scan 0 comments-and-literals "$t/clean.lean"
-printf 'def a : Nat := 0 /- unterminated\n' > "$t/open.lean"
-expect_scan 2 unterminated-comment "$t/open.lean"
-expect_scan 2 missing-file "$t/does-not-exist.lean"
-
-step "import closure and escape scan"
+step "proof-source policy over the checked-in closure"
 seen=''
+: > "$out/policy.manifest"
 for module in $closure; do
-    file=$(source_of "$module")
     name=${module#+}
     case $module in
         +*) ;;
         *)
+            file=$(source_of "$module")
             [ -f "$file" ] || refuse "missing closure module $file"
-            if [ "$name" = Scalar ]; then check_imports "$file" Init; else check_imports "$file" $seen; fi
-            scan_file "$file" || refuse "proof escape or scan error in $file"
+            if [ "$name" = Scalar ]; then allowed=Init; else allowed=$seen; fi
+            echo "$file" $allowed >> "$out/policy.manifest"
             ;;
     esac
     seen="$seen $name"
 done
+policy "$out/policy.manifest" || refuse "proof-source policy refused the closure"
 
 # ---------------------------------------------------------------------------
 step "fixture census and identities"
-required='add2 pick_a pick_b pressure pressure_sum'
-census() { # census CAPTURES_FILE -> exact required capture set, each with a packet
-    awk -v req="$required" '
-        BEGIN { n = split(req, r, " "); for (i = 1; i <= n; i++) need[r[i]] = 1 }
-        $1 == "capture" { if ($2 in got) dup = 1; got[$2] = 1; count++ }
-        END {
-            for (k in need) if (!(k in got)) { print "missing required fixture " k > "/dev/stderr"; bad = 1 }
-            for (k in got) if (!(k in need)) { print "unexpected fixture " k > "/dev/stderr"; bad = 1 }
-            if (dup) { print "duplicate fixture" > "/dev/stderr"; bad = 1 }
-            exit bad
-        }' "$1" || return 1
-    for name in $required; do
-        [ -f "$fixtures/$name.packet" ] || { echo "missing packet for $name" >&2; return 1; }
-    done
+census=$here/sem-byte/census.txt
+quote_captures() { # quote_captures CENSUS CAPTURES -> generated module on stdout
+    awk -f "$fixtures/quote-captures.awk" "$gen/irsha" "$gen/pdir" "$1" "$2"
 }
-census "$fixtures/captures.txt" || refuse "required fixture census failed"
-grep -v '^capture pressure_sum ' "$fixtures/captures.txt" > "$out/census-missing.txt"
-if census "$out/census-missing.txt" 2> /dev/null; then refuse "census accepted a missing pressure_sum fixture"; fi
-
 sha256sum "$fixtures/sem-byte.vvair" | cut -c1-64 > "$gen/irsha" || refuse "cannot hash IR"
 printf '%s\n' "$fixtures" > "$gen/pdir"
+quote_captures "$census" "$fixtures/captures.txt" > /dev/null || refuse "fixture census failed"
+# Census regressions: every mutation must refuse, for its own reason.
+expect_census_refusal() { # LABEL REASON CENSUS CAPTURES
+    if quote_captures "$3" "$4" > /dev/null 2> "$out/census.err"; then
+        refuse "census accepted $1"
+    fi
+    grep -q "$2" "$out/census.err" || { cat "$out/census.err" >&2; refuse "census refused $1 for the wrong reason"; }
+}
+c=$out/census-tests
+mkdir -p "$c"
+awk '$1 == "capture" { skip = ($2 == "pressure_sum") } !skip { print }' "$fixtures/captures.txt" > "$c/missing.txt"
+expect_census_refusal "a missing pressure_sum capture" "label pressure_sum has no capture" "$census" "$c/missing.txt"
+# pick_a's valid capture relabeled pressure (its own ordinal, then the pressure ordinal).
+awk '$1 == "capture" { skip = ($2 == "pressure") } !skip { print }' "$fixtures/captures.txt" > "$c/base.txt"
+awk '$1 == "capture" && $2 == "pick_a" { print "capture pressure", $3, $4, $5, $6, $7, $8, $9, $10, $11; getline; print; next }' \
+    "$fixtures/captures.txt" > "$c/pick_as_pressure.txt"
+cat "$c/base.txt" "$c/pick_as_pressure.txt" > "$c/substituted.txt"
+expect_census_refusal "pick_a's capture substituted for pressure" "selects function 2, census ordinal is 6" "$census" "$c/substituted.txt"
+awk '{ if ($1 == "capture") $3 = 6; print }' "$c/pick_as_pressure.txt" > "$c/pick_as_pressure6.txt"
+cat "$c/base.txt" "$c/pick_as_pressure6.txt" > "$c/relabeled.txt"
+expect_census_refusal "pick_a's bytes relabeled to the pressure ordinal" "identical function bytes" "$census" "$c/relabeled.txt"
+sed 's/^pressure 6 /pressure 2 /' "$census" > "$c/dup-ordinal.txt"
+expect_census_refusal "two labels selecting one function" "selected by both pick_a and pressure" "$c/dup-ordinal.txt" "$fixtures/captures.txt"
+grep -v '^pick_b ' "$census" > "$c/short-census.txt"
+expect_census_refusal "a capture outside the census" "pick_b is not in the census" "$c/short-census.txt" "$fixtures/captures.txt"
+{ cat "$census"; echo 'extra 11 0 none'; } > "$c/long-census.txt"
+expect_census_refusal "a census label without a capture" "label extra has no capture" "$c/long-census.txt" "$fixtures/captures.txt"
+
 awk '$1 == "capture" { name = $2; sha = $11; next }
      $1 == "bytes" { print name, sha, $2 }' "$fixtures/captures.txt" |
 while read -r name sha hex; do
@@ -222,7 +144,7 @@ if [ -n "${VELVALIA_COMPILER:-}" ]; then
     sed 's|^source "[^"]*sb.vva"$|source "target/sb/sb.vva"|' "$fresh/sb.vvair" | cmp -s - "$fixtures/sem-byte.vvair" ||
         refuse "checked-in IR differs from a fresh build"
     : > "$fresh/captures.txt"
-    for spec in add2:0:add_probe pick_a:2:pick_a_probe pick_b:4:pick_b_probe pressure:6:probe pressure_sum:9:sum; do
+    for spec in $(awk '!/^#/ && NF { print $1 ":" $2 ":" $4 }' "$census"); do
         name=${spec%%:*}; rest=${spec#*:}; id=${rest%%:*}; entry=${rest#*:}
         "$VELVALIA_COMPILER" build "$fresh/sb.vvair" --entry "$entry" --no-opt --no-store -o "$fresh/$entry.elf" ||
             refuse "fixture build failed for $entry"
@@ -239,13 +161,13 @@ fi
 step "quoting fixtures"
 "$LEAN" --run "$here/QuoteIR.lean" "$fixtures/sem-byte.vvair" "$gen/SemByteRows.lean" Init SemByteRows ||
     refuse "IR quotation failed"
-awk -f "$fixtures/quote-captures.awk" "$gen/irsha" "$gen/pdir" "$fixtures/captures.txt" > "$gen/SemByteFixtureData.lean" ||
+quote_captures "$census" "$fixtures/captures.txt" > "$gen/SemByteFixtureData.lean" ||
     refuse "capture quotation failed"
-for module in SemByteRows SemByteFixtureData; do
-    scan_file "$gen/$module.lean" || refuse "proof escape or scan error in generated $module"
-done
-check_imports "$gen/SemByteRows.lean" Init
-check_imports "$gen/SemByteFixtureData.lean" SemByteBindings SemByteRows
+{
+    echo "$gen/SemByteRows.lean" Init
+    echo "$gen/SemByteFixtureData.lean" SemByteBindings SemByteRows
+} > "$out/policy-gen.manifest"
+policy "$out/policy-gen.manifest" || refuse "proof-source policy refused a generated module"
 
 # ---------------------------------------------------------------------------
 step "building the pinned closure (warningAsError)"
@@ -272,24 +194,65 @@ for module in $closure; do
     esac
 done
 
+step "kernel sweep of every built declaration"
+# Every declaration of every closure module, audited by name or not: no axiom,
+# unsafe or partial declaration; SemByte proof modules (strict) depend only on
+# propext and Quot.sound, the pre-existing dependencies may add Classical.choice.
+strict=''; classical=''
+for module in $closure; do
+    name=${module#+}
+    case $module in
+        SemByte*|ProofEvidence|+*) strict="$strict $name" ;;
+        *) classical="$classical $name" ;;
+    esac
+done
+"$LEAN" --run "$here/ProofSourcePolicy.lean" kernel $strict classical $classical || refuse "kernel sweep failed"
+
 step "32-name axiom audit"
 printf 'SemByteControls\nSemByteInterface\n' > "$out/audit.imports"
 sh "$here/check-axioms.sh" "$out/audit.imports" "$inventory" "$out/audit" || refuse "axiom audit failed"
 
-step "type-ascription negative control"
-{
-    printf 'import SemByteControls\n'
-    printf 'theorem Vva.SemByte.Weak.selected_refinement : True := trivial\n'
-    sed -n '/^example : ∀ (rows : List String) (functionId : Nat) (image : Image) (plan : Plan),$/,/@selected_refinement$/p' \
-        "$here/SemByteInterface.lean" | awk '/^example/ { buf = "" } { buf = buf $0 "\n" } /@selected_refinement$/ { last = buf } END { printf "%s", last }' |
-        sed 's/@selected_refinement$/@Vva.SemByte.Weak.selected_refinement/'
-} > "$out/WeakTrue.lean"
-grep -q 'Weak.selected_refinement$' "$out/WeakTrue.lean" || refuse "could not build the weakened-theorem control"
-sed -i '2a open Vva.SemByte' "$out/WeakTrue.lean"
-if "$LEAN" "$out/WeakTrue.lean" > "$out/WeakTrue.log" 2>&1; then
-    refuse "a theorem weakened to True passed the type ascription"
+step "interface identity and shadow-name controls"
+# The interface's exact references are the literal inventory, each once.
+grep -oE '@_root_\.[A-Za-z_][A-Za-z0-9_.]*' "$here/SemByteInterface.lean" | sed 's/^@_root_\.//' | sort > "$out/interface.names"
+sort "$inventory" | cmp -s - "$out/interface.names" || {
+    sort "$inventory" | diff - "$out/interface.names" >&2
+    refuse "interface references differ from the audited inventory"
+}
+# Shadow control: Vva.Shadow plays the audited namespace with a weakened
+# selected_refinement, and a correctly typed nearer declaration sits at the
+# interface path. The unqualified form of the review accepts the weak constant;
+# the actual interface text (exact root reference) refuses it.
+block=$out/selected-block.lean
+awk '/^example/ { buf = "" }
+     { buf = buf $0 "\n" }
+     /^  @_root_\.Vva\.SemByte\.selected_refinement$/ { printf "%s", buf; found = 1; exit }
+     END { if (!found) exit 1 }' "$here/SemByteInterface.lean" > "$block" ||
+    refuse "cannot extract the selected_refinement ascription"
+[ "$(grep -c '^example' "$block")" -eq 1 ] || refuse "extracted ascription is not a single example"
+shadow() { # shadow FILE REFERENCE
+    {
+        printf 'import SemByteControls\n'
+        printf 'set_option pp.fullNames true\n'
+        printf 'theorem Vva.Shadow.selected_refinement : True := trivial\n'
+        printf 'namespace Vva.SemByte.Interface\n'
+        printf 'open Vva.Shadow\n'
+        sed 's/^example :/theorem selected_refinement :/' "$block"
+        sed "s/^  @_root_\\.Vva\\.SemByte\\.selected_refinement\$/  $2/" "$block"
+        printf 'end Vva.SemByte.Interface\n'
+    } > "$1"
+}
+shadow "$out/ShadowOpen.lean" '@selected_refinement'
+"$LEAN" "$out/ShadowOpen.lean" > "$out/ShadowOpen.log" 2>&1 ||
+    { cat "$out/ShadowOpen.log" >&2; refuse "shadow control: the unqualified form did not take the nearer declaration"; }
+shadow "$out/ShadowExact.lean" '@_root_.Vva.Shadow.selected_refinement'
+if "$LEAN" "$out/ShadowExact.lean" > "$out/ShadowExact.log" 2>&1; then
+    refuse "shadow control: a nearer declaration stood in for the weakened audited constant"
 fi
-grep -q 'type mismatch' "$out/WeakTrue.log" || { cat "$out/WeakTrue.log" >&2; refuse "weakened control failed for the wrong reason"; }
+# The one error is the type mismatch of the exact weakened constant (`True`).
+[ "$(grep -c ': error:' "$out/ShadowExact.log")" -eq 1 ] && grep -q ': error: type mismatch$' "$out/ShadowExact.log" &&
+    grep -qx '  Vva.Shadow.selected_refinement' "$out/ShadowExact.log" && grep -qx '  True : Prop' "$out/ShadowExact.log" ||
+    { cat "$out/ShadowExact.log" >&2; refuse "shadow control failed for the wrong reason"; }
 
 step "shared auditor regressions"
 sh "$here/check-axiom-audit-regressions.sh" || refuse "auditor regressions failed"

@@ -45,10 +45,12 @@ inductive Domain where
   deriving DecidableEq, Repr
 
 /-- Universal and finite domains are different constructors; one never
-stands for the other. -/
+stands for the other. `unselected` describes an obligation whose selected
+function does not decode: it names no domain, and its claim has no evidence. -/
 inductive Quantifiers where
   | universal (count : Nat) (domain : Domain) (allValidInitialStates : Bool)
   | finite (cases : Nat)
+  | unselected
   deriving DecidableEq, Repr
 
 inductive ObservableTag where

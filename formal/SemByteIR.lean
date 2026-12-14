@@ -2,9 +2,12 @@ import SemByteStorage
 import LowerParamIR
 
 /-! Complete-file selection of one straight-line checked-i64 function and its
-guarded source cuts. The reader consumes the complete canonical IR through the
-existing `LowerParamIR.decode` (full-file `Bundle.parse`, primitive types,
-every selected row) and independently retains each operation's source site.
+guarded source cuts. The reader consumes the complete canonical IR (full-file
+`Bundle.parse`, primitive types, every selected row through the shared
+`IRStep.decodeRows`) and independently parses the located function header,
+every `@[F/]L:C` operation location and the quoted source table (blueprint
+§3.1): the function's default file, each operation's optional file override,
+and membership of every file index in the complete source table.
 The symbolic walk derives cuts, path predicates and terminal leaves from the
 decoded rows; each derived cut carries an actual `PointFacts.Reach`
 derivation under `IRStepConcrete.Edge` for every valuation satisfying its
@@ -20,12 +23,17 @@ structure Site where
   column : Nat
   deriving DecidableEq, Repr
 
+/-- `sites` carry the effective file `override.getD defaultFile` (the native
+`source_base` of a selected ordinary program is 0); `defaultFile` and
+`fileOverrides` keep the header default and the per-operation overrides apart. -/
 structure Function where
   functionId : Nat
   params : Nat
   program : Program
   sites : List Site
   sources : List String
+  defaultFile : Nat
+  fileOverrides : List (Option Nat)
   deriving DecidableEq, Repr
 
 inductive SourceExit where
@@ -43,13 +51,48 @@ def canonicalPositive (s : String) : Option Nat := do
   guard (0 < n)
   return n
 
-/-- `@LINE:COL` with the function's default file 0. Instruction file
-overrides (`@F/L:C`) and nonzero function files refuse in this version. -/
-def parseSite (fid pc : Nat) (row : String) : Option Site := do
-  let loc :: _ := Input.words row | none
+/-- Canonical nonnegative decimal: no sign, no leading zero. -/
+def canonicalNat (s : String) : Option Nat :=
+  match s.toList with
+  | ['0'] => some 0
+  | '0' :: _ => none
+  | [] => none
+  | cs => Input.decimal cs
+
+/-- `@[F/]L:C`, exactly as the canonical writer prints it: an optional
+canonical file override, then canonical positive line and column. -/
+def parseLocation (loc : String) : Option (Option Nat × Nat × Nat) := do
   let '@' :: cs := loc.toList | none
-  let [line, col] := Input.splitChar ':' (String.mk cs) | none
-  return ⟨fid, pc, 0, ← canonicalPositive line, ← canonicalPositive col⟩
+  let (file, rest) ← match Input.splitChar '/' (String.mk cs) with
+    | [lc] => some (none, lc)
+    | [f, lc] => (canonicalNat f).map fun n => (some n, lc)
+    | _ => none
+  let [line, col] := Input.splitChar ':' rest | none
+  return (file, ← canonicalPositive line, ← canonicalPositive col)
+
+/-- `fn NAME PARAMS 3 [file F]`: the default file, 0 when absent. The writer
+prints `file F` only for F ≠ 0. `test`, `from` and every other flag refuse. -/
+def parseHeader (header : String) : Option (Nat × Nat) :=
+  match Input.words header with
+  | ["fn", _, count, "3"] => (Input.decimal count.toList).map fun n => (n, 0)
+  | ["fn", _, count, "3", "file", f] =>
+    match Input.decimal count.toList, canonicalNat f with
+    | some n, some file => if file = 0 then none else some (n, file)
+    | _, _ => none
+  | _ => none
+
+def isSourceRow (row : String) : Bool := (Input.words row).head? == some "source"
+
+/-- The complete quoted source table: the `source "PATH"` rows directly after
+the version line, in order. No other row may be a source row. -/
+def sourceTable (rows : List String) : Option (List String) := do
+  let "velvalia-ir 1" :: rest := rows | none
+  let sources := rest.takeWhile isSourceRow
+  -- Character lists, not `String.startsWith`: kernel reduction must decide it.
+  guard (sources.all fun r =>
+    "source \"".toList.isPrefixOf r.toList && r.toList.getLast? == some '"' && r.length > 9)
+  guard (rows.countP isSourceRow = sources.length)
+  return sources
 
 def isLocalRow (row : String) : Bool := (Input.words row).head? == some "local"
 
@@ -62,17 +105,28 @@ def rowOK : IRStep.Instr → Bool
   | _ => false
 
 def decodeFunction (rows : List String) (functionId : Nat) : Option Function := do
-  let lp ← LowerParamIR.decode rows functionId
-  let fns ← Bundle.functionSection rows
-  let header :: body ← Bundle.functionAt functionId fns | none
-  let ["fn", _, _, "3"] := Input.words header | none
-  let ops := body.dropWhile isLocalRow
-  let sites ← (ops.zipIdx).mapM (fun (row, pc) => parseSite functionId pc row)
-  guard (sites.length = lp.program.code.length)
-  guard (lp.program.locals.all (fun d => d.id == 3 && d.ty == .i64))
-  guard (lp.program.code.all rowOK)
-  let sources := rows.filter (fun r => (Input.words r).head? == some "source")
-  return ⟨functionId, lp.params, lp.program, sites, sources⟩
+  let sources ← sourceTable rows
+  let table ← Bundle.parse rows
+  let header :: rest ← table.bodies[functionId]? | none
+  let (params, defaultFile) ← parseHeader header
+  guard (0 < params ∧ params ≤ 6)
+  let (decls, body) := rest.span isLocalRow
+  let ds ← decls.mapM LowerParamIR.scalarDecl
+  guard (params ≤ ds.length)
+  let located ← body.mapM fun row => do
+    let loc :: op := Input.words row | none
+    return (← parseLocation loc, op)
+  let code ← IRStep.decodeRows ds (located.map Prod.snd)
+  guard (located.length = code.length)
+  let overrides := located.map fun ((file, _, _), _) => file
+  -- Every file index, default and override, names a row of the quoted table.
+  guard (defaultFile < sources.length)
+  guard (overrides.all fun o => o.all (· < sources.length))
+  guard (ds.all (fun d => d.id == 3 && d.ty == .i64))
+  guard (code.all rowOK)
+  let sites := located.zipIdx.map fun (((file, line, column), _), pc) =>
+    (⟨functionId, pc, file.getD defaultFile, line, column⟩ : Site)
+  return ⟨functionId, params, ⟨.vector, ds, code⟩, sites, sources, defaultFile, overrides⟩
 
 /-! ## Symbolic slots -/
 
