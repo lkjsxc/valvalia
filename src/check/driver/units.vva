@@ -237,6 +237,25 @@ fn current_input(
     }
 }
 
+// The fresh post-check comparison: structural commands reread each recorded
+// input through the same bounded, policy-aware current_input as cache reuse and
+// final revalidation, so a leaf swapped for a FIFO after the regular load is
+// refused instead of blocking the ordinary open. Other commands keep the store's
+// comparison unchanged.
+fn recorded_inputs_match(
+    world: &mut World, bytes: &[u8], secret: &Option<[u8; 32]>, limit: usize, regular: bool,
+) -> bool {
+    if !regular { return store::inputs_match(world, bytes); }
+    let Some(expected) = input_expectations(bytes) else { return false; };
+    for input in &expected {
+        match current_input(world, &input.directory, &input.path, secret, limit, true) {
+            Some(current) => { if current != input.digest { return false; } }
+            None => return false,
+        }
+    }
+    true
+}
+
 fn reusable_inputs(
     world: &mut World, snapshot: &mut inputs_disk::Snapshot, bytes: &[u8],
     secret: &Option<[u8; 32]>, limit: usize, regular: bool,
@@ -602,7 +621,9 @@ fn admit(
         messages: crate::native::messages(unit.program()),
         requires: Some(projected.requires),
     };
-    if !store::inputs_match(world, &record.inputs) { return Err(problem("unit sources changed during checking")); }
+    if !recorded_inputs_match(world, &record.inputs, &memo.private_source_digest, options.input_bytes, options.regular_inputs) {
+        return Err(problem("unit sources changed during checking"));
+    }
     let body_claim = {
         let store = memo.store.as_mut().unwrap();
         let key = Interface::store_key(&record.name, &record.input, &record.dependencies);

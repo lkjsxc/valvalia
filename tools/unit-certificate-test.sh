@@ -181,6 +181,49 @@ for hostile in source-link source-fifo module-link module-fifo library-link libr
         grep -Fq 'open regular input' "$work/u-hostile.err" || { cat "$work/u-hostile.err" >&2; exit 1; }
     done
 done
+# Phase control: a watcher waits until the fresh unit load has read core.vva
+# (its first close) and only then swaps that leaf for a FIFO, while the unit is
+# still being elaborated and checked. The post-check comparison must refuse the
+# FIFO through the regular route rather than block on it (status 124), and it
+# must be that comparison, not the load or the final check, that refuses. A cold
+# store keeps any receipt read from closing core.vva before the load does.
+cat >"$work/swap.c" <<'C'
+#include <stdio.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    char event[4096];
+    int fd = inotify_init1(IN_CLOEXEC);
+    if (argc != 3 || fd < 0 || inotify_add_watch(fd, argv[1], IN_CLOSE_NOWRITE) < 0) return 2;
+    FILE *ready = fopen(argv[2], "w");
+    if (!ready || fclose(ready) != 0) return 2;
+    if (read(fd, event, sizeof event) <= 0) return 2;
+    if (unlink(argv[1]) != 0 || mkfifo(argv[1], 0600) != 0) return 2;
+    return 0;
+}
+C
+gcc -O1 -o "$work/swap" "$work/swap.c"
+for order in current against; do
+    phase=u-phase-$order
+    regular_fixture "$phase"
+    rm -rf "$work/phase-store"; mkdir "$work/phase-store"
+    rm -f "$work/swap.ready"
+    "$work/swap" "$work/$phase/core.vva" "$work/swap.ready" & swapper=$!
+    for _ in $(seq 100); do [[ -e $work/swap.ready ]] && break; sleep 0.05; done
+    [[ -e $work/swap.ready ]] || { echo 'phase watcher did not start' >&2; exit 1; }
+    if [[ $order == current ]]; then pair=("$phase" u-control); else pair=(u-control "$phase"); fi
+    status=0
+    timeout 120 "$compiler" certificate units.vva --against units.vva --unit-builds \
+        --source-dir "$work/${pair[0]}" --library-dir "$work/${pair[0]}-library" \
+        --against-source-dir "$work/${pair[1]}" --against-library-dir "$work/${pair[1]}-library" \
+        --store "$work/phase-store" --store-key "$work/key" >"$work/phase.out" 2>"$work/phase.err" || status=$?
+    if kill -0 "$swapper" 2>/dev/null; then kill "$swapper"; wait "$swapper" || true; echo "phase watcher saw no close ($order)" >&2; exit 1; fi
+    wait "$swapper" || { echo "phase watcher failed ($order)" >&2; exit 1; }
+    [[ -p $work/$phase/core.vva ]] || { echo "phase swap did not happen ($order)" >&2; exit 1; }
+    if [[ $status == 0 || $status == 124 ]]; then echo "phase $order status $status" >&2; cat "$work/phase.err" >&2; exit 1; fi
+    grep -Fq 'unit sources changed during checking' "$work/phase.err" || { cat "$work/phase.err" >&2; exit 1; }
+done
 for variant in s-guard d-guard; do
     parent=${variant:0:1}-parent
     if unit "$variant" "$parent" --policy --limit 0 --format json >"$work/$variant.policy.json" 2>"$work/$variant.policy.err"; then
