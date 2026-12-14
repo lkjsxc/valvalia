@@ -10,6 +10,7 @@
 //!                                        | not-a-replay | gate-unavailable | gate-failed
 //!                                        | written N NEW_TIP
 //!   join     ACTION TIP REF STALE EVENT -> as submit, also not-siblings | join-held
+//!   join_guarded_v1   same input as join, with a direct binding check before tests
 //!   verify   (no input)               -> verified N | incomplete N | not-a-child N
 //!
 //! `no-history`, `damaged` and `invalid` answer any request they apply to. A failed
@@ -27,6 +28,7 @@
 //! only. A pass retakes the lock, repeats steps 1-2 and appends through the store.
 mod history_store;
 mod objects;
+mod join_guard;
 use history_store::{Fault, Store, NAME_LIMIT, EVENT_LIMIT};
 use objects::{Objects, Loaded, Revision, hex, parse_id, segment_ok, read_bounded,
     BLOB_LIMIT, TREE_LIMIT, FILE_LIMIT, REQUEST_LIMIT, PATH_LIMIT, DEPTH_LIMIT, RECORD_LIMIT};
@@ -469,9 +471,9 @@ fn remove_checkout(tree: &mut Directory, loaded: &Loaded, replay: bool) -> Resul
 
 enum Verdict { Pass(Vec<u8>), Refused(String) }
 
-/// Only the child's stdout can attest to the edit. Forward both streams to
-/// stderr, keeping the protocol's single reply line separate.
-fn judge(result: Result<foreign::Outcome, i64>, replay: bool, errors: &mut Stderr) -> Verdict {
+/// Only the child's stdout can attest to the edit. Keep the binary projection
+/// private. Forward text reports to stderr, separate from the reply line.
+fn judge(result: Result<foreign::Outcome, i64>, replay: bool, evidence: bool, errors: &mut Stderr) -> Verdict {
     let outcome = match result {
         Err(errno) => {
             errors.write(format!("gate unavailable: compiler launch failed: errno {errno}\n").as_bytes());
@@ -479,7 +481,7 @@ fn judge(result: Result<foreign::Outcome, i64>, replay: bool, errors: &mut Stder
         }
         Ok(outcome) => outcome,
     };
-    errors.write(&outcome.output);
+    if !evidence { errors.write(&outcome.output); }
     errors.write(&outcome.errors);
     let reason = if outcome.timed_out { "compiler timed out".to_string() }
         else if let Some(signal) = outcome.signal { format!("compiler signal {signal}") }
@@ -500,6 +502,7 @@ struct Gate {
     compiler: ForeignCommand,
     sink: NullDevice,
     entropy: Entropy,
+    guarded: bool,
 }
 impl Gate {
     fn fresh(&mut self) -> Result<String, String> {
@@ -532,16 +535,18 @@ impl Gate {
             Ok(()) => match self.view.open_directory(&checkout) {
                 Err(errno) => Err(format!("open checkout view: errno {errno}")),
                 Ok(mut root) => {
+                    let evidence = replay && self.guarded;
                     let arguments = if replay {
+                        let mode = if evidence { "--join-evidence-v1" } else { "--plan-only" };
                         vec![b"edit"[..].to_vec(), b"main.vva"[..].to_vec(), b"--source-dir"[..].to_vec(),
                             b"parent"[..].to_vec(), b"--request"[..].to_vec(), b"request.json"[..].to_vec(),
-                            b"--dry-run"[..].to_vec(), b"--plan-only"[..].to_vec(), b"--no-store"[..].to_vec()]
+                            b"--dry-run"[..].to_vec(), mode.as_bytes().to_vec(), b"--no-store"[..].to_vec()]
                     } else {
                         vec![b"test"[..].to_vec(), b"."[..].to_vec(), b"--no-store"[..].to_vec(),
                             b"--engine"[..].to_vec(), b"interpreter"[..].to_vec()]
                     };
                     let result = foreign::run(&mut self.compiler, &mut root, &mut self.sink, &arguments, GATE_NANOSECONDS);
-                    Ok(judge(result, replay, errors))
+                    Ok(judge(result, replay, evidence, errors))
                 }
             },
         };
@@ -582,10 +587,15 @@ impl Gate {
         }
         Ok(())
     }
+    fn evidence(&mut self, from: &Loaded, request: &[u8], to: &Loaded, errors: &mut Stderr)
+        -> Result<Option<join_guard::Replay>, Failure> {
+        let bytes = self.require(from, Some(request), errors)?;
+        Ok(join_guard::parse(&bytes, request, from, to))
+    }
     /// A single proposed child is a witness for both orders. Each original
     /// request must first account for its own sibling from the logged base.
     fn check_requests(&mut self, objects: &mut Objects, current: &[u8; 32], previous: Option<[u8; 32]>,
-        stale: Option<[u8; 32]>, child: &Loaded, errors: &mut Stderr) -> Result<(), Failure> {
+        stale: Option<[u8; 32]>, child_id: &[u8; 32], child: &Loaded, errors: &mut Stderr) -> Result<(), Failure> {
         if child.requests.is_empty() && stale.is_none() { return Ok(()); }
         if child.requests.len() != 1usize { return Err(Failure::Refused("unsupported-requests".to_string())); }
         let parent = load_revision(objects, current, errors)?;
@@ -606,6 +616,25 @@ impl Gate {
             if request != other.requests[0].as_slice() { return Err(Failure::Refused("not-a-replay".to_string())); }
             let base = load_revision(objects, &base_id, errors)?;
             let original = parent.requests[0].as_slice();
+            if self.guarded {
+                let a = self.evidence(&base, original, &parent, errors)?;
+                let b = self.evidence(&base, request, &other, errors)?;
+                let ab = self.evidence(&parent, request, child, errors)?;
+                let ba = match self.evidence(&other, original, child, errors) {
+                    Err(Failure::Refused(answer)) if answer == "request-refused" =>
+                        return Err(Failure::Refused("join-held".to_string())),
+                    result => result?,
+                };
+                let problem = match (a, b, ab, ba) {
+                    (Some(a), Some(b), Some(ab), Some(ba)) => join_guard::compare(&a, &b, &ab, &ba),
+                    _ => Some(join_guard::unavailable()),
+                };
+                if let Some(problem) = problem {
+                    errors.write(problem.report(&base_id, current, &id, child_id, original, request).as_bytes());
+                    return Err(Failure::Refused("join-held".to_string()));
+                }
+                return Ok(());
+            }
             self.replay(&base, original, &parent, "not-a-replay", errors)?;
             self.replay(&base, request, &other, "not-a-replay", errors)?;
             self.replay(&parent, request, child, "not-a-replay", errors)?;
@@ -626,13 +655,19 @@ impl Gate {
 pub fn submit(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus,
     root: Directory, scratch: Directory, view: ReadDirectory, compiler: ForeignCommand,
     sink: NullDevice, entropy: Entropy) {
-    admit(input, output, errors, status, root, Gate { scratch, view, compiler, sink, entropy }, false);
+    admit(input, output, errors, status, root, Gate { scratch, view, compiler, sink, entropy, guarded: false }, false);
 }
 /// `join`: admit a child of the current revision only if two sibling edits commute.
 pub fn join(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus,
     root: Directory, scratch: Directory, view: ReadDirectory, compiler: ForeignCommand,
     sink: NullDevice, entropy: Entropy) {
-    admit(input, output, errors, status, root, Gate { scratch, view, compiler, sink, entropy }, true);
+    admit(input, output, errors, status, root, Gate { scratch, view, compiler, sink, entropy, guarded: false }, true);
+}
+/// join-guarded-v1 uses one immutable ForeignCommand grant for all five runs.
+pub fn join_guarded_v1(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus,
+    root: Directory, scratch: Directory, view: ReadDirectory, compiler: ForeignCommand,
+    sink: NullDevice, entropy: Entropy) {
+    admit(input, output, errors, status, root, Gate { scratch, view, compiler, sink, entropy, guarded: true }, true);
 }
 fn admit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: ExitStatus,
     mut root: Directory, mut gate: Gate, joining: bool) {
@@ -654,6 +689,12 @@ fn admit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: E
             None => return reply(&mut output, "invalid"),
         };
         event[64] = b'\n';
+        if gate.guarded {
+            let mut tagged = b"join-guarded-v1\n"[..].to_vec();
+            if event.len() > EVENT_LIMIT - tagged.len() { return reply(&mut output, "invalid"); }
+            tagged.extend_from_slice(&event);
+            event = tagged;
+        }
         Some(id)
     } else { None };
     // A second handle on the root, for the store opened again after the gate.
@@ -698,7 +739,7 @@ fn admit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: E
     }
     // Step 5 runs without the store lock.
     drop(store);
-    match gate.check_requests(&mut present, &current, previous, stale, &loaded, &mut errors) {
+    match gate.check_requests(&mut present, &current, previous, stale, &reference, &loaded, &mut errors) {
         Ok(()) => {}
         Err(Failure::Refused(answer)) => return reply(&mut output, &answer),
         Err(Failure::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),

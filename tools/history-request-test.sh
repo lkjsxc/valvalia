@@ -56,7 +56,7 @@ entry() {
     case "$name" in
         main) unit=examples/history/main.vva ;;
         put) set -- "$@" --grant tree=env:VELVALIA_HISTORY_TREE --grant requests=env:VELVALIA_HISTORY_REQUESTS ;;
-        submit|join|retry)
+        submit|join|join_guarded_v1|retry)
             tool=$compiler
             if [ "$name" = retry ]; then name=submit; tool=$work/fail; fi
             set -- "$@" --grant scratch=env:VELVALIA_HISTORY_SCRATCH --grant view=env:VELVALIA_HISTORY_SCRATCH \
@@ -70,7 +70,7 @@ entry() {
     esac
 }
 engine=build
-for command in main put submit join retry verify; do entry "$command"; done
+for command in main put submit join join_guarded_v1 retry verify; do entry "$command"; done
 
 fail() { printf 'history-request: %s: %s\n' "$engine" "$*" >&2; cat "$work/err" >&2; exit 1; }
 call() {
@@ -163,6 +163,16 @@ for change in caller constant failing; do
             failing) sed -i 's/^fn adds_one().*/fn adds_one() { assert!(false); }/' "$tree/main.vva" ;;
         esac
     done
+done
+cp -R "$fixture/base" "$work/plus"
+cp -R "$work/caller" "$work/plus-caller"
+for tree in plus plus-caller; do
+    printf '\npub fn plus(value: i64) -> i64 { value + 2i64 }\n' >>"$work/$tree/a.vva"
+done
+cp -R "$fixture/base" "$work/partial"
+cp -R "$work/plus" "$work/plus-partial"
+for tree in partial plus-partial; do
+    printf '\npub fn extra<T>(value: T) -> T { value }\n' >>"$work/$tree/main.vva"
 done
 cp -R "$work/left-caller" "$work/caller-left"
 sed -i '/^pub fn extra()/s/a::norm(/a::normalize(/' "$work/caller-left/main.vva"
@@ -284,11 +294,41 @@ explicit() {
     put "$work/caller" "$requests/caller" "$root"
     caller=$id
     put "$work/left-caller" "$requests/caller" "$current"
+    unchanged join_guarded_v1 "B $tip $id $caller extra" join-held
+    grep -Fq '"reason":"TARGET_CHANGED"' "$work/err" || fail 'missing rebound target'
+    grep -Fq '"owner":"value@extra"' "$work/err" || fail 'wrong owner'
+    if grep -q '^ok .* test' "$work/err"; then fail 'tested a held join'; fi
     call join "B $tip $id $caller extra"
     written 2
     orders caller left-caller
     grep -q '^ok 1 test' "$work/err" || fail 'explicit child tests did not run'
     printf 'ok history-join %s: explicit replacements admit 15 in both orders despite original 6\n' "$engine"
+}
+guarded() {
+    start_history guarded
+    put "$work/plus" "$requests/plus" "$root"
+    current=$id
+    call submit "A $initial $current plus"
+    written 1
+    start=$tip
+    put "$work/partial" "$requests/partial" "$root"
+    partial=$id
+    put "$work/plus-partial" "$requests/partial" "$current"
+    unchanged join_guarded_v1 "B $start $id $partial partial" join-held
+    grep -Fq '"reason":"EVIDENCE_UNAVAILABLE"' "$work/err" || fail 'accepted partial coverage'
+    if grep -q '^ok .* test' "$work/err"; then fail 'tested a partial join'; fi
+    put "$work/caller" "$requests/caller" "$root"
+    sibling=$id
+    put "$work/plus-caller" "$requests/caller" "$current"
+    child=$id
+    call join_guarded_v1 "B $start $child $sibling extra"
+    written 2
+    grep -q '^ok 1 test' "$work/err" || fail 'guarded child tests did not run'
+    unchanged join_guarded_v1 "B $start $child $sibling extra" "recorded 2 $tip"
+    [ ! -s "$work/err" ] || fail 'guarded retry replayed'
+    unchanged join "B $start $child $sibling extra" action-conflict
+    unchanged verify '' 'verified 2'
+    printf 'ok history-guarded %s: disjoint writes, guarded retry and legacy conflict\n' "$engine"
 }
 # Without name reuse the caller can only be added before the rename. Propose
 # that same tree each way. Only a failure in the reverse order is join-held.
@@ -307,11 +347,14 @@ one_order() {
     printf 'ok history-join %s: %s after %s gets %s\n' "$engine" "$2" "$1" "$3"
 }
 suites='join'
-if [ "$launch_errno" = 0 ]; then suites='join explicit rename-first caller-first'; fi
+if [ "$launch_errno" = 0 ]; then suites='join explicit guarded rename-first caller-first'; fi
 for engine in native interpreter; do
-    joins
     if [ "$launch_errno" = 0 ]; then
         explicit
+        guarded
+    fi
+    joins
+    if [ "$launch_errno" = 0 ]; then
         one_order rename caller request-refused 2
         one_order caller rename join-held 3
     fi
