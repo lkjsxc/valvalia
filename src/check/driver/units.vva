@@ -219,11 +219,14 @@ fn input_expectations(bytes: &[u8]) -> Option<Vec<inputs::Expectation>> {
     Some(result)
 }
 
+// Cache reuse and the final revalidation open each pinned input under the same
+// policy as the fresh read, so a structural command's regular-file admission
+// also covers warmed receipts.
 fn current_input(
-    world: &mut World, root: &str, path: &str, secret: &Option<[u8; 32]>, limit: usize,
+    world: &mut World, root: &str, path: &str, secret: &Option<[u8; 32]>, limit: usize, regular: bool,
 ) -> Option<Option<String>> {
     let mut directory = world.directory(root).ok()?;
-    match directory.open(path) {
+    match open_input_as(&mut directory, path, regular) {
         Ok(mut file) => {
             let mut remaining = source::InputBudget::new(limit);
             let bytes = source::read_input(&mut file, path, "input-bytes", &mut remaining).ok()?;
@@ -236,19 +239,19 @@ fn current_input(
 
 fn reusable_inputs(
     world: &mut World, snapshot: &mut inputs_disk::Snapshot, bytes: &[u8],
-    secret: &Option<[u8; 32]>, limit: usize,
+    secret: &Option<[u8; 32]>, limit: usize, regular: bool,
 ) -> bool {
     let Some(expected) = input_expectations(bytes) else { return false; };
     snapshot.matches(&expected, &mut |root: &str, path: &str| -> Option<Option<String>> {
-        current_input(world, root, path, secret, limit)
+        current_input(world, root, path, secret, limit, regular)
     })
 }
 
 fn final_inputs_match(
-    world: &mut World, snapshot: &mut inputs_disk::Snapshot, secret: &Option<[u8; 32]>, limit: usize,
+    world: &mut World, snapshot: &mut inputs_disk::Snapshot, secret: &Option<[u8; 32]>, limit: usize, regular: bool,
 ) -> Result<bool, String> {
     snapshot.verify(&mut |root: &str, path: &str| -> Option<Option<String>> {
-        current_input(world, root, path, secret, limit)
+        current_input(world, root, path, secret, limit, regular)
     }).map_err(|detail: String| problem(&detail))
 }
 fn type_children(value: &ir::Type, pending: &mut Vec<usize>) {
@@ -453,13 +456,16 @@ fn admit(
         None => None,
     };
     let standard = if options.no_library { None } else { Some("$std/lib.vva") };
+    // Structural commands (certificate) admit unit sources, modules and library
+    // files as regular files beneath their roots, like every other input.
+    let regular = options.regular_inputs;
     let mut inputs = Vec::new();
     let mut remaining = source::InputBudget::new(options.input_bytes);
     let (source, files) = crate::units::load(unit, &projections, standard, options.configuration, &mut |path: &str| -> Result<Option<Vec<u8>>, String> {
         let value = if path.starts_with("$std/") {
             match library.as_mut() {
                 Some(directory) => {
-                    let value = read_bounded(directory, &path[5usize..], path, &mut remaining)?;
+                    let value = read_bounded_as(directory, &path[5usize..], path, &mut remaining, regular)?;
                     inputs.push(store::input(options.library_directory.as_ref().unwrap(), &path[5usize..], &value));
                     value
                 }
@@ -467,7 +473,7 @@ fn admit(
             }
         } else {
             if !crate::units::beneath(path) { return Err(problem("unit source read must stay beneath its granted root")); }
-            let value = read_bounded(&mut directory, path, path, &mut remaining)?;
+            let value = read_bounded_as(&mut directory, path, path, &mut remaining, regular)?;
             inputs.push(store::input(root, path, &value));
             value
         };
@@ -735,7 +741,7 @@ fn run_selected(world: &mut World, options: &Options, stats: &mut Stats, memo: &
         if let Some(saved) = &cached {
             let mut record = saved.clone();
             if record.dependencies == expected && record.dependency_sources == source_identity {
-                let matches = reusable_inputs(world, &mut snapshot, &record.inputs, &private_source_digest, options.input_bytes);
+                let matches = reusable_inputs(world, &mut snapshot, &record.inputs, &private_source_digest, options.input_bytes, options.regular_inputs);
                 if matches {
                     if let Some(interface) = interface(memo.store.as_mut().unwrap(), &record) {
                         if let Some(projected) = projection(memo.store.as_mut().unwrap(), &record) {
@@ -781,7 +787,7 @@ fn run_selected(world: &mut World, options: &Options, stats: &mut Stats, memo: &
                 // The old receipt attests only its own input and dependency set.
                 // The kernel compares it with the freshly elaborated candidate.
                 let previous = match &cached {
-                    Some(record) if reusable_inputs(world, &mut snapshot, &record.inputs, &private_source_digest, options.input_bytes) =>
+                    Some(record) if reusable_inputs(world, &mut snapshot, &record.inputs, &private_source_digest, options.input_bytes, options.regular_inputs) =>
                         interface(memo.store.as_mut().unwrap(), record),
                     _ => None,
                 };
@@ -875,7 +881,7 @@ fn run_selected(world: &mut World, options: &Options, stats: &mut Stats, memo: &
     }
     // Publication is bound to one coherent source snapshot. No stored interface
     // can silently stand for a source file changed since its unit was visited.
-    if !final_inputs_match(world, &mut snapshot, &private_source_digest, options.input_bytes)? { return Err(problem("source changed after unit checking; linked output was not published")); }
+    if !final_inputs_match(world, &mut snapshot, &private_source_digest, options.input_bytes, options.regular_inputs)? { return Err(problem("source changed after unit checking; linked output was not published")); }
     stats.count("unit_input_reads", snapshot.reads());
     stats.count("unit_input_reused", snapshot.reused());
     stats.count("unit_input_final", snapshot.required());

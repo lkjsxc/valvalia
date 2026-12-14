@@ -139,6 +139,48 @@ if "$compiler" check-units units.vva --source-dir "$alias" --library-dir "$libra
     echo "alias source spelling accepted" >&2; exit 1
 fi
 grep -Fq 'sources are relative .vva paths without ., .. or empty components' "$work/alias.err" || { cat "$work/alias.err" >&2; exit 1; }
+# Unit sources, their modules and library files are admitted as regular files
+# beneath their roots on both certificate sides, including when a warmed receipt
+# pins identical bytes: a same-content link or a FIFO (which must not block) is
+# refused, while the warmed regular fixture still certifies.
+regular_fixture() {
+    local name=$1
+    rm -rf "$work/$name" "$work/$name-library"
+    cp -R "$work/s-parent" "$work/$name"
+    cp -R "$library" "$work/$name-library"
+    sed -i '1i mod extra;' "$work/$name/core.vva"
+    printf '%s\n' 'pub fn probe() -> i64 { 1i64 }' >"$work/$name/extra.vva"
+    "$compiler" check-units units.vva --source-dir "$work/$name" --library-dir "$work/$name-library" "${store[@]}" >"$work/$name.warm"
+}
+certify_pair() {
+    local current=$1 against=$2
+    timeout 120 "$compiler" certificate units.vva --against units.vva --unit-builds \
+        --source-dir "$work/$current" --library-dir "$work/$current-library" \
+        --against-source-dir "$work/$against" --against-library-dir "$work/$against-library" "${store[@]}"
+}
+regular_fixture u-control
+certify_pair u-control u-control >"$work/u-control.cert"
+grep -Fq 'certificate v1 level=checked-ir' "$work/u-control.cert"
+for hostile in source-link source-fifo module-link module-fifo library-link library-fifo; do
+    regular_fixture "u-$hostile"
+    case $hostile in
+        source-*) leaf=$work/u-$hostile/core.vva ;;
+        module-*) leaf=$work/u-$hostile/extra.vva ;;
+        library-*) leaf=$work/u-$hostile-library/lib.vva ;;
+    esac
+    mv "$leaf" "$leaf.real"
+    case $hostile in
+        *-link) ln -s "$(basename "$leaf").real" "$leaf" ;;
+        *-fifo) mkfifo "$leaf" ;;
+    esac
+    for order in current against; do
+        if [[ $order == current ]]; then pair=("u-$hostile" u-control); else pair=(u-control "u-$hostile"); fi
+        status=0
+        certify_pair "${pair[@]}" >"$work/u-hostile.out" 2>"$work/u-hostile.err" || status=$?
+        if [[ $status == 0 || $status == 124 ]]; then echo "unit $hostile ($order) status $status" >&2; exit 1; fi
+        grep -Fq 'open regular input' "$work/u-hostile.err" || { cat "$work/u-hostile.err" >&2; exit 1; }
+    done
+done
 for variant in s-guard d-guard; do
     parent=${variant:0:1}-parent
     if unit "$variant" "$parent" --policy --limit 0 --format json >"$work/$variant.policy.json" 2>"$work/$variant.policy.err"; then

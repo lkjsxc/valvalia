@@ -622,8 +622,10 @@ that correspondence. Final input leaves are opened with `open_regular`, so a
 symlink, FIFO, socket or directory cannot substitute for a regular source input.
 `edit`, `compare` and `certificate` also read every input this way from the
 start: the SOURCE or raw IR, `--against`, modules and `--library-dir` files on
-both sides resolve their directories beneath the held root and open the leaf
-with `open_regular`, before any data is read. A suffix-shaped directory, a
+both sides, and for `certificate --unit-builds` or `--units` each unit's
+source, modules and library files, including the reads that revalidate a warmed
+receipt and the final source check, resolve their directories beneath the held
+root and open the leaf with `open_regular`, before any data is read. A suffix-shaped directory, a
 final symlink or a FIFO is refused instead of followed or blocked on.
 Ordinary build/query source loading is unchanged by this rule.
 Expected-present reads are bounded by the captured length and require exact EOF.

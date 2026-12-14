@@ -611,16 +611,26 @@ fn read_bounded(directory: &mut Directory, path: &str, label: &str, remaining: &
 // resolve beneath the held root, and open_regular inspects the leaf without
 // following a final symlink and refuses anything but a regular file before any
 // data open, so a FIFO cannot block and a link cannot stand for a source.
+fn open_regular_beneath(directory: &mut Directory, path: &str) -> Result<File, i64> {
+    let (parent, name) = location(path);
+    if parent == "." { return directory.open_regular(&name); }
+    let mut owner = directory.open_directory(&parent)?;
+    owner.open_regular(&name)
+}
+
+// Opens one input leaf under the caller's policy: the structural regular route
+// or the ordinary open. Unit loaders and cache revalidation share it.
+fn open_input_as(directory: &mut Directory, path: &str, regular: bool) -> Result<File, i64> {
+    if regular { open_regular_beneath(directory, path) } else { directory.open(path) }
+}
+
+fn read_bounded_as(directory: &mut Directory, path: &str, label: &str, remaining: &mut source::InputBudget, regular: bool) -> Result<Option<Vec<u8>>, String> {
+    if regular { read_bounded_regular(directory, path, label, remaining) } else { read_bounded(directory, path, label, remaining) }
+}
+
 fn read_bounded_regular(directory: &mut Directory, path: &str, label: &str, remaining: &mut source::InputBudget) -> Result<Option<Vec<u8>>, String> {
     remaining.check(label, "input-bytes")?;
-    let (parent, name) = location(path);
-    let opened = if parent == "." { directory.open_regular(&name) } else {
-        match directory.open_directory(&parent) {
-            Ok(mut owner) => owner.open_regular(&name),
-            Err(errno) => Err(errno),
-        }
-    };
-    let mut file = match opened {
+    let mut file = match open_regular_beneath(directory, path) {
         Ok(file) => file,
         Err(2) | Err(20) => return Ok(None),
         Err(errno) => return Err(io(label, "open regular input", errno)),
@@ -2553,7 +2563,7 @@ struct Memo {
 }
 impl Memo {
     fn read_input(&self, directory: &mut Directory, path: &str, label: &str, remaining: &mut source::InputBudget) -> Result<Option<Vec<u8>>, String> {
-        if self.regular_inputs { read_bounded_regular(directory, path, label, remaining) } else { read_bounded(directory, path, label, remaining) }
+        read_bounded_as(directory, path, label, remaining, self.regular_inputs)
     }
     fn protect_source(&self, bytes: &[u8]) -> Result<(), String> {
         if let Some(digest) = &self.private_source_digest {
