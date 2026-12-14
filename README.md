@@ -230,6 +230,15 @@ IR, and verifies compiler reproduction. Semantic tests, the runner, generators,
 mutator, reducer, and process tests are velvalia programs. The interpreter shares
 no checker or backend implementation.
 
+Pushes to `work/**` and pull requests into `main` also get
+[advisory feedback](.github/workflows/development-feedback.yml). The
+[selector](tools/ci-change-scope.py) checks the tested commit and branch
+history before linting selected benchmark pages or testing a small edit to
+one interpreter file or the World test. Some benchmarks hash their Markdown
+protocols, so only reviewed pages qualify for lint. Every push and PR still
+runs the full gate and host checks. Exercise the routing locally with
+`python3 tools/ci-change-scope-test.py`.
+
 Rust is an optional witness under `witness/`; the repository root is not a Cargo
 package. `bash witness/check.sh` compares compiler bytes and marked source cases
 using Rust, with a native coordinator. Its real-program comparison uses Node,

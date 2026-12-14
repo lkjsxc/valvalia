@@ -2,11 +2,6 @@ name: witness
 # Run the optional Rust comparison independently of release admission.
 on:
   push:
-    branches:
-      - '**'
-      # This opt-in development route runs the required fallback when needed.
-      - '!work/docs/**'
-    tags: ['**']
   pull_request:
 permissions:
   contents: read
