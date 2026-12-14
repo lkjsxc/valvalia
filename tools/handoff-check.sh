@@ -12,6 +12,11 @@ baseline=
 }
 jobs=${VELVALIA_GATE_JOBS:-4}
 [[ $jobs =~ ^[2-4]$ ]] || { printf 'VELVALIA_GATE_JOBS must be between two and four\n' >&2; exit 2; }
+watchdog_scale=${VELVALIA_GATE_WATCHDOG_SCALE:-1}
+if [[ ! "$watchdog_scale" =~ ^[1-9][0-9]?$ ]]; then
+    echo 'VELVALIA_GATE_WATCHDOG_SCALE must be an integer from 1 to 99' >&2
+    exit 1
+fi
 cd "$(dirname "$0")/.."
 mkdir -p target
 umask 077
@@ -140,6 +145,15 @@ launch() {
     if [[ $1 == --watchdog ]]; then
         watchdog=$2
         shift 2
+    fi
+    # Scale both the outer watchdog and any shorter timeout prefixed to
+    # the suite. Leave the kill grace and the suite's own arguments alone.
+    local whole_seconds='^([1-9][0-9]*)s$'
+    if [[ $watchdog =~ $whole_seconds ]]; then
+        watchdog="$((BASH_REMATCH[1] * watchdog_scale))s"
+    fi
+    if [[ $1 == timeout && ${2-} == --kill-after=* && ${3-} =~ $whole_seconds ]]; then
+        set -- "$1" "$2" "$((BASH_REMATCH[1] * watchdog_scale))s" "${@:4}"
     fi
     while ((active + weight > jobs)); do wait_finished; done
     local begin pid

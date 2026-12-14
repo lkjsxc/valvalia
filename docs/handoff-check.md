@@ -38,6 +38,13 @@ the parser, cache, edit and unit controls after a configuration matrix. The
 combined specification-contracts suite starts first and gets sixty minutes so
 its source, IR, unit and proof checks can run alongside other suites.
 
+On slower hosts, set `VELVALIA_GATE_WATCHDOG_SCALE` to an integer from 1 to 99
+(default 1), as in `tools/check.sh`. It multiplies both the outer budgets and
+shorter suite limits. For example, a scale of 4 gives trait-authority 40 minutes
+inside an 80-minute outer watchdog. The ten-second kill grace and test programs'
+own limits stay fixed. Run `bash tools/handoff-watchdog-test.sh` to check the
+budgets and failure reporting with synthetic commands.
+
 | Suite | Coverage |
 | --- | --- |
 | semantic-query | Qualified lookup, aliases, exact identities and spans, grouped and mid-path self imports, reexports and semantic queries. |
