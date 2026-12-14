@@ -183,6 +183,8 @@ fn rust_bindings(input: &Path, text: String) -> String {
         }
     }
     if input.ends_with("src/check/driver/structure.vva") {
+        out = out.replace("\nmod join_evidence;\n",
+            "\n#[path = \"structure/join_evidence.rs\"]\nmod join_evidence;\n");
         out = out.replace("use super::{Options, Stats, Memo};",
             "use super::{Options, Stats, Memo};\nuse crate::host::World;");
         out = out.replace("use super::Options;", "use super::Options;\n    use crate::host::World;");
