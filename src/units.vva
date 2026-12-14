@@ -31,9 +31,12 @@ fn identifier(value: &str) -> bool {
     }
     true
 }
+// One spelling per file: `.`, `..` and empty components are refused, so equal
+// strings are the only equal relative paths and duplicate checks on spellings
+// cannot be bypassed by an alias such as `./shared.vva` or `dir//shared.vva`.
 pub fn beneath(path: &str) -> bool {
     if path.is_empty() || path.starts_with('/') || path.as_bytes().contains(&0u8) { return false; }
-    for component in path.split('/') { if component == ".." || component.is_empty() { return false; } }
+    for component in path.split('/') { if component == ".." || component == "." || component.is_empty() { return false; } }
     true
 }
 fn literal(program: &ast::Program, expression: usize) -> Option<String> {
@@ -100,7 +103,7 @@ pub fn parse(text: &str) -> Result<Plan, String> {
         let at = value.find('=').ok_or_else(|| error("each UNITS entry is name=relative/source.vva"))?;
         let name = value[..at].to_string();
         let path = value[at + 1usize..].to_string();
-        if !identifier(&name) || !beneath(&path) || !path.ends_with(".vva") { return Err(error("unit names are identifiers and sources are relative .vva paths without ..")); }
+        if !identifier(&name) || !beneath(&path) || !path.ends_with(".vva") { return Err(error("unit names are identifiers and sources are relative .vva paths without ., .. or empty components")); }
         if defined.contains_key(&name) || !paths.insert(path.clone()) { return Err(error("duplicate unit name or source")); }
         defined.insert(name.clone(), Definition { name, source: path, dependencies: Vec::new() });
     }

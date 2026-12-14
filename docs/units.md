@@ -24,7 +24,15 @@ lifetimes and visibility within the root crate are accepted. Attributes and
 configuration. Computed constants, macros and other declarations are refused.
 
 Unit names are identifiers; sources are relative `.vva` paths beneath
-`--source-dir`, without `..`. Dependencies must form a DAG. Mutually
+`--source-dir`, without `.`, `..` or empty components, so each file has one
+spelling and `alpha=shared.vva` with `beta=./shared.vva` is refused rather than
+counted as two sources. The manifest path follows the same rule, after
+`certificate` scopes a `.vva` manifest like any SOURCE (so there
+`./units.vva` names `units.vva`, while `./UNITS` is refused). It is opened
+beneath the granted `--source-dir`: intermediate directories resolve beneath
+that root and the manifest itself must be a regular file, not a symlink, FIFO
+or directory, checked before any data is read. Both certificate sides and the
+final rehash use this route. Dependencies must form a DAG. Mutually
 dependent modules belong to the same unit. The compiler repeatedly selects the
 lexically smallest ready unit, including units made ready by the preceding
 selection. It constructs the complete schedule and refuses cycles before

@@ -28,6 +28,7 @@ if grep -Fq 'program.vvair|directory>' "$fixture/global-help"; then exit 1; fi
 # Use the first complete JSON request printed by the binary, without a test copy.
 awk '/^{/ {copy=1} copy {print} copy && /^}/ {exit}' "$fixture/edit-help" > "$fixture/request"
 test -s "$fixture/request"
+cp "$fixture/request" "$fixture/request.printed"
 mkdir "$fixture/source" "$fixture/store"
 head -c 32 /dev/urandom > "$fixture/key"
 chmod 600 "$fixture/key"
@@ -76,6 +77,37 @@ for topic in edit compare certificate; do
     if "$compiler" "$topic" "$fixture/source" --no-library --no-store "${selector[@]}" > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
     grep -Fq "E_USAGE $topic takes a .vva or .vvair SOURCE; for a program directory pass its SOURCE file with --source-dir DIRECTORY" "$fixture/error"
 done
+# Inputs on both sides are admitted as regular files beneath their root before any
+# read: a suffix-shaped directory, a final symlink, a FIFO and a link out of the
+# root are refused (a FIFO must not block), while a regular SOURCE still compares.
+mkdir "$fixture/source/dir.vva" "$fixture/outside"
+cp "$fixture/source/main.vva" "$fixture/outside/main.vva"
+ln -s main.vva "$fixture/source/link.vva"
+ln -s ../outside "$fixture/source/out"
+mkfifo "$fixture/source/pipe.vva"
+hostile=(dir.vva link.vva pipe.vva out/main.vva)
+side=(--no-library --no-store)
+timeout 120 "$compiler" compare main.vva --source-dir "$fixture/source" --against main.vva --against-source-dir "$fixture/source" "${side[@]}" > "$fixture/out"
+for input in "${hostile[@]}"; do
+    for topic in compare certificate; do
+        for order in primary against; do
+            if [[ $order == primary ]]; then pair=("$input" --against main.vva); else pair=(main.vva --against "$input"); fi
+            status=0
+            timeout 120 "$compiler" "$topic" "${pair[@]}" --source-dir "$fixture/source" --against-source-dir "$fixture/source" "${side[@]}" > "$fixture/out" 2> "$fixture/error" || status=$?
+            [[ $status != 0 && $status != 124 ]] || { printf '%s\n' "$topic $order $input: status $status" >&2; exit 1; }
+            grep -Fq 'open regular input' "$fixture/error" || { cat "$fixture/error" >&2; exit 1; }
+        done
+    done
+    cp "$fixture/source/main.vva" "$fixture/before"
+    status=0
+    timeout 120 "$compiler" edit "$input" --source-dir "$fixture/source" "${side[@]}" --store-key "$fixture/key" --request "$fixture/request.printed" > "$fixture/out" 2> "$fixture/error" || status=$?
+    [[ $status != 0 && $status != 124 ]] || { printf '%s\n' "edit $input: status $status" >&2; exit 1; }
+    grep -Fq 'open regular input' "$fixture/error" || { cat "$fixture/error" >&2; exit 1; }
+    cmp "$fixture/before" "$fixture/source/main.vva"
+    cmp "$fixture/before" "$fixture/outside/main.vva"
+done
+rm "$fixture/source/pipe.vva" "$fixture/source/link.vva" "$fixture/source/out"
+rmdir "$fixture/source/dir.vva"
 if "$compiler" edit renamed.rs --source-dir "$fixture/source" --no-library --no-store --request "$fixture/request" > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
 grep -q 'renamed.rs: E_SOURCE_EXTENSION' "$fixture/error"
 if "$compiler" query "${common[@]}" --kind text --id missing > "$fixture/out" 2> "$fixture/error"; then exit 1; fi

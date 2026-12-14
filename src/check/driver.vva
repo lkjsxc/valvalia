@@ -31,6 +31,9 @@ struct Options {
     profile_limit_explicit: bool,
     profile_bytes_explicit: bool,
     index: bool,
+    // compare, certificate and edit admit each input as a regular file beneath
+    // its root (no final symlink, no FIFO/device/directory) before reading.
+    regular_inputs: bool,
     query: crate::semantic_query::Options,
     roundtrip: bool,
     also_default: bool,
@@ -116,6 +119,7 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
         profile_limit_explicit: false,
         profile_bytes_explicit: false,
         index: false,
+        regular_inputs: false,
         query: crate::semantic_query::Options::new(),
         roundtrip: false,
         also_default: false,
@@ -603,6 +607,35 @@ fn read_bounded(directory: &mut Directory, path: &str, label: &str, remaining: &
     Ok(Some(source::read_input(&mut file, label, "input-bytes", remaining)?))
 }
 
+// Structural commands read inputs through this route: descendant directories
+// resolve beneath the held root, and open_regular inspects the leaf without
+// following a final symlink and refuses anything but a regular file before any
+// data open, so a FIFO cannot block and a link cannot stand for a source.
+fn read_bounded_regular(directory: &mut Directory, path: &str, label: &str, remaining: &mut source::InputBudget) -> Result<Option<Vec<u8>>, String> {
+    remaining.check(label, "input-bytes")?;
+    let (parent, name) = location(path);
+    let opened = if parent == "." { directory.open_regular(&name) } else {
+        match directory.open_directory(&parent) {
+            Ok(mut owner) => owner.open_regular(&name),
+            Err(errno) => Err(errno),
+        }
+    };
+    let mut file = match opened {
+        Ok(file) => file,
+        Err(2) | Err(20) => return Ok(None),
+        Err(errno) => return Err(io(label, "open regular input", errno)),
+    };
+    Ok(Some(source::read_input(&mut file, label, "input-bytes", remaining)?))
+}
+
+fn read_path_bounded_as(world: &mut World, path: &str, limit: usize, regular: bool) -> Result<Vec<u8>, String> {
+    if !regular { return read_path_bounded(world, path, limit); }
+    let (parent, name) = location(path);
+    let mut directory = world.directory(&parent).map_err(|errno: i64| io(&parent, "open directory", errno))?;
+    let mut remaining = source::InputBudget::new(limit);
+    read_bounded_regular(&mut directory, &name, path, &mut remaining)?.ok_or_else(|| io(path, "open", 2))
+}
+
 fn read_path_bounded(world: &mut World, path: &str, limit: usize) -> Result<Vec<u8>, String> {
     let (parent, name) = location(path);
     let mut directory = world.directory(&parent).map_err(|errno: i64| io(&parent, "open directory", errno))?;
@@ -922,7 +955,7 @@ fn read_explicit_ir(world: &mut World, options: &Options, memo: &mut Memo) -> Re
     let mut directory = world.directory(root).map_err(|errno: i64| io(root, "open directory", errno))?;
     let mut remaining = source::InputBudget::new(options.input_bytes);
     let label = diagnostic_source_path(&options.path, options);
-    read_bounded(&mut directory, &options.path, &label, &mut remaining)?.ok_or_else(|| io(&label, "open", 2))
+    memo.read_input(&mut directory, &options.path, &label, &mut remaining)?.ok_or_else(|| io(&label, "open", 2))
 }
 
 fn raw_unit_input(bytes: Vec<u8>, path: &str, memo: &Memo) -> Result<(ir::Program, String), String> {
@@ -2489,6 +2522,7 @@ struct Memo {
     store: Option<store::Store>,
     private_source_digest: Option<[u8; 32]>,
     capture_catalog: bool,
+    regular_inputs: bool,
     catalog_items_only: bool,
     catalog: Option<crate::semantic::Catalog>,
     native_sizes: BTreeMap<String, usize>,
@@ -2518,6 +2552,9 @@ struct Memo {
     embedded_sources: Vec<String>,
 }
 impl Memo {
+    fn read_input(&self, directory: &mut Directory, path: &str, label: &str, remaining: &mut source::InputBudget) -> Result<Option<Vec<u8>>, String> {
+        if self.regular_inputs { read_bounded_regular(directory, path, label, remaining) } else { read_bounded(directory, path, label, remaining) }
+    }
     fn protect_source(&self, bytes: &[u8]) -> Result<(), String> {
         if let Some(digest) = &self.private_source_digest {
             if bytes.len() == 32usize && sha256::digest(bytes) == *digest {
@@ -2535,7 +2572,7 @@ impl Memo {
             store,
             private_source_digest: None,
             input_limit: options.input_bytes,
-            capture_catalog: options.index, catalog_items_only: false, catalog: None, native_sizes: BTreeMap::new(),
+            capture_catalog: options.index, regular_inputs: options.regular_inputs, catalog_items_only: false, catalog: None, native_sizes: BTreeMap::new(),
             embedded_sources: Vec::new(),
             inputs: Vec::new(), source_inputs: Vec::new(), input_snapshot: BTreeMap::new(), front_reused: 0, front_definitions: 0, front_functions: 0, valid_inputs: true, runtime_input: None,
             check_attempts: 0, checked_reused: 0, checked_rechecked: 0, checked_local_reused: 0, emitted_reused: 0, test_reused: 0, test_rerun: 0, test_shared_front: 0, build_reused: 0,
@@ -2579,7 +2616,7 @@ impl Memo {
         let result = if track_store || self.capture_catalog {
             self.pin_input(directory, root, path, remaining, stats)
         } else {
-            read_bounded(directory, path, path, remaining)
+            self.read_input(directory, path, path, remaining)
         };
         if result.is_err() { self.valid_inputs = false; }
         result
@@ -2592,7 +2629,7 @@ impl Memo {
             self.inputs.push(store::Input { directory: root.to_string(), path: path.to_string(), digest: digest.clone() });
             return Ok(bytes.clone());
         }
-        let bytes = read_bounded(directory, path, path, remaining)?;
+        let bytes = self.read_input(directory, path, path, remaining)?;
         stats.mark("source_read")?;
         let input = store::input(root, path, &bytes);
         stats.mark("key_hash")?;
@@ -2603,7 +2640,7 @@ impl Memo {
     // Pin raw IR and explicit runtime bytes just like source-loader reads.
     // Later artifact-cache validation must not reopen a different generation.
     fn read_path(&mut self, world: &mut World, path: &str) -> Result<Vec<u8>, String> {
-        if self.store.is_none() && !self.capture_catalog { return read_path_bounded(world, path, self.input_limit); }
+        if self.store.is_none() && !self.capture_catalog { return read_path_bounded_as(world, path, self.input_limit, self.regular_inputs); }
         let (parent, name) = location(path);
         let key = (parent.clone(), name.clone());
         if let Some((bytes, _)) = self.input_snapshot.get(&key) {
@@ -2612,7 +2649,7 @@ impl Memo {
                 None => Err(io(path, "read", 2)),
             };
         }
-        let bytes = read_path_bounded(world, path, self.input_limit)?;
+        let bytes = read_path_bounded_as(world, path, self.input_limit, self.regular_inputs)?;
         let input = store::input(&parent, &name, &Some(bytes.clone()));
         self.input_snapshot.insert(key, (Some(bytes.clone()), input.digest));
         Ok(bytes)
@@ -2635,7 +2672,7 @@ impl Memo {
             } else {
                 let _ = stats.mark("key_hash");
                 let mut directory = match world.directory(&root) { Ok(directory) => directory, Err(_) => return false };
-                let bytes = match read_bounded(&mut directory, &path, &path, &mut remaining) {
+                let bytes = match self.read_input(&mut directory, &path, &path, &mut remaining) {
                     Ok(bytes) => bytes, Err(_) => return false,
                 };
                 let _ = stats.mark("source_read");

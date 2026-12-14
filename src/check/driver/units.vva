@@ -677,7 +677,7 @@ fn run_selected(world: &mut World, options: &Options, stats: &mut Stats, memo: &
     let root = options.source_directory.as_ref().map_or(".", |value| value.as_str()).to_string();
     if !crate::units::beneath(&options.path) { return Err(problem("unit manifest must be a relative path beneath --source-dir")); }
     let manifest_path = if root == "." { options.path.clone() } else { format!("{root}/{}", options.path) };
-    let manifest = open_manifest(world, &manifest_path)?;
+    let manifest = open_manifest(world, &root, &options.path, &manifest_path)?;
     let plan_file = scratch_file(world, options, "plan")?;
     let mut plan = crate::units::plan_disk::Plan::open(manifest, plan_file, &manifest_path, &private_source_digest, options.manifest_bytes)?;
     let manifest_fingerprint = plan.fingerprint();
@@ -884,7 +884,7 @@ fn run_selected(world: &mut World, options: &Options, stats: &mut Stats, memo: &
     snapshot.finish().map_err(|detail: String| problem(&detail))?;
     records.finish()?;
     plan.finish()?;
-    let manifest = open_manifest(world, &manifest_path)?;
+    let manifest = open_manifest(world, &root, &options.path, &manifest_path)?;
     if crate::units::plan_disk::fingerprint(manifest, &manifest_path, &private_source_digest, options.manifest_bytes)? != manifest_fingerprint {
         return Err(problem("unit manifest changed during checking"));
     }
@@ -927,9 +927,19 @@ mod retained;
 
 use retained::Records;
 
-fn open_manifest(world: &mut World, path: &str) -> Result<File, String> {
-    let (parent, name) = location(path);
-    let mut directory = world.directory(&parent)
-        .map_err(|errno: i64| io(&parent, "open directory", errno))?;
-    directory.open(&name).map_err(|errno: i64| io(path, "open", errno))
+// The manifest is read beneath the granted --source-dir ROOT, never through a
+// fresh grant on its own parent: descendant directories resolve beneath ROOT
+// and the leaf must be a regular file that is not a symlink, checked before any
+// data open (so a FIFO cannot block). Both certificate sides and the final
+// fingerprint use this one route.
+fn open_manifest(world: &mut World, root: &str, relative: &str, label: &str) -> Result<File, String> {
+    let mut directory = world.directory(root)
+        .map_err(|errno: i64| io(root, "open unit source root", errno))?;
+    let (parent, name) = location(relative);
+    if parent == "." {
+        return directory.open_regular(&name).map_err(|errno: i64| io(label, "open regular manifest", errno));
+    }
+    let mut owner = directory.open_directory(&parent)
+        .map_err(|errno: i64| io(label, "open manifest directory beneath source root", errno))?;
+    owner.open_regular(&name).map_err(|errno: i64| io(label, "open regular manifest", errno))
 }

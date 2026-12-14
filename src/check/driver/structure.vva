@@ -65,6 +65,11 @@ fn parse(values: &[String]) -> Result<Request, String> {
     if against_source.is_some() && against.is_empty() {
         return Err("E_USAGE --against-source-dir requires --against SOURCE".to_string());
     }
+    // The parent side gets the same scoped spelling as the primary SOURCE, so
+    // `./main.vva` names one file on either side of a comparison.
+    if against_source.is_some() && (against.ends_with(".vva") || against.ends_with(".vvair")) {
+        against = super::scoped_input(&against)?;
+    }
     if values[0usize] != "certificate" && (format != "human" || !units.is_empty() || !against_units.is_empty()) {
         return Err("E_USAGE --format/--units/--against-units require certificate".to_string());
     }
@@ -493,7 +498,11 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     Ok(0u8)
 }
 pub(super) fn run(world: &mut World, values: &[String]) -> Result<u8, String> {
-    let request = parse(values)?;
+    let mut request = parse(values)?;
+    // Every input these commands compile, on both sides of a comparison, is
+    // admitted as a regular file beneath its root before any byte is read. The
+    // suffix test below only chooses the usage message.
+    request.options.regular_inputs = true;
     // A program directory's review covers its CASES, which a transaction does
     // not recheck, so these commands name the SOURCE file and its root instead.
     // certificate --unit-builds names a unit manifest, which the unit reader

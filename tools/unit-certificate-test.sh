@@ -90,6 +90,55 @@ for name in UNITS units.manifest; do
         "${store[@]}" >"$work/manifest-name.human"
     diff -u "$work/s-body.human" "$work/manifest-name.human"
 done
+# The manifest is opened beneath the granted root on both sides and in the final
+# rehash: a directory link or leaf link out of the root, a FIFO, a directory and
+# lexical escapes are refused before any manifest byte is read (a FIFO must not
+# block), and a source alias spelling cannot pass the duplicate-source check.
+hostile=$work/hostile
+rm -rf "$hostile" "$work/outside"
+cp -R "$work/s-parent" "$hostile"
+cp -R "$work/s-parent" "$work/outside"
+mv "$work/outside/units.vva" "$work/outside/UNITS"
+ln -s ../outside "$hostile/link"
+ln -s ../outside/UNITS "$hostile/LEAF"
+mkfifo "$hostile/PIPE"
+mkdir "$hostile/DIR"
+expect_manifest_refusal() {
+    local manifest=$1 pattern=$2 order status
+    for order in current against; do
+        if [[ $order == current ]]; then pair=("$manifest" --against units.vva); else pair=(units.vva --against "$manifest"); fi
+        status=0
+        timeout 120 "$compiler" certificate "${pair[@]}" --unit-builds --source-dir "$hostile" --against-source-dir "$hostile" \
+            --library-dir "$library" --against-library-dir "$library" "${store[@]}" >"$work/hostile.out" 2>"$work/hostile.err" || status=$?
+        if [[ $status == 0 || $status == 124 ]]; then echo "manifest $manifest ($order) status $status" >&2; exit 1; fi
+        grep -Fq "$pattern" "$work/hostile.err" || { cat "$work/hostile.err" >&2; exit 1; }
+    done
+    status=0
+    timeout 120 "$compiler" check-units "$manifest" --source-dir "$hostile" --library-dir "$library" "${store[@]}" >"$work/hostile.out" 2>"$work/hostile.err" || status=$?
+    if [[ $status == 0 || $status == 124 ]]; then echo "check-units $manifest status $status" >&2; exit 1; fi
+    grep -Fq "$pattern" "$work/hostile.err" || { cat "$work/hostile.err" >&2; exit 1; }
+}
+"$compiler" check-units units.vva --source-dir "$hostile" --library-dir "$library" "${store[@]}" >"$work/hostile.control"
+expect_manifest_refusal link/UNITS 'open manifest directory beneath source root'
+expect_manifest_refusal LEAF 'open regular manifest'
+expect_manifest_refusal PIPE 'open regular manifest'
+expect_manifest_refusal DIR 'open regular manifest'
+# A suffix-shaped SOURCE is scoped like any input (./units.vva names units.vva);
+# a manifest name keeps its spelling, so a ., .. or empty component is refused.
+for escape in ../outside/UNITS ./UNITS "$work/outside/UNITS" link//UNITS link/../UNITS; do
+    expect_manifest_refusal "$escape" 'unit manifest must be a relative path beneath --source-dir'
+done
+alias=$work/alias
+rm -rf "$alias"
+cp -R "$work/s-parent" "$alias"
+first=$(sed -n 's/.*"\([a-z_]*\)=\([a-z_]*\.vva\)".*/\1=\2/p' "$alias/units.vva" | head -n 1)
+source_file=${first#*=}
+sed -i "s|\"$first\"|\"$first\", \"alias_unit=./$source_file\"|" "$alias/units.vva"
+grep -Fq "alias_unit=./$source_file" "$alias/units.vva"
+if "$compiler" check-units units.vva --source-dir "$alias" --library-dir "$library" "${store[@]}" >"$work/alias.out" 2>"$work/alias.err"; then
+    echo "alias source spelling accepted" >&2; exit 1
+fi
+grep -Fq 'sources are relative .vva paths without ., .. or empty components' "$work/alias.err" || { cat "$work/alias.err" >&2; exit 1; }
 for variant in s-guard d-guard; do
     parent=${variant:0:1}-parent
     if unit "$variant" "$parent" --policy --limit 0 --format json >"$work/$variant.policy.json" 2>"$work/$variant.policy.err"; then

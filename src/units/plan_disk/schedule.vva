@@ -92,7 +92,7 @@ fn definitions(data: &mut records::Store, count: usize) -> Result<(), String> {
         let at = value.find('=').ok_or_else(|| issue("each UNITS entry is name=relative/source.vva"))?;
         let name = value[..at].to_string(); let source = value[at + 1usize..].to_string();
         if !identifier(&name) || !beneath(&source) || !source.ends_with(".vva") {
-            return Err(issue("unit names are identifiers and sources are relative .vva paths without .."));
+            return Err(issue("unit names are identifiers and sources are relative .vva paths without ., .. or empty components"));
         }
         if contains(data, &named("D", &name))? || contains(data, &named("P", &source))? {
             return Err(issue("duplicate unit name or source"));

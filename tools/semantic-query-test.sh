@@ -451,6 +451,12 @@ pub mod scope {
         pub fn item_boundary(SOURCE: i64) -> i64 { const N: i64 = super::SOURCE; N + SOURCE }
     }
     pub fn latent_capture(source: i64) -> i64 { const CAPTURED: i64 = source; CAPTURED }
+    pub fn rebinding() -> i64 { let term = 1i64; let term = term + 1i64; term }
+    pub fn outer_initializer() -> i64 { let term = 1i64; { let term = term + 1i64; term } }
+    pub fn for_pattern() -> i64 { let mut total = 0i64; for term in 0i64..2i64 { total = total + term; } total }
+    pub fn destructure() -> i64 { let (term, other) = (1i64, 2i64); term + other }
+    pub fn match_arm(value: i64) -> i64 { match value { term => term } }
+    pub fn closure_param() -> i64 { let term = 1i64; (|term: i64| -> i64 { term })(term) }
 }
 SOURCE
 untyped_common=(main.vva --source-dir "$fixture/untyped" --library-dir "$fixture/untyped-library" --store "$fixture/untyped-store" --store-key "$fixture/key")
@@ -497,6 +503,55 @@ printf '{"version":1,"operations":[{"op":"rename","id":"%s","name":"step"}]}\n' 
     --request "$fixture/local-rename.json" > "$fixture/local-rename.out" 2>&1 || { cat "$fixture/local-rename.out" >&2; fail 'nested library binding rename'; }
 grep -q '^transaction sites=2 files=1 identities=2' "$fixture/local-rename.out" || fail 'nested rename site count'
 sed 's/let first = 1i64; i = i + first;/let step = 1i64; i = i + step;/' "$fixture/local-rename-before.vva" | cmp - "$fixture/local-rename/lib/lib.vva" || fail 'nested rename touched another name'
+# Rebinding, an outer binding used by an initializer, and destructuring/match/closure
+# patterns leave every `term` use an unproved lexical name in the untyped fallback.
+for owner in rebinding outer_initializer destructure match_arm closure_param; do
+    untyped_query references "std::scope::$owner" > "$fixture/untyped-$owner"
+    if grep -Eq 'binding:term:[0-9]+".*kind=local-value' "$fixture/untyped-$owner"; then fail "$owner proved an ambiguous term"; fi
+    grep -Eq 'kind=lexical-name.*claim=partial' "$fixture/untyped-$owner" || fail "$owner left no unproved lexical use"
+done
+# A for loop's sole simple binding is proved at its one body use, and nothing else.
+untyped_query references std::scope::for_pattern > "$fixture/untyped-for_pattern"
+[[ $(grep -Ec 'binding:term:[0-9]+".*kind=local-value' "$fixture/untyped-for_pattern") == 1 ]] || fail 'for binding use count'
+for_use=$(sed -n 's/.*binding:term:[0-9]*".*start=\([0-9]*\) end=\([0-9]*\) kind=local-value.*/\1 \2/p' "$fixture/untyped-for_pattern")
+for_source=$(LC_ALL=C; cat "$fixture/untyped-library/lib.vva")
+[[ $(LC_ALL=C; printf '%s' "${for_source:$(( ${for_use% *} - 8 )):$(( ${for_use#* } - ${for_use% *} + 8 ))}") == 'total + term' ]] || fail 'for binding use span'
+[[ $(grep -o 'total + term; }' "$fixture/untyped-library/lib.vva" | wc -l) == 1 ]] || fail 'for fixture shape'
+# Renaming a proved local onto a name its block still uses would capture that use. The
+# edit is refused with no write, in a plain and in an uninstantiated generic owner,
+# while a fresh name in the generic owner is accepted.
+mkdir -p "$fixture/capture/lib" "$fixture/capture-store"
+cp "$fixture/untyped/main.vva" "$fixture/capture/main.vva"
+cat > "$fixture/capture/lib/lib.vva" <<'SOURCE'
+pub mod scope {
+    pub const SOURCE: i64 = 9i64;
+    pub fn capture() -> i64 { { let first = 1i64; first + SOURCE } }
+    pub fn generic_capture<T>(value: T) -> i64 { { let first = 1i64; first + SOURCE } }
+}
+SOURCE
+capture_common=(main.vva --source-dir "$fixture/capture" --library-dir "$fixture/capture/lib" --store "$fixture/capture-store" --store-key "$fixture/key")
+"$compiler" build "${capture_common[@]}" --index -o "$fixture/capture-image" > "$fixture/capture-build.log" 2>&1 || { cat "$fixture/capture-build.log" >&2; fail 'capture fixture build'; }
+capture_snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/capture-build.log")
+[[ ${#capture_snapshot} == 64 ]] || fail 'capture fixture snapshot'
+cp "$fixture/capture/lib/lib.vva" "$fixture/capture-before.vva"
+for owner in capture generic_capture; do
+    "$compiler" query "${capture_common[@]}" --snapshot "$capture_snapshot" --kind references --id "std::scope::$owner" --limit 80 > "$fixture/capture-$owner"
+    identity=$(sed -n "s/^\"\(value@std::scope::$owner::body:[^\"]*::binding:first:0\)\".*kind=local-value.*/\1/p" "$fixture/capture-$owner" | sort -u)
+    [[ -n "$identity" ]] || { cat "$fixture/capture-$owner" >&2; fail "$owner binding identity missing"; }
+    printf '{"version":1,"operations":[{"op":"rename","id":"%s","name":"SOURCE"}]}\n' "$identity" > "$fixture/capture-$owner.json"
+    if "$compiler" edit main.vva --source-dir "$fixture/capture" --library-dir "$fixture/capture/lib" --no-store --store-key "$fixture/key" \
+        --request "$fixture/capture-$owner.json" > "$fixture/capture-$owner.out" 2>&1; then
+        cat "$fixture/capture-$owner.out" >&2; fail "$owner capturing rename was accepted"
+    fi
+    grep -q 'E_EDIT_CAPTURE' "$fixture/capture-$owner.out" || { cat "$fixture/capture-$owner.out" >&2; fail "$owner capturing rename refused for another reason"; }
+    cmp "$fixture/capture-before.vva" "$fixture/capture/lib/lib.vva" || fail "$owner capturing rename wrote source"
+done
+printf '{"version":1,"operations":[{"op":"rename","id":"%s","name":"step"}]}\n' "$identity" > "$fixture/capture-fresh.json"
+"$compiler" edit main.vva --source-dir "$fixture/capture" --library-dir "$fixture/capture/lib" --no-store --store-key "$fixture/key" \
+    --request "$fixture/capture-fresh.json" > "$fixture/capture-fresh.out" 2>&1 || { cat "$fixture/capture-fresh.out" >&2; fail 'generic owner fresh rename'; }
+sed 's/{ { let first = 1i64; first + SOURCE } }$/{ { let step = 1i64; step + SOURCE } }/' "$fixture/capture-before.vva" > "$fixture/capture-expected.vva"
+sed -i '0,/{ { let step = 1i64; step + SOURCE } }$/s//{ { let first = 1i64; first + SOURCE } }/' "$fixture/capture-expected.vva"
+cmp "$fixture/capture-expected.vva" "$fixture/capture/lib/lib.vva" || fail 'generic fresh rename touched another site'
 # A user item may share that library local's name: renaming it needs no decision there.
 cat > "$fixture/untyped/rename.vva" <<'SOURCE'
 mod a { pub fn first(value: i64) -> i64 { value + 1i64 } }
