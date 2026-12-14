@@ -1,4 +1,5 @@
 #!/bin/sh
+# Check the direct call and typed drop in the same pinned artifact.
 # LEAN=/absolute/path/to/lean-4.19.0/bin/lean sh formal/check-direct-call-refinement.sh
 set -eu
 umask 077
@@ -25,8 +26,9 @@ cat >manifest <<'MODULES'
 src/UnitEffects.lean Init
 src/UnitEffectsCheck.lean UnitEffects
 src/DirectCallRefinement.lean UnitEffects UnitEffectsCheck
+src/TypedDropRefinement.lean UnitEffects UnitEffectsCheck DirectCallRefinement
 MODULES
-set -- UnitEffects UnitEffectsCheck DirectCallRefinement
+set -- UnitEffects UnitEffectsCheck DirectCallRefinement TypedDropRefinement
 for module do cp "$here/$module.lean" src/; done
 policy=$here/ProofSourcePolicy.lean
 "$LEAN" -j1 -DwarningAsError=true --run "$policy" manifest
@@ -45,6 +47,15 @@ Vva.UnitEffects.Direct.Fixture.original
 Vva.UnitEffects.Direct.Fixture.same_row_swap
 Vva.UnitEffects.Direct.Fixture.inventory_controls
 Vva.UnitEffects.Direct.Fixture.alias_target
+Vva.UnitEffects.TypedDrop.DropsAt.edge
+Vva.UnitEffects.TypedDrop.Exact.typed_cleanup
+Vva.UnitEffects.TypedDrop.Exact.file_charge
+Vva.UnitEffects.TypedDrop.Fixture.original
+Vva.UnitEffects.TypedDrop.Fixture.wrong_key
+Vva.UnitEffects.TypedDrop.Fixture.wrong_shape
+Vva.UnitEffects.TypedDrop.Fixture.place_controls
+Vva.UnitEffects.TypedDrop.Fixture.inventory_controls
+Vva.UnitEffects.TypedDrop.Fixture.alias_target
 RESULTS
 sh "$here/check-axioms.sh" imports names audit
 cat audit.log

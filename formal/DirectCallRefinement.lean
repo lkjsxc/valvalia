@@ -111,23 +111,23 @@ private def scope : UnitKey :=
   ⟨"fixture/direct.vvair",
    "sha256:f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838"⟩
 
-private def decodedCalls : List Call :=
+def decodedCalls : List Call :=
   [⟨⟨scope, "app::close", .function⟩, 0, ⟨scope, "provider::release", .function⟩⟩]
 
-private def release : Id := ⟨scope, "provider::release", .function⟩
+def release : Id := ⟨scope, "provider::release", .function⟩
 private def app : Id := ⟨scope, "app::close", .function⟩
 private def ty (i : Nat) : Id := ⟨scope, "t" ++ toString i, .cleanup⟩
 private def fileRow : Row := [.close "file_close" (by decide +kernel)]
 private def sig : String := "(t7:File)->t0:()"
 
-private def fixture (callee : Id) : Graph :=
+def fixture (callee : Id) : Graph :=
   initial ([
     ⟨release, .defined sig (some fileRow) [⟨0, .drop (ty 7)⟩]⟩,
     ⟨app, .defined sig (some fileRow) [⟨0, .call callee⟩]⟩] ++
     ((List.range 7).map fun i => ⟨ty i, .cleanup [] .scalar⟩) ++
     [⟨ty 7, .cleanup [] (.resource .file)⟩])
 
-private def rows : Assignment :=
+def rows : Assignment :=
   [(release, fileRow), (app, fileRow)] ++
   ((List.range 7).map fun i => (ty i, [])) ++ [(ty 7, fileRow)]
 
