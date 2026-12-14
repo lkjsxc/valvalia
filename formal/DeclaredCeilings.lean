@@ -86,6 +86,17 @@ private def graph : Graph :=
 private def accepts (candidate : Inventory) (g : Graph) :=
   check optionalPin optionalText candidate [] ds g assignment
 
+-- An empty callable promise can select the pure function without changing
+-- any row. None of the three returns constructs that callable.
+theorem no_bindings :
+    let target := (decl 1 "pure").key
+    let w : Witness := ⟨(optionalPin, 0), .bind ⟨"extra", .callable, []⟩ target⟩
+    let extra := { graph with witnesses := [w] }
+    accepts inv graph = true ∧
+    Pinned.check optionalPin optionalText inv [] extra assignment = some true ∧
+    accepts inv extra = false := by
+  decide +kernel
+
 -- This scalar-only descriptor has no cleanup table. Even a real type
 -- slot cannot justify injecting a cleanup node into it.
 theorem no_cleanups :

@@ -117,7 +117,7 @@ theorem original :
 
 -- Re-emission keeps the function and type order. It quotes the operation
 -- and adds column one to every location. Update all candidate locations.
-private def canonical (unit : UnitKey) : Inventory :=
+def canonical (unit : UnitKey) : Inventory :=
   ⟨unit, direct.bodies.map fun b =>
     { b with code := b.code.map fun ((loc, op), i) => ((loc ++ ":1", op), i) }⟩
 

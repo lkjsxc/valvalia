@@ -82,12 +82,13 @@ src/ReaderFraming.lean PinnedInventory
 src/ScopedDeclarations.lean ReaderFraming InstructionSites CleanupInventory
 src/SiteControls.lean ScopedDeclarations
 src/CleanupControls.lean ScopedDeclarations
+src/ConstructionControls.lean ScopedDeclarations
 src/DeclaredCeilings.lean ScopedDeclarations
 MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
     TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage InstructionSites \
     CleanupInventory PinnedInventory ReaderFraming ScopedDeclarations SiteControls \
-    CleanupControls DeclaredCeilings
+    CleanupControls ConstructionControls DeclaredCeilings
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
 done
@@ -160,6 +161,9 @@ Vva.UnitEffects.Sites.correspondence
 Vva.UnitEffects.Cleanup.Exact.typeSlot
 Vva.UnitEffects.Cleanup.Exact.node
 Vva.UnitEffects.Scoped.accepted
+Vva.UnitEffects.Scoped.no_construction_rows
+Vva.UnitEffects.Scoped.constructions
+Vva.UnitEffects.Scoped.witnesses_iff
 Vva.UnitEffects.Scoped.Exact.declaration
 Vva.UnitEffects.Scoped.Exact.function
 Vva.UnitEffects.Scoped.Bound.declared
@@ -186,6 +190,10 @@ Vva.UnitEffects.Scoped.CleanupControls.surplus
 Vva.UnitEffects.Scoped.CleanupControls.identity
 Vva.UnitEffects.Scoped.CleanupControls.shape
 Vva.UnitEffects.Scoped.CleanupControls.fields
+Vva.UnitEffects.Scoped.ConstructionControls.surplus
+Vva.UnitEffects.Scoped.ConstructionControls.occupied
+Vva.UnitEffects.Scoped.ConstructionControls.reemitted
+Vva.UnitEffects.Scoped.Ceilings.no_bindings
 Vva.UnitEffects.Scoped.Ceilings.removal
 Vva.UnitEffects.Scoped.Ceilings.widening
 Vva.UnitEffects.Scoped.Ceilings.substitution

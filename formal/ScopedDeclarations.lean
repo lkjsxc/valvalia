@@ -3,8 +3,8 @@ import InstructionSites
 import CleanupInventory
 
 /-!
-Numeric functions, signatures, declared host ceilings and cleanup nodes for
-the measured velvalia IR specimens.
+Numeric functions, signatures, declared host ceilings, cleanup nodes and
+construction witnesses for the measured velvalia IR specimens.
 The independent reader accepts only headers ending in " 1 0". Parameter
 zero is the first local, and the result is type zero. The t-index and
 label encoding below is the fixture convention for L1's opaque signature.
@@ -55,7 +55,8 @@ def operands (raw : List (Block String)) (b : Block String) (line : String) : Bo
 
 /-- Table order is immaterial for the supplied declarations and graph.
 Every measured function must be present, even when never called. Check
-the cleanup inventory independently of which types are dropped. -/
+the cleanup inventory independently of which types are dropped. The
+measured fragment has no constructions, including unused bindings. -/
 def Exact (pin : UnitKey) (types : List String) (raw : List (Block String))
     (ds : List Decl) (g : Graph) :=
   (ds.map Decl.index).Nodup ∧ (ds.map Decl.key).Nodup ∧
@@ -66,7 +67,7 @@ def Exact (pin : UnitKey) (types : List String) (raw : List (Block String))
       some (d.signature, b.declared)) ∧
   (∀ n ∈ g.nodes, n.key.kind = .function → n.key ∈ ds.map Decl.key) ∧
   (∀ b ∈ raw, ∀ line ∈ b.code, operands raw b line = true) ∧
-  Cleanup.Exact pin types g
+  Cleanup.Exact pin types g ∧ g.witnesses.isEmpty = true
 
 instance (pin : UnitKey) (types : List String) (raw : List (Block String))
     (ds : List Decl) (g : Graph) : Decidable (Exact pin types raw ds g) := by
@@ -93,6 +94,47 @@ theorem accepted (h : check pin text c cs ds g a = true) :
   obtain ⟨table, parsed, bodies⟩ := any_some rest
   obtain ⟨bs, read, exactTable⟩ := any_some bodies
   exact ⟨of_decide_eq_true ok, table, bs, parsed, read, of_decide_eq_true exactTable⟩
+
+/-- Check all physical rows, including top-level witness declarations. In
+these measured spellings the three tokens are absent in every position. -/
+def ConstructionFree (text : String) : Prop :=
+    ∀ row ∈ linesOf text, "bind" ∉ Input.words row ∧ "dyn-bind" ∉ Input.words row ∧
+      "witness" ∉ Input.words row
+
+/-- Independent of instruction decoding and of the candidate, including
+for the separately pinned re-emission. -/
+theorem no_construction_rows (known : Pinned.checkedText pin = some text) :
+    ConstructionFree text := by
+  unfold ConstructionFree
+  unfold Pinned.checkedText at known
+  split at known
+  · cases Option.some.inj known; decide +kernel
+  split at known
+  · cases Option.some.inj known; decide +kernel
+  split at known
+  · cases Option.some.inj known; decide +kernel
+  split at known
+  · cases Option.some.inj known; decide +kernel
+  · contradiction
+
+/-- Both inventories are empty. No physical construction goes unwitnessed,
+and no graph witness can claim an origin, even at a real instruction. -/
+theorem constructions (h : check pin text c cs ds g a = true) :
+    ConstructionFree text ∧ g.witnesses = [] := by
+  obtain ⟨ok, _, _, _, _, matched⟩ := accepted h
+  obtain ⟨_, _, _, _, _, _, _, empty⟩ := matched
+  exact ⟨no_construction_rows (Pinned.accepted ok).1, List.isEmpty_iff.mp empty⟩
+
+/-- Hold every other input fixed. The empty list is the unique witness
+inventory that preserves acceptance. No origin numbering is assumed. -/
+theorem witnesses_iff (h : check pin text c cs ds g a = true) (ws : List Witness) :
+    check pin text c cs ds { g with witnesses := ws } a = true ↔ ws = [] := by
+  constructor
+  · intro ok
+    exact (constructions ok).2
+  · intro empty
+    rw [empty, ← (constructions h).2]
+    exact h
 
 structure Bound (pin : UnitKey) (types names : List String) (ds : List Decl) (g : Graph)
     (k : Nat) (b : Block String) (d : Decl) (n : Node) : Prop where
@@ -202,7 +244,7 @@ theorem cleanups (m : Framing.Measured pin l) (h : check pin text c cs ds g a = 
       ∃ n, Cleanup.Bound pin l.types g i row n) ∧
     ∀ n ∈ g.nodes, n.key.kind = .cleanup → ∃ i row,
       (linesOf text)[i + 2]? = some row ∧ Cleanup.Bound pin l.types g i row n := by
-  obtain ⟨lines, v, _, _, _, _, _, _, inventory⟩ := measured m h
+  obtain ⟨lines, v, _, _, _, _, _, _, inventory, _⟩ := measured m h
   refine ⟨fun _ _ => inventory.typeSlot v, ?_⟩
   intro n present kind
   obtain ⟨i, row, bound⟩ := inventory.node v present kind
