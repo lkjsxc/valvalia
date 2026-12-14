@@ -172,7 +172,7 @@ Both engines print `93,400,400,505` for the linked probe. Its ELF SHA-256 is
 The audit locates guarded entries by frame size and source, decodes the call
 edges and emits the observed store sites and return PC for Lean. Its generated
 `HeaderFrameSites.lean` SHA-256 is
-`2e0096efc6750db30cc34b6ee0a4408cd42a96f72d0962ada7d281f370e2b552`.
+`19bb8f7f2b9d23c008c52dae23fc5f42ae46d2fbeb00d2ba7d1a2f90b432dec2`.
 The linked checker binds the caller's
 two slice arguments and saved return address at `0x406a78`. On the same
 `probe.vvair`, the name-loop audit takes caller 24 and initializer 564. Its

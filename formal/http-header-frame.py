@@ -520,13 +520,22 @@ def quote(a, effects):
     # Shared host errors use the same source home. The two stores to each
     # owner or flag are its initialization and subsequent assignment.
     lines.append(f"abbrev statusReturn : Nat := {a.status_return:#x}")
-    def sites(offset, width, names):
+    def stores_at(offset, width, count):
         hits = sorted(pc for pc, writes in effects.writes.items() if (offset, width) in writes)
-        require(len(hits) == len(names), f"store count at {offset}")
-        for name, pc in zip(names, hits):
+        require(len(hits) == count, f"store count at {offset}")
+        return hits
+
+    def sites(offset, width, names):
+        for name, pc in zip(names, stores_at(offset, width, len(names))):
             lines.append(f"abbrev {name} : Nat := {pc:#x}")
-    for index, offset in enumerate(a.copies.values()):
-        sites(offset, 8, [f"errorTag{index}"])
+
+    errors = []
+    for offset in a.copies.values():
+        tag, = stores_at(offset, 8, 1)
+        payload, = stores_at(offset+8, 2, 1)
+        require(tag < payload, f"error store order at {offset}")
+        errors.append(f"({-offset},{tag:#x},{payload:#x})")
+    lines.append("def errorStores : List (Nat × Nat × Nat) := [" + ", ".join(errors) + "]")
     for index, offset in enumerate(reversed(SLOTS)):
         sites(offset, 8, [f"initOwner{index}", f"installOwner{index}"])
     for index, offset in enumerate(FLAGS):

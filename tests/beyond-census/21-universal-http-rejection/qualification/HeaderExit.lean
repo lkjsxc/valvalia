@@ -82,28 +82,19 @@ theorem releaseTemp (g : Good c bs s) (t : Temp c bs s v) (blk : v.block = some 
   intro e he
   exact (ranges e he).elim (fun ob => subApart ob (t.loans x blk)) (fun tb => subApart tb tab)
 
-def tagPC : Cause → Nat
-  | .prior .framing => HeaderFrameSites.errorTag0
-  | .malformed => HeaderFrameSites.errorTag1
-  | .prior .name => HeaderFrameSites.errorTag2
-  | .prior .value => HeaderFrameSites.errorTag3
-  | .hostDuplicate | .hostInvalid => HeaderFrameSites.errorTag4
-  | .lengthDuplicate => HeaderFrameSites.errorTag6
-  | .lengthInvalid => HeaderFrameSites.errorTag7
-  | .duplicate .authorization => HeaderFrameSites.errorTag8
-  | .conversionError .authorization => HeaderFrameSites.errorTag9
-  | .duplicate .desk => HeaderFrameSites.errorTag10
-  | .conversionError .desk => HeaderFrameSites.errorTag11
-  | .duplicate .lastEvent => HeaderFrameSites.errorTag12
-  | .conversionError .lastEvent => HeaderFrameSites.errorTag13
-  | .connectionInvalid => HeaderFrameSites.errorTag14
+/-- Source slots bind the tag and status stores regardless of code order. -/
+theorem uniqueErrorOffsets : (HeaderFrameSites.errorStores.map Prod.fst).Nodup := by decide
+
+def errorPCs (why : Cause) : Nat × Nat :=
+  ((HeaderFrameSites.errorStores.find? fun row => row.1 == sourceOffset why).getD (0, 0, 0)).2
 
 def rel (why : Cause) := 9928-sourceOffset why
 def err (o : Nat) (why : Cause) : List Edit :=
   [store (o+rel why) 8 1,store (o+rel why+8) 2 400]
 
 theorem errLoc (o : Nat) (m : BytesMem) (why : Cause) : Locations o m (err o why) := by
-  have both : (tagPC why,⟨rel why,8⟩) ∈ ordinary ∧ (tagPC why+25,⟨rel why+8,2⟩) ∈ ordinary := by
+  have both : ((errorPCs why).1,⟨rel why,8⟩) ∈ ordinary ∧
+      ((errorPCs why).2,⟨rel why+8,2⟩) ∈ ordinary := by
     simp only [ordinary,List.mem_filter]
     cases why with
     | prior k => cases k <;> decide
