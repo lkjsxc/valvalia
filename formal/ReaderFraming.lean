@@ -1,7 +1,7 @@
 import PinnedInventory
 
 /-!
-Independent layouts for the two original measurements in PinnedInventory.
+Independent layouts for the three original measurements in PinnedInventory.
 These describe the spellings in the specimens. The full velvalia IR grammar
 also admits other layouts (see src/ir_text.vva, read). The runner checks the
 controls with the stored checker. Stable input, faithful quotation and hashing,
@@ -12,17 +12,19 @@ open Coverage Pinned.Fixture
 
 structure Function where
   name : String
-  bound : String
+  bound : Option (String × Row)
   locals : List (String × Nat)
   code : List String
 
 def Function.declarations (f : Function) :=
-  ["fn \"" ++ f.name ++ "\" 1 0", "authority " ++ f.bound] ++
+  ["fn \"" ++ f.name ++ "\" 1 0"] ++
+    (f.bound.toList.map fun b => "authority " ++ b.1) ++
     f.locals.map fun (name, ty) => "local \"" ++ name ++ "\" " ++ toString ty ++ " let"
 
 def Function.body (f : Function) := f.declarations ++ f.code
 def Function.closed (f : Function) := f.body ++ ["endfn"]
-def Function.block (f : Function) : Block String := ⟨f.name, f.locals.map Prod.snd, f.code⟩
+def Function.block (f : Function) : Block String :=
+  ⟨f.name, f.bound.map Prod.snd, f.locals.map Prod.snd, f.code⟩
 
 structure Layout where
   source : String
@@ -51,19 +53,35 @@ private def baseTypes :=
 def direct : Layout :=
   let locals := [("owned", 7), ("done", 0)]
   ⟨"direct.vva", baseTypes,
-    [⟨"provider::release", "@0/7:3 file_close", locals,
+    [⟨"provider::release", some ("@0/7:3 file_close", Resource.labels .file), locals,
       ["@8 drop 0", "@9 unit 1", "@10 return 1"]⟩,
-     ⟨"app::close", "@0/17:2 file_close", locals, ["@18 call 1 0 0", "@19 return 1"]⟩]⟩
+     ⟨"app::close", some ("@0/17:2 file_close", Resource.labels .file), locals,
+      ["@18 call 1 0 0", "@19 return 1"]⟩]⟩
 
 def field : Layout :=
   ⟨"field-drop.vva", baseTypes ++ ["type \"ReadFile\" read_file",
     "type \"Handles\" struct move \"left\" 7 \"right\" 7 \"input\" 8"],
-    [⟨"release", "@0/7:3 \"file_close\"", [("handles", 9), ("done", 0)],
+    [⟨"release", some ("@0/7:3 \"file_close\"", Resource.labels .file),
+      [("handles", 9), ("done", 0)],
       ["@11:1 unit 1", "@12:1 drop 0 field 1", "@13:1 drop 0", "@14:1 return 1"]⟩]⟩
+
+-- All three bodies have the same signature, instructions and empty raw
+-- effects. The text and the expected semantic rows are independent inputs.
+def optional : Layout :=
+  let locals := [("arg", 0)]
+  let wide : Row := [.close "file_close" (by decide), .hostOp "file_read" (by decide)]
+  ⟨"optional-ceilings.vva", baseTypes.take 7,
+    [⟨"unbounded", none, locals, ["@1:1 return 0"]⟩,
+     ⟨"pure", some ("@0/2:1", []), locals, ["@2:1 return 0"]⟩,
+     ⟨"wide", some ("@0/3:1 \"file_read\" file_close file_read", wide), locals, ["@3:1 return 0"]⟩]⟩
 
 set_option maxRecDepth 4096 in
 theorem originals : Measured directPin direct ∧ Measured fieldPin field := by
   exact ⟨⟨pins.1, rfl, rfl, rfl⟩, ⟨pins.2, rfl, rfl, rfl⟩⟩
+
+set_option maxRecDepth 4096 in
+theorem optional_measured : Measured optionalPin optional := by
+  exact ⟨by decide +kernel, rfl, rfl, rfl⟩
 
 variable {l : Layout} {pin : UnitKey} {text : String} {i j : Nat} {f : Function}
   {row : String} {c : Inventory} {cs : List FieldDrop.Claim} {g : Graph} {a : Assignment}
@@ -96,7 +114,8 @@ theorem accepted (m : Measured pin l) (h : Pinned.check pin text c cs g a = some
     Bundle.parse (linesOf text) = some ⟨l.types, l.functions.map Function.body, []⟩ ∧
     c.bodies.length = l.functions.length ∧
     ∀ i f, l.functions[i]? = some f → ∃ d, c.bodies[i]? = some d ∧
-      d.name = f.name ∧ d.locals = f.locals.map Prod.snd ∧ d.code.length = f.code.length ∧
+      d.name = f.name ∧ d.declared = f.bound.map Prod.snd ∧
+      d.locals = f.locals.map Prod.snd ∧ d.code.length = f.code.length ∧
       ∀ j row, f.code[j]? = some row →
         (linesOf text)[(l.beforeCode i f).length + j]? = some row ∧
         ∃ op, d.code[j]? = some (op, j) ∧ parseLine (l.functions.map Function.name) row = some op := by
@@ -108,9 +127,9 @@ theorem accepted (m : Measured pin l) (h : Pinned.check pin text c cs g a = some
   cases Option.some.inj parsed
   refine ⟨same, rows, by rw [rows]; exact table, count.trans (List.length_map ..), ?_⟩
   intro i f fn
-  obtain ⟨d, pos, name, locals, size, code⟩ :=
+  obtain ⟨d, pos, name, declared, locals, size, code⟩ :=
     covered i f.block (by rw [List.getElem?_map, fn]; rfl)
-  refine ⟨d, pos, name, locals, size, ?_⟩
+  refine ⟨d, pos, name, declared, locals, size, ?_⟩
   intro j row op
   refine ⟨by rw [rows]; exact code_row fn op, ?_⟩
   simpa only [List.map_map, Function.comp_def, Function.block] using code j row op
@@ -129,12 +148,12 @@ def lostQuote (l : Layout) := l.rows.set 1 ("source \"" ++ l.source)
 
 def probes (l : Layout) : List Probe :=
   match l.functions with
-  | [] => []
-  | f :: fs =>
+  | f@⟨_, some (bound, _), _, _⟩ :: fs =>
     let n := fs.length + 1
     let start := l.preludeRows.length
     let src := "source \"" ++ l.source ++ "\""
     let extra := { f with name := "extra" }
+    let edit := fun ops => l.rows.set (start + 1) ("authority @0/7:3" ++ ops)
     [⟨"no-header", l.rows.tail, none, false⟩,
      ⟨"two-headers", "velvalia-ir 1" :: l.rows, none, false⟩,
      ⟨"no-source", l.rows.eraseIdx 1, some n, true⟩,
@@ -144,8 +163,13 @@ def probes (l : Layout) : List Probe :=
      ⟨"no-types", l.rows.take 2 ++ l.rows.drop start, none, false⟩,
      ⟨"twice-types", l.preludeRows ++ l.rows.drop 2, some n, true⟩,
      ⟨"late-types", l.rows ++ l.types, none, false⟩,
-     ⟨"no-bound", l.rows.eraseIdx (start + 1), none, false⟩,
-     ⟨"two-bounds", l.rows.insertIdx (start + 1) ("authority " ++ f.bound), some n, false⟩,
+     ⟨"no-bound", l.rows.eraseIdx (start + 1), some n, false⟩,
+     ⟨"empty-bound", edit "", some n, false⟩,
+     ⟨"changed-bound", edit " file_read", some n, false⟩,
+     ⟨"wide-bound", edit " file_read file_close", some n, false⟩,
+     ⟨"repeat-op", edit " file_close \"file_close\"", some n, true⟩,
+     ⟨"nonhost-bound", edit " str_len", none, false⟩,
+     ⟨"two-bounds", l.rows.insertIdx (start + 1) ("authority " ++ bound), none, false⟩,
      ⟨"no-bodies", l.preludeRows, some 0, false⟩,
      ⟨"repeat-body", l.rows ++ f.closed, some (n + 1), false⟩,
      ⟨"extra-body", l.rows ++ extra.closed, some (n + 1), false⟩,
@@ -154,6 +178,7 @@ def probes (l : Layout) : List Probe :=
      ⟨"late-op", l.rows ++ ["@1 return 1"], none, false⟩] ++
     if fs.isEmpty then [] else
       [⟨"joined", l.rows.eraseIdx (start + f.body.length), none, false⟩]
+  | _ => []
 
 def agrees (pin : UnitKey) (c : Inventory) (p : Probe) : Bool :=
   let text := render p.rows
@@ -163,8 +188,8 @@ def agrees (pin : UnitKey) (c : Inventory) (p : Probe) : Bool :=
     (gate pin lines c (fun _ => true)).isSome == p.covered
 
 theorem sections :
-    (probes direct).length = 18 ∧ (probes direct).all (agrees directPin Fixture.direct) = true ∧
-    (probes field).length = 17 ∧ (probes field).all (agrees fieldPin Fixture.field) = true := by
+    (probes direct).length = 23 ∧ (probes direct).all (agrees directPin Fixture.direct) = true ∧
+    (probes field).length = 22 ∧ (probes field).all (agrees fieldPin Fixture.field) = true := by
   decide +kernel
 
 theorem refused {p : Probe} (changed : p ∈ probes direct ∧ pin = directPin ∨

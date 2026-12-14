@@ -6,7 +6,7 @@ import TypedDropRefinement
 import FieldDropRefinement
 
 /-!
-Instruction coverage for two checked velvalia IR specimens. Run
+Instruction coverage for the checked velvalia IR specimens. Run
 `sh formal/check-direct-call-refinement.sh` with LEAN set to Lean 4.19.0.
 The runner supplies CoverageInput with the complete ASCII text of each file.
 PinnedInventory combines the measured scope, coverage, typed projections and L1.
@@ -31,17 +31,54 @@ def fieldLines := linesOf fieldText
 
 structure Block (α : Type) where
   name : String
+  declared : Option Row
   locals : List Nat
   code : List α
   deriving DecidableEq
 
+-- The stored checker validates source ranges. Here we check just the
+-- decimal @[file/]line[:column] spelling of the authority location.
+private def boundLocation (loc : String) : Bool :=
+  let digits := fun (s : String) => (Input.decimal s.toList).isSome
+  let place := fun (s : String) =>
+    match Input.splitChar ':' s with
+    | [line] => digits line
+    | [line, col] => digits line && digits col
+    | _ => false
+  match loc.toList with
+  | '@' :: chars =>
+    match Input.splitChar '/' (String.mk chars) with
+    | [pos] => place pos
+    | [file, pos] => digits file && place pos
+    | _ => false
+  | _ => false
+
+private def hostLabel (token : String) : Option Operation := do
+  let name ← match Input.splitChar '"' token with
+    | [name] | ["", name, ""] => some name
+    | _ => none
+  let op ← decode name
+  guard op.host
+  return op
+
+/-- Only one authority row is permitted. Its operations form a set, so
+repeated names and order disappear. A missing row and an empty set stay
+distinct. The outer option records failure, including unknown labels. -/
+def readCeiling : List String → Option (Option Row)
+  | [] => some none
+  | [row] => do
+    let "authority" :: loc :: names := Input.words row | none
+    guard (boundLocation loc)
+    return some (join (← names.mapM hostLabel) [])
+  | _ => none
+
 private def readBlock (rows : List String) : Option (Block String) := do
-  let header :: authority :: rest := rows | none
+  let header :: body := rows | none
   let ["fn ", name, " 1 0"] := Input.splitChar '"' header | none
-  let ["authority", _, op] := Input.words authority | none
-  guard (op == "file_close" || op == "\"file_close\"")
+  let (authority, rest) := body.partition fun row => (Input.words row).head? == some "authority"
+  let declared ← readCeiling authority
   let (locals, code) := rest.span fun row => (Bundle.localType row).isSome
-  return ⟨name, ← locals.mapM Bundle.localType, code⟩
+  return ⟨name, declared, ← locals.mapM Bundle.localType, code⟩
 
 def readBodies (lines : List String) : Option (List (Block String)) := do
   let table ← Bundle.parse lines
@@ -84,10 +121,10 @@ structure Inventory where
 -- Number every row, including failed parses. An unsupported instruction
 -- cannot disappear or be supplied by the candidate as a matching failure.
 private def scan (names : List String) (b : Block String) : Block (Option Instruction × Nat) :=
-  ⟨b.name, b.locals, (b.code.map (parseLine names)).zipIdx⟩
+  ⟨b.name, b.declared, b.locals, (b.code.map (parseLine names)).zipIdx⟩
 
 private def claimed (b : Block Entry) : Block (Option Instruction × Nat) :=
-  ⟨b.name, b.locals, b.code.map fun e => (some e.1, e.2)⟩
+  ⟨b.name, b.declared, b.locals, b.code.map fun e => (some e.1, e.2)⟩
 
 /-- None stops before the graph comparison. Some false records its refusal. -/
 def gate (scope : UnitKey) (lines : List String) (c : Inventory)
@@ -103,7 +140,8 @@ def Covered (lines : List String) (c : Inventory) : Prop :=
   ∃ raw, readBodies lines = some raw ∧ c.bodies.length = raw.length ∧
     ∀ (i : Nat) (b : Block String), raw[i]? = some b → ∃ d : Block Entry,
       c.bodies[i]? = some d ∧
-      d.name = b.name ∧ d.locals = b.locals ∧ d.code.length = b.code.length ∧
+      d.name = b.name ∧ d.declared = b.declared ∧ d.locals = b.locals ∧
+      d.code.length = b.code.length ∧
       ∀ (j : Nat) line, b.code[j]? = some line → ∃ ins,
         d.code[j]? = some (ins, j) ∧ parseLine (raw.map Block.name) line = some ins
 
@@ -131,8 +169,8 @@ theorem coverage {scope : UnitKey} {lines : List String} {c : Inventory}
   | some d =>
     rw [body] at hit
     have blocks : claimed d = scan (raw.map Block.name) b := Option.some.inj hit
-    obtain ⟨name, locals, code⟩ := Block.mk.inj blocks
-    refine ⟨d, rfl, name, locals, ?_, ?_⟩
+    obtain ⟨name, declared, locals, code⟩ := Block.mk.inj blocks
+    refine ⟨d, rfl, name, declared, locals, ?_, ?_⟩
     · simpa only [List.length_map, List.length_zipIdx] using congrArg List.length code
     intro j line pos
     have slot := congrArg (fun xs => xs[j]?) code
@@ -226,15 +264,16 @@ namespace Fixture
 open Direct.Fixture FieldDrop.Fixture
 
 private def provider : Block Entry :=
-  ⟨"provider::release", [7, 0],
+  ⟨"provider::release", some (Resource.labels .file), [7, 0],
     [(("@8", .drop 0 none), 0), (("@9", .unit 1), 1), (("@10", .ret 1), 2)]⟩
 
 private def app : Block Entry :=
-  ⟨"app::close", [7, 0],
+  ⟨"app::close", some (Resource.labels .file), [7, 0],
     [(("@18", .call 1 0 0 "provider::release"), 0), (("@19", .ret 1), 1)]⟩
 
 private def handles : Block Entry :=
-  ⟨"release", [9, 0], [(("@11:1", .unit 1), 0), (("@12:1", .drop 0 (some 1)), 1),
+  ⟨"release", some (Resource.labels .file), [9, 0],
+    [(("@11:1", .unit 1), 0), (("@12:1", .drop 0 (some 1)), 1),
     (("@13:1", .drop 0 none), 2), (("@14:1", .ret 1), 3)]⟩
 
 def direct : Inventory := ⟨TypedDrop.Fixture.decoded.scope, [provider, app]⟩

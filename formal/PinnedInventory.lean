@@ -1,7 +1,7 @@
 import InstructionCoverage
 
 /-!
-The local runner supplies three measured UnitKeys and the complete printable
+The local runner supplies four measured UnitKeys and the complete printable
 ASCII files, including each LF. It runs the stored checker on private copies.
 We assume stable bytes from that check through SHA-256 and faithful quotation,
 and an independently authorized expected principal and digest. The principal
@@ -19,6 +19,7 @@ open Coverage
 def checkedText (expected : UnitKey) : Option String :=
   if expected = directScope then some directText
   else if expected = fieldScope then some fieldText
+  else if expected = optionalScope then some optionalText
   else if expected = reemittedScope then some reemittedText
   else none
 
@@ -71,7 +72,7 @@ theorem call_edge (h : check expected text c cs g a = some true)
       child.key = ⟨expected, target, .function⟩ := by
   obtain ⟨_, scope, ⟨_, parsed, _, covered⟩, valid, direct, _⟩ := accepted h
   cases Option.some.inj (read.symm.trans parsed)
-  obtain ⟨d, present, name, _, _, code⟩ := covered i b body
+  obtain ⟨d, present, name, _, _, _, code⟩ := covered i b body
   obtain ⟨_, entry, op⟩ := code j line slot
   cases Option.some.inj (call.symm.trans op)
   let site : Direct.Call := ⟨⟨expected, b.name, .function⟩, j, ⟨expected, target, .function⟩⟩
@@ -91,6 +92,10 @@ def directPin : UnitKey :=
 def fieldPin : UnitKey :=
   ⟨"fixture/field-drop.vvair",
    "sha256:0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15"⟩
+
+def optionalPin : UnitKey :=
+  ⟨"fixture/optional-ceilings.vvair",
+   "sha256:a44c131efde7b4aba2c7e67d67f2a35fd23d05c032e00e7f51428bb2886a9d30"⟩
 
 theorem pins :
     checkedText directPin = some directText ∧ checkedText fieldPin = some fieldText := by

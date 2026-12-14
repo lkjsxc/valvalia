@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check the two pinned artifacts and a separately measured re-emission.
+# Check the three pinned artifacts and a separately measured re-emission.
 # LEAN=/absolute/path/to/lean-4.19.0/bin/lean sh formal/check-direct-call-refinement.sh
 set -eu
 umask 077
@@ -17,17 +17,21 @@ trap 'exit 1' HUP INT TERM
 cd "$out"
 mkdir src deps
 cp "$here/../tests/fixtures/authority_ceiling/direct.vvair" .
-cp "$here/fixtures/field-drop.vvair" .
+cp "$here/fixtures/field-drop.vvair" "$here/fixtures/optional-ceilings.vvair" .
 gzip -dc "$here/../seed/velvalia.gz" >velvalia
 chmod 700 velvalia
 sha256sum -c <<'PIN'
 b1f95b5bb52bb06c8ae94c42c80a89c02fb28bfd2be178df4a4611d6b074a227  velvalia
 f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838  direct.vvair
 0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15  field-drop.vvair
+a44c131efde7b4aba2c7e67d67f2a35fd23d05c032e00e7f51428bb2886a9d30  optional-ceilings.vvair
 PIN
 ./velvalia ir direct.vvair --no-store -o reemitted.vvair
 ./velvalia ir field-drop.vvair --no-store -o field-roundtrip.vvair
 cmp field-drop.vvair field-roundtrip.vvair
+./velvalia ir optional-ceilings.vvair --no-store -o optional-roundtrip.vvair
+sed 's/"file_read" file_close file_read$/"file_close" "file_read"/' optional-ceilings.vvair >sorted
+cmp sorted optional-roundtrip.vvair
 sed -e 's/ file_close$/ "file_close"/' -e 's/^@\([0-9]*\) /@\1:1 /' direct.vvair >canonical
 cmp canonical reemitted.vvair
 sha256sum -c <<'PIN'
@@ -54,6 +58,7 @@ quote_artifact() {
     echo 'namespace Vva.UnitEffects.Coverage'
     quote_artifact direct direct.vvair direct.vvair
     quote_artifact field field-drop.vvair field-drop.vvair
+    quote_artifact optional optional-ceilings.vvair optional-ceilings.vvair
     quote_artifact reemitted reemitted.vvair direct.vvair
     echo 'end Vva.UnitEffects.Coverage'
 } >src/CoverageInput.lean
@@ -73,10 +78,11 @@ src/InstructionCoverage.lean Bundle UnitEffectsCheck CoverageInput DirectCallRef
 src/PinnedInventory.lean InstructionCoverage
 src/ReaderFraming.lean PinnedInventory
 src/ScopedDeclarations.lean ReaderFraming
+src/DeclaredCeilings.lean ScopedDeclarations
 MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
     TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage PinnedInventory \
-    ReaderFraming ScopedDeclarations
+    ReaderFraming ScopedDeclarations DeclaredCeilings
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
 done
@@ -139,6 +145,7 @@ Vva.UnitEffects.Pinned.Fixture.type_changes
 Vva.UnitEffects.Pinned.Fixture.inventory_and_sites
 Vva.UnitEffects.Pinned.Fixture.same_graph
 Vva.UnitEffects.Framing.originals
+Vva.UnitEffects.Framing.optional_measured
 Vva.UnitEffects.Framing.code_row
 Vva.UnitEffects.Framing.accepted
 Vva.UnitEffects.Framing.Controls.sections
@@ -146,9 +153,13 @@ Vva.UnitEffects.Framing.Controls.refused
 Vva.UnitEffects.Framing.Controls.source_edits
 Vva.UnitEffects.Scoped.accepted
 Vva.UnitEffects.Scoped.Exact.declaration
+Vva.UnitEffects.Scoped.Exact.function
+Vva.UnitEffects.Scoped.Bound.declared
+Vva.UnitEffects.Scoped.Bound.trace
 Vva.UnitEffects.Scoped.Bound.slots
 Vva.UnitEffects.Scoped.Bound.contract
 Vva.UnitEffects.Scoped.measured
+Vva.UnitEffects.Scoped.ceiling
 Vva.UnitEffects.Scoped.call
 Vva.UnitEffects.Scoped.duplicate
 Vva.UnitEffects.Scoped.Fixture.originals
@@ -157,6 +168,12 @@ Vva.UnitEffects.Scoped.Fixture.wrong_signature
 Vva.UnitEffects.Scoped.Fixture.duplicate_target
 Vva.UnitEffects.Scoped.Fixture.identities
 Vva.UnitEffects.Scoped.Fixture.call_types
+Vva.UnitEffects.Scoped.Ceilings.removal
+Vva.UnitEffects.Scoped.Ceilings.widening
+Vva.UnitEffects.Scoped.Ceilings.substitution
+Vva.UnitEffects.Scoped.Ceilings.spelling
+Vva.UnitEffects.Scoped.Ceilings.presence
+Vva.UnitEffects.Scoped.Ceilings.coordinated
 RESULTS
 sh "$here/check-axioms.sh" imports names audit
 cat audit.log
@@ -165,12 +182,13 @@ for module do
 done
 
 # Exercise the same layouts and mutations through the actual text reader.
-# This I/O driver is outside the proof. Compare both complete serializations
+# This I/O driver is outside the proof. Compare the complete serializations
 # to the checked files before using its variants.
 cat >WriteFrames.lean <<'DRIVER'
 import ReaderFraming
 open Vva.UnitEffects.Framing
 def main : IO Unit := do
+  IO.FS.writeFile "optional.original" (render optional.rows)
   for (name, layout) in [("direct", direct), ("field-drop", field)] do
     IO.FS.writeFile (name ++ ".original") (render layout.rows)
     for p in Controls.probes layout do
@@ -179,12 +197,13 @@ DRIVER
 "$LEAN" -j1 -DwarningAsError=true --run WriteFrames.lean
 cmp direct.original direct.vvair
 cmp field-drop.original field-drop.vvair
+cmp optional.original optional-ceilings.vvair
 
 refusal() {
     file=$1-$2.vvair
     status=0
     ./velvalia check "$file" --no-store >actual 2>&1 || status=$?
-    printf '%s:%s:1: %s\n' "$file" "$3" "$4" >expected
+    printf '%s:%s:%s: %s\n' "$file" "$3" "${5:-1}" "$4" >expected
     if [ "$status" -ne 1 ] || ! cmp expected actual; then
         echo "unexpected checker result for $file (exit $status)" >&2
         cat actual >&2
@@ -193,14 +212,19 @@ refusal() {
 }
 for specimen in direct field-drop; do
     case $specimen in
-        direct) bound=13; last=25 ;;
-        field-drop) bound=15; last=21 ;;
+        direct) bound=13; last=25; fn=provider::release ;;
+        field-drop) bound=15; last=21; fn=release ;;
     esac
     # Source records and bounds are optional. At top level sources and
     # types can follow functions, and a file can have no functions at all.
-    for label in no-source two-sources late-source twice-types late-types no-bound no-bodies extra-body; do
+    for label in no-source two-sources late-source twice-types late-types no-bound repeat-op no-bodies extra-body; do
         ./velvalia check "$specimen-$label.vvair" --no-store
     done
+    for label in empty-bound changed-bound; do
+        refusal "$specimen" "$label" 7 \
+            "E_AUTHORITY function $fn exceeds declared authority: file_close; call path: $fn -> file_close" 3
+    done
+    refusal "$specimen" nonhost-bound 7 'E_AUTHORITY unknown authority operation str_len' 3
     refusal "$specimen" no-header 1 'E_IR_TEXT expected velvalia-ir 1 header'
     refusal "$specimen" two-headers 2 'E_IR_TEXT expected type or function'
     refusal "$specimen" lost-quote 2 'E_IR_TEXT unterminated quoted string'
@@ -212,4 +236,7 @@ for specimen in direct field-drop; do
     refusal "$specimen" late-op "$((last + 1))" 'E_IR_TEXT expected type or function'
 done
 refusal direct joined 18 'E_IR_TEXT instruction needs @[file/]source-line[:column]'
-echo 'reader framing: matched both files, 16 checker successes and 19 exact refusals'
+./velvalia check field-drop-wide-bound.vvair --no-store
+refusal direct wide-bound 17 \
+    'E_AUTHORITY function app::close exceeds declared authority: file_read; call path: app::close -> provider::release (declared ceiling) -> file_read' 2
+echo 'reader framing: matched three files, 19 checker successes and 26 exact refusals'

@@ -1,11 +1,13 @@
 import ReaderFraming
 
 /-!
-Numeric functions and signatures for the measured velvalia IR specimens.
+Numeric functions, signatures and declared host ceilings for the measured velvalia IR specimens.
 The independent reader accepts only headers ending in " 1 0". Parameter
 zero is the first local, and the result is type zero. The t-index and
 label encoding below is the fixture convention for L1's opaque signature.
 It is local to this checked text, with no cross-unit type or ABI claim.
+Compare the entire optional declaration before interpreting its effect
+on a caller. Effective rows alone cannot recover whether a bound was written.
 
 The runner assumes stable private copies, faithful quotation, hashing and
 the stored checker. Authorization of the expected principal and digest is
@@ -30,9 +32,9 @@ def signature (types : List String) (b : Block String) : Option String := do
   let result ← typeToken types 0
   return "(" ++ param ++ ")->" ++ result
 
-private def definedSig (n : Node) : Option String :=
+private def definition (n : Node) : Option (String × Option Row) :=
   match n.body with
-  | .defined sig _ _ => some sig
+  | .defined sig declared _ => some (sig, declared)
   | _ => none
 
 -- An argument and destination must use the callee's actual type slots.
@@ -53,7 +55,8 @@ def Exact (pin : UnitKey) (types : List String) (raw : List (Block String))
   (ds.map Decl.index).Nodup ∧ (ds.map Decl.key).Nodup ∧
   (∀ x ∈ raw.zipIdx, x.2 ∈ ds.map Decl.index) ∧
   (∀ d ∈ ds, ∃ b ∈ raw[d.index]?, d.key = ⟨pin, b.name, .function⟩ ∧
-    signature types b = some d.signature ∧ (g.node d.key).bind definedSig = some d.signature) ∧
+    signature types b = some d.signature ∧
+    (g.node d.key).bind definition = some (d.signature, b.declared)) ∧
   (∀ n ∈ g.nodes, n.key.kind = .function → n.key ∈ ds.map Decl.key) ∧
   ∀ b ∈ raw, ∀ line ∈ b.code, operands raw b line = true
 
@@ -89,9 +92,10 @@ structure Bound (pin : UnitKey) (types : List String) (ds : List Decl) (g : Grap
   index : d.index = k
   key : d.key = ⟨pin, b.name, .function⟩
   mapped : signature types b = some d.signature
+  found : g.node d.key = some n
   present : n ∈ g.nodes
   target : n.key = d.key
-  defined : ∃ ceiling sites, n.body = .defined d.signature ceiling sites
+  defined : ∃ sites, n.body = .defined d.signature b.declared sites
   unique : ∀ e ∈ ds, e.index = k ∨ e.key = d.key → e = d
   only : ∀ m ∈ g.nodes, m.key = d.key → m = n
 
@@ -107,17 +111,42 @@ theorem Exact.declaration (h : Exact pin types raw ds g) (v : Valid g a)
   cases Option.some.inj hit
   obtain ⟨n, found, sig⟩ := Option.bind_eq_some.mp body
   obtain ⟨present, target⟩ := node_found found
-  refine ⟨d, n, member, index, key, mapped, present, target, ?_, ?_, ?_⟩
-  · unfold definedSig at sig
+  refine ⟨d, n, member, index, key, mapped, found, present, target, ?_, ?_, ?_⟩
+  · unfold definition at sig
     split at sig <;> try contradiction
-    cases Option.some.inj sig
-    exact ⟨_, _, by assumption⟩
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj sig)
+    exact ⟨_, by assumption⟩
   · intro e he same
     rcases same with num | id
     · exact unique_key numbers he member (num.trans index.symm)
     · exact unique_key keys he member id
   · intro m hm id
     exact unique_key v.shape.unique.1 hm present (id.trans target.symm)
+
+theorem Bound.declared {d : Decl} {n : Node} (h : Bound pin types ds g k b d n) :
+    n.declared = b.declared := by
+  obtain ⟨_, body⟩ := h.defined
+  simp only [Node.declared, body]
+
+/-- The reverse direction covers every function node, including definitions
+that are never called. The index and key select the same measured body. -/
+theorem Exact.function (h : Exact pin types raw ds g) (v : Valid g a) {n : Node}
+    (present : n ∈ g.nodes) (kind : n.key.kind = .function) :
+    ∃ i b d, raw[i]? = some b ∧ Bound pin types ds g i b d n ∧ n.declared = b.declared := by
+  obtain ⟨e, mem, key⟩ := List.mem_map.mp (h.2.2.2.2.1 n present kind)
+  obtain ⟨b, pos, _⟩ := h.2.2.2.1 e mem
+  change raw[e.index]? = some b at pos
+  obtain ⟨d, target, bound⟩ := h.declaration v pos
+  have same := bound.unique e mem (Or.inl rfl)
+  subst e
+  cases bound.only n present key.symm
+  exact ⟨d.index, b, d, pos, bound, bound.declared⟩
+
+/-- The L1 trace bound is now the one read from this body's authority row. -/
+theorem Bound.trace {d : Decl} {n : Node} {row events : Row} {boundary : Bool}
+    (h : Bound pin types ds g k b d n) (v : Valid g a) (written : b.declared = some row)
+    (walk : Trace g boundary n events) : Included events row :=
+  declared_ceiling_preserved v.checked (h.declared.trans written) walk
 
 theorem Bound.slots {d : Decl} {n : Node} (h : Bound pin types ds g k b d n) :
     ∃ p param result, b.locals[0]? = some p ∧ typeToken types p = some param ∧
@@ -127,22 +156,23 @@ theorem Bound.slots {d : Decl} {n : Node} (h : Bound pin types ds g k b d n) :
   obtain ⟨result, ret, eq⟩ := Option.bind_eq_some.mp rest
   exact ⟨p, param, result, slot, arg, ret, (Option.some.inj eq).symm⟩
 
-/-- Even through an alias, the L1 contract names the owner and signature
-of this particular declaration. Equal signature strings never select a key. -/
+/-- Even through an alias, the L1 contract names the owner, signature and
+optional ceiling of this declaration. Equal signatures never select a key. -/
 theorem Bound.contract {d : Decl} {n : Node} {ref : Id} (h : Bound pin types ds g k b d n)
     (v : Valid g a) (hit : Resolves g ref n) :
     ∃ s c, summaryAt g a ref = some s ∧ s.contract = some c ∧
-      c.binding.function = d.key ∧ c.signature = d.signature := by
+      c.binding.function = d.key ∧ c.signature = d.signature ∧
+      s.declared = b.declared ∧ c.declared = b.declared := by
   obtain ⟨r, row, _⟩ := (v.shape.nodes n h.present).2.2
-  obtain ⟨ceiling, sites, body⟩ := h.defined
-  refine ⟨n.summary r, ⟨⟨pin, b.name⟩, d.signature, ceiling, effective n.declared r⟩,
-    v.shape.summary_at.mpr ⟨n, r, hit, row, rfl⟩, ?_, h.key.symm, rfl⟩
+  obtain ⟨sites, body⟩ := h.defined
+  refine ⟨n.summary r, ⟨⟨pin, b.name⟩, d.signature, b.declared, effective n.declared r⟩,
+    v.shape.summary_at.mpr ⟨n, r, hit, row, rfl⟩, ?_, h.key.symm, rfl, h.declared, rfl⟩
   simp only [Node.summary, body, h.target, h.key]
 
 variable {l : Framing.Layout}
 
-/-- On the two originals, recover declarations against the independently
-framed type and function rows. No additional table is a premise. -/
+/-- Recover declarations against the independently framed type and
+function rows. No additional table is a premise. -/
 theorem measured (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true) :
     linesOf text = l.rows ∧ Valid g a ∧
     Exact pin l.types (l.functions.map Framing.Function.block) ds g := by
@@ -152,6 +182,19 @@ theorem measured (m : Framing.Measured pin l) (h : check pin text c cs ds g a = 
   cases Option.some.inj read
   cases Option.some.inj (layout.symm.trans parsed)
   exact ⟨lines, (Pinned.accepted ok).2.2.2.1, matched⟩
+
+/-- Every measured definition has a matching graph node. A present node
+without a ceiling gives some none, distinct from a failed lookup and a
+present empty ceiling. No call, reference or graph order is assumed. -/
+theorem ceiling (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true)
+    {f : Framing.Function} (slot : l.functions[k]? = some f) :
+    (g.node ⟨pin, f.name, .function⟩).map Node.declared = some (f.bound.map Prod.snd) := by
+  obtain ⟨_, v, matched⟩ := measured m h
+  obtain ⟨d, n, bound⟩ := matched.declaration v (k := k) (b := f.block)
+    (by rw [List.getElem?_map, slot]; rfl)
+  have key : d.key = ⟨pin, f.name, .function⟩ := bound.key
+  rw [← key, bound.found]
+  exact congrArg some bound.declared
 
 /-- Start from a physical instruction, recover its numeric target and actual
 argument and result slots, and follow the corresponding edge to that same
@@ -223,18 +266,19 @@ theorem direct_contract (h : check directPin directText c cs ds g a = true) :
     (linesOf directText)[22]? = some "@18 call 1 0 0" ∧
     ∃ n ∈ g.nodes, n.key = app.key ∧ ∃ ref s contract,
       Direct.CallsAt n 0 ref ∧ summaryAt g a ref = some s ∧ s.contract = some contract ∧
-      contract.binding.function = provider.key ∧ contract.signature = provider.signature := by
+      contract.binding.function = provider.key ∧ contract.signature = provider.signature ∧
+      contract.declared = some (Resource.labels .file) := by
   let f := Framing.direct.functions[1]
   obtain ⟨row, t, _, d, child, pos, _, _, _, _, bound, n, hn, key, ref, site, _, hit⟩ :=
     call Framing.originals.1 h (i := 1) (f := f) (j := 0) (line := "@18 call 1 0 0")
       (loc := "@18") (dst := 1) (k := 0) (arg := 0) (name := "provider::release") rfl rfl rfl
   have target : t = Framing.direct.functions[0] := (Option.some.inj pos.symm)
   subst t
-  obtain ⟨s, contract, summary, present, id, sig⟩ :=
+  obtain ⟨s, contract, summary, present, id, sig, _, declared⟩ :=
     bound.contract (measured Framing.originals.1 h).2.1 hit
   have mapped : some provider.signature = some d.signature := bound.mapped
   exact ⟨row, n, hn, key, ref, s, contract, site, summary, present,
-    id.trans bound.key, sig.trans (Option.some.inj mapped).symm⟩
+    id.trans bound.key, sig.trans (Option.some.inj mapped).symm, declared⟩
 
 -- Only change the first definition's signature. Leave all edges, rows,
 -- claims about drops, numeric operands and the two input files untouched.
@@ -273,7 +317,7 @@ theorem identities :
 
 theorem call_types :
     let blocks := Framing.direct.functions.map Framing.Function.block
-    let caller : Block String := ⟨"app::close", [7, 0], []⟩
+    let caller : Block String := ⟨"app::close", none, [7, 0], []⟩
     operands blocks caller "@18 call 1 0 0" = true ∧
     operands blocks caller "@18 call 1 0 1" = false ∧
     operands blocks caller "@18 call 0 0 0" = false ∧
