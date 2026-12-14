@@ -16,42 +16,105 @@ import tempfile
 elf = runpy.run_path(str(Path(__file__).with_name("http-name-status-bytes.py")))
 require = elf["require"]
 
-PARSER, START, END = 0x693a, 0x7acb, 0x9b73
-TRAP, GROW = 0x122C, 0x17DD
-DROP, RESIZE, RELEASE = 0xc4db, 0x15210, 0x14f85
 SLOTS = (-2384, -2352, -2320)
 # Caller-visible words, relative to parser RBP, including saved RBP and PC.
 SAVED = (-9784, -9776, -9768, -9912, 0, 8)
 FLAGS = (-2385, -2386)
-FLAG_WRITES = {0x7b34: FLAGS[0], 0x7b45: FLAGS[1], 0x9af8: FLAGS[0], 0x9b25: FLAGS[1]}
-# These are cuts in the checked error-return witness, in file offsets.
-COPIES = {
-    0x7c91: -0xAA8, 0x7e43: -0xBD0, 0x801d: -0xD30, 0x81de: -0xE40,
-    0x834d: -0xF58, 0x8501: -0x1080, 0x8680: -0x1198, 0x87e7: -0x12A8,
-    0x8aec: -0x1420, 0x8ddf: -0x1568, 0x8fd6: -0x16A0, 0x92c9: -0x17E8,
-    0x94c0: -0x1920, 0x97b3: -0x1A68, 0x9a31: -0x1BB8,
-}
-# Entry and exclusive end, including nested helpers. Resize, release and
-# stack growth use the linked runtime contracts described in the specimen.
-BODIES = {
-    0x4866: 0x4b16, 0x66ce: 0x6739, 0x6739: 0x67b4, PARSER: 0xac53,
-    0xac53: 0xad08, 0xafcd: 0xb0cd, 0xb0cd: 0xb1cd, DROP: 0xc57b,
-    0xc6a0: 0xc96b, 0xc96b: 0xceba, 0xceba: 0xd63d, 0xd63d: 0xdce0,
-    0xdce0: 0xdf16, 0xdf16: 0xe30f, 0xe30f: 0xe876, 0xe876: 0xf3eb,
-    0xf3eb: 0xf72d, 0xfea0: 0x106b4, 0x1090b: 0x10b30, 0x10b30: 0x10c2d,
-    0x10c2d: 0x10d2d, 0x10dec: 0x10e57, 0x10e57: 0x10f61, 0x10f61: 0x11029,
-    0x11029: 0x111e4, 0x111e4: 0x118ec, 0x1552d: 0x15a04, 0x15a04: 0x15a86,
-}
-RESULT_WIDTH = {
-    0xfea0: 40, 0xd63d: 40, 0xceba: 16, 0xe30f: 16, 0x4866: 24,
-    0x1090b: 32, 0xf3eb: 32, 0x111e4: 32, 0xdf16: 16,
-}
-# The prior vector and allocator witnesses bind the exceptional heap store,
-# resize, release, guard, and trap to the linked image. Refuse different code
-# in their shared helpers as well as at the caller's cut.
-PRIMITIVES = (
-    (0x4866, 0x4b16), (0x122c, 0x124a), (0x17dd, 0x1a6f), (0x14076, 0x1552d),
-)
+
+
+# Resolve bodies within this checked probe by their guarded entries and source
+# locations. The audit below decodes every reached instruction and checks each
+# call edge, including generated drops with identical source locations.
+class Layout:
+    def __init__(self, audit):
+        rx = audit.data[:audit.limit]
+        def relative(end):
+            return end + struct.unpack_from("<i", rx, end-4)[0]
+
+        frames = {}
+        for match in re.finditer(rb"\x49\x89\xe3\xb8", rx):
+            pc = match.start()
+            if rx[pc+69:pc+73] != bytes.fromhex("554889e5"):
+                continue
+            require(rx[pc+8:pc+26] == bytes.fromhex("4929c30f821e0000004d39eb0f832b000000")
+                    and rx[pc+26:pc+34] == bytes.fromhex("488d0505000000e9")
+                    and rx[pc+38:pc+49] == bytes.fromhex("4885c00f851600000041be")
+                    and rx[pc+53:pc+55] == bytes.fromhex("41bf")
+                    and rx[pc+59:pc+65] == bytes.fromhex("b808000000e9"), "unexpected guarded entry")
+            frames[pc] = tuple(struct.unpack_from("<I", rx, pc+k)[0] for k in (4, 49, 55))
+        pcs = list(frames)
+        require(len(pcs) > 1 and all(relative(p+38) == relative(pcs[0]+38)
+                    and relative(p+69) == relative(pcs[0]+69) for p in pcs), "guard destinations")
+        self.grow, self.trap = relative(pcs[0]+38), relative(pcs[0]+69)
+        ends = dict(zip(pcs, pcs[1:] + [len(rx.rstrip(b"\0"))]))
+
+        def entry(size, line, file, length=None, *, pair=None):
+            found = [p for p in pcs if frames[p] == (size+16, line, file)
+                     and (length is None or ends[p]-p == length)]
+            require(len(found) == (1 if pair is None else 2),
+                    f"ambiguous guard for {size} bytes at {file}:{line}")
+            return found[pair or 0]
+
+        self.probe = entry(848, 13, 0)
+        self.status = entry(368, 5, 0)
+        self.parser = entry(9920, 407, 1)
+        self.vector = entry(208, 339, 8)
+        self.string_drop = entry(48, 1, 0, 107, pair=0)
+        self.vector_drop = entry(48, 1, 0, 123)
+        self.drop = entry(48, 1, 0, 160, pair=0)
+        self.other_drop = entry(48, 1, 0, 107, pair=1)
+        self.convert = entry(288, 275, 1)
+        self.value = entry(480, 88, 1)
+        self.release = entry(144, 122, 53)
+        self.resize = entry(240, 144, 53)
+        self.allocate = entry(144, 169, 53)
+        self.primitive = entry(0, 1, 0, 133) - 26
+        self.primitives = ((self.vector, ends[self.vector]), (self.trap, self.trap+30),
+                           (self.grow, pcs[0]), (self.primitive, self.allocate))
+        self.result_width = {
+            entry(608, 365, 1): 40, self.value: 40, entry(384, 58, 1): 16, entry(304, 161, 1): 16,
+            self.vector: 24, entry(304, 20, 9): 32, self.convert: 32, entry(464, 112, 1): 32,
+            entry(416, 140, 1): 16,
+        }
+        entries = [
+            *self.result_width, self.string_drop, self.vector_drop, self.parser, entry(128, 258, 8),
+            entry(96, 81, 52, pair=0), entry(96, 81, 52, pair=1), self.drop, entry(208, 22, 1),
+            entry(96, 35, 1), entry(144, 129, 1), entry(240, 191, 1), entry(160, 39, 36),
+            entry(96, 171, 52), self.other_drop, entry(96, 15, 1), entry(96, 55, 1),
+            entry(144, 102, 1), self.allocate, entry(96, 213, 53),
+        ]
+        self.bodies = {p: ends[p] for p in entries}
+        require(len(self.bodies) == 28, "body identity collision")
+
+        def call(source, target, count=1):
+            code = audit.decode(source, ends[source])
+            matches = [p for p, insn in code.items() if insn == ("call", [hex(target)])]
+            require(len(matches) == count and all(rx[p] == 0xe8 for p in matches), "direct callers")
+            return matches[0]
+
+        self.probe_call = call(self.probe, self.status, 4)
+        self.status_call = call(self.status, self.parser)
+        self.status_return = 0x400000 + self.status_call + 5
+        # Allocator state is materialized with a RIP-relative LEA in the
+        # memory primitive. The slow guard has a separate LEA into RX.
+        addresses = [relative(m.end()) for m in re.compile(rb"\x48\x8d\x05....", re.S)
+                     .finditer(rx, self.primitive, self.allocate) if relative(m.end()) >= audit.limit]
+        require(len(addresses) == 1, "allocator state origin")
+        self.allocator, = addresses
+
+        self.start = self.parser + 0x1191
+        self.end = self.parser + 0x3239
+        self.flag_writes = {self.parser + k: v for k, v in {
+            0x11fa: -2385, 0x120b: -2386, 0x31be: -2385, 0x31eb: -2386,
+        }.items()}
+        self.copies = {self.parser + k: v for k, v in {
+            0x1357: -2728, 0x1509: -3024, 0x16e3: -3376, 0x18a4: -3648,
+            0x1a13: -3928, 0x1bc7: -4224, 0x1d46: -4504, 0x1ead: -4776,
+            0x21b2: -5152, 0x24a5: -5480, 0x269c: -5792, 0x298f: -6120,
+            0x2b86: -6432, 0x2e79: -6760, 0x30f7: -7096,
+        }.items()}
+
+
 WIDTH = {"BYTE": 1, "WORD": 2, "DWORD": 4, "QWORD": 8, "XMMWORD": 16}
 MEM = re.compile(r"\[(\w+)([+-]0x[0-9a-f]+)?\]")
 BRANCH = {"jmp", "ja", "jae", "jb", "jbe", "je", "jne"}
@@ -112,12 +175,12 @@ class Effects:
     cuts: set = field(default_factory=set)
 
 
-def frame_size(fn, code, pcs):
+def frame_size(a, fn, code, pcs):
     size = immediate(code[fn+3][1][1])
     guard = [
         ("mov", ["r11", "rsp"]), ("mov", ["eax", hex(size)]), ("sub", ["r11", "rax"]),
         ("jb", [hex(fn+47)]), ("cmp", ["r11", "r13"]), ("jae", [hex(fn+69)]),
-        ("lea", ["rax", "[rip+0x5]"]), ("jmp", [hex(GROW)]), ("test", ["rax", "rax"]),
+        ("lea", ["rax", "[rip+0x5]"]), ("jmp", [hex(a.grow)]), ("test", ["rax", "rax"]),
         ("jne", [hex(fn+69)]),
     ]
     require([code[p] for p in pcs[:10]] == guard and pcs[8] == pcs[7]+5 == fn+38
@@ -127,7 +190,7 @@ def frame_size(fn, code, pcs):
         require(op == "mov" and len(args) == 2 and args[0] == reg
                 and immediate(args[1]) is not None, "guard trap location")
     require(code[pcs[12]] == ("mov", ["eax", "0x8"])
-            and code[pcs[13]] == ("jmp", [hex(TRAP)]), "guard trap")
+            and code[pcs[13]] == ("jmp", [hex(a.trap)]), "guard trap")
     frame = size - 16
     require(frame > 0 and pcs[14] == fn+69 and [code[p] for p in pcs[14:18]] == [
         ("push", ["rbp"]), ("mov", ["rbp", "rsp"]), ("mov", ["eax", hex(frame)]),
@@ -154,6 +217,7 @@ class Audit:
                 and rw == (1, 6, self.limit, bias+self.limit, bias+self.limit, rw[5], rw[5], 4096)
                 and 0 < rw[5] <= 2**64-bias-self.limit
                 and stack == (0x6474e551, 6, 0, 0, 0, 0, 0, 16), "unexpected load or stack")
+        self.layout = Layout(self)
         self.checked = {}
         self.active = set()
 
@@ -174,47 +238,49 @@ class Audit:
         return code
 
     def check_primitives(self):
-        require(all(self.first <= lo < hi <= self.limit for lo, hi in PRIMITIVES),
+        a = self.layout
+        require(all(self.first <= lo < hi <= self.limit for lo, hi in a.primitives),
                 "runtime outside executable segment")
-        linked = b"".join(self.data[lo:hi] for lo, hi in PRIMITIVES)
+        linked = b"".join(self.data[lo:hi] for lo, hi in a.primitives)
         require(hashlib.sha256(linked).hexdigest() ==
-                "027a187e91d3f6b677b35242329dc35f9a681239f102cc06e379aff3fb072a23",
+                "578bf126f131a5c770adb83200a98b410d3c60eb28cd39acd5da10cfdc113561",
                 "vector append or linked runtime differs from qualified bytes")
 
     def function(self, fn):
+        a = self.layout
         if fn in self.checked:
             return self.checked[fn]
-        require(fn in BODIES and fn not in self.active, f"unknown or recursive call {fn:#x}")
+        require(fn in a.bodies and fn not in self.active, f"unknown or recursive call {fn:#x}")
         self.active.add(fn)
-        code = self.decode(fn, BODIES[fn])
+        code = self.decode(fn, a.bodies[fn])
         pcs = list(code)
-        fall = dict(zip(pcs, pcs[1:] + [BODIES[fn]]))
+        fall = dict(zip(pcs, pcs[1:] + [a.bodies[fn]]))
         # Check both guard continuations before treating the function as having
         # a stable frame. The slow guard returns to the test through RAX.
-        frame = frame_size(fn, code, pcs)
-        if fn == DROP:
+        frame = frame_size(a, fn, code, pcs)
+        if fn == a.drop:
             # None and other tags reach the epilogue. Only Some (1) drops
             # the String stored at offset eight of this exact Option.
             expected = [
                 "mov QWORD PTR [rbp-0x8],rdi", "mov rdi,QWORD PTR [rbp-0x8]",
                 "mov rax,QWORD PTR [rdi]", "mov ecx,0x0", "cmp rax,rcx",
-                "jne 0xc54a", "jmp 0xc571", "mov rdi,QWORD PTR [rbp-0x8]",
+                f"jne {a.drop+0x6f:#x}", f"jmp {a.drop+0x96:#x}", "mov rdi,QWORD PTR [rbp-0x8]",
                 "mov rax,QWORD PTR [rdi]", "mov ecx,0x1", "cmp rax,rcx",
-                "jne 0xc571", "mov rdi,QWORD PTR [rbp-0x8]", "lea rdi,[rdi+0x8]",
-                "call 0x66ce", "jmp 0xc571", "mov eax,0x0",
+                f"jne {a.drop+0x96:#x}", "mov rdi,QWORD PTR [rbp-0x8]", "lea rdi,[rdi+0x8]",
+                f"call {a.string_drop:#x}", f"jmp {a.drop+0x96:#x}", "mov eax,0x0",
             ]
-            require((pcs[25], pcs[34]) == (0xc54a, 0xc571)
+            require((pcs[25], pcs[34]) == (a.drop+0x6f, a.drop+0x96)
                     and [op + " " + ",".join(args) for op, args in
                      (code[p] for p in pcs[18:-3])] == expected, "option tag dispatch")
-        entry = START if fn == PARSER else pcs[18]
+        entry = a.start if fn == a.parser else pcs[18]
         initial = {"rbp": ("frame", 0)}
-        if fn != PARSER:
+        if fn != a.parser:
             initial.update({r: (r, 0) for r in (*SAVED_REGS, "rdi")})
         else:
             require(frame == 9920, "parser frame size")
             for pc, (op, args) in code.items():
-                if op in BRANCH and not START <= pc < END:
-                    require(not START < int(args[0], 16) < END, "external edge into header loop")
+                if op in BRANCH and not a.start <= pc < a.end:
+                    require(not a.start < int(args[0], 16) < a.end, "external edge into header loop")
         effects = Effects()
         preds = defaultdict(set)
         states = {entry: initial}
@@ -230,22 +296,22 @@ class Audit:
             def store(addr, n, value=None, via_call=False):
                 require(addr is not None, f"unresolved write at {pc:#x}")
                 origin, off = addr
-                if origin == "rdi" and fn != PARSER:
+                if origin == "rdi" and fn != a.parser:
                     require(0 <= off and off+n <= 224, "out-of-range aggregate return")
                     effects.output.add((off, n))
                     return
                 require(origin == "frame" and -frame <= off and off+n <= 0,
                         f"write outside local frame at {pc:#x}")
-                if fn == PARSER:
+                if fn == a.parser:
                     require(all(separate(off, n, x, 8) for x in SAVED), "saved word overwritten")
-                    if pc in FLAG_WRITES and not via_call:
-                        require((off, n) == (FLAG_WRITES[pc], 1), "flag store width or address")
+                    if pc in a.flag_writes and not via_call:
+                        require((off, n) == (a.flag_writes[pc], 1), "flag store width or address")
                     else:
                         require(all(separate(off, n, x, 1) for x in FLAGS), "flag overwritten")
                     if via_call:
                         require(all(separate(off, n, x, 32) for x in SLOTS), "owner overwritten")
                     effects.writes.setdefault(pc, set()).add((off, n))
-                    for base in COPIES.values():
+                    for base in a.copies.values():
                         if not separate(off, n, base+8, 2):
                             key = ("payload", base)
                             state.pop(key, None)
@@ -261,14 +327,14 @@ class Audit:
                 if n == 2 and value is not None:
                     state["word", off] = value
 
-            if fn == PARSER and pc in COPIES:
+            if fn == a.parser and pc in a.copies:
                 require((op, args) == ("mov", ["rdi", "QWORD PTR [rbp-0x26b8]"])
-                        and code[after] == ("lea", ["rsi", f"[rbp-{hex(-COPIES[pc])}]"]),
+                        and code[after] == ("lea", ["rsi", f"[rbp-{hex(-a.copies[pc])}]"]),
                         "result copy operands")
-                require(state.get(COPIES[pc]) == ("lit", 1) and ("payload", COPIES[pc]) in state,
+                require(state.get(a.copies[pc]) == ("lit", 1) and ("payload", a.copies[pc]) in state,
                         "error tag or payload missing on incoming path")
-                if pc == 0x81de:
-                    require(state.get(("word", COPIES[pc]+8)) == ("lit", self.name_status),
+                if pc == a.parser+0x18a4:
+                    require(state.get(("word", a.copies[pc]+8)) == ("lit", self.name_status),
                             "invalid-name status spill or payload")
                 effects.cuts.add(pc)
                 return [], state
@@ -278,25 +344,25 @@ class Audit:
             if op == "call":
                 target = int(dst, 16)
                 effects.calls[pc] = (target, state.get("rdi"))
-                if target in (RESIZE, RELEASE, 0x14076):
-                    require((pc, target) in {(0x4a3a, RESIZE), (0x67a5, RELEASE)} or
-                            (fn == 0x1552d and target == 0x14076), "unexpected primitive call")
+                if target in (a.resize, a.release, a.primitive):
+                    require((pc, target) in {(a.vector+0x1d4, a.resize), (a.vector_drop+0x6c, a.release)} or
+                            (fn == a.allocate and target == a.primitive), "unexpected primitive call")
                 else:
                     child = self.function(target)
                     for off, n in child.output:
                         store(plus(incoming.get("rdi"), off), n, via_call=True)
-                if fn == DROP and target == 0x66ce:
+                if fn == a.drop and target == a.string_drop:
                     require(state.get("rdi") == ("rdi", 8), "option payload projection")
-                if fn in (0x66ce, 0x10dec) and target == 0x6739:
+                if fn in (a.string_drop, a.other_drop) and target == a.vector_drop:
                     require(state.get("rdi") == ("rdi", 0), "descriptor projection")
-                if target == RELEASE:
+                if target == a.release:
                     require(state.get("rdi") == ("descriptor word", 0), "release pointer origin")
                 for register in VOLATILE:
                     state.pop(register, None)
             elif op == "mov" and args == ["rsp", "rbp"]:
-                require(fn != PARSER and code[after] == ("pop", ["rbp"])
+                require(fn != a.parser and code[after] == ("pop", ["rbp"])
                         and code[fall[after]] == ("ret", [])
-                        and fall[fall[after]] == BODIES[fn], "unexpected epilogue")
+                        and fall[fall[after]] == a.bodies[fn], "unexpected epilogue")
                 require(all(state.get(r) == (r, 0) for r in SAVED_REGS), "callee-save restore")
                 effects.cuts.add(pc)
                 return [], state
@@ -315,10 +381,10 @@ class Audit:
             elif " PTR " in dst:
                 width, operand = dst.split(" PTR ")
                 require(op in ("mov", "movdqu") and width in WIDTH, "unexpected memory instruction")
-                if pc == 0x4a68:
+                if pc == a.vector+0x202:
                     # The joined byte-vector resize/push contract supplies the
                     # exclusive heap byte for this one dynamic destination.
-                    require(fn == 0x4866 and (op, args) == ("mov", ["BYTE PTR [rdi]", "al"]),
+                    require(fn == a.vector and (op, args) == ("mov", ["BYTE PTR [rdi]", "al"]),
                             "vector byte store")
                 else:
                     store(address(operand, state), WIDTH[width], read(src, state))
@@ -333,7 +399,7 @@ class Audit:
                 value = None
                 if op in ("mov", "movabs") or (op == "movzx" and src.startswith("WORD PTR ")):
                     value = read(src, state)
-                    if fn == 0x6739 and src.startswith("QWORD PTR "):
+                    if fn == a.vector_drop and src.startswith("QWORD PTR "):
                         loc = address(src.split()[-1], state)
                         if loc and loc[0] == "rdi":
                             value = ("descriptor word", loc[1])
@@ -359,10 +425,10 @@ class Audit:
             pc = pending.popleft()
             edges, state = step(pc, states[pc])
             for target in edges:
-                if target == TRAP or (fn == PARSER and target == END):
+                if target == a.trap or (fn == a.parser and target == a.end):
                     continue
                 require(target in code and pcs[18] <= target and
-                        (fn != PARSER or START <= target < END), f"unqualified edge at {pc:#x}")
+                        (fn != a.parser or a.start <= target < a.end), f"unqualified edge at {pc:#x}")
                 preds[target].add(pc)
                 if target in states:
                     old = states[target]
@@ -374,33 +440,33 @@ class Audit:
                 states[target] = state_at_join
                 pending.append(target)
 
-        if fn == PARSER:
-            require(effects.cuts == set(COPIES), "missing error return")
-            drops = {0x8e8c: SLOTS[2], 0x9376: SLOTS[1], 0x9860: SLOTS[0]}
-            for pc in COPIES:
+        if fn == a.parser:
+            require(effects.cuts == set(a.copies), "missing error return")
+            drops = {a.parser+0x2552: SLOTS[2], a.parser+0x2a3c: SLOTS[1], a.parser+0x2f26: SLOTS[0]}
+            for pc in a.copies:
                 # Walk the reached incoming edges, including alternative field
                 # paths. Every copy must follow the complete three-drop suffix.
                 for slot in reversed(SLOTS):
-                    for expected in (("call", [hex(DROP)]), ("mov", ["rdi", "r10"]),
+                    for expected in (("call", [hex(a.drop)]), ("mov", ["rdi", "r10"]),
                                      ("lea", ["r10", f"[rbp-{hex(-slot)}]"])):
                         require(len(preds[pc]) == 1, "cleanup predecessor")
                         pc, = preds[pc]
                         require(code[pc] == expected, "cleanup order or slot")
                         if expected[0] == "call":
                             drops[pc] = slot
-            require({p: arg for p, (target, arg) in effects.calls.items() if target == DROP}
+            require({p: arg for p, (target, arg) in effects.calls.items() if target == a.drop}
                     == {p: ("frame", off) for p, off in drops.items()}, "option drop argument")
-            self.check_returns(code, pcs, effects)
+            self.check_returns(a, code, pcs, effects)
         else:
             require(len(effects.cuts) == 1, "missing callee return")
             changed = {i for start, n in effects.output for i in range(start, start+n)}
-            require(changed == set(range(RESULT_WIDTH.get(fn, 0))), f"aggregate return layout at {fn:#x}")
+            require(changed == set(range(a.result_width.get(fn, 0))), f"aggregate return layout at {fn:#x}")
         self.active.remove(fn)
         self.checked[fn] = effects
         return effects
 
     @staticmethod
-    def check_returns(code, pcs, effects):
+    def check_returns(a, code, pcs, effects):
         epilogue = [
             "mov rbx,QWORD PTR [rbp-0x2628]", "mov r14,QWORD PTR [rbp-0x2630]",
             "mov r15,QWORD PTR [rbp-0x2638]", "mov rsp,rbp", "pop rbp", "ret",
@@ -409,8 +475,8 @@ class Audit:
             index = pcs.index(start)
             return [f"{op} {','.join(args)}".rstrip() for op, args in
                     (code[p] for p in pcs[index:index+count])]
-        require(instructions(0xac39, len(epilogue)) == epilogue, "parser epilogue")
-        for pc, base in COPIES.items():
+        require(instructions(a.parser+0x42ff, len(epilogue)) == epilogue, "parser epilogue")
+        for pc, base in a.copies.items():
             seq = [
                 "mov rdi,QWORD PTR [rbp-0x26b8]", f"lea rsi,[rbp-{hex(-base)}]",
                 "cmp rdi,rsi", f"jbe {hex(pc+66)}", "mov rax,rsi", "mov ecx,0xe0",
@@ -418,25 +484,25 @@ class Audit:
                 "add rsi,rcx", "lea rdi,[rdi-0x1]", "lea rsi,[rsi-0x1]", "std",
                 "rep movs BYTE PTR es:[rdi],BYTE PTR ds:[rsi]", "cld", f"jmp {hex(pc+74)}",
                 "mov ecx,0xe0", "cld", "rep movs BYTE PTR es:[rdi],BYTE PTR ds:[rsi]",
-                "mov eax,0x0", "jmp 0xac39",
+                "mov eax,0x0", f"jmp {a.parser+0x42ff:#x}",
             ]
             index = pcs.index(pc)
             require(instructions(pc, len(seq)) == seq and pcs[index+17] == pc+66
                     and pcs[index+20] == pc+74, "224-byte result transport")
             require(-9920 <= base and base+224 <= 0, "result outside parser frame")
         temporary_drops = set()
-        for maker, base, drops in [(0x8b93, -5224, (0x8c66, 0x8d6c)),
-                                  (0x907d, -5864, (0x9150, 0x9256)),
-                                  (0x9567, -6504, (0x963a, 0x9740))]:
-            require(effects.calls[maker] == (0xf3eb, ("frame", base))
-                    and all(effects.calls[p] == (0x66ce, ("frame", base+8)) for p in drops),
+        for maker, base, drops in [(a.parser+0x2259, -5224, (a.parser+0x232c, a.parser+0x2432)),
+                                  (a.parser+0x2743, -5864, (a.parser+0x2816, a.parser+0x291c)),
+                                  (a.parser+0x2c2d, -6504, (a.parser+0x2d00, a.parser+0x2e06))]:
+            require(effects.calls[maker] == (a.convert, ("frame", base))
+                    and all(effects.calls[p] == (a.string_drop, ("frame", base+8)) for p in drops),
                     "temporary must drop its own returned payload")
             temporary_drops.update(drops)
-        require(temporary_drops == {pc for pc, (target, _) in effects.calls.items() if target == 0x66ce},
+        require(temporary_drops == {pc for pc, (target, _) in effects.calls.items() if target == a.string_drop},
                 "unexpected temporary drop")
 
 
-def quote(effects):
+def quote(a, effects):
     """Use the same caller-relative origin for direct, return-address and aggregate stores."""
     all_stores = set()
     call_stores = set()
@@ -450,8 +516,23 @@ def quote(effects):
                 call_stores.add(row)
     all_stores.update(call_stores)
     lines = ["import HttpHeaderFrame", "namespace HeaderFrameSites", "open Vva.HttpRejection.HeaderFrame"]
-    headers = ", ".join(f"⟨{off+9928},10⟩" for off in COPIES.values())
-    copies = ", ".join(f"(0x{pc:x},{-off})" for pc, off in COPIES.items())
+    # Select PCs by the observed writes to proved frame-relative homes.
+    # Shared host errors use the same source home. The two stores to each
+    # owner or flag are its initialization and subsequent assignment.
+    lines.append(f"abbrev statusReturn : Nat := {a.status_return:#x}")
+    def sites(offset, width, names):
+        hits = sorted(pc for pc, writes in effects.writes.items() if (offset, width) in writes)
+        require(len(hits) == len(names), f"store count at {offset}")
+        for name, pc in zip(names, hits):
+            lines.append(f"abbrev {name} : Nat := {pc:#x}")
+    for index, offset in enumerate(a.copies.values()):
+        sites(offset, 8, [f"errorTag{index}"])
+    for index, offset in enumerate(reversed(SLOTS)):
+        sites(offset, 8, [f"initOwner{index}", f"installOwner{index}"])
+    for index, offset in enumerate(FLAGS):
+        sites(offset, 1, [f"initFlag{index}", f"writeFlag{index}"])
+    headers = ", ".join(f"⟨{off+9928},10⟩" for off in a.copies.values())
+    copies = ", ".join(f"(0x{pc:x},{-off})" for pc, off in a.copies.items())
     lines += [f"def headers : List Area := [{headers}]",
               f"def copies : List (Nat × Nat) := [{copies}]",
               "def acrossCalls := saved ++ ownersAndFlags ++ headers"]
@@ -472,20 +553,20 @@ def quote(effects):
     return "\n".join(lines)
 
 
-def controls(image, scratch, name_status):
+def controls(a, image, scratch, name_status):
     # Static controls are read as data by objdump. Each rejection identifies
     # the failed semantic check, independently of the full-image identity.
     cases = [
-        (0x7b87, "60f6ffff", "b0f6ffff", "owner overwritten"),
-        (0xdcb3, "f30f7f4f10", "f30f7f4f20", "aggregate return layout"),
-        (0xc551, "b901000000", "b902000000", "option tag dispatch"),
-        (0x67a1, "488b7df0", "488b7de8", "release pointer origin"),
-        (0xf721, "488b9d50ffffff", "488b9d58ffffff", "callee-save restore"),
-        (0x81bb, "e81b430000", "e80ee5ffff", "cleanup order or slot"),
-        (0x8d2c, "0f846c000000", "0f848f000000", "cleanup predecessor"),
-        (0x817e, "0f84b3000000", "0f842d000000", "error tag or payload missing"),
-        (0x81a7, "0fb785a4f2ffff", "0fb785a2f2ffff", "invalid-name status spill or payload"),
-        (0x8218, "f3a4fc", "f3a4fd", "224-byte result transport"),
+        (a.parser+0x124d, "60f6ffff", "b0f6ffff", "owner overwritten"),
+        (a.value+0x676, "f30f7f4f10", "f30f7f4f20", "aggregate return layout"),
+        (a.drop+0x76, "b901000000", "b902000000", "option tag dispatch"),
+        (a.vector_drop+0x68, "488b7df0", "488b7de8", "release pointer origin"),
+        (a.convert+0x336, "488b9d50ffffff", "488b9d58ffffff", "callee-save restore"),
+        (a.parser+0x1881, "e81b430000", "e80ee5ffff", "cleanup order or slot"),
+        (a.parser+0x23f2, "0f846c000000", "0f848f000000", "cleanup predecessor"),
+        (a.parser+0x1844, "0f84b3000000", "0f842d000000", "error tag or payload missing"),
+        (a.parser+0x186d, "0fb785a4f2ffff", "0fb785a2f2ffff", "invalid-name status spill or payload"),
+        (a.parser+0x18de, "f3a4fc", "f3a4fd", "224-byte result transport"),
     ]
     changed = scratch / "control"
     for pc, old, new, reason in cases:
@@ -495,7 +576,7 @@ def controls(image, scratch, name_status):
         try:
             audit = Audit(changed, name_status)
             audit.check_primitives()
-            audit.function(PARSER)
+            audit.function(a.parser)
         except ValueError as err:
             require(reason in str(err), f"control at {pc:#x} expected {reason}, got {err}")
         else:
@@ -521,16 +602,17 @@ def main():
         path = scratch / "image"
         path.write_bytes(image)
         audit = Audit(path, args.name_status)
+        a = audit.layout
         audit.check_primitives()
-        effects = audit.function(PARSER)
-        require(len(effects.calls) == 83 and set(audit.checked) == set(BODIES), "incomplete call graph")
-        sites = quote(effects)
+        effects = audit.function(a.parser)
+        require(len(effects.calls) == 83 and set(audit.checked) == set(a.bodies), "incomplete call graph")
+        sites = quote(a, effects)
         (scratch / source.name).write_bytes(source.read_bytes())
         (scratch / "HeaderFrameSites.lean").write_text(sites)
         for module in ("HttpHeaderFrame", "HeaderFrameSites"):
             subprocess.run([lean, "-DwarningAsError=true", "-o", module+".olean", module+".lean"],
                            check=True, cwd=scratch, env={**os.environ, "LEAN_PATH": tmp})
-        n = controls(image, scratch, args.name_status)
+        n = controls(a, image, scratch, args.name_status)
         if args.emit_sites:
             args.emit_sites.write_text(sites)
     print(f"{hashlib.sha256(image).hexdigest()}  {args.image.name}")

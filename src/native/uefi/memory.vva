@@ -154,7 +154,7 @@ fn descriptor_register(a: &mut Assembler, at: i64, record: i64, limit: u64, opco
     a.store_width(CONTEXT, at, A, 2);
     a.lea(A, CONTEXT, record);
     a.store(CONTEXT, at + 2, A);
-    a.memory(&[0x0f, 0x01], opcode, CONTEXT, at, false);
+    a.system_memory(opcode, CONTEXT, at);
 }
 
 fn setup_segments(a: &mut Assembler) {
@@ -181,9 +181,9 @@ fn setup_segments(a: &mut Assembler) {
     descriptor_register(a, GDTR, GDT, 55, 2);
     let ready = a.label();
     a.immediate(A, KCODE);
-    a.push(A);
+    a.veneer_push(A);
     a.address(A, ready);
-    a.push(A);
+    a.veneer_push(A);
     a.raw(&[0x48, 0xcb]); // retfq
     a.bind(ready);
     a.immediate(A, KDATA);
@@ -274,8 +274,8 @@ fn init(a: &mut Assembler, p: Platform, site: Span, text: usize, user_image: usi
     a.store(DI, 16, FILE);
     a.store(DI, 24, LINE);
     out(a, 0x21, 0xff);
-    a.load(SP, CONTEXT, KERNEL_SP);
-    for reg in [R15, R14, R13, R12, BP, B] { a.pop(reg); }
+    a.veneer_load_sp(KERNEL_SP);
+    for reg in [R15, R14, R13, R12, BP, B] { a.veneer_pop(reg); }
     a.ret();
     a.bytes.len() - veneer_start
 }
@@ -398,7 +398,7 @@ fn unmap(a: &mut Assembler, fail: usize) {
     a.bind(retire);
     a.immediate(A, 0);
     a.store(R8, 0, A);
-    a.memory(&[0x0f, 0x01], 7, D, 0, false); // invlpg [rdx]
+    a.system_memory(7, D, 0); // invlpg [rdx]
     a.store(SI, 0, A);
     a.lea(R10, R9, -1);
     a.shift(R10, 4, 3);
@@ -429,7 +429,7 @@ fn run(a: &mut Assembler, p: Platform, site: Span, fail: usize) {
     a.condition(4, immediate);
 
     crate::native::stack_available(a, p, 88, site);
-    for reg in [B, BP, R12, R13, R14, R15] { a.push(reg); }
+    for reg in [B, BP, R12, R13, R14, R15] { a.veneer_push(reg); }
     a.store(CONTEXT, KERNEL_SP, SP);
     a.store(CONTEXT, RESULT, DI);
     pic_setup(a); // retire a pending edge from the preceding invocation
@@ -442,12 +442,12 @@ fn run(a: &mut Assembler, p: Platform, site: Span, fail: usize) {
     out(a, 0x21, 0xfe);
     for value in [UDATA, user::STACK_TOP, 0x202, UCODE, user::CODE] {
         a.immediate(A, value);
-        a.push(A);
+        a.veneer_push(A);
     }
     a.immediate(A, UDATA);
     a.raw(&[0x8e, 0xd8, 0x8e, 0xc0]); // user DS and ES
     for reg in [A, B, C, D, SI, DI, BP, R8, R9, R10, R11, R12, R13, R14, R15] {
-        a.rr(0x31, reg, reg, false);
+        a.veneer_clear(reg);
     }
     a.raw(&[0x48, 0xcf]); // iretq enables IF only on the user side
 
@@ -511,7 +511,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform, label: usize, leaf: Leaf, sit
 }
 
 pub(super) fn serial_trap(a: &mut Assembler) {
-    a.lea(SP, CONTEXT, IRQ_STACK_TOP);
+    a.veneer_lea_sp(CONTEXT, IRQ_STACK_TOP);
     a.mov(R8, A);
     serial_setup(a);
     a.immediate(SI, b'K' as u64);

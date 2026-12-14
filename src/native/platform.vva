@@ -25,6 +25,7 @@ pub(super) const HOST_NAME_LEN: i64 = 184;
 pub(super) const DIAGNOSTIC_LENGTH: i64 = 192;
 const CHILD_ADMITTED: i64 = 200;
 const WIDE_RESULT: i64 = 208;
+const GROW_R10: i64 = 224;
 const STACK_RESERVATION: u64 = 1u64 << 46;
 const PAGE_BYTES: u64 = 4096;
 
@@ -159,6 +160,7 @@ pub struct Platform {
 }
 impl Platform {
     pub fn new(a: &mut Assembler) -> Self {
+        a.manage_stack();
         Self {
             context: a.label(),
             allocator_state: a.label(),
@@ -312,74 +314,50 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.jump(p.trap);
     a.bind(signals_ready);
 
-    // Place our stack just below the original kernel stack, above the ordinary
-    // mmap arena. Releasing unused low pages must not invite the next heap map
-    // to occupy the stack's future growth direction.
+    // Probe below the original stack for a guard and one usable page.
+    // The top is bounded by the aligned kernel SP, even on the first probe.
+    super::helper_site(a, Span::default());
     let probe = a.label();
-    let top_ready = a.label();
+    let collision = a.label();
+    let installed = a.label();
+    let reserved = a.label();
     a.load(DI, CONTEXT, INITIAL_STACK);
     a.immediate(C, !(PAGE_BYTES - 1));
     a.rr(0x21, DI, C, true);
+    a.immediate(C, PAGE_BYTES);
+    a.rr(0x29, DI, C, true);
+    a.condition(2, p.stack_exhausted);
     a.bind(probe);
-    a.lea(DI, DI, -(PAGE_BYTES as i64));
+    a.immediate(C, PAGE_BYTES);
+    a.rr(0x29, DI, C, true);
+    a.condition(2, p.stack_exhausted);
+    a.immediate(SI, 2 * PAGE_BYTES);
+    acquire_stack(a, p, collision);
+    a.lea(DI, DI, PAGE_BYTES as i64);
     a.immediate(SI, PAGE_BYTES);
-    a.immediate(D, 3);
-    a.immediate(R10, 0x104022); // FIXED_NOREPLACE | NORESERVE | PRIVATE | ANONYMOUS
-    a.immediate(R8, !0u64);
-    a.immediate(R9, 0);
-    a.immediate(A, 9);
-    a.syscall();
-    a.immediate(C, (-17i64) as u64); // EEXIST: the original stack still occupies it.
+    protect(a, 3);
+    a.condition(9, installed);
+    a.lea(DI, DI, -(PAGE_BYTES as i64));
+    a.immediate(SI, 2 * PAGE_BYTES);
+    release_stack(a, p);
+    a.jump(p.stack_exhausted);
+    a.bind(collision);
+    a.immediate(C, (-17i64) as u64); // EEXIST on the initial kernel stack.
     a.compare(A, C);
     a.condition(4, probe);
-    a.immediate(C, (-4095i64) as u64);
-    a.compare(A, C);
-    a.condition(2, top_ready);
     a.jump(p.stack_exhausted);
-    a.bind(top_ready);
-    a.mov(STACK_FLOOR, A);
-    a.lea(A, A, PAGE_BYTES as i64);
+    a.bind(installed);
+    a.mov(STACK_FLOOR, DI);
+    a.lea(A, DI, PAGE_BYTES as i64);
     a.store(CONTEXT, STACK_TOP, A);
 
-    // Reserve lazily, halving on refusal. The single top page already suffices
-    // to enter the first frame; further growth is requested only when needed.
-    let reserve = a.label();
-    let smaller = a.label();
-    let reserved = a.label();
-    a.immediate(B, STACK_RESERVATION);
-    a.bind(reserve);
-    a.immediate(C, PAGE_BYTES);
-    a.compare(B, C);
-    a.condition(6, reserved);
-    a.mov(SI, B);
-    a.rr(0x29, SI, C, true);
-    a.mov(DI, STACK_FLOOR);
-    a.rr(0x29, DI, SI, true);
-    a.condition(2, smaller);
-    a.immediate(D, 3);
-    a.immediate(R10, 0x104022);
-    a.immediate(R8, !0u64);
-    a.immediate(R9, 0);
-    a.immediate(A, 9);
-    a.syscall();
-    a.immediate(C, (-4095i64) as u64);
-    a.compare(A, C);
-    a.condition(3, smaller);
-    a.mov(STACK_FLOOR, A);
-    // Leave an unmapped guard below the current floor, without charging it
-    // against an external address-space allowance.
-    a.mov(DI, A);
-    a.immediate(SI, PAGE_BYTES);
-    a.immediate(A, 11);
-    a.syscall();
-    a.lea(STACK_FLOOR, STACK_FLOOR, PAGE_BYTES as i64);
-    a.jump(reserved);
-    a.bind(smaller);
-    a.shift(B, 5, 1);
-    a.jump(reserve);
+    // A zero minimum requests the optional initial reservation. Reuse the
+    // same guarded extension transaction before switching stacks.
+    a.address(A, reserved);
+    a.mov(R11, STACK_FLOOR);
+    a.jump(p.grow_stack);
     a.bind(reserved);
-    a.load(SP, CONTEXT, STACK_TOP);
-    a.immediate(BP, 0);
+    a.start_stack(STACK_TOP);
     if let Some(profile) = profile {
         a.call(profile.start);
     }
@@ -396,7 +374,7 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
         let bytes = ((extra as u64 + 1) & !1u64) * 8 + 8;
         super::stack_available(a, p, bytes, Span::default());
     }
-    if extra % 2usize == 1usize { a.immediate(A, 0); a.push(A); }
+    if extra % 2usize == 1usize { a.immediate(A, 0); a.push_argument(); }
     let mut word = words;
     while word > registers.len() {
         word -= 1;
@@ -404,7 +382,7 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
         if let Some(grants) = grants { grants.load(a, index, A); }
         else if let Some(label) = wide_values[index] { a.address(A, label); }
         else { a.immediate(A, entry.arguments[index] as u64); }
-        a.push(A);
+        a.push_argument();
     }
     if wide_result { a.lea(DI, CONTEXT, WIDE_RESULT); }
     let mut index = 0usize;
@@ -429,8 +407,8 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.immediate(A, 6);
     a.jump(p.trap);
     a.bind(p.stack_exhausted);
-    a.immediate(LINE, 1);
-    a.immediate(FILE, 0);
+    a.load(LINE, CONTEXT, TRAP_LINE);
+    a.load(FILE, CONTEXT, TRAP_FILE);
     a.immediate(A, 8);
     a.jump(p.trap);
     a.bind(p.trap);
@@ -524,39 +502,26 @@ fn syscall_retry(a: &mut Assembler, number: u64) {
     a.condition(4, retry);
 }
 
-// Both cold stack helpers use context scratch and return by an indirect jump.
-// They never touch an unprovisioned stack page and never alter allocated saved
-// registers. The current platform is single-threaded; future threads need their
-// own context just as they need their own machine stacks.
-fn stack(a: &mut Assembler, p: Platform) {
-    a.bind(p.grow_stack);
-    a.store(CONTEXT, GROW_RETURN, A);
-    a.store(CONTEXT, GROW_NEEDED, R11);
-    let arguments = [DI, SI, D, C, R8, R9];
-    for index in 0..arguments.len() {
-        a.store(CONTEXT, GROW_ARGUMENTS + index as i64 * 8, arguments[index]);
-    }
-    a.immediate(C, !(PAGE_BYTES - 1));
-    a.rr(0x21, R11, C, true);
-    a.store(CONTEXT, GROW_NEEDED, R11);
-    a.mov(D, STACK_FLOOR);
-    a.rr(0x29, D, R11, true);
-    a.load(SI, CONTEXT, STACK_TOP);
-    a.rr(0x29, SI, STACK_FLOOR, true);
-    a.compare(SI, D);
-    a.cmov(SI, D, 2);
-    a.store(CONTEXT, GROW_REQUEST, SI);
-    let growing = a.label();
-    let refused = a.label();
-    let failed = a.label();
-    let restore = a.label();
-    a.bind(growing);
-    a.load(SI, CONTEXT, GROW_REQUEST);
-    a.mov(DI, STACK_FLOOR);
-    a.rr(0x29, DI, SI, true);
-    a.condition(2, refused);
-    a.immediate(D, 3);
-    a.immediate(R10, 0x104022);
+// DI and SI describe exactly the newly owned interval. Never resume after
+// an ambiguous release, including a failed rollback.
+fn release_stack(a: &mut Assembler, p: Platform) {
+    a.immediate(A, 11);
+    a.syscall();
+    a.test(A, true);
+    a.condition(8, p.stack_exhausted);
+}
+fn protect(a: &mut Assembler, protection: u64) {
+    a.immediate(D, protection);
+    a.immediate(A, 10);
+    a.syscall();
+    a.test(A, true);
+}
+// Acquire [DI, DI+SI) inaccessible. Older kernels can treat NOREPLACE as
+// an address hint. Release only the mapping actually returned in that case.
+fn acquire_stack(a: &mut Assembler, p: Platform, refused: Label) {
+    let acquired = a.label();
+    a.immediate(D, 0);
+    a.immediate(R10, 0x104022); // FIXED_NOREPLACE | NORESERVE | PRIVATE | ANONYMOUS
     a.immediate(R8, !0u64);
     a.immediate(R9, 0);
     a.immediate(A, 9);
@@ -564,29 +529,109 @@ fn stack(a: &mut Assembler, p: Platform) {
     a.immediate(C, (-4095i64) as u64);
     a.compare(A, C);
     a.condition(3, refused);
-    a.mov(STACK_FLOOR, A);
+    a.compare(A, DI);
+    a.condition(4, acquired);
+    a.mov(DI, A);
+    release_stack(a, p);
+    a.jump(refused);
+    a.bind(acquired);
+}
+
+// Single-owner cold paths. The profiling handler has its own stack and
+// never enters these transactions. Until publication the old floor F and
+// live addresses are unchanged. No cold path pushes a continuation.
+fn stack(a: &mut Assembler, p: Platform) {
+    let initial = a.label();
+    let growing = a.label();
+    let last_page = a.label();
+    let rollback = a.label();
+    let refused = a.label();
+    let halve_initial = a.label();
+    let failed = a.label();
+    let restore = a.label();
+    a.bind(p.grow_stack);
+    a.store(CONTEXT, GROW_RETURN, A);
+    a.store(CONTEXT, GROW_R10, R10);
+    let arguments = [DI, SI, D, C, R8, R9];
+    for index in 0..arguments.len() {
+        a.store(CONTEXT, GROW_ARGUMENTS + index as i64 * 8, arguments[index]);
+    }
+    a.immediate(C, !(PAGE_BYTES - 1));
+    a.rr(0x21, R11, C, true);
+    a.mov(D, STACK_FLOOR);
+    a.rr(0x29, D, R11, true);
+    a.condition(2, failed);
+    a.store(CONTEXT, GROW_NEEDED, D);
+    a.condition(4, initial);
+    a.load(SI, CONTEXT, STACK_TOP);
+    a.rr(0x29, SI, STACK_FLOOR, true);
+    a.compare(SI, D);
+    a.cmov(SI, D, 2);
+    a.jump(growing);
+    a.bind(initial);
+    a.immediate(SI, STACK_RESERVATION - 2 * PAGE_BYTES);
+
+    // Acquire Q bytes below the old guard [F-P,F). The new guard is
+    // [F-Q-P,F-Q). A collision cannot replace any existing mapping.
+    a.bind(growing);
+    a.store(CONTEXT, GROW_REQUEST, SI);
+    a.mov(DI, STACK_FLOOR);
+    a.rr(0x29, DI, SI, true);
+    a.condition(2, refused);
+    a.immediate(C, PAGE_BYTES);
+    a.rr(0x29, DI, C, true);
+    a.condition(2, refused);
+    acquire_stack(a, p, refused);
+    // Enable only newly acquired pages first. A partial mprotect here
+    // rolls back with the entire acquisition. Q=P has no such pages.
+    a.lea(DI, DI, PAGE_BYTES as i64);
+    a.immediate(C, PAGE_BYTES);
+    a.rr(0x29, SI, C, true);
+    a.condition(4, last_page);
+    protect(a, 3);
+    a.condition(8, rollback);
+    a.bind(last_page);
+    // A single page cannot straddle VMAs. No later operation can fail
+    // between making the old guard writable and publishing the new floor.
+    a.lea(DI, STACK_FLOOR, -(PAGE_BYTES as i64));
+    a.immediate(SI, PAGE_BYTES);
+    protect(a, 3);
+    a.condition(8, rollback);
+    a.load(SI, CONTEXT, GROW_REQUEST);
+    a.rr(0x29, STACK_FLOOR, SI, true);
     a.immediate(A, 1);
     a.jump(restore);
+
+    a.bind(rollback);
+    a.load(SI, CONTEXT, GROW_REQUEST);
+    a.lea(DI, STACK_FLOOR, -(PAGE_BYTES as i64));
+    a.rr(0x29, DI, SI, true);
+    release_stack(a, p);
     a.bind(refused);
     a.load(SI, CONTEXT, GROW_REQUEST);
-    a.mov(D, STACK_FLOOR);
-    a.load(C, CONTEXT, GROW_NEEDED);
-    a.rr(0x29, D, C, true);
+    a.load(D, CONTEXT, GROW_NEEDED);
     a.compare(SI, D);
     a.condition(6, failed);
     a.shift(SI, 5, 1);
+    a.test(D, true);
+    a.condition(4, halve_initial);
     a.immediate(C, !(PAGE_BYTES - 1));
     a.rr(0x21, SI, C, true);
     a.compare(SI, D);
     a.cmov(SI, D, 2);
-    a.store(CONTEXT, GROW_REQUEST, SI);
     a.jump(growing);
+    a.bind(halve_initial);
+    // Halve total reservation Q + 2P, counting the two base pages.
+    a.immediate(C, PAGE_BYTES);
+    a.rr(0x29, SI, C, true);
+    a.condition(7, growing);
     a.bind(failed);
     a.immediate(A, 0);
     a.bind(restore);
     for index in 0..arguments.len() {
         a.load(arguments[index], CONTEXT, GROW_ARGUMENTS + index as i64 * 8);
     }
+    a.load(R10, CONTEXT, GROW_R10);
     a.load(R11, CONTEXT, GROW_RETURN);
     a.jump_register(R11);
 
@@ -599,14 +644,17 @@ fn stack(a: &mut Assembler, p: Platform) {
     let unchanged = a.label();
     let trimmed = a.label();
     a.condition(6, unchanged);
+    // H=page(SP). Protect [H-P,H) first, then release [F-P,H-P).
+    // The helper's live return word is in [H,T).
     a.store(CONTEXT, GROW_NEEDED, DI);
-    a.mov(SI, DI);
-    a.rr(0x29, SI, STACK_FLOOR, true);
-    a.mov(DI, STACK_FLOOR);
-    a.immediate(A, 11);
-    a.syscall();
-    a.test(A, true);
+    a.lea(DI, DI, -(PAGE_BYTES as i64));
+    a.immediate(SI, PAGE_BYTES);
+    protect(a, 0);
     a.condition(8, unchanged);
+    a.load(SI, CONTEXT, GROW_NEEDED);
+    a.rr(0x29, SI, STACK_FLOOR, true);
+    a.lea(DI, STACK_FLOOR, -(PAGE_BYTES as i64));
+    release_stack(a, p);
     a.load(STACK_FLOOR, CONTEXT, GROW_NEEDED);
     a.immediate(A, 1);
     a.jump(trimmed);
@@ -886,8 +934,7 @@ fn io(a: &mut Assembler, p: Platform) {
     a.mov(R9, SP);
     super::diagnostics::operation(a, 257);
     open_directory_grant(a);
-    a.mov(SP, BP);
-    a.pop(BP);
+    a.restore_frame();
     a.jump(open_result);
 
     a.bind(p.file_open);
@@ -903,6 +950,8 @@ fn io(a: &mut Assembler, p: Platform) {
     a.immediate(C, 0x80000);
     a.immediate(R8, 0);
     a.bind(opening);
+    // This frameless wrapper consumed its caller's return word.
+    super::stack_check(a, p, 8, None);
     a.call(p.open_beneath);
     a.jump(open_result);
 
@@ -1001,7 +1050,7 @@ pub fn data(
 
 pub(super) fn data_prefix(a: &mut Assembler, p: Platform, bytes: &mut Vec<u8>, offset: usize) {
     a.data_label(p.context, offset + bytes.len());
-    bytes.extend_from_slice(&[0u8; 224]);
+    bytes.extend_from_slice(&[0u8; 232]);
     a.data_label(p.signal_action, offset + bytes.len());
     bytes.extend_from_slice(&[1u8, 0, 0, 0, 0, 0, 0, 0]);
     bytes.extend_from_slice(&[0u8; 24]);

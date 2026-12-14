@@ -171,6 +171,18 @@ fn frame_extent(bytes: u64, site: Span) -> Result<u64, Diagnostic> {
     Ok(aligned)
 }
 fn stack_available(a: &mut Assembler, p: platform::Platform, bytes: u64, site: Span) {
+    stack_check(a, p, bytes, Some(site));
+}
+// The shared Linux leaves inherit the checked call site across nested calls.
+// Trap fields are scratch until a terminal exit. Do not clobber allocated
+// LINE/FILE registers on either successful path.
+fn helper_site(a: &mut Assembler, site: Span) {
+    a.immediate(A, site.line.max(1) as u64);
+    a.store(CONTEXT, platform::TRAP_LINE, A);
+    a.immediate(A, site.file as u64);
+    a.store(CONTEXT, platform::TRAP_FILE, A);
+}
+fn stack_check(a: &mut Assembler, p: platform::Platform, bytes: u64, site: Option<Span>) {
     let kind = a.scope_kind(KIND_PROLOGUE);
     let exhausted = a.label();
     let ready = a.label();
@@ -189,22 +201,33 @@ fn stack_available(a: &mut Assembler, p: platform::Platform, bytes: u64, site: S
     a.test(A, true);
     a.condition(5, ready);
     a.bind(exhausted);
-    a.immediate(LINE, site.line.max(1) as u64);
-    a.immediate(FILE, site.file as u64);
-    a.immediate(A, 8);
-    a.jump(p.trap);
+    if let Some(site) = site {
+        a.immediate(LINE, site.line.max(1) as u64);
+        a.immediate(FILE, site.file as u64);
+        a.immediate(A, 8);
+        a.jump(p.trap);
+    } else {
+        a.jump(p.stack_exhausted);
+    }
     a.bind(ready);
     a.scope_kind(kind);
 }
 fn prologue(a: &mut Assembler, p: platform::Platform, bytes: u64, site: Span) {
+    guarded_frame(a, p, bytes, Some(site));
+}
+fn helper_frame(a: &mut Assembler, p: platform::Platform, bytes: u64) {
+    guarded_frame(a, p, bytes, None);
+}
+fn guarded_frame(a: &mut Assembler, p: platform::Platform, bytes: u64, site: Option<Span>) {
+    // The incoming return word belongs to the caller. Reserve saved BP,
+    // the full local area and the next outgoing return word before any push.
+    let charge = match bytes.checked_add(16) {
+        Some(value) => value,
+        None => { a.fail("native stack charge overflow"); return; }
+    };
     let kind = a.scope_kind(KIND_PROLOGUE);
-    stack_available(a, p, bytes + 16, site);
-    a.push(BP);
-    a.mov(BP, SP);
-    if bytes != 0 {
-        a.immediate(A, bytes);
-        a.rr(0x29, SP, A, true);
-    }
+    stack_check(a, p, charge, site);
+    a.open_frame(bytes);
     a.scope_kind(kind);
 }
 fn copy_bytes(a: &mut Assembler, _p: platform::Platform, bytes: u64) {
@@ -389,8 +412,7 @@ fn record_copy(
 }
 fn epilogue(a: &mut Assembler) {
     let kind = a.scope_kind(KIND_PROLOGUE);
-    a.mov(SP, BP);
-    a.pop(BP);
+    a.restore_frame();
     a.ret();
     a.scope_kind(kind);
 }
@@ -726,8 +748,7 @@ impl<'a> Body<'a> {
         let stack_bytes = padded as u64 * 8u64;
         if stack_bytes != 0u64 { stack_available(self.a, self.platform, stack_bytes + 8u64, self.site); }
         if padded != stacked {
-            self.a.immediate(A, 8u64);
-            self.a.rr(0x29, SP, A, true);
+            self.a.pad_arguments();
         }
         let mut word = words;
         while word > 6usize {
@@ -737,7 +758,7 @@ impl<'a> Body<'a> {
             let scalar = self.layout.storage(ty).scalar;
             if scalar { self.read(arg, A); }
             else { self.local_address(arg, A); }
-            self.a.push(A);
+            self.a.push_argument();
         }
         if aggregate_result { self.local_address(dst, DI); }
         self.read_word(callee, 0, parameter_register(hidden));
@@ -766,8 +787,7 @@ impl<'a> Body<'a> {
         }
         self.a.call_register(R11);
         if stack_bytes != 0u64 {
-            self.a.immediate(R11, stack_bytes);
-            self.a.rr(0x01, SP, R11, true);
+            self.a.release_arguments(stack_bytes);
         }
         if aggregate_result { self.mark(dst); } else { self.write(dst, A); }
         Ok(())
@@ -783,8 +803,7 @@ impl<'a> Body<'a> {
             stack_available(self.a, self.platform, stack_bytes + 8, self.site);
         }
         if padded != stacked {
-            self.a.immediate(A, 8);
-            self.a.rr(0x29, SP, A, true);
+            self.a.pad_arguments();
         }
         let mut word = words;
         while word > 6 {
@@ -796,7 +815,7 @@ impl<'a> Body<'a> {
             } else {
                 self.local_address(arg, A);
             }
-            self.a.push(A);
+            self.a.push_argument();
         }
         if aggregate_result {
             self.local_address(dst, DI);
@@ -817,8 +836,7 @@ impl<'a> Body<'a> {
         self.needed[called] = true;
         self.a.call(self.functions[called]);
         if stack_bytes != 0 {
-            self.a.immediate(R11, stack_bytes);
-            self.a.rr(0x01, SP, R11, true);
+            self.a.release_arguments(stack_bytes);
         }
         if aggregate_result {
             self.mark(dst);
@@ -1722,9 +1740,11 @@ fn emit_drop(
         }
         TypeKind::ForeignSession => { a.load(DI, BP, -8); a.load(DI, DI, 0); a.call(p.foreign_session_drop); }
         TypeKind::ReadRegion => {
+            helper_site(a, site);
             a.load(DI,BP,-8); a.load(DI,DI,0); a.call(p.read_region_drop);
         }
         TypeKind::Image | TypeKind::Worker => {
+            helper_site(a, site);
             a.load(DI, BP, -8); a.load(DI, DI, 0);
             a.call(if matches!(program.types[ty].kind, TypeKind::Image) { p.image_drop } else { p.worker_drop });
         }

@@ -50,7 +50,7 @@ fn take_span(bytes: &[u8], at: &mut usize) -> Option<Span> {
     })
 }
 fn encode(fragment: &Fragment) -> Vec<u8> {
-    let mut out = "VVACODE3".as_bytes().to_vec();
+    let mut out = "VVACODE4".as_bytes().to_vec();
     word(&mut out, fragment.label_base);
     span(&mut out, fragment.site);
     word(&mut out, fragment.bytes.len());
@@ -92,7 +92,7 @@ fn encode(fragment: &Fragment) -> Vec<u8> {
     out
 }
 fn decode(bytes: &[u8]) -> Option<Fragment> {
-    if bytes.len() < 8 || &bytes[..8] != b"VVACODE3" {
+    if bytes.len() < 8 || &bytes[..8] != b"VVACODE4" {
         return None;
     }
     let mut at = 8;
@@ -181,7 +181,7 @@ pub(super) fn namespace(
     grants: &[ir::EntryGrant],
     profile_path: Option<&str>,
 ) -> String {
-    let mut inputs = "velvalia-native-functions-3\0linux-x86_64\0".as_bytes().to_vec();
+    let mut inputs = "velvalia-native-functions-4\0linux-x86_64\0".as_bytes().to_vec();
     // Grant values and the selected entry do not occur in function bodies, but
     // grant count and profiler presence change the external label prefix.
     word(&mut inputs, grants.len());
@@ -369,6 +369,9 @@ pub(super) fn contracts() {
             assert!(fixture_finish(warm, &warm_symbols) == expected);
         }
     }
+    let mut stale = encoded.clone();
+    stale[7] = b'3';
+    assert!(decode(&stale).is_none());
     assert!(decode(&encoded[..0]).is_none());
     assert!(decode(&encoded[..7]).is_none());
     assert!(decode(&encoded[..encoded.len() - 1]).is_none());

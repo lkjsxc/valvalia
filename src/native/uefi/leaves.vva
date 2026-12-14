@@ -53,7 +53,7 @@ pub(super) fn token(a: &mut Assembler, address: u8, word: u64, fail: usize) {
 pub(super) fn entry(a: &mut Assembler, stack: usize) {
     // Save Microsoft x64 entry arguments and the firmware call stack.
     a.raw(&[0x9c]); // pushfq
-    a.pop(R11);
+    a.veneer_pop(R11);
     a.raw(&[0xfa]); // cli before using the private checked stack
     a.store(CONTEXT, FIRMWARE_FLAGS, R11);
     a.store(CONTEXT, IMAGE, C);
@@ -63,14 +63,14 @@ pub(super) fn entry(a: &mut Assembler, stack: usize) {
     set_phase(a, 1);
     a.store(CONTEXT, TOKEN, A);
     a.lea(DI, CONTEXT, TOKEN);
-    a.address(SP, stack);
+    a.veneer_stack(stack);
 }
 
 fn enter_firmware(a: &mut Assembler) {
     // Call with 32 bytes of shadow space and one stack parameter slot.
     a.store(CONTEXT, CHECKED_SP, SP);
-    a.load(SP, CONTEXT, FIRMWARE_SP);
-    a.lea(SP, SP, -56);
+    a.veneer_load_sp(FIRMWARE_SP);
+    a.veneer_lea_sp(SP, -56);
     a.load(R11, CONTEXT, FIRMWARE_FLAGS);
     a.immediate(A, 1u64 << 9);
     a.rr(0x21, R11, A, true);
@@ -82,7 +82,7 @@ fn enter_firmware(a: &mut Assembler) {
 
 fn leave_firmware(a: &mut Assembler) {
     a.raw(&[0xfa, 0xfc]); // cli; cld
-    a.load(SP, CONTEXT, CHECKED_SP);
+    a.veneer_load_sp(CHECKED_SP);
 }
 
 fn firmware(a: &mut Assembler, fail: usize) {
@@ -245,7 +245,7 @@ fn timer(a: &mut Assembler, p: Platform, site: Span, fail: usize) {
     a.store_width(CONTEXT, IDTR, A, 2);
     a.lea(A, CONTEXT, IDT);
     a.store(CONTEXT, IDTR + 2, A);
-    a.memory(&[0x0f, 0x01], 3, CONTEXT, IDTR, false); // lidt [r12 + IDTR]
+    a.system_memory(3, CONTEXT, IDTR); // lidt [r12 + IDTR]
 
     // Reinitialize the two 8259s. All IRQs except the optional PIT edge stay masked.
     pic_setup(a);
@@ -270,14 +270,14 @@ fn timer(a: &mut Assembler, p: Platform, site: Span, fail: usize) {
     a.ret();
 
     a.bind(irq);
-    a.push(A);
-    a.push(D);
+    a.veneer_push(A);
+    a.veneer_push(D);
     a.immediate(A, VECTOR);
     a.store(CONTEXT, EVENT, A);
     out(a, 0x20, 0x20); // non-specific EOI
     out(a, 0xe9, VECTOR); // test trace of the vector delivered to this veneer
-    a.pop(D);
-    a.pop(A);
+    a.veneer_pop(D);
+    a.veneer_pop(A);
     a.raw(&[0x48, 0xcf]); // iretq
 }
 

@@ -46,6 +46,8 @@ for name in scalar stack; do
     "$compiler" ir "$input" --no-store -o "$work/$name.vvair"
     build "$work/$name.vvair" "$work/$name-ir.efi"
     cmp "$work/$name.efi" "$work/$name-ir.efi"
+    # The Linux growth transaction starts by saving its continuation and R10.
+    perl -0777 -ne 'die "Linux grow_stack in firmware" if /\x49\x89\x44\x24\x38\x4d\x89\x94\x24\xe0\x00\x00\x00/' "$work/$name.efi"
     sha256sum "$work/$name.efi"
 done
 
@@ -56,6 +58,39 @@ if "$compiler" build tests/uefi/host.vva --target x86_64-uefi --entry host --no-
     exit 1
 fi
 grep -F 'E_TARGET x86_64-uefi requires fn() -> u8' "$work/refusal"
+test ! -e "$work/refused.efi"
+
+for resource in Image Worker ReadRegion Channel; do
+    printf 'fn main() -> u8 { let _local: %s; 42u8 }\n' "$resource" > "$work/$resource.vva"
+    if build "$work/$resource.vva" "$work/refused.efi" >"$work/refusal" 2>&1; then
+        echo "FAIL UEFI accepted $resource storage" >&2
+        exit 1
+    fi
+    grep -F 'E_TARGET local or result storage is outside the x86_64-uefi route' "$work/refusal"
+    test ! -e "$work/refused.efi"
+done
+
+# Keep the resource operations reachable in checked IR without a host entry.
+# These instructions require locals that UEFI rejects before opcode admission.
+cat > "$work/linux.vva" <<'SOURCE'
+fn image() -> Image { image() }
+fn main() -> u8 {
+    let mut local = image();
+    let _worker = local.spawn(!0usize).unwrap();
+    let mut file = local.buffer(b"payload").unwrap();
+    let _region = file.map_readonly().unwrap();
+    42u8
+}
+SOURCE
+"$compiler" ir "$work/linux.vva" --no-store -o "$work/linux.vvair"
+for intrinsic in image_spawn image_buffer file_map_readonly; do
+    grep -E "intrinsic [0-9]+ \"$intrinsic\"" "$work/linux.vvair"
+done
+if build "$work/linux.vvair" "$work/refused.efi" >"$work/refusal" 2>&1; then
+    echo 'FAIL UEFI accepted Linux resource operations' >&2
+    exit 1
+fi
+grep -F 'E_TARGET local or result storage is outside the x86_64-uefi route' "$work/refusal"
 test ! -e "$work/refused.efi"
 
 boot scalar 85

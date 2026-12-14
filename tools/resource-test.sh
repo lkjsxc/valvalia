@@ -19,3 +19,5 @@ for kind in heap stack; do
     grep -Eq "^[^:]+:[0-9]+: $expected " "$resource_directory/$kind.err"
 done
 printf 'ok kernel memory refusal, stack refusal, reservation reuse and small-limit startup\n'
+sh tools/native-stack-pin.sh
+bash tools/native-stack-test.sh "$compiler"

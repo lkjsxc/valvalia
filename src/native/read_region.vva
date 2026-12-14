@@ -3,8 +3,6 @@
 use super::platform::Platform;
 use crate::x86::*;
 
-fn enter(a: &mut Assembler, bytes: i64) { a.push(BP); a.mov(BP,SP); a.lea(SP,SP,-bytes); }
-fn leave(a: &mut Assembler) { a.mov(SP,BP); a.pop(BP); a.ret(); }
 fn call(a: &mut Assembler, number: u64) {
     if number==3 { a.immediate(A,number); a.syscall(); return; }
     let again=a.label(); a.bind(again); a.immediate(A,number); a.syscall();
@@ -24,7 +22,7 @@ fn map_record(a: &mut Assembler, failed: Label) {
     a.immediate(R10,0x22); a.immediate(R8,!0u64); a.immediate(R9,0); checked(a,9,failed);
 }
 fn region(a: &mut Assembler, p: Platform) {
-    a.bind(p.file_map_readonly); enter(a,208); a.store(BP,-16,DI);
+    a.bind(p.file_map_readonly); super::helper_frame(a, p, 208); a.store(BP,-16,DI);
     constant(a,-8,0); constant(a,-24,!0u64); constant(a,-32,0); constant(a,-40,0);
     let invalid=a.label(); let overflow=a.label(); let failed=a.label(); let finish=a.label(); let empty=a.label();
     // Every writable alias is restricted before any size or mapping is trusted.
@@ -48,16 +46,16 @@ fn region(a: &mut Assembler, p: Platform) {
     close_slot(a,-24);
     a.load(DI,BP,-8); a.test(DI,true); let absent=a.label(); a.condition(4,absent);
     a.immediate(SI,24); call(a,11); a.bind(absent); a.load(A,BP,-48);
-    a.bind(finish); leave(a);
+    a.bind(finish); super::epilogue(a);
 
-    a.bind(p.read_region_drop); enter(a,16); a.store(BP,-8,DI);
+    a.bind(p.read_region_drop); super::helper_frame(a, p, 16); a.store(BP,-8,DI);
     a.load(SI,DI,16); a.test(SI,true); let no_mapping=a.label(); a.condition(4,no_mapping);
     a.load(DI,DI,8); call(a,11); a.bind(no_mapping);
     a.load(DI,BP,-8); a.load(DI,DI,0); call(a,3);
-    a.load(DI,BP,-8); a.immediate(SI,24); call(a,11); a.immediate(A,0); leave(a);
+    a.load(DI,BP,-8); a.immediate(SI,24); call(a,11); a.immediate(A,0); super::epilogue(a);
 }
 fn buffer(a: &mut Assembler, p: Platform) {
-    a.bind(p.image_buffer); enter(a,64); a.store(BP,-8,DI); a.store(BP,-16,SI); constant(a,-24,!0u64);
+    a.bind(p.image_buffer); super::helper_frame(a, p, 64); a.store(BP,-8,DI); a.store(BP,-16,SI); constant(a,-24,!0u64);
     let name=a.label(); let failed=a.label(); let invalid=a.label(); let overflow=a.label(); let finish=a.label();
     a.test(SI,true); a.condition(8,overflow);
     a.address(DI,name); a.immediate(SI,3); checked(a,319,failed); a.store(BP,-24,A);
@@ -74,6 +72,6 @@ fn buffer(a: &mut Assembler, p: Platform) {
     a.bind(invalid); a.immediate(A,(-5i64) as u64); a.jump(failed);
     a.bind(overflow); a.immediate(A,(-75i64) as u64);
     a.bind(failed); a.store(BP,-40,A); close_slot(a,-24); a.load(A,BP,-40);
-    a.bind(finish); leave(a); a.bind(name); a.raw(b"velvalia-read-region\0");
+    a.bind(finish); super::epilogue(a); a.bind(name); a.raw(b"velvalia-read-region\0");
 }
 pub(super) fn emit(a: &mut Assembler, p: Platform) { region(a,p); buffer(a,p); }

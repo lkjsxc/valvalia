@@ -41,24 +41,24 @@ theorem vectorOrigin (l : Layout h) (v : Physical.Vector) (valid : v.valid (view
 
 def allow : List UInt8 := [71,69,84,44,32,72,69,65,68]
 
-/-- RBP of status is 384 bytes above parser RBP. LEAs at 0x6856,
-    0x685d and 0x6861 select the output and two argument homes. -/
+/-- RBP of status is 384 bytes above parser RBP. The final three LEAs
+    before the audited call select the output and two argument homes. -/
 def registers (base bx r14 r15 : Nat) : RegistersIn :=
-  ⟨bx,r14,r15,base+10304,0x40686a,base+10032,base+10272,base+10256⟩
+  ⟨bx,r14,r15,base+10304,HeaderFrameSites.statusReturn,base+10032,base+10272,base+10256⟩
 
-/-- At 0x683b the two source words are in r8 and r9. These are all five
-    memory writes from that instruction through the call at 0x6865. -/
+/-- The two source words are in r8 and r9. These are all five
+    memory writes from their transfer through the parser call. -/
 def callerStores (p n literal : Nat) : Stores :=
-  [(10272,p),(10280,n),(10256,literal),(10264,9),(9928,0x40686a)]
+  [(10272,p),(10280,n),(10256,literal),(10264,9),(9928,HeaderFrameSites.statusReturn)]
 
 theorem pairs {m : BytesMem} (pw : p < 2^64) (nw : n < 2^64) (aw : literal < 2^64) :
     let atCall := stores m base (callerStores p n literal)
     pair atCall (base+10272) = some (p,n) ∧
       pair atCall (base+10256) = some (literal,allow.length) ∧
-      word atCall (base+9928) = some 0x40686a := by
+      word atCall (base+9928) = some HeaderFrameSites.statusReturn := by
   dsimp only [pair]
   simp only [Nat.add_assoc, Nat.reduceAdd]
-  repeat' rw [readStores (by simp [callerStores,pw,nw,aw])]
+  repeat' rw [readStores (by simp [callerStores,HeaderFrameSites.statusReturn,pw,nw,aw])]
   simp [ParserBoundary.stored,callerStores,allow]
 
 def scratch (base : Nat) : Span := ⟨base-8,9944⟩

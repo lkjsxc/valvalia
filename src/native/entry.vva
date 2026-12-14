@@ -135,6 +135,7 @@ impl Plan {
                     a.call(p.directory_grant_open);
                 }
                 EntryGrant::Image(bytes) => {
+                    super::helper_site(a, self.site);
                     a.address(DI, self.paths[index]); a.immediate(SI, bytes.len() as u64); a.call(p.image_open);
                 }
                 EntryGrant::ImagePath(_) => { a.immediate(A, (-22i64) as u64); }

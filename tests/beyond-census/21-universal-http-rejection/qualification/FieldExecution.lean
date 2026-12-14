@@ -111,7 +111,7 @@ theorem coversStore (pc rel width : Nat) (s : (pc,⟨rel,width⟩) ∈ HeaderFra
     Covered HeaderFrameSites.body o (store (o+rel) width val) := .localStore _ s rfl
 
 private def installPc : Kind → Nat
-  | .authorization => 0x8eae | .desk => 0x9398 | .lastEvent => 0x9882
+  | .authorization => HeaderFrameSites.installOwner0 | .desk => HeaderFrameSites.installOwner1 | .lastEvent => HeaderFrameSites.installOwner2
 
 theorem descriptorSites (k : Kind) (mem : e ∈ descriptor o k v) : Covered HeaderFrameSites.body o e := by
   simp only [descriptor,List.mem_cons,List.not_mem_nil,or_false] at mem
@@ -125,8 +125,8 @@ theorem descriptorSites (k : Kind) (mem : e ∈ descriptor o k v) : Covered Head
 theorem flagSites (f : ConnectionFlags) (mem : e ∈ setFlags o f) : Covered HeaderFrameSites.body o e := by
   simp only [setFlags,List.mem_cons,List.not_mem_nil,or_false] at mem
   rcases mem with rfl|rfl
-  · exact coversStore 0x9af8 _ _ (by decide)
-  · exact coversStore 0x9b25 _ _ (by decide)
+  · exact coversStore HeaderFrameSites.writeFlag0 _ _ (by decide)
+  · exact coversStore HeaderFrameSites.writeFlag1 _ _ (by decide)
 
 theorem flagsKeepWords (m : BytesMem) : wordFrame (outer o) (ReturnedStatus.words m)
     (ReturnedStatus.words (run m (setFlags o f))) := by
@@ -140,7 +140,7 @@ theorem installKeepsFlags (m : BytesMem) (was : flagsAt o m f) :
     flagsAt o (run m (descriptor o k v)) f := by
   cases k <;> simpa [flagsAt,descriptor,relativeSlot,run,HeaderFrame.apply,store,Area.stop] using was
 
-/-- Projection of the stores at 0x7b0b through 0x7b45. Empty options only
+/-- Projection of the five initialization stores. Empty options only
     initialize their tag. Their pointer, length and capacity remain arbitrary. -/
 def initialStores (o : Nat) := [store (o+7608) 8 0,store (o+7576) 8 0,store (o+7544) 8 0] ++
   setFlags o (false,false)
@@ -148,11 +148,11 @@ def initialStores (o : Nat) := [store (o+7608) 8 0,store (o+7576) 8 0,store (o+7
 theorem initialSites (mem : e ∈ initialStores o) : Covered HeaderFrameSites.body o e := by
   simp only [initialStores,setFlags,List.cons_append,List.nil_append,List.mem_cons,List.not_mem_nil,or_false] at mem
   rcases mem with rfl|rfl|rfl|rfl|rfl
-  · exact coversStore 0x7b0b _ _ (by decide)
-  · exact coversStore 0x7b17 _ _ (by decide)
-  · exact coversStore 0x7b23 _ _ (by decide)
-  · exact coversStore 0x7b34 _ _ (by decide)
-  · exact coversStore 0x7b45 _ _ (by decide)
+  · exact coversStore HeaderFrameSites.initOwner0 _ _ (by decide)
+  · exact coversStore HeaderFrameSites.initOwner1 _ _ (by decide)
+  · exact coversStore HeaderFrameSites.initOwner2 _ _ (by decide)
+  · exact coversStore HeaderFrameSites.initFlag0 _ _ (by decide)
+  · exact coversStore HeaderFrameSites.initFlag1 _ _ (by decide)
 
 theorem initialized (m : BytesMem) (w : World) :
     let t := run m (initialStores o)
@@ -371,7 +371,7 @@ theorem borrowedBytes (m : BytesMem) (edits : List Edit)
     simp [HeaderFrame.apply,Area.stop,show ¬ (e.area.start ≤ q ∧ q < e.area.start+e.area.size) by omega]
 
 /-- Begin with the two loans and saved words produced by StatusCaller.guarded.
-    The prefix ends at 0x7b0b. Slot initialization and the field transactions
+    The prefix ends before the initial owner stores. Slot initialization and the field transactions
     all run from that memory. Coverage of the prefix and the destinations of
     writes relative to both borrowed ranges are local execution premises. -/
 theorem fromEntry {why : RawPrefix.Cause} {last : State} (baseAt : base = o+8) (w : World)

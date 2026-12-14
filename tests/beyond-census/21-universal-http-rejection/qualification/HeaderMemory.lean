@@ -201,8 +201,8 @@ theorem push (g : Good c bs s) (t : Temp c bs s v) (room : v.bytes.length < v.ca
     · exact ⟨b,rfl⟩
     · exact before
 
-/-- At 0x4a3a a full vector calls resize. Each iteration then writes the
-    byte from the source view at 0x4a68, including on same-class growth. -/
+/-- A full vector calls resize. Each iteration then writes the
+    byte from the source view, including on same-class growth. -/
 inductive Room (rt : Runtime c) : Mem → Physical.Vector → List Edit → Mem → Physical.Vector → Prop where
   | space : v.bytes.length < v.capacity → Room rt s v [] s v
   | full : v.bytes.length = v.capacity → rt.resize s v ops h ep r b →

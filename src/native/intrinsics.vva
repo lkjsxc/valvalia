@@ -375,6 +375,7 @@ impl Body<'_> {
                 return Ok(true);
             }
             IntrinsicOp::DirectoryOpen => {
+                super::helper_site(self.a, self.site);
                 self.read(args[0], DI);
                 self.a.load(DI, DI, 0);
                 self.read_word(args[1], 0, SI);
@@ -461,10 +462,12 @@ impl Body<'_> {
             }
             IntrinsicOp::ForeignFinish => { self.read(args[0], DI); self.a.load(DI, DI, 0); self.read(args[1], SI); self.a.call(self.platform.foreign_finish); }
             IntrinsicOp::ImageBuffer => {
+                super::helper_site(self.a, self.site);
                 self.read_word(args[1],0,DI); self.read_word(args[1],1,SI); self.a.call(self.platform.image_buffer);
                 self.intrinsic_open_result(dst); return Ok(true);
             }
             IntrinsicOp::FileMapReadonly => {
+                super::helper_site(self.a, self.site);
                 self.read(args[0],DI); self.a.load(DI,DI,0); self.a.call(self.platform.file_map_readonly);
                 self.intrinsic_open_result(dst); return Ok(true);
             }
@@ -476,10 +479,12 @@ impl Body<'_> {
                 self.read(args[0],DI); self.a.load(DI,DI,0); self.a.load(A,DI,16); self.write(dst,A); return Ok(true);
             }
             IntrinsicOp::ImageSpawn => {
+                super::helper_site(self.a, self.site);
                 self.read(args[0], DI); self.a.load(DI, DI, 0); self.read(args[1], SI); self.a.call(self.platform.image_spawn);
                 self.intrinsic_open_result(dst); return Ok(true);
             }
             IntrinsicOp::ChannelSend | IntrinsicOp::ChannelReceive | IntrinsicOp::WorkerSend | IntrinsicOp::WorkerReceive => {
+                super::helper_site(self.a, self.site);
                 self.read(args[0], DI); self.a.load(DI, DI, 0);
                 if matches!(name, IntrinsicOp::WorkerSend | IntrinsicOp::WorkerReceive) { self.a.load(DI, DI, 8); }
                 self.read_word(args[1], 0, SI); self.read_word(args[1], 1, D); self.read(args[2], C);
@@ -487,6 +492,7 @@ impl Body<'_> {
                 self.intrinsic_open_result(dst); return Ok(true);
             }
             IntrinsicOp::ChannelSendFile | IntrinsicOp::WorkerSendFile | IntrinsicOp::ChannelReceiveFile | IntrinsicOp::WorkerReceiveFile => {
+                super::helper_site(self.a, self.site);
                 self.read(args[0], DI); self.a.load(DI, DI, 0);
                 if matches!(name, IntrinsicOp::WorkerSendFile | IntrinsicOp::WorkerReceiveFile) { self.a.load(DI, DI, 8); }
                 if matches!(name, IntrinsicOp::WorkerSendFile | IntrinsicOp::ChannelSendFile) {
@@ -495,6 +501,7 @@ impl Body<'_> {
                 self.intrinsic_open_result(dst); return Ok(true);
             }
             IntrinsicOp::WorkerWait | IntrinsicOp::WorkerTerminate | IntrinsicOp::WorkerResult => {
+                super::helper_site(self.a, self.site);
                 self.read(args[0], DI); self.a.load(DI, DI, 0);
                 if name == IntrinsicOp::WorkerWait { self.read(args[1], SI); self.a.call(self.platform.worker_wait); }
                 else if name == IntrinsicOp::WorkerTerminate { self.a.call(self.platform.worker_terminate); }
@@ -534,6 +541,7 @@ impl Body<'_> {
                 self.a.call(self.platform.child_terminate);
             }
             IntrinsicOp::DirectoryOpenDirectory | IntrinsicOp::ReadDirectoryOpenDirectory => {
+                super::helper_site(self.a, self.site);
                 self.read(args[0], DI);
                 self.a.load(DI, DI, 0);
                 self.read_word(args[1], 0, SI);

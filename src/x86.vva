@@ -262,6 +262,7 @@ pub struct Assembler {
     pub bytes: Vec<u8>,
     base: usize,
     symbolic_messages: bool,
+    managed_stack: bool,
     immediate_references: Vec<ImmediateReference>,
     labels: Vec<Option<usize>>,
     references: Vec<Reference>,
@@ -286,6 +287,7 @@ impl Assembler {
             bytes: Vec::new(),
             base: 0usize,
             symbolic_messages: false,
+            managed_stack: false,
             immediate_references: Vec::new(),
             labels: Vec::new(),
             references: Vec::new(),
@@ -598,7 +600,7 @@ impl Assembler {
         self.site.line = line;
         self.site.column = column;
     }
-    fn fail(&mut self, message: &str) {
+    pub(crate) fn fail(&mut self, message: &str) {
         if self.problem.is_none() {
             self.problem = Some(Diagnostic::new(self.site, "E_EMIT", message));
         }
@@ -650,7 +652,67 @@ impl Assembler {
             self.bytes.push(prefix);
         }
     }
+    // Platform construction opts in for both complete images and linked
+    // objects. The independent host broker uses the kernel stack instead.
+    pub(crate) fn manage_stack(&mut self) { self.managed_stack = true; }
+    fn output(&mut self, reg: u8) {
+        if self.managed_stack && (reg & 15 == SP || reg & 15 == BP) {
+            self.fail("unaccounted native stack or frame pointer write");
+        }
+    }
+    pub(crate) fn open_frame(&mut self, bytes: u64) {
+        self.encode_push(BP);
+        self.encode_rr(0x89, BP, SP, true);
+        if bytes != 0 {
+            self.immediate(A, bytes);
+            self.encode_rr(0x29, SP, A, true);
+        }
+    }
+    pub(crate) fn restore_frame(&mut self) {
+        self.encode_rr(0x89, SP, BP, true);
+        self.encode_pop(BP);
+    }
+    pub(crate) fn push_argument(&mut self) { self.encode_push(A); }
+    pub(crate) fn pad_arguments(&mut self) {
+        self.immediate(A, 8);
+        self.encode_rr(0x29, SP, A, true);
+    }
+    pub(crate) fn release_arguments(&mut self, bytes: u64) {
+        self.immediate(R11, bytes);
+        self.encode_rr(0x01, SP, R11, true);
+    }
+    pub(crate) fn start_stack(&mut self, offset: i64) {
+        self.memory(&[0x8b], SP, CONTEXT, offset, true);
+        self.encode_immediate(BP, 0);
+    }
+    // Firmware, interrupt and privilege-transfer instructions are inventoried
+    // separately. Their stack layouts are defined by the architecture.
+    pub(crate) fn veneer_push(&mut self, reg: u8) { self.encode_push(reg); }
+    pub(crate) fn veneer_pop(&mut self, reg: u8) { self.encode_pop(reg); }
+    pub(crate) fn veneer_stack(&mut self, stack: Label) { self.encode_address(SP, stack); }
+    pub(crate) fn veneer_load_sp(&mut self, offset: i64) {
+        self.memory(&[0x8b], SP, CONTEXT, offset, true);
+    }
+    pub(crate) fn veneer_lea_sp(&mut self, base: u8, offset: i64) {
+        self.memory(&[0x8d], SP, base, offset, true);
+    }
+    pub(crate) fn veneer_clear(&mut self, reg: u8) {
+        self.encode_rr(0x31, reg, reg, false);
+    }
+    pub(crate) fn system_memory(&mut self, opcode: u8, base: u8, offset: i64) {
+        self.memory(&[0x0f, 0x01], opcode, base, offset, false);
+    }
     pub fn rr(&mut self, opcode: u8, dst: u8, src: u8, wide: bool) {
+        if self.managed_stack {
+            match opcode {
+                0x39 | 0x85 => {}
+                0x01 | 0x09 | 0x11 | 0x19 | 0x21 | 0x29 | 0x31 | 0x89 => self.output(dst),
+                _ => self.fail("unaccounted native register opcode"),
+            }
+        }
+        self.encode_rr(opcode, dst, src, wide)
+    }
+    fn encode_rr(&mut self, opcode: u8, dst: u8, src: u8, wide: bool) {
         if self.profile { self.kind(if opcode == 0x88 || opcode == 0x89 { KIND_MOVE } else { KIND_ARITHMETIC }); }
         let byte = opcode == 0x88
             || opcode == 0x00
@@ -669,6 +731,7 @@ impl Assembler {
     }
     /// Apply a scalar storage width while retaining the value in a register.
     pub fn normalize(&mut self, reg: u8, bytes: u8, signed: bool) {
+        self.output(reg);
         if self.profile { self.kind(KIND_ARITHMETIC); }
         match bytes {
             1 | 2 => {
@@ -693,6 +756,10 @@ impl Assembler {
     }
     /// Materialize a bit pattern without changing flags. The payload is 4 or 8 bytes.
     pub fn immediate(&mut self, reg: u8, value: u64) -> usize {
+        self.output(reg);
+        self.encode_immediate(reg, value)
+    }
+    fn encode_immediate(&mut self, reg: u8, value: u64) -> usize {
         if self.profile { self.kind(KIND_CONSTANT); }
         if value <= 0xffff_ffffu64 {
             self.rex_for(false, 0, reg, false);
@@ -728,12 +795,16 @@ impl Assembler {
         self.relative(label);
     }
     pub fn address(&mut self, reg: u8, label: Label) {
+        self.output(reg);
+        self.encode_address(reg, label)
+    }
+    fn encode_address(&mut self, reg: u8, label: Label) {
         if self.profile { self.kind(KIND_ADDRESS); }
         self.rex_for(true, reg, 0, false);
         self.raw_bytes(&[0x8d, 0x05 | ((reg & 7) << 3)]);
         self.relative(label);
     }
-    pub fn memory(&mut self, opcode: &[u8], reg: u8, base: u8, offset: i64, wide: bool) {
+    fn memory(&mut self, opcode: &[u8], reg: u8, base: u8, offset: i64, wide: bool) {
         if self.profile { self.kind(if opcode.len() == 1 && opcode[0] == 0x8d { KIND_ADDRESS } else if base == BP || base == SP { KIND_FRAME } else { KIND_MEMORY }); }
         if offset < -2147483648i64 || offset > 2147483647i64 {
             self.fail("x86-64 memory displacement exceeds signed 32-bit representation");
@@ -759,12 +830,14 @@ impl Assembler {
         }
     }
     pub fn load(&mut self, reg: u8, base: u8, offset: i64) {
+        self.output(reg);
         self.memory(&[0x8b], reg, base, offset, true);
     }
     pub fn store(&mut self, base: u8, offset: i64, reg: u8) {
         self.memory(&[0x89], reg, base, offset, true);
     }
     pub fn load_width(&mut self, reg: u8, base: u8, offset: i64, bytes: u8, signed: bool) {
+        self.output(reg);
         match bytes {
             1 => self.memory(
                 &[0x0f, if signed { 0xbe } else { 0xb6 }],
@@ -800,6 +873,7 @@ impl Assembler {
         }
     }
     pub fn lea(&mut self, reg: u8, base: u8, offset: i64) {
+        self.output(reg);
         self.memory(&[0x8d], reg, base, offset, true);
     }
     pub fn compare(&mut self, left: u8, right: u8) {
@@ -809,16 +883,19 @@ impl Assembler {
         self.rr(0x85, reg, reg, wide);
     }
     pub fn shift(&mut self, reg: u8, kind: u8, count: u8) {
+        self.output(reg);
         if self.profile { self.kind(KIND_ARITHMETIC); }
         self.rex_for(true, 0, reg, false);
         self.raw_bytes(&[0xc1, 0xc0 | ((kind & 7) << 3) | (reg & 7), count]);
     }
     pub fn shift_cl(&mut self, reg: u8, kind: u8) {
+        self.output(reg);
         if self.profile { self.kind(KIND_ARITHMETIC); }
         self.rex_for(true, 0, reg, false);
         self.raw_bytes(&[0xd3, 0xc0 | ((kind & 7) << 3) | (reg & 7)]);
     }
     pub fn shift32(&mut self, reg: u8, kind: u8, count: u8) {
+        self.output(reg);
         if self.profile { self.kind(KIND_ARITHMETIC); }
         self.rex_for(false, 0, reg, false);
         self.raw_bytes(&[0xc1, 0xc0 | ((kind & 7) << 3) | (reg & 7), count]);
@@ -826,16 +903,19 @@ impl Assembler {
 
 
     pub fn shift_cl32(&mut self, reg: u8, kind: u8) {
+        self.output(reg);
         if self.profile { self.kind(KIND_ARITHMETIC); }
         self.rex_for(false, 0, reg, false);
         self.raw_bytes(&[0xd3, 0xc0 | ((kind & 7) << 3) | (reg & 7)]);
     }
     pub fn imul32(&mut self, dst: u8, src: u8) {
+        self.output(dst);
         if self.profile { self.kind(KIND_ARITHMETIC); }
         self.rex_for(false, dst, src, false);
         self.raw_bytes(&[0x0f, 0xaf, 0xc0 | ((dst & 7) << 3) | (src & 7)]);
     }
     pub fn imul(&mut self, dst: u8, src: u8) {
+        self.output(dst);
         if self.profile { self.kind(KIND_ARITHMETIC); }
         self.rex_for(true, dst, src, false);
         self.raw_bytes(&[0x0f, 0xaf, 0xc0 | ((dst & 7) << 3) | (src & 7)]);
@@ -856,17 +936,20 @@ impl Assembler {
         self.raw_bytes(&[0xf7, (if signed { 0xf8 } else { 0xf0 }) | (src & 7)]);
     }
     pub fn negate(&mut self, reg: u8) {
+        self.output(reg);
         if self.profile { self.kind(KIND_ARITHMETIC); }
         self.rex_for(true, 0, reg, false);
         self.raw_bytes(&[0xf7, 0xd8 | (reg & 7)]);
     }
     pub fn not(&mut self, reg: u8) {
+        self.output(reg);
         if self.profile { self.kind(KIND_ARITHMETIC); }
         self.rex_for(true, 0, reg, false);
         self.raw_bytes(&[0xf7, 0xd0 | (reg & 7)]);
     }
     /// Both SETcc and MOVZX preserve flags, allowing multiple predicates.
     pub fn setcc(&mut self, reg: u8, condition: u8) {
+        self.output(reg);
         if self.profile { self.kind(KIND_ARITHMETIC); }
         self.rex_for(false, 0, reg, reg >= 4);
         self.raw_bytes(&[0x0f, 0x90 | (condition & 15), 0xc0 | (reg & 7)]);
@@ -874,6 +957,7 @@ impl Assembler {
         self.raw_bytes(&[0x0f, 0xb6, 0xc0 | ((reg & 7) << 3) | (reg & 7)]);
     }
     pub fn cmov(&mut self, dst: u8, src: u8, condition: u8) {
+        self.output(dst);
         if self.profile { self.kind(KIND_MOVE); }
         self.rex_for(true, dst, src, false);
         self.raw_bytes(&[
@@ -883,11 +967,19 @@ impl Assembler {
         ]);
     }
     pub fn push(&mut self, reg: u8) {
+        if self.managed_stack { self.fail("unaccounted native push"); }
+        self.encode_push(reg)
+    }
+    fn encode_push(&mut self, reg: u8) {
         if self.profile { self.kind(KIND_FRAME); }
         self.rex_for(false, 0, reg, false);
         self.bytes.push(0x50 | (reg & 7));
     }
     pub fn pop(&mut self, reg: u8) {
+        if self.managed_stack { self.fail("unaccounted native pop"); }
+        self.encode_pop(reg)
+    }
+    fn encode_pop(&mut self, reg: u8) {
         if self.profile { self.kind(KIND_FRAME); }
         self.rex_for(false, 0, reg, false);
         self.bytes.push(0x58 | (reg & 7));
@@ -942,6 +1034,7 @@ impl Assembler {
         self.raw_bytes(&[0x0f, 0x6e, 0xc0 | ((xmm & 7) << 3) | (reg & 7)]);
     }
     pub fn mov_from_xmm(&mut self, reg: u8, xmm: u8) {
+        self.output(reg);
         if self.profile { self.kind(KIND_MOVE); }
         self.bytes.push(0x66);
         self.rex_for(true, xmm, reg, false);
@@ -987,6 +1080,7 @@ impl Assembler {
         self.float_op(!to_single, 0x5a, xmm, xmm);
     }
     pub fn f64_to_int(&mut self, reg: u8, xmm: u8) {
+        self.output(reg);
         if self.profile { self.kind(KIND_ARITHMETIC); }
         self.bytes.push(0xf2);
         self.rex_for(true, reg, xmm, false);

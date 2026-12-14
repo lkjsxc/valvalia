@@ -24,7 +24,7 @@ fn close_range(a: &mut Assembler, first: u64, last: u64, bad: Label) {
     a.immediate(DI, first); a.immediate(SI, last); a.immediate(D, 0); checked(a, 436, bad);
 }
 fn finish(a: &mut Assembler, bad: Label, done: Label) {
-    a.mov(SP, BP); a.pop(BP); a.jump(done);
+    a.restore_frame(); a.jump(done);
     a.bind(bad); a.immediate(DI, 126); a.immediate(A, 231); a.syscall(); a.jump(bad);
     a.bind(done);
 }

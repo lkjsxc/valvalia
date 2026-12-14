@@ -155,6 +155,28 @@ def qualify(compiler, work):
            "E_GRANT x86_64-uefi requires --grant timer", output)
     print("ok wrong target, changed native bytes and missing timer grant refused")
 
+    # Acyclic and short enough for the one-page user text limit. The native
+    # frame exceeds the user stack. The model has no physical stack limit.
+    large = work / "large.vva"
+    locals_count = 550
+    large.write_text("fn main() -> u8 {\n" +
+                     "".join(f"    let _v{i}: u64;\n" for i in range(locals_count)) +
+                     "    42u8\n}\n")
+    child = work / "large.vvauser"
+    run("build", large, *USER_TARGET, "-o", child)
+    args = (*KERNEL_TARGET, "--user-image", child)
+    efi = work / "large.efi"
+    run("build", KERNEL, *args, "-o", efi)
+    model = run("run", KERNEL, *args, "--engine", "interpreter").stdout
+    execution = work / "large"
+    execution.mkdir()
+    if model != trace(b"EWHDTX" + struct.pack("<Q", 42) + b"UR"):
+        raise RuntimeError(f"unexpected model for oversized user frame: {model!r}")
+    native = boot(execution, efi)
+    if native != trace(b"EWHDTP" + struct.pack("<QQQ", 8, 0, locals_count+2) + b"UR"):
+        raise RuntimeError(f"missing located child stack trap: {native!r}")
+    print("ok fixed user stack refused with trap 8")
+
 
 if __name__ == "__main__":
     compiler = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/velvalia").resolve()

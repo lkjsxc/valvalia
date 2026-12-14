@@ -2,8 +2,6 @@
 use super::platform::Platform;
 use crate::x86::*;
 
-fn enter(a: &mut Assembler, size: i64) { a.push(BP); a.mov(BP, SP); a.lea(SP, SP, -size); }
-fn leave(a: &mut Assembler) { a.mov(SP, BP); a.pop(BP); a.ret(); }
 fn call(a: &mut Assembler, n: u64) {
     let retry = a.label(); a.bind(retry); a.immediate(A, n); a.syscall();
     if n != 3 { a.immediate(C, (-4i64) as u64); a.compare(A, C); a.condition(4, retry); }
@@ -38,22 +36,22 @@ fn seal(a: &mut Assembler, bad: Label) {
 fn promote(a: &mut Assembler, bad: Label) {
     a.immediate(SI, 1030); a.immediate(D, 16); checked(a, 72, bad);
 }
-fn kill_wait(a: &mut Assembler) {
+fn kill_wait(a: &mut Assembler, p: Platform) {
     // DI is a record with pid at 0 and cached exit status at 24.
-    enter(a, 32); a.store(BP, -8, DI); a.load(DI, DI, 0);
+    super::helper_frame(a, p, 32); a.store(BP, -8, DI); a.load(DI, DI, 0);
     let done = a.label(); a.test(DI, true); a.condition(4, done);
     a.immediate(SI, 9); call(a, 62); a.load(DI, BP, -8); a.load(DI, DI, 0);
     a.lea(SI, BP, -16); a.immediate(D, 0); a.immediate(R10, 0); call(a, 61);
-    a.test(A,true); let waited=a.label(); a.condition(9,waited); leave(a); a.bind(waited);
+    a.test(A,true); let waited=a.label(); a.condition(9,waited); super::epilogue(a); a.bind(waited);
     a.load(DI, BP, -8); a.immediate(A, 0); a.store(DI, 0, A);
     a.load_width(A,BP,-16,4,false); a.mov(C,A); a.immediate(D,127); a.rr(0x21,C,D,true);
     let normal=a.label(); let status=a.label(); a.test(C,true); a.condition(4,normal); a.lea(A,C,128); a.jump(status);
     a.bind(normal); a.shift(A,5,8); a.immediate(C,255); a.rr(0x21,A,C,true); a.bind(status); a.store(DI,24,A);
-    a.bind(done); a.immediate(A, 0); leave(a);
+    a.bind(done); a.immediate(A, 0); super::epilogue(a);
 }
 fn image(a: &mut Assembler, p: Platform) {
     let name = a.label(); let bad = a.label(); let invalid = a.label(); let cleanup = a.label(); let done = a.label();
-    a.bind(p.image_open); enter(a, 96); a.store(BP, -8, DI); a.store(BP, -16, SI);
+    a.bind(p.image_open); super::helper_frame(a, p, 96); a.store(BP, -8, DI); a.store(BP, -16, SI);
     word(a, -24, 0); word(a, -32, !0u64); word(a, -40, 0);
     a.immediate(C, 80); a.compare(SI, C); a.condition(6, invalid);
     a.load(A, DI, 0); a.immediate(C, 0x0032474d49415656); a.compare(A, C); a.condition(5, invalid);
@@ -84,15 +82,15 @@ fn image(a: &mut Assembler, p: Platform) {
     a.bind(cleanup); close_at(a, -32);
     a.load(DI, BP, -24); a.test(DI, true); let released = a.label(); a.condition(4, released);
     a.immediate(SI, 48); call(a, 11); a.bind(released); a.load(A, BP, -48);
-    a.bind(done); leave(a);
-    a.bind(p.image_drop); enter(a, 16); a.store(BP, -8, DI); a.load(DI, DI, 0); call(a, 3);
-    a.load(DI, BP, -8); a.immediate(SI, 48); call(a, 11); leave(a);
+    a.bind(done); super::epilogue(a);
+    a.bind(p.image_drop); super::helper_frame(a, p, 16); a.store(BP, -8, DI); a.load(DI, DI, 0); call(a, 3);
+    a.load(DI, BP, -8); a.immediate(SI, 48); call(a, 11); super::epilogue(a);
     a.bind(name); a.raw(b"velvalia-image\0");
 }
 fn spawn(a: &mut Assembler, p: Platform, ready: Label) {
     let name = a.label(); let empty = a.label(); let child = a.label(); let bad = a.label();
     let child_bad = a.label(); let cleanup = a.label(); let success = a.label(); let done = a.label();
-    a.bind(p.image_spawn); enter(a, 352); a.store(BP, -8, DI); a.store(BP, -232, SI); word(a, -16, 0);
+    a.bind(p.image_spawn); super::helper_frame(a, p, 352); a.store(BP, -8, DI); a.store(BP, -232, SI); word(a, -16, 0);
     for offset in vec![-24i64,-32,-40,-48,-56,-64,-72,-80,-88,-96] { word(a, offset, !0u64); }
     map(a, 48); a.test(A, true); a.condition(8, bad); a.store(BP, -16, A);
     for offset in vec![0i64,40] { a.immediate(C, 0); a.store(A, offset, C); }
@@ -152,12 +150,12 @@ fn spawn(a: &mut Assembler, p: Platform, ready: Label) {
     a.call(p.worker_drop); word(a, -16, 0);
     a.bind(cleanup);
     for offset in vec![-24i64,-32,-40,-48,-56,-64,-72,-80,-88,-96] { close_at(a, offset); }
-    a.load(A, BP, -136); a.bind(done); leave(a);
+    a.load(A, BP, -136); a.bind(done); super::epilogue(a);
     a.bind(empty); a.raw(&[0]); a.bind(name); a.raw(b"velvalia-worker\0");
 }
-fn wait_ready(a: &mut Assembler, label: Label) {
+fn wait_ready(a: &mut Assembler, p: Platform, label: Label) {
     // DI fd, SI poll interest, D absolute monotonic nanoseconds. 0 or -errno.
-    a.bind(label); enter(a, 64); a.store(BP, -8, DI); a.store(BP, -16, SI); a.store(BP, -24, D);
+    a.bind(label); super::helper_frame(a, p, 64); a.store(BP, -8, DI); a.store(BP, -16, SI); a.store(BP, -24, D);
     let again=a.label(); let timeout=a.label(); let done=a.label(); a.bind(again);
     a.immediate(DI,1); a.lea(SI,BP,-48); checked(a,228,done);
     a.load(A,BP,-48); a.immediate(C,1_000_000_000); a.imul(A,C); a.load(C,BP,-40); a.rr(0x01,A,C,true);
@@ -168,10 +166,10 @@ fn wait_ready(a: &mut Assembler, label: Label) {
     a.lea(DI,BP,-64); a.immediate(SI,1); a.lea(D,BP,-48); a.immediate(R10,0); a.immediate(R8,8);
     a.immediate(A,271); a.syscall(); a.immediate(C,(-4i64) as u64); a.compare(A,C); a.condition(4,again);
     a.test(A,true); a.condition(8,done); a.condition(4,timeout); a.immediate(A,0); a.jump(done);
-    a.bind(timeout); a.immediate(A,(-110i64) as u64); a.bind(done); leave(a);
+    a.bind(timeout); a.immediate(A,(-110i64) as u64); a.bind(done); super::epilogue(a);
 }
 fn byte_io(a: &mut Assembler, p: Platform, ready: Label, receive: bool) {
-    a.bind(if receive { p.channel_receive } else { p.channel_send }); enter(a,160);
+    a.bind(if receive { p.channel_receive } else { p.channel_send }); super::helper_frame(a, p, 160);
     a.store(BP,-8,DI); a.store(BP,-16,SI); a.store(BP,-24,D); a.store(BP,-32,C);
     let retry=a.label(); let done=a.label(); let invalid=a.label(); let empty=a.label(); let finish=a.label();
     word(a,-128,0); a.test(D,true); a.condition(4,empty);
@@ -202,10 +200,10 @@ fn byte_io(a: &mut Assembler, p: Platform, ready: Label, receive: bool) {
         a.store(BP,-136,A); a.load(DI,BP,-128); a.test(DI,true); a.condition(4,finish);
         a.load(SI,BP,-24); call(a,11); a.bind(finish); a.load(A,BP,-136);
     } else { a.bind(finish); }
-    leave(a);
+    super::epilogue(a);
 }
 fn file_io(a: &mut Assembler, p: Platform, ready: Label, receive: bool) {
-    a.bind(if receive {p.channel_receive_file}else{p.channel_send_file}); enter(a,192);
+    a.bind(if receive {p.channel_receive_file}else{p.channel_send_file}); super::helper_frame(a, p, 192);
     a.store(BP,-8,DI); a.store(BP,-16,SI); a.store(BP,-24,D);
     let retry=a.label(); let done=a.label(); let invalid=a.label(); let received=a.label();
     a.bind(retry); a.load(DI,BP,-8); a.immediate(SI,if receive {1}else{4}); a.load(D,BP,-24); a.call(ready); a.test(A,true); a.condition(8,done);
@@ -236,14 +234,14 @@ fn file_io(a: &mut Assembler, p: Platform, ready: Label, receive: bool) {
     a.bind(invalid); a.immediate(A,(-71i64) as u64);
     a.bind(done);
     if !receive {a.store(BP,-176,A); close_at(a,-16); a.load(A,BP,-176);}
-    leave(a);
+    super::epilogue(a);
 }
 fn worker(a: &mut Assembler, p: Platform, ready: Label) {
-    a.bind(p.worker_terminate); kill_wait(a);
-    a.bind(p.worker_drop); enter(a,16); a.store(BP,-8,DI); a.call(p.worker_terminate);
+    a.bind(p.worker_terminate); kill_wait(a, p);
+    a.bind(p.worker_drop); super::helper_frame(a, p, 16); a.store(BP,-8,DI); a.call(p.worker_terminate);
     for offset in vec![8i64,16,32] { a.load(DI,BP,-8); a.load(DI,DI,offset); call(a,3); }
-    a.load(DI,BP,-8); a.immediate(SI,48); call(a,11); leave(a);
-    a.bind(p.worker_wait); enter(a,32); a.store(BP,-8,DI); a.store(BP,-16,SI);
+    a.load(DI,BP,-8); a.immediate(SI,48); call(a,11); super::epilogue(a);
+    a.bind(p.worker_wait); super::helper_frame(a, p, 32); a.store(BP,-8,DI); a.store(BP,-16,SI);
     let done=a.label(); let known=a.label(); let failed=a.label();
     a.load(A,DI,0); a.test(A,true); a.condition(4,known);
     a.mov(D,SI); a.load(DI,DI,32); a.immediate(SI,1); a.call(ready); a.test(A,true); a.condition(8,failed);
@@ -254,9 +252,9 @@ fn worker(a: &mut Assembler, p: Platform, ready: Label) {
     a.bind(normal); a.shift(A,5,8); a.immediate(C,255); a.rr(0x21,A,C,true); a.bind(status); a.store(DI,24,A); a.jump(done);
     a.bind(known); a.load(A,DI,24); a.jump(done);
     a.bind(failed); a.store(BP,-32,A); a.load(DI,BP,-8); a.call(p.worker_terminate); a.load(A,BP,-32);
-    a.bind(done); leave(a);
+    a.bind(done); super::epilogue(a);
 }
 pub(super) fn emit(a: &mut Assembler, p: Platform) {
-    let ready=a.label(); image(a,p); spawn(a,p,ready); wait_ready(a,ready);
+    let ready=a.label(); image(a,p); spawn(a,p,ready); wait_ready(a, p, ready);
     byte_io(a,p,ready,false); byte_io(a,p,ready,true); file_io(a,p,ready,false); file_io(a,p,ready,true); worker(a,p,ready);
 }

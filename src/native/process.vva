@@ -185,8 +185,7 @@ fn files(a: &mut Assembler, p: Platform) {
     a.immediate(D, 0x80000); // O_RDONLY | O_CLOEXEC, with a fresh open offset.
     a.immediate(R10, 0);
     syscall(a, 257);
-    a.mov(SP, BP);
-    a.pop(BP);
+    a.restore_frame();
     a.jump(promote);
     a.bind(readonly_done);
     epilogue(a);
@@ -222,6 +221,8 @@ fn directories(a: &mut Assembler, p: Platform) {
     path(a, invalid, false);
     a.immediate(C, 0x90000);
     a.immediate(R8, 0);
+    // This frameless wrapper consumed its caller's return word.
+    super::stack_check(a, p, 8, None);
     a.call(p.open_beneath);
     let directory_ready = a.label();
     a.immediate(C, 3);

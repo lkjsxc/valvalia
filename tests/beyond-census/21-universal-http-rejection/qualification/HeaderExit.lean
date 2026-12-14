@@ -83,20 +83,20 @@ theorem releaseTemp (g : Good c bs s) (t : Temp c bs s v) (blk : v.block = some 
   exact (ranges e he).elim (fun ob => subApart ob (t.loans x blk)) (fun tb => subApart tb tab)
 
 def tagPC : Cause → Nat
-  | .prior .framing => 0x7c48
-  | .malformed => 0x7fd4
-  | .prior .name => 0x8195
-  | .prior .value => 0x8304
-  | .hostDuplicate | .hostInvalid => 0x84b8
-  | .lengthDuplicate => 0x8637
-  | .lengthInvalid => 0x879e
-  | .duplicate .authorization => 0x8aa3
-  | .conversionError .authorization => 0x8cfc
-  | .duplicate .desk => 0x8f8d
-  | .conversionError .desk => 0x91e6
-  | .duplicate .lastEvent => 0x9477
-  | .conversionError .lastEvent => 0x96d0
-  | .connectionInvalid => 0x99e8
+  | .prior .framing => HeaderFrameSites.errorTag0
+  | .malformed => HeaderFrameSites.errorTag1
+  | .prior .name => HeaderFrameSites.errorTag2
+  | .prior .value => HeaderFrameSites.errorTag3
+  | .hostDuplicate | .hostInvalid => HeaderFrameSites.errorTag4
+  | .lengthDuplicate => HeaderFrameSites.errorTag6
+  | .lengthInvalid => HeaderFrameSites.errorTag7
+  | .duplicate .authorization => HeaderFrameSites.errorTag8
+  | .conversionError .authorization => HeaderFrameSites.errorTag9
+  | .duplicate .desk => HeaderFrameSites.errorTag10
+  | .conversionError .desk => HeaderFrameSites.errorTag11
+  | .duplicate .lastEvent => HeaderFrameSites.errorTag12
+  | .conversionError .lastEvent => HeaderFrameSites.errorTag13
+  | .connectionInvalid => HeaderFrameSites.errorTag14
 
 def rel (why : Cause) := 9928-sourceOffset why
 def err (o : Nat) (why : Cause) : List Edit :=

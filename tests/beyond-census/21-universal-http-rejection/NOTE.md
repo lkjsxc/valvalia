@@ -137,8 +137,8 @@ frame and a canonical classifier boolean in the return register.
 
 In the unoptimized Linux x86-64 probe, the invalid-name path carries 400
 through the three option drops to the caller's result copy at file offset
-`0x81de`. The changed IR literal carries 422 through the same spill and
-reload. Starting at the header-loop entry `0x7acb`, the
+`0x83ec`. The changed IR literal carries 422 through the same spill and
+reload. Starting at the header-loop entry `0x7cd9`, the
 [byte audit](../../../formal/http-header-frame.py) follows 83 direct calls
 to 16 distinct destinations and follows their callees through 27 helper
 bodies. Eleven calls return aggregates into the parser frame. Their 33
@@ -156,21 +156,28 @@ Ten static controls exercise wrong destinations, an incorrect payload
 reload, cleanup bypasses and changes to the drop or copy instructions.
 
 To reproduce the linked image, set `compiler` to the absolute path of the
-bootstrapped Velvalia M1 compiler, SHA-256
-`67757fce99cf0d705756e1b6fcd08094b14f9160a2900b9b34d2b1dd585f1c87`.
+bootstrapped velvalia compiler with guarded native frames, SHA-256
+`ef5ecfedadd8e2bba29e87590fa01bfcbb84412356a56f861aa8b5d0d64a6da4`.
 Put Lean 4.19.0, Python 3, GNU `objdump` and `patch` on PATH and start in the proof
 checkout.
 
 ```sh
 row=tests/beyond-census/21-universal-http-rejection
 bash "$row/qualification/replay.sh" "$compiler" "$prior_sources"
+bash "$row/qualification/positions.sh" "$compiler"
 ```
 
-Both engines print `93,400,400,505`. The linked checker binds the caller's
-two slice arguments and saved return address at `0x40686a`. On the same
+Both engines print `93,400,400,505` for the linked probe. Its ELF SHA-256 is
+`eef002aeae3ee2c30f90139eb304f83efeeab7fddc82a5d28982c059533ac6a2`.
+The audit locates guarded entries by frame size and source, decodes the call
+edges and emits the observed store sites and return PC for Lean. Its generated
+`HeaderFrameSites.lean` SHA-256 is
+`2e0096efc6750db30cc34b6ee0a4408cd42a96f72d0962ada7d281f370e2b552`.
+The linked checker binds the caller's
+two slice arguments and saved return address at `0x406a78`. On the same
 `probe.vvair`, the name-loop audit takes caller 24 and initializer 564. Its
 scalar witness reads the classifier from instruction 579. The resulting
-native call is at file offset `0x8160`.
+native call is at file offset `0x836e`.
 The audit assumes the recorded static ELF layout, 4 KiB pages, a live
 header-entry frame with RSP at RBP minus 9920, successful stack guards,
 nonwrapping addresses and a caller-provided
