@@ -14,7 +14,8 @@ SAVED = "rbx rbp r12 r14 r15".split()
 MASK = 2**64 - 1
 path = gdb.current_progspace().filename
 child = path.endswith("/worker")
-if not child:
+profile = path.endswith("/profile")
+if not child and not profile:
     with open(path + ".sites") as sites:
         entries = {name: (int(pc, 16), int(amount)) for name, pc, amount in
                    (line.split() for line in sites)}
@@ -348,8 +349,36 @@ def bootstrap_refusal():
     finish(126 if child else 1)
 
 
-bootstrap_refusal()
-if not child:
+def profile_growth():
+    # Force a sample while a guard needs growth and the interrupted thread
+    # still has only a single usable page. The handler must use its own stack.
+    run("handle SIGPROF nostop noprint pass")
+    floor = start()
+    stop(grow)
+    assert reg("r11") < floor
+    _, top = check()
+    sp = reg("rsp")
+    continuation = reg("rax")
+    handler = unique("4c8b20498b442418b9010000004801c84989442418") - 10
+    assert read(handler, 6) == bytes.fromhex("4989d2488d05")
+    gdb.Breakpoint(f"*{handler}", temporary=True, internal=True)
+    run("signal SIGPROF")
+    assert reg("rip") == handler and reg("rdi") == 27
+    assert word(reg("rdx")+160) == sp and word(reg("rdx")+168) == grow
+    alt = reg("rsp")
+    assert not floor-PAGE <= alt < top
+    stop(continuation)
+    assert reg("rsp") == sp and check()[0] < floor
+    print(f"profile growth sp={sp:#x} alt={alt:#x} floor={floor:#x}->{reg('r13'):#x}")
+    run("continue")
+    assert reg("_exitcode") == 0 and not os.stat(path+".err").st_size
+
+
+if profile:
+    profile_growth()
+else:
+    bootstrap_refusal()
+if not child and not profile:
     helpers()
     guard_fault()
     transactions()

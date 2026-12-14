@@ -6,9 +6,11 @@ open Vva.HttpRejection Vva.HttpRejection.ResultCopy
 open PhysicalRelease CallerReturn ParserBoundary ParserCleanup RawPrefix
 open PoolLayout PoolInstall HeapTrace Physical CutHistory ByteRegion
 
-/-- The current image relocates the parser by 0x1d5 bytes. Its audited table
-    checks each inherited cause against the relocated copy and frame slot. -/
-def linkedCopySite (why : Cause) : Nat := RawPrefix.copySite why + 0x1d5
+/-- Each decoded result-copy source uniquely identifies its current PC. -/
+theorem uniqueCopyOffsets : (HeaderFrameSites.copies.map Prod.snd).Nodup := by decide
+
+def linkedCopySite (why : Cause) : Nat :=
+  ((HeaderFrameSites.copies.find? fun pair => pair.2 == sourceOffset why).getD (0, 0)).1
 
 theorem linkedCopySite_mem (why : Cause) :
     (linkedCopySite why, sourceOffset why) ∈ HeaderFrameSites.copies := by

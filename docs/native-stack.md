@@ -62,7 +62,9 @@ GDB and permission to trace its own processes. The harness varies the idle
 space below a real call by relocating its return word. It exercises the
 emitted cold routines with controlled syscall outcomes, inspects the child's
 mappings and deliberately reads the protected byte in an isolated process.
-Only this last probe should receive SIGSEGV. The direct image authenticates
+Only this last probe should receive SIGSEGV. A forced SIGPROF at growth
+checks the interrupted SP and PC, the separate signal stack and the
+profiler's attribution of the sample. The direct image authenticates
 a local child. Unit linking uses original checked IR and a cold and warm
 store. Its entry executes the unsealed-file refusal path. Authenticated
 child grants require the direct image route.

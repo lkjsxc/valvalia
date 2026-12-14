@@ -51,11 +51,14 @@ done
 cmp "$work/cold" "$work/warm"
 perl tools/native-stack-elf.pl "$work/warm" > "$work/warm.sites"
 if [[ ${2:-} == --debug ]]; then
-    for executable in direct warm worker; do
+    "$compiler" build tests/fixtures/profile.vva --profile --no-store -o "$work/profile"
+    for executable in direct warm worker profile; do
         timeout -k 5 120 gdb -nx -q -batch -ex 'source tools/native-stack-gdb.py' "$work/$executable" \
             > "$work/debug.log" 2>&1 || { cat "$work/debug.log"; exit 1; }
         grep -qx 'ok emitted native stack boundary checks' "$work/debug.log" || { cat "$work/debug.log"; exit 1; }
-        grep -E 'gap=|R0008|^growth |^guard byte|^ok emitted' "$work/debug.log"
+        grep -E 'gap=|R0008|^growth |^profile growth |^guard byte|^ok emitted' "$work/debug.log"
     done
+    "$compiler" profile "$work"/profile.samples.* > "$work/report"
+    grep -F '$platform::grow_stack' "$work/report"
 fi
 printf 'ok native stack frames in standalone and linked ELFs\n'
