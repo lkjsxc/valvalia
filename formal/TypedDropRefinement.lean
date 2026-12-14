@@ -162,7 +162,7 @@ that function, then type 7 in the artifact. No target or shape is recorded
 on the decoded instruction. The scope label and t-index keys are conventions. -/
 private def drop0 : Drop := ⟨"provider::release", 0, 0, false⟩
 
-private def decoded : Decoded :=
+def decoded : Decoded :=
   ⟨⟨"fixture/direct.vvair",
     "sha256:f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838"⟩,
    [.unit, .bool, .int 32 true, .int 64 true, .int 64 false, .int 8 false, .f64, .file],

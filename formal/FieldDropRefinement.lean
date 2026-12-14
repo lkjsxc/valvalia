@@ -210,7 +210,7 @@ private def scope : UnitKey :=
   ⟨"fixture/field-drop.vvair",
    "sha256:0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15"⟩
 
-private def decoded : Decoded :=
+def decoded : Decoded :=
   ⟨scope, "release", [9, 0],
     [.leaf .scalar, .leaf .scalar, .leaf .scalar, .leaf .scalar, .leaf .scalar,
      .leaf .scalar, .leaf .scalar, .leaf .file, .leaf .readFile, .record [7, 7, 8]],
@@ -234,14 +234,15 @@ private def graph (target : Id) (children : List Id) (files input : Body) : Grap
     ((List.range 7).map fun i => ⟨ty i, .cleanup [] .scalar⟩) ++
     [⟨ty 7, files⟩, ⟨ty 8, input⟩, ⟨ty 9, .cleanup [] (.struct children)⟩])
 
-private def rows : Assignment :=
+def rows : Assignment :=
   [(owner, closeRow)] ++ ((List.range 7).map fun i => (ty i, [])) ++
     [(ty 7, closeRow), (ty 8, closeRow), (ty 9, closeRow)]
 
-private def originalGraph := graph (ty 7) refs file readFile
+def originalGraph := graph (ty 7) refs file readFile
+def originalClaims := claims 1 (ty 7)
 
 theorem original :
-    Exact decoded (claims 1 (ty 7)) originalGraph ∧ checkEffects originalGraph rows = true := by
+    Exact decoded originalClaims originalGraph ∧ checkEffects originalGraph rows = true := by
   decide +kernel
 
 private def withField (j : Nat) : Decoded :=
