@@ -61,9 +61,14 @@ fn snapshot(out: &mut Vec<u8>, root: &str, memo: &Memo, catalog: &Catalog, meani
     let mut files: BTreeMap<String, usize> = BTreeMap::new();
     let mut embedded: BTreeMap<String, usize> = BTreeMap::new();
     for (index, (path, _)) in memo.source_inputs.iter().enumerate() {
-        if memo.embedded_sources.contains(&normal(path)) { embedded.insert(path.clone(), index); }
-        else if files.insert(relative_input(root, path)?, index).is_some() {
-            return Err("E_EDIT_EVIDENCE duplicate relative input".to_string());
+        // The loader can revisit a positive read. Coalesce only the same
+        // captured input, never distinct spellings or different bytes.
+        let prior = if memo.embedded_sources.contains(&normal(path)) { embedded.insert(path.clone(), index) }
+            else { files.insert(relative_input(root, path)?, index) };
+        if let Some(old) = prior {
+            if memo.source_inputs[old].0 != *path || memo.source_inputs[old].1 != memo.source_inputs[index].1 {
+                return Err("E_EDIT_EVIDENCE ambiguous relative input".to_string());
+            }
         }
     }
     let mut inputs = Vec::new();
