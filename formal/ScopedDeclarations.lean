@@ -3,8 +3,8 @@ import InstructionSites
 import CleanupInventory
 
 /-!
-Numeric functions, signatures, declared host ceilings, cleanup nodes and
-construction witnesses for the measured velvalia IR specimens.
+Numeric functions, signatures, declared host ceilings, cleanup nodes,
+construction witnesses and publications for the measured velvalia IR specimens.
 The independent reader accepts only headers ending in " 1 0". Parameter
 zero is the first local, and the result is type zero. The t-index and
 label encoding below is the fixture convention for L1's opaque signature.
@@ -56,7 +56,8 @@ def operands (raw : List (Block String)) (b : Block String) (line : String) : Bo
 /-- Table order is immaterial for the supplied declarations and graph.
 Every measured function must be present, even when never called. Check
 the cleanup inventory independently of which types are dropped. The
-measured fragment has no constructions, including unused bindings. -/
+measured fragment has no constructions, including unused bindings. The
+standalone checks have no publications, even of real definitions. -/
 def Exact (pin : UnitKey) (types : List String) (raw : List (Block String))
     (ds : List Decl) (g : Graph) :=
   (ds.map Decl.index).Nodup ∧ (ds.map Decl.key).Nodup ∧
@@ -67,7 +68,7 @@ def Exact (pin : UnitKey) (types : List String) (raw : List (Block String))
       some (d.signature, b.declared)) ∧
   (∀ n ∈ g.nodes, n.key.kind = .function → n.key ∈ ds.map Decl.key) ∧
   (∀ b ∈ raw, ∀ line ∈ b.code, operands raw b line = true) ∧
-  Cleanup.Exact pin types g ∧ g.witnesses.isEmpty = true
+  Cleanup.Exact pin types g ∧ g.witnesses.isEmpty = true ∧ g.publications.isEmpty = true
 
 instance (pin : UnitKey) (types : List String) (raw : List (Block String))
     (ds : List Decl) (g : Graph) : Decidable (Exact pin types raw ds g) := by
@@ -122,7 +123,7 @@ and no graph witness can claim an origin, even at a real instruction. -/
 theorem constructions (h : check pin text c cs ds g a = true) :
     ConstructionFree text ∧ g.witnesses = [] := by
   obtain ⟨ok, _, _, _, _, matched⟩ := accepted h
-  obtain ⟨_, _, _, _, _, _, _, empty⟩ := matched
+  obtain ⟨_, _, _, _, _, _, _, empty, _⟩ := matched
   exact ⟨no_construction_rows (Pinned.accepted ok).1, List.isEmpty_iff.mp empty⟩
 
 /-- Hold every other input fixed. The empty list is the unique witness
@@ -134,6 +135,36 @@ theorem witnesses_iff (h : check pin text c cs ds g a = true) (ws : List Witness
     exact (constructions ok).2
   · intro empty
     rw [empty, ← (constructions h).2]
+    exact h
+
+/-- The runner checks each file alone, with no unit interface to publish.
+This fixes the expected export inventory independently of the graph. A
+function name or ceiling in the text grants no export slot. Using these
+same bytes as a unit provider would require a separate comparison. -/
+def standalone (pin : UnitKey) : Option (String × List Publication) :=
+  (Pinned.checkedText pin).map fun text => (text, [])
+
+/-- Recover the full standalone measurement, including the separately
+pinned re-emission. Unknown inputs have no measurement at all. -/
+theorem publications (h : check pin text c cs ds g a = true) :
+    standalone pin = some (text, g.publications) ∧ g.publications = [] := by
+  obtain ⟨ok, _, _, _, _, matched⟩ := accepted h
+  obtain ⟨_, _, _, _, _, _, _, _, empty⟩ := matched
+  have absent := List.isEmpty_iff.mp empty
+  refine ⟨?_, absent⟩
+  simp only [standalone, (Pinned.accepted ok).1, absent, Option.map_some']
+
+/-- Holding all other inputs fixed, a proposed publication list preserves
+acceptance exactly when it matches the independent measurement in full. -/
+theorem publications_iff (h : check pin text c cs ds g a = true) (ps : List Publication) :
+    check pin text c cs ds { g with publications := ps } a = true ↔
+      standalone pin = some (text, ps) := by
+  constructor
+  · intro ok
+    exact (publications ok).1
+  · intro matched
+    rw [(publications h).1] at matched
+    cases Option.some.inj matched
     exact h
 
 structure Bound (pin : UnitKey) (types names : List String) (ds : List Decl) (g : Graph)

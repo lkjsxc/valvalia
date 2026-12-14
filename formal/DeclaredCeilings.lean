@@ -97,6 +97,18 @@ theorem no_bindings :
     accepts inv extra = false := by
   decide +kernel
 
+-- The explicitly pure function has a valid contract, even when both
+-- the effective row and the written ceiling are empty.
+theorem no_publications :
+    let target := decl 1 "pure"
+    let slot : Binding := ⟨optionalPin, "pure"⟩
+    let p : Publication := ⟨slot, target.key, ⟨slot, target.signature, some [], []⟩⟩
+    let extra := { graph with publications := [p] }
+    accepts inv graph = true ∧
+    Pinned.check optionalPin optionalText inv [] extra assignment = some true ∧
+    accepts inv extra = false := by
+  decide +kernel
+
 -- This scalar-only descriptor has no cleanup table. Even a real type
 -- slot cannot justify injecting a cleanup node into it.
 theorem no_cleanups :

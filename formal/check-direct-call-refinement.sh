@@ -38,6 +38,7 @@ sha256sum -c <<'PIN'
 f23863ce4b650bad3fc5410c90ccd662bcbce64a8f8c9da267eb4714889ea7a9  reemitted.vvair
 PIN
 
+# Check each file standalone, without a unit provider or export manifest.
 # Check, hash and quote the same private copy. The final LF is significant.
 # Keep the direct principal across re-emission. Lean holds the expected pins.
 quote_artifact() {
@@ -83,12 +84,13 @@ src/ScopedDeclarations.lean ReaderFraming InstructionSites CleanupInventory
 src/SiteControls.lean ScopedDeclarations
 src/CleanupControls.lean ScopedDeclarations
 src/ConstructionControls.lean ScopedDeclarations
+src/PublicationControls.lean ScopedDeclarations
 src/DeclaredCeilings.lean ScopedDeclarations
 MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
     TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage InstructionSites \
     CleanupInventory PinnedInventory ReaderFraming ScopedDeclarations SiteControls \
-    CleanupControls ConstructionControls DeclaredCeilings
+    CleanupControls ConstructionControls PublicationControls DeclaredCeilings
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
 done
@@ -164,6 +166,8 @@ Vva.UnitEffects.Scoped.accepted
 Vva.UnitEffects.Scoped.no_construction_rows
 Vva.UnitEffects.Scoped.constructions
 Vva.UnitEffects.Scoped.witnesses_iff
+Vva.UnitEffects.Scoped.publications
+Vva.UnitEffects.Scoped.publications_iff
 Vva.UnitEffects.Scoped.Exact.declaration
 Vva.UnitEffects.Scoped.Exact.function
 Vva.UnitEffects.Scoped.Bound.declared
@@ -193,7 +197,11 @@ Vva.UnitEffects.Scoped.CleanupControls.fields
 Vva.UnitEffects.Scoped.ConstructionControls.surplus
 Vva.UnitEffects.Scoped.ConstructionControls.occupied
 Vva.UnitEffects.Scoped.ConstructionControls.reemitted
+Vva.UnitEffects.Scoped.PublicationControls.surplus
+Vva.UnitEffects.Scoped.PublicationControls.definitions
+Vva.UnitEffects.Scoped.PublicationControls.reemitted
 Vva.UnitEffects.Scoped.Ceilings.no_bindings
+Vva.UnitEffects.Scoped.Ceilings.no_publications
 Vva.UnitEffects.Scoped.Ceilings.removal
 Vva.UnitEffects.Scoped.Ceilings.widening
 Vva.UnitEffects.Scoped.Ceilings.substitution
