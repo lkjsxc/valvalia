@@ -67,6 +67,9 @@ check_targets() {
 refuse_preview() {
     if preview --request "$fixture/request" > "$fixture/plan" 2> "$fixture/error"; then exit 1; fi
     if preview --request "$fixture/request" --plan-only > "$fixture/only" 2> "$fixture/only-error"; then exit 1; fi
+    if preview --request "$fixture/request" --join-evidence-v1 > "$fixture/evidence" 2> "$fixture/evidence-error"; then exit 1; fi
+    test ! -s "$fixture/evidence"
+    grep -Fq "$1" "$fixture/evidence-error"
     test ! -s "$fixture/plan"
     test ! -s "$fixture/only"
     grep -Fq "$1" "$fixture/error"
@@ -78,6 +81,17 @@ for module in a b; do
 "value@extra" level=source-claim reference-coverage=complete targets=["type@$module","value@${module}::norm"]
 ROWS
 done
+# The machine projection is mutually exclusive with the human plan. Relative
+# inputs make the same checked edit reproducible across fresh checkout roots.
+if edit --join-evidence-v1 --store-key "$fixture/key"; then exit 1; fi
+if preview --request "$fixture/request" --join-evidence-v1 --plan-only > "$fixture/rejected" 2>&1; then exit 1; fi
+grep -Fq 'E_USAGE --join-evidence-v1' "$fixture/rejected"
+preview --request "$fixture/request" --join-evidence-v1 > "$fixture/evidence"
+test "$(head -c 8 "$fixture/evidence")" = VVAJOIN1
+cp -R "$fixture/targets" "$fixture/copy"
+"$compiler" edit main.vva --source-dir "$fixture/copy" --no-library --no-store --dry-run \
+    --request "$fixture/request" --join-evidence-v1 > "$fixture/again"
+cmp "$fixture/evidence" "$fixture/again"
 # Sort and deduplicate after alias resolution. Only surviving owners get a row.
 cat > "$fixture/request" <<'REQUEST'
 {"version":1,"operations":[

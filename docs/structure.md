@@ -531,6 +531,38 @@ the complete candidate and retain the file digests, requirements, checked IR
 identities and transaction report. Reuse counts can differ. The flag requires
 `edit --dry-run`.
 
+### Join evidence
+
+`edit SOURCE --source-dir ROOT --request FILE --dry-run --join-evidence-v1`
+writes one binary envelope to stdout after the normal independent checks,
+rename proofs, requirements, preparation and input freshness checks. It
+requires full catalogs on both sides and excludes `--plan-only`, desired
+source replay, external libraries, macro providers and file projections.
+See the [history consumer](../examples/history/join.md#binding-guard) for the
+narrower admission policy. The evidence is a live compiler projection.
+It grants no checker, cache or emission authority.
+
+All lengths, counts and offsets are unsigned 64-bit little endian. Strings
+are length-prefixed UTF-8. Digests are 32 raw SHA-256 bytes except checked
+meaning, which uses 64 lowercase hex digits. The order is fixed.
+
+* Magic `VVAJOIN1`, raw request digest, relative source selector, four
+  boolean bytes for debug assertions, doctest, doc and no-library.
+* Two snapshots in before/after order. Each begins with the digest of the
+  following input block, a counted sorted list of relative paths and file
+  hashes followed by an embedded input digest. Checked meaning follows.
+  Counted declarations are sorted by canonical key. Each carries key, kind
+  byte (1 function, 2 module, 3 parameter), parent, relative file, start
+  and exclusive end, exact text, canonical type and signature digests,
+  a completeness byte and a counted list of sites. Each site carries
+  relative start and exclusive end, kind byte (1 value, 2 qualification,
+  3 local value) and target key into this declaration table. Partial rows
+  retain recognized sites for diagnostics.
+* Counted operations in request order with kind, resolved identity and
+  selected JSON digest. Counted patches in original file and span order
+  with path, start, exclusive end, replacement length and digest.
+* SHA-256 over all preceding bytes, then EOF.
+
 Recorded signature dependents are conservative source relations, not yet a
 complete per-definition interface reuse boundary. Scale costs and the first
 resource refusal are in [the ladder](../bench/scale.md).

@@ -3,11 +3,14 @@ use super::{Options, Stats, Memo};
 use crate::{authority, entry_grants, ir, meaning, semantic, sha256, structure_edit, structure_write};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod join_evidence;
+
 struct Request {
     options: Options,
     request: String,
     dry: bool,
     plan_only: bool,
+    evidence: bool,
     recover: bool,
     against: String,
     against_source: Option<String>,
@@ -27,6 +30,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
     let mut request = String::new();
     let mut dry = false;
     let mut plan_only = false;
+    let mut evidence = false;
     let mut recover = false;
     let mut against = String::new();
     let mut against_source = None;
@@ -44,6 +48,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
         let name = values[at].as_str();
         if name == "--dry-run" { dry = true; }
         else if name == "--plan-only" { plan_only = true; }
+        else if name == "--join-evidence-v1" { evidence = true; }
         else if name == "--recover" { recover = true; }
         else if name == "--policy" { policy = true; }
         else if name == "--refactor" { policy = true; refactor = true; }
@@ -67,6 +72,9 @@ fn parse(values: &[String]) -> Result<Request, String> {
     }
     if plan_only && (values[0usize] != "edit" || !dry) {
         return Err("E_USAGE --plan-only requires edit --dry-run".to_string());
+    }
+    if evidence && (values[0usize] != "edit" || !dry || plan_only || request.is_empty()) {
+        return Err("E_USAGE --join-evidence-v1 requires edit --request --dry-run without --plan-only".to_string());
     }
     if against_source.is_some() && against.is_empty() {
         return Err("E_USAGE --against-source-dir requires --against SOURCE".to_string());
@@ -92,7 +100,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
     options.command = "check".to_string();
     options.index = false;
     options.inline_limit = Some(0usize);
-    Ok(Request { options, request, dry, plan_only, recover, against, against_source, against_library, limit, detail, format, units, against_units, policy, refactor, unit_builds })
+    Ok(Request { options, request, dry, plan_only, evidence, recover, against, against_source, against_library, limit, detail, format, units, against_units, policy, refactor, unit_builds })
 }
 fn normal(path: &str) -> String {
     if path.starts_with("./") { path[2usize..].to_string() } else { path.to_string() }
@@ -403,8 +411,9 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     if request.request.is_empty() && request.against.is_empty() {
         return Err("E_USAGE edit requires --request JSON_FILE or --against DESIRED_SOURCE".to_string());
     }
+    let raw = if request.against.is_empty() { super::read_path(world, &request.request)? } else { Vec::new() };
     let mut operations = if request.against.is_empty() {
-        structure_edit::parse(&super::read_path(world, &request.request)?)?
+        structure_edit::parse(&raw)?
     } else { structure_edit::Request { snapshot: String::new(), operations: Vec::new(), require: Vec::new() } };
     let requirements = operations.require.clone();
     let mut desired_identity = String::new();
@@ -417,7 +426,7 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     }
     let mut active_options = request.options.clone();
     let mut before = Memo::new(world, &active_options);
-    before.catalog_items_only = items_only;
+    before.catalog_items_only = items_only && !request.evidence;
     before.capture_catalog = true;
     if let Some(writer) = writer.as_ref() { before.private_source_digest = Some(writer.private_source_digest()); }
     let mut old = super::compile(world, &active_options, stats, &mut before)?;
@@ -514,6 +523,13 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     prepared.verify(&draft)?;
     unchanged_inputs(world, &before, &after, Some(&prepared))?;
     if let Some(desired_memo) = &desired_read { unchanged_inputs(world, desired_memo, desired_memo, None)?; }
+    if request.evidence {
+        let bytes = join_evidence::encode(&active_options, scope, &raw, &operations, &draft,
+            &before, &old_catalog, &original_identity, &after, &new_catalog, &candidate_identity)?;
+        finish(&mut after);
+        world.stdout().write(&bytes);
+        return Ok(0u8);
+    }
     let mut report = String::new();
     if request.dry {
         report.push_str("Dry run checked the candidate. Source is unchanged.\n");
