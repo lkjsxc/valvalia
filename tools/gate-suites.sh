@@ -60,6 +60,7 @@ gate_parallel_suites() {
     parallel_step 1 f32 timeout --kill-after=10s "${check_timeout[300]}" bash tools/f32-test.sh "$check_binary"
     parallel_step 1 ir-effects-roles timeout --kill-after=10s "${check_timeout[600]}" bash tools/ir-effects-referee-test.sh "$check_binary"
     parallel_step 1 ir-effects-loans timeout --kill-after=10s "${check_timeout[600]}" bash tools/ir-loan-model-test.sh "$check_binary"
+    parallel_step 1 origin-rule timeout --kill-after=10s "${check_timeout[300]}" bash tools/origin-rule-test.sh "$check_binary"
     parallel_step 1 derive-hash timeout --kill-after=10s "${check_timeout[300]}" bash tools/derive-hash-test.sh "$check_binary"
     parallel_step 1 self-item timeout --kill-after=10s "${check_timeout[300]}" bash tools/self-item-test.sh "$check_binary"
     parallel_step 1 derive-hash-origins timeout --kill-after=10s "${check_timeout[300]}" bash tools/derive-hash-origins-test.sh "$check_binary"
