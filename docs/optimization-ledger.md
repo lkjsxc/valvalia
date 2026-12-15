@@ -184,3 +184,27 @@ ordinal and structural site ordinal instead of global expression indices.
 This is not arbitrary arena relocation: inserted statements and line shifts
 still miss, and checker keys remain location-sensitive. Keep this bounded
 slice; do not generalize it by dropping location or arena checks.
+
+## Batch worker syntax reuse (2026-12-16)
+
+A store-backed batch worker keeps the exact key and syntax of each embedded
+library file's first eligible fresh parse while a later source row remains,
+and installs it on an exact key match ([`worker.vva`](../src/syntax/parse_cache/worker.vva),
+[`fragment.vva`](../src/syntax/parse_cache/fragment.vva)). Whole outcomes,
+policy sharing and authenticated store restores run first; a failed
+installation or a charge beyond 16 MiB falls back to the ordinary parser.
+The cap counts retained paths, keys and syntax only, not encoding scratch,
+allocator overhead or RSS. Statistics report table hits as
+`parse_files_memo`, apart from `parse_files_parsed` and `parse_files_reused`.
+
+| Policy | Measured result | Verdict |
+| --- | --- | --- |
+| Capture the first eligible parse | Four conformance streams, three rotations: worker CPU 4,791.38 -> 4,063.70 s (-15.19%), wall 1,261.40 -> 1,064.11 s (-15.64%); 1.841 ms per hit against 5.596 ms local break-even; 2,381,526 retained bytes per worker; mean peak RSS +4,187 KiB | Kept. Needs no key-only state. |
+| Capture on the second compatible miss | CPU -17.00%, wall -17.41% against off; direct comparison with first changed sign across rotations (6.71%, 0.98%, -1.65%); same retained bytes | Not kept: no consistent CPU or memory preference over first. |
+
+(measured: private staged compiler of `547193a7` at parent `1cf1adc6`,
+reports/vva-worker-memo-astra-1215). The landed compiler drops the private
+switches and observers; it was requalified against a control built on the
+same parent for ordered output in one- to three-source, IR, edited and
+mixed streams, cold, warm and without a store, and for the conformance and
+diagnostics suites.

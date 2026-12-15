@@ -3,6 +3,8 @@
 //! A hit replays only the ordinary parser's complete, successful arena suffix.
 //! No resolved declarations or checked IR are admitted by this producer data.
 mod wire;
+pub(crate) mod fragment;
+pub(crate) mod worker;
 use crate::ast::*;
 use crate::diagnostics::BlockedRegion;
 use super::ParseReport;

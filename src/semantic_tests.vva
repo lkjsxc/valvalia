@@ -180,6 +180,8 @@ pub fn core() -> usize {
     count += ir_binary_admission::run();
     count += recheck::run();
     count += residual::run();
+    count += crate::syntax::parse_cache::fragment::contracts();
+    count += crate::syntax::parse_cache::worker::contracts();
     crate::interpreter::assert_reference_reuse();
     count += 1;
     count
