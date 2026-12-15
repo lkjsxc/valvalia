@@ -246,7 +246,7 @@ theorem field_drop (h : check fieldPin fieldText c cs ds g a = true) :
     (linesOf fieldText)[17]? = some "@12:1 drop 0 field 1" ∧
     (linesOf fieldText)[18]? = some "@13:1 drop 0" ∧
     ∃ owner parent child act whole edge,
-      owner.key = handles.key ∧
+      owner ∈ g.nodes ∧ owner.key = handles.key ∧
       TypedDrop.DropsAt owner 1 false act ∧ TypedDrop.DropsAt owner 2 false whole ∧
       Resolves g whole parent ∧ parent.key = Cleanup.key fieldPin 9 ∧
       parent.edges[1]? = some (.cleanup, edge) ∧ Resolves g act child ∧ Resolves g edge child ∧
@@ -273,7 +273,7 @@ theorem field_drop (h : check fieldPin fieldText c cs ds g a = true) :
   | some ref =>
     rw [pos] at hit
     have resolved : g.resolve ref = some (Cleanup.key fieldPin 7) := Option.some.inj hit
-    refine ⟨proj, all, owner, parent, child, act, whole, ref, b.target.trans b.key, site, move,
+    refine ⟨proj, all, owner, parent, child, act, whole, ref, b.present, b.target.trans b.key, site, move,
       agg, record.target, ?_, reach, ⟨reach.1, ?_⟩, bound.target, file⟩
     · simp [Node.edges, body, Shape.children, List.getElem?_map, pos]
     · rw [bound.target]
