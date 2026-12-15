@@ -111,7 +111,7 @@ private theorem singleton_host {r : Row} {op : Operation} (sorted : Canonical r)
       List.mem_singleton.mp (upper y (List.mem_cons_of_mem _ List.mem_cons_self))] at lt
     exact False.elim (String.lt_irrefl _ lt)
 
-private theorem inherited {caller owner : Node} {ref : Id}
+theorem inherited {caller owner : Node} {ref : Id}
     (v : Valid g a) (present : caller ∈ g.nodes) (site : Direct.CallsAt caller 0 ref)
     (target : Resolves g ref owner) (absent : owner.declared = none)
     (declared : caller.declared = some (Resource.labels .file))

@@ -22,7 +22,9 @@ def files : List (UnitKey × String) :=
    (mixedScope, mixedText), (packetScope, packetText), (twinScope, twinText),
    (arrayFirstScope, arrayFirstText), (arraySecondScope, arraySecondText),
    (arrayEmptyScope, arrayEmptyText), (arrayFirstIfScope, arrayFirstIfText),
-   (inferredScope, inferredText), (inferredIfScope, inferredIfText)]
+   (inferredScope, inferredText), (inferredIfScope, inferredIfText),
+   (spareIfScope, spareIfText), (spareOffScope, spareOffText),
+   (spareOffEmptyScope, spareOffEmptyText)]
 
 theorem distinct_files : (files.map Prod.fst).Nodup := by decide +kernel
 
@@ -102,6 +104,15 @@ def inferredPin : UnitKey :=
 def inferredIfPin : UnitKey :=
   ⟨"fixture/direct.vvair",
    "sha256:91ab2a337d84cfc979f42e3c7e83ff2aaef88c15d3d6c9ad2f320b246246ad83"⟩
+def spareIfPin : UnitKey :=
+  ⟨"fixture/direct.vvair",
+   "sha256:9fc642fcbb4a543f8ac2bf32df1e391390113c49116c369cb51b12486e1b7b98"⟩
+def spareOffPin : UnitKey :=
+  ⟨"fixture/direct.vvair",
+   "sha256:a955ea726b8ca0d21098c1ebc482e9ebfc459611fce912e99ede44dbc264fa72"⟩
+def spareOffEmptyPin : UnitKey :=
+  ⟨"fixture/direct.vvair",
+   "sha256:6298a4552116def98ce41af20f1b29bc6ac5c2e602b62cde6a701ff08adf2da0"⟩
 
 def fieldPin : UnitKey :=
   ⟨"fixture/field-drop.vvair",

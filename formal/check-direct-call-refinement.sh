@@ -18,6 +18,7 @@ cd "$out"
 mkdir src deps
 cp "$here/../tests/fixtures/authority_ceiling/direct.vvair" .
 cp "$here/fixtures/direct-inferred.vvair" "$here/fixtures/direct-inferred-if.vvair" .
+cp "$here/fixtures/spare-if.vvair" "$here/fixtures/spare-off.vvair" "$here/fixtures/spare-off-empty.vvair" .
 cp "$here/fixtures/field-drop.vvair" "$here/fixtures/optional-ceilings.vvair" .
 cp "$here/fixtures/two-level.vvair" "$here/fixtures/grid-same.vvair" "$here/fixtures/grid-mixed.vvair" .
 packet_file=language__check__tests__payload_moves_and_field_writes_preserve_the_enclosing_enum_tag_0002.vvair
@@ -32,6 +33,9 @@ sha256sum -c <<'PIN'
 f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838  direct.vvair
 eb11257a760047b1e1412d217c4c05b3b33029ee1af3e575b63ac03f6f90b417  direct-inferred.vvair
 91ab2a337d84cfc979f42e3c7e83ff2aaef88c15d3d6c9ad2f320b246246ad83  direct-inferred-if.vvair
+9fc642fcbb4a543f8ac2bf32df1e391390113c49116c369cb51b12486e1b7b98  spare-if.vvair
+a955ea726b8ca0d21098c1ebc482e9ebfc459611fce912e99ede44dbc264fa72  spare-off.vvair
+6298a4552116def98ce41af20f1b29bc6ac5c2e602b62cde6a701ff08adf2da0  spare-off-empty.vvair
 0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15  field-drop.vvair
 a44c131efde7b4aba2c7e67d67f2a35fd23d05c032e00e7f51428bb2886a9d30  optional-ceilings.vvair
 c93b9a40243387838c8797d50f8a098365181bbd63aee61e79c97737a3b02971  two-level.vvair
@@ -52,6 +56,9 @@ direct_roundtrip() {
 direct_roundtrip direct reemitted
 direct_roundtrip direct-inferred inferred-roundtrip
 direct_roundtrip direct-inferred-if inferred-if-roundtrip
+for name in spare-if spare-off spare-off-empty; do
+    direct_roundtrip "$name" "$name-roundtrip"
+done
 for name in field-drop two-level grid-same grid-mixed \
     array-first array-second array-empty array-first-if; do
     ./velvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
@@ -78,6 +85,9 @@ sha256sum -c <<'PIN'
 f23863ce4b650bad3fc5410c90ccd662bcbce64a8f8c9da267eb4714889ea7a9  reemitted.vvair
 abcf60f44cdb274585923a5e5af9d73b173d02038e3162e287b257601c279b03  inferred-roundtrip.vvair
 d25b3c904ce224b7b3695e801d9ddc146fca0763598b38d6e984fa2e03d39942  inferred-if-roundtrip.vvair
+dcda79b7f5fa14a465a09051cccac6c4068249e4f895da05b81c0041dc186f79  spare-if-roundtrip.vvair
+2f209b8037837724f017ec37ef1f461378f02eff0858ddc45242600fcc8288fe  spare-off-roundtrip.vvair
+6c485c4a2288b0a2695424633c07a4d1d3f4285587f09bd8816bba1d9b095928  spare-off-empty-roundtrip.vvair
 PIN
 
 # The only changes are the local types of the caller and callee parameters.
@@ -109,6 +119,9 @@ quote_artifact() {
     quote_artifact direct direct.vvair direct.vvair
     quote_artifact inferred direct-inferred.vvair direct.vvair
     quote_artifact inferredIf direct-inferred-if.vvair direct.vvair
+    quote_artifact spareIf spare-if.vvair direct.vvair
+    quote_artifact spareOff spare-off.vvair direct.vvair
+    quote_artifact spareOffEmpty spare-off-empty.vvair direct.vvair
     quote_artifact field field-drop.vvair field-drop.vvair
     quote_artifact twoLevel two-level.vvair two-level.vvair
     quote_artifact grid grid-same.vvair grid-same.vvair
@@ -153,12 +166,13 @@ src/ConstructionControls.lean ScopedDeclarations
 src/PublicationControls.lean ScopedDeclarations
 src/DeclaredCeilings.lean ScopedDeclarations
 src/WholeLocalDrop.lean ScopedDrop
+src/SpareLocalDrop.lean WholeLocalDrop
 MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
     TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage InstructionSites \
     CleanupInventory PinnedInventory ReaderFraming ScopedDeclarations ScopedDrop \
     ScopedDropControls OrderedDropControls VariantDropControls ArrayDropControls SiteControls \
-    CleanupControls ConstructionControls PublicationControls DeclaredCeilings WholeLocalDrop
+    CleanupControls ConstructionControls PublicationControls DeclaredCeilings WholeLocalDrop SpareLocalDrop
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
 done
@@ -356,6 +370,18 @@ Vva.UnitEffects.Scoped.WholeLocal.caller_effect
 Vva.UnitEffects.Scoped.WholeLocal.mode_change
 Vva.UnitEffects.Scoped.WholeLocal.charges
 Vva.UnitEffects.Scoped.WholeLocal.aliases
+Vva.UnitEffects.Scoped.Spare.pair
+Vva.UnitEffects.Scoped.Spare.measurements
+Vva.UnitEffects.Scoped.Spare.originals
+Vva.UnitEffects.Scoped.Spare.roots
+Vva.UnitEffects.Scoped.Spare.route
+Vva.UnitEffects.Scoped.Spare.guarded
+Vva.UnitEffects.Scoped.Spare.omitted
+Vva.UnitEffects.Scoped.Spare.empty_ceiling
+Vva.UnitEffects.Scoped.Spare.forced
+Vva.UnitEffects.Scoped.Spare.swap
+Vva.UnitEffects.Scoped.Spare.assignments
+Vva.UnitEffects.Scoped.Spare.unused
 RESULTS
 sh "$here/check-axioms.sh" imports names audit
 cat audit.log
@@ -372,6 +398,7 @@ import OrderedDropControls
 import VariantDropControls
 import ArrayDropControls
 import WholeLocalDrop
+import SpareLocalDrop
 open Vva.UnitEffects.Framing
 open Vva.UnitEffects.Scoped.Ordered
 open Vva.UnitEffects.Scoped.Variants
@@ -379,6 +406,9 @@ open Vva.UnitEffects.Scoped.Arrays
 def main : IO Unit := do
   for (name, mode) in [("direct-inferred", false), ("direct-inferred-if", true)] do
     IO.FS.writeFile (name ++ ".original") (render (Vva.UnitEffects.Scoped.WholeLocal.layout mode).rows)
+  for (name, s) in [("spare-if", Vva.UnitEffects.Scoped.Spare.Specimen.guarded),
+      ("spare-off", .omitted false), ("spare-off-empty", .omitted true)] do
+    IO.FS.writeFile (name ++ ".original") (render (Vva.UnitEffects.Scoped.Spare.layout s).rows)
   IO.FS.writeFile "optional.original" (render optional.rows)
   IO.FS.writeFile "packet.original" (render packet.rows)
   IO.FS.writeFile "packet-twin.original" (render twin.rows)
@@ -608,3 +638,56 @@ for suffix in '' -if; do
     refusal "$declared" empty 17 "$reason (declared ceiling) -> file_close" 2
 done
 echo 'whole-local drops: matched both inferred files, four authority reports and four exact caller refusals'
+
+# Keep the unused File local, parameter count and caller fixed. Delete only
+# the drop-if, then only the operation in the caller's ceiling.
+for name in spare-if spare-off spare-off-empty; do
+    cmp "$name.original" "$name.vvair"
+    ./velvalia check "$name-roundtrip.vvair" --no-store
+done
+sed '/^@8 drop-if 1$/d' spare-if.vvair | cmp - spare-off.vvair
+sed 's/^authority @0\/17:2 file_close$/authority @0\/17:2/' spare-off.vvair | cmp - spare-off-empty.vvair
+sed 's/^authority @0\/17:2 file_close$/authority @0\/17:2/' spare-if.vvair >spare-if-empty.vvair
+refusal spare-if empty 17 \
+    'E_AUTHORITY function app::close exceeds declared authority: file_close; call path: app::close -> provider::release -> file_close' 2
+sed 's/^@8 drop-if 1$/@8 drop 1/' spare-if.vvair >spare-drop.vvair
+refusal spare drop 8 'E_MOVE cannot drop spare: its owner is uninitialized or moved'
+sed 's/^@8 drop-if 1$/@8 drop-if 0/' spare-if.vvair >spare-param.vvair
+refusal spare param 10 'E_MOVE value is uninitialized or moved on a reachable path'
+sed 's/^@8 drop-if 1$/@8 drop-if 2/' spare-if.vvair >spare-past.vvair
+refusal spare past 8 'E_TYPE invalid place projection'
+
+# Unit parameters cannot be entry grants. These separate CLI controls use a
+# zero-parameter caller that constructs unit. They stay outside the Lean pins.
+for suffix in if off off-empty; do
+    entry=entry-$suffix
+    sed -e 's/^fn "app::close" 1 0$/fn "app::close" 0 0/' -e '/^@18 call 1 0 0$/i\
+@17 unit 0' "spare-$suffix.vvair" >"$entry.vvair"
+    direct_roundtrip "$entry" "$entry-roundtrip"
+    case $suffix in
+        if)        closure=0259bb9326c242944c6afc6e1d2e02fbcf116d4e1786133f3d8ed0c9448f10fe ;;
+        off)       closure=94e1db12eb5e166eea8a02825724e7d683dbc6da58866547bfee8888f965faeb ;;
+        off-empty) closure=e1b2618926db6cc1628040047baa12c59fddd2ad8c931499f10bf2c55eb173d0 ;;
+    esac
+    {
+        echo 'entry app::close'
+        echo 'declared authority:'
+        echo '  none'
+        echo 'reachable operations (conservative checked-IR branches and owned cleanup):'
+        if [ "$suffix" = if ]; then
+            echo '  provider::release:'
+            echo '    file_close [structural cleanup]'
+        else
+            echo '  none'
+        fi
+        echo 'reachable functions (2; each listed once):'
+        echo '  app::close'
+        echo '  provider::release'
+        echo "checked-closure-sha256 $closure"
+    } >expected
+    for name in "$entry" "$entry-roundtrip"; do
+        ./velvalia authority "$name.vvair" --no-store --entry app::close >actual 2>&1
+        cmp expected actual
+    done
+done
+echo 'spare local: matched three files, four exact refusals and six separate authority reports'

@@ -84,6 +84,27 @@ With an empty caller ceiling, the stored checker reports
 `app::close -> provider::release -> file_close` at `17:2`. Restoring the
 provider's ceiling adds `(declared ceiling)` to that step for both opcodes.
 
+The [spare local comparison](SpareLocalDrop.lean) keeps both functions
+unit-to-unit. The only parameter of `provider::release` is local 0. Nothing
+writes its File local 1. With [`@8 drop-if 1`](fixtures/spare-if.vvair),
+`Spare.guarded` follows the caller's `@18` call through the provider to
+the t7 cleanup. [Deleting that instruction](fixtures/spare-off.vvair)
+leaves the File node intact. `Spare.omitted` proves the provider has no
+edges and both functions have only empty closed traces.
+
+`Spare.forced` proves that each function's assigned host row must be
+`[file_close]` exactly when the site is present. With the site omitted,
+a permissive caller ceiling accepts both empty and surplus rows.
+[Tightening just that ceiling](fixtures/spare-off-empty.vvair) forces
+both host projections to be empty. The stored checker refuses the guarded
+site under this ceiling at `17:2` and refuses unconditional `drop 1` on
+the uninitialized local at `8:1`.
+
+The runner checks separate zero-parameter callers for `authority` because
+unit is not an entry grant. Only the guarded control reports structural
+`file_close`. This is a conservative charge. [Runtime cleanup](../docs/ir.md#operations)
+depends on initialization. The proof makes no claim about executed closes.
+
 In [field-drop.vvair](fixtures/field-drop.vvair), `Fixture.field_drop`
 identifies the same File node through field 1 and the whole record's
 second cleanup edge. Both fields 0 and 1 are File. `Fixture.field_claims`
