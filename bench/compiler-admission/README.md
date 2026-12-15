@@ -6,7 +6,9 @@ The retained build spent 82.881 s rechecking a candidate it discarded.
 The first error came after only 599 of 18,844 changed functions. A separate
 profile attributes 82.72% of candidate CPU samples to body checking.
 A [private pilot](#first-refusal-pilot) measured the effect of stopping
-at that error during ordinary optimizer selection.
+at that error during ordinary optimizer selection. The
+[production comparison](#alternating-production-builds) found faster
+compiler fallback and a small slowdown on the accepted document tree.
 
 ## Small reproductions
 
@@ -270,8 +272,8 @@ The candidate interval fell by 62.097 s (92.97%) and process wall time
 by 64.891 s (25.66%). Original admission alone varied by 2.243 s. This
 single pair supports trying the policy on more workloads. It cannot
 establish a repeatable build speedup or exclude a regression on accepted
-candidates. Alternate run order and include accepted candidates and
-persistent stores before integration. Preserve the selector's fatal
+candidates. The follow-up below covers alternating order, accepted
+candidates and persistent stores. Preserve the selector's fatal
 `E_TEST` handling. On this path only the
 [verifier](../../src/check/driver.vva#L2889) can produce it at this revision.
 Revisit the stopping rule if a later body can report an internal failure.
@@ -313,6 +315,56 @@ The [optimizer suite](../../tools/optimizer-test.sh) also exercises a
 real store. It compares fallback bytes with an unoptimized build,
 requires a warm image hit, then grants membership at the same path and
 compares the newly accepted image with an independent no-store build.
+
+## Alternating production builds
+
+We compared the unpacked seed with the uninstrumented compiler built
+from `b3fe5cec`. Both built the same inputs from `e597fad9` on CPU 10
+with sibling 26 reserved. Both reservations recorded no overlaps.
+The [paired measurements](pairs.tsv) use process wall time, aggregate
+`check_body_ms` for all admissions and the compiler's peak RSS.
+
+| Compiler build order | Seed wall | Candidate wall | Seed checks | Candidate checks |
+| --- | ---: | ---: | ---: | ---: |
+| Seed first | 227.072 s | 178.081 s | 135.354 s | 79.845 s |
+| Candidate first | 252.256 s | 177.163 s | 148.009 s | 82.208 s |
+
+Both orders reproduced the seed bytes and all 27 deterministic stats
+fields. The wall reductions were 21.58% and 29.77%. Both builds rejected
+the same 105,576 inlined calls in 18,844 functions. These two pairs
+support a speedup for this fallback on this host.
+
+The [document tree](../../examples/document_tree/main.vva) accepted
+164 inlined calls in 53 of 104 functions. The first ten pairs showed a
+slowdown, with a median increase of 61.25 ms in typing and 0.61 ms
+across both admissions. We repeated the experiment with two controls.
+The table shows median paired changes relative to the seed. Positive
+values mean more time or memory.
+
+| Input | Pairs | Candidate faster | Wall | Checks | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial document tree | 10 | 2 | +7.43% | +0.73% | +2.26% |
+| Repeat from source | 40 | 15 | +1.88% | +0.75% | +2.22% |
+| Repeat from exported IR | 40 | 17 | +0.48% | +0.70% | +4.31% |
+| Source with inlining off | 20 | 9 | +0.45% | +6.42% | +1.37% |
+
+All pairs matched native bytes, deterministic stats and expected output.
+The repeat from source still showed a small slowdown. The control with
+inlining off also varied despite doing no candidate checking. These
+measurements leave the cause of the accepted-workload cost open.
+
+To repeat, use the unpacked seed to build `src/main.vva` at `b3fe5cec`
+with `--library-dir library --runtime-source library/runtime.vva
+--inline-limit 64 --no-store`. The producer SHA-256 was
+`995caef89e35e23f1b602207ebf1d976133b344c83c3a3fd89728fe4dc81ecb4`.
+Run both producers from an unmodified `e597fad9` checkout with those
+same build options and `--stats`. Set `-o` to the same fresh path for
+each run. For the document tree use `examples/document_tree/main.vva`
+and `--grant output`. For the IR control export once with the seed's
+`ir` command without grants or optimizer options. For the zero control
+set `--inline-limit 0`. Alternate which producer goes first within each
+workload. Follow the row order, time only the build processes with a
+monotonic clock and compare images and outputs after each process exits.
 
 ## Next experiments
 
