@@ -108,6 +108,46 @@ impl Uses {
         }
     }
 }
+
+// One slot per function in this invocation. Only the finalized callee's
+// address-taking facts are shared. First and last uses belong to the caller.
+struct CalleeAnalysis {
+    version: usize,
+    addressed: Vec<bool>,
+}
+struct CalleeSlot {
+    version: usize,
+    incoming_left: usize,
+    entry: Option<CalleeAnalysis>,
+}
+impl CalleeSlot {
+    fn replace(&mut self, published: &mut Function, replacement: Function) {
+        self.entry = None;
+        self.version = self.version.checked_add(1).expect("inliner version overflow");
+        *published = replacement;
+    }
+    fn addressed(&mut self, callee: &Function) -> &[bool] {
+        let current = match &self.entry {
+            Some(entry) => entry.version == self.version,
+            None => false,
+        };
+        if !current {
+            self.entry = Some(CalleeAnalysis {
+                version: self.version, addressed: Uses::new(callee).addressed,
+            });
+        }
+        let entry = self.entry.as_ref().unwrap();
+        assert_eq!(entry.addressed.len(), callee.locals.len());
+        &entry.addressed
+    }
+    fn expanded(&mut self) {
+        // Every original direct call to an eligible function expands once,
+        // including duplicate edges and uses in the cyclic fallback.
+        self.incoming_left = self.incoming_left.checked_sub(1).expect("extra inline expansion");
+        if self.incoming_left == 0 { self.entry = None; }
+    }
+}
+
 fn destination(op: &Op) -> Option<usize> {
     match op {
         Op::Bind { dst, .. } | Op::Invoke { dst, .. } | Op::DynBind { dst, .. } | Op::DynCall { dst, .. } => Some(*dst),
@@ -179,16 +219,15 @@ fn unique_argument(args: &[usize], index: usize) -> bool {
     true
 }
 fn inline_locals(
-    caller: &Function, uses: &Uses, call: usize, callee: &Function,
+    caller: &Function, uses: &Uses, call: usize, callee: &Function, addressed: &[bool],
     args: &[usize], destination: usize, shape: Shape, rewritten: &mut Function,
 ) -> Vec<usize> {
-    let callee_uses = Uses::new(callee);
     let returned = if shape.direct && destination >= caller.params
         && uses.first[destination] == Some(call) && !uses.addressed[destination]
         && !args.contains(&destination) {
         match callee.body.last().map(|instruction: &Instruction| &instruction.op) {
             Some(Op::Return { src }) => {
-                if !callee_uses.addressed[*src] { Some(*src) } else { None }
+                if !addressed[*src] { Some(*src) } else { None }
             }
             _ => None,
         }
@@ -201,7 +240,7 @@ fn inline_locals(
             let argument = args[index];
             if argument >= caller.params && argument != destination
                 && unique_argument(args, index) && !uses.addressed[argument]
-                && !callee_uses.addressed[index] && uses.last[argument] == Some(call)
+                && !addressed[index] && uses.last[argument] == Some(call)
                 && freshly_defined(caller, argument, call) {
                 Some(argument)
             } else { None }
@@ -349,6 +388,7 @@ fn append(
 }
 fn rewrite(
     function: &Function, functions: &[Function], eligible: &[Option<Shape>],
+    analyses: &mut [CalleeSlot],
 ) -> Option<(Function, usize)> {
     let mut calls = 0usize;
     for instruction in &function.body {
@@ -364,16 +404,30 @@ fn rewrite(
         if let Op::Call { dst, function: called, args } = &instruction.op {
             if let Some(shape) = eligible[*called] {
                 let callee = &functions[*called];
+                let analysis = &mut analyses[*called];
                 let mapping = inline_locals(
-                    function, &uses, at, callee, args, *dst, shape, &mut rewritten,
+                    function, &uses, at, callee, analysis.addressed(callee),
+                    args, *dst, shape, &mut rewritten,
                 );
                 append(&mut rewritten.body, callee, instruction, args, *dst, &mapping, shape);
+                analysis.expanded();
                 continue;
             }
         }
         rewritten.body.push(instruction.clone());
     }
     Some((rewritten, calls))
+}
+
+fn rewrite_at(
+    index: usize, functions: &mut [Function], eligible: &[Option<Shape>],
+    analyses: &mut [CalleeSlot], report: &mut Rewrite,
+) {
+    if let Some((function, calls)) = rewrite(&functions[index], functions, eligible, analyses) {
+        analyses[index].replace(&mut functions[index], function);
+        report.calls += calls;
+        report.functions += 1;
+    }
 }
 
 /// Threshold zero performs no transformation. Other thresholds bound each
@@ -403,17 +457,17 @@ pub fn inline(program: &Program, threshold: usize) -> Rewrite {
     }
     if !possible { return report; }
     let mut candidate = program.clone();
+    let mut analyses = Vec::new();
+    for edges in &callers {
+        analyses.push(CalleeSlot { version: 0, incoming_left: edges.len(), entry: None });
+    }
     let mut eligible: Vec<Option<Shape>> = vec![None; count];
     let mut processed = vec![false; count];
     let mut cursor = 0usize;
     while cursor < ready.len() {
         let index = ready[cursor];
         cursor += 1;
-        if let Some((function, calls)) = rewrite(&candidate.functions[index], &candidate.functions, &eligible) {
-            candidate.functions[index] = function;
-            report.calls += calls;
-            report.functions += 1;
-        }
+        rewrite_at(index, &mut candidate.functions, &eligible, &mut analyses, &mut report);
         eligible[index] = shape(&candidate.functions[index], threshold);
         processed[index] = true;
         for caller in &callers[index] {
@@ -425,11 +479,7 @@ pub fn inline(program: &Program, threshold: usize) -> Rewrite {
     // use already processed acyclic bodies once; retained calls stay ordinary.
     for index in 0..count {
         if !processed[index] {
-            if let Some((function, calls)) = rewrite(&candidate.functions[index], &candidate.functions, &eligible) {
-                candidate.functions[index] = function;
-                report.calls += calls;
-                report.functions += 1;
-            }
+            rewrite_at(index, &mut candidate.functions, &eligible, &mut analyses, &mut report);
         }
     }
     if report.calls != 0 { report.program = Some(candidate); }
