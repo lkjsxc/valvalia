@@ -1,0 +1,74 @@
+// Appended to a private copy of the authority-ceiling harness.
+// With bodies in place both registrations are legal and have the same rows.
+fn check_local_pair(mut program: ir::Program) {
+    for slot in 0usize..2usize {
+        program.destructors[0].1 = slot;
+        let closed = check::check_all(program.clone()).unwrap();
+        let raw = check::authority_summaries(&closed);
+        assert!(raw[0].is_empty() && raw[1].is_empty());
+        assert_eq!(raw[2], vec!["stdout_write".to_string()]);
+    }
+}
+
+fn capture_owner(out: &mut Stdout) {
+    let whole = ir_text::read(include_str!("drop_contract.vvair")).unwrap();
+    let mut source = whole.clone();
+    source.functions.pop();
+    let empty: Vec<Import> = Vec::new();
+    let input = sha256::hex_digest(&ir_binary::write(&source));
+    let provider = units::check_unit("provider", &input, source, &empty).unwrap();
+    let produced = provider.interface();
+    let producer = [7u8; 32]; let key = [9u8; 32];
+    let interface = produced.authenticate(&producer, &key, "provider", &input,
+        produced.dependencies(), &produced.seal(&producer, &key)).unwrap();
+    assert!(interface.encode() == produced.encode());
+
+    // Reverse Owner and OwnerRef. Put the local decoy at the old numeric
+    // destructor index, the imported function at f1, and dispose at f2.
+    let mut map = imports(&interface);
+    map.types[7] = (7usize, 8usize);
+    map.types[8] = (8usize, 7usize);
+    map.functions[0] = (0usize, 1usize);
+    let maps = [map];
+    let mut app = whole.clone();
+    app.types[8] = whole.types[7].clone();
+    app.types[7] = whole.types[8].clone();
+    app.types[7].kind = ir::TypeKind::Ref { inner: 8, mutable: true };
+    app.destructors[0] = (8usize, 1usize);
+    app.functions[0].name = "app::decoy".to_string();
+    app.functions[0].locals[0].ty = 7usize;
+    app.functions[1] = whole.functions[0].clone();
+    app.functions[1].locals[0].ty = 7usize;
+    app.functions.push(whole.functions[1].clone());
+    app.functions[2].locals[0].ty = 8usize;
+    check_local_pair(app.clone());
+
+    app.functions[1] = interface.program().functions[0].clone();
+    app.functions[1].locals[0].ty = 7usize;
+    let claimed = sha256::hex_digest(&ir_binary::write(&app));
+    let accepted = units::check_unit("app", &claimed, app.clone(), &maps).unwrap();
+    assert!(accepted.imported(1usize) && !accepted.imported(0usize));
+    assert!(accepted.operations()[0] == provider.operations()[0]);
+    assert!(accepted.interface().effects(0usize) == produced.effects(0usize));
+    capture_unit(out, &provider);
+    for (src, dst) in &maps[0].types { out.write(format!("import-type {src} {dst}\n").as_bytes()); }
+    for (src, dst) in &maps[0].functions { out.write(format!("import-function {src} {dst}\n").as_bytes()); }
+    capture_unit(out, &accepted);
+
+    // Change only the registered function, retaining both functions and the import.
+    app.destructors[0].1 = 0usize;
+    out.write(b"candidate\n");
+    out.write(ir_text::write(&app).as_bytes());
+    let changed = sha256::hex_digest(&ir_binary::write(&app));
+    match units::check_unit("app", &changed, app, &maps) {
+        Ok(_) => panic!("local decoy replaced the imported destructor"),
+        Err(problems) => {
+            assert_eq!(problems.len(), 1usize);
+            let error = &problems[0];
+            assert_eq!(error.code, "E_UNIT");
+            assert_eq!(error.message, "imported destructor was omitted, replaced or newly introduced");
+            out.write(format!("refused {} {}/{}:{} {}\n", error.code, error.file,
+                error.line, error.column, error.message).as_bytes());
+        }
+    }
+}

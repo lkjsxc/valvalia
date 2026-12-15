@@ -72,8 +72,7 @@ checker correctness. The trace is a static effect path. It establishes
 no dynamic reachability, ownership transfer, destruction count or order,
 trap state, runtime behavior, ISA, ABI or native refinement.
 
-File cleanup is intrinsic. Mapped destructor transport remains separate.
-A next witness can split [the Owner case](../../tests/fixtures/authority_ceiling/drop_contract.vvair),
-renumber type and function slots independently, check that the optional
-`destructor T F` entry maps to the selected function, and reject a local
-alternative with the same signature and row.
+File cleanup is intrinsic. [The Owner witness](../owner-map/README.md)
+checks the mapped `destructor T F` entry separately, with type and function
+slots renumbered independently and a local alternative with the same
+signature and row refused.
