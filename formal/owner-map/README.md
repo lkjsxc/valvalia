@@ -14,7 +14,7 @@ after the whole-program cleanup control. It appends the unit recorder from
 [the File measurement](../file-link/capture.vva), up to `capture_split`,
 and [the Owner recorder](capture.vva). The original checks still run.
 The native and interpreted captures must agree byte for byte.
-[QuoteIR](../QuoteIR.lean) quotes all 166 LF-terminated rows. The proof
+[QuoteIR](../QuoteIR.lean) quotes all 388 LF-terminated rows. The proof
 build uses only the listed modules and Lean's bundled `Init`, with the
 source policy, dependency check, kernel sweep and named axiom audit.
 [The File measurement](../file-link/README.md) and its runner are unchanged.
@@ -43,6 +43,29 @@ present: each passes, with raw rows empty, empty and `stdout_write`.
 exactly one problem, recorded as
 `refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced`.
 
+## Four more production refusals
+
+A second provider, `plain`, publishes the same nine types with no function
+and no destructor. Its public table has only type rows. Each case below
+prints its candidate and every import from the values passed to
+`check_unit`, which must return exactly one problem. Every import uses the
+type map of the accepted admission.
+
+| Case | Imports | Candidate | Problem |
+| --- | --- | --- | --- |
+| `omitted` | provider with the accepted map | accepted app without `destructor 8 1` | imported destructor was omitted, replaced or newly introduced |
+| `untranslated` | provider without the function pair | accepted app | import omits a referenced type or function |
+| `added` | `plain` | app with three local bodies and `destructor 8 1` | imported destructor was omitted, replaced or newly introduced |
+| `conflicting` | provider with the accepted map, then `plain` | accepted app | imported type has conflicting destructor claims |
+
+Three controls run in the recorder and leave no row. With all bodies
+present, the app without a registration passes as a whole program and all
+three raw rows are empty. `plain` passes `check_unit` on its own. Beside
+`plain` alone, `check_unit` admits the app with three local bodies and no
+registration, so the `added` candidate differs from an admitted twin in one
+registration. The runner compares the five labels and problems with the
+expected text before any proof reads the capture.
+
 ## What the proof checks
 
 [OwnerMap](../OwnerMap.lean) states the obligation for one mapped
@@ -67,6 +90,31 @@ interface and map the only admissible list is `[(8, 1)]`, so an omitted,
 replaced or added registration fails. The runner also demands the
 specific Lean failure for the claim that the stand-in passes.
 
+For several imports, [OwnerMap](../OwnerMap.lean) adds `verdict`. It
+follows the production order: imports as supplied, then each type pair. A
+destructor without a function translation is `untranslated`. The first
+import to reach a client type fixes its claim, including the promise of
+no destructor, and a different later claim is `conflicting`. Only then are
+the claims compared with the client's registrations, where a difference
+is `changed`. Import maps may be selective. `verdict_none` proves that
+`verdict` admits a client exactly when every pair of every import meets
+the obligation above, so order selects only the reported reason.
+`preserved_iff` shows that `Preserved` is a valid total map with an
+admitting `verdict`.
+
+`refusals_read` recovers all five refused cases from the rows: label,
+imports, candidate and reason. An import row names a unit row of the
+capture and takes that unit's public table. The reason comes from the
+exact problem text. `refused` proves that `verdict` on the parsed inputs
+gives the same reason in every case. `wellformed` shows that each
+refusing table is valid and each map is injective and in range.
+`imports_alone` proves `untranslated` and `conflicting` for every client,
+and `conflicting` in either import order. `twins` shows that each
+conflicting import alone admits the registration it claims and that
+`plain` alone refuses the accepted app. `only_verdict` restates
+`only_registration` for `verdict`. The runner demands the Lean failure
+for the claim that the two conflicting imports admit the accepted app.
+
 [OwnerMapLink](../OwnerMapLink.lean) keeps this apart from effects.
 `same_row` shows that the two functions have equal signatures, ceilings
 and rows, that both app graphs carry the same rows, and that the ordinary
@@ -84,16 +132,29 @@ charge comes from the imported contract (`open_charge`).
 
 - The input files and stable staging, the pinned compiler, the harness
   and its fixed authentication keys.
-- The checked-unit accessors and canonical IR printing. The refused
-  candidate is printed from the value later passed to `check_unit`.
+- The checked-unit and interface accessors and canonical IR printing.
+  Each refused candidate is printed from the value later passed to
+  `check_unit`, and from the second case on so is every import.
 - Quotation, hashing and the selected Lean kernel with `propext` and
   `Quot.sound`.
-- `Preserved` is an authored model of the destructor loop in
-  `check_unit`. It agrees with production at the two measured points.
-  Production was measured only for the replaced registration. The
-  omitted and added cases are results about the model.
-- The map must be total here. Production imports may be selective.
-- The reader uses the section offsets of this capture.
+- `Preserved` and `verdict` are authored models of the destructor loop
+  in `unit_bindings`. They agree with production at six measured points:
+  one admission and five refusals. The three recorder controls are
+  checked by execution only.
+- `verdict` orders only its three reasons. Production interleaves type,
+  seal and signature checks. None reports a problem before the measured
+  one.
+- Production takes the last matching registration and the model the
+  first. They agree on valid tables. No measured table has two.
+- Production reports `import omits a referenced type or function` for
+  type lookups too. The `untranslated` case keeps the accepted type map
+  and has no function pair, so by the source only the destructor lookup
+  can fail. The capture does not separate these sites.
+- The conflict was measured with the provider first. The other order is a
+  model result.
+- `Preserved` needs a total map. `verdict` does not.
+- The readers use the section offsets of this capture, and the reason
+  reader the three exact problem texts.
 - The effect graphs are authored from the parsed route. Their contracts
   and rows enter the capture equality through shared definitions. The
   signature tokens assume the common public type order.
@@ -103,6 +164,6 @@ general extraction nor production checker correctness. It establishes
 no dynamic reachability, destructor invocation, count or order, trap
 state, runtime behavior, ISA, ABI or native refinement.
 
-A next witness can record the omitted registration, an untranslated
-destructor function and two imports with conflicting destructor claims
-as production refusals beside their model results.
+A next witness can record the admitted counterpart of the conflict: a
+client that imports the provider and the app's re-export together, with
+both claims mapped to one function, and its linked image.

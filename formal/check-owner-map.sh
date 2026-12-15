@@ -51,6 +51,20 @@ set -- main.vva --source-dir "$out/harness" --library-dir "$root/library" --gran
 ./velvalia run "$@" --engine interpreter >interpreted
 cmp capture interpreted
 sha256sum capture
+# Exact production problems in order, before any proof reads the capture.
+grep -E '^(candidate|refused)' capture >refusals
+cmp refusals - <<'EOF' || refuse 'unexpected production refusals'
+candidate
+refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced
+candidate omitted
+refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced
+candidate untranslated
+refused E_UNIT 0/1:1 import omits a referenced type or function
+candidate added
+refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced
+candidate conflicting
+refused E_UNIT 0/1:1 imported type has conflicting destructor claims
+EOF
 "$LEAN" -j1 -DwarningAsError=true --run "$here/QuoteIR.lean" capture src/OwnerMapInput.lean \
     Init Vva.UnitEffects.OwnerMap.Capture
 
@@ -96,6 +110,8 @@ cat >audit.names <<'EOF'
 Vva.UnitEffects.linked_effect_closure
 Vva.UnitEffects.OwnerMap.Preserved.registered
 Vva.UnitEffects.OwnerMap.Preserved.absent
+Vva.UnitEffects.OwnerMap.verdict_none
+Vva.UnitEffects.OwnerMap.preserved_iff
 Vva.UnitEffects.OwnerMap.Fixture.measured
 Vva.UnitEffects.OwnerMap.Fixture.decoded
 Vva.UnitEffects.OwnerMap.Fixture.operands
@@ -105,6 +121,12 @@ Vva.UnitEffects.OwnerMap.Fixture.single_target
 Vva.UnitEffects.OwnerMap.Fixture.no_new_target
 Vva.UnitEffects.OwnerMap.Fixture.only_registration
 Vva.UnitEffects.OwnerMap.Fixture.pair
+Vva.UnitEffects.OwnerMap.Fixture.refusals_read
+Vva.UnitEffects.OwnerMap.Fixture.refused
+Vva.UnitEffects.OwnerMap.Fixture.wellformed
+Vva.UnitEffects.OwnerMap.Fixture.imports_alone
+Vva.UnitEffects.OwnerMap.Fixture.twins
+Vva.UnitEffects.OwnerMap.Fixture.only_verdict
 Vva.UnitEffects.OwnerMap.Link.selections
 Vva.UnitEffects.OwnerMap.Link.results
 Vva.UnitEffects.OwnerMap.Link.same_row
@@ -113,26 +135,31 @@ Vva.UnitEffects.OwnerMap.Link.accepted
 Vva.UnitEffects.OwnerMap.Link.closed_trace
 Vva.UnitEffects.OwnerMap.Link.linked
 EOF
-[ "$(wc -l <audit.names)" -eq 19 ] || refuse 'expected 19 named results'
+[ "$(wc -l <audit.names)" -eq 27 ] || refuse 'expected 27 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
-# Require the precise false-proposition diagnostic for the local stand-in.
-cat >Wrong.lean <<'EOF'
+# Require the precise false-proposition diagnostic for each false admission.
+wrong() {
+    cat >Wrong.lean <<EOF
 import OwnerMapFixture
 set_option maxRecDepth 8192
-example : Vva.UnitEffects.OwnerMap.Fixture.decoyAccepted = true := by decide +kernel
+open Vva.UnitEffects.OwnerMap Fixture
+example : $1 := by decide +kernel
 EOF
-status=0
-"$LEAN" -j1 -DwarningAsError=true Wrong.lean >wrong.log 2>&1 || status=$?
-if [ "$status" -ne 1 ] ||
-    ! grep -Fq "error: tactic 'decide' proved that the proposition" wrong.log ||
-    ! grep -Fq 'decoyAccepted = true' wrong.log ||
-    ! grep -Fxq 'is false' wrong.log; then
-    cat wrong.log >&2
-    refuse 'expected the measured map to reject the local stand-in destructor'
-fi
+    status=0
+    "$LEAN" -j1 -DwarningAsError=true Wrong.lean >wrong.log 2>&1 || status=$?
+    if [ "$status" -ne 1 ] ||
+        ! grep -Fq "error: tactic 'decide' proved that the proposition" wrong.log ||
+        ! grep -Fxq "  $1" wrong.log ||
+        ! grep -Fxq 'is false' wrong.log; then
+        cat wrong.log >&2
+        refuse "expected the model to reject $2"
+    fi
+}
+wrong 'decoyAccepted = true' 'the local stand-in destructor'
+wrong 'verdict [(exposed, imports), (bare, selective)] (client 1) = none' 'two conflicting imports'
 for module do
     if [ "$module" != OwnerMapInput ]; then cmp "src/$module.lean" "$here/$module.lean"; fi
 done
-echo 'Owner map passed, same-row local stand-in destructor refused'
+echo 'Owner map passed, stand-in, omitted, untranslated, added and conflicting destructors refused'

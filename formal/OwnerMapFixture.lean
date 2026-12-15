@@ -3,8 +3,9 @@ import OwnerMap
 import OwnerMapInput
 
 /-!
-Complete measured rows from the checked Owner split, including the rejected
-candidate. The reader operates on both candidates before testing the map.
+Complete measured rows from the checked Owner split, including every refused
+candidate with its imports. The readers recover each candidate before any
+check of the map.
 -/
 namespace Vva.UnitEffects.OwnerMap.Fixture
 
@@ -52,6 +53,38 @@ def projectProvider : Mapping := ⟨identityPairs 9, [(0, 0)]⟩
 def imports : Mapping := ⟨swapped, [(0, 1)]⟩
 def projectApp : Mapping := ⟨swapped, [(0, 0), (1, 2), (2, 1)]⟩
 
+-- A second provider publishes the same types and promises no destructor.
+def plain : UnitKey := ⟨"plain",
+  "682683323cd9fc2c2b68a645460648ef70406687e1dbb74aa62f115c6390ca22"⟩
+def bare : Table := ⟨types, [], []⟩
+def selective : Mapping := {imports with functions := []}
+-- The client before its import: every body is local.
+def whole : Table := ⟨reversed, [(8, 1)],
+  [self decoy 7 ++ dropCode, self drop 7 ++ dropCode, owned 8 ++ disposeCode]⟩
+
+def message : Refusal → String
+  | .untranslated => "import omits a referenced type or function"
+  | .conflicting => "imported type has conflicting destructor claims"
+  | .changed => "imported destructor was omitted, replaced or newly introduced"
+def refusalRow (r : Refusal) := "refused E_UNIT 0/1:1 " ++ message r
+
+structure Case where
+  label : String
+  imports : List (UnitKey × Table × Mapping)
+  candidate : Table
+  reason : Refusal
+  deriving DecidableEq
+
+/-- The stand-in, then four refusals that each change one input of the
+accepted admission or of the admitted twin of `whole`. -/
+def cases : List Case :=
+  [⟨"", [(provider, exposed, imports)], client 0, .changed⟩,
+   ⟨"omitted", [(provider, exposed, imports)], {client 1 with destructors := []}, .changed⟩,
+   ⟨"untranslated", [(provider, exposed, selective)], client 1, .untranslated⟩,
+   ⟨"added", [(plain, bare, selective)], whole, .changed⟩,
+   ⟨"conflicting", [(provider, exposed, imports), (plain, bare, selective)], client 1,
+    .conflicting⟩]
+
 private def pairs (tag : String) (xs : Pairs) :=
   xs.map fun (i, j) => tag ++ " " ++ toString i ++ " " ++ toString j
 private def ir (t : Table) :=
@@ -62,6 +95,11 @@ private def unitRow (u : UnitKey) (body : String) :=
 private def binding (tag : String) (c : Contract) (row : Row) :=
   String.intercalate " " ([tag, c.binding.owner.principal, c.binding.owner.identity,
     c.binding.name] ++ row.map Operation.name)
+
+private def recorded (c : Case) :=
+  ["candidate " ++ c.label] ++ c.imports.flatMap (fun (u, _, m) =>
+    ["import " ++ u.principal ++ " " ++ u.identity] ++ pairs "import-type" m.types ++
+      pairs "import-function" m.functions) ++ ir c.candidate ++ [refusalRow c.reason]
 
 def capture :=
   [unitRow provider "bcc907781f4ed385e74394e9163df4e4a5a6db51bf15c67e84a150f2b08f093a"] ++
@@ -75,8 +113,12 @@ def capture :=
    binding "local 2 false true" dispose writes, binding "public 0 true" decoy decoy.row,
    binding "public 1 true" dispose dispose.row, binding "public 2 false" drop drop.row] ++
   ir (client 1) ++ ir published ++ ["candidate"] ++ ir (client 0) ++
-  ["refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced",
-   "ok authority ceiling IR and units: text/binary refusals, honest twins, authenticated imports and exact fact/verdict parity"]
+  ["refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced"] ++
+  ((cases.drop 1).take 2).flatMap recorded ++
+  [unitRow plain "e2722a6674134f672b8361038d0d8466d93a4cc4a141e4cda8e17a2d8ef13712"] ++
+  pairs "type" (identityPairs 9) ++ ir bare ++ ["velvalia-ir 1"] ++ bare.types ++
+  (cases.drop 3).flatMap recorded ++
+  ["ok authority ceiling IR and units: text/binary refusals, honest twins, authenticated imports and exact fact/verdict parity"]
 
 set_option maxRecDepth 8192
 
@@ -236,5 +278,83 @@ theorem pair :
   rw [decoyAccepted, decoded]
   unfold Mapping.Valid Table.Valid Total
   decide +kernel
+
+private def tagged (tag row : String) := (Input.words row).head? == some tag
+
+/-- Read imports while an import row follows. Each names a unit row of this
+capture and takes that unit's public table. -/
+def readImports (known : List (UnitKey × Table)) :
+    Nat → List String → Option (List (UnitKey × Table × Mapping) × List String)
+  | 0, _ => none
+  | fuel + 1, rows =>
+    match rows with
+    | [] => some ([], [])
+    | head :: rest =>
+      match Input.words head with
+      | ["import", name, identity] => do
+        let table ← known.lookup ⟨name, identity⟩
+        let (ts, rest) := rest.span (tagged "import-type")
+        let (fs, rest) := rest.span (tagged "import-function")
+        let m : Mapping :=
+          ⟨← ts.mapM (readPair "import-type"), ← fs.mapM (readPair "import-function")⟩
+        let (more, rest) ← readImports known fuel rest
+        return ((⟨name, identity⟩, table, m) :: more, rest)
+      | _ => some ([], rows)
+
+def readReason (row : String) : Option Refusal :=
+  [Refusal.untranslated, .conflicting, .changed].find? fun r => refusalRow r == row
+
+def readCase (known : List (UnitKey × Table)) (rows : List String) : Option Case := do
+  let head :: rest := rows | none
+  let ["candidate", label] := Input.words head | none
+  let (imports, rest) ← readImports known rows.length rest
+  return ⟨label, imports, ← readTable rest.dropLast, ← readReason (← rest.getLast?)⟩
+
+def readUnit (row : String) : Option UnitKey := do
+  let ["unit", name, _, identity, _] := Input.words row | none
+  return ⟨name, identity⟩
+
+/-- The stand-in keeps its original section. The second provider's public
+table has only type rows: no destructor and no function. -/
+def readCases (rows : List String) : Option (List Case) := do
+  let part := fun start size => (rows.drop start).take size
+  let s ← read rows
+  let p ← readUnit (← rows[0]?)
+  let q ← readUnit (← rows[253]?)
+  let "velvalia-ir 1" :: shared := part 274 10 | none
+  guard (shared.all (tagged "type"))
+  let known := [(p, s.interface), (q, ⟨shared, [], []⟩)]
+  let reason ← readReason (← rows[164]?)
+  let rest ← [part 165 44, part 209 44, part 284 48, part 332 55].mapM (readCase known)
+  return ⟨"", [(p, s.interface, s.transfer)], s.refused, reason⟩ :: rest
+
+theorem refusals_read : readCases Capture.rows = some cases := by decide +kernel
+
+/-- Each production message is the model's reason for the parsed inputs. -/
+theorem refused :
+    ∀ c ∈ cases, verdict (c.imports.map (·.2)) c.candidate = some c.reason := by decide +kernel
+
+/-- No refusal comes from a malformed table or import map. -/
+theorem wellformed :
+    ∀ c ∈ cases, ∀ im ∈ c.imports, im.2.2.Selective im.2.1 c.candidate := by decide +kernel
+
+/-- A missing translation and a conflict are fixed by the imports alone,
+whatever the candidate registers and in either import order. -/
+theorem imports_alone (t : Table) :
+    verdict [(exposed, selective)] t = some .untranslated ∧
+    verdict [(exposed, imports), (bare, selective)] t = some .conflicting ∧
+    verdict [(bare, selective), (exposed, imports)] t = some .conflicting := ⟨rfl, rfl, rfl⟩
+
+/-- Each conflicting import is admitted alone beside the registration it
+claims, and the second refuses the first one's registration. -/
+theorem twins :
+    verdict [(exposed, imports)] (client 1) = none ∧
+    verdict [(bare, selective)] {whole with destructors := []} = none ∧
+    verdict [(bare, selective)] (client 1) = some .changed := by decide +kernel
+
+theorem only_verdict (ds : Pairs) :
+    imports.Valid exposed {client 1 with destructors := ds} ∧
+      verdict [(exposed, imports)] {client 1 with destructors := ds} = none ↔ ds = [(8, 1)] :=
+  preserved_iff.symm.trans (only_registration ds)
 
 end Vva.UnitEffects.OwnerMap.Fixture
