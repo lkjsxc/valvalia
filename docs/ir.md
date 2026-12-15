@@ -1747,6 +1747,8 @@ The checker validates that candidate before native emission; rejection discards
 the whole candidate. Interpretation, authority reports and IR output retain the
 original. Differential cases compare optimized native behavior with that original.
 Copied instructions retain their original file, line and column, including traps.
+A sealed type's member is expanded only into members of the same sealed types;
+elsewhere its call stays, because the copied body would need representation access.
 
 A recheck may retain an original body's admission only when its exact body and
 shared type/destructor/signature/ownership-contract graph retain their proof
