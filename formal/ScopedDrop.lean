@@ -12,6 +12,37 @@ private file, hashing and faithful quotation remain external. This reader
 covers unconditional root and single-field drops in the measured fragment.
 An L1 trace is static evidence, with no claim about execution or liveness.
 -/
+namespace Vva.UnitEffects.Coverage
+
+/-- A successful scan fixes even operands that disappear in the graph.
+The independently checked scope is separate from this list equality. -/
+theorem Covered.bodies_eq {lines : List String} {c d : Inventory}
+    (left : Covered lines c) (right : Covered lines d) : c.bodies = d.bodies := by
+  obtain ⟨raw, read, len, cover⟩ := left
+  obtain ⟨_, other, size, matchBody⟩ := right
+  cases Option.some.inj (read.symm.trans other)
+  apply List.ext_getElem (len.trans size.symm)
+  intro i ci di
+  have bound : i < raw.length := len ▸ ci
+  have hit := List.getElem?_eq_getElem bound
+  obtain ⟨⟨_, _, _, xs⟩, x, xn, xd, xl, xc, xcAt⟩ := cover i _ hit
+  obtain ⟨⟨_, _, _, ys⟩, y, yn, yd, yl, yc, ycAt⟩ := matchBody i _ hit
+  rw [Option.some.inj ((List.getElem?_eq_getElem ci).symm.trans x),
+    Option.some.inj ((List.getElem?_eq_getElem di).symm.trans y)]
+  rw [Block.mk.injEq]
+  refine ⟨xn.trans yn.symm, xd.trans yd.symm, xl.trans yl.symm, ?_⟩
+  apply List.ext_getElem (xc.trans yc.symm)
+  intro j xj yj
+  have inside : j < raw[i].code.length := xc ▸ xj
+  have slot := List.getElem?_eq_getElem inside
+  obtain ⟨_, a, pa⟩ := xcAt j _ slot
+  obtain ⟨_, b, pb⟩ := ycAt j _ slot
+  cases Option.some.inj (pa.symm.trans pb)
+  exact Option.some.inj ((List.getElem?_eq_getElem xj).symm.trans
+    (a.trans (b.symm.trans (List.getElem?_eq_getElem yj))))
+
+end Vva.UnitEffects.Coverage
+
 namespace Vva.UnitEffects.Scoped
 open Coverage
 
@@ -192,6 +223,21 @@ theorem direct_path (h : check directPin directText c cs ds g a = true) :
   exact ⟨line, dropLine, caller, owner, child, callRef, dropRef, appKey, callSite, target,
     bound.target.trans id, site, reached, key, file, walk, r, row,
     walk_effects_bounded valid.shape valid.closed walk row⟩
+
+/-- Recover the retained operands before erasure from the same measured
+file. A change to field 0 fails even when the candidate and claim agree
+and the graph stays identical. -/
+theorem field_claims (h : check fieldPin fieldText c cs ds g a = true) :
+    c = Coverage.Fixture.field ∧
+    cs.map FieldDrop.Claim.drop = [⟨1, false, 0, some 1⟩, ⟨2, false, 0, none⟩] := by
+  obtain ⟨_, scope, covered, _, _, d, read, ok⟩ := Pinned.accepted (accepted h).1
+  have same : c = Coverage.Fixture.field := by
+    have bodies := covered.bodies_eq (Pinned.accepted Pinned.Fixture.original.2).2.2.1
+    cases c
+    exact congr (congrArg Inventory.mk scope) bodies
+  rw [same] at read
+  cases Option.some.inj (read.symm.trans Pinned.Fixture.extraction.2)
+  exact ⟨same, ok.2.1⟩
 
 /-- The projected drop and edge 1 of the whole record reach the same File
 node, even though field 0 also has type 7. These static edges say nothing

@@ -100,4 +100,25 @@ theorem scalar_pair :
     compare bad = some false ∧ ¬ Exact scalarPin scalar.types raw decls bad := by
   decide +kernel
 
+open FieldDrop.Fixture
+
+-- The two File fields have the same type. Even changing the supplied
+-- inventory and claim together must fail on the original checked text.
+theorem sibling :
+    let left := originalClaims.modify 0 fun c =>
+      { c with drop := { c.drop with field := some 0 } }
+    let forged := { field with bodies := field.bodies.map fun b =>
+      { b with code := b.code.set 1 (("@12:1", .drop 0 (some 0)), 1) } }
+    let compare := compareSites fieldLines left originalGraph
+    let rows := FieldDrop.Fixture.rows
+    left.map (FieldDrop.Claim.erase handles.key) = TypedDrop.inventory originalGraph ∧
+    checkEffects originalGraph rows = true ∧
+    fieldCheck [handles] originalGraph = true ∧
+    compare field = false ∧ compare forged = true ∧
+    Pinned.check fieldPin fieldText field left originalGraph rows = some false ∧
+    Pinned.check fieldPin fieldText forged left originalGraph rows = none ∧
+    check fieldPin fieldText field left [handles] originalGraph rows = false ∧
+    check fieldPin fieldText forged left [handles] originalGraph rows = false := by
+  decide +kernel
+
 end Vva.UnitEffects.Scoped.DropControls

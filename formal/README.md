@@ -54,7 +54,9 @@ on the same graph. In [direct.vvair](../tests/fixtures/authority_ceiling/direct.
 t7 File and proves that the caller's effective host row includes `file_close`.
 In [field-drop.vvair](fixtures/field-drop.vvair), `Fixture.field_drop`
 identifies the same File node through field 1 and the whole record's
-second cleanup edge.
+second cleanup edge. Both fields 0 and 1 are File. `Fixture.field_claims`
+proves that the retained operand is field 1. Changing both the instruction
+inventory and the field claim to field 0 still fails the independent scan.
 
 The [controls](ScopedDropControls.lean) redirect the cleanup to t6 or
 replace File with a scalar or ReadFile. The direct call and effect checks
