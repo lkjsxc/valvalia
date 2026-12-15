@@ -43,6 +43,29 @@ The shared theorem covers normal origin transport; path construction assumes any
 
 The limited mutable proof checks the move-only inner identity in the emitted `FnMut` adapter. `Exclusive.linear_prefix` preserves uniqueness of an existing exclusive descriptor through every executed linear prefix. `Exclusive.exclusive_result` transfers the descriptor, with a bounded deadline, to the destination. It checks path overlap against other live caller slots and the supplied list of all competing external references. It assumes an already valid exclusive input. Creation and reactivation of exclusive loans, writes through them and whole-program alias analysis remain open. The concrete mutable program runs on both engines, and a second borrow of the same storage fails in production.
 
+## Direct calls and typed cleanup
+
+With `LEAN` set as above, run `sh formal/check-direct-call-refinement.sh`.
+This separate witness uses the stored compiler. For each measured root or
+single-field drop, [Scoped.drop](ScopedDrop.lean) follows the local and
+optional field index to the type row, resolved cleanup key and unique body
+on the same graph. In [direct.vvair](../tests/fixtures/authority_ceiling/direct.vvair),
+`Fixture.direct_path` follows the call at `@18` through the drop at `@8` to
+t7 File and proves that the caller's effective host row includes `file_close`.
+In [field-drop.vvair](fixtures/field-drop.vvair), `Fixture.field_drop`
+identifies the same File node through field 1 and the whole record's
+second cleanup edge.
+
+The [controls](ScopedDropControls.lean) redirect the cleanup to t6 or
+replace File with a scalar or ReadFile. The direct call and effect checks
+still pass. Changing both parameters to t6 f64 gives a checked scalar
+control. The site comparison now accepts t6 and rejects t7. The control
+stays outside the accepted file set.
+
+The proof assumes an authorized principal and digest, stable files,
+faithful hashing and quotation, and the stored checker. It establishes
+static correspondence for these standalone layouts. It does not establish
+runtime liveness, destruction counts or general IR decoding.
 
 ## Facts at program points
 

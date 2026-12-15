@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check the three pinned artifacts and a separately measured re-emission.
+# Check the three pinned artifacts, a re-emission and a scalar drop control.
 # LEAN=/absolute/path/to/lean-4.19.0/bin/lean sh formal/check-direct-call-refinement.sh
 set -eu
 umask 077
@@ -38,6 +38,13 @@ sha256sum -c <<'PIN'
 f23863ce4b650bad3fc5410c90ccd662bcbce64a8f8c9da267eb4714889ea7a9  reemitted.vvair
 PIN
 
+# The only changes are the local types of the caller and callee parameters.
+# Keep the scalar comparison outside Pinned.checkedText's accepted inputs.
+sed 's/^local "owned" 7 let$/local "owned" 6 let/' direct.vvair >scalar-drop.vvair
+./velvalia ir scalar-drop.vvair --no-store -o scalar-roundtrip.vvair
+sed 's/^local "owned" 7 let$/local "owned" 6 let/' reemitted.vvair >scalar-canonical
+cmp scalar-canonical scalar-roundtrip.vvair
+
 # Check each file standalone, without a unit provider or export manifest.
 # Check, hash and quote the same private copy. The final LF is significant.
 # Keep the direct principal across re-emission. Lean holds the expected pins.
@@ -61,6 +68,7 @@ quote_artifact() {
     quote_artifact field field-drop.vvair field-drop.vvair
     quote_artifact optional optional-ceilings.vvair optional-ceilings.vvair
     quote_artifact reemitted reemitted.vvair direct.vvair
+    quote_artifact scalarControl scalar-drop.vvair direct.vvair
     echo 'end Vva.UnitEffects.Coverage'
 } >src/CoverageInput.lean
 
@@ -81,6 +89,8 @@ src/CleanupInventory.lean InstructionCoverage
 src/PinnedInventory.lean InstructionCoverage
 src/ReaderFraming.lean PinnedInventory
 src/ScopedDeclarations.lean ReaderFraming InstructionSites CleanupInventory
+src/ScopedDrop.lean ScopedDeclarations
+src/ScopedDropControls.lean ScopedDrop
 src/SiteControls.lean ScopedDeclarations
 src/CleanupControls.lean ScopedDeclarations
 src/ConstructionControls.lean ScopedDeclarations
@@ -89,7 +99,8 @@ src/DeclaredCeilings.lean ScopedDeclarations
 MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
     TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage InstructionSites \
-    CleanupInventory PinnedInventory ReaderFraming ScopedDeclarations SiteControls \
+    CleanupInventory PinnedInventory ReaderFraming ScopedDeclarations ScopedDrop \
+    ScopedDropControls SiteControls \
     CleanupControls ConstructionControls PublicationControls DeclaredCeilings
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
@@ -179,6 +190,15 @@ Vva.UnitEffects.Scoped.cleanups
 Vva.UnitEffects.Scoped.ceiling
 Vva.UnitEffects.Scoped.actions
 Vva.UnitEffects.Scoped.call
+Vva.UnitEffects.Scoped.place_type
+Vva.UnitEffects.Scoped.drop
+Vva.UnitEffects.Scoped.Fixture.direct_drop
+Vva.UnitEffects.Scoped.Fixture.mismatch
+Vva.UnitEffects.Scoped.Fixture.direct_path
+Vva.UnitEffects.Scoped.Fixture.field_drop
+Vva.UnitEffects.Scoped.DropControls.target
+Vva.UnitEffects.Scoped.DropControls.shape
+Vva.UnitEffects.Scoped.DropControls.scalar_pair
 Vva.UnitEffects.Scoped.duplicate
 Vva.UnitEffects.Scoped.Fixture.originals
 Vva.UnitEffects.Scoped.Fixture.direct_contract
