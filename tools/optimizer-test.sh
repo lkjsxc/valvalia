@@ -74,8 +74,9 @@ for pass in cold warm; do
     test ! -e "$test_directory/invalid-image" || fail "rejected original produced an image"
 done
 
-# Ordinary selection must retain a keyed original when an inlined constructor
-# crosses its seal. A warm hit skips the checker, so also change the same input.
+# Ordinary selection must retain a keyed original when a constructor would
+# cross its seal: a sealed member stays a call outside its type, so it is not
+# even attempted. A warm hit skips the checker, so also change the same input.
 mkdir "$test_directory/sealed"
 sealed="$test_directory/sealed/probe.vvair"
 cp bench/compiler-admission/sealed.vvair "$sealed"
@@ -92,7 +93,8 @@ sealed_cached() {
     sealed_build "$1" --inline-limit 64 --store "$store" --store-key "$key"
 }
 sealed_cached sealed-cold
-(( $(field "$test_directory/sealed-cold.log" inline_rejected) == 1 )) || fail "seal crossing accepted"
+(( $(field "$test_directory/sealed-cold.log" inline_accepted) == 0 &&
+   $(field "$test_directory/sealed-cold.log" inline_rejected) == 0 )) || fail "seal crossing attempted"
 cmp "$test_directory/result" "$test_directory/original"
 sealed_cached sealed-warm
 (( $(field "$test_directory/sealed-warm.log" build_reused) == 1 &&
