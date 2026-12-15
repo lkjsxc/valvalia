@@ -127,12 +127,12 @@ after the inner timer has already advanced. Successful results alone
 update `checked_local_reused` and `checked_rechecked`. Their values of 0
 and 29,493 omit all work on the rejected candidate.
 
-The [kernel](../../src/check/kernel.vva#L5300) checks structure before
+The [kernel](../../src/check/kernel.vva#L5322) checks structure before
 comparing shared tables and parameter signatures. It then compares whole
 functions under that graph. Exact bodies retain their mutation observations.
 Changed bodies go through `check_function_observed` in numeric order,
-including unreachable shape checks. The checker records a failure and
-continues. With sealed types present, every successful body also gets a
+including unreachable shape checks. The baseline checker records a failure
+and continues. With sealed types present, every successful body also gets a
 `seal_denials` vector and a separate seal walk. Fifteen borrow errors and
 two seal errors prevent the final pure-binding, mutation-summary and
 invariant passes. No candidate reaches the backend.
@@ -237,7 +237,7 @@ Use the same no-store command and baseline sources as the retained build.
 For each policy, bracket the entire call to `check_reusing_with_prior` in
 [the selector](../../src/check/driver.vva#L2810), stopping the clock before
 the next phase mark. Count visits immediately before
-[the fresh body check](../../src/check/kernel.vva#L5330). To reproduce
+[the fresh body check](../../src/check/kernel.vva#L5353). To reproduce
 the stopping rule in a private copy, return `Err(problems)` immediately
 after the body and seal branches when the policy applies and the vector
 is nonempty. Keep the unchanged-function path and the success path intact.
@@ -273,8 +273,46 @@ establish a repeatable build speedup or exclude a regression on accepted
 candidates. Alternate run order and include accepted candidates and
 persistent stores before integration. Preserve the selector's fatal
 `E_TEST` handling. On this path only the
-[verifier](../../src/check/driver.vva#L2881) can produce it at this revision.
+[verifier](../../src/check/driver.vva#L2889) can produce it at this revision.
 Revisit the stopping rule if a later body can report an internal failure.
+
+## Ordinary selection in the compiler
+
+The [driver](../../src/check/driver.vva#L2849) uses the
+[private rechecks](../../src/check/kernel.vva#L5301) only when it has a
+checked original and verification is off. After a fresh body or seal
+fails, the [checker loop](../../src/check/kernel.vva#L5361) already has
+an error that full collection can only append to. Either path discards
+the candidate, its partial observations and its keys. Neither path
+credits reuse on failure. This assumes normal termination and sufficient
+resources. A later fatal checker error would require revisiting the rule.
+
+All successful candidates still pass the entire loop, pure binding and
+authority checks, mutation analysis and invariants. Public rechecks and
+roundtrip verification still collect the full vector, including locations
+and edits. The verifier compares it with a fresh admission before the
+driver can discard a candidate. A mismatch remains fatal.
+
+The [expectation runner](../../src/test_runner.vva#L650) requests
+roundtrip verification. To test the ordinary path directly, run
+`python3 bench/compiler-admission/visits.py "$d/seed" "$d/visits"`
+with an unpacked seed and an unused output directory. The
+[probe](visits.py) builds a temporary compiler with a counter at the
+fresh body check. Each process makes one no-store selection. It asserts
+the following candidate visits in addition to the verdict.
+
+| Case | Ordinary | Roundtrip | Selection |
+| --- | ---: | ---: | --- |
+| Slice at 36 | 5 | 5 | Candidate |
+| Slice at 37 and 64 | 1 | 5 | Original |
+| Neither caller is a member | 1 | 2 | Original |
+| Only the first caller is a member | 2 | 2 | Original |
+| Both callers are members | 2 | 2 | Candidate |
+
+The [optimizer suite](../../tools/optimizer-test.sh) also exercises a
+real store. It compares fallback bytes with an unoptimized build,
+requires a warm image hit, then grants membership at the same path and
+compares the newly accepted image with an independent no-store build.
 
 ## Next experiments
 

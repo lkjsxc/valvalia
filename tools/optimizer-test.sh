@@ -74,6 +74,38 @@ for pass in cold warm; do
     test ! -e "$test_directory/invalid-image" || fail "rejected original produced an image"
 done
 
+# Ordinary selection must retain a keyed original when an inlined constructor
+# crosses its seal. A warm hit skips the checker, so also change the same input.
+mkdir "$test_directory/sealed"
+sealed="$test_directory/sealed/probe.vvair"
+cp bench/compiler-admission/sealed.vvair "$sealed"
+sealed_build() {
+    local label=$1
+    shift
+    "$compiler" build probe.vvair --source-dir "$test_directory/sealed" --entry probe \
+        --stats -o "$test_directory/result" "$@" \
+        > "$test_directory/$label.out" 2> "$test_directory/$label.log"
+}
+sealed_build sealed-original --no-store --no-opt
+cp "$test_directory/result" "$test_directory/original"
+sealed_cached() {
+    sealed_build "$1" --inline-limit 64 --store "$store" --store-key "$key"
+}
+sealed_cached sealed-cold
+(( $(field "$test_directory/sealed-cold.log" inline_rejected) == 1 )) || fail "seal crossing accepted"
+cmp "$test_directory/result" "$test_directory/original"
+sealed_cached sealed-warm
+(( $(field "$test_directory/sealed-warm.log" build_reused) == 1 &&
+   $(field "$test_directory/sealed-warm.log" check_attempts) == 0 )) || fail "fallback image was not reused"
+cmp "$test_directory/result" "$test_directory/original"
+sed 's/^seal-members 7 0$/seal-members 7 0 1/' bench/compiler-admission/sealed.vvair > "$sealed"
+sealed_cached sealed-changed
+(( $(field "$test_directory/sealed-changed.log" build_reused) == 0 &&
+   $(field "$test_directory/sealed-changed.log" inline_accepted) == 1 )) || fail "new membership ignored"
+cp "$test_directory/result" "$test_directory/granted"
+sealed_build sealed-direct --no-store --inline-limit 64
+cmp "$test_directory/result" "$test_directory/granted"
+
 # IR and authority are observations of the original. Interpretation stays its
 # independent oracle even when native code is selected from a checked candidate.
 for command in ir authority; do

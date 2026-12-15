@@ -5228,7 +5228,7 @@ pub fn authority_fact(function: &Function, operations: &[String]) -> String {
 /// An error list never contains CheckedProgram authority and cannot reach emit.
 #[authority()]
 pub fn check_all(program: Program) -> Result<CheckedProgram, Vec<Diagnostic>> {
-    check_reusing_proof(None, program).map(|(checked, _)| checked)
+    check_reusing_proof(None, program, false).map(|(checked, _)| checked)
 }
 
 /// Check the write frame of one selected formal at an admitted direct call.
@@ -5270,7 +5270,7 @@ pub fn recheck_all(
     original: &CheckedProgram,
     program: Program,
 ) -> Result<(CheckedProgram, usize), Vec<Diagnostic>> {
-    check_reusing_proof(Some(original), program)
+    check_reusing_proof(Some(original), program, false)
 }
 
 /// Raw records are transport, not admission. Every body is checked.
@@ -5281,7 +5281,7 @@ pub fn check_all_cached(
     _records: &mut crate::reuse::Records,
 ) -> Result<Checked, Vec<Diagnostic>> {
     let (program, keys) = prepared.into_parts();
-    let (checked, _) = check_reusing_proof(None, program)?;
+    let (checked, _) = check_reusing_proof(None, program, false)?;
     Ok(Checked::cached(checked, keys))
 }
 
@@ -5292,14 +5292,37 @@ pub fn recheck_all_cached(
     prepared: crate::reuse::Prepared,
     _records: &mut crate::reuse::Records,
 ) -> Result<(Checked, usize), Vec<Diagnostic>> {
+    recheck_prepared(original, prepared, false)
+}
+
+// Ordinary selection discards every rejected candidate. Only the driver
+// verifier can produce E_TEST, and it still requests all diagnostics.
+#[authority()]
+pub(super) fn recheck_for_selection(
+    original: &CheckedProgram, program: Program,
+) -> Result<(CheckedProgram, usize), Vec<Diagnostic>> {
+    check_reusing_proof(Some(original), program, true)
+}
+
+#[authority()]
+pub(super) fn recheck_for_selection_cached(
+    original: &CheckedProgram, prepared: crate::reuse::Prepared,
+) -> Result<(Checked, usize), Vec<Diagnostic>> {
+    recheck_prepared(original, prepared, true)
+}
+
+fn recheck_prepared(
+    original: &CheckedProgram, prepared: crate::reuse::Prepared, stop_at_first: bool,
+) -> Result<(Checked, usize), Vec<Diagnostic>> {
     let (program, keys) = prepared.into_parts();
-    let (checked, reused) = check_reusing_proof(Some(original), program)?;
+    let (checked, reused) = check_reusing_proof(Some(original), program, stop_at_first)?;
     Ok((Checked::cached(checked, keys), reused))
 }
 
 fn check_reusing_proof(
     original: Option<&CheckedProgram>,
     program: Program,
+    stop_at_first: bool,
 ) -> Result<(CheckedProgram, usize), Vec<Diagnostic>> {
     // Validate before comparing parameter slices or trusting numeric graph IDs.
     check_structure(&program).map_err(|problem| vec![problem])?;
@@ -5334,6 +5357,9 @@ fn check_reusing_proof(
         } else if restricted {
             let denied = seal_denials(&program, index);
             if let Err(problem) = check_sealed_function(&program, function, &denied) { problems.push(problem); }
+        }
+        if stop_at_first && !problems.is_empty() {
+            return Err(problems);
         }
     }
     if problems.is_empty() {

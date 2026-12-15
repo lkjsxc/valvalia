@@ -2847,9 +2847,13 @@ fn check_reusing_with_prior(
         let _ = stats.mark("key_hash");
         let mut records = reuse::Records::disabled();
         let checked = match prior {
-            Some(original) => match check::recheck_all_cached(original, prepared, &mut records) {
-                Ok((checked, count)) => { memo.checked_local_reused += count; Ok(checked) }
-                Err(problems) => Err(problems),
+            Some(original) => {
+                let result = if verify { check::recheck_all_cached(original, prepared, &mut records) }
+                    else { super::kernel::recheck_for_selection_cached(original, prepared) };
+                match result {
+                    Ok((checked, count)) => { memo.checked_local_reused += count; Ok(checked) }
+                    Err(problems) => Err(problems),
+                }
             },
             None => check::check_all_cached(prepared, &mut records),
         };
@@ -2858,12 +2862,16 @@ fn check_reusing_with_prior(
         checked
     } else {
         match prior {
-            Some(original) => match check::recheck_all(original, program) {
-                Ok((checked, count)) => {
-                    memo.checked_local_reused += count;
-                    Ok(crate::check::Checked::uncached(checked))
+            Some(original) => {
+                let result = if verify { check::recheck_all(original, program) }
+                    else { super::kernel::recheck_for_selection(original, program) };
+                match result {
+                    Ok((checked, count)) => {
+                        memo.checked_local_reused += count;
+                        Ok(crate::check::Checked::uncached(checked))
+                    }
+                    Err(problems) => Err(problems),
                 }
-                Err(problems) => Err(problems),
             },
             None => check::check_all(program).map(|checked: crate::check::CheckedProgram| crate::check::Checked::uncached(checked)),
         }
