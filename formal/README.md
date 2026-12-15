@@ -47,16 +47,19 @@ The limited mutable proof checks the move-only inner identity in the emitted `Fn
 
 With `LEAN` set as above, run `sh formal/check-direct-call-refinement.sh`.
 This separate witness uses the stored compiler. For each measured drop,
-[Scoped.ordered_drop](ScopedDrop.lean) binds the local and ordered list of
-field indices to the instruction's zero-based ordinal, counting silent
-instructions too. The empty list selects the whole local. Record claims must
-match this operand before the graph erases it. The primitive-only reader
-accepts whole locals without a separate claim list.
+[Scoped.ordered_drop](ScopedDrop.lean) binds the owner, local and ordered
+projection steps to the instruction's zero-based ordinal within that function,
+counting silent instructions too. The empty path selects the whole local.
+Aggregate claims must match this operand before the graph erases it. The
+primitive-only reader accepts whole locals without a separate claim list.
 
-At each step, `Scoped.Walk` relates the measured parent type's field at index
-`j` to the actual cleanup edge at `j`. Resolving that edge yields the next
-type's unique cleanup node. The last node must also be the target of the
-drop action, even when the references use different aliases.
+For a record, `Scoped.Walk` relates field `j` to cleanup edge `j`. For an
+enum it first indexes the tag, then field `j` within that payload. The edge
+index is the total width of preceding payloads plus `j`. The
+[shape comparison](FieldDropRefinement.lean) resolves aliases within each
+payload and preserves order, repetition and empty variants. Resolving the
+selected edge yields the next type's unique cleanup node. The last node
+must also be the target of the drop action, even through a different alias.
 In [direct.vvair](../tests/fixtures/authority_ceiling/direct.vvair),
 `Fixture.direct_path` follows the call at `@18` through the drop at `@8` to
 t7 File and proves that the caller's effective host row includes `file_close`.
@@ -77,6 +80,29 @@ inventory to agree passes that comparison in isolation, but the scan of the
 fixed file rejects it (`none`). The runner also checks the swaps as distinct
 files and compares their re-emitted bytes.
 
+The [variant controls](VariantDropControls.lean) use the original
+[packet](../tests/semantics/ir/language__check__tests__payload_moves_and_field_writes_preserve_the_enclosing_enum_tag_0002.vvair)
+and a [twin](fixtures/packet-twin.vvair). Each enum occupies four physical
+rows and one type slot. Both functions use `@1:1` throughout. In `probe`,
+ordinal 2 drops tag 0, field 0. Ordinals 4 and 7 drop the whole packet.
+In `mutate_packet`, ordinal 0 drops a reference whose referent must resolve
+even though it contributes no owning edge.
+
+* `packet-boundary` moves t3 from Data to End. Both flat edges and the
+  selected t7 survive. The nested shape check rejects the new boundary.
+* `packet-retag` moves the whole payload to End and changes the claim to
+  tag 1. The original End is empty. The edited shape and operand both fail.
+* `twin-retag` changes only the tag. Edges 0 and 2 reach the same t7 Box.
+  The claim fails at ordinal 2. Changing the inventory too passes the typed
+  comparison alone and fails the independent scan.
+
+These edits compare supplied evidence with fixed files. As separate texts
+the edits pass the static drop comparison with matching evidence. The stored
+checker rejects the first text at the later read and both retags at the
+unguarded projection. The runner also checks three distinct files with
+consistent guards and reads. It compares re-emissions after accounting for
+the source filename and physical locations inserted by the printer.
+
 The [controls](ScopedDropControls.lean) redirect the cleanup to t6 or
 replace File with a scalar or ReadFile. The direct call and effect checks
 still pass. Changing both parameters to t6 f64 gives a checked scalar
@@ -85,10 +111,11 @@ stays outside the accepted file set.
 
 The proof assumes an authorized principal and digest, stable private ASCII
 files including the final LF, faithful hashing and quotation, and the stored
-checker. The result covers static, unconditional drops in these standalone
-layouts with empty destructor lists. General IR decoding, conditional
-drops, array and variant projections, runtime liveness and destruction
-counts remain outside it.
+checker. The result covers static `drop` sites in these standalone layouts
+with empty destructor lists. The scan retains tag tests and branches.
+The graph includes every payload and both branch arms. It establishes no
+runtime active tag, reachability, liveness or destruction count. General
+IR decoding, `drop-if` and array projections remain outside this proof.
 
 ## Facts at program points
 

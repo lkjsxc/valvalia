@@ -75,9 +75,9 @@ private def ds := [decl 0 "unbounded", decl 1 "pure", decl 2 "wide"]
 private def assignment : Assignment := ds.map fun d => (d.key, [])
 private def inv : Inventory :=
   ⟨optionalPin,
-    [⟨"unbounded", none, [0], [(("@1:1", .ret 0), 0)]⟩,
-     ⟨"pure", some [], [0], [(("@2:1", .ret 0), 0)]⟩,
-     ⟨"wide", some wide, [0], [(("@3:1", .ret 0), 0)]⟩]⟩
+    [⟨"unbounded", 0, none, [0], [(("@1:1", .ret 0), 0)]⟩,
+     ⟨"pure", 0, some [], [0], [(("@2:1", .ret 0), 0)]⟩,
+     ⟨"wide", 0, some wide, [0], [(("@3:1", .ret 0), 0)]⟩]⟩
 
 private def graph : Graph :=
   initial (ds.zipWith (fun d bound => ⟨d.key, .defined d.signature bound []⟩)

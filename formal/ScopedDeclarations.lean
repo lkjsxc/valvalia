@@ -5,8 +5,8 @@ import CleanupInventory
 /-!
 Numeric functions, signatures, declared host ceilings, cleanup nodes,
 construction witnesses and publications for the measured velvalia IR specimens.
-The independent reader accepts only headers ending in " 1 0". Parameter
-zero is the first local, and the result is type zero. The t-index and
+The reader accepts one-parameter headers. The parameter is the first local
+and the result type comes from the header. The t-index and
 label encoding below is the fixture convention for L1's opaque signature.
 It is local to this checked text, with no cross-unit type or ABI claim.
 Compare the entire optional declaration before interpreting its effect
@@ -32,7 +32,7 @@ def typeToken (types : List String) (i : Nat) : Option String := do
 def signature (types : List String) (b : Block String) : Option String := do
   let p ← b.locals[0]?
   let param ← typeToken types p
-  let result ← typeToken types 0
+  let result ← typeToken types b.result
   return "(" ++ param ++ ")->" ++ result
 
 -- Check the sites of this very definition against the measured instructions.
@@ -49,7 +49,7 @@ def operands (raw : List (Block String)) (b : Block String) (line : String) : Bo
   match parseLine (raw.map Block.name) line with
   | some (_, .call dst k arg name) =>
     raw[k]?.any fun t => t.locals[0]?.any fun p =>
-      decide (t.name = name ∧ b.locals[arg]? = some p ∧ b.locals[dst]? = some 0)
+      decide (t.name = name ∧ b.locals[arg]? = some p ∧ b.locals[dst]? = some t.result)
   | some _ => true
   | none => false
 
@@ -80,7 +80,7 @@ for declaration checking. Both checks consume the same snapshot. -/
 def check (pin : UnitKey) (text : String) (c : Inventory) (cs : List FieldDrop.Claim)
     (ds : List Decl) (g : Graph) (a : Assignment) : Bool :=
   decide (Pinned.check pin text c cs g a = some true) &&
-  (Bundle.parse (linesOf text)).any fun table =>
+  (readTable (linesOf text)).any fun table =>
     (readBodies (linesOf text)).any fun raw => decide (Exact pin table.types raw ds g)
 
 variable {pin : UnitKey} {text : String} {c : Inventory} {cs : List FieldDrop.Claim}
@@ -89,7 +89,7 @@ variable {pin : UnitKey} {text : String} {c : Inventory} {cs : List FieldDrop.Cl
 
 theorem accepted (h : check pin text c cs ds g a = true) :
     Pinned.check pin text c cs g a = some true ∧
-    ∃ table raw, Bundle.parse (linesOf text) = some table ∧
+    ∃ table raw, readTable (linesOf text) = some table ∧
       readBodies (linesOf text) = some raw ∧ Exact pin table.types raw ds g := by
   obtain ⟨ok, rest⟩ := Bool.and_eq_true_iff.mp h
   obtain ⟨table, parsed, bodies⟩ := any_some rest
@@ -227,7 +227,7 @@ theorem Bound.trace {d : Decl} {n : Node} {row events : Row} {boundary : Bool}
 
 theorem Bound.slots {d : Decl} {n : Node} (h : Bound pin types names ds g k b d n) :
     ∃ p param result, b.locals[0]? = some p ∧ typeToken types p = some param ∧
-      typeToken types 0 = some result ∧ d.signature = "(" ++ param ++ ")->" ++ result := by
+      typeToken types b.result = some result ∧ d.signature = "(" ++ param ++ ")->" ++ result := by
   obtain ⟨p, slot, rest⟩ := Option.bind_eq_some.mp h.mapped
   obtain ⟨param, arg, rest⟩ := Option.bind_eq_some.mp rest
   obtain ⟨result, ret, eq⟩ := Option.bind_eq_some.mp rest
@@ -260,14 +260,14 @@ theorem measured (m : Framing.Measured pin l) (h : check pin text c cs ds g a = 
   cases Option.some.inj (layout.symm.trans parsed)
   exact ⟨lines, (Pinned.accepted ok).2.2.2.1, matched⟩
 
-/-- In these layouts the header and source occupy the first two rows.
+/-- The header and origin occupy the first two rows in these layouts.
 Every required type slot has its unique cleanup, and every graph cleanup
 comes from an actual type row of this same measured text. -/
 theorem cleanups (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true) :
     (∀ i row, Cleanup.expanded l.types = true → l.types[i]? = some row →
       ∃ n, Cleanup.Bound pin l.types g i row n) ∧
     ∀ n ∈ g.nodes, n.key.kind = .cleanup → ∃ i row,
-      (linesOf text)[i + 2]? = some row ∧ Cleanup.Bound pin l.types g i row n := by
+      Framing.TypeAt (linesOf text) l.types i row ∧ Cleanup.Bound pin l.types g i row n := by
   obtain ⟨lines, v, _, _, _, _, _, _, inventory, _⟩ := measured m h
   refine ⟨fun _ _ => inventory.typeSlot v, ?_⟩
   intro n present kind
@@ -322,7 +322,7 @@ theorem call (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true
     (linesOf text)[(l.beforeCode i f).length + j]? = some line ∧
     ∃ t p d child, l.functions[k]? = some t ∧ t.name = name ∧
       t.block.locals[0]? = some p ∧ f.block.locals[arg]? = some p ∧
-      f.block.locals[dst]? = some 0 ∧
+      f.block.locals[dst]? = some t.block.result ∧
       Bound pin l.types (l.functions.map Framing.Function.name) ds g k t.block d child ∧
       ∃ n ∈ g.nodes, n.key = ⟨pin, f.name, .function⟩ ∧ ∃ ref,
         Direct.CallsAt n j ref ∧ (.function, ref) ∈ n.edges ∧ Resolves g ref child := by
@@ -435,7 +435,7 @@ theorem identities :
 
 theorem call_types :
     let blocks := Framing.direct.functions.map Framing.Function.block
-    let caller : Block String := ⟨"app::close", none, [7, 0], []⟩
+    let caller : Block String := ⟨"app::close", 0, none, [7, 0], []⟩
     operands blocks caller "@18 call 1 0 0" = true ∧
     operands blocks caller "@18 call 1 0 1" = false ∧
     operands blocks caller "@18 call 0 0 0" = false ∧

@@ -24,6 +24,8 @@ def checkedText (expected : UnitKey) : Option String :=
   else if expected = twoLevelScope then some twoLevelText
   else if expected = gridScope then some gridText
   else if expected = mixedScope then some mixedText
+  else if expected = packetScope then some packetText
+  else if expected = twinScope then some twinText
   else none
 
 /-- The candidate cannot supply a separate decoding, type table or L1 graph.
@@ -75,7 +77,7 @@ theorem call_edge (h : check expected text c cs g a = some true)
       child.key = ⟨expected, target, .function⟩ := by
   obtain ⟨_, scope, ⟨_, parsed, _, covered⟩, valid, direct, _⟩ := accepted h
   cases Option.some.inj (read.symm.trans parsed)
-  obtain ⟨d, present, name, _, _, _, code⟩ := covered i b body
+  obtain ⟨d, present, name, _, _, _, _, code⟩ := covered i b body
   obtain ⟨_, entry, op⟩ := code j line slot
   cases Option.some.inj (call.symm.trans op)
   let site : Direct.Call := ⟨⟨expected, b.name, .function⟩, j, ⟨expected, target, .function⟩⟩
@@ -105,6 +107,13 @@ def gridPin : UnitKey :=
 def mixedPin : UnitKey :=
   ⟨"fixture/grid-mixed.vvair",
    "sha256:22a77355d12bc74f98f26bf0651f4b16475e77368b98f66a55e9c1d0ce8c0a0e"⟩
+
+def packetPin : UnitKey :=
+  ⟨"fixture/language__check__tests__payload_moves_and_field_writes_preserve_the_enclosing_enum_tag_0002.vvair",
+   "sha256:618ab4103f731afccb225c836a7d714245b0aab6f9b22274245c719eee562605"⟩
+def twinPin : UnitKey :=
+  ⟨"fixture/packet-twin.vvair",
+   "sha256:9de4c218d2c13d318317bc16890b85a29a244d8aece500d14ae0c9eb130fb058"⟩
 
 def optionalPin : UnitKey :=
   ⟨"fixture/optional-ceilings.vvair",

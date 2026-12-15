@@ -19,6 +19,9 @@ mkdir src deps
 cp "$here/../tests/fixtures/authority_ceiling/direct.vvair" .
 cp "$here/fixtures/field-drop.vvair" "$here/fixtures/optional-ceilings.vvair" .
 cp "$here/fixtures/two-level.vvair" "$here/fixtures/grid-same.vvair" "$here/fixtures/grid-mixed.vvair" .
+packet_file=language__check__tests__payload_moves_and_field_writes_preserve_the_enclosing_enum_tag_0002.vvair
+cp "$here/../tests/semantics/ir/$packet_file" packet.vvair
+cp "$here/fixtures/packet-twin.vvair" .
 gzip -dc "$here/../seed/velvalia.gz" >velvalia
 chmod 700 velvalia
 sha256sum -c <<'PIN'
@@ -29,12 +32,28 @@ a44c131efde7b4aba2c7e67d67f2a35fd23d05c032e00e7f51428bb2886a9d30  optional-ceili
 c93b9a40243387838c8797d50f8a098365181bbd63aee61e79c97737a3b02971  two-level.vvair
 f50e5939e831e0c5cf8f0c0c0b3d6f88d53070eb17c17c132f9cc5ff6e11acd9  grid-same.vvair
 22a77355d12bc74f98f26bf0651f4b16475e77368b98f66a55e9c1d0ce8c0a0e  grid-mixed.vvair
+618ab4103f731afccb225c836a7d714245b0aab6f9b22274245c719eee562605  packet.vvair
+9de4c218d2c13d318317bc16890b85a29a244d8aece500d14ae0c9eb130fb058  packet-twin.vvair
 PIN
 ./velvalia ir direct.vvair --no-store -o reemitted.vvair
 for name in field-drop two-level grid-same grid-mixed; do
     ./velvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
     cmp "$name.vvair" "$name-roundtrip.vvair"
 done
+# The measured packet inputs have comments and no source record. Re-emission
+# fills in the filename and physical line numbers. Keep the originals pinned.
+packet_roundtrip() {
+    name=$1
+    ./velvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
+    awk -v file="$name.vvair" '
+        NR == 2 { print "source \"" file "\""; next }
+        /^@1:1 / { sub(/^@1:1 /, "@" NR ":1 ") }
+        { print }
+    ' "$name.vvair" >canonical
+    cmp canonical "$name-roundtrip.vvair"
+}
+packet_roundtrip packet
+packet_roundtrip packet-twin
 ./velvalia ir optional-ceilings.vvair --no-store -o optional-roundtrip.vvair
 sed 's/"file_read" file_close file_read$/"file_close" "file_read"/' optional-ceilings.vvair >sorted
 cmp sorted optional-roundtrip.vvair
@@ -75,6 +94,8 @@ quote_artifact() {
     quote_artifact twoLevel two-level.vvair two-level.vvair
     quote_artifact grid grid-same.vvair grid-same.vvair
     quote_artifact mixed grid-mixed.vvair grid-mixed.vvair
+    quote_artifact packet packet.vvair "$packet_file"
+    quote_artifact twin packet-twin.vvair packet-twin.vvair
     quote_artifact optional optional-ceilings.vvair optional-ceilings.vvair
     quote_artifact reemitted reemitted.vvair direct.vvair
     quote_artifact scalarControl scalar-drop.vvair direct.vvair
@@ -101,6 +122,7 @@ src/ScopedDeclarations.lean ReaderFraming InstructionSites CleanupInventory
 src/ScopedDrop.lean ScopedDeclarations
 src/ScopedDropControls.lean ScopedDrop
 src/OrderedDropControls.lean ScopedDrop
+src/VariantDropControls.lean ScopedDrop
 src/SiteControls.lean ScopedDeclarations
 src/CleanupControls.lean ScopedDeclarations
 src/ConstructionControls.lean ScopedDeclarations
@@ -110,7 +132,7 @@ MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
     TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage InstructionSites \
     CleanupInventory PinnedInventory ReaderFraming ScopedDeclarations ScopedDrop \
-    ScopedDropControls OrderedDropControls SiteControls \
+    ScopedDropControls OrderedDropControls VariantDropControls SiteControls \
     CleanupControls ConstructionControls PublicationControls DeclaredCeilings
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
@@ -262,6 +284,22 @@ Vva.UnitEffects.Scoped.Ordered.mixed_inner_both
 Vva.UnitEffects.Scoped.Ordered.invalid_steps
 Vva.UnitEffects.Scoped.Ordered.aliases
 Vva.UnitEffects.Scoped.Ordered.mixed_binding
+Vva.UnitEffects.FieldDrop.flatten_slot
+Vva.UnitEffects.FieldDrop.Matches.variant
+Vva.UnitEffects.Scoped.shape_at
+Vva.UnitEffects.Scoped.Walk.variantStep
+Vva.UnitEffects.Scoped.Variants.measurements
+Vva.UnitEffects.Scoped.Variants.originals
+Vva.UnitEffects.Scoped.Variants.packet_boundary
+Vva.UnitEffects.Scoped.Variants.packet_retag
+Vva.UnitEffects.Scoped.Variants.twin_retag
+Vva.UnitEffects.Scoped.Variants.packet_binding
+Vva.UnitEffects.Scoped.Variants.twin_binding
+Vva.UnitEffects.Scoped.Variants.positions
+Vva.UnitEffects.Scoped.Variants.payloads
+Vva.UnitEffects.Scoped.Variants.aliases
+Vva.UnitEffects.Scoped.Variants.framing
+Vva.UnitEffects.Scoped.Variants.grammar
 RESULTS
 sh "$here/check-axioms.sh" imports names audit
 cat audit.log
@@ -275,10 +313,17 @@ done
 cat >WriteFrames.lean <<'DRIVER'
 import ReaderFraming
 import OrderedDropControls
+import VariantDropControls
 open Vva.UnitEffects.Framing
 open Vva.UnitEffects.Scoped.Ordered
+open Vva.UnitEffects.Scoped.Variants
 def main : IO Unit := do
   IO.FS.writeFile "optional.original" (render optional.rows)
+  IO.FS.writeFile "packet.original" (render packet.rows)
+  IO.FS.writeFile "packet-twin.original" (render twin.rows)
+  IO.FS.writeFile "packet-boundary.vvair" (render packetBoundary)
+  IO.FS.writeFile "packet-retag.vvair" (render packetRetag)
+  IO.FS.writeFile "twin-retag.vvair" (render twinRetag)
   for (name, layout) in [("two-level", twoLevel), ("grid-same", grid), ("grid-mixed", mixed)] do
     IO.FS.writeFile (name ++ ".original") (render layout.rows)
   for (name, layout) in [("direct", direct), ("field-drop", field)] do
@@ -361,3 +406,34 @@ bad_step past-file '0 field 0 field 1' 12 'E_TYPE invalid place projection'
 bad_step truncated '0 field' 19 'E_IR_TEXT missing operand'
 bad_step malformed '0 field x' 19 'E_IR_TEXT invalid index or extent'
 echo 'ordered drops: matched three files, three checked swaps and five exact refusals'
+
+# Compare the actual Lean serializations, including the comment, all variant
+# rows, the guard, the read and both functions. Check the changed texts too.
+cmp packet.original packet.vvair
+cmp packet-twin.original packet-twin.vvair
+refusal packet boundary 28 'E_TYPE invalid place projection'
+refusal packet retag 27 'E_TYPE enum field needs a matching checked tag branch'
+refusal twin retag 27 'E_TYPE enum field needs a matching checked tag branch'
+bad_variant() {
+    sed "s/^@1:1 drop 0 variant 0 0$/@1:1 drop 0 variant $2/" packet.vvair >"packet-$1.vvair"
+    refusal packet "$1" "$3" "$4"
+}
+bad_variant empty '1 0' 27 'E_TYPE invalid place projection'
+bad_variant tag-oob '2 0' 27 'E_TYPE invalid place projection'
+bad_variant field-oob '0 2' 27 'E_TYPE invalid place projection'
+bad_variant field '0 1' 28 'E_MOVE local 0::Data.tag contains local 0::Data.tag which may have been moved'
+bad_variant truncated '0' 27 'E_IR_TEXT missing operand'
+bad_variant malformed 'x 0' 27 'E_IR_TEXT invalid index or extent'
+
+# The altered payloads and tag 1 projections occur in valid *different*
+# files when their guards and subsequent reads agree. Leave these unpinned.
+sed 's/read 3 copy 0 variant 0 1/int 3 0/' packet-boundary.vvair >boundary-valid.vvair
+sed -e 's/tag-test-place 1 0 0/tag-test-place 1 1 0/' \
+    -e 's/read 3 copy 0 variant 0 1/read 3 copy 0 variant 1 1/' packet-retag.vvair >retag-valid.vvair
+sed -e 's/tag-test-place 1 0 0/tag-test-place 1 1 0/' \
+    -e 's/read 3 copy 0 variant 0 1/int 3 0/' twin-retag.vvair >twin-valid.vvair
+for specimen in boundary-valid retag-valid twin-valid; do
+    ./velvalia check "$specimen.vvair" --no-store
+    packet_roundtrip "$specimen"
+done
+echo 'variant drops: matched two files, three checked alternatives and nine exact refusals'

@@ -16,7 +16,7 @@ def atOrdinal (sites : List Site) (j : Nat) := sites.filter (fun s => s.ordinal 
 def At (pin : UnitKey) (types : List String) (b : Block String) (g : Graph)
     (j : Nat) (op : Op) (actions : List Site) : Prop :=
   match op with
-  | .unit _ | .ret _ => actions = []
+  | .silent _ | .unit _ | .ret _ => actions = []
   | .call _ _ _ name =>
     ∃ ref, actions = [⟨j, .call ref⟩] ∧ g.resolve ref = some ⟨pin, name, .function⟩
   | .drop root path =>
@@ -25,7 +25,7 @@ def At (pin : UnitKey) (types : List String) (b : Block String) (g : Graph)
 
 private def fits (pin : UnitKey) (types : List String) (b : Block String) (g : Graph)
     (j : Nat) : Op → List Site → Bool
-  | .unit _, [] | .ret _, [] => true
+  | .silent _, [] | .unit _, [] | .ret _, [] => true
   | .call _ _ _ name, [⟨i, .call ref⟩] =>
     decide (i = j ∧ g.resolve ref = some ⟨pin, name, .function⟩)
   | .drop root path, [⟨i, .drop ref⟩] =>
@@ -48,6 +48,7 @@ private theorem fits_sound (h : fits pin types b g j op sites = true) :
     At pin types b g j op sites := by
   unfold fits at h
   split at h
+  · rfl
   · rfl
   · rfl
   · obtain ⟨rfl, target⟩ := of_decide_eq_true h

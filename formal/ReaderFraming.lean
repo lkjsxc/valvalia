@@ -1,7 +1,7 @@
 import PinnedInventory
 
 /-!
-Independent layouts for the three original measurements in PinnedInventory.
+Independent layouts for the measurements in PinnedInventory.
 These describe the spellings in the specimens. The full velvalia IR grammar
 also admits other layouts (see src/ir_text.vva, read). The runner checks the
 controls with the stored checker. Stable input, faithful quotation and hashing,
@@ -12,27 +12,33 @@ open Coverage Pinned.Fixture
 
 structure Function where
   name : String
+  result : Nat
+  mutableParam : Bool
   bound : Option (String × Row)
   locals : List (String × Nat)
   code : List String
 
 def Function.declarations (f : Function) :=
-  ["fn \"" ++ f.name ++ "\" 1 0"] ++
+  ["fn \"" ++ f.name ++ "\" 1 " ++ toString f.result] ++
     (f.bound.toList.map fun b => "authority " ++ b.1) ++
-    f.locals.map fun (name, ty) => "local \"" ++ name ++ "\" " ++ toString ty ++ " let"
+    f.locals.zipIdx.map fun ((name, ty), i) =>
+      "local \"" ++ name ++ "\" " ++ toString ty ++
+        (if f.mutableParam && i == 0 then " mut" else " let")
 
 def Function.body (f : Function) := f.declarations ++ f.code
 def Function.closed (f : Function) := f.body ++ ["endfn"]
 def Function.block (f : Function) : Block String :=
-  ⟨f.name, f.bound.map Prod.snd, f.locals.map Prod.snd, f.code⟩
+  ⟨f.name, f.result, f.bound.map Prod.snd, f.locals.map Prod.snd, f.code⟩
 
 structure Layout where
-  source : String
+  origin : String
   types : List String
   functions : List Function
 
+def typeRows (row : String) := Input.splitChar '\n' row
+
 def Layout.preludeRows (l : Layout) :=
-  ["velvalia-ir 1", "source \"" ++ l.source ++ "\""] ++ l.types
+  ["velvalia-ir 1", l.origin] ++ (l.types.map typeRows).flatten
 
 def Layout.rows (l : Layout) := l.preludeRows ++ l.functions.flatMap Function.closed
 def render (rows : List String) := String.join (rows.map (· ++ "\n"))
@@ -42,7 +48,7 @@ all types, no member declarations, and exactly the bodies between delimiters.
 The instruction reader separates the named locals from the code in each one. -/
 def Measured (pin : UnitKey) (l : Layout) : Prop :=
   Pinned.checkedText pin = some (render l.rows) ∧ linesOf (render l.rows) = l.rows ∧
-  Bundle.parse l.rows = some ⟨l.types, l.functions.map Function.body, []⟩ ∧
+  readTable l.rows = some ⟨l.types, l.functions.map Function.body, []⟩ ∧
   readBodies l.rows = some (l.functions.map Function.block)
 
 private def baseTypes :=
@@ -52,16 +58,16 @@ private def baseTypes :=
 
 def direct : Layout :=
   let locals := [("owned", 7), ("done", 0)]
-  ⟨"direct.vva", baseTypes,
-    [⟨"provider::release", some ("@0/7:3 file_close", Resource.labels .file), locals,
+  ⟨"source \"direct.vva\"", baseTypes,
+    [⟨"provider::release", 0, false, some ("@0/7:3 file_close", Resource.labels .file), locals,
       ["@8 drop 0", "@9 unit 1", "@10 return 1"]⟩,
-     ⟨"app::close", some ("@0/17:2 file_close", Resource.labels .file), locals,
+     ⟨"app::close", 0, false, some ("@0/17:2 file_close", Resource.labels .file), locals,
       ["@18 call 1 0 0", "@19 return 1"]⟩]⟩
 
 def field : Layout :=
-  ⟨"field-drop.vva", baseTypes ++ ["type \"ReadFile\" read_file",
+  ⟨"source \"field-drop.vva\"", baseTypes ++ ["type \"ReadFile\" read_file",
     "type \"Handles\" struct move \"left\" 7 \"right\" 7 \"input\" 8"],
-    [⟨"release", some ("@0/7:3 \"file_close\"", Resource.labels .file),
+    [⟨"release", 0, false, some ("@0/7:3 \"file_close\"", Resource.labels .file),
       [("handles", 9), ("done", 0)],
       ["@11:1 unit 1", "@12:1 drop 0 field 1", "@13:1 drop 0", "@14:1 return 1"]⟩]⟩
 
@@ -70,10 +76,10 @@ def field : Layout :=
 def optional : Layout :=
   let locals := [("arg", 0)]
   let wide : Row := [.close "file_close" (by decide), .hostOp "file_read" (by decide)]
-  ⟨"optional-ceilings.vva", baseTypes.take 7,
-    [⟨"unbounded", none, locals, ["@1:1 return 0"]⟩,
-     ⟨"pure", some ("@0/2:1", []), locals, ["@2:1 return 0"]⟩,
-     ⟨"wide", some ("@0/3:1 \"file_read\" file_close file_read", wide), locals, ["@3:1 return 0"]⟩]⟩
+  ⟨"source \"optional-ceilings.vva\"", baseTypes.take 7,
+    [⟨"unbounded", 0, false, none, locals, ["@1:1 return 0"]⟩,
+     ⟨"pure", 0, false, some ("@0/2:1", []), locals, ["@2:1 return 0"]⟩,
+     ⟨"wide", 0, false, some ("@0/3:1 \"file_read\" file_close file_read", wide), locals, ["@3:1 return 0"]⟩]⟩
 
 set_option maxRecDepth 4096 in
 theorem originals : Measured directPin direct ∧ Measured fieldPin field := by
@@ -91,12 +97,23 @@ File row, function index and instruction ordinal are all zero-based. -/
 def Layout.beforeCode (l : Layout) (i : Nat) (f : Function) :=
   l.preludeRows ++ (l.functions.take i).flatMap Function.closed ++ f.declarations
 
-theorem type_row (pos : l.types[i]? = some row) : l.rows[i + 2]? = some row := by
-  obtain ⟨inside, _⟩ := List.getElem?_eq_some_iff.mp pos
+/-- A type slot may span several physical rows. The header and origin
+occupy two rows, then each preceding declaration contributes its full width. -/
+def TypeAt (lines types : List String) (i : Nat) (row : String) : Prop :=
+  ∀ j line, (typeRows row)[j]? = some line →
+    lines[FieldDrop.offset (types.map typeRows) i j + 2]? = some line
+
+theorem type_row (pos : l.types[i]? = some row) : TypeAt l.rows l.types i row := by
+  intro j line field
+  have parent : (l.types.map typeRows)[i]? = some (typeRows row) := by
+    rw [List.getElem?_map, pos]; rfl
+  have slot := FieldDrop.flatten_slot parent field
+  obtain ⟨inside, _⟩ := List.getElem?_eq_some_iff.mp slot
   rw [Layout.rows, Layout.preludeRows, List.append_assoc]
-  change (l.types ++ l.functions.flatMap Function.closed)[i]? = some row
+  change ((l.types.map typeRows).flatten ++ l.functions.flatMap Function.closed)[
+    FieldDrop.offset (l.types.map typeRows) i j]? = some line
   rw [List.getElem?_append_left inside]
-  exact pos
+  exact slot
 
 theorem code_row (fn : l.functions[i]? = some f) (op : f.code[j]? = some row) :
     l.rows[(l.beforeCode i f).length + j]? = some row := by
@@ -118,10 +135,10 @@ every instruction, including those without effects. The candidate supplies
 neither the layout nor any offsets. -/
 theorem accepted (m : Measured pin l) (h : Pinned.check pin text c cs g a = some true) :
     text = render l.rows ∧ linesOf text = l.rows ∧
-    Bundle.parse (linesOf text) = some ⟨l.types, l.functions.map Function.body, []⟩ ∧
+    readTable (linesOf text) = some ⟨l.types, l.functions.map Function.body, []⟩ ∧
     c.bodies.length = l.functions.length ∧
     ∀ i f, l.functions[i]? = some f → ∃ d, c.bodies[i]? = some d ∧
-      d.name = f.name ∧ d.declared = f.bound.map Prod.snd ∧
+      d.name = f.name ∧ d.result = f.result ∧ d.declared = f.bound.map Prod.snd ∧
       d.locals = f.locals.map Prod.snd ∧ d.code.length = f.code.length ∧
       ∀ j row, f.code[j]? = some row →
         (linesOf text)[(l.beforeCode i f).length + j]? = some row ∧
@@ -134,9 +151,9 @@ theorem accepted (m : Measured pin l) (h : Pinned.check pin text c cs g a = some
   cases Option.some.inj parsed
   refine ⟨same, rows, by rw [rows]; exact table, count.trans (List.length_map ..), ?_⟩
   intro i f fn
-  obtain ⟨d, pos, name, declared, locals, size, code⟩ :=
+  obtain ⟨d, pos, name, result, declared, locals, size, code⟩ :=
     covered i f.block (by rw [List.getElem?_map, fn]; rfl)
-  refine ⟨d, pos, name, declared, locals, size, ?_⟩
+  refine ⟨d, pos, name, result, declared, locals, size, ?_⟩
   intro j row op
   refine ⟨by rw [rows]; exact code_row fn op, ?_⟩
   simpa only [List.map_map, Function.comp_def, Function.block] using code j row op
@@ -151,14 +168,14 @@ structure Probe where
   bodies : Option Nat
   covered : Bool
 
-def lostQuote (l : Layout) := l.rows.set 1 ("source \"" ++ l.source)
+def lostQuote (l : Layout) := l.rows.set 1 (String.mk l.origin.toList.dropLast)
 
 def probes (l : Layout) : List Probe :=
   match l.functions with
-  | f@⟨_, some (bound, _), _, _⟩ :: fs =>
+  | f@⟨_, _, _, some (bound, _), _, _⟩ :: fs =>
     let n := fs.length + 1
     let start := l.preludeRows.length
-    let src := "source \"" ++ l.source ++ "\""
+    let src := l.origin
     let extra := { f with name := "extra" }
     let edit := fun ops => l.rows.set (start + 1) ("authority @0/7:3" ++ ops)
     [⟨"no-header", l.rows.tail, none, false⟩,

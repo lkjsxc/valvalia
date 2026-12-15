@@ -2,14 +2,14 @@ import InstructionCoverage
 
 /-!
 Cleanup inventory for the measured velvalia IR layouts. In these descriptors
-a scalar-only table has no cleanup nodes. A table containing a resource or
-record has one for every type slot, including unused scalars. This is a
+a scalar-only table has no cleanup nodes. A table with any non-scalar
+type has one for every type slot, including unused scalars. This is a
 fixture convention, independent of which drops the graph claims. Unknown
 rows cannot qualify for the scalar-only case or pass the full comparison.
 
 The checked text fixes type order. The graph can reorder nodes and use
-aliases for field references. Preserve field order and multiplicity after
-resolution, and require empty destructor lists throughout this fragment.
+aliases for references. Preserve field order, payload boundaries and
+multiplicity after resolution. Require empty destructor lists throughout.
 -/
 namespace Vva.UnitEffects.Cleanup
 open Coverage

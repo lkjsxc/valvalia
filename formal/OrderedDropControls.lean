@@ -12,9 +12,9 @@ open Coverage Pinned.Fixture
 private def closeRow := Resource.labels .file
 
 private def pair (handles : String) (code : List String) : Framing.Layout :=
-  ⟨"field-drop.vva", Framing.field.types.take 9 ++
+  ⟨"source \"field-drop.vva\"", Framing.field.types.take 9 ++
     [handles, "type \"Pair\" struct move \"first\" 9 \"second\" 9"],
-    [⟨"release", some ("@0/7:3 \"file_close\"", closeRow), [("handles", 10), ("done", 0)],
+    [⟨"release", 0, false, some ("@0/7:3 \"file_close\"", closeRow), [("handles", 10), ("done", 0)],
       ["@11:1 unit 1"] ++ code ++ ["@13:1 drop 0", "@14:1 return 1"]⟩]⟩
 
 private def gridCode := ["@12:1 drop 0 field 0 field 0", "@12:2 drop 0 field 0 field 1",
@@ -39,14 +39,14 @@ private def owner (p : UnitKey) : Decl :=
 
 private def inventory (p : UnitKey) (paths : Paths) : Inventory :=
   let drops : List Entry := (paths.zipIdx 1).map fun (path, j) =>
-    (("@12:" ++ toString j, .drop 0 path), j)
-  ⟨p, [⟨"release", some closeRow, [10, 0], [(("@11:1", .unit 1), 0)] ++ drops ++
+    (("@12:" ++ toString j, .drop 0 (path.map FieldDrop.Step.field)), j)
+  ⟨p, [⟨"release", 0, some closeRow, [10, 0], [(("@11:1", .unit 1), 0)] ++ drops ++
     [(("@13:1", .drop 0 []), paths.length + 1), (("@14:1", .ret 1), paths.length + 2)]⟩]⟩
 
 private def claims (p : UnitKey) (paths : Paths) (targets : List Nat) : List FieldDrop.Claim :=
   ((paths.zip targets).zipIdx 1).map (fun ((path, k), j) =>
-    ⟨⟨j, false, 0, path⟩, Cleanup.key p k⟩) ++
-    [⟨⟨paths.length + 1, false, 0, []⟩, Cleanup.key p 10⟩]
+    ⟨⟨"release", j, false, 0, path.map FieldDrop.Step.field⟩, Cleanup.key p k⟩) ++
+    [⟨⟨"release", paths.length + 1, false, 0, []⟩, Cleanup.key p 10⟩]
 
 private def withSites (p : UnitKey) (fields : List Nat) (sites : List Site) : Graph :=
   let t := Cleanup.key p
@@ -85,7 +85,7 @@ theorem whole_only :
     let t := Cleanup.key p 10
     let c := inventory p [[1, 1]]
     let reduced := { c with bodies := c.bodies.map fun b => { b with code := b.code.eraseIdx 1 } }
-    let cs : List FieldDrop.Claim := [⟨⟨2, false, 0, []⟩, t⟩]
+    let cs : List FieldDrop.Claim := [⟨⟨"release", 2, false, 0, []⟩, t⟩]
     let only := fun fields => withSites p fields [⟨2, .drop t⟩]
     let good := only [7, 7, 8]
     let bad := only [7, 8, 7]
@@ -106,7 +106,7 @@ private def substitution (p : UnitKey) (text : String) (l : Framing.Layout)
   let forged := inventory p changed
   let cs := claims p changed targets
   let g := graph p fields targets
-  cs.map (FieldDrop.Claim.erase (owner p).key) = TypedDrop.inventory g ∧
+  cs.map (FieldDrop.Claim.erase p) = TypedDrop.inventory g ∧
   checkEffects g (rows p) = true ∧ Cleanup.Exact p l.types g ∧
   decide (Exact p l.types (l.functions.map Framing.Function.block) [owner p] g) =
     decide (before = targets) ∧
@@ -161,14 +161,14 @@ theorem mixed_inner_both :
 -- Fail at the malformed suffix, the absent field, or the non-record parent.
 -- A shorter but valid path selects the intermediate record instead of File.
 theorem invalid_steps :
-    let select := dropIndex grid.types [10, 0] 0
+    let select := fun xs : List Nat => dropIndex grid.types [10, 0] 0 (xs.map FieldDrop.Step.field)
     parseLine ["release"] "@12:1 drop 0 field 1 field" = none ∧
     parseLine ["release"] "@12:1 drop 0 field 1 field x" = none ∧
     parseLine ["release"] "@12:1 drop 0 field 1 index 0" = none ∧
     parseLine ["release"] "@12:1 drop-if 0 field 1 field 0" = none ∧
     select [2, 0] = none ∧ select [0, 2] = none ∧ select [1, 1, 0] = none ∧
     select [1] = some 9 ∧ select [] = some 10 ∧
-    dropIndex twoLevel.types [10, 0] 0 [1, 2] = some 8 ∧
+    dropIndex twoLevel.types [10, 0] 0 [.field 1, .field 2] = some 8 ∧
     (∀ paths ∈ [[[1]], [[2, 0]], [[1, 3]], [[1, 1, 0]], [[1, 2]]],
       compareSites (linesOf twoLevelText) (claims twoLevelPin paths [7])
         (graph twoLevelPin [7, 7, 8] [7]) (inventory twoLevelPin paths) = false) := by
@@ -202,7 +202,8 @@ theorem mixed_binding {c : Inventory} {cs : List FieldDrop.Claim} {ds : List Dec
     (linesOf mixedText)[19]? = some "@12:2 drop 0 field 0 field 1" ∧
     ∃ n ∈ g.nodes, n.key = ⟨mixedPin, "release", .function⟩ ∧ ∃ act parent outer mid inner last,
       TypedDrop.DropsAt n 2 false act ∧
-      (∀ claim, claim ∈ cs ∧ claim.drop.ordinal = 2 ↔ claim = ⟨⟨2, false, 0, [0, 1]⟩, act⟩) ∧
+      (∀ claim, claim ∈ cs ∧ claim.drop.position = ("release", 2) ↔
+        claim = ⟨⟨"release", 2, false, 0, [.field 0, .field 1]⟩, act⟩) ∧
       g.node (Cleanup.key mixedPin 10) = some parent ∧
       parent.edges[0]? = some (.cleanup, outer) ∧ Resolves g outer mid ∧
       g.node (Cleanup.key mixedPin 9) = some mid ∧
@@ -212,7 +213,7 @@ theorem mixed_binding {c : Inventory} {cs : List FieldDrop.Claim} {ds : List Dec
       pos, walk, _, reaches, _, bound⟩ :=
     ordered_drop measurements.2.2 h (i := 0) (f := mixed.functions[0]) (j := 2)
       (line := "@12:2 drop 0 field 0 field 1") (loc := "@12:2") (root := 0)
-      (path := [0, 1]) rfl rfl rfl
+      (path := [.field 0, .field 1]) rfl rfl rfl
   have localSlot : some ("handles", 10) = some (name, idx) := pos
   cases Option.some.inj localSlot
   obtain ⟨_, _, root⟩ := walk.start
