@@ -1,10 +1,12 @@
 # Cost of a rejected inline candidate
 
-The baseline is `e597fad99463f97bd5ae608f779e407e62e41b36`. This benchmark
-uses the stored producer and unmodified checker, IR and optimizer sources.
+The replay at `e597fad99463f97bd5ae608f779e407e62e41b36` uses the
+stored producer and unmodified checker, IR and optimizer sources.
 The retained build spent 82.881 s rechecking a candidate it discarded.
 The first error came after only 599 of 18,844 changed functions. A separate
 profile attributes 82.72% of candidate CPU samples to body checking.
+A [private pilot](#first-refusal-pilot) measured the effect of stopping
+at that error during ordinary optimizer selection.
 
 ## Small reproductions
 
@@ -193,28 +195,101 @@ instructions. The checker continues through **18,245 more changed bodies**
 (96.82%) containing 4,136,689 instructions (92.11%). These are static
 counts. Individual failures can end a body walk early.
 
-## Proposed experiments
+## First-refusal pilot
 
-For the ordinary optimizer decision only, let the checker return failure
-as soon as one changed body or seal check has failed. Use the existing
-checker loop with a private diagnostic policy. The driver consumes only
-the decision in this case and already retains the admitted original.
-The candidate must be discarded in full. Do not accept on a prefix,
-trust the optimizer's changed set, weaken a loan or grant a copied
-instruction the callee's seal. Keep structural checks, graph equality,
-every required body and all global passes on success. Leave full error
-collection in `check_all`, `recheck_all`, their cached counterparts and
-all differential or roundtrip paths, including propagation of `E_TEST`.
-The stored path must still bind accepted code to the exact prepared keys.
+[Ordinary selection](../../src/check/kernel.vva#L62) discards candidate
+errors and keeps the original program and keys. A single body or seal
+error suffices for that decision. We built one private producer with
+inlining disabled and compared two policies in its existing checker loop.
+One collected all errors. The other stopped at the first such failure
+during ordinary optimizer selection only. Both validated structure,
+compared the graph and functions independently of the optimizer and ran
+the global checks after all bodies passed. Initial admission, public
+rechecks and roundtrip verification always collected full diagnostics.
 
-A second experiment can simplify the repeated permissions check on both
-admissions. In the whole-program checker, derive sealed type indices once
+The [slice loop](first.vva) passed at 36 after five fresh checks in both
+modes. At 37 and 64 the ordinary candidate failed after one visit instead
+of five. Roundtrip still visited all five. Adding a second caller to the
+[sealed fixture](sealed.vvair) gave two errors in full mode and one in
+the private mode. Granting only the first caller membership required both
+visits to reject. Granting both required both visits to accept.
+
+For each of these six cases, the two policies ran with and without prepared
+candidate keys, in ordinary and roundtrip modes. All 48 images matched the
+corresponding seed builds. Rejected selections also matched the
+unoptimized IR and native bytes. Both engines returned 42 and agreed on a
+separate located trap after a rejected rewrite. Direct checker tests kept
+the full ordered diagnostics, the exact original keys on fallback and
+the candidate keys on success. A forced verifier mismatch still reported
+`E_TEST` and produced no image. Prepared candidates used
+disabled records and no persistent store.
+
+A separate interpreter run alternated the two policies in 40 pairs per
+slice limit on CPU 13 with sibling 29 reserved. Each invocation timed
+one candidate admission. At 36 each policy won 20 pairs and the median
+paired reduction was 0.13%. At 37 and 64 the private policy won every
+pair, with median paired reductions of 47.43% and 47.17%. These small
+cases test the limit boundary.
+
+### Compiler pair
+
+Use the same no-store command and baseline sources as the retained build.
+For each policy, bracket the entire call to `check_reusing_with_prior` in
+[the selector](../../src/check/driver.vva#L2810), stopping the clock before
+the next phase mark. Count visits immediately before
+[the fresh body check](../../src/check/kernel.vva#L5330). To reproduce
+the stopping rule in a private copy, return `Err(problems)` immediately
+after the body and seal branches when the policy applies and the vector
+is nonempty. Keep the unchanged-function path and the success path intact.
+Clock spans overlap the ordinary phase marks. Both runs exported selected
+binary IR after native emission, outside the candidate interval.
+
+The producer had SHA-256
+`39778a5af9c1d2fc3cc785d80496bee04b9485dba982598e8bb1dcc0eddcd032`.
+The first-refusal run preceded the full run on CPU 12 with sibling 28
+reserved. The table lists the full policy first for comparison.
+
+| Measurement | Full | First refusal |
+| --- | ---: | ---: |
+| Original admission | 78.835 s | 76.592 s |
+| Inline transform | 2.700 s | 2.756 s |
+| Candidate admission | 66.789 s | 4.692 s |
+| Fresh candidate bodies | 18,844 | 599 |
+| Process wall time | 252.841 s | 187.950 s |
+| Peak RSS in bytes | 2,635,878,400 | 2,604,683,264 |
+
+Both runs rejected the candidate. All 27 deterministic fields matched
+the retained driver, including the 29,493 successful body checks.
+The full run reproduced all 17 private diagnostics in order. The other
+reproduced exactly the first one. The selected 35,714,724-byte binary IR
+matched the retained selection (SHA-256
+`b33935b2e0455e934a11ffb587767ba9f1f7ec42703137678e3ca6ab4d067a31`).
+Both 45,217,296-byte images matched the unpacked seed byte for byte.
+
+The candidate interval fell by 62.097 s (92.97%) and process wall time
+by 64.891 s (25.66%). Original admission alone varied by 2.243 s. This
+single pair supports trying the policy on more workloads. It cannot
+establish a repeatable build speedup or exclude a regression on accepted
+candidates. Alternate run order and include accepted candidates and
+persistent stores before integration. Preserve the selector's fatal
+`E_TEST` handling. On this path only the
+[verifier](../../src/check/driver.vva#L2881) can produce it at this revision.
+Revisit the stopping rule if a later body can report an internal failure.
+
+## Next experiments
+
+Measure seal checks separately. The first refusal occurs in the body
+check, so 598 of 599 fresh visits still construct masks. The original
+admission constructs all 29,493. This took 16.68% of its CPU samples
+in the replay.
+In the whole-program checker, derive sealed type indices once
 from the validated types and allocate one all-false mask. Before each seal
 walk overwrite **every** sealed slot with `!ty.seal_member(index)`. All
 other slots stay false. This is pointwise equal to the current predicate,
 including missing member lists and must-consume types. Keep the mask local
-to this invocation. Unit imports and package policies have additional
-denials and should retain their own rules.
+to this invocation. Recompute membership for each function, including
+when two callers have identical bodies. Unit imports and package policies
+have additional denials and should retain their own rules.
 
 For a separate test within the largest helper, a place with no `Deref`
 cannot follow a loan in `resolve_origin`. Return its one exact local
