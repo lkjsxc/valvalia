@@ -105,8 +105,15 @@ recursive UEFI inputs compare both source and serialized builds. Cloning
 an additional unreachable body in each checked firmware graph leaves the
 two emitted bodies and PE bytes unchanged.
 
-Across 43 focused traces the observers match at all 28,024 events.
-The 142 identical files include 12 sealed records, three encoded unit
+The [three-function case](../tests/native-preparation/three-way.vva) has
+F1 call F0 before F2. UEFI emits F0, F1, F2 in admitted index order.
+Direct emission starts with F1 and F2, then reaches F0 in the next wave.
+FIFO would put F0 before F2. The two direct traces agree even after
+restoring all three bodies and both call references. The observed ELF
+and PE each match the corresponding source and serialized builds.
+
+Across 46 focused traces the observers match at all 28,069 events.
+The 149 identical files include 12 sealed records, three encoded unit
 objects and a linked executable returning 42. The graph unit emits F0–F9
 before D21, D29, D36 and D43, then D20 and D42 in the second wave.
 The two-object link leaves the consumer import external. Five vector

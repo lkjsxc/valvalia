@@ -78,6 +78,10 @@ for tag in ["plain", "profile"]:
 assert read("mutant", "result") == b"E_EMIT 7 3 unbound x86-64 label\n"
 for name in ["scalar", "stack"]:
     assert program(name) == [(0, 0, 0), (0, 0, 1)], name
+# F1 calls F0 before F2. FIFO would emit F1 F0 F2 on the direct route.
+assert program("three-way") == [(0, 0, 0), (0, 0, 1), (0, 0, 2)]
+assert program("three-way-cold") == [(0, 0, 1), (0, 0, 2), (1, 0, 0)]
+assert trace("three-way-warm") == trace("three-way-cold")
 assert program("provider") == [(0, 0, 0), (0, 0, 1)]
 assert program("consumer") == [(0, 0, 1), (0, 0, 2)]
 assert program("graph-unit") == ([(0, 0, i) for i in range(10)]
@@ -89,7 +93,9 @@ for bad in ["bad-copy", "bad-append"]:
     assert read(bad, "accepted").split() == [b"0"]
 model = [i for _, k, i in program("model") if k == 0]
 assert model == list(range(len(model))) and len(model) > 0
-for name in [name for name in new if name != "model"] + [f"table-{i}" for i in range(5)]:
+tail_cases = [name for name in new if name != "model"]
+tail_cases.extend(f"table-{i}" for i in range(5))
+for name in tail_cases + ["three-way-cold", "three-way-warm"]:
     assert [i for _, k, i, _ in trace(name) if k == 2] == model
 
 def capacity(peak):

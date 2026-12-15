@@ -203,17 +203,43 @@ fn rejected(world: &mut World, runtime: &runtime::Runtime, namespace: &str) {
     assert_eq!(actual, expected);
 }
 
-fn firmware(world: &mut World, name: &str) {
+fn firmware(world: &mut World, runtime: &runtime::Runtime, name: &str) {
     let mut program = read(world, &format!("{name}.vvair"));
     let entry = find(&program, "main");
-    let mut unused = program.functions[0].clone();
-    unused.name = "unused".to_string();
-    program.functions.push(unused);
-    let checked = check::check(program).unwrap();
+    if name == "three-way" {
+        let mut calls = Vec::new();
+        for instruction in &program.functions[entry].body {
+            if let ir::Op::Call { function, .. } = instruction.op { calls.push(function); }
+        }
+        assert_eq!(calls, vec![0usize, 2]);
+    } else {
+        let mut unused = program.functions[0].clone();
+        unused.name = "unused".to_string();
+        program.functions.push(unused);
+    }
+    let mut records = reuse::Records::new(&[7u8; 32], &[9u8; 32]);
+    let checked = check::check_all_cached(reuse::Prepared::new(program), &mut records).unwrap();
     let grants: Vec<String> = Vec::new();
-    let admitted = native::uefi::admit(&checked, entry, &grants).unwrap();
+    let admitted = native::uefi::admit(checked.checked(), entry, &grants).unwrap();
     let image = admitted.emit(&[0u8; 0]).unwrap();
     capture(world, name, &image.bytes, &image.events);
+    if name == "three-way" {
+        // The same checked graph distinguishes firmware, direct and FIFO order.
+        let direct: Vec<ir::EntryGrant> = Vec::new();
+        let namespace = native::cache_namespace(&checked, runtime, &direct, None);
+        for warm in [false, true] {
+            let prepared = native::prepare_granted_reusing(&checked, runtime, entry, &direct,
+                None, None, &namespace, &mut records).unwrap();
+            if warm {
+                assert_eq!(prepared.restores, vec![1usize, 2, 0]);
+                assert_eq!(prepared.counts[12], 2usize);
+            } else { assert!(prepared.restores.is_empty()); }
+            let events = prepared.assembler.events.clone();
+            let image = prepared.finish().unwrap();
+            let stage = if warm { "warm" } else { "cold" };
+            capture(world, &format!("{name}-{stage}"), &image.bytes, &events);
+        }
+    }
 }
 
 fn main(mut world: World) {
@@ -249,7 +275,8 @@ fn main(mut world: World) {
             finish(&mut world, &format!("{kind}-{count}"), start, result);
         }
     }
-    firmware(&mut world, "scalar");
-    firmware(&mut world, "stack");
+    firmware(&mut world, &runtime, "scalar");
+    firmware(&mut world, &runtime, "stack");
+    firmware(&mut world, &runtime, "three-way");
     unit_native_cases::snapshots(&mut world, &runtime);
 }

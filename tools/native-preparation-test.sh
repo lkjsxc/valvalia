@@ -72,9 +72,10 @@ for side in A B; do
     python3 -I "$fixture/observe.py" "$root"
     "$baseline" build "$root/main.vva" --library-dir "$root/library" --no-store -o "$work/probe-$side"
     mkdir "$work/$side"
-    cp "$work"/{runtime,graph,scalar,stack}.vvair "$work/$side/"
+    cp "$work"/{runtime,graph,scalar,stack,three-way}.vvair "$work/$side/"
     (cd "$work/$side" && "../probe-$side") > "$work/$side.counts"
-    for name in scalar stack; do cmp "$work/$side/$name.bytes" "$work/$name.efi"; done
+    for name in scalar stack three-way; do cmp "$work/$side/$name.bytes" "$work/$name.efi"; done
+    for stage in cold warm; do cmp "$work/$side/three-way-$stage.bytes" "$work/three-way.elf"; done
 done
 diff -rq "$work/A" "$work/B"
 python3 -I "$fixture/check.py" "$work"

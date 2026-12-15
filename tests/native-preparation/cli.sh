@@ -95,13 +95,19 @@ for side in A B; do
         printf '%s/main.vva:6: R0005 assertion failed\n' "$root" | cmp - "$work/err"
         same "trap-$engine" "$work/err"
     done
-    for name in scalar stack; do
-        "$compiler" ir "tests/uefi/$name.vva" --no-store -o "$work/$name.vvair"
+    for name in scalar stack three-way; do
+        source="tests/uefi/$name.vva"
+        if [[ $name == three-way ]]; then source="tests/native-preparation/$name.vva"; fi
+        "$compiler" ir "$source" --no-store -o "$work/$name.vvair"
         same "$name.vvair" "$work/$name.vvair"
-        for firmware in "tests/uefi/$name.vva" "$work/$name.vvair"; do
+        for firmware in "$source" "$work/$name.vvair"; do
             "$compiler" build "$firmware" --target x86_64-uefi --no-store -o "$work/firmware"
             if [[ $firmware == *.vva ]]; then cp "$work/firmware" "$work/$name.efi"
             else cmp "$work/firmware" "$work/$name.efi"; fi
+            if [[ $name == three-way ]]; then
+                "$compiler" build "$firmware" --inline-limit 0 --no-store -o "$work/three-way.elf"
+                same three-way.elf "$work/three-way.elf"
+            fi
         done
         same "$name.efi" "$work/firmware"
     done
