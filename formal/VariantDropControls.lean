@@ -38,11 +38,11 @@ theorem measurements : Framing.Measured packetPin packet ∧ Framing.Measured tw
 -- packet. Its descriptor must resolve the referent but contributes no edge.
 private def inventory (p : UnitKey) (tag j : Nat) : Inventory :=
   let code : List Op := [.silent (.tagTest 1 0 0), .silent (.branch 1),
-    .drop 0 [.variant tag j], .silent (.copy 3 0 [.variant 0 1]), .drop 0 [], .ret 3,
-    .silent .otherwise, .drop 0 [], .silent (.int 4 0), .ret 4, .silent .endBranch]
+    .drop false 0 [.variant tag j], .silent (.copy 3 0 [.variant 0 1]), .drop false 0 [], .ret 3,
+    .silent .otherwise, .drop false 0 [], .silent (.int 4 0), .ret 4, .silent .endBranch]
   ⟨p, [⟨"probe", 3, none, [8, 1, 7, 3, 3, 9, 0, 3], (code.map fun op => ("@1:1", op)).zipIdx⟩,
        ⟨"mutate_packet", 0, none, [9, 0],
-        [(("@1:1", .drop 0 []), 0), (("@1:1", .unit 1), 1), (("@1:1", .ret 1), 2)]⟩]⟩
+        [(("@1:1", .drop false 0 []), 0), (("@1:1", .unit 1), 1), (("@1:1", .ret 1), 2)]⟩]⟩
 
 private def claims (p : UnitKey) (tag j k : Nat) : List FieldDrop.Claim :=
   let t := Cleanup.key p
@@ -180,13 +180,16 @@ theorem packet_binding (h : check packetPin packetText c cs ds g a = true) :
       borrowNode.edges = [] := by
   obtain ⟨left, _, n, first, i, _, parent, own, one, _, s₁, _, _, _, r₁, _, enum⟩ :=
     drop measurements.1 h (i := 0) (f := probe) (j := 4)
-      (line := "@1:1 drop 0") (loc := "@1:1") (root := 0) (path := []) rfl rfl rfl
+      (line := "@1:1 drop 0") (loc := "@1:1") (conditional := false)
+      (root := 0) (path := []) rfl rfl rfl
   obtain ⟨right, _, other, second, j, _, again, alt, two, _, s₂, _, _, _, r₂, _, same⟩ :=
     drop measurements.1 h (i := 0) (f := probe) (j := 7)
-      (line := "@1:1 drop 0") (loc := "@1:1") (root := 0) (path := []) rfl rfl rfl
+      (line := "@1:1 drop 0") (loc := "@1:1") (conditional := false)
+      (root := 0) (path := []) rfl rfl rfl
   obtain ⟨later, _, m, third, k, _, borrowNode, aux, three, _, s₃, _, _, _, r₃, _, pointer⟩ :=
     drop measurements.1 h (i := 1) (f := borrow) (j := 0)
-      (line := "@1:1 drop 0") (loc := "@1:1") (root := 0) (path := []) rfl rfl rfl
+      (line := "@1:1 drop 0") (loc := "@1:1") (conditional := false)
+      (root := 0) (path := []) rfl rfl rfl
   have firstSlot : some 8 = some i := one
   have secondSlot : some 8 = some j := two
   have thirdSlot : some 9 = some k := three
@@ -229,7 +232,7 @@ theorem twin_binding (h : check twinPin twinText c cs ds g a = true) :
   obtain ⟨physical, _, n, member, key, act, name, idx, parent, k, child, row, site, retained,
       pos, walk, _, reaches, _, bound⟩ :=
     ordered_drop measurements.2 h (i := 0) (f := probe) (j := 2)
-      (line := "@1:1 drop 0 variant 0 0") (loc := "@1:1") (root := 0)
+      (line := "@1:1 drop 0 variant 0 0") (loc := "@1:1") (conditional := false) (root := 0)
       (path := [.variant 0 0]) rfl rfl rfl
   have localSlot : some ("", 8) = some (name, idx) := pos
   cases Option.some.inj localSlot
@@ -244,8 +247,8 @@ theorem twin_binding (h : check twinPin twinText c cs ds g a = true) :
   rw [body] at same
   cases same
   refine ⟨physical, n, member, key, act, parent, refs, data, last, a₀, a₁, child,
-    (site act).mpr rfl, retained.resolve_left (by simp), root.found, body, tag₀, field₀,
-    tag₁, field₁, first, second, toBox, ⟨bound.present, ?_⟩, reaches, bound.found,
+    (site false act).mpr ⟨rfl, rfl⟩, retained.resolve_left (by simp), root.found, body,
+    tag₀, field₀, tag₁, field₁, first, second, toBox, ⟨bound.present, ?_⟩, reaches, bound.found,
     shape_at bound (ty := .box 3) rfl⟩
   rw [bound.target]
   exact resolve_found resolved
@@ -354,7 +357,7 @@ theorem grammar :
          "variant 0 0 field", "variant 0 0 1", "variant 0 0 index 1"],
       parseLine [] ("@1:1 drop 0 " ++ suffix) = none) ∧
     parseLine [] "@1:1 drop 0 field 1 variant 2 3 field 4" =
-      some ("@1:1", .drop 0 [.field 1, .variant 2 3, .field 4]) ∧
+      some ("@1:1", .drop false 0 [.field 1, .variant 2 3, .field 4]) ∧
     dropIndex packet.types [8] 0 [.field 0] = none ∧
     dropIndex packet.types [8] 0 [.variant 0 0, .field 0] = none ∧
     dropIndex Framing.field.types [9] 0 [.variant 0 0] = none ∧

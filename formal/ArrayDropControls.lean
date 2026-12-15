@@ -1,25 +1,27 @@
 import ScopedDrop
 
 /-!
-Static fixed-array cleanup. The two length-two files differ only at the
-literal slot. Both drops have the same source location. The leading unit
-instruction counts towards the ordinal. The empty array has only a whole
-drop and an explicitly empty host ceiling.
+Static fixed-array cleanup. Vary the literal slot or the opcode at ordinal
+1 independently. The whole drop at ordinal 2 shares its source location.
+The leading unit counts towards the ordinal. The empty array has only a
+whole drop and an explicitly empty host ceiling.
 -/
 namespace Vva.UnitEffects.Scoped.Arrays
 open Coverage Pinned.Fixture
 
 private def closeRow := Resource.labels .file
-private def slotLine (j : Nat) := "@12:1 drop 0 field " ++ toString j
+private def slotLine (j : Nat) (conditional : Bool) :=
+  (if conditional then "@12:1 drop-if 0 field " else "@12:1 drop 0 field ") ++ toString j
 
-private def release (slot : Option Nat) : Framing.Function :=
+private def release (slot : Option Nat) (conditional : Bool := false) : Framing.Function :=
   let bound := if slot.isSome then ("@0/7:3 \"file_close\"", closeRow) else ("@0/7:3", [])
   ⟨"release", 0, false, some bound, [("slots", 8), ("done", 0)],
-    ["@11:1 unit 1"] ++ slot.toList.map slotLine ++ ["@12:1 drop 0", "@14:1 return 1"]⟩
+    ["@11:1 unit 1"] ++ (slot.toList.map fun j => slotLine j conditional) ++
+      ["@12:1 drop 0", "@14:1 return 1"]⟩
 
-def layout (len : Nat) (slot : Option Nat) : Framing.Layout :=
+def layout (len : Nat) (slot : Option Nat) (conditional : Bool := false) : Framing.Layout :=
   ⟨"source \"array-drop.vva\"", Framing.direct.types ++
-    ["type \"Slots\" array 7 " ++ toString len], [release slot]⟩
+    ["type \"Slots\" array 7 " ++ toString len], [release slot conditional]⟩
 
 set_option maxRecDepth 4096 in
 theorem measurements :
@@ -33,20 +35,24 @@ theorem measurements :
 private def owner (p : UnitKey) : Decl :=
   ⟨0, ⟨p, "release", .function⟩, "(t8:Slots)->t0:()"⟩
 
-private def inventory (p : UnitKey) (slot : Option Nat) : Inventory :=
+private def inventory (p : UnitKey) (slot : Option Nat) (conditional : Bool := false) : Inventory :=
   let code : List Instruction := [("@11:1", .unit 1)] ++
-    (slot.toList.map fun j => ("@12:1", .drop 0 [.field j])) ++
-    [("@12:1", .drop 0 []), ("@14:1", .ret 1)]
+    (slot.toList.map fun j => ("@12:1", .drop conditional 0 [.field j])) ++
+    [("@12:1", .drop false 0 []), ("@14:1", .ret 1)]
   ⟨p, [⟨"release", 0, some (if slot.isSome then closeRow else []), [8, 0], code.zipIdx⟩]⟩
 
-private def claims (p : UnitKey) : Option Nat → List FieldDrop.Claim
-  | some j => [⟨⟨"release", 1, false, 0, [.field j]⟩, Cleanup.key p 7⟩,
+private def claims (p : UnitKey) (slot : Option Nat) (conditional : Bool := false) :
+    List FieldDrop.Claim :=
+  match slot with
+  | some j => [⟨⟨"release", 1, conditional, 0, [.field j]⟩, Cleanup.key p 7⟩,
                ⟨⟨"release", 2, false, 0, []⟩, Cleanup.key p 8⟩]
   | none => [⟨⟨"release", 1, false, 0, []⟩, Cleanup.key p 8⟩]
 
-private def graph (p : UnitKey) (projected : Bool) (len : Nat) (element : Id) : Graph :=
+private def graph (p : UnitKey) (projected : Bool) (len : Nat) (element : Id)
+    (conditional : Bool := false) : Graph :=
   let t := Cleanup.key p
-  let sites : List Site := if projected then [⟨1, .drop (t 7)⟩, ⟨2, .drop (t 8)⟩]
+  let sites : List Site := if projected then
+      [⟨1, if conditional then .dropIf (t 7) else .drop (t 7)⟩, ⟨2, .drop (t 8)⟩]
     else [⟨1, .drop (t 8)⟩]
   let ceiling := if projected then closeRow else []
   initial ([⟨(owner p).key, .defined (owner p).signature (some ceiling) sites⟩] ++
@@ -61,7 +67,8 @@ private def rows (p : UnitKey) (projected : Bool) : Assignment :=
 private def accepts (p : UnitKey) (text : String) (slot : Option Nat) (g : Graph) :=
   check p text (inventory p slot) (claims p slot) [owner p] g (rows p slot.isSome)
 
-private def projectedGraph (p : UnitKey) (len : Nat) := graph p true len (Cleanup.key p 7)
+private def projectedGraph (p : UnitKey) (len : Nat) (conditional : Bool := false) :=
+  graph p true len (Cleanup.key p 7) conditional
 
 theorem originals :
     accepts arrayFirstPin arrayFirstText (some 0) (projectedGraph arrayFirstPin 2) = true ∧
@@ -116,29 +123,33 @@ theorem extents :
 variable {p : UnitKey} {text : String} {c : Inventory} {cs : List FieldDrop.Claim}
   {ds : List Decl} {g : Graph} {a : Assignment}
 
-/-- In either measured twin, bind the literal at ordinal 1 and the whole
-array at ordinal 2 to the same owner and exact descriptor. The two raw
-File references may be different aliases. -/
-def SlotBound (p : UnitKey) (text : String) (j : Nat) (cs : List FieldDrop.Claim) (g : Graph) :=
+/-- Bind the opcode and literal at ordinal 1 and the whole array at ordinal 2
+to the same owner and exact descriptor. The two raw File references may
+be different aliases. -/
+def SlotBound (p : UnitKey) (text : String) (j : Nat) (cs : List FieldDrop.Claim) (g : Graph)
+    (conditional : Bool := false) :=
   (linesOf text)[10]? = some "type \"Slots\" array 7 2" ∧
-  (linesOf text)[16]? = some (slotLine j) ∧
+  (linesOf text)[16]? = some (slotLine j conditional) ∧
   (linesOf text)[17]? = some "@12:1 drop 0" ∧ j < 2 ∧
   ∃ n ∈ g.nodes, n.key = (owner p).key ∧ ∃ act whole parent edge child,
-    TypedDrop.DropsAt n 1 false act ∧ TypedDrop.DropsAt n 2 false whole ∧
+    (∀ mode ref, TypedDrop.DropsAt n 1 mode ref ↔ mode = conditional ∧ ref = act) ∧
+    TypedDrop.DropsAt n 2 false whole ∧
     (∀ claim, claim ∈ cs ∧ claim.drop.position = ("release", 1) ↔
-      claim = ⟨⟨"release", 1, false, 0, [.field j]⟩, act⟩) ∧
+      claim = ⟨⟨"release", 1, conditional, 0, [.field j]⟩, act⟩) ∧
     g.node (Cleanup.key p 8) = some parent ∧ Resolves g whole parent ∧
     parent.body = .cleanup [] (.array 2 edge) ∧ parent.edges = [(.cleanup, edge)] ∧
     g.node (Cleanup.key p 7) = some child ∧ Resolves g act child ∧ Resolves g edge child ∧
     child.body = .cleanup [] (.resource .file)
 
-private theorem at_slot {j : Nat} (m : Framing.Measured p (layout 2 (some j)))
-    (op : parseLine ["release"] (slotLine j) = some ("@12:1", .drop 0 [.field j]))
-    (h : check p text c cs ds g a = true) : SlotBound p text j cs g := by
+private theorem at_slot {j : Nat} {conditional : Bool}
+    (m : Framing.Measured p (layout 2 (some j) conditional))
+    (op : parseLine ["release"] (slotLine j conditional) =
+      some ("@12:1", .drop conditional 0 [.field j]))
+    (h : check p text c cs ds g a = true) : SlotBound p text j cs g conditional := by
   obtain ⟨line, _, n, member, key, act, name, idx, parent, k, child, row, site, retained,
       pos, walk, _, reaches, _, bound⟩ :=
-    ordered_drop m h (i := 0) (f := release (some j)) (j := 1) (line := slotLine j)
-      (loc := "@12:1") (root := 0) (path := [.field j]) rfl rfl op
+    ordered_drop m h (i := 0) (f := release (some j) conditional) (j := 1)
+      (line := slotLine j conditional) (loc := "@12:1") (root := 0) (path := [.field j]) rfl rfl op
   have localSlot : some ("slots", 8) = some (name, idx) := pos
   cases Option.some.inj localSlot
   obtain ⟨_, _, root⟩ := walk.start
@@ -146,15 +157,16 @@ private theorem at_slot {j : Nat} (m : Framing.Measured p (layout 2 (some j)))
     walk.arrayStep (len := 2) (next := 7) rfl
   cases finish
   obtain ⟨later, _, other, whole, i, _, again, ownerBound, sel, _, all, _, _, _, toArray, _,
-    arrayBound⟩ := drop m h (i := 0) (f := release (some j)) (j := 2)
-      (line := "@12:1 drop 0") (loc := "@12:1") (root := 0) (path := []) rfl rfl rfl
+    arrayBound⟩ := drop m h (i := 0) (f := release (some j) conditional) (j := 2)
+      (line := "@12:1 drop 0") (loc := "@12:1") (conditional := false)
+      (root := 0) (path := []) rfl rfl rfl
   have ty : some 8 = some i := sel
   cases Option.some.inj ty
   have same := ownerBound.only n member (key.trans ownerBound.key.symm)
   have sameArray := root.only again arrayBound.present arrayBound.target
   subst other again
   refine ⟨?_, line, later, inside, n, member, key, act, whole, parent, edge, child,
-    (site act).mpr rfl, all, retained.resolve_left (by simp), root.found, toArray,
+    site, all, retained.resolve_left (by simp), root.found, toArray,
     shape, edges, bound.found, reaches, toFile, shape_at bound (ty := .leaf .file) rfl⟩
   rw [(measured m h).1]
   rfl
@@ -164,6 +176,63 @@ theorem first_binding (h : check arrayFirstPin arrayFirstText c cs ds g a = true
 
 theorem second_binding (h : check arraySecondPin arraySecondText c cs ds g a = true) :
     SlotBound arraySecondPin arraySecondText 1 cs g := at_slot measurements.2.1 rfl h
+
+set_option maxRecDepth 4096 in
+theorem conditional_measurement :
+    Framing.Measured arrayFirstIfPin (layout 2 (some 0) true) ∧
+    arrayFirstPin.principal = arrayFirstIfPin.principal ∧
+    arrayFirstPin.identity ≠ arrayFirstIfPin.identity ∧
+    linesOf arrayFirstIfText = (linesOf arrayFirstText).set 16 "@12:1 drop-if 0 field 0" := by
+  exact ⟨⟨by decide +kernel, rfl, rfl, rfl⟩, rfl, by decide +kernel, rfl⟩
+
+theorem conditional_binding (h : check arrayFirstIfPin arrayFirstIfText c cs ds g a = true) :
+    SlotBound arrayFirstIfPin arrayFirstIfText 0 cs g true :=
+  at_slot conditional_measurement.1 rfl h
+
+-- Hold the pin and the entire text fixed in each direction. The mode is
+-- still visible in the typed action even when every edge and effect agrees.
+-- Changing the inventory too defeats the isolated comparison, then fails
+-- the scan. Check the declaration's own action comparison independently.
+private def changeMode (p : UnitKey) (text : String) (conditional : Bool) : Prop :=
+  let l := layout 2 (some 0) conditional
+  let inv := inventory p (some 0) conditional
+  let cs := claims p (some 0) conditional
+  let g := projectedGraph p 2 conditional
+  let changed := inventory p (some 0) (!conditional)
+  let flipped := claims p (some 0) (!conditional)
+  let other := projectedGraph p 2 (!conditional)
+  let a := rows p true
+  check p text inv cs [owner p] g a = true ∧
+  g.nodes.map Node.edges = other.nodes.map Node.edges ∧ checkEffects other a = true ∧
+  (TypedDrop.inventory g).map TypedDrop.Entry.conditional = [conditional, false] ∧
+  (TypedDrop.inventory other).map TypedDrop.Entry.conditional = [!conditional, false] ∧
+  ¬ Exact p l.types (l.functions.map Framing.Function.block) [owner p] other ∧
+  Pinned.check p text inv cs other a = some false ∧
+  Pinned.check p text inv flipped g a = some false ∧
+  Pinned.check p text inv flipped other a = some false ∧
+  compareSites (linesOf text) flipped other changed = true ∧
+  Pinned.check p text changed flipped other a = none ∧
+  check p text inv flipped [owner p] other a = false ∧
+  check p text changed flipped [owner p] other a = false
+
+theorem mode_pair :
+    changeMode arrayFirstPin arrayFirstText false ∧
+    changeMode arrayFirstIfPin arrayFirstIfText true := by
+  unfold changeMode
+  decide +kernel
+
+-- Both source locations are @12:1. A misplaced conditional action preserves
+-- the count and both targets. A second action at ordinal 1 also fails.
+theorem mode_positions :
+    let p := arrayFirstIfPin
+    let fits := Sites.check p (layout 2 (some 0) true).types ["release"]
+      (release (some 0) true).block (projectedGraph p 2 true)
+    let elem := Cleanup.key p 7
+    let array := Cleanup.key p 8
+    fits [⟨1, .dropIf elem⟩, ⟨2, .drop array⟩] = true ∧
+    fits [⟨1, .drop elem⟩, ⟨2, .dropIf array⟩] = false ∧
+    fits [⟨1, .dropIf elem⟩, ⟨1, .drop elem⟩, ⟨2, .drop array⟩] = false := by
+  decide +kernel
 
 /-- Even with no element edge and no projected instruction, the raw
 reference must resolve to the unique measured File. -/
@@ -179,7 +248,7 @@ theorem empty_binding (h : check arrayEmptyPin arrayEmptyText c cs ds g a = true
       child.body = .cleanup [] (.resource .file) := by
   obtain ⟨line, _, n, whole, i, _, parent, ownerBound, sel, _, site, _, _, _, reaches, _, bound⟩ :=
     drop measurements.2.2 h (i := 0) (f := release none) (j := 1) (line := "@12:1 drop 0")
-      (loc := "@12:1") (root := 0) (path := []) rfl rfl rfl
+      (loc := "@12:1") (conditional := false) (root := 0) (path := []) rfl rfl rfl
   have ty : some 8 = some i := sel
   cases Option.some.inj ty
   obtain ⟨ref, child, shape, refs, edges, _, toFile, _, element⟩ :=
@@ -271,7 +340,10 @@ theorem grammar :
     (∀ suffix ∈ ["7", "7 2 1", "7 -1", "x 0", "7 18446744073709551616",
         "18446744073709551616 0"],
       cleanupType ("type \"Slots\" array " ++ suffix) = none) ∧
-    (∀ op ∈ ["drop-if 0 field 0", "drop 0 index 1", "drop 0 field", "drop 0 field x",
+    parseLine [] "@12:1 drop-if 0 field 0" = some ("@12:1", .drop true 0 [.field 0]) ∧
+    parseLine [] "@12:1 drop-if 0" = some ("@12:1", .drop true 0 []) ∧
+    (∀ op ∈ ["drop-if", "drop-if 0 field", "drop-if 0 field 0 trailing", "drop-if 0 index 1",
+        "drop-if 0 field 18446744073709551616", "drop 0 index 1", "drop 0 field", "drop 0 field x",
         "drop 0 field 18446744073709551616"],
       parseLine [] ("@12:1 " ++ op) = none) ∧
     dropIndex (layout 2 (some 0)).types [8] 0 [.variant 0 0] = none ∧

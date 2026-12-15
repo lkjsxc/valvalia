@@ -39,9 +39,9 @@ private def owner (p : UnitKey) : Decl :=
 
 private def inventory (p : UnitKey) (paths : Paths) : Inventory :=
   let drops : List Entry := (paths.zipIdx 1).map fun (path, j) =>
-    (("@12:" ++ toString j, .drop 0 (path.map FieldDrop.Step.field)), j)
+    (("@12:" ++ toString j, .drop false 0 (path.map FieldDrop.Step.field)), j)
   ⟨p, [⟨"release", 0, some closeRow, [10, 0], [(("@11:1", .unit 1), 0)] ++ drops ++
-    [(("@13:1", .drop 0 []), paths.length + 1), (("@14:1", .ret 1), paths.length + 2)]⟩]⟩
+    [(("@13:1", .drop false 0 []), paths.length + 1), (("@14:1", .ret 1), paths.length + 2)]⟩]⟩
 
 private def claims (p : UnitKey) (paths : Paths) (targets : List Nat) : List FieldDrop.Claim :=
   ((paths.zip targets).zipIdx 1).map (fun ((path, k), j) =>
@@ -165,7 +165,9 @@ theorem invalid_steps :
     parseLine ["release"] "@12:1 drop 0 field 1 field" = none ∧
     parseLine ["release"] "@12:1 drop 0 field 1 field x" = none ∧
     parseLine ["release"] "@12:1 drop 0 field 1 index 0" = none ∧
-    parseLine ["release"] "@12:1 drop-if 0 field 1 field 0" = none ∧
+    parseLine ["release"] "@12:1 drop-if 0 field 1 field 0" =
+      some ("@12:1", .drop true 0 [.field 1, .field 0]) ∧
+    parseLine ["release"] "@12:1 drop-if 0 field 1 index 0" = none ∧
     select [2, 0] = none ∧ select [0, 2] = none ∧ select [1, 1, 0] = none ∧
     select [1] = some 9 ∧ select [] = some 10 ∧
     dropIndex twoLevel.types [10, 0] 0 [.field 1, .field 2] = some 8 ∧
@@ -212,7 +214,7 @@ theorem mixed_binding {c : Inventory} {cs : List FieldDrop.Claim} {ds : List Dec
   obtain ⟨physical, _, n, member, key, act, name, idx, parent, k, last, row, site, retained,
       pos, walk, _, reaches, _, bound⟩ :=
     ordered_drop measurements.2.2 h (i := 0) (f := mixed.functions[0]) (j := 2)
-      (line := "@12:2 drop 0 field 0 field 1") (loc := "@12:2") (root := 0)
+      (line := "@12:2 drop 0 field 0 field 1") (loc := "@12:2") (conditional := false) (root := 0)
       (path := [.field 0, .field 1]) rfl rfl rfl
   have localSlot : some ("handles", 10) = some (name, idx) := pos
   cases Option.some.inj localSlot
@@ -226,8 +228,8 @@ theorem mixed_binding {c : Inventory} {cs : List FieldDrop.Claim} {ds : List Dec
   obtain ⟨t, read, shape⟩ := bound.shape
   have exactType : some (.leaf .readFile : FieldDrop.Ty) = some t := read
   cases Option.some.inj exactType
-  exact ⟨physical, n, member, key, act, parent, outer, mid, inner, last, (site act).mpr rfl,
-    retained.resolve_left (by simp), root.found, edge₁, toMid, middle.found, edge₂, toChild,
-    reaches, bound.found, shape⟩
+  exact ⟨physical, n, member, key, act, parent, outer, mid, inner, last,
+    (site false act).mpr ⟨rfl, rfl⟩, retained.resolve_left (by simp), root.found,
+    edge₁, toMid, middle.found, edge₂, toChild, reaches, bound.found, shape⟩
 
 end Vva.UnitEffects.Scoped.Ordered

@@ -9,9 +9,9 @@ type row and unique cleanup body. No supplied effect row selects a type.
 
 The stored checker supplies well-typed input. The authorized pin, stable
 private file, hashing and faithful quotation remain external. This reader
-covers unconditional root, record, fixed-array and variant drops in the
-measured fragment. An L1 trace is static evidence, with no claim about
-execution or liveness.
+covers drop and drop-if on roots, records, fixed arrays and variants in the
+measured fragment. The conditional bit identifies the opcode. An L1 trace
+is static evidence, with no claim about execution or liveness.
 -/
 namespace Vva.UnitEffects.Coverage
 
@@ -109,21 +109,22 @@ theorem place_type (selected : dropIndex types f.block.locals root path = some k
   obtain ⟨walk, endpoint⟩ := selection_type rest
   exact ⟨⟨name, n, pos, walk⟩, endpoint⟩
 
-variable {pin : UnitKey} {text line loc : String} {l : Framing.Layout}
+variable {pin : UnitKey} {text line loc : String} {l : Framing.Layout} {conditional : Bool}
   {c : Inventory} {cs : List FieldDrop.Claim} {ds : List Decl} {g : Graph} {a : Assignment}
 
-/-- The site reference may be an alias. Every reference at this drop must
-resolve to the unique node for the selected type slot. Its body is fixed
-by Cleanup.Bound.shape, including the empty destructor list. -/
+/-- The single action at this ordinal fixes both the opcode and the raw
+reference. That reference may be an alias. It resolves to the unique node
+for the selected type slot, with a body fixed by Cleanup.Bound.shape. -/
 theorem drop (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true)
     (fn : l.functions[i]? = some f) (slot : f.code[j]? = some line)
-    (op : parseLine (l.functions.map Framing.Function.name) line = some (loc, .drop root path)) :
+    (op : parseLine (l.functions.map Framing.Function.name) line =
+      some (loc, .drop conditional root path)) :
     (linesOf text)[(l.beforeCode i f).length + j]? = some line ∧
     ∃ d n ref k row child,
       Bound pin l.types (l.functions.map Framing.Function.name) ds g i f.block d n ∧
       dropIndex l.types f.block.locals root path = some k ∧ Place l.types f root path k ∧
-      TypedDrop.DropsAt n j false ref ∧ (.cleanup, ref) ∈ n.edges ∧
-      (∀ other, TypedDrop.DropsAt n j false other → other = ref) ∧
+      TypedDrop.DropsAt n j conditional ref ∧ (.cleanup, ref) ∈ n.edges ∧
+      (∀ mode other, TypedDrop.DropsAt n j mode other → mode = conditional ∧ other = ref) ∧
       g.resolve ref = some (Cleanup.key pin k) ∧ Resolves g ref child ∧
       Framing.TypeAt (linesOf text) l.types k row ∧ Cleanup.Bound pin l.types g k row child := by
   obtain ⟨d, n, sites, owner, body, forward, _⟩ := actions m h fn
@@ -131,8 +132,9 @@ theorem drop (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true
   cases Option.some.inj (parsed.symm.trans op)
   obtain ⟨ref, k, single, selected, resolved⟩ := atSite
   obtain ⟨place, ty, pos⟩ := place_type (f := f) selected
-  have site : TypedDrop.DropsAt n j false ref := by
-    have hit : (⟨j, .drop ref⟩ : Site) ∈ Sites.atOrdinal sites j := by
+  have site : TypedDrop.DropsAt n j conditional ref := by
+    have hit : (⟨j, if conditional then .dropIf ref else .drop ref⟩ : Site) ∈
+        Sites.atOrdinal sites j := by
       rw [single]
       exact List.mem_cons_self
     exact ⟨_, _, _, body, (List.mem_filter.mp hit).1⟩
@@ -146,14 +148,14 @@ theorem drop (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true
   cases bound.index k ty pos key.symm
   refine ⟨physical, d, n, ref, k, row, child, owner, selected, place, site, site.edge,
     ?_, resolved, reaches, actual, bound⟩
-  rintro other ⟨_, _, _, eq, member⟩
+  rintro mode other ⟨_, _, _, eq, member⟩
   rw [body] at eq
   cases eq
-  have hit : (⟨j, .drop other⟩ : Site) ∈ Sites.atOrdinal sites j :=
+  have hit : (⟨j, if mode then .dropIf other else .drop other⟩ : Site) ∈
+      Sites.atOrdinal sites j :=
     List.mem_filter.mpr ⟨member, by simp⟩
   rw [single, List.mem_singleton] at hit
-  cases hit
-  rfl
+  cases mode <;> cases conditional <;> cases hit <;> exact ⟨rfl, rfl⟩
 
 /-- Fix the exact body from the decoded type at a known table slot. -/
 theorem shape_at {n : Node} {row : String} {ty : FieldDrop.Ty}
@@ -339,14 +341,15 @@ Every indexed edge leads to the next measured cleanup, all the way to
 the unique node reached by this instruction's own reference. -/
 theorem ordered_drop (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true)
     (fn : l.functions[i]? = some f) (slot : f.code[j]? = some line)
-    (op : parseLine (l.functions.map Framing.Function.name) line = some (loc, .drop root path)) :
+    (op : parseLine (l.functions.map Framing.Function.name) line =
+      some (loc, .drop conditional root path)) :
     (linesOf text)[(l.beforeCode i f).length + j]? = some line ∧
-    (∃ b, c.bodies[i]? = some b ∧ b.code[j]? = some ((loc, .drop root path), j)) ∧
+    (∃ b, c.bodies[i]? = some b ∧ b.code[j]? = some ((loc, .drop conditional root path), j)) ∧
     ∃ n ∈ g.nodes, n.key = ⟨pin, f.name, .function⟩ ∧ ∃ ref name idx first k last row,
-      (∀ other, TypedDrop.DropsAt n j false other ↔ other = ref) ∧
+      (∀ mode other, TypedDrop.DropsAt n j mode other ↔ mode = conditional ∧ other = ref) ∧
       ((path = [] ∧ cs = [] ∧ ∃ roots, extract (linesOf text) c = some (.roots roots)) ∨
         ∀ claim, claim ∈ cs ∧ claim.drop.position = (f.name, j) ↔
-          claim = ⟨⟨f.name, j, false, root, path⟩, ref⟩) ∧
+          claim = ⟨⟨f.name, j, conditional, root, path⟩, ref⟩) ∧
       f.locals[root]? = some (name, idx) ∧ Walk pin text l.types g idx first path k last ∧
       g.resolve ref = some (Cleanup.key pin k) ∧ Resolves g ref last ∧
       Framing.TypeAt (linesOf text) l.types k row ∧ Cleanup.Bound pin l.types g k row last := by
@@ -360,7 +363,8 @@ theorem ordered_drop (m : Framing.Measured pin l) (h : check pin text c cs ds g 
   obtain ⟨_, _, entry, parsed⟩ := code j line slot
   cases Option.some.inj (parsed.symm.trans op)
   refine ⟨physical, ⟨b, present, entry⟩, n, owner.present, owner.target.trans owner.key, ref,
-    name, idx, first, k, last, row, fun r => ⟨only r, fun eq => eq.symm ▸ site⟩, ?_,
+    name, idx, first, k, last, row,
+    fun mode r => ⟨only mode r, by rintro ⟨rfl, rfl⟩; exact site⟩, ?_,
     pos, walk, resolved, reaches, actual, bound⟩
   rcases retained read ok (List.mem_of_getElem? present) entry with
     ⟨rootOnly, empty, roots, rfl⟩ | ⟨claim, inside, operand, unique, other, member, key, action⟩
@@ -369,9 +373,9 @@ theorem ordered_drop (m : Framing.Measured pin l) (h : check pin text c cs ds g 
   rw [same] at operand unique
   have eq := owner.only other member (key.trans owner.key.symm)
   subst other
-  have fixed : claim = ⟨⟨f.name, j, false, root, path⟩, ref⟩ := by
+  have fixed : claim = ⟨⟨f.name, j, conditional, root, path⟩, ref⟩ := by
     cases claim
-    exact congr (congrArg FieldDrop.Claim.mk operand) (only _ action)
+    exact congr (congrArg FieldDrop.Claim.mk operand) (only _ _ action).2
   right
   intro candidate
   rw [← fixed]
@@ -396,7 +400,7 @@ theorem direct_drop (h : check directPin directText c cs ds g a = true) :
   obtain ⟨line, d, n, ref, k, row, child, owner, selected, _, site, _, only,
       resolved, reaches, physical, bound⟩ :=
     drop Framing.originals.1 h (i := 0) (f := f) (j := 0) (line := "@8 drop 0")
-      (loc := "@8") (root := 0) (path := []) rfl rfl rfl
+      (loc := "@8") (conditional := false) (root := 0) (path := []) rfl rfl rfl
   have slot : some 7 = some k := selected
   cases Option.some.inj slot
   have ty : some "type \"File\" file" = some row := bound.slot
@@ -404,7 +408,7 @@ theorem direct_drop (h : check directPin directText c cs ds g a = true) :
   have shape := shape_at bound (ty := .leaf .file) rfl
   have key : d.key = provider.key := owner.key
   refine ⟨line, ?_, physical 0 _ rfl, n, ref, child, key ▸ owner.found,
-    fun r => ⟨only r, fun eq => eq.symm ▸ site⟩, resolved, reaches,
+    fun r => ⟨fun hit => (only false r hit).2, fun eq => eq.symm ▸ site⟩, resolved, reaches,
     bound.found, bound.target, shape⟩
   rw [(measured Framing.originals.1 h).1]
   rfl
@@ -495,10 +499,10 @@ theorem field_drop (h : check fieldPin fieldText c cs ds g a = true) :
   let f := Framing.field.functions[0]
   obtain ⟨proj, _, owner, act, k, _, child, b, selected, _, site, _, _, _, reach, _, bound⟩ :=
     drop Framing.originals.2 h (i := 0) (f := f) (j := 1) (line := "@12:1 drop 0 field 1")
-      (loc := "@12:1") (root := 0) (path := [.field 1]) rfl rfl rfl
+      (loc := "@12:1") (conditional := false) (root := 0) (path := [.field 1]) rfl rfl rfl
   obtain ⟨all, _, other, whole, idx, _, parent, o, sel, _, move, _, _, _, agg, _, record⟩ :=
     drop Framing.originals.2 h (i := 0) (f := f) (j := 2) (line := "@13:1 drop 0")
-      (loc := "@13:1") (root := 0) (path := []) rfl rfl rfl
+      (loc := "@13:1") (conditional := false) (root := 0) (path := []) rfl rfl rfl
   have same := b.only other o.present (o.target.trans (o.key.trans b.key.symm))
   subst other
   have seven : some 7 = some k := selected

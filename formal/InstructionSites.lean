@@ -19,8 +19,9 @@ def At (pin : UnitKey) (types : List String) (b : Block String) (g : Graph)
   | .silent _ | .unit _ | .ret _ => actions = []
   | .call _ _ _ name =>
     ∃ ref, actions = [⟨j, .call ref⟩] ∧ g.resolve ref = some ⟨pin, name, .function⟩
-  | .drop root path =>
-    ∃ ref k, actions = [⟨j, .drop ref⟩] ∧ dropIndex types b.locals root path = some k ∧
+  | .drop conditional root path =>
+    ∃ ref k, actions = [⟨j, if conditional then .dropIf ref else .drop ref⟩] ∧
+      dropIndex types b.locals root path = some k ∧
       g.resolve ref = some ⟨pin, "t" ++ toString k, .cleanup⟩
 
 private def fits (pin : UnitKey) (types : List String) (b : Block String) (g : Graph)
@@ -28,7 +29,8 @@ private def fits (pin : UnitKey) (types : List String) (b : Block String) (g : G
   | .silent _, [] | .unit _, [] | .ret _, [] => true
   | .call _ _ _ name, [⟨i, .call ref⟩] =>
     decide (i = j ∧ g.resolve ref = some ⟨pin, name, .function⟩)
-  | .drop root path, [⟨i, .drop ref⟩] =>
+  | .drop false root path, [⟨i, .drop ref⟩]
+  | .drop true root path, [⟨i, .dropIf ref⟩] =>
     (dropIndex types b.locals root path).any fun k =>
       decide (i = j ∧ g.resolve ref = some ⟨pin, "t" ++ toString k, .cleanup⟩)
   | _, _ => false
@@ -53,10 +55,11 @@ private theorem fits_sound (h : fits pin types b g j op sites = true) :
   · rfl
   · obtain ⟨rfl, target⟩ := of_decide_eq_true h
     exact ⟨_, rfl, target⟩
-  · obtain ⟨k, slot, ok⟩ := any_some h
+  all_goals try contradiction
+  all_goals
+    obtain ⟨k, slot, ok⟩ := any_some h
     obtain ⟨rfl, target⟩ := of_decide_eq_true ok
     exact ⟨_, k, rfl, slot, target⟩
-  · contradiction
 
 /-- Every instruction has exactly its specified actions. Every site belongs
 to one of these groups, even if its action has no observable effect. -/

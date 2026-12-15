@@ -47,7 +47,7 @@ The limited mutable proof checks the move-only inner identity in the emitted `Fn
 
 With `LEAN` set as above, run `sh formal/check-direct-call-refinement.sh`.
 This separate witness uses the stored compiler. For each measured drop,
-[Scoped.ordered_drop](ScopedDrop.lean) binds the owner, local and ordered
+[Scoped.ordered_drop](ScopedDrop.lean) binds the opcode, owner, local and ordered
 projection steps to the instruction's zero-based ordinal within that function,
 counting silent instructions too. The empty path selects the whole local.
 Aggregate claims must match this operand before the graph erases it. The
@@ -114,6 +114,18 @@ Shrinking or growing the array around slot 0 also preserves the edges and
 effects. The retained operand distinguishes the slots and the descriptor
 comparison checks the exact extent.
 
+The [conditional twin](fixtures/array-first-if.vvair) changes only `drop` to
+`drop-if` at ordinal 1 of [slot 0](fixtures/array-first.vvair). The whole
+drop at ordinal 2 stays unconditional. Both instructions use `@12:1`.
+`Arrays.mode_pair` holds each file fixed in turn. Flipping the mode in the
+action preserves every cleanup edge and the `file_close` row. The action
+and the retained claim must each match the opcode. Changing the inventory
+to agree with both still fails the file scan. `Arrays.mode_positions` also
+rejects moving the conditional action to ordinal 2 or adding a second
+action at ordinal 1. In a separate checker control, the runner inserts an
+earlier drop of slot 0 in both files. The conditional repeat checks and
+re-emits unchanged. The unconditional repeat fails with `E_MOVE`.
+
 The [empty array](fixtures/array-empty.vvair) admits a whole drop with an
 empty host ceiling. Its element reference must still resolve to File, even
 though the array contributes no cleanup edge. The runner checks that the
@@ -129,12 +141,12 @@ stays outside the accepted file set.
 
 The proof assumes an authorized principal and digest, stable private ASCII
 files including the final LF, faithful hashing and quotation, and the stored
-checker. The result covers static `drop` sites in these standalone layouts
-with empty destructor lists. The scan retains tag tests and branches.
-The graph includes every payload and both branch arms. It establishes no
-runtime active tag, reachability, liveness or destruction count. General
-IR decoding, `drop-if` and dynamic `index LOCAL` projections remain outside
-this proof.
+checker. The result covers static `drop` and `drop-if` sites in these
+standalone layouts with empty destructor lists. The scan retains tag tests
+and branches. The graph includes every payload and both branch arms. It
+establishes no runtime active tag, reachability, liveness or destruction
+count. General IR decoding and dynamic `index LOCAL` projections remain
+outside this proof.
 
 ## Facts at program points
 

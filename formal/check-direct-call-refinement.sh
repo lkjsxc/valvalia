@@ -23,6 +23,7 @@ packet_file=language__check__tests__payload_moves_and_field_writes_preserve_the_
 cp "$here/../tests/semantics/ir/$packet_file" packet.vvair
 cp "$here/fixtures/packet-twin.vvair" .
 cp "$here/fixtures/array-first.vvair" "$here/fixtures/array-second.vvair" "$here/fixtures/array-empty.vvair" .
+cp "$here/fixtures/array-first-if.vvair" .
 gzip -dc "$here/../seed/velvalia.gz" >velvalia
 chmod 700 velvalia
 sha256sum -c <<'PIN'
@@ -38,9 +39,11 @@ f50e5939e831e0c5cf8f0c0c0b3d6f88d53070eb17c17c132f9cc5ff6e11acd9  grid-same.vvai
 5a3b44d31bfd897f8a9eb918b8ffce7946094e668eaec92df3c164b7d2ee215d  array-first.vvair
 b4de5245987cecf1025864dd4be635c01cc171351854dd9892e9a5731944668d  array-second.vvair
 33ef85a9927178b7bc81b9345b83eba8b169ee01e7381e13eaeb02da15adc186  array-empty.vvair
+de5ad557e3cf87974494d36595b4b535ec0bd90f53181665447bb921bd665af0  array-first-if.vvair
 PIN
 ./velvalia ir direct.vvair --no-store -o reemitted.vvair
-for name in field-drop two-level grid-same grid-mixed array-first array-second array-empty; do
+for name in field-drop two-level grid-same grid-mixed \
+    array-first array-second array-empty array-first-if; do
     ./velvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
     cmp "$name.vvair" "$name-roundtrip.vvair"
 done
@@ -103,6 +106,7 @@ quote_artifact() {
     quote_artifact arrayFirst array-first.vvair array-first.vvair
     quote_artifact arraySecond array-second.vvair array-second.vvair
     quote_artifact arrayEmpty array-empty.vvair array-empty.vvair
+    quote_artifact arrayFirstIf array-first-if.vvair array-first.vvair
     quote_artifact optional optional-ceilings.vvair optional-ceilings.vvair
     quote_artifact reemitted reemitted.vvair direct.vvair
     quote_artifact scalarControl scalar-drop.vvair direct.vvair
@@ -327,6 +331,10 @@ Vva.UnitEffects.Scoped.Arrays.crossing_zero
 Vva.UnitEffects.Scoped.Arrays.aliases
 Vva.UnitEffects.Scoped.Arrays.bounds
 Vva.UnitEffects.Scoped.Arrays.grammar
+Vva.UnitEffects.Scoped.Arrays.conditional_measurement
+Vva.UnitEffects.Scoped.Arrays.conditional_binding
+Vva.UnitEffects.Scoped.Arrays.mode_pair
+Vva.UnitEffects.Scoped.Arrays.mode_positions
 RESULTS
 sh "$here/check-axioms.sh" imports names audit
 cat audit.log
@@ -353,6 +361,7 @@ def main : IO Unit := do
   IO.FS.writeFile "packet-boundary.vvair" (render packetBoundary)
   IO.FS.writeFile "packet-retag.vvair" (render packetRetag)
   IO.FS.writeFile "twin-retag.vvair" (render twinRetag)
+  IO.FS.writeFile "array-first-if.original" (render (layout 2 (some 0) true).rows)
   for (name, len, slot) in [("array-first.original", 2, some 0),
       ("array-second.original", 2, some 1), ("array-empty.original", 0, none),
       ("array-shrink.vvair", 1, some 0), ("array-grow.vvair", 3, some 0),
@@ -507,3 +516,28 @@ bad_array overflow '7 18446744073709551616' 'invalid index or extent'
 sed 's/field 0$/field 18446744073709551616/' array-first.vvair >array-slot-overflow.vvair
 refusal array slot-overflow 17 'E_IR_TEXT invalid index or extent'
 echo 'array drops: matched three files, five checked alternatives and twelve exact refusals'
+
+# Same owner, ordinal and path. Keep the whole drop at @12:1 unchanged.
+cmp array-first-if.original array-first-if.vvair
+sed 's/^@12:1 drop 0 field 0$/@12:1 drop-if 0 field 0/' array-first.vvair |
+    cmp - array-first-if.vvair
+bad_conditional() {
+    sed "s/^@12:1 drop-if 0 field 0$/@12:1 drop-if$2/" array-first-if.vvair >"conditional-$1.vvair"
+    refusal conditional "$1" "$3" "$4"
+}
+bad_conditional missing '' 17 'E_IR_TEXT missing operand'
+bad_conditional short ' 0 field' 17 'E_IR_TEXT missing operand'
+bad_conditional extra ' 0 field 0 trailing' 17 'E_IR_TEXT unknown place projection'
+bad_conditional overflow ' 0 field 18446744073709551616' 17 'E_IR_TEXT invalid index or extent'
+bad_conditional past ' 0 field 2' 12 'E_TYPE invalid place projection'
+
+# Give both files the same earlier drop. These checker controls stay unpinned.
+awk '/^@12:1 drop-if 0 field 0$/ {print "@12:1 drop 0 field 0"} {print}' \
+    array-first-if.vvair >conditional-repeat-if.vvair
+sed 's/^@12:1 drop-if 0 field 0$/@12:1 drop 0 field 0/' \
+    conditional-repeat-if.vvair >conditional-repeat.vvair
+./velvalia check conditional-repeat-if.vvair --no-store
+./velvalia ir conditional-repeat-if.vvair --no-store -o repeat-roundtrip.vvair
+cmp conditional-repeat-if.vvair repeat-roundtrip.vvair
+refusal conditional repeat 12 'E_MOVE cannot drop slots[0]: slots[0] was moved or already dropped'
+echo 'drop modes: matched the one-opcode pair, one checked repeat and six exact refusals'

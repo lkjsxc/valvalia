@@ -108,7 +108,7 @@ theorem sibling :
     let left := originalClaims.modify 0 fun c =>
       { c with drop := { c.drop with path := [.field 0] } }
     let forged := { field with bodies := field.bodies.map fun b =>
-      { b with code := b.code.set 1 (("@12:1", .drop 0 [.field 0]), 1) } }
+      { b with code := b.code.set 1 (("@12:1", .drop false 0 [.field 0]), 1) } }
     let compare := compareSites fieldLines left originalGraph
     let rows := FieldDrop.Fixture.rows
     left.map (FieldDrop.Claim.erase fieldPin) = TypedDrop.inventory originalGraph ∧

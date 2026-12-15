@@ -21,7 +21,7 @@ def files : List (UnitKey × String) :=
    (reemittedScope, reemittedText), (twoLevelScope, twoLevelText), (gridScope, gridText),
    (mixedScope, mixedText), (packetScope, packetText), (twinScope, twinText),
    (arrayFirstScope, arrayFirstText), (arraySecondScope, arraySecondText),
-   (arrayEmptyScope, arrayEmptyText)]
+   (arrayEmptyScope, arrayEmptyText), (arrayFirstIfScope, arrayFirstIfText)]
 
 theorem distinct_files : (files.map Prod.fst).Nodup := by decide +kernel
 
@@ -125,6 +125,10 @@ def arraySecondPin : UnitKey :=
 def arrayEmptyPin : UnitKey :=
   ⟨"fixture/array-empty.vvair",
    "sha256:33ef85a9927178b7bc81b9345b83eba8b169ee01e7381e13eaeb02da15adc186"⟩
+-- One opcode changes under the same fixture principal.
+def arrayFirstIfPin : UnitKey :=
+  ⟨"fixture/array-first.vvair",
+   "sha256:de5ad557e3cf87974494d36595b4b535ec0bd90f53181665447bb921bd665af0"⟩
 
 def optionalPin : UnitKey :=
   ⟨"fixture/optional-ceilings.vvair",
