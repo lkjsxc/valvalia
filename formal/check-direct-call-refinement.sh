@@ -21,7 +21,7 @@ cp "$here/fixtures/field-drop.vvair" "$here/fixtures/optional-ceilings.vvair" .
 gzip -dc "$here/../seed/velvalia.gz" >velvalia
 chmod 700 velvalia
 sha256sum -c <<'PIN'
-b1f95b5bb52bb06c8ae94c42c80a89c02fb28bfd2be178df4a4611d6b074a227  velvalia
+577394606fc9cbf2766b54e943fb42c6838f6f58654cb77d6c55da4776d57fef  velvalia
 f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838  direct.vvair
 0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15  field-drop.vvair
 a44c131efde7b4aba2c7e67d67f2a35fd23d05c032e00e7f51428bb2886a9d30  optional-ceilings.vvair
