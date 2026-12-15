@@ -8,6 +8,6 @@ pub fn probe() -> i64 {
     *x
 }
 pub fn main(world: World) { let _ = probe(); }
-// expect: reject E_BORROW
-// diagnostic: 7:5: E_BORROW h.n conflicts with shared borrow held by x (created at 6:40)
+// expect: value 42
+// entry: probe
 // The holder of the stored reference is written while the item is live.

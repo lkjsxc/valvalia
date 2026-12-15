@@ -5,6 +5,6 @@ pub fn probe() -> i64 {
     *r
 }
 pub fn main(world: World) { let _ = probe(); }
-// expect: reject E_BORROW
-// diagnostic: 4:13: E_BORROW it conflicts with shared borrow held by $ (created at 4:96)
+// expect: value 42
+// entry: probe
 // The item is read through `s` and the stored slice reference and outlives both holders.

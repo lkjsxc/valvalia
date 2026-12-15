@@ -8,5 +8,6 @@ pub fn probe() -> i64 {
     *x
 }
 pub fn main(world: World) { let _ = probe(); }
-// expect: check
-// The referent is reached through a shared and then an exclusive reference. See origin_ir_exclusive_inside.
+// expect: reject E_BORROW
+// diagnostic: 7:5: E_BORROW o.other conflicts with shared borrow held by x (created at 6:27)
+// The item is reached through a shared and then an exclusive reference and keeps the shared one's footprint.

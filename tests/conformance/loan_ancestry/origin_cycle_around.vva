@@ -9,5 +9,5 @@ pub fn probe(c: bool) -> i64 {
 }
 pub fn main(world: World) { let _ = probe(true); }
 // expect: reject E_BORROW
-// diagnostic: 7:109: E_BORROW reference-bearing value has incomplete source provenance
-// The fourth step returns to the first holder; the walk still ends.
+// diagnostic: 2:5: E_BORROW b conflicts with shared borrow held by a.r::Some.0 (created at 6:23)
+// The fourth step returns to the first holder; the walk ends and the owners' end refuses it.
