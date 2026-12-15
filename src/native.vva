@@ -11,6 +11,8 @@ use crate::x86::{Assembler, Label};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod cache;
+mod preparation;
+use preparation::*;
 
 pub(crate) mod records;
 pub mod units;
@@ -443,9 +445,8 @@ struct Body<'a> {
     ownership: Ownership,
     site: Span,
     functions: &'a [Label],
-    needed: &'a mut Vec<bool>,
+    demand: &'a mut Demand,
     drops: &'a [Label],
-    needed_drops: &'a mut Vec<bool>,
     literals: &'a mut BTreeMap<Vec<u8>, Label>,
     messages: &'a [String],
     controls: Vec<Control>,
@@ -607,7 +608,7 @@ impl<'a> Body<'a> {
     }
     fn drop_at(&mut self, ty: usize, address: u8) {
         if self.layout.storage(ty).cleanup {
-            self.needed_drops[ty] = true;
+            self.demand.require_drop(ty);
             if address != DI {
                 self.a.mov(DI, address);
             }
@@ -833,7 +834,7 @@ impl<'a> Body<'a> {
                 }
             }
         }
-        self.needed[called] = true;
+        self.demand.require_function(called);
         self.a.call(self.functions[called]);
         if stack_bytes != 0 {
             self.a.release_arguments(stack_bytes);
@@ -946,7 +947,7 @@ impl<'a> Body<'a> {
             .find(|entry| entry.0 == ty)
             .map(|entry| entry.1);
         if let Some(destructor) = destructor {
-            self.needed[destructor] = true;
+            self.demand.require_function(destructor);
             self.a.call(self.functions[destructor]);
         }
         let kind = self.program.types[ty].kind.clone();
@@ -1172,7 +1173,7 @@ impl<'a> Body<'a> {
                 self.write_word(*dst, 0, A);
                 self.a.address(C, self.functions[*function]);
                 self.write_word(*dst, 1, C);
-                self.needed[*function] = true;
+                self.demand.require_function(*function);
                 self.mark(*dst);
             }
             Op::Invoke { dst, callee, args } => self.invoke(*dst, *callee, args, None)?,
@@ -1187,16 +1188,16 @@ impl<'a> Body<'a> {
                 self.a.bind(table);
                 if matches!(self.program.types[self.ty(*dst)].kind, TypeKind::Box { .. }) {
                     self.a.relative_entry(self.drops[declaration.payload]);
-                    self.needed_drops[declaration.payload] = true;
+                    self.demand.require_drop(declaration.payload);
                 } else if let Some(drop) = declaration.drop {
                     self.a.relative_entry(self.functions[drop]);
-                    self.needed[drop] = true;
+                    self.demand.require_function(drop);
                 } else {
                     self.a.bytes.extend_from_slice(&[0u8, 0u8, 0u8, 0u8]);
                 }
                 for method in &declaration.methods {
                     self.a.relative_entry(self.functions[*method]);
-                    self.needed[*method] = true;
+                    self.demand.require_function(*method);
                 }
                 self.a.bind(after);
                 self.read(*source, A);
@@ -1388,8 +1389,7 @@ fn emit_function(
     p: platform::Platform,
     selection: &Selection<'_>,
     function_index: usize,
-    needed: &mut Vec<bool>,
-    needed_drops: &mut Vec<bool>,
+    demand: &mut Demand,
     literals: &mut BTreeMap<Vec<u8>, Label>,
 ) -> Result<(), Diagnostic> {
     let program = selection.program;
@@ -1519,9 +1519,8 @@ fn emit_function(
         ownership,
         site,
         functions,
-        needed,
+        demand,
         drops,
-        needed_drops,
         literals,
         messages,
         controls: Vec::new(),
@@ -1595,11 +1594,11 @@ fn drop_child(
     a: &mut Assembler,
     layout: &Layouts,
     drops: &[Label],
-    needed_drops: &mut [bool],
+    demand: &mut Demand,
     ty: usize,
 ) {
     if layout.storage(ty).cleanup {
-        needed_drops[ty] = true;
+        demand.require_drop(ty);
         a.call(drops[ty]);
     }
 }
@@ -1608,8 +1607,7 @@ fn emit_drop(
     p: platform::Platform,
     selection: &Selection<'_>,
     ty: usize,
-    needed_drops: &mut Vec<bool>,
-    needed: &mut Vec<bool>,
+    demand: &mut Demand,
 ) -> Result<(), Diagnostic> {
     let program = selection.program;
     let layout = selection.layout;
@@ -1622,7 +1620,7 @@ fn emit_drop(
     prologue(a, p, 48, site);
     a.store(BP, -8, DI);
     if let Some((_, function)) = program.destructors.iter().find(|entry| entry.0 == ty) {
-        needed[*function] = true;
+        demand.require_function(*function);
         a.call(functions[*function]);
     }
     match &program.types[ty].kind {
@@ -1631,7 +1629,7 @@ fn emit_drop(
                 if layout.storage(field.ty).cleanup {
                     a.load(DI, BP, -8);
                     a.lea(DI, DI, layout.field_offset(ty, None, index) as i64);
-                    drop_child(a, layout, drops, needed_drops, field.ty);
+                    drop_child(a, layout, drops, demand, field.ty);
                 }
             }
         }
@@ -1648,7 +1646,7 @@ fn emit_drop(
                     if layout.storage(field.ty).cleanup {
                         a.load(DI, BP, -8);
                         a.lea(DI, DI, layout.field_offset(ty, Some(variant), index) as i64);
-                        drop_child(a, layout, drops, needed_drops, field.ty);
+                        drop_child(a, layout, drops, demand, field.ty);
                     }
                 }
                 a.jump(done);
@@ -1669,7 +1667,7 @@ fn emit_drop(
                 a.rr(0x01, R11, A, true);
                 a.call_register(R11);
             } else {
-                drop_child(a, layout, drops, needed_drops, *inner);
+                drop_child(a, layout, drops, demand, *inner);
             }
             a.load(DI, BP, -16);
             a.call(runtime.release);
@@ -1704,7 +1702,7 @@ fn emit_drop(
                 a.imul(A, C);
                 a.load(DI, BP, -16);
                 a.rr(0x01, DI, A, true);
-                drop_child(a, layout, drops, needed_drops, *inner);
+                drop_child(a, layout, drops, demand, *inner);
                 a.load(A, BP, -32);
                 a.immediate(C, 1);
                 a.rr(0x01, A, C, true);
@@ -1721,7 +1719,7 @@ fn emit_drop(
             if layout.storage(*inner).cleanup {
                 a.load(DI, BP, -8);
                 a.lea(DI, DI, layout.field_offset(ty, None, 0) as i64);
-                drop_child(a, layout, drops, needed_drops, *inner);
+                drop_child(a, layout, drops, demand, *inner);
             }
         }
         // Release: a shared guard removes one reader; an exclusive guard
@@ -2006,57 +2004,30 @@ fn prepare_program(
             ));
         }
     }
-    let listener_reuse = program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::WorldListen, .. })))
-        || grants.map_or(false, |provided| provided.iter().any(|grant| matches!(grant, ir::EntryGrant::Listener(_))));
-    let connector = program.types.iter().any(|ty| matches!(ty.kind, TypeKind::Connector));
-    let connect_deadline = program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::ConnectorConnectDeadline, .. })));
-    let unix = program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::WorldUnixConnect | IntrinsicOp::DirectoryUnixConnect
-            | IntrinsicOp::FileSendMessage | IntrinsicOp::FileReceiveMessage, .. })))
-        || grants.map_or(false, |provided| provided.iter().any(|grant| matches!(grant, ir::EntryGrant::UnixStream(_)
-            | ir::EntryGrant::UnixStreamEnvironment(_) | ir::EntryGrant::UnixStreamEnvironmentValue(_, _))));
-    let pipe = program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::WorldPipe, .. })));
-    let unix_listen = program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::WorldUnixListen, .. })));
-    let readiness = program.types.iter().any(|ty| matches!(ty.kind, TypeKind::Readiness));
-    let stop_signals = program.types.iter().any(|ty| matches!(ty.kind, TypeKind::Stop));
-    let entropy = program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::EntropyFill, .. })));
-    let wall_time = program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::ClockUnixSeconds, .. })));
-    let wall_nanoseconds = program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::ClockUnixNanoseconds, .. })));
-    let blocking_lock = program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::FileLockWait, .. })));
-    let command_environment = program.types.iter().any(|ty| matches!(ty.kind, TypeKind::Environment))
-        || match grants { Some(grants) => grants.iter().any(|grant| matches!(grant, ir::EntryGrant::DirectoryEnvironment(_) | ir::EntryGrant::ReadDirectoryEnvironment(_) | ir::EntryGrant::UnixStreamEnvironment(_))), None => false };
-    let foreign = program.types.iter().any(|ty| matches!(ty.kind, TypeKind::ForeignSession)) || program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::ForeignRun | IntrinsicOp::ForeignImage | IntrinsicOp::ForeignStart | IntrinsicOp::ForeignExchange | IntrinsicOp::ForeignFinish, .. })))
-        || grants.map_or(false, |provided| provided.iter().any(|grant| matches!(grant, ir::EntryGrant::ForeignCommand(_) | ir::EntryGrant::NullDevice)));
-    let private_file = program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::FileSetPrivate, .. })));
-    let child_stop = program.functions.iter().any(|function| function.body.iter().any(|instruction|
-        matches!(instruction.op, Op::Intrinsic { name: IntrinsicOp::ChildRequestStop, .. })));
-    let nonblocking = program.functions.iter().any(|function| {
-        function.body.iter().any(|instruction| matches!(instruction.op,
-            Op::Intrinsic { name: IntrinsicOp::FileSetNonblocking | IntrinsicOp::ListenerSetNonblocking, .. }))
-    });
-
-    let storage = program.functions.iter().any(|function| {
-        function.body.iter().any(|instruction| matches!(instruction.op,
-            Op::Intrinsic { name: IntrinsicOp::DirectoryCreateNew | IntrinsicOp::DirectoryCreatePrivate | IntrinsicOp::DirectoryOpenAppend
-                | IntrinsicOp::DirectorySync | IntrinsicOp::FileSync | IntrinsicOp::FileTruncate
-                | IntrinsicOp::FileLockExclusive | IntrinsicOp::FileLockWait
-                | IntrinsicOp::ReadDirectoryOpen | IntrinsicOp::DirectoryOpenRegular | IntrinsicOp::FileSeek | IntrinsicOp::FileModifiedNanoseconds, .. }))
-    });
-    let accept_nodelay = program.functions.iter().any(|function| {
-        function.body.iter().any(|instruction| matches!(
-            instruction.op, Op::Intrinsic { name: IntrinsicOp::ListenerAcceptNoDelay, .. }
-        ))
-    });
+    let features = census(program);
+    let mut flags = features.flags;
+    if let Some(grants) = grants {
+        for grant in grants { flags |= grant_flags(grant); }
+    }
+    let listener_reuse = flags & LISTENER != 0u64;
+    let connector = flags & CONNECTOR != 0u64;
+    let connect_deadline = flags & CONNECT_DEADLINE != 0u64;
+    let unix = flags & UNIX != 0u64;
+    let pipe = flags & PIPE != 0u64;
+    let unix_listen = flags & UNIX_LISTEN != 0u64;
+    let readiness = flags & READINESS != 0u64;
+    let stop_signals = flags & STOP != 0u64;
+    let entropy = flags & ENTROPY != 0u64;
+    let wall_time = flags & WALL != 0u64;
+    let wall_nanoseconds = flags & NANO != 0u64;
+    let blocking_lock = flags & LOCK != 0u64;
+    let command_environment = flags & ENVIRONMENT != 0u64;
+    let foreign = flags & FOREIGN != 0u64;
+    let private_file = flags & PRIVATE != 0u64;
+    let child_stop = flags & CHILD_STOP != 0u64;
+    let nonblocking = flags & NONBLOCKING != 0u64;
+    let storage = flags & STORAGE != 0u64;
+    let accept_nodelay = flags & NODELAY != 0u64;
 
     let mut a = Assembler::new();
     if profile_path.is_some() { a.enable_profile(); }
@@ -2198,17 +2169,8 @@ fn prepare_program(
     if let Some(cache) = &mut cache { cache.prefix = a.label_count(); }
     let trap_messages = messages(program);
     let mut literals = BTreeMap::new();
-    let mut needed = vec![false; program.functions.len()];
-    let mut emitted = vec![false; program.functions.len()];
+    let mut demand = Demand::direct(program, entry.function, runtime_model);
     let mut function_bytes = vec![0usize; program.functions.len()];
-    let mut needed_drops = vec![false; program.types.len()];
-    let mut emitted_drops = vec![false; program.types.len()];
-    needed[entry.function] = true;
-    if runtime_model {
-        for index in 0..needed.len() {
-            needed[index] = true;
-        }
-    }
     let platform_kind = a.region_kind(KIND_RUNTIME);
     let wide_result = matches!(program.types[selected.result].kind, TypeKind::Int { bits: 128, .. });
     let mut wide_arguments = Vec::new();
@@ -2217,8 +2179,8 @@ fn prepare_program(
     }
     platform::emit(&mut a, p, functions[entry.function], &entry, profile, grant_plan.as_ref(), wide_result, &wide_arguments);
     if foreign { foreign::emit(&mut a, p); }
-    if program.types.iter().any(|ty| matches!(ty.kind, TypeKind::Image | TypeKind::Channel | TypeKind::Worker)) { workers::emit(&mut a, p); }
-    if program.types.iter().any(|ty| matches!(ty.kind, TypeKind::Image | TypeKind::ReadRegion)) { read_region::emit(&mut a, p); }
+    if flags & WORKERS != 0u64 { workers::emit(&mut a, p); }
+    if flags & REGION != 0u64 { read_region::emit(&mut a, p); }
     if connector { network::emit_connector(&mut a, p); }
     if connect_deadline { connect_deadline::emit(&mut a, p); }
     if accept_nodelay { network::emit_accept_nodelay(&mut a, p); }
@@ -2249,48 +2211,24 @@ fn prepare_program(
             messages: &trap_messages,
             source_base: 0,
         };
-        loop {
-            let mut progress = false;
-            for index in 0..program.functions.len() {
-                if needed[index] && !emitted[index] {
-                    emitted[index] = true;
-                    progress = true;
+        while let Some(work) = demand.next() {
+            match work {
+                Work::Function(index) => {
                     let body_start = a.bytes.len();
-                    let primitive = if runtime_model {
-                        runtime.primitive(index)
-                    } else {
-                        None
-                    };
+                    let primitive = if runtime_model { runtime.primitive(index) } else { None };
                     if let Some(primitive) = primitive {
                         emit_primitive(&mut a, p, functions[index], primitive, first_site(&program.functions[index]));
                     } else if let Some(cache) = &mut cache {
                         cache::emit(
-                            &mut a, p, &selection, index,
-                            &mut needed, &mut needed_drops, &mut literals, &mut **cache,
+                            &mut a, p, &selection, index, features.image_ref_body[index],
+                            &mut demand, &mut literals, &mut **cache,
                         )?;
                     } else {
-                        emit_function(
-                            &mut a,
-                            p,
-                            &selection,
-                            index,
-                            &mut needed,
-                            &mut needed_drops,
-                            &mut literals,
-                        )?;
+                        emit_function(&mut a, p, &selection, index, &mut demand, &mut literals)?;
                     }
                     function_bytes[index] = a.bytes.len() - body_start;
                 }
-            }
-            for ty in 0..program.types.len() {
-                if needed_drops[ty] && !emitted_drops[ty] {
-                    emitted_drops[ty] = true;
-                    progress = true;
-                    emit_drop(&mut a, p, &selection, ty, &mut needed_drops, &mut needed)?;
-                }
-            }
-            if !progress {
-                break;
+                Work::Drop(ty) => emit_drop(&mut a, p, &selection, ty, &mut demand)?,
             }
         }
     }
@@ -2298,8 +2236,7 @@ fn prepare_program(
         let meaning = runtime.checked_program();
         let runtime_layout = Layouts::new(meaning)?;
         let runtime_drops = labels(&mut a, meaning.types.len());
-        let mut needed_runtime = vec![true; meaning.functions.len()];
-        let mut unused_drops = vec![false; meaning.types.len()];
+        let mut runtime_demand = Demand::fixed(meaning, Fixed::RuntimeTail);
         let runtime_messages = messages(meaning);
         let selection = Selection {
             program: meaning,
@@ -2312,6 +2249,7 @@ fn prepare_program(
         };
         let allocator = if profile.is_some() { profiling::allocator_functions(runtime) } else { Vec::new() };
         for index in 0..meaning.functions.len() {
+            runtime_demand.begin_fixed_function(index);
             let region = a.region_kind(if profile.is_some() && allocator[index] { KIND_ALLOCATOR } else { KIND_RUNTIME });
             if let Some(primitive) = runtime.primitive(index) {
                 let mut site = first_site(&meaning.functions[index]); site.file += program.sources.len().max(1);
@@ -2322,13 +2260,13 @@ fn prepare_program(
                     p,
                     &selection,
                     index,
-                    &mut needed_runtime,
-                    &mut unused_drops,
+                    &mut runtime_demand,
                     &mut literals,
                 )?;
             }
             a.region_kind(region);
         }
+        runtime_demand.finish_fixed_functions();
         image_data::emit(&mut a, meaning, &runtime_layout, runtime_functions[0], true)?;
     }
     if profile.is_some() {
@@ -2344,7 +2282,7 @@ fn prepare_program(
             }
         }
     }
-    image_data::emit(&mut a, program, &layout, functions[0], true)?;
+    if flags & IMAGE_DATA != 0u64 { image_data::emit(&mut a, program, &layout, functions[0], true)?; }
     let code_end = a.bytes.len();
     let data_offset = (code_end + 4095) & !4095;
     let mut data = Vec::new();

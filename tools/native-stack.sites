@@ -1,4 +1,4 @@
-owner src/native.vva shared 222416de56706314b29e5cbd6f5bd02e1f5491a8974250f1b3d7eb06f6be9fdc
+owner src/native.vva shared 313b61efcf5f81e2c9d40be6b2a1e0d699f84cddee6545e96d2194df32546905
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -148,7 +148,7 @@ src/native.vva call
   }
   }
   }
-  self.needed[called] = true;
+  self.demand.require_function(called);
   self.a.call(self.functions[called]);
   if stack_bytes != 0 {
   self.a.release_arguments(stack_bytes);
@@ -197,7 +197,7 @@ src/native.vva prepare_program
   read_region::emit(&muta,p)
   .bytes.push(0)
   .bytes.extend_from_slice(&data)
-owner src/native/cache.vva fragment/link 4cda48081b6be3f508f9bd97019d4692f1f8d435da5e14d15c4fc8f969a05e0a
+owner src/native/cache.vva fragment/link fee3a7c2e137b36bdb36309a8f881b0958d5556022c9e085064551624de2ea2c
 src/native/cache.vva encode
   VVACODE4
 src/native/cache.vva decode
@@ -537,6 +537,7 @@ src/native/platform.vva io
   .bind(p.file_open)
   stack_check(a,p,8,None)
   .call(p.open_beneath)
+owner src/native/preparation.vva shared 317f5cdd5afe66a7d7162915dc41e1e930be85458544a6ff78cc41fdfe0ba4ce
 owner src/native/process.vva linux ac953f2122f87a7e0d5d922429776d347c24baa75f9f30f60af2cc207f29188b
 src/native/process.vva files
   prologue(a,p,160,Span::default())
@@ -638,7 +639,7 @@ src/native/storage.vva beneath
   prologue(a,p,256,Span::default())
   .raw(&[0xfc,0xf3,0xa4])
 owner src/native/storage_plan.vva shared ce7fd06da2040779c4d03e2810b037fd71abe91a79bf5160441112298310a33f
-owner src/native/uefi.vva firmware 031d91e78e945043cb034a6977ee7748b00633eb6fb3142f9c1ea6c73ae73495
+owner src/native/uefi.vva firmware 9aaa2a091efb8643b2fad3f7270db46c92fdf28493d9fcf5203ce9350fe9c644
 src/native/uefi.vva encode
   .raw(&[0])
   .raw(user_code)
@@ -818,7 +819,7 @@ src/native/uefi/user.vva emit_entry
   .raw(&[0xcd,EXIT,0x0f,0x0b])
   .raw(&[0xf3,0x90])
   .raw(&[0xcd,TRAP,0x0f,0x0b])
-owner src/native/units.vva fragment/link a1187c920e7257e91d469afb40a6b526543183f54e63b77aebb11f2768d8db7f
+owner src/native/units.vva fragment/link cc23bf343a58bcdcbee217e4d5e459a37d6c3ab44e265d23793d9e02f9e3b824
 src/native/units.vva emit
   .raw(bytes)
 src/native/units.vva finish_input

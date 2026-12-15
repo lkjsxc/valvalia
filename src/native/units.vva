@@ -14,28 +14,6 @@ mod table_tests;
 
 pub use image_tables::ImageTables;
 const NAMESPACE: &str = "unit-native-3";
-const LISTENER: u64 = 1u64 << 0u32;
-const CONNECTOR: u64 = 1u64 << 1u32;
-const READINESS: u64 = 1u64 << 2u32;
-const STOP: u64 = 1u64 << 3u32;
-const ENTROPY: u64 = 1u64 << 4u32;
-const WALL: u64 = 1u64 << 5u32;
-const NANO: u64 = 1u64 << 6u32;
-const LOCK: u64 = 1u64 << 7u32;
-const ENVIRONMENT: u64 = 1u64 << 8u32;
-const FOREIGN: u64 = 1u64 << 9u32;
-const PRIVATE: u64 = 1u64 << 10u32;
-const CHILD_STOP: u64 = 1u64 << 11u32;
-const NONBLOCKING: u64 = 1u64 << 12u32;
-const STORAGE: u64 = 1u64 << 13u32;
-const NODELAY: u64 = 1u64 << 14u32;
-const WORKERS: u64 = 1u64 << 15u32;
-const REGION: u64 = 1u64 << 16u32;
-const CONNECT_DEADLINE: u64 = 1u64 << 17u32;
-const UNIX: u64 = 1u64 << 18u32;
-const IMAGE_DATA: u64 = 1u64 << 19u32;
-const PIPE: u64 = 1u64 << 20u32;
-const UNIX_LISTEN: u64 = 1u64 << 21u32;
 
 fn error(message: &str) -> Diagnostic { Diagnostic::new(Span::default(), "E_UNIT_LINK", message) }
 fn io(operation: &str, errno: i64) -> Diagnostic { error(&format!("{operation}: errno {errno}")) }
@@ -127,52 +105,6 @@ pub fn object_key(interface: &Interface, context: &Context<'_>, source_base: usi
     word(&mut bytes, sources.len());
     for path in sources { string(&mut bytes, path); }
     crate::sha256::hex_digest(&bytes)
-}
-fn features(program: &Program) -> u64 {
-    let mut flags = 0u64;
-    for ty in &program.types {
-        flags |= match ty.kind {
-            TypeKind::Connector => CONNECTOR,
-            TypeKind::Readiness => READINESS,
-            TypeKind::Stop => STOP,
-            TypeKind::Environment => ENVIRONMENT,
-            TypeKind::ForeignSession => FOREIGN,
-            TypeKind::Image => WORKERS | REGION,
-            TypeKind::Channel | TypeKind::Worker => WORKERS,
-            TypeKind::ReadRegion => REGION,
-            _ => 0u64,
-        };
-    }
-    for function in &program.functions {
-        for instruction in &function.body {
-            if matches!(instruction.op, Op::ImageRef { .. }) { flags |= IMAGE_DATA; }
-            if let Op::Intrinsic { name, .. } = instruction.op {
-                flags |= match name {
-                    IntrinsicOp::WorldListen => LISTENER,
-                    IntrinsicOp::WorldPipe => PIPE,
-                    IntrinsicOp::WorldUnixListen => UNIX_LISTEN,
-                    IntrinsicOp::WorldUnixConnect | IntrinsicOp::DirectoryUnixConnect | IntrinsicOp::FileSendMessage | IntrinsicOp::FileReceiveMessage => UNIX | STORAGE,
-                    IntrinsicOp::EntropyFill => ENTROPY,
-                    IntrinsicOp::ClockUnixSeconds => WALL,
-                    IntrinsicOp::ClockUnixNanoseconds => NANO,
-                    IntrinsicOp::FileLockWait => LOCK | STORAGE,
-                    IntrinsicOp::ForeignRun | IntrinsicOp::ForeignImage | IntrinsicOp::ForeignStart
-                        | IntrinsicOp::ForeignExchange | IntrinsicOp::ForeignFinish => FOREIGN,
-                    IntrinsicOp::FileSetPrivate => PRIVATE,
-                    IntrinsicOp::ChildRequestStop => CHILD_STOP,
-                    IntrinsicOp::FileSetNonblocking | IntrinsicOp::ListenerSetNonblocking => NONBLOCKING,
-                    IntrinsicOp::DirectoryCreateNew | IntrinsicOp::DirectoryCreatePrivate | IntrinsicOp::DirectoryOpenAppend
-                        | IntrinsicOp::DirectorySync | IntrinsicOp::FileSync | IntrinsicOp::FileTruncate
-                        | IntrinsicOp::FileLockExclusive | IntrinsicOp::ReadDirectoryOpen | IntrinsicOp::DirectoryOpenRegular
-                        | IntrinsicOp::FileSeek | IntrinsicOp::FileModifiedNanoseconds => STORAGE,
-                    IntrinsicOp::ListenerAcceptNoDelay => NODELAY,
-                    IntrinsicOp::ConnectorConnectDeadline => CONNECT_DEADLINE,
-                    _ => 0u64,
-                };
-            }
-        }
-    }
-    flags
 }
 struct Claim {
     name: String,
@@ -346,6 +278,16 @@ impl Object {
             symbols, references, immediates, payload: bytes, code_start, code_length })
     }
 }
+fn emit_drops(a: &mut Assembler, p: platform::Platform, selection: &Selection<'_>, demand: &mut Demand)
+    -> Result<(), Diagnostic> {
+    demand.finish_fixed_functions();
+    while let Some(work) = demand.next() {
+        let Work::Drop(ty) = work else { unreachable!() };
+        emit_drop(a, p, selection, ty, demand)?;
+    }
+    Ok(())
+}
+
 pub fn emit(unit: &CheckedUnit, context: &Context<'_>, source_base: usize) -> Result<Object, Diagnostic> {
     let runtime = context.runtime;
     let program = unit.program();
@@ -376,31 +318,22 @@ pub fn emit(unit: &CheckedUnit, context: &Context<'_>, source_base: usize) -> Re
     }
     let drops = labels(&mut a, program.types.len());
     let runtime_labels = RuntimeLabels::new(runtime, &runtime_functions);
-    let mut needed = vec![false; functions.len()];
-    let mut needed_drops = vec![false; drops.len()];
-    let mut emitted_drops = vec![false; drops.len()];
+    let mut demand = Demand::fixed(program, Fixed::Unit);
     let mut literals = BTreeMap::new();
     let mut sites = Vec::new();
     let selection = Selection { program, layout: &layout, functions: &functions, drops: &drops,
         runtime: runtime_labels, messages: &messages, source_base };
     for index in 0usize..functions.len() {
         if !unit.imported(index) {
+            demand.begin_fixed_function(index);
             let mut site = first_site(&program.functions[index]); site.file += source_base;
             if unit.exported(index) { sites.push((symbol(&unit.binding(index)), site)); }
-            emit_function(&mut a, p, &selection, index, &mut needed, &mut needed_drops, &mut literals)?;
+            emit_function(&mut a, p, &selection, index, &mut demand, &mut literals)?;
         }
     }
-    loop {
-        let mut progress = false;
-        for ty in 0usize..drops.len() {
-            if needed_drops[ty] && !emitted_drops[ty] {
-                emitted_drops[ty] = true; progress = true;
-                emit_drop(&mut a, p, &selection, ty, &mut needed_drops, &mut needed)?;
-            }
-        }
-        if !progress { break; }
-    }
-    if !functions.is_empty() { super::image_data::emit(&mut a, program, &layout, functions[0], false)?; }
+    emit_drops(&mut a, p, &selection, &mut demand)?;
+    let flags = unit_flags(census(program).flags);
+    if flags & IMAGE_DATA != 0u64 { super::image_data::emit(&mut a, program, &layout, functions[0], false)?; }
     for (bytes, label) in &literals { a.bind(*label); a.raw(bytes); }
     let mut code = a.linkable(&names)?;
     let claim = claim(unit.interface());
@@ -461,7 +394,7 @@ pub fn emit(unit: &CheckedUnit, context: &Context<'_>, source_base: usize) -> Re
     let code_length = code.bytes.len();
     Ok(Object { claim, context: context.identity.clone(),
         key: object_key(unit.interface(), context, source_base, &own_sources), source_base,
-        flags: features(program), sites: export_sites, sources: own_sources, messages: own_messages, code,
+        flags, sites: export_sites, sources: own_sources, messages: own_messages, code,
         symbols, references, immediates, payload: Vec::new(), code_start: 0usize, code_length })
 }
 
@@ -1075,15 +1008,9 @@ fn support_code(runtime: &Runtime, program: &Program, selected: usize, binding: 
         if !grant_matches(&program.types[function.locals[index].ty].kind, &grants[index], function.params) {
             return Err(error("unit entry grant does not match its checked parameter"));
         }
-        match &grants[index] {
-            ir::EntryGrant::Listener(_) => flags |= LISTENER,
-            ir::EntryGrant::DirectoryEnvironment(_) | ir::EntryGrant::ReadDirectoryEnvironment(_) => flags |= ENVIRONMENT,
-            ir::EntryGrant::UnixStreamEnvironment(_) => flags |= ENVIRONMENT | UNIX | STORAGE,
-            ir::EntryGrant::UnixStream(_) | ir::EntryGrant::UnixStreamEnvironmentValue(_, _) => flags |= UNIX | STORAGE,
-            ir::EntryGrant::ForeignCommand(_) | ir::EntryGrant::NullDevice => flags |= FOREIGN,
-            _ => {},
-        }
+        flags |= grant_flags(&grants[index]);
     }
+    flags = unit_flags(flags);
     let mut a = Assembler::at_base(base);
     let mut p = platform::Platform::new(&mut a);
     p.source_base = source_count;
@@ -1128,32 +1055,22 @@ fn support_code(runtime: &Runtime, program: &Program, selected: usize, binding: 
     let layout = Layouts::new(runtime_program)?;
     let runtime_labels = RuntimeLabels::new(runtime, &runtime_functions);
     let drops = labels(&mut a, runtime_program.types.len());
-    let mut needed = vec![true; runtime_functions.len()];
-    let mut needed_drops = vec![false; drops.len()];
-    let mut emitted_drops = vec![false; drops.len()];
+    let mut demand = Demand::fixed(runtime_program, Fixed::RuntimeSupport);
     let mut literals = BTreeMap::new();
     let runtime_messages = super::messages(runtime_program);
     {
     let selection = Selection { program: runtime_program, layout: &layout, functions: &runtime_functions,
         drops: &drops, runtime: runtime_labels, messages: &runtime_messages, source_base: source_count };
     for index in 0usize..runtime_functions.len() {
+        demand.begin_fixed_function(index);
         if let Some(primitive) = runtime.primitive(index) {
             let mut site = first_site(&runtime_program.functions[index]); site.file += source_count;
             emit_primitive(&mut a, p, runtime_functions[index], primitive, site);
         } else {
-            emit_function(&mut a, p, &selection, index, &mut needed, &mut needed_drops, &mut literals)?;
+            emit_function(&mut a, p, &selection, index, &mut demand, &mut literals)?;
         }
     }
-    loop {
-        let mut progress = false;
-        for ty in 0usize..drops.len() {
-            if needed_drops[ty] && !emitted_drops[ty] {
-                emitted_drops[ty] = true; progress = true;
-                emit_drop(&mut a, p, &selection, ty, &mut needed_drops, &mut needed)?;
-            }
-        }
-        if !progress { break; }
-    }
+    emit_drops(&mut a, p, &selection, &mut demand)?;
     }
     let code_end = base.checked_add(a.bytes.len()).ok_or_else(|| error("unit runtime extent overflow"))?;
     let data_offset = code_end.checked_add(4095usize).ok_or_else(|| error("unit data alignment overflow"))? & !4095usize;

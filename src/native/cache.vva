@@ -219,15 +219,14 @@ pub(super) fn emit(
     p: platform::Platform,
     selection: &Selection<'_>,
     index: usize,
-    needed: &mut Vec<bool>,
-    needed_drops: &mut Vec<bool>,
+    image_ref: bool,
+    demand: &mut Demand,
     literals: &mut BTreeMap<Vec<u8>, Label>,
     cache: &mut Context<'_>,
 ) -> Result<(), Diagnostic> {
     // Named image data is bound once after code emission, beyond this fragment.
-    if selection.program.functions[index].body.iter()
-        .any(|instruction| matches!(instruction.op, Op::ImageRef { .. })) {
-        return super::emit_function(a, p, selection, index, needed, needed_drops, literals);
+    if image_ref {
+        return super::emit_function(a, p, selection, index, demand, literals);
     }
     let key = cache.keys.function(index);
     if let Some(payload) = cache.records.get(cache.namespace, key) {
@@ -238,14 +237,14 @@ pub(super) fn emit(
                 for reference in &fragment.references {
                     if !selection.functions.is_empty() {
                         let start = selection.functions[0];
-                        if reference.label >= start && reference.label - start < needed.len() {
-                            needed[reference.label - start] = true;
+                        if reference.label >= start && reference.label - start < selection.functions.len() {
+                            demand.require_function(reference.label - start);
                         }
                     }
                     if !selection.drops.is_empty() {
                         let start = selection.drops[0];
-                        if reference.label >= start && reference.label - start < needed_drops.len() {
-                            needed_drops[reference.label - start] = true;
+                        if reference.label >= start && reference.label - start < selection.drops.len() {
+                            demand.require_drop(reference.label - start);
                         }
                     }
                 }
@@ -254,7 +253,7 @@ pub(super) fn emit(
         }
     }
     let checkpoint = a.checkpoint();
-    super::emit_function(a, p, selection, index, needed, needed_drops, literals)?;
+    super::emit_function(a, p, selection, index, demand, literals)?;
     let mut symbols: BTreeMap<Label, Vec<u8>> = BTreeMap::new();
     for instruction in &selection.program.functions[index].body {
         if let Op::Text { bytes, .. } = &instruction.op {

@@ -6,6 +6,7 @@ mod memory;
 pub(crate) mod user;
 
 use super::{Assembler, Diagnostic, Layouts, Op, RuntimeLabels, Selection, Span, TypeKind};
+use super::preparation::{Demand, Fixed};
 use super::{emit_function, first_site, labels, messages, platform};
 use crate::check::CheckedProgram;
 use crate::ir::{Function, IntrinsicOp, Place, Program};
@@ -225,11 +226,14 @@ impl Admitted<'_> {
         let mut leaf_text = 0usize;
         let mut veneer_text = 0usize;
         let mut section_padding = 0usize;
-        let mut needed = self.reachable.clone();
-        let mut needed_drops = vec![false; program.types.len()];
+        let mut demand = Demand::fixed(program, Fixed::Firmware);
+        for index in 0..self.reachable.len() {
+            if self.reachable[index] { demand.require_function(index); }
+        }
         let mut literals = BTreeMap::new();
         for index in 0..program.functions.len() {
             if self.reachable[index] {
+                demand.begin_fixed_function(index);
                 if let Some(leaf) = self.machine.as_ref().and_then(|abi| abi.leaves[index]) {
                     let start = a.bytes.len();
                     let site = first_site(&program.functions[index]);
@@ -243,10 +247,11 @@ impl Admitted<'_> {
                     leaf_text += a.bytes.len() - start - veneers;
                     continue;
                 }
-                emit_function(&mut a, p, &selection, index, &mut needed, &mut needed_drops, &mut literals)?;
+                emit_function(&mut a, p, &selection, index, &mut demand, &mut literals)?;
             }
         }
 
+        demand.finish_fixed_functions();
         let platform_text = entry_text + trap_text + leaf_text + veneer_text;
         let checked_text = a.bytes.len() - platform_text;
         let bytes = if child {
