@@ -63,6 +63,27 @@ must also be the target of the drop action, even through a different alias.
 In [direct.vvair](../tests/fixtures/authority_ceiling/direct.vvair),
 `Fixture.direct_path` follows the call at `@18` through the drop at `@8` to
 t7 File and proves that the caller's effective host row includes `file_close`.
+
+The [whole-local pair](WholeLocalDrop.lean) removes the provider's ceiling.
+At ordinal 0 of `provider::release`, [drop](fixtures/direct-inferred.vvair)
+and [drop-if](fixtures/direct-inferred-if.vvair) both select local 0.
+`WholeLocal.roots` fixes the complete inventory and requires empty aggregate
+claims. For either file, `WholeLocal.caller_effect` follows ordinal 0 of
+`app::close` through that provider to the t7 File cleanup. Each site has
+one reference, which may be an alias. The closed trace forces `file_close`
+into both assigned host rows. The caller's ceiling limits both to that
+single operation. Additional non-host metadata can still propagate.
+
+Check the charge before applying the caller's ceiling. In
+`WholeLocal.charges`, erasing the caller's assigned row preserves its
+effective summary but breaks effect closure. For each text and its
+re-emission, the runner checks the complete `authority` report. The
+checked closure digests differ between opcodes. Each report attributes
+`file_close` to structural cleanup in `provider::release`.
+With an empty caller ceiling, the stored checker reports
+`app::close -> provider::release -> file_close` at `17:2`. Restoring the
+provider's ceiling adds `(declared ceiling)` to that step for both opcodes.
+
 In [field-drop.vvair](fixtures/field-drop.vvair), `Fixture.field_drop`
 identifies the same File node through field 1 and the whole record's
 second cleanup edge. Both fields 0 and 1 are File. `Fixture.field_claims`

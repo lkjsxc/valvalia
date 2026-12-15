@@ -17,6 +17,7 @@ trap 'exit 1' HUP INT TERM
 cd "$out"
 mkdir src deps
 cp "$here/../tests/fixtures/authority_ceiling/direct.vvair" .
+cp "$here/fixtures/direct-inferred.vvair" "$here/fixtures/direct-inferred-if.vvair" .
 cp "$here/fixtures/field-drop.vvair" "$here/fixtures/optional-ceilings.vvair" .
 cp "$here/fixtures/two-level.vvair" "$here/fixtures/grid-same.vvair" "$here/fixtures/grid-mixed.vvair" .
 packet_file=language__check__tests__payload_moves_and_field_writes_preserve_the_enclosing_enum_tag_0002.vvair
@@ -29,6 +30,8 @@ chmod 700 velvalia
 sha256sum -c <<'PIN'
 577394606fc9cbf2766b54e943fb42c6838f6f58654cb77d6c55da4776d57fef  velvalia
 f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838  direct.vvair
+eb11257a760047b1e1412d217c4c05b3b33029ee1af3e575b63ac03f6f90b417  direct-inferred.vvair
+91ab2a337d84cfc979f42e3c7e83ff2aaef88c15d3d6c9ad2f320b246246ad83  direct-inferred-if.vvair
 0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15  field-drop.vvair
 a44c131efde7b4aba2c7e67d67f2a35fd23d05c032e00e7f51428bb2886a9d30  optional-ceilings.vvair
 c93b9a40243387838c8797d50f8a098365181bbd63aee61e79c97737a3b02971  two-level.vvair
@@ -41,7 +44,14 @@ b4de5245987cecf1025864dd4be635c01cc171351854dd9892e9a5731944668d  array-second.v
 33ef85a9927178b7bc81b9345b83eba8b169ee01e7381e13eaeb02da15adc186  array-empty.vvair
 de5ad557e3cf87974494d36595b4b535ec0bd90f53181665447bb921bd665af0  array-first-if.vvair
 PIN
-./velvalia ir direct.vvair --no-store -o reemitted.vvair
+direct_roundtrip() {
+    ./velvalia ir "$1.vvair" --no-store -o "$2.vvair"
+    sed -e 's/ file_close$/ "file_close"/' -e 's/^@\([0-9]*\) /@\1:1 /' "$1.vvair" >canonical
+    cmp canonical "$2.vvair"
+}
+direct_roundtrip direct reemitted
+direct_roundtrip direct-inferred inferred-roundtrip
+direct_roundtrip direct-inferred-if inferred-if-roundtrip
 for name in field-drop two-level grid-same grid-mixed \
     array-first array-second array-empty array-first-if; do
     ./velvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
@@ -64,10 +74,10 @@ packet_roundtrip packet-twin
 ./velvalia ir optional-ceilings.vvair --no-store -o optional-roundtrip.vvair
 sed 's/"file_read" file_close file_read$/"file_close" "file_read"/' optional-ceilings.vvair >sorted
 cmp sorted optional-roundtrip.vvair
-sed -e 's/ file_close$/ "file_close"/' -e 's/^@\([0-9]*\) /@\1:1 /' direct.vvair >canonical
-cmp canonical reemitted.vvair
 sha256sum -c <<'PIN'
 f23863ce4b650bad3fc5410c90ccd662bcbce64a8f8c9da267eb4714889ea7a9  reemitted.vvair
+abcf60f44cdb274585923a5e5af9d73b173d02038e3162e287b257601c279b03  inferred-roundtrip.vvair
+d25b3c904ce224b7b3695e801d9ddc146fca0763598b38d6e984fa2e03d39942  inferred-if-roundtrip.vvair
 PIN
 
 # The only changes are the local types of the caller and callee parameters.
@@ -97,6 +107,8 @@ quote_artifact() {
     echo 'import UnitEffects'
     echo 'namespace Vva.UnitEffects.Coverage'
     quote_artifact direct direct.vvair direct.vvair
+    quote_artifact inferred direct-inferred.vvair direct.vvair
+    quote_artifact inferredIf direct-inferred-if.vvair direct.vvair
     quote_artifact field field-drop.vvair field-drop.vvair
     quote_artifact twoLevel two-level.vvair two-level.vvair
     quote_artifact grid grid-same.vvair grid-same.vvair
@@ -140,12 +152,13 @@ src/CleanupControls.lean ScopedDeclarations
 src/ConstructionControls.lean ScopedDeclarations
 src/PublicationControls.lean ScopedDeclarations
 src/DeclaredCeilings.lean ScopedDeclarations
+src/WholeLocalDrop.lean ScopedDrop
 MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
     TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage InstructionSites \
     CleanupInventory PinnedInventory ReaderFraming ScopedDeclarations ScopedDrop \
     ScopedDropControls OrderedDropControls VariantDropControls ArrayDropControls SiteControls \
-    CleanupControls ConstructionControls PublicationControls DeclaredCeilings
+    CleanupControls ConstructionControls PublicationControls DeclaredCeilings WholeLocalDrop
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
 done
@@ -335,6 +348,14 @@ Vva.UnitEffects.Scoped.Arrays.conditional_measurement
 Vva.UnitEffects.Scoped.Arrays.conditional_binding
 Vva.UnitEffects.Scoped.Arrays.mode_pair
 Vva.UnitEffects.Scoped.Arrays.mode_positions
+Vva.UnitEffects.Scoped.WholeLocal.pair
+Vva.UnitEffects.Scoped.WholeLocal.measurements
+Vva.UnitEffects.Scoped.WholeLocal.originals
+Vva.UnitEffects.Scoped.WholeLocal.roots
+Vva.UnitEffects.Scoped.WholeLocal.caller_effect
+Vva.UnitEffects.Scoped.WholeLocal.mode_change
+Vva.UnitEffects.Scoped.WholeLocal.charges
+Vva.UnitEffects.Scoped.WholeLocal.aliases
 RESULTS
 sh "$here/check-axioms.sh" imports names audit
 cat audit.log
@@ -350,11 +371,14 @@ import ReaderFraming
 import OrderedDropControls
 import VariantDropControls
 import ArrayDropControls
+import WholeLocalDrop
 open Vva.UnitEffects.Framing
 open Vva.UnitEffects.Scoped.Ordered
 open Vva.UnitEffects.Scoped.Variants
 open Vva.UnitEffects.Scoped.Arrays
 def main : IO Unit := do
+  for (name, mode) in [("direct-inferred", false), ("direct-inferred-if", true)] do
+    IO.FS.writeFile (name ++ ".original") (render (Vva.UnitEffects.Scoped.WholeLocal.layout mode).rows)
   IO.FS.writeFile "optional.original" (render optional.rows)
   IO.FS.writeFile "packet.original" (render packet.rows)
   IO.FS.writeFile "packet-twin.original" (render twin.rows)
@@ -541,3 +565,46 @@ sed 's/^@12:1 drop-if 0 field 0$/@12:1 drop 0 field 0/' \
 cmp conditional-repeat-if.vvair repeat-roundtrip.vvair
 refusal conditional repeat 12 'E_MOVE cannot drop slots[0]: slots[0] was moved or already dropped'
 echo 'drop modes: matched the one-opcode pair, one checked repeat and six exact refusals'
+
+# The checked closure changes with the opcode. Each report must survive
+# re-emission and name the provider as the structural source of file_close.
+cat >authority-body <<'REPORT'
+entry app::close
+declared authority:
+  owned: File Unix stream (--grant owned=unix:/PATH|unix:env:NAME)
+reachable operations (conservative checked-IR branches and owned cleanup):
+  provider::release:
+    file_close [structural cleanup]
+reachable functions (2; each listed once):
+  app::close
+  provider::release
+REPORT
+
+# With an empty caller ceiling the diagnostic distinguishes inference at
+# the provider from using its original declared ceiling. Check both modes.
+sed 's/^@8 drop 0$/@8 drop-if 0/' direct.vvair >direct-if.vvair
+./velvalia check direct-if.vvair --no-store
+direct_roundtrip direct-if declared-if-roundtrip
+for suffix in '' -if; do
+    declared=direct$suffix
+    inferred=direct-inferred$suffix
+    cmp "$inferred.original" "$inferred.vvair"
+    sed '/^authority @0\/7:3 file_close$/d' "$declared.vvair" | cmp - "$inferred.vvair"
+    case $suffix in
+        '')  closure=1dac784ec343a7190ebcf6ad79a7fdd83d8c2ea4d90b19b93dcdc43ebd9ebf40 ;;
+        -if) closure=9bea7e2a5c8c2118a9ff54eb7b37abecc7c2448ccbf2ec1e5c15c0a9aac6fb68 ;;
+    esac
+    cp authority-body expected
+    printf 'checked-closure-sha256 %s\n' "$closure" >>expected
+    for name in "$inferred" "inferred$suffix-roundtrip"; do
+        ./velvalia authority "$name.vvair" --no-store --entry app::close >actual 2>&1
+        cmp expected actual
+    done
+    for name in "$declared" "$inferred"; do
+        sed 's/^authority @0\/17:2 file_close$/authority @0\/17:2/' "$name.vvair" >"$name-empty.vvair"
+    done
+    reason='E_AUTHORITY function app::close exceeds declared authority: file_close; call path: app::close -> provider::release'
+    refusal "$inferred" empty 17 "$reason -> file_close" 2
+    refusal "$declared" empty 17 "$reason (declared ceiling) -> file_close" 2
+done
+echo 'whole-local drops: matched both inferred files, four authority reports and four exact caller refusals'
