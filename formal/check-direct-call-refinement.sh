@@ -296,6 +296,7 @@ Vva.UnitEffects.Scoped.Variants.twin_retag
 Vva.UnitEffects.Scoped.Variants.packet_binding
 Vva.UnitEffects.Scoped.Variants.twin_binding
 Vva.UnitEffects.Scoped.Variants.positions
+Vva.UnitEffects.Scoped.Variants.twin_offset
 Vva.UnitEffects.Scoped.Variants.payloads
 Vva.UnitEffects.Scoped.Variants.aliases
 Vva.UnitEffects.Scoped.Variants.framing

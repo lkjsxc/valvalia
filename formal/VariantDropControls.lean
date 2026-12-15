@@ -271,6 +271,28 @@ theorem positions :
     Pinned.check p packetText (inventory p 0 1) changed rekey (rows p) = none := by
   decide +kernel
 
+-- Data ends before field 2. Only End field 0 owns flat edge 2.
+-- Compare candidates in isolation before the fixed scan rejects both.
+theorem twin_offset :
+    let p := twinPin
+    let g := graph p both 7
+    let lines := linesOf twinText
+    let dataClaims := claims p 0 2 7
+    let endClaims := claims p 1 0 7
+    let dataInv := inventory p 0 2
+    let endInv := inventory p 1 0
+    FieldDrop.offset both 0 2 = 2 ∧ FieldDrop.offset both 1 0 = 2 ∧
+    both.flatten[2]? = some 7 ∧
+    (g.node (Cleanup.key p 8)).bind (fun n => n.edges[2]?) = some (.cleanup, Cleanup.key p 7) ∧
+    selected twin 0 2 = none ∧ selected twin 1 0 = some 7 ∧
+    compareSites lines dataClaims g dataInv = false ∧
+    compareSites lines endClaims g endInv = true ∧
+    gate p lines dataInv (fun _ => true) = none ∧
+    gate p lines endInv (fun _ => true) = none ∧
+    Pinned.check p twinText dataInv dataClaims g (rows p) = none ∧
+    Pinned.check p twinText endInv endClaims g (rows p) = none := by
+  decide +kernel
+
 -- An extra empty tag has no flat edges. Deleting a repeated field can
 -- preserve the edge set. Reordering or relocating fields fails as well.
 theorem payloads :
