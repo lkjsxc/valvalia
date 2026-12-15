@@ -12,6 +12,7 @@ while (($#)); do
 done
 work=$(mktemp -d "$PWD/target/programs-read-roots.XXXXXX")
 child=
+stage=setup engine=none
 cleanup() {
     local code=$?
     trap - EXIT HUP INT TERM
@@ -21,6 +22,8 @@ cleanup() {
         wait "$child" 2>/dev/null || true
     fi
     if ((code)); then
+        # Diagnostic only: name the stage and engine that failed (no paths, environment or file contents).
+        printf 'read-roots-test: failed stage=%s engine=%s exit=%s\n' "${stage:-setup}" "${engine:-none}" "$code" >&2
         for log in "$work/build.err" "$work/output" "$work/error"; do [[ ! -f "$log" ]] || cat "$log" >&2; done
     fi
     rm -rf -- "$work"
@@ -35,14 +38,18 @@ before=$(cat /proc/loadavg)
 export RO_ROOT="$work/root"
 read_grants=(--grant root=env:RO_ROOT --grant input --grant output)
 write_grants=(--grant root=env:RO_ROOT --grant output)
+stage=read-root-build engine=none
 "$compiler" build tests/fixtures/authority/read_root.vva --library-dir library --no-store "${read_grants[@]}" -o "$work/read" 2>"$work/build.err"
+stage=file-seek-build
 "$compiler" build tests/fixtures/authority/file_seek.vva --library-dir library --no-store "${write_grants[@]}" -o "$work/seek" 2>>"$work/build.err"
+stage=authority
 "$compiler" authority tests/fixtures/authority/read_root.vva --library-dir library >"$work/authority"
 grep -q 'root: ReadDirectory' "$work/authority"
 if grep -Eq '(^| )file_(write|set_private|executable|truncate|lock)' "$work/authority"; then
     printf 'read-root authority contains mutation\n' >&2; exit 1
 fi
 for engine in standalone native interpreter; do
+    stage=read-root-engines
     mkdir -p "$work/root/sub"
     printf 'outside\n' >"$work/outside.txt"
     printf 'before\n' >"$work/root/snapshot"
@@ -81,6 +88,7 @@ for engine in standalone native interpreter; do
     cmp "$work/expected" "$work/output"
     test ! -s "$work/error"
     rm -f "$work/control"
+    stage=file-seek-engines
     printf 'protected\n' >"$work/root/protected"
     ln -s protected "$work/root/link"
     if [[ "$engine" = standalone ]]; then
@@ -95,6 +103,7 @@ for engine in standalone native interpreter; do
     rm -rf -- "$work/root"
 done
 # A root grant refuses synthetic symlinks at both final and intermediate components.
+stage=in-root-link-refusal engine=none
 mkdir -p "$work/root/sub"
 ln -s root "$work/link"
 printf 'pub fn main(_root: ReadDirectory, _errors: Stderr) {}\n' >"$work/acquire.vva"
@@ -111,6 +120,7 @@ for path in "$work/link" "$work/link/sub"; do
     done
 done
 # A program directory resolves a relative read-root grant from its own directory.
+stage=relative-read-root engine=none
 mkdir -p "$work/relative/data"
 printf 'relative\n' >"$work/relative/data/body"
 cat >"$work/relative/main.vva" <<'SOURCE'
@@ -126,6 +136,7 @@ pub const CASES: &[&str] = &[];
 MANIFEST
 "$compiler" build "$work/relative" --library-dir library --no-store -o "$work/relative-run" 2>"$work/build.err"
 "$work/relative-run"
+stage=enosys-fallback engine=none
 if ((confinement)); then
 cc -std=c11 -O2 -Wall -Wextra -Werror tools/openat2-unavailable.c -o "$work/no-openat2"
 export RO_OUTSIDE="$work/outside/value"
@@ -175,6 +186,7 @@ done
 fi
 # Lexical forms: openat2 admits in-root `..`, doubled and trailing separators;
 # the fallback refuses them (EXDEV for `..`, EINVAL for empty components).
+stage=lexical-routes engine=none
 mkdir -p "$work/lexical/sub"
 printf 'value\n' >"$work/lexical/value"
 printf 'value\n' >"$work/lexical/sub/value"
@@ -193,6 +205,7 @@ for engine in standalone native interpreter; do
     fi
 done
 # World.open_executable follows host links like World.directory; a root never does.
+stage=open-executable engine=none
 mkdir -p "$work/tools"
 cp "$(readlink -f /bin/sh)" "$work/tools/real"
 ln -s real "$work/tools/link"
@@ -228,6 +241,7 @@ if "$compiler" check "$work/receiver.vva" --library-dir library --no-store >"$wo
 fi
 # Checked IR refuses a world_open_executable call with the wrong receiver,
 # path, result slot or arity, independent of the source front end.
+stage=open-executable-checked-ir engine=none
 "$compiler" ir tests/fixtures/authority/open_executable.vva --library-dir library --no-store -o "$work/open-executable.vvair" 2>"$work/build.err"
 "$compiler" check "$work/open-executable.vvair" --no-library --no-store >"$work/output" 2>"$work/error"
 call='intrinsic \([0-9]*\) "world_open_executable" \([0-9]*\) \([0-9]*\)$'
@@ -254,6 +268,7 @@ for kind in shared directory; do
     grep -q 'E_TYPE invalid intrinsic or signature' "$work/error"
 done
 # Effect admission in checked IR: a declared ceiling without the effect refuses.
+stage=checked-ir-ceiling engine=none
 "$compiler" ir "$work/ceiling.vva" --library-dir library --no-store -o "$work/ceiling.vvair" 2>"$work/build.err"
 "$compiler" check "$work/ceiling.vvair" --no-library --no-store >"$work/output" 2>"$work/error"
 perl "$mutants" "$work/ceiling.vvair" "$work/mutant.vvair" effect
