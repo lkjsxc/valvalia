@@ -747,9 +747,11 @@ A shared `borrow` or `slice-borrow` copies each shared reference it
 dereferences, as reading that reference into a local first would. The result
 takes the copied loan's sources, parents and permissions. It keeps that loan's
 whole footprint while it lives. It does not depend on the reference's holder
-or on any holder read before it, so those may end or be written. An exclusive
-reference or a guard on the path is not copied and keeps its link. The
-independent interpreter applies the same rule to the loans it tracks.
+or on any holder read before it, so those may end or be written. Where that
+holder is one of several places, the result keeps the footprint of the
+reference stored in each. An exclusive reference or a guard on the path is
+not copied and keeps its link. The independent interpreter applies the same
+rule to the loans it tracks.
 See the `origin_` [ancestry cases](../tests/conformance/loan_ancestry/);
 `tools/origin-rule-test.sh` checks their exact diagnostics.
 Provenance tracks each reference leaf, its possible source bounds and its storage
