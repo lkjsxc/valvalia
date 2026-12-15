@@ -8,8 +8,8 @@ fixture convention, independent of which drops the graph claims. Unknown
 rows cannot qualify for the scalar-only case or pass the full comparison.
 
 The checked text fixes type order. The graph can reorder nodes and use
-aliases for references. Preserve field order, payload boundaries and
-multiplicity after resolution. Require empty destructor lists throughout.
+aliases for references. Preserve field order, payload boundaries, array
+extents and multiplicity after resolution. Require empty destructor lists.
 -/
 namespace Vva.UnitEffects.Cleanup
 open Coverage

@@ -14,8 +14,8 @@ File I/O, hashing, quotation, authentication and the correspondence of these
 readers to the full IR grammar remain external premises.
 Coverage starts at the blocks returned by readBodies. The bounded grammar
 admits unit, return, one-argument direct calls and drops of whole locals or
-ordered projections through records and enum payloads. Silent operations in
-the packet fixtures retain their operands. Other rows fail.
+ordered projections through records, fixed arrays and enum payloads.
+Silent operations in the packet fixtures retain their operands. Other rows fail.
 There is no claim of whole-graph correspondence or execution.
 -/
 namespace Vva.UnitEffects.Coverage
@@ -134,10 +134,17 @@ abbrev Instruction := String × Op
 
 private def number (s : String) := Input.decimal s.toList
 
+-- The stored x86-64 reader uses usize for array operands and field indices.
+-- Keep the decimal spelling of the measured files and refuse overflow.
+private def indexOrExtent (s : String) : Option Nat := do
+  let n ← number s
+  guard (n < 2^64)
+  return n
+
 -- Consume the entire suffix. A malformed step is never an empty path.
 private def projectionPath : List String → Option (List FieldDrop.Step)
   | [] => some []
-  | "field" :: j :: rest => do return .field (← number j) :: (← projectionPath rest)
+  | "field" :: j :: rest => do return .field (← indexOrExtent j) :: (← projectionPath rest)
   | "variant" :: tag :: j :: rest => do
     return .variant (← number tag) (← number j) :: (← projectionPath rest)
   | _ => none
@@ -275,6 +282,7 @@ private def fieldTypes : List String → Option (List Nat)
   | _ => none
 
 private def aggregate : List String → Option FieldDrop.Ty
+  | ["array", k, len] => do return .array (← indexOrExtent k) (← indexOrExtent len)
   | ["box", i] => (number i).map .box
   | ["ref", "mut", i] => (number i).map .ref
   | ["read_file"] => some (.leaf .readFile)
@@ -304,7 +312,7 @@ def cleanupType (row : String) : Option FieldDrop.Ty := do
 
 /-- The L1 drop action retains only a cleanup reference. Recover the
 selected type slot from the checked local and, for a projected place, the
-ordered record fields or variant payloads. The drop proof also checks
+record fields, bounded array slots or variant payloads. The drop proof also checks
 the shape and the complete operand. -/
 def dropIndex (types : List String) (locals : List Nat) (root : Nat)
     (path : List FieldDrop.Step) : Option Nat := do

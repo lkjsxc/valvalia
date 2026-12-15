@@ -3,12 +3,12 @@ import UnitEffectsCheck
 import TypedDropRefinement
 
 /-!
-Each function drops whole locals or follows an ordered path through records
-and enum payloads. An independent decoder supplies the artifact's scope,
-ordered local tables by owner, type and payload order, and every Drop/DropIf
-in body order, numbered from zero among *all* instructions. Include dormant
-sites. Reject destructors, other places and unsupported field types. The
-graph covers that same domain.
+Each function drops whole locals or follows an ordered path through records,
+literal array slots and enum payloads. An independent decoder supplies the
+artifact's scope, ordered local tables by owner, type and payload order, and
+every Drop/DropIf in body order, numbered from zero among *all* instructions.
+Include dormant sites. Reject destructors, other places and unsupported
+field types. The graph covers that same domain.
 
 L1 retains a cleanup reference but erases the place. An untrusted claim must
 therefore retain the operand before erasure. Compare it to the decoded operand
@@ -30,6 +30,7 @@ def Leaf.shape : Leaf → Shape
 inductive Ty where
   | leaf (kind : Leaf)
   | record (fields : List Nat)
+  | array (element extent : Nat)
   | enumeration (variants : List (List Nat))
   | box (element : Nat)
   | ref (referent : Nat)
@@ -71,6 +72,8 @@ def Matches (key : Nat → Id) (g : Graph) (t : Ty) (body : Body) : Prop :=
   | .leaf p => body = .cleanup [] p.shape
   | .record fs => ∃ refs, body = .cleanup [] (.struct refs) ∧
       refs.map g.resolve = fs.map (some ∘ key)
+  | .array k len => ∃ ref, body = .cleanup [] (.array len ref) ∧
+      g.resolve ref = some (key k)
   | .enumeration vs => ∃ refs, body = .cleanup [] (.enumeration refs) ∧
       refs.map (List.map g.resolve) = vs.map (List.map (some ∘ key))
   | .box k => ∃ ref, body = .cleanup [] (.box ref) ∧ g.resolve ref = some (key k)
@@ -82,6 +85,8 @@ def fits (key : Nat → Id) (g : Graph) : Ty → Body → Bool
   | .leaf .readFile, .cleanup [] (.resource .readFile) => true
   | .record fs, .cleanup [] (.struct refs) =>
     decide (refs.map g.resolve = fs.map (some ∘ key))
+  | .array k len, .cleanup [] (.array count ref) =>
+    decide (len = count ∧ g.resolve ref = some (key k))
   | .enumeration vs, .cleanup [] (.enumeration refs) =>
     decide (refs.map (List.map g.resolve) = vs.map (List.map (some ∘ key)))
   | .box k, .cleanup [] (.box ref)
@@ -95,7 +100,31 @@ theorem fits_sound {key : Nat → Id} {g : Graph} {t : Ty} {body : Body} (h : fi
   · rfl
   · rfl
   · rfl
+  · exact ⟨_, rfl, of_decide_eq_true h⟩
+  · obtain ⟨rfl, resolved⟩ := of_decide_eq_true h
+    exact ⟨_, rfl, resolved⟩
   all_goals first | exact ⟨_, rfl, of_decide_eq_true h⟩ | contradiction
+
+/-- The reference exists at every extent. A positive extent has one
+owning edge in L1, shared by every legal literal slot. -/
+theorem Matches.array {key : Nat → Id} {g : Graph} {parent : Node} {k len : Nat}
+    (h : Matches key g (.array k len) parent.body) :
+    ∃ ref, parent.body = .cleanup [] (.array len ref) ∧ g.resolve ref = some (key k) ∧
+      parent.references = [(.cleanup, ref)] ∧
+      parent.edges = (if len = 0 then [] else [(.cleanup, ref)]) := by
+  obtain ⟨ref, body, resolved⟩ := h
+  refine ⟨ref, body, resolved, ?_⟩
+  rw [Node.references, Node.edges, body]
+  cases len <;> exact ⟨rfl, rfl⟩
+
+/-- An in-bounds projection rules out the zero-edge case. -/
+theorem Matches.array_slot {key : Nat → Id} {g : Graph} {parent : Node} {k len j : Nat}
+    (h : Matches key g (.array k len) parent.body) (inside : j < len) :
+    ∃ ref, parent.body = .cleanup [] (.array len ref) ∧
+      parent.edges = [(.cleanup, ref)] ∧ g.resolve ref = some (key k) := by
+  obtain ⟨ref, shape, resolved, _, edges⟩ := h.array (parent := parent)
+  rw [if_neg (Nat.ne_of_gt (Nat.zero_lt_of_lt inside))] at edges
+  exact ⟨ref, shape, edges, resolved⟩
 
 /-- Index into the actual edge list before resolving the selected alias.
 The empty destructor list makes the field and edge ordinals coincide. -/
@@ -172,11 +201,12 @@ theorem Decoded.read_sound {d : Decoded} {g : Graph} {i : Nat} {t : Ty}
     · contradiction
   · contradiction
 
--- The reference must resolve, but it contributes no owning edge.
+-- A reference and a zero-length array still require a resolved type.
 def Ty.children : Ty → List Nat
   | .record fs => fs
   | .enumeration vs => vs.flatten
-  | .box k => [k]
+  | .array _ 0 => []
+  | .array k _ | .box k => [k]
   | .leaf _ | .ref _ => []
 
 /-- Check every immediate owning child, including siblings never projected. -/
@@ -188,17 +218,46 @@ instance (d : Decoded) (g : Graph) (parent : Node) (t : Ty) :
   unfold Aggregate
   infer_instance
 
+/-- The wire operand is `field j` for both kinds of parent. Select from
+the decoded type without expanding an array into a list of copies. -/
+def Ty.field? (t : Ty) (j : Nat) : Option Nat :=
+  match t with
+  | .record fs => fs[j]?
+  | .array k len => if j < len then some k else none
+  | _ => none
+
+theorem Ty.field_cases {t : Ty} {j k : Nat} (h : t.field? j = some k) :
+    (∃ fs, t = .record fs ∧ fs[j]? = some k) ∨
+    (∃ len, t = .array k len ∧ j < len) := by
+  unfold Ty.field? at h
+  split at h
+  · exact .inl ⟨_, rfl, h⟩
+  · split at h
+    · cases Option.some.inj h
+      exact .inr ⟨_, rfl, by assumption⟩
+    · contradiction
+  · contradiction
+
 /-- Both the measured rows and the typed inventory follow the path from
 the local outwards. Even an empty suffix requires a real type slot. -/
 def select (read : Nat → Option Ty) (i : Nat) : List Step → Option Nat
   | [] => (read i).map fun _ => i
   | .field j :: rest => do
-    let .record fs ← read i | none
-    select read (← fs[j]?) rest
+    let ty ← read i
+    select read (← ty.field? j) rest
   | .variant tag j :: rest => do
     let .enumeration vs ← read i | none
     let fs ← vs[tag]?
     select read (← fs[j]?) rest
+
+/-- Out-of-range literals stop before the suffix, including every literal
+at length zero. An in-range slot continues at the measured element type. -/
+theorem select_array {read : Nat → Option Ty} {i j k len : Nat} {rest : List Step}
+    (row : read i = some (.array k len)) :
+    select read i (.field j :: rest) = (if j < len then select read k rest else none) := by
+  rw [select, row]
+  change (if j < len then some k else none).bind (fun next => select read next rest) = _
+  split <;> rfl
 
 def Exact (d : Decoded) (cs : List Claim) (g : Graph) :=
   (d.drops.map Drop.position).Nodup ∧ cs.map Claim.drop = d.drops ∧
@@ -275,36 +334,46 @@ theorem Exact.whole (h : Exact d cs g) (member : s ∈ d.drops) (whole : s.path 
   rw [parentKey]
   exact resolve_found target
 
-/-- The projected action and the j-th aggregate edge can use different raw
-aliases. Both lead to the very same typed cleanup node. -/
+/-- The literal field selects record edge j or the sole array edge.
+The action and edge can use different aliases for the same typed node. -/
 theorem Exact.projected (h : Exact d cs g) (member : s ∈ d.drops) (proj : s.path = [.field j]) :
     ∃ c ∈ cs, c.drop = s ∧ ∃ n ∈ g.nodes, n.key = ⟨d.scope, s.owner, .function⟩ ∧
     TypedDrop.DropsAt n s.ordinal s.conditional c.ref ∧ (.cleanup, c.ref) ∈ n.edges ∧
-    ∃ locals i fs k parent ref child t, d.locals.lookup s.owner = some locals ∧
-      locals[s.root]? = some i ∧ d.types[i]? = some (.record fs) ∧
-      fs[j]? = some k ∧ d.types[k]? = some t ∧
-      g.node (d.key i) = some parent ∧ parent.edges[j]? = some (.cleanup, ref) ∧
+    ∃ locals i k parent ref child t, d.locals.lookup s.owner = some locals ∧
+      locals[s.root]? = some i ∧ d.types[k]? = some t ∧ g.node (d.key i) = some parent ∧
+      ((∃ fs, d.types[i]? = some (.record fs) ∧ fs[j]? = some k ∧
+          parent.edges[j]? = some (.cleanup, ref)) ∨
+        (∃ len, d.types[i]? = some (.array k len) ∧ j < len ∧
+          parent.body = .cleanup [] (.array len ref) ∧ parent.edges = [(.cleanup, ref)])) ∧
       g.resolve c.ref = some (d.key k) ∧ g.resolve ref = some (d.key k) ∧
       g.node (d.key k) = some child ∧
       Resolves g c.ref child ∧ Resolves g ref child ∧ child.key = d.key k ∧
       Matches d.key g t child.body := by
-  obtain ⟨c, claim, same, n, present, key, site, edge, ls, i, ty, parent, k, locals, root, record,
+  obtain ⟨c, claim, same, n, present, key, site, edge, ls, i, ty, parent, k, locals, root, row,
     found, agg, selected, target⟩ := h.site member
   rw [proj, select] at selected
   obtain ⟨t, read, tail⟩ := Option.bind_eq_some.mp selected
-  cases Option.some.inj ((Decoded.read_sound read).1.symm.trans record)
-  cases ty with
-  | record fs =>
-    obtain ⟨idx, slot, hit⟩ := Option.bind_eq_some.mp tail
-    rw [select] at hit
-    obtain ⟨_, _, rfl⟩ := Option.map_eq_some'.mp hit
-    obtain ⟨ref, child, p, indexed, resolved, node, reached, childKey, ty, body⟩ := agg.child slot
-    refine ⟨c, claim, same, n, present, key, site, edge, ls, i, fs, idx, parent, ref, child, p,
-      locals, root, record, slot, ty, found, indexed, target, resolved, node, ⟨reached.1, ?_⟩,
-      reached, childKey, body⟩
+  cases Option.some.inj ((Decoded.read_sound read).1.symm.trans row)
+  obtain ⟨idx, slot, hit⟩ := Option.bind_eq_some.mp tail
+  rw [select] at hit
+  obtain ⟨_, last, rfl⟩ := Option.map_eq_some'.mp hit
+  obtain ⟨endpoint, child, node, body⟩ := Decoded.read_sound last
+  obtain ⟨inside, childKey⟩ := node_found node
+  have reaches : Resolves g c.ref child := ⟨inside, childKey.symm ▸ resolve_found target⟩
+  rcases Ty.field_cases slot with ⟨fs, rfl, pos⟩ | ⟨len, rfl, bound⟩
+  · obtain ⟨ref, indexed, resolved⟩ := (fits_sound agg.1).edge (parent := parent) pos
+    refine ⟨c, claim, same, n, present, key, site, edge, ls, i, idx, parent, ref, child, _,
+      locals, root, endpoint, found, .inl ⟨fs, row, pos, indexed⟩, target, resolved, node,
+      reaches, ⟨inside, ?_⟩, childKey, body⟩
     rw [childKey]
-    exact resolve_found target
-  | _ => contradiction
+    exact resolve_found resolved
+  · obtain ⟨ref, shape, edges, resolved⟩ :=
+      (fits_sound agg.1).array_slot (parent := parent) bound
+    refine ⟨c, claim, same, n, present, key, site, edge, ls, i, idx, parent, ref, child, _,
+      locals, root, endpoint, found, .inr ⟨len, row, bound, shape, edges⟩, target, resolved, node,
+      reaches, ⟨inside, ?_⟩, childKey, body⟩
+    rw [childKey]
+    exact resolve_found resolved
 
 namespace Fixture
 

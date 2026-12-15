@@ -106,10 +106,16 @@ def ConstructionFree (text : String) : Prop :=
 for the separately pinned re-emission. -/
 theorem no_construction_rows (known : Pinned.checkedText pin = some text) :
     ConstructionFree text := by
-  unfold ConstructionFree
+  have all : ∀ item ∈ Pinned.files, ConstructionFree item.2 := by
+    unfold ConstructionFree
+    decide +kernel
   unfold Pinned.checkedText at known
-  repeat' split at known
-  all_goals first | contradiction | cases Option.some.inj known; decide +kernel
+  generalize found : Pinned.files.find? (fun item => decide (pin = item.1)) = hit at known
+  cases hit with
+  | none => contradiction
+  | some item =>
+    cases Option.some.inj known
+    exact all item (List.mem_of_find?_eq_some found)
 
 /-- Both inventories are empty. No physical construction goes unwitnessed,
 and no graph witness can claim an origin, even at a real instruction. -/

@@ -9,8 +9,9 @@ type row and unique cleanup body. No supplied effect row selects a type.
 
 The stored checker supplies well-typed input. The authorized pin, stable
 private file, hashing and faithful quotation remain external. This reader
-covers unconditional root, record and variant drops in the measured fragment.
-An L1 trace is static evidence, with no claim about execution or liveness.
+covers unconditional root, record, fixed-array and variant drops in the
+measured fragment. An L1 trace is static evidence, with no claim about
+execution or liveness.
 -/
 namespace Vva.UnitEffects.Coverage
 
@@ -53,6 +54,9 @@ inductive Selection (types : List String) : Nat → List FieldDrop.Step → Nat 
   | field {i row fs j next rest k} (pos : types[i]? = some row)
       (record : cleanupType row = some (.record fs)) (slot : fs[j]? = some next)
       (tail : Selection types next rest k) : Selection types i (.field j :: rest) k
+  | array {i row j next len rest k} (pos : types[i]? = some row)
+      (arrayType : cleanupType row = some (.array next len)) (inside : j < len)
+      (tail : Selection types next rest k) : Selection types i (.field j :: rest) k
   | variant {i row vs tag fs j next rest k} (pos : types[i]? = some row)
       (enum : cleanupType row = some (.enumeration vs)) (payload : vs[tag]? = some fs)
       (slot : fs[j]? = some next) (tail : Selection types next rest k) :
@@ -79,12 +83,11 @@ private theorem selection_type
       rw [FieldDrop.select] at chosen
       obtain ⟨ty, read, step⟩ := Option.bind_eq_some.mp chosen
       obtain ⟨_, pos, parsed⟩ := Option.bind_eq_some.mp read
-      cases ty with
-      | record fs =>
-        obtain ⟨_, slot, tail⟩ := Option.bind_eq_some.mp step
-        obtain ⟨walk, endpoint⟩ := ih tail
-        exact ⟨.field pos parsed slot walk, endpoint⟩
-      | _ => contradiction
+      obtain ⟨_, slot, tail⟩ := Option.bind_eq_some.mp step
+      obtain ⟨walk, endpoint⟩ := ih tail
+      rcases FieldDrop.Ty.field_cases slot with ⟨_, rfl, index⟩ | ⟨_, rfl, inside⟩
+      · exact ⟨.field pos parsed index walk, endpoint⟩
+      · exact ⟨.array pos parsed inside walk, endpoint⟩
     | variant tag j =>
       rw [FieldDrop.select] at chosen
       obtain ⟨ty, read, step⟩ := Option.bind_eq_some.mp chosen
@@ -162,7 +165,29 @@ theorem shape_at {n : Node} {row : String} {ty : FieldDrop.Ty}
   cases Option.some.inj (parsed.symm.trans decoded)
   exact shape
 
-/-- Each step names its own physical type row and indexed edge. A tail
+/-- A whole array has the measured extent and element even at length zero.
+The non-owning reference then still reaches the measured element node. -/
+theorem array_binding (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true)
+    {parent : Node} {row element : String} {len : Nat}
+    (bound : Cleanup.Bound pin l.types g i row parent)
+    (read : l.types[i]?.bind cleanupType = some (.array k len))
+    (slot : l.types[k]? = some element) :
+    ∃ ref child, parent.body = .cleanup [] (.array len ref) ∧
+      parent.references = [(.cleanup, ref)] ∧
+      parent.edges = (if len = 0 then [] else [(.cleanup, ref)]) ∧
+      g.resolve ref = some (Cleanup.key pin k) ∧ Resolves g ref child ∧
+      Framing.TypeAt (linesOf text) l.types k element ∧
+      Cleanup.Bound pin l.types g k element child := by
+  obtain ⟨ref, shape, resolved, refs, edges⟩ :=
+    FieldDrop.Matches.array (parent := parent) (shape_at bound read)
+  obtain ⟨child, target⟩ := (cleanups m h).1 _ _ bound.required slot
+  refine ⟨ref, child, shape, refs, edges, resolved, ⟨target.present, ?_⟩, ?_, target⟩
+  · rw [target.target]
+    exact resolve_found resolved
+  · rw [(measured m h).1]
+    exact Framing.type_row slot
+
+/-- Each step names its own physical type row and selected edge. A tail
 starts at the very node reached by that edge. The empty path leaves the
 node unchanged, so the last node is also the drop action's target. -/
 inductive Walk (pin : UnitKey) (text : String) (types : List String) (g : Graph) :
@@ -174,6 +199,15 @@ inductive Walk (pin : UnitKey) (text : String) (types : List String) (g : Graph)
       (bound : Cleanup.Bound pin types g i row parent)
       (record : cleanupType row = some (.record fs)) (slot : fs[j]? = some next)
       (indexed : parent.edges[j]? = some (.cleanup, ref))
+      (resolved : g.resolve ref = some (Cleanup.key pin next)) (reaches : Resolves g ref child)
+      (tail : Walk pin text types g next child rest k last) :
+      Walk pin text types g i parent (.field j :: rest) k last
+  | array {i row parent j next len ref child rest k last}
+      (physical : Framing.TypeAt (linesOf text) types i row)
+      (bound : Cleanup.Bound pin types g i row parent)
+      (arrayType : cleanupType row = some (.array next len)) (inside : j < len)
+      (shape : parent.body = .cleanup [] (.array len ref))
+      (sole : parent.edges = [(.cleanup, ref)])
       (resolved : g.resolve ref = some (Cleanup.key pin next)) (reaches : Resolves g ref child)
       (tail : Walk pin text types g next child rest k last) :
       Walk pin text types g i parent (.field j :: rest) k last
@@ -194,6 +228,7 @@ theorem Walk.start {first last : Node} (w : Walk pin text types g i first path k
   cases w with
   | root physical bound
   | field physical bound _ _ _ _ _ _
+  | array physical bound _ _ _ _ _ _ _
   | variant physical bound _ _ _ _ _ _ _ _ _ _ => exact ⟨_, physical, bound⟩
 
 /-- Expose a step at a known numeric type and field position. -/
@@ -209,6 +244,26 @@ theorem Walk.step {first last : Node} {fs : List Nat} {next : Nat}
     cases Option.some.inj (parsed.symm.trans read)
     cases Option.some.inj (pos.symm.trans slot)
     exact ⟨_, _, indexed, resolved, reaches, tail⟩
+  | array _ bound parsed _ _ _ _ _ _ =>
+    rw [bound.slot] at read
+    cases Option.some.inj (parsed.symm.trans read)
+
+/-- The slot ordinal stays in the operand. All in-range slots traverse
+the sole element edge, even when j is greater than zero. -/
+theorem Walk.arrayStep {first last : Node} {len next : Nat}
+    (w : Walk pin text types g i first (.field j :: path) k last)
+    (read : types[i]?.bind cleanupType = some (.array next len)) :
+    j < len ∧ ∃ ref child, first.body = .cleanup [] (.array len ref) ∧
+      first.edges = [(.cleanup, ref)] ∧ g.resolve ref = some (Cleanup.key pin next) ∧
+      Resolves g ref child ∧ Walk pin text types g next child path k last := by
+  cases w with
+  | field _ bound parsed _ _ _ _ _ =>
+    rw [bound.slot] at read
+    cases Option.some.inj (parsed.symm.trans read)
+  | array _ bound parsed inside shape sole resolved reaches tail =>
+    rw [bound.slot] at read
+    cases Option.some.inj (parsed.symm.trans read)
+    exact ⟨inside, _, _, shape, sole, resolved, reaches, tail⟩
 
 /-- The tag and field remain observable even when two fields resolve
 to the same type. Recover the physical nested reference and its L1 edge. -/
@@ -246,6 +301,19 @@ theorem Selection.walk (m : Framing.Measured pin l) (h : check pin text c cs ds 
     have shape := shape_at initial (Option.bind_eq_some.mpr ⟨_, pos, record⟩)
     obtain ⟨ref, indexed, resolved⟩ := FieldDrop.Matches.edge (parent := parent) shape slot
     refine ⟨parent, .field ?_ initial record slot indexed resolved ⟨bound.present, ?_⟩ tail⟩
+    · rw [lines]
+      exact Framing.type_row pos
+    · rw [bound.target]
+      exact resolve_found resolved
+  | array pos arrayType inside _ ih =>
+    obtain ⟨child, tail⟩ := ih endpoint
+    obtain ⟨_, _, bound⟩ := tail.start
+    obtain ⟨parent, initial⟩ := (cleanups m h).1 _ _ endpoint.required pos
+    have shape := shape_at initial (Option.bind_eq_some.mpr ⟨_, pos, arrayType⟩)
+    obtain ⟨ref, body, edges, resolved⟩ :=
+      FieldDrop.Matches.array_slot (parent := parent) shape inside
+    refine ⟨parent, .array ?_ initial arrayType inside body edges resolved
+      ⟨bound.present, ?_⟩ tail⟩
     · rw [lines]
       exact Framing.type_row pos
     · rw [bound.target]

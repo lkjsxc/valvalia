@@ -22,6 +22,7 @@ cp "$here/fixtures/two-level.vvair" "$here/fixtures/grid-same.vvair" "$here/fixt
 packet_file=language__check__tests__payload_moves_and_field_writes_preserve_the_enclosing_enum_tag_0002.vvair
 cp "$here/../tests/semantics/ir/$packet_file" packet.vvair
 cp "$here/fixtures/packet-twin.vvair" .
+cp "$here/fixtures/array-first.vvair" "$here/fixtures/array-second.vvair" "$here/fixtures/array-empty.vvair" .
 gzip -dc "$here/../seed/velvalia.gz" >velvalia
 chmod 700 velvalia
 sha256sum -c <<'PIN'
@@ -34,9 +35,12 @@ f50e5939e831e0c5cf8f0c0c0b3d6f88d53070eb17c17c132f9cc5ff6e11acd9  grid-same.vvai
 22a77355d12bc74f98f26bf0651f4b16475e77368b98f66a55e9c1d0ce8c0a0e  grid-mixed.vvair
 618ab4103f731afccb225c836a7d714245b0aab6f9b22274245c719eee562605  packet.vvair
 9de4c218d2c13d318317bc16890b85a29a244d8aece500d14ae0c9eb130fb058  packet-twin.vvair
+5a3b44d31bfd897f8a9eb918b8ffce7946094e668eaec92df3c164b7d2ee215d  array-first.vvair
+b4de5245987cecf1025864dd4be635c01cc171351854dd9892e9a5731944668d  array-second.vvair
+33ef85a9927178b7bc81b9345b83eba8b169ee01e7381e13eaeb02da15adc186  array-empty.vvair
 PIN
 ./velvalia ir direct.vvair --no-store -o reemitted.vvair
-for name in field-drop two-level grid-same grid-mixed; do
+for name in field-drop two-level grid-same grid-mixed array-first array-second array-empty; do
     ./velvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
     cmp "$name.vvair" "$name-roundtrip.vvair"
 done
@@ -96,6 +100,9 @@ quote_artifact() {
     quote_artifact mixed grid-mixed.vvair grid-mixed.vvair
     quote_artifact packet packet.vvair "$packet_file"
     quote_artifact twin packet-twin.vvair packet-twin.vvair
+    quote_artifact arrayFirst array-first.vvair array-first.vvair
+    quote_artifact arraySecond array-second.vvair array-second.vvair
+    quote_artifact arrayEmpty array-empty.vvair array-empty.vvair
     quote_artifact optional optional-ceilings.vvair optional-ceilings.vvair
     quote_artifact reemitted reemitted.vvair direct.vvair
     quote_artifact scalarControl scalar-drop.vvair direct.vvair
@@ -123,6 +130,7 @@ src/ScopedDrop.lean ScopedDeclarations
 src/ScopedDropControls.lean ScopedDrop
 src/OrderedDropControls.lean ScopedDrop
 src/VariantDropControls.lean ScopedDrop
+src/ArrayDropControls.lean ScopedDrop
 src/SiteControls.lean ScopedDeclarations
 src/CleanupControls.lean ScopedDeclarations
 src/ConstructionControls.lean ScopedDeclarations
@@ -132,7 +140,7 @@ MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
     TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage InstructionSites \
     CleanupInventory PinnedInventory ReaderFraming ScopedDeclarations ScopedDrop \
-    ScopedDropControls OrderedDropControls VariantDropControls SiteControls \
+    ScopedDropControls OrderedDropControls VariantDropControls ArrayDropControls SiteControls \
     CleanupControls ConstructionControls PublicationControls DeclaredCeilings
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
@@ -301,6 +309,24 @@ Vva.UnitEffects.Scoped.Variants.payloads
 Vva.UnitEffects.Scoped.Variants.aliases
 Vva.UnitEffects.Scoped.Variants.framing
 Vva.UnitEffects.Scoped.Variants.grammar
+Vva.UnitEffects.Pinned.distinct_files
+Vva.UnitEffects.FieldDrop.Matches.array
+Vva.UnitEffects.FieldDrop.Matches.array_slot
+Vva.UnitEffects.FieldDrop.Ty.field_cases
+Vva.UnitEffects.FieldDrop.select_array
+Vva.UnitEffects.Scoped.array_binding
+Vva.UnitEffects.Scoped.Walk.arrayStep
+Vva.UnitEffects.Scoped.Arrays.measurements
+Vva.UnitEffects.Scoped.Arrays.originals
+Vva.UnitEffects.Scoped.Arrays.siblings
+Vva.UnitEffects.Scoped.Arrays.extents
+Vva.UnitEffects.Scoped.Arrays.first_binding
+Vva.UnitEffects.Scoped.Arrays.second_binding
+Vva.UnitEffects.Scoped.Arrays.empty_binding
+Vva.UnitEffects.Scoped.Arrays.crossing_zero
+Vva.UnitEffects.Scoped.Arrays.aliases
+Vva.UnitEffects.Scoped.Arrays.bounds
+Vva.UnitEffects.Scoped.Arrays.grammar
 RESULTS
 sh "$here/check-axioms.sh" imports names audit
 cat audit.log
@@ -315,9 +341,11 @@ cat >WriteFrames.lean <<'DRIVER'
 import ReaderFraming
 import OrderedDropControls
 import VariantDropControls
+import ArrayDropControls
 open Vva.UnitEffects.Framing
 open Vva.UnitEffects.Scoped.Ordered
 open Vva.UnitEffects.Scoped.Variants
+open Vva.UnitEffects.Scoped.Arrays
 def main : IO Unit := do
   IO.FS.writeFile "optional.original" (render optional.rows)
   IO.FS.writeFile "packet.original" (render packet.rows)
@@ -325,6 +353,16 @@ def main : IO Unit := do
   IO.FS.writeFile "packet-boundary.vvair" (render packetBoundary)
   IO.FS.writeFile "packet-retag.vvair" (render packetRetag)
   IO.FS.writeFile "twin-retag.vvair" (render twinRetag)
+  for (name, len, slot) in [("array-first.original", 2, some 0),
+      ("array-second.original", 2, some 1), ("array-empty.original", 0, none),
+      ("array-shrink.vvair", 1, some 0), ("array-grow.vvair", 3, some 0),
+      ("array-last.vvair", 3, some 2), ("array-zero-slot.vvair", 0, some 0),
+      ("array-one-past.vvair", 1, some 1), ("array-two-past.vvair", 2, some 2),
+      ("array-max-slot.vvair", 2, some 18446744073709551615),
+      ("array-max-last.vvair", 18446744073709551615, some 18446744073709551614),
+      ("array-max-past.vvair", 18446744073709551615, some 18446744073709551615),
+      ("array-whole-one.vvair", 1, none)] do
+    IO.FS.writeFile name (render (layout len slot).rows)
   for (name, layout) in [("two-level", twoLevel), ("grid-same", grid), ("grid-mixed", mixed)] do
     IO.FS.writeFile (name ++ ".original") (render layout.rows)
   for (name, layout) in [("direct", direct), ("field-drop", field)] do
@@ -438,3 +476,34 @@ for specimen in boundary-valid retag-valid twin-valid; do
     packet_roundtrip "$specimen"
 done
 echo 'variant drops: matched two files, three checked alternatives and nine exact refusals'
+
+# The two checked projections differ only in the literal field. Positive
+# extents 1 and 3 also admit slot 0 as distinct, unpinned inputs.
+for name in array-first array-second array-empty; do
+    cmp "$name.original" "$name.vvair"
+done
+sed 's/^@12:1 drop 0 field 0$/@12:1 drop 0 field 1/' array-first.vvair | cmp - array-second.vvair
+for name in zero-slot one-past two-past max-slot max-past; do
+    refusal array "$name" 12 'E_TYPE invalid place projection'
+done
+sed 's/^type "Slots" array 7 0$/type "Slots" array 9 0/' array-empty.vvair >array-unresolved.vvair
+refusal array unresolved 1 'E_IR unknown type reference'
+refusal array whole-one 7 \
+    'E_AUTHORITY function release exceeds declared authority: file_close; call path: release -> file_close' 3
+sed 's/^authority @0\/7:3$/authority @0\/7:3 "file_close"/' array-whole-one.vvair >array-charged.vvair
+for name in array-shrink array-grow array-last array-max-last array-charged; do
+    ./velvalia check "$name.vvair" --no-store
+    ./velvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
+    cmp "$name.vvair" "$name-roundtrip.vvair"
+done
+bad_array() {
+    sed "s/^type \"Slots\" array 7 2$/type \"Slots\" array $2/" array-first.vvair >"array-$1.vvair"
+    refusal array "$1" 11 "E_IR_TEXT $3"
+}
+bad_array short 7 'wrong number of operands'
+bad_array extra '7 2 1' 'wrong number of operands'
+bad_array negative '7 -1' 'invalid index or extent'
+bad_array overflow '7 18446744073709551616' 'invalid index or extent'
+sed 's/field 0$/field 18446744073709551616/' array-first.vvair >array-slot-overflow.vvair
+refusal array slot-overflow 17 'E_IR_TEXT invalid index or extent'
+echo 'array drops: matched three files, five checked alternatives and twelve exact refusals'

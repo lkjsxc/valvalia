@@ -15,18 +15,19 @@ It needs no inference from equality of hashes to equality of arbitrary files.
 namespace Vva.UnitEffects.Pinned
 open Coverage
 
+/-- One closed table for lookup and for properties of all measured files. -/
+def files : List (UnitKey × String) :=
+  [(directScope, directText), (fieldScope, fieldText), (optionalScope, optionalText),
+   (reemittedScope, reemittedText), (twoLevelScope, twoLevelText), (gridScope, gridText),
+   (mixedScope, mixedText), (packetScope, packetText), (twinScope, twinText),
+   (arrayFirstScope, arrayFirstText), (arraySecondScope, arraySecondText),
+   (arrayEmptyScope, arrayEmptyText)]
+
+theorem distinct_files : (files.map Prod.fst).Nodup := by decide +kernel
+
 /-- Look up the independent measurement before inspecting any candidate data. -/
 def checkedText (expected : UnitKey) : Option String :=
-  if expected = directScope then some directText
-  else if expected = fieldScope then some fieldText
-  else if expected = optionalScope then some optionalText
-  else if expected = reemittedScope then some reemittedText
-  else if expected = twoLevelScope then some twoLevelText
-  else if expected = gridScope then some gridText
-  else if expected = mixedScope then some mixedText
-  else if expected = packetScope then some packetText
-  else if expected = twinScope then some twinText
-  else none
+  (files.find? fun item => decide (expected = item.1)).map Prod.snd
 
 /-- The candidate cannot supply a separate decoding, type table or L1 graph.
 A missing result refuses identity or coverage. A false result refuses the
@@ -114,6 +115,16 @@ def packetPin : UnitKey :=
 def twinPin : UnitKey :=
   ⟨"fixture/packet-twin.vvair",
    "sha256:9de4c218d2c13d318317bc16890b85a29a244d8aece500d14ae0c9eb130fb058"⟩
+
+def arrayFirstPin : UnitKey :=
+  ⟨"fixture/array-first.vvair",
+   "sha256:5a3b44d31bfd897f8a9eb918b8ffce7946094e668eaec92df3c164b7d2ee215d"⟩
+def arraySecondPin : UnitKey :=
+  ⟨"fixture/array-second.vvair",
+   "sha256:b4de5245987cecf1025864dd4be635c01cc171351854dd9892e9a5731944668d"⟩
+def arrayEmptyPin : UnitKey :=
+  ⟨"fixture/array-empty.vvair",
+   "sha256:33ef85a9927178b7bc81b9345b83eba8b169ee01e7381e13eaeb02da15adc186"⟩
 
 def optionalPin : UnitKey :=
   ⟨"fixture/optional-ceilings.vvair",

@@ -103,6 +103,24 @@ unguarded projection. The runner also checks three distinct files with
 consistent guards and reads. It compares re-emissions after accounting for
 the source filename and physical locations inserted by the printer.
 
+For a fixed array, the type row gives the element type index followed by
+the extent. A literal `field j` requires `j < extent`. Every valid slot
+follows the same cleanup edge. The [array controls](ArrayDropControls.lean)
+use two files that differ only in the literal at ordinal 1. One drops
+[slot 0](fixtures/array-first.vvair) of an array of two File values and the
+other drops [slot 1](fixtures/array-second.vvair). The whole drop at ordinal 2
+has the same source location. Exchanging the slots preserves both actions.
+Shrinking or growing the array around slot 0 also preserves the edges and
+effects. The retained operand distinguishes the slots and the descriptor
+comparison checks the exact extent.
+
+The [empty array](fixtures/array-empty.vvair) admits a whole drop with an
+empty host ceiling. Its element reference must still resolve to File, even
+though the array contributes no cleanup edge. The runner checks that the
+stored checker rejects slot 0 at extent 0 and other out-of-range literals.
+The reader accepts plain decimal array operands and field indices fitting
+the measured 64-bit `usize`.
+
 The [controls](ScopedDropControls.lean) redirect the cleanup to t6 or
 replace File with a scalar or ReadFile. The direct call and effect checks
 still pass. Changing both parameters to t6 f64 gives a checked scalar
@@ -115,7 +133,8 @@ checker. The result covers static `drop` sites in these standalone layouts
 with empty destructor lists. The scan retains tag tests and branches.
 The graph includes every payload and both branch arms. It establishes no
 runtime active tag, reachability, liveness or destruction count. General
-IR decoding, `drop-if` and array projections remain outside this proof.
+IR decoding, `drop-if` and dynamic `index LOCAL` projections remain outside
+this proof.
 
 ## Facts at program points
 
