@@ -35,6 +35,29 @@ fn shape(function: &Function, limit: usize) -> Option<Shape> {
     if cost > limit { return None; }
     Some(Shape { direct })
 }
+// Only a sealed type's declared members may touch its representation, so a
+// member's body is valid only where the caller is a member of the same types.
+// Copying it anywhere else is refused by the recheck, which discards the whole
+// candidate. Membership overapproximates "touches": a member that never opens
+// the representation also stays a call in non-members.
+fn seal_memberships(program: &Program) -> Vec<Vec<usize>> {
+    let mut memberships = vec![Vec::new(); program.functions.len()];
+    for (ty, value) in program.types.iter().enumerate() {
+        if !value.sealed() { continue; }
+        if let Some(members) = &value.seal_members {
+            for member in members {
+                if *member < memberships.len() { memberships[*member].push(ty); }
+            }
+        }
+    }
+    memberships
+}
+fn seal_admits(memberships: &[Vec<usize>], caller: usize, callee: usize) -> bool {
+    for ty in &memberships[callee] {
+        if !memberships[caller].contains(ty) { return false; }
+    }
+    true
+}
 // Every operand and destination participates, including indices embedded in a
 // place. Address-taking is deliberately conservative across the whole body.
 struct Uses {
@@ -140,9 +163,9 @@ impl CalleeSlot {
         assert_eq!(entry.addressed.len(), callee.locals.len());
         &entry.addressed
     }
-    fn expanded(&mut self) {
-        // Every original direct call to an eligible function expands once,
-        // including duplicate edges and uses in the cyclic fallback.
+    fn settled(&mut self) {
+        // Every original direct call to an eligible function is expanded or
+        // kept exactly once, including duplicate edges and the cyclic fallback.
         self.incoming_left = self.incoming_left.checked_sub(1).expect("extra inline expansion");
         if self.incoming_left == 0 { self.entry = None; }
     }
@@ -387,13 +410,16 @@ fn append(
     if !shape.direct { output.push(at(call, Op::End)); }
 }
 fn rewrite(
-    function: &Function, functions: &[Function], eligible: &[Option<Shape>],
-    analyses: &mut [CalleeSlot],
+    index: usize, functions: &[Function], eligible: &[Option<Shape>],
+    memberships: &[Vec<usize>], analyses: &mut [CalleeSlot],
 ) -> Option<(Function, usize)> {
+    let function = &functions[index];
     let mut calls = 0usize;
     for instruction in &function.body {
-        if let Op::Call { function, .. } = instruction.op {
-            if eligible[function].is_some() { calls += 1; }
+        if let Op::Call { function: called, .. } = instruction.op {
+            if eligible[called].is_some() {
+                if seal_admits(memberships, index, called) { calls += 1; } else { analyses[called].settled(); }
+            }
         }
     }
     if calls == 0 { return None; }
@@ -402,7 +428,8 @@ fn rewrite(
     rewritten.body.clear();
     for (at, instruction) in function.body.iter().enumerate() {
         if let Op::Call { dst, function: called, args } = &instruction.op {
-            if let Some(shape) = eligible[*called] {
+            let shape = if seal_admits(memberships, index, *called) { eligible[*called] } else { None };
+            if let Some(shape) = shape {
                 let callee = &functions[*called];
                 let analysis = &mut analyses[*called];
                 let mapping = inline_locals(
@@ -410,7 +437,7 @@ fn rewrite(
                     args, *dst, shape, &mut rewritten,
                 );
                 append(&mut rewritten.body, callee, instruction, args, *dst, &mapping, shape);
-                analysis.expanded();
+                analysis.settled();
                 continue;
             }
         }
@@ -421,9 +448,9 @@ fn rewrite(
 
 fn rewrite_at(
     index: usize, functions: &mut [Function], eligible: &[Option<Shape>],
-    analyses: &mut [CalleeSlot], report: &mut Rewrite,
+    memberships: &[Vec<usize>], analyses: &mut [CalleeSlot], report: &mut Rewrite,
 ) {
-    if let Some((function, calls)) = rewrite(&functions[index], functions, eligible, analyses) {
+    if let Some((function, calls)) = rewrite(index, functions, eligible, memberships, analyses) {
         analyses[index].replace(&mut functions[index], function);
         report.calls += calls;
         report.functions += 1;
@@ -457,6 +484,7 @@ pub fn inline(program: &Program, threshold: usize) -> Rewrite {
     }
     if !possible { return report; }
     let mut candidate = program.clone();
+    let memberships = seal_memberships(program);
     let mut analyses = Vec::new();
     for edges in &callers {
         analyses.push(CalleeSlot { version: 0, incoming_left: edges.len(), entry: None });
@@ -467,7 +495,7 @@ pub fn inline(program: &Program, threshold: usize) -> Rewrite {
     while cursor < ready.len() {
         let index = ready[cursor];
         cursor += 1;
-        rewrite_at(index, &mut candidate.functions, &eligible, &mut analyses, &mut report);
+        rewrite_at(index, &mut candidate.functions, &eligible, &memberships, &mut analyses, &mut report);
         eligible[index] = shape(&candidate.functions[index], threshold);
         processed[index] = true;
         for caller in &callers[index] {
@@ -479,7 +507,7 @@ pub fn inline(program: &Program, threshold: usize) -> Rewrite {
     // use already processed acyclic bodies once; retained calls stay ordinary.
     for index in 0..count {
         if !processed[index] {
-            rewrite_at(index, &mut candidate.functions, &eligible, &mut analyses, &mut report);
+            rewrite_at(index, &mut candidate.functions, &eligible, &memberships, &mut analyses, &mut report);
         }
     }
     if report.calls != 0 { report.program = Some(candidate); }

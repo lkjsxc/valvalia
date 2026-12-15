@@ -191,6 +191,79 @@ fn rejected_candidate_preserves_entire_original(world: &mut World, runtime: &run
     assert_eq!(ir_text::write(selected.original().program()), before);
     assert!(equivalent(world, &selected, runtime));
 }
+// A sealed type's member touches its representation, so its body is valid only
+// in another member. One copy elsewhere would refuse the whole candidate.
+fn sealed_members_stay_calls_outside_their_type(world: &mut World, runtime: &runtime::Runtime) {
+    let original = compiled(r#"
+        sealed struct Meter { ticks: i64 }
+        impl Meter {
+            fn new(ticks: i64) -> Self { Self { ticks } }
+            fn read(&self) -> i64 { self.ticks }
+            fn doubled(&self) -> i64 { self.read() + self.read() }
+        }
+        fn helper(value: i64) -> i64 { value + 1 }
+        pub fn probe() -> i64 {
+            let meter = Meter::new(helper(20));
+            meter.doubled()
+        }
+    "#);
+    let rewrite = optimizer::inline(original.program(), 64);
+    // helper into probe, and read twice into the member doubled.
+    assert_eq!(rewrite.calls, 3usize);
+    let candidate = rewrite.program.unwrap();
+    let mut members: Vec<usize> = Vec::new();
+    for ty in &candidate.types {
+        if ty.sealed() {
+            if let Some(declared) = &ty.seal_members { members = declared.clone(); }
+        }
+    }
+    assert_eq!(members.len(), 3usize);
+    let probe = index(&candidate, "probe");
+    assert!(!members.contains(&probe));
+    let mut kept = 0usize;
+    for instruction in &candidate.functions[probe].body {
+        if let ir::Op::Call { function, .. } = instruction.op {
+            assert!(members.contains(&function));
+            kept += 1;
+        }
+    }
+    assert_eq!(kept, 2usize);
+    for member in &members {
+        for instruction in &candidate.functions[*member].body {
+            assert!(!matches!(instruction.op, ir::Op::Call { .. }));
+        }
+    }
+    // The control copies a member into probe by hand: the checker refuses it.
+    let mut copied = candidate.clone();
+    let mut constructor = !0usize;
+    for member in &members {
+        for instruction in &candidate.functions[*member].body {
+            if matches!(instruction.op, ir::Op::Struct { .. }) { constructor = *member; }
+        }
+    }
+    let mut body = Vec::new();
+    for instruction in &candidate.functions[probe].body {
+        let mut replaced = false;
+        if let ir::Op::Call { dst, function, args } = &instruction.op {
+            if *function == constructor {
+                body.push(ir::Instruction {
+                    op: ir::Op::Struct { dst: *dst, fields: args.clone() },
+                    file: instruction.file, line: instruction.line, column: instruction.column,
+                });
+                replaced = true;
+            }
+        }
+        if !replaced { body.push(instruction.clone()); }
+    }
+    copied.functions[probe].body = body;
+    let problems = check::check_all(copied).err().unwrap();
+    assert_eq!(problems[0].code, "E_SEAL");
+    let selected = crate::check::Selection::after_check(original, admitted(candidate));
+    assert!(selected.optimized());
+    assert!(!selected.rejected());
+    assert_eq!(value(selected.original().program()), 42i64);
+    assert!(equivalent(world, &selected, runtime));
+}
 fn records() -> reuse::Records {
     reuse::Records::new(&[0x31u8; 32], &[0x42u8; 32])
 }
@@ -347,6 +420,8 @@ pub fn run(world: &mut World, trace: bool) -> usize {
     owning_cleanup_remains_observable(world, &runtime);
     if trace { world.stdout().write(b"inline_whole_program_rejection_fallback\n"); }
     rejected_candidate_preserves_entire_original(world, &runtime);
+    if trace { world.stdout().write(b"inline_sealed_members_stay_calls\n"); }
+    sealed_members_stay_calls_outside_their_type(world, &runtime);
     if trace { world.stdout().write(b"inline_warm_invalid_candidate\n"); }
     warm_invalid_candidate_cannot_replay_an_old_proof();
     if trace { world.stdout().write(b"inline_original_check_required\n"); }
@@ -359,5 +434,5 @@ pub fn run(world: &mut World, trace: bool) -> usize {
     instruction_file_identity_and_rejection_location();
     if trace { world.stdout().write(b"inline_trap_message_identity\n"); }
     copied_trap_messages_keep_exact_codes(world, &runtime);
-    11usize + forwarding::run(world, &runtime, trace) + wrappers::run(world, &runtime, trace)
+    12usize + forwarding::run(world, &runtime, trace) + wrappers::run(world, &runtime, trace)
 }
