@@ -94,8 +94,41 @@ def graphs():
     yield "fan", [*leaves[:128], *callers, invoke("probe", range(128))]
 
 
+def mixed(flip):
+    """The reviewed mixed graph. Leaves 0 and 1 share a layout and borrow opposite roots.
+
+    The middle function 3 forwards a caller parameter, so swapping the roots costs one
+    more local: it fits at limit 11 only with flip 0 and at 12 with either root.
+    """
+    header = HEADER.replace('source "calls.vva"\nsource "callee.vva"\n',
+                            "".join(f'source "f{i}.vva"\n' for i in range(8)))
+
+    def node(i, params, types, body, contract="", mutable=()):
+        locals_ = [f'local "v{k}" {ty} {"mut" if k in mutable else "let"}' for k, ty in enumerate(types)]
+        code = [f"@{100 + i}:{k} {op}" for k, op in enumerate(body, 1)]
+        return "\n".join([f'fn "f{i}" {params} 3 file {i}', *contract.splitlines(),
+                          *locals_, *code, "endfn", ""])
+
+    def leaf(i, root):
+        return node(i, 1, [3, 3, 7], ["read 1 copy 0", f"borrow 2 shared {root}", "drop 2", "return 1"],
+                    mutable=(0, 1))
+
+    def chain(i, parameter, edges, contract=""):
+        body = [] if parameter else ["int 0 42"]
+        body += [f"call {k + 1} {f} {k}" for k, f in enumerate(edges)]
+        return node(i, int(parameter), [3] * (len(edges) + 1), [*body, f"return {len(edges)}"], contract)
+
+    return header + "".join([
+        leaf(0, flip), leaf(1, 1 - flip), chain(2, True, [], "requires @2/1:1 bool:true"),
+        chain(3, True, [0, 2, 1]), chain(4, False, [0, 1, 0, 3, 3, 1]),
+        chain(5, True, [5, 3, 0, 0]), chain(6, True, [5, 1, 3]), chain(7, False, [0, 1, 0]),
+    ])
+
+
 if __name__ == "__main__":
     output = Path(sys.argv[1])
     output.mkdir(parents=True, exist_ok=False)
     for label, functions in graphs():
         (output / f"{label}.vvair").write_text(HEADER + "".join(functions))
+    for flip in (0, 1):
+        (output / f"mixed{flip}.vvair").write_text(mixed(flip))

@@ -65,6 +65,8 @@ do
 done
 { cat "$d/graphs/forward0.vvair"; printf '\0'; cat "$d/graphs/forward1.vvair"; } |
   "$d/hosts/compare" 64
+{ cat "$d/graphs/mixed0.vvair"; printf '\0'; cat "$d/graphs/mixed1.vvair"
+  printf '\0'; cat "$d/graphs/mixed0.vvair"; } | "$d/hosts/compare" 11 12
 mkdir "$d/http_parse-source"
 cp bench/http_parse.vva "$d/http_parse-source/main.vva"
 cp bench/common.vva library/http_protocol.vva "$d/http_parse-source/"
@@ -114,6 +116,21 @@ slot, and the original parameters and direct return retain their indices.
 Compare the flags themselves to catch this case. Substituting the other
 equal-sized function's flags does change the mapping and can survive
 rechecking with different selected IR and native bytes.
+
+The two mixed inputs mix ready and fallback visits. Leaves 0 and 1 have
+the same layout and borrow opposite roots. Function 2 has a precondition
+and is never expanded. Functions 5 and 6 are recursive and blocked, yet
+consume uses of their acyclic callees. Function 3 passes its own parameter
+to leaf 0. Swapping the roots in `mixed1` leaves it with nine locals
+instead of eight after expansion, so expanding both leaves there costs 12
+instead of 11. Both hosts must report five rewritten functions at 11 and
+12, with 16 then 16 expansions for `mixed0` and 12 then 16 for `mixed1`.
+Cached callee analyses are 3 at both limits for `mixed0` and 2 then 3 for
+`mixed1`. All entries retire. Feeding `mixed0`, `mixed1` and `mixed0` to
+one process must repeat the first rows. A private copy that substitutes
+the other leaf's flags fails the host at 11 on the expansion count and at
+12 and 64 on the program. These inputs have no `probe` entry and are not
+counted below.
 
 In private mutation runs, clearing either the addressed parameter or
 direct result flag also changed the selected program and image despite
