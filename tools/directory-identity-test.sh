@@ -92,7 +92,10 @@ RUST
     } >"$work/witness.rs"
     bounded "$witness" --edition=2021 --crate-name directory_identity_boundary -C opt-level=0 "$work/witness.rs" -o "$work/rust" >"$work/witness.out" 2>"$work/witness.err"
     bounded "$witness" --edition=2021 --test witness/build.rs -o "$work/mirror-tests" >>"$work/witness.out" 2>>"$work/witness.err"
-    bounded "$work/mirror-tests" --exact directory_binding_preserves_source_literals_and_other_names >>"$work/witness.out" 2>>"$work/witness.err"
+    mirror_test=source_token_adaptation_preserves_literals_and_comments
+    bounded "$work/mirror-tests" --exact "$mirror_test" --format pretty --color never 2>>"$work/witness.err" |
+        tee "$work/mirror.out"
+    grep -Fxq "test $mirror_test ... ok" "$work/mirror.out" || fail "no passing result for mirror test $mirror_test"
     routes+=(witness)
 fi
 for route in "${routes[@]}"; do
