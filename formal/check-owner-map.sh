@@ -51,9 +51,9 @@ set -- main.vva --source-dir "$out/harness" --library-dir "$root/library" --gran
 ./velvalia run "$@" --engine interpreter >interpreted
 cmp capture interpreted
 sha256sum capture
-# Exact production problems in order, before any proof reads the capture.
-grep -E '^(candidate|refused)' capture >refusals
-cmp refusals - <<'EOF' || refuse 'unexpected production refusals'
+# Exact production results in order, before any proof reads the capture.
+grep -E '^(candidate|refused|admitted)' capture >results
+cmp results - <<'EOF' || refuse 'unexpected production results'
 candidate
 refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced
 candidate omitted
@@ -64,6 +64,8 @@ candidate added
 refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced
 candidate conflicting
 refused E_UNIT 0/1:1 imported type has conflicting destructor claims
+candidate diamond
+admitted
 EOF
 "$LEAN" -j1 -DwarningAsError=true --run "$here/QuoteIR.lean" capture src/OwnerMapInput.lean \
     Init Vva.UnitEffects.OwnerMap.Capture
@@ -127,6 +129,8 @@ Vva.UnitEffects.OwnerMap.Fixture.wellformed
 Vva.UnitEffects.OwnerMap.Fixture.imports_alone
 Vva.UnitEffects.OwnerMap.Fixture.twins
 Vva.UnitEffects.OwnerMap.Fixture.only_verdict
+Vva.UnitEffects.OwnerMap.Fixture.admission_read
+Vva.UnitEffects.OwnerMap.Fixture.agreed
 Vva.UnitEffects.OwnerMap.Link.selections
 Vva.UnitEffects.OwnerMap.Link.results
 Vva.UnitEffects.OwnerMap.Link.same_row
@@ -134,8 +138,10 @@ Vva.UnitEffects.OwnerMap.Link.open_charge
 Vva.UnitEffects.OwnerMap.Link.accepted
 Vva.UnitEffects.OwnerMap.Link.closed_trace
 Vva.UnitEffects.OwnerMap.Link.linked
+Vva.UnitEffects.OwnerMap.Link.ties
+Vva.UnitEffects.OwnerMap.Link.tied
 EOF
-[ "$(wc -l <audit.names)" -eq 27 ] || refuse 'expected 27 named results'
+[ "$(wc -l <audit.names)" -eq 31 ] || refuse 'expected 31 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -162,4 +168,4 @@ wrong 'verdict [(exposed, imports), (bare, selective)] (client 1) = none' 'two c
 for module do
     if [ "$module" != OwnerMapInput ]; then cmp "src/$module.lean" "$here/$module.lean"; fi
 done
-echo 'Owner map passed, stand-in, omitted, untranslated, added and conflicting destructors refused'
+echo 'Owner map passed, agreeing imports admitted, stand-in, omitted, untranslated, added and conflicting destructors refused'

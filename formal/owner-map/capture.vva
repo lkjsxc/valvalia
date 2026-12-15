@@ -21,14 +21,18 @@ fn swapped(interface: &Interface) -> Import {
     map
 }
 
-// Print the candidate and every import from the values passed to check_unit.
-fn refused(out: &mut Stdout, label: &str, app: ir::Program, maps: &[Import]) {
+fn record_imports(out: &mut Stdout, label: &str, maps: &[Import]) {
     out.write(format!("candidate {label}\n").as_bytes());
     for map in maps {
         out.write(format!("import {} {}\n", map.interface.name(), map.interface.identity()).as_bytes());
         for (src, dst) in &map.types { out.write(format!("import-type {src} {dst}\n").as_bytes()); }
         for (src, dst) in &map.functions { out.write(format!("import-function {src} {dst}\n").as_bytes()); }
     }
+}
+
+// Print the candidate and every import from the values passed to check_unit.
+fn refused(out: &mut Stdout, label: &str, app: ir::Program, maps: &[Import]) {
+    record_imports(out, label, maps);
     out.write(ir_text::write(&app).as_bytes());
     let claimed = sha256::hex_digest(&ir_binary::write(&app));
     match units::check_unit("app", &claimed, app, maps) {
@@ -135,4 +139,35 @@ fn capture_owner(out: &mut Stdout) {
     // beside the registration it claims.
     let [map] = maps;
     refused(out, "conflicting", intended, &[map, swapped(&claim)]);
+
+    let shown = accepted.interface();
+    let reexport = shown.authenticate(&producer, &key, "app", &claimed,
+        shown.dependencies(), &shown.seal(&producer, &key)).unwrap();
+    assert!(reexport.encode() == shown.encode());
+    capture_diamond(out, &whole, &interface, &reexport);
+}
+
+// The admitted counterpart of the conflict. A client imports the provider
+// and the app's re-export, and both destructor claims name its one stub.
+fn capture_diamond(out: &mut Stdout, whole: &ir::Program, provider: &Interface, app: &Interface) {
+    let direct = swapped(provider);
+    let mut through = swapped(app);
+    through.functions.clear();
+    through.functions.push((2usize, 0usize));
+    let mut client = whole.clone();
+    client.types[8] = whole.types[7].clone();
+    client.types[7] = whole.types[8].clone();
+    client.types[7].kind = ir::TypeKind::Ref { inner: 8, mutable: true };
+    client.destructors[0] = (8usize, 0usize);
+    client.functions[0] = provider.program().functions[0].clone();
+    client.functions[0].locals[0].ty = 7usize;
+    client.functions[1].name = "client::finish".to_string();
+    client.functions[1].locals[0].ty = 8usize;
+    let maps = [direct, through];
+    record_imports(out, "diamond", &maps);
+    let input = sha256::hex_digest(&ir_binary::write(&client));
+    let unit = units::check_unit("client", &input, client, &maps).unwrap();
+    assert!(unit.imported(0usize) && !unit.imported(1usize));
+    out.write(b"admitted\n");
+    capture_unit(out, &unit);
 }

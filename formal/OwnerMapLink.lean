@@ -189,4 +189,60 @@ theorem linked {y : Package} (ok : link Split.accepted = some y) :
     rfl, (closure.records _ hp _ List.mem_cons_self).2,
     (closure.records _ ha _ (List.mem_of_getElem? (i := 2) rfl)).2⟩
 
+-- The admitted client of both units. Its one stub carries the provider's
+-- contract, whichever publication offers it.
+def clientStub : Node := ⟨⟨consumer, drop.binding.name, .function⟩, .imported drop⟩
+def finisher := dropping finish (ty consumer 8)
+def clientCleanup : Node :=
+  ⟨ty consumer 8, .cleanup [clientStub.key] (.struct [ty consumer 3])⟩
+def clientUnit : EffectUnit :=
+  ⟨consumer, 2, [provider, app], [clientStub, finisher] ++ scalars consumer ++
+    [⟨ty consumer 7, .cleanup [] (.ref (ty consumer 8))⟩, clientCleanup],
+    [(clientStub.key, drop.row), (finisher.key, writes)] ++ emptyRows consumer ++
+    [(ty consumer 7, []), (clientCleanup.key, writes)], [],
+    [publication consumer finish, publication consumer drop]⟩
+
+/-- Select the client's import through the publication of either unit. -/
+def tie (via : UnitKey) : Option Package :=
+  linkUnits [providerUnit, appUnit intended, clientUnit]
+    [⟨stub.key, drop.binding⟩, ⟨clientStub.key, ⟨via, drop.binding.name⟩⟩]
+
+theorem ties : (tie provider).isSome = true ∧ (tie app).isSome = true := by decide +kernel
+
+/-- Through the provider or through the re-export, the client's stub and
+the app's stub resolve only to the provider definition. -/
+theorem tied {via : UnitKey} {y : Package} (ok : tie via = some y) :
+    Resolves y.graph finish.binding.function finisher ∧
+    TypedDrop.DropsAt finisher 0 false (ty consumer 8) ∧
+    Resolves y.graph (ty consumer 8) clientCleanup ∧
+    clientCleanup.edges = [(.function, clientStub.key), (.cleanup, ty consumer 3)] ∧
+    Resolves y.graph clientStub.key definition ∧
+    (∀ n, Resolves y.graph clientStub.key n → n = definition) ∧
+    Resolves y.graph stub.key definition ∧
+    ¬ Resolves y.graph clientStub.key (other intended) ∧
+    Designated y drop ∧ Published y.graph y.rows (publication consumer drop) := by
+  unfold tie at ok
+  have closure := linked_effect_closure ok
+  have hp : providerUnit ∈ [providerUnit, appUnit intended, clientUnit] := List.mem_cons_self
+  have ha : appUnit intended ∈ [providerUnit, appUnit intended, clientUnit] :=
+    List.mem_cons_of_mem _ List.mem_cons_self
+  have hc : clientUnit ∈ [providerUnit, appUnit intended, clientUnit] :=
+    List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self)
+  have keep := local_node closure hp (n := definition) List.mem_cons_self rfl
+  have entry := closure.imports _ hc clientStub List.mem_cons_self drop (Option.mem_def.mpr rfl)
+  have inner := closure.imports _ ha stub (List.mem_of_getElem? (i := 1) rfl) drop
+    (Option.mem_def.mpr rfl)
+  have selected : Resolves y.graph clientStub.key definition := ⟨keep.1, entry.1⟩
+  have unique := fun n h =>
+    closure.valid.shape.target_unique (m := definition) (n := n) h selected
+  have noDecoy : ¬ Resolves y.graph clientStub.key (other intended) := by
+    intro h
+    exact same_row.2.2.2.1
+      (congrArg (fun n => Binding.mk n.key.scope n.key.symbol) (unique _ h).symm)
+  exact ⟨local_node closure hc (n := finisher) (List.mem_of_getElem? (i := 1) rfl) rfl,
+    ⟨_, _, _, rfl, List.mem_cons_self⟩,
+    local_node closure hc (n := clientCleanup) (List.mem_of_getElem? (i := 10) rfl) rfl,
+    rfl, selected, unique, ⟨keep.1, inner.1⟩, noDecoy, entry.2,
+    (closure.records _ hc _ (List.mem_of_getElem? (i := 1) rfl)).2⟩
+
 end Vva.UnitEffects.OwnerMap.Link

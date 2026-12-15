@@ -14,7 +14,7 @@ after the whole-program cleanup control. It appends the unit recorder from
 [the File measurement](../file-link/capture.vva), up to `capture_split`,
 and [the Owner recorder](capture.vva). The original checks still run.
 The native and interpreted captures must agree byte for byte.
-[QuoteIR](../QuoteIR.lean) quotes all 388 LF-terminated rows. The proof
+[QuoteIR](../QuoteIR.lean) quotes all 472 LF-terminated rows. The proof
 build uses only the listed modules and Lean's bundled `Init`, with the
 source policy, dependency check, kernel sweep and named axiom audit.
 [The File measurement](../file-link/README.md) and its runner are unchanged.
@@ -63,8 +63,21 @@ present, the app without a registration passes as a whole program and all
 three raw rows are empty. `plain` passes `check_unit` on its own. Beside
 `plain` alone, `check_unit` admits the app with three local bodies and no
 registration, so the `added` candidate differs from an admitted twin in one
-registration. The runner compares the five labels and problems with the
+registration. The runner compares the labels and results with the
 expected text before any proof reads the capture.
+
+## The admitted counterpart of the conflict
+
+A third unit, `client`, imports the provider and the authenticated app
+interface together. Its types are reversed like the app's. Its only
+import stub is `provider::drop` at f0, `client::finish` at f1 drops an
+Owner, and it registers `destructor 8 0`. The provider's map sends its f0
+to that stub. The app's map sends only the re-export, public f2, to the
+same stub. The app claims `destructor 7 2` and the provider
+`destructor 7 0`, so both claims arrive at client f0. `check_unit` admits
+the client. Its recorded rows carry the provider's binding and
+`stdout_write` for the stub, dependencies on both units, and
+`destructor 7 1` in its own public table.
 
 ## What the proof checks
 
@@ -115,6 +128,19 @@ conflicting import alone admits the registration it claims and that
 `only_registration` for `verdict`. The runner demands the Lean failure
 for the claim that the two conflicting imports admit the accepted app.
 
+`admission_read` recovers the admitted client from the rows: both
+imports with the tables of the units they name, the client's two tables
+and its projection. `agreed` proves that `verdict` admits it, that each
+claim translates to function 0, that both maps are well formed and that
+the client's publication preserves the registration. In
+[OwnerMapLink](../OwnerMapLink.lean), `ties` links the provider, the app
+and the client with the client's import selected through the provider's
+publication and through the app's re-export. For either selection,
+`tied` proves that the client's cleanup edge names its stub, that this
+stub and the app's stub resolve to the provider definition and to no
+other node, never to the decoy, and that the client's own re-export is
+published.
+
 [OwnerMapLink](../OwnerMapLink.lean) keeps this apart from effects.
 `same_row` shows that the two functions have equal signatures, ceilings
 and rows, that both app graphs carry the same rows, and that the ordinary
@@ -138,9 +164,9 @@ charge comes from the imported contract (`open_charge`).
 - Quotation, hashing and the selected Lean kernel with `propext` and
   `Quot.sound`.
 - `Preserved` and `verdict` are authored models of the destructor loop
-  in `unit_bindings`. They agree with production at six measured points:
-  one admission and five refusals. The three recorder controls are
-  checked by execution only.
+  in `unit_bindings`. They agree with production at seven measured
+  points: two admissions and five refusals. The three recorder controls
+  are checked by execution only.
 - `verdict` orders only its three reasons. Production interleaves type,
   seal and signature checks. None reports a problem before the measured
   one.
@@ -157,13 +183,12 @@ charge comes from the imported contract (`open_charge`).
   reader the three exact problem texts.
 - The effect graphs are authored from the parsed route. Their contracts
   and rows enter the capture equality through shared definitions. The
-  signature tokens assume the common public type order.
+  signature tokens assume the common public type order. The client's
+  graph is authored from its tables without a parsed route.
+- Production records one binding for the client's stub and no choice of
+  publisher. The two selections in `ties` exist only in the linker model.
 
 This is a fixed correspondence check for one split. It proves neither
 general extraction nor production checker correctness. It establishes
 no dynamic reachability, destructor invocation, count or order, trap
 state, runtime behavior, ISA, ABI or native refinement.
-
-A next witness can record the admitted counterpart of the conflict: a
-client that imports the provider and the app's re-export together, with
-both claims mapped to one function, and its linked image.

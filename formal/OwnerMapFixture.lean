@@ -85,6 +85,19 @@ def cases : List Case :=
    ⟨"conflicting", [(provider, exposed, imports), (plain, bare, selective)], client 1,
     .conflicting⟩]
 
+-- A client of both the provider and the app's re-export. Both claims
+-- name its one stub.
+def consumer : UnitKey := ⟨"client",
+  "539cbc6a946cba9be5e29ec7db927b4c218f0d850769d23159e2e8399068cb62"⟩
+def finish : Contract :=
+  ⟨⟨consumer, "client::finish"⟩, "(t7:Owner)->t0:()", some writes, writes⟩
+private def finishing := header finish "@0/5:1" "owned"
+def joined : Table := ⟨reversed, [(8, 0)], [self drop 7, finishing 8 ++ disposeCode]⟩
+def offered : Table := ⟨types, [(7, 1)], [finishing 7, self drop 8]⟩
+def direct : Mapping := ⟨swapped, [(0, 0)]⟩
+def through : Mapping := ⟨swapped, [(2, 0)]⟩
+def projectClient : Mapping := ⟨swapped, [(0, 1), (1, 0)]⟩
+
 private def pairs (tag : String) (xs : Pairs) :=
   xs.map fun (i, j) => tag ++ " " ++ toString i ++ " " ++ toString j
 private def ir (t : Table) :=
@@ -96,10 +109,24 @@ private def binding (tag : String) (c : Contract) (row : Row) :=
   String.intercalate " " ([tag, c.binding.owner.principal, c.binding.owner.identity,
     c.binding.name] ++ row.map Operation.name)
 
-private def recorded (c : Case) :=
-  ["candidate " ++ c.label] ++ c.imports.flatMap (fun (u, _, m) =>
+private def importRows (label : String) (imports : List (UnitKey × Table × Mapping)) :=
+  ["candidate " ++ label] ++ imports.flatMap fun (u, _, m) =>
     ["import " ++ u.principal ++ " " ++ u.identity] ++ pairs "import-type" m.types ++
-      pairs "import-function" m.functions) ++ ir c.candidate ++ [refusalRow c.reason]
+      pairs "import-function" m.functions
+private def recorded (c : Case) :=
+  importRows c.label c.imports ++ ir c.candidate ++ [refusalRow c.reason]
+
+structure Admission where
+  imports : List (UnitKey × Table × Mapping)
+  unit : UnitKey
+  accepted : Table
+  reexport : Table
+  right : Mapping
+  deriving DecidableEq
+
+def diamond : Admission :=
+  ⟨[(provider, exposed, direct), (app, published, through)], consumer, joined, offered,
+   projectClient⟩
 
 def capture :=
   [unitRow provider "bcc907781f4ed385e74394e9163df4e4a5a6db51bf15c67e84a150f2b08f093a"] ++
@@ -117,7 +144,14 @@ def capture :=
   ((cases.drop 1).take 2).flatMap recorded ++
   [unitRow plain "e2722a6674134f672b8361038d0d8466d93a4cc4a141e4cda8e17a2d8ef13712"] ++
   pairs "type" (identityPairs 9) ++ ir bare ++ ["velvalia-ir 1"] ++ bare.types ++
-  (cases.drop 3).flatMap recorded ++
+  (cases.drop 3).flatMap recorded ++ importRows "diamond" diamond.imports ++
+  ["admitted", unitRow consumer "4d09661ba23dba7ba5bfcc6c42a8e0cede262c5bc375e543e833a7b85d24c09d",
+   "depends " ++ app.principal ++ " " ++ app.identity,
+   "depends " ++ provider.principal ++ " " ++ provider.identity] ++
+  pairs "type" projectClient.types ++
+  [binding "local 0 true true" drop drop.row, binding "local 1 false true" finish writes,
+   binding "public 0 true" finish finish.row, binding "public 1 false" drop drop.row] ++
+  ir joined ++ ir offered ++
   ["ok authority ceiling IR and units: text/binary refusals, honest twins, authenticated imports and exact fact/verdict parity"]
 
 set_option maxRecDepth 8192
@@ -356,5 +390,31 @@ theorem only_verdict (ds : Pairs) :
     imports.Valid exposed {client 1 with destructors := ds} ∧
       verdict [(exposed, imports)] {client 1 with destructors := ds} = none ↔ ds = [(8, 1)] :=
   preserved_iff.symm.trans (only_registration ds)
+
+/-- The admitted client names both units by their rows. Its imports use the
+provider's public table and the app's re-export table read above. -/
+def readAdmission (rows : List String) : Option Admission := do
+  let part := fun start size => (rows.drop start).take size
+  let s ← read rows
+  let p ← readUnit (← rows[0]?)
+  let a ← readUnit (← rows[58]?)
+  guard (rows[387]? == some "candidate diamond" && rows[410]? == some "admitted")
+  let (imports, rest) ← readImports [(p, s.interface), (a, s.reexport)] 3 (part 388 22)
+  guard rest.isEmpty
+  let t ← readTable (part 427 24)
+  let r ← readTable (part 451 20)
+  let right ← projection t r (← (part 414 9).mapM (readPair "type"))
+  return ⟨imports, ← readUnit (← rows[411]?), t, r, right⟩
+
+theorem admission_read : readAdmission Capture.rows = some diamond := by decide +kernel
+
+/-- The provider's claim and the re-exported claim translate to the same
+stub, so the second repeats the first and the client's one registration
+meets both. The client's own publication keeps it. -/
+theorem agreed :
+    verdict (diamond.imports.map (·.2)) diamond.accepted = none ∧
+    expected exposed direct 7 = some (some 0) ∧ expected published through 7 = some (some 0) ∧
+    (∀ im ∈ diamond.imports, im.2.2.Selective im.2.1 diamond.accepted) ∧
+    Preserved diamond.accepted diamond.reexport diamond.right := by decide +kernel
 
 end Vva.UnitEffects.OwnerMap.Fixture
