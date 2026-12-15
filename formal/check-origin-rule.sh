@@ -1,0 +1,127 @@
+#!/bin/sh
+# LEAN=/absolute/path/to/lean-4.19.0/bin/lean sh formal/check-origin-rule.sh
+set -eu
+umask 077
+unset LEAN_PATH LEAN_SRC_PATH LEAN_SYSROOT
+export LEAN
+
+refuse() {
+    printf 'Origin rule: %s\n' "$1" >&2
+    exit 1
+}
+
+case ${LEAN:-} in
+    /*) ;;
+    *) refuse 'set LEAN to the absolute path of Lean 4.19.0' ;;
+esac
+[ "$("$LEAN" --short-version)" = 4.19.0 ] || refuse 'expected Lean 4.19.0'
+here=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
+root=$(CDPATH= cd "$here/.." && pwd -P)
+out=$(mktemp -d /tmp/velvalia-origin-rule.XXXXXXXX)
+trap 'rm -rf "$out"' 0
+trap 'exit 1' HUP INT TERM
+cd "$out"
+mkdir spec src deps
+gzip -dc "$root/seed/velvalia.gz" >velvalia
+chmod 700 velvalia
+cp "$here/AncestryJoin.lean" "$here/AncestryGhost.lean" "$here/OriginRule.lean" src/
+# The stored seed, and the Slice 1 model exactly as its owner audited it at
+# 71c7dc4ddaf604e2fb8a50341bcec0b714580d9e.
+sha256sum -c <<'PIN'
+577394606fc9cbf2766b54e943fb42c6838f6f58654cb77d6c55da4776d57fef  velvalia
+24c2eb4459130d15bdd4009d356ccc649b8064fee68f21e27cbc0a798f3ea7f9  src/AncestryJoin.lean
+cbd7a141056aff116a2adc90e65cff9f21fbede41f51580a90f3645200146126  src/AncestryGhost.lean
+PIN
+
+# Baseline matrix: the production checker's exact verdict on every program.
+count=0
+for program in "$here"/origin-rule/spec/*.vva; do
+    name=$(basename "$program" .vva)
+    cp "$program" spec/
+    status=0
+    (cd spec && ../velvalia check "$name.vva" --library-dir "$root/library" --no-store \
+        >"$name.out" 2>"$name.err") || status=$?
+    [ ! -s "spec/$name.out" ] || refuse "$name wrote to standard output"
+    cmp "spec/$name.err" "$here/origin-rule/spec/$name.expect" || refuse "$name: verdict changed"
+    if [ -s "spec/$name.err" ]; then want=1; else want=0; fi
+    [ "$status" -eq "$want" ] || refuse "$name: exit $status"
+    count=$((count + 1))
+done
+[ "$count" -eq 14 ] || refuse 'expected 14 programs'
+accepted=$(find spec -name '*.err' -size 0 | wc -l)
+[ "$accepted" -eq 5 ] || refuse 'expected 5 accepted programs'
+
+# The borrows the model quotes, from the IR the checker admitted.
+quote() {
+    quoted=$1
+    shift
+    (cd spec && ../velvalia ir "$quoted.vva" --library-dir "$root/library" --no-store \
+        -o "$quoted.vvair")
+    for line do
+        grep -Fxq "$line" "spec/$quoted.vvair" || refuse "$quoted: missing $line"
+    done
+}
+quote gap-copy '@4:40 slice-borrow 8 shared 7' '@4:74 borrow 12 mut 11' \
+    '@4:108 read 16 copy 13 deref field 0' '@4:13 assign 16 17' \
+    '@4:117 borrow 19 shared 17 deref index 18'
+quote sibling-direct-quiet '@5:30 borrow 4 shared 3' \
+    '@5:36 borrow 7 shared 6 field 0 deref field 0'
+
+cat >modules <<'MODULES'
+AncestryJoin
+AncestryGhost
+OriginRule
+MODULES
+printf '%s %s\n' "$out/src/OriginRule.lean" AncestryGhost >manifest
+"$LEAN" -j1 -DwarningAsError=true --run "$here/ProofSourcePolicy.lean" "$out/manifest"
+awk -f "$here/ancestry-join/scan-escapes.awk" src/AncestryJoin.lean src/AncestryGhost.lean \
+    src/OriginRule.lean || refuse 'escape scan'
+export LEAN_PATH="$out/deps"
+while read -r module; do
+    "$LEAN" -j1 --root=src -DwarningAsError=true -o "deps/$module.olean" "src/$module.lean"
+done <modules
+echo OriginRule >audit.imports
+cat >audit.names <<'NAMES'
+Vva.OriginRule.today_step
+Vva.OriginRule.rule_step_shared
+Vva.OriginRule.rule_forgets_path
+Vva.OriginRule.rule_step_exclusive
+Vva.OriginRule.copy_step
+Vva.OriginRule.no_copy_form_for_exclusive
+Vva.OriginRule.gap_direct_today
+Vva.OriginRule.gap_copy_today
+Vva.OriginRule.gap_rule_is_copy_form
+Vva.OriginRule.gap_rule_spares_exclusive_borrow
+Vva.OriginRule.stored_mut_rule_keeps_link
+Vva.OriginRule.exclusive_holder_refuted
+Vva.OriginRule.sibling_rows
+Vva.OriginRule.dropped_link_not_vacuous
+Vva.OriginRule.copy_form_address
+Vva.OriginRule.item_survives_holder_write
+Vva.OriginRule.shared_holder_cannot_write
+Vva.OriginRule.exclusive_holder_writes_item
+Vva.OriginRule.unguarded_cycle_never_ends
+Vva.OriginRule.guarded_cycle_ends
+NAMES
+[ "$(wc -l <audit.names)" -eq 20 ] || refuse 'expected 20 named results'
+sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
+cat audit.log
+
+# The kernel must refute both ways of applying the rule to an exclusive
+# holder: that a copy form exists, and that the unlinked item is usable.
+wrong() {
+    printf 'import OriginRule\nopen Vva.OriginRule in\nexample : %s := by decide\n' "$2" >"$1.lean"
+    status=0
+    "$LEAN" -j1 -DwarningAsError=true "$1.lean" >"$1.log" 2>&1 || status=$?
+    if [ "$status" -ne 1 ] ||
+        ! grep -Fq "error: tactic 'decide' proved that the proposition" "$1.log" ||
+        ! grep -Fxq 'is false' "$1.log"; then
+        cat "$1.log" >&2
+        refuse "expected the kernel to refute $1"
+    fi
+}
+wrong CopyExists '(copyLoan mutState (pl 11 [0]) (pl 17 [])).isSome = true'
+wrong Usable 'useRefused (item []) mutHolder = false'
+wrong Vacuous 'writeRefused (endLink (shared (pl 6 [0]) (pl 3 [])) 9 (siblingItem [linkTo (pl 6 [0])])) (exactB (pl 3 [1])) = false'
+for module in AncestryJoin AncestryGhost OriginRule; do cmp "src/$module.lean" "$here/$module.lean"; done
+echo 'Origin rule passed: 14 verdicts exact, 20 results audited, exclusive holder refuted'

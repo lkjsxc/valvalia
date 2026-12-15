@@ -418,6 +418,11 @@ checked write summary.
 
 ## Ancestry join (Slice 1)
 
+Run `LEAN=/path/to/lean sh formal/check-origin-rule.sh` for the
+[root rule for `resolve_origin`](origin-rule/README.md): the stored seed's exact
+verdict on 14 programs and a model that decides the proposed rule before any
+checker change.
+
 Run `LEAN=/path/to/lean sh formal/check-ancestry-join.sh` with Lean 4.19.0; it
 needs no compiler. [Ancestry join](ancestry-join/README.md) proves that an
 accepted normalized join certificate preserves the cell-wise ancestry
