@@ -9,7 +9,7 @@ type row and unique cleanup body. No supplied effect row selects a type.
 
 The stored checker supplies well-typed input. The authorized pin, stable
 private file, hashing and faithful quotation remain external. This reader
-covers unconditional root and single-field drops in the measured fragment.
+covers unconditional root and ordered field drops in the measured fragment.
 An L1 trace is static evidence, with no claim about execution or liveness.
 -/
 namespace Vva.UnitEffects.Coverage
@@ -46,40 +46,48 @@ end Vva.UnitEffects.Coverage
 namespace Vva.UnitEffects.Scoped
 open Coverage
 
-/-- Keep the local index and the optional field position even when siblings
-have the same type. The selected type index is relative to this layout. -/
+/-- A field index is relative to its own parent row. Keep repeated type
+slots and stop only at an existing type, including for a whole drop. -/
+inductive Selection (types : List String) : Nat → List Nat → Nat → Prop where
+  | root {i row} (pos : types[i]? = some row) : Selection types i [] i
+  | field {i row fs j next rest k} (pos : types[i]? = some row)
+      (record : cleanupType row = some (.record fs)) (slot : fs[j]? = some next)
+      (tail : Selection types next rest k) : Selection types i (j :: rest) k
+
 def Place (types : List String) (f : Framing.Function) (root : Nat)
-    (field : Option Nat) (k : Nat) : Prop :=
-  ∃ name i row, f.locals[root]? = some (name, i) ∧ types[i]? = some row ∧
-    match field with
-    | none => k = i
-    | some j => ∃ fs, cleanupType row = some (.record fs) ∧ fs[j]? = some k
+    (path : List Nat) (k : Nat) : Prop :=
+  ∃ name i, f.locals[root]? = some (name, i) ∧ Selection types i path k
 
-variable {types : List String} {f : Framing.Function} {root i j k : Nat} {field : Option Nat}
+variable {types : List String} {f : Framing.Function} {root i j k : Nat} {path : List Nat}
 
-theorem place_type (selected : dropIndex types f.block.locals root field = some k) :
-    Place types f root field k ∧ ∃ row, types[k]? = some row := by
+private theorem selection_type
+    (chosen : FieldDrop.select (fun n => types[n]?.bind cleanupType) i path = some k) :
+    Selection types i path k ∧ ∃ row, types[k]? = some row := by
+  induction path generalizing i with
+  | nil =>
+    rw [FieldDrop.select] at chosen
+    obtain ⟨_, read, rfl⟩ := Option.map_eq_some'.mp chosen
+    obtain ⟨row, pos, _⟩ := Option.bind_eq_some.mp read
+    exact ⟨.root pos, row, pos⟩
+  | cons j rest ih =>
+    rw [FieldDrop.select] at chosen
+    obtain ⟨ty, read, step⟩ := Option.bind_eq_some.mp chosen
+    obtain ⟨_, pos, parsed⟩ := Option.bind_eq_some.mp read
+    cases ty with
+    | leaf _ => contradiction
+    | record fs =>
+      obtain ⟨_, slot, tail⟩ := Option.bind_eq_some.mp step
+      obtain ⟨walk, endpoint⟩ := ih tail
+      exact ⟨.field pos parsed slot walk, endpoint⟩
+
+theorem place_type (selected : dropIndex types f.block.locals root path = some k) :
+    Place types f root path k ∧ ∃ row, types[k]? = some row := by
   obtain ⟨idx, localType, rest⟩ := Option.bind_eq_some.mp selected
-  obtain ⟨row, ty, choice⟩ := Option.bind_eq_some.mp rest
   change (f.locals.map Prod.snd)[root]? = some idx at localType
   rw [List.getElem?_map] at localType
   obtain ⟨⟨name, n⟩, pos, rfl⟩ := Option.map_eq_some'.mp localType
-  cases field with
-  | none =>
-    cases Option.some.inj choice
-    exact ⟨⟨name, n, row, pos, ty, rfl⟩, row, ty⟩
-  | some j =>
-    obtain ⟨t, read, check⟩ := Option.bind_eq_some.mp choice
-    cases t with
-    | leaf _ => contradiction
-    | record fs =>
-      obtain ⟨p, atField, checked⟩ := Option.bind_eq_some.mp check
-      obtain ⟨_, guardOk, result⟩ := Option.bind_eq_some.mp checked
-      cases Option.some.inj result
-      have inside : k < types.length := by
-        unfold guard at guardOk
-        split at guardOk <;> first | assumption | contradiction
-      exact ⟨⟨name, n, row, pos, ty, fs, read, atField⟩, _, List.getElem?_eq_getElem inside⟩
+  obtain ⟨walk, endpoint⟩ := selection_type rest
+  exact ⟨⟨name, n, pos, walk⟩, endpoint⟩
 
 variable {pin : UnitKey} {text line loc : String} {l : Framing.Layout}
   {c : Inventory} {cs : List FieldDrop.Claim} {ds : List Decl} {g : Graph} {a : Assignment}
@@ -89,11 +97,11 @@ resolve to the unique node for the selected type slot. Its body is fixed
 by Cleanup.Bound.shape, including the empty destructor list. -/
 theorem drop (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true)
     (fn : l.functions[i]? = some f) (slot : f.code[j]? = some line)
-    (op : parseLine (l.functions.map Framing.Function.name) line = some (loc, .drop root field)) :
+    (op : parseLine (l.functions.map Framing.Function.name) line = some (loc, .drop root path)) :
     (linesOf text)[(l.beforeCode i f).length + j]? = some line ∧
     ∃ d n ref k row child,
       Bound pin l.types (l.functions.map Framing.Function.name) ds g i f.block d n ∧
-      dropIndex l.types f.block.locals root field = some k ∧ Place l.types f root field k ∧
+      dropIndex l.types f.block.locals root path = some k ∧ Place l.types f root path k ∧
       TypedDrop.DropsAt n j false ref ∧ (.cleanup, ref) ∈ n.edges ∧
       (∀ other, TypedDrop.DropsAt n j false other → other = ref) ∧
       g.resolve ref = some (Cleanup.key pin k) ∧ Resolves g ref child ∧
@@ -136,6 +144,107 @@ private theorem shape_at {n : Node} {row : String} {ty : FieldDrop.Ty}
   cases Option.some.inj (parsed.symm.trans decoded)
   exact shape
 
+/-- Each step names its own physical type row and indexed edge. A tail
+starts at the very node reached by that edge. The empty path leaves the
+node unchanged, so the last node is also the drop action's target. -/
+inductive Walk (pin : UnitKey) (text : String) (types : List String) (g : Graph) :
+    Nat → Node → List Nat → Nat → Node → Prop where
+  | root {i row n} (physical : (linesOf text)[i + 2]? = some row)
+      (bound : Cleanup.Bound pin types g i row n) : Walk pin text types g i n [] i n
+  | field {i row parent fs j next ref child rest k last}
+      (physical : (linesOf text)[i + 2]? = some row)
+      (bound : Cleanup.Bound pin types g i row parent)
+      (record : cleanupType row = some (.record fs)) (slot : fs[j]? = some next)
+      (indexed : parent.edges[j]? = some (.cleanup, ref))
+      (resolved : g.resolve ref = some (Cleanup.key pin next)) (reaches : Resolves g ref child)
+      (tail : Walk pin text types g next child rest k last) :
+      Walk pin text types g i parent (j :: rest) k last
+
+theorem Walk.start {first last : Node} (w : Walk pin text types g i first path k last) :
+    ∃ row, (linesOf text)[i + 2]? = some row ∧ Cleanup.Bound pin types g i row first := by
+  cases w with
+  | root physical bound | field physical bound _ _ _ _ _ _ => exact ⟨_, physical, bound⟩
+
+/-- Expose a step at a known numeric type and field position. -/
+theorem Walk.step {first last : Node} {fs : List Nat} {next : Nat}
+    (w : Walk pin text types g i first (j :: path) k last)
+    (read : types[i]?.bind cleanupType = some (.record fs)) (slot : fs[j]? = some next) :
+    ∃ ref child, first.edges[j]? = some (.cleanup, ref) ∧
+      g.resolve ref = some (Cleanup.key pin next) ∧ Resolves g ref child ∧
+      Walk pin text types g next child path k last := by
+  cases w with
+  | field _ bound parsed pos indexed resolved reaches tail =>
+    rw [bound.slot] at read
+    cases Option.some.inj (parsed.symm.trans read)
+    cases Option.some.inj (pos.symm.trans slot)
+    exact ⟨_, _, indexed, resolved, reaches, tail⟩
+
+/-- Build the walk backwards from the already identified endpoint. Its
+binding supplies the expanded-table fact for every preceding row. -/
+theorem Selection.walk (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true)
+    {last : Node} {row : String} (s : Selection l.types i path k)
+    (endpoint : Cleanup.Bound pin l.types g k row last) :
+    ∃ first, Walk pin text l.types g i first path k last := by
+  have lines := (measured m h).1
+  induction s with
+  | root pos =>
+    exact ⟨last, .root (by rw [lines]; exact Framing.type_row endpoint.slot) endpoint⟩
+  | field pos record slot _ ih =>
+    obtain ⟨child, tail⟩ := ih endpoint
+    obtain ⟨_, _, bound⟩ := tail.start
+    obtain ⟨parent, initial⟩ := (cleanups m h).1 _ _ endpoint.required pos
+    have shape := shape_at initial (Option.bind_eq_some.mpr ⟨_, pos, record⟩)
+    obtain ⟨ref, indexed, resolved⟩ := FieldDrop.Matches.edge (parent := parent) shape slot
+    refine ⟨parent, .field ?_ initial record slot indexed resolved ⟨bound.present, ?_⟩ tail⟩
+    · rw [lines]
+      exact Framing.type_row pos
+    · rw [bound.target]
+      exact resolve_found resolved
+
+/-- Start at the measured instruction. The scanned ordinal fixes the
+complete retained operand and the actual reference, even for repeated
+fields of one type. Only a primitive root can bypass the claim list.
+Every indexed edge leads to the next measured cleanup, all the way to
+the unique node reached by this instruction's own reference. -/
+theorem ordered_drop (m : Framing.Measured pin l) (h : check pin text c cs ds g a = true)
+    (fn : l.functions[i]? = some f) (slot : f.code[j]? = some line)
+    (op : parseLine (l.functions.map Framing.Function.name) line = some (loc, .drop root path)) :
+    (linesOf text)[(l.beforeCode i f).length + j]? = some line ∧
+    (∃ b, c.bodies[i]? = some b ∧ b.code[j]? = some ((loc, .drop root path), j)) ∧
+    ∃ n ∈ g.nodes, n.key = ⟨pin, f.name, .function⟩ ∧ ∃ ref name idx first k last row,
+      (∀ other, TypedDrop.DropsAt n j false other ↔ other = ref) ∧
+      ((path = [] ∧ cs = [] ∧ ∃ roots, extract (linesOf text) c = some (.roots roots)) ∨
+        ∀ claim, claim ∈ cs ∧ claim.drop.ordinal = j ↔
+          claim = ⟨⟨j, false, root, path⟩, ref⟩) ∧
+      f.locals[root]? = some (name, idx) ∧ Walk pin text l.types g idx first path k last ∧
+      g.resolve ref = some (Cleanup.key pin k) ∧ Resolves g ref last ∧
+      (linesOf text)[k + 2]? = some row ∧ Cleanup.Bound pin l.types g k row last := by
+  obtain ⟨physical, d, n, ref, k, row, last, owner, _, ⟨name, idx, pos, selected⟩,
+      site, _, only, resolved, reaches, actual, bound⟩ := drop m h fn slot op
+  obtain ⟨first, walk⟩ := selected.walk m h bound
+  have pinned := (accepted h).1
+  obtain ⟨_, scope, _, _, _, _, read, ok⟩ := Pinned.accepted pinned
+  obtain ⟨_, _, _, _, bodies⟩ := Framing.accepted m pinned
+  obtain ⟨b, present, same, _, _, _, code⟩ := bodies i f fn
+  obtain ⟨_, _, entry, parsed⟩ := code j line slot
+  cases Option.some.inj (parsed.symm.trans op)
+  refine ⟨physical, ⟨b, present, entry⟩, n, owner.present, owner.target.trans owner.key, ref,
+    name, idx, first, k, last, row, fun r => ⟨only r, fun eq => eq.symm ▸ site⟩, ?_,
+    pos, walk, resolved, reaches, actual, bound⟩
+  rcases retained read ok (List.mem_of_getElem? present) entry with
+    ⟨rootOnly, empty, roots, rfl⟩ | ⟨claim, inside, operand, unique, other, member, key, action⟩
+  · exact .inl ⟨rootOnly, empty, roots, read⟩
+  rw [scope, same] at key
+  have eq := owner.only other member (key.trans owner.key.symm)
+  subst other
+  have fixed : claim = ⟨⟨j, false, root, path⟩, ref⟩ := by
+    cases claim
+    exact congr (congrArg FieldDrop.Claim.mk operand) (only _ action)
+  right
+  intro candidate
+  rw [← fixed]
+  exact ⟨fun hit => unique candidate hit.1 hit.2, by rintro rfl; exact ⟨inside, by rw [operand]⟩⟩
+
 namespace Fixture
 open Pinned.Fixture
 
@@ -155,7 +264,7 @@ theorem direct_drop (h : check directPin directText c cs ds g a = true) :
   obtain ⟨line, d, n, ref, k, row, child, owner, selected, _, site, _, only,
       resolved, reaches, physical, bound⟩ :=
     drop Framing.originals.1 h (i := 0) (f := f) (j := 0) (line := "@8 drop 0")
-      (loc := "@8") (root := 0) (field := none) rfl rfl rfl
+      (loc := "@8") (root := 0) (path := []) rfl rfl rfl
   have slot : some 7 = some k := selected
   cases Option.some.inj slot
   have ty : some "type \"File\" file" = some row := bound.slot
@@ -229,7 +338,7 @@ file. A change to field 0 fails even when the candidate and claim agree
 and the graph stays identical. -/
 theorem field_claims (h : check fieldPin fieldText c cs ds g a = true) :
     c = Coverage.Fixture.field ∧
-    cs.map FieldDrop.Claim.drop = [⟨1, false, 0, some 1⟩, ⟨2, false, 0, none⟩] := by
+    cs.map FieldDrop.Claim.drop = [⟨1, false, 0, [1]⟩, ⟨2, false, 0, []⟩] := by
   obtain ⟨_, scope, covered, _, _, d, read, ok⟩ := Pinned.accepted (accepted h).1
   have same : c = Coverage.Fixture.field := by
     have bodies := covered.bodies_eq (Pinned.accepted Pinned.Fixture.original.2).2.2.1
@@ -254,10 +363,10 @@ theorem field_drop (h : check fieldPin fieldText c cs ds g a = true) :
   let f := Framing.field.functions[0]
   obtain ⟨proj, _, owner, act, k, _, child, b, selected, _, site, _, _, _, reach, _, bound⟩ :=
     drop Framing.originals.2 h (i := 0) (f := f) (j := 1) (line := "@12:1 drop 0 field 1")
-      (loc := "@12:1") (root := 0) (field := some 1) rfl rfl rfl
+      (loc := "@12:1") (root := 0) (path := [1]) rfl rfl rfl
   obtain ⟨all, _, other, whole, idx, _, parent, o, sel, _, move, _, _, _, agg, _, record⟩ :=
     drop Framing.originals.2 h (i := 0) (f := f) (j := 2) (line := "@13:1 drop 0")
-      (loc := "@13:1") (root := 0) (field := none) rfl rfl rfl
+      (loc := "@13:1") (root := 0) (path := []) rfl rfl rfl
   have same := b.only other o.present (o.target.trans (o.key.trans b.key.symm))
   subst other
   have seven : some 7 = some k := selected
@@ -265,19 +374,13 @@ theorem field_drop (h : check fieldPin fieldText c cs ds g a = true) :
   cases Option.some.inj seven
   cases Option.some.inj nine
   have file := shape_at bound (ty := .leaf .file) rfl
-  obtain ⟨refs, body, targets⟩ := shape_at record (ty := .record [7, 7, 8]) rfl
-  have hit := congrArg (fun xs => xs[1]?) targets
-  simp only [List.getElem?_map] at hit
-  cases pos : refs[1]? with
-  | none => rw [pos] at hit; cases hit
-  | some ref =>
-    rw [pos] at hit
-    have resolved : g.resolve ref = some (Cleanup.key fieldPin 7) := Option.some.inj hit
-    refine ⟨proj, all, owner, parent, child, act, whole, ref, b.present, b.target.trans b.key, site, move,
-      agg, record.target, ?_, reach, ⟨reach.1, ?_⟩, bound.target, file⟩
-    · simp [Node.edges, body, Shape.children, List.getElem?_map, pos]
-    · rw [bound.target]
-      exact resolve_found resolved
+  have shape := shape_at record (ty := .record [7, 7, 8]) rfl
+  obtain ⟨ref, indexed, resolved⟩ :=
+    FieldDrop.Matches.edge (parent := parent) shape (j := 1) (k := 7) rfl
+  refine ⟨proj, all, owner, parent, child, act, whole, ref, b.present, b.target.trans b.key,
+    site, move, agg, record.target, indexed, reach, ⟨reach.1, ?_⟩, bound.target, file⟩
+  rw [bound.target]
+  exact resolve_found resolved
 
 end Fixture
 end Vva.UnitEffects.Scoped

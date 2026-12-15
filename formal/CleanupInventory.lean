@@ -22,26 +22,14 @@ def expanded (types : List String) : Bool :=
 private def slots (types : List String) :=
   if expanded types then types.zipIdx else []
 
-def Matches (pin : UnitKey) (g : Graph) (t : FieldDrop.Ty) (body : Body) : Prop :=
-  match t with
-  | .leaf p => body = .cleanup [] p.shape
-  | .record fs => ∃ refs, body = .cleanup [] (.struct refs) ∧
-      refs.map g.resolve = fs.map (some ∘ key pin)
-
-private def fits (pin : UnitKey) (g : Graph) : FieldDrop.Ty → Body → Bool
-  | .leaf .scalar, .cleanup [] .scalar
-  | .leaf .file, .cleanup [] (.resource .file)
-  | .leaf .readFile, .cleanup [] (.resource .readFile) => true
-  | .record fs, .cleanup [] (.struct refs) =>
-    decide (refs.map g.resolve = fs.map (some ∘ key pin))
-  | _, _ => false
+abbrev Matches (pin : UnitKey) := FieldDrop.Matches (key pin)
 
 -- L1 on the same graph supplies uniqueness of node keys. Check uniqueness
 -- of the generated keys too, to bind each to a single numeric type slot.
 def Exact (pin : UnitKey) (types : List String) (g : Graph) :=
   ((slots types).map fun x => key pin x.2).Nodup ∧
   (∀ x ∈ slots types, ∃ t ∈ cleanupType x.1, ∃ n ∈ g.node (key pin x.2),
-    fits pin g t n.body = true) ∧
+    FieldDrop.fits (key pin) g t n.body = true) ∧
   ∀ n ∈ g.nodes, n.key.kind = .cleanup →
     n.key ∈ (slots types).map fun x => key pin x.2
 
@@ -64,16 +52,6 @@ structure Bound (pin : UnitKey) (types : List String) (g : Graph)
 variable {pin : UnitKey} {types : List String} {g : Graph} {a : Assignment}
   {i : Nat} {row : String} {n : Node}
 
-private theorem fits_sound {t : FieldDrop.Ty} {body : Body} (h : fits pin g t body = true) :
-    Matches pin g t body := by
-  unfold fits at h
-  split at h
-  · rfl
-  · rfl
-  · rfl
-  · exact ⟨_, rfl, of_decide_eq_true h⟩
-  · contradiction
-
 private theorem mem_slots :
     (row, i) ∈ slots types ↔ expanded types = true ∧ types[i]? = some row := by
   unfold slots
@@ -90,7 +68,7 @@ theorem Exact.typeSlot (h : Exact pin types g) (v : Valid g a)
   have member := mem_slots.mpr ⟨active, pos⟩
   obtain ⟨t, read, node, found, ok⟩ := h.2.1 (row, i) member
   obtain ⟨inside, id⟩ := node_found found
-  refine ⟨node, active, pos, found, inside, id, ⟨t, read, fits_sound ok⟩, ?_, ?_⟩
+  refine ⟨node, active, pos, found, inside, id, ⟨t, read, FieldDrop.fits_sound ok⟩, ?_, ?_⟩
   · intro m hm same
     exact unique_key v.shape.unique.1 hm inside (same.trans id.symm)
   · intro j other slot same

@@ -19,8 +19,8 @@ def At (pin : UnitKey) (types : List String) (b : Block String) (g : Graph)
   | .unit _ | .ret _ => actions = []
   | .call _ _ _ name =>
     ∃ ref, actions = [⟨j, .call ref⟩] ∧ g.resolve ref = some ⟨pin, name, .function⟩
-  | .drop root field =>
-    ∃ ref k, actions = [⟨j, .drop ref⟩] ∧ dropIndex types b.locals root field = some k ∧
+  | .drop root path =>
+    ∃ ref k, actions = [⟨j, .drop ref⟩] ∧ dropIndex types b.locals root path = some k ∧
       g.resolve ref = some ⟨pin, "t" ++ toString k, .cleanup⟩
 
 private def fits (pin : UnitKey) (types : List String) (b : Block String) (g : Graph)
@@ -28,8 +28,8 @@ private def fits (pin : UnitKey) (types : List String) (b : Block String) (g : G
   | .unit _, [] | .ret _, [] => true
   | .call _ _ _ name, [⟨i, .call ref⟩] =>
     decide (i = j ∧ g.resolve ref = some ⟨pin, name, .function⟩)
-  | .drop root field, [⟨i, .drop ref⟩] =>
-    (dropIndex types b.locals root field).any fun k =>
+  | .drop root path, [⟨i, .drop ref⟩] =>
+    (dropIndex types b.locals root path).any fun k =>
       decide (i = j ∧ g.resolve ref = some ⟨pin, "t" ++ toString k, .cleanup⟩)
   | _, _ => false
 

@@ -1,7 +1,7 @@
 import InstructionCoverage
 
 /-!
-The local runner supplies four measured UnitKeys and the complete printable
+The local runner supplies the measured UnitKeys and the complete printable
 ASCII files, including each LF. It runs the stored checker on private copies.
 We assume stable bytes from that check through SHA-256 and faithful quotation,
 and an independently authorized expected principal and digest. The principal
@@ -21,6 +21,9 @@ def checkedText (expected : UnitKey) : Option String :=
   else if expected = fieldScope then some fieldText
   else if expected = optionalScope then some optionalText
   else if expected = reemittedScope then some reemittedText
+  else if expected = twoLevelScope then some twoLevelText
+  else if expected = gridScope then some gridText
+  else if expected = mixedScope then some mixedText
   else none
 
 /-- The candidate cannot supply a separate decoding, type table or L1 graph.
@@ -92,6 +95,16 @@ def directPin : UnitKey :=
 def fieldPin : UnitKey :=
   ⟨"fixture/field-drop.vvair",
    "sha256:0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15"⟩
+
+def twoLevelPin : UnitKey :=
+  ⟨"fixture/two-level.vvair",
+   "sha256:c93b9a40243387838c8797d50f8a098365181bbd63aee61e79c97737a3b02971"⟩
+def gridPin : UnitKey :=
+  ⟨"fixture/grid-same.vvair",
+   "sha256:f50e5939e831e0c5cf8f0c0c0b3d6f88d53070eb17c17c132f9cc5ff6e11acd9"⟩
+def mixedPin : UnitKey :=
+  ⟨"fixture/grid-mixed.vvair",
+   "sha256:22a77355d12bc74f98f26bf0651f4b16475e77368b98f66a55e9c1d0ce8c0a0e"⟩
 
 def optionalPin : UnitKey :=
   ⟨"fixture/optional-ceilings.vvair",

@@ -14,7 +14,7 @@ File I/O, hashing, quotation, authentication and the correspondence of these
 readers to the full IR grammar remain external premises.
 Coverage starts at the blocks returned by readBodies. The bounded grammar
 admits unit, return, one-argument direct calls and unconditional root or
-single-field drops. Other rows fail.
+ordered struct-field drops. Other rows fail.
 There is no claim of whole-graph correspondence or execution.
 -/
 namespace Vva.UnitEffects.Coverage
@@ -88,12 +88,18 @@ inductive Op where
   | unit (dst : Nat)
   | ret (src : Nat)
   | call (dst index arg : Nat) (target : String)
-  | drop (root : Nat) (field : Option Nat)
+  | drop (root : Nat) (path : List Nat)
   deriving DecidableEq
 
 abbrev Instruction := String × Op
 
 private def number (s : String) := Input.decimal s.toList
+
+-- Consume the entire suffix. A malformed step is never an empty path.
+private def fieldPath : List String → Option (List Nat)
+  | [] => some []
+  | "field" :: j :: rest => do return (← number j) :: (← fieldPath rest)
+  | _ => none
 
 /-- The direct specimen uses @line and the field specimen uses @line:column.
 Retain the location token separately from the zero-based body ordinal. -/
@@ -107,8 +113,7 @@ def parseLine (names : List String) (line : String) : Option Instruction := do
     | ["call", d, k, a] => do
       let i ← number k
       pure (Op.call (← number d) i (← number a) (← names[i]?))
-    | ["drop", r] => pure (Op.drop (← number r) none)
-    | ["drop", r, "field", i] => pure (Op.drop (← number r) (some (← number i)))
+    | "drop" :: r :: rest => pure (Op.drop (← number r) (← fieldPath rest))
     | _ => none
   return (loc, op)
 
@@ -184,7 +189,7 @@ theorem coverage {scope : UnitKey} {lines : List String} {c : Inventory}
       exact ⟨e.1, congrArg some (Prod.ext rfl ordinal), op.symm⟩
 
 /-! Use the same ordered type section as the body reader. The direct artifact
-has only unprojected drops and the field artifact has a single function. -/
+has only unprojected drops and each field artifact has a single function. -/
 
 def calls (c : Inventory) : List Direct.Call :=
   c.bodies.flatMap fun b => b.code.filterMap fun
@@ -194,7 +199,7 @@ def calls (c : Inventory) : List Direct.Call :=
 
 private def drops (b : Block Entry) : List FieldDrop.Drop :=
   b.code.filterMap fun
-    | ((_, .drop root field), i) => some ⟨i, false, root, field⟩
+    | ((_, .drop root path), i) => some ⟨i, false, root, path⟩
     | _ => none
 
 -- These type and field labels are each one quoted word. Bundle.typeWords
@@ -235,16 +240,8 @@ def cleanupType (row : String) : Option FieldDrop.Ty :=
 selected type slot from the checked local and, for a projected place, the
 ordered field list. The separate drop proof also checks shape and place. -/
 def dropIndex (types : List String) (locals : List Nat) (root : Nat)
-    (field : Option Nat) : Option Nat := do
-  let i ← locals[root]?
-  let ty ← types[i]?
-  match field with
-  | none => return i
-  | some j =>
-    let .record fields ← cleanupType ty | none
-    let k ← fields[j]?
-    guard (k < types.length)
-    return k
+    (path : List Nat) : Option Nat := do
+  FieldDrop.select (fun i => types[i]?.bind cleanupType) (← locals[root]?) path
 
 inductive Decoded where
   | roots (d : TypedDrop.Decoded)
@@ -257,7 +254,7 @@ def extract (lines : List String) (c : Inventory) : Option Decoded := do
   guard table.members.isEmpty
   let tokens ← table.types.mapM typeTokens
   if let some types := tokens.mapM primitive then
-    guard (c.bodies.all fun b => (drops b).all fun s => s.field.isNone)
+    guard (c.bodies.all fun b => (drops b).all fun s => s.path.isEmpty)
     let ds := c.bodies.flatMap fun b =>
       (drops b).map fun d => (⟨b.name, d.ordinal, d.root, d.conditional⟩ : TypedDrop.Drop)
     let locals := c.bodies.map fun b => (b.name, b.locals)
@@ -278,13 +275,54 @@ def compareSites (lines : List String) (cs : List FieldDrop.Claim) (g : Graph)
     (c : Inventory) : Bool :=
   (extract lines c).any fun d => decide (Direct.Exact (calls c) g ∧ d.Exact cs g)
 
+/-- Before erasure, the claim at this instruction has the entire scanned
+operand. The primitive-only branch has no claims and accepts only roots. -/
+theorem retained {lines : List String} {c : Inventory} {d : Decoded}
+    {cs : List FieldDrop.Claim} {g : Graph} {b : Block Entry} {j root : Nat}
+    {loc : String} {path : List Nat}
+    (read : extract lines c = some d) (ok : d.Exact cs g) (body : b ∈ c.bodies)
+    (entry : b.code[j]? = some ((loc, .drop root path), j)) :
+    (path = [] ∧ cs = [] ∧ ∃ roots, d = .roots roots) ∨
+    ∃ claim ∈ cs, claim.drop = ⟨j, false, root, path⟩ ∧
+      (∀ other ∈ cs, other.drop.ordinal = j → other = claim) ∧
+      ∃ n ∈ g.nodes, n.key = ⟨c.scope, b.name, .function⟩ ∧
+        TypedDrop.DropsAt n j false claim.ref := by
+  have member : (⟨j, false, root, path⟩ : FieldDrop.Drop) ∈ drops b :=
+    List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? entry, rfl⟩
+  obtain ⟨_, _, rest⟩ := Option.bind_eq_some.mp read
+  obtain ⟨_, _, rest⟩ := Option.bind_eq_some.mp rest
+  obtain ⟨_, _, result⟩ := Option.bind_eq_some.mp rest
+  split at result
+  · obtain ⟨_, checked, done⟩ := Option.bind_eq_some.mp result
+    cases Option.some.inj done
+    unfold guard at checked
+    split at checked
+    · rename_i empty
+      exact .inl ⟨List.isEmpty_iff.mp (List.all_eq_true.mp
+        (List.all_eq_true.mp empty b body) _ member), List.isEmpty_iff.mp ok.1, _, rfl⟩
+    · contradiction
+  · split at result
+    · rename_i block single
+      rw [single, List.mem_singleton] at body
+      subst block
+      obtain ⟨_, _, done⟩ := Option.bind_eq_some.mp result
+      cases Option.some.inj done
+      change FieldDrop.Exact _ cs g at ok
+      obtain ⟨claim, inside, same, n, present, key, site, _⟩ := ok.site member
+      refine .inr ⟨claim, inside, same, ?_, n, present, key, site⟩
+      intro other hit ordinal
+      have unique := ok.1
+      rw [← ok.2.1, List.map_map] at unique
+      exact unique_key unique hit inside (by simp only [Function.comp_apply, same, ordinal])
+    · contradiction
+
 namespace Fixture
 
 open Direct.Fixture FieldDrop.Fixture
 
 private def provider : Block Entry :=
   ⟨"provider::release", some (Resource.labels .file), [7, 0],
-    [(("@8", .drop 0 none), 0), (("@9", .unit 1), 1), (("@10", .ret 1), 2)]⟩
+    [(("@8", .drop 0 []), 0), (("@9", .unit 1), 1), (("@10", .ret 1), 2)]⟩
 
 private def app : Block Entry :=
   ⟨"app::close", some (Resource.labels .file), [7, 0],
@@ -292,8 +330,8 @@ private def app : Block Entry :=
 
 private def handles : Block Entry :=
   ⟨"release", some (Resource.labels .file), [9, 0],
-    [(("@11:1", .unit 1), 0), (("@12:1", .drop 0 (some 1)), 1),
-    (("@13:1", .drop 0 none), 2), (("@14:1", .ret 1), 3)]⟩
+    [(("@11:1", .unit 1), 0), (("@12:1", .drop 0 [1]), 1),
+    (("@13:1", .drop 0 []), 2), (("@14:1", .ret 1), 3)]⟩
 
 def direct : Inventory := ⟨TypedDrop.Fixture.decoded.scope, [provider, app]⟩
 def field : Inventory := ⟨FieldDrop.Fixture.decoded.scope, [handles]⟩
@@ -336,7 +374,7 @@ theorem common_omission :
 -- The reviewed counterexample changes the whole drop at @13:1 from
 -- ordinal 2 to 4 everywhere. The four actual rows have indices 0 through 3.
 theorem out_of_body_ordinal :
-    let code := handles.code.set 2 (("@13:1", .drop 0 none), 4)
+    let code := handles.code.set 2 (("@13:1", .drop 0 []), 4)
     let late := { field with bodies := [{ handles with code }] }
     let cs := originalClaims.modify 1 fun c => { c with drop := { c.drop with ordinal := 4 } }
     let graph := changeSites fun sites => sites.modify 1 fun s => { s with ordinal := 4 }

@@ -46,10 +46,18 @@ The limited mutable proof checks the move-only inner identity in the emitted `Fn
 ## Direct calls and typed cleanup
 
 With `LEAN` set as above, run `sh formal/check-direct-call-refinement.sh`.
-This separate witness uses the stored compiler. For each measured root or
-single-field drop, [Scoped.drop](ScopedDrop.lean) follows the local and
-optional field index to the type row, resolved cleanup key and unique body
-on the same graph. In [direct.vvair](../tests/fixtures/authority_ceiling/direct.vvair),
+This separate witness uses the stored compiler. For each measured drop,
+[Scoped.ordered_drop](ScopedDrop.lean) binds the local and ordered list of
+field indices to the instruction's zero-based ordinal, counting silent
+instructions too. The empty list selects the whole local. Record claims must
+match this operand before the graph erases it. The primitive-only reader
+accepts whole locals without a separate claim list.
+
+At each step, `Scoped.Walk` relates the measured parent type's field at index
+`j` to the actual cleanup edge at `j`. Resolving that edge yields the next
+type's unique cleanup node. The last node must also be the target of the
+drop action, even when the references use different aliases.
+In [direct.vvair](../tests/fixtures/authority_ceiling/direct.vvair),
 `Fixture.direct_path` follows the call at `@18` through the drop at `@8` to
 t7 File and proves that the caller's effective host row includes `file_close`.
 In [field-drop.vvair](fixtures/field-drop.vvair), `Fixture.field_drop`
@@ -58,16 +66,29 @@ second cleanup edge. Both fields 0 and 1 are File. `Fixture.field_claims`
 proves that the retained operand is field 1. Changing both the instruction
 inventory and the field claim to field 0 still fails the independent scan.
 
+The [nested controls](OrderedDropControls.lean) change each index separately
+in [two-level.vvair](fixtures/two-level.vvair). In
+[grid-same.vvair](fixtures/grid-same.vvair), swapping paths between
+instructions preserves every cleanup key and the multiset of paths. In
+[grid-mixed.vvair](fixtures/grid-mixed.vvair), swapping the first two paths
+and their File and ReadFile targets preserves the `file_close` row. The
+claim changes fail the typed comparison (`some false`). Changing the
+inventory to agree passes that comparison in isolation, but the scan of the
+fixed file rejects it (`none`). The runner also checks the swaps as distinct
+files and compares their re-emitted bytes.
+
 The [controls](ScopedDropControls.lean) redirect the cleanup to t6 or
 replace File with a scalar or ReadFile. The direct call and effect checks
 still pass. Changing both parameters to t6 f64 gives a checked scalar
 control. The site comparison now accepts t6 and rejects t7. The control
 stays outside the accepted file set.
 
-The proof assumes an authorized principal and digest, stable files,
-faithful hashing and quotation, and the stored checker. It establishes
-static correspondence for these standalone layouts. It does not establish
-runtime liveness, destruction counts or general IR decoding.
+The proof assumes an authorized principal and digest, stable private ASCII
+files including the final LF, faithful hashing and quotation, and the stored
+checker. The result covers static, unconditional drops in these standalone
+layouts with empty destructor lists. General IR decoding, conditional
+drops, array and variant projections, runtime liveness and destruction
+counts remain outside it.
 
 ## Facts at program points
 

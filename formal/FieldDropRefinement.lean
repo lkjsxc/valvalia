@@ -3,11 +3,12 @@ import UnitEffectsCheck
 import TypedDropRefinement
 
 /-!
-One function, dropping whole flat structs or a single field. An independent
-decoder supplies the checked artifact's scope, owner, ordered local and type
-tables (including field order), and every Drop/DropIf in body order, numbered
-from zero among *all* instructions. Include dormant sites. Reject destructors,
-other places and unsupported field types. The graph covers that same domain.
+One function drops whole records or follows ordered paths through nested
+records. An independent decoder supplies the checked artifact's scope, owner,
+ordered local and type tables (including field order), and every Drop/DropIf
+in body order, numbered from zero among *all* instructions. Include dormant
+sites. Reject destructors, other places and unsupported field types. The
+graph covers that same domain.
 
 L1 retains a cleanup reference but erases the place. An untrusted claim must
 therefore retain the operand before erasure. Compare it to the decoded operand
@@ -35,7 +36,7 @@ structure Drop where
   ordinal : Nat
   conditional : Bool
   root : Nat
-  field : Option Nat
+  path : List Nat
   deriving DecidableEq
 
 structure Decoded where
@@ -55,31 +56,81 @@ structure Claim where
 def Claim.erase (owner : Id) (c : Claim) : TypedDrop.Entry :=
   ⟨(owner, c.drop.ordinal), c.drop.conditional, c.ref⟩
 
-private def children : Body → Option (List Id)
-  | .cleanup [] (.struct refs) => some refs
-  | _ => none
+-- The type inventory and the site check use the same ordered body comparison.
+def Matches (key : Nat → Id) (g : Graph) (t : Ty) (body : Body) : Prop :=
+  match t with
+  | .leaf p => body = .cleanup [] p.shape
+  | .record fs => ∃ refs, body = .cleanup [] (.struct refs) ∧
+      refs.map g.resolve = fs.map (some ∘ key)
 
-private def primitive : Body → Option Leaf
-  | .cleanup [] .scalar => some .scalar
-  | .cleanup [] (.resource .file) => some .file
-  | .cleanup [] (.resource .readFile) => some .readFile
-  | _ => none
+def fits (key : Nat → Id) (g : Graph) : Ty → Body → Bool
+  | .leaf .scalar, .cleanup [] .scalar
+  | .leaf .file, .cleanup [] (.resource .file)
+  | .leaf .readFile, .cleanup [] (.resource .readFile) => true
+  | .record fs, .cleanup [] (.struct refs) =>
+    decide (refs.map g.resolve = fs.map (some ∘ key))
+  | _, _ => false
 
-/-- Compare resolved keys in order, retaining duplicates. Check every child
-body, even for a sibling never explicitly projected in the function. -/
+theorem fits_sound {key : Nat → Id} {g : Graph} {t : Ty} {body : Body} (h : fits key g t body = true) :
+    Matches key g t body := by
+  unfold fits at h
+  split at h
+  · rfl
+  · rfl
+  · rfl
+  · exact ⟨_, rfl, of_decide_eq_true h⟩
+  · contradiction
+
+/-- Index into the actual edge list before resolving the selected alias.
+The empty destructor list makes the field and edge ordinals coincide. -/
+theorem Matches.edge {key : Nat → Id} {g : Graph} {parent : Node} {fs : List Nat} {j k : Nat}
+    (h : Matches key g (.record fs) parent.body) (slot : fs[j]? = some k) :
+    ∃ ref, parent.edges[j]? = some (.cleanup, ref) ∧ g.resolve ref = some (key k) := by
+  obtain ⟨refs, body, keys⟩ := h
+  have atIndex := congrArg (fun xs => xs[j]?) keys
+  simp only [List.getElem?_map, slot] at atIndex
+  cases pos : refs[j]? with
+  | none => rw [pos] at atIndex; contradiction
+  | some ref =>
+    rw [pos] at atIndex
+    refine ⟨ref, ?_, Option.some.inj atIndex⟩
+    simp [Node.edges, body, Shape.children, List.getElem?_map, pos]
+
+/-- The site check visits the body of every selected slot, including
+intermediate records and the endpoint. It never follows a graph-supplied
+index to choose the next type. -/
+def Decoded.read (d : Decoded) (g : Graph) (i : Nat) : Option Ty :=
+  match d.types[i]?, g.node (d.key i) with
+  | some t, some n => if fits d.key g t n.body then some t else none
+  | _, _ => none
+
+theorem Decoded.read_sound {d : Decoded} {g : Graph} {i : Nat} {t : Ty}
+    (h : d.read g i = some t) :
+    d.types[i]? = some t ∧ ∃ n, g.node (d.key i) = some n ∧ Matches d.key g t n.body := by
+  unfold Decoded.read at h
+  split at h
+  · split at h
+    · cases Option.some.inj h
+      exact ⟨by assumption, _, by assumption, fits_sound (by assumption)⟩
+    · contradiction
+  · contradiction
+
+/-- Check every immediate child, including siblings never projected. -/
 def Aggregate (d : Decoded) (g : Graph) (parent : Node) (fs : List Nat) :=
-  (∃ refs ∈ children parent.body, refs.map g.resolve = fs.map (some ∘ d.key)) ∧
-  ∀ k ∈ fs, ∃ child ∈ g.node (d.key k), ∃ p ∈ primitive child.body,
-    d.types[k]? = some (.leaf p)
+  fits d.key g (.record fs) parent.body = true ∧ ∀ k ∈ fs, (d.read g k).isSome = true
 
 instance (d : Decoded) (g : Graph) (parent : Node) (fs : List Nat) :
     Decidable (Aggregate d g parent fs) := by
   unfold Aggregate
   infer_instance
 
-def select (i : Nat) (fs : List Nat) : Option Nat → Option Nat
-  | none => some i
-  | some j => fs[j]?
+/-- Both the measured rows and the typed inventory follow the path from
+the local outwards. Even an empty suffix requires a real type slot. -/
+def select (read : Nat → Option Ty) (i : Nat) : List Nat → Option Nat
+  | [] => (read i).map fun _ => i
+  | j :: rest => do
+    let .record fs ← read i | none
+    select read (← fs[j]?) rest
 
 private def fields : Ty → Option (List Nat)
   | .record fs => some fs
@@ -90,7 +141,7 @@ def Exact (d : Decoded) (cs : List Claim) (g : Graph) :=
   cs.map (Claim.erase d.function) = TypedDrop.inventory g ∧
   ∀ c ∈ cs, ∃ i ∈ d.locals[c.drop.root]?, ∃ fs ∈ d.types[i]?.bind fields,
     ∃ parent ∈ g.node (d.key i), Aggregate d g parent fs ∧
-      ∃ k ∈ select i fs c.drop.field, g.resolve c.ref = some (d.key k)
+      ∃ k ∈ select (d.read g) i c.drop.path, g.resolve c.ref = some (d.key k)
 
 instance (d : Decoded) (cs : List Claim) (g : Graph) : Decidable (Exact d cs g) := by
   unfold Exact
@@ -107,29 +158,17 @@ theorem Exact.preserves_place (h : Exact d cs g) (member : s ∈ d.drops)
 
 /-- The j-th actual L1 edge, including alias resolution, for any field. -/
 theorem Aggregate.child (h : Aggregate d g parent fs) (slot : fs[j]? = some k) :
-    ∃ ref child p, parent.edges[j]? = some (.cleanup, ref) ∧
+    ∃ ref child t, parent.edges[j]? = some (.cleanup, ref) ∧
       g.resolve ref = some (d.key k) ∧ g.node (d.key k) = some child ∧
-      Resolves g ref child ∧ child.key = d.key k ∧ d.types[k]? = some (.leaf p) ∧
-      child.body = .cleanup [] p.shape := by
-  obtain ⟨refs, body, keys⟩ := h.1
-  have structBody : parent.body = .cleanup [] (.struct refs) := by
-    unfold children at body
-    split at body <;> first | contradiction | cases Option.some.inj body; assumption
-  have atIndex := congrArg (fun xs => xs[j]?) keys
-  simp only [List.getElem?_map, slot] at atIndex
-  cases pos : refs[j]? with
-  | none => rw [pos] at atIndex; contradiction
-  | some ref =>
-    rw [pos] at atIndex
-    have resolved : g.resolve ref = some (d.key k) := Option.some.inj atIndex
-    obtain ⟨child, found, p, shape, ty⟩ := h.2 k (List.mem_of_getElem? slot)
-    obtain ⟨inside, key⟩ := node_found found
-    refine ⟨ref, child, p, ?_, resolved, found, ⟨inside, ?_⟩, key, ty, ?_⟩
-    · simp [Node.edges, structBody, Shape.children, List.getElem?_map, pos]
-    · rw [key]
-      exact resolve_found resolved
-    · unfold primitive at shape
-      split at shape <;> first | contradiction | cases Option.some.inj shape; assumption
+      Resolves g ref child ∧ child.key = d.key k ∧ d.types[k]? = some t ∧
+      Matches d.key g t child.body := by
+  obtain ⟨ref, indexed, resolved⟩ := (fits_sound h.1).edge (parent := parent) slot
+  have read := (Option.some_get (h.2 k (List.mem_of_getElem? slot))).symm
+  obtain ⟨ty, child, found, body⟩ := Decoded.read_sound read
+  obtain ⟨inside, key⟩ := node_found found
+  refine ⟨ref, child, _, indexed, resolved, found, ⟨inside, ?_⟩, key, ty, body⟩
+  rw [key]
+  exact resolve_found resolved
 
 /-- Recover the checked root type and field table for either kind of drop.
 The actual graph site must target the whole record or the indexed field. -/
@@ -138,7 +177,7 @@ theorem Exact.site (h : Exact d cs g) (member : s ∈ d.drops) :
     TypedDrop.DropsAt n s.ordinal s.conditional c.ref ∧ (.cleanup, c.ref) ∈ n.edges ∧
     ∃ i fs parent k, d.locals[s.root]? = some i ∧ d.types[i]? = some (.record fs) ∧
       g.node (d.key i) = some parent ∧ Aggregate d g parent fs ∧
-      select i fs s.field = some k ∧ g.resolve c.ref = some (d.key k) := by
+      select (d.read g) i s.path = some k ∧ g.resolve c.ref = some (d.key k) := by
   rw [← h.2.1] at member
   obtain ⟨c, claim, same⟩ := List.mem_map.mp member
   have erased : Claim.erase d.function c ∈ TypedDrop.inventory g := by
@@ -160,7 +199,7 @@ theorem Exact.site (h : Exact d cs g) (member : s ∈ d.drops) :
 
 /-- A whole drop reaches the aggregate itself. Apply Aggregate.child to
 any slot, including those not named by an explicit field drop. -/
-theorem Exact.whole (h : Exact d cs g) (member : s ∈ d.drops) (whole : s.field = none) :
+theorem Exact.whole (h : Exact d cs g) (member : s ∈ d.drops) (whole : s.path = []) :
     ∃ c ∈ cs, c.drop = s ∧ ∃ n ∈ g.nodes, n.key = d.function ∧
     TypedDrop.DropsAt n s.ordinal s.conditional c.ref ∧ (.cleanup, c.ref) ∈ n.edges ∧
     ∃ i fs parent, d.locals[s.root]? = some i ∧ d.types[i]? = some (.record fs) ∧
@@ -168,8 +207,8 @@ theorem Exact.whole (h : Exact d cs g) (member : s ∈ d.drops) (whole : s.field
       Resolves g c.ref parent ∧ parent.key = d.key i ∧ Aggregate d g parent fs := by
   obtain ⟨c, claim, same, n, present, key, site, edge, i, fs, parent, k, root, record,
     found, agg, selected, target⟩ := h.site member
-  rw [whole] at selected
-  cases Option.some.inj selected
+  rw [whole, select] at selected
+  obtain ⟨_, _, rfl⟩ := Option.map_eq_some'.mp selected
   obtain ⟨inside, parentKey⟩ := node_found found
   refine ⟨c, claim, same, n, present, key, site, edge, i, fs, parent, root, record,
     target, found, ⟨inside, ?_⟩, parentKey, agg⟩
@@ -178,22 +217,26 @@ theorem Exact.whole (h : Exact d cs g) (member : s ∈ d.drops) (whole : s.field
 
 /-- The projected action and the j-th aggregate edge can use different raw
 aliases. Both lead to the very same typed cleanup node. -/
-theorem Exact.projected (h : Exact d cs g) (member : s ∈ d.drops) (proj : s.field = some j) :
+theorem Exact.projected (h : Exact d cs g) (member : s ∈ d.drops) (proj : s.path = [j]) :
     ∃ c ∈ cs, c.drop = s ∧ ∃ n ∈ g.nodes, n.key = d.function ∧
     TypedDrop.DropsAt n s.ordinal s.conditional c.ref ∧ (.cleanup, c.ref) ∈ n.edges ∧
-    ∃ i fs k parent ref child p, d.locals[s.root]? = some i ∧
-      d.types[i]? = some (.record fs) ∧ fs[j]? = some k ∧ d.types[k]? = some (.leaf p) ∧
+    ∃ i fs k parent ref child t, d.locals[s.root]? = some i ∧
+      d.types[i]? = some (.record fs) ∧ fs[j]? = some k ∧ d.types[k]? = some t ∧
       g.node (d.key i) = some parent ∧ parent.edges[j]? = some (.cleanup, ref) ∧
       g.resolve c.ref = some (d.key k) ∧ g.resolve ref = some (d.key k) ∧
       g.node (d.key k) = some child ∧
       Resolves g c.ref child ∧ Resolves g ref child ∧ child.key = d.key k ∧
-      child.body = .cleanup [] p.shape := by
+      Matches d.key g t child.body := by
   obtain ⟨c, claim, same, n, present, key, site, edge, i, fs, parent, k, root, record,
     found, agg, selected, target⟩ := h.site member
-  rw [proj] at selected
-  have slot : fs[j]? = some k := selected
+  rw [proj, select] at selected
+  obtain ⟨t, read, tail⟩ := Option.bind_eq_some.mp selected
+  cases Option.some.inj ((Decoded.read_sound read).1.symm.trans record)
+  obtain ⟨idx, slot, hit⟩ := Option.bind_eq_some.mp tail
+  rw [select] at hit
+  obtain ⟨_, _, rfl⟩ := Option.map_eq_some'.mp hit
   obtain ⟨ref, child, p, indexed, resolved, node, reached, childKey, ty, body⟩ := agg.child slot
-  refine ⟨c, claim, same, n, present, key, site, edge, i, fs, k, parent, ref, child, p,
+  refine ⟨c, claim, same, n, present, key, site, edge, i, fs, idx, parent, ref, child, p,
     root, record, slot, ty, found, indexed, target, resolved, node, ⟨reached.1, ?_⟩,
     reached, childKey, body⟩
   rw [childKey]
@@ -214,14 +257,14 @@ def decoded : Decoded :=
   ⟨scope, "release", [9, 0],
     [.leaf .scalar, .leaf .scalar, .leaf .scalar, .leaf .scalar, .leaf .scalar,
      .leaf .scalar, .leaf .scalar, .leaf .file, .leaf .readFile, .record [7, 7, 8]],
-    [⟨1, false, 0, some 1⟩, ⟨2, false, 0, none⟩]⟩
+    [⟨1, false, 0, [1]⟩, ⟨2, false, 0, []⟩]⟩
 
 private def owner : Id := ⟨scope, "release", .function⟩
 private def ty (i : Nat) : Id := ⟨scope, "t" ++ toString i, .cleanup⟩
 private def closeRow : Row := [.close "file_close" (by decide +kernel)]
 
 private def claims (j : Nat) (ref : Id) : List Claim :=
-  [⟨⟨1, false, 0, some j⟩, ref⟩, ⟨⟨2, false, 0, none⟩, ty 9⟩]
+  [⟨⟨1, false, 0, [j]⟩, ref⟩, ⟨⟨2, false, 0, []⟩, ty 9⟩]
 
 private def refs := [ty 7, ty 7, ty 8]
 private def file : Body := .cleanup [] (.resource .file)
@@ -246,7 +289,7 @@ theorem original :
   decide +kernel
 
 private def withField (j : Nat) : Decoded :=
-  { decoded with drops := [⟨1, false, 0, some j⟩, ⟨2, false, 0, none⟩] }
+  { decoded with drops := [⟨1, false, 0, [j]⟩, ⟨2, false, 0, []⟩] }
 
 /-- Same-type siblings have identical erasures. A consistent change of both
 inputs passes, so an independent decoding is essential. -/
@@ -291,7 +334,7 @@ theorem child_alias :
 
 theorem root_identity :
     let two := { decoded with locals := [9, 9] }
-    let moved : List Claim := [⟨⟨1, false, 1, some 1⟩, ty 7⟩, ⟨⟨2, false, 0, none⟩, ty 9⟩]
+    let moved : List Claim := [⟨⟨1, false, 1, [1]⟩, ty 7⟩, ⟨⟨2, false, 0, []⟩, ty 9⟩]
     Exact two (claims 1 (ty 7)) originalGraph ∧ ¬ Exact two moved originalGraph ∧
     Exact { two with drops := moved.map Claim.drop } moved originalGraph ∧
     ¬ Exact { decoded with locals := [7, 0] } (claims 1 (ty 7)) originalGraph := by

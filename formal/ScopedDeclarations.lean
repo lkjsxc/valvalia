@@ -108,15 +108,8 @@ theorem no_construction_rows (known : Pinned.checkedText pin = some text) :
     ConstructionFree text := by
   unfold ConstructionFree
   unfold Pinned.checkedText at known
-  split at known
-  · cases Option.some.inj known; decide +kernel
-  split at known
-  · cases Option.some.inj known; decide +kernel
-  split at known
-  · cases Option.some.inj known; decide +kernel
-  split at known
-  · cases Option.some.inj known; decide +kernel
-  · contradiction
+  repeat' split at known
+  all_goals first | contradiction | cases Option.some.inj known; decide +kernel
 
 /-- Both inventories are empty. No physical construction goes unwitnessed,
 and no graph witness can claim an origin, even at a real instruction. -/
@@ -280,11 +273,8 @@ theorem cleanups (m : Framing.Measured pin l) (h : check pin text c cs ds g a = 
   intro n present kind
   obtain ⟨i, row, bound⟩ := inventory.node v present kind
   refine ⟨i, row, ?_, bound⟩
-  obtain ⟨inside, _⟩ := List.getElem?_eq_some_iff.mp bound.slot
-  rw [lines, Framing.Layout.rows, Framing.Layout.preludeRows, List.append_assoc]
-  change (l.types ++ l.functions.flatMap Framing.Function.closed)[i]? = some row
-  rw [List.getElem?_append_left inside]
-  exact bound.slot
+  rw [lines]
+  exact Framing.type_row bound.slot
 
 /-- Every measured definition has a matching graph node. A present node
 without a ceiling gives some none, distinct from a failed lookup and a

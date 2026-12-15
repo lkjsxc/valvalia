@@ -91,6 +91,13 @@ File row, function index and instruction ordinal are all zero-based. -/
 def Layout.beforeCode (l : Layout) (i : Nat) (f : Function) :=
   l.preludeRows ++ (l.functions.take i).flatMap Function.closed ++ f.declarations
 
+theorem type_row (pos : l.types[i]? = some row) : l.rows[i + 2]? = some row := by
+  obtain ⟨inside, _⟩ := List.getElem?_eq_some_iff.mp pos
+  rw [Layout.rows, Layout.preludeRows, List.append_assoc]
+  change (l.types ++ l.functions.flatMap Function.closed)[i]? = some row
+  rw [List.getElem?_append_left inside]
+  exact pos
+
 theorem code_row (fn : l.functions[i]? = some f) (op : f.code[j]? = some row) :
     l.rows[(l.beforeCode i f).length + j]? = some row := by
   have split := (List.take_append_drop i l.functions).symm

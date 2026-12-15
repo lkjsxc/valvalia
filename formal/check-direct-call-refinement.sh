@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check the three pinned artifacts, a re-emission and a scalar drop control.
+# Check the pinned artifacts, re-emissions and drop controls.
 # LEAN=/absolute/path/to/lean-4.19.0/bin/lean sh formal/check-direct-call-refinement.sh
 set -eu
 umask 077
@@ -18,6 +18,7 @@ cd "$out"
 mkdir src deps
 cp "$here/../tests/fixtures/authority_ceiling/direct.vvair" .
 cp "$here/fixtures/field-drop.vvair" "$here/fixtures/optional-ceilings.vvair" .
+cp "$here/fixtures/two-level.vvair" "$here/fixtures/grid-same.vvair" "$here/fixtures/grid-mixed.vvair" .
 gzip -dc "$here/../seed/velvalia.gz" >velvalia
 chmod 700 velvalia
 sha256sum -c <<'PIN'
@@ -25,10 +26,15 @@ sha256sum -c <<'PIN'
 f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838  direct.vvair
 0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15  field-drop.vvair
 a44c131efde7b4aba2c7e67d67f2a35fd23d05c032e00e7f51428bb2886a9d30  optional-ceilings.vvair
+c93b9a40243387838c8797d50f8a098365181bbd63aee61e79c97737a3b02971  two-level.vvair
+f50e5939e831e0c5cf8f0c0c0b3d6f88d53070eb17c17c132f9cc5ff6e11acd9  grid-same.vvair
+22a77355d12bc74f98f26bf0651f4b16475e77368b98f66a55e9c1d0ce8c0a0e  grid-mixed.vvair
 PIN
 ./velvalia ir direct.vvair --no-store -o reemitted.vvair
-./velvalia ir field-drop.vvair --no-store -o field-roundtrip.vvair
-cmp field-drop.vvair field-roundtrip.vvair
+for name in field-drop two-level grid-same grid-mixed; do
+    ./velvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
+    cmp "$name.vvair" "$name-roundtrip.vvair"
+done
 ./velvalia ir optional-ceilings.vvair --no-store -o optional-roundtrip.vvair
 sed 's/"file_read" file_close file_read$/"file_close" "file_read"/' optional-ceilings.vvair >sorted
 cmp sorted optional-roundtrip.vvair
@@ -66,6 +72,9 @@ quote_artifact() {
     echo 'namespace Vva.UnitEffects.Coverage'
     quote_artifact direct direct.vvair direct.vvair
     quote_artifact field field-drop.vvair field-drop.vvair
+    quote_artifact twoLevel two-level.vvair two-level.vvair
+    quote_artifact grid grid-same.vvair grid-same.vvair
+    quote_artifact mixed grid-mixed.vvair grid-mixed.vvair
     quote_artifact optional optional-ceilings.vvair optional-ceilings.vvair
     quote_artifact reemitted reemitted.vvair direct.vvair
     quote_artifact scalarControl scalar-drop.vvair direct.vvair
@@ -91,6 +100,7 @@ src/ReaderFraming.lean PinnedInventory
 src/ScopedDeclarations.lean ReaderFraming InstructionSites CleanupInventory
 src/ScopedDrop.lean ScopedDeclarations
 src/ScopedDropControls.lean ScopedDrop
+src/OrderedDropControls.lean ScopedDrop
 src/SiteControls.lean ScopedDeclarations
 src/CleanupControls.lean ScopedDeclarations
 src/ConstructionControls.lean ScopedDeclarations
@@ -100,7 +110,7 @@ MODULES
 set -- Scalar Native Input Bundle UnitEffects UnitEffectsCheck DirectCallRefinement \
     TypedDropRefinement FieldDropRefinement CoverageInput InstructionCoverage InstructionSites \
     CleanupInventory PinnedInventory ReaderFraming ScopedDeclarations ScopedDrop \
-    ScopedDropControls SiteControls \
+    ScopedDropControls OrderedDropControls SiteControls \
     CleanupControls ConstructionControls PublicationControls DeclaredCeilings
 for module do
     [ "$module" = CoverageInput ] || cp "$here/$module.lean" src/
@@ -232,6 +242,26 @@ Vva.UnitEffects.Scoped.Ceilings.spelling
 Vva.UnitEffects.Scoped.Ceilings.no_cleanups
 Vva.UnitEffects.Scoped.Ceilings.presence
 Vva.UnitEffects.Scoped.Ceilings.coordinated
+Vva.UnitEffects.FieldDrop.fits_sound
+Vva.UnitEffects.FieldDrop.Matches.edge
+Vva.UnitEffects.FieldDrop.Decoded.read_sound
+Vva.UnitEffects.Coverage.retained
+Vva.UnitEffects.Framing.type_row
+Vva.UnitEffects.Scoped.Walk.start
+Vva.UnitEffects.Scoped.Walk.step
+Vva.UnitEffects.Scoped.Selection.walk
+Vva.UnitEffects.Scoped.ordered_drop
+Vva.UnitEffects.Scoped.Ordered.measurements
+Vva.UnitEffects.Scoped.Ordered.originals
+Vva.UnitEffects.Scoped.Ordered.whole_only
+Vva.UnitEffects.Scoped.Ordered.two_level
+Vva.UnitEffects.Scoped.Ordered.grid_inner
+Vva.UnitEffects.Scoped.Ordered.grid_outer
+Vva.UnitEffects.Scoped.Ordered.grid_transpose
+Vva.UnitEffects.Scoped.Ordered.mixed_inner_both
+Vva.UnitEffects.Scoped.Ordered.invalid_steps
+Vva.UnitEffects.Scoped.Ordered.aliases
+Vva.UnitEffects.Scoped.Ordered.mixed_binding
 RESULTS
 sh "$here/check-axioms.sh" imports names audit
 cat audit.log
@@ -244,9 +274,13 @@ done
 # to the checked files before using its variants.
 cat >WriteFrames.lean <<'DRIVER'
 import ReaderFraming
+import OrderedDropControls
 open Vva.UnitEffects.Framing
+open Vva.UnitEffects.Scoped.Ordered
 def main : IO Unit := do
   IO.FS.writeFile "optional.original" (render optional.rows)
+  for (name, layout) in [("two-level", twoLevel), ("grid-same", grid), ("grid-mixed", mixed)] do
+    IO.FS.writeFile (name ++ ".original") (render layout.rows)
   for (name, layout) in [("direct", direct), ("field-drop", field)] do
     IO.FS.writeFile (name ++ ".original") (render layout.rows)
     for p in Controls.probes layout do
@@ -298,3 +332,32 @@ refusal direct joined 18 'E_IR_TEXT instruction needs @[file/]source-line[:colum
 refusal direct wide-bound 17 \
     'E_AUTHORITY function app::close exceeds declared authority: file_read; call path: app::close -> provider::release (declared ceiling) -> file_read' 2
 echo 'reader framing: matched three files, 19 checker successes and 26 exact refusals'
+
+for name in two-level grid-same grid-mixed; do
+    cmp "$name.original" "$name.vvair"
+done
+
+# These are valid *different* files. The Lean controls instead keep the
+# authorized bytes fixed while changing the claims and supplied inventory.
+swap_paths() {
+    sed -e "s/^@12:1 drop 0 field 0 field 0$/@12:1 drop 0 field $3 field $4/" \
+        -e "s/^@12:$2 drop 0 field $3 field $4$/@12:$2 drop 0 field 0 field 0/" \
+        "$1.vvair" >"$5.vvair"
+    if cmp -s "$1.vvair" "$5.vvair"; then exit 1; fi
+    ./velvalia check "$5.vvair" --no-store
+    ./velvalia ir "$5.vvair" --no-store -o "$5-roundtrip.vvair"
+    cmp "$5.vvair" "$5-roundtrip.vvair"
+}
+swap_paths grid-same 2 0 1 grid-inner
+swap_paths grid-same 3 1 0 grid-outer
+swap_paths grid-mixed 2 0 1 mixed-inner-both
+bad_step() {
+    sed "s/^@12:1 drop 0 .*/@12:1 drop 0 field $2/" grid-same.vvair >"grid-same-$1.vvair"
+    refusal grid-same "$1" "$3" "$4"
+}
+bad_step outer '2 field 0' 12 'E_TYPE invalid place projection'
+bad_step inner '0 field 2' 12 'E_TYPE invalid place projection'
+bad_step past-file '0 field 0 field 1' 12 'E_TYPE invalid place projection'
+bad_step truncated '0 field' 19 'E_IR_TEXT missing operand'
+bad_step malformed '0 field x' 19 'E_IR_TEXT invalid index or extent'
+echo 'ordered drops: matched three files, three checked swaps and five exact refusals'
