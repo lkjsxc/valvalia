@@ -420,8 +420,8 @@ checked write summary.
 
 Run `LEAN=/path/to/lean sh formal/check-origin-rule.sh` for the
 [root rule for `resolve_origin`](origin-rule/README.md): the stored seed's exact
-verdict on 14 programs and a model that decides the proposed rule before any
-checker change.
+verdict on 18 programs, the verdicts measured under three uncommitted patches
+of the rule, and a model of its open points. No checker code changes.
 
 Run `LEAN=/path/to/lean sh formal/check-ancestry-join.sh` with Lean 4.19.0; it
 needs no compiler. [Ancestry join](ancestry-join/README.md) proves that an

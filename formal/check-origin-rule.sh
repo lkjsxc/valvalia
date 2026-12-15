@@ -34,6 +34,7 @@ cbd7a141056aff116a2adc90e65cff9f21fbede41f51580a90f3645200146126  src/AncestryGh
 PIN
 
 # Baseline matrix: the production checker's exact verdict on every program.
+table=$here/origin-rule/measured.tsv
 count=0
 for program in "$here"/origin-rule/spec/*.vva; do
     name=$(basename "$program" .vva)
@@ -45,11 +46,31 @@ for program in "$here"/origin-rule/spec/*.vva; do
     cmp "spec/$name.err" "$here/origin-rule/spec/$name.expect" || refuse "$name: verdict changed"
     if [ -s "spec/$name.err" ]; then want=1; else want=0; fi
     [ "$status" -eq "$want" ] || refuse "$name: exit $status"
+    # The measured table's first column is this verdict.
+    cell=accepted
+    [ "$want" -eq 0 ] || cell=$(sed -n "1s/^$name\.vva://p" "spec/$name.err")
+    [ "$(awk -F '\t' -v name="$name" '$1 == name { print $2 }' "$table")" = "$cell" ] ||
+        refuse "$name: the measured table disagrees with today's verdict"
     count=$((count + 1))
 done
-[ "$count" -eq 14 ] || refuse 'expected 14 programs'
+[ "$count" -eq 18 ] || refuse 'expected 18 programs'
 accepted=$(find spec -name '*.err' -size 0 | wc -l)
-[ "$accepted" -eq 5 ] || refuse 'expected 5 accepted programs'
+[ "$accepted" -eq 6 ] || refuse 'expected 6 accepted programs'
+# The other columns were measured with scratch compilers this runner cannot
+# rebuild. It binds what the README says about them to the recorded table.
+[ "$(wc -l <"$table")" -eq 19 ] || refuse 'expected 18 measured rows'
+[ "$(sed -n 1p "$table")" = "$(printf 'program\ttoday\trule\tmisapplied\tfootprint')" ] ||
+    refuse 'measured table header'
+changed() {
+    awk -F '\t' -v column="$1" 'NR > 1 && NF == 5 && $column != $2 {
+        printf "%s%s", sep, $1 ($column == "accepted" ? "+" : ""); sep = " " }' "$table"
+}
+[ "$(changed 3)" = 'cycle-around gap-direct+ sibling-copy+ sibling-direct+' ] ||
+    refuse 'measured rule column'
+[ "$(changed 4)" = 'cycle-around gap-direct+ sibling-copy+ sibling-direct+ stored-mut-outlive stored-mut-read' ] ||
+    refuse 'measured misapplied column'
+[ "$(changed 5)" = 'cycle-around gap-direct+' ] || refuse 'measured footprint column'
+[ "$(awk -F '\t' 'NF != 5' "$table" | wc -l)" -eq 0 ] || refuse 'measured table shape'
 
 # The borrows the model quotes, from the IR the checker admitted.
 quote() {
@@ -124,4 +145,4 @@ wrong CopyExists '(copyLoan mutState (pl 11 [0]) (pl 17 [])).isSome = true'
 wrong Usable 'useRefused (item []) mutHolder = false'
 wrong Vacuous 'writeRefused (endLink (shared (pl 6 [0]) (pl 3 [])) 9 (siblingItem [linkTo (pl 6 [0])])) (exactB (pl 3 [1])) = false'
 for module in AncestryJoin AncestryGhost OriginRule; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Origin rule passed: 14 verdicts exact, 20 results audited, exclusive holder refuted'
+echo 'Origin rule passed: 18 verdicts exact, measured table bound, 20 results audited, exclusive holder refuted'
