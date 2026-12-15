@@ -16,6 +16,7 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
       # Public ubuntu-latest runners have four vCPUs and the witness job runs alone.
       VELVALIA_WITNESS_JOBS: '4'
+      VELVALIA_MACRO_IMPORT_JOBS: '2'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
