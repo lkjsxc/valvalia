@@ -63,6 +63,7 @@ local "result" 3 let
 @26:1 drop 5
 @27:1 return 13
 endfn
-# expect: check
+# expect: reject E_BORROW
+# diagnostic: 59:1: E_BORROW o.other conflicts with shared borrow held by y (created at 56:1)
 # interpreter: 59 access to location 20 conflicts with loan 1 on location 7
 # origin_ir_view_exclusive_inside with the view passed to a call; the returned item is read after the write.

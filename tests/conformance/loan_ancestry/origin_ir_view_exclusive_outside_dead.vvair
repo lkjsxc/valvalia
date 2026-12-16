@@ -51,6 +51,6 @@ local "result" 3 let
 @21:1 return 13
 endfn
 # expect: reject E_BORROW
-# diagnostic: 45:1: E_BORROW o conflicts with shared borrow held by x (created at 43:1)
+# diagnostic: 46:1: E_BORROW inner conflicts with shared borrow held by x (created at 43:1)
 # interpreter: 46 access to location 5 conflicts with loan 0 on location 5
-# origin_ir_view_exclusive_outside with the owners ending. The interpreter allows the first end and refuses the second on unchecked IR.
+# origin_ir_view_exclusive_outside with the owners ending. The holder of the stored reference may end; its referent may not.

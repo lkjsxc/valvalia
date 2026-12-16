@@ -50,6 +50,7 @@ local "result" 3 let
 @22:1 drop 5
 @23:1 return 13
 endfn
-# expect: check
+# expect: reject E_BORROW
+# diagnostic: 45:1: E_BORROW o conflicts with shared borrow held by x (created at 43:1)
 # interpreter: 45 access to location 7 conflicts with loan 1 on location 7
 # origin_ir_view_exclusive_inside with the owner of the shared footprint ending in place of the write.

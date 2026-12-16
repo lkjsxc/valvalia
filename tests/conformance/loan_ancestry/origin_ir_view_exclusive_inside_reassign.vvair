@@ -68,6 +68,7 @@ local "h2" 11 let
 @35:1 drop 5
 @36:1 return 13
 endfn
-# expect: check
+# expect: reject E_BORROW
+# diagnostic: 59:1: E_BORROW o.other conflicts with shared borrow held by x (created at 55:1)
 # interpreter: 59 access to location 23 conflicts with loan 2 on location 7
 # origin_ir_view_exclusive_inside with the shared reference replaced by an assignment before the write.

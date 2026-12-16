@@ -725,7 +725,11 @@ impl Loans {
                         // The child reached a referent outside this shared
                         // loan through a copied shared reference. Its own
                         // loan protects that referent; the ended holder's
-                        // storage no longer matters to it.
+                        // storage no longer matters to it. A borrow holds
+                        // no such link through a reference it wrote: every
+                        // shared borrow form takes that reference's
+                        // footprint instead (`resolve_shared_borrow`), and
+                        // an exclusive one cannot pass a shared reference.
                         drop_parent(&mut loan.parents, &old.holder);
                     }
                     self.push(loan);
@@ -918,14 +922,14 @@ fn overlaps_sources(a: &[SourceBound], b: &[SourceBound]) -> bool {
 fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
     walk_origin(state, place, None)
 }
-// The loan a shared borrow records. Where the borrow dereferences a shared
-// reference it wrote, it copies that reference, as `let t = <reference>;
-// &(*t)...` does: the walk continues from the stored loan's own sources,
-// parents and permissions and drops the links gathered before it. The
-// result does not depend on the holder of that reference or on the holders
-// read before it. It keeps the copied loan's footprint as one retired
-// shared link for as long as it lives. An exclusive reference and a guard
-// cannot be copied, so a step through either keeps its links.
+// The loan a shared borrow, slice borrow or view range records. Where the
+// borrow dereferences a shared reference it wrote, it copies that reference,
+// as `let t = <reference>; &(*t)...` does: the walk continues from the stored
+// loan's own sources, parents and permissions and drops the links gathered
+// before it. The result does not depend on the holder of that reference or
+// on the holders read before it. It keeps the copied loan's footprint as one
+// retired shared link for as long as it lives. An exclusive reference and a
+// guard cannot be copied, so a step through either keeps its links.
 fn resolve_shared_borrow(
     state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
 ) -> ResolvedOrigin {
@@ -3710,7 +3714,11 @@ fn check_function_body(
                 ..
             } => {
                 access(&state, types, function, place, *mutable, 0, line)?;
-                let mut resolved = resolve_origin(&state, place);
+                let mut resolved = if *mutable {
+                    resolve_origin(&state, place)
+                } else {
+                    resolve_shared_borrow(&state, types, function, place, line)
+                };
                 consume(&mut state, types, function, *start, line)?;
                 consume(&mut state, types, function, *end, line)?;
                 put(&mut state, *dst, line)?;

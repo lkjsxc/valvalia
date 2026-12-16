@@ -52,6 +52,5 @@ local "result" 3 let
 @22:1 drop 5
 @23:1 return 13
 endfn
-# expect: reject E_BORROW
-# diagnostic: 46:1: E_BORROW o.other conflicts with shared borrow held by x (created at 43:1)
-# A view range through an exclusive and then a shared reference stays tied to the exclusive one. The interpreter runs it to 42.
+# expect: value 42
+# A view range through an exclusive and then a shared reference copies the shared one. The write beside it is allowed.

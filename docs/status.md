@@ -42,8 +42,8 @@
   [Return contracts](../tests/transport/README.md)
 - Source BinaryHeap and stable Vec sort_by_key preserve affine payloads.
   [Ordering, permutation and cleanup](../tests/collection-ordering/README.md)
-- A shared borrow through a stored shared reference outlives the holders it read
-  through and keeps that reference's footprint. [Loans](ir.md#ownership-loans-and-control)
+- A shared borrow or range view through a stored shared reference outlives the
+  holders it read through and keeps that reference's footprint. [Loans](ir.md#ownership-loans-and-control)
 - Fixed arrays support consuming iteration. Cleanup refuses mixed whole and partial moves.
   [Drop and refusal controls](../tests/affine-arrays/README.md)
 - Private edits [reuse units](units.md#real-compiler-checker-partition).

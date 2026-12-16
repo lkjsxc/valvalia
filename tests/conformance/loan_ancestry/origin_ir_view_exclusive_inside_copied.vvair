@@ -55,6 +55,7 @@ local "y" 13 let
 @22:1 drop 5
 @23:1 return 13
 endfn
-# expect: check
+# expect: reject E_BORROW
+# diagnostic: 49:1: E_BORROW o.other conflicts with shared borrow held by y (created at 44:1)
 # interpreter: 49 access to location 21 conflicts with loan 1 on location 7
 # origin_ir_view_exclusive_inside with the view copied; the copy is read after the write.

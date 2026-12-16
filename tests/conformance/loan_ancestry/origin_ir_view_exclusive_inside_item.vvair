@@ -56,6 +56,7 @@ local "z" 14 let
 @24:1 drop 5
 @25:1 return 13
 endfn
-# expect: check
+# expect: reject E_BORROW
+# diagnostic: 51:1: E_BORROW o.other conflicts with shared borrow held by z (created at 48:1)
 # interpreter: 51 access to location 21 conflicts with loan 1 on location 7
-# origin_ir_view_exclusive_inside with an item borrowed from the range; the range ends and the item is read after the write.
+# origin_ir_view_exclusive_inside with an item borrowed from the range. The item inherits the footprint and the range ends.

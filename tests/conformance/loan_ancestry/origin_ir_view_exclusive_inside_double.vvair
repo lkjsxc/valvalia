@@ -56,6 +56,7 @@ local "hh" 14 let
 @24:1 drop 5
 @25:1 return 13
 endfn
-# expect: check
+# expect: reject E_BORROW
+# diagnostic: 50:1: E_BORROW o.other conflicts with shared borrow held by x (created at 46:1)
 # interpreter: 50 access to location 21 conflicts with loan 1 on location 7
-# origin_ir_view_exclusive_inside read through two shared references. The interpreter refuses the write on unchecked IR.
+# origin_ir_view_exclusive_inside read through two shared references. The range keeps the footprint of the one next to the exclusive reference.

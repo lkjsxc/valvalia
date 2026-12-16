@@ -743,8 +743,8 @@ descriptor transfers its ancestry. Dropping or overwriting it gives a later
 occupant of the same storage no permission through the old loan. An ended
 shared parent restricts a descendant only where their sources overlap; a
 descendant reached through a copied shared reference keeps its own loan alone.
-A shared `borrow` or `slice-borrow` copies each shared reference it
-dereferences, as reading that reference into a local first would. The result
+A shared `borrow`, `slice-borrow` or `view-range` copies each shared reference
+it dereferences, as reading that reference into a local first would. The result
 takes the copied loan's sources, parents and permissions. It keeps that loan's
 whole footprint while it lives. It does not depend on the reference's holder
 or on any holder read before it, so those may end or be written. Where that
