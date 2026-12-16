@@ -1550,7 +1550,8 @@ result selectors, not mere source overlap. Shared stored-descriptor access retai
 the exact holder and suspends its parent reborrow. Repeated calls revoke obsolete
 overlapping permissions; branches union possible effects and retain only justified
 permissions. Effects use finite monotone loop replay; initialization/loan backedges
-still require equality.
+still require equality, except that an exact entry view may widen to the bound
+an advancing loop leaves (`rest = &mut rest[2..]`) and replay the body.
 
 Named local lifetimes check even in unused/lifetime-only definitions, including
 delayed initialization, patterns, aliases, fields, replacement and later Some after

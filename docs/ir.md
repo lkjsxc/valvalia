@@ -780,7 +780,13 @@ holder has no loan on that alternative. Any possible
 dependency still restricts changes to reference storage. See the [ancestry cases](../tests/conformance/loan_ancestry/).
 Conditional cleanup occurs where `drop-if` appears.
 A loop backedge must restore its entry initialization and loan state.
-No fixed-point iteration is required.
+An ended holder's footprint that the descendant's own sources already cover,
+at the same or stronger mutability, adds no restriction and is not kept, so a
+loop that advances a view restores its entry loan. When a backedge loan
+differs from its entry loan only because exact sources became bounds, the
+entry loan widens to those bounds and the body is checked again. Exactness
+only falls, so this re-check is bounded; there is no other fixed-point
+iteration.
 
 Enum payload access requires a tag witness that still identifies the same
 storage. Replacing an enum or its witness invalidates that fact. Moves or writes
