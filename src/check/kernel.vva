@@ -455,13 +455,7 @@ impl Parent {
     // Projection and partition only narrow a bound, so a covered source
     // stays covered as a place is projected further.
     fn covers(&self, source: &SourceBound) -> bool {
-        self.definite && (self.only.is_empty() || self.only.iter().any(|bound| {
-            bound.origin.root == source.origin.root
-                && is_prefix(&bound.origin.projections, &source.origin.projections)
-                && !holds_reference(bound, source)
-                && bound.partitions.len() <= source.partitions.len()
-                && (0..bound.partitions.len()).all(|index| bound.partitions[index] == source.partitions[index])
-        }))
+        self.definite && (self.only.is_empty() || self.only.iter().any(|bound| bound_covers(bound, source)))
     }
     // Specialize the link to one source of the value that carries it.
     fn along(&self, source: &SourceBound) -> Parent {
@@ -687,10 +681,13 @@ fn remove_index<Key: Ord>(map: &mut BTreeMap<Key, BTreeSet<Place>>, key: &Key, p
 // the carrier meets the carrier's own sources, and one with a live link
 // descends from the retired loan as well. Dropping the link only withdraws
 // the carrier's excuse. A loop that advances a view then restores its entry
-// loan instead of gaining one retired link per iteration.
+// loan instead of gaining one retired link per iteration. Storage that holds
+// a stored shared reference does not cover its referent
+// (`SourceBound::cut`): an accessor of the referent does not meet it.
 fn bound_covers(outer: &SourceBound, inner: &SourceBound) -> bool {
     outer.origin.root == inner.origin.root
         && is_prefix(&outer.origin.projections, &inner.origin.projections)
+        && !holds_reference(outer, inner)
         && outer.partitions.len() <= inner.partitions.len()
         && (0..outer.partitions.len()).all(|index| outer.partitions[index] == inner.partitions[index])
 }
