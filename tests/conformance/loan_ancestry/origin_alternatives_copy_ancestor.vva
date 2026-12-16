@@ -17,5 +17,5 @@ fn pick(c: bool) -> i64 {
 pub fn probe() -> i64 { pick(true) + pick(false) - 41 }
 pub fn main(world: World) { let _ = probe(); }
 // expect: reject E_BORROW
-// diagnostic: 7:13: E_BORROW h2 conflicts with shared borrow held by $ (created at 12:9)
-// The reference stored in the first holder was borrowed through the exclusive reference `m`. The interpreter traps at the write through `m` on line 14; the checker refuses the end of the holders before it.
+// diagnostic: 14:5: E_BORROW m.*.b conflicts with shared borrow held by t (created at 12:9)
+// The reference stored in the first holder was borrowed through the exclusive reference `m`. The copy keeps the stored loan's own parents: the write through `m` while the copy lives is refused where the interpreter traps.

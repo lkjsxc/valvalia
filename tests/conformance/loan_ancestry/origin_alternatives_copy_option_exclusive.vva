@@ -11,6 +11,6 @@ fn pick(c: bool) -> i64 {
 }
 pub fn probe() -> i64 { pick(true) + pick(false) - 41 }
 pub fn main(world: World) { let _ = probe(); }
-// expect: reject E_BORROW
-// diagnostic: 8:5: E_BORROW w1.n conflicts with shared borrow held by t::Some.0 (created at 7:67)
+// expect: value 42
+// entry: probe
 // origin_alternatives_copy_option through an exclusive reference, with no reference stored in the second holder.

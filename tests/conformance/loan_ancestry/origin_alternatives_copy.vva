@@ -15,6 +15,6 @@ fn pick(c: bool) -> i64 {
 }
 pub fn probe() -> i64 { pick(true) + pick(false) - 41 }
 pub fn main(world: World) { let _ = probe(); }
-// expect: reject E_BORROW
-// diagnostic: 6:13: E_BORROW h2 conflicts with shared borrow held by $ (created at 12:9)
-// origin_alternatives with the reference copied into a local first. The copy keeps its links to both holders.
+// expect: value 42
+// entry: probe
+// origin_alternatives with the reference copied into a local first. The copy is the loan stored in each holder and keeps no link to the holders.

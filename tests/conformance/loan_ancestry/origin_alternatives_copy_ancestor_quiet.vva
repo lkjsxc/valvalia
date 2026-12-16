@@ -19,6 +19,6 @@ fn pick(c: bool) -> i64 {
 }
 pub fn probe() -> i64 { pick(true) + pick(false) - 41 }
 pub fn main(world: World) { let _ = probe(); }
-// expect: reject E_BORROW
-// diagnostic: 8:17: E_BORROW h2 conflicts with shared borrow held by $ (created at 13:13)
+// expect: value 42
+// entry: probe
 // origin_alternatives_copy_ancestor with the copy ended before the write through `m`.

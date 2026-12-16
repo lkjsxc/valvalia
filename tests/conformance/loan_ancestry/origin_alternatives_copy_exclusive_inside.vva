@@ -14,6 +14,6 @@ fn pick(c: bool) -> i64 {
 }
 pub fn probe() -> i64 { pick(true) + pick(false) - 41 }
 pub fn main(world: World) { let _ = probe(); }
-// expect: reject E_BORROW
-// diagnostic: 13:5: E_BORROW t.* uses reference storage frozen by exclusive borrow held by o1.m (created at 8:29)
-// origin_alternatives_copy_write with the reference stored behind an exclusive reference in each holder.
+// expect: value 42
+// entry: probe
+// origin_alternatives_copy_write with the reference stored behind an exclusive reference in each holder. The copy does not depend on that reference.

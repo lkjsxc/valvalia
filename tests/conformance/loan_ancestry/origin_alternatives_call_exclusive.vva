@@ -13,6 +13,6 @@ fn pick(c: bool) -> i64 {
 }
 pub fn probe() -> i64 { pick(true) + pick(false) - 41 }
 pub fn main(world: World) { let _ = probe(); }
-// expect: reject E_BORROW
-// diagnostic: 10:5: E_BORROW w1.n conflicts with shared borrow held by t (created at 9:58)
-// origin_alternatives_call through an exclusive reference to the holder. The result stays tied to that reference.
+// expect: value 42
+// entry: probe
+// origin_alternatives_call through an exclusive reference to the holder. The result is the stored loan and is not tied to that reference.

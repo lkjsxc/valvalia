@@ -17,6 +17,6 @@ fn pick(c: bool) -> i64 {
 }
 pub fn probe() -> i64 { pick(true) + pick(false) - 41 }
 pub fn main(world: World) { let _ = probe(); }
-// expect: reject E_BORROW
-// diagnostic: 11:30: E_BORROW h1 conflicts with shared borrow held by t (created at 8:71)
-// The copy of origin_alternatives_copy_moved carried around a loop and replaced in each iteration; the holders are written between.
+// expect: value 42
+// entry: probe
+// The copy of origin_alternatives_copy_moved carried around a loop and replaced in each iteration; the holders are written between. The backedge finds the loan state of the loop entry.

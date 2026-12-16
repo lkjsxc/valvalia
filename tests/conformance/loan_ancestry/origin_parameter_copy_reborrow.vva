@@ -5,4 +5,4 @@ pub fn probe() -> i64 { let p = P { a: 42, b: 7 }; let mut h = H { r: &p, n: 0 }
 pub fn main(world: World) { let _ = probe(); }
 // expect: reject E_BORROW
 // diagnostic: 3:80: E_BORROW w.*.n conflicts with shared borrow held by t (created at 3:73)
-// origin_parameter_copy through a reborrow that ends. The copy keeps its link to the reborrow, whose footprint then refuses the write. The interpreter runs this program to 42: the checker is stricter here.
+// origin_parameter_copy through a reborrow that ends. In parameter storage the copy keeps its link to the reborrow, whose footprint then refuses the write. The interpreter runs this program to 42: the checker is stricter here.

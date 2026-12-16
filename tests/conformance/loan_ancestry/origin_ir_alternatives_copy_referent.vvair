@@ -60,6 +60,6 @@ local "result" 3 let
 @33:1 return 13
 endfn
 # expect: reject E_BORROW
-# diagnostic: 52:1: E_BORROW h2 conflicts with shared borrow held by t (created at 50:1)
+# diagnostic: 55:1: E_BORROW p.b conflicts with shared borrow held by t (created at 50:1)
 # interpreter: 55 access to location 15 conflicts with loan 0 on location 2
-# A reference copied through an exclusive reference to one of two holders; the referent is written while the copy lives. The interpreter refuses that write on unchecked IR; the checker refuses the end of a holder before it.
+# A reference copied through an exclusive reference to one of two holders; the referent is written while the copy lives. The checker refuses the write the interpreter refuses on unchecked IR.

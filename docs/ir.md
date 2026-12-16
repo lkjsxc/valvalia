@@ -756,6 +756,15 @@ The checker refuses a shared borrow form with `E_BORROW` where it cannot copy
 a shared reference on its path: one that lies inside a recorded source, which
 a path that returned to its first holder leaves there, or one whose place is
 not a readable `&T`.
+A `read` that copies a shared reference gives the copy the loan stored with
+that reference. Where the reference is stored in a local place, the copy takes
+that loan alone, also when the place is one of several. It keeps no link to
+the holders it was read through, shared or exclusive, so those may end, move
+or be written. The read of the path is checked once, at the copy. Where the
+reference is stored behind a parameter or an inexact call bound, no loan is
+stored with it and its referent is named inside the loans of the holders on
+the path. The copy then keeps its links to those holders: they excuse its
+reads, and an ended holder's footprint still restricts it.
 See the `origin_` [ancestry cases](../tests/conformance/loan_ancestry/);
 `tools/origin-rule-test.sh` checks their exact diagnostics.
 Provenance tracks each reference leaf, its possible source bounds and its storage

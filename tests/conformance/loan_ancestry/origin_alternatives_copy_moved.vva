@@ -12,6 +12,6 @@ fn pick(c: bool) -> i64 {
 }
 pub fn probe() -> i64 { pick(true) + pick(false) - 41 }
 pub fn main(world: World) { let _ = probe(); }
-// expect: reject E_BORROW
-// diagnostic: 10:18: E_BORROW h1 conflicts with shared borrow held by t (created at 9:67)
-// A reference copied through an exclusive reference to one of two holders; the holders are then moved. The copy keeps its links to both holders.
+// expect: value 42
+// entry: probe
+// A reference copied through an exclusive reference to one of two holders. The holders are moved while the copy lives.
