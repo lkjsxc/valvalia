@@ -1247,6 +1247,17 @@ fn intersect_obligation_facts(state: &mut State, incoming: &State) -> bool {
     size != state.empty_vectors.len() + state.pop_results.len() + state.absent_obligations.len()
 }
 
+// A tag or condition predicate that the body changed holds only on the first
+// iteration. Keep the facts every backedge agrees with; they only shrink, so
+// the loop replays its body a bounded number of times.
+fn intersect_tag_facts(state: &mut State, incoming: &State) -> bool {
+    let size = state.tags.len() + state.predicates.len();
+    state.tags.retain(|tag| incoming.tags.contains(tag));
+    state.predicates
+        .retain(|local: &usize, tag: &mut Tag| incoming.predicates.get(local) == Some(&*tag));
+    size != state.tags.len() + state.predicates.len()
+}
+
 fn obligation_absent(state: &State, place: &Place) -> bool {
     if state.definitely_moved.iter().chain(state.absent_obligations.iter()).any(|moved| within(place, moved)) {
         return true;
@@ -3641,7 +3652,8 @@ fn check_function_body(
                     if state.reachable {
                         validate_merge(&control.entry, &state, types, function, line)?;
                         let effects_changed = control.entry.effects.join(&state.effects);
-                        if intersect_obligation_facts(&mut control.entry, &state) || effects_changed {
+                        let tags_changed = intersect_tag_facts(&mut control.entry, &state);
+                        if intersect_obligation_facts(&mut control.entry, &state) || effects_changed || tags_changed {
                             // There are finitely many call-site/leaf effects and
                             // external sources; a loop only adds their unions.
                             // Recheck earlier accesses with every backedge effect.
@@ -4596,7 +4608,8 @@ fn check_function_body(
                             validate_merge(&control.entry, &state, types, function, line)?;
                         }
                         let effects_changed = !widened && control.entry.effects.join(&state.effects);
-                        if widened || intersect_obligation_facts(&mut control.entry, &state) || effects_changed {
+                        let tags_changed = !widened && intersect_tag_facts(&mut control.entry, &state);
+                        if widened || intersect_obligation_facts(&mut control.entry, &state) || effects_changed || tags_changed {
                             state = control.entry.clone();
                             control.breaks.clear();
                             pc = control.start;
