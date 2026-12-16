@@ -725,11 +725,11 @@ impl Loans {
                         // The child reached a referent outside this shared
                         // loan through a copied shared reference. Its own
                         // loan protects that referent; the ended holder's
-                        // storage no longer matters to it. A borrow holds
-                        // no such link through a reference it wrote: every
-                        // shared borrow form takes that reference's
-                        // footprint instead (`resolve_shared_borrow`), and
-                        // an exclusive one cannot pass a shared reference.
+                        // storage no longer matters to it. A borrow makes
+                        // no such link: a shared borrow form takes the
+                        // footprint of each shared reference on its path or
+                        // is refused (`resolve_shared_borrow`), and an
+                        // exclusive one cannot pass a shared reference.
                         drop_parent(&mut loan.parents, &old.holder);
                     }
                     self.push(loan);
@@ -920,7 +920,7 @@ fn overlaps_sources(a: &[SourceBound], b: &[SourceBound]) -> bool {
         && !disjoint_partitions(&a.partitions, &b.partitions)))
 }
 fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
-    walk_origin(state, place, None)
+    walk_origin(state, place, None).0
 }
 // The loan a shared borrow, slice borrow or view range records. Where the
 // borrow dereferences a shared reference it wrote, it copies that reference,
@@ -928,12 +928,21 @@ fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
 // loan's own sources, parents and permissions and drops the links gathered
 // before it. The result does not depend on the holder of that reference or
 // on the holders read before it. It keeps the copied loan's footprint as one
-// retired shared link for as long as it lives. An exclusive reference and a
-// guard cannot be copied, so a step through either keeps its links.
+// retired shared link for as long as it lives. An exclusive reference cannot
+// be copied, so a step through one keeps its link. A guard's loan sits in the
+// guard's own leaf and is no step. A shared reference the borrow cannot copy
+// refuses it, so no shared borrow form makes a live link to a shared holder.
 fn resolve_shared_borrow(
     state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
-) -> ResolvedOrigin {
-    walk_origin(state, place, Some((types, function, line)))
+) -> Result<ResolvedOrigin, Diagnostic> {
+    let (resolved, uncopied) = walk_origin(state, place, Some((types, function, line)));
+    match uncopied {
+        Some(loan) => Err(error(line, "E_BORROW", &format!(
+            "{} cannot copy the {}",
+            place_name(types, function, place), loan_description(types, function, &loan),
+        ))),
+        None => Ok(resolved),
+    }
 }
 // What one path of a shared borrow's walk has copied.
 #[derive(Clone)]
@@ -966,9 +975,11 @@ fn copies_reference(
         .is_some_and(|ty| matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. }))
         && access(state, types, function, &reference, false, 0, line).is_ok()
 }
+// Also returns the first shared loan that a shared borrow form stepped
+// without copying its reference.
 fn walk_origin(
     state: &State, place: &Place, borrow: Option<(&[Type], &Function, usize)>,
-) -> ResolvedOrigin {
+) -> (ResolvedOrigin, Option<Loan>) {
     let initial = SourceBound {
         partitions: Vec::new(),
         origin: holder_origin(place),
@@ -984,6 +995,7 @@ fn walk_origin(
     let mut sources = Vec::new();
     let mut parents = Vec::new();
     let mut absent = false;
+    let mut uncopied: Option<Loan> = None;
     while let Some((source, visited, mut effects, mut copied)) = pending.pop() {
         let mut found = None;
         if source.exact {
@@ -1031,6 +1043,9 @@ fn walk_origin(
                 }];
                 effects = BTreeSet::new();
             } else {
+                if borrow.is_some() && !loan.mutable && uncopied.is_none() {
+                    uncopied = Some(loan.clone());
+                }
                 inherit_parent(&mut visited, &Parent {
                     holder: loan.holder.clone(), retired: None, definite: true, only: Vec::new(),
                 });
@@ -1077,12 +1092,12 @@ fn walk_origin(
         }
     }
     normalize_sources(&mut sources);
-    ResolvedOrigin {
+    (ResolvedOrigin {
         effects: scoped::common_permissions(&permissions),
         sources,
         parents,
         absent,
-    }
+    }, uncopied)
 }
 fn origin(state: &State, place: &Place) -> (Vec<Origin>, Vec<Parent>) {
     let resolved = resolve_origin(state, place);
@@ -3693,7 +3708,7 @@ fn check_function_body(
                 let resolved = if *mutable {
                     resolve_origin(&state, place)
                 } else {
-                    resolve_shared_borrow(&state, types, function, place, line)
+                    resolve_shared_borrow(&state, types, function, place, line)?
                 };
                 put(&mut state, *dst, line)?;
                 state.loans.push(Loan {
@@ -3717,7 +3732,7 @@ fn check_function_body(
                 let mut resolved = if *mutable {
                     resolve_origin(&state, place)
                 } else {
-                    resolve_shared_borrow(&state, types, function, place, line)
+                    resolve_shared_borrow(&state, types, function, place, line)?
                 };
                 consume(&mut state, types, function, *start, line)?;
                 consume(&mut state, types, function, *end, line)?;

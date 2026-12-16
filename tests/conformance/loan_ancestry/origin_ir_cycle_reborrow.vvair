@@ -101,5 +101,6 @@ local "result" 3 let
 @57:1 end
 @58:1 trap "unreachable"
 endfn
-# expect: value 42
-# Two holders that may point at each other after a join. The path of `x` returns to the first holder and its recorded source keeps that step; `y` borrows through it.
+# expect: reject E_BORROW
+# diagnostic: 80:1: E_BORROW x.* cannot copy the shared borrow held by a.r::Some.0 (created at 63:1)
+# Two holders that may point at each other after a join. The path of `x` returns to the first holder and its recorded source keeps that step. `y` borrows through it and would step a shared reference it did not write. The interpreter runs the unchecked IR to 42.
