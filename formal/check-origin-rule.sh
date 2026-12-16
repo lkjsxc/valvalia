@@ -22,20 +22,28 @@ trap 'rm -rf "$out"' 0
 trap 'exit 1' HUP INT TERM
 cd "$out"
 mkdir spec src deps
-gzip -dc "$root/seed/velvalia.gz" >velvalia
+# The compiler under test: VELVALIA_COMPILER, or the stored seed.
+if [ -n "${VELVALIA_COMPILER:-}" ]; then
+    cp "$VELVALIA_COMPILER" velvalia
+else
+    gzip -dc "$root/seed/velvalia.gz" >velvalia
+fi
 chmod 700 velvalia
 cp "$here/AncestryJoin.lean" "$here/AncestryGhost.lean" "$here/OriginRule.lean" src/
-# The stored seed, and the Slice 1 model exactly as its owner audited it at
+# The Slice 1 model exactly as its owner audited it at
 # 71c7dc4ddaf604e2fb8a50341bcec0b714580d9e.
 sha256sum -c <<'PIN'
-577394606fc9cbf2766b54e943fb42c6838f6f58654cb77d6c55da4776d57fef  velvalia
 24c2eb4459130d15bdd4009d356ccc649b8064fee68f21e27cbc0a798f3ea7f9  src/AncestryJoin.lean
 cbd7a141056aff116a2adc90e65cff9f21fbede41f51580a90f3645200146126  src/AncestryGhost.lean
 PIN
 
-# Baseline matrix: the production checker's exact verdict on every program.
+# Verdict matrix: the compiler's exact verdict on every program must be one
+# whole measured column. Before the footprint form entered the checker it is
+# the baseline (`today`, also the spec/*.expect files); since then it is the
+# `footprint` column the scratch compiler measured.
 table=$here/origin-rule/measured.tsv
-count=0
+blocked='1:1: E_BLOCKED remaining semantic analysis: each invalid IR body stops at its diagnostic; no artifact is produced'
+count=0 today=0 footprint=0
 for program in "$here"/origin-rule/spec/*.vva; do
     name=$(basename "$program" .vva)
     cp "$program" spec/
@@ -43,19 +51,33 @@ for program in "$here"/origin-rule/spec/*.vva; do
     (cd spec && ../velvalia check "$name.vva" --library-dir "$root/library" --no-store \
         >"$name.out" 2>"$name.err") || status=$?
     [ ! -s "spec/$name.out" ] || refuse "$name wrote to standard output"
-    cmp "spec/$name.err" "$here/origin-rule/spec/$name.expect" || refuse "$name: verdict changed"
     if [ -s "spec/$name.err" ]; then want=1; else want=0; fi
     [ "$status" -eq "$want" ] || refuse "$name: exit $status"
-    # The measured table's first column is this verdict.
     cell=accepted
-    [ "$want" -eq 0 ] || cell=$(sed -n "1s/^$name\.vva://p" "spec/$name.err")
-    [ "$(awk -F '\t' -v name="$name" '$1 == name { print $2 }' "$table")" = "$cell" ] ||
-        refuse "$name: the measured table disagrees with today's verdict"
+    if [ "$want" -eq 1 ]; then
+        cell=$(sed -n "1s/^$name\.vva://p" "spec/$name.err")
+        [ "$(wc -l <"spec/$name.err")" -eq 2 ] && [ "$(sed -n 2p "spec/$name.err")" = "$name.vva:$blocked" ] ||
+            refuse "$name: refusal is not one diagnostic and the blocked line"
+    fi
+    if cmp -s "spec/$name.err" "$here/origin-rule/spec/$name.expect" &&
+        [ "$(awk -F '\t' -v name="$name" '$1 == name { print $2 }' "$table")" = "$cell" ]; then
+        today=$((today + 1))
+    fi
+    [ "$(awk -F '\t' -v name="$name" '$1 == name { print $5 }' "$table")" = "$cell" ] &&
+        footprint=$((footprint + 1))
     count=$((count + 1))
 done
 [ "$count" -eq 18 ] || refuse 'expected 18 programs'
 accepted=$(find spec -name '*.err' -size 0 | wc -l)
-[ "$accepted" -eq 6 ] || refuse 'expected 6 accepted programs'
+if [ "$today" -eq 18 ]; then
+    column=today
+    [ "$accepted" -eq 6 ] || refuse 'expected 6 accepted programs'
+elif [ "$footprint" -eq 18 ]; then
+    column=footprint
+    [ "$accepted" -eq 7 ] || refuse 'expected 7 accepted programs'
+else
+    refuse "verdicts match neither the today ($today of 18) nor the footprint ($footprint of 18) column"
+fi
 # The other columns were measured with scratch compilers this runner cannot
 # rebuild. It binds what the README says about them to the recorded table.
 [ "$(wc -l <"$table")" -eq 19 ] || refuse 'expected 18 measured rows'
@@ -145,4 +167,4 @@ wrong CopyExists '(copyLoan mutState (pl 11 [0]) (pl 17 [])).isSome = true'
 wrong Usable 'useRefused (item []) mutHolder = false'
 wrong Vacuous 'writeRefused (endLink (shared (pl 6 [0]) (pl 3 [])) 9 (siblingItem [linkTo (pl 6 [0])])) (exactB (pl 3 [1])) = false'
 for module in AncestryJoin AncestryGhost OriginRule; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Origin rule passed: 18 verdicts exact, measured table bound, 20 results audited, exclusive holder refuted'
+echo "Origin rule passed: 18 verdicts exact ($column column), measured table bound, 20 results audited, exclusive holder refuted"

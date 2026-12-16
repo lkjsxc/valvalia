@@ -171,3 +171,11 @@ IR, so `gap-direct` and `stored-mut` are bound by their diagnostics only.
 - The three patched columns are a record. They are reproducible only from the
   report directory above, and they cover these 18 programs.
 - `Parent::covers` after a join is outside this slice.
+
+## Landed
+
+The footprint form entered the checker in `6eec4b83` (main `0e7d7959`), with
+the link identity `instruction: None`, the rule kept off exclusive holders and a
+full gate. `check-origin-rule.sh` accepts either whole column: a compiler built
+before that commit gives the `today` column, one built after it gives the
+`footprint` column. The stored seed lags the checker until its next refresh.
