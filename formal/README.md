@@ -434,6 +434,14 @@ checks packets against complete quoted IR and refuses, as a whole, any file
 outside the Slice 1 fragment. The current fixtures are
 hand-authored; binding production captures is the next step.
 
+Run `LEAN=/path/to/lean sh formal/check-referent-cut.sh` with Lean 4.19.0; it
+needs no compiler. [The cut of a stored shared reference](referent-cut/README.md)
+models the root that the referent of a `&T` in parameter storage has, and
+proves from the three facts of `docs/ir.md` that an access the kernel test
+admits touches no cell a live exclusive loan covers. Three controls drop one
+fact each. The model has no links, calls or interior mutability, and it
+assumes that exclusive storage is a tree; the README lists what is outside.
+
 ## UEFI M1 frame conservation
 
 Run `LEAN=/path/to/lean sh formal/check-m1.sh` with Lean 4.19.0 after
