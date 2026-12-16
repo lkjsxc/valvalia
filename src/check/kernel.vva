@@ -660,8 +660,64 @@ fn remove_index<Key: Ord>(map: &mut BTreeMap<Key, BTreeSet<Place>>, key: &Key, p
         map.remove(key);
     }
 }
+// A retired link restricts other accessors to its footprint at its
+// mutability, and excuses its carrier against the same retired loan held
+// elsewhere. Where the carrier's own sources cover that footprint at least as
+// strongly, the restriction adds nothing: an accessor without a live link to
+// the carrier meets the carrier's own sources, and one with a live link
+// descends from the retired loan as well. Dropping the link only withdraws
+// the carrier's excuse. A loop that advances a view then restores its entry
+// loan instead of gaining one retired link per iteration.
+fn bound_covers(outer: &SourceBound, inner: &SourceBound) -> bool {
+    outer.origin.root == inner.origin.root
+        && is_prefix(&outer.origin.projections, &inner.origin.projections)
+        && outer.partitions.len() <= inner.partitions.len()
+        && (0..outer.partitions.len()).all(|index| outer.partitions[index] == inner.partitions[index])
+}
+fn covered_retired(loan: &Loan, parent: &Parent) -> bool {
+    match &parent.retired {
+        Some(old) => (loan.mutable || !old.mutable)
+            && old.sources.iter().all(|inner| loan.sources.iter().any(|outer| bound_covers(outer, inner))),
+        None => false,
+    }
+}
+fn prune_covered(loan: &mut Loan) {
+    let original: Vec<Parent> = std::mem::replace(&mut loan.parents, Vec::new());
+    for parent in original {
+        if !covered_retired(loan, &parent) {
+            loan.parents.push(parent);
+        }
+    }
+}
+// At a backedge, a loan that differs from its entry loan only because exact
+// sources became bounds widens the entry loan. Exactness only falls, so the
+// loop re-checks its body a bounded number of times.
+fn widen_exact(entry: &mut State, back: &State) -> bool {
+    if !entry.reachable || !back.reachable {
+        return false;
+    }
+    let mut widened = Vec::new();
+    for (holder, loan) in &entry.loans.values {
+        if let Some(other) = back.loans.get(holder) {
+            if loan != other && loan.sources.iter().any(|source| source.exact) {
+                let mut wide = loan.clone();
+                for index in 0..wide.sources.len() {
+                    wide.sources[index].exact = false;
+                }
+                if wide == *other {
+                    widened.push(wide);
+                }
+            }
+        }
+    }
+    let changed = !widened.is_empty();
+    entry.loans.extend(widened);
+    changed
+}
 impl Loans {
     fn push(&mut self, loan: Loan) {
+        let mut loan = loan;
+        prune_covered(&mut loan);
         let holder = loan.holder.clone();
         self.remove(&holder);
         get_or_default(&mut self.holders, holder.local).insert(holder.clone());
@@ -3575,6 +3631,13 @@ fn check_function_body(
                     .pop()
                     .ok_or_else(|| error(line, "E_IR", "end outside control"))?;
                 if control.is_loop {
+                    if state.reachable && widen_exact(&mut control.entry, &state) {
+                        state = control.entry.clone();
+                        control.breaks.clear();
+                        pc = control.start;
+                        controls.push(control);
+                        continue;
+                    }
                     if state.reachable {
                         validate_merge(&control.entry, &state, types, function, line)?;
                         let effects_changed = control.entry.effects.join(&state.effects);
@@ -4528,9 +4591,12 @@ fn check_function_body(
                 let restart = {
                     let control = &mut controls[index];
                     if matches!(instruction.op, Op::Continue | Op::ContinueTo { .. }) {
-                        validate_merge(&control.entry, &state, types, function, line)?;
-                        let effects_changed = control.entry.effects.join(&state.effects);
-                        if intersect_obligation_facts(&mut control.entry, &state) || effects_changed {
+                        let widened = widen_exact(&mut control.entry, &state);
+                        if !widened {
+                            validate_merge(&control.entry, &state, types, function, line)?;
+                        }
+                        let effects_changed = !widened && control.entry.effects.join(&state.effects);
+                        if widened || intersect_obligation_facts(&mut control.entry, &state) || effects_changed {
                             state = control.entry.clone();
                             control.breaks.clear();
                             pc = control.start;
