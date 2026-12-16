@@ -21,6 +21,11 @@ the cut: exclusive storage is a tree, so each of its cells has one name.
 Links add a fourth independent object: `Ancestry`, which loans a reference
 was derived from. `LinkSound` is the invariant the excuse rule needs: a link
 proven for the cell a holder points to names a loan the holder descends from.
+
+The history moves with the program, not with the checker. `borrowedHistory`
+is what a borrow through a holder adds and `endedHistory` what the end of a
+holder renames; neither reads a link. `Recorded` are the loan states the
+kernel reaches by those two steps from the loans of the parameters.
 -/
 
 namespace Vva.ReferentCut
@@ -178,5 +183,93 @@ inductive Body (w : World) (entry : Mem) : Mem → Prop
       Names w entry value →
       checkExternalWrite target shared [value.source] = true →
       Body w entry (update m slot (Val.ref value.cell shared))
+
+/-! ## How the loans and the history move -/
+
+/-- A holder with the mutability of its loan. -/
+structure Held where
+  holder : Holder
+  mutable : Bool
+  deriving DecidableEq, Repr
+
+/-- The loan the checker holds for it. -/
+def Held.loan (g : Held) : Loan := g.holder.loan g.mutable
+
+/-- `let dst = &mut h.* ++ rest`, or the shared form: the new holder, with
+    the loan the kernel records and the cell the place names. -/
+def Held.borrow (h : Held) (rest : Path) (dst : Nat) (mutable : Bool) (cell : Cell) : Held :=
+  { holder :=
+      { id := dst
+        source :=
+          (nameCut { h.holder.source with path := h.holder.source.path ++ rest }
+            rest.length).source
+        links := (borrowLoan h.holder.id h.holder.source h.holder.links rest dst mutable).parents
+        cell := cell }
+    mutable := mutable }
+
+/-- A holder that outlives the loan `old`, with the links `remove_place`
+    leaves it. -/
+def Held.outlive (old : Loan) (instruction : Nat) (g : Held) : Held :=
+  { g with holder := { g.holder with links := (endChild old instruction g.loan).parents } }
+
+/-- The history after a borrow through the holder `through` into `dst`. The
+    new reference descends from its own loan and from every loan the
+    reference it was borrowed through descends from, and from no other. No
+    other reference changes. This is what the borrow does; it reads no link
+    of the checker. -/
+def borrowedHistory (anc : Ancestry) (dst through : Nat) : Ancestry :=
+  fun child holder retired =>
+    if child = dst then (holder = dst ∧ retired = none) ∨ anc through holder retired
+    else anc child holder retired
+
+/-- The history after the loan of `ended` ended with the record `old`. The
+    loan is named by that record from now on, and no reference descends from
+    a live loan of that holder: a loan it holds later is another loan. -/
+def endedHistory (anc : Ancestry) (ended : Nat) (old : RetiredLoan) : Ancestry :=
+  fun child holder retired =>
+    if holder = ended then
+      match retired with
+      | none => False
+      | some record => anc child ended (some record) ∨ (record = old ∧ anc child ended none)
+    else anc child holder retired
+
+/-- The loans the checker holds, and the history beside them. -/
+structure Ledger where
+  held : List Held
+  anc : Ancestry
+
+/-- The ledger after `Op::Borrow`. -/
+def Ledger.borrow (l : Ledger) (h : Held) (rest : Path) (dst : Nat) (mutable : Bool)
+    (cell : Cell) : Ledger :=
+  { held := h.borrow rest dst mutable cell :: l.held
+    anc := borrowedHistory l.anc dst h.holder.id }
+
+/-- The ledger after the holder `k` ended at `instruction`. -/
+def Ledger.finish (l : Ledger) (k : Held) (instruction : Nat) : Ledger :=
+  { held :=
+      (l.held.filter (fun g => decide (g.holder.id ≠ k.holder.id))).map
+        (Held.outlive k.loan instruction)
+    anc := endedHistory l.anc k.holder.id (k.loan.record instruction) }
+
+/-- The loan states of the fragment. At entry each parameter holds a loan
+    with no links, and its reference descends from that loan alone. A borrow
+    goes through a held reference into a destination that holds no loan
+    (`put` refuses a destination that may own a value). A shared borrow goes
+    through an exclusive holder; through a shared one the kernel copies the
+    reference or refuses. A held reference may end. -/
+inductive Recorded (w : World) (m : Mem) : Ledger → Prop
+  | entry (held : List Held) :
+      (∀ g ∈ held, g.holder.links = [] ∧ Names w m g.holder ∧ WellCut g.holder.source) →
+      Recorded w m
+        { held := held, anc := fun child holder retired => child = holder ∧ retired = none }
+  | borrow {l : Ledger} (h : Held) (rest : Path) (dst : Nat) (mutable : Bool) (cell : Cell) :
+      Recorded w m l → h ∈ l.held →
+      (∀ g ∈ l.held, g.holder.id ≠ dst) →
+      (mutable = false → h.mutable = true) →
+      den w m h.holder.source.root (h.holder.source.path ++ rest) = some cell →
+      Recorded w m (l.borrow h rest dst mutable cell)
+  | finish {l : Ledger} (k : Held) (instruction : Nat) :
+      Recorded w m l → k ∈ l.held →
+      Recorded w m (l.finish k instruction)
 
 end Vva.ReferentCut

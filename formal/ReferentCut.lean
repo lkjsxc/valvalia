@@ -12,6 +12,11 @@ one step of `walk_origin` through a holder and the end of its path as
 `resolve_place` uses them, the conflict test of `access` against one loan, and
 `check_external_write` for one reference.
 
+How a loan comes by its links is transcribed too: `inherit_parent` with
+`extend_bounds`, the loan `Op::Borrow` records through `Loans::push`, and what
+`Loans::remove_place` leaves of the loans that outlive an ended one
+(`retire_parent`, `drop_parent`, `overlaps_sources`).
+
 The fragment: parameter roots, `Field` and `Deref` projections, exact sources,
 no partitions, one source per holder. A dereference carries the kind of the
 reference it reads; the kernel takes that kind from the type of the place
@@ -101,6 +106,29 @@ def Parent.covers (p : Parent) (source : SourceBound) : Bool :=
 def Parent.along (p : Parent) (source : SourceBound) : Parent :=
   { p with definite := p.covers source, only := [] }
 
+/-- `extend_bounds`. The kernel also sorts the result and drops adjacent
+    duplicates, so that equal sets of bounds are equal lists. The readers
+    modeled here ask only which bounds are in it. -/
+def extendBounds (bounds more : List SourceBound) : List SourceBound := bounds ++ more
+
+/-- The body of `inherit_parent` for the link `joined` to the same loan: the
+    merged link is proven where either was. -/
+def mergeLink (joined parent : Parent) : Parent :=
+  { joined with
+    only :=
+      if !joined.definite || (parent.definite && parent.only.isEmpty) then parent.only
+      else if parent.definite && !joined.only.isEmpty then extendBounds joined.only parent.only
+      else joined.only
+    definite := joined.definite || parent.definite }
+
+/-- `inherit_parent`: along one path any proven link grants access. The link
+    joins the first link to the same loan, or is added. -/
+def inheritParent : List Parent → Parent → List Parent
+  | [], parent => [parent]
+  | first :: rest, parent =>
+      if first.sameLoan parent then mergeLink first parent :: rest
+      else first :: inheritParent rest parent
+
 /-- `unexcused`: the sources no proven live link to `holder` excuses. -/
 def unexcused (parents : List Parent) (holder : Nat) (sources : List SourceBound) :
     List SourceBound :=
@@ -125,6 +153,39 @@ def coveredRetired (loan : Loan) (parent : Parent) : Bool :=
 /-- `prune_covered`, which `Loans::push` applies to every loan it records. -/
 def pruneCovered (loan : Loan) : Loan :=
   { loan with parents := loan.parents.filter (fun parent => !coveredRetired loan parent) }
+
+/-- What a loan retires with when it ends at `instruction`. -/
+def Loan.record (loan : Loan) (instruction : Nat) : RetiredLoan :=
+  { instruction := some instruction, sources := loan.sources, mutable := loan.mutable }
+
+/-- `retire_parent`: every live link to the holder of the ended `loan` names
+    from now on what that loan retired with. -/
+def retireParent (parents : List Parent) (loan : Loan) (instruction : Nat) : List Parent :=
+  parents.map (fun p =>
+    if p.live loan.holder then { p with retired := some (loan.record instruction) } else p)
+
+/-- `drop_parent`. -/
+def dropParent (parents : List Parent) (holder : Nat) : List Parent :=
+  parents.filter (fun p => !p.live holder)
+
+/-- `overlaps_sources`. -/
+def overlapsSources (a b : List SourceBound) : Bool :=
+  a.any (fun source => overlapsBound source b)
+
+/-- What `Loans::remove_place` leaves of the loan `child` when the loan `old`
+    ends at `instruction`. It visits the loans with a live link into the
+    ended local. Where the ended loan was exclusive or its sources overlap
+    the child's, the child's live links to it are retired; otherwise they are
+    dropped. `Loans::push` prunes what it records again. -/
+def endChild (old : Loan) (instruction : Nat) (child : Loan) : Loan :=
+  if child.parents.any (fun p => p.live old.holder) then
+    pruneCovered
+      { child with
+        parents :=
+          if old.mutable || overlapsSources old.sources child.sources then
+            retireParent child.parents old instruction
+          else dropParent child.parents old.holder }
+  else child
 
 /-- `conflicts_at`. `parents` are the links of the access, `storage` is what
     the access touches for `source`: the source itself, or the storage of a
@@ -187,12 +248,11 @@ structure Resolved where
 
 /-- The links `walk_origin` gathers when it steps through `holder`, whose
     loan has the one source `source` and the links `links`: a proven live
-    link to the holder, and each link of its loan along that source. The
-    kernel merges links to one loan (`inherit_parent`); every reader asks
-    whether some link is proven, so the model keeps the list. -/
+    link to the holder, and each link of its loan along that source, joined
+    by `inherit_parent`. -/
 def steppedLinks (holder : Nat) (source : SourceBound) (links : List Parent) : List Parent :=
-  { holder := holder, retired := none, definite := true, only := [] } ::
-    links.map (fun p => p.along source)
+  (links.map (fun p => p.along source)).foldl inheritParent
+    (inheritParent [] { holder := holder, retired := none, definite := true, only := [] })
 
 /-- `resolve_place` for the place `holder.* ++ rest`, where the loan of
     `holder` has the one exact source `source` and the links `links`: the
@@ -213,6 +273,34 @@ def resolvePlace (holder : Nat) (source : SourceBound) (links : List Parent)
     source and no links. -/
 def copiedSource (holder : SourceBound) (rest : Path) : SourceBound :=
   (nameCut { holder with path := holder.path ++ rest } rest.length).source
+
+/-- `resolve_shared_borrow` for the place `holder.* ++ rest` where the loan of
+    `holder` is exclusive. The step copies no reference (`copies_reference`
+    is false for an exclusive loan) and gathers the links `resolve_place`
+    gathers. A path that then reads a shared reference stored in parameter
+    storage is that reference: it keeps no links and crosses nothing. -/
+def resolveSharedBorrow (holder : Nat) (source : SourceBound) (links : List Parent)
+    (rest : Path) : Resolved :=
+  let named := nameCut { source with path := source.path ++ rest } rest.length
+  { sources := [named.source]
+    parents := if named.read then [] else steppedLinks holder source links
+    crossed :=
+      if named.read then []
+      else
+        match named.storage with
+        | some storage => [(named.source, storage)]
+        | none => [] }
+
+/-- `Op::Borrow` of the place `holder.* ++ rest` into `dst`: the loan that
+    `Loans::push` records. An exclusive borrow takes its sources and links
+    from `resolve_place`, a shared one from `resolve_shared_borrow`. -/
+def borrowLoan (holder : Nat) (source : SourceBound) (links : List Parent) (rest : Path)
+    (dst : Nat) (mutable : Bool) : Loan :=
+  let resolved :=
+    if mutable then resolvePlace holder source links rest
+    else resolveSharedBorrow holder source links rest
+  pruneCovered
+    { holder := dst, sources := resolved.sources, mutable := mutable, parents := resolved.parents }
 
 /-- The conflict test of `access` against one loan: nothing is checked when
     a proven live link to the loan's holder excuses every source. -/

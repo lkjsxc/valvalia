@@ -1,4 +1,4 @@
-import ReferentCutSound
+import ReferentCutLinks
 
 /-!
 # Controls for the cut of a stored shared reference
@@ -18,7 +18,12 @@ the test admits what the cut was made for, and the old test refused it.
 The link controls drop what the links add:
 
 - the link invariant: a proven link that is no descent (`link_countermodel`);
-- the retired branch of `conflicts_at` (`retired_counterexample`).
+- the retired branch of `conflicts_at` (`retired_counterexample`);
+- `retire_parent` at the end of a holder: a link left live names the next
+  loan of that holder (`stale_link_countermodel`).
+
+`borrow_records`, `finish_records` and `reuse_recorded` show that the holders
+these controls write by hand are the ones the modeled kernel steps record.
 
 `bound_covers` before a3d1f352 had no cut. The loop rule alone used that
 text. `old_pruned_access_untouched` and `old_pruned_write_unread` show that
@@ -558,6 +563,100 @@ theorem sibling_descends :
       (q := retiredK) (old := endedK) rfl rfl rfl rfl (by decide) (List.Mem.head _) rfl
       (List.Mem.head _) later_links sibling_excused.1 cellX ⟨[], owned_nil, rfl⟩
       ⟨[Proj.field 1], rfl⟩⟩
+
+/-! ## Links: how a loan comes by them -/
+
+/-- The parameter `w`, lent exclusively. -/
+def heldW : Held := { holder := wholeW, mutable := true }
+
+/-- `let e = &mut *w`, holder 1. -/
+def heldE : Held := { holder := exclusiveAll, mutable := true }
+
+/-- `let g = &mut k.x`, holder 5, while `k` in holder 1 lives. -/
+def earlierX : Holder := { id := 5, source := storageX, links := [linkE, linkW], cell := cellX }
+
+/-- The holders written by hand above are what `Op::Borrow` records:
+    `let e = &mut *w`, then `let f = &mut e.x` and `let g = &mut k.x`. -/
+theorem borrow_records :
+    heldW.borrow [] 1 true cellW = heldE ∧
+    heldE.borrow [Proj.field 1] 3 true cellX = { holder := reborrowX, mutable := true } ∧
+    heldE.borrow [Proj.field 1] 5 true cellX = { holder := earlierX, mutable := true } := by
+  decide
+
+/-- The end of `k` at instruction 7 leaves `g` as `laterX`: its link to `k`
+    names the ended loan. A holder with no link to `k` is left as it was. -/
+theorem finish_records :
+    Held.outlive heldE.loan 7 { holder := earlierX, mutable := true } =
+      { holder := laterX, mutable := true } ∧
+    Held.outlive heldE.loan 7 heldW = heldW := by
+  decide
+
+/-- At entry: the parameter `w` alone. -/
+def entryLedger : Ledger :=
+  { held := [heldW], anc := fun child holder retired => child = holder ∧ retired = none }
+
+/-- `let k = &mut *w; let g = &mut k.x;`, then `k` ends at instruction 7 and
+    `let e = &mut *w` takes its holder. -/
+def reuseLedger : Ledger :=
+  (((entryLedger.borrow heldW [] 1 true cellW).borrow heldE [Proj.field 1] 5 true cellX).finish
+    heldE 7).borrow heldW [] 1 true cellW
+
+theorem entry_recorded : Recorded world lentMem entryLedger :=
+  Recorded.entry [heldW] (by
+    intro g hg
+    simp only [List.mem_singleton] at hg
+    rw [hg]
+    exact ⟨rfl, rfl, rfl⟩)
+
+/-- That program is a loan state of the model, and the kernel holds `e`,
+    `g` with its retired link, and `w`. -/
+theorem reuse_recorded :
+    Recorded world lentMem reuseLedger ∧
+    reuseLedger.held = [heldE, { holder := laterX, mutable := true }, heldW] := by
+  have first :=
+    Recorded.borrow heldW [] 1 true cellW entry_recorded (List.Mem.head _) (by decide)
+      (fun h => nomatch h) rfl
+  have second :=
+    Recorded.borrow heldE [Proj.field 1] 5 true cellX first (by decide) (by decide)
+      (fun h => nomatch h) rfl
+  have third := Recorded.finish heldE 7 second (by decide)
+  exact ⟨Recorded.borrow heldW [] 1 true cellW third (by decide) (by decide)
+    (fun h => nomatch h) rfl, by decide⟩
+
+/-- Its history: `g` descends from its own loan, from the ended loan of `k`
+    and from `w`, and not from the loan `e` holds now. -/
+theorem reuse_history :
+    reuseLedger.anc 5 5 none ∧ reuseLedger.anc 5 1 (some endedK) ∧ reuseLedger.anc 5 0 none ∧
+    ¬ reuseLedger.anc 5 1 none :=
+  ⟨Or.inl ⟨rfl, rfl⟩, Or.inr ⟨rfl, Or.inr (Or.inl ⟨rfl, rfl⟩)⟩,
+    Or.inr (Or.inr ⟨rfl, rfl⟩), fun descends => descends⟩
+
+/-- The end of a holder without `retire_parent`. `k` ended, `e` took its
+    holder, and `g` kept its link to that holder live. The link now names
+    the loan of `e`, which `g` was not borrowed through. Every other
+    hypothesis of `admitted_write_unread` holds, the invariant fails, the
+    test admits a write through `g`, and the write changes `w.x`, which `e`
+    covers. With the link retired, as the kernel leaves it, the invariant
+    holds by `recorded_kept` and the test refuses the write. -/
+theorem stale_link_countermodel :
+    Unique world lentMem ∧ Lent world lentMem ∧ Stable world lentMem lentMem ∧
+    Names world lentMem exclusiveAll ∧ Names world lentMem earlierX ∧
+    WellCut exclusiveAll.source ∧ WellCut earlierX.source ∧
+    Owned (earlierX.source.path ++ []) ∧
+    reuseLedger.anc 5 5 none ∧ ¬ LinkSound world lentMem reuseLedger.anc earlierX ∧
+    refuses (exclusiveAll.loan true) (earlierX.place []) true = false ∧
+    Writes lentMem earlierX [] cellX ∧ Covers lentMem exclusiveAll cellX ∧
+    ¬ reuseLedger.anc 5 1 none ∧
+    LinkSound world lentMem reuseLedger.anc laterX ∧
+    refuses (exclusiveAll.loan true) (laterX.place []) true = true :=
+  ⟨unique_of_no_exclusive lentMem_no_exclusive, lentMem_lent, stable_refl _ _,
+    rfl, rfl, rfl, rfl, by decide, reuse_history.1,
+    fun links =>
+      reuse_history.2.2.2
+        (links.proven linkE (List.Mem.head _) (by decide) ⟨rfl, Or.inl rfl⟩),
+    by decide, ⟨[], owned_nil, rfl⟩, ⟨[Proj.field 1], by decide, rfl⟩, reuse_history.2.2.2,
+    (recorded_kept reuse_recorded.1).sound { holder := laterX, mutable := true } (by decide),
+    by decide⟩
 
 /-! ## The loop rule and the text of `bound_covers` before a3d1f352 -/
 

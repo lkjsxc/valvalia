@@ -25,11 +25,19 @@ kernel excuses an access, and a proof from those facts.
   against one loan;
 - the walk: `name_cut`, and one step of `walk_origin` through a holder and
   the end of its path, as `resolve_place` uses them;
-- `check_external_write` for one reference.
+- `check_external_write` for one reference;
+- how a loan comes by its links: `inherit_parent` with `extend_bounds`, the
+  loan `Op::Borrow` records through `Loans::push`, its shared form through
+  an exclusive holder (`copies_reference` refuses to copy there), and what
+  `Loans::remove_place` leaves of the loans that outlive an ended one
+  (`retire_parent`, `drop_parent`, `overlaps_sources`). `extend_bounds` is
+  a union here; the kernel also sorts it and drops duplicates.
 
-The runner pins the text of those 19 functions and of three blocks inside
-`walk_origin` and `access`, and greps the three lines that call the rest. A
-kernel change there fails the runner until the model is transcribed again.
+The runner pins the text of those 25 functions and of five blocks: three
+inside `walk_origin` and `access`, and in `check_function_body` the loan a
+parameter holds at entry and `Op::Borrow`. It greps four lines the model
+relies on, each inside its function. A kernel change there fails the runner
+until the model is transcribed again.
 
 The fragment has parameter roots, `Field` and `Deref` projections, exact
 sources and one source per holder. A dereference carries the kind of the
@@ -66,8 +74,44 @@ about cells, as [the ancestry join](../ancestry-join/README.md) states its
 own. It is asked only of a holder that points into storage. A holder that
 points into a referent needs no excuse: `referent_access_untouched`.
 
-The model assumes `LinkSound`. It does not show that the walk, a join or a
-move keeps it.
+The access theorems assume `LinkSound` of the accessing holder. For the
+loans a borrow records it is proved, as follows.
+
+## The kernel keeps the link invariant
+
+The history moves with the program and reads no link:
+
+- `borrowedHistory`: after a borrow through a holder, the new reference
+  descends from its own loan and from every loan the reference in that
+  holder descends from, and from no other;
+- `endedHistory`: after a holder ends, its loan is named by the record it
+  retired with, and no reference descends from a live loan of that holder.
+  A loan the holder records later is another loan.
+
+`Recorded` are the loan states the kernel reaches from the loans the
+parameters hold at entry by two steps: `Op::Borrow` through a held reference,
+exclusive or shared through an exclusive holder, and the end of a held
+reference (`Loans::remove_place`).
+
+- **`stepped_link_sound`.** One step of the walk keeps the invariant. Of the
+  links `walk_origin` gathers through a holder and `inherit_parent` joins, a
+  definite one names that holder's loan or a loan the reference in it
+  descends from. The holder may carry any links, also ones a join left
+  proven for some bounds only.
+- **`borrow_linkSound`, `borrow_frame`.** The loan a borrow records has the
+  invariant under `borrowedHistory`, and every other holder keeps it.
+- **`outlive_linkSound`.** A holder that outlives an ended loan keeps the
+  invariant under `endedHistory`, whether `remove_place` retires its links to
+  that loan or drops them.
+- **`recorded_kept`.** Every state of `Recorded` has the invariant for every
+  holder. It has no live link to a holder without a loan, and no reference
+  that descends from a live loan of such a holder. The last two keep a later
+  loan of a holder apart from the one that ended there.
+- **`recorded_access_untouched`, `recorded_write_unread`.** The two access
+  theorems below for those states. They assume nothing about links.
+
+Outside `Recorded` the invariant stays a hypothesis; "What the model does not
+cover" says which steps those are.
 
 ## What is proved
 
@@ -130,7 +174,7 @@ None is a defect of the kernel rule.
   hypothesis (`gOwned`, `kOwned`, `target`).
 - **`WellCut`: the cut is the first shared dereference.** The model proves it
   is kept by `resolve_place` and assumes it of each loan's sources.
-- **`LinkSound`.** See above.
+- **`LinkSound`**, for loans that `Recorded` does not reach. See above.
 
 ## `bound_covers` before a3d1f352
 
@@ -173,6 +217,7 @@ access the test admits that touches a cell a loan covers.
 | `fact3_counterexample` | fact 3: the test without `crossed` | `let e = &mut w.r; let x = w.r.a;` (`origin_parameter_storage_reborrowed`). The full test refuses it by the crossed storage `w.r` alone |
 | `link_countermodel` | the link invariant: a proven link to `e` on a reference that was not borrowed through `e` | a read of `w.x` through that reference beside `let e = &mut *w` |
 | `retired_counterexample` | the retired branch of `conflicts_at` | `let k = &mut *w; let g = &mut k.x;`, `k` ends, and `w.r` is read through `w`. The full test refuses it by the footprint of `k` alone |
+| `stale_link_countermodel` | `retire_parent` at the end of a holder: the link of `g` to the ended `k` stays live | `let k = &mut *w; let g = &mut k.x;`, `k` ends, `let e = &mut *w` takes its holder, and `*g` is written. The link now names `e`. With the link retired, as the kernel leaves it, the test refuses the write |
 
 The positives show the theorems are not vacuous.
 
@@ -187,17 +232,38 @@ The positives show the theorems are not vacuous.
   reference leaves, excuses nothing.
 - `loop_rule_prunes` is a link the loop rule drops, with the read it still
   refuses.
+- `borrow_records` and `finish_records`: the holders the controls write by
+  hand are the ones the modeled `Op::Borrow` and `remove_place` record.
+  `reuse_recorded` is the program of `stale_link_countermodel` with the
+  kernel's links as a state of `Recorded`, and `reuse_history` its history.
 
-The runner also has Lean refute 14 weakened readings.
+The runner also has Lean refute 18 weakened readings.
 
 ## What the model does not cover
 
-- **How links come to be.** The model has the links one step of the walk
-  gathers and assumes `LinkSound` of the loan it steps through. Recording a
-  loan, `join_parents` and `only` after a join, `vacuous_parents`, moves and
-  `rebase_parents`, `retire_parent` at the end of a holder, and
-  `drop_parent` are outside. The runner pins `retire_parent` and
-  `inherit_parent` because the model relies on what they store.
+- **Other ways a loan comes by links.** `Recorded` has `Op::Borrow` and the
+  end of a holder. Joins (`join_parents`, `only` after a join,
+  `vacuous_parents`), moves and copies of a reference (`carried_provenance`,
+  `rebase_parents`), calls, `ViewRange` and `DisjointMut` are outside.
+  `stepped_link_sound` takes any links on the holder it steps through, so a
+  step through a one-source holder after a join is covered once the join is
+  shown to keep the invariant.
+- **A shared borrow through a shared holder.** The kernel copies the
+  reference, and the new loan keeps the copied loan's footprint as a retired
+  link with no instruction. That link names no loan: two borrows may share
+  the name. The kernel never takes it as an excuse, but `LinkSound` as
+  stated asks a descent of every proven link. To cover this borrow, the
+  invariant must be asked only of links that can excuse, or the history
+  must count such a footprint.
+- **That a destination holds no loan.** `Recorded.borrow` asks it. `put`
+  refuses a destination that may own a value, and a local ends through
+  `forget`, which ends its loans. The runner binds those lines; the model
+  does not derive the fact from them. `stale_link_countermodel` is what a
+  loan recorded under a live link would cost.
+- **One record, one ended loan.** `endedHistory` names an ended loan by its
+  holder and its record. Two loans that ended with one record would share
+  the name. On one path an instruction ends a holder's loan once; for loops
+  the kernel's reason is the comment on `RetiredLoan`, and loops are outside.
 - **What a descent licenses.** The theorems end at "the reference descends
   from that loan". That a descendant may use what its ancestor covers is the
   borrow discipline itself; nothing here relates it to the interpreter.
@@ -212,8 +278,9 @@ The runner also has Lean refute 14 weakened readings.
   other roots; the "uses reference storage frozen by" check and the view
   owner check, which concern local roots; `loan_active`; `loan_use`.
 - **The walk.** `walk_origin` is modeled for one step through one holder with
-  one exact source. Chains of local holders, `copies_reference`, the cycle
-  guard and absent references are outside. The model has the source a copy
+  one exact source. Chains of local holders, a reference that
+  `copies_reference` copies, the cycle guard and absent references are
+  outside. The model has the source a copy
   takes (`copiedSource`) and not the choice to drop its links.
 - **Other source forms.** Inexact call bounds, partitions, `Index` and
   `VariantField` projections, and `Root::Local` and `Root::Static`.
