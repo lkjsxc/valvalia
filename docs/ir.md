@@ -791,6 +791,8 @@ iteration.
 Enum payload access requires a tag witness that still identifies the same
 storage. Replacing an enum or its witness invalidates that fact. Moves or writes
 to an index used by a witness also invalidate it. Joins retain only common facts.
+A loop entry keeps only the tags and condition predicates that every backedge
+still holds; when they shrink, the body is checked again from the smaller set.
 Instruction shapes and type indices are validated even on unreachable paths.
 
 ### Sealed nominal declarations
