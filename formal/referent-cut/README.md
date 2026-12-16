@@ -23,8 +23,10 @@ kernel excuses an access, and a proof from those facts.
 - the test: `conflicts_at` with its retired branch, `conflicts`,
   `crossed_conflicts` with its excuse, and the conflict test of `access`
   against one loan;
-- the walk: `name_cut`, and one step of `walk_origin` through a holder and
-  the end of its path, as `resolve_place` uses them;
+- the walk: `name_cut`, one step of `walk_origin` through a holder, which
+  leaves a path pending for each source of the holder's loan, the end of a
+  path, and `finish_path`, which joins the links of the paths with
+  `join_parents`, as `resolve_place` uses them;
 - `check_external_write` for one reference;
 - how a loan comes by its links: `inherit_parent` with `extend_bounds`, the
   loan `Op::Borrow` records through `Loans::push`, its shared form through
@@ -41,9 +43,11 @@ kernel excuses an access, and a proof from those facts.
   `normalize_sources` keeps the first source of each origin here; the
   kernel sorts first.
 
-The runner pins the text of those 35 functions and of seven blocks: three
-inside `walk_origin` and `access`, in `check_function_body` the loan a
-parameter holds at entry and `Op::Borrow`, the loop of `merge` over the
+The runner pins the text of those 36 functions and of nine blocks: four
+inside `walk_origin` (a step through a holder, the end of a path, the
+pending paths with the order the walk takes them in, and what the walk
+returns), the conflict test of `access`, in `check_function_body` the loan
+a parameter holds at entry and `Op::Borrow`, the loop of `merge` over the
 loans of the other path, and `impl PartialEq for Loan`. It greps six lines
 the model relies on, each inside its function, and the comparison of two
 map values in `library/ordered_map.vva`. `widen_exact` and `loan_active`
@@ -51,10 +55,11 @@ are pinned because the model reads them as doing nothing in the fragment:
 every source is exact, and no holder is a `VariantField`. A kernel change
 there fails the runner until the model is transcribed again.
 
-The fragment has parameter roots, `Field` and `Deref` projections, exact
-sources and one source per holder; only the loan a join leaves has several.
-A dereference carries the kind of the reference it reads; the kernel takes
-it from the type of the place. A holder is named by a number.
+The fragment has parameter roots, `Field` and `Deref` projections and exact
+sources. The loan of a holder has any number of sources for an access and
+for an exclusive borrow, and one for a shared borrow form. A dereference
+carries the kind of the reference it reads; the kernel takes it from the
+type of the place. A holder is named by a number.
 
 `ReferentCutGhost.lean` is the independent side: logical cells, a memory that
 says which cells hold a reference, the cell a name denotes, and which loans a
@@ -93,9 +98,17 @@ about cells, as [the ancestry join](../ancestry-join/README.md) states its
 own. It is asked only of a holder that points into storage. A holder that
 points into a referent needs no excuse: `referent_access_untouched`.
 
-`LoanSound` is the same invariant for a loan with any number of sources and
-the cell of the storage its holder points to. A join leaves such loans. For
-the loan of a holder with one source the two agree (`loanSound_iff`).
+A `Holder` has the sources of its loan (`sources`) and the one among them
+that the reference came by (`source`). One path leaves the loan that source
+alone. A join leaves it the sources the holder has on both paths; the run
+took one of them, and `source` is the source of that path. `Names` and
+`LinkSound` speak of `source` and the cell, and the walk and the test read
+every source. `Holder.Sourced` says that `source` is among `sources` and
+that each of them has its cut.
+
+`LoanSound` is the same invariant for a loan and the cell of the storage
+its holder points to, with no holder named. The join theorems are stated
+with it. For the loan of a holder the two agree (`loanSound_iff`).
 
 The access theorems assume `LinkSound` of the accessing holder. For the
 loans a borrow records and a join leaves it is proved, as follows.
@@ -158,12 +171,16 @@ source of that path's loan names; the joined loan has the sources of both.
 - **`joinLoan_sources`, `joinLoan_distinct`, `joinLoan_live`.** The joined
   loan has the sources of both paths and no other, each once, and its live
   links name holders that hold a loan after the join.
-- **`joined_holder_left`, `joined_holder_right`.** A holder with one source
-  keeps `LinkSound` with the joined links. Where both paths leave it that
-  source, the joined loan is its loan (`joinLoan_single_left`,
-  `joinLoan_single_right`), and the access theorems apply to it after the
-  join with no link assumption. The loan it is tested against may have any
-  number of sources. `joined_write_vacuous` is such an access.
+- **`joined_holder_left`, `joined_holder_right`.** The holder a join leaves
+  (`Holder.joined`) has the sources and the links of the joined loan and
+  the reference the run brought. It keeps `LinkSound`, and it is `Sourced`
+  (`joined_sourced_left`, `joined_sourced_right`). The access theorems ask
+  no more of the accessing holder, so they apply after the join with no
+  link assumption, whatever sources it left. The holder may have had
+  several sources before the join. Where both paths leave one source, the
+  joined loan is the loan the holder had (`joinLoan_single_left`,
+  `joinLoan_single_right`). `joined_write_vacuous` and
+  `several_sources_descend` are such accesses.
 - **`backedge_sound`, `backedge_sources`.** `validate_merge` accepts a
   backedge only where each loan of the loop entry equals the loan the
   backedge brings. Every link of the entry loan is then a link of that
@@ -190,6 +207,67 @@ definition reads which holders hold a loan on each path and no link. That
 a holder with no loan on a path holds no reference there is taken from the
 kernel, as `Recorded` lists a loan for every held reference.
 
+## The walk through a holder with several sources
+
+`walk_origin` steps through a holder and leaves one pending path for each
+source of its loan. Each path carries the live link to the holder and the
+links of the loan as `along` reads them for that source. At the end of a
+path `finish_path` joins its links into the links of the paths ended before
+it, with the same `join_parents` that `merge` uses: the alternatives are
+the paths, and the sources of an alternative are the ends of its paths. The
+place then has the end of every path as a source, each origin once
+(`normalize_sources`), and the joined links. The test of `access` takes a
+link as an excuse where `Parent::covers` calls it proven for the source it
+tests.
+
+The run took one path: the reference came by one source of the holder.
+
+- **`joinParents_covers_left`, `joinParents_covers_right`.** The join read
+  on names. A joined link that `covers` calls proven for a source of one
+  alternative names the loan of a link that alternative had, proven for
+  that source. The proof reads no memory. It needs the cut of every source
+  (`WellCut`), which makes `bound_covers` transitive
+  (`boundCovers_trans`), and that a bound which covers a source overlaps
+  it (`boundCovers_overlaps`): a link only one alternative proved stays
+  proven for bounds that overlap no source of the other.
+- **`walkPaths_from`.** `finish_path` across the paths of a walk: a link of
+  the place that is proven for the end of one path names the loan of a
+  link that path gathered, proven there. A link that only other paths
+  proved is proven for no source this path brings.
+- **`place_link_sound`.** The walk through a holder with several sources
+  keeps the invariant. Of the links of the place, one that can excuse and
+  is proven for the end of the path the reference came by names the
+  holder's loan or a loan the reference descends from. `resolvePlace_source`
+  shows that this end is a source of the place, so the test asks it.
+- **The access theorems** take `h.place rest` with every source of the
+  holder and assume `Holder.Sourced`. A holder with one source is
+  `Sourced` where the source has its cut (`sourced_single`), and its walk
+  is the one path modeled before (`resolvePlace_single`).
+- **`reborrow_linkSound`.** An exclusive borrow through such a holder
+  records a loan with the invariant under `borrowedHistory`. Its sources
+  are the ends of every path and its links the joined ones
+  (`reborrow_loan`); the new holder is `Sourced` (`reborrow_sourced`) and
+  points to the cell the place names (`reborrow_names`). `permits_covers`
+  takes the invariant's "proven for the cell" to `covers` of the storage
+  name of that cell. `borrow_frame` and `outlive_linkSound` were stated for
+  any holder and apply as they are.
+
+**Why the join is read on names here.** `joinParents_left` and
+`joinParents_right` speak of the cell a storage name names: two bounds that
+stand for one cell of the storage overlap, by the tree. The end of a path
+that reads a stored shared reference is a referent name, and the tree says
+nothing of referents. `twin_referents` has `w.r` and `w.q` point to one `T`:
+a link proven for `*w.r` alone is `Permits` for the cell that `*w.q` names
+too, and the alternative with `*w.q` had no such link. The test never asks
+that. It asks `covers` of the name `*w.q`, which is false. So the walk uses
+the name reading, and the cell reading is used where the invariant is asked,
+at a holder that points into storage.
+
+This is no kernel defect: the step holds. `inherited_walk_countermodel` is
+what `finish_path` is for. With the links of the paths taken together, as
+`inherit_parent` takes the links along one path, a link one path gathered
+would excuse the ends of the others.
+
 Outside these steps the invariant stays a hypothesis; "What the model does
 not cover" says which steps those are.
 
@@ -201,7 +279,7 @@ The cut:
   If `holds_reference(a, b)`, no cell of the storage of `a` is reached from
   `b`. Facts 1 and 2 carry it.
 - **`resolvePlace_wellCut`.** The typed walk keeps the cut at the first shared
-  dereference of a path, and a crossed storage is a storage name.
+  dereference of every path, and a crossed storage is a storage name.
   `holdsReference_storage` shows that `holds_reference` then says what its
   comment says.
 
@@ -211,7 +289,8 @@ The test with links:
   that a live exclusive loan covers, unless the accessing reference descends
   from that loan. The access is a read or a write of `holder.* ++ rest`. It
   touches the cell of every reference it dereferences, the cell it ends at
-  and everything reached from there.
+  and everything reached from there. The holder's loan may have any number
+  of sources, and so may the loan it is tested against.
 - **`admitted_write_unread`.** A write, a move or an exclusive borrow the test
   admits changes no cell that a live loan may read, with the same exception.
   This is the side that accepts `let t = w.r; w.r = t;`.
@@ -254,6 +333,9 @@ None is a defect of the kernel rule.
   hypothesis (`gOwned`, `kOwned`, `target`).
 - **`WellCut`: the cut is the first shared dereference.** The model proves it
   is kept by `resolve_place` and assumes it of each loan's sources.
+- **`Sourced`: the reference came by a source of its loan.** It holds of a
+  holder with one source, and a join and an exclusive borrow keep it
+  (`joined_sourced_left`, `joined_sourced_right`, `reborrow_sourced`).
 - **`LinkSound`**, for loans that `Recorded` does not reach. See above.
 
 ## `bound_covers` before a3d1f352
@@ -302,6 +384,8 @@ access the test admits that touches a cell a loan covers.
 | `vacuous_join_countermodel` | `joinedHistory`: the join under the history of the path alone | `let k = &mut *w; let h = &mut k.x;` joined with `let h = &mut w.x;`. On the second path `h` carries a proven link to `k` and descends from no loan of `k` |
 | `flattened_join_countermodel` | `exclusive_bounds`: a join that keeps a link proven for every source | the first path joined with `let k = &mut w.x; let h = &mut w.r;`. `k` holds a loan on both. A link proven for `w.r` is no descent on the second path |
 | `sameSet_needs_distinct` | distinct sources at a backedge | `same_set` accepts `[w.x, w.x]` against `[w.x, w.r]` |
+| `inherited_walk_countermodel` | the join in `finish_path`: the links of the paths of a walk taken together | `let k = &mut w.y; let h = &mut k.b;` joined with `let h = &mut w.x; let k = &mut h.a;`, and a write of `*h` on the second path. `h` has a link to `k` that only the first path proved, and `k` reads `w.x.a`. The kernel walk keeps the link proven for `w.y.b` alone and the test refuses the write |
+| `twin_referents` | the join read on names: `joinParents_right` asked of a referent name | `w.r` and `w.q` point to one `T`. A link proven for `*w.r` alone is proven for the cell `*w.q` names, on an alternative that had no link. `covers` of `*w.q` is false |
 
 The positives show the theorems are not vacuous.
 
@@ -332,8 +416,17 @@ The positives show the theorems are not vacuous.
   `joinedHistory`.
 - `backedge_restored`: the loan of `loop_rule_prunes` equals its entry loan
   once the link is pruned, and differs from it with the link.
+- `several_sources_admitted`: `let k = &mut *w; let h = &mut *k;` joined
+  with `let k = &mut *w; let h = &mut k.x;` leaves `h` the sources `*w` and
+  `w.x`. A read of `h.r.a` beside the loan of `k` follows both, the link to
+  `k` excuses each end, and without it the test refuses by the storage
+  `w.r` that the path of `*w` crossed. `several_sources_descend` is
+  `admitted_access_untouched` for that read, from a state of `Recorded` and
+  the join, with no link assumption.
+- `reborrow_records`: `let f = &mut h.r` through that holder records the
+  ends of both paths and the links `finish_path` joined.
 
-The runner also has Lean refute 24 weakened readings.
+The runner also has Lean refute 28 weakened readings.
 
 ## What the model does not cover
 
@@ -341,17 +434,21 @@ The runner also has Lean refute 24 weakened readings.
   end of a holder, and the join theorems cover `merge` and an accepted
   backedge. Moves and copies of a reference (`carried_provenance`,
   `rebase_parents`), calls, `ViewRange` and `DisjointMut` are outside.
-- **An access through a holder with several sources.** A join may leave a
-  holder two sources. Its loan has `LoanSound`, but the walk through such a
-  holder joins the links of its sources with `join_parents`
-  (`finish_path`), which is not modeled. `Holder` has one source, so the
-  access theorems cover an accessing holder that the join left one source,
-  tested against loans with any number.
+- **A shared borrow through a holder with several sources.**
+  `resolve_shared_borrow` walks with a borrow line, and each path then
+  decides whether it copies. The shared forms of `borrowLoan`
+  (`resolveSharedBorrow`, `copiedLinks`) take a holder with one source.
+  The exclusive form is `reborrowLoan`.
 - **A join inside `Recorded`.** The join theorems speak of the loans of one
   holder on two paths. `Recorded` has no join step: its ledger lists one
   cell for every loan, and after a join a holder may hold a loan and no
-  reference. `joinLoan_live`, `joinLoan_sources` and the two soundness
-  theorems are what such a step needs of each holder.
+  reference. Every holder of `Recorded` therefore has one source. A holder
+  with several is reached by `Holder.joined` from a state of each path and
+  by `Holder.reborrow` from there; the theorems for those steps speak of
+  one holder at a time, and no ledger lists the state after them.
+  `joinLoan_live`, `joinLoan_sources`, the two soundness theorems,
+  `joined_holder_left` and `joined_holder_right` are what a join step
+  needs of each holder.
 - **That a holder with no loan holds no reference.** `joinedHistory` rests
   on it. The kernel records a loan for every reference a local holds; the
   model does not derive that, and has no reference without a loan.
@@ -386,17 +483,23 @@ The runner also has Lean refute 24 weakened readings.
   still covers its cells. That is the kernel's rule (`RetiredLoan`), and the
   model takes it as the meaning of a retired link. It does not derive the
   rule from memory.
-- **Several sources.** One source per holder, so the links of an access have
-  an empty `only` and `covers` is decided where `along` asks it of the
-  loan's source.
+- **Repeated links.** `join_parents` pairs a link with the first link of
+  the other alternative that names its loan. The join theorems hold
+  whatever the lists repeat. That no recorded loan and no place repeats a
+  link is not proved; `same_set` at a backedge is where it would matter.
 - **The rest of `access`.** The candidate index, which only skips loans on
   other roots; the "uses reference storage frozen by" check and the view
   owner check, which concern local roots; `loan_active`; `loan_use`.
-- **The walk.** `walk_origin` is modeled for one step through one holder with
-  one exact source. Chains of local holders, a reference that
-  `copies_reference` copies, the cycle guard and absent references are
-  outside. The model has the source a copy
-  takes (`copiedSource`) and not the choice to drop its links.
+- **The walk.** `walk_origin` is modeled for one step through one holder
+  with exact sources: a path for each source, each ending in parameter
+  storage. Chains of local holders, where a pending path steps through a
+  second holder, a reference that `copies_reference` copies, the cycle
+  guard and absent references are outside. So is the branch for a stored
+  copy (`stored`), which also ends its paths through `finish_path`. Of what
+  the walk returns the model reads the sources, the links and the crossed
+  storages, and not `effects`, `absent` or the uncopied loan. The model
+  has the source a copy takes (`copiedSource`) and not the choice to drop
+  its links.
 - **Other source forms.** Inexact call bounds, partitions, `Index` and
   `VariantField` projections, and `Root::Local` and `Root::Static`.
 - **Interior mutability.** Cells and guards. The borrow word separates them

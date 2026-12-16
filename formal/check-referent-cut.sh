@@ -55,12 +55,12 @@ kernel=$root/src/check/kernel.vva
         prune_covered unexcused inherit_parent retire_parent extend_bounds drop_parent \
         overlaps_sources copies_reference resolve_shared_borrow join_parents join_parent \
         split_proven exclusive_bounds vacuous_parents normalize_sources same_set \
-        widen_exact loan_active; do
+        widen_exact loan_active finish_path; do
         function_text "$kernel" "$name"
     done
     function_text "$root/src/facts/scalar.vva" path_overlaps
 } >modeled.vva
-[ "$(grep -c '^}' modeled.vva)" -eq 29 ] || refuse 'a modeled kernel function is missing'
+[ "$(grep -c '^}' modeled.vva)" -eq 30 ] || refuse 'a modeled kernel function is missing'
 # The four `Parent` methods, and `Loans::push` and `Loans::remove_place`.
 for name in live same_loan covers along push remove_place; do
     method_text "$kernel" "$name"
@@ -71,11 +71,13 @@ for name in live same_loan covers along push remove_place; do
     [ "$(grep -c "^    fn $name(" "$kernel")" -eq 1 ] || refuse "more than one method named $name"
 done
 # Blocks inside a function, from the first line that contains START to the
-# next line that contains END: one step of `walk_origin` through a holder,
-# the end of its path, the conflict test of `access` against one loan, the
-# loan a parameter holds at entry, `Op::Borrow` with the loan it records,
-# and what `merge` does with the loans of the other path. The equality of
-# loans that `validate_merge` asks is the whole `impl`.
+# next line that contains END: one step of `walk_origin` through a holder
+# with the path it leaves pending for each source of the loan, the end of a
+# path, the pending paths with the order the walk takes them in, what the
+# walk returns once no path is pending, the conflict test of `access`
+# against one loan, the loan a parameter holds at entry, `Op::Borrow` with
+# the loan it records, and what `merge` does with the loans of the other
+# path. The equality of loans that `validate_merge` asks is the whole `impl`.
 block_text() {
     function_text "$kernel" "$1" | awk -v start="$2" -v end="$3" '
         !on && index($0, start) { on = 1 }
@@ -89,6 +91,9 @@ block_text() {
         'pending.push((next, path, effects.clone(), rest));'
     block_text walk_origin 'let mut source = source;' \
         'finish_path(&mut sources, &mut parents, source, path);'
+    block_text walk_origin 'let mut pending = vec![(' \
+        'while let Some((source, visited, mut effects, mut copied)) = pending.pop() {'
+    block_text walk_origin 'normalize_sources(&mut sources);' '}, uncopied)'
     block_text access 'for holder in candidates {' \
         '|| crossed_conflicts(loan, &parents, &resolved.crossed, write)'
     block_text check_function_body 'root: Root::Parameter(i),' '});'
@@ -102,9 +107,9 @@ block_text() {
     ' "$kernel"
 } >blocks.vva
 sha256sum -c >/dev/null <<'PIN' || refuse 'a modeled kernel function changed'
-0097821cc03e6cfa11fb5594919085f0f2ae69e1d3caecd6af4997163312d60c  modeled.vva
+4d0c7d9299c80054b9011fd2db42524556388a06ed333aadaff19db9c7c962cc  modeled.vva
 a84391877612ec64af94c2d54d6ba473b29eaed967a9ce8aca0d3be2f1de8203  methods.vva
-00f4b44b145dd918060b6871a23afed8add9c789e5e0c4460bb7ae404f9fa91c  blocks.vva
+4b63f63ea17ba8bf5bc17a0be19061a70bfc62577b918c08a83537be2cd1af8f  blocks.vva
 PIN
 # The other places the model relies on, each inside its function: the
 # sources of `access`, and why a borrow's destination holds no loan. `put`
@@ -165,9 +170,28 @@ Vva.ReferentCut.stepped_from
 Vva.ReferentCut.copied_from
 Vva.ReferentCut.stepped_link_sound
 Vva.ReferentCut.copied_link_sound
+Vva.ReferentCut.endName_wellCut
+Vva.ReferentCut.boundCovers_trans
+Vva.ReferentCut.boundCovers_overlaps
+Vva.ReferentCut.covers_of_covered
+Vva.ReferentCut.joinProven_covers
+Vva.ReferentCut.alternative_covers
+Vva.ReferentCut.joinParent_covers_left
+Vva.ReferentCut.joinParent_covers_right
+Vva.ReferentCut.joinParents_covers_left
+Vva.ReferentCut.joinParents_covers_right
+Vva.ReferentCut.walkPaths_sources
+Vva.ReferentCut.walkPaths_crossed
+Vva.ReferentCut.walkPaths_from
+Vva.ReferentCut.resolvePlace_single
+Vva.ReferentCut.resolvePlace_source
+Vva.ReferentCut.sourced_single
+Vva.ReferentCut.place_link_sound
+Vva.ReferentCut.place_source
 Vva.ReferentCut.live_excuse_sound
 Vva.ReferentCut.retired_excuse_sound
 Vva.ReferentCut.touched_name_checked
+Vva.ReferentCut.refused_of_clash
 Vva.ReferentCut.own_refused_or_excused
 Vva.ReferentCut.retired_refused_or_excused
 Vva.ReferentCut.referent_access_untouched
@@ -221,8 +245,18 @@ Vva.ReferentCut.merge_left_sound
 Vva.ReferentCut.merge_right_sound
 Vva.ReferentCut.joinLoan_single_left
 Vva.ReferentCut.joinLoan_single_right
+Vva.ReferentCut.joined_loan_left
+Vva.ReferentCut.joined_loan_right
+Vva.ReferentCut.joined_sourced_left
+Vva.ReferentCut.joined_sourced_right
 Vva.ReferentCut.joined_holder_left
 Vva.ReferentCut.joined_holder_right
+Vva.ReferentCut.permits_covers
+Vva.ReferentCut.borrowLoan_exclusive
+Vva.ReferentCut.reborrow_loan
+Vva.ReferentCut.reborrow_sourced
+Vva.ReferentCut.reborrow_names
+Vva.ReferentCut.reborrow_linkSound
 Vva.ReferentCut.covers_of_distinct
 Vva.ReferentCut.backedge_sound
 Vva.ReferentCut.backedge_sources
@@ -266,6 +300,16 @@ Vva.ReferentCut.apart_recorded
 Vva.ReferentCut.one_sided_join
 Vva.ReferentCut.one_sided_join_sound
 Vva.ReferentCut.flattened_join_countermodel
+Vva.ReferentCut.whole_recorded
+Vva.ReferentCut.joined_all
+Vva.ReferentCut.several_sources_admitted
+Vva.ReferentCut.several_sources_descend
+Vva.ReferentCut.inner_recorded
+Vva.ReferentCut.outer_recorded
+Vva.ReferentCut.merged_loans
+Vva.ReferentCut.inherited_walk_countermodel
+Vva.ReferentCut.reborrow_records
+Vva.ReferentCut.twin_referents
 Vva.ReferentCut.backedge_restored
 Vva.ReferentCut.sameSet_needs_distinct
 Vva.ReferentCut.loop_rule_prunes
@@ -278,7 +322,7 @@ Vva.ReferentCut.old_pruned_access_untouched
 Vva.ReferentCut.old_pruned_write_unread
 Vva.ReferentCut.old_text_untyped_control
 NAMES
-[ "$(wc -l <audit.names)" -eq 126 ] || refuse 'expected 126 named results'
+[ "$(wc -l <audit.names)" -eq 165 ] || refuse 'expected 165 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -292,8 +336,13 @@ cat audit.log
 # shared borrow keeps links past a stored shared reference, that a copy
 # keeps a live link to the holder it copied, that a join keeps a link proven
 # for a source of the path that lacked it, that it leaves a vacuous link
-# unproven, that `same_set` tells a repeated source from another one, and
-# that a backedge is accepted with a retired link the loop entry lacks.
+# unproven, that `same_set` tells a repeated source from another one, that
+# a backedge is accepted with a retired link the loop entry lacks, that the
+# test refuses a read through a holder with several sources which a link of
+# both paths excuses, that the walk leaves a link of one path proven for
+# the end of the other, that the walk with the links of its paths taken
+# together refuses the write the kernel walk refuses, and that a link
+# proven for one referent name covers another name of the same cell.
 wrong() {
     printf 'import ReferentCutControls\nopen Vva.ReferentCut in\nexample : %s := by decide\n' "$2" >"$1.lean"
     status=0
@@ -331,5 +380,9 @@ wrong JoinSharedSource "($joined (directX.loan true) [0, 1, 5] [0, 1, 5]).parent
 wrong VacuousUnproven "($joined (directX.loan true) [0, 1, 5] [0, 5]).parents.any (fun p => p.live 1 && p.definite) = false"
 wrong SameSetDistinct 'sameSet [storageX, storageX] [storageX, storageR] = false'
 wrong BackedgeKeepsLink 'Loan.same { loopCarrier with parents := [] } loopCarrier = true'
+wrong SeveralRefused 'refuses (exclusiveAll.loan true) (joinedAll.place readRA) false = true'
+wrong WalkFlattens '(mergedOuter.place []).parents.any (fun p => p.live 1 && p.covers storageX) = true'
+wrong InheritedRefuses 'refuses mergedK (inheritedPlace mergedOuter []) true = true'
+wrong TwinCovered 'linkER.covers twinName = true'
 for module in $modules; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Referent cut passed: 35 kernel functions and 7 blocks bound, 126 results audited, 24 weakened readings refuted'
+echo 'Referent cut passed: 36 kernel functions and 9 blocks bound, 165 results audited, 28 weakened readings refuted'

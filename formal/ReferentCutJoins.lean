@@ -25,11 +25,13 @@ the reference points to.
 - `joinLoan_sources`, `joinLoan_live`: the joined loan has the sources of
   both paths and no other, and its live links name holders that hold a loan
   on one of them.
-- `joined_holder_left`, `joined_holder_right`: a holder with one source
-  keeps `LinkSound` with the links of the joined loan. Where both paths
-  leave it that source, the joined loan is its loan (`joinLoan_single_left`,
-  `joinLoan_single_right`), and the access theorems of `ReferentCutSound`
-  apply to it after the join.
+- `joined_holder_left`, `joined_holder_right`: the holder a join leaves,
+  with the sources and the links of the joined loan, keeps `LinkSound` and
+  is `Sourced` (`joined_sourced_left`, `joined_sourced_right`). The access
+  theorems of `ReferentCutSound` ask no more, so they apply after the join
+  whatever sources it left the holder.
+- `reborrow_linkSound`: an exclusive borrow through such a holder records a
+  loan with the invariant.
 - `backedge_sound`, `backedge_sources`: the loan of a loop entry that
   `validate_merge` finds equal to the loan a backedge brings has the
   invariant the backedge's loan has, and the same sources.
@@ -130,23 +132,7 @@ theorem denoting_overlaps {w : World} {m : Mem} (unique : Unique w m) (lent : Le
   rw [List.append_nil]
   exact path.symm
 
-/-- A bound that `exclusive_bounds` keeps overlaps none of the others. -/
-theorem exclusive_apart {bound s : SourceBound} {bounds others : List SourceBound}
-    (inside : bound ∈ exclusiveBounds bounds others) (held : s ∈ others)
-    (hit : overlapsBound bound [s] = true) : False := by
-  have apart := (List.mem_filter.mp inside).2
-  rw [overlapsBound_mem held hit] at apart
-  exact absurd apart (by decide)
-
 /-! ## One joined link -/
-
-theorem joinProven_loan (link : Parent) (left : Option Parent) (sources : List SourceBound)
-    (right : Option Parent) (others : List SourceBound) :
-    (joinProven link left sources right others).holder = link.holder ∧
-      (joinProven link left sources right others).retired = link.retired := by
-  unfold joinProven
-  dsimp only
-  split <;> exact ⟨rfl, rfl⟩
 
 /-- What a joined link is proven for: every source, where both alternatives
     proved it for all of theirs, and otherwise the bounds `exclusive_bounds`
@@ -183,18 +169,6 @@ theorem joinProven_permits {w : World} {m : Mem} {link : Parent} {left right : O
               exclusiveBounds (splitProven right others).1 (splitProven left sources).2 :=
         inside
       exact Or.inr ⟨bound, stands, List.mem_append.mp member⟩
-
-/-- A source of an alternative is proven by its link or is among the
-    unproven. -/
-theorem proven_or_unproven (parent : Option Parent) {sources : List SourceBound}
-    {s : SourceBound} (held : s ∈ sources) :
-    provenFor parent s = true ∨ s ∈ (splitProven parent sources).2 := by
-  cases proven : provenFor parent s with
-  | true => exact Or.inl rfl
-  | false =>
-      refine Or.inr (List.mem_filter.mpr ⟨held, ?_⟩)
-      rw [proven]
-      rfl
 
 /-- The cell a path's reference points to, and a joined link proven for it:
     the path's own link is proven for a bound that stands for the cell. A
@@ -254,24 +228,6 @@ theorem joinProven_right {w : World} {m : Mem} (unique : Unique w m) (lent : Len
   | inr some =>
       obtain ⟨bound, stands, side⟩ := some
       exact Or.inr ⟨bound, stands, side.symm⟩
-
-theorem joinParent_loan (p : Parent) (right : Option Parent)
-    (sources others : List SourceBound) :
-    (joinParent p (some p) sources right others).holder = p.holder ∧
-      (joinParent p (some p) sources right others).retired = p.retired := by
-  cases right with
-  | none => exact joinProven_loan p (some p) sources none others
-  | some r =>
-      have unfolded :
-          joinParent p (some p) sources (some r) others =
-            if p = r ∧ sources = others then p
-            else joinProven p (some p) sources (some r) others := rfl
-      rw [unfolded]
-      by_cases same : p = r ∧ sources = others
-      · rw [if_pos same]
-        exact ⟨rfl, rfl⟩
-      · rw [if_neg same]
-        exact joinProven_loan p (some p) sources (some r) others
 
 /-- A joined link proven for the cell the left path's reference points to:
     the left path's link is proven for that cell. -/
@@ -482,79 +438,6 @@ theorem vacuousParents_from :
           · rw [if_neg padded] at now
             exact Or.inl now
 
-/-! ## `normalize_sources` -/
-
-theorem normalizeSources_sub :
-    ∀ (sources : List SourceBound) {s : SourceBound}, s ∈ normalizeSources sources → s ∈ sources
-  | [], _, inside => inside
-  | first :: rest, s, inside => by
-      have listed :
-          s ∈ first ::
-            (normalizeSources rest).filter
-              (fun later => !(decide (later.root = first.root) && decide (later.path = first.path))) :=
-        inside
-      cases listed with
-      | head => exact List.Mem.head _
-      | tail _ later =>
-          exact List.Mem.tail _ (normalizeSources_sub rest (List.mem_filter.mp later).1)
-
-/-- Every origin keeps one source. -/
-theorem normalizeSources_keeps :
-    ∀ (sources : List SourceBound) {s : SourceBound}, s ∈ sources →
-      ∃ t ∈ normalizeSources sources, t.root = s.root ∧ t.path = s.path
-  | [], _, inside => by cases inside
-  | first :: rest, s, inside => by
-      have unfolded :
-          normalizeSources (first :: rest) =
-            first ::
-              (normalizeSources rest).filter
-                (fun later =>
-                  !(decide (later.root = first.root) && decide (later.path = first.path))) := rfl
-      rw [unfolded]
-      cases inside with
-      | head => exact ⟨first, List.Mem.head _, rfl, rfl⟩
-      | tail _ later =>
-          obtain ⟨t, ht, root, path⟩ := normalizeSources_keeps rest later
-          by_cases same : t.root = first.root ∧ t.path = first.path
-          · exact ⟨first, List.Mem.head _, same.1.symm.trans root, same.2.symm.trans path⟩
-          · refine ⟨t, List.Mem.tail _ (List.mem_filter.mpr ⟨ht, ?_⟩), root, path⟩
-            simp only [Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not]
-            by_cases sameRoot : t.root = first.root
-            · exact Or.inr (fun samePath => same ⟨sameRoot, samePath⟩)
-            · exact Or.inl sameRoot
-
-/-- No source is kept twice. -/
-theorem normalizeSources_distinct : ∀ sources : List SourceBound, (normalizeSources sources).Nodup
-  | [] => List.nodup_nil
-  | first :: rest => by
-      have unfolded :
-          normalizeSources (first :: rest) =
-            first ::
-              (normalizeSources rest).filter
-                (fun later =>
-                  !(decide (later.root = first.root) && decide (later.path = first.path))) := rfl
-      rw [unfolded]
-      refine List.nodup_cons.mpr ⟨?_, List.Pairwise.filter _ (normalizeSources_distinct rest)⟩
-      intro again
-      have kept := (List.mem_filter.mp again).2
-      simp at kept
-
-/-- Two sources with one origin and the cut of their path are one source. -/
-theorem wellCut_eq {a b : SourceBound} (wa : WellCut a) (wb : WellCut b) (root : a.root = b.root)
-    (path : a.path = b.path) : a = b := by
-  cases a with
-  | mk aRoot aPath aCut =>
-      cases b with
-      | mk bRoot bPath bCut =>
-          have cuts : aCut = bCut := by
-            have ea : aCut = cutOf aPath := wa
-            have eb : bCut = cutOf bPath := wb
-            have same : aPath = bPath := path
-            rw [ea, eb, same]
-          have roots : aRoot = bRoot := root
-          have paths : aPath = bPath := path
-          rw [cuts, roots, paths]
-
 /-! ## The loan `merge` records -/
 
 theorem joinLoan_links {left right : Loan} {activeLeft activeRight : List Nat} {x : Parent}
@@ -740,21 +623,22 @@ theorem normalizeSources_pair (s : SourceBound) : normalizeSources [s, s] = [s] 
     is again the loan of a holder with that source: the holder of the kept
     state, with the joined links. -/
 theorem joinLoan_single_left (h : Holder) (mutable : Bool) {right : Loan}
-    (activeLeft activeRight : List Nat) (single : right.sources = [h.source]) :
+    (activeLeft activeRight : List Nat) (own : h.sources = [h.source])
+    (single : right.sources = [h.source]) :
     joinLoan (h.loan mutable) right activeLeft activeRight =
       Holder.loan
         { h with links := (joinLoan (h.loan mutable) right activeLeft activeRight).parents }
         mutable := by
-  have sources : normalizeSources ([h.source] ++ right.sources) = [h.source] := by
-    rw [single]
+  have sources : normalizeSources (h.sources ++ right.sources) = h.sources := by
+    rw [single, own]
     exact normalizeSources_pair h.source
   show
     ({ holder := h.id
-       sources := normalizeSources ([h.source] ++ right.sources)
+       sources := normalizeSources (h.sources ++ right.sources)
        mutable := mutable
        parents := (joinLoan (h.loan mutable) right activeLeft activeRight).parents } : Loan) =
       { holder := h.id
-        sources := [h.source]
+        sources := h.sources
         mutable := mutable
         parents := (joinLoan (h.loan mutable) right activeLeft activeRight).parents }
   rw [sources]
@@ -762,41 +646,96 @@ theorem joinLoan_single_left (h : Holder) (mutable : Bool) {right : Loan}
 /-- The same for the holder of the other state. -/
 theorem joinLoan_single_right (h : Holder) (mutable : Bool) {left : Loan}
     (activeLeft activeRight : List Nat) (holder : left.holder = h.id)
-    (kind : left.mutable = mutable) (single : left.sources = [h.source]) :
+    (kind : left.mutable = mutable) (own : h.sources = [h.source])
+    (single : left.sources = [h.source]) :
     joinLoan left (h.loan mutable) activeLeft activeRight =
       Holder.loan
         { h with links := (joinLoan left (h.loan mutable) activeLeft activeRight).parents }
         mutable := by
-  have sources : normalizeSources (left.sources ++ [h.source]) = [h.source] := by
-    rw [single]
+  have sources : normalizeSources (left.sources ++ h.sources) = h.sources := by
+    rw [single, own]
     exact normalizeSources_pair h.source
   show
     ({ holder := left.holder
-       sources := normalizeSources (left.sources ++ [h.source])
+       sources := normalizeSources (left.sources ++ h.sources)
        mutable := left.mutable
        parents := (joinLoan left (h.loan mutable) activeLeft activeRight).parents } : Loan) =
       { holder := h.id
-        sources := [h.source]
+        sources := h.sources
         mutable := mutable
         parents := (joinLoan left (h.loan mutable) activeLeft activeRight).parents }
   rw [sources, holder, kind]
 
-/-- A holder of the kept state keeps `LinkSound` with the links the join
-    leaves its loan. The access theorems ask no more of the accessing
-    holder, so they apply after a join. -/
+/-! ## The holder a join leaves -/
+
+/-- The loan of the holder a join leaves is the loan `merge` records, with
+    every source it has. -/
+theorem joined_loan_left (h : Holder) (mutable : Bool) (right : Loan)
+    (activeLeft activeRight : List Nat) :
+    (h.joined (joinLoan (h.loan mutable) right activeLeft activeRight)).loan mutable =
+      joinLoan (h.loan mutable) right activeLeft activeRight := rfl
+
+/-- The same for the holder of the other state. -/
+theorem joined_loan_right (h : Holder) (mutable : Bool) {left : Loan}
+    (activeLeft activeRight : List Nat) (holder : left.holder = h.id)
+    (kind : left.mutable = mutable) :
+    (h.joined (joinLoan left (h.loan mutable) activeLeft activeRight)).loan mutable =
+      joinLoan left (h.loan mutable) activeLeft activeRight := by
+  show
+    ({ holder := h.id
+       sources := (joinLoan left (h.loan mutable) activeLeft activeRight).sources
+       mutable := mutable
+       parents := (joinLoan left (h.loan mutable) activeLeft activeRight).parents } : Loan) =
+      { holder := left.holder
+        sources := (joinLoan left (h.loan mutable) activeLeft activeRight).sources
+        mutable := left.mutable
+        parents := (joinLoan left (h.loan mutable) activeLeft activeRight).parents }
+  rw [holder, kind]
+
+/-- The joined loan has the source the reference came by on the kept path,
+    and every source of it has its cut. -/
+theorem joined_sourced_left {h : Holder} (mutable : Bool) {right : Loan}
+    (activeLeft activeRight : List Nat) (sourced : h.Sourced)
+    (cuts : ∀ t ∈ right.sources, WellCut t) :
+    (h.joined (joinLoan (h.loan mutable) right activeLeft activeRight)).Sourced := by
+  have sources :=
+    @joinLoan_sources (h.loan mutable) right activeLeft activeRight sourced.cuts cuts
+  refine ⟨sources.mpr (Or.inl sourced.held), ?_⟩
+  intro s inside
+  cases sources.mp inside with
+  | inl l => exact sourced.cuts s l
+  | inr r => exact cuts s r
+
+/-- The same on the other path. -/
+theorem joined_sourced_right {h : Holder} (mutable : Bool) {left : Loan}
+    (activeLeft activeRight : List Nat) (sourced : h.Sourced)
+    (cuts : ∀ t ∈ left.sources, WellCut t) :
+    (h.joined (joinLoan left (h.loan mutable) activeLeft activeRight)).Sourced := by
+  have sources :=
+    @joinLoan_sources left (h.loan mutable) activeLeft activeRight cuts sourced.cuts
+  refine ⟨sources.mpr (Or.inr sourced.held), ?_⟩
+  intro s inside
+  cases sources.mp inside with
+  | inl l => exact cuts s l
+  | inr r => exact sourced.cuts s r
+
+/-- A holder of the kept state keeps `LinkSound` as the join leaves it, with
+    the sources and the links of the joined loan. The access theorems ask no
+    more of the accessing holder than this and `joined_sourced_left`, so
+    they apply after a join whatever sources it left. -/
 theorem joined_holder_left {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m)
     {anc : Ancestry} {h : Holder} (mutable : Bool) {right : Loan}
     {activeLeft activeRight : List Nat} (cuts : ∀ t ∈ right.sources, WellCut t)
     (liveRight : ∀ p ∈ right.parents, p.retired = none → p.holder ∈ activeRight)
-    (names : Names w m h) (cut : WellCut h.source) (links : LinkSound w m anc h) :
+    (names : Names w m h) (sourced : h.Sourced) (links : LinkSound w m anc h) :
     LinkSound w m (joinedHistory anc (fun k => k ∉ activeLeft ∧ k ∈ activeRight))
-      { h with links := (joinLoan (h.loan mutable) right activeLeft activeRight).parents } := by
+      (h.joined (joinLoan (h.loan mutable) right activeLeft activeRight)) := by
   refine ⟨Or.inl links.self, ?_⟩
   intro p inside excuses owned permits
   have sound :=
     joinLoan_left_sound (left := h.loan mutable) (right := right) (activeLeft := activeLeft)
-      (activeRight := activeRight) unique lent cuts liveRight (List.Mem.head _) owned cut names
-      ((loanSound_iff (h := h) mutable owned).mpr links)
+      (activeRight := activeRight) unique lent cuts liveRight sourced.held owned
+      (sourced.cuts h.source sourced.held) names ((loanSound_iff (h := h) mutable owned).mpr links)
   exact sound.proven p inside excuses permits
 
 /-- A holder of the other state keeps it too. -/
@@ -805,19 +744,93 @@ theorem joined_holder_right {w : World} {m : Mem} (unique : Unique w m) (lent : 
     {activeLeft activeRight : List Nat} (holder : left.holder = h.id)
     (cuts : ∀ t ∈ left.sources, WellCut t)
     (liveLeft : ∀ p ∈ left.parents, p.retired = none → p.holder ∈ activeLeft)
-    (names : Names w m h) (cut : WellCut h.source) (links : LinkSound w m anc h) :
+    (names : Names w m h) (sourced : h.Sourced) (links : LinkSound w m anc h) :
     LinkSound w m (joinedHistory anc (fun k => k ∉ activeRight ∧ k ∈ activeLeft))
-      { h with links := (joinLoan left (h.loan mutable) activeLeft activeRight).parents } := by
+      (h.joined (joinLoan left (h.loan mutable) activeLeft activeRight)) := by
   refine ⟨Or.inl links.self, ?_⟩
   intro p inside excuses owned permits
   have sound :=
     joinLoan_right_sound (left := left) (right := h.loan mutable) (activeLeft := activeLeft)
-      (activeRight := activeRight) unique lent holder.symm cuts liveLeft (List.Mem.head _) owned
-      cut names ((loanSound_iff (h := h) mutable owned).mpr links)
+      (activeRight := activeRight) unique lent holder.symm cuts liveLeft sourced.held owned
+      (sourced.cuts h.source sourced.held) names ((loanSound_iff (h := h) mutable owned).mpr links)
   have descends := sound.proven p inside excuses permits
   have holders : (joinLoan left (h.loan mutable) activeLeft activeRight).holder = h.id := holder
   rw [holders] at descends
   exact descends
+
+/-! ## A borrow through a holder with several sources -/
+
+/-- A link proven for a cell of the storage is proven for the storage name
+    of that cell, as `Parent::covers` reads it. -/
+theorem permits_covers {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m)
+    {s : SourceBound} {cell : Cell} (owned : Owned s.path) (cut : WellCut s)
+    (names : den w m s.root s.path = some cell) {p : Parent} (permits : Permits w m p cell) :
+    p.covers s = true := by
+  obtain ⟨definite, empty | ⟨bound, inside, stands⟩⟩ := permits
+  · simp [Parent.covers, definite, empty]
+  · obtain ⟨root, t, path⟩ := denotes_storage unique lent owned names stands
+    have scut : s.cut = 0 := by rw [cut]; exact cutOf_owned owned
+    have covered : boundCovers bound s = true := by
+      simp [boundCovers, holdsReference, root, scut, isPrefix_iff.mpr ⟨t, path⟩]
+    simp only [Parent.covers, Bool.and_eq_true, Bool.or_eq_true, List.any_eq_true]
+    exact ⟨definite, Or.inr ⟨bound, inside, covered⟩⟩
+
+/-- An exclusive borrow of one source is the borrow modeled before. -/
+theorem borrowLoan_exclusive (holder : Nat) (source : SourceBound) (links : List Parent)
+    (exclusive : Bool) (rest : Path) (dst : Nat) :
+    borrowLoan holder source links exclusive rest dst true =
+      reborrowLoan holder [source] links rest dst := rfl
+
+/-- The new holder has the loan `Op::Borrow` records. -/
+theorem reborrow_loan (h : Holder) (rest : Path) (dst : Nat) (cell : Cell) :
+    (h.reborrow rest dst cell).loan true = reborrowLoan h.id h.sources h.links rest dst := rfl
+
+/-- Its loan has the end of the path the reference came by, and every
+    source of it has its cut. -/
+theorem reborrow_sourced {h : Holder} (sourced : h.Sourced) (rest : Path) (dst : Nat)
+    (cell : Cell) : (h.reborrow rest dst cell).Sourced :=
+  ⟨place_source sourced rest, fun s inside =>
+    ((resolvePlace_wellCut h.id h.links sourced.cuts rest).1 s inside).1⟩
+
+/-- It points to the cell the place names. -/
+theorem reborrow_names {w : World} {m : Mem} {h : Holder} (sourced : h.Sourced) {rest : Path}
+    (dst : Nat) {cell : Cell}
+    (named : den w m h.source.root (h.source.path ++ rest) = some cell) :
+    Names w m (h.reborrow rest dst cell) := by
+  obtain ⟨_, root, path, _⟩ := endName_wellCut (sourced.cuts h.source sourced.held) rest
+  show den w m (endName h.source rest).source.root (endName h.source rest).source.path = some cell
+  rw [root, path]
+  exact named
+
+/-- An exclusive borrow through a holder with several sources keeps the
+    link invariant. The loan the kernel records has the ends of every path
+    as its sources and the links `finish_path` joined. One of them that is
+    proven for the cell the new reference points to is proven for the end
+    of the path the reference came by, so that path gathered it, and the
+    new reference descends from what the reference in `h` descends from. -/
+theorem reborrow_linkSound {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m)
+    {anc : Ancestry} {h : Holder} (links : LinkSound w m anc h) (names : Names w m h)
+    (sourced : h.Sourced) {rest : Path} (dst : Nat) {cell : Cell}
+    (named : den w m h.source.root (h.source.path ++ rest) = some cell) :
+    LinkSound w m (borrowedHistory anc dst h.id) (h.reborrow rest dst cell) := by
+  obtain ⟨cut, root, path, _⟩ := endName_wellCut (sourced.cuts h.source sourced.held) rest
+  refine ⟨?_, ?_⟩
+  · show borrowedHistory anc dst h.id dst dst none
+    unfold borrowedHistory
+    rw [if_pos rfl]
+    exact Or.inl ⟨rfl, rfl⟩
+  · intro p inside excuses owned permits
+    have target : Owned (endName h.source rest).source.path := owned
+    have member : p ∈ (h.place rest).parents := (List.mem_filter.mp inside).1
+    have proven : p.covers (endName h.source rest).source = true :=
+      permits_covers unique lent target cut (by rw [root, path]; exact named) permits
+    rw [path] at target
+    have descends :=
+      place_link_sound links names (owned_append_left target) sourced member excuses proven
+    show borrowedHistory anc dst h.id dst p.holder p.retired
+    unfold borrowedHistory
+    rw [if_pos rfl]
+    exact Or.inr descends
 
 /-! ## A backedge -/
 

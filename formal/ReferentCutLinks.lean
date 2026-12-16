@@ -38,7 +38,7 @@ theorem borrowLoan_links {holder : Nat} {source : SourceBound} {links : List Par
       (mutable = false ∧ exclusive = false ∧ p ∈ copiedLinks holder source links) := by
   cases mutable with
   | true =>
-      have member : p ∈ (resolvePlace holder source links rest).parents :=
+      have member : p ∈ (resolvePlace holder [source] links rest).parents :=
         (List.mem_filter.mp inside).1
       exact Or.inl member
   | false =>
@@ -58,7 +58,8 @@ theorem borrow_source (h : Held) (wellCut : WellCut h.holder.source) (rest : Pat
     WellCut (h.borrow rest dst mutable cell).holder.source ∧
       (h.borrow rest dst mutable cell).holder.source.root = h.holder.source.root ∧
       (h.borrow rest dst mutable cell).holder.source.path = h.holder.source.path ++ rest :=
-  (resolvePlace_wellCut h.holder.id h.holder.links wellCut rest).1 _ (List.Mem.head _)
+  have named := endName_wellCut wellCut rest
+  ⟨named.1, named.2.1, named.2.2.1⟩
 
 /-- The new holder points to the cell its source names. -/
 theorem borrow_names {w : World} {m : Mem} (h : Held) (wellCut : WellCut h.holder.source)
@@ -221,6 +222,9 @@ structure Kept (w : World) (m : Mem) (l : Ledger) : Prop where
   /-- Each holder points to the cell its source names, and the cut of the
       source is the first shared dereference. -/
   named : ∀ g ∈ l.held, Names w m g.holder ∧ WellCut g.holder.source
+  /-- No step is a join: each loan has the one source its reference came
+      by. -/
+  single : ∀ g ∈ l.held, g.holder.sources = [g.holder.source]
   /-- The link invariant. -/
   sound : ∀ g ∈ l.held, LinkSound w m l.anc g.holder
   /-- A live link names a holder that holds a loan. -/
@@ -232,11 +236,14 @@ structure Kept (w : World) (m : Mem) (l : Ledger) : Prop where
   current : ∀ g ∈ l.held, ∀ k, l.anc g.holder.id k none → ∃ x ∈ l.held, x.holder.id = k
 
 theorem kept_entry {w : World} {m : Mem} {held : List Held}
-    (unlinked : ∀ g ∈ held, g.holder.links = [] ∧ Names w m g.holder ∧ WellCut g.holder.source) :
+    (unlinked : ∀ g ∈ held, g.holder.links = [] ∧ Names w m g.holder ∧ WellCut g.holder.source ∧
+      g.holder.sources = [g.holder.source]) :
     Kept w m { held := held, anc := fun child holder retired => child = holder ∧ retired = none } := by
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro g hg
-    exact (unlinked g hg).2
+    exact ⟨(unlinked g hg).2.1, (unlinked g hg).2.2.1⟩
+  · intro g hg
+    exact (unlinked g hg).2.2.2
   · intro g hg
     refine ⟨⟨rfl, rfl⟩, ?_⟩
     intro p inside
@@ -254,7 +261,7 @@ theorem kept_borrow {w : World} {m : Mem} {l : Ledger} (kept : Kept w m l) {h : 
     (named : den w m h.holder.source.root (h.holder.source.path ++ rest) = some cell) :
     Kept w m (l.borrow h rest dst mutable cell) := by
   obtain ⟨hNames, hCut⟩ := kept.named h hHeld
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro g hg
     have listed : g ∈ h.borrow rest dst mutable cell :: l.held := hg
     cases listed with
@@ -262,6 +269,11 @@ theorem kept_borrow {w : World} {m : Mem} {l : Ledger} (kept : Kept w m l) {h : 
         exact ⟨borrow_names h hCut dst mutable named,
           (borrow_source h hCut rest dst mutable cell).1⟩
     | tail _ later => exact kept.named g later
+  · intro g hg
+    have listed : g ∈ h.borrow rest dst mutable cell :: l.held := hg
+    cases listed with
+    | head => rfl
+    | tail _ later => exact kept.single g later
   · intro g hg
     have listed : g ∈ h.borrow rest dst mutable cell :: l.held := hg
     cases listed with
@@ -337,11 +349,15 @@ theorem finish_keeps {l : Ledger} {k : Held} (instruction : Nat) {g : Held}
 
 theorem kept_finish {w : World} {m : Mem} {l : Ledger} (kept : Kept w m l) (k : Held)
     (instruction : Nat) : Kept w m (l.finish k instruction) := by
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro x hx
     obtain ⟨g, hg, _, e⟩ := finish_held hx
     rw [e]
     exact kept.named g hg
+  · intro x hx
+    obtain ⟨g, hg, _, e⟩ := finish_held hx
+    rw [e]
+    exact kept.single g hg
   · intro x hx
     obtain ⟨g, hg, apart, e⟩ := finish_held hx
     rw [e]
@@ -408,8 +424,10 @@ theorem recorded_access_untouched {w : World} {entry now : Mem} {l : Ledger}
       l.anc h.holder.id g.holder.id none :=
   have kept := recorded_kept recorded
   admitted_access_untouched (loan := g.loan) unique lent stable (kept.named g gHeld).1
-    (kept.named h hHeld).1 (kept.named g gHeld).2 (kept.named h hHeld).2 gOwned
-    (List.Mem.head _) exclusive (kept.sound h hHeld) admitted
+    (kept.named h hHeld).1 (kept.named g gHeld).2
+    (sourced_single (kept.single h hHeld) (kept.named h hHeld).2) gOwned
+    (sourced_single (kept.single g gHeld) (kept.named g gHeld).2).held exclusive
+    (kept.sound h hHeld) admitted
 
 /-- `admitted_write_unread` for the loans the kernel records. -/
 theorem recorded_write_unread {w : World} {entry now : Mem} {l : Ledger}
@@ -422,7 +440,9 @@ theorem recorded_write_unread {w : World} {entry now : Mem} {l : Ledger}
       l.anc h.holder.id g.holder.id none :=
   have kept := recorded_kept recorded
   admitted_write_unread (loan := g.loan) unique lent stable (kept.named g gHeld).1
-    (kept.named h hHeld).1 (kept.named g gHeld).2 (kept.named h hHeld).2 target
-    (List.Mem.head _) (kept.sound h hHeld) admitted
+    (kept.named h hHeld).1 (kept.named g gHeld).2
+    (sourced_single (kept.single h hHeld) (kept.named h hHeld).2) target
+    (sourced_single (kept.single g gHeld) (kept.named g gHeld).2).held
+    (kept.sound h hHeld) admitted
 
 end Vva.ReferentCut
