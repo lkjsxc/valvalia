@@ -1,0 +1,21 @@
+struct P { a: i64, b: i64 }
+struct H<'a> { r: &'a P, n: i64 }
+fn pick(c: bool) -> i64 {
+    let mut big = P { a: 42, b: 7 };
+    let q = P { a: 41, b: 8 };
+    let m = &mut big;
+    let t = {
+        let mut h1 = H { r: &*m, n: 0 };
+        let mut h2 = H { r: &q, n: 0 };
+        let s = if c { &mut h1 } else { &mut h2 };
+        s.n = 1;
+        s.r
+    };
+    m.b = 9;
+    t.a
+}
+pub fn probe() -> i64 { pick(true) + pick(false) - 41 }
+pub fn main(world: World) { let _ = probe(); }
+// expect: reject E_BORROW
+// diagnostic: 7:13: E_BORROW h2 conflicts with shared borrow held by $ (created at 12:9)
+// The reference stored in the first holder was borrowed through the exclusive reference `m`. The interpreter traps at the write through `m` on line 14; the checker refuses the end of the holders before it.
