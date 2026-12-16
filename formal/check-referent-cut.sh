@@ -27,14 +27,15 @@ trap 'rm -rf "$out"' 0
 trap 'exit 1' HUP INT TERM
 cd "$out"
 mkdir src deps
-modules='ReferentCut ReferentCutGhost ReferentCutSound ReferentCutLinks ReferentCutControls'
+modules='ReferentCut ReferentCutGhost ReferentCutSound ReferentCutLinks ReferentCutJoins ReferentCutControls'
 for module in $modules; do cp "$here/$module.lean" src/; done
 
 # The kernel functions that formal/ReferentCut.lean transcribes, as text. A
 # change to one of them fails here: transcribe it again, or retire the proof.
 function_text() {
     awk -v name="$2" '
-        index($0, "fn " name "(") == 1 || index($0, "pub(crate) fn " name "(") == 1 { on = 1 }
+        index($0, "fn " name "(") == 1 || index($0, "fn " name "<") == 1 ||
+            index($0, "pub(crate) fn " name "(") == 1 { on = 1 }
         on { print }
         on && /^}/ { exit }
     ' "$1"
@@ -52,12 +53,14 @@ kernel=$root/src/check/kernel.vva
     for name in is_prefix holds_reference overlaps_bound conflicts conflicts_at \
         crossed_conflicts name_cut check_external_write bound_covers covered_retired \
         prune_covered unexcused inherit_parent retire_parent extend_bounds drop_parent \
-        overlaps_sources copies_reference; do
+        overlaps_sources copies_reference resolve_shared_borrow join_parents join_parent \
+        split_proven exclusive_bounds vacuous_parents normalize_sources same_set \
+        widen_exact loan_active; do
         function_text "$kernel" "$name"
     done
     function_text "$root/src/facts/scalar.vva" path_overlaps
 } >modeled.vva
-[ "$(grep -c '^}' modeled.vva)" -eq 19 ] || refuse 'a modeled kernel function is missing'
+[ "$(grep -c '^}' modeled.vva)" -eq 29 ] || refuse 'a modeled kernel function is missing'
 # The four `Parent` methods, and `Loans::push` and `Loans::remove_place`.
 for name in live same_loan covers along push remove_place; do
     method_text "$kernel" "$name"
@@ -70,7 +73,9 @@ done
 # Blocks inside a function, from the first line that contains START to the
 # next line that contains END: one step of `walk_origin` through a holder,
 # the end of its path, the conflict test of `access` against one loan, the
-# loan a parameter holds at entry, and `Op::Borrow` with the loan it records.
+# loan a parameter holds at entry, `Op::Borrow` with the loan it records,
+# and what `merge` does with the loans of the other path. The equality of
+# loans that `validate_merge` asks is the whole `impl`.
 block_text() {
     function_text "$kernel" "$1" | awk -v start="$2" -v end="$3" '
         !on && index($0, start) { on = 1 }
@@ -88,16 +93,25 @@ block_text() {
         '|| crossed_conflicts(loan, &parents, &resolved.crossed, write)'
     block_text check_function_body 'root: Root::Parameter(i),' '});'
     block_text check_function_body 'Op::Borrow {' '});'
+    block_text merge 'let mut active_a: BTreeSet<Place> = BTreeSet::new();' 'a.loans.push(joined);'
+    awk '
+        $0 == "impl PartialEq for Loan {" { on = 1 }
+        on { print }
+        on && /^}/ { done = 1; exit }
+        END { if (!done) print "unterminated block" }
+    ' "$kernel"
 } >blocks.vva
 sha256sum -c >/dev/null <<'PIN' || refuse 'a modeled kernel function changed'
-314669649746480fce4144a0efd7361e2b8444d9ea0ae7ee7528aec95cae8caf  modeled.vva
+0097821cc03e6cfa11fb5594919085f0f2ae69e1d3caecd6af4997163312d60c  modeled.vva
 a84391877612ec64af94c2d54d6ba473b29eaed967a9ce8aca0d3be2f1de8203  methods.vva
-46dd8190b367d16159d45501615389ec60699a15b9364146b882bcda35ed0e66  blocks.vva
+00f4b44b145dd918060b6871a23afed8add9c789e5e0c4460bb7ae404f9fa91c  blocks.vva
 PIN
 # The other places the model relies on, each inside its function: the
 # sources of `access`, and why a borrow's destination holds no loan. `put`
 # refuses a destination that may own a value, and a local ends through
-# `forget`, which ends its loans through `remove_place`.
+# `forget`, which ends its loans through `remove_place`. A backedge is
+# accepted where the loans of the loop entry equal the loans it brings, and
+# a local is live after a join only where both paths left it live.
 bound() {
     "$1" "$kernel" "$2" | grep -Fq -- "$3" || refuse "$2 no longer has: $3"
 }
@@ -105,6 +119,12 @@ bound function_text access 'let resolved = resolve_place(state, types, function,
 bound function_text put 'if state.maybe_live.at(local) {'
 bound function_text forget 'remove_provenance(state, &Place::local(local));'
 bound function_text remove_provenance 'state.loans.remove_place(place);'
+bound function_text validate_merge \
+    'if a.loans != b.loans || !same_set(&a.absent_references, &b.absent_references) {'
+bound function_text merge 'a.live = a.live.intersection(&b.live);'
+# Map equality asks `Loan::eq` of the entry loan against the backedge's.
+grep -Fq 'if ak != bk || av != bv {' "$root/library/ordered_map.vva" ||
+    refuse 'the equality of ordered maps changed'
 
 # Source policy and escape scan.
 {
@@ -112,7 +132,8 @@ bound function_text remove_provenance 'state.loans.remove_place(place);'
     printf '%s %s\n' "$out/src/ReferentCutGhost.lean" ReferentCut
     printf '%s %s\n' "$out/src/ReferentCutSound.lean" ReferentCutGhost
     printf '%s %s\n' "$out/src/ReferentCutLinks.lean" ReferentCutSound
-    printf '%s %s\n' "$out/src/ReferentCutControls.lean" ReferentCutLinks
+    printf '%s %s\n' "$out/src/ReferentCutJoins.lean" ReferentCutLinks
+    printf '%s %s\n' "$out/src/ReferentCutControls.lean" ReferentCutJoins
 } >manifest
 "$LEAN" -j1 -DwarningAsError=true --run "$here/ProofSourcePolicy.lean" "$out/manifest"
 for module in $modules; do
@@ -139,8 +160,11 @@ Vva.ReferentCut.covers_permits
 Vva.ReferentCut.covers_permits_storage
 Vva.ReferentCut.coveredRetired_inside
 Vva.ReferentCut.joined_from
+Vva.ReferentCut.gathered_from
 Vva.ReferentCut.stepped_from
+Vva.ReferentCut.copied_from
 Vva.ReferentCut.stepped_link_sound
+Vva.ReferentCut.copied_link_sound
 Vva.ReferentCut.live_excuse_sound
 Vva.ReferentCut.retired_excuse_sound
 Vva.ReferentCut.touched_name_checked
@@ -171,6 +195,37 @@ Vva.ReferentCut.outlive_linkSound
 Vva.ReferentCut.recorded_kept
 Vva.ReferentCut.recorded_access_untouched
 Vva.ReferentCut.recorded_write_unread
+Vva.ReferentCut.loanSound_iff
+Vva.ReferentCut.loanSound_of_links
+Vva.ReferentCut.loanSound_joined
+Vva.ReferentCut.denotes_storage
+Vva.ReferentCut.covers_permits_cell
+Vva.ReferentCut.denoting_overlaps
+Vva.ReferentCut.joinProven_permits
+Vva.ReferentCut.alternative_proven
+Vva.ReferentCut.joinParent_left
+Vva.ReferentCut.joinParent_right
+Vva.ReferentCut.joinParents_from
+Vva.ReferentCut.joinParents_left
+Vva.ReferentCut.joinParents_right
+Vva.ReferentCut.vacuousParents_from
+Vva.ReferentCut.normalizeSources_sub
+Vva.ReferentCut.normalizeSources_keeps
+Vva.ReferentCut.normalizeSources_distinct
+Vva.ReferentCut.joinLoan_sources
+Vva.ReferentCut.joinLoan_distinct
+Vva.ReferentCut.joinLoan_live
+Vva.ReferentCut.joinLoan_left_sound
+Vva.ReferentCut.joinLoan_right_sound
+Vva.ReferentCut.merge_left_sound
+Vva.ReferentCut.merge_right_sound
+Vva.ReferentCut.joinLoan_single_left
+Vva.ReferentCut.joinLoan_single_right
+Vva.ReferentCut.joined_holder_left
+Vva.ReferentCut.joined_holder_right
+Vva.ReferentCut.covers_of_distinct
+Vva.ReferentCut.backedge_sound
+Vva.ReferentCut.backedge_sources
 Vva.ReferentCut.unique_of_no_exclusive
 Vva.ReferentCut.lentMem_lent
 Vva.ReferentCut.selfMem_not_lent
@@ -199,6 +254,20 @@ Vva.ReferentCut.finish_records
 Vva.ReferentCut.reuse_recorded
 Vva.ReferentCut.reuse_history
 Vva.ReferentCut.stale_link_countermodel
+Vva.ReferentCut.copy_records
+Vva.ReferentCut.copy_recorded
+Vva.ReferentCut.copied_footprint_names_no_loan
+Vva.ReferentCut.through_recorded
+Vva.ReferentCut.direct_recorded
+Vva.ReferentCut.vacuous_join
+Vva.ReferentCut.vacuous_join_countermodel
+Vva.ReferentCut.joined_write_vacuous
+Vva.ReferentCut.apart_recorded
+Vva.ReferentCut.one_sided_join
+Vva.ReferentCut.one_sided_join_sound
+Vva.ReferentCut.flattened_join_countermodel
+Vva.ReferentCut.backedge_restored
+Vva.ReferentCut.sameSet_needs_distinct
 Vva.ReferentCut.loop_rule_prunes
 Vva.ReferentCut.old_text_agrees_on_storage
 Vva.ReferentCut.old_covers_agrees_on_storage
@@ -209,7 +278,7 @@ Vva.ReferentCut.old_pruned_access_untouched
 Vva.ReferentCut.old_pruned_write_unread
 Vva.ReferentCut.old_text_untyped_control
 NAMES
-[ "$(wc -l <audit.names)" -eq 78 ] || refuse 'expected 78 named results'
+[ "$(wc -l <audit.names)" -eq 126 ] || refuse 'expected 126 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -219,8 +288,12 @@ cat audit.log
 # excuses, that the rule before the cut admitted the copy, that the two
 # dropped facts hold in their memories, that the two texts of `bound_covers`
 # agree on a referent, that the end of a holder leaves a link to it live,
-# that the test tells a live link from a retired one the wrong way, and
-# that a shared borrow keeps links past a stored shared reference.
+# that the test tells a live link from a retired one the wrong way, that a
+# shared borrow keeps links past a stored shared reference, that a copy
+# keeps a live link to the holder it copied, that a join keeps a link proven
+# for a source of the path that lacked it, that it leaves a vacuous link
+# unproven, that `same_set` tells a repeated source from another one, and
+# that a backedge is accepted with a retired link the loop entry lacks.
 wrong() {
     printf 'import ReferentCutControls\nopen Vva.ReferentCut in\nexample : %s := by decide\n' "$2" >"$1.lean"
     status=0
@@ -251,5 +324,12 @@ wrong EndKeepsLive '(Held.outlive heldE.loan 7 { holder := earlierX, mutable := 
 wrong StaleRefused 'refuses (exclusiveAll.loan true) (earlierX.place []) true = true'
 wrong RetiredAdmitted 'refuses (exclusiveAll.loan true) (laterX.place []) true = false'
 wrong SharedKeepsLinks '(heldE.borrow readRA 9 false outside).holder.links = (heldE.borrow readRA 9 true outside).holder.links'
+joined='joinLoan (earlierX.loan true)'
+wrong CopyKeepsLive '(heldS.borrow [Proj.field 1] 11 false cellX).holder.links.any (fun p => p.live 10) = true'
+wrong JoinFlattens "($joined (directR.loan true) [0, 1, 5] [0, 1, 5]).parents = [linkE, linkW]"
+wrong JoinSharedSource "($joined (directX.loan true) [0, 1, 5] [0, 1, 5]).parents.any (fun p => p.live 1 && p.definite) = true"
+wrong VacuousUnproven "($joined (directX.loan true) [0, 1, 5] [0, 5]).parents.any (fun p => p.live 1 && p.definite) = false"
+wrong SameSetDistinct 'sameSet [storageX, storageX] [storageX, storageR] = false'
+wrong BackedgeKeepsLink 'Loan.same { loopCarrier with parents := [] } loopCarrier = true'
 for module in $modules; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Referent cut passed: 25 kernel functions and 5 blocks bound, 78 results audited, 18 weakened readings refuted'
+echo 'Referent cut passed: 35 kernel functions and 7 blocks bound, 126 results audited, 24 weakened readings refuted'

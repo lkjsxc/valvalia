@@ -1,4 +1,4 @@
-import ReferentCutLinks
+import ReferentCutJoins
 
 /-!
 # Controls for the cut of a stored shared reference
@@ -24,6 +24,21 @@ The link controls drop what the links add:
 
 `borrow_records`, `finish_records` and `reuse_recorded` show that the holders
 these controls write by hand are the ones the modeled kernel steps record.
+
+A shared borrow that copies and a join have controls of their own:
+
+- the footprint a copy keeps is proven for its cell and names no loan the
+  copy descends from, which is why the invariant asks only links that can
+  excuse (`copied_footprint_names_no_loan`);
+- a link that `vacuous_parents` takes as proven is no descent on the path
+  that lacked the holder, so a join keeps the invariant under
+  `joinedHistory` and not under the path's history alone
+  (`vacuous_join_countermodel`);
+- a link one path lacked stays proven for the other path's source only, and
+  a join that kept it proven for every source would break the invariant
+  (`flattened_join_countermodel`);
+- `same_set` on a list with a source twice accepts a list with another
+  source (`sameSet_needs_distinct`).
 
 `bound_covers` before a3d1f352 had no cut. The loop rule alone used that
 text. `old_pruned_access_untouched` and `old_pruned_write_unread` show that
@@ -436,7 +451,7 @@ def history : Ancestry := fun child holder retired =>
 
 theorem reborrow_links : LinkSound world lentMem history reborrowX := by
   refine ⟨Or.inl ⟨rfl, rfl⟩, ?_⟩
-  intro p inside _ _
+  intro p inside _ _ _
   have listed : p ∈ [linkE, linkW] := inside
   cases listed with
   | head => exact Or.inr (by decide)
@@ -447,7 +462,7 @@ theorem reborrow_links : LinkSound world lentMem history reborrowX := by
 
 theorem later_links : LinkSound world lentMem history laterX := by
   refine ⟨Or.inl ⟨rfl, rfl⟩, ?_⟩
-  intro p inside _ _
+  intro p inside _ _ _
   have listed : p ∈ [retiredK, linkW] := inside
   cases listed with
   | head => exact Or.inr (by decide)
@@ -495,7 +510,7 @@ theorem link_countermodel :
     rfl, rfl, rfl, rfl, by decide, Or.inl ⟨rfl, rfl⟩,
     fun links =>
       stray_no_descent
-        (links.proven linkE (List.Mem.head _) (by decide) ⟨rfl, Or.inl rfl⟩),
+        (links.proven linkE (List.Mem.head _) rfl (by decide) ⟨rfl, Or.inl rfl⟩),
     by decide, Or.inr ⟨[], rfl⟩, ⟨[Proj.field 1], by decide, rfl⟩, stray_no_descent⟩
 
 /-! ## Links: the retired footprint -/
@@ -614,14 +629,11 @@ theorem reuse_recorded :
     Recorded world lentMem reuseLedger ∧
     reuseLedger.held = [heldE, { holder := laterX, mutable := true }, heldW] := by
   have first :=
-    Recorded.borrow heldW [] 1 true cellW entry_recorded (List.Mem.head _) (by decide)
-      (fun h => nomatch h) rfl
+    Recorded.borrow heldW [] 1 true cellW entry_recorded (List.Mem.head _) (by decide) rfl
   have second :=
-    Recorded.borrow heldE [Proj.field 1] 5 true cellX first (by decide) (by decide)
-      (fun h => nomatch h) rfl
+    Recorded.borrow heldE [Proj.field 1] 5 true cellX first (by decide) (by decide) rfl
   have third := Recorded.finish heldE 7 second (by decide)
-  exact ⟨Recorded.borrow heldW [] 1 true cellW third (by decide) (by decide)
-    (fun h => nomatch h) rfl, by decide⟩
+  exact ⟨Recorded.borrow heldW [] 1 true cellW third (by decide) (by decide) rfl, by decide⟩
 
 /-- Its history: `g` descends from its own loan, from the ended loan of `k`
     and from `w`, and not from the loan `e` holds now. -/
@@ -653,10 +665,295 @@ theorem stale_link_countermodel :
     rfl, rfl, rfl, rfl, by decide, reuse_history.1,
     fun links =>
       reuse_history.2.2.2
-        (links.proven linkE (List.Mem.head _) (by decide) ⟨rfl, Or.inl rfl⟩),
+        (links.proven linkE (List.Mem.head _) rfl (by decide) ⟨rfl, Or.inl rfl⟩),
     by decide, ⟨[], owned_nil, rfl⟩, ⟨[Proj.field 1], by decide, rfl⟩, reuse_history.2.2.2,
     (recorded_kept reuse_recorded.1).sound { holder := laterX, mutable := true } (by decide),
     by decide⟩
+
+/-! ## Links: a shared borrow that copies -/
+
+/-- `let s = &*w`, holder 10: a shared borrow through the exclusive `w`. -/
+def sharedAll : Holder := { id := 10, source := storageAll, links := [linkW], cell := cellW }
+
+def heldS : Held := { holder := sharedAll, mutable := false }
+
+/-- The footprint a copy of the reference in `s` keeps: the loan of `s`,
+    with no instruction. -/
+def footprintS : RetiredLoan := { instruction := none, sources := [storageAll], mutable := false }
+
+def copiedS : Parent := { holder := 10, retired := some footprintS, definite := true, only := [] }
+
+/-- `let t = &s.x`, holder 11: the shared borrow copies the reference in
+    `s`. It keeps the footprint of `s` and the links of `s`, and no live
+    link to `s`. -/
+def copyX : Holder := { id := 11, source := storageX, links := [copiedS, linkW], cell := cellX }
+
+/-- These holders are what the modeled `Op::Borrow` records. -/
+theorem copy_records :
+    heldW.borrow [] 10 false cellW = heldS ∧
+    heldS.borrow [Proj.field 1] 11 false cellX = { holder := copyX, mutable := false } := by
+  decide
+
+/-- `let s = &*w; let t = &s.x;`. -/
+def copyLedger : Ledger :=
+  (entryLedger.borrow heldW [] 10 false cellW).borrow heldS [Proj.field 1] 11 false cellX
+
+theorem copy_recorded :
+    Recorded world lentMem copyLedger ∧
+    copyLedger.held = [{ holder := copyX, mutable := false }, heldS, heldW] := by
+  have first :=
+    Recorded.borrow heldW [] 10 false cellW entry_recorded (List.Mem.head _) (by decide) rfl
+  exact ⟨Recorded.borrow heldS [Proj.field 1] 11 false cellX first (by decide) (by decide) rfl,
+    by decide⟩
+
+theorem copy_no_descent : ¬ copyLedger.anc 11 10 (some footprintS) := by
+  intro descends
+  have unfolded :
+      (10 = 11 ∧ some footprintS = none) ∨
+        ((10 = 10 ∧ some footprintS = none) ∨ (0 = 10 ∧ some footprintS = none)) :=
+    descends
+  cases unfolded with
+  | inl h => cases h.2
+  | inr h =>
+      cases h with
+      | inl h => cases h.2
+      | inr h => cases h.2
+
+/-- Why the invariant asks only links that can excuse. The copy is a loan
+    state of the model and has the invariant. The footprint it keeps is
+    proven for the cell it points to, cannot excuse, and names no loan the
+    copy descends from: the copy descends from the loan of `s` and from `w`.
+    The invariant asked of every proven link fails here. -/
+theorem copied_footprint_names_no_loan :
+    LinkSound world lentMem copyLedger.anc copyX ∧
+    copiedS ∈ copyX.links ∧ Permits world lentMem copiedS copyX.cell ∧
+    copiedS.excuses = false ∧ ¬ copyLedger.anc 11 10 (some footprintS) ∧
+    copyLedger.anc 11 10 none ∧ copyLedger.anc 11 0 none :=
+  ⟨(recorded_kept copy_recorded.1).sound { holder := copyX, mutable := false } (by decide),
+    List.Mem.head _, ⟨rfl, Or.inl rfl⟩, rfl, copy_no_descent,
+    Or.inr (Or.inl ⟨rfl, rfl⟩), Or.inr (Or.inr ⟨rfl, rfl⟩)⟩
+
+/-! ## Links: a join -/
+
+/-- `let k = &mut *w; let h = &mut k.x;`: the path that borrows through `k`,
+    holder 1. `h` is `earlierX`, holder 5. -/
+def throughLedger : Ledger :=
+  (entryLedger.borrow heldW [] 1 true cellW).borrow heldE [Proj.field 1] 5 true cellX
+
+theorem through_recorded :
+    Recorded world lentMem throughLedger ∧
+    throughLedger.held = [{ holder := earlierX, mutable := true }, heldE, heldW] := by
+  have first :=
+    Recorded.borrow heldW [] 1 true cellW entry_recorded (List.Mem.head _) (by decide) rfl
+  exact ⟨Recorded.borrow heldE [Proj.field 1] 5 true cellX first (by decide) (by decide) rfl,
+    by decide⟩
+
+theorem through_sound :
+    LoanSound world lentMem throughLedger.anc (earlierX.loan true) cellX :=
+  (loanSound_iff true (by decide)).mpr
+    ((recorded_kept through_recorded.1).sound { holder := earlierX, mutable := true }
+      (by decide))
+
+/-- `let h = &mut w.x`, holder 5, on a path that never assigned `k`. -/
+def directX : Holder := { id := 5, source := storageX, links := [linkW], cell := cellX }
+
+def directLedger : Ledger := entryLedger.borrow heldW [Proj.field 1] 5 true cellX
+
+theorem direct_recorded :
+    Recorded world lentMem directLedger ∧
+    directLedger.held = [{ holder := directX, mutable := true }, heldW] :=
+  ⟨Recorded.borrow heldW [Proj.field 1] 5 true cellX entry_recorded (List.Mem.head _)
+      (by decide) rfl,
+    by decide⟩
+
+theorem direct_sound : LoanSound world lentMem directLedger.anc (directX.loan true) cellX :=
+  (loanSound_iff true (by decide)).mpr
+    ((recorded_kept direct_recorded.1).sound { holder := directX, mutable := true } (by decide))
+
+theorem direct_no_descent : ¬ directLedger.anc 5 1 none := by
+  intro descends
+  have unfolded :
+      (1 = 5 ∧ (none : Option RetiredLoan) = none) ∨
+        (0 = 1 ∧ (none : Option RetiredLoan) = none) := descends
+  cases unfolded with
+  | inl h => exact absurd h.1 (by decide)
+  | inr h => exact absurd h.1 (by decide)
+
+theorem storageX_cut : ∀ t ∈ [storageX], WellCut t := by
+  intro t member
+  simp only [List.mem_singleton] at member
+  rw [member]
+  rfl
+
+theorem storageR_cut : ∀ t ∈ [storageR], WellCut t := by
+  intro t member
+  simp only [List.mem_singleton] at member
+  rw [member]
+  rfl
+
+theorem through_live :
+    ∀ p ∈ (earlierX.loan true).parents, p.retired = none → p.holder ∈ [0, 1, 5] := by
+  intro p member _
+  have listed : p ∈ [linkE, linkW] := member
+  cases listed with
+  | head => decide
+  | tail _ rest =>
+      cases rest with
+      | head => decide
+      | tail _ none => cases none
+
+/-- The join of those two paths, where the path without `k` holds no loan
+    for it: `vacuous_parents` takes the link to `k` as proven there, and the
+    joined loan of `h` keeps it proven for every source. -/
+theorem vacuous_join :
+    joinLoan (earlierX.loan true) (directX.loan true) [0, 1, 5] [0, 5] = earlierX.loan true := by
+  decide
+
+/-- A join does not keep the invariant under the history of a path alone.
+    On the path that never assigned `k`, `h` has the invariant and descends
+    from no loan of `k`. The joined loan carries a link to `k` that is
+    proven for the cell `h` points to, so the invariant fails under that
+    path's history. It holds under `joinedHistory`: `k` holds a loan after
+    the join and held no reference on this path. -/
+theorem vacuous_join_countermodel :
+    LoanSound world lentMem directLedger.anc (directX.loan true) cellX ∧
+    linkE ∈ (joinLoan (earlierX.loan true) (directX.loan true) [0, 1, 5] [0, 5]).parents ∧
+    Permits world lentMem linkE cellX ∧ ¬ directLedger.anc 5 1 none ∧
+    ¬ LoanSound world lentMem directLedger.anc
+        (joinLoan (earlierX.loan true) (directX.loan true) [0, 1, 5] [0, 5]) cellX ∧
+    LoanSound world lentMem
+      (joinedHistory directLedger.anc (fun k => k ∉ [0, 5] ∧ k ∈ [0, 1, 5]))
+      (joinLoan (earlierX.loan true) (directX.loan true) [0, 1, 5] [0, 5]) cellX ∧
+    (1 ∉ [0, 5] ∧ 1 ∈ [0, 1, 5]) :=
+  ⟨direct_sound, by decide, ⟨rfl, Or.inl rfl⟩, direct_no_descent,
+    fun sound => direct_no_descent (sound.proven linkE (by decide) rfl ⟨rfl, Or.inl rfl⟩),
+    joinLoan_right_sound (left := earlierX.loan true) (right := directX.loan true)
+      (s := storageX) (unique_of_no_exclusive lentMem_no_exclusive) lentMem_lent rfl
+      storageX_cut through_live (List.Mem.head _) (by decide) rfl rfl direct_sound,
+    by decide⟩
+
+/-- After that join the access theorem applies with no link assumption. On
+    the path that never assigned `k`, `h` keeps `w.x` as its one source and
+    is `earlierX` with the joined links. The test admits a write through it
+    beside the loan the join keeps for `k`, and the theorem gives the
+    exception: `h` descends from the loan of `k` in the joined history. On
+    this path that is no descent: `k` holds no reference here. -/
+theorem joined_write_vacuous :
+    { directX with
+        links :=
+          (joinLoan (earlierX.loan true) (directX.loan true) [0, 1, 5] [0, 5]).parents } =
+      earlierX ∧
+    refuses (exclusiveAll.loan true) (earlierX.place []) true = false ∧
+    Writes lentMem earlierX [] cellX ∧ Reads lentMem exclusiveAll cellX ∧
+    joinedHistory directLedger.anc (fun k => k ∉ [0, 5] ∧ k ∈ [0, 1, 5]) 5 1 none ∧
+    ¬ directLedger.anc 5 1 none :=
+  ⟨by decide, by decide, ⟨[], owned_nil, rfl⟩, ⟨[Proj.field 1], rfl⟩,
+    admitted_write_unread (unique_of_no_exclusive lentMem_no_exclusive) lentMem_lent
+      (stable_refl _ _) (g := exclusiveAll)
+      (h :=
+        { directX with
+          links :=
+            (joinLoan (earlierX.loan true) (directX.loan true) [0, 1, 5] [0, 5]).parents })
+      (loan := exclusiveAll.loan true) (rest := []) rfl rfl rfl rfl (by decide)
+      (List.Mem.head _)
+      (joined_holder_right (left := earlierX.loan true) (h := directX)
+        (unique_of_no_exclusive lentMem_no_exclusive) lentMem_lent true rfl storageX_cut
+        through_live
+        rfl rfl ((recorded_kept direct_recorded.1).sound { holder := directX, mutable := true }
+          (by decide)))
+      (by decide) cellX ⟨[], owned_nil, rfl⟩ ⟨[Proj.field 1], rfl⟩,
+    direct_no_descent⟩
+
+/-- `let k = &mut w.x; let h = &mut w.r;`: a path where `k` holds a loan and
+    `h` was not borrowed through it. -/
+def otherK : Holder := { id := 1, source := storageX, links := [linkW], cell := cellX }
+
+def directR : Holder := { id := 5, source := storageR, links := [linkW], cell := slotR }
+
+def apartLedger : Ledger :=
+  (entryLedger.borrow heldW [Proj.field 1] 1 true cellX).borrow heldW [Proj.field 0] 5 true slotR
+
+theorem apart_recorded :
+    Recorded world lentMem apartLedger ∧
+    apartLedger.held =
+      [{ holder := directR, mutable := true }, { holder := otherK, mutable := true }, heldW] := by
+  have first :=
+    Recorded.borrow heldW [Proj.field 1] 1 true cellX entry_recorded (List.Mem.head _)
+      (by decide) rfl
+  exact ⟨Recorded.borrow heldW [Proj.field 0] 5 true slotR first (by decide) (by decide) rfl,
+    by decide⟩
+
+theorem apart_sound : LoanSound world lentMem apartLedger.anc (directR.loan true) slotR :=
+  (loanSound_iff true (by decide)).mpr
+    ((recorded_kept apart_recorded.1).sound { holder := directR, mutable := true } (by decide))
+
+/-- The link to `k`, proven for `w.x` alone. -/
+def linkEX : Parent := { holder := 1, retired := none, definite := true, only := [storageX] }
+
+/-- The join of `let k = &mut *w; let h = &mut k.x;` with that path. Both
+    hold a loan for `k`. The link of `h` to `k` stays proven for `w.x`, the
+    source of the path that had it, which overlaps no source of the other. -/
+theorem one_sided_join :
+    joinLoan (earlierX.loan true) (directR.loan true) [0, 1, 5] [0, 1, 5] =
+      { holder := 5, sources := [storageX, storageR], mutable := true,
+        parents := [linkEX, linkW] } := by
+  decide
+
+/-- On the path that had the link, the joined link is still proven for the
+    cell `h` points to, the theorem applies, and `h` descends from the loan
+    of `k`. -/
+theorem one_sided_join_sound :
+    Permits world lentMem linkEX cellX ∧
+    LoanSound world lentMem
+      (joinedHistory throughLedger.anc (fun k => k ∉ [0, 1, 5] ∧ k ∈ [0, 1, 5]))
+      (joinLoan (earlierX.loan true) (directR.loan true) [0, 1, 5] [0, 1, 5]) cellX ∧
+    throughLedger.anc 5 1 none :=
+  ⟨⟨rfl, Or.inr ⟨storageX, List.Mem.head _, [], fun _ => owned_nil, rfl⟩⟩,
+    joinLoan_left_sound (left := earlierX.loan true) (right := directR.loan true)
+      (s := storageX) (unique_of_no_exclusive lentMem_no_exclusive) lentMem_lent storageR_cut
+      (by
+        intro p member _
+        have listed : p ∈ [linkW] := member
+        simp only [List.mem_singleton] at listed
+        rw [listed]
+        decide)
+      (List.Mem.head _) (by decide) rfl rfl through_sound,
+    Or.inr (Or.inl ⟨rfl, rfl⟩)⟩
+
+theorem apart_no_descent :
+    ¬ joinedHistory apartLedger.anc (fun k => k ∉ [0, 1, 5] ∧ k ∈ [0, 1, 5]) 5 1 none := by
+  intro descends
+  cases descends with
+  | inl real =>
+      have shape :
+          (1 = 5 ∧ (none : Option RetiredLoan) = none) ∨
+            (0 = 1 ∧ (none : Option RetiredLoan) = none) := real
+      cases shape with
+      | inl h => exact absurd h.1 (by decide)
+      | inr h => exact absurd h.1 (by decide)
+  | inr vacant => exact vacant.2.1 (by decide)
+
+/-- A join that kept the link proven for every source. On the path that
+    lacked it, `h` points to `w.r` and has the invariant; it does not
+    descend from the loan of `k`, which holds a loan on both paths. The
+    flattened link is proven for `w.r`, so the invariant fails. The joined
+    loan the kernel records has it. -/
+theorem flattened_join_countermodel :
+    LoanSound world lentMem apartLedger.anc (directR.loan true) slotR ∧
+    ¬ joinedHistory apartLedger.anc (fun k => k ∉ [0, 1, 5] ∧ k ∈ [0, 1, 5]) 5 1 none ∧
+    ¬ LoanSound world lentMem
+        (joinedHistory apartLedger.anc (fun k => k ∉ [0, 1, 5] ∧ k ∈ [0, 1, 5]))
+        { holder := 5, sources := [storageX, storageR], mutable := true,
+          parents := [linkE, linkW] } slotR ∧
+    LoanSound world lentMem
+      (joinedHistory apartLedger.anc (fun k => k ∉ [0, 1, 5] ∧ k ∈ [0, 1, 5]))
+      (joinLoan (earlierX.loan true) (directR.loan true) [0, 1, 5] [0, 1, 5]) slotR :=
+  ⟨apart_sound, apart_no_descent,
+    fun sound =>
+      apart_no_descent (sound.proven linkE (List.Mem.head _) rfl ⟨rfl, Or.inl rfl⟩),
+    joinLoan_right_sound (left := earlierX.loan true) (right := directR.loan true)
+      (s := storageR) (unique_of_no_exclusive lentMem_no_exclusive) lentMem_lent rfl
+      storageX_cut through_live (List.Mem.head _) (by decide) rfl rfl apart_sound⟩
 
 /-! ## The loop rule and the text of `bound_covers` before a3d1f352 -/
 
@@ -673,6 +970,23 @@ def loopCarrier : Loan :=
 theorem loop_rule_prunes :
     (pruneCovered loopCarrier).parents = [] ∧
     refuses (pruneCovered loopCarrier) (wholeW.place [Proj.field 1]) false = true := by
+  decide
+
+/-- The backedge of that loop. `Loans::push` pruned the link, so the loan
+    the backedge brings equals the loan of the loop entry, which never had
+    it. With the link the backedge is refused. -/
+theorem backedge_restored :
+    Loan.same { loopCarrier with parents := [] } (pruneCovered loopCarrier) = true ∧
+    Loan.same { loopCarrier with parents := [] } loopCarrier = false := by
+  decide
+
+/-- `same_set` compares lengths and asks that the first list lie in the
+    second. Where the first has a source twice, the second may have a source
+    the first lacks: `backedge_sources` asks distinct sources of the entry
+    loan, as `normalize_sources` leaves them. -/
+theorem sameSet_needs_distinct :
+    sameSet [storageX, storageX] [storageX, storageR] = true ∧
+    storageR ∉ [storageX, storageX] := by
   decide
 
 /-- `bound_covers` before a3d1f352: a prefix covers, with no regard for the

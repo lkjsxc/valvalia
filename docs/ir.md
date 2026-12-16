@@ -789,8 +789,10 @@ live exclusive loan covers, or an ended one whose footprint is retained,
 unless the accessing reference descends from that loan. It also assumes that
 exclusive storage is a tree, which prefix overlap already relied on. That a
 proven link names a loan the reference descends from is proved for the loans
-borrows record and the ends of holders leave, and assumed for joins, moves
-and calls, which the model does not have.
+borrows record, the ends of holders leave and joins and accepted backedges
+keep. At a join, a holder with no loan on a path holds no reference there. It
+is assumed for moves and calls, which the model does not have, and the model
+has no access through a holder that a join left several sources.
 See the `origin_` [ancestry cases](../tests/conformance/loan_ancestry/);
 `tools/origin-rule-test.sh` checks their exact diagnostics.
 Provenance tracks each reference leaf, its possible source bounds and its storage

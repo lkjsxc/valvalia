@@ -18,10 +18,13 @@ invariant:
   restriction of the link it drops;
 - `boundCovers_sound`, `covers_permits`, `coveredRetired_inside`: covering
   is containment in memory, for the excuse and for the loop rule;
-- `stepped_link_sound`: one step of the walk gathers no definite link but to
-  the loan of the holder it steps through or to a loan that holder's
-  reference descends from (`ReferentCutLinks` carries this to the loans the
-  kernel records);
+- `stepped_link_sound`: one step of the walk gathers no definite link that
+  can excuse but to the loan of the holder it steps through or to a loan
+  that holder's reference descends from (`ReferentCutLinks` carries this to
+  the loans the kernel records);
+- `copied_link_sound`: the same for the step of a shared borrow that copies
+  the reference in a shared holder, where the copied footprint excuses
+  nothing;
 - `external_write_same`, `body_stable`: fact 2 follows from
   `check_external_write`.
 -/
@@ -613,32 +616,29 @@ theorem joined_from :
                       rw [strong] at either
                       exact either
 
-/-- The links one step of the walk gathers: each has an empty `only`, and
-    names the holder it stepped through or a loan that a link of that
+/-- The links a step gathers from `first` on: each has an empty `only`, and
+    names the loan `first` names or a loan that a link of the stepped
     holder's loan names. Where it is definite, that link is proven for the
     holder's source. -/
-theorem stepped_from {holder : Nat} {source : SourceBound} {links : List Parent} {x : Parent}
-    (inside : x ∈ steppedLinks holder source links) :
+theorem gathered_from {first : Parent} {source : SourceBound} {links : List Parent} {x : Parent}
+    (plainFirst : first.only = [])
+    (inside : x ∈ (links.map (fun p => p.along source)).foldl inheritParent [first]) :
     x.only = [] ∧
-      ((x.holder = holder ∧ x.retired = none) ∨
+      ((x.holder = first.holder ∧ x.retired = first.retired) ∨
         ∃ q ∈ links, q.holder = x.holder ∧ q.retired = x.retired ∧
           (x.definite = true → q.covers source = true)) := by
-  have listed :
-      x ∈ (links.map (fun p => p.along source)).foldl inheritParent
-        [{ holder := holder, retired := none, definite := true, only := [] }] := inside
-  have plain :
-      ∀ q ∈ [({ holder := holder, retired := none, definite := true, only := [] } : Parent)],
-        q.only = [] := by
+  have plain : ∀ q ∈ [first], q.only = [] := by
     intro q member
     simp only [List.mem_singleton] at member
     rw [member]
+    exact plainFirst
   have plainMore : ∀ q ∈ links.map (fun p => p.along source), q.only = [] := by
     intro q member
     obtain ⟨r, _, e⟩ := List.mem_map.mp member
     rw [← e]
     rfl
   obtain ⟨only, q, member, sameHolder, sameRetired, definite⟩ :=
-    joined_from _ _ plain plainMore listed
+    joined_from _ _ plain plainMore inside
   refine ⟨only, ?_⟩
   cases member with
   | inl own =>
@@ -650,21 +650,83 @@ theorem stepped_from {holder : Nat} {source : SourceBound} {links : List Parent}
       rw [← e] at sameHolder sameRetired definite
       exact Or.inr ⟨r, hr, sameHolder, sameRetired, definite⟩
 
-/-- One step of the walk keeps the link invariant. A definite link among the
-    links gathered through a holder names that holder's loan, or a loan the
-    reference in that holder descends from. -/
+/-- The links one step of the walk gathers: each has an empty `only`, and
+    names the holder it stepped through or a loan that a link of that
+    holder's loan names. Where it is definite, that link is proven for the
+    holder's source. -/
+theorem stepped_from {holder : Nat} {source : SourceBound} {links : List Parent} {x : Parent}
+    (inside : x ∈ steppedLinks holder source links) :
+    x.only = [] ∧
+      ((x.holder = holder ∧ x.retired = none) ∨
+        ∃ q ∈ links, q.holder = x.holder ∧ q.retired = x.retired ∧
+          (x.definite = true → q.covers source = true)) :=
+  gathered_from (first := { holder := holder, retired := none, definite := true, only := [] })
+    rfl inside
+
+/-- The links a shared borrow has after it copied the reference in a shared
+    holder: the copied footprint, which has no instruction, or a loan that a
+    link of the copied loan names. -/
+theorem copied_from {holder : Nat} {source : SourceBound} {links : List Parent} {x : Parent}
+    (inside : x ∈ copiedLinks holder source links) :
+    x.only = [] ∧
+      ((x.holder = holder ∧
+          x.retired = some { instruction := none, sources := [source], mutable := false }) ∨
+        ∃ q ∈ links, q.holder = x.holder ∧ q.retired = x.retired ∧
+          (x.definite = true → q.covers source = true)) :=
+  gathered_from
+    (first :=
+      { holder := holder
+        retired := some { instruction := none, sources := [source], mutable := false }
+        definite := true
+        only := [] })
+    rfl inside
+
+/-- One step of the walk keeps the link invariant. A definite link that can
+    excuse among the links gathered through a holder names that holder's
+    loan, or a loan the reference in that holder descends from. -/
 theorem stepped_link_sound {w : World} {m : Mem} {anc : Ancestry} {h : Holder}
     (links : LinkSound w m anc h) (names : Names w m h) (owned : Owned h.source.path)
     {p : Parent} (inside : p ∈ steppedLinks h.id h.source h.links)
-    (definite : p.definite = true) : anc h.id p.holder p.retired := by
+    (excuses : p.excuses = true) (definite : p.definite = true) :
+    anc h.id p.holder p.retired := by
   cases (stepped_from inside).2 with
   | inl own =>
       rw [own.1, own.2]
       exact links.self
   | inr inherited =>
       obtain ⟨q, hq, holder, retired, proven⟩ := inherited
+      have same : q.excuses = true := by
+        unfold Parent.excuses
+        rw [retired]
+        exact excuses
       have descends :=
-        links.proven q hq owned (covers_permits_storage names owned (proven definite))
+        links.proven q hq same owned (covers_permits_storage names owned (proven definite))
+      rw [holder, retired] at descends
+      exact descends
+
+/-- The step that copies keeps the link invariant too. The copy is the
+    reference in the holder, so it descends from what that reference
+    descends from. A definite link that can excuse among the links of the
+    copy names such a loan: the copied footprint has no instruction and
+    excuses nothing. -/
+theorem copied_link_sound {w : World} {m : Mem} {anc : Ancestry} {h : Holder}
+    (links : LinkSound w m anc h) (names : Names w m h) (owned : Owned h.source.path)
+    {p : Parent} (inside : p ∈ copiedLinks h.id h.source h.links)
+    (excuses : p.excuses = true) (definite : p.definite = true) :
+    anc h.id p.holder p.retired := by
+  cases (copied_from inside).2 with
+  | inl own =>
+      unfold Parent.excuses at excuses
+      rw [own.2] at excuses
+      cases excuses
+  | inr inherited =>
+      obtain ⟨q, hq, holder, retired, proven⟩ := inherited
+      have same : q.excuses = true := by
+        unfold Parent.excuses
+        rw [retired]
+        exact excuses
+      have descends :=
+        links.proven q hq same owned (covers_permits_storage names owned (proven definite))
       rw [holder, retired] at descends
       exact descends
 
@@ -679,21 +741,31 @@ theorem live_excuse_sound {w : World} {m : Mem} {anc : Ancestry} {h : Holder}
   simp only [Parent.live, Bool.and_eq_true, decide_eq_true_eq,
     Option.isNone_iff_eq_none] at live
   simp only [Parent.covers, Bool.and_eq_true] at proven
-  have descends := stepped_link_sound links names owned inside proven.1
+  have excuses : p.excuses = true := by
+    unfold Parent.excuses
+    rw [live.1]
+  have descends := stepped_link_sound links names owned inside excuses proven.1
   rw [live.1, live.2] at descends
   exact descends
 
 /-- A proven link to the same ended loan among the links of an access names
-    a loan the accessing reference descends from. -/
+    a loan the accessing reference descends from. The test takes the link as
+    an excuse only where the footprint has an instruction, and so names an
+    ended loan. -/
 theorem retired_excuse_sound {w : World} {m : Mem} {anc : Ancestry} {h : Holder}
     (links : LinkSound w m anc h) (names : Names w m h) (owned : Owned h.source.path)
-    {p q : Parent} {source : SourceBound}
+    {p q : Parent} {old : RetiredLoan} {source : SourceBound}
     (inside : p ∈ steppedLinks h.id h.source h.links)
+    (retired : q.retired = some old) (named : old.instruction.isSome = true)
     (same : p.sameLoan q = true) (proven : p.covers source = true) :
     anc h.id q.holder q.retired := by
   simp only [Parent.sameLoan, Bool.and_eq_true, decide_eq_true_eq] at same
   simp only [Parent.covers, Bool.and_eq_true] at proven
-  have descends := stepped_link_sound links names owned inside proven.1
+  have excuses : p.excuses = true := by
+    unfold Parent.excuses
+    rw [same.2, retired]
+    exact named
+  have descends := stepped_link_sound links names owned inside excuses proven.1
   rw [same.1, same.2] at descends
   exact descends
 
@@ -987,8 +1059,9 @@ theorem retired_access_untouched {w : World} {entry now : Mem} {anc : Ancestry}
       obtain ⟨p, inside, live, proven⟩ := excused
       exact Or.inl (live_excuse_sound links hNames hOwned inside live proven)
   | inr excused =>
-      obtain ⟨_, p, inside, sameLoan, proven⟩ := excused
-      exact Or.inr (retired_excuse_sound links hNames hOwned inside sameLoan proven)
+      obtain ⟨named, p, inside, sameLoan, proven⟩ := excused
+      exact Or.inr
+        (retired_excuse_sound links hNames hOwned inside retired named sameLoan proven)
 
 /-- A write the kernel test admits changes no cell that an ended loan could
     read and a live loan still retains, with the same exception. -/
@@ -1021,8 +1094,9 @@ theorem retired_write_unread {w : World} {entry now : Mem} {anc : Ancestry}
       obtain ⟨p, inside, live, proven⟩ := excused
       exact Or.inl (live_excuse_sound links hNames hOwned inside live proven)
   | inr excused =>
-      obtain ⟨_, p, inside, sameLoan, proven⟩ := excused
-      exact Or.inr (retired_excuse_sound links hNames hOwned inside sameLoan proven)
+      obtain ⟨named, p, inside, sameLoan, proven⟩ := excused
+      exact Or.inr
+        (retired_excuse_sound links hNames hOwned inside retired named sameLoan proven)
 
 /-! ## The loop rule -/
 

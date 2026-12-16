@@ -440,15 +440,20 @@ models the root that the referent of a `&T` in parameter storage has, with
 the links by which the kernel excuses an access, and proves from the three
 facts of `docs/ir.md` that an access the kernel test admits touches no cell a
 live or retained exclusive loan covers unless the accessing reference
-descends from that loan. It proves that a borrow through a held reference
-and the end of a holder keep the link invariant, so the loan states those two
-steps reach need no assumption about links. Controls drop each fact, the link
-invariant, the retired footprint and the retirement of a link in turn. It
-also shows that `bound_covers` without the cut dropped no restriction, for a
-reason that was false in memory. The model assumes that exclusive storage is
-a tree and, beyond those loan states, that a proven link is a true descent.
-It has no joins, moves, calls or interior mutability; the README lists what
-is outside.
+descends from that loan. It proves that a borrow through a held reference,
+a shared borrow that copies a shared reference among them, and the end of a
+holder keep the link invariant, so the loan states those steps reach need no
+assumption about links. It proves that the loan `merge` records at a join
+has the invariant on either path, where a holder without a loan on a path
+holds no reference there, and that a backedge `validate_merge` accepts keeps
+it. Controls drop each fact, the link invariant, the retired footprint and
+the retirement of a link in turn, and show what a join that kept a link
+proven for every source would cost. It also shows that `bound_covers`
+without the cut dropped no restriction, for a reason that was false in
+memory. The model assumes that exclusive storage is a tree and, beyond those
+steps, that a proven link is a true descent. It has no access through a
+holder with several sources, no moves, calls or interior mutability; the
+README lists what is outside.
 
 ## UEFI M1 frame conservation
 

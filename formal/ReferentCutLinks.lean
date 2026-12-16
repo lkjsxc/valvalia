@@ -6,9 +6,10 @@ import ReferentCutSound
 `ReferentCutSound` assumes `LinkSound` of the accessing holder. Here it is a
 property of the loans the kernel records:
 
-- `stepped_link_sound` (in `ReferentCutSound`): one step of the walk through
-  a holder gathers no definite link but to that holder's loan or to a loan
-  its reference descends from;
+- `stepped_link_sound`, `copied_link_sound` (in `ReferentCutSound`): one
+  step of the walk through a holder gathers no definite link that can excuse
+  but to that holder's loan or to a loan its reference descends from, also
+  where a shared borrow copies the reference in a shared holder;
 - `borrow_linkSound`: the loan `Op::Borrow` records has the invariant under
   the history the borrow leaves, and `borrow_frame`: no other holder loses
   it;
@@ -27,25 +28,29 @@ namespace Vva.ReferentCut
 /-! ## A borrow -/
 
 /-- The links of the loan a borrow records are among the links one step of
-    the walk gathers: `prune_covered` only drops, and a shared borrow keeps
-    them all or none. -/
+    the walk gathers, or among those of a copy where a shared borrow went
+    through a shared holder: `prune_covered` only drops, and a shared borrow
+    keeps them all or none. -/
 theorem borrowLoan_links {holder : Nat} {source : SourceBound} {links : List Parent}
-    {rest : Path} {dst : Nat} {mutable : Bool} {p : Parent}
-    (inside : p ∈ (borrowLoan holder source links rest dst mutable).parents) :
-    p ∈ steppedLinks holder source links := by
+    {exclusive : Bool} {rest : Path} {dst : Nat} {mutable : Bool} {p : Parent}
+    (inside : p ∈ (borrowLoan holder source links exclusive rest dst mutable).parents) :
+    p ∈ steppedLinks holder source links ∨
+      (mutable = false ∧ exclusive = false ∧ p ∈ copiedLinks holder source links) := by
   cases mutable with
   | true =>
       have member : p ∈ (resolvePlace holder source links rest).parents :=
         (List.mem_filter.mp inside).1
-      exact member
+      exact Or.inl member
   | false =>
-      have member : p ∈ (resolveSharedBorrow holder source links rest).parents :=
+      have member : p ∈ (resolveSharedBorrow holder source links exclusive rest).parents :=
         (List.mem_filter.mp inside).1
       unfold resolveSharedBorrow at member
       by_cases read :
           (nameCut { source with path := source.path ++ rest } rest.length).read = true
       · simp [read] at member
-      · simpa [read] using member
+      · cases exclusive with
+        | true => exact Or.inl (by simpa [read] using member)
+        | false => exact Or.inr ⟨rfl, rfl, by simpa [read] using member⟩
 
 /-- The source of the new loan: the name of the place, with its cut. -/
 theorem borrow_source (h : Held) (wellCut : WellCut h.holder.source) (rest : Path)
@@ -69,7 +74,9 @@ theorem borrow_names {w : World} {m : Mem} (h : Held) (wellCut : WellCut h.holde
 /-- A borrow keeps the link invariant. The loan the kernel records for a
     borrow through `h` has it under the history the borrow leaves: the new
     reference descends from its own loan and from what the reference in `h`
-    descends from. -/
+    descends from. This holds for an exclusive borrow, for a shared borrow
+    through an exclusive holder, and for a shared borrow through a shared
+    holder, which copies the reference in it. -/
 theorem borrow_linkSound {w : World} {m : Mem} {anc : Ancestry} {h : Held}
     (links : LinkSound w m anc h.holder) (names : Names w m h.holder)
     (wellCut : WellCut h.holder.source) (rest : Path) (dst : Nat) (mutable : Bool)
@@ -81,12 +88,16 @@ theorem borrow_linkSound {w : World} {m : Mem} {anc : Ancestry} {h : Held}
     unfold borrowedHistory
     rw [if_pos rfl]
     exact Or.inl ⟨rfl, rfl⟩
-  · intro p inside owned permits
-    have stepped : p ∈ steppedLinks h.holder.id h.holder.source h.holder.links :=
-      borrowLoan_links inside
+  · intro p inside excuses owned permits
     rw [(borrow_source h wellCut rest dst mutable cell).2.2] at owned
-    have descends :=
-      stepped_link_sound links names (owned_append_left owned) stepped permits.1
+    have descends : anc h.holder.id p.holder p.retired := by
+      cases borrowLoan_links inside with
+      | inl stepped =>
+          exact stepped_link_sound links names (owned_append_left owned) stepped excuses
+            permits.1
+      | inr copied =>
+          exact copied_link_sound links names (owned_append_left owned) copied.2.2 excuses
+            permits.1
     show borrowedHistory anc dst h.holder.id dst p.holder p.retired
     unfold borrowedHistory
     rw [if_pos rfl]
@@ -101,11 +112,11 @@ theorem borrow_frame {w : World} {m : Mem} {anc : Ancestry} {g : Holder} {dst : 
     unfold borrowedHistory
     rw [if_neg apart]
     exact links.self
-  · intro p inside owned permits
+  · intro p inside excuses owned permits
     show borrowedHistory anc dst through g.id p.holder p.retired
     unfold borrowedHistory
     rw [if_neg apart]
-    exact links.proven p inside owned permits
+    exact links.proven p inside excuses owned permits
 
 /-! ## The end of a holder -/
 
@@ -186,18 +197,22 @@ theorem outlive_linkSound {w : World} {m : Mem} {anc : Ancestry} {g : Held} {old
     unfold endedHistory
     rw [if_neg apart]
     exact links.self
-  · intro p inside owned permits
+  · intro p inside excuses owned permits
     have member : p ∈ (endChild old instruction g.loan).parents := inside
     cases endChild_links member with
-    | inl kept => exact ended_of_other kept.2 (links.proven p kept.1 owned permits)
+    | inl kept => exact ended_of_other kept.2 (links.proven p kept.1 excuses owned permits)
     | inr retired =>
         obtain ⟨q, hq, live, e⟩ := retired
         rw [e] at permits
         have permitted : Permits w m q g.holder.cell := permits
+        have alive : q.excuses = true := by
+          simp only [Parent.live, Bool.and_eq_true, Option.isNone_iff_eq_none] at live
+          unfold Parent.excuses
+          rw [live.1]
         rw [e]
         show endedHistory anc old.holder (old.record instruction) g.holder.id q.holder
           (some (old.record instruction))
-        exact ended_of_live live (links.proven q hq owned permitted)
+        exact ended_of_live live (links.proven q hq alive owned permitted)
 
 /-! ## The loan states the kernel reaches -/
 
@@ -256,12 +271,28 @@ theorem kept_borrow {w : World} {m : Mem} {l : Ledger} (kept : Kept w m l) {h : 
     have listed : g ∈ h.borrow rest dst mutable cell :: l.held := hg
     cases listed with
     | head =>
-        have stepped : p ∈ steppedLinks h.holder.id h.holder.source h.holder.links :=
-          borrowLoan_links inside
-        cases (stepped_from stepped).2 with
+        have from_ :
+            (p.holder = h.holder.id ∧ p.retired = none) ∨
+              ∃ q ∈ h.holder.links, q.holder = p.holder ∧ q.retired = p.retired := by
+          cases borrowLoan_links inside with
+          | inl stepped =>
+              cases (stepped_from stepped).2 with
+              | inl own => exact Or.inl own
+              | inr inherited =>
+                  obtain ⟨q, hq, holder, retired, _⟩ := inherited
+                  exact Or.inr ⟨q, hq, holder, retired⟩
+          | inr copied =>
+              cases (copied_from copied.2.2).2 with
+              | inl own =>
+                  rw [own.2] at live
+                  cases live
+              | inr inherited =>
+                  obtain ⟨q, hq, holder, retired, _⟩ := inherited
+                  exact Or.inr ⟨q, hq, holder, retired⟩
+        cases from_ with
         | inl own => exact ⟨h, List.Mem.tail _ hHeld, own.1.symm⟩
         | inr inherited =>
-            obtain ⟨q, hq, holder, retired, _⟩ := inherited
+            obtain ⟨q, hq, holder, retired⟩ := inherited
             obtain ⟨k, hk, e⟩ := kept.live h hHeld q hq (retired.trans live)
             exact ⟨k, List.Mem.tail _ hk, e.trans holder⟩
     | tail _ later =>
@@ -353,13 +384,13 @@ theorem kept_finish {w : World} {m : Mem} {l : Ledger} (kept : Kept w m l) (k : 
       exact ⟨z.outlive k.loan instruction, finish_keeps instruction hz apart, named⟩
 
 /-- The kernel keeps the link invariant. Every loan state reached from the
-    loans of the parameters by borrows through a held reference and ends of
-    a held reference has it for every holder. -/
+    loans of the parameters by borrows through a held reference, exclusive
+    or shared, and ends of a held reference has it for every holder. -/
 theorem recorded_kept {w : World} {m : Mem} {l : Ledger} (recorded : Recorded w m l) :
     Kept w m l := by
   induction recorded with
   | entry held unlinked => exact kept_entry unlinked
-  | borrow h rest dst mutable cell _ hHeld fresh _ named ih =>
+  | borrow h rest dst mutable cell _ hHeld fresh named ih =>
       exact kept_borrow ih hHeld mutable fresh named
   | finish k instruction _ _ ih => exact kept_finish ih k instruction
 
