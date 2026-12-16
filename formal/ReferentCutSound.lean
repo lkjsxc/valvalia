@@ -3,13 +3,21 @@ import ReferentCutGhost
 /-!
 # Soundness of the cut of a stored shared reference
 
-Under the three facts, and with exclusive storage a tree:
+Under the three facts, with exclusive storage a tree and with the link
+invariant:
 
 - `cut_separation`: the overlap the cut removes is no overlap in memory;
 - `admitted_access_untouched`: an access the kernel test admits touches no
-  cell that a live exclusive loan covers;
+  cell that a live exclusive loan covers, unless the accessing reference
+  descends from that loan;
 - `admitted_write_unread`: a write the kernel test admits changes no cell
-  that a live shared loan may read;
+  that a live loan may read, with the same exception;
+- `retired_access_untouched`, `retired_write_unread`: the same for an ended
+  loan whose footprint a live loan retains;
+- `pruned_access_untouched`, `pruned_write_unread`: the loop rule keeps the
+  restriction of the link it drops;
+- `boundCovers_sound`, `covers_permits`, `coveredRetired_inside`: covering
+  is containment in memory, for the excuse and for the loop rule;
 - `external_write_same`, `body_stable`: fact 2 follows from
   `check_external_write`.
 -/
@@ -219,38 +227,45 @@ theorem written_start (holder rest : Path) :
   simp
 
 /-- A place that stays in the storage keeps its name and crosses nothing. -/
-theorem resolve_owned {holder : SourceBound} {rest : Path} (hrest : Owned rest) :
-    resolvePlace holder rest =
-      { sources := [{ holder with path := holder.path ++ rest }], crossed := [] } := by
+theorem resolve_owned (holder : Nat) {source : SourceBound} (links : List Parent)
+    {rest : Path} (hrest : Owned rest) :
+    resolvePlace holder source links rest =
+      { sources := [{ source with path := source.path ++ rest }]
+        parents := steppedLinks holder source links
+        crossed := [] } := by
   simp [resolvePlace, nameCut, written_start, scan_owned _ _ _ _ _ hrest]
 
 /-- A source that already has its cut keeps it and crosses nothing. -/
-theorem resolve_cut {holder : SourceBound} (rest : Path) (hcut : holder.cut ≠ 0) :
-    resolvePlace holder rest =
-      { sources := [{ holder with path := holder.path ++ rest }], crossed := [] } := by
-  have named : ({ holder with path := holder.path ++ rest } : SourceBound).cut ≠ 0 := hcut
-  have scan := scan_cut named rest holder.path.length false none
+theorem resolve_cut (holder : Nat) {source : SourceBound} (links : List Parent)
+    (rest : Path) (hcut : source.cut ≠ 0) :
+    resolvePlace holder source links rest =
+      { sources := [{ source with path := source.path ++ rest }]
+        parents := steppedLinks holder source links
+        crossed := [] } := by
+  have named : ({ source with path := source.path ++ rest } : SourceBound).cut ≠ 0 := hcut
+  have scan := scan_cut named rest source.path.length false none
   simp [resolvePlace, nameCut, written_start, scan.1, scan.2]
 
 /-- A place in the storage that reads a stored shared reference: the cut is
     that dereference and the crossed storage is the place of the reference. -/
-theorem resolve_shared {holder : SourceBound} {s t : Path} (hcut : holder.cut = 0)
-    (hs : Owned s) :
-    resolvePlace holder (s ++ Proj.deref true :: t) =
+theorem resolve_shared (holder : Nat) {source : SourceBound} (links : List Parent)
+    {s t : Path} (hcut : source.cut = 0) (hs : Owned s) :
+    resolvePlace holder source links (s ++ Proj.deref true :: t) =
       { sources :=
-          [{ root := holder.root, path := holder.path ++ (s ++ Proj.deref true :: t),
-             cut := holder.path.length + s.length + 1 }]
+          [{ root := source.root, path := source.path ++ (s ++ Proj.deref true :: t),
+             cut := source.path.length + s.length + 1 }]
+        parents := steppedLinks holder source links
         crossed :=
-          [({ root := holder.root, path := holder.path ++ (s ++ Proj.deref true :: t),
-              cut := holder.path.length + s.length + 1 },
-            { root := holder.root, path := holder.path ++ s, cut := 0 })] } := by
+          [({ root := source.root, path := source.path ++ (s ++ Proj.deref true :: t),
+              cut := source.path.length + s.length + 1 },
+            { root := source.root, path := source.path ++ s, cut := 0 })] } := by
   have named :
-      ({ holder with path := holder.path ++ (s ++ Proj.deref true :: t) } : SourceBound).cut = 0 :=
+      ({ source with path := source.path ++ (s ++ Proj.deref true :: t) } : SourceBound).cut = 0 :=
     hcut
-  have scan := scan_shared named s t holder.path.length false none hs
+  have scan := scan_shared named s t source.path.length false none hs
   have taken :
-      (holder.path ++ (s ++ Proj.deref true :: t)).take (holder.path.length + s.length) =
-        holder.path ++ s := by
+      (source.path ++ (s ++ Proj.deref true :: t)).take (source.path.length + s.length) =
+        source.path ++ s := by
     rw [← List.append_assoc, ← List.length_append]
     exact List.take_left
   simp only [taken] at scan
@@ -258,55 +273,55 @@ theorem resolve_shared {holder : SourceBound} {s t : Path} (hcut : holder.cut = 
 
 /-- The typed walk keeps the cut at the first shared dereference, and a
     crossed storage is a storage name. -/
-theorem resolvePlace_wellCut {holder : SourceBound} (wellCut : WellCut holder)
-    (rest : Path) :
-    (∀ source ∈ (resolvePlace holder rest).sources,
-        WellCut source ∧ source.root = holder.root ∧ source.path = holder.path ++ rest) ∧
-      (∀ entry ∈ (resolvePlace holder rest).crossed,
+theorem resolvePlace_wellCut (holder : Nat) {source : SourceBound} (links : List Parent)
+    (wellCut : WellCut source) (rest : Path) :
+    (∀ named ∈ (resolvePlace holder source links rest).sources,
+        WellCut named ∧ named.root = source.root ∧ named.path = source.path ++ rest) ∧
+      (∀ entry ∈ (resolvePlace holder source links rest).crossed,
         entry.2.cut = 0 ∧ Owned entry.2.path) := by
-  cases split_shared holder.path with
+  cases split_shared source.path with
   | inr h =>
       obtain ⟨s, t, e, hs⟩ := h
-      have hcut : holder.cut ≠ 0 := by
+      have hcut : source.cut ≠ 0 := by
         rw [wellCut, e, cutOf_shared s hs]
         exact Nat.succ_ne_zero _
-      rw [resolve_cut rest hcut]
+      rw [resolve_cut holder links rest hcut]
       refine ⟨?_, ?_⟩
-      · intro source inside
+      · intro named inside
         simp only [List.mem_singleton] at inside
         rw [inside]
         refine ⟨?_, rfl, rfl⟩
-        show holder.cut = cutOf (holder.path ++ rest)
+        show source.cut = cutOf (source.path ++ rest)
         rw [wellCut, e, List.append_assoc]
         show cutOf (s ++ Proj.deref true :: t) = cutOf (s ++ Proj.deref true :: (t ++ rest))
         rw [cutOf_shared s hs, cutOf_shared s hs]
       · intro entry inside
         cases inside
   | inl owned =>
-      have hcut : holder.cut = 0 := by rw [wellCut]; exact cutOf_owned owned
+      have hcut : source.cut = 0 := by rw [wellCut]; exact cutOf_owned owned
       cases split_shared rest with
       | inl hrest =>
-          rw [resolve_owned hrest]
+          rw [resolve_owned holder links hrest]
           refine ⟨?_, ?_⟩
-          · intro source inside
+          · intro named inside
             simp only [List.mem_singleton] at inside
             rw [inside]
             refine ⟨?_, rfl, rfl⟩
-            show holder.cut = cutOf (holder.path ++ rest)
+            show source.cut = cutOf (source.path ++ rest)
             rw [hcut, cutOf_owned (owned_append owned hrest)]
           · intro entry inside
             cases inside
       | inr h =>
           obtain ⟨s, t, e, hs⟩ := h
-          rw [e, resolve_shared hcut hs]
+          rw [e, resolve_shared holder links hcut hs]
           refine ⟨?_, ?_⟩
-          · intro source inside
+          · intro named inside
             simp only [List.mem_singleton] at inside
             rw [inside]
             refine ⟨?_, rfl, rfl⟩
-            show holder.path.length + s.length + 1 =
-              cutOf (holder.path ++ (s ++ Proj.deref true :: t))
-            rw [← List.append_assoc, cutOf_shared (holder.path ++ s) (owned_append owned hs),
+            show source.path.length + s.length + 1 =
+              cutOf (source.path ++ (s ++ Proj.deref true :: t))
+            rw [← List.append_assoc, cutOf_shared (source.path ++ s) (owned_append owned hs),
               List.length_append]
           · intro entry inside
             simp only [List.mem_singleton] at inside
@@ -389,86 +404,344 @@ theorem cut_separation {w : World} {entry now : Mem} (lent : Lent w entry)
   rw [eb, List.append_assoc] at db
   exact lent b.root a.root s (t ++ e') (a.path ++ e) d hs (owned_append ownedA he) db da
 
+/-! ## Covering and the excuse rule -/
+
+theorem prefix_of_length_gt :
+    ∀ (s : Path) {a z y : Path} {x : Proj}, a ++ z = s ++ x :: y → s.length < a.length →
+      ∃ u, a = s ++ x :: u
+  | [], [], _, _, _, _, hl => absurd hl (Nat.lt_irrefl _)
+  | [], v :: a, z, y, x, e, _ => by
+      have e' : v :: (a ++ z) = x :: y := e
+      injection e' with hv _
+      exact ⟨a, by rw [hv]; rfl⟩
+  | _ :: _, [], _, _, _, _, hl => absurd hl (Nat.not_lt_zero _)
+  | v :: s, c :: a, z, y, x, e, hl => by
+      have e' : c :: (a ++ z) = v :: (s ++ x :: y) := e
+      injection e' with hcv hrest
+      obtain ⟨u, hu⟩ := prefix_of_length_gt s hrest (Nat.lt_of_succ_lt_succ hl)
+      exact ⟨u, by rw [hu, hcv]; rfl⟩
+
+/-- `bound_covers` is containment in memory: what the inner bound stands
+    for, the outer bound stands for. The cut is what makes it so: storage
+    that holds a stored shared reference does not stand for the referent. -/
+theorem boundCovers_sound {w : World} {m : Mem} {outer inner : SourceBound}
+    (wo : WellCut outer) (wi : WellCut inner)
+    (covered : boundCovers outer inner = true) :
+    ∀ c, Denotes w m inner c → Denotes w m outer c := by
+  intro c ⟨e, he, de⟩
+  simp only [boundCovers, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at covered
+  obtain ⟨⟨root, pre⟩, apart⟩ := covered
+  obtain ⟨t, ht⟩ := isPrefix_iff.mp pre
+  refine ⟨t ++ e, ?_, ?_⟩
+  · intro ocut
+    cases split_shared inner.path with
+    | inl owned =>
+        have icut : inner.cut = 0 := by rw [wi]; exact cutOf_owned owned
+        apply owned_append _ (he icut)
+        apply owned_append_right (a := outer.path)
+        rw [← ht]
+        exact owned
+    | inr h =>
+        obtain ⟨s, t', es, hs⟩ := h
+        have icut : inner.cut = s.length + 1 := by rw [wi, es]; exact cutOf_shared s hs
+        have long : s.length < outer.path.length := by
+          apply Nat.lt_of_not_le
+          intro short
+          have held : holdsReference outer inner = true := by
+            simp only [holdsReference, Bool.and_eq_true, decide_eq_true_eq]
+            exact ⟨by rw [icut]; exact Nat.lt_succ_of_le short, pre⟩
+          rw [held] at apart
+          cases apart
+        obtain ⟨u, hu⟩ := prefix_of_length_gt s (ht.symm.trans es) long
+        have named : outer.cut = s.length + 1 := by rw [wo, hu]; exact cutOf_shared s hs
+        rw [named] at ocut
+        exact absurd ocut (Nat.succ_ne_zero _)
+  · rw [root, ← List.append_assoc, ← ht]
+    exact de
+
+/-- The excuse rule in memory: a link that `covers` calls proven for a
+    source is proven for every cell the source stands for. -/
+theorem covers_permits {w : World} {m : Mem} {p : Parent} {s : SourceBound}
+    (cuts : ∀ bound ∈ p.only, WellCut bound) (ws : WellCut s)
+    (proven : p.covers s = true) : ∀ c, Denotes w m s c → Permits w m p c := by
+  intro c dc
+  simp only [Parent.covers, Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff,
+    List.any_eq_true] at proven
+  obtain ⟨definite, empty | ⟨bound, inside, covered⟩⟩ := proven
+  · exact ⟨definite, Or.inl empty⟩
+  · exact ⟨definite,
+      Or.inr ⟨bound, inside, boundCovers_sound (cuts bound inside) ws covered c dc⟩⟩
+
+/-- The same for a holder that points into storage, where the cut plays no
+    part: a bound that is a prefix of a storage name stands for its cell. -/
+theorem covers_permits_storage {w : World} {m : Mem} {p : Parent} {h : Holder}
+    (names : Names w m h) (owned : Owned h.source.path)
+    (proven : p.covers h.source = true) : Permits w m p h.cell := by
+  simp only [Parent.covers, Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff,
+    List.any_eq_true] at proven
+  obtain ⟨definite, empty | ⟨bound, inside, covered⟩⟩ := proven
+  · exact ⟨definite, Or.inl empty⟩
+  · simp only [boundCovers, Bool.and_eq_true, decide_eq_true_eq] at covered
+    obtain ⟨⟨root, pre⟩, _⟩ := covered
+    obtain ⟨t, ht⟩ := isPrefix_iff.mp pre
+    refine ⟨definite, Or.inr ⟨bound, inside, t, fun _ => ?_, ?_⟩⟩
+    · apply owned_append_right (a := bound.path)
+      rw [← ht]
+      exact owned
+    · rw [root, ← ht]
+      exact names
+
+/-- The loop rule in memory: a retired link that `covered_retired` prunes
+    has its footprint inside the carrier's own sources, held as strongly. -/
+theorem coveredRetired_inside {w : World} {m : Mem} {loan : Loan} {parent : Parent}
+    {old : RetiredLoan} (retired : parent.retired = some old)
+    (cuts : ∀ s ∈ loan.sources, WellCut s) (oldCuts : ∀ s ∈ old.sources, WellCut s)
+    (covered : coveredRetired loan parent = true) :
+    (old.mutable = true → loan.mutable = true) ∧
+      ∀ inner ∈ old.sources, ∀ c, Denotes w m inner c →
+        ∃ outer ∈ loan.sources, Denotes w m outer c := by
+  simp only [coveredRetired, retired, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true,
+    List.any_eq_true, Bool.not_eq_true'] at covered
+  obtain ⟨strong, inside⟩ := covered
+  refine ⟨?_, ?_⟩
+  · intro exclusive
+    cases strong with
+    | inl h => exact h
+    | inr h =>
+        rw [exclusive] at h
+        cases h
+  · intro inner member c dc
+    obtain ⟨outer, held, bound⟩ := inside inner member
+    exact ⟨outer, held,
+      boundCovers_sound (cuts outer held) (oldCuts inner member) bound c dc⟩
+
+theorem mem_steppedLinks {holder : Nat} {source : SourceBound} {links : List Parent}
+    {p : Parent} (inside : p ∈ steppedLinks holder source links) :
+    p = { holder := holder, retired := none, definite := true, only := [] } ∨
+      ∃ q ∈ links, p = q.along source := by
+  simp only [steppedLinks, List.mem_cons, List.mem_map] at inside
+  cases inside with
+  | inl h => exact Or.inl h
+  | inr h =>
+      obtain ⟨q, hq, e⟩ := h
+      exact Or.inr ⟨q, hq, e.symm⟩
+
+theorem along_covers (q : Parent) (bound source : SourceBound) :
+    (q.along bound).covers source = q.covers bound := by
+  simp [Parent.along, Parent.covers]
+
+/-- A proven live link among the links of an access names a loan the
+    accessing reference descends from. -/
+theorem live_excuse_sound {w : World} {m : Mem} {anc : Ancestry} {h : Holder}
+    (links : LinkSound w m anc h) (names : Names w m h) (owned : Owned h.source.path)
+    {p : Parent} {holder : Nat} {source : SourceBound}
+    (inside : p ∈ steppedLinks h.id h.source h.links)
+    (live : p.live holder = true) (proven : p.covers source = true) :
+    anc h.id holder none := by
+  cases mem_steppedLinks inside with
+  | inl e =>
+      rw [e] at live
+      simp only [Parent.live, Bool.and_eq_true, decide_eq_true_eq] at live
+      rw [← live.2]
+      exact links.self
+  | inr e =>
+      obtain ⟨q, hq, e⟩ := e
+      rw [e] at live proven
+      rw [along_covers] at proven
+      simp only [Parent.live, Parent.along, Bool.and_eq_true, decide_eq_true_eq,
+        Option.isNone_iff_eq_none] at live
+      have descends := links.proven q hq owned (covers_permits_storage names owned proven)
+      rw [live.1, live.2] at descends
+      exact descends
+
+/-- A proven link to the same ended loan among the links of an access names
+    a loan the accessing reference descends from. -/
+theorem retired_excuse_sound {w : World} {m : Mem} {anc : Ancestry} {h : Holder}
+    (links : LinkSound w m anc h) (names : Names w m h) (owned : Owned h.source.path)
+    {p q : Parent} {old : RetiredLoan} {source : SourceBound}
+    (inside : p ∈ steppedLinks h.id h.source h.links)
+    (same : p.sameLoan q = true) (retired : q.retired = some old)
+    (proven : p.covers source = true) :
+    anc h.id q.holder q.retired := by
+  cases mem_steppedLinks inside with
+  | inl e =>
+      rw [e] at same
+      simp only [Parent.sameLoan, Bool.and_eq_true, decide_eq_true_eq] at same
+      rw [retired] at same
+      cases same.2
+  | inr e =>
+      obtain ⟨r, hr, e⟩ := e
+      rw [e] at same proven
+      rw [along_covers] at proven
+      simp only [Parent.sameLoan, Parent.along, Bool.and_eq_true, decide_eq_true_eq] at same
+      have descends := links.proven r hr owned (covers_permits_storage names owned proven)
+      rw [same.1, same.2] at descends
+      exact descends
+
 /-! ## The access test -/
 
-/-- The kernel refuses when a cell of a loan's storage is named through the
-    accessed place: by the source if the place stays in the storage, by the
-    crossed storage if it reads a stored shared reference. -/
-theorem refuses_storage_overlap {holder g : SourceBound} {rest a e' : Path}
-    {mutable write : Bool} (wellCut : WellCut holder) (gcut : g.cut = 0)
-    (root : holder.root = g.root) (owned : Owned (holder.path ++ a))
-    (same : holder.path ++ a = g.path ++ e')
-    (along : (∃ z, rest = a ++ z) ∨ (∃ e, a = rest ++ e))
-    (active : (write || mutable) = true) :
-    refuses { sources := [g], mutable := mutable } (resolvePlace holder rest) write = true := by
-  have ownedHolder : Owned holder.path := owned_append_left owned
+theorem place_parents (h : Holder) (rest : Path) :
+    (h.place rest).parents = steppedLinks h.id h.source h.links := rfl
+
+/-- What the walk hands the conflict test for a name of the storage on the
+    accessed path: the source if the place stays in the storage, the crossed
+    storage if it reads a stored shared reference. Either overlaps a storage
+    name of the same cell. -/
+theorem touched_name_checked {h : Holder} {x : SourceBound} {rest a e' : Path}
+    (wellCut : WellCut h.source) (xcut : x.cut = 0) (root : h.source.root = x.root)
+    (owned : Owned (h.source.path ++ a)) (same : h.source.path ++ a = x.path ++ e')
+    (along : (∃ z, rest = a ++ z) ∨ (∃ e, a = rest ++ e)) :
+    ∃ source storage, (h.place rest).sources = [source] ∧
+      (storage = source ∨ (h.place rest).crossed = [(source, storage)]) ∧
+      overlapsBound storage [x] = true := by
+  have ownedHolder : Owned h.source.path := owned_append_left owned
   have ownedA : Owned a := owned_append_right owned
-  have hcut : holder.cut = 0 := by rw [wellCut]; exact cutOf_owned ownedHolder
+  have hcut : h.source.cut = 0 := by rw [wellCut]; exact cutOf_owned ownedHolder
   cases split_shared rest with
   | inl hrest =>
-      rw [resolve_owned hrest]
-      have paths : pathOverlaps (holder.path ++ rest) g.path = true := by
+      have paths : pathOverlaps (h.source.path ++ rest) x.path = true := by
         cases along with
-        | inl h =>
-            obtain ⟨z, hz⟩ := h
-            apply pathOverlaps_of_append_eq (holder.path ++ rest) g.path (b := []) (d := e' ++ z)
+        | inl hz =>
+            obtain ⟨z, hz⟩ := hz
+            apply pathOverlaps_of_append_eq (h.source.path ++ rest) x.path (b := []) (d := e' ++ z)
             rw [hz, List.append_nil, ← List.append_assoc, same, List.append_assoc]
-        | inr h =>
-            obtain ⟨e, he⟩ := h
-            apply pathOverlaps_of_append_eq (holder.path ++ rest) g.path (b := e) (d := e')
+        | inr he =>
+            obtain ⟨e, he⟩ := he
+            apply pathOverlaps_of_append_eq (h.source.path ++ rest) x.path (b := e) (d := e')
             rw [List.append_assoc, ← he, same]
-      have hit := overlapsBound_storage
-        (a := { holder with path := holder.path ++ rest }) (g := g) hcut gcut root paths
-      simp [refuses, conflicts, conflictsAt, active, hit]
-  | inr h =>
-      obtain ⟨s, t, hrest, hs⟩ := h
+      refine ⟨{ h.source with path := h.source.path ++ rest },
+        { h.source with path := h.source.path ++ rest }, ?_, Or.inl rfl, ?_⟩
+      · show (resolvePlace h.id h.source h.links rest).sources = _
+        rw [resolve_owned h.id h.links hrest]
+      · exact overlapsBound_storage
+          (a := { h.source with path := h.source.path ++ rest }) (g := x) hcut xcut root paths
+  | inr hsplit =>
+      obtain ⟨s, t, hrest, hs⟩ := hsplit
       have before : ∃ u, s = a ++ u := by
         cases along with
-        | inl h =>
-            obtain ⟨z, hz⟩ := h
+        | inl hz =>
+            obtain ⟨z, hz⟩ := hz
             exact owned_prefix_of_split a ownedA (hz.symm.trans hrest)
-        | inr h =>
-            obtain ⟨e, he⟩ := h
+        | inr he =>
+            obtain ⟨e, he⟩ := he
             apply absurd ownedA
             rw [he, hrest, List.append_assoc]
             exact not_owned_shared s (t ++ e)
       obtain ⟨u, hu⟩ := before
-      rw [hrest, resolve_shared hcut hs]
-      have paths : pathOverlaps (holder.path ++ s) g.path = true := by
-        apply pathOverlaps_of_append_eq (holder.path ++ s) g.path (b := []) (d := e' ++ u)
+      have paths : pathOverlaps (h.source.path ++ s) x.path = true := by
+        apply pathOverlaps_of_append_eq (h.source.path ++ s) x.path (b := []) (d := e' ++ u)
         rw [hu, List.append_nil, ← List.append_assoc, same, List.append_assoc]
-      have hit := overlapsBound_storage
-        (a := { root := holder.root, path := holder.path ++ s, cut := 0 }) (g := g)
-        rfl gcut root paths
-      simp [refuses, crossedConflicts, conflictsAt, active, hit]
+      refine ⟨{ root := h.source.root, path := h.source.path ++ (s ++ Proj.deref true :: t),
+                cut := h.source.path.length + s.length + 1 },
+        { root := h.source.root, path := h.source.path ++ s, cut := 0 }, ?_, Or.inr ?_, ?_⟩
+      · show (resolvePlace h.id h.source h.links rest).sources = _
+        rw [hrest, resolve_shared h.id h.links hcut hs]
+      · show (resolvePlace h.id h.source h.links rest).crossed = _
+        rw [hrest, resolve_shared h.id h.links hcut hs]
+      · exact overlapsBound_storage
+          (a := { root := h.source.root, path := h.source.path ++ s, cut := 0 }) (g := x)
+          rfl xcut root paths
 
-/-- An access the kernel test admits touches no cell that a live exclusive
-    loan covers. `g` holds the exclusive loan, whose source names storage;
-    the access is to `h.* ++ rest`, a read or a write. -/
-theorem admitted_access_untouched {w : World} {entry now : Mem}
+theorem overlapsBound_mem {a x : SourceBound} {xs : List SourceBound} (held : x ∈ xs)
+    (hit : overlapsBound a [x] = true) : overlapsBound a xs = true := by
+  simp only [overlapsBound, List.any_cons, List.any_nil, Bool.or_false] at hit
+  simp only [overlapsBound, List.any_eq_true]
+  exact ⟨x, held, hit⟩
+
+/-- The test against a loan's own sources: it refuses a checked name that
+    overlaps one of them, unless the access carries a proven live link to the
+    loan's holder. -/
+theorem own_refused_or_excused {loan : Loan} {resolved : Resolved}
+    {source storage x : SourceBound} {write : Bool}
+    (single : resolved.sources = [source])
+    (checked : storage = source ∨ resolved.crossed = [(source, storage)])
+    (hit : overlapsBound storage [x] = true)
+    (held : x ∈ loan.sources) (active : (write || loan.mutable) = true)
+    (admitted : refuses loan resolved write = false) :
+    ∃ p ∈ resolved.parents, p.live loan.holder = true ∧ p.covers source = true := by
+  cases excused : resolved.parents.any (fun p => p.live loan.holder && p.covers source) with
+  | true =>
+      simp only [List.any_eq_true, Bool.and_eq_true] at excused
+      exact excused
+  | false =>
+      have pending : unexcused resolved.parents loan.holder resolved.sources = [source] := by
+        simp [unexcused, single, excused]
+      have clash : conflictsAt loan resolved.parents source storage write = true := by
+        simp [conflictsAt, active, overlapsBound_mem held hit]
+      have refused : refuses loan resolved write = true := by
+        cases checked with
+        | inl e =>
+            rw [e] at clash
+            simp [refuses, pending, conflicts, clash]
+        | inr e => simp [refuses, pending, crossedConflicts, e, excused, clash]
+      rw [refused] at admitted
+      cases admitted
+
+/-- The test against a retired footprint of the loan: it refuses a checked
+    name that overlaps the footprint, unless the access carries a proven live
+    link to the loan's holder or a proven link to the same ended loan. -/
+theorem retired_refused_or_excused {loan : Loan} {resolved : Resolved}
+    {source storage x : SourceBound} {write : Bool} {q : Parent} {old : RetiredLoan}
+    (single : resolved.sources = [source])
+    (checked : storage = source ∨ resolved.crossed = [(source, storage)])
+    (hit : overlapsBound storage [x] = true)
+    (link : q ∈ loan.parents) (retired : q.retired = some old)
+    (held : x ∈ old.sources) (active : (write || old.mutable) = true)
+    (admitted : refuses loan resolved write = false) :
+    (∃ p ∈ resolved.parents, p.live loan.holder = true ∧ p.covers source = true) ∨
+      (old.instruction.isSome = true ∧
+        ∃ p ∈ resolved.parents, p.sameLoan q = true ∧ p.covers source = true) := by
+  cases excused : resolved.parents.any (fun p => p.live loan.holder && p.covers source) with
+  | true =>
+      simp only [List.any_eq_true, Bool.and_eq_true] at excused
+      exact Or.inl excused
+  | false =>
+      cases shared : (old.instruction.isSome &&
+          resolved.parents.any (fun p => p.sameLoan q && p.covers source)) with
+      | true =>
+          simp only [Bool.and_eq_true, List.any_eq_true] at shared
+          exact Or.inr shared
+      | false =>
+          have pending : unexcused resolved.parents loan.holder resolved.sources = [source] := by
+            simp [unexcused, single, excused]
+          have clash : conflictsAt loan resolved.parents source storage write = true := by
+            unfold conflictsAt
+            rw [Bool.or_eq_true]
+            refine Or.inr (List.any_eq_true.mpr ⟨q, link, ?_⟩)
+            simp only [retired]
+            rw [active, overlapsBound_mem held hit, shared]
+            rfl
+          have refused : refuses loan resolved write = true := by
+            cases checked with
+            | inl e =>
+                rw [e] at clash
+                simp [refuses, pending, conflicts, clash]
+            | inr e => simp [refuses, pending, crossedConflicts, e, excused, clash]
+          rw [refused] at admitted
+          cases admitted
+
+/-- A cell that the access touches and an exclusive loan covers is a cell of
+    the storage, and the storage names it once: by a path of the access and
+    by a path of the loan. Facts 1 and 2 and the tree carry it. -/
+theorem touched_covered_name {w : World} {entry now : Mem}
     (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
-    {g h : Holder} {rest : Path} {write : Bool}
-    (gNames : Names w entry g) (hNames : Names w entry h)
-    (gCut : WellCut g.source) (hCut : WellCut h.source)
-    (gOwned : Owned g.source.path)
-    (admitted :
-      refuses { sources := [g.source], mutable := true }
-        (resolvePlace h.source rest) write = false) :
-    ∀ d, Touches now h rest d → ¬ Covers now g d := by
-  intro d touched covered
+    {g h : Holder} {rest : Path} (gNames : Names w entry g) (hNames : Names w entry h)
+    (gOwned : Owned g.source.path) {d : Cell}
+    (touched : Touches now h rest d) (covered : Covers now g d) :
+    ∃ a e', h.source.root = g.source.root ∧
+      h.source.path ++ a = g.source.path ++ e' ∧ Owned (h.source.path ++ a) ∧
+      ((∃ z, rest = a ++ z) ∨ (∃ e, a = rest ++ e)) := by
   obtain ⟨e', he', dg⟩ := covered
   rw [holder_name stable gNames] at dg
   have gName : Owned (g.source.path ++ e') := owned_append gOwned he'
-  have gcut : g.source.cut = 0 := by rw [gCut]; exact cutOf_owned gOwned
   have key : ∀ a, den w entry h.source.root (h.source.path ++ a) = some d →
-      ((∃ z, rest = a ++ z) ∨ (∃ e, a = rest ++ e)) → False := by
+      ((∃ z, rest = a ++ z) ∨ (∃ e, a = rest ++ e)) →
+      ∃ a e', h.source.root = g.source.root ∧
+        h.source.path ++ a = g.source.path ++ e' ∧ Owned (h.source.path ++ a) ∧
+        ((∃ z, rest = a ++ z) ∨ (∃ e, a = rest ++ e)) := by
     intro a da along
     obtain ⟨root, same⟩ := storage_name_unique unique lent gName dg da
-    have hName : Owned (h.source.path ++ a) := by rw [← same]; exact gName
-    have refused := refuses_storage_overlap (mutable := true) (write := write)
-      hCut gcut root.symm hName same.symm along (by simp)
-    rw [refused] at admitted
-    cases admitted
+    exact ⟨a, e', root.symm, same.symm, by rw [← same]; exact gName, along⟩
   cases touched with
   | inl t =>
       obtain ⟨a, kind, b, hrest, da⟩ := t
@@ -479,19 +752,16 @@ theorem admitted_access_untouched {w : World} {entry now : Mem}
       rw [holder_name stable hNames] at da
       exact key (rest ++ e) da (Or.inr ⟨e, rfl⟩)
 
-/-- A write, a move or an exclusive borrow the kernel test admits changes no
-    cell that a live shared loan may read. The written place names storage. -/
-theorem admitted_write_unread {w : World} {entry now : Mem}
+/-- A cell that a write to storage changes and a loan may read is a cell of
+    the storage, named once. -/
+theorem written_read_name {w : World} {entry now : Mem}
     (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
-    {g h : Holder} {rest : Path}
-    (gNames : Names w entry g) (hNames : Names w entry h)
-    (gCut : WellCut g.source) (hCut : WellCut h.source)
-    (target : Owned (h.source.path ++ rest))
-    (admitted :
-      refuses { sources := [g.source], mutable := false }
-        (resolvePlace h.source rest) true = false) :
-    ∀ d, Writes now h rest d → ¬ Reads now g d := by
-  intro d written read
+    {g h : Holder} {rest : Path} (gNames : Names w entry g) (hNames : Names w entry h)
+    (target : Owned (h.source.path ++ rest)) {d : Cell}
+    (written : Writes now h rest d) (read : Reads now g d) :
+    ∃ a e', h.source.root = g.source.root ∧
+      h.source.path ++ a = g.source.path ++ e' ∧ Owned (h.source.path ++ a) ∧
+      ((∃ z, rest = a ++ z) ∨ (∃ e, a = rest ++ e)) := by
   obtain ⟨e, he, dh⟩ := written
   obtain ⟨e', dg⟩ := read
   rw [holder_name stable hNames] at dh
@@ -500,15 +770,306 @@ theorem admitted_write_unread {w : World} {entry now : Mem}
     rw [← List.append_assoc]
     exact owned_append target he
   obtain ⟨root, same⟩ := storage_name_unique unique lent hName dh dg
+  exact ⟨rest ++ e, e', root, same, hName, Or.inr ⟨e, rfl⟩⟩
+
+/-- An access through a holder that points into a referent touches no cell
+    an exclusive loan covers. Facts 1 and 2 carry it; no test and no link is
+    asked. -/
+theorem referent_access_untouched {w : World} {entry now : Mem}
+    (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
+    {g h : Holder} {rest : Path} (gNames : Names w entry g) (hNames : Names w entry h)
+    (gOwned : Owned g.source.path) (referent : ¬ Owned h.source.path) :
+    ∀ d, Touches now h rest d → ¬ Covers now g d := by
+  intro d touched covered
+  obtain ⟨a, e', _, _, owned, _⟩ :=
+    touched_covered_name unique lent stable gNames hNames gOwned touched covered
+  exact referent (owned_append_left owned)
+
+/-- An access the kernel test admits touches no cell that a live exclusive
+    loan covers, unless the accessing reference descends from that loan. `g`
+    holds the loan, and its source names storage; the access is to
+    `h.* ++ rest`, a read or a write. -/
+theorem admitted_access_untouched {w : World} {entry now : Mem} {anc : Ancestry}
+    (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
+    {g h : Holder} {loan : Loan} {rest : Path} {write : Bool}
+    (gNames : Names w entry g) (hNames : Names w entry h)
+    (gCut : WellCut g.source) (hCut : WellCut h.source)
+    (gOwned : Owned g.source.path)
+    (held : g.source ∈ loan.sources) (exclusive : loan.mutable = true)
+    (links : LinkSound w entry anc h)
+    (admitted : refuses loan (h.place rest) write = false) :
+    ∀ d, Touches now h rest d → Covers now g d → anc h.id loan.holder none := by
+  intro d touched covered
+  obtain ⟨a, e', root, same, owned, along⟩ :=
+    touched_covered_name unique lent stable gNames hNames gOwned touched covered
+  have gcut : g.source.cut = 0 := by rw [gCut]; exact cutOf_owned gOwned
+  obtain ⟨source, storage, single, checked, hit⟩ :=
+    touched_name_checked hCut gcut root owned same along
+  obtain ⟨p, inside, live, proven⟩ :=
+    own_refused_or_excused single checked hit held (by rw [exclusive, Bool.or_true]) admitted
+  exact live_excuse_sound links hNames (owned_append_left owned) inside live proven
+
+/-- A write, a move or an exclusive borrow the kernel test admits changes no
+    cell that a live loan may read, unless the writing reference descends
+    from that loan. The written place names storage. -/
+theorem admitted_write_unread {w : World} {entry now : Mem} {anc : Ancestry}
+    (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
+    {g h : Holder} {loan : Loan} {rest : Path}
+    (gNames : Names w entry g) (hNames : Names w entry h)
+    (gCut : WellCut g.source) (hCut : WellCut h.source)
+    (target : Owned (h.source.path ++ rest))
+    (held : g.source ∈ loan.sources)
+    (links : LinkSound w entry anc h)
+    (admitted : refuses loan (h.place rest) true = false) :
+    ∀ d, Writes now h rest d → Reads now g d → anc h.id loan.holder none := by
+  intro d written read
+  obtain ⟨a, e', root, same, owned, along⟩ :=
+    written_read_name unique lent stable gNames hNames target written read
   have gOwned : Owned g.source.path := by
     apply owned_append_left (b := e')
     rw [← same]
-    exact hName
+    exact owned
   have gcut : g.source.cut = 0 := by rw [gCut]; exact cutOf_owned gOwned
-  have refused := refuses_storage_overlap (mutable := false) (write := true)
-    hCut gcut root hName same (Or.inr ⟨e, rfl⟩) (by simp)
-  rw [refused] at admitted
-  cases admitted
+  obtain ⟨source, storage, single, checked, hit⟩ :=
+    touched_name_checked hCut gcut root owned same along
+  obtain ⟨p, inside, live, proven⟩ :=
+    own_refused_or_excused single checked hit held (by rw [Bool.true_or]) admitted
+  exact live_excuse_sound links hNames (owned_append_left owned) inside live proven
+
+/-! ## Retired footprints -/
+
+/-- An access the kernel test admits touches no cell that an ended exclusive
+    loan covered and a live loan still retains, unless the accessing
+    reference descends from the live loan or from the ended one. `k` held the
+    ended loan; `q` is the retired link that carries its footprint. -/
+theorem retired_access_untouched {w : World} {entry now : Mem} {anc : Ancestry}
+    (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
+    {k h : Holder} {loan : Loan} {q : Parent} {old : RetiredLoan} {rest : Path}
+    {write : Bool}
+    (kNames : Names w entry k) (hNames : Names w entry h)
+    (kCut : WellCut k.source) (hCut : WellCut h.source)
+    (kOwned : Owned k.source.path)
+    (link : q ∈ loan.parents) (retired : q.retired = some old)
+    (held : k.source ∈ old.sources) (exclusive : old.mutable = true)
+    (links : LinkSound w entry anc h)
+    (admitted : refuses loan (h.place rest) write = false) :
+    ∀ d, Touches now h rest d → Covers now k d →
+      anc h.id loan.holder none ∨ anc h.id q.holder q.retired := by
+  intro d touched covered
+  obtain ⟨a, e', root, same, owned, along⟩ :=
+    touched_covered_name unique lent stable kNames hNames kOwned touched covered
+  have kcut : k.source.cut = 0 := by rw [kCut]; exact cutOf_owned kOwned
+  obtain ⟨source, storage, single, checked, hit⟩ :=
+    touched_name_checked hCut kcut root owned same along
+  have hOwned : Owned h.source.path := owned_append_left owned
+  cases retired_refused_or_excused single checked hit link retired held
+      (by rw [exclusive, Bool.or_true]) admitted with
+  | inl excused =>
+      obtain ⟨p, inside, live, proven⟩ := excused
+      exact Or.inl (live_excuse_sound links hNames hOwned inside live proven)
+  | inr excused =>
+      obtain ⟨_, p, inside, sameLoan, proven⟩ := excused
+      exact Or.inr (retired_excuse_sound links hNames hOwned inside sameLoan retired proven)
+
+/-- A write the kernel test admits changes no cell that an ended loan could
+    read and a live loan still retains, with the same exception. -/
+theorem retired_write_unread {w : World} {entry now : Mem} {anc : Ancestry}
+    (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
+    {k h : Holder} {loan : Loan} {q : Parent} {old : RetiredLoan} {rest : Path}
+    (kNames : Names w entry k) (hNames : Names w entry h)
+    (kCut : WellCut k.source) (hCut : WellCut h.source)
+    (target : Owned (h.source.path ++ rest))
+    (link : q ∈ loan.parents) (retired : q.retired = some old)
+    (held : k.source ∈ old.sources)
+    (links : LinkSound w entry anc h)
+    (admitted : refuses loan (h.place rest) true = false) :
+    ∀ d, Writes now h rest d → Reads now k d →
+      anc h.id loan.holder none ∨ anc h.id q.holder q.retired := by
+  intro d written read
+  obtain ⟨a, e', root, same, owned, along⟩ :=
+    written_read_name unique lent stable kNames hNames target written read
+  have kOwned : Owned k.source.path := by
+    apply owned_append_left (b := e')
+    rw [← same]
+    exact owned
+  have kcut : k.source.cut = 0 := by rw [kCut]; exact cutOf_owned kOwned
+  obtain ⟨source, storage, single, checked, hit⟩ :=
+    touched_name_checked hCut kcut root owned same along
+  have hOwned : Owned h.source.path := owned_append_left owned
+  cases retired_refused_or_excused single checked hit link retired held
+      (by rw [Bool.true_or]) admitted with
+  | inl excused =>
+      obtain ⟨p, inside, live, proven⟩ := excused
+      exact Or.inl (live_excuse_sound links hNames hOwned inside live proven)
+  | inr excused =>
+      obtain ⟨_, p, inside, sameLoan, proven⟩ := excused
+      exact Or.inr (retired_excuse_sound links hNames hOwned inside sameLoan retired proven)
+
+/-! ## The loop rule -/
+
+/-- A holder for the storage name `outer`, a prefix of the name of `k`: its
+    cell, and what `k` reaches from it. -/
+theorem outer_holder {w : World} {entry now : Mem} (stable : Stable w entry now)
+    {k : Holder} {outer : SourceBound} {t : Path} (kNames : Names w entry k)
+    (root : outer.root = k.source.root) (path : k.source.path = outer.path ++ t) :
+    ∃ g : Holder, g.source = outer ∧ Names w entry g ∧
+      ∀ x, addr now g.cell (t ++ x) = addr now k.cell x := by
+  have named : den w entry outer.root (outer.path ++ t) = some k.cell := by
+    rw [root, ← path]
+    exact kNames
+  unfold den at named
+  rw [addr_append] at named
+  cases found : addr entry (w.base outer.root) outer.path with
+  | none =>
+      rw [found] at named
+      cases named
+  | some cell =>
+      refine ⟨{ id := 0, source := outer, links := [], cell := cell }, rfl, found, ?_⟩
+      intro x
+      have gNames : Names w entry { id := 0, source := outer, links := [], cell := cell } :=
+        found
+      rw [holder_name stable gNames, holder_name stable kNames]
+      show den w entry outer.root (outer.path ++ (t ++ x)) = _
+      rw [root, ← List.append_assoc, ← path]
+
+/-- The footprint of an exclusive loan that lies inside a source of an
+    exclusive loan is protected by that source alone. -/
+theorem covered_access_untouched {w : World} {entry now : Mem} {anc : Ancestry}
+    (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
+    {k h : Holder} {loan : Loan} {outer : SourceBound} {rest : Path} {write : Bool}
+    (kNames : Names w entry k) (hNames : Names w entry h)
+    (hCut : WellCut h.source) (kOwned : Owned k.source.path)
+    (inside : outer ∈ loan.sources) (outerCut : WellCut outer)
+    (root : outer.root = k.source.root) (pre : isPrefix outer.path k.source.path = true)
+    (exclusive : loan.mutable = true)
+    (links : LinkSound w entry anc h)
+    (admitted : refuses loan (h.place rest) write = false) :
+    ∀ d, Touches now h rest d → Covers now k d → anc h.id loan.holder none := by
+  intro d touched covered
+  obtain ⟨t, path⟩ := isPrefix_iff.mp pre
+  obtain ⟨g, source, gNames, reach⟩ := outer_holder stable kNames root path
+  have ownedPath : Owned (outer.path ++ t) := by rw [← path]; exact kOwned
+  obtain ⟨e', he', dk⟩ := covered
+  have gCovers : Covers now g d :=
+    ⟨t ++ e', owned_append (owned_append_right ownedPath) he', by rw [reach]; exact dk⟩
+  exact admitted_access_untouched unique lent stable gNames hNames
+    (by rw [source]; exact outerCut) hCut (by rw [source]; exact owned_append_left ownedPath)
+    (by rw [source]; exact inside) exclusive links admitted d touched gCovers
+
+/-- The footprint of a loan that lies inside a source of another loan is
+    protected against writes by that source alone. -/
+theorem covered_write_unread {w : World} {entry now : Mem} {anc : Ancestry}
+    (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
+    {k h : Holder} {loan : Loan} {outer : SourceBound} {rest : Path}
+    (kNames : Names w entry k) (hNames : Names w entry h)
+    (hCut : WellCut h.source) (target : Owned (h.source.path ++ rest))
+    (inside : outer ∈ loan.sources) (outerCut : WellCut outer)
+    (root : outer.root = k.source.root) (pre : isPrefix outer.path k.source.path = true)
+    (links : LinkSound w entry anc h)
+    (admitted : refuses loan (h.place rest) true = false) :
+    ∀ d, Writes now h rest d → Reads now k d → anc h.id loan.holder none := by
+  intro d written read
+  obtain ⟨t, path⟩ := isPrefix_iff.mp pre
+  obtain ⟨g, source, gNames, reach⟩ := outer_holder stable kNames root path
+  obtain ⟨e', dk⟩ := read
+  have gReads : Reads now g d := ⟨t ++ e', by rw [reach]; exact dk⟩
+  exact admitted_write_unread unique lent stable gNames hNames
+    (by rw [source]; exact outerCut) hCut target (by rw [source]; exact inside) links
+    admitted d written gReads
+
+theorem coveredRetired_prefix {loan : Loan} {q : Parent} {old : RetiredLoan}
+    (retired : q.retired = some old) (pruned : coveredRetired loan q = true) :
+    (old.mutable = true → loan.mutable = true) ∧
+      ∀ inner ∈ old.sources, ∃ outer ∈ loan.sources,
+        outer.root = inner.root ∧ isPrefix outer.path inner.path = true := by
+  simp only [coveredRetired, retired, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true,
+    List.any_eq_true, Bool.not_eq_true', boundCovers, decide_eq_true_eq] at pruned
+  obtain ⟨strong, inside⟩ := pruned
+  refine ⟨?_, ?_⟩
+  · intro exclusive
+    cases strong with
+    | inl h => exact h
+    | inr h =>
+        rw [exclusive] at h
+        cases h
+  · intro inner member
+    obtain ⟨outer, held, ⟨root, pre⟩, _⟩ := inside inner member
+    exact ⟨outer, held, root, pre⟩
+
+/-- The loop rule keeps the restriction it drops. After `prune_covered` has
+    removed a retired link, an access the test admits still touches no cell
+    that the ended exclusive loan covered, unless the accessing reference
+    descends from the carrier: the carrier's own sources stand in. -/
+theorem pruned_access_untouched {w : World} {entry now : Mem} {anc : Ancestry}
+    (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
+    {k h : Holder} {loan : Loan} {q : Parent} {old : RetiredLoan} {rest : Path}
+    {write : Bool}
+    (kNames : Names w entry k) (hNames : Names w entry h)
+    (hCut : WellCut h.source) (kOwned : Owned k.source.path)
+    (cuts : ∀ s ∈ loan.sources, WellCut s)
+    (retired : q.retired = some old) (pruned : coveredRetired loan q = true)
+    (held : k.source ∈ old.sources) (exclusive : old.mutable = true)
+    (links : LinkSound w entry anc h)
+    (admitted : refuses (pruneCovered loan) (h.place rest) write = false) :
+    ∀ d, Touches now h rest d → Covers now k d → anc h.id loan.holder none := by
+  obtain ⟨strong, inside⟩ := coveredRetired_prefix retired pruned
+  obtain ⟨outer, member, root, pre⟩ := inside k.source held
+  exact covered_access_untouched (loan := pruneCovered loan) unique lent stable kNames hNames
+    hCut kOwned member (cuts outer member) root pre (strong exclusive) links admitted
+
+/-- The same for writes: what the ended loan could read stays unwritten. -/
+theorem pruned_write_unread {w : World} {entry now : Mem} {anc : Ancestry}
+    (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
+    {k h : Holder} {loan : Loan} {q : Parent} {old : RetiredLoan} {rest : Path}
+    (kNames : Names w entry k) (hNames : Names w entry h)
+    (hCut : WellCut h.source) (target : Owned (h.source.path ++ rest))
+    (cuts : ∀ s ∈ loan.sources, WellCut s)
+    (retired : q.retired = some old) (pruned : coveredRetired loan q = true)
+    (held : k.source ∈ old.sources)
+    (links : LinkSound w entry anc h)
+    (admitted : refuses (pruneCovered loan) (h.place rest) true = false) :
+    ∀ d, Writes now h rest d → Reads now k d → anc h.id loan.holder none := by
+  obtain ⟨_, inside⟩ := coveredRetired_prefix retired pruned
+  obtain ⟨outer, member, root, pre⟩ := inside k.source held
+  exact covered_write_unread (loan := pruneCovered loan) unique lent stable kNames hNames
+    hCut target member (cuts outer member) root pre links admitted
+
+/-! ## Without links -/
+
+/-- With no link on the accessing holder, only a holder's own loan excuses
+    it: the reference descends from nothing else. -/
+theorem linkSound_of_no_links {w : World} {m : Mem} {h : Holder} (none : h.links = []) :
+    LinkSound w m (fun a b _ => a = b) h :=
+  ⟨rfl, fun p inside => by rw [none] at inside; cases inside⟩
+
+/-- The statement without links: an access the test admits through a holder
+    whose loan has no links touches no cell that another holder's live
+    exclusive loan covers. -/
+theorem unlinked_access_untouched {w : World} {entry now : Mem}
+    (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
+    {g h : Holder} {rest : Path} {write : Bool}
+    (gNames : Names w entry g) (hNames : Names w entry h)
+    (gCut : WellCut g.source) (hCut : WellCut h.source)
+    (gOwned : Owned g.source.path)
+    (none : h.links = []) (apart : h.id ≠ g.id)
+    (admitted : refuses (g.loan true) (h.place rest) write = false) :
+    ∀ d, Touches now h rest d → ¬ Covers now g d := fun d touched covered =>
+  apart (admitted_access_untouched unique lent stable gNames hNames gCut hCut gOwned
+    (List.Mem.head _) rfl (linkSound_of_no_links none) admitted d touched covered)
+
+/-- The same for a write beside another holder's live loan, shared or
+    exclusive. -/
+theorem unlinked_write_unread {w : World} {entry now : Mem}
+    (unique : Unique w entry) (lent : Lent w entry) (stable : Stable w entry now)
+    {g h : Holder} {rest : Path} {mutable : Bool}
+    (gNames : Names w entry g) (hNames : Names w entry h)
+    (gCut : WellCut g.source) (hCut : WellCut h.source)
+    (target : Owned (h.source.path ++ rest))
+    (none : h.links = []) (apart : h.id ≠ g.id)
+    (admitted : refuses (g.loan mutable) (h.place rest) true = false) :
+    ∀ d, Writes now h rest d → ¬ Reads now g d := fun d written read =>
+  apart (admitted_write_unread unique lent stable gNames hNames gCut hCut target
+    (List.Mem.head _) (linkSound_of_no_links none) admitted d written read)
 
 /-! ## Fact 2 from `check_external_write` -/
 
@@ -576,18 +1137,19 @@ theorem names_at_entry {w : World} {entry now : Mem} (stable : Stable w entry no
 
 /-- `admitted_access_untouched` with fact 2 discharged by the kernel: in a
     body whose reference writes pass `check_external_write`, an access the
-    test admits touches no cell that a live exclusive loan covers. -/
-theorem body_access_untouched {w : World} {entry now : Mem}
+    test admits touches no cell that a live exclusive loan covers, unless the
+    accessing reference descends from that loan. -/
+theorem body_access_untouched {w : World} {entry now : Mem} {anc : Ancestry}
     (unique : Unique w entry) (lent : Lent w entry) (body : Body w entry now)
-    {g h : Holder} {rest : Path} {write : Bool}
+    {g h : Holder} {loan : Loan} {rest : Path} {write : Bool}
     (gNames : Names w entry g) (hNames : Names w entry h)
     (gCut : WellCut g.source) (hCut : WellCut h.source)
     (gOwned : Owned g.source.path)
-    (admitted :
-      refuses { sources := [g.source], mutable := true }
-        (resolvePlace h.source rest) write = false) :
-    ∀ d, Touches now h rest d → ¬ Covers now g d :=
+    (held : g.source ∈ loan.sources) (exclusive : loan.mutable = true)
+    (links : LinkSound w entry anc h)
+    (admitted : refuses loan (h.place rest) write = false) :
+    ∀ d, Touches now h rest d → Covers now g d → anc h.id loan.holder none :=
   admitted_access_untouched unique lent (body_stable body) gNames hNames gCut hCut
-    gOwned admitted
+    gOwned held exclusive links admitted
 
 end Vva.ReferentCut

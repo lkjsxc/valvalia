@@ -17,6 +17,10 @@ checker Booleans in `ReferentCut`. The three facts of the soundness argument
 
 `Unique` is not one of the three. It is what prefix overlap rested on before
 the cut: exclusive storage is a tree, so each of its cells has one name.
+
+Links add a fourth independent object: `Ancestry`, which loans a reference
+was derived from. `LinkSound` is the invariant the excuse rule needs: a link
+proven for the cell a holder points to names a loan the holder descends from.
 -/
 
 namespace Vva.ReferentCut
@@ -94,12 +98,22 @@ def cutOf : Path → Nat
 /-- The cut of a source is the first shared dereference on its path. -/
 def WellCut (s : SourceBound) : Prop := s.cut = cutOf s.path
 
-/-- A local that holds a reference: the one exact source the checker recorded
-    for its loan, and the cell it points to. -/
+/-- A local that holds a reference: its place, the one exact source and the
+    links the checker recorded for its loan, and the cell it points to. -/
 structure Holder where
+  id : Nat
   source : SourceBound
+  links : List Parent
   cell : Cell
   deriving DecidableEq, Repr
+
+/-- The loan the checker holds for a holder. -/
+def Holder.loan (h : Holder) (mutable : Bool) : Loan :=
+  { holder := h.id, sources := [h.source], mutable := mutable, parents := h.links }
+
+/-- The place `h.* ++ rest` as `resolve_place` names it. -/
+def Holder.place (h : Holder) (rest : Path) : Resolved :=
+  resolvePlace h.id h.source h.links rest
 
 /-- The recorded source named, in memory `m`, the cell the holder points to. -/
 def Names (w : World) (m : Mem) (h : Holder) : Prop :=
@@ -125,6 +139,33 @@ def Reads (m : Mem) (g : Holder) (d : Cell) : Prop :=
     may change: the storage of the place. -/
 def Writes (m : Mem) (h : Holder) (rest : Path) (d : Cell) : Prop :=
   ∃ e : Path, Owned e ∧ addr m h.cell (rest ++ e) = some d
+
+/-- The cells a source bound stands for. A storage name stands for the
+    storage it names and stops at a stored shared reference; a referent name
+    stands for everything reached from the referent. -/
+def Denotes (w : World) (m : Mem) (s : SourceBound) (c : Cell) : Prop :=
+  ∃ e : Path, (s.cut = 0 → Owned e) ∧ den w m s.root (s.path ++ e) = some c
+
+/-- A link is proven for a cell: it is definite, and it is proven for every
+    source of its carrier or one of the bounds it is proven for stands for
+    the cell. -/
+def Permits (w : World) (m : Mem) (p : Parent) (c : Cell) : Prop :=
+  p.definite = true ∧ (p.only = [] ∨ ∃ bound ∈ p.only, Denotes w m bound c)
+
+/-- Which loans the reference in a holder was derived from. A loan is named
+    as a link names it: by its holder, and for an ended loan by what it
+    retired with. This is history, supplied apart from the checker. -/
+abbrev Ancestry := Nat → Nat → Option RetiredLoan → Prop
+
+/-- The link invariant. The reference in a holder descends from its own loan,
+    and from every loan that a link of its loan names and is proven for the
+    cell it points to. It is asked of a holder that points into storage: an
+    access through a holder that points into a referent touches no cell of
+    the storage, whatever its links say. -/
+structure LinkSound (w : World) (m : Mem) (anc : Ancestry) (h : Holder) : Prop where
+  self : anc h.id h.id none
+  proven : ∀ p ∈ h.links, Owned h.source.path → Permits w m p h.cell →
+    anc h.id p.holder p.retired
 
 /-- The memories a body reaches by writing references into parameter storage
     that `check_external_write` accepts. `slot` is the cell `target` names and

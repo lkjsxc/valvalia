@@ -785,8 +785,11 @@ and separates nothing else. Two stored references overlap exactly where their
 paths did before, and guards of one cell reached through both exclude each
 other by the borrow word. [A Lean model](../formal/referent-cut/README.md)
 proves from the three facts that an access this test admits touches no cell a
-live exclusive loan covers. It also assumes that exclusive storage is a tree,
-which prefix overlap already relied on, and it does not model links or calls.
+live exclusive loan covers, or an ended one whose footprint is retained,
+unless the accessing reference descends from that loan. It also assumes that
+exclusive storage is a tree, which prefix overlap already relied on, and that
+a proven link names a loan the reference descends from. It does not model how
+links are made, or calls.
 See the `origin_` [ancestry cases](../tests/conformance/loan_ancestry/);
 `tools/origin-rule-test.sh` checks their exact diagnostics.
 Provenance tracks each reference leaf, its possible source bounds and its storage

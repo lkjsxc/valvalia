@@ -436,11 +436,16 @@ hand-authored; binding production captures is the next step.
 
 Run `LEAN=/path/to/lean sh formal/check-referent-cut.sh` with Lean 4.19.0; it
 needs no compiler. [The cut of a stored shared reference](referent-cut/README.md)
-models the root that the referent of a `&T` in parameter storage has, and
-proves from the three facts of `docs/ir.md` that an access the kernel test
-admits touches no cell a live exclusive loan covers. Three controls drop one
-fact each. The model has no links, calls or interior mutability, and it
-assumes that exclusive storage is a tree; the README lists what is outside.
+models the root that the referent of a `&T` in parameter storage has, with
+the links by which the kernel excuses an access, and proves from the three
+facts of `docs/ir.md` that an access the kernel test admits touches no cell a
+live or retained exclusive loan covers unless the accessing reference
+descends from that loan. Controls drop each fact, the link invariant and the
+retired footprint in turn. It also shows that `bound_covers` without the cut
+dropped no restriction, for a reason that was false in memory. The model
+assumes that exclusive storage is a tree and that a proven link is a true
+descent, and has no joins, calls or interior mutability; the README lists
+what is outside.
 
 ## UEFI M1 frame conservation
 
