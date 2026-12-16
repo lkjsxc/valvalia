@@ -49,6 +49,6 @@ for source in "$cases"/origin_*.vva "$cases"/origin_*.vvair; do
     fi
     total=$((total + 1))
 done
-[[ $total == 78 && $refused == 37 && $trapped == 12 ]] ||
-    fail "expected 78 cases, 37 refusals and 12 interpreter refusals; found $total, $refused and $trapped"
+[[ $total == 86 && $refused == 45 && $trapped == 16 ]] ||
+    fail "expected 86 cases, 45 refusals and 16 interpreter refusals; found $total, $refused and $trapped"
 echo "ok origin-rule: $total cases exact ($refused refused, $((total - refused)) accepted); the interpreter refuses $trapped on unchecked IR"
