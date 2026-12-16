@@ -3,6 +3,6 @@ struct H<'a> { r: &'a P, n: i64 }
 fn f<'a>(w: &mut H<'a>) -> i64 { let t = { let s = &*w; s.r }; w.n = 5; t.a + w.n - 5 }
 pub fn probe() -> i64 { let p = P { a: 42, b: 7 }; let mut h = H { r: &p, n: 0 }; f(&mut h) }
 pub fn main(world: World) { let _ = probe(); }
-// expect: reject E_BORROW
-// diagnostic: 3:64: E_BORROW w.*.n conflicts with shared borrow held by t (created at 3:57)
-// origin_parameter_copy_reborrow through a shared reborrow that ends: its footprint refuses the write as well. The interpreter runs this program to 42: the checker is stricter here.
+// expect: value 42
+// entry: probe
+// origin_parameter_copy_reborrow through a shared reborrow that ends.

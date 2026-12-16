@@ -10,4 +10,4 @@ pub fn probe() -> i64 { let p = P { a: 42 }; let mut h = H { r: &p }; f(&mut h) 
 pub fn main(world: World) { let _ = probe(); }
 // expect: reject E_BORROW
 // diagnostic: 5:13: E_BORROW w.*.r.*.a conflicts with exclusive borrow held by e (created at 4:13)
-// The storage of the reference is borrowed exclusively, and the referent is read through that storage. The read is refused only because the referent is named inside the storage that `e` holds. The interpreter refuses it at the same line; origin_ir_parameter_storage_reborrowed checks that.
+// The storage of the reference is borrowed exclusively, and the referent is read through that storage. The referent is outside the storage that `e` holds; the read is refused because it reads the reference there. The interpreter refuses it at the same line; origin_ir_parameter_storage_reborrowed checks that.

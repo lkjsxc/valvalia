@@ -761,10 +761,29 @@ that reference. Where the reference is stored in a local place, the copy takes
 that loan alone, also when the place is one of several. It keeps no link to
 the holders it was read through, shared or exclusive, so those may end, move
 or be written. The read of the path is checked once, at the copy. Where the
-reference is stored behind a parameter or an inexact call bound, no loan is
-stored with it and its referent is named inside the loans of the holders on
-the path. The copy then keeps its links to those holders: they excuse its
-reads, and an ended holder's footprint still restricts it.
+reference is stored behind an inexact call bound, no loan is stored with it
+and its referent is named inside the loans of the holders on the path. The
+copy then keeps its links to those holders: they excuse its reads, and an
+ended holder's footprint still restricts it.
+
+A `&T` stored behind a parameter has no loan of its own either, but its
+referent has a root of its own. The root is named by the path of the reference
+and its dereference, the first shared one on the path, and it is not part of
+the storage that holds the reference. A loan over that storage does not cover
+the referent, and a loan on the referent does not freeze the storage. A copy
+of the reference, and a shared borrow form that dereferences it, take the
+referent as their source and keep no link to the holders read before it.
+Three facts carry this. The caller lent the storage while the stored loan was
+live, so no exclusive borrow or write of the storage reaches the referent. A
+callee cannot replace a stored reference by one of another origin, so the
+name means the entry referent for the whole body. An access that reads the
+stored reference reads its storage, and conflicts with a loan over that
+storage as a read through a local holder does. Only a `&T` leaves the storage
+of a parameter, a `&[T]` among them: the referent of an exclusive reference, a
+guard's payload and a cell stay inside it. The root names where a referent came from
+and separates nothing else. Two stored references overlap exactly where their
+paths did before, and guards of one cell reached through both exclude each
+other by the borrow word.
 See the `origin_` [ancestry cases](../tests/conformance/loan_ancestry/);
 `tools/origin-rule-test.sh` checks their exact diagnostics.
 Provenance tracks each reference leaf, its possible source bounds and its storage

@@ -394,6 +394,25 @@ struct SourceBound {
     // separate bounds; this path is a conjunction of nested partitions.
     partitions: Vec<(usize, usize)>,
     exact: bool,
+    // The root of a referent in parameter storage. When not zero, the first
+    // `cut` projections end in the dereference of a shared reference stored
+    // there: the first such dereference on the path. That reference has no
+    // loan of its own, and its referent is not part of the storage that holds
+    // it. The caller lent that storage while the stored loan was live, so no
+    // exclusive borrow or write of the storage reaches the referent, and a
+    // callee cannot make the reference point elsewhere
+    // (`check_external_write`). The name is the entry referent for the whole
+    // body. Only `holds_reference` reads the cut: a path that stops short of
+    // it names storage, never the referent. Paths that share the cut overlap
+    // as before, so two stored references are separated no further than
+    // their paths already were.
+    cut: usize,
+}
+// True when `storage` stops short of the cut of `referent`: it names storage
+// that holds the stored reference, or that reference itself.
+fn holds_reference(storage: &SourceBound, referent: &SourceBound) -> bool {
+    storage.origin.projections.len() < referent.cut
+        && is_prefix(&storage.origin.projections, &referent.origin.projections)
 }
 // A live edge follows its holder through moves. When that holder ends,
 // descendants retain the original footprint, including parts outside a
@@ -439,6 +458,7 @@ impl Parent {
         self.definite && (self.only.is_empty() || self.only.iter().any(|bound| {
             bound.origin.root == source.origin.root
                 && is_prefix(&bound.origin.projections, &source.origin.projections)
+                && !holds_reference(bound, source)
                 && bound.partitions.len() <= source.partitions.len()
                 && (0..bound.partitions.len()).all(|index| bound.partitions[index] == source.partitions[index])
         }))
@@ -854,6 +874,11 @@ struct ResolvedOrigin {
     parents: Vec<Parent>,
     effects: BTreeSet<scoped::EffectId>,
     absent: bool,
+    // Each source that `resolve_place` reached by reading a shared reference
+    // stored in parameter storage, with the storage of that reference. The
+    // source no longer lies inside that storage, so `access` checks the
+    // storage itself, as it checks a local holder.
+    crossed: Vec<(SourceBound, SourceBound)>,
 }
 impl ResolvedOrigin {
     fn exact(&self) -> bool {
@@ -969,14 +994,24 @@ fn disjoint_partitions(left: &[(usize, usize)], right: &[(usize, usize)]) -> boo
     false
 }
 fn overlaps_bound(a: &SourceBound, b: &[SourceBound]) -> bool {
-    b.iter().any(|b| overlaps(&a.origin, &b.origin) && !disjoint_partitions(&a.partitions, &b.partitions))
+    b.iter().any(|b| overlaps(&a.origin, &b.origin) && !holds_reference(a, b) && !holds_reference(b, a)
+        && !disjoint_partitions(&a.partitions, &b.partitions))
 }
 fn overlaps_sources(a: &[SourceBound], b: &[SourceBound]) -> bool {
-    a.iter().any(|a| b.iter().any(|b| overlaps(&a.origin, &b.origin)
-        && !disjoint_partitions(&a.partitions, &b.partitions)))
+    a.iter().any(|a| overlaps_bound(a, b))
 }
+// The name of a place alone. Without the types this walk names no cut: its
+// sources serve identity and raw overlap (tags, obligations, regions, effect
+// rows), which treat a referent as part of the storage that holds its
+// reference. A loan or an access takes its sources from `resolve_place`.
 fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
-    walk_origin(state, place, None, false).0
+    walk_origin(state, place, None, None, false).0
+}
+// The sources of an access, an exclusive borrow or a moved exclusive
+// reference: each source in parameter storage carries its cut, and `crossed`
+// lists the stored references this place read on the way.
+fn resolve_place(state: &State, types: &[Type], function: &Function, place: &Place) -> ResolvedOrigin {
+    walk_origin(state, place, Some((types, function)), None, false).0
 }
 // The loan of a shared reference copied out of storage that is not one exact
 // local place. `place` is the reference's referent, `<reference>.*`. On each
@@ -987,9 +1022,11 @@ fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
 // the read of the path is checked by `access` at the copy. On a path that
 // ends in storage without a loan of its own, a parameter's or a bound, the
 // referent is named inside the loans of the holders before it, so the copy
-// keeps its links to them: they excuse its reads.
-fn resolve_copied_reference(state: &State, place: &Place) -> ResolvedOrigin {
-    walk_origin(state, place, None, true).0
+// keeps its links to them: they excuse its reads. A shared reference stored
+// in parameter storage is the exception: its referent has a root of its own
+// (`SourceBound::cut`), and the copy takes that source with no links.
+fn resolve_copied_reference(state: &State, types: &[Type], function: &Function, place: &Place) -> ResolvedOrigin {
+    walk_origin(state, place, Some((types, function)), None, true).0
 }
 // The loan a shared borrow, slice borrow or view range records. Where the
 // borrow dereferences a shared reference it wrote, it copies that reference,
@@ -1004,7 +1041,7 @@ fn resolve_copied_reference(state: &State, place: &Place) -> ResolvedOrigin {
 fn resolve_shared_borrow(
     state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
 ) -> Result<ResolvedOrigin, Diagnostic> {
-    let (resolved, uncopied) = walk_origin(state, place, Some((types, function, line)), false);
+    let (resolved, uncopied) = walk_origin(state, place, Some((types, function)), Some(line), false);
     match uncopied {
         Some(loan) => Err(error(line, "E_BORROW", &format!(
             "{} cannot copy the {}",
@@ -1040,9 +1077,56 @@ fn copies_reference(
         local: place.local,
         projections: place.projections[..place.projections.len() - distance].to_vec(),
     };
-    place_type(types, function, &reference)
-        .is_some_and(|ty| matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. }))
+    shared_reference(types, function, &reference)
         && access(state, types, function, &reference, false, 0, line).is_ok()
+}
+// A place that holds a `&T`. A guard's sealed leaf is no place.
+fn shared_reference(types: &[Type], function: &Function, place: &Place) -> bool {
+    place_type(types, function, place)
+        .is_some_and(|ty| matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. }))
+}
+// The end of a path in parameter storage. `written` trailing projections of
+// `source` are the last ones of `place`; the walk appended them to a loan's
+// source. Among them, a dereference of a `&T` reads a shared reference stored
+// in parameter storage. The first one on the whole path is the cut; a source
+// that already has its cut took it from the loan it came through. Returns
+// whether the walk read such a reference, and the storage of the reference
+// at a cut named here.
+fn name_cut(
+    types: &[Type], function: &Function, place: &Place, source: &mut SourceBound, written: usize,
+) -> (bool, Option<SourceBound>) {
+    let mut read = false;
+    let mut storage = None;
+    if !matches!(source.origin.root, Root::Parameter(_)) {
+        return (read, storage);
+    }
+    let length = source.origin.projections.len();
+    for index in length - written..length {
+        if !matches!(source.origin.projections[index], Projection::Deref) {
+            continue;
+        }
+        let reference = Place {
+            local: place.local,
+            projections: place.projections[..place.projections.len() - (length - index)].to_vec(),
+        };
+        if !shared_reference(types, function, &reference) {
+            continue;
+        }
+        read = true;
+        if source.cut == 0 {
+            source.cut = index + 1;
+            storage = Some(SourceBound {
+                origin: Origin {
+                    root: source.origin.root.clone(),
+                    projections: source.origin.projections[..index].to_vec(),
+                },
+                partitions: source.partitions.clone(),
+                exact: true,
+                cut: 0,
+            });
+        }
+    }
+    (read, storage)
 }
 // One finished path of a walk joins the result with its source and links.
 fn finish_path(
@@ -1057,15 +1141,17 @@ fn finish_path(
     sources.push(source);
 }
 // Also returns the first shared loan that a shared borrow form stepped
-// without copying its reference. `stored` resolves the referent of a copied
-// shared reference (`resolve_copied_reference`).
+// without copying its reference. `borrow` is the line of a shared borrow
+// form. `stored` resolves the referent of a copied shared reference
+// (`resolve_copied_reference`). Both need `typed`.
 fn walk_origin(
-    state: &State, place: &Place, borrow: Option<(&[Type], &Function, usize)>, stored: bool,
+    state: &State, place: &Place, typed: Option<(&[Type], &Function)>, borrow: Option<usize>, stored: bool,
 ) -> (ResolvedOrigin, Option<Loan>) {
     let initial = SourceBound {
         partitions: Vec::new(),
         origin: holder_origin(place),
         exact: true,
+        cut: 0,
     };
     let mut pending = vec![(
         initial,
@@ -1077,6 +1163,7 @@ fn walk_origin(
     let mut sources = Vec::new();
     let mut parents = Vec::new();
     let mut absent = false;
+    let mut crossed = Vec::new();
     let mut uncopied: Option<Loan> = None;
     while let Some((source, visited, mut effects, mut copied)) = pending.pop() {
         let mut found = None;
@@ -1123,9 +1210,10 @@ fn walk_origin(
                 continue;
             }
             let mut visited = visited;
-            let copies = match borrow {
-                Some(borrow) => copies_reference(state, borrow, place, loan, length - index, &copied),
-                None => false,
+            let copies = match (typed, borrow) {
+                (Some((types, function)), Some(line)) =>
+                    copies_reference(state, (types, function, line), place, loan, length - index, &copied),
+                _ => false,
             };
             if copies {
                 // The copy carries the stored loan's parents and permissions
@@ -1179,7 +1267,22 @@ fn walk_origin(
         } else if found.is_some() {
             absent = true;
         } else {
-            finish_path(&mut sources, &mut parents, source, visited);
+            let mut source = source;
+            let mut path = visited;
+            if let Some((types, function)) = typed {
+                let (read, storage) = name_cut(types, function, place, &mut source, copied.written);
+                if read && (stored || borrow.is_some()) {
+                    // A copy, or a shared borrow that copies on its way, is
+                    // the reference stored there: an entry referent with no
+                    // parents and no permissions. The holders read before it
+                    // may end or be written, as with a local stored loan.
+                    path = Vec::new();
+                    effects = BTreeSet::new();
+                } else if let Some(storage) = storage {
+                    crossed.push((source.clone(), storage));
+                }
+            }
+            finish_path(&mut sources, &mut parents, source, path);
             permissions.push(effects);
         }
     }
@@ -1189,6 +1292,7 @@ fn walk_origin(
         sources,
         parents,
         absent,
+        crossed,
     }, uncopied)
 }
 fn origin(state: &State, place: &Place) -> (Vec<Origin>, Vec<Parent>) {
@@ -1504,6 +1608,7 @@ fn common_origin(loans: &[Loan], line: usize) -> Result<Option<ResolvedOrigin>, 
         sources,
         parents,
         absent: false,
+        crossed: Vec::new(),
     }))
 }
 fn validate_view(loans: &[Loan], line: usize) -> Result<(), Diagnostic> {
@@ -1611,9 +1716,9 @@ fn carried_provenance(
             source.projections.extend_from_slice(&path);
             source.projections.push(Projection::Deref);
             let resolved = if mutable {
-                resolve_origin(state, &source)
+                resolve_place(state, types, function, &source)
             } else {
-                resolve_copied_reference(state, &source)
+                resolve_copied_reference(state, types, function, &source)
             };
             if resolved.sources.is_empty() && !resolved.absent {
                 return Err(error(
@@ -1753,6 +1858,7 @@ fn mapped_call_provenance(
                         projections: Vec::new(),
                     },
                     exact: false,
+                    cut: 0,
                 }],
                 mutable: false,
                 parents: Vec::new(),
@@ -1917,25 +2023,36 @@ fn loan_active(state: &State, loan: &Loan) -> bool {
 // The footprint of a copied shared reference names no ended loan and
 // excuses nothing.
 fn conflicts(loan: &Loan, parents: &[Parent], sources: &[SourceBound], write: bool) -> bool {
-    if (write || loan.mutable) && overlaps_sources(&loan.sources, sources) {
+    sources.iter().any(|source| conflicts_at(loan, parents, source, source, write))
+}
+// `storage` is what the access touches for `source`: the source itself, or
+// the storage of a reference it was read through. The links of `source`
+// excuse both.
+fn conflicts_at(loan: &Loan, parents: &[Parent], source: &SourceBound, storage: &SourceBound, write: bool) -> bool {
+    if (write || loan.mutable) && overlaps_bound(storage, &loan.sources) {
         return true;
     }
     for parent in &loan.parents {
         if let Some(old) = &parent.retired {
-            if !(write || old.mutable) {
-                continue;
-            }
-            for source in sources {
-                if overlaps_bound(source, &old.sources)
-                    && !(old.instruction.is_some()
-                        && parents.iter().any(|p| p.same_loan(parent) && p.covers(source)))
-                {
-                    return true;
-                }
+            if (write || old.mutable) && overlaps_bound(storage, &old.sources)
+                && !(old.instruction.is_some()
+                    && parents.iter().any(|p| p.same_loan(parent) && p.covers(source)))
+            {
+                return true;
             }
         }
     }
     false
+}
+// The stored references that an access read on its way, for the sources that
+// no live link to `loan` excuses. A loan over the storage of such a reference
+// conflicts with the read as it would with a read of the referent before the
+// referent had a root of its own.
+fn crossed_conflicts(loan: &Loan, parents: &[Parent], crossed: &[(SourceBound, SourceBound)], write: bool) -> bool {
+    crossed.iter().any(|(source, storage)| {
+        !parents.iter().any(|p| p.live(&loan.holder) && p.covers(source))
+            && conflicts_at(loan, parents, source, storage, write)
+    })
 }
 fn loan_use(
     state: &State,
@@ -2043,10 +2160,14 @@ fn access(
         }
         prefix.projections.push(projection.clone());
     }
-    let resolved = resolve_origin(state, place);
+    let resolved = resolve_place(state, types, function, place);
+    let mut touched = resolved.sources.clone();
+    for (_, storage) in &resolved.crossed {
+        touched.push(storage.clone());
+    }
     state
         .effects
-        .check(&resolved.sources, &resolved.effects, write, line)
+        .check(&touched, &resolved.effects, write, line)
         .map_err(|mut problem| {
             problem.message = format!(
                 "{}: {}",
@@ -2130,7 +2251,9 @@ fn access(
         if open.is_empty() {
             continue;
         }
-        if conflicts(loan, &parents, &open, write) {
+        if conflicts(loan, &parents, &open, write)
+            || crossed_conflicts(loan, &parents, &resolved.crossed, write)
+        {
             return Err(error(
                 line,
                 "E_BORROW",
@@ -2144,7 +2267,7 @@ fn access(
         for parent in &parents {
             if parent.retired.is_some() { continue; }
             let storage = SourceBound {
-                origin: holder_origin(&parent.holder), partitions: Vec::new(), exact: true,
+                origin: holder_origin(&parent.holder), partitions: Vec::new(), exact: true, cut: 0,
             };
             if conflicts(loan, &parents, &[storage], write) {
                 return Err(error(
@@ -3531,20 +3654,29 @@ fn check_function_body(
             if !path.is_empty() {
                 projections.push(Projection::Deref);
             }
+            let holder = Place {
+                local: i,
+                projections: path,
+            };
+            // A `&T` in the parameter's own storage is named through its
+            // dereference, the first shared one on the path.
+            let cut = if !holder.projections.is_empty() && shared_reference(types, function, &holder) {
+                projections.len()
+            } else {
+                0
+            };
             let target = Origin {
                 root: Root::Parameter(i),
                 projections,
             };
             state.loans.push(Loan {
                 created: site_history(state.site),
-                holder: Place {
-                    local: i,
-                    projections: path,
-                },
+                holder,
                 sources: vec![SourceBound {
                     partitions: Vec::new(),
                     origin: target.clone(),
                     exact: true,
+                    cut,
                 }],
                 mutable,
                 parents: Vec::new(),
@@ -3756,6 +3888,7 @@ fn check_function_body(
                             projections: Vec::new(),
                         },
                         exact: true,
+                        cut: 0,
                     }],
                     mutable: false,
                     parents: Vec::new(),
@@ -3821,7 +3954,7 @@ fn check_function_body(
             } => {
                 access(&state, types, function, place, *mutable, 0, line)?;
                 let resolved = if *mutable {
-                    resolve_origin(&state, place)
+                    resolve_place(&state, types, function, place)
                 } else {
                     resolve_shared_borrow(&state, types, function, place, line)?
                 };
@@ -3845,7 +3978,7 @@ fn check_function_body(
             } => {
                 access(&state, types, function, place, *mutable, 0, line)?;
                 let mut resolved = if *mutable {
-                    resolve_origin(&state, place)
+                    resolve_place(&state, types, function, place)
                 } else {
                     resolve_shared_borrow(&state, types, function, place, line)?
                 };
@@ -4158,9 +4291,11 @@ fn check_function_body(
                                     projections: Vec::new(),
                                 },
                                 exact: false,
+                                cut: 0,
                             }],
                             parents: Vec::new(),
                             effects: BTreeSet::new(),
+                            crossed: Vec::new(),
                         }),
                         None | Some(ReturnSource::Leaves(_)) => None,
                     };
@@ -4196,6 +4331,7 @@ fn check_function_body(
                                         partitions: source.partitions.clone(),
                                         origin: source.origin.clone(),
                                         exact: false,
+                                        cut: source.cut,
                                     };
                                     if !bounds.contains(&bound) {
                                         bounds.push(bound);
@@ -4224,6 +4360,7 @@ fn check_function_body(
                                         partitions: Vec::new(),
                                         origin: target.clone(),
                                         exact: false,
+                                        cut: 0,
                                     }],
                                     mutable: false,
                                     parents: Vec::new(),
@@ -4359,7 +4496,7 @@ fn check_function_body(
                     separation::fresh_site(&state, instruction_index, line)?;
                     call_borrows(&mut state, types, function, args, line)?;
                     let place = Place { local: args[0], projections: vec![Projection::Deref] };
-                    let mut resolved = resolve_origin(&state, &place);
+                    let mut resolved = resolve_place(&state, types, function, &place);
                     let input = state.loans.get(&Place::local(args[0])).unwrap();
                     retire_parent(&mut resolved.parents, input, instruction_index);
                     for arg in args { consume(&mut state, types, function, *arg, line)?; }

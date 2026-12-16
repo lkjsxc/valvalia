@@ -3,6 +3,6 @@ struct H<'a> { r: &'a P, n: i64 }
 fn read<'a>(w: &mut H<'a>) -> i64 { let t = { let s = &mut *w; s.n = 1; s.r }; w.n = 5; t.a + w.n - 5 }
 pub fn probe() -> i64 { let p = P { a: 42, b: 7 }; let mut h = H { r: &p, n: 0 }; read(&mut h) }
 pub fn main(world: World) { let _ = probe(); }
-// expect: reject E_BORROW
-// diagnostic: 3:80: E_BORROW w.*.n conflicts with shared borrow held by t (created at 3:73)
-// origin_parameter_copy through a reborrow that ends. In parameter storage the copy keeps its link to the reborrow, whose footprint then refuses the write. The interpreter runs this program to 42: the checker is stricter here.
+// expect: value 42
+// entry: probe
+// origin_parameter_copy through a reborrow that ends. The copy is the reference stored in parameter storage: it keeps no link to the reborrow, whose end and the later write leave it alone.
