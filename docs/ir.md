@@ -783,7 +783,10 @@ of a parameter, a `&[T]` among them: the referent of an exclusive reference, a
 guard's payload and a cell stay inside it. The root names where a referent came from
 and separates nothing else. Two stored references overlap exactly where their
 paths did before, and guards of one cell reached through both exclude each
-other by the borrow word.
+other by the borrow word. [A Lean model](../formal/referent-cut/README.md)
+proves from the three facts that an access this test admits touches no cell a
+live exclusive loan covers. It also assumes that exclusive storage is a tree,
+which prefix overlap already relied on, and it does not model links or calls.
 See the `origin_` [ancestry cases](../tests/conformance/loan_ancestry/);
 `tools/origin-rule-test.sh` checks their exact diagnostics.
 Provenance tracks each reference leaf, its possible source bounds and its storage
