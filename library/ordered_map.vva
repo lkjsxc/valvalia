@@ -371,8 +371,7 @@ impl<'a, IR, V> crate::iter::Iterator for Iter<'a, IR, V> {
         }
         let index = self.next;
         self.next = self.map.successor(index);
-        let map = self.map;
-        match &map.nodes[index].entry {
+        match &self.map.nodes[index].entry {
             Option::Some(entry) => Option::Some((&entry.key, &entry.value)),
             Option::None => unreachable!(),
         }

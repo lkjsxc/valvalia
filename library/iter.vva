@@ -31,8 +31,7 @@ impl<'a, T> Iterator for Iter<'a, T> {
         }
         let index = self.index;
         self.index = index + 1;
-        let items = self.items;
-        Some(&items[index])
+        Some(&self.items[index])
     }
 }
 
