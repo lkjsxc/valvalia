@@ -1,0 +1,8 @@
+struct P { a: i64, b: i64 }
+struct H<'a> { r: &'a P, n: i64 }
+fn f<'a>(w: &mut H<'a>) -> i64 { let t = w.r; let e = &mut *w; e.n = 1; t.a }
+pub fn probe() -> i64 { let p = P { a: 42, b: 7 }; let mut h = H { r: &p, n: 0 }; f(&mut h) }
+pub fn main(world: World) { let _ = probe(); }
+// expect: reject E_BORROW
+// diagnostic: 3:55: E_BORROW w.* conflicts with shared borrow held by t (created at 3:42)
+// The parameter is reborrowed exclusively and written while a copy of its stored reference lives. The referent is named inside the parameter, so the reborrow is refused. The interpreter runs this program to 42: the checker is stricter here.
