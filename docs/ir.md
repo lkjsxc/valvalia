@@ -790,7 +790,10 @@ unless the accessing reference descends from that loan. It also assumes that
 exclusive storage is a tree, which prefix overlap already relied on. That a
 proven link names a loan the reference descends from is proved for the loans
 borrows record, the ends of holders leave and joins and accepted backedges
-keep. At a join, a holder with no loan on a path holds no reference there. An
+keep. A holder with a loan on one path into a join only keeps that loan after
+it and holds no reference on the other path; the model lists such a loan with
+no reference, and the descent it proves between two references a run holds is
+one on the path the run took. An
 access through a holder that a join left several sources is covered: the walk
 joins the links of its paths, and a link proven for the end of the path the
 reference came by is a descent. A borrow through such a holder, exclusive or

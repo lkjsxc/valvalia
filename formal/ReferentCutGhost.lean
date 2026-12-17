@@ -30,10 +30,15 @@ cell; the walk and the test read them all.
 
 The history moves with the program, not with the checker. `borrowedHistory`
 is what a borrow through a holder adds and `endedHistory` what the end of a
-holder renames; neither reads a link. `Recorded` are the loan states the
-kernel reaches by those two steps from the loans of the parameters.
-`joinedHistory` is the history on one path into a join: a holder that holds
-no reference on that path has no loan there to descend from.
+holder renames; neither reads a link. `joinedHistory` is the history on one
+path into a join: a holder that holds no reference on that path has no loan
+there to descend from.
+
+A `Ledger` lists the references a run holds, each with its loan, and the
+loans that hold no reference, which a join leaves a holder that had a loan
+on the other path only. `Recorded` are the loan states the kernel reaches
+from the loans of the parameters by a borrow, the end of a loan and a join
+of two paths.
 -/
 
 namespace Vva.ReferentCut
@@ -239,28 +244,11 @@ structure Held where
 def Held.loan (g : Held) : Loan := g.holder.loan g.mutable
 
 /-- `let dst = &mut h.* ++ rest`, or the shared form, through a holder with
-    one source: the new holder, with the loan the kernel records and the cell
-    the place names. A shared borrow through a shared holder copies its
-    reference. `Holder.reborrow` is the same step through a holder with any
-    number of sources. -/
-def Held.borrow (h : Held) (rest : Path) (dst : Nat) (mutable : Bool) (cell : Cell) : Held :=
-  { holder :=
-      { id := dst
-        source :=
-          (nameCut { h.holder.source with path := h.holder.source.path ++ rest }
-            rest.length).source
-        links :=
-          (borrowLoan h.holder.id [h.holder.source] h.holder.links h.mutable rest dst
-            mutable).parents
-        cell := cell }
-    mutable := mutable }
-
-/-- `let dst = &mut h.* ++ rest`, or the shared form, through a holder with
     any number of sources: the new holder, with the loan the kernel records,
     the cell the place names, and the end of the path the reference in `h`
     came by. `exclusive` is the kind of the loan of `h` and `mutable` the
-    kind of the borrow. For a holder with one source it is the holder of
-    `Held.borrow` (`borrow_reborrow`). -/
+    kind of the borrow. A shared borrow through a shared holder copies its
+    reference. -/
 def Holder.reborrow (h : Holder) (exclusive : Bool) (rest : Path) (dst : Nat) (mutable : Bool)
     (cell : Cell) : Holder :=
   { id := dst
@@ -268,6 +256,11 @@ def Holder.reborrow (h : Holder) (exclusive : Bool) (rest : Path) (dst : Nat) (m
     links := (borrowLoan h.id h.sources h.links exclusive rest dst mutable).parents
     cell := cell
     sources := (borrowLoan h.id h.sources h.links exclusive rest dst mutable).sources }
+
+/-- That borrow through a held reference: the kind of its loan is the kind
+    of the holder. -/
+def Held.borrow (h : Held) (rest : Path) (dst : Nat) (mutable : Bool) (cell : Cell) : Held :=
+  { holder := h.holder.reborrow h.mutable rest dst mutable cell, mutable := mutable }
 
 /-- A holder that outlives the loan `old`, with the links `remove_place`
     leaves it. -/
@@ -305,30 +298,104 @@ def endedHistory (anc : Ancestry) (ended : Nat) (old : RetiredLoan) : Ancestry :
 def joinedHistory (anc : Ancestry) (vacant : Nat → Prop) : Ancestry :=
   fun child holder retired => anc child holder retired ∨ (retired = none ∧ vacant holder)
 
-/-- The loans the checker holds, and the history beside them. -/
+/-- A reference the run brought to a join, with the loan `merge` leaves
+    its holder: the sources, the links and the kind of that loan. -/
+def Held.joined (g : Held) (merged : Option Loan) : Held :=
+  match merged with
+  | some loan => { holder := g.holder.joined loan, mutable := loan.mutable }
+  | none => g
+
+/-- The loans the checker holds, and the history beside them.
+
+    `held` are the references the run holds, each with its loan. `vacant`
+    are the loans of holders that hold no reference: a holder that had a
+    loan only on the other path into a join keeps that loan after it, and
+    on the path the run took it holds nothing.
+
+    `anc` is the history the links are read by. A join widens it as
+    `vacuous_parents` reads a link (`joinedHistory`). `path` is the history
+    of the path the run took, which a borrow and an end move and a join
+    leaves alone. -/
 structure Ledger where
   held : List Held
   anc : Ancestry
+  vacant : List Loan := []
+  path : Ancestry := anc
+
+/-- Every loan the checker holds. -/
+def Ledger.loans (l : Ledger) : List Loan := l.held.map Held.loan ++ l.vacant
+
+/-- The holders with a loan (`active_a` and `active_b` in `merge`; every
+    loan of the fragment is active). -/
+def Ledger.active (l : Ledger) : List Nat := l.loans.map (fun loan => loan.holder)
+
+/-- The loan the checker holds for a holder, if it holds one. -/
+def Ledger.loanOf (l : Ledger) (holder : Nat) : Option Loan :=
+  l.loans.find? (fun loan => decide (loan.holder = holder))
 
 /-- The ledger after `Op::Borrow`. -/
 def Ledger.borrow (l : Ledger) (h : Held) (rest : Path) (dst : Nat) (mutable : Bool)
     (cell : Cell) : Ledger :=
-  { held := h.borrow rest dst mutable cell :: l.held
-    anc := borrowedHistory l.anc dst h.holder.id }
+  { l with
+    held := h.borrow rest dst mutable cell :: l.held
+    anc := borrowedHistory l.anc dst h.holder.id
+    path := borrowedHistory l.path dst h.holder.id }
 
-/-- The ledger after the holder `k` ended at `instruction`. -/
-def Ledger.finish (l : Ledger) (k : Held) (instruction : Nat) : Ledger :=
+/-- The ledger after the loan `old` ended at `instruction`
+    (`Loans::remove_place`), whether its holder held a reference or not.
+    Every other loan outlives it. -/
+def Ledger.finish (l : Ledger) (old : Loan) (instruction : Nat) : Ledger :=
   { held :=
-      (l.held.filter (fun g => decide (g.holder.id ≠ k.holder.id))).map
-        (Held.outlive k.loan instruction)
-    anc := endedHistory l.anc k.holder.id (k.loan.record instruction) }
+      (l.held.filter (fun g => decide (g.holder.id ≠ old.holder))).map
+        (Held.outlive old instruction)
+    vacant :=
+      (l.vacant.filter (fun v => decide (v.holder ≠ old.holder))).map (endChild old instruction)
+    anc := endedHistory l.anc old.holder (old.record instruction)
+    path := endedHistory l.path old.holder (old.record instruction) }
+
+/-- The ledger after `merge` for a run that came by the path whose state
+    `merge` keeps. `a` is that state and `b` the other. The run holds the
+    references it held, each with the loan `merge` leaves its holder. A
+    loan of `b` whose holder has no loan in `a` is pushed again; the run
+    holds no reference for it, so it is listed as vacant. The history of
+    the path is unchanged. -/
+def Ledger.joinLeft (a b : Ledger) : Ledger :=
+  { held :=
+      a.held.map (fun g =>
+        g.joined (mergeLoan (some g.loan) (b.loanOf g.holder.id) a.active b.active))
+    vacant :=
+      a.vacant.filterMap (fun v => mergeLoan (some v) (b.loanOf v.holder) a.active b.active) ++
+        (b.loans.filter (fun r => (a.loanOf r.holder).isNone)).filterMap
+          (fun r => mergeLoan none (some r) a.active b.active)
+    anc := joinedHistory a.anc (fun k => k ∉ a.active ∧ k ∈ b.active)
+    path := a.path }
+
+/-- The same join for a run that came by the other path, `b`. It holds the
+    references of `b`. A loan of `a` whose holder holds no reference in `b`
+    is vacant after the join, and so is a vacant loan of `b` that `a` has no
+    loan for. -/
+def Ledger.joinRight (a b : Ledger) : Ledger :=
+  { held :=
+      b.held.map (fun g =>
+        g.joined (mergeLoan (a.loanOf g.holder.id) (some g.loan) a.active b.active))
+    vacant :=
+      (a.loans.filter (fun l => !b.held.any (fun g => decide (g.holder.id = l.holder)))).filterMap
+          (fun l => mergeLoan (some l) (b.loanOf l.holder) a.active b.active) ++
+        (b.vacant.filter (fun v => (a.loanOf v.holder).isNone)).filterMap
+          (fun v => mergeLoan none (some v) a.active b.active)
+    anc := joinedHistory b.anc (fun k => k ∉ b.active ∧ k ∈ a.active)
+    path := b.path }
 
 /-- The loan states of the fragment. At entry each parameter holds a loan
     with one source and no links, and its reference descends from that loan
     alone. A borrow goes through a held reference into a destination that
     holds no loan (`put` refuses a destination that may own a value). A
-    shared borrow through a shared holder copies its reference. A held
-    reference may end. No step is a join, so every loan keeps one source. -/
+    shared borrow through a shared holder copies its reference. A loan may
+    end. Two paths may meet: `merge` joins their loans, and the run goes on
+    with the references of the path it came by. A holder that is vacant
+    after a join holds no reference, so no borrow goes through it; it may
+    end, and it is no destination before it has (`merge` leaves a local
+    live only where both paths did, and possibly live where either did). -/
 inductive Recorded (w : World) (m : Mem) : Ledger → Prop
   | entry (held : List Held) :
       (∀ g ∈ held, g.holder.links = [] ∧ Names w m g.holder ∧ WellCut g.holder.source ∧
@@ -337,11 +404,15 @@ inductive Recorded (w : World) (m : Mem) : Ledger → Prop
         { held := held, anc := fun child holder retired => child = holder ∧ retired = none }
   | borrow {l : Ledger} (h : Held) (rest : Path) (dst : Nat) (mutable : Bool) (cell : Cell) :
       Recorded w m l → h ∈ l.held →
-      (∀ g ∈ l.held, g.holder.id ≠ dst) →
+      dst ∉ l.active →
       den w m h.holder.source.root (h.holder.source.path ++ rest) = some cell →
       Recorded w m (l.borrow h rest dst mutable cell)
-  | finish {l : Ledger} (k : Held) (instruction : Nat) :
-      Recorded w m l → k ∈ l.held →
-      Recorded w m (l.finish k instruction)
+  | finish {l : Ledger} (old : Loan) (instruction : Nat) :
+      Recorded w m l → old ∈ l.loans →
+      Recorded w m (l.finish old instruction)
+  | joinLeft {a b : Ledger} :
+      Recorded w m a → Recorded w m b → Recorded w m (a.joinLeft b)
+  | joinRight {a b : Ledger} :
+      Recorded w m a → Recorded w m b → Recorded w m (a.joinRight b)
 
 end Vva.ReferentCut

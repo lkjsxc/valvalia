@@ -19,10 +19,11 @@ where a shared borrow copies the reference in a shared holder, and what
 `Loans::remove_place` leaves of the loans that outlive an ended one
 (`retire_parent`, `drop_parent`, `overlaps_sources`).
 
-So is what a join of two paths makes of the loans of one holder: `merge`
-with `vacuous_parents`, `join_parents`, `join_parent`, `split_proven`,
-`exclusive_bounds` and `normalize_sources`, and the equality of loans that
-`validate_merge` asks at a backedge (`same_set`).
+So is what a join of two paths makes of the loans: `merge` with
+`vacuous_parents`, `join_parents`, `join_parent`, `split_proven`,
+`exclusive_bounds` and `normalize_sources`, for one holder and for every
+loan of the two states, and the equality of loans that `validate_merge`
+asks at a backedge (`same_set`).
 
 The fragment: parameter roots, `Field` and `Deref` projections, exact sources
 and no partitions. The loan of a holder has any number of sources, for
@@ -402,9 +403,12 @@ def resolvePlace (holder : Nat) (sources : List SourceBound) (links : List Paren
   let walked := walkPaths (fun source => steppedLinks holder source links) false rest sources
   { walked with sources := normalizeSources walked.sources }
 
-/-- The loan a copy of a stored `&T`, or a shared borrow form through it,
-    records (`resolve_copied_reference`, `resolve_shared_borrow`): the same
-    source and no links. -/
+/-- The source a copy of a stored `&T` takes (`resolve_copied_reference`),
+    and a shared borrow form through it (`resolve_shared_borrow`): the name
+    of the referent, as `name_cut` gives it. That the copy keeps no links is
+    decided in the branch of `walk_origin` for a stored copy, which is
+    outside the model; the links a shared borrow form keeps are in
+    `walkPaths`. -/
 def copiedSource (holder : SourceBound) (rest : Path) : SourceBound :=
   (nameCut { holder with path := holder.path ++ rest } rest.length).source
 
@@ -478,6 +482,23 @@ def mergeLoan (left right : Option Loan) (activeLeft activeRight : List Nat) : O
   | none, some r =>
       some (pruneCovered { r with sources := normalizeSources (r.sources ++ r.sources) })
   | none, none => none
+
+/-- The loop of `merge` over the loans of the other path: the loans the kept
+    state holds after it. `left` are the loans of the kept state and `right`
+    those of the other. A loan of the kept state is joined with the other
+    path's loan of its holder, or stays where that path has none; a loan of
+    the other path whose holder has none in the kept state is pushed again.
+    The kernel keeps the loans in a map by holder; this lists those of the
+    kept state first. -/
+def mergeLoans (left right : List Loan) : List Loan :=
+  left.filterMap (fun l =>
+      mergeLoan (some l) (right.find? (fun r => decide (r.holder = l.holder)))
+        (left.map (fun loan => loan.holder)) (right.map (fun loan => loan.holder))) ++
+    (right.filter
+        (fun r => (left.find? (fun l => decide (l.holder = r.holder))).isNone)).filterMap
+      (fun r =>
+        mergeLoan none (some r) (left.map (fun loan => loan.holder))
+          (right.map (fun loan => loan.holder)))
 
 /-- `same_set`. -/
 def sameSet {α : Type} [DecidableEq α] (a b : List α) : Bool :=

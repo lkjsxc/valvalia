@@ -33,9 +33,8 @@ the reference points to.
 - `reborrow_linkSound`: a borrow through such a holder records a loan with
   the invariant, in every form: exclusive, shared through an exclusive
   holder, and shared through a shared holder, which copies the reference.
-  `reborrow_from` says where the links of that loan come from, and
-  `borrow_reborrow` that the borrow of `Recorded` is this one for a holder
-  with one source.
+  `reborrow_from` says where the links of that loan come from. This is
+  the borrow step of `Recorded`.
 - `backedge_sound`, `backedge_sources`: the loan of a loop entry that
   `validate_merge` finds equal to the loan a backedge brings has the
   invariant the backedge's loan has, and the same sources.
@@ -826,16 +825,6 @@ theorem borrowLoan_sources (holder : Nat) (sources : List SourceBound) (links : 
   cases mutable with
   | true => rfl
   | false => exact resolveSharedBorrow_sources holder sources links exclusive rest
-
-/-- For a holder with one source the new holder is the one `Recorded`
-    lists after a borrow, in every form. -/
-theorem borrow_reborrow (h : Held) (single : h.holder.sources = [h.holder.source]) (rest : Path)
-    (dst : Nat) (mutable : Bool) (cell : Cell) :
-    h.borrow rest dst mutable cell =
-      { holder := h.holder.reborrow h.mutable rest dst mutable cell, mutable := mutable } := by
-  unfold Holder.reborrow
-  rw [single]
-  cases mutable <;> rfl
 
 /-- Its loan has the end of the path the reference came by, and every
     source of it has its cut. -/
