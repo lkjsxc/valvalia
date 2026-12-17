@@ -29,7 +29,7 @@ cp "$here/fixtures/array-first-if.vvair" .
 gzip -dc "$here/../seed/velvalia.gz" >velvalia
 chmod 700 velvalia
 sha256sum -c <<'PIN'
-577394606fc9cbf2766b54e943fb42c6838f6f58654cb77d6c55da4776d57fef  velvalia
+4d83237f3b1ebfe6ee6e8814d427609607aa90c3d4c8d1f1fcba2e9b60abcdd1  velvalia
 f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838  direct.vvair
 eb11257a760047b1e1412d217c4c05b3b33029ee1af3e575b63ac03f6f90b417  direct-inferred.vvair
 91ab2a337d84cfc979f42e3c7e83ff2aaef88c15d3d6c9ad2f320b246246ad83  direct-inferred-if.vvair

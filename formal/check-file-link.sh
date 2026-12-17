@@ -33,7 +33,7 @@ cp "$root/tests/conformance/cells/ir_callable_cell.vvair" harness/callable.vvair
 cp "$root/tests/fixtures/dyn_trait/ir/dispatch.vvair" harness/dyn.vvair
 mv harness/main.vva original
 sha256sum -c <<'PIN'
-577394606fc9cbf2766b54e943fb42c6838f6f58654cb77d6c55da4776d57fef  velvalia
+4d83237f3b1ebfe6ee6e8814d427609607aa90c3d4c8d1f1fcba2e9b60abcdd1  velvalia
 698c970221418c36ec1ceb1261462ceefa169b86664f982ea515f123e380fc59  original
 f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838  harness/direct.vvair
 PIN
