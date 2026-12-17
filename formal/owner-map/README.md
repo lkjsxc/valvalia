@@ -14,7 +14,7 @@ after the whole-program cleanup control. It appends the unit recorder from
 [the File measurement](../file-link/capture.vva), up to `capture_split`,
 and [the Owner recorder](capture.vva). The original checks still run.
 The native and interpreted captures must agree byte for byte.
-[QuoteIR](../QuoteIR.lean) quotes all 472 LF-terminated rows. The proof
+[QuoteIR](../QuoteIR.lean) quotes all 529 LF-terminated rows. The proof
 build uses only the listed modules and Lean's bundled `Init`, with the
 source policy, dependency check, kernel sweep and named axiom audit.
 [The File measurement](../file-link/README.md) and its runner are unchanged.
@@ -43,7 +43,7 @@ present: each passes, with raw rows empty, empty and `stdout_write`.
 exactly one problem, recorded as
 `refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced`.
 
-## Four more production refusals
+## Five more production refusals
 
 A second provider, `plain`, publishes the same nine types with no function
 and no destructor. Its public table has only type rows. Each case below
@@ -57,13 +57,16 @@ type map of the accepted admission.
 | `untranslated` | provider without the function pair | accepted app | import omits a referenced type or function |
 | `added` | `plain` | app with three local bodies and `destructor 8 1` | imported destructor was omitted, replaced or newly introduced |
 | `conflicting` | provider with the accepted map, then `plain` | accepted app | imported type has conflicting destructor claims |
+| `plain-first` | `plain`, then provider with the accepted map | accepted app | imported type has conflicting destructor claims |
 
-Three controls run in the recorder and leave no row. With all bodies
-present, the app without a registration passes as a whole program and all
-three raw rows are empty. `plain` passes `check_unit` on its own. Beside
-`plain` alone, `check_unit` admits the app with three local bodies and no
-registration, so the `added` candidate differs from an admitted twin in one
-registration. The runner compares the labels and results with the
+Three controls run in the recorder. With all bodies present, the app
+without a registration passes as a whole program and all its raw rows are
+empty; the recorder counts them and writes `control absent rows 3 empty 3`.
+`plain` passes `check_unit` on its own, and its unit rows are recorded.
+Beside `plain` alone, `check_unit` admits the app with three local bodies
+and no registration, written as `control bare admitted`, so the `added`
+candidate differs from an admitted twin in one registration. Both receipts
+come last, before the footer, so that earlier offsets are unchanged. The runner compares the labels and results with the
 expected text before any proof reads the capture.
 
 ## The admitted counterpart of the conflict
@@ -115,7 +118,7 @@ the obligation above, so order selects only the reported reason.
 `preserved_iff` shows that `Preserved` is a valid total map with an
 admitting `verdict`.
 
-`refusals_read` recovers all five refused cases from the rows: label,
+`refusals_read` recovers all six refused cases from the rows: label,
 imports, candidate and reason. An import row names a unit row of the
 capture and takes that unit's public table. The reason comes from the
 exact problem text. `refused` proves that `verdict` on the parsed inputs
@@ -164,9 +167,10 @@ charge comes from the imported contract (`open_charge`).
 - Quotation, hashing and the selected Lean kernel with `propext` and
   `Quot.sound`.
 - `Preserved` and `verdict` are authored models of the destructor loop
-  in `unit_bindings`. They agree with production at seven measured
-  points: two admissions and five refusals. The three recorder controls
-  are checked by execution only.
+  in `unit_bindings`. They agree with production at eight measured
+  points with two admissions and six refusals. The three recorder controls
+  are checked by execution; two leave receipts that the runner and
+  `measured` pin, but no theorem reads them.
 - `verdict` orders only its three reasons. Production interleaves type,
   seal and signature checks. None reports a problem before the measured
   one.
@@ -176,8 +180,8 @@ charge comes from the imported contract (`open_charge`).
   type lookups too. The `untranslated` case keeps the accepted type map
   and has no function pair, so by the source only the destructor lookup
   can fail. The capture does not separate these sites.
-- The conflict was measured with the provider first. The other order is a
-  model result.
+- The recorder checks both orders of the conflict on the same app. It
+  records the plain-first case after the diamond to preserve earlier offsets.
 - `Preserved` needs a total map. `verdict` does not.
 - The readers use the section offsets of this capture, and the reason
   reader the three exact problem texts.

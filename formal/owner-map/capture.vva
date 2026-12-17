@@ -1,6 +1,8 @@
 // Appended to a private copy of the authority-ceiling harness.
 // With bodies in place both registrations are legal and have the same rows.
-fn check_local_pair(mut program: ir::Program) {
+// Returns the number of raw rows of the twin without a registration, and
+// how many of them are empty.
+fn check_local_pair(mut program: ir::Program) -> (usize, usize) {
     for slot in 0usize..2usize {
         program.destructors[0].1 = slot;
         let closed = check::check_all(program.clone()).unwrap();
@@ -11,7 +13,9 @@ fn check_local_pair(mut program: ir::Program) {
     // Without a registration the program is still legal, and no row remains.
     program.destructors.clear();
     let closed = check::check_all(program).unwrap();
-    assert!(check::authority_summaries(&closed).iter().all(|row| row.is_empty()));
+    let raw = check::authority_summaries(&closed);
+    assert!(raw.iter().all(|row| row.is_empty()));
+    (raw.len(), raw.iter().filter(|row| row.is_empty()).count())
 }
 
 fn swapped(interface: &Interface) -> Import {
@@ -75,7 +79,7 @@ fn capture_owner(out: &mut Stdout) {
     app.functions[1].locals[0].ty = 7usize;
     app.functions.push(whole.functions[1].clone());
     app.functions[2].locals[0].ty = 8usize;
-    check_local_pair(app.clone());
+    let (raw_rows, raw_empty) = check_local_pair(app.clone());
     let bodies = app.clone();
 
     app.functions[1] = interface.program().functions[0].clone();
@@ -138,13 +142,23 @@ fn capture_owner(out: &mut Stdout) {
     // Both imports reach the accepted app. Each was admitted alone above,
     // beside the registration it claims.
     let [map] = maps;
-    refused(out, "conflicting", intended, &[map, swapped(&claim)]);
+    let conflict = [map, swapped(&claim)];
+    refused(out, "conflicting", intended.clone(), &conflict);
 
     let shown = accepted.interface();
     let reexport = shown.authenticate(&producer, &key, "app", &claimed,
         shown.dependencies(), &shown.seal(&producer, &key)).unwrap();
     assert!(reexport.encode() == shown.encode());
     capture_diamond(out, &whole, &interface, &reexport);
+
+    // A first claim of absence must survive until the provider is read.
+    let [present, absent] = conflict;
+    refused(out, "plain-first", intended, &[absent, present]);
+
+    // Receipts for the controls above that leave no other row, written last
+    // so that every earlier row keeps its offset.
+    out.write(format!("control absent rows {raw_rows} empty {raw_empty}\n").as_bytes());
+    out.write(b"control bare admitted\n");
 }
 
 // The admitted counterpart of the conflict. A client imports the provider

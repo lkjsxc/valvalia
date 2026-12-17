@@ -75,14 +75,15 @@ structure Case where
   reason : Refusal
   deriving DecidableEq
 
-/-- The stand-in, then four refusals that each change one input of the
-accepted admission or of the admitted twin of `whole`. -/
+/-- The stand-in, three single changes and a conflict in both import orders. -/
 def cases : List Case :=
   [⟨"", [(provider, exposed, imports)], client 0, .changed⟩,
    ⟨"omitted", [(provider, exposed, imports)], {client 1 with destructors := []}, .changed⟩,
    ⟨"untranslated", [(provider, exposed, selective)], client 1, .untranslated⟩,
    ⟨"added", [(plain, bare, selective)], whole, .changed⟩,
    ⟨"conflicting", [(provider, exposed, imports), (plain, bare, selective)], client 1,
+    .conflicting⟩,
+   ⟨"plain-first", [(plain, bare, selective), (provider, exposed, imports)], client 1,
     .conflicting⟩]
 
 -- A client of both the provider and the app's re-export. Both claims
@@ -144,15 +145,16 @@ def capture :=
   ((cases.drop 1).take 2).flatMap recorded ++
   [unitRow plain "e2722a6674134f672b8361038d0d8466d93a4cc4a141e4cda8e17a2d8ef13712"] ++
   pairs "type" (identityPairs 9) ++ ir bare ++ ["velvalia-ir 1"] ++ bare.types ++
-  (cases.drop 3).flatMap recorded ++ importRows "diamond" diamond.imports ++
+  ((cases.drop 3).take 2).flatMap recorded ++ importRows "diamond" diamond.imports ++
   ["admitted", unitRow consumer "4d09661ba23dba7ba5bfcc6c42a8e0cede262c5bc375e543e833a7b85d24c09d",
    "depends " ++ app.principal ++ " " ++ app.identity,
    "depends " ++ provider.principal ++ " " ++ provider.identity] ++
   pairs "type" projectClient.types ++
   [binding "local 0 true true" drop drop.row, binding "local 1 false true" finish writes,
    binding "public 0 true" finish finish.row, binding "public 1 false" drop drop.row] ++
-  ir joined ++ ir offered ++
-  ["ok authority ceiling IR and units: text/binary refusals, honest twins, authenticated imports and exact fact/verdict parity"]
+  ir joined ++ ir offered ++ (cases.drop 5).flatMap recorded ++
+  ["control absent rows 3 empty 3", "control bare admitted",
+   "ok authority ceiling IR and units: text/binary refusals, honest twins, authenticated imports and exact fact/verdict parity"]
 
 set_option maxRecDepth 8192
 
@@ -359,7 +361,8 @@ def readCases (rows : List String) : Option (List Case) := do
   guard (shared.all (tagged "type"))
   let known := [(p, s.interface), (q, ⟨shared, [], []⟩)]
   let reason ← readReason (← rows[164]?)
-  let rest ← [part 165 44, part 209 44, part 284 48, part 332 55].mapM (readCase known)
+  let rest ← [part 165 44, part 209 44, part 284 48, part 332 55, part 471 55].mapM
+    (readCase known)
   return ⟨"", [(p, s.interface, s.transfer)], s.refused, reason⟩ :: rest
 
 theorem refusals_read : readCases Capture.rows = some cases := by decide +kernel

@@ -52,7 +52,7 @@ set -- main.vva --source-dir "$out/harness" --library-dir "$root/library" --gran
 cmp capture interpreted
 sha256sum capture
 # Exact production results in order, before any proof reads the capture.
-grep -E '^(candidate|refused|admitted)' capture >results
+grep -E '^(candidate|refused|admitted|control)' capture >results
 cmp results - <<'EOF' || refuse 'unexpected production results'
 candidate
 refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced
@@ -66,6 +66,10 @@ candidate conflicting
 refused E_UNIT 0/1:1 imported type has conflicting destructor claims
 candidate diamond
 admitted
+candidate plain-first
+refused E_UNIT 0/1:1 imported type has conflicting destructor claims
+control absent rows 3 empty 3
+control bare admitted
 EOF
 "$LEAN" -j1 -DwarningAsError=true --run "$here/QuoteIR.lean" capture src/OwnerMapInput.lean \
     Init Vva.UnitEffects.OwnerMap.Capture
