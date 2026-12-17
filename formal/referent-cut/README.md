@@ -56,33 +56,39 @@ kernel excuses an access, and a proof from those facts.
   both and ends the loans of the local. `merge` leaves a local live where
   both paths did and possibly live where either did. The kernel keeps a
   bit for each local (`Facts`); the model lists the holders whose bit is
-  set.
+  set;
+- the root index `access` selects its loans by: what `Loans::push` lists
+  for one loan through `index_sources` (`Loan.footprints`), what
+  `for_target` finds of it (`Loan.indexed`), and the candidates `access`
+  takes for the roots of the place (`source_origins`, `Loan.candidate`).
 
-The runner pins the text of those 49 functions and of 14 blocks: five
+The runner pins the text of those 54 functions and of 15 blocks: five
 inside `walk_origin` (a step through a holder, the end of a path, the
 pending paths with the order the walk takes them in, what the walk
 returns, and the search for the holder a path steps through, down to the
-test that sends only a stored copy past the step), the conflict test of
-`access`, in `check_function_body` the empty sets of live locals the
-state starts with, the loan a parameter holds at entry, its two bits and
-`Op::Borrow` with the two tests it runs, the loop of `merge` over the
-loans of the other path, the test and the two bits of `put`, what
-`forget` clears, and `impl PartialEq for Loan`. Eight of the functions
-are the methods of `Facts` that the liveness lines call, in
-`src/facts.vva`. It greps seven lines the model relies on, each inside its
-function, the comparison of two map values in `library/ordered_map.vva`,
-the map by holder that `Loans` keeps, and the line that makes `Origin` a
-name of `Storage`. `overlaps` is pinned with the method it calls, taken inside
-`impl Storage`: the root comparison is there, and `path_overlaps` alone
-lacks it. `resolve_place` and `resolve_shared_borrow` are
-pinned for the flags they walk with: no borrow line for an access and an
-exclusive borrow, a borrow line for a shared borrow form, and neither is
-the walk of a stored copy. `shared_reference` is pinned as the kind a
-dereference carries. `widen_exact`, `loan_active` and `disjoint_partitions`
-are pinned because the model reads them as doing nothing in the fragment:
-every source is exact, no holder is a `VariantField`, and no source has
-partitions. A kernel change there fails the runner until the model is
-transcribed again.
+test that sends only a stored copy past the step), the candidates and the
+conflict test of `access`, in `check_function_body` the empty sets of live
+locals the state starts with, the loan a parameter holds at entry, its two
+bits and `Op::Borrow` with the two tests it runs, the loop of `merge` over
+the loans of the other path, the test and the two bits of `put`, what
+`forget` clears, and `impl PartialEq for Loan`. Eight of the functions are
+the methods of `Facts` that the liveness lines call, in `src/facts.vva`.
+It greps eight lines the model relies on, each inside its function, the
+comparison of two map values in `library/ordered_map.vva`, the map by
+holder that `Loans` keeps and the two maps by root of its index, and the
+line that makes `Origin` a name of `Storage`. `get_or_default` and
+`dedup_adjacent` are pinned as the calls through which `index_sources` and
+`source_origins` do what the model reads. `overlaps` is pinned with the
+method it calls, taken inside `impl Storage`: the root comparison is
+there, and `path_overlaps` alone lacks it. `resolve_place` and
+`resolve_shared_borrow` are pinned for the flags they walk with: no borrow
+line for an access and an exclusive borrow, a borrow line for a shared
+borrow form, and neither is the walk of a stored copy. `shared_reference`
+is pinned as the kind a dereference carries. `widen_exact`, `loan_active`
+and `disjoint_partitions` are pinned because the model reads them as doing
+nothing in the fragment: every source is exact, no holder is a
+`VariantField`, and no source has partitions. A kernel change there fails
+the runner until the model is transcribed again.
 
 The runner also reads the names. Every kernel function that the model or
 this README names in backticks must be on a list in the runner: pinned
@@ -444,6 +450,60 @@ would excuse the ends of the others.
 Outside these steps the invariant stays a hypothesis; "What the model does
 not cover" says which steps those are.
 
+## The loans `access` tests
+
+The access theorems ask that the test admits the access against a loan.
+The kernel does not run the test against every loan. `Loans::push` lists
+the holder of each loan it records in a root index (`index_sources`):
+under the root of every source of the loan, and under the root of every
+source of each footprint a retired link of it keeps, in `mutable_targets`
+as well where the loan, or the footprint, is exclusive. A footprint is
+listed at the kind it retired with, so a shared loan is listed as
+exclusive for the footprint of an ended exclusive one. `access` takes the
+roots of the sources of the place (`source_origins`), asks `for_target`
+for the holders listed on each, the exclusive entries only for a read,
+and runs the test against those candidates alone.
+
+- **`root_filter`.** A loan the test refuses for `h.* ++ rest` has a
+  footprint, its own or a retained one, exclusive unless the access
+  writes, with a source on the root of a source of the place.
+  `root_filter_candidate` reads it on the index: the loan is a candidate.
+- **`crossed_root`.** Every storage the access crossed is on the root of a
+  source of the place. `crossed_conflicts` is a test apart from the
+  sources, and the index has no entry for a crossed storage. `name_cut`
+  takes the storage from the path that ends in a source, on its root, and
+  `normalize_sources` keeps a source of every origin. So a refusal by the
+  crossed storage alone has a candidate too.
+- **`candidates_admit`.** An access the test admits against every
+  candidate passes it against every loan. This is the `admitted` premise of
+  `recorded_access_untouched` and `recorded_write_unread`, for every held
+  loan at once.
+
+None of them takes a hypothesis: not `Unique`, `Lent`, `WellCut`,
+`Sourced`, `LinkSound` or `Kept`, and no reached state. A refusal is an
+overlap, an overlap is on one root (`overlapsBound_root`), and neither the
+walk nor `normalize_sources` loses a root. `conflictsAt_footprint` is the
+step for one source, `nameCutScan_root` and `endName_storage_root` the one
+for one path.
+
+| Part | Kernel text |
+| --- | --- |
+| a refusal is by a source or by a crossed storage | the conflict test of `access`: `conflicts` over the sources no live link excuses, `crossed_conflicts` over the crossed storages |
+| each branch of `conflicts_at` is an overlap with the loan's sources or a retired footprint, at its kind | `conflicts_at`, `overlaps_bound`, the `overlaps` of `Storage` |
+| a crossed storage is on the root of the end of its path, which is a source of the place | `name_cut`, the end of a path in `walk_origin`, `finish_path`, `normalize_sources` |
+| `push` lists the holder under the root of each footprint, at its kind | `Loans::push`, `index_sources`, `get_or_default` |
+| the candidates are the holders listed for the roots of the sources | `source_origins` with `dedup_adjacent`, the candidates of `access`, `for_target` |
+
+The candidates of `access` have two more parts: under a write of a view
+owner the holders with a link into the local it writes, and the holders
+listed for the local root of a live link of the access. Both are local
+roots, which no source of the fragment has; they add candidates and take
+none away.
+
+What this does not say is that the index lists what the loans hold: that
+`push`, `remove` and `remove_place` keep the two maps in step with the
+loans over every step. The model has the loans and not the maps.
+
 ## What is proved
 
 The cut:
@@ -561,6 +621,7 @@ access the test admits that touches a cell a loan covers.
 | `inherited_walk_countermodel` | the join in `finish_path`: the links of the paths of a walk taken together | `let k = &mut w.y; let h = &mut k.b;` joined with `let h = &mut w.x; let k = &mut h.a;`, and a write of `*h` on the second path. `h` has a link to `k` that only the first path proved, and `k` reads `w.x.a`. The kernel walk keeps the link proven for `w.y.b` alone and the test refuses the write |
 | `twin_referents` | the join read on names: `joinParents_right` asked of a referent name | `w.r` and `w.q` point to one `T`. A link proven for `*w.r` alone is proven for the cell `*w.q` names, on an alternative that had no link. `covers` of `*w.q` is false |
 | `vacant_borrow_countermodel` | the liveness test of `access` at a borrow | after the join of `join_recorded`, `let f = &mut *k` on the path that never assigned `k`. The read finds a reference to `w.r`. The state is not `Kept`, the test admits a write through `f` beside the loan of `w` by the link the loan of `k` carries, and `f` descends from no loan of `w` on the path |
+| `retained_crossed_refused` | the kind a retired footprint is listed at: `push` passes the kind of the carrier where it passes `old.mutable` (`Loan.carrierIndexed`) | `let k = &mut *w; let s = &k.x;`, `k` ends, and `*w.r` is read through `w`. The test refuses the read against `s`; that index lists `s` for no root of a read, and its candidate scan admits it |
 | `repeated_holder_countermodel` | distinct holders at entry | two entry loans of one holder. The lookup by holder finds the first alone, and the two ledgers after a join of that state with itself list different loans |
 
 The positives show the theorems are not vacuous.
@@ -631,8 +692,20 @@ The positives show the theorems are not vacuous.
   proved. `finish_path` leaves the copy that link proven for the end of
   that path alone. `let t = &*s` has the sources of the copied loan, and
   `prune_covered` drops the footprint.
+- `retain_recorded`, `retained_crossed_refused`, `retained_root_filter`,
+  `released_admitted`: the root filter on a refusal by a crossed slot
+  alone. `let k = &mut *w; let s = &k.x;`, then `k` ends and `*w.r` is
+  read through `w`, both as steps of `Recorded`. `s` is shared and keeps
+  the exclusive footprint of `k`. The read crosses the slot `w.r`, which
+  is inside that footprint, and the test refuses it against `s` by that
+  slot alone: without the crossed storages it admits the read, since the
+  cut takes the referent out of `*w`. `root_filter` and `crossed_root`
+  give the root of the slot, the root of `*w.r`, the one source of the
+  place, and the retained footprint, the only footprint of `s` a read asks
+  for. In the twin `s` ends before the read, and no loan refuses it. The
+  candidate scan refuses where the scan of every loan does, in both.
 
-The runner also has Lean refute 38 weakened readings.
+The runner also has Lean refute 42 weakened readings.
 
 ## What the model does not cover
 
@@ -707,9 +780,10 @@ The runner also has Lean refute 38 weakened readings.
   the other alternative that names its loan. The join theorems hold
   whatever the lists repeat. That no recorded loan and no place repeats a
   link is not proved; `same_set` at a backedge is where it would matter.
-- **The rest of `access`.** The candidate index, which only skips loans on
-  other roots; the "uses reference storage frozen by" check and the view
-  owner check, which concern local roots; `loan_active`; `loan_use`.
+- **The rest of `access`.** That the root index lists what the loans hold
+  after every step (`remove` and `unindex_sources` are not modeled); the
+  "uses reference storage frozen by" check and the view owner check, which
+  concern local roots; `loan_active`; `loan_use`.
 - **The walk.** `walk_origin` is modeled for one step through one holder
   with exact sources: a path for each source, each ending in parameter
   storage. Chains of local holders, where a pending path steps through a

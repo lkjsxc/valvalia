@@ -58,13 +58,13 @@ functions='is_prefix overlaps holds_reference overlaps_bound conflicts conflicts
     overlaps_sources copies_reference resolve_shared_borrow join_parents join_parent
     split_proven exclusive_bounds vacuous_parents normalize_sources same_set
     widen_exact loan_active finish_path resolve_place shared_reference
-    disjoint_partitions'
-methods='live same_loan covers along push remove_place'
+    disjoint_partitions source_origins dedup_adjacent get_or_default'
+methods='live same_loan covers along push remove_place index_sources for_target'
 {
     for name in $functions; do function_text "$kernel" "$name"; done
     function_text "$scalar" path_overlaps
 } >modeled.vva
-[ "$(grep -c '^}' modeled.vva)" -eq 34 ] || refuse 'a modeled kernel function is missing'
+[ "$(grep -c '^}' modeled.vva)" -eq 37 ] || refuse 'a modeled kernel function is missing'
 # `overlaps` in the kernel calls the method of `Origin`, which is `Storage`:
 # the root comparison is there, and `path_overlaps` alone does not have it.
 # The method is taken inside `impl Storage`; `Term` has one of the same name.
@@ -99,10 +99,12 @@ facts_text() {
 for name in $bits; do
     facts_text "$name" || refuse "expected one Facts::$name"
 done >facts.vva
-# The four `Parent` methods, and `Loans::push` and `Loans::remove_place`.
+# The four `Parent` methods, `Loans::push` and `Loans::remove_place`, and the
+# root index: `Loans::index_sources`, which `push` calls for each footprint,
+# and `Loans::for_target`, which `access` reads.
 for name in $methods; do method_text "$kernel" "$name"; done >methods.vva
-[ "$(grep -c '^    }' methods.vva)" -eq 6 ] || refuse 'a modeled method is missing'
-[ "$(grep -c '^    fn ' methods.vva)" -eq 6 ] || refuse 'a modeled method is not alone'
+[ "$(grep -c '^    }' methods.vva)" -eq 8 ] || refuse 'a modeled method is missing'
+[ "$(grep -c '^    fn ' methods.vva)" -eq 8 ] || refuse 'a modeled method is not alone'
 for name in $methods; do
     [ "$(grep -c "^    fn $name(" "$kernel")" -eq 1 ] || refuse "more than one method named $name"
 done
@@ -111,8 +113,9 @@ done
 # with the path it leaves pending for each source of the loan, the end of a
 # path, the pending paths with the order the walk takes them in, what the
 # walk returns once no path is pending, the holder a path steps through
-# with the test that sends only a stored copy past that step, the conflict
-# test of `access` against one loan, the loan a parameter holds at entry,
+# with the test that sends only a stored copy past that step, the
+# candidates of `access` from the root index, the conflict test of `access`
+# against one loan, the loan a parameter holds at entry,
 # `Op::Borrow` with its two tests and the loan it records, and what `merge`
 # does with the loans of the other path. Four are the liveness the model
 # keeps: no local is live or possibly live before the parameters are set,
@@ -138,6 +141,8 @@ block_text() {
     block_text walk_origin 'normalize_sources(&mut sources);' '}, uncopied)'
     block_text walk_origin 'let mut found = None;' \
         'if stored && !loan.mutable && index + 1 == length && copied.written > 0 {'
+    block_text access 'let mut candidates: BTreeSet<Place> = BTreeSet::new();' \
+        'for holder in candidates {'
     block_text access 'for holder in candidates {' \
         '|| crossed_conflicts(loan, &parents, &resolved.crossed, write)'
     block_text check_function_body 'root: Root::Parameter(i),' '});'
@@ -157,14 +162,15 @@ block_text() {
     ' "$kernel"
 } >blocks.vva
 sha256sum -c >/dev/null <<'PIN' || refuse 'a modeled kernel function changed'
-6b1549e32a505ac4653523f6fb7c43191002fb85bd63fc35732292c21d9623e9  modeled.vva
+928d353c4fe60e8d04eb8141eb2cc7759e011edf19e9cf366f67d9a1ad3c9711  modeled.vva
 e2e2cd9809748043fbdc3e99496e190c32949c88aa54bb2e0b6f469401530699  storage.vva
-a84391877612ec64af94c2d54d6ba473b29eaed967a9ce8aca0d3be2f1de8203  methods.vva
+ac12f38d4761ad2c67865f7558b4ace24066cb94f3d05d608ad56a5d1317065f  methods.vva
 3453bf17e96f24d2baf99febf0201c06eb2d2ee04589c9823c51d64dea147bfb  facts.vva
-57e1e1bfede8fd5f9e17fc8a2a282b86d2583943c2eefc7ad10018a941c1a500  blocks.vva
+c9d33df865e2ce297248756a2ab28cd52362ff87faed9ab63293e8340563bc95  blocks.vva
 PIN
 # The other places the model relies on, each inside its function: the
-# sources of `access`, and that the loans of a local end through
+# sources of `access` and the roots it takes its candidates for, and that
+# the loans of a local end through
 # `remove_place`. A backedge is accepted where the loans of the loop entry
 # equal the loans it brings. A local is live after a join only where both
 # paths left it live, and it is possibly live where either did. `access`
@@ -176,6 +182,7 @@ bound() {
     "$1" "$kernel" "$2" | grep -Fq -- "$3" || refuse "$2 no longer has: $3"
 }
 bound function_text access 'let resolved = resolve_place(state, types, function, place);'
+bound function_text access 'let targets = source_origins(&resolved.sources);'
 bound function_text remove_provenance 'state.loans.remove_place(place);'
 bound function_text validate_merge \
     'if a.loans != b.loans || !same_set(&a.absent_references, &b.absent_references) {'
@@ -187,13 +194,21 @@ bound function_text access 'if !state.live.at(place.local) && !optional_root {'
 # Map equality asks `Loan::eq` of the entry loan against the backedge's.
 grep -Fq 'if ak != bk || av != bv {' "$root/library/ordered_map.vva" ||
     refuse 'the equality of ordered maps changed'
-# The loans are a map by holder: one loan for a holder.
+# The loans are a map by holder: one loan for a holder. The root index is two
+# maps from a root to a set of holders.
 awk '
     $0 == "struct Loans {" { on = 1 }
     on && $0 == "    values: BTreeMap<Place, Loan>," { found = 1 }
     on && /^}/ { exit }
     END { if (!found) exit 1 }
 ' "$kernel" || refuse 'the loans are no longer a map by holder'
+awk '
+    $0 == "struct Loans {" { on = 1 }
+    on && $0 == "    targets: BTreeMap<Root, BTreeSet<Place>>," { targets = 1 }
+    on && $0 == "    mutable_targets: BTreeMap<Root, BTreeSet<Place>>," { mutable = 1 }
+    on && /^}/ { exit }
+    END { if (!targets || !mutable) exit 1 }
+' "$kernel" || refuse 'the root index is no longer a set of holders for a root'
 
 # Every kernel function the model or its README names in backticks is on one
 # of these lists: pinned whole above, bound in part (a block or a line),
@@ -203,7 +218,8 @@ awk '
 # `scalar.vva` have other methods of those names, which are not pinned.
 whole="$functions path_overlaps $methods eq at resize combined intersection union"
 partly='access check_function_body merge put forget validate_merge walk_origin'
-outside='carried_provenance rebase_parents loan_use resolve_copied_reference resolve_origin'
+outside='carried_provenance rebase_parents loan_use resolve_copied_reference resolve_origin
+    remove unindex_sources'
 words='exact storage value'
 for module in $modules; do cat "src/$module.lean"; done | cat - "$here/referent-cut/README.md" |
     grep -o '`[^`]*`' | tr -d '`' | grep -E '^([A-Za-z]+::)?[a-z_][a-z0-9_]*$' |
@@ -390,6 +406,14 @@ Vva.ReferentCut.joinRight_loans
 Vva.ReferentCut.recorded_kept
 Vva.ReferentCut.recorded_access_untouched
 Vva.ReferentCut.recorded_write_unread
+Vva.ReferentCut.overlapsBound_root
+Vva.ReferentCut.conflictsAt_footprint
+Vva.ReferentCut.nameCutScan_root
+Vva.ReferentCut.endName_storage_root
+Vva.ReferentCut.crossed_root
+Vva.ReferentCut.root_filter
+Vva.ReferentCut.root_filter_candidate
+Vva.ReferentCut.candidates_admit
 Vva.ReferentCut.unique_of_no_exclusive
 Vva.ReferentCut.lentMem_lent
 Vva.ReferentCut.selfMem_not_lent
@@ -464,8 +488,12 @@ Vva.ReferentCut.old_text_prunes_referent
 Vva.ReferentCut.old_pruned_access_untouched
 Vva.ReferentCut.old_pruned_write_unread
 Vva.ReferentCut.old_text_untyped_control
+Vva.ReferentCut.retain_recorded
+Vva.ReferentCut.retained_crossed_refused
+Vva.ReferentCut.retained_root_filter
+Vva.ReferentCut.released_admitted
 NAMES
-[ "$(wc -l <audit.names)" -eq 221 ] || refuse 'expected 221 named results'
+[ "$(wc -l <audit.names)" -eq 233 ] || refuse 'expected 233 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -493,8 +521,12 @@ cat audit.log
 # reference after a join, that the join drops its loan, that it is a
 # destination while it has the loan, that every loan has one source after
 # a join, that such a holder is live after the join, that it is not
-# possibly live, and that it is live for the run that holds a reference in
-# it.
+# possibly live, that it is live for the run that holds a reference in
+# it, that the read of a referent through a parameter conflicts with a
+# retained exclusive footprint by its source and not by the slot it crossed
+# alone, that the index lists the shared holder of that footprint for no
+# root a read asks, that the index taken at the kind of the carrier lists
+# it, and that the twin with the holder ended refuses the read.
 wrong() {
     printf 'import ReferentCutControls\nopen Vva.ReferentCut in\nexample : %s := by decide\n' "$2" >"$1.lean"
     status=0
@@ -547,5 +579,9 @@ wrong JoinSingle 'severalLedger.held.all (fun g => decide (g.holder.sources = [g
 wrong VacantLive '1 ∈ vacantLedger.live'
 wrong VacantUnowned '1 ∉ vacantLedger.maybeLive'
 wrong KeptLive '1 ∈ (throughLedger.joinLeft directLedger).live'
+wrong RetainedBySource 'refusesWithoutCrossed retainedS.loan (wholeW.place readR) false = true'
+wrong RetainedUnindexed 'retainedS.loan.indexed 0 true = false'
+wrong CarrierIndexed 'retainedS.loan.carrierCandidate (wholeW.place readR) false = true'
+wrong ReleasedRefused 'releasedLedger.loans.any (fun g => refuses g (wholeW.place readR) false) = true'
 for module in $modules; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Referent cut passed: 49 kernel functions and 14 blocks bound, 221 results audited, 38 weakened readings refuted'
+echo 'Referent cut passed: 54 kernel functions and 15 blocks bound, 233 results audited, 42 weakened readings refuted'

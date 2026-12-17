@@ -75,6 +75,15 @@ A holder with several sources has two more:
   join theorem stated for the cell of a storage name fails of a referent
   name, and the walk needs it read on names (`twin_referents`).
 
+The root filter has a control and its twin. After `let k = &mut *w; let s
+= &k.x;` and the end of `k`, the shared `s` keeps the exclusive footprint
+of `k`. A read of `*w.r` conflicts with it by the slot `w.r` it crosses
+alone, and the root filter finds `s` by the root of that slot and the
+footprint `s` retained (`retained_crossed_refused`,
+`retained_root_filter`). An index that lists the footprint at the kind of
+`s` misses it. With `s` ended no loan refuses the read
+(`released_admitted`).
+
 `bound_covers` before a3d1f352 had no cut. The loop rule alone used that
 text. `old_pruned_access_untouched` and `old_pruned_write_unread` show that
 it kept every restriction this model can state; `old_text_uncovered` shows
@@ -1767,5 +1776,119 @@ theorem old_text_untyped_control :
     Touches lentMem otherCopy [] outside ∧ Covers lentMem copyOutside outside :=
   ⟨by decide, by decide, by decide, by decide, by decide,
     Or.inr ⟨[], rfl⟩, ⟨[], owned_nil, rfl⟩⟩
+
+/-! ## The root filter -/
+
+/-- `let s = &k.x`, holder 5, while `k` in holder 1 lives: a shared borrow
+    through the exclusive `k`. It copies nothing and keeps a live link to
+    `k`. -/
+def heldSX : Held := { holder := earlierX, mutable := false }
+
+/-- `s` after `k` ended at instruction 7. It is shared, and its link to `k`
+    keeps the footprint of `k`, which is exclusive. -/
+def retainedS : Held := { holder := laterX, mutable := false }
+
+/-- The written projections of `*w.r`. -/
+def readR : Path := [Proj.field 0, Proj.deref true]
+
+/-- `let k = &mut *w; let s = &k.x;`, then `k` ends at instruction 7. -/
+def retainLedger : Ledger :=
+  ((entryLedger.borrow heldW [] 1 true cellW).borrow heldE [Proj.field 1] 5 false cellX).finish
+    heldE.loan 7
+
+/-- The twin: `s` ends too, at instruction 8. -/
+def releasedLedger : Ledger := retainLedger.finish retainedS.loan 8
+
+/-- The index with retired footprints taken at the kind of their carrier:
+    `push` calling `index_sources` with `loan.mutable` where it passes
+    `old.mutable`. -/
+def Loan.carrierIndexed (loan : Loan) (root : Nat) (mutableOnly : Bool) : Bool :=
+  (!mutableOnly || loan.mutable) &&
+    (loan.sources ++ (loan.parents.filterMap (fun parent => parent.retired)).flatMap
+        (fun old => old.sources)).any (fun s => decide (s.root = root))
+
+/-- The candidates of `access` read on that index. -/
+def Loan.carrierCandidate (loan : Loan) (resolved : Resolved) (write : Bool) : Bool :=
+  resolved.sources.any (fun s => loan.carrierIndexed s.root !write)
+
+/-- Both programs are loan states of the model. The shared borrow records
+    `s` with a live link to `k`, the end of `k` retires it, and the end of
+    `s` leaves `w` alone. -/
+theorem retain_recorded :
+    heldE.borrow [Proj.field 1] 5 false cellX = heldSX ∧
+    Held.outlive heldE.loan 7 heldSX = retainedS ∧
+    Recorded world lentMem retainLedger ∧ retainLedger.held = [retainedS, heldW] ∧
+    retainLedger.vacant = [] ∧
+    Recorded world lentMem releasedLedger ∧ releasedLedger.loans = [heldW.loan] := by
+  have first :=
+    Recorded.borrow heldW [] 1 true cellW entry_recorded (Or.inl (List.Mem.head _)) (by decide)
+      (by decide) rfl
+  have second :=
+    Recorded.borrow heldE [Proj.field 1] 5 false cellX first (Or.inl (by decide)) (by decide)
+      (by decide) rfl
+  have third := Recorded.finish heldE.loan 7 second (by decide)
+  exact ⟨by decide, by decide, third, by decide, rfl,
+    Recorded.finish retainedS.loan 8 third (by decide), by decide⟩
+
+/-- The retained exclusive footprint, found by the crossed slot alone. In
+    the state after `k` ended, a read of `*w.r` through `w` reads the slot
+    `w.r` on its way, and that slot is inside the footprint of `k`, which
+    the shared `s` keeps at the kind `k` had. The test refuses the read
+    against `s`. The referent itself is no conflict, since the cut takes it
+    out of `*w`: without the crossed storages the test admits it. The read
+    does touch the cell of `w.r`, which `k` covered.
+
+    The root filter finds `s` all the same. The crossed slot is on root 0,
+    which is the root of the one source of the place, and the only
+    footprint of `s` that a read asks for is the retained one: `s` itself
+    is shared. The index takes it at the kind it retired with. Taken at the
+    kind of `s` instead, as a mutant of `push` would, the index lists `s`
+    for no root of a read, and the candidate scan admits the read that the
+    scan of every loan refuses. -/
+theorem retained_crossed_refused :
+    (wholeW.place readR).sources = [referentName] ∧
+    (wholeW.place readR).crossed = [(referentName, storageR)] ∧
+    refuses retainedS.loan (wholeW.place readR) false = true ∧
+    refusesWithoutCrossed retainedS.loan (wholeW.place readR) false = false ∧
+    Touches lentMem wholeW readR slotR ∧ Covers lentMem exclusiveAll slotR ∧
+    retainedS.loan.mutable = false ∧ retiredK ∈ retainedS.loan.parents ∧
+    (∀ footprint ∈ retainedS.loan.footprints, (false || footprint.2) = true →
+      footprint = (endedK.sources, endedK.mutable)) ∧
+    storageR.root = referentName.root ∧ storageAll.root = storageR.root ∧
+    retainedS.loan.candidate (wholeW.place readR) false = true ∧
+    retainedS.loan.carrierCandidate (wholeW.place readR) false = false :=
+  ⟨by decide, by decide, by decide, by decide,
+    Or.inl ⟨[Proj.field 0], true, [], rfl, rfl⟩, ⟨[Proj.field 0], by decide, rfl⟩,
+    rfl, List.Mem.head _, by decide, rfl, rfl, by decide, by decide⟩
+
+/-- What `root_filter` and `crossed_root` give for that refusal: the slot
+    `w.r` that the read crossed has the root of a source of the place, and
+    `s` has a footprint with a source on that root that a read asks for,
+    which is the retained footprint of `k`. -/
+theorem retained_root_filter :
+    (∃ s ∈ (wholeW.place readR).sources, s.root = storageR.root) ∧
+    ∃ s ∈ (wholeW.place readR).sources, ∃ footprint ∈ retainedS.loan.footprints,
+      (false || footprint.2) = true ∧ ∃ t ∈ footprint.1, t.root = s.root ∧
+        footprint = (endedK.sources, endedK.mutable) := by
+  obtain ⟨s, hs, footprint, hf, kind, t, ht, root⟩ :=
+    root_filter wholeW readR retained_crossed_refused.2.2.1
+  have crossed : (referentName, storageR) ∈ (wholeW.place readR).crossed := by decide
+  exact ⟨crossed_root wholeW readR crossed,
+    s, hs, footprint, hf, kind, t, ht, root, retained_crossed_refused.2.2.2.2.2.2.2.2.1 _ hf kind⟩
+
+/-- The twin, with `s` ended before the read. No loan of the state refuses
+    it, and the candidate scan admits it as the scan of every loan does.
+    With `s` held the scan of every loan and the candidate scan both refuse
+    it. -/
+theorem released_admitted :
+    releasedLedger.loans.any (fun g => refuses g (wholeW.place readR) false) = false ∧
+    (releasedLedger.loans.filter (fun g => g.candidate (wholeW.place readR) false)).any
+      (fun g => refuses g (wholeW.place readR) false) = false ∧
+    retainLedger.loans.any (fun g => refuses g (wholeW.place readR) false) = true ∧
+    (retainLedger.loans.filter (fun g => g.candidate (wholeW.place readR) false)).any
+      (fun g => refuses g (wholeW.place readR) false) = true ∧
+    (retainLedger.loans.filter (fun g => g.carrierCandidate (wholeW.place readR) false)).any
+      (fun g => refuses g (wholeW.place readR) false) = false := by
+  decide
 
 end Vva.ReferentCut

@@ -43,6 +43,11 @@ that came by the other path lists it as vacant, with no cell and no source.
 - `recorded_access_untouched`, `recorded_write_unread`: the two access
   theorems for those states. They assume nothing about links, and their
   exception is a descent in the history of the path the run took.
+- `root_filter`, `crossed_root`, `candidates_admit`: the kernel tests only
+  the loans its root index lists for the roots of the place. A loan the
+  test refuses is listed there, also where the refusal is by a storage the
+  access crossed, so the premise of the two access theorems holds for
+  every loan once it holds for those. No hypothesis.
 -/
 
 namespace Vva.ReferentCut
@@ -1682,5 +1687,148 @@ theorem recorded_write_unread {w : World} {entry now : Mem} {l : Ledger}
       (kept.named h hHeld).1 ((kept.sourced gHeld).cuts g.holder.source (kept.named g gHeld).2)
       (kept.sourced hHeld) target
       (kept.named g gHeld).2 (kept.sound h hHeld) admitted d written read)
+
+/-! ## The loans `access` tests -/
+
+/-- An overlap is on one root. -/
+theorem overlapsBound_root {a : SourceBound} {bs : List SourceBound}
+    (overlap : overlapsBound a bs = true) : ∃ b ∈ bs, b.root = a.root := by
+  obtain ⟨b, hb, both⟩ := List.any_eq_true.mp overlap
+  have same : overlaps a b = true := by
+    simp only [Bool.and_eq_true] at both
+    exact both.1.1
+  have roots : a.root = b.root := by
+    simp only [overlaps, Bool.and_eq_true, decide_eq_true_eq] at same
+    exact same.1
+  exact ⟨b, hb, roots.symm⟩
+
+/-- A loan that conflicts with what an access touches for a source has a
+    footprint on the root of the touched storage: its own, or one a retired
+    link of it keeps, exclusive unless the access writes. These are the two
+    branches of `conflicts_at`. -/
+theorem conflictsAt_footprint {loan : Loan} {parents : List Parent} {source storage : SourceBound}
+    {write : Bool} (conflict : conflictsAt loan parents source storage write = true) :
+    ∃ footprint ∈ loan.footprints, (write || footprint.2) = true ∧
+      ∃ t ∈ footprint.1, t.root = storage.root := by
+  unfold conflictsAt at conflict
+  cases Bool.or_eq_true _ _ ▸ conflict with
+  | inl own =>
+      rw [Bool.and_eq_true] at own
+      obtain ⟨t, ht, root⟩ := overlapsBound_root own.2
+      exact ⟨(loan.sources, loan.mutable), List.Mem.head _, own.1, t, ht, root⟩
+  | inr retired =>
+      obtain ⟨parent, hp, hit⟩ := List.any_eq_true.mp retired
+      cases hr : parent.retired with
+      | none =>
+          rw [hr] at hit
+          cases hit
+      | some old =>
+          rw [hr] at hit
+          simp only [Bool.and_eq_true] at hit
+          obtain ⟨t, ht, root⟩ := overlapsBound_root hit.1.2
+          have listed : (old.sources, old.mutable) ∈ loan.footprints :=
+            List.Mem.tail _ (List.mem_filterMap.mpr ⟨parent, hp, by rw [hr]; rfl⟩)
+          exact ⟨(old.sources, old.mutable), listed, hit.1.1, t, ht, root⟩
+
+/-- `name_cut` keeps the root of the source, and the storage it names is on
+    that root. -/
+theorem nameCutScan_root :
+    ∀ (todo : Path) (source : SourceBound) (index : Nat) (read : Bool)
+      (storage : Option SourceBound),
+      (∀ st, storage = some st → st.root = source.root) →
+      (nameCutScan source index todo read storage).source.root = source.root ∧
+        ∀ st, (nameCutScan source index todo read storage).storage = some st →
+          st.root = source.root
+  | [], _, _, _, _, onRoot => ⟨rfl, onRoot⟩
+  | p :: rest, source, index, read, storage, onRoot => by
+      by_cases hp : p = Proj.deref true
+      · by_cases hc : source.cut = 0
+        · simp only [nameCutScan, hp, if_true, hc]
+          exact nameCutScan_root rest { source with cut := index + 1 } (index + 1) true _
+            (fun st named => by cases named; rfl)
+        · simp only [nameCutScan, hp, if_true, hc, if_false]
+          exact nameCutScan_root rest source (index + 1) true storage onRoot
+      · simp only [nameCutScan, hp, if_false]
+        exact nameCutScan_root rest source (index + 1) read storage onRoot
+
+/-- The storage a path crosses is on the root of the end of that path. -/
+theorem endName_storage_root (source : SourceBound) (rest : Path) {storage : SourceBound}
+    (crossed : (endName source rest).storage = some storage) :
+    storage.root = (endName source rest).source.root := by
+  have scan :=
+    nameCutScan_root ((source.path ++ rest).drop ((source.path ++ rest).length - rest.length))
+      { source with path := source.path ++ rest } ((source.path ++ rest).length - rest.length)
+      false none (fun _ none => by cases none)
+  have root : (endName source rest).source.root = source.root := scan.1
+  rw [root]
+  exact scan.2 storage crossed
+
+/-- Every storage an access crosses has its root among the sources of the
+    place. The walk crosses it on a path whose end is a source of the
+    place, and `normalize_sources` keeps a source of each origin. No
+    hypothesis: the cut of the sources does not matter here. -/
+theorem crossed_root (h : Holder) (rest : Path) {entry : SourceBound × SourceBound}
+    (crossed : entry ∈ (h.place rest).crossed) :
+    ∃ s ∈ (h.place rest).sources, s.root = entry.2.root := by
+  have walked :
+      entry ∈
+        (walkPaths (fun source => steppedLinks h.id source h.links) false rest h.sources).crossed :=
+    crossed
+  obtain ⟨b, hb, _, storage⟩ := (walkPaths_crossed _ rest h.sources).mp walked
+  have ended :
+      (endName b rest).source ∈
+        (walkPaths (fun source => steppedLinks h.id source h.links) false rest h.sources).sources :=
+    (walkPaths_sources _ false rest h.sources).mpr ⟨b, hb, rfl⟩
+  obtain ⟨t, ht, root, _⟩ := normalizeSources_keeps _ ended
+  exact ⟨t, ht, root.trans (endName_storage_root b rest storage).symm⟩
+
+/-- The root filter. A loan that the conflict test of `access` refuses for
+    the place `h.* ++ rest` has a footprint, its own or one a retired link
+    keeps, with a source on the root of a source of the place, and that
+    footprint is exclusive unless the access writes. The refusal is by a
+    source of the place (`conflicts`), or by a storage the access crossed
+    (`crossed_conflicts`), whose root is the root of a source
+    (`crossed_root`). This needs no hypothesis: not the tree, not fact 1,
+    not the cuts, no link invariant, and no reached state. -/
+theorem root_filter (h : Holder) (rest : Path) {loan : Loan} {write : Bool}
+    (refused : refuses loan (h.place rest) write = true) :
+    ∃ s ∈ (h.place rest).sources, ∃ footprint ∈ loan.footprints,
+      (write || footprint.2) = true ∧ ∃ t ∈ footprint.1, t.root = s.root := by
+  unfold refuses at refused
+  rw [Bool.and_eq_true, Bool.or_eq_true] at refused
+  cases refused.2 with
+  | inl direct =>
+      obtain ⟨s, hs, conflict⟩ := List.any_eq_true.mp direct
+      obtain ⟨footprint, hf, kind, t, ht, root⟩ := conflictsAt_footprint conflict
+      exact ⟨s, (List.mem_filter.mp hs).1, footprint, hf, kind, t, ht, root⟩
+  | inr crossed =>
+      obtain ⟨entry, he, hit⟩ := List.any_eq_true.mp crossed
+      rw [Bool.and_eq_true] at hit
+      obtain ⟨footprint, hf, kind, t, ht, root⟩ := conflictsAt_footprint hit.2
+      obtain ⟨s, hs, onRoot⟩ := crossed_root h rest he
+      exact ⟨s, hs, footprint, hf, kind, t, ht, root.trans onRoot.symm⟩
+
+/-- The same, read on the index: the loan is a candidate. -/
+theorem root_filter_candidate (h : Holder) (rest : Path) {loan : Loan} {write : Bool}
+    (refused : refuses loan (h.place rest) write = true) :
+    loan.candidate (h.place rest) write = true := by
+  obtain ⟨s, hs, footprint, hf, kind, t, ht, root⟩ := root_filter h rest refused
+  refine List.any_eq_true.mpr ⟨s, hs, List.any_eq_true.mpr ⟨footprint, hf, ?_⟩⟩
+  rw [Bool.and_eq_true]
+  refine ⟨?_, List.any_eq_true.mpr ⟨t, ht, decide_eq_true root⟩⟩
+  cases write <;> simp at kind ⊢ <;> exact kind
+
+/-- The candidate scan refuses where the scan of every loan does. So an
+    access the kernel admits against its candidates passes the test of
+    every loan, and the `admitted` premise of `recorded_access_untouched`
+    and `recorded_write_unread` holds for every held loan. -/
+theorem candidates_admit (h : Holder) (rest : Path) (loans : List Loan) (write : Bool)
+    (admitted : ∀ g ∈ loans, g.candidate (h.place rest) write = true →
+      refuses g (h.place rest) write = false) :
+    ∀ g ∈ loans, refuses g (h.place rest) write = false := by
+  intro g hg
+  cases refused : refuses g (h.place rest) write with
+  | false => rfl
+  | true => exact refused ▸ admitted g hg (root_filter_candidate h rest refused)
 
 end Vva.ReferentCut

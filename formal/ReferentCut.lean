@@ -25,6 +25,12 @@ So is what a join of two paths makes of the loans: `merge` with
 loan of the two states, and the equality of loans that `validate_merge`
 asks at a backedge (`same_set`).
 
+So is the root index the conflict test of `access` selects its loans by:
+what `Loans::push` indexes through `index_sources`, `for_target`, and the
+candidates `access` takes for the roots of the place (`source_origins`).
+Whether the index lists exactly the loans the checker holds is not
+modeled.
+
 The fragment: parameter roots, `Field` and `Deref` projections, exact sources
 and no partitions. The loan of a holder has any number of sources, for
 `resolve_place` and for `resolve_shared_borrow`. A dereference carries the
@@ -517,6 +523,33 @@ def refuses (loan : Loan) (resolved : Resolved) (write : Bool) : Bool :=
   !pending.isEmpty &&
     (conflicts loan resolved.parents pending write ||
       crossedConflicts loan resolved.parents resolved.crossed write)
+
+/-! ## The root index -/
+
+/-- What `Loans::push` hands to `index_sources` for one loan: the loan's own
+    sources with its kind, and the footprint of each retired link with the
+    kind it retired with. `index_sources` lists the holder in `targets` under
+    the root of every source, and in `mutable_targets` too where the kind is
+    exclusive. `push` lists a live link in the map by the local of its holder
+    instead; the fragment has no local root, so no access reads that map. -/
+def Loan.footprints (loan : Loan) : List (List SourceBound × Bool) :=
+  (loan.sources, loan.mutable) ::
+    loan.parents.filterMap (fun parent =>
+      parent.retired.map (fun old => (old.sources, old.mutable)))
+
+/-- `for_target(root, mutable_only)` lists the holder of `loan` where `push`
+    indexed it so: some footprint has a source on `root`, and it is
+    exclusive where `mutable_only` asks for that. -/
+def Loan.indexed (loan : Loan) (root : Nat) (mutableOnly : Bool) : Bool :=
+  loan.footprints.any (fun footprint =>
+    (!mutableOnly || footprint.2) && footprint.1.any (fun s => decide (s.root = root)))
+
+/-- The candidates of `access`: the holders `for_target` lists for the root
+    of some source of the place (`source_origins`), only the exclusive
+    entries for a read. The kernel runs the test of `refuses` against these
+    loans alone. -/
+def Loan.candidate (loan : Loan) (resolved : Resolved) (write : Bool) : Bool :=
+  resolved.sources.any (fun s => loan.indexed s.root !write)
 
 /-- `check_external_write` for one reference written to the slot `target`
     of parameter storage. `value` are the sources of the written reference

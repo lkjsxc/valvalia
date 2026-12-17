@@ -801,6 +801,10 @@ joins the links of its paths, and a link proven for the end of the path the
 reference came by is a descent. A borrow through such a holder, exclusive or
 shared, records a loan with the same property. That a proven link is a descent
 is assumed for moves and calls, which the model does not have.
+The kernel runs the test only against the loans its root index lists for the
+roots of the access; the model proves that every loan the test refuses is
+listed there, also where only a crossed storage conflicts, and leaves the
+upkeep of the index to the kernel.
 See the `origin_` [ancestry cases](../tests/conformance/loan_ancestry/);
 `tools/origin-rule-test.sh` checks their exact diagnostics.
 Provenance tracks each reference leaf, its possible source bounds and its storage
