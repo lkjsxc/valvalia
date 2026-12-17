@@ -793,7 +793,9 @@ borrows record, the ends of holders leave and joins and accepted backedges
 keep. A holder with a loan on one path into a join only keeps that loan after
 it and holds no reference on the other path; the model lists such a loan with
 no reference, and the descent it proves between two references a run holds is
-one on the path the run took. An
+one on the path the run took. Such a holder is not live after the join and is
+possibly live, so no access goes through it and it is no destination before it
+ended; the model derives both from the liveness the kernel keeps. An
 access through a holder that a join left several sources is covered: the walk
 joins the links of its paths, and a link proven for the end of the path the
 reference came by is a descent. A borrow through such a holder, exclusive or

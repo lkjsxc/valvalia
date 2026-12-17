@@ -447,8 +447,12 @@ reach need no assumption about links. A join is one of the steps: `merge`
 records a loan with the invariant on either path, a holder with a loan on
 one path only is listed with that loan and no reference for a run that came
 by the other, and the descent the access theorems state is one on the path
-the run took. A backedge `validate_merge` accepts keeps the invariant of
-each loan. The holder a join leaves may have several sources: the walk through it
+the run took. The model keeps the kernel's `live` and `maybe_live` beside
+the loans, and its borrow step asks only the two liveness tests of
+`Op::Borrow`. It derives that such a holder is not live, so no access goes
+through it, that it is possibly live, so it is no destination, and that
+every reached state has one loan for a holder. A backedge `validate_merge`
+accepts keeps the invariant of each loan. The holder a join leaves may have several sources: the walk through it
 follows a path for each, `finish_path` joins their links, and the access
 theorems and a borrow through it, exclusive or shared, are proved with
 every source.
@@ -458,8 +462,8 @@ proven for every source, or a walk that took the links of its paths
 together, would cost. It also shows that `bound_covers`
 without the cut dropped no restriction, for a reason that was false in
 memory. The model assumes that exclusive storage is a tree and, beyond those
-steps, that a proven link is a true descent. It has no liveness, no moves,
-calls or interior mutability; the README lists what is outside.
+steps, that a proven link is a true descent. It has no moves, calls or
+interior mutability; the README lists what is outside.
 
 ## UEFI M1 frame conservation
 

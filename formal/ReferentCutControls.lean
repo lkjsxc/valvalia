@@ -660,7 +660,7 @@ def reuseLedger : Ledger :=
     heldE.loan 7).borrow heldW [] 1 true cellW
 
 theorem entry_recorded : Recorded world lentMem entryLedger :=
-  Recorded.entry [heldW] (by
+  Recorded.entry [heldW] (by decide) (by
     intro g hg
     simp only [List.mem_singleton] at hg
     rw [hg]
@@ -672,11 +672,14 @@ theorem reuse_recorded :
     Recorded world lentMem reuseLedger ∧
     reuseLedger.held = [heldE, { holder := laterX, mutable := true }, heldW] := by
   have first :=
-    Recorded.borrow heldW [] 1 true cellW entry_recorded (List.Mem.head _) (by decide) rfl
+    Recorded.borrow heldW [] 1 true cellW entry_recorded (Or.inl (List.Mem.head _)) (by decide)
+      (by decide) rfl
   have second :=
-    Recorded.borrow heldE [Proj.field 1] 5 true cellX first (by decide) (by decide) rfl
+    Recorded.borrow heldE [Proj.field 1] 5 true cellX first (Or.inl (by decide)) (by decide)
+      (by decide) rfl
   have third := Recorded.finish heldE.loan 7 second (by decide)
-  exact ⟨Recorded.borrow heldW [] 1 true cellW third (by decide) (by decide) rfl, by decide⟩
+  exact ⟨Recorded.borrow heldW [] 1 true cellW third (Or.inl (by decide)) (by decide)
+      (by decide) rfl, by decide⟩
 
 /-- Its history: `g` descends from its own loan, from the ended loan of `k`
     and from `w`, and not from the loan `e` holds now. -/
@@ -745,8 +748,10 @@ theorem copy_recorded :
     Recorded world lentMem copyLedger ∧
     copyLedger.held = [{ holder := copyX, mutable := false }, heldS, heldW] := by
   have first :=
-    Recorded.borrow heldW [] 10 false cellW entry_recorded (List.Mem.head _) (by decide) rfl
-  exact ⟨Recorded.borrow heldS [Proj.field 1] 11 false cellX first (by decide) (by decide) rfl,
+    Recorded.borrow heldW [] 10 false cellW entry_recorded (Or.inl (List.Mem.head _)) (by decide)
+      (by decide) rfl
+  exact ⟨Recorded.borrow heldS [Proj.field 1] 11 false cellX first (Or.inl (by decide)) (by decide)
+      (by decide) rfl,
     by decide⟩
 
 theorem copy_no_descent : ¬ copyLedger.anc 11 10 (some footprintS) := by
@@ -787,8 +792,10 @@ theorem through_recorded :
     Recorded world lentMem throughLedger ∧
     throughLedger.held = [{ holder := earlierX, mutable := true }, heldE, heldW] := by
   have first :=
-    Recorded.borrow heldW [] 1 true cellW entry_recorded (List.Mem.head _) (by decide) rfl
-  exact ⟨Recorded.borrow heldE [Proj.field 1] 5 true cellX first (by decide) (by decide) rfl,
+    Recorded.borrow heldW [] 1 true cellW entry_recorded (Or.inl (List.Mem.head _)) (by decide)
+      (by decide) rfl
+  exact ⟨Recorded.borrow heldE [Proj.field 1] 5 true cellX first (Or.inl (by decide)) (by decide)
+      (by decide) rfl,
     by decide⟩
 
 theorem through_sound :
@@ -805,8 +812,8 @@ def directLedger : Ledger := entryLedger.borrow heldW [Proj.field 1] 5 true cell
 theorem direct_recorded :
     Recorded world lentMem directLedger ∧
     directLedger.held = [{ holder := directX, mutable := true }, heldW] :=
-  ⟨Recorded.borrow heldW [Proj.field 1] 5 true cellX entry_recorded (List.Mem.head _)
-      (by decide) rfl,
+  ⟨Recorded.borrow heldW [Proj.field 1] 5 true cellX entry_recorded (Or.inl (List.Mem.head _))
+      (by decide) (by decide) rfl,
     by decide⟩
 
 theorem direct_sound : LoanSound world lentMem directLedger.anc (directX.loan true) cellX :=
@@ -918,9 +925,10 @@ theorem apart_recorded :
     apartLedger.held =
       [{ holder := directR, mutable := true }, { holder := otherK, mutable := true }, heldW] := by
   have first :=
-    Recorded.borrow heldW [Proj.field 1] 1 true cellX entry_recorded (List.Mem.head _)
-      (by decide) rfl
-  exact ⟨Recorded.borrow heldW [Proj.field 0] 5 true slotR first (by decide) (by decide) rfl,
+    Recorded.borrow heldW [Proj.field 1] 1 true cellX entry_recorded (Or.inl (List.Mem.head _))
+      (by decide) (by decide) rfl
+  exact ⟨Recorded.borrow heldW [Proj.field 0] 5 true slotR first (Or.inl (by decide)) (by decide)
+      (by decide) rfl,
     by decide⟩
 
 theorem apart_sound : LoanSound world lentMem apartLedger.anc (directR.loan true) slotR :=
@@ -1018,7 +1026,7 @@ theorem join_recorded :
     ∀ x, x ∈ vacantLedger.loans ↔ x ∈ mergeLoans throughLedger.loans directLedger.loans :=
   ⟨Recorded.joinRight through_recorded.1 direct_recorded.1, by decide, by decide,
     Recorded.joinLeft through_recorded.1 direct_recorded.1, by decide, by decide,
-    joinLeft_loans _ _, fun _ => joinRight_loans (by decide) (by decide)⟩
+    joinLeft_loans _ _, fun _ => joinRight_loans through_recorded.1 direct_recorded.1⟩
 
 /-- After that join the test admits a write through `h` beside the loan
     kept for `k`: the link to `k` that `vacuous_parents` took as proven
@@ -1062,8 +1070,8 @@ theorem vacant_reuse_recorded :
     refuses (exclusiveAll.loan true) (laterX.place []) true = true := by
   have recorded : Recorded world lentMem vacantReuseLedger :=
     Recorded.borrow heldW [] 1 true cellW
-      (Recorded.finish (exclusiveAll.loan true) 7 join_recorded.1 (by decide)) (by decide)
-      (by decide) rfl
+      (Recorded.finish (exclusiveAll.loan true) 7 join_recorded.1 (by decide))
+      (Or.inl (by decide)) (by decide) (by decide) rfl
   refine ⟨recorded, by decide, by decide, Or.inr ⟨rfl, Or.inr ⟨rfl, by decide, by decide⟩⟩, ?_,
     fun descends => descends,
     (lent_kept recorded).sound { holder := laterX, mutable := true } (by decide), by decide⟩
@@ -1078,6 +1086,89 @@ theorem vacant_reuse_recorded :
       | inr h => exact absurd h.1 (by decide)
   | inr ended => exact direct_no_descent ended.2
 
+/-- Liveness after that join. `k` was live on the first path alone, so it
+    is not live and it is possibly live: `access` refuses every place
+    through it, and `put` refuses it as a destination. `h` and `w` are
+    live. The kernel has one state after the join, so the run that came by
+    the first path, which holds a reference in `k`, may not use it either.
+    A borrow into `k` now would leave it two loans. Once the vacant loan
+    ended, `k` is no longer possibly live, and `vacant_reuse_recorded`
+    borrows into it. -/
+theorem vacant_dead :
+    1 ∉ vacantLedger.live ∧ 1 ∈ vacantLedger.maybeLive ∧
+    5 ∈ vacantLedger.live ∧ 0 ∈ vacantLedger.live ∧
+    1 ∉ (throughLedger.joinLeft directLedger).live ∧
+    1 ∈ (throughLedger.joinLeft directLedger).maybeLive ∧
+    ¬ (vacantLedger.borrow heldW [] 1 true cellW).active.Nodup ∧
+    1 ∉ (vacantLedger.finish (exclusiveAll.loan true) 7).maybeLive := by
+  decide
+
+/-- What a read of the vacant `k` might find: a reference to `w.r`. The
+    loan the kernel has for `k` names the whole of `w`. -/
+def strayK : Held :=
+  { holder := { exclusiveAll with source := storageR, cell := slotR }, mutable := true }
+
+/-- `let f = &mut *k` through the vacant `k`, holder 3, had `access` no
+    liveness test. -/
+def strayLedger : Ledger := vacantLedger.borrow strayK [] 3 true slotR
+
+/-- The reference that borrow makes: the kernel's loan for it has the
+    sources and the links of a borrow through `k`. -/
+def strayF : Holder := (strayK.borrow [] 3 true slotR).holder
+
+/-- Without the liveness test of `access` the borrow step fails. The run
+    that never assigned `k` borrows through it: the step has the kernel's
+    loan for `k`, a destination that `put` admits and a cell the place
+    names, and lacks only that `k` is live. The new reference came by no
+    source of its loan, so the state is not `Kept`. The test then admits a
+    write through it beside the loan of `w`, by the link to `w` that the
+    loan of `k` carries. The write changes the cell of `w.r`, which the
+    loan of `w` may read, and the reference descends from no loan of `w`
+    on the path the run took: the conclusion of `recorded_write_unread`
+    fails. -/
+theorem vacant_borrow_countermodel :
+    strayK.loan ∈ vacantLedger.vacant ∧ strayK.holder.id ∉ vacantLedger.live ∧
+    3 ∉ vacantLedger.maybeLive ∧
+    den world lentMem strayK.holder.source.root (strayK.holder.source.path ++ []) = some slotR ∧
+    ¬ Kept world lentMem strayLedger ∧
+    refuses heldW.loan (strayF.place []) true = false ∧
+    Writes lentMem strayF [] slotR ∧ Reads lentMem wholeW slotR ∧
+    ¬ strayLedger.path 3 0 none := by
+  refine ⟨by decide, by decide, by decide, rfl, ?_, by decide, ⟨[], owned_nil, rfl⟩,
+    ⟨[Proj.field 0], rfl⟩, ?_⟩
+  · intro kept
+    exact absurd (kept.named (strayK.borrow [] 3 true slotR) (List.Mem.head _)).2 (by decide)
+  · intro descends
+    have unfolded :
+        (0 = 3 ∧ (none : Option RetiredLoan) = none) ∨
+          (1 = 0 ∧ (none : Option RetiredLoan) = none) := descends
+    cases unfolded with
+    | inl h => exact absurd h.1 (by decide)
+    | inr h => exact absurd h.1 (by decide)
+
+/-- A second entry loan given the holder of `w`: the loan of `w.x`. -/
+def twinX : Held :=
+  { holder := { id := 0, source := storageX, links := [], cell := cellX }, mutable := true }
+
+/-- Two entry loans of one holder, which `Recorded.entry` refuses. -/
+def repeatedLedger : Ledger :=
+  { held := [heldW, twinX], anc := fun child holder retired => child = holder ∧ retired = none }
+
+/-- Without distinct holders at entry the list of loans is no map. The
+    lookup by holder finds the first of the two loans alone. At a join of
+    that state with itself, `merge` pairs each loan of the kept state with
+    the first of the other, and the ledger of the run that came by the
+    other pairs each of its references with the first of the kept state:
+    the two list different loans, and `joinRight_loans` fails. -/
+theorem repeated_holder_countermodel :
+    ¬ repeatedLedger.active.Nodup ∧
+    repeatedLedger.loanOf 0 = some heldW.loan ∧
+    joinLoan twinX.loan heldW.loan [0, 0] [0, 0] ∈
+      mergeLoans repeatedLedger.loans repeatedLedger.loans ∧
+    joinLoan twinX.loan heldW.loan [0, 0] [0, 0] ∉
+      (repeatedLedger.joinRight repeatedLedger).loans := by
+  decide
+
 /-! ## A holder with several sources -/
 
 /-- `let k = &mut *w; let h = &mut *k;`, holder 5: the whole of `w`, through
@@ -1091,8 +1182,10 @@ theorem whole_recorded :
     Recorded world lentMem wholeLedger ∧
     wholeLedger.held = [{ holder := viaAll, mutable := true }, heldE, heldW] := by
   have first :=
-    Recorded.borrow heldW [] 1 true cellW entry_recorded (List.Mem.head _) (by decide) rfl
-  exact ⟨Recorded.borrow heldE [] 5 true cellW first (by decide) (by decide) rfl, by decide⟩
+    Recorded.borrow heldW [] 1 true cellW entry_recorded (Or.inl (List.Mem.head _)) (by decide)
+      (by decide) rfl
+  exact ⟨Recorded.borrow heldE [] 5 true cellW first (Or.inl (by decide)) (by decide)
+      (by decide) rfl, by decide⟩
 
 /-- The holder the join of that path with `let k = &mut *w; let h = &mut
     k.x;` leaves on the first of them: both sources, and both links proven
@@ -1136,7 +1229,7 @@ theorem several_recorded :
     Recorded.joinLeft whole_recorded.1 through_recorded.1
   ⟨joined, by decide, by decide,
     Recorded.borrow { holder := joinedAll, mutable := true } [Proj.field 0] 3 true slotR joined
-      (by decide) (by decide) rfl⟩
+      (Or.inl (by decide)) (by decide) (by decide) rfl⟩
 
 /-- That read touches the cell of `w.r`, which `k` covers, and the access
     theorem says why it may, with no assumption about links: `h` descends
@@ -1180,10 +1273,10 @@ theorem inner_recorded :
     innerLedger.held =
       [{ holder := hYB, mutable := true }, { holder := kY, mutable := true }, heldW] := by
   have first :=
-    Recorded.borrow heldW [Proj.field 2] 1 true cellY entry_recorded (List.Mem.head _)
-      (by decide) rfl
+    Recorded.borrow heldW [Proj.field 2] 1 true cellY entry_recorded (Or.inl (List.Mem.head _))
+      (by decide) (by decide) rfl
   exact ⟨Recorded.borrow { holder := kY, mutable := true } [Proj.field 0] 5 true cellYB first
-      (by decide) (by decide) rfl,
+      (Or.inl (by decide)) (by decide) (by decide) rfl,
     by decide⟩
 
 /-- A proven live link to `h`, holder 5. -/
@@ -1202,10 +1295,10 @@ theorem outer_recorded :
     outerLedger.held =
       [{ holder := kXA, mutable := true }, { holder := directX, mutable := true }, heldW] := by
   have first :=
-    Recorded.borrow heldW [Proj.field 1] 5 true cellX entry_recorded (List.Mem.head _)
-      (by decide) rfl
+    Recorded.borrow heldW [Proj.field 1] 5 true cellX entry_recorded (Or.inl (List.Mem.head _))
+      (by decide) (by decide) rfl
   exact ⟨Recorded.borrow { holder := directX, mutable := true } [Proj.field 0] 1 true cellXA first
-      (by decide) (by decide) rfl,
+      (Or.inl (by decide)) (by decide) (by decide) rfl,
     by decide⟩
 
 /-- The loans `merge` records where those two paths meet. The link of `h`
@@ -1344,8 +1437,10 @@ theorem shared_recorded :
     Recorded world lentMem sharedLedger ∧
     sharedLedger.held = [{ holder := viaAll, mutable := false }, heldE, heldW] := by
   have first :=
-    Recorded.borrow heldW [] 1 true cellW entry_recorded (List.Mem.head _) (by decide) rfl
-  exact ⟨Recorded.borrow heldE [] 5 false cellW first (by decide) (by decide) rfl, by decide⟩
+    Recorded.borrow heldW [] 1 true cellW entry_recorded (Or.inl (List.Mem.head _)) (by decide)
+      (by decide) rfl
+  exact ⟨Recorded.borrow heldE [] 5 false cellW first (Or.inl (by decide)) (by decide)
+      (by decide) rfl, by decide⟩
 
 /-- `s` after the join of that path with `let k = &mut *w; let s = &k.x;`,
     on the first of them: a shared loan with both sources, and both links

@@ -36,9 +36,11 @@ there to descend from.
 
 A `Ledger` lists the references a run holds, each with its loan, and the
 loans that hold no reference, which a join leaves a holder that had a loan
-on the other path only. `Recorded` are the loan states the kernel reaches
-from the loans of the parameters by a borrow, the end of a loan and a join
-of two paths.
+on the other path only. It also lists the holders the kernel has as live
+and as possibly live. `Recorded` are the loan states the kernel reaches
+from the loans of the parameters by a borrow, the end of a holder and a
+join of two paths. Its borrow step asks what the kernel asks: the holder
+the place goes through is live, and the destination is not possibly live.
 -/
 
 namespace Vva.ReferentCut
@@ -315,12 +317,19 @@ def Held.joined (g : Held) (merged : Option Loan) : Held :=
     `anc` is the history the links are read by. A join widens it as
     `vacuous_parents` reads a link (`joinedHistory`). `path` is the history
     of the path the run took, which a borrow and an end move and a join
-    leaves alone. -/
+    leaves alone.
+
+    `live` are the holders the kernel has as live, and `maybeLive` those it
+    has as possibly live (`live` and `maybe_live` of its state). The kernel
+    keeps a bit for each local. The model lists the holders whose bit is
+    set and reads membership alone. At entry every parameter is both. -/
 structure Ledger where
   held : List Held
   anc : Ancestry
   vacant : List Loan := []
   path : Ancestry := anc
+  live : List Nat := held.map (fun g => g.holder.id)
+  maybeLive : List Nat := live
 
 /-- Every loan the checker holds. -/
 def Ledger.loans (l : Ledger) : List Loan := l.held.map Held.loan ++ l.vacant
@@ -333,17 +342,21 @@ def Ledger.active (l : Ledger) : List Nat := l.loans.map (fun loan => loan.holde
 def Ledger.loanOf (l : Ledger) (holder : Nat) : Option Loan :=
   l.loans.find? (fun loan => decide (loan.holder = holder))
 
-/-- The ledger after `Op::Borrow`. -/
+/-- The ledger after `Op::Borrow`. `put` makes the destination live and
+    possibly live. -/
 def Ledger.borrow (l : Ledger) (h : Held) (rest : Path) (dst : Nat) (mutable : Bool)
     (cell : Cell) : Ledger :=
   { l with
     held := h.borrow rest dst mutable cell :: l.held
     anc := borrowedHistory l.anc dst h.holder.id
-    path := borrowedHistory l.path dst h.holder.id }
+    path := borrowedHistory l.path dst h.holder.id
+    live := dst :: l.live
+    maybeLive := dst :: l.maybeLive }
 
-/-- The ledger after the loan `old` ended at `instruction`
-    (`Loans::remove_place`), whether its holder held a reference or not.
-    Every other loan outlives it. -/
+/-- The ledger after the holder of the loan `old` ended at `instruction`,
+    whether it held a reference or not. `forget` clears both of its bits
+    and ends its loan (`Loans::remove_place`). Every other loan outlives
+    it. -/
 def Ledger.finish (l : Ledger) (old : Loan) (instruction : Nat) : Ledger :=
   { held :=
       (l.held.filter (fun g => decide (g.holder.id ≠ old.holder))).map
@@ -351,14 +364,17 @@ def Ledger.finish (l : Ledger) (old : Loan) (instruction : Nat) : Ledger :=
     vacant :=
       (l.vacant.filter (fun v => decide (v.holder ≠ old.holder))).map (endChild old instruction)
     anc := endedHistory l.anc old.holder (old.record instruction)
-    path := endedHistory l.path old.holder (old.record instruction) }
+    path := endedHistory l.path old.holder (old.record instruction)
+    live := l.live.filter (fun k => decide (k ≠ old.holder))
+    maybeLive := l.maybeLive.filter (fun k => decide (k ≠ old.holder)) }
 
 /-- The ledger after `merge` for a run that came by the path whose state
     `merge` keeps. `a` is that state and `b` the other. The run holds the
     references it held, each with the loan `merge` leaves its holder. A
     loan of `b` whose holder has no loan in `a` is pushed again; the run
     holds no reference for it, so it is listed as vacant. The history of
-    the path is unchanged. -/
+    the path is unchanged. A holder is live after the join where both
+    paths left it live, and possibly live where either left it so. -/
 def Ledger.joinLeft (a b : Ledger) : Ledger :=
   { held :=
       a.held.map (fun g =>
@@ -368,12 +384,15 @@ def Ledger.joinLeft (a b : Ledger) : Ledger :=
         (b.loans.filter (fun r => (a.loanOf r.holder).isNone)).filterMap
           (fun r => mergeLoan none (some r) a.active b.active)
     anc := joinedHistory a.anc (fun k => k ∉ a.active ∧ k ∈ b.active)
-    path := a.path }
+    path := a.path
+    live := a.live.filter (fun k => decide (k ∈ b.live))
+    maybeLive := a.maybeLive ++ b.maybeLive }
 
 /-- The same join for a run that came by the other path, `b`. It holds the
     references of `b`. A loan of `a` whose holder holds no reference in `b`
     is vacant after the join, and so is a vacant loan of `b` that `a` has no
-    loan for. -/
+    loan for. The kernel has one state after the join, so the live and the
+    possibly live holders are those of `joinLeft`. -/
 def Ledger.joinRight (a b : Ledger) : Ledger :=
   { held :=
       b.held.map (fun g =>
@@ -384,27 +403,39 @@ def Ledger.joinRight (a b : Ledger) : Ledger :=
         (b.vacant.filter (fun v => (a.loanOf v.holder).isNone)).filterMap
           (fun v => mergeLoan none (some v) a.active b.active)
     anc := joinedHistory b.anc (fun k => k ∉ b.active ∧ k ∈ a.active)
-    path := b.path }
+    path := b.path
+    live := a.live.filter (fun k => decide (k ∈ b.live))
+    maybeLive := a.maybeLive ++ b.maybeLive }
 
 /-- The loan states of the fragment. At entry each parameter holds a loan
-    with one source and no links, and its reference descends from that loan
-    alone. A borrow goes through a held reference into a destination that
-    holds no loan (`put` refuses a destination that may own a value). A
-    shared borrow through a shared holder copies its reference. A loan may
-    end. Two paths may meet: `merge` joins their loans, and the run goes on
-    with the references of the path it came by. A holder that is vacant
-    after a join holds no reference, so no borrow goes through it; it may
-    end, and it is no destination before it has (`merge` leaves a local
-    live only where both paths did, and possibly live where either did). -/
+    with one source and no links, its reference descends from that loan
+    alone, and no two of them are one holder: the kernel keeps the loans in
+    a map by holder.
+
+    A borrow reads a place through a holder. The step asks what the kernel
+    asks. `access` refuses a place whose local is not live, and `put`
+    refuses a destination that is possibly live. The step does not ask that
+    the run holds a reference in that holder. Either it holds `h` there, or
+    the holder is vacant and `h` is whatever a read of it finds: the kernel
+    walks the loan it has for the holder, and nothing is said of the cell.
+    `recorded_live_held` shows that the second case never passes the
+    liveness test. A shared borrow through a shared holder copies its
+    reference.
+
+    A holder may end, with or without a reference. Two paths may meet:
+    `merge` joins their loans, and the run goes on with the references of
+    the path it came by. -/
 inductive Recorded (w : World) (m : Mem) : Ledger → Prop
   | entry (held : List Held) :
+      (held.map (fun g => g.holder.id)).Nodup →
       (∀ g ∈ held, g.holder.links = [] ∧ Names w m g.holder ∧ WellCut g.holder.source ∧
         g.holder.sources = [g.holder.source]) →
       Recorded w m
         { held := held, anc := fun child holder retired => child = holder ∧ retired = none }
   | borrow {l : Ledger} (h : Held) (rest : Path) (dst : Nat) (mutable : Bool) (cell : Cell) :
-      Recorded w m l → h ∈ l.held →
-      dst ∉ l.active →
+      Recorded w m l → (h ∈ l.held ∨ h.loan ∈ l.vacant) →
+      h.holder.id ∈ l.live →
+      dst ∉ l.maybeLive →
       den w m h.holder.source.root (h.holder.source.path ++ rest) = some cell →
       Recorded w m (l.borrow h rest dst mutable cell)
   | finish {l : Ledger} (old : Loan) (instruction : Nat) :

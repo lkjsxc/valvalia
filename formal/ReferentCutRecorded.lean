@@ -4,7 +4,7 @@ import ReferentCutJoins
 # The loan states the kernel reaches
 
 `Recorded` are the loan states reached from the loans of the parameters by
-three steps: a borrow through a held reference, the end of a loan, and a
+three steps: a borrow through a live holder, the end of a holder, and a
 join of two paths, for a run that came by either of them. This file puts
 the steps of `ReferentCutLinks` and `ReferentCutJoins` together.
 
@@ -24,6 +24,14 @@ that came by the other path lists it as vacant, with no cell and no source.
   loan on the path the run came by holds no reference after the join.
 - `joinLeft_loans`, `joinRight_loans`: both ledgers list the loans
   `mergeLoans` records.
+- `recorded_tracked`: what the kernel's bookkeeping keeps in every reached
+  state, with no memory (`Tracked`). No two loans have one holder, a live
+  holder has a loan, a holder with a loan is possibly live, and a vacant
+  holder is not live.
+- `recorded_live_held`, `recorded_put_fresh`, `recorded_vacant_dead`: what
+  the two liveness tests of a borrow give. A place that `access` admits
+  goes through a holder that holds a reference, a destination that `put`
+  admits holds no loan, and a vacant holder passes neither test.
 - `recorded_kept`: every reached loan state has the link invariant for
   every held reference, under the history its links are read by.
 - `Kept.real`: between two held references that history is the history of
@@ -1142,10 +1150,12 @@ theorem joinLeft_loans (a b : Ledger) : (a.joinLeft b).loans = mergeLoans a.loan
   rw [List.filterMap_append, held, List.append_assoc]
   rfl
 
-/-- For a run that came by the other state the ledger lists the same loans.
-    Here the kernel's map matters: each state has one loan for a holder. -/
-theorem joinRight_loans {a b : Ledger} (distinctA : a.active.Nodup) (distinctB : b.active.Nodup)
-    {x : Loan} : x ∈ (a.joinRight b).loans ↔ x ∈ mergeLoans a.loans b.loans := by
+/-- For a run that came by the other state the ledger lists the same loans,
+    where each state has one loan for a holder. `joinRight_loans` is this
+    for two reached states, which have it. -/
+theorem joinRight_loans_distinct {a b : Ledger} (distinctA : a.active.Nodup)
+    (distinctB : b.active.Nodup) {x : Loan} :
+    x ∈ (a.joinRight b).loans ↔ x ∈ mergeLoans a.loans b.loans := by
   rw [mem_mergeLoans]
   constructor
   · intro inside
@@ -1220,19 +1230,416 @@ theorem joinRight_loans {a b : Ledger} (distinctA : a.active.Nodup) (distinctB :
             exact mem_loans.mpr (Or.inl ⟨_, entry, joined_loan g holder⟩)
         | inr vacant => exact vacant_loan (joinRight_leaves_right vacant missing hm)
 
+/-! ## Distinct holders and liveness -/
+
+/-- The holders with a loan: those that hold a reference, then the vacant
+    ones. -/
+theorem active_eq (l : Ledger) :
+    l.active = l.held.map (fun g => g.holder.id) ++ l.vacant.map (fun v => v.holder) := by
+  unfold Ledger.active Ledger.loans
+  rw [List.map_append, List.map_map]
+  rfl
+
+/-- The holders of what a pass over some loans leaves, where it leaves each
+    of them a loan of a known holder. -/
+theorem filterMap_holders {α : Type} (f : α → Option Loan) (g : α → Nat) :
+    ∀ (xs : List α), (∀ x ∈ xs, ∃ y, f x = some y ∧ y.holder = g x) →
+      (xs.filterMap f).map (fun loan => loan.holder) = xs.map g
+  | [], _ => rfl
+  | x :: rest, each => by
+      obtain ⟨y, hy, holder⟩ := each x (List.Mem.head _)
+      rw [List.filterMap_cons_some hy, List.map_cons, List.map_cons, holder,
+        filterMap_holders f g rest (fun z hz => each z (List.Mem.tail _ hz))]
+
+/-- Two lists with no repeat and no common member have none together. -/
+theorem nodup_append {α : Type} {xs ys : List α} (left : xs.Nodup) (right : ys.Nodup)
+    (apart : ∀ x ∈ xs, ∀ y ∈ ys, x ≠ y) : (xs ++ ys).Nodup :=
+  List.pairwise_append.mpr ⟨left, right, apart⟩
+
+/-- What the kernel's own bookkeeping keeps of a ledger. It speaks of no
+    memory and of no link. -/
+structure Tracked (l : Ledger) : Prop where
+  /-- One loan for a holder, as the kernel's map by holder has. -/
+  distinct : l.active.Nodup
+  /-- A live holder has a loan. -/
+  alive : ∀ k ∈ l.live, k ∈ l.active
+  /-- A holder with a loan is possibly live. -/
+  owned : ∀ k ∈ l.active, k ∈ l.maybeLive
+  /-- A vacant holder is not live. -/
+  dead : ∀ v ∈ l.vacant, v.holder ∉ l.live
+
+/-- At entry: the parameters are distinct holders, each live and possibly
+    live, and each holds a reference. -/
+theorem tracked_entry {held : List Held} {anc : Ancestry}
+    (distinct : (held.map (fun g => g.holder.id)).Nodup) :
+    Tracked { held := held, anc := anc } := by
+  have active :
+      ({ held := held, anc := anc } : Ledger).active = held.map (fun g => g.holder.id) := by
+    rw [active_eq]
+    exact List.append_nil _
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [active]
+    exact distinct
+  · intro k live
+    rw [active]
+    exact live
+  · intro k inside
+    rw [active] at inside
+    exact inside
+  · intro v vacant
+    have none : v ∈ ([] : List Loan) := vacant
+    cases none
+
+/-- A borrow into a destination that `put` admits. The destination is not
+    possibly live, so it has no loan, and it is no vacant holder. -/
+theorem tracked_borrow {l : Ledger} (tracked : Tracked l) (h : Held) (rest : Path) {dst : Nat}
+    (mutable : Bool) (cell : Cell) (fresh : dst ∉ l.maybeLive) :
+    Tracked (l.borrow h rest dst mutable cell) := by
+  have unused : dst ∉ l.active := fun active => fresh (tracked.owned dst active)
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [borrow_active]
+    exact List.nodup_cons.mpr ⟨unused, tracked.distinct⟩
+  · intro k live
+    rw [borrow_active]
+    have listed : k ∈ dst :: l.live := live
+    cases List.mem_cons.mp listed with
+    | inl same => exact List.mem_cons.mpr (Or.inl same)
+    | inr earlier => exact List.mem_cons.mpr (Or.inr (tracked.alive k earlier))
+  · intro k active
+    rw [borrow_active] at active
+    show k ∈ dst :: l.maybeLive
+    cases List.mem_cons.mp active with
+    | inl same => exact List.mem_cons.mpr (Or.inl same)
+    | inr earlier => exact List.mem_cons.mpr (Or.inr (tracked.owned k earlier))
+  · intro v vacant live
+    have before : v ∈ l.vacant := vacant
+    have listed : v.holder ∈ dst :: l.live := live
+    cases List.mem_cons.mp listed with
+    | inl same => exact unused (same ▸ vacant_active before)
+    | inr earlier => exact tracked.dead v before earlier
+
+/-- The holders with a loan after one ended are among those before it, in
+    their order. -/
+theorem finish_active_sub (l : Ledger) (old : Loan) (instruction : Nat) :
+    (l.finish old instruction).active.Sublist l.active := by
+  have held :
+      (l.finish old instruction).held.map (fun g => g.holder.id) =
+        (l.held.filter (fun g => decide (g.holder.id ≠ old.holder))).map
+          (fun g => g.holder.id) := by
+    show
+      ((l.held.filter (fun g => decide (g.holder.id ≠ old.holder))).map
+          (Held.outlive old instruction)).map (fun g => g.holder.id) = _
+    rw [List.map_map]
+    rfl
+  have vacant :
+      (l.finish old instruction).vacant.map (fun v => v.holder) =
+        (l.vacant.filter (fun v => decide (v.holder ≠ old.holder))).map (fun v => v.holder) := by
+    show
+      ((l.vacant.filter (fun v => decide (v.holder ≠ old.holder))).map
+          (endChild old instruction)).map (fun v => v.holder) = _
+    rw [List.map_map]
+    exact List.map_congr_left (fun v _ => (endChild_same old instruction v).1)
+  rw [active_eq, active_eq, held, vacant]
+  exact List.Sublist.append (List.Sublist.map _ List.filter_sublist)
+    (List.Sublist.map _ List.filter_sublist)
+
+/-- The end of a holder. `forget` clears both of its bits and ends its loan,
+    and leaves every other holder as it was. -/
+theorem tracked_finish {l : Ledger} (tracked : Tracked l) (old : Loan) (instruction : Nat) :
+    Tracked (l.finish old instruction) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · exact List.Nodup.sublist (finish_active_sub l old instruction) tracked.distinct
+  · intro k live
+    have listed : k ∈ l.live.filter (fun k => decide (k ≠ old.holder)) := live
+    obtain ⟨before, apart⟩ := List.mem_filter.mp listed
+    exact finish_active instruction (tracked.alive k before) (of_decide_eq_true apart)
+  · intro k active
+    obtain ⟨x, hx, e⟩ := mem_active.mp active
+    obtain ⟨y, hy, apart, holder, _, _⟩ := finish_loans hx
+    have named : y.holder = k := holder.symm.trans e
+    show k ∈ l.maybeLive.filter (fun k => decide (k ≠ old.holder))
+    refine List.mem_filter.mpr ⟨tracked.owned k (mem_active.mpr ⟨y, hy, named⟩), ?_⟩
+    exact decide_eq_true (named ▸ apart)
+  · intro x hx live
+    obtain ⟨v, hv, _, shape⟩ := finish_vacant hx
+    have listed : x.holder ∈ l.live.filter (fun k => decide (k ≠ old.holder)) := live
+    rw [shape, (endChild_same old instruction v).1] at listed
+    exact tracked.dead v hv (List.mem_filter.mp listed).1
+
+/-- The holders with a loan after a join: those of the kept state, then
+    those of the other state that the kept one has no loan for. -/
+theorem joinLeft_active (a b : Ledger) :
+    (a.joinLeft b).active =
+      a.active ++
+        (b.loans.filter (fun r => (a.loanOf r.holder).isNone)).map (fun r => r.holder) := by
+  have kept :
+      (a.loans.filterMap
+          (fun l => mergeLoan (some l) (b.loanOf l.holder) a.active b.active)).map
+          (fun loan => loan.holder) = a.loans.map (fun l => l.holder) :=
+    filterMap_holders _ _ a.loans (fun l _ => mergeLoan_kept_some l _ _ _)
+  have pushed :
+      ((b.loans.filter (fun r => (a.loanOf r.holder).isNone)).filterMap
+          (fun r => mergeLoan none (some r) a.active b.active)).map (fun loan => loan.holder) =
+        (b.loans.filter (fun r => (a.loanOf r.holder).isNone)).map (fun r => r.holder) :=
+    filterMap_holders _ _ _ (fun r _ => ⟨_, rfl, rfl⟩)
+  show (a.joinLeft b).loans.map (fun loan => loan.holder) = _
+  rw [joinLeft_loans]
+  show
+    (a.loans.filterMap (fun l => mergeLoan (some l) (b.loanOf l.holder) a.active b.active) ++
+        (b.loans.filter (fun r => (a.loanOf r.holder).isNone)).filterMap
+          (fun r => mergeLoan none (some r) a.active b.active)).map (fun loan => loan.holder) = _
+  rw [List.map_append, kept, pushed]
+  rfl
+
+/-- A join keeps the bookkeeping, for a run that came by the kept state.
+    `merge` leaves a holder live only where both paths did. A holder that
+    the other path alone has a loan for was not live on this one, so it is
+    not live after the join, and it is vacant here. It is possibly live
+    after the join, since the other path left it so. -/
+theorem tracked_merge_left {a b : Ledger} (trackedA : Tracked a) (trackedB : Tracked b) :
+    Tracked (a.joinLeft b) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [joinLeft_active]
+    refine nodup_append trackedA.distinct ?_ ?_
+    · exact List.Nodup.sublist (List.Sublist.map _ List.filter_sublist) trackedB.distinct
+    · intro x hx y hy same
+      obtain ⟨r, hr, e⟩ := List.mem_map.mp hy
+      have missing : a.loanOf r.holder = none :=
+        Option.isNone_iff_eq_none.mp (List.mem_filter.mp hr).2
+      exact loanOf_none missing ((same.trans e.symm) ▸ hx)
+  · intro k live
+    have listed : k ∈ a.live.filter (fun k => decide (k ∈ b.live)) := live
+    exact joinLeft_active_left (trackedA.alive k (List.mem_filter.mp listed).1)
+  · intro k active
+    rw [joinLeft_active] at active
+    show k ∈ a.maybeLive ++ b.maybeLive
+    cases List.mem_append.mp active with
+    | inl mine => exact List.mem_append.mpr (Or.inl (trackedA.owned k mine))
+    | inr theirs =>
+        obtain ⟨r, hr, e⟩ := List.mem_map.mp theirs
+        exact List.mem_append.mpr
+          (Or.inr (trackedB.owned k (mem_active.mpr ⟨r, (List.mem_filter.mp hr).1, e⟩)))
+  · intro v vacant live
+    have listed : v.holder ∈ a.live.filter (fun k => decide (k ∈ b.live)) := live
+    have mine : v.holder ∈ a.live := (List.mem_filter.mp listed).1
+    cases joinLeft_vacant vacant with
+    | inl kept =>
+        obtain ⟨u, hu, hm⟩ := kept
+        obtain ⟨y, hy, holder⟩ := mergeLoan_kept_some u (b.loanOf u.holder) a.active b.active
+        have same : y = v := Option.some.inj (hy.symm.trans hm)
+        rw [← same, holder] at mine
+        exact trackedA.dead u hu mine
+    | inr pushed =>
+        obtain ⟨r, _, missing, hm⟩ := pushed
+        have shape :
+            pruneCovered { r with sources := normalizeSources (r.sources ++ r.sources) } = v :=
+          Option.some.inj hm
+        rw [← shape] at mine
+        exact loanOf_none missing (trackedA.alive r.holder mine)
+
+/-- The holders with a loan after a join, as the ledger of a run that came
+    by the other state lists them: its references, then the holders of the
+    kept state that hold none here, then its vacant holders that the kept
+    state has no loan for. -/
+theorem joinRight_active (a b : Ledger) :
+    (a.joinRight b).active =
+      b.held.map (fun g => g.holder.id) ++
+        ((a.loans.filter
+            (fun l => !b.held.any (fun g => decide (g.holder.id = l.holder)))).map
+            (fun l => l.holder) ++
+          (b.vacant.filter (fun v => (a.loanOf v.holder).isNone)).map (fun v => v.holder)) := by
+  have held :
+      (a.joinRight b).held.map (fun g => g.holder.id) = b.held.map (fun g => g.holder.id) := by
+    show
+      (b.held.map (fun g =>
+        g.joined (mergeLoan (a.loanOf g.holder.id) (some g.loan) a.active b.active))).map
+        (fun g => g.holder.id) = _
+    rw [List.map_map]
+    exact List.map_congr_left (fun g _ => joined_id g _)
+  have kept :
+      ((a.loans.filter
+            (fun l => !b.held.any (fun g => decide (g.holder.id = l.holder)))).filterMap
+          (fun l => mergeLoan (some l) (b.loanOf l.holder) a.active b.active)).map
+          (fun loan => loan.holder) =
+        (a.loans.filter
+          (fun l => !b.held.any (fun g => decide (g.holder.id = l.holder)))).map
+          (fun l => l.holder) :=
+    filterMap_holders _ _ _ (fun l _ => mergeLoan_kept_some l _ _ _)
+  have pushed :
+      ((b.vacant.filter (fun v => (a.loanOf v.holder).isNone)).filterMap
+          (fun v => mergeLoan none (some v) a.active b.active)).map (fun loan => loan.holder) =
+        (b.vacant.filter (fun v => (a.loanOf v.holder).isNone)).map (fun v => v.holder) :=
+    filterMap_holders _ _ _ (fun v _ => ⟨_, rfl, rfl⟩)
+  have vacant :
+      (a.joinRight b).vacant.map (fun v => v.holder) =
+        (a.loans.filter
+            (fun l => !b.held.any (fun g => decide (g.holder.id = l.holder)))).map
+            (fun l => l.holder) ++
+          (b.vacant.filter (fun v => (a.loanOf v.holder).isNone)).map (fun v => v.holder) := by
+    show
+      ((a.loans.filter
+              (fun l => !b.held.any (fun g => decide (g.holder.id = l.holder)))).filterMap
+            (fun l => mergeLoan (some l) (b.loanOf l.holder) a.active b.active) ++
+          (b.vacant.filter (fun v => (a.loanOf v.holder).isNone)).filterMap
+            (fun v => mergeLoan none (some v) a.active b.active)).map (fun v => v.holder) = _
+    rw [List.map_append, kept, pushed]
+  rw [active_eq, held, vacant]
+
+/-- A join keeps the bookkeeping for a run that came by the other state
+    too. A holder of the kept state that holds no reference here is vacant
+    after the join. It was not live on this path: a live holder has a
+    loan, and this path's loan for it, if it has one, is vacant. -/
+theorem tracked_merge_right {a b : Ledger} (trackedA : Tracked a) (trackedB : Tracked b) :
+    Tracked (a.joinRight b) := by
+  have split :
+      (b.held.map (fun g => g.holder.id) ++ b.vacant.map (fun v => v.holder)).Nodup := by
+    rw [← active_eq]
+    exact trackedB.distinct
+  obtain ⟨heldB, vacantB, apartB⟩ := List.pairwise_append.mp split
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [joinRight_active]
+    refine nodup_append heldB (nodup_append ?_ ?_ ?_) ?_
+    · exact List.Nodup.sublist (List.Sublist.map _ List.filter_sublist) trackedA.distinct
+    · exact List.Nodup.sublist (List.Sublist.map _ List.filter_sublist) vacantB
+    · intro x hx y hy same
+      obtain ⟨l, hl, el⟩ := List.mem_map.mp hx
+      obtain ⟨v, hv, ev⟩ := List.mem_map.mp hy
+      have missing : a.loanOf v.holder = none :=
+        Option.isNone_iff_eq_none.mp (List.mem_filter.mp hv).2
+      have named : l.holder = v.holder := el.trans (same.trans ev.symm)
+      exact loanOf_none missing (mem_active.mpr ⟨l, (List.mem_filter.mp hl).1, named⟩)
+    · intro x hx y hy same
+      cases List.mem_append.mp hy with
+      | inl mine =>
+          obtain ⟨g, hg, eg⟩ := List.mem_map.mp hx
+          obtain ⟨l, hl, el⟩ := List.mem_map.mp mine
+          have quiet := (List.mem_filter.mp hl).2
+          have loud : b.held.any (fun g => decide (g.holder.id = l.holder)) = true :=
+            List.any_eq_true.mpr ⟨g, hg, decide_eq_true (eg.trans (same.trans el.symm))⟩
+          rw [loud] at quiet
+          cases quiet
+      | inr theirs =>
+          obtain ⟨v, hv, ev⟩ := List.mem_map.mp theirs
+          exact apartB x hx y (List.mem_map.mpr ⟨v, (List.mem_filter.mp hv).1, ev⟩) same
+  · intro k live
+    have listed : k ∈ a.live.filter (fun k => decide (k ∈ b.live)) := live
+    exact joinRight_active_left (trackedA.alive k (List.mem_filter.mp listed).1)
+  · intro k active
+    rw [joinRight_active] at active
+    show k ∈ a.maybeLive ++ b.maybeLive
+    cases List.mem_append.mp active with
+    | inl held =>
+        obtain ⟨g, hg, e⟩ := List.mem_map.mp held
+        exact List.mem_append.mpr (Or.inr (trackedB.owned k (e ▸ held_active hg)))
+    | inr vacant =>
+        cases List.mem_append.mp vacant with
+        | inl mine =>
+            obtain ⟨l, hl, e⟩ := List.mem_map.mp mine
+            exact List.mem_append.mpr
+              (Or.inl (trackedA.owned k (mem_active.mpr ⟨l, (List.mem_filter.mp hl).1, e⟩)))
+        | inr theirs =>
+            obtain ⟨v, hv, e⟩ := List.mem_map.mp theirs
+            exact List.mem_append.mpr
+              (Or.inr (trackedB.owned k (e ▸ vacant_active (List.mem_filter.mp hv).1)))
+  · intro v vacant live
+    have listed : v.holder ∈ a.live.filter (fun k => decide (k ∈ b.live)) := live
+    have theirs : v.holder ∈ b.live := of_decide_eq_true (List.mem_filter.mp listed).2
+    cases joinRight_vacant vacant with
+    | inl kept =>
+        obtain ⟨l, _, quiet, hm⟩ := kept
+        obtain ⟨y, hy, holder⟩ := mergeLoan_kept_some l (b.loanOf l.holder) a.active b.active
+        have same : y = v := Option.some.inj (hy.symm.trans hm)
+        rw [← same, holder] at theirs
+        obtain ⟨x, hx, e⟩ := mem_active.mp (trackedB.alive l.holder theirs)
+        cases mem_loans.mp hx with
+        | inl listedB =>
+            obtain ⟨g, hg, shape⟩ := listedB
+            have named : g.holder.id = l.holder := by
+              rw [← e, ← shape]
+              rfl
+            exact quiet g hg named
+        | inr vacantB' => exact trackedB.dead x vacantB' (e.symm ▸ theirs)
+    | inr pushed =>
+        obtain ⟨u, hu, _, hm⟩ := pushed
+        have shape :
+            pruneCovered { u with sources := normalizeSources (u.sources ++ u.sources) } = v :=
+          Option.some.inj hm
+        rw [← shape] at theirs
+        exact trackedB.dead u hu theirs
+
+/-- The kernel's bookkeeping in every reached state. It needs neither the
+    tree nor fact 1. -/
+theorem recorded_tracked {w : World} {m : Mem} {l : Ledger} (recorded : Recorded w m l) :
+    Tracked l := by
+  induction recorded with
+  | entry held distinct _ => exact tracked_entry distinct
+  | borrow h rest dst mutable cell _ _ _ fresh _ ih =>
+      exact tracked_borrow ih h rest mutable cell fresh
+  | finish old instruction _ _ ih => exact tracked_finish ih old instruction
+  | joinLeft _ _ ihA ihB => exact tracked_merge_left ihA ihB
+  | joinRight _ _ ihA ihB => exact tracked_merge_right ihA ihB
+
+/-- Every reached state has one loan for a holder, as the kernel's map by
+    holder has: the list of loans stands for that map. -/
+theorem recorded_distinct {w : World} {m : Mem} {l : Ledger} (recorded : Recorded w m l) :
+    l.active.Nodup :=
+  (recorded_tracked recorded).distinct
+
+/-- A vacant holder is not live and is possibly live, in every reached
+    state. `access` refuses every place through it, so it is not read and
+    not borrowed through, and `put` refuses it as a destination. -/
+theorem recorded_vacant_dead {w : World} {m : Mem} {l : Ledger} (recorded : Recorded w m l)
+    {v : Loan} (vacant : v ∈ l.vacant) : v.holder ∉ l.live ∧ v.holder ∈ l.maybeLive :=
+  ⟨(recorded_tracked recorded).dead v vacant,
+    (recorded_tracked recorded).owned v.holder (vacant_active vacant)⟩
+
+/-- What the liveness test of `access` gives. A place goes through a holder
+    with a loan. If the holder is live, the run holds a reference in it:
+    the case of a vacant holder, where a read finds anything, does not
+    arise. -/
+theorem live_held {l : Ledger} (tracked : Tracked l) {h : Held}
+    (source : h ∈ l.held ∨ h.loan ∈ l.vacant) (live : h.holder.id ∈ l.live) : h ∈ l.held := by
+  cases source with
+  | inl held => exact held
+  | inr vacant => exact (tracked.dead h.loan vacant live).elim
+
+/-- `live_held` in every reached state. -/
+theorem recorded_live_held {w : World} {m : Mem} {l : Ledger} (recorded : Recorded w m l)
+    {h : Held} (source : h ∈ l.held ∨ h.loan ∈ l.vacant) (live : h.holder.id ∈ l.live) :
+    h ∈ l.held :=
+  live_held (recorded_tracked recorded) source live
+
+/-- What the test of `put` gives: a destination that is not possibly live
+    holds no loan, vacant or not. -/
+theorem recorded_put_fresh {w : World} {m : Mem} {l : Ledger} (recorded : Recorded w m l)
+    {dst : Nat} (fresh : dst ∉ l.maybeLive) : dst ∉ l.active :=
+  fun active => fresh ((recorded_tracked recorded).owned dst active)
+
+/-- For a run that came by the other state the ledger after a join lists
+    the loans `merge` records too. The two joined states are reached, so
+    each has one loan for a holder. -/
+theorem joinRight_loans {w : World} {m : Mem} {a b : Ledger} (reachedA : Recorded w m a)
+    (reachedB : Recorded w m b) {x : Loan} :
+    x ∈ (a.joinRight b).loans ↔ x ∈ mergeLoans a.loans b.loans :=
+  joinRight_loans_distinct (recorded_distinct reachedA) (recorded_distinct reachedB)
+
 /-! ## Every reached loan state -/
 
 /-- The kernel keeps the link invariant. Every loan state reached from the
-    loans of the parameters by borrows through a held reference, exclusive
-    or shared, ends of a loan and joins of two paths has it for every held
+    loans of the parameters by borrows through a live holder, exclusive or
+    shared, ends of a holder and joins of two paths has it for every held
     reference. The tree and fact 1 carry the borrow through a holder with
-    several sources and the join. -/
+    several sources and the join. The two liveness tests of a borrow carry
+    what `kept_borrow` asks: the place goes through a held reference
+    (`live_held`), and the destination holds no loan. -/
 theorem recorded_kept {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m) {l : Ledger}
     (recorded : Recorded w m l) : Kept w m l := by
   induction recorded with
-  | entry held unlinked => exact kept_entry unlinked
-  | borrow h rest dst mutable cell _ hHeld fresh named ih =>
-      exact kept_borrow unique lent ih hHeld mutable fresh named
+  | entry held _ unlinked => exact kept_entry unlinked
+  | borrow h rest dst mutable cell reached source live fresh named ih =>
+      have tracked := recorded_tracked reached
+      exact kept_borrow unique lent ih (live_held tracked source live) mutable
+        (fun active => fresh (tracked.owned dst active)) named
   | finish old instruction _ _ ih => exact kept_finish ih old instruction
   | joinLeft _ _ ihA ihB => exact kept_merge_left unique lent ihA ihB
   | joinRight _ _ ihA ihB => exact kept_merge_right unique lent ihA ihB

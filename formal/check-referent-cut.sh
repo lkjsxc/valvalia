@@ -51,6 +51,7 @@ method_text() {
 }
 kernel=$root/src/check/kernel.vva
 scalar=$root/src/facts/scalar.vva
+facts=$root/src/facts.vva
 functions='is_prefix overlaps holds_reference overlaps_bound conflicts conflicts_at
     crossed_conflicts name_cut check_external_write bound_covers covered_retired
     prune_covered unexcused inherit_parent retire_parent extend_bounds drop_parent
@@ -77,6 +78,27 @@ awk '
     /^}/ { storage = 0 }
     END { if (found != 1 || ends != 1) exit 1 }
 ' "$scalar" >storage.vva || refuse 'expected one Storage::overlaps'
+# `live` and `maybe_live` are `Facts`, a bit for each local. The model lists
+# the locals whose bit is set: a new set is empty, `at` is membership, `set`
+# adds or removes one local, and `intersection` and `union` are those of the
+# two sets. These are the methods the liveness lines call. `resize` is
+# among them because the model reads it as doing nothing: the two sets of a
+# join have one length.
+bits='new get at set resize combined intersection union'
+facts_text() {
+    awk -v name="$1" '
+        $0 == "impl Facts {" { inside = 1 }
+        inside && (index($0, "    pub(crate) fn " name "(") == 1 ||
+            index($0, "    fn " name "(") == 1) { found++; on = 1 }
+        on { print }
+        on && /^    }/ { on = 0; ends++ }
+        /^}/ { inside = 0 }
+        END { if (found != 1 || ends != 1) exit 1 }
+    ' "$facts"
+}
+for name in $bits; do
+    facts_text "$name" || refuse "expected one Facts::$name"
+done >facts.vva
 # The four `Parent` methods, and `Loans::push` and `Loans::remove_place`.
 for name in $methods; do method_text "$kernel" "$name"; done >methods.vva
 [ "$(grep -c '^    }' methods.vva)" -eq 6 ] || refuse 'a modeled method is missing'
@@ -91,9 +113,13 @@ done
 # walk returns once no path is pending, the holder a path steps through
 # with the test that sends only a stored copy past that step, the conflict
 # test of `access` against one loan, the loan a parameter holds at entry,
-# `Op::Borrow` with the loan it records, and what `merge` does with the
-# loans of the other path. The equality of loans that `validate_merge` asks
-# is the whole `impl`.
+# `Op::Borrow` with its two tests and the loan it records, and what `merge`
+# does with the loans of the other path. Four are the liveness the model
+# keeps: no local is live or possibly live before the parameters are set,
+# a parameter is both at entry, `put` refuses a destination that is
+# possibly live and makes it both, and `forget` clears both and ends the
+# loans of the local. The equality of loans that `validate_merge` asks is
+# the whole `impl`.
 block_text() {
     function_text "$kernel" "$1" | awk -v start="$2" -v end="$3" '
         !on && index($0, start) { on = 1 }
@@ -117,6 +143,12 @@ block_text() {
     block_text check_function_body 'root: Root::Parameter(i),' '});'
     block_text check_function_body 'Op::Borrow {' '});'
     block_text merge 'let mut active_a: BTreeSet<Place> = BTreeSet::new();' 'a.loans.push(joined);'
+    block_text check_function_body 'let mut state = State {' \
+        'maybe_live: Facts::new(function.locals.len()),'
+    block_text check_function_body 'for i in 0..function.params {' 'state.maybe_live.set(i, true);'
+    block_text put 'if state.maybe_live.at(local) {' 'state.maybe_live.set(local, true);'
+    block_text forget 'state.live.set(local, false);' \
+        'remove_provenance(state, &Place::local(local));'
     awk '
         $0 == "impl PartialEq for Loan {" { on = 1 }
         on { print }
@@ -128,38 +160,48 @@ sha256sum -c >/dev/null <<'PIN' || refuse 'a modeled kernel function changed'
 6b1549e32a505ac4653523f6fb7c43191002fb85bd63fc35732292c21d9623e9  modeled.vva
 e2e2cd9809748043fbdc3e99496e190c32949c88aa54bb2e0b6f469401530699  storage.vva
 a84391877612ec64af94c2d54d6ba473b29eaed967a9ce8aca0d3be2f1de8203  methods.vva
-a9196458abe8deead1e81a93ae51777e08f181e13bb155e37040b3e6ba0f1a94  blocks.vva
+3453bf17e96f24d2baf99febf0201c06eb2d2ee04589c9823c51d64dea147bfb  facts.vva
+57e1e1bfede8fd5f9e17fc8a2a282b86d2583943c2eefc7ad10018a941c1a500  blocks.vva
 PIN
 # The other places the model relies on, each inside its function: the
-# sources of `access`, and why a borrow's destination holds no loan. `put`
-# refuses a destination that may own a value, and a local ends through
-# `forget`, which ends its loans through `remove_place`. A backedge is
-# accepted where the loans of the loop entry equal the loans it brings. A
-# local is live after a join only where both paths left it live, and it may
-# be live where either did: a holder with a loan on one path only cannot be
-# read after the join, since `access` refuses a local that is not live, and
-# it is no destination until it ended.
+# sources of `access`, and that the loans of a local end through
+# `remove_place`. A backedge is accepted where the loans of the loop entry
+# equal the loans it brings. A local is live after a join only where both
+# paths left it live, and it is possibly live where either did. `access`
+# refuses a place whose local is not live; the exception is for a whole
+# local in the two cleanup modes, and a borrow reads in mode 0. So a holder
+# with a loan on one path only is not read and not borrowed through after
+# the join, and `put` takes it as no destination until it ended.
 bound() {
     "$1" "$kernel" "$2" | grep -Fq -- "$3" || refuse "$2 no longer has: $3"
 }
 bound function_text access 'let resolved = resolve_place(state, types, function, place);'
-bound function_text put 'if state.maybe_live.at(local) {'
-bound function_text forget 'remove_provenance(state, &Place::local(local));'
 bound function_text remove_provenance 'state.loans.remove_place(place);'
 bound function_text validate_merge \
     'if a.loans != b.loans || !same_set(&a.absent_references, &b.absent_references) {'
 bound function_text merge 'a.live = a.live.intersection(&b.live);'
 bound function_text merge 'a.maybe_live = a.maybe_live.union(&b.maybe_live);'
+bound function_text access \
+    'let optional_root = (mode == 2 || mode == 3) && place.projections.is_empty();'
 bound function_text access 'if !state.live.at(place.local) && !optional_root {'
 # Map equality asks `Loan::eq` of the entry loan against the backedge's.
 grep -Fq 'if ak != bk || av != bv {' "$root/library/ordered_map.vva" ||
     refuse 'the equality of ordered maps changed'
+# The loans are a map by holder: one loan for a holder.
+awk '
+    $0 == "struct Loans {" { on = 1 }
+    on && $0 == "    values: BTreeMap<Place, Loan>," { found = 1 }
+    on && /^}/ { exit }
+    END { if (!found) exit 1 }
+' "$kernel" || refuse 'the loans are no longer a map by holder'
 
 # Every kernel function the model or its README names in backticks is on one
 # of these lists: pinned whole above, bound in part (a block or a line),
 # named as outside the model, or a word of the text that a method of some
-# other type happens to share. A name on none of them fails here.
-whole="$functions path_overlaps $methods eq"
+# other type happens to share. A name on none of them fails here. Of the
+# methods of `Facts`, `new`, `get` and `set` are left off: the kernel and
+# `scalar.vva` have other methods of those names, which are not pinned.
+whole="$functions path_overlaps $methods eq at resize combined intersection union"
 partly='access check_function_body merge put forget validate_merge walk_origin'
 outside='carried_provenance rebase_parents loan_use resolve_copied_reference resolve_origin'
 words='exact storage value'
@@ -168,7 +210,7 @@ for module in $modules; do cat "src/$module.lean"; done | cat - "$here/referent-
     sed 's/^.*:://' | sort -u >named
 [ -s named ] || refuse 'the model names no kernel function'
 while read -r name; do
-    grep -Eq "^(    )?(pub\(crate\) )?fn $name[(<]" "$kernel" "$scalar" || continue
+    grep -Eq "^(    )?(pub\(crate\) )?fn $name[(<]" "$kernel" "$scalar" "$facts" || continue
     case " $(echo $whole $partly $outside $words) " in
         *" $name "*) ;;
         *) refuse "the model names the kernel function $name, which the runner does not list" ;;
@@ -328,6 +370,22 @@ Vva.ReferentCut.kept_merge_right
 Vva.ReferentCut.find_unique
 Vva.ReferentCut.mem_mergeLoans
 Vva.ReferentCut.joinLeft_loans
+Vva.ReferentCut.joinRight_loans_distinct
+Vva.ReferentCut.active_eq
+Vva.ReferentCut.tracked_entry
+Vva.ReferentCut.tracked_borrow
+Vva.ReferentCut.finish_active_sub
+Vva.ReferentCut.tracked_finish
+Vva.ReferentCut.joinLeft_active
+Vva.ReferentCut.tracked_merge_left
+Vva.ReferentCut.joinRight_active
+Vva.ReferentCut.tracked_merge_right
+Vva.ReferentCut.recorded_tracked
+Vva.ReferentCut.recorded_distinct
+Vva.ReferentCut.recorded_vacant_dead
+Vva.ReferentCut.live_held
+Vva.ReferentCut.recorded_live_held
+Vva.ReferentCut.recorded_put_fresh
 Vva.ReferentCut.joinRight_loans
 Vva.ReferentCut.recorded_kept
 Vva.ReferentCut.recorded_access_untouched
@@ -375,6 +433,9 @@ Vva.ReferentCut.flattened_join_countermodel
 Vva.ReferentCut.join_recorded
 Vva.ReferentCut.vacant_write_recorded
 Vva.ReferentCut.vacant_reuse_recorded
+Vva.ReferentCut.vacant_dead
+Vva.ReferentCut.vacant_borrow_countermodel
+Vva.ReferentCut.repeated_holder_countermodel
 Vva.ReferentCut.whole_recorded
 Vva.ReferentCut.joined_all
 Vva.ReferentCut.several_sources_admitted
@@ -404,7 +465,7 @@ Vva.ReferentCut.old_pruned_access_untouched
 Vva.ReferentCut.old_pruned_write_unread
 Vva.ReferentCut.old_text_untyped_control
 NAMES
-[ "$(wc -l <audit.names)" -eq 202 ] || refuse 'expected 202 named results'
+[ "$(wc -l <audit.names)" -eq 221 ] || refuse 'expected 221 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -430,8 +491,10 @@ cat audit.log
 # link to it, that the copy has a link of one path proven for the end of
 # the other, that a holder with a loan on the other path only holds a
 # reference after a join, that the join drops its loan, that it is a
-# destination while it has the loan, and that every loan has one source
-# after a join.
+# destination while it has the loan, that every loan has one source after
+# a join, that such a holder is live after the join, that it is not
+# possibly live, and that it is live for the run that holds a reference in
+# it.
 wrong() {
     printf 'import ReferentCutControls\nopen Vva.ReferentCut in\nexample : %s := by decide\n' "$2" >"$1.lean"
     status=0
@@ -481,5 +544,8 @@ wrong VacantHeld 'vacantLedger.held.any (fun g => decide (g.holder.id = 1)) = tr
 wrong VacantDropped 'vacantLedger.vacant = []'
 wrong VacantFresh '1 ∉ vacantLedger.active'
 wrong JoinSingle 'severalLedger.held.all (fun g => decide (g.holder.sources = [g.holder.source])) = true'
+wrong VacantLive '1 ∈ vacantLedger.live'
+wrong VacantUnowned '1 ∉ vacantLedger.maybeLive'
+wrong KeptLive '1 ∈ (throughLedger.joinLeft directLedger).live'
 for module in $modules; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Referent cut passed: 41 kernel functions and 10 blocks bound, 202 results audited, 35 weakened readings refuted'
+echo 'Referent cut passed: 49 kernel functions and 14 blocks bound, 221 results audited, 38 weakened readings refuted'

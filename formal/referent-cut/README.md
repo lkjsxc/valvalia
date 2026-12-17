@@ -48,19 +48,31 @@ kernel excuses an access, and a proof from those facts.
   `validate_merge` asks at a backedge (`Loan::eq`, `same_set`).
   `normalize_sources` keeps the first source of each origin here; the
   kernel sorts first. The kernel keeps the loans in a map by holder, and
-  the model in a list.
+  the model in a list with one loan for a holder (`recorded_distinct`);
+- liveness: which holders the kernel has as live and as possibly live
+  (`live` and `maybe_live` of its state). A parameter is both at entry.
+  `access` refuses a place whose local is not live. `put` refuses a
+  destination that is possibly live and makes it both. `forget` clears
+  both and ends the loans of the local. `merge` leaves a local live where
+  both paths did and possibly live where either did. The kernel keeps a
+  bit for each local (`Facts`); the model lists the holders whose bit is
+  set.
 
-The runner pins the text of those 41 functions and of ten blocks: five
+The runner pins the text of those 49 functions and of 14 blocks: five
 inside `walk_origin` (a step through a holder, the end of a path, the
 pending paths with the order the walk takes them in, what the walk
 returns, and the search for the holder a path steps through, down to the
 test that sends only a stored copy past the step), the conflict test of
-`access`, in `check_function_body` the loan a parameter holds at entry and
-`Op::Borrow`, the loop of `merge` over the loans of the other path, and
-`impl PartialEq for Loan`. It greps eight lines the model relies on, each
-inside its function, the comparison of two map values in
-`library/ordered_map.vva`, and the line that makes `Origin` a name of
-`Storage`. `overlaps` is pinned with the method it calls, taken inside
+`access`, in `check_function_body` the empty sets of live locals the
+state starts with, the loan a parameter holds at entry, its two bits and
+`Op::Borrow` with the two tests it runs, the loop of `merge` over the
+loans of the other path, the test and the two bits of `put`, what
+`forget` clears, and `impl PartialEq for Loan`. Eight of the functions
+are the methods of `Facts` that the liveness lines call, in
+`src/facts.vva`. It greps seven lines the model relies on, each inside its
+function, the comparison of two map values in `library/ordered_map.vva`,
+the map by holder that `Loans` keeps, and the line that makes `Origin` a
+name of `Storage`. `overlaps` is pinned with the method it calls, taken inside
 `impl Storage`: the root comparison is there, and `path_overlaps` alone
 lacks it. `resolve_place` and `resolve_shared_borrow` are
 pinned for the flags they walk with: no borrow line for an access and an
@@ -80,8 +92,9 @@ runner until it is put on one.
 The fragment has parameter roots, `Field` and `Deref` projections and exact
 sources. The loan of a holder has any number of sources, for an access and
 for every borrow form. A dereference carries the kind of the reference it
-reads; the kernel takes it from the type of the place. A holder is named by
-a number.
+reads; the kernel takes it from the type of the place. A holder is a
+local, named by its number: a parameter that is a reference, or the
+destination of a borrow.
 
 `ReferentCutGhost.lean` is the independent side: logical cells, a memory that
 says which cells hold a reference, the cell a name denotes, and which loans a
@@ -147,10 +160,11 @@ The history moves with the program and reads no link:
   A loan the holder records later is another loan.
 
 `Recorded` are the loan states the kernel reaches from the loans the
-parameters hold at entry by three steps: `Op::Borrow` through a held
-reference, exclusive or shared, the end of a loan (`Loans::remove_place`),
-and a join of two paths (`merge`), for a run that came by either. "A join
-inside `Recorded`" below is the third.
+parameters hold at entry by three steps: `Op::Borrow` through a live
+holder, exclusive or shared, the end of a holder (`forget`, which ends its
+loan through `Loans::remove_place`), and a join of two paths (`merge`),
+for a run that came by either. "A join inside `Recorded`" below is the
+third, and "Distinct holders and liveness" is what the borrow step asks.
 
 - **`stepped_link_sound`.** One step of the walk keeps the invariant. Of the
   links `walk_origin` gathers through a holder and `inherit_parent` joins, a
@@ -175,7 +189,9 @@ inside `Recorded`" below is the third.
   reference that descends from a live loan of such a holder. The last two
   keep a later loan of a holder apart from the one that ended there. The
   tree and fact 1 are hypotheses: the borrow through a holder with several
-  sources and the join need them.
+  sources and the join need them. The borrow step gives it a live holder
+  and a destination that is not possibly live, and `recorded_tracked`
+  turns those into a held reference and a holder with no loan.
 - **`recorded_access_untouched`, `recorded_write_unread`.** The two access
   theorems below for those states. They assume nothing about links, and
   their exception is a descent in the history of the path the run took.
@@ -228,7 +244,8 @@ k.x;` joined with `let h = &mut w.x;`.
 This is no kernel defect. On the path without a loan, the holder holds no
 reference, so its loan covers no cell there, and a link to it can excuse no
 access that touches one. `merge` leaves a local live only where both paths
-did, so the holder cannot be read and can only end, which retires the link.
+did, so the holder cannot be read and can only end, which retires the link
+(`recorded_vacant_dead`).
 The join theorems are therefore stated under `joinedHistory`: the history of the path, where
 in addition every reference counts as descending from the live loan of a
 holder that holds a loan after the join and held none on this path. The
@@ -280,20 +297,68 @@ same way, and a join leaves it alone.
 - **`joinLeft_loans`, `joinRight_loans`.** Both ledgers list the loans
   `mergeLoans` records: there is one kernel state after a join. For the
   kept run the two lists are equal. For the other run they have the same
-  loans where each state has one loan for a holder, as the kernel's map
-  has; the theorem takes that as a hypothesis.
+  loans, for any two reached states. Each state has one loan for a holder
+  (`recorded_distinct`), which is what the proof needs
+  (`joinRight_loans_distinct`).
 - **The other steps.** A borrow goes through a held reference into a
-  holder with no loan, vacant ones included (`reborrow_linkSound`). A loan
-  ends whether or not its holder holds a reference; the links to it are
-  retired or dropped as before (`outlive_linkSound`), and its holder may
-  then be a destination again.
+  holder with no loan (`reborrow_linkSound`). A holder ends whether or not
+  it holds a reference; the links to its loan are retired or dropped as
+  before (`outlive_linkSound`), and it may then be a destination again.
 
 `joinedHistory` is no longer an assumption about the states the model
 reaches. It is the reading of `anc`, and `Kept.real` shows that it adds
-nothing between references the run holds. What the step takes from the
-kernel and does not derive is listed under "What the model does not
-cover": the liveness that keeps a vacant holder from being read or
-assigned, and one loan for a holder.
+nothing between references the run holds.
+
+## Distinct holders and liveness
+
+A vacant holder has a loan and no reference. A read through it would find
+anything, and a borrow into it would leave it two loans. The kernel refuses
+both by liveness, and the model now keeps what the kernel keeps: the ledger
+lists the holders the kernel has as live (`live`) and as possibly live
+(`maybeLive`), and each step moves them as the kernel text does.
+
+The borrow step of `Recorded` asks what `Op::Borrow` asks:
+
+- the holder the place goes through is live (`access`);
+- the destination is not possibly live (`put`).
+
+It does not ask that the run holds a reference in that holder. The step
+takes either a held reference, or a vacant loan with any source and any
+cell for what the read finds. It does not ask that the destination has no
+loan either.
+
+`Recorded.entry` asks that no two entry loans have one holder. The kernel
+has it so: its loans are a map by holder.
+
+- **`recorded_tracked`.** Every reached state has four things (`Tracked`),
+  with no memory, no link and neither the tree nor fact 1:
+  no two loans have one holder; a live holder has a loan; a holder with a
+  loan is possibly live; a vacant holder is not live.
+- **Why a join keeps them.** A holder is vacant after a join where the
+  path the run came by had no loan for it, or a vacant one. It was not
+  live on that path: a live holder has a loan, and a vacant holder is not
+  live. `merge` keeps a local live only where both paths did, so it is not
+  live after the join. It is possibly live, since the path that had its
+  loan left it so. `tracked_merge_left` and `tracked_merge_right` are the
+  two runs.
+- **`recorded_live_held`.** A place that passes the liveness test of
+  `access` goes through a holder that holds a reference. The case of a
+  vacant holder does not arise. This is what `recorded_kept` uses at a
+  borrow, and it is why the accessing holder of the access theorems is a
+  held reference.
+- **`recorded_put_fresh`.** A destination that `put` admits has no loan,
+  vacant or not.
+- **`recorded_vacant_dead`.** A vacant holder is not live and is possibly
+  live: it is not read, not borrowed through and no destination. It can
+  only end, and `forget` then clears both bits (`vacant_reuse_recorded`).
+- **`recorded_distinct`.** One loan for a holder in every reached state.
+  The list of loans stands for the kernel's map, and `joinRight_loans`
+  needs no hypothesis beyond two reached states.
+
+This also closes a gap on the other side. A run that came by the path
+with `k` holds a reference in `k` after the join. The kernel refuses a
+borrow through it all the same, and so does the step: `k` is not live in
+either ledger (`vacant_dead`).
 
 ## The walk through a holder with several sources
 
@@ -495,6 +560,8 @@ access the test admits that touches a cell a loan covers.
 | `sameSet_needs_distinct` | distinct sources at a backedge | `same_set` accepts `[w.x, w.x]` against `[w.x, w.r]` |
 | `inherited_walk_countermodel` | the join in `finish_path`: the links of the paths of a walk taken together | `let k = &mut w.y; let h = &mut k.b;` joined with `let h = &mut w.x; let k = &mut h.a;`, and a write of `*h` on the second path. `h` has a link to `k` that only the first path proved, and `k` reads `w.x.a`. The kernel walk keeps the link proven for `w.y.b` alone and the test refuses the write |
 | `twin_referents` | the join read on names: `joinParents_right` asked of a referent name | `w.r` and `w.q` point to one `T`. A link proven for `*w.r` alone is proven for the cell `*w.q` names, on an alternative that had no link. `covers` of `*w.q` is false |
+| `vacant_borrow_countermodel` | the liveness test of `access` at a borrow | after the join of `join_recorded`, `let f = &mut *k` on the path that never assigned `k`. The read finds a reference to `w.r`. The state is not `Kept`, the test admits a write through `f` beside the loan of `w` by the link the loan of `k` carries, and `f` descends from no loan of `w` on the path |
+| `repeated_holder_countermodel` | distinct holders at entry | two entry loans of one holder. The lookup by holder finds the first alone, and the two ledgers after a join of that state with itself list different loans |
 
 The positives show the theorems are not vacuous.
 
@@ -534,6 +601,10 @@ The positives show the theorems are not vacuous.
 - `vacant_reuse_recorded`: the vacant loan ends at instruction 7 and `let
   e = &mut *w` takes its holder. The run holds what it holds in
   `reuse_recorded`, and the test refuses a write through `h` beside `e`.
+- `vacant_dead`: liveness after that join. `k` is not live and is
+  possibly live, in the ledger of either run; `h` and `w` are live. A
+  borrow into `k` would leave it two loans. Once its loan ended it is no
+  longer possibly live.
 - `backedge_restored`: the loan of `loop_rule_prunes` equals its entry loan
   once the link is pruned, and differs from it with the link.
 - `several_sources_admitted`: `let k = &mut *w; let h = &mut *k;` joined
@@ -561,7 +632,7 @@ The positives show the theorems are not vacuous.
   that path alone. `let t = &*s` has the sources of the copied loan, and
   `prune_covered` drops the footprint.
 
-The runner also has Lean refute 35 weakened readings.
+The runner also has Lean refute 38 weakened readings.
 
 ## What the model does not cover
 
@@ -570,26 +641,29 @@ The runner also has Lean refute 35 weakened readings.
   backedge for one loan. Moves and copies of a reference
   (`carried_provenance`, `rebase_parents`), calls, `ViewRange` and
   `DisjointMut` are outside.
-- **What a vacant holder may do.** A holder with a loan and no reference
-  is not read, not borrowed through and no destination until its loan
-  ended. `Recorded` has it so: a borrow goes through a held reference into
-  a holder with no loan. In the kernel this is liveness. `merge` leaves a
-  local live only where both paths did and possibly live where either did;
-  `access` refuses a local that is not live, and `put` one that may be.
-  The runner binds those lines; the model has no liveness and does not
-  derive the restriction from them.
-- **That a reference has a loan.** A ledger lists a loan for every held
-  reference by its form, and the steps of `Recorded` keep it so. That the
-  kernel records a loan for every reference a local comes to hold by other
-  ways (moves, calls) is outside with those ways.
+- **Liveness beyond the three steps.** The model has the bits of a
+  parameter at entry, of `put` at a borrow, of `forget` and of `merge`. A
+  move ends a local and a write into a local sets its bits; those are
+  outside with moves. `validate_merge` asks that a backedge restores both
+  bits, which is outside with the backedge. `access` lets a whole local
+  that is not live pass in its two cleanup modes; a borrow reads in mode
+  0, and the cleanup of a holder is the end of it, which `Recorded` lets
+  any holder with a loan do.
+- **A holder inside a local.** The kernel keeps liveness by local. A
+  reference stored in a by-value parameter is a holder at a place within
+  that local, and the kernel tracks a moved or dropped place apart
+  (`moved`). The model has neither: its holders are whole locals.
+- **That a live holder has a loan.** `Tracked` has it for the holders of
+  the ledger, and the steps of `Recorded` keep it. That the kernel records
+  a loan for every reference a local comes to hold by other ways (moves,
+  calls) is outside with those ways.
+- **What a read of a vacant holder finds.** The borrow step lets it be any
+  source and any cell with the kernel's loan. The model does not say what
+  the engines hold in a local that was never assigned; it shows that the
+  kernel never reads one.
 - **Which two states meet.** `Recorded` joins any two reached states over
   the same entry memory. The kernel joins the two ends of a branch; the
   model does not say which pairs those are.
-- **One loan for a holder.** The kernel keeps the loans in a map by
-  holder. `joinRight_loans` takes it as a hypothesis for the two joined
-  ledgers. That every state of `Recorded` has it is not proved; it needs
-  distinct holders for the parameters, which `Recorded.entry` does not
-  ask. No other theorem uses it.
 - **A backedge inside `Recorded`.** `backedge_sound` speaks of one loan.
   Where the loans a backedge brings equal the entry's as lists, the next
   iteration is the run going on from its own ledger. `same_set` also
@@ -612,12 +686,9 @@ The runner also has Lean refute 35 weakened readings.
   needs distinct sources in the entry loan, which `normalize_sources`
   gives; that every recorded loan went through it is read from the kernel,
   not proved.
-- **That a destination holds no loan.** `Recorded.borrow` asks it, of a
-  vacant loan too. `put` refuses a destination that may own a value, and a
-  local ends through `forget`, which ends its loans. The runner binds those
-  lines; the model does not derive the fact from them.
-  `stale_link_countermodel` is what a loan recorded under a live link would
-  cost.
+- **The bits as sets.** `Facts` packs the bits into words. The model
+  reads a set of locals for them and does not model the words; the runner
+  pins the eight methods.
 - **One record, one ended loan.** `endedHistory` names an ended loan by its
   holder and its record. Two loans that ended with one record would share
   the name. On one path an instruction ends a holder's loan once. In a loop
