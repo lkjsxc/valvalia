@@ -129,6 +129,19 @@ def diamond : Admission :=
   ⟨[(provider, exposed, direct), (app, published, through)], consumer, joined, offered,
    projectClient⟩
 
+def appFirst : Admission := { diamond with imports := diamond.imports.reverse }
+
+-- Both import orders must yield the very same checked unit, including the
+-- dependency order, bindings, effect rows and both IR tables.
+private def admittedClient :=
+  ["admitted", unitRow consumer "4d09661ba23dba7ba5bfcc6c42a8e0cede262c5bc375e543e833a7b85d24c09d",
+   "depends " ++ app.principal ++ " " ++ app.identity,
+   "depends " ++ provider.principal ++ " " ++ provider.identity] ++
+  pairs "type" projectClient.types ++
+  [binding "local 0 true true" drop drop.row, binding "local 1 false true" finish writes,
+   binding "public 0 true" finish finish.row, binding "public 1 false" drop drop.row] ++
+  ir joined ++ ir offered
+
 def capture :=
   [unitRow provider "bcc907781f4ed385e74394e9163df4e4a5a6db51bf15c67e84a150f2b08f093a"] ++
   pairs "type" projectProvider.types ++
@@ -146,15 +159,10 @@ def capture :=
   [unitRow plain "e2722a6674134f672b8361038d0d8466d93a4cc4a141e4cda8e17a2d8ef13712"] ++
   pairs "type" (identityPairs 9) ++ ir bare ++ ["velvalia-ir 1"] ++ bare.types ++
   ((cases.drop 3).take 2).flatMap recorded ++ importRows "diamond" diamond.imports ++
-  ["admitted", unitRow consumer "4d09661ba23dba7ba5bfcc6c42a8e0cede262c5bc375e543e833a7b85d24c09d",
-   "depends " ++ app.principal ++ " " ++ app.identity,
-   "depends " ++ provider.principal ++ " " ++ provider.identity] ++
-  pairs "type" projectClient.types ++
-  [binding "local 0 true true" drop drop.row, binding "local 1 false true" finish writes,
-   binding "public 0 true" finish finish.row, binding "public 1 false" drop drop.row] ++
-  ir joined ++ ir offered ++ (cases.drop 5).flatMap recorded ++
-  ["control absent rows 3 empty 3", "control bare admitted",
-   "ok authority ceiling IR and units: text/binary refusals, honest twins, authenticated imports and exact fact/verdict parity"]
+  admittedClient ++ (cases.drop 5).flatMap recorded ++
+  ["control absent rows 3 empty 3", "control bare admitted"] ++
+  importRows "diamond-app-first" appFirst.imports ++ admittedClient ++
+  ["ok authority ceiling IR and units: text/binary refusals, honest twins, authenticated imports and exact fact/verdict parity"]
 
 set_option maxRecDepth 8192
 
@@ -396,18 +404,23 @@ theorem only_verdict (ds : Pairs) :
 
 /-- The admitted client names both units by their rows. Its imports use the
 provider's public table and the app's re-export table read above. -/
-def readAdmission (rows : List String) : Option Admission := do
-  let part := fun start size => (rows.drop start).take size
+private def readAdmissionAt (rows : List String) (start : Nat) (label : String) :
+    Option Admission := do
+  let block := rows.drop start
+  let part := fun offset size => (block.drop offset).take size
   let s ← read rows
   let p ← readUnit (← rows[0]?)
   let a ← readUnit (← rows[58]?)
-  guard (rows[387]? == some "candidate diamond" && rows[410]? == some "admitted")
-  let (imports, rest) ← readImports [(p, s.interface), (a, s.reexport)] 3 (part 388 22)
+  guard (block[0]? == some ("candidate " ++ label) && block[23]? == some "admitted")
+  let (imports, rest) ← readImports [(p, s.interface), (a, s.reexport)] 3 (part 1 22)
   guard rest.isEmpty
-  let t ← readTable (part 427 24)
-  let r ← readTable (part 451 20)
-  let right ← projection t r (← (part 414 9).mapM (readPair "type"))
-  return ⟨imports, ← readUnit (← rows[411]?), t, r, right⟩
+  let t ← readTable (part 40 24)
+  let r ← readTable (part 64 20)
+  let right ← projection t r (← (part 27 9).mapM (readPair "type"))
+  return ⟨imports, ← readUnit (← block[24]?), t, r, right⟩
+
+def readAdmission (rows : List String) : Option Admission :=
+  readAdmissionAt rows 387 "diamond"
 
 theorem admission_read : readAdmission Capture.rows = some diamond := by decide +kernel
 
@@ -419,5 +432,12 @@ theorem agreed :
     expected exposed direct 7 = some (some 0) ∧ expected published through 7 = some (some 0) ∧
     (∀ im ∈ diamond.imports, im.2.2.Selective im.2.1 diamond.accepted) ∧
     Preserved diamond.accepted diamond.reexport diamond.right := by decide +kernel
+
+/-- Parse the second production admission independently, including its import order. -/
+theorem app_first_read :
+    readAdmissionAt Capture.rows 528 "diamond-app-first" = some appFirst := by decide +kernel
+
+theorem app_first_agreed :
+    verdict (appFirst.imports.map (·.2)) appFirst.accepted = none := by decide +kernel
 
 end Vva.UnitEffects.OwnerMap.Fixture

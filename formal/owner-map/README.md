@@ -14,7 +14,7 @@ after the whole-program cleanup control. It appends the unit recorder from
 [the File measurement](../file-link/capture.vva), up to `capture_split`,
 and [the Owner recorder](capture.vva). The original checks still run.
 The native and interpreted captures must agree byte for byte.
-[QuoteIR](../QuoteIR.lean) quotes all 529 LF-terminated rows. The proof
+[QuoteIR](../QuoteIR.lean) quotes all 613 LF-terminated rows. The proof
 build uses only the listed modules and Lean's bundled `Init`, with the
 source policy, dependency check, kernel sweep and named axiom audit.
 [The File measurement](../file-link/README.md) and its runner are unchanged.
@@ -66,8 +66,8 @@ empty; the recorder counts them and writes `control absent rows 3 empty 3`.
 Beside `plain` alone, `check_unit` admits the app with three local bodies
 and no registration, written as `control bare admitted`, so the `added`
 candidate differs from an admitted twin in one registration. Both receipts
-come last, before the footer, so that earlier offsets are unchanged. The runner compares the labels and results with the
-expected text before any proof reads the capture.
+keep their original positions after `plain-first`. The runner compares
+the labels and results with the expected text before any proof reads the capture.
 
 ## The admitted counterpart of the conflict
 
@@ -81,6 +81,13 @@ same stub. The app claims `destructor 7 2` and the provider
 the client. Its recorded rows carry the provider's binding and
 `stdout_write` for the stub, dependencies on both units, and
 `destructor 7 1` in its own public table.
+
+The recorder calls `check_unit` twice on the same client. In `diamond`
+the provider comes first. In `diamond-app-first` the app comes first.
+The second capture follows the two control receipts and precedes the
+footer. The two 11-row import blocks exchange places. The 61 rows from
+`admitted` through the public table must stay identical, including the
+dependency order, bindings and effects.
 
 ## What the proof checks
 
@@ -135,7 +142,10 @@ for the claim that the two conflicting imports admit the accepted app.
 imports with the tables of the units they name, the client's two tables
 and its projection. `agreed` proves that `verdict` admits it, that each
 claim translates to function 0, that both maps are well formed and that
-the client's publication preserves the registration. In
+the client's publication preserves the registration. `app_first_read`
+reads the second admission at its own offset and requires the reversed
+imports with the same client, tables and projection. `app_first_agreed`
+checks the model verdict in that order. In
 [OwnerMapLink](../OwnerMapLink.lean), `ties` links the provider, the app
 and the client with the client's import selected through the provider's
 publication and through the app's re-export. For either selection,
@@ -167,8 +177,8 @@ charge comes from the imported contract (`open_charge`).
 - Quotation, hashing and the selected Lean kernel with `propext` and
   `Quot.sound`.
 - `Preserved` and `verdict` are authored models of the destructor loop
-  in `unit_bindings`. They agree with production at eight measured
-  points with two admissions and six refusals. The three recorder controls
+  in `unit_bindings`. They agree with production at nine measured
+  points with three admissions and six refusals. The three recorder controls
   are checked by execution; two leave receipts that the runner and
   `measured` pin, but no theorem reads them.
 - `verdict` orders only its three reasons. Production interleaves type,

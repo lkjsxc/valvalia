@@ -70,6 +70,8 @@ candidate plain-first
 refused E_UNIT 0/1:1 imported type has conflicting destructor claims
 control absent rows 3 empty 3
 control bare admitted
+candidate diamond-app-first
+admitted
 EOF
 "$LEAN" -j1 -DwarningAsError=true --run "$here/QuoteIR.lean" capture src/OwnerMapInput.lean \
     Init Vva.UnitEffects.OwnerMap.Capture
@@ -135,6 +137,8 @@ Vva.UnitEffects.OwnerMap.Fixture.twins
 Vva.UnitEffects.OwnerMap.Fixture.only_verdict
 Vva.UnitEffects.OwnerMap.Fixture.admission_read
 Vva.UnitEffects.OwnerMap.Fixture.agreed
+Vva.UnitEffects.OwnerMap.Fixture.app_first_read
+Vva.UnitEffects.OwnerMap.Fixture.app_first_agreed
 Vva.UnitEffects.OwnerMap.Link.selections
 Vva.UnitEffects.OwnerMap.Link.results
 Vva.UnitEffects.OwnerMap.Link.same_row
@@ -145,7 +149,7 @@ Vva.UnitEffects.OwnerMap.Link.linked
 Vva.UnitEffects.OwnerMap.Link.ties
 Vva.UnitEffects.OwnerMap.Link.tied
 EOF
-[ "$(wc -l <audit.names)" -eq 31 ] || refuse 'expected 31 named results'
+[ "$(wc -l <audit.names)" -eq 33 ] || refuse 'expected 33 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -172,4 +176,4 @@ wrong 'verdict [(exposed, imports), (bare, selective)] (client 1) = none' 'two c
 for module do
     if [ "$module" != OwnerMapInput ]; then cmp "src/$module.lean" "$here/$module.lean"; fi
 done
-echo 'Owner map passed, agreeing imports admitted, stand-in, omitted, untranslated, added and conflicting destructors refused'
+echo 'Owner map passed, agreeing imports admitted in both orders, stand-in, omitted, untranslated, added and conflicting destructors refused'
