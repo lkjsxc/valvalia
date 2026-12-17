@@ -50,6 +50,13 @@ A holder with several sources has two more:
   `several_sources_descend` are the access the kernel walk admits with the
   theorem that says why, and `reborrow_records` a borrow through such a
   holder;
+- a shared borrow through such a holder: `shared_reborrow_records` where
+  the holder is exclusive and the walk copies nothing, also where every
+  path reads the stored `&T` and keeps no links; `copy_several_records`
+  and `one_sided_copy` where the holder is shared and the walk copies, with
+  the footprint of every source and a link `finish_path` leaves proven for
+  one end; `copy_several_sound` is the invariant of such a copy from a
+  state of `Recorded`;
 - two referent names may stand for one cell and overlap nowhere, so the
   join theorem stated for the cell of a storage name fails of a referent
   name, and the walk needs it read on names (`twin_referents`).
@@ -1194,10 +1201,127 @@ theorem inherited_walk_countermodel :
     &mut h.r` through `joinedAll`, holder 3. The loan has the ends of both
     paths and the links `finish_path` joined. -/
 theorem reborrow_records :
-    joinedAll.reborrow [Proj.field 0] 3 slotR =
+    joinedAll.reborrow true [Proj.field 0] 3 true slotR =
       { id := 3, source := storageR, cell := slotR,
         links := [{ linkW with holder := 5 }, linkE, linkW],
         sources := [{ root := 0, path := [Proj.field 1, Proj.field 0], cut := 0 }, storageR] } := by
+  decide
+
+/-! ## A shared borrow through a holder with several sources -/
+
+/-- `let t = &h.r` through `joinedAll`, holder 3, where the loan of `h` is
+    exclusive. The walk copies nothing: the loan has the sources and the
+    links of the exclusive borrow. Where the borrow reads the stored `&T`,
+    `&h.r.a`, both paths keep no links, and the sources are those an access
+    of the place names. -/
+theorem shared_reborrow_records :
+    joinedAll.reborrow true [Proj.field 0] 3 false slotR =
+      joinedAll.reborrow true [Proj.field 0] 3 true slotR ∧
+    (joinedAll.reborrow true readRA 3 false outside).links = [] ∧
+    (joinedAll.reborrow true readRA 3 false outside).sources = (joinedAll.place readRA).sources ∧
+    (joinedAll.reborrow true readRA 3 true outside).links =
+      [{ linkW with holder := 5 }, linkE, linkW] := by
+  decide
+
+/-- `let k = &mut *w; let s = &*k;`: `s`, holder 5, is a shared reference to
+    the whole of `w`, borrowed through `k`. -/
+def sharedLedger : Ledger :=
+  (entryLedger.borrow heldW [] 1 true cellW).borrow heldE [] 5 false cellW
+
+theorem shared_recorded :
+    Recorded world lentMem sharedLedger ∧
+    sharedLedger.held = [{ holder := viaAll, mutable := false }, heldE, heldW] := by
+  have first :=
+    Recorded.borrow heldW [] 1 true cellW entry_recorded (List.Mem.head _) (by decide) rfl
+  exact ⟨Recorded.borrow heldE [] 5 false cellW first (by decide) (by decide) rfl, by decide⟩
+
+/-- `s` after the join of that path with `let k = &mut *w; let s = &k.x;`,
+    on the first of them: a shared loan with both sources, and both links
+    proven for either. -/
+def sharedJoined : Holder :=
+  viaAll.joined (joinLoan (viaAll.loan false) (earlierX.loan false) [0, 1, 5] [0, 1, 5])
+
+theorem shared_joined :
+    sharedJoined =
+      { id := 5, source := storageAll, links := [linkE, linkW], cell := cellW,
+        sources := [storageAll, storageX] } := by
+  decide
+
+/-- The footprint a copy of the reference in `s` keeps after that join:
+    every source of the loan of `s`. -/
+def footprintJoined : RetiredLoan :=
+  { instruction := none, sources := [storageAll, storageX], mutable := false }
+
+/-- `let t = &s.r` through that holder, holder 3. The borrow copies the
+    reference in `s`: the loan has the end of both paths, the footprint of
+    the copied loan with both its sources, the links of that loan, and no
+    live link to `s`. -/
+theorem copy_several_records :
+    sharedJoined.reborrow false [Proj.field 0] 3 false slotR =
+      { id := 3, source := storageR, cell := slotR,
+        links :=
+          [{ holder := 5, retired := some footprintJoined, definite := true, only := [] },
+            linkE, linkW],
+        sources := [{ root := 0, path := [Proj.field 1, Proj.field 0], cut := 0 }, storageR] } := by
+  decide
+
+/-- That copy has the link invariant, from a state of `Recorded`, the join
+    and the borrow, with no assumption about links. Its link to `k` is
+    proven for the cell it points to, and it descends from the loan of `k`:
+    the reference it copied was borrowed through `k`. -/
+theorem copy_several_sound :
+    LinkSound world lentMem
+      (borrowedHistory
+        (joinedHistory sharedLedger.anc (fun k => k ∉ [0, 1, 5] ∧ k ∈ [0, 1, 5])) 3 5)
+      (sharedJoined.reborrow false [Proj.field 0] 3 false slotR) ∧
+    borrowedHistory
+      (joinedHistory sharedLedger.anc (fun k => k ∉ [0, 1, 5] ∧ k ∈ [0, 1, 5])) 3 5 3 1 none := by
+  have sound :=
+    reborrow_linkSound (h := sharedJoined) (rest := [Proj.field 0]) (cell := slotR)
+      (unique_of_no_exclusive lentMem_no_exclusive) lentMem_lent
+      (joined_holder_left (h := viaAll) (right := earlierX.loan false)
+        (unique_of_no_exclusive lentMem_no_exclusive) lentMem_lent false storageX_cut
+        through_live rfl (sourced_single rfl rfl)
+        ((recorded_kept shared_recorded.1).sound { holder := viaAll, mutable := false }
+          (by decide)))
+      rfl (joined_sourced_left false [0, 1, 5] [0, 1, 5] (sourced_single rfl rfl) storageX_cut)
+      false 3 false rfl
+  exact ⟨sound, sound.proven linkE (by decide) rfl (by decide) ⟨rfl, Or.inl rfl⟩⟩
+
+/-- `let k = &mut w.y; let s = &k.b;` joined with `let s = &w.x;`, where `k`
+    holds a loan apart from it: `s`, holder 5, is a shared reference with
+    both sources, and its link to `k` is proven for `w.y.b` alone. This is
+    `s` on the second path. -/
+def sharedOuter : Holder :=
+  directX.joined (joinLoan (hYB.loan false) (directX.loan false) [0, 1, 5] [0, 1, 5])
+
+def storageYBA : SourceBound :=
+  { root := 0, path := [Proj.field 2, Proj.field 0, Proj.field 0], cut := 0 }
+
+def footprintOuter : RetiredLoan :=
+  { instruction := none, sources := [storageYB, storageX], mutable := false }
+
+/-- `let t = &s.a` through that holder, holder 3. Each path of the copy has
+    the footprint and the links of the copied loan along its source, and
+    `finish_path` joins the paths: the link to `k` stays proven for the end
+    of the path that had it, `w.y.b.a`, and not for `w.x.a`. For `let t =
+    &*s` the loan has the sources of the copied loan, and `prune_covered`
+    drops the footprint, which lies inside them. -/
+theorem one_sided_copy :
+    sharedOuter =
+      { id := 5, source := storageX, cell := cellX,
+        links := [{ linkE with only := [storageYB] }, linkW],
+        sources := [storageYB, storageX] } ∧
+    sharedOuter.reborrow false [Proj.field 0] 3 false cellXA =
+      { id := 3, source := storageXA, cell := cellXA,
+        links :=
+          [{ holder := 5, retired := some footprintOuter, definite := true, only := [] },
+            { linkE with only := [storageYBA] }, linkW],
+        sources := [storageXA, storageYBA] } ∧
+    sharedOuter.reborrow false [] 3 false cellX =
+      { id := 3, source := storageX, cell := cellX,
+        links := [{ linkE with only := [storageYB] }, linkW],
+        sources := [storageX, storageYB] } := by
   decide
 
 /-! ## Referents with one cell -/

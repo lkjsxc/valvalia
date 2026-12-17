@@ -55,12 +55,13 @@ kernel=$root/src/check/kernel.vva
         prune_covered unexcused inherit_parent retire_parent extend_bounds drop_parent \
         overlaps_sources copies_reference resolve_shared_borrow join_parents join_parent \
         split_proven exclusive_bounds vacuous_parents normalize_sources same_set \
-        widen_exact loan_active finish_path; do
+        widen_exact loan_active finish_path resolve_place shared_reference \
+        disjoint_partitions; do
         function_text "$kernel" "$name"
     done
     function_text "$root/src/facts/scalar.vva" path_overlaps
 } >modeled.vva
-[ "$(grep -c '^}' modeled.vva)" -eq 30 ] || refuse 'a modeled kernel function is missing'
+[ "$(grep -c '^}' modeled.vva)" -eq 33 ] || refuse 'a modeled kernel function is missing'
 # The four `Parent` methods, and `Loans::push` and `Loans::remove_place`.
 for name in live same_loan covers along push remove_place; do
     method_text "$kernel" "$name"
@@ -74,10 +75,12 @@ done
 # next line that contains END: one step of `walk_origin` through a holder
 # with the path it leaves pending for each source of the loan, the end of a
 # path, the pending paths with the order the walk takes them in, what the
-# walk returns once no path is pending, the conflict test of `access`
-# against one loan, the loan a parameter holds at entry, `Op::Borrow` with
-# the loan it records, and what `merge` does with the loans of the other
-# path. The equality of loans that `validate_merge` asks is the whole `impl`.
+# walk returns once no path is pending, the holder a path steps through
+# with the test that sends only a stored copy past that step, the conflict
+# test of `access` against one loan, the loan a parameter holds at entry,
+# `Op::Borrow` with the loan it records, and what `merge` does with the
+# loans of the other path. The equality of loans that `validate_merge` asks
+# is the whole `impl`.
 block_text() {
     function_text "$kernel" "$1" | awk -v start="$2" -v end="$3" '
         !on && index($0, start) { on = 1 }
@@ -94,6 +97,8 @@ block_text() {
     block_text walk_origin 'let mut pending = vec![(' \
         'while let Some((source, visited, mut effects, mut copied)) = pending.pop() {'
     block_text walk_origin 'normalize_sources(&mut sources);' '}, uncopied)'
+    block_text walk_origin 'let mut found = None;' \
+        'if stored && !loan.mutable && index + 1 == length && copied.written > 0 {'
     block_text access 'for holder in candidates {' \
         '|| crossed_conflicts(loan, &parents, &resolved.crossed, write)'
     block_text check_function_body 'root: Root::Parameter(i),' '});'
@@ -107,9 +112,9 @@ block_text() {
     ' "$kernel"
 } >blocks.vva
 sha256sum -c >/dev/null <<'PIN' || refuse 'a modeled kernel function changed'
-4d0c7d9299c80054b9011fd2db42524556388a06ed333aadaff19db9c7c962cc  modeled.vva
+35064e55006ffd9d65e98da8c008676dc60a0282fd621fc2e179c1a6ae539bb3  modeled.vva
 a84391877612ec64af94c2d54d6ba473b29eaed967a9ce8aca0d3be2f1de8203  methods.vva
-4b63f63ea17ba8bf5bc17a0be19061a70bfc62577b918c08a83537be2cd1af8f  blocks.vva
+a9196458abe8deead1e81a93ae51777e08f181e13bb155e37040b3e6ba0f1a94  blocks.vva
 PIN
 # The other places the model relies on, each inside its function: the
 # sources of `access`, and why a borrow's destination holds no loan. `put`
@@ -181,12 +186,17 @@ Vva.ReferentCut.joinParent_covers_right
 Vva.ReferentCut.joinParents_covers_left
 Vva.ReferentCut.joinParents_covers_right
 Vva.ReferentCut.walkPaths_sources
+Vva.ReferentCut.walkPaths_ends
 Vva.ReferentCut.walkPaths_crossed
+Vva.ReferentCut.ended_from
 Vva.ReferentCut.walkPaths_from
 Vva.ReferentCut.resolvePlace_single
+Vva.ReferentCut.resolveSharedBorrow_single
+Vva.ReferentCut.resolveSharedBorrow_sources
 Vva.ReferentCut.resolvePlace_source
 Vva.ReferentCut.sourced_single
 Vva.ReferentCut.place_link_sound
+Vva.ReferentCut.shared_link_sound
 Vva.ReferentCut.place_source
 Vva.ReferentCut.live_excuse_sound
 Vva.ReferentCut.retired_excuse_sound
@@ -252,11 +262,14 @@ Vva.ReferentCut.joined_sourced_right
 Vva.ReferentCut.joined_holder_left
 Vva.ReferentCut.joined_holder_right
 Vva.ReferentCut.permits_covers
-Vva.ReferentCut.borrowLoan_exclusive
+Vva.ReferentCut.walkPaths_names
 Vva.ReferentCut.reborrow_loan
+Vva.ReferentCut.borrowLoan_sources
+Vva.ReferentCut.borrow_reborrow
 Vva.ReferentCut.reborrow_sourced
 Vva.ReferentCut.reborrow_names
 Vva.ReferentCut.reborrow_linkSound
+Vva.ReferentCut.reborrow_from
 Vva.ReferentCut.covers_of_distinct
 Vva.ReferentCut.backedge_sound
 Vva.ReferentCut.backedge_sources
@@ -309,6 +322,12 @@ Vva.ReferentCut.outer_recorded
 Vva.ReferentCut.merged_loans
 Vva.ReferentCut.inherited_walk_countermodel
 Vva.ReferentCut.reborrow_records
+Vva.ReferentCut.shared_reborrow_records
+Vva.ReferentCut.shared_recorded
+Vva.ReferentCut.shared_joined
+Vva.ReferentCut.copy_several_records
+Vva.ReferentCut.copy_several_sound
+Vva.ReferentCut.one_sided_copy
 Vva.ReferentCut.twin_referents
 Vva.ReferentCut.backedge_restored
 Vva.ReferentCut.sameSet_needs_distinct
@@ -322,7 +341,7 @@ Vva.ReferentCut.old_pruned_access_untouched
 Vva.ReferentCut.old_pruned_write_unread
 Vva.ReferentCut.old_text_untyped_control
 NAMES
-[ "$(wc -l <audit.names)" -eq 165 ] || refuse 'expected 165 named results'
+[ "$(wc -l <audit.names)" -eq 179 ] || refuse 'expected 179 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -341,8 +360,12 @@ cat audit.log
 # test refuses a read through a holder with several sources which a link of
 # both paths excuses, that the walk leaves a link of one path proven for
 # the end of the other, that the walk with the links of its paths taken
-# together refuses the write the kernel walk refuses, and that a link
-# proven for one referent name covers another name of the same cell.
+# together refuses the write the kernel walk refuses, that a link
+# proven for one referent name covers another name of the same cell, that a
+# shared borrow through a holder with several sources keeps links past a
+# stored shared reference, that a copy through such a holder keeps a live
+# link to it, and that the copy has a link of one path proven for the end
+# of the other.
 wrong() {
     printf 'import ReferentCutControls\nopen Vva.ReferentCut in\nexample : %s := by decide\n' "$2" >"$1.lean"
     status=0
@@ -384,5 +407,9 @@ wrong SeveralRefused 'refuses (exclusiveAll.loan true) (joinedAll.place readRA) 
 wrong WalkFlattens '(mergedOuter.place []).parents.any (fun p => p.live 1 && p.covers storageX) = true'
 wrong InheritedRefuses 'refuses mergedK (inheritedPlace mergedOuter []) true = true'
 wrong TwinCovered 'linkER.covers twinName = true'
+wrong SeveralKeepsLinks '(joinedAll.reborrow true readRA 3 false outside).links = (joinedAll.reborrow true readRA 3 true outside).links'
+copy='(sharedOuter.reborrow false [Proj.field 0] 3 false cellXA).links'
+wrong CopySeveralLive "$copy.any (fun p => p.live 5) = true"
+wrong CopyFlattens "$copy.any (fun p => p.live 1 && p.covers storageXA) = true"
 for module in $modules; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Referent cut passed: 36 kernel functions and 9 blocks bound, 165 results audited, 28 weakened readings refuted'
+echo 'Referent cut passed: 39 kernel functions and 10 blocks bound, 179 results audited, 31 weakened readings refuted'

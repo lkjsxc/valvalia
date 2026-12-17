@@ -241,7 +241,8 @@ def Held.loan (g : Held) : Loan := g.holder.loan g.mutable
 /-- `let dst = &mut h.* ++ rest`, or the shared form, through a holder with
     one source: the new holder, with the loan the kernel records and the cell
     the place names. A shared borrow through a shared holder copies its
-    reference. -/
+    reference. `Holder.reborrow` is the same step through a holder with any
+    number of sources. -/
 def Held.borrow (h : Held) (rest : Path) (dst : Nat) (mutable : Bool) (cell : Cell) : Held :=
   { holder :=
       { id := dst
@@ -249,20 +250,24 @@ def Held.borrow (h : Held) (rest : Path) (dst : Nat) (mutable : Bool) (cell : Ce
           (nameCut { h.holder.source with path := h.holder.source.path ++ rest }
             rest.length).source
         links :=
-          (borrowLoan h.holder.id h.holder.source h.holder.links h.mutable rest dst
+          (borrowLoan h.holder.id [h.holder.source] h.holder.links h.mutable rest dst
             mutable).parents
         cell := cell }
     mutable := mutable }
 
-/-- `let dst = &mut h.* ++ rest` through a holder with any number of
-    sources: the new holder, with the loan the kernel records, the cell the
-    place names, and the end of the path the reference in `h` came by. -/
-def Holder.reborrow (h : Holder) (rest : Path) (dst : Nat) (cell : Cell) : Holder :=
+/-- `let dst = &mut h.* ++ rest`, or the shared form, through a holder with
+    any number of sources: the new holder, with the loan the kernel records,
+    the cell the place names, and the end of the path the reference in `h`
+    came by. `exclusive` is the kind of the loan of `h` and `mutable` the
+    kind of the borrow. For a holder with one source it is the holder of
+    `Held.borrow` (`borrow_reborrow`). -/
+def Holder.reborrow (h : Holder) (exclusive : Bool) (rest : Path) (dst : Nat) (mutable : Bool)
+    (cell : Cell) : Holder :=
   { id := dst
     source := (endName h.source rest).source
-    links := (reborrowLoan h.id h.sources h.links rest dst).parents
+    links := (borrowLoan h.id h.sources h.links exclusive rest dst mutable).parents
     cell := cell
-    sources := (reborrowLoan h.id h.sources h.links rest dst).sources }
+    sources := (borrowLoan h.id h.sources h.links exclusive rest dst mutable).sources }
 
 /-- A holder that outlives the loan `old`, with the links `remove_place`
     leaves it. -/

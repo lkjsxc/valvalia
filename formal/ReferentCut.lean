@@ -9,9 +9,9 @@ transcribe the part of `src/check/kernel.vva` at a3d1f352 that decides it:
 `same_loan`, `covers` and `along`), `unexcused`, `covered_retired`,
 `prune_covered`, `conflicts_at`, `conflicts`, `crossed_conflicts`, `name_cut`,
 one step of `walk_origin` through a holder, the end of each of its paths and
-`finish_path`, which joins them, as `resolve_place` uses them, the conflict
-test of `access` against one loan, and `check_external_write` for one
-reference.
+`finish_path`, which joins them, as `resolve_place` and
+`resolve_shared_borrow` use them, the conflict test of `access` against one
+loan, and `check_external_write` for one reference.
 
 How a loan comes by its links is transcribed too: `inherit_parent` with
 `extend_bounds`, the loan `Op::Borrow` records through `Loans::push`, also
@@ -25,8 +25,8 @@ with `vacuous_parents`, `join_parents`, `join_parent`, `split_proven`,
 `validate_merge` asks at a backedge (`same_set`).
 
 The fragment: parameter roots, `Field` and `Deref` projections, exact sources
-and no partitions. The loan of a holder has any number of sources for
-`resolve_place`, and one for a shared borrow form. A dereference carries the
+and no partitions. The loan of a holder has any number of sources, for
+`resolve_place` and for `resolve_shared_borrow`. A dereference carries the
 kind of the reference it reads; the kernel takes that kind from the type of
 the place (`shared_reference`). A holder is a place of the function; the
 model names it by a number. Nothing in this file is a trusted declaration.
@@ -345,36 +345,61 @@ def finishPath (sources : List SourceBound) (parents : List Parent) (source : So
   (sources ++ [source],
     if sources.isEmpty then path else joinParents parents sources path [source])
 
-/-- The paths of `walk_origin` after it stepped through `holder`, whose loan
-    has the links `links`, one path for each source of that loan. The walk
-    pushes them in the order of the sources and pops the last one first, so
-    the path of a source is finished after the paths of the sources behind
-    it. Each path ends in parameter storage: `name_cut` names its cut, a
-    storage it crossed is listed, and `finish_path` joins it to the
-    result. -/
-def walkPaths (holder : Nat) (links : List Parent) (rest : Path) : List SourceBound → Resolved
+/-- The links the path that follows `source` has after a shared borrow form
+    copied the reference in the shared `holder`, whose loan has the sources
+    `sources` and the links `links`. `copies_reference` holds there: the
+    borrow wrote the dereference, the reference and its loan are shared, and
+    the fragment has no loan that refuses a read of the holder itself. The
+    step drops the links gathered before it and keeps the copied loan's
+    footprint, every source of it, as one retired link with no instruction;
+    then the path takes the links of the copied loan along its source, as
+    after every step. -/
+def copiedLinks (holder : Nat) (sources : List SourceBound) (source : SourceBound)
+    (links : List Parent) : List Parent :=
+  (links.map (fun p => p.along source)).foldl inheritParent
+    [{ holder := holder
+       retired := some { instruction := none, sources := sources, mutable := false }
+       definite := true
+       only := [] }]
+
+/-- The paths of `walk_origin` after it stepped through a holder, one path
+    for each source of that holder's loan. `pending` are the links the step
+    left on the path of a source, and `borrow` says that the walk has a
+    borrow line: it is the walk of a shared borrow form
+    (`resolve_shared_borrow`). The walk pushes the paths in the order of the
+    sources and pops the last one first, so the path of a source is finished
+    after the paths of the sources behind it. Each path ends in parameter
+    storage, and `name_cut` names its cut. A path of a shared borrow form
+    that read a shared reference stored there is that reference: it keeps no
+    links and crosses nothing. On any other path a storage it crossed is
+    listed. `finish_path` joins the path to the result. -/
+def walkPaths (pending : SourceBound → List Parent) (borrow : Bool) (rest : Path) :
+    List SourceBound → Resolved
   | [] => { sources := [], parents := [], crossed := [] }
   | source :: later =>
-      let done := walkPaths holder links rest later
+      let done := walkPaths pending borrow rest later
       let named := endName source rest
       let finished :=
-        finishPath done.sources done.parents named.source (steppedLinks holder source links)
+        finishPath done.sources done.parents named.source
+          (if borrow && named.read then [] else pending source)
       { sources := finished.1
         parents := finished.2
         crossed :=
           done.crossed ++
-            match named.storage with
-            | some storage => [(named.source, storage)]
-            | none => [] }
+            if borrow && named.read then []
+            else
+              match named.storage with
+              | some storage => [(named.source, storage)]
+              | none => [] }
 
 /-- `resolve_place` for the place `holder.* ++ rest`, where the loan of
     `holder` has the exact sources `sources` and the links `links`: the walk
-    steps through the holder, follows each source, appends `rest`, which are
-    the written projections, names the cut and joins the paths. It ends with
-    `normalize_sources`. -/
+    has no borrow line, steps through the holder, follows each source,
+    appends `rest`, which are the written projections, names the cut and
+    joins the paths. It ends with `normalize_sources`. -/
 def resolvePlace (holder : Nat) (sources : List SourceBound) (links : List Parent)
     (rest : Path) : Resolved :=
-  let walked := walkPaths holder links rest sources
+  let walked := walkPaths (fun source => steppedLinks holder source links) false rest sources
   { walked with sources := normalizeSources walked.sources }
 
 /-- The loan a copy of a stored `&T`, or a shared borrow form through it,
@@ -383,62 +408,38 @@ def resolvePlace (holder : Nat) (sources : List SourceBound) (links : List Paren
 def copiedSource (holder : SourceBound) (rest : Path) : SourceBound :=
   (nameCut { holder with path := holder.path ++ rest } rest.length).source
 
-/-- The links a shared borrow has after it copied the reference in the
-    shared `holder`. `copies_reference` holds there: the borrow wrote the
-    dereference, the reference and its loan are shared, and the fragment has
-    no loan that refuses a read of the holder itself. The step drops the
-    links gathered before it and keeps the copied loan's footprint as one
-    retired link with no instruction; then it takes the links of the copied
-    loan along its source, as every step does. -/
-def copiedLinks (holder : Nat) (source : SourceBound) (links : List Parent) : List Parent :=
-  (links.map (fun p => p.along source)).foldl inheritParent
-    [{ holder := holder
-       retired := some { instruction := none, sources := [source], mutable := false }
-       definite := true
-       only := [] }]
-
-/-- `resolve_shared_borrow` for the place `holder.* ++ rest`. `exclusive` is
-    the kind of the loan of `holder`. Through an exclusive holder the step
-    copies no reference (`copies_reference` is false for an exclusive loan)
-    and gathers the links `resolve_place` gathers. Through a shared holder
-    it copies the reference: `copiedLinks`. A path that then reads a shared
-    reference stored in parameter storage is that reference: it keeps no
-    links and crosses nothing. -/
-def resolveSharedBorrow (holder : Nat) (source : SourceBound) (links : List Parent)
+/-- `resolve_shared_borrow` for the place `holder.* ++ rest`, where the loan
+    of `holder` has the exact sources `sources` and the links `links`.
+    `exclusive` is the kind of that loan. The walk has a borrow line and
+    decides at the step, once for the loan, whether it copies. Through an
+    exclusive holder it copies no reference (`copies_reference` is false for
+    an exclusive loan) and each path gathers the links `resolve_place`
+    gathers. Through a shared holder it copies the reference, and each path
+    has `copiedLinks`. Each path then ends by itself: one that read a shared
+    reference stored in parameter storage keeps no links (`walkPaths`). The
+    paths are joined as those of `resolve_place` are. -/
+def resolveSharedBorrow (holder : Nat) (sources : List SourceBound) (links : List Parent)
     (exclusive : Bool) (rest : Path) : Resolved :=
-  let named := nameCut { source with path := source.path ++ rest } rest.length
-  { sources := [named.source]
-    parents :=
-      if named.read then []
-      else if exclusive then steppedLinks holder source links
-      else copiedLinks holder source links
-    crossed :=
-      if named.read then []
-      else
-        match named.storage with
-        | some storage => [(named.source, storage)]
-        | none => [] }
+  let walked :=
+    walkPaths
+      (fun source =>
+        if exclusive then steppedLinks holder source links
+        else copiedLinks holder sources source links)
+      true rest sources
+  { walked with sources := normalizeSources walked.sources }
 
 /-- `Op::Borrow` of the place `holder.* ++ rest` into `dst`: the loan that
-    `Loans::push` records. `exclusive` is the kind of the loan of `holder`.
-    An exclusive borrow takes its sources and links from `resolve_place`, a
-    shared one from `resolve_shared_borrow`. -/
-def borrowLoan (holder : Nat) (source : SourceBound) (links : List Parent) (exclusive : Bool)
-    (rest : Path) (dst : Nat) (mutable : Bool) : Loan :=
+    `Loans::push` records. The loan of `holder` has the sources `sources`,
+    the links `links` and the kind `exclusive`. An exclusive borrow takes
+    its sources and links from `resolve_place`, a shared one from
+    `resolve_shared_borrow`. -/
+def borrowLoan (holder : Nat) (sources : List SourceBound) (links : List Parent)
+    (exclusive : Bool) (rest : Path) (dst : Nat) (mutable : Bool) : Loan :=
   let resolved :=
-    if mutable then resolvePlace holder [source] links rest
-    else resolveSharedBorrow holder source links exclusive rest
+    if mutable then resolvePlace holder sources links rest
+    else resolveSharedBorrow holder sources links exclusive rest
   pruneCovered
     { holder := dst, sources := resolved.sources, mutable := mutable, parents := resolved.parents }
-
-/-- `Op::Borrow` of the place `holder.* ++ rest` into `dst`, exclusive, where
-    the loan of `holder` has any number of sources: the loan `Loans::push`
-    records from what `resolve_place` gives. -/
-def reborrowLoan (holder : Nat) (sources : List SourceBound) (links : List Parent)
-    (rest : Path) (dst : Nat) : Loan :=
-  let resolved := resolvePlace holder sources links rest
-  pruneCovered
-    { holder := dst, sources := resolved.sources, mutable := true, parents := resolved.parents }
 
 /-! ## A join of two paths -/
 

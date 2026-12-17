@@ -30,8 +30,12 @@ the reference points to.
   is `Sourced` (`joined_sourced_left`, `joined_sourced_right`). The access
   theorems of `ReferentCutSound` ask no more, so they apply after the join
   whatever sources it left the holder.
-- `reborrow_linkSound`: an exclusive borrow through such a holder records a
-  loan with the invariant.
+- `reborrow_linkSound`: a borrow through such a holder records a loan with
+  the invariant, in every form: exclusive, shared through an exclusive
+  holder, and shared through a shared holder, which copies the reference.
+  `reborrow_from` says where the links of that loan come from, and
+  `borrow_reborrow` that the borrow of `Recorded` is this one for a holder
+  with one source.
 - `backedge_sound`, `backedge_sources`: the loan of a loop entry that
   `validate_merge` finds equal to the loan a backedge brings has the
   invariant the backedge's loan has, and the same sources.
@@ -775,44 +779,104 @@ theorem permits_covers {w : World} {m : Mem} (unique : Unique w m) (lent : Lent 
     simp only [Parent.covers, Bool.and_eq_true, Bool.or_eq_true, List.any_eq_true]
     exact ⟨definite, Or.inr ⟨bound, inside, covered⟩⟩
 
-/-- An exclusive borrow of one source is the borrow modeled before. -/
-theorem borrowLoan_exclusive (holder : Nat) (source : SourceBound) (links : List Parent)
-    (exclusive : Bool) (rest : Path) (dst : Nat) :
-    borrowLoan holder source links exclusive rest dst true =
-      reborrowLoan holder [source] links rest dst := rfl
+/-- Every link of a walk names the loan of a link the step left pending on
+    one of its paths, whether `finish_path` left it proven or not. -/
+theorem walkPaths_names (pending : SourceBound → List Parent) (borrow : Bool) (rest : Path) :
+    ∀ (sources : List SourceBound) {x : Parent},
+      x ∈ (walkPaths pending borrow rest sources).parents →
+      ∃ b ∈ sources, ∃ q ∈ pending b, q.holder = x.holder ∧ q.retired = x.retired
+  | [], _, inside => by cases inside
+  | source :: later, x, inside => by
+      rw [walkPaths_cons] at inside
+      have listed :
+          x ∈
+            (if (walkPaths pending borrow rest later).sources.isEmpty = true then
+              if (borrow && (endName source rest).read) = true then [] else pending source
+            else
+              joinParents (walkPaths pending borrow rest later).parents
+                (walkPaths pending borrow rest later).sources
+                (if (borrow && (endName source rest).read) = true then [] else pending source)
+                [(endName source rest).source]) := inside
+      by_cases first : (walkPaths pending borrow rest later).sources.isEmpty = true
+      · rw [if_pos first] at listed
+        exact ⟨source, List.Mem.head _, x, (ended_from listed).2, rfl, rfl⟩
+      · rw [if_neg first] at listed
+        obtain ⟨q, member, holder, retired⟩ := joinParents_from listed
+        cases member with
+        | inl before =>
+            obtain ⟨b, hb, r, hr, holderBefore, retiredBefore⟩ :=
+              walkPaths_names pending borrow rest later before
+            exact ⟨b, List.Mem.tail _ hb, r, hr, holderBefore.trans holder,
+              retiredBefore.trans retired⟩
+        | inr leaf =>
+            exact ⟨source, List.Mem.head _, q, (ended_from leaf).2, holder, retired⟩
 
 /-- The new holder has the loan `Op::Borrow` records. -/
-theorem reborrow_loan (h : Holder) (rest : Path) (dst : Nat) (cell : Cell) :
-    (h.reborrow rest dst cell).loan true = reborrowLoan h.id h.sources h.links rest dst := rfl
+theorem reborrow_loan (h : Holder) (exclusive : Bool) (rest : Path) (dst : Nat) (mutable : Bool)
+    (cell : Cell) :
+    (h.reborrow exclusive rest dst mutable cell).loan mutable =
+      borrowLoan h.id h.sources h.links exclusive rest dst mutable := rfl
+
+/-- The loan a borrow records has the sources `resolve_place` names for the
+    place, in every form: the end of each path, each origin once. -/
+theorem borrowLoan_sources (holder : Nat) (sources : List SourceBound) (links : List Parent)
+    (exclusive : Bool) (rest : Path) (dst : Nat) (mutable : Bool) :
+    (borrowLoan holder sources links exclusive rest dst mutable).sources =
+      (resolvePlace holder sources links rest).sources := by
+  cases mutable with
+  | true => rfl
+  | false => exact resolveSharedBorrow_sources holder sources links exclusive rest
+
+/-- For a holder with one source the new holder is the one `Recorded`
+    lists after a borrow, in every form. -/
+theorem borrow_reborrow (h : Held) (single : h.holder.sources = [h.holder.source]) (rest : Path)
+    (dst : Nat) (mutable : Bool) (cell : Cell) :
+    h.borrow rest dst mutable cell =
+      { holder := h.holder.reborrow h.mutable rest dst mutable cell, mutable := mutable } := by
+  unfold Holder.reborrow
+  rw [single]
+  cases mutable <;> rfl
 
 /-- Its loan has the end of the path the reference came by, and every
     source of it has its cut. -/
-theorem reborrow_sourced {h : Holder} (sourced : h.Sourced) (rest : Path) (dst : Nat)
-    (cell : Cell) : (h.reborrow rest dst cell).Sourced :=
-  ⟨place_source sourced rest, fun s inside =>
-    ((resolvePlace_wellCut h.id h.links sourced.cuts rest).1 s inside).1⟩
+theorem reborrow_sourced {h : Holder} (sourced : h.Sourced) (exclusive : Bool) (rest : Path)
+    (dst : Nat) (mutable : Bool) (cell : Cell) :
+    (h.reborrow exclusive rest dst mutable cell).Sourced := by
+  have same :
+      (h.reborrow exclusive rest dst mutable cell).sources = (h.place rest).sources :=
+    borrowLoan_sources h.id h.sources h.links exclusive rest dst mutable
+  refine ⟨?_, ?_⟩
+  · rw [same]
+    exact place_source sourced rest
+  · intro s inside
+    rw [same] at inside
+    exact ((resolvePlace_wellCut h.id h.links sourced.cuts rest).1 s inside).1
 
 /-- It points to the cell the place names. -/
-theorem reborrow_names {w : World} {m : Mem} {h : Holder} (sourced : h.Sourced) {rest : Path}
-    (dst : Nat) {cell : Cell}
+theorem reborrow_names {w : World} {m : Mem} {h : Holder} (sourced : h.Sourced)
+    (exclusive : Bool) {rest : Path} (dst : Nat) (mutable : Bool) {cell : Cell}
     (named : den w m h.source.root (h.source.path ++ rest) = some cell) :
-    Names w m (h.reborrow rest dst cell) := by
+    Names w m (h.reborrow exclusive rest dst mutable cell) := by
   obtain ⟨_, root, path, _⟩ := endName_wellCut (sourced.cuts h.source sourced.held) rest
   show den w m (endName h.source rest).source.root (endName h.source rest).source.path = some cell
   rw [root, path]
   exact named
 
-/-- An exclusive borrow through a holder with several sources keeps the
-    link invariant. The loan the kernel records has the ends of every path
-    as its sources and the links `finish_path` joined. One of them that is
-    proven for the cell the new reference points to is proven for the end
-    of the path the reference came by, so that path gathered it, and the
-    new reference descends from what the reference in `h` descends from. -/
+/-- A borrow through a holder with several sources keeps the link
+    invariant, in every form: an exclusive borrow, a shared borrow through
+    an exclusive holder, and a shared borrow through a shared holder, which
+    copies the reference in it. The loan the kernel records has the ends of
+    every path as its sources and the links `finish_path` joined. One of
+    them that is proven for the cell the new reference points to is proven
+    for the end of the path the reference came by, so that path had it, and
+    the new reference descends from what the reference in `h` descends
+    from. -/
 theorem reborrow_linkSound {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m)
     {anc : Ancestry} {h : Holder} (links : LinkSound w m anc h) (names : Names w m h)
-    (sourced : h.Sourced) {rest : Path} (dst : Nat) {cell : Cell}
-    (named : den w m h.source.root (h.source.path ++ rest) = some cell) :
-    LinkSound w m (borrowedHistory anc dst h.id) (h.reborrow rest dst cell) := by
+    (sourced : h.Sourced) (exclusive : Bool) {rest : Path} (dst : Nat) (mutable : Bool)
+    {cell : Cell} (named : den w m h.source.root (h.source.path ++ rest) = some cell) :
+    LinkSound w m (borrowedHistory anc dst h.id)
+      (h.reborrow exclusive rest dst mutable cell) := by
   obtain ⟨cut, root, path, _⟩ := endName_wellCut (sourced.cuts h.source sourced.held) rest
   refine ⟨?_, ?_⟩
   · show borrowedHistory anc dst h.id dst dst none
@@ -821,16 +885,81 @@ theorem reborrow_linkSound {w : World} {m : Mem} (unique : Unique w m) (lent : L
     exact Or.inl ⟨rfl, rfl⟩
   · intro p inside excuses owned permits
     have target : Owned (endName h.source rest).source.path := owned
-    have member : p ∈ (h.place rest).parents := (List.mem_filter.mp inside).1
     have proven : p.covers (endName h.source rest).source = true :=
       permits_covers unique lent target cut (by rw [root, path]; exact named) permits
     rw [path] at target
-    have descends :=
-      place_link_sound links names (owned_append_left target) sourced member excuses proven
+    have member :
+        p ∈ (borrowLoan h.id h.sources h.links exclusive rest dst mutable).parents := inside
+    have descends : anc h.id p.holder p.retired := by
+      cases mutable with
+      | true =>
+          have walked : p ∈ (h.place rest).parents := (List.mem_filter.mp member).1
+          exact place_link_sound links names (owned_append_left target) sourced walked excuses
+            proven
+      | false =>
+          have walked :
+              p ∈ (resolveSharedBorrow h.id h.sources h.links exclusive rest).parents :=
+            (List.mem_filter.mp member).1
+          exact shared_link_sound links names (owned_append_left target) sourced exclusive
+            walked excuses proven
     show borrowedHistory anc dst h.id dst p.holder p.retired
     unfold borrowedHistory
     rw [if_pos rfl]
     exact Or.inr descends
+
+/-- Where the links of that loan come from. A link names the holder the
+    borrow went through, live, only where the borrow did not copy; the
+    footprint of that holder's loan, with every source of it and no
+    instruction, only where a shared borrow copied the reference in a shared
+    holder; or a loan that a link of the holder's loan names. So a shared
+    borrow form makes no live link to a shared holder, and a live link of
+    the new loan names the holder or what a live link of its loan names. -/
+theorem reborrow_from {h : Holder} {exclusive : Bool} {rest : Path} {dst : Nat}
+    {mutable : Bool} {cell : Cell} {p : Parent}
+    (inside : p ∈ (h.reborrow exclusive rest dst mutable cell).links) :
+    (p.holder = h.id ∧ p.retired = none ∧ (mutable || exclusive) = true) ∨
+      (p.holder = h.id ∧
+        p.retired = some { instruction := none, sources := h.sources, mutable := false } ∧
+        mutable = false ∧ exclusive = false) ∨
+      ∃ q ∈ h.links, q.holder = p.holder ∧ q.retired = p.retired := by
+  have member : p ∈ (borrowLoan h.id h.sources h.links exclusive rest dst mutable).parents :=
+    inside
+  have stepped :
+      ∀ {b : SourceBound} {q : Parent}, q ∈ steppedLinks h.id b h.links →
+        q.holder = p.holder → q.retired = p.retired →
+        (p.holder = h.id ∧ p.retired = none) ∨
+          ∃ r ∈ h.links, r.holder = p.holder ∧ r.retired = p.retired := by
+    intro b q hq holder retired
+    cases (stepped_from hq).2 with
+    | inl own => exact Or.inl ⟨holder.symm.trans own.1, retired.symm.trans own.2⟩
+    | inr inherited =>
+        obtain ⟨r, hr, sameHolder, sameRetired, _⟩ := inherited
+        exact Or.inr ⟨r, hr, sameHolder.trans holder, sameRetired.trans retired⟩
+  cases mutable with
+  | true =>
+      have walked : p ∈ (h.place rest).parents := (List.mem_filter.mp member).1
+      obtain ⟨b, _, q, hq, holder, retired⟩ := walkPaths_names _ false rest h.sources walked
+      cases stepped hq holder retired with
+      | inl own => exact Or.inl ⟨own.1, own.2, rfl⟩
+      | inr inherited => exact Or.inr (Or.inr inherited)
+  | false =>
+      have walked :
+          p ∈ (resolveSharedBorrow h.id h.sources h.links exclusive rest).parents :=
+        (List.mem_filter.mp member).1
+      obtain ⟨b, _, q, hq, holder, retired⟩ := walkPaths_names _ true rest h.sources walked
+      cases exclusive with
+      | true =>
+          cases stepped hq holder retired with
+          | inl own => exact Or.inl ⟨own.1, own.2, rfl⟩
+          | inr inherited => exact Or.inr (Or.inr inherited)
+      | false =>
+          have copied : q ∈ copiedLinks h.id h.sources b h.links := hq
+          cases (copied_from copied).2 with
+          | inl own =>
+              exact Or.inr (Or.inl ⟨holder.symm.trans own.1, retired.symm.trans own.2, rfl, rfl⟩)
+          | inr inherited =>
+              obtain ⟨r, hr, sameHolder, sameRetired, _⟩ := inherited
+              exact Or.inr (Or.inr ⟨r, hr, sameHolder.trans holder, sameRetired.trans retired⟩)
 
 /-! ## A backedge -/
 

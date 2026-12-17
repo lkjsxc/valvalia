@@ -35,6 +35,8 @@ invariant:
   the path the reference came by names the holder's loan or a loan the
   reference descends from. The access theorems take the place with every
   source and assume `Holder.Sourced` of the holder;
+- `shared_link_sound`: the same for the walk of a shared borrow form
+  through such a holder, whether its step copies the reference or not;
 - `external_write_same`, `body_stable`: fact 2 follows from
   `check_external_write`.
 -/
@@ -696,17 +698,17 @@ theorem stepped_from {holder : Nat} {source : SourceBound} {links : List Parent}
 /-- The links a shared borrow has after it copied the reference in a shared
     holder: the copied footprint, which has no instruction, or a loan that a
     link of the copied loan names. -/
-theorem copied_from {holder : Nat} {source : SourceBound} {links : List Parent} {x : Parent}
-    (inside : x ∈ copiedLinks holder source links) :
+theorem copied_from {holder : Nat} {sources : List SourceBound} {source : SourceBound}
+    {links : List Parent} {x : Parent} (inside : x ∈ copiedLinks holder sources source links) :
     x.only = [] ∧
       ((x.holder = holder ∧
-          x.retired = some { instruction := none, sources := [source], mutable := false }) ∨
+          x.retired = some { instruction := none, sources := sources, mutable := false }) ∨
         ∃ q ∈ links, q.holder = x.holder ∧ q.retired = x.retired ∧
           (x.definite = true → q.covers source = true)) :=
   gathered_from
     (first :=
       { holder := holder
-        retired := some { instruction := none, sources := [source], mutable := false }
+        retired := some { instruction := none, sources := sources, mutable := false }
         definite := true
         only := [] })
     rfl inside
@@ -738,10 +740,12 @@ theorem stepped_link_sound {w : World} {m : Mem} {anc : Ancestry} {h : Holder}
     reference in the holder, so it descends from what that reference
     descends from. A definite link that can excuse among the links of the
     copy names such a loan: the copied footprint has no instruction and
-    excuses nothing. -/
+    excuses nothing, whatever sources it lists. `source` is the source the
+    copied reference came by. -/
 theorem copied_link_sound {w : World} {m : Mem} {anc : Ancestry} {h : Holder}
     (links : LinkSound w m anc h) (names : Names w m h) (owned : Owned h.source.path)
-    {p : Parent} (inside : p ∈ copiedLinks h.id h.source h.links)
+    {sources : List SourceBound} {p : Parent}
+    (inside : p ∈ copiedLinks h.id sources h.source h.links)
     (excuses : p.excuses = true) (definite : p.definite = true) :
     anc h.id p.holder p.retired := by
   cases (copied_from inside).2 with
@@ -1196,27 +1200,31 @@ theorem wellCut_eq {a b : SourceBound} (wa : WellCut a) (wb : WellCut b) (root :
 
 /-! ## The walk through a holder with several sources -/
 
-theorem walkPaths_cons (holder : Nat) (links : List Parent) (rest : Path) (source : SourceBound)
-    (later : List SourceBound) :
-    walkPaths holder links rest (source :: later) =
-      { sources := (walkPaths holder links rest later).sources ++ [(endName source rest).source]
+theorem walkPaths_cons (pending : SourceBound → List Parent) (borrow : Bool) (rest : Path)
+    (source : SourceBound) (later : List SourceBound) :
+    walkPaths pending borrow rest (source :: later) =
+      { sources := (walkPaths pending borrow rest later).sources ++ [(endName source rest).source]
         parents :=
-          if (walkPaths holder links rest later).sources.isEmpty then
-            steppedLinks holder source links
+          if (walkPaths pending borrow rest later).sources.isEmpty then
+            if borrow && (endName source rest).read then [] else pending source
           else
-            joinParents (walkPaths holder links rest later).parents
-              (walkPaths holder links rest later).sources (steppedLinks holder source links)
+            joinParents (walkPaths pending borrow rest later).parents
+              (walkPaths pending borrow rest later).sources
+              (if borrow && (endName source rest).read then [] else pending source)
               [(endName source rest).source]
         crossed :=
-          (walkPaths holder links rest later).crossed ++
-            match (endName source rest).storage with
-            | some storage => [((endName source rest).source, storage)]
-            | none => [] } := rfl
+          (walkPaths pending borrow rest later).crossed ++
+            if borrow && (endName source rest).read then []
+            else
+              match (endName source rest).storage with
+              | some storage => [((endName source rest).source, storage)]
+              | none => [] } := rfl
 
-/-- The walk ends one path for each source of the stepped loan. -/
-theorem walkPaths_sources (holder : Nat) (links : List Parent) (rest : Path) :
+/-- The walk ends one path for each source of the stepped loan, whatever
+    links the paths carry. -/
+theorem walkPaths_sources (pending : SourceBound → List Parent) (borrow : Bool) (rest : Path) :
     ∀ (sources : List SourceBound) {t : SourceBound},
-      t ∈ (walkPaths holder links rest sources).sources ↔
+      t ∈ (walkPaths pending borrow rest sources).sources ↔
         ∃ b ∈ sources, t = (endName b rest).source
   | [], t => by
       constructor
@@ -1226,8 +1234,8 @@ theorem walkPaths_sources (holder : Nat) (links : List Parent) (rest : Path) :
         cases hb
   | source :: later, t => by
       rw [walkPaths_cons]
-      show t ∈ (walkPaths holder links rest later).sources ++ [(endName source rest).source] ↔ _
-      rw [List.mem_append, walkPaths_sources holder links rest later]
+      show t ∈ (walkPaths pending borrow rest later).sources ++ [(endName source rest).source] ↔ _
+      rw [List.mem_append, walkPaths_sources pending borrow rest later]
       constructor
       · intro inside
         cases inside with
@@ -1245,10 +1253,25 @@ theorem walkPaths_sources (holder : Nat) (links : List Parent) (rest : Path) :
             exact List.Mem.head _
         | tail _ behind => exact Or.inl ⟨b, behind, e⟩
 
-/-- It lists the storage each path crossed, with the end of that path. -/
-theorem walkPaths_crossed (holder : Nat) (links : List Parent) (rest : Path) :
+/-- The ends are the same list for every walk: a shared borrow form names
+    the sources an access of the same place names. -/
+theorem walkPaths_ends (pending other : SourceBound → List Parent) (borrow : Bool)
+    (rest : Path) :
+    ∀ sources : List SourceBound,
+      (walkPaths pending borrow rest sources).sources =
+        (walkPaths other false rest sources).sources
+  | [] => rfl
+  | source :: later => by
+      rw [walkPaths_cons, walkPaths_cons]
+      show (walkPaths pending borrow rest later).sources ++ [(endName source rest).source] =
+        (walkPaths other false rest later).sources ++ [(endName source rest).source]
+      rw [walkPaths_ends pending other borrow rest later]
+
+/-- A walk with no borrow line lists the storage each path crossed, with the
+    end of that path. -/
+theorem walkPaths_crossed (pending : SourceBound → List Parent) (rest : Path) :
     ∀ (sources : List SourceBound) {entry : SourceBound × SourceBound},
-      entry ∈ (walkPaths holder links rest sources).crossed ↔
+      entry ∈ (walkPaths pending false rest sources).crossed ↔
         ∃ b ∈ sources, entry.1 = (endName b rest).source ∧
           (endName b rest).storage = some entry.2
   | [], entry => by
@@ -1261,11 +1284,11 @@ theorem walkPaths_crossed (holder : Nat) (links : List Parent) (rest : Path) :
       rw [walkPaths_cons]
       show
         entry ∈
-            (walkPaths holder links rest later).crossed ++
+            (walkPaths pending false rest later).crossed ++
               (match (endName source rest).storage with
               | some storage => [((endName source rest).source, storage)]
               | none => []) ↔ _
-      rw [List.mem_append, walkPaths_crossed holder links rest later]
+      rw [List.mem_append, walkPaths_crossed pending rest later]
       constructor
       · intro inside
         cases inside with
@@ -1292,23 +1315,37 @@ theorem walkPaths_crossed (holder : Nat) (links : List Parent) (rest : Path) :
             exact List.Mem.head _
         | tail _ behind => exact Or.inl ⟨b, behind, first, second⟩
 
+/-- A link a path ends with: the path kept its links, and the link is one
+    the step left pending on it. -/
+theorem ended_from {borrow : Bool} {named : Named} {path : List Parent} {q : Parent}
+    (inside : q ∈ (if (borrow && named.read) = true then [] else path)) :
+    (borrow && named.read) = false ∧ q ∈ path := by
+  by_cases dropped : (borrow && named.read) = true
+  · rw [if_pos dropped] at inside
+    cases inside
+  · rw [if_neg dropped] at inside
+    exact ⟨Bool.eq_false_iff.mpr dropped, inside⟩
+
 /-- `finish_path` across the paths of a walk. A link of the result that is
-    proven for the end of one path names the loan of a link that path
-    gathered, proven there: a link that only other paths proved is proven
-    for none of the sources this path may bring. -/
-theorem walkPaths_from (holder : Nat) (links : List Parent) (rest : Path) :
+    proven for the end of one path names the loan of a link the step left
+    pending on that path, proven there, and the path kept its links: a link
+    that only other paths proved is proven for none of the sources this
+    path may bring. This holds of every walk: of an access, and of a shared
+    borrow form whether its step copied or not. -/
+theorem walkPaths_from (pending : SourceBound → List Parent) (borrow : Bool) (rest : Path) :
     ∀ (sources : List SourceBound), (∀ t ∈ sources, WellCut t) →
       ∀ {b : SourceBound} {x : Parent}, b ∈ sources →
-        x ∈ (walkPaths holder links rest sources).parents →
+        x ∈ (walkPaths pending borrow rest sources).parents →
         x.covers (endName b rest).source = true →
-        ∃ q ∈ steppedLinks holder b links, q.holder = x.holder ∧ q.retired = x.retired ∧
-          q.covers (endName b rest).source = true
+        (borrow && (endName b rest).read) = false ∧
+          ∃ q ∈ pending b, q.holder = x.holder ∧ q.retired = x.retired ∧
+            q.covers (endName b rest).source = true
   | [], _, _, _, member, _, _ => by cases member
   | source :: later, cuts, b, x, member, inside, proven => by
       have laterCuts : ∀ t ∈ later, WellCut t := fun t ht => cuts t (List.Mem.tail _ ht)
-      have doneCuts : ∀ t ∈ (walkPaths holder links rest later).sources, WellCut t := by
+      have doneCuts : ∀ t ∈ (walkPaths pending borrow rest later).sources, WellCut t := by
         intro t ht
-        obtain ⟨c, hc, e⟩ := (walkPaths_sources holder links rest later).mp ht
+        obtain ⟨c, hc, e⟩ := (walkPaths_sources pending borrow rest later).mp ht
         rw [e]
         exact (endName_wellCut (laterCuts c hc) rest).1
       have leafCuts : ∀ t ∈ [(endName source rest).source], WellCut t := by
@@ -1319,34 +1356,42 @@ theorem walkPaths_from (holder : Nat) (links : List Parent) (rest : Path) :
       rw [walkPaths_cons] at inside
       have listed :
           x ∈
-            (if (walkPaths holder links rest later).sources.isEmpty = true then
-              steppedLinks holder source links
+            (if (walkPaths pending borrow rest later).sources.isEmpty = true then
+              if (borrow && (endName source rest).read) = true then [] else pending source
             else
-              joinParents (walkPaths holder links rest later).parents
-                (walkPaths holder links rest later).sources (steppedLinks holder source links)
+              joinParents (walkPaths pending borrow rest later).parents
+                (walkPaths pending borrow rest later).sources
+                (if (borrow && (endName source rest).read) = true then [] else pending source)
                 [(endName source rest).source]) := inside
-      by_cases first : (walkPaths holder links rest later).sources.isEmpty = true
+      by_cases first : (walkPaths pending borrow rest later).sources.isEmpty = true
       · rw [if_pos first] at listed
         cases member with
-        | head => exact ⟨x, listed, rfl, rfl, proven⟩
+        | head =>
+            obtain ⟨kept, gathered⟩ := ended_from listed
+            exact ⟨kept, x, gathered, rfl, rfl, proven⟩
         | tail _ behind =>
-            have there : (endName b rest).source ∈ (walkPaths holder links rest later).sources :=
-              (walkPaths_sources holder links rest later).mpr ⟨b, behind, rfl⟩
+            have there :
+                (endName b rest).source ∈ (walkPaths pending borrow rest later).sources :=
+              (walkPaths_sources pending borrow rest later).mpr ⟨b, behind, rfl⟩
             rw [List.isEmpty_iff] at first
             rw [first] at there
             cases there
       · rw [if_neg first] at listed
         cases member with
         | head =>
-            exact joinParents_covers_right doneCuts leafCuts (List.Mem.head _) listed proven
+            obtain ⟨q, hq, sameHolder, sameRetired, covered⟩ :=
+              joinParents_covers_right doneCuts leafCuts (List.Mem.head _) listed proven
+            obtain ⟨kept, gathered⟩ := ended_from hq
+            exact ⟨kept, q, gathered, sameHolder, sameRetired, covered⟩
         | tail _ behind =>
-            have there : (endName b rest).source ∈ (walkPaths holder links rest later).sources :=
-              (walkPaths_sources holder links rest later).mpr ⟨b, behind, rfl⟩
+            have there :
+                (endName b rest).source ∈ (walkPaths pending borrow rest later).sources :=
+              (walkPaths_sources pending borrow rest later).mpr ⟨b, behind, rfl⟩
             obtain ⟨q, hq, sameHolder, sameRetired, covered⟩ :=
               joinParents_covers_left doneCuts leafCuts there listed proven
-            obtain ⟨r, hr, holderBefore, retiredBefore, coveredBefore⟩ :=
-              walkPaths_from holder links rest later laterCuts behind hq covered
-            exact ⟨r, hr, holderBefore.trans sameHolder, retiredBefore.trans sameRetired,
+            obtain ⟨kept, r, hr, holderBefore, retiredBefore, coveredBefore⟩ :=
+              walkPaths_from pending borrow rest later laterCuts behind hq covered
+            exact ⟨kept, r, hr, holderBefore.trans sameHolder, retiredBefore.trans sameRetired,
               coveredBefore⟩
 
 /-- The walk through a holder with one source is its one path. -/
@@ -1360,6 +1405,32 @@ theorem resolvePlace_single (holder : Nat) (source : SourceBound) (links : List 
           | some storage => [((endName source rest).source, storage)]
           | none => [] } := rfl
 
+/-- The walk of a shared borrow form through a holder with one source is
+    its one path: it keeps no links where it read a stored shared reference,
+    the links of a step through an exclusive holder, and those of a copy
+    through a shared one. -/
+theorem resolveSharedBorrow_single (holder : Nat) (source : SourceBound) (links : List Parent)
+    (exclusive : Bool) (rest : Path) :
+    resolveSharedBorrow holder [source] links exclusive rest =
+      { sources := [(endName source rest).source]
+        parents :=
+          if (endName source rest).read then []
+          else if exclusive then steppedLinks holder source links
+          else copiedLinks holder [source] source links
+        crossed :=
+          if (endName source rest).read then []
+          else
+            match (endName source rest).storage with
+            | some storage => [((endName source rest).source, storage)]
+            | none => [] } := rfl
+
+/-- A shared borrow form names the sources an access of the place names. -/
+theorem resolveSharedBorrow_sources (holder : Nat) (sources : List SourceBound)
+    (links : List Parent) (exclusive : Bool) (rest : Path) :
+    (resolveSharedBorrow holder sources links exclusive rest).sources =
+      (resolvePlace holder sources links rest).sources :=
+  congrArg normalizeSources (walkPaths_ends _ _ true rest sources)
+
 /-- The typed walk keeps the cut at the first shared dereference of every
     path, and a crossed storage is a storage name. -/
 theorem resolvePlace_wellCut (holder : Nat) {sources : List SourceBound} (links : List Parent)
@@ -1370,15 +1441,20 @@ theorem resolvePlace_wellCut (holder : Nat) {sources : List SourceBound} (links 
         entry.2.cut = 0 ∧ Owned entry.2.path) := by
   refine ⟨?_, ?_⟩
   · intro named inside
-    have walked : named ∈ (walkPaths holder links rest sources).sources :=
+    have walked :
+        named ∈
+          (walkPaths (fun source => steppedLinks holder source links) false rest sources).sources :=
       normalizeSources_sub _ inside
-    obtain ⟨b, hb, e⟩ := (walkPaths_sources holder links rest sources).mp walked
+    obtain ⟨b, hb, e⟩ := (walkPaths_sources _ false rest sources).mp walked
     obtain ⟨cut, root, path, _⟩ := endName_wellCut (cuts b hb) rest
     rw [e]
     exact ⟨cut, b, hb, root, path⟩
   · intro entry inside
-    have walked : entry ∈ (walkPaths holder links rest sources).crossed := inside
-    obtain ⟨b, hb, _, crossed⟩ := (walkPaths_crossed holder links rest sources).mp walked
+    have walked :
+        entry ∈
+          (walkPaths (fun source => steppedLinks holder source links) false rest sources).crossed :=
+      inside
+    obtain ⟨b, hb, _, crossed⟩ := (walkPaths_crossed _ rest sources).mp walked
     exact (endName_wellCut (cuts b hb) rest).2.2.2 entry.2 crossed
 
 /-- The end of every path is a source of the place: `normalize_sources`
@@ -1386,12 +1462,14 @@ theorem resolvePlace_wellCut (holder : Nat) {sources : List SourceBound} (links 
 theorem resolvePlace_source (holder : Nat) {sources : List SourceBound} (links : List Parent)
     (cuts : ∀ b ∈ sources, WellCut b) (rest : Path) {b : SourceBound} (held : b ∈ sources) :
     (endName b rest).source ∈ (resolvePlace holder sources links rest).sources := by
-  have walked : (endName b rest).source ∈ (walkPaths holder links rest sources).sources :=
-    (walkPaths_sources holder links rest sources).mpr ⟨b, held, rfl⟩
+  have walked :
+      (endName b rest).source ∈
+        (walkPaths (fun source => steppedLinks holder source links) false rest sources).sources :=
+    (walkPaths_sources _ false rest sources).mpr ⟨b, held, rfl⟩
   obtain ⟨t, ht, root, path⟩ := normalizeSources_keeps _ walked
   have kept : WellCut t := by
     obtain ⟨c, hc, e⟩ :=
-      (walkPaths_sources holder links rest sources).mp (normalizeSources_sub _ ht)
+      (walkPaths_sources _ false rest sources).mp (normalizeSources_sub _ ht)
     rw [e]
     exact (endName_wellCut (cuts c hc) rest).1
   have same : t = (endName b rest).source :=
@@ -1420,14 +1498,44 @@ theorem place_link_sound {w : World} {m : Mem} {anc : Ancestry} {h : Holder}
     (sourced : h.Sourced) {rest : Path} {p : Parent} (inside : p ∈ (h.place rest).parents)
     (excuses : p.excuses = true) (proven : p.covers (endName h.source rest).source = true) :
     anc h.id p.holder p.retired := by
-  obtain ⟨q, hq, holder, retired, covered⟩ :=
-    walkPaths_from h.id h.links rest h.sources sourced.cuts sourced.held inside proven
+  obtain ⟨_, q, hq, holder, retired, covered⟩ :=
+    walkPaths_from _ false rest h.sources sourced.cuts sourced.held inside proven
   have same : q.excuses = true := by
     unfold Parent.excuses
     rw [retired]
     exact excuses
   simp only [Parent.covers, Bool.and_eq_true] at covered
   have descends := stepped_link_sound links names owned hq same covered.1
+  rw [holder, retired] at descends
+  exact descends
+
+/-- The walk of a shared borrow form through a holder with several sources
+    keeps the link invariant, whether its step copies or not. Of the links
+    it gives the new loan, one that can excuse and is proven for the end of
+    the path the reference came by names the holder's loan or a loan the
+    reference in it descends from. Through an exclusive holder the path
+    gathered the link by a step. Through a shared holder the step copied
+    the reference: the path has the links of the copied loan along its
+    source and the copied footprint, which excuses nothing. A path that read
+    a stored shared reference kept no links, and `finish_path` leaves none
+    proven for its end. -/
+theorem shared_link_sound {w : World} {m : Mem} {anc : Ancestry} {h : Holder}
+    (links : LinkSound w m anc h) (names : Names w m h) (owned : Owned h.source.path)
+    (sourced : h.Sourced) (exclusive : Bool) {rest : Path} {p : Parent}
+    (inside : p ∈ (resolveSharedBorrow h.id h.sources h.links exclusive rest).parents)
+    (excuses : p.excuses = true) (proven : p.covers (endName h.source rest).source = true) :
+    anc h.id p.holder p.retired := by
+  obtain ⟨_, q, hq, holder, retired, covered⟩ :=
+    walkPaths_from _ true rest h.sources sourced.cuts sourced.held inside proven
+  have same : q.excuses = true := by
+    unfold Parent.excuses
+    rw [retired]
+    exact excuses
+  simp only [Parent.covers, Bool.and_eq_true] at covered
+  have descends : anc h.id q.holder q.retired := by
+    cases exclusive with
+    | true => exact stepped_link_sound links names owned hq same covered.1
+    | false => exact copied_link_sound links names owned hq same covered.1
   rw [holder, retired] at descends
   exact descends
 
@@ -1527,9 +1635,9 @@ theorem touched_name_checked {h : Holder} {x : SourceBound} {rest a e' : Path}
       · show
           ((endName h.source rest).source,
               ({ root := h.source.root, path := h.source.path ++ s, cut := 0 } : SourceBound)) ∈
-            (walkPaths h.id h.links rest h.sources).crossed
-        refine (walkPaths_crossed h.id h.links rest h.sources).mpr
-          ⟨h.source, sourced.held, rfl, ?_⟩
+            (walkPaths (fun source => steppedLinks h.id source h.links) false rest
+              h.sources).crossed
+        refine (walkPaths_crossed _ rest h.sources).mpr ⟨h.source, sourced.held, rfl, ?_⟩
         rw [hrest]
         exact (endName_shared (t := t) hcut hs).2
       · exact overlapsBound_storage

@@ -448,7 +448,8 @@ has the invariant on either path, where a holder without a loan on a path
 holds no reference there, and that a backedge `validate_merge` accepts keeps
 it. The holder a join leaves may have several sources: the walk through it
 follows a path for each, `finish_path` joins their links, and the access
-theorems and an exclusive borrow through it are proved with every source.
+theorems and a borrow through it, exclusive or shared, are proved with
+every source.
 Controls drop each fact, the link invariant, the retired footprint and
 the retirement of a link in turn, and show what a join that kept a link
 proven for every source, or a walk that took the links of its paths
@@ -456,8 +457,8 @@ together, would cost. It also shows that `bound_covers`
 without the cut dropped no restriction, for a reason that was false in
 memory. The model assumes that exclusive storage is a tree and, beyond those
 steps, that a proven link is a true descent. It has no ledger of states
-after a join, no shared borrow through a holder with several sources, no
-moves, calls or interior mutability; the README lists what is outside.
+after a join, no moves, calls or interior mutability; the README lists what
+is outside.
 
 ## UEFI M1 frame conservation
 

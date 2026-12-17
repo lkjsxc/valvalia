@@ -10,9 +10,10 @@ property of the loans the kernel records:
   step of the walk through a holder gathers no definite link that can excuse
   but to that holder's loan or to a loan its reference descends from, also
   where a shared borrow copies the reference in a shared holder;
-- `borrow_linkSound`: the loan `Op::Borrow` records has the invariant under
-  the history the borrow leaves, and `borrow_frame`: no other holder loses
-  it;
+- `borrow_linkSound`: the loan `Op::Borrow` records through a holder with
+  one source has the invariant under the history the borrow leaves, and
+  `borrow_frame`: no other holder loses it (`reborrow_linkSound` in
+  `ReferentCutJoins` is the borrow through a holder with several);
 - `outlive_linkSound`: a holder that outlives an ended loan keeps it, with
   the links `remove_place` leaves and the history that names the ended loan
   by its record;
@@ -33,20 +34,19 @@ namespace Vva.ReferentCut
     keeps them all or none. -/
 theorem borrowLoan_links {holder : Nat} {source : SourceBound} {links : List Parent}
     {exclusive : Bool} {rest : Path} {dst : Nat} {mutable : Bool} {p : Parent}
-    (inside : p ∈ (borrowLoan holder source links exclusive rest dst mutable).parents) :
+    (inside : p ∈ (borrowLoan holder [source] links exclusive rest dst mutable).parents) :
     p ∈ steppedLinks holder source links ∨
-      (mutable = false ∧ exclusive = false ∧ p ∈ copiedLinks holder source links) := by
+      (mutable = false ∧ exclusive = false ∧ p ∈ copiedLinks holder [source] source links) := by
   cases mutable with
   | true =>
       have member : p ∈ (resolvePlace holder [source] links rest).parents :=
         (List.mem_filter.mp inside).1
       exact Or.inl member
   | false =>
-      have member : p ∈ (resolveSharedBorrow holder source links exclusive rest).parents :=
+      have member : p ∈ (resolveSharedBorrow holder [source] links exclusive rest).parents :=
         (List.mem_filter.mp inside).1
-      unfold resolveSharedBorrow at member
-      by_cases read :
-          (nameCut { source with path := source.path ++ rest } rest.length).read = true
+      rw [resolveSharedBorrow_single] at member
+      by_cases read : (endName source rest).read = true
       · simp [read] at member
       · cases exclusive with
         | true => exact Or.inl (by simpa [read] using member)

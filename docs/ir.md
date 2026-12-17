@@ -793,9 +793,9 @@ borrows record, the ends of holders leave and joins and accepted backedges
 keep. At a join, a holder with no loan on a path holds no reference there. An
 access through a holder that a join left several sources is covered: the walk
 joins the links of its paths, and a link proven for the end of the path the
-reference came by is a descent. That a proven link is a descent is assumed for
-moves and calls, which the model does not have, and for a shared borrow
-through a holder with several sources.
+reference came by is a descent. A borrow through such a holder, exclusive or
+shared, records a loan with the same property. That a proven link is a descent
+is assumed for moves and calls, which the model does not have.
 See the `origin_` [ancestry cases](../tests/conformance/loan_ancestry/);
 `tools/origin-rule-test.sh` checks their exact diagnostics.
 Provenance tracks each reference leaf, its possible source bounds and its storage
