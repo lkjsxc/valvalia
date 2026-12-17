@@ -72,6 +72,16 @@ control absent rows 3 empty 3
 control bare admitted
 candidate diamond-app-first
 admitted
+candidate unused-provider
+admitted
+candidate unused-provider-omitted
+refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced
+candidate unused-plain-added
+refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced
+candidate unused-plain
+admitted
+candidate missing-child
+refused E_UNIT 0/1:1 import omits a referenced type or function
 EOF
 "$LEAN" -j1 -DwarningAsError=true --run "$here/QuoteIR.lean" capture src/OwnerMapInput.lean \
     Init Vva.UnitEffects.OwnerMap.Capture
@@ -139,6 +149,9 @@ Vva.UnitEffects.OwnerMap.Fixture.admission_read
 Vva.UnitEffects.OwnerMap.Fixture.agreed
 Vva.UnitEffects.OwnerMap.Fixture.app_first_read
 Vva.UnitEffects.OwnerMap.Fixture.app_first_agreed
+Vva.UnitEffects.OwnerMap.Fixture.unused_read
+Vva.UnitEffects.OwnerMap.Fixture.unused_agreed
+Vva.UnitEffects.OwnerMap.Fixture.translation_sites
 Vva.UnitEffects.OwnerMap.Link.selections
 Vva.UnitEffects.OwnerMap.Link.results
 Vva.UnitEffects.OwnerMap.Link.same_row
@@ -149,7 +162,7 @@ Vva.UnitEffects.OwnerMap.Link.linked
 Vva.UnitEffects.OwnerMap.Link.ties
 Vva.UnitEffects.OwnerMap.Link.tied
 EOF
-[ "$(wc -l <audit.names)" -eq 33 ] || refuse 'expected 33 named results'
+[ "$(wc -l <audit.names)" -eq 36 ] || refuse 'expected 36 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -176,4 +189,4 @@ wrong 'verdict [(exposed, imports), (bare, selective)] (client 1) = none' 'two c
 for module do
     if [ "$module" != OwnerMapInput ]; then cmp "src/$module.lean" "$here/$module.lean"; fi
 done
-echo 'Owner map passed, agreeing imports admitted in both orders, stand-in, omitted, untranslated, added and conflicting destructors refused'
+echo 'Owner map passed, 5 admissions and 9 refusals including unused Owner twins and a missing reference child'

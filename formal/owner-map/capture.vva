@@ -138,7 +138,7 @@ fn capture_owner(out: &mut Stdout) {
     bare.destructors.clear();
     let local = sha256::hex_digest(&ir_binary::write(&bare));
     units::check_unit("app", &local, bare, &[swapped(&claim)]).unwrap();
-    refused(out, "added", bodies, &[swapped(&claim)]);
+    refused(out, "added", bodies.clone(), &[swapped(&claim)]);
     // Both imports reach the accepted app. Each was admitted alone above,
     // beside the registration it claims.
     let [map] = maps;
@@ -153,7 +153,8 @@ fn capture_owner(out: &mut Stdout) {
 
     // A first claim of absence must survive until the provider is read.
     let [present, absent] = conflict;
-    refused(out, "plain-first", intended, &[absent, present]);
+    let reverse = [absent, present];
+    refused(out, "plain-first", intended.clone(), &reverse);
 
     // Keep the control receipts at their original offsets.
     out.write(format!("control absent rows {raw_rows} empty {raw_empty}\n").as_bytes());
@@ -161,6 +162,36 @@ fn capture_owner(out: &mut Stdout) {
 
     // Repeat the admission after all earlier observations, changing only import order.
     capture_diamond(out, &whole, &interface, &reexport, true);
+
+    // Remove dispose, including its owned parameter. Keep the imported stub
+    // beside the provider and the borrowed-receiver body beside plain.
+    let [absent, present] = reverse;
+    let registered = [present];
+    let unregistered = [absent];
+    let mut stub = intended.clone();
+    stub.functions.pop();
+    admitted_app(out, "unused-provider", stub.clone(), &registered);
+    stub.destructors.clear();
+    refused(out, "unused-provider-omitted", stub, &registered);
+    let mut local = bodies;
+    local.functions.pop();
+    refused(out, "unused-plain-added", local.clone(), &unregistered);
+    local.destructors.clear();
+    admitted_app(out, "unused-plain", local, &unregistered);
+
+    // Leave OwnerRef and the function mapped, but remove its inner Owner.
+    let [complete] = registered;
+    let mut missing = complete;
+    missing.types.remove(7usize);
+    refused(out, "missing-child", intended, &[missing]);
+}
+
+fn admitted_app(out: &mut Stdout, label: &str, app: ir::Program, maps: &[Import]) {
+    record_imports(out, label, maps);
+    let input = sha256::hex_digest(&ir_binary::write(&app));
+    let unit = units::check_unit("app", &input, app, maps).unwrap();
+    out.write(b"admitted\n");
+    capture_unit(out, &unit);
 }
 
 // The admitted counterpart of the conflict. A client imports the provider

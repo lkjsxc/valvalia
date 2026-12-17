@@ -75,7 +75,21 @@ structure Case where
   reason : Refusal
   deriving DecidableEq
 
-/-- The stand-in, three single changes and a conflict in both import orders. -/
+-- Remove the whole owned-value function, leaving both borrowed receivers.
+private def unusedStub := {client 1 with bodies := (client 1).bodies.dropLast}
+private def unusedLocal := {whole with bodies := whole.bodies.dropLast}
+private def unusedOmitted : Case :=
+  ⟨"unused-provider-omitted", [(provider, exposed, imports)],
+    {unusedStub with destructors := []}, .changed⟩
+private def unusedAdded : Case :=
+  ⟨"unused-plain-added", [(plain, bare, selective)], unusedLocal, .changed⟩
+
+-- Only the inner type of the mapped OwnerRef is missing. Keep f0 → f1.
+private def withoutOwner := {imports with types := identityPairs 7 ++ [(8, 7)]}
+private def missingChild : Case :=
+  ⟨"missing-child", [(provider, exposed, withoutOwner)], client 1, .untranslated⟩
+
+/-- Refusals in the destructor loop. The type-child control fails earlier. -/
 def cases : List Case :=
   [⟨"", [(provider, exposed, imports)], client 0, .changed⟩,
    ⟨"omitted", [(provider, exposed, imports)], {client 1 with destructors := []}, .changed⟩,
@@ -84,7 +98,7 @@ def cases : List Case :=
    ⟨"conflicting", [(provider, exposed, imports), (plain, bare, selective)], client 1,
     .conflicting⟩,
    ⟨"plain-first", [(plain, bare, selective), (provider, exposed, imports)], client 1,
-    .conflicting⟩]
+    .conflicting⟩, unusedOmitted, unusedAdded]
 
 -- A client of both the provider and the app's re-export. Both claims
 -- name its one stub.
@@ -142,6 +156,28 @@ private def admittedClient :=
    binding "public 0 true" finish finish.row, binding "public 1 false" drop drop.row] ++
   ir joined ++ ir offered
 
+private def unusedPublic : Table := ⟨types, [(7, 1)], [self decoy 8, self drop 8]⟩
+private def unusedProject : Mapping := ⟨swapped, identityPairs 2⟩
+private def unusedProvider : Admission :=
+  ⟨unusedOmitted.imports, ⟨"app", "398375fbea9ea092bbaeb3a4f781f577564a7004c21f01baa8f0b52e67f935da"⟩,
+    unusedStub, unusedPublic, unusedProject⟩
+private def unusedPlain : Admission :=
+  ⟨unusedAdded.imports, ⟨"app", "dc87d890d0e25b1b3ae7f142a2bae69e427cbbba57c2e5cd9835fb390076a98e"⟩,
+    {unusedLocal with destructors := []}, {unusedPublic with destructors := []}, unusedProject⟩
+
+private def admittedApp (label body : String) (a : Admission) (dep : UnitKey) (stub : Bool) :=
+  let first := destructor a.unit decoy.binding.name
+  let second := if stub then drop else destructor a.unit drop.binding.name
+  importRows label a.imports ++
+  ["admitted", unitRow a.unit body, "depends " ++ dep.principal ++ " " ++ dep.identity] ++
+  pairs "type" a.right.types ++
+  [binding "local 0 false true" first [],
+   binding (if stub then "local 1 true true" else "local 1 false true") second
+     (if stub then second.row else []),
+   binding "public 0 true" first first.row,
+   binding (if stub then "public 1 false" else "public 1 true") second second.row] ++
+  ir a.accepted ++ ir a.reexport
+
 def capture :=
   [unitRow provider "bcc907781f4ed385e74394e9163df4e4a5a6db51bf15c67e84a150f2b08f093a"] ++
   pairs "type" projectProvider.types ++
@@ -159,9 +195,13 @@ def capture :=
   [unitRow plain "e2722a6674134f672b8361038d0d8466d93a4cc4a141e4cda8e17a2d8ef13712"] ++
   pairs "type" (identityPairs 9) ++ ir bare ++ ["velvalia-ir 1"] ++ bare.types ++
   ((cases.drop 3).take 2).flatMap recorded ++ importRows "diamond" diamond.imports ++
-  admittedClient ++ (cases.drop 5).flatMap recorded ++
+  admittedClient ++ ((cases.drop 5).take 1).flatMap recorded ++
   ["control absent rows 3 empty 3", "control bare admitted"] ++
   importRows "diamond-app-first" appFirst.imports ++ admittedClient ++
+  admittedApp "unused-provider" "88771d9f9214881e658df0a9422259e77d30dd6c63f5a72942c6ee24d9f3cdbe"
+    unusedProvider provider true ++ recorded unusedOmitted ++ recorded unusedAdded ++
+  admittedApp "unused-plain" "0fab6133e81618cd6308bdeaebad57fd2ab1766d03f1081396e13142ca6b2d53"
+    unusedPlain plain false ++ recorded missingChild ++
   ["ok authority ceiling IR and units: text/binary refusals, honest twins, authenticated imports and exact fact/verdict parity"]
 
 set_option maxRecDepth 8192
@@ -358,30 +398,57 @@ def readUnit (row : String) : Option UnitKey := do
   let ["unit", name, _, identity, _] := Input.words row | none
   return ⟨name, identity⟩
 
-/-- The stand-in keeps its original section. The second provider's public
-table has only type rows: no destructor and no function. -/
+/-- The second provider's public table has only type rows. -/
+private def readKnown (rows : List String) (s : Split) : Option (List (UnitKey × Table)) := do
+  let p ← readUnit (← rows[0]?)
+  let a ← readUnit (← rows[58]?)
+  let q ← readUnit (← rows[253]?)
+  let "velvalia-ir 1" :: shared := (rows.drop 274).take 10 | none
+  guard (shared.all (tagged "type"))
+  return [(p, s.interface), (a, s.reexport), (q, ⟨shared, [], []⟩)]
+
 def readCases (rows : List String) : Option (List Case) := do
   let part := fun start size => (rows.drop start).take size
   let s ← read rows
+  let known ← readKnown rows s
   let p ← readUnit (← rows[0]?)
-  let q ← readUnit (← rows[253]?)
-  let "velvalia-ir 1" :: shared := part 274 10 | none
-  guard (shared.all (tagged "type"))
-  let known := [(p, s.interface), (q, ⟨shared, [], []⟩)]
   let reason ← readReason (← rows[164]?)
-  let rest ← [part 165 44, part 209 44, part 284 48, part 332 55, part 471 55].mapM
-    (readCase known)
+  let rest ← [part 165 44, part 209 44, part 284 48, part 332 55, part 471 55,
+    part 684 36, part 720 40, part 833 44].mapM (readCase known)
   return ⟨"", [(p, s.interface, s.transfer)], s.refused, reason⟩ :: rest
 
-theorem refusals_read : readCases Capture.rows = some cases := by decide +kernel
+theorem refusals_read : readCases Capture.rows = some (cases ++ [missingChild]) := by decide +kernel
 
-/-- Each production message is the model's reason for the parsed inputs. -/
+/-- Each destructor refusal has the production reason. -/
 theorem refused :
     ∀ c ∈ cases, verdict (c.imports.map (·.2)) c.candidate = some c.reason := by decide +kernel
 
-/-- No refusal comes from a malformed table or import map. -/
+/-- All tables are valid and every map is injective and in range. -/
 theorem wellformed :
-    ∀ c ∈ cases, ∀ im ∈ c.imports, im.2.2.Selective im.2.1 c.candidate := by decide +kernel
+    ∀ c ∈ cases ++ [missingChild], ∀ im ∈ c.imports,
+      im.2.2.Selective im.2.1 c.candidate := by decide +kernel
+
+/-- The only reference shape in these tables. Look up the child of each
+mapped mutable reference in the source type map. -/
+private def missingInner (src : Table) (m : Mapping) : Option Nat :=
+  m.types.findSome? fun (i, _) => do
+    let ["type", _, "ref", "mut", inner] := Input.words (← src.types[i]?) | none
+    let child ← Input.decimal inner.toList
+    guard (m.types.lookup child).isNone
+    return child
+
+-- The two single-import controls each omit just one translation. Only
+-- the function omission reaches the destructor check in production.
+private def fixtureVerdict (ims : List (Table × Mapping)) (dst : Table) : Option Refusal :=
+  if ims.any (fun (t, m) => (missingInner t m).isSome) then some .untranslated
+  else verdict ims dst
+
+theorem translation_sites :
+    missingInner exposed selective = none ∧ expected exposed selective 7 = none ∧
+    missingInner exposed withoutOwner = some 7 ∧ expected exposed withoutOwner 7 = some (some 1) ∧
+    verdict (missingChild.imports.map (·.2)) missingChild.candidate = none ∧
+    (∀ c ∈ cases ++ [missingChild],
+      fixtureVerdict (c.imports.map (·.2)) c.candidate = some c.reason) := by decide +kernel
 
 /-- A missing translation and a conflict are fixed by the imports alone,
 whatever the candidate registers and in either import order. -/
@@ -402,25 +469,25 @@ theorem only_verdict (ds : Pairs) :
       verdict [(exposed, imports)] {client 1 with destructors := ds} = none ↔ ds = [(8, 1)] :=
   preserved_iff.symm.trans (only_registration ds)
 
-/-- The admitted client names both units by their rows. Its imports use the
-provider's public table and the app's re-export table read above. -/
-private def readAdmissionAt (rows : List String) (start : Nat) (label : String) :
+/-- Split the admitted unit at its section headers. Both diamonds and
+both apps have two local and two public bindings. -/
+private def readAdmissionAt (rows : List String) (start size : Nat) (label : String) :
     Option Admission := do
-  let block := rows.drop start
-  let part := fun offset size => (block.drop offset).take size
-  let s ← read rows
-  let p ← readUnit (← rows[0]?)
-  let a ← readUnit (← rows[58]?)
-  guard (block[0]? == some ("candidate " ++ label) && block[23]? == some "admitted")
-  let (imports, rest) ← readImports [(p, s.interface), (a, s.reexport)] 3 (part 1 22)
-  guard rest.isEmpty
-  let t ← readTable (part 40 24)
-  let r ← readTable (part 64 20)
-  let right ← projection t r (← (part 27 9).mapM (readPair "type"))
-  return ⟨imports, ← readUnit (← block[24]?), t, r, right⟩
+  let head :: block := (rows.drop start).take size | none
+  guard (head == "candidate " ++ label)
+  let known ← readKnown rows (← read rows)
+  let (imports, rest) ← readImports known 3 block
+  let "admitted" :: unit :: rest := rest | none
+  let (ts, rest) := (rest.dropWhile (tagged "depends")).span (tagged "type")
+  let version :: body := rest.drop 4 | none
+  let (localRows, publicRows) := body.span (· != "velvalia-ir 1")
+  let t ← readTable (version :: localRows)
+  let r ← readTable publicRows
+  let right ← projection t r (← ts.mapM (readPair "type"))
+  return ⟨imports, ← readUnit unit, t, r, right⟩
 
 def readAdmission (rows : List String) : Option Admission :=
-  readAdmissionAt rows 387 "diamond"
+  readAdmissionAt rows 387 84 "diamond"
 
 theorem admission_read : readAdmission Capture.rows = some diamond := by decide +kernel
 
@@ -435,9 +502,25 @@ theorem agreed :
 
 /-- Parse the second production admission independently, including its import order. -/
 theorem app_first_read :
-    readAdmissionAt Capture.rows 528 "diamond-app-first" = some appFirst := by decide +kernel
+    readAdmissionAt Capture.rows 528 84 "diamond-app-first" = some appFirst := by decide +kernel
 
 theorem app_first_agreed :
     verdict (appFirst.imports.map (·.2)) appFirst.accepted = none := by decide +kernel
+
+theorem unused_read :
+    readAdmissionAt Capture.rows 612 72 "unused-provider" = some unusedProvider ∧
+    readAdmissionAt Capture.rows 760 73 "unused-plain" = some unusedPlain := by decide +kernel
+
+/-- Within each pair only the registration differs. The two admissions
+meet their import claims and preserve them through publication. -/
+theorem unused_agreed :
+    unusedProvider.accepted.bodies = [self decoy 7 ++ dropCode, self drop 7] ∧
+    unusedPlain.accepted.bodies = [self decoy 7 ++ dropCode, self drop 7 ++ dropCode] ∧
+    unusedOmitted.candidate = {unusedProvider.accepted with destructors := []} ∧
+    unusedAdded.candidate = {unusedPlain.accepted with destructors := [(8, 1)]} ∧
+    (∀ a ∈ [unusedProvider, unusedPlain],
+      verdict (a.imports.map (·.2)) a.accepted = none ∧
+      (∀ im ∈ a.imports, im.2.2.Selective im.2.1 a.accepted) ∧
+      Preserved a.accepted a.reexport a.right) := by decide +kernel
 
 end Vva.UnitEffects.OwnerMap.Fixture
