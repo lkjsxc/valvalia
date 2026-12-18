@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0599"}
+trait Keyed { type Key; fn key(&self) -> Self::Key; }
+trait Extension { fn larger(&self, other: &Self) -> bool; }
+impl<T: Keyed> Extension for T where T::Key: Ord {
+    fn larger(&self, other: &Self) -> bool { self.key() > other.key() }
+}
+struct F { v: f64 }
+impl Keyed for F { type Key = f64; fn key(&self) -> f64 { self.v } }
+pub fn probe() -> u64 { if (F { v: 3.0 }).larger(&F { v: 2.0 }) { 1 } else { 0 } }

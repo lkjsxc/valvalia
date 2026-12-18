@@ -1128,7 +1128,9 @@ members produce located `E_TRAIT` refusals, without selecting an unrelated
 implemented trait.
 
 The rule applies to trait and implementation method signatures, default and
-implementation bodies, and where predicates. It preserves positional trait
+implementation bodies, and where predicates. An implementation's where predicate
+may also name a bounded parameter's member, as in
+`impl<T: Keyed> Extension for T where T::Key: Ord`. It preserves positional trait
 arguments, supported associated-family arguments and borrowed unsized results.
 A supertrait argument may refer to another inherited associated type, retaining
 the declaring trait's lexical context. Cyclic associated-owner dependencies

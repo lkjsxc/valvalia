@@ -16,6 +16,11 @@ impl Compiler<'_> {
             environment.insert(format!("$family::implementation:{index}"), receiver);
         }
         self.bounds(&implementation.generics, &environment)?;
+        // Projections such as `T::Key` in a where predicate name the proved
+        // parameter bounds' members, as in function instantiation.
+        if !implementation.predicates.is_empty() {
+            self.prepare_parameter_associated(&implementation.generics, &mut environment)?;
+        }
         self.check_where_predicates(&implementation.predicates, &environment)
     }
 

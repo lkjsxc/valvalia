@@ -1,0 +1,12 @@
+// expect: value 1
+// witness: {}
+// Real-program gap: a blanket implementation's where predicate names a bounded
+// parameter's associated type through the shorthand projection.
+trait Keyed { type Key; fn key(&self) -> Self::Key; }
+trait Extension { fn larger(&self, other: &Self) -> bool; }
+impl<T: Keyed> Extension for T where T::Key: Ord {
+    fn larger(&self, other: &Self) -> bool { self.key() > other.key() }
+}
+struct P { v: u64 }
+impl Keyed for P { type Key = u64; fn key(&self) -> u64 { self.v } }
+pub fn probe() -> u64 { if (P { v: 3 }).larger(&P { v: 2 }) { 1 } else { 0 } }
