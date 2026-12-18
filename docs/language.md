@@ -98,8 +98,13 @@ total ordering, adjacent values, sign operations, rounding, correctly rounded
 square root and fused multiply-add, integer powers, `to_degrees`/`to_radians`,
 `midpoint`, `min`/`max`/`clamp`, and method-call syntax such as `2.0f64.sqrt()`.
 Results match Rust bit for bit, except that NaN results are the canonical quiet
-NaN. `ln`, `exp`, trigonometry and the other platform math methods, and
-`to_int_unchecked`, retain the inherent-member refusal. The `%` operator is
+NaN. f64 `ln`, `exp` and `atan2` port the table-free FreeBSD msun (fdlibm)
+algorithms in source, so both engines give identical bits. They stay within one
+unit in the last place of glibc, which Rust calls on Linux, and most results
+are bit-identical ([accuracy witness](../tools/float-math-witness.sh)); for
+example `1.0f64.exp()` is 2.7182818284590455, one unit above `E`. The
+other platform math methods (`powf`, `sin`, `log10`, ...), these three on f32,
+and `to_int_unchecked` retain the inherent-member refusal. The `%` operator is
 still binary32-only in the IR; binary64 `rem_euclid` and `div_euclid` compute
 the exact remainder in library source.
 

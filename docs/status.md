@@ -23,6 +23,9 @@
   ([witness](../tools/float-text-witness.sh), seed 7). f64 gains constants, `std::f64::consts`
   and the f32 method surface; `to_string()` covers every Display value;
   `Vec::swap`, `Vec::with_capacity` and literal `expect` messages work.
+- f64 `ln`, `exp` and `atan2` port fdlibm in source: within one ulp of glibc
+  on both engines, 90-96% bit-identical over 15,048 samples
+  ([witness](../tools/float-math-witness.sh), seed 11).
 
 [Refusal yield](refusal-yield.md) · [Authenticated unit refusal yield](refusal-yield-units.md)
 
