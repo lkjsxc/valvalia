@@ -910,6 +910,59 @@ an equality claim about the local instance projection, not its transitive
 behavior: a called body and authority/representation changes are listed
 separately. It is not a behavioral equivalence solver or an admission token.
 
+#### Change notes
+
+```sh
+target/velvalia certificate new.vva --against old.vva --format note
+target/velvalia certificate new.vva --against old.vva --format note-json --limit 10000
+tools/review-commit.sh --note PARENT CANDIDATE
+```
+
+The Git command defaults to HEAD as candidate and accepts a compiler and
+row limit after the candidate. Both formats use the whole-program
+certificate above. The note counts changed authority and ceiling rows,
+promises (requires, ensures and signatures) and definitions (instances,
+layouts, type identities and destructor bindings). Authority rows show
+conservative operation names and positional entry or child grants before
+and after. A callable, dyn slot or cleanup ceiling bounds operations.
+It says nothing about arguments such as which bytes get written.
+
+Each candidate instance belongs to one class, in this order.
+
+- **Affected** includes added and changed instances, users of changed
+  representations and every caller that can reach a change in either
+  checked graph. The parent graph retains paths to removed definitions.
+  A local switching between same-shaped nominal types counts as a change
+  of dependency even if its body digest matches.
+- **Unknown** includes remaining instances that can reach an indirect
+  `Invoke` (the caller can supply its descriptor) or a dyn interface with
+  no checked witnesses. Admission or canonical correspondence failure
+  refuses the entire note, so no instance earns an unaffected claim.
+- **Unaffected** proves equal local projections and no path to a change or
+  unresolved target under this traversal. It makes no claim about equal
+  execution results, termination, resource use, host state, or inputs
+  supplied by other callers.
+
+The traversal includes all instructions, even dead branches, direct calls
+(including specialized traits), callable bindings, all local and result
+types and their nested types, including referents. Each type reaches its
+custom destructor. Each dyn interface reaches every checked witness method
+and payload, including structural cleanup. This deliberately overcounts.
+Checked IR has no mutable global definitions. Shared cells, loans, process
+channels and host resources can transport different values across calls.
+The note tracks code dependencies and leaves this data flow open.
+
+The human form shares `--limit` (default 27) between change rows and
+affected names. JSON adds `impact` with `affected`, `unknown` and
+`unaffected` lists of canonical instance keys. Each list has its own
+limit, count and omitted count. Check all omissions before using the full
+partition. Unit selectors and `--refactor` require the ordinary formats.
+Run [the controls](../tools/change-note-test.sh) with the built compiler.
+[Historical replay](../bench/change-note-replay.py) measures one pair
+before choosing all pairs or an even sample above six estimated serial hours.
+
+#### Unit certificates
+
 Optionally select both `--units MANIFEST --against-units MANIFEST` and the
 existing `--store`/`--store-key` options. Each manifest is independently
 checked through the ordinary unit admission and authenticated current-producer
@@ -965,6 +1018,8 @@ the checked type, layout, guard and authority facts. Missing proof requires
 independent admission; receipt eviction can refuse a review, never establish
 equality. Receipts do not establish checker or linker admission. Per-unit
 claims state which evidence justified equality or comparison.
+
+#### Certificate output and policy
 
 Both forms include all per-kind counts, the parent/candidate instance counts
 and the identical/modified/added/removed partition. The human form leads with

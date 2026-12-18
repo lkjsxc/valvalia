@@ -149,3 +149,5 @@ SOURCE
 check independent adjacent-independent-statements
 check extract private-helper-extraction
 for id in argument extra-caller overlap two-traps host authority entry; do check "$id" refuse; done
+
+bash tools/change-note-test.sh "$compiler"

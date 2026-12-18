@@ -32,17 +32,17 @@ for variant in identical rename public widen guard; do
         and (.counts.candidate_instances == (.counts.identical + .counts.modified + .counts.added))' "$work/$variant.json" >/dev/null
 done
 for variant in identical rename; do
-    jq -e '.counts.identical == 96 and (.counts.by_kind | all(.[]; . == 0))' "$work/$variant.json" >/dev/null
+    jq -e '.counts.identical == 97 and (.counts.by_kind | all(.[]; . == 0))' "$work/$variant.json" >/dev/null
 done
-jq -e '.counts.identical == 96 and (.changes|length)==1 and .changes[0].kind=="unit-interface"
+jq -e '.counts.identical == 97 and (.changes|length)==1 and .changes[0].kind=="unit-interface"
     and .changes[0].identity=="app" and .changes[0].bindings_removed==["app::main"]
     and .changes[0].bindings_added==["app::renamed_main"]' "$work/public.json" >/dev/null
 jq -e 'any(.changes[]; .kind=="ceiling" and .identity=="ir:app::main" and .before=="declared:stdout_write" and .after=="declared:stderr_write,stdout_write")
     and ([.changes[] | select(.kind=="unit-interface") | .identity] == ["app"])
-    and .counts.identical == 94 and .counts.by_kind == {"instance":2,"authority":1,"ceiling":2,"requires":0,"ensures":0,"signature":0,"unit-interface":1,"layout":0,"type-identity":0,"destructor":0}' "$work/widen.json" >/dev/null
+    and .counts.identical == 95 and .counts.by_kind == {"instance":2,"authority":1,"ceiling":2,"requires":0,"ensures":0,"signature":0,"unit-interface":1,"layout":0,"type-identity":0,"destructor":0}' "$work/widen.json" >/dev/null
 jq -e 'any(.changes[]; .kind=="requires" and (.identity|contains("Component")) and (.before|startswith("clauses=1 ")) and (.after|startswith("clauses=0 ")))
     and ([.changes[] | select(.kind=="unit-interface") | .identity] == ["components"])
-    and .counts.identical == 66
+    and .counts.identical == 67
     and .counts.by_kind == {"instance":30,"authority":0,"ceiling":0,"requires":7,"ensures":0,"signature":23,"unit-interface":1,"layout":0,"type-identity":24,"destructor":0}
     and all(.changes[] | select(.kind=="requires"); (.before|startswith("clauses=1 ")) and (.after|startswith("clauses=0 ")))' "$work/guard.json" >/dev/null
 # Reuse the authenticated interfaces on the second pass; the human form
@@ -52,7 +52,7 @@ jq -e 'any(.changes[]; .kind=="requires" and (.identity|contains("Component")) a
     --units units.vva --against-units units.vva --store "$work/store" --store-key "$work/key" \
     --limit 100000 >"$work/widen-human.txt"
 grep -q '^2 changed functions; 1 authority changes; 2 authority ceiling changes; ' <(head -n 1 "$work/widen-human.txt")
-grep -q '^All other 94 checked instances are identical' <(sed -n '2p' "$work/widen-human.txt")
+grep -q '^All other 95 checked instances are identical' <(sed -n '2p' "$work/widen-human.txt")
 grep -q "^certificate v1 level=checked-ir " <(tail -n 1 "$work/widen-human.txt")
 if grep -Eq '[0-9a-f]{64}' "$work/widen-human.txt"; then echo "human report leaked opaque digest" >&2; exit 1; fi
 cat "$work/widen-human.txt"
@@ -135,6 +135,7 @@ cmp "$work/role-swap.json" "$work/role-recovered.json"
 # Raw IR inputs are rechecked, not trusted just because a dump exists.
 for variant in parent widen; do
     "$compiler" ir whole.vva --source-dir "$work/$variant" --library-dir "$library" --no-store -o "$work/$variant.vvair"
+    [[ $(grep -c "^fn " "$work/$variant.vvair") == 97 ]]
 done
 "$compiler" certificate "$work/widen.vvair" --against "$work/parent.vvair" --limit 0 --format json > "$work/bounded.json"
 jq -e '.counts.by_kind.instance > 0 and .counts.omitted > 0 and (.changes|length)==0 and .all_other_instances_identical and .unit_interfaces=="not-selected"' "$work/bounded.json" >/dev/null

@@ -2,6 +2,7 @@
 
 ## Compiler
 
+- velvalia checks both the [change](structure.md#change-notes) and the program (council Post 314520).
 - [Paired gate tests](../bench/gate-cost/README.md) ran all 10,538 requests
   fresh. Conformance and generated cases used 44.5% less CPU across both
   inlining policies on the matched four-worker run.

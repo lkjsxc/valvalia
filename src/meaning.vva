@@ -4,6 +4,7 @@
 use crate::{ir, ir_binary, semantic, sha256};
 use std::collections::BTreeSet;
 pub(crate) mod certificate_names;
+mod impact;
 
 fn erase_spec_locations(function: &mut ir::Function) {
     for index in 0usize..function.requires.len() { function.requires[index].erase_location(); }
@@ -662,7 +663,7 @@ pub(crate) mod verified {
     }
     pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::CheckedProgram,
         old_units: &BTreeMap<String, crate::check::units::ReviewIdentity>, new_units: &BTreeMap<String, crate::check::units::ReviewIdentity>,
-        policy: bool, refactor: bool) -> Result<Certificate, String> {
+        policy: bool, refactor: bool, note: bool) -> Result<(Certificate, Option<super::impact::Partition>), String> {
         let (old_names, new_names) = super::certificate_names::pair(old.program(), new.program())?;
         let old_ids = old_names.functions;
         let mut new_ids = new_names.functions;
@@ -711,8 +712,12 @@ pub(crate) mod verified {
         }
         let witnesses = crate::check::refactor_equivalence::prove(old, new, &old_ids, &new_ids, &changed);
         let refused = if policy { refusals(&facts, &before, &after, refactor, &witnesses) } else { String::new() };
-        Ok(Certificate { refused, witnesses, facts, parent, candidate, identical: parent - modified - removed,
-            modified, added, removed, correspondence, display })
+        let impact = if note {
+            Some(super::impact::partition(old.program(), &old_ids, &old_names.types,
+                new.program(), &new_ids, &new_names.types, &facts))
+        } else { None };
+        Ok((Certificate { refused, witnesses, facts, parent, candidate, identical: parent - modified - removed,
+            modified, added, removed, correspondence, display }, impact))
     }
     // Unit evidence is review-only and must have been admitted/authenticated by
     // the unit driver. Imported placeholder bodies are never compared as local
@@ -834,17 +839,23 @@ fn binding_list(values: &[String]) -> String {
     out.push(']');
     out
 }
+fn impact_list(out: &mut String, key: &str, ids: &[String], limit: usize) {
+    let shown = ids.len().min(limit);
+    out.push_str(&format!(",\"{key}\":{{\"count\":{},\"omitted\":{},\"instances\":{}}}",
+        ids.len(), ids.len() - shown, binding_list(&ids[..shown])));
+}
 pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::CheckedProgram,
     old_units: &std::collections::BTreeMap<String, crate::check::units::ReviewIdentity>, new_units: &std::collections::BTreeMap<String, crate::check::units::ReviewIdentity>,
     units_selected: bool, limit: usize, format: &str, policy: bool, refactor: bool) -> Result<(String, String), String> {
-    let report = verified::certificate(old, new, old_units, new_units, policy, refactor)?;
+    let note = matches!(format, "note" | "note-json");
+    let (report, impact) = verified::certificate(old, new, old_units, new_units, policy, refactor, note)?;
     let kinds: Vec<String> = vec!["instance".to_string(), "authority".to_string(), "ceiling".to_string(),
         "requires".to_string(), "ensures".to_string(), "signature".to_string(), "unit-interface".to_string(),
         "layout".to_string(), "type-identity".to_string(), "destructor".to_string()];
     let mut counts = vec![0usize; kinds.len()];
     let mut groups: Vec<Vec<usize>> = vec![Vec::new(); kinds.len()];
     let mut presence: BTreeSet<String> = BTreeSet::new();
-    if format == "human" {
+    if matches!(format, "human" | "note") {
         for fact in &report.facts {
             if fact.kind == "instance" && (fact.before == "absent" || fact.after == "absent") {
                 presence.insert(fact.identity.clone());
@@ -857,7 +868,15 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
         // of the same addition/removal. JSON and policy keep every fact.
         let kind = kinds.iter().position(|kind| kind.as_str() == fact.kind.as_str()).unwrap();
         counts[kind] += 1usize;
-        if fact.kind != "instance" && presence.contains(&fact.identity) { continue; }
+        if fact.kind != "instance" && presence.contains(&fact.identity) {
+            if !note { continue; }
+            let value = if fact.before == "absent" { &fact.after } else { &fact.before };
+            if (fact.kind == "authority" && (value.is_empty() || value == ";grants="))
+                || (fact.kind == "ceiling" && value == "undeclared")
+                || (matches!(fact.kind.as_str(), "requires" | "ensures") && value.starts_with("clauses=0 ")) {
+                continue;
+            }
+        }
         rows += 1usize;
         groups[kind].push(index);
     }
@@ -866,16 +885,21 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
     // changed authority/contract fact in the short default report.
     let mut selected = Vec::new();
     let mut at = 0usize;
-    while selected.len() < limit && selected.len() < rows {
+    let mut row_limit = limit;
+    if format == "note" {
+        let affected = impact.as_ref().unwrap().affected.len();
+        row_limit -= affected.min(limit / 2usize);
+    }
+    while selected.len() < row_limit && selected.len() < rows {
         for group in &groups {
-            if selected.len() == limit { break; }
+            if selected.len() == row_limit { break; }
             if at < group.len() { selected.push(group[at]); }
         }
         at += 1usize;
     }
     let omitted = rows - selected.len();
     let mut out = String::new();
-    if format == "json" {
+    if matches!(format, "json" | "note-json") {
         let old_digest = identity(old);
         let new_digest = identity(new);
         let old_exact = exact_identity(old);
@@ -905,6 +929,13 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
             out.push('}');
         }
         out.push_str("],\"all_other_instances_identical\":true");
+        if let Some(partition) = &impact {
+            out.push_str(",\"impact\":{\"scope\":\"checked-ir reachability in either revision\"");
+            impact_list(&mut out, "affected", &partition.affected, limit);
+            impact_list(&mut out, "unknown", &partition.unknown, limit);
+            impact_list(&mut out, "unaffected", &partition.unaffected, limit);
+            out.push('}');
+        }
         if !report.witnesses.functions.is_empty() {
             out.push_str(",\"equivalence\":[");
             let mut first = true;
@@ -916,10 +947,23 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
         }
         out.push_str("}\n");
     } else {
-        out.push_str(&review_summary(&counts, report.modified, report.added, report.removed, omitted));
-        out.push('\n');
-        out.push_str(&format!("All other {} checked instances are identical in checked local meaning (parent={} candidate={} modified={} added={} removed={}; called bodies compared separately).\n",
-            report.identical, report.parent, report.candidate, report.modified, report.added, report.removed));
+        if let Some(partition) = &impact {
+            let shown = partition.affected.len().min(limit - selected.len());
+            out.push_str(&format!("Operations  authority={} ceilings={}\nPromises  requires={} ensures={} signatures={}\nDefinitions  modified={} added={} removed={} layouts={} types={} destructors={}\n",
+                counts[1], counts[2], counts[3], counts[4], counts[5], report.modified, report.added,
+                report.removed, counts[7], counts[8], counts[9]));
+            out.push_str(&format!("Checked reachability  candidate={} affected={} unaffected={} unknown={} omitted-changes={omitted} omitted-affected={}\n",
+                report.candidate, partition.affected.len(), partition.unaffected.len(), partition.unknown.len(),
+                partition.affected.len() - shown));
+            for id in &partition.affected[..shown] {
+                out.push_str(&format!("affected {}\n", semantic::quote(report.display.get(id).unwrap())));
+            }
+        } else {
+            out.push_str(&review_summary(&counts, report.modified, report.added, report.removed, omitted));
+            out.push('\n');
+            out.push_str(&format!("All other {} checked instances are identical in checked local meaning (parent={} candidate={} modified={} added={} removed={}; called bodies compared separately).\n",
+                report.identical, report.parent, report.candidate, report.modified, report.added, report.removed));
+        }
         for index in selected {
             let fact = &report.facts[index];
             let level = if fact.kind == "unit-interface" { "checked-unit-interface" } else { "checked-ir" };

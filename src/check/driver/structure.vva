@@ -91,7 +91,12 @@ fn parse(values: &[String]) -> Result<Request, String> {
         return Err("E_USAGE --unit-builds selects two primary unit manifests; do not combine with --units or --against-units".to_string());
     }
     if values[0usize] != "certificate" && policy { return Err("E_USAGE --policy/--refactor require certificate".to_string()); }
-    if !matches!(format.as_str(), "human" | "json") { return Err("E_USAGE certificate --format must be human or json".to_string()); }
+    if !matches!(format.as_str(), "human" | "json" | "note" | "note-json") {
+        return Err("E_USAGE certificate --format must be human, json, note or note-json".to_string());
+    }
+    if matches!(format.as_str(), "note" | "note-json") && (unit_builds || !units.is_empty() || refactor) {
+        return Err("E_USAGE change notes require whole programs without unit selectors or --refactor".to_string());
+    }
     if units.is_empty() != against_units.is_empty() { return Err("E_USAGE certificate requires both --units and --against-units".to_string()); }
     let mut options = super::options(arguments)?;
     if options.configuration_explicit && against.ends_with(".vvair") {
