@@ -171,6 +171,8 @@ holder, exclusive or shared, the end of a holder (`forget`, which ends its
 loan through `Loans::remove_place`), and a join of two paths (`merge`),
 for a run that came by either. "A join inside `Recorded`" below is the
 third, and "Distinct holders and liveness" is what the borrow step asks.
+The join asks a run of the path the run came by and `Static` of the other:
+"The path the run did not take".
 
 - **`stepped_link_sound`.** One step of the walk keeps the invariant. Of the
   links `walk_origin` gathers through a holder and `inherit_parent` joins, a
@@ -273,7 +275,8 @@ cell and no source the reference came by.
 kept state and `Ledger.joinRight` for a run that came by the other. Each
 keeps the references of its path and gives every one the loan
 `mergeLoan` leaves its holder. `Recorded.joinLeft` and
-`Recorded.joinRight` join any two reached states.
+`Recorded.joinRight` join a reached state, the path the run came by, with
+a state that is `Static`, the other path.
 
 A ledger has two histories. `anc` is the one the links are read by: a
 borrow and an end move it, and a join widens it to `joinedHistory`. `path`
@@ -287,8 +290,9 @@ same way, and a join leaves it alone.
   with a loan on one of the paths. They lift `joined_holder_left`,
   `joined_holder_right`, `joined_sourced_left`, `joined_sourced_right` and
   `joinLoan_live`, and add the two cases with a loan on one path only.
-- **`kept_merge_left`, `kept_merge_right`.** The ledger after a join has
-  all that `recorded_kept` states (`Kept`), for either run.
+- **`kept_meet_left`, `kept_meet_right`.** The ledger after a join has
+  all that `recorded_kept` states (`Kept`), for either run. The path the
+  run came by is `Kept`, and the other is `Static`.
 - **`joinLeft_widened_empty`, `joinRight_widened_empty`.** A holder with
   no loan on the path the run came by holds no reference after the join.
   The run holds the references of its path, and a ledger lists a loan for
@@ -303,9 +307,9 @@ same way, and a join leaves it alone.
 - **`joinLeft_loans`, `joinRight_loans`.** Both ledgers list the loans
   `mergeLoans` records: there is one kernel state after a join. For the
   kept run the two lists are equal. For the other run they have the same
-  loans, for any two reached states. Each state has one loan for a holder
-  (`recorded_distinct`), which is what the proof needs
-  (`joinRight_loans_distinct`).
+  loans, where the kept state is `Static` and the other is reached. Each
+  then has one loan for a holder (`Static`, `recorded_distinct`), which is
+  what the proof needs (`joinRight_loans_distinct`).
 - **The other steps.** A borrow goes through a held reference into a
   holder with no loan (`reborrow_linkSound`). A holder ends whether or not
   it holds a reference; the links to its loan are retired or dropped as
@@ -314,6 +318,83 @@ same way, and a join leaves it alone.
 `joinedHistory` is no longer an assumption about the states the model
 reaches. It is the reading of `anc`, and `Kept.real` shows that it adds
 nothing between references the run holds.
+
+## The path the run did not take
+
+A run came to a join by one of its two paths. The step used to ask a run
+of the other path as well: `Recorded` of its state, in this same memory,
+with a cell for each borrow on it. The kernel asks no such thing. `merge`
+joins the loans of the other state whether or not this memory could run
+that path. Where a place on that path names no cell in this memory, no
+such run exists, the ledger after the join was no state of `Recorded`, and
+the access theorems said nothing of what follows.
+
+The step now asks `Static` of the other state. It is stated of the loans
+the kernel has there and of the locals it has as possibly live:
+
+- the cut of every source of every loan is the first shared dereference;
+- a live link names a holder that has a loan;
+- no two loans have one holder;
+- a holder with a loan is possibly live.
+
+The first two are what `Kept` says of the loans and the last two what
+`Tracked` says of the bookkeeping. `Static` names no world, no memory, no
+cell, no reference a run holds and no history, and Lean decides it by
+computation.
+
+- **`kept_meet_left`, `kept_meet_right`.** `Kept` after a join from `Kept`
+  of the path the run came by and `Static` of the other, in a memory that
+  is `Unique` and `Lent`. They use the first two parts of `Static`.
+- **`tracked_meet_left`, `tracked_meet_right`.** `Tracked` after a join
+  from `Tracked` of the run's path and `Static` of the other. They use the
+  last two parts. That a live holder has a loan is not asked of the other
+  path: a holder that is live after the join was live on the run's path.
+- **`recorded_kept`, `recorded_tracked`, `recorded_access_untouched`,
+  `recorded_write_unread`.** As before, for the larger set of states.
+- **`joinLeft_reads`, `joinRight_reads`.** The join reads the other path
+  through its loans and its two sets of locals alone. Two ledgers that
+  agree on those give one ledger after the join, whatever references and
+  cells they list. `Ledger.untaken` is a state written with no reference
+  and no cell (`joinLeft_untaken`, `joinRight_untaken`).
+- **`recorded_static`.** Every reached state is `Static`, in any memory:
+  the proof takes neither `Unique` nor `Lent` and reads no cell.
+  `linked_entry`, `linked_borrow`, `linked_finish`, `linked_meet_left` and
+  `linked_meet_right` are its steps for the first two parts, and
+  `recorded_tracked` gives the other two. `kept_static` is the same from
+  `Kept` and `Tracked`.
+- **`recorded_join_left`, `recorded_join_right`.** The join of two reached
+  states, which was the rule before, is a case of the new one. Nothing
+  that rule reached is lost (`both_recorded`).
+
+**What this covers today.** No program the kernel accepts that the model
+did not cover before. The fragment's places are fields and dereferences,
+and in a memory typed for the program each of them names a cell on every
+path, so a run of the other path exists and the two rules reach the same
+kernel states. The model has no types, so this is a reading and no
+theorem. What changed is the model: `static_join_unreached` is a memory
+where a place of one arm names no cell, the rule before reaches no state
+with that arm's loan, and the new rule covers the access after the join
+(`static_join_recorded`, `static_join_untouched`).
+
+**What it is for.** Binding `Recorded` to control flow needs an induction
+along one run. At a join that induction has the state of the edge the run
+came by and needs the state of the other edge, which no run of this
+memory gives. `Static` speaks of that state alone. The same holds once a
+place may name a cell in some memories only, as the payload of a variant
+or an index does.
+
+**What stays trusted.** That the state the kernel has on the other edge is
+`Static`, and that the loans the kernel holds after the join are the loans
+of the run's ledger joined with that state: the model does not say which
+two states meet. Of the four parts, the third holds of a kernel state by
+its form: the loans are a map by holder, which the runner pins. `Static`
+is decidable, so it can be checked on the two states of each `merge` of a
+real program; nothing here does. The other
+items are unchanged and are listed under "What the model does not cover":
+the transcriptions of the kernel functions, which the runner pins as text,
+that `put` admits a destination only where the model's ledger has it as
+not possibly live, backedges inside `Recorded`, and `Unique`, `Lent`,
+`Stable` and ownership, which are hypotheses.
 
 ## Distinct holders and liveness
 
@@ -345,8 +426,9 @@ has it so: its loans are a map by holder.
   live on that path: a live holder has a loan, and a vacant holder is not
   live. `merge` keeps a local live only where both paths did, so it is not
   live after the join. It is possibly live, since the path that had its
-  loan left it so. `tracked_merge_left` and `tracked_merge_right` are the
-  two runs.
+  loan left it so. `tracked_meet_left` and `tracked_meet_right` are the
+  two runs. Of the other path they take `Static`: one loan for a holder,
+  and a holder with a loan is possibly live.
 - **`recorded_live_held`.** A place that passes the liveness test of
   `access` goes through a holder that holds a reference. The case of a
   vacant holder does not arise. This is what `recorded_kept` uses at a
@@ -359,7 +441,7 @@ has it so: its loans are a map by holder.
   only end, and `forget` then clears both bits (`vacant_reuse_recorded`).
 - **`recorded_distinct`.** One loan for a holder in every reached state.
   The list of loans stands for the kernel's map, and `joinRight_loans`
-  needs no hypothesis beyond two reached states.
+  needs no hypothesis beyond a reached state and a `Static` one.
 
 This also closes a gap on the other side. A run that came by the path
 with `k` holds a reference in `k` after the join. The kernel refuses a
@@ -623,6 +705,8 @@ access the test admits that touches a cell a loan covers.
 | `vacant_borrow_countermodel` | the liveness test of `access` at a borrow | after the join of `join_recorded`, `let f = &mut *k` on the path that never assigned `k`. The read finds a reference to `w.r`. The state is not `Kept`, the test admits a write through `f` beside the loan of `w` by the link the loan of `k` carries, and `f` descends from no loan of `w` on the path |
 | `retained_crossed_refused` | the kind a retired footprint is listed at: `push` passes the kind of the carrier where it passes `old.mutable` (`Loan.carrierIndexed`) | `let k = &mut *w; let s = &k.x;`, `k` ends, and `*w.r` is read through `w`. The test refuses the read against `s`; that index lists `s` for no root of a read, and its candidate scan admits it |
 | `repeated_holder_countermodel` | distinct holders at entry | two entry loans of one holder. The lookup by holder finds the first alone, and the two ledgers after a join of that state with itself list different loans |
+| `static_join_unreached` | the `Static` side of a join: the rule with a run of both paths (`RecordedBoth`) | `let s; if c { s = &*w.r }` in `nullMem`, where `w.r` holds no reference, for a run that skips the arm. `*w.r` names no cell. No state that rule reaches lists the loan of `s`, so the kernel's state after the join is none of them, nor is the state after `let t = &mut w.x` |
+| `unstatic_join_countermodel` | one part of `Static` at a time | the state of that arm with a source of the loan of `s` that lacks its cut, with a live link to a holder that has no loan, with two loans for `s`, and with `s` not possibly live. `Static` refuses each. The first two joins are not `Kept`, and the last two are not `Tracked` |
 
 The positives show the theorems are not vacuous.
 
@@ -666,6 +750,18 @@ The positives show the theorems are not vacuous.
   possibly live, in the ledger of either run; `h` and `w` are live. A
   borrow into `k` would leave it two loans. Once its loan ended it is no
   longer possibly live.
+- `static_join_recorded`: the join of `static_join_unreached` with the
+  state of the arm taken as `Static`, which Lean decides. The ledger after
+  it is a state of `Recorded` in `nullMem`, whichever state `merge` keeps:
+  the run holds `w`, the loan of `s` is vacant, and `s` is not live and is
+  possibly live. `let t = &mut w.x` is a step after it. `arm_state` shows
+  that the state is what the modeled `Op::Borrow` leaves, whatever cell a
+  run of the arm would give `s`.
+- `static_join_untouched`: `w.y = 1` after that. The test admits it
+  against every loan, and `recorded_access_untouched` gives that it
+  touches no cell `t` covers.
+- `both_recorded`: every state the rule with a run of both paths reached
+  is a state of `Recorded`.
 - `backedge_restored`: the loan of `loop_rule_prunes` equals its entry loan
   once the link is pruned, and differs from it with the link.
 - `several_sources_admitted`: `let k = &mut *w; let h = &mut *k;` joined
@@ -705,7 +801,7 @@ The positives show the theorems are not vacuous.
   for. In the twin `s` ends before the read, and no loan refuses it. The
   candidate scan refuses where the scan of every loan does, in both.
 
-The runner also has Lean refute 42 weakened readings.
+The runner also has Lean refute 50 weakened readings.
 
 ## What the model does not cover
 
@@ -734,9 +830,13 @@ The runner also has Lean refute 42 weakened readings.
   source and any cell with the kernel's loan. The model does not say what
   the engines hold in a local that was never assigned; it shows that the
   kernel never reads one.
-- **Which two states meet.** `Recorded` joins any two reached states over
-  the same entry memory. The kernel joins the two ends of a branch; the
-  model does not say which pairs those are.
+- **Which two states meet.** `Recorded` joins a reached state with any
+  state that is `Static`. The kernel joins the two ends of a branch; the
+  model does not say which pairs those are, that the state on the edge the
+  run did not take is `Static`, or that the kernel's loans after the join
+  are those of the run's ledger joined with it. No induction over the
+  kernel's own steps shows `Static` of a kernel state without a run, and
+  no check of it on the joins of a real program is built.
 - **A backedge inside `Recorded`.** `backedge_sound` speaks of one loan.
   Where the loans a backedge brings equal the entry's as lists, the next
   iteration is the run going on from its own ledger. `same_set` also

@@ -54,6 +54,22 @@ The join is a step of `Recorded`:
   holder, and the test refuses the write through `h` that it refuses after
   `k` ended on a path that had assigned it.
 
+A join asks a run of one path only, and `Static` of the other:
+
+- `static_join_unreached`: `let s; if c { s = &*w.r }` in a memory where
+  `w.r` holds no reference, for a run that skips the arm. Under the rule
+  with a run of both paths (`RecordedBoth`) no reached state lists the loan
+  of `s`, so the kernel's state after the join is none of them;
+- `static_join_recorded`, `static_join_untouched`: with the arm's state
+  taken as `Static` the join is a step, and so is `let t = &mut w.x` after
+  it. The access theorem then says that `w.y = 1` touches no cell `t`
+  covers;
+- `unstatic_join_countermodel`: four states of the arm that `Static`
+  refuses, one for each thing it asks, and the join with each lacks what
+  the join theorems conclude;
+- `both_recorded`: every state the rule with two runs reached is a state of
+  `Recorded`.
+
 A holder with several sources has two more:
 
 - the walk with `finish_path` cut down to `inherit_parent` takes a link one
@@ -1033,9 +1049,10 @@ theorem join_recorded :
     (throughLedger.joinLeft directLedger).loans =
       mergeLoans throughLedger.loans directLedger.loans ∧
     ∀ x, x ∈ vacantLedger.loans ↔ x ∈ mergeLoans throughLedger.loans directLedger.loans :=
-  ⟨Recorded.joinRight through_recorded.1 direct_recorded.1, by decide, by decide,
-    Recorded.joinLeft through_recorded.1 direct_recorded.1, by decide, by decide,
-    joinLeft_loans _ _, fun _ => joinRight_loans through_recorded.1 direct_recorded.1⟩
+  ⟨recorded_join_right through_recorded.1 direct_recorded.1, by decide, by decide,
+    recorded_join_left through_recorded.1 direct_recorded.1, by decide, by decide,
+    joinLeft_loans _ _,
+    fun _ => joinRight_loans (recorded_static through_recorded.1) direct_recorded.1⟩
 
 /-- After that join the test admits a write through `h` beside the loan
     kept for `k`: the link to `k` that `vacuous_parents` took as proven
@@ -1235,7 +1252,7 @@ theorem several_recorded :
     Recorded world lentMem
       (severalLedger.borrow { holder := joinedAll, mutable := true } [Proj.field 0] 3 true slotR) :=
   have joined : Recorded world lentMem severalLedger :=
-    Recorded.joinLeft whole_recorded.1 through_recorded.1
+    recorded_join_left whole_recorded.1 through_recorded.1
   ⟨joined, by decide, by decide,
     Recorded.borrow { holder := joinedAll, mutable := true } [Proj.field 0] 3 true slotR joined
       (Or.inl (by decide)) (by decide) (by decide) rfl⟩
@@ -1890,5 +1907,344 @@ theorem released_admitted :
     (retainLedger.loans.filter (fun g => g.carrierCandidate (wholeW.place readR) false)).any
       (fun g => refuses g (wholeW.place readR) false) = false := by
   decide
+
+/-! ## A join with a path this memory cannot run -/
+
+/-- Every cell holds data. The cell of `w.r` holds no reference here, so
+    `*w.r` names nothing. No typed memory of `W { r: &T, x, y }` is like
+    this: the example stands for a place that denotes in some memories
+    only, as the payload of a variant does. -/
+def nullMem : Mem := fun _ => Val.data
+
+/-- In `nullMem` a path that names a cell has no dereference. -/
+theorem nullMem_fields :
+    ∀ (p : Path) (c d : Cell), addr nullMem c p = some d → ∀ kind, Proj.deref kind ∉ p
+  | [], _, _, _, _ => by
+      intro inside
+      cases inside
+  | Proj.field index :: p, c, d, h, kind => by
+      have next : addr nullMem (c.ext index) p = some d := h
+      intro inside
+      cases inside with
+      | tail _ later => exact nullMem_fields p (c.ext index) d next kind later
+  | Proj.deref _ :: _, _, d, h, _ => by
+      have nothing : (Option.none : Option Cell) = some d := h
+      cases nothing
+
+theorem nullMem_named {root : Nat} {p : Path} {c : Cell}
+    (named : den world nullMem root p = some c) (kind : Bool) : Proj.deref kind ∉ p :=
+  nullMem_fields p _ c named kind
+
+theorem nullMem_no_exclusive : ∀ c t, nullMem c ≠ Val.ref t false := by
+  intro c t h
+  have plain : Val.data = Val.ref t false := h
+  cases plain
+
+/-- Fact 1 holds in `nullMem`: no name goes through a stored reference. -/
+theorem nullMem_lent : Lent world nullMem := by
+  intro r₁ r₂ s t x c _ _ ds _
+  exact nullMem_named ds true (List.mem_append.mpr (Or.inr (List.Mem.head _)))
+
+/-- `let s = &*w.r`, holder 12: the loan `Op::Borrow` records for it through
+    `w`. It reads the stored `&T`, so it has no links. -/
+def armS : Loan :=
+  { holder := 12, sources := [referentName], mutable := false, parents := [] }
+
+/-- The state the kernel has at the end of the arm `{ s = &*w.r }`: the
+    loans of `s` and of `w`, both live. It is written with no reference
+    and no cell. -/
+def armState : Ledger := Ledger.untaken [armS, heldW.loan] [12, 0] [12, 0]
+
+/-- `let s; if c { s = &*w.r }` for a run that skipped the arm, where
+    `merge` keeps the state of the run. -/
+def skipLedger : Ledger := entryLedger.joinLeft armState
+
+/-- The same where `merge` keeps the state of the arm. -/
+def skipRightLedger : Ledger := armState.joinRight entryLedger
+
+/-- `let t = &mut w.x`, holder 13, after that join. -/
+def heldT : Held :=
+  { holder := { id := 13, source := storageX, links := [linkW], cell := cellX }, mutable := true }
+
+def skipTLedger : Ledger := skipLedger.borrow heldW [Proj.field 1] 13 true cellX
+
+/-- `armState` is what the modeled `Op::Borrow` leaves, whatever cell a run
+    of the arm would give `s`, and the join with that ledger is the join
+    with the state alone. -/
+theorem arm_state (cell : Cell) :
+    (entryLedger.borrow heldW [Proj.field 0, Proj.deref true] 12 false cell).loans =
+      armState.loans ∧
+    (entryLedger.borrow heldW [Proj.field 0, Proj.deref true] 12 false cell).live =
+      armState.live ∧
+    (entryLedger.borrow heldW [Proj.field 0, Proj.deref true] 12 false cell).maybeLive =
+      armState.maybeLive ∧
+    entryLedger.joinLeft (entryLedger.borrow heldW [Proj.field 0, Proj.deref true] 12 false cell) =
+      skipLedger := by
+  have loans :
+      (entryLedger.borrow heldW [Proj.field 0, Proj.deref true] 12 false cell).loans =
+        armState.loans :=
+    (show
+      (entryLedger.borrow heldW [Proj.field 0, Proj.deref true] 12 false cell).loans =
+        (entryLedger.borrow heldW [Proj.field 0, Proj.deref true] 12 false outside).loans
+      from rfl).trans (by decide)
+  exact ⟨loans, rfl, rfl, joinLeft_reads entryLedger loans rfl rfl⟩
+
+/-- The join rule the model had before `Static`: `Recorded` with a run of
+    both paths at a join, each in this memory with a cell for every
+    borrow. -/
+inductive RecordedBoth (w : World) (m : Mem) : Ledger → Prop
+  | entry (held : List Held) :
+      (held.map (fun g => g.holder.id)).Nodup →
+      (∀ g ∈ held, g.holder.links = [] ∧ Names w m g.holder ∧ WellCut g.holder.source ∧
+        g.holder.sources = [g.holder.source]) →
+      RecordedBoth w m
+        { held := held, anc := fun child holder retired => child = holder ∧ retired = none }
+  | borrow {l : Ledger} (h : Held) (rest : Path) (dst : Nat) (mutable : Bool) (cell : Cell) :
+      RecordedBoth w m l → (h ∈ l.held ∨ h.loan ∈ l.vacant) →
+      h.holder.id ∈ l.live →
+      dst ∉ l.maybeLive →
+      den w m h.holder.source.root (h.holder.source.path ++ rest) = some cell →
+      RecordedBoth w m (l.borrow h rest dst mutable cell)
+  | finish {l : Ledger} (old : Loan) (instruction : Nat) :
+      RecordedBoth w m l → old ∈ l.loans →
+      RecordedBoth w m (l.finish old instruction)
+  | joinLeft {a b : Ledger} :
+      RecordedBoth w m a → RecordedBoth w m b → RecordedBoth w m (a.joinLeft b)
+  | joinRight {a b : Ledger} :
+      RecordedBoth w m a → RecordedBoth w m b → RecordedBoth w m (a.joinRight b)
+
+/-- Every state that rule reached is a state of `Recorded`. -/
+theorem both_recorded {w : World} {m : Mem} {l : Ledger} (reached : RecordedBoth w m l) :
+    Recorded w m l := by
+  induction reached with
+  | entry held distinct unlinked => exact Recorded.entry held distinct unlinked
+  | borrow h rest dst mutable cell _ source live fresh named ih =>
+      exact Recorded.borrow h rest dst mutable cell ih source live fresh named
+  | finish old instruction _ inside ih => exact Recorded.finish old instruction ih inside
+  | joinLeft _ _ ihA ihB => exact recorded_join_left ihA ihB
+  | joinRight _ _ ihA ihB => exact recorded_join_right ihA ihB
+
+/-- A join adds no source: a source of the loan `merge` leaves a holder is
+    a source of a loan one of the paths had for it. -/
+theorem mergeLoan_sources {left right : Option Loan} {activeLeft activeRight : List Nat}
+    {x : Loan} (merged : mergeLoan left right activeLeft activeRight = some x) {s : SourceBound}
+    (inside : s ∈ x.sources) :
+    (∃ l, left = some l ∧ s ∈ l.sources) ∨ ∃ r, right = some r ∧ s ∈ r.sources := by
+  cases left with
+  | none =>
+      cases right with
+      | none => cases merged
+      | some r =>
+          have shape :
+              pruneCovered { r with sources := normalizeSources (r.sources ++ r.sources) } = x :=
+            Option.some.inj merged
+          rw [← shape] at inside
+          have listed : s ∈ normalizeSources (r.sources ++ r.sources) := inside
+          cases List.mem_append.mp (normalizeSources_sub _ listed) with
+          | inl first => exact Or.inr ⟨r, rfl, first⟩
+          | inr second => exact Or.inr ⟨r, rfl, second⟩
+  | some l =>
+      cases right with
+      | none =>
+          have shape : l = x := Option.some.inj merged
+          rw [← shape] at inside
+          exact Or.inl ⟨l, rfl, inside⟩
+      | some r =>
+          have shape : joinLoan l r activeLeft activeRight = x := Option.some.inj merged
+          rw [← shape] at inside
+          have listed : s ∈ normalizeSources (l.sources ++ r.sources) := inside
+          cases List.mem_append.mp (normalizeSources_sub _ listed) with
+          | inl mine => exact Or.inl ⟨l, rfl, mine⟩
+          | inr theirs => exact Or.inr ⟨r, rfl, theirs⟩
+
+/-- Under the rule with a run of both paths, no loan of a state reached in
+    `nullMem` has a dereference in a source. An entry loan names a cell. A
+    borrow names one through a source of the holder it goes through, and
+    every source of its loan is a source of that holder's loan with the
+    same projections after it. The end of a holder and a join add no
+    source. -/
+theorem both_null_fields {l : Ledger} (reached : RecordedBoth world nullMem l) :
+    ∀ x ∈ l.loans, ∀ s ∈ x.sources, ∀ kind, Proj.deref kind ∉ s.path := by
+  induction reached with
+  | entry held _ unlinked =>
+      intro x hx s hs kind
+      cases mem_loans.mp hx with
+      | inl listed =>
+          obtain ⟨g, hg, e⟩ := listed
+          obtain ⟨_, names, _, single⟩ := unlinked g hg
+          rw [← e] at hs
+          have member : s ∈ g.holder.sources := hs
+          rw [single] at member
+          simp only [List.mem_singleton] at member
+          rw [member]
+          exact nullMem_named names kind
+      | inr vacant =>
+          have none : x ∈ ([] : List Loan) := vacant
+          cases none
+  | borrow h rest dst mutable cell reached source _ _ named ih =>
+      intro x hx s hs kind
+      rw [borrow_loans] at hx
+      cases hx with
+      | head =>
+          have listed := source.elim (fun held => held_loan held) (fun vacant => vacant_loan vacant)
+          have links := recorded_linked (both_recorded reached)
+          have member : s ∈ (h.holder.reborrow h.mutable rest dst mutable cell).sources := hs
+          have same :
+              (h.holder.reborrow h.mutable rest dst mutable cell).sources =
+                (h.holder.place rest).sources :=
+            borrowLoan_sources h.holder.id h.holder.sources h.holder.links h.mutable rest dst
+              mutable
+          rw [same] at member
+          obtain ⟨_, b, hb, _, path⟩ :=
+            (resolvePlace_wellCut h.holder.id h.holder.links (links.cuts h.loan listed) rest).1 s
+              member
+          rw [path]
+          intro inside
+          cases List.mem_append.mp inside with
+          | inl before => exact ih h.loan listed b hb kind before
+          | inr after => exact nullMem_named named kind (List.mem_append.mpr (Or.inr after))
+      | tail _ later => exact ih x later s hs kind
+  | finish old instruction _ _ ih =>
+      intro x hx s hs
+      obtain ⟨y, hy, _, _, sources, _⟩ := finish_loans hx
+      rw [sources] at hs
+      exact ih y hy s hs
+  | joinLeft _ _ ihA ihB =>
+      intro x hx s hs
+      obtain ⟨left, right, merged, fromA, fromB⟩ := joinLeft_loans_from hx
+      cases mergeLoan_sources merged hs with
+      | inl mine =>
+          obtain ⟨l, same, inside⟩ := mine
+          exact ihA l (fromA l same) s inside
+      | inr theirs =>
+          obtain ⟨r, same, inside⟩ := theirs
+          exact ihB r (fromB r same) s inside
+  | joinRight _ _ ihA ihB =>
+      intro x hx s hs
+      obtain ⟨left, right, merged, fromA, fromB⟩ := joinRight_loans_from hx
+      cases mergeLoan_sources merged hs with
+      | inl mine =>
+          obtain ⟨l, same, inside⟩ := mine
+          exact ihA l (fromA l same) s inside
+      | inr theirs =>
+          obtain ⟨r, same, inside⟩ := theirs
+          exact ihB r (fromB r same) s inside
+
+theorem null_entry_recorded : Recorded world nullMem entryLedger :=
+  Recorded.entry [heldW] (by decide) (by
+    intro g hg
+    simp only [List.mem_singleton] at hg
+    rw [hg]
+    exact ⟨rfl, rfl, rfl, rfl⟩)
+
+/-- The rule with a run of both paths, in `nullMem`. The run skips the arm,
+    and its own path is a run under that rule. `*w.r` names no cell, so the
+    arm has no borrow step, and no state that rule reaches lists the loan
+    of `s`, whatever references it holds. The kernel's state after the
+    join lists it, whichever state `merge` keeps. So the ledger after the
+    join is no state of that rule, nor is the one after `let t = &mut
+    w.x`, and `recorded_access_untouched` said nothing of the write that
+    follows. -/
+theorem static_join_unreached :
+    den world nullMem 0 [Proj.field 0, Proj.deref true] = none ∧
+    RecordedBoth world nullMem entryLedger ∧
+    (∀ l, RecordedBoth world nullMem l → armS ∉ l.loans) ∧
+    armS ∈ skipLedger.loans ∧ armS ∈ skipRightLedger.loans ∧ armS ∈ skipTLedger.loans ∧
+    ¬ RecordedBoth world nullMem skipLedger ∧ ¬ RecordedBoth world nullMem skipRightLedger ∧
+    ¬ RecordedBoth world nullMem skipTLedger := by
+  have unreached : ∀ l, RecordedBoth world nullMem l → armS ∉ l.loans := by
+    intro l reached inside
+    exact both_null_fields reached armS inside referentName (List.Mem.head _) true (by decide)
+  have entry : RecordedBoth world nullMem entryLedger :=
+    RecordedBoth.entry [heldW] (by decide) (by
+      intro g hg
+      simp only [List.mem_singleton] at hg
+      rw [hg]
+      exact ⟨rfl, rfl, rfl, rfl⟩)
+  exact ⟨rfl, entry, unreached, by decide, by decide, by decide,
+    fun reached => unreached _ reached (by decide),
+    fun reached => unreached _ reached (by decide),
+    fun reached => unreached _ reached (by decide)⟩
+
+/-- With the other path `Static`, that join is a step. The state of the arm
+    is `Static`, by computation and with no memory. The ledger after the
+    join is reached in `nullMem`, whichever state `merge` keeps: the run
+    holds `w`, the loan of `s` is listed with no reference, and `s` is not
+    live and is possibly live. It lists the loans `merge` records. `let t
+    = &mut w.x` is then a step too. -/
+theorem static_join_recorded :
+    Static armState.loans armState.maybeLive ∧
+    Recorded world nullMem skipLedger ∧
+    skipLedger.held = [heldW] ∧ skipLedger.vacant = [armS] ∧
+    12 ∉ skipLedger.live ∧ 12 ∈ skipLedger.maybeLive ∧
+    skipLedger.loans = mergeLoans entryLedger.loans armState.loans ∧
+    Recorded world nullMem skipRightLedger ∧
+    skipRightLedger.held = [heldW] ∧ skipRightLedger.vacant = [armS] ∧
+    Recorded world nullMem skipTLedger ∧ skipTLedger.held = [heldT, heldW] := by
+  have joined : Recorded world nullMem skipLedger :=
+    Recorded.joinLeft null_entry_recorded (by decide)
+  exact ⟨by decide, joined, by decide, by decide, by decide, by decide, joinLeft_loans _ _,
+    Recorded.joinRight (by decide) null_entry_recorded, by decide, by decide,
+    Recorded.borrow heldW [Proj.field 1] 13 true cellX joined (Or.inl (by decide)) (by decide)
+      (by decide) rfl,
+    by decide⟩
+
+theorem skipT_no_descent : ¬ skipTLedger.path 0 13 none := by
+  intro descends
+  have unfolded : 0 = 13 ∧ (none : Option RetiredLoan) = none := descends
+  exact absurd unfolded.1 (by decide)
+
+/-- `w.y = 1` after that join and `let t = &mut w.x`. The test admits the
+    write against every loan the kernel holds. It touches the cell of
+    `w.y`, `t` covers the cell of `w.x`, and `recorded_access_untouched`
+    gives that the write touches no cell `t` covers: `w` descends from no
+    loan of `t` on the path the run took. -/
+theorem static_join_untouched :
+    skipTLedger.loans.any (fun g => refuses g (wholeW.place [Proj.field 2]) true) = false ∧
+    Touches nullMem wholeW [Proj.field 2] cellY ∧ Covers nullMem heldT.holder cellX ∧
+    ∀ d, Touches nullMem wholeW [Proj.field 2] d → ¬ Covers nullMem heldT.holder d :=
+  ⟨by decide, Or.inr ⟨[], rfl⟩, ⟨[], owned_nil, rfl⟩,
+    fun d touched covered =>
+      skipT_no_descent
+        (recorded_access_untouched (unique_of_no_exclusive nullMem_no_exclusive) nullMem_lent
+          (stable_refl _ _) static_join_recorded.2.2.2.2.2.2.2.2.2.2.1 (g := heldT) (h := heldW)
+          (rest := [Proj.field 2]) (write := true) (by decide) (by decide) (by decide) rfl
+          (by decide) d touched covered)⟩
+
+/-- The loan of `s` recorded with no cut on `*w.r`. -/
+def uncutS : Loan := { armS with sources := [forgetCut referentName] }
+
+/-- The loan of `s` with a live link to holder 1, which has no loan in the
+    state of the arm. -/
+def danglingS : Loan := { armS with parents := [linkE] }
+
+/-- `Static` is not vacuous, and the join needs each thing it asks. Four
+    states of the arm, each failing one of them: a source of the loan of
+    `s` without its cut, a live link of it to a holder with no loan, two
+    loans for `s`, and `s` not possibly live. `Static` refuses each. The
+    join of the run with each of them is a ledger without what the join
+    theorems conclude: the first two are not `Kept`, and the last two are
+    not `Tracked`, with two loans for one holder and with a holder that
+    has a loan and that `put` would take as a destination. -/
+theorem unstatic_join_countermodel :
+    ¬ Static [uncutS, heldW.loan] [12, 0] ∧
+    ¬ Kept world nullMem
+        (entryLedger.joinLeft (Ledger.untaken [uncutS, heldW.loan] [12, 0] [12, 0])) ∧
+    ¬ Static [danglingS, heldW.loan] [12, 0] ∧
+    ¬ Kept world nullMem
+        (entryLedger.joinLeft (Ledger.untaken [danglingS, heldW.loan] [12, 0] [12, 0])) ∧
+    ¬ Static [armS, armS, heldW.loan] [12, 0] ∧
+    ¬ Tracked (entryLedger.joinLeft (Ledger.untaken [armS, armS, heldW.loan] [12, 0] [12, 0])) ∧
+    ¬ Static [armS, heldW.loan] [0] ∧
+    ¬ Tracked (entryLedger.joinLeft (Ledger.untaken [armS, heldW.loan] [12, 0] [0])) := by
+  refine ⟨by decide, ?_, by decide, ?_, by decide, ?_, by decide, ?_⟩
+  · intro kept
+    exact absurd (kept.cuts uncutS (by decide) (forgetCut referentName) (by decide)) (by decide)
+  · intro kept
+    exact absurd (kept.live danglingS (by decide) linkE (by decide) rfl) (by decide)
+  · intro tracked
+    exact absurd tracked.distinct (by decide)
+  · intro tracked
+    exact absurd (tracked.owned 12 (by decide)) (by decide)
 
 end Vva.ReferentCut

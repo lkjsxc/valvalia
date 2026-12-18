@@ -41,6 +41,11 @@ and as possibly live. `Recorded` are the loan states the kernel reaches
 from the loans of the parameters by a borrow, the end of a holder and a
 join of two paths. Its borrow step asks what the kernel asks: the holder
 the place goes through is live, and the destination is not possibly live.
+
+A join asks a run of the path the run came by alone. Of the other path it
+asks `Static`: a statement about the loans the kernel has there and the
+locals it has as possibly live, with no world, no memory and no cell. The
+kernel merges that state whether or not this memory could run that path.
 -/
 
 namespace Vva.ReferentCut
@@ -117,6 +122,9 @@ def cutOf : Path → Nat
 
 /-- The cut of a source is the first shared dereference on its path. -/
 def WellCut (s : SourceBound) : Prop := s.cut = cutOf s.path
+
+instance (s : SourceBound) : Decidable (WellCut s) :=
+  inferInstanceAs (Decidable (s.cut = cutOf s.path))
 
 /-- A local that holds a reference: its place, the sources and the links
     the checker recorded for its loan, the cell it points to, and the source
@@ -407,6 +415,48 @@ def Ledger.joinRight (a b : Ledger) : Ledger :=
     live := a.live.filter (fun k => decide (k ∈ b.live))
     maybeLive := a.maybeLive ++ b.maybeLive }
 
+/-- What a join asks of the state of the path the run did not come by. It
+    is stated of the loans the kernel has there and of the locals it has as
+    possibly live, and of nothing else: no world, no memory, no cell, no
+    reference a run holds and no history. So it is asked of a kernel state
+    whether or not this memory could run that path.
+
+    The first two are what `Kept` says of the loans, and the last two what
+    `Tracked` says of the kernel's bookkeeping. Every state of `Recorded`
+    has all four (`recorded_static`). The join also reads which locals are
+    live on that path, and asks nothing of them: a local is live after the
+    join only where the path the run came by left it live too. -/
+structure Static (loans : List Loan) (maybeLive : List Nat) : Prop where
+  /-- The cut of every source of every loan is the first shared
+      dereference. -/
+  cuts : ∀ x ∈ loans, ∀ s ∈ x.sources, WellCut s
+  /-- A live link names a holder that holds a loan. -/
+  linked : ∀ x ∈ loans, ∀ p ∈ x.parents, p.retired = none →
+    p.holder ∈ loans.map (fun loan => loan.holder)
+  /-- One loan for a holder, as the kernel's map by holder has. -/
+  distinct : (loans.map (fun loan => loan.holder)).Nodup
+  /-- A holder with a loan is possibly live. -/
+  owned : ∀ k ∈ loans.map (fun loan => loan.holder), k ∈ maybeLive
+
+/-- `Static` reads lists alone, so it is decided by computation. -/
+instance (loans : List Loan) (maybeLive : List Nat) : Decidable (Static loans maybeLive) :=
+  decidable_of_iff
+    ((∀ x ∈ loans, ∀ s ∈ x.sources, WellCut s) ∧
+      (∀ x ∈ loans, ∀ p ∈ x.parents, p.retired = none →
+        p.holder ∈ loans.map (fun loan => loan.holder)) ∧
+      (loans.map (fun loan => loan.holder)).Nodup ∧
+      (∀ k ∈ loans.map (fun loan => loan.holder), k ∈ maybeLive))
+    ⟨fun ⟨cuts, linked, distinct, owned⟩ => ⟨cuts, linked, distinct, owned⟩,
+      fun static => ⟨static.cuts, static.linked, static.distinct, static.owned⟩⟩
+
+/-- The state of a path as a ledger with no reference: its loans, each
+    listed with no cell, and its two sets of locals. A join reads no more
+    of the other path (`joinLeft_reads`, `joinRight_reads`), so this ledger
+    stands for a kernel state that no run of this memory reaches. -/
+def Ledger.untaken (loans : List Loan) (live maybeLive : List Nat) : Ledger :=
+  { held := [], anc := fun _ _ _ => False, vacant := loans, live := live,
+    maybeLive := maybeLive }
+
 /-- The loan states of the fragment. At entry each parameter holds a loan
     with one source and no links, its reference descends from that loan
     alone, and no two of them are one holder: the kernel keeps the loans in
@@ -424,7 +474,11 @@ def Ledger.joinRight (a b : Ledger) : Ledger :=
 
     A holder may end, with or without a reference. Two paths may meet:
     `merge` joins their loans, and the run goes on with the references of
-    the path it came by. -/
+    the path it came by. The step asks a run of that path alone. The state
+    of the other path is `Static`, which says nothing of this memory: the
+    kernel merges it whether or not a run of this memory reaches it. In
+    `joinLeft` the run came by `a`, the state `merge` keeps, and in
+    `joinRight` by `b`. -/
 inductive Recorded (w : World) (m : Mem) : Ledger → Prop
   | entry (held : List Held) :
       (held.map (fun g => g.holder.id)).Nodup →
@@ -442,8 +496,8 @@ inductive Recorded (w : World) (m : Mem) : Ledger → Prop
       Recorded w m l → old ∈ l.loans →
       Recorded w m (l.finish old instruction)
   | joinLeft {a b : Ledger} :
-      Recorded w m a → Recorded w m b → Recorded w m (a.joinLeft b)
+      Recorded w m a → Static b.loans b.maybeLive → Recorded w m (a.joinLeft b)
   | joinRight {a b : Ledger} :
-      Recorded w m a → Recorded w m b → Recorded w m (a.joinRight b)
+      Static a.loans a.maybeLive → Recorded w m b → Recorded w m (a.joinRight b)
 
 end Vva.ReferentCut

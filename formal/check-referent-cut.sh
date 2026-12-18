@@ -367,9 +367,12 @@ Vva.ReferentCut.backedge_sound
 Vva.ReferentCut.backedge_sources
 Vva.ReferentCut.loanOf_some
 Vva.ReferentCut.loanOf_none
+Vva.ReferentCut.linked_entry
 Vva.ReferentCut.kept_entry
+Vva.ReferentCut.linked_borrow
 Vva.ReferentCut.kept_borrow
 Vva.ReferentCut.endChild_same
+Vva.ReferentCut.linked_finish
 Vva.ReferentCut.kept_finish
 Vva.ReferentCut.linkSound_joined
 Vva.ReferentCut.pushed_sources
@@ -381,8 +384,10 @@ Vva.ReferentCut.joinLeft_widened_empty
 Vva.ReferentCut.joinRight_widened_empty
 Vva.ReferentCut.joinLeft_loans_from
 Vva.ReferentCut.joinRight_loans_from
-Vva.ReferentCut.kept_merge_left
-Vva.ReferentCut.kept_merge_right
+Vva.ReferentCut.linked_meet_left
+Vva.ReferentCut.kept_meet_left
+Vva.ReferentCut.linked_meet_right
+Vva.ReferentCut.kept_meet_right
 Vva.ReferentCut.find_unique
 Vva.ReferentCut.mem_mergeLoans
 Vva.ReferentCut.joinLeft_loans
@@ -393,10 +398,20 @@ Vva.ReferentCut.tracked_borrow
 Vva.ReferentCut.finish_active_sub
 Vva.ReferentCut.tracked_finish
 Vva.ReferentCut.joinLeft_active
-Vva.ReferentCut.tracked_merge_left
+Vva.ReferentCut.tracked_meet_left
 Vva.ReferentCut.joinRight_active
-Vva.ReferentCut.tracked_merge_right
+Vva.ReferentCut.tracked_meet_right
 Vva.ReferentCut.recorded_tracked
+Vva.ReferentCut.recorded_linked
+Vva.ReferentCut.linked_static
+Vva.ReferentCut.kept_static
+Vva.ReferentCut.recorded_static
+Vva.ReferentCut.recorded_join_left
+Vva.ReferentCut.recorded_join_right
+Vva.ReferentCut.joinLeft_reads
+Vva.ReferentCut.joinRight_reads
+Vva.ReferentCut.joinLeft_untaken
+Vva.ReferentCut.joinRight_untaken
 Vva.ReferentCut.recorded_distinct
 Vva.ReferentCut.recorded_vacant_dead
 Vva.ReferentCut.live_held
@@ -492,8 +507,18 @@ Vva.ReferentCut.retain_recorded
 Vva.ReferentCut.retained_crossed_refused
 Vva.ReferentCut.retained_root_filter
 Vva.ReferentCut.released_admitted
+Vva.ReferentCut.nullMem_fields
+Vva.ReferentCut.nullMem_lent
+Vva.ReferentCut.arm_state
+Vva.ReferentCut.both_recorded
+Vva.ReferentCut.mergeLoan_sources
+Vva.ReferentCut.both_null_fields
+Vva.ReferentCut.static_join_unreached
+Vva.ReferentCut.static_join_recorded
+Vva.ReferentCut.static_join_untouched
+Vva.ReferentCut.unstatic_join_countermodel
 NAMES
-[ "$(wc -l <audit.names)" -eq 233 ] || refuse 'expected 233 named results'
+[ "$(wc -l <audit.names)" -eq 258 ] || refuse 'expected 258 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -526,7 +551,13 @@ cat audit.log
 # retained exclusive footprint by its source and not by the slot it crossed
 # alone, that the index lists the shared holder of that footprint for no
 # root a read asks, that the index taken at the kind of the carrier lists
-# it, and that the twin with the holder ended refuses the read.
+# it, that the twin with the holder ended refuses the read, that `*w.r`
+# names a cell in the memory where `w.r` holds no reference, that the
+# state of an arm is `Static` with a source that lacks its cut, with a live
+# link to a holder that has no loan, with two loans for one holder and with
+# a holder that has a loan and is not possibly live, that the join drops
+# the loan of the arm the run skipped, that its holder is live after the
+# join, and that the test refuses the write of another field after it.
 wrong() {
     printf 'import ReferentCutControls\nopen Vva.ReferentCut in\nexample : %s := by decide\n' "$2" >"$1.lean"
     status=0
@@ -583,5 +614,13 @@ wrong RetainedBySource 'refusesWithoutCrossed retainedS.loan (wholeW.place readR
 wrong RetainedUnindexed 'retainedS.loan.indexed 0 true = false'
 wrong CarrierIndexed 'retainedS.loan.carrierCandidate (wholeW.place readR) false = true'
 wrong ReleasedRefused 'releasedLedger.loans.any (fun g => refuses g (wholeW.place readR) false) = true'
+wrong ArmDenotes 'den world nullMem 0 [Proj.field 0, Proj.deref true] = some outside'
+wrong UncutStatic 'Static [uncutS, heldW.loan] [12, 0]'
+wrong DanglingStatic 'Static [danglingS, heldW.loan] [12, 0]'
+wrong RepeatedStatic 'Static [armS, armS, heldW.loan] [12, 0]'
+wrong UnownedStatic 'Static [armS, heldW.loan] [0]'
+wrong SkipDropsArm 'skipLedger.vacant = []'
+wrong SkipLive '12 ∈ skipLedger.live'
+wrong SkipWriteRefused 'skipTLedger.loans.any (fun g => refuses g (wholeW.place [Proj.field 2]) true) = true'
 for module in $modules; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Referent cut passed: 54 kernel functions and 15 blocks bound, 233 results audited, 42 weakened readings refuted'
+echo 'Referent cut passed: 54 kernel functions and 15 blocks bound, 258 results audited, 50 weakened readings refuted'

@@ -447,7 +447,10 @@ reach need no assumption about links. A join is one of the steps: `merge`
 records a loan with the invariant on either path, a holder with a loan on
 one path only is listed with that loan and no reference for a run that came
 by the other, and the descent the access theorems state is one on the path
-the run took. The model keeps the kernel's `live` and `maybe_live` beside
+the run took. The step asks a run of the path the run came by. Of the other
+path it asks a condition on the loans and the possibly live locals the
+kernel has there, which names no memory, so a join with a path this memory
+cannot run is a step too. The model keeps the kernel's `live` and `maybe_live` beside
 the loans, and its borrow step asks only the two liveness tests of
 `Op::Borrow`. It derives that such a holder is not live, so no access goes
 through it, that it is possibly live, so it is no destination, and that

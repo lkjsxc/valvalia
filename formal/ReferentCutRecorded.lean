@@ -8,6 +8,13 @@ three steps: a borrow through a live holder, the end of a holder, and a
 join of two paths, for a run that came by either of them. This file puts
 the steps of `ReferentCutLinks` and `ReferentCutJoins` together.
 
+A join asks a run of one path only. The state of the other path is
+`Static`: its loans have their cuts, their live links name holders with a
+loan, no two of them have one holder, and each holder is possibly live.
+`Static` names no world, no memory and no cell, and the join reads that
+path through its loans and its two sets of locals alone
+(`joinLeft_reads`, `joinRight_reads`).
+
 A ledger lists the references the run holds, each with its loan, and the
 loans that hold no reference. A join makes the second kind. A holder with a
 loan on one path only keeps that loan after the join, and on the other path
@@ -18,8 +25,12 @@ that came by the other path lists it as vacant, with no cell and no source.
   of the path the run came by. It points where it pointed, it is `Sourced`,
   it has the link invariant under `joinedHistory`, and its live links name
   holders with a loan on one of the paths.
-- `kept_merge_left`, `kept_merge_right`: the ledger after a join has all
-  that `Kept` asks, for a run that came by either path.
+- `kept_meet_left`, `kept_meet_right`: the ledger after a join has all
+  that `Kept` asks, for a run that came by either path, where the other
+  path is `Static`.
+- `recorded_static`: every reached state is `Static`, with no hypothesis on
+  the memory. `recorded_join_left` and `recorded_join_right` are the join
+  of two reached states, which the model had as its rule before.
 - `joinLeft_widened_empty`, `joinRight_widened_empty`: a holder with no
   loan on the path the run came by holds no reference after the join.
 - `joinLeft_loans`, `joinRight_loans`: both ledgers list the loans
@@ -122,24 +133,33 @@ theorem Kept.sourced {w : World} {m : Mem} {l : Ledger} (kept : Kept w m l) {g :
     (held : g ∈ l.held) : g.holder.Sourced :=
   ⟨(kept.named g held).2, kept.cuts g.loan (held_loan held)⟩
 
+/-- What `Static` says of the loans, for the loans of a ledger: `cuts` and
+    `live` of `Kept`. Every step keeps the two with no memory, no cell and
+    no history, so the state of a path has them whether or not a run of
+    this memory reaches it. -/
+structure Linked (l : Ledger) : Prop where
+  /-- The cut of every source of every loan is the first shared
+      dereference. -/
+  cuts : ∀ x ∈ l.loans, ∀ s ∈ x.sources, WellCut s
+  /-- A live link names a holder that holds a loan. -/
+  live : ∀ x ∈ l.loans, ∀ p ∈ x.parents, p.retired = none → p.holder ∈ l.active
+
+theorem Kept.linked {w : World} {m : Mem} {l : Ledger} (kept : Kept w m l) : Linked l :=
+  ⟨kept.cuts, kept.live⟩
+
 /-! ## Entry -/
 
-theorem kept_entry {w : World} {m : Mem} {held : List Held}
-    (unlinked : ∀ g ∈ held, g.holder.links = [] ∧ Names w m g.holder ∧ WellCut g.holder.source ∧
+/-- At entry each loan has one source with its cut and no links. -/
+theorem linked_entry {held : List Held} {anc : Ancestry}
+    (unlinked : ∀ g ∈ held, g.holder.links = [] ∧ WellCut g.holder.source ∧
       g.holder.sources = [g.holder.source]) :
-    Kept w m
-      { held := held, anc := fun child holder retired => child = holder ∧ retired = none } := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro g hg
-    obtain ⟨_, names, _, single⟩ := unlinked g hg
-    refine ⟨names, ?_⟩
-    rw [single]
-    exact List.Mem.head _
+    Linked { held := held, anc := anc } := by
+  refine ⟨?_, ?_⟩
   · intro x hx s hs
     cases mem_loans.mp hx with
     | inl listed =>
         obtain ⟨g, hg, e⟩ := listed
-        obtain ⟨_, _, cut, single⟩ := unlinked g hg
+        obtain ⟨_, cut, single⟩ := unlinked g hg
         rw [← e] at hs
         have member : s ∈ g.holder.sources := hs
         rw [single] at member
@@ -149,11 +169,6 @@ theorem kept_entry {w : World} {m : Mem} {held : List Held}
     | inr vacant =>
         have none : x ∈ ([] : List Loan) := vacant
         cases none
-  · intro g hg
-    refine ⟨⟨rfl, rfl⟩, ?_⟩
-    intro p inside
-    rw [(unlinked g hg).1] at inside
-    cases inside
   · intro x hx p inside
     cases mem_loans.mp hx with
     | inl listed =>
@@ -165,6 +180,27 @@ theorem kept_entry {w : World} {m : Mem} {held : List Held}
     | inr vacant =>
         have none : x ∈ ([] : List Loan) := vacant
         cases none
+
+theorem kept_entry {w : World} {m : Mem} {held : List Held}
+    (unlinked : ∀ g ∈ held, g.holder.links = [] ∧ Names w m g.holder ∧ WellCut g.holder.source ∧
+      g.holder.sources = [g.holder.source]) :
+    Kept w m
+      { held := held, anc := fun child holder retired => child = holder ∧ retired = none } := by
+  have links :=
+    linked_entry (held := held)
+      (anc := fun child holder retired => child = holder ∧ retired = none)
+      (fun g hg => ⟨(unlinked g hg).1, (unlinked g hg).2.2.1, (unlinked g hg).2.2.2⟩)
+  refine ⟨?_, links.cuts, ?_, links.live, ?_, ?_, ?_⟩
+  · intro g hg
+    obtain ⟨_, names, _, single⟩ := unlinked g hg
+    refine ⟨names, ?_⟩
+    rw [single]
+    exact List.Mem.head _
+  · intro g hg
+    refine ⟨⟨rfl, rfl⟩, ?_⟩
+    intro p inside
+    rw [(unlinked g hg).1] at inside
+    cases inside
   · intro g hg k descends
     have same : g.holder.id = k := descends.1
     rw [← same]
@@ -186,6 +222,54 @@ theorem borrow_active (l : Ledger) (h : Held) (rest : Path) (dst : Nat) (mutable
     (cell : Cell) : (l.borrow h rest dst mutable cell).active = dst :: l.active :=
   rfl
 
+/-- A borrow through a holder with a loan, whether or not the run holds a
+    reference in it. The new loan has the end of every path of the walk,
+    each with its cut, and its live links name that holder or a holder a
+    live link of its loan names. -/
+theorem linked_borrow {l : Ledger} (links : Linked l) {h : Held} (source : h.loan ∈ l.loans)
+    (rest : Path) (dst : Nat) (mutable : Bool) (cell : Cell) :
+    Linked (l.borrow h rest dst mutable cell) := by
+  have grows : ∀ k, k ∈ l.active → k ∈ (l.borrow h rest dst mutable cell).active := by
+    intro k active
+    rw [borrow_active]
+    exact List.Mem.tail _ active
+  have through : h.holder.id ∈ l.active := mem_active.mpr ⟨h.loan, source, rfl⟩
+  refine ⟨?_, ?_⟩
+  · intro x hx
+    rw [borrow_loans] at hx
+    cases hx with
+    | head =>
+        intro s inside
+        have member : s ∈ (h.holder.reborrow h.mutable rest dst mutable cell).sources := inside
+        have same :
+            (h.holder.reborrow h.mutable rest dst mutable cell).sources =
+              (h.holder.place rest).sources :=
+          borrowLoan_sources h.holder.id h.holder.sources h.holder.links h.mutable rest dst mutable
+        rw [same] at member
+        exact
+          ((resolvePlace_wellCut h.holder.id h.holder.links (links.cuts h.loan source) rest).1 s
+            member).1
+    | tail _ later => exact links.cuts x later
+  · intro x hx p inside live
+    rw [borrow_loans] at hx
+    cases hx with
+    | head =>
+        have member : p ∈ (h.holder.reborrow h.mutable rest dst mutable cell).links := inside
+        cases reborrow_from member with
+        | inl own =>
+            rw [own.1]
+            exact grows _ through
+        | inr other =>
+            cases other with
+            | inl footprint =>
+                rw [footprint.2.1] at live
+                cases live
+            | inr inherited =>
+                obtain ⟨q, hq, holder, retired⟩ := inherited
+                rw [← holder]
+                exact grows _ (links.live h.loan source q hq (retired.trans live))
+    | tail _ later => exact grows _ (links.live x later p inside live)
+
 theorem kept_borrow {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m) {l : Ledger}
     (kept : Kept w m l) {h : Held} (hHeld : h ∈ l.held) {rest : Path} {dst : Nat}
     (mutable : Bool) {cell : Cell} (fresh : dst ∉ l.active)
@@ -201,17 +285,13 @@ theorem kept_borrow {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m
     intro k active
     rw [borrow_active]
     exact List.Mem.tail _ active
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have links := linked_borrow kept.linked (held_loan hHeld) rest dst mutable cell
+  refine ⟨?_, links.cuts, ?_, links.live, ?_, ?_, ?_⟩
   · intro g hg
     have listed : g ∈ h.borrow rest dst mutable cell :: l.held := hg
     cases listed with
     | head => exact ⟨reborrow_names hSourced h.mutable dst mutable named, newSourced.held⟩
     | tail _ later => exact kept.named g later
-  · intro x hx
-    rw [borrow_loans] at hx
-    cases hx with
-    | head => exact newSourced.cuts
-    | tail _ later => exact kept.cuts x later
   · intro g hg
     have listed : g ∈ h.borrow rest dst mutable cell :: l.held := hg
     cases listed with
@@ -219,25 +299,6 @@ theorem kept_borrow {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m
         exact reborrow_linkSound unique lent (kept.sound h hHeld) hNames hSourced h.mutable dst
           mutable named
     | tail _ later => exact borrow_frame h.holder.id (apart g later) (kept.sound g later)
-  · intro x hx p inside live
-    rw [borrow_loans] at hx
-    cases hx with
-    | head =>
-        have member : p ∈ (h.holder.reborrow h.mutable rest dst mutable cell).links := inside
-        cases reborrow_from member with
-        | inl own =>
-            rw [own.1]
-            exact grows _ (held_active hHeld)
-        | inr other =>
-            cases other with
-            | inl footprint =>
-                rw [footprint.2.1] at live
-                cases live
-            | inr inherited =>
-                obtain ⟨q, hq, holder, retired⟩ := inherited
-                rw [← holder]
-                exact grows _ (kept.live h.loan (held_loan hHeld) q hq (retired.trans live))
-    | tail _ later => exact grows _ (kept.live x later p inside live)
   · intro g hg k descends
     have listed : g ∈ h.borrow rest dst mutable cell :: l.held := hg
     cases listed with
@@ -374,27 +435,22 @@ theorem finish_active {l : Ledger} {old : Loan} (instruction : Nat) {k : Nat}
       rw [← e, ← (endChild_same old instruction x).1]
       exact vacant_active stays
 
-theorem kept_finish {w : World} {m : Mem} {l : Ledger} (kept : Kept w m l) (old : Loan)
-    (instruction : Nat) : Kept w m (l.finish old instruction) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro x hx
-    obtain ⟨g, hg, _, e⟩ := finish_held hx
-    rw [e]
-    exact kept.named g hg
+/-- The end of a holder. A loan that outlives it keeps its sources, and a
+    live link it keeps names another holder, which still has its loan: the
+    links to the ended one are retired or dropped. -/
+theorem linked_finish {l : Ledger} (links : Linked l) (old : Loan) (instruction : Nat) :
+    Linked (l.finish old instruction) := by
+  refine ⟨?_, ?_⟩
   · intro x hx s hs
     obtain ⟨y, hy, _, _, sources, _⟩ := finish_loans hx
     rw [sources] at hs
-    exact kept.cuts y hy s hs
-  · intro x hx
-    obtain ⟨g, hg, apart, e⟩ := finish_held hx
-    rw [e]
-    exact outlive_linkSound (old := old) instruction apart (kept.sound g hg)
+    exact links.cuts y hy s hs
   · intro x hx p inside live
     obtain ⟨y, hy, _, _, _, parents⟩ := finish_loans hx
     rw [parents] at inside
     cases endChild_links inside with
     | inl stays =>
-        have active := kept.live y hy p stays.1 live
+        have active := links.live y hy p stays.1 live
         have apart : p.holder ≠ old.holder := by
           intro same
           have alive : p.live old.holder = true := by
@@ -408,6 +464,19 @@ theorem kept_finish {w : World} {m : Mem} {l : Ledger} (kept : Kept w m l) (old 
         obtain ⟨q, _, _, e'⟩ := retired
         rw [e'] at live
         cases live
+
+theorem kept_finish {w : World} {m : Mem} {l : Ledger} (kept : Kept w m l) (old : Loan)
+    (instruction : Nat) : Kept w m (l.finish old instruction) := by
+  have links := linked_finish kept.linked old instruction
+  refine ⟨?_, links.cuts, ?_, links.live, ?_, ?_, ?_⟩
+  · intro x hx
+    obtain ⟨g, hg, _, e⟩ := finish_held hx
+    rw [e]
+    exact kept.named g hg
+  · intro x hx
+    obtain ⟨g, hg, apart, e⟩ := finish_held hx
+    rw [e]
+    exact outlive_linkSound (old := old) instruction apart (kept.sound g hg)
   · intro x hx y descends
     obtain ⟨g, hg, _, e⟩ := finish_held hx
     rw [e] at descends
@@ -750,43 +819,55 @@ theorem joinLeft_active_right {a b : Ledger} {k : Nat} (active : k ∈ b.active)
         (v := pruneCovered { r with sources := normalizeSources (r.sources ++ r.sources) })
         (joinLeft_leaves_right hr found rfl)
 
-/-- The ledger after a join keeps what `Kept` asks, for a run that came by
-    the path whose state `merge` keeps. The references are those of that
-    path, the invariant holds under its history into the join, and the
-    history of the path is the one it had. -/
-theorem kept_merge_left {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m)
-    {a b : Ledger} (keptA : Kept w m a) (keptB : Kept w m b) : Kept w m (a.joinLeft b) := by
-  have each :=
-    fun (g : Held) (hg : g ∈ a.held) =>
-      held_merge_left (anc := a.anc) (g := g) (right := b.loanOf g.holder.id)
-        (activeLeft := a.active) (activeRight := b.active) unique lent
-        (fun r found => keptB.cuts r (loanOf_some found).1)
-        (fun r found => keptB.live r (loanOf_some found).1)
-        (keptA.live g.loan (held_loan hg)) (keptA.named g hg).1 (keptA.sourced hg)
-        (keptA.sound g hg)
+/-- What a join leaves the loans, where the path the run did not come by
+    is `Static`. Each loan after it is what `merge` leaves one holder of
+    the loans of the two paths: its sources are sources of those, and a
+    live link of it names a holder with a loan on one of the paths, which
+    has one after the join. -/
+theorem linked_meet_left {a b : Ledger} (linksA : Linked a)
+    (staticB : Static b.loans b.maybeLive) : Linked (a.joinLeft b) := by
   have loans :=
     fun (x : Loan) (hx : x ∈ (a.joinLeft b).loans) =>
       match joinLeft_loans_from hx with
       | ⟨_, _, merged, fromA, fromB⟩ =>
-          mergeLoan_kept merged (fun l same => keptA.cuts l (fromA l same))
-            (fun r same => keptB.cuts r (fromB r same))
-            (fun l same => keptA.live l (fromA l same))
-            (fun r same => keptB.live r (fromB r same))
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+          mergeLoan_kept merged (fun l same => linksA.cuts l (fromA l same))
+            (fun r same => staticB.cuts r (fromB r same))
+            (fun l same => linksA.live l (fromA l same))
+            (fun r same => staticB.linked r (fromB r same))
+  refine ⟨fun x hx => (loans x hx).1, ?_⟩
+  intro x hx p inside live
+  cases (loans x hx).2 p inside live with
+  | inl mine => exact joinLeft_active_left mine
+  | inr theirs => exact joinLeft_active_right theirs
+
+/-- The ledger after a join keeps what `Kept` asks, for a run that came by
+    the path whose state `merge` keeps. The references are those of that
+    path, the invariant holds under its history into the join, and the
+    history of the path is the one it had. Of the other path it takes
+    `Static` and no run: its loans have their cuts, and their live links
+    name holders with a loan there. Nothing is asked of this memory on
+    that path. -/
+theorem kept_meet_left {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m)
+    {a b : Ledger} (keptA : Kept w m a) (staticB : Static b.loans b.maybeLive) :
+    Kept w m (a.joinLeft b) := by
+  have each :=
+    fun (g : Held) (hg : g ∈ a.held) =>
+      held_merge_left (anc := a.anc) (g := g) (right := b.loanOf g.holder.id)
+        (activeLeft := a.active) (activeRight := b.active) unique lent
+        (fun r found => staticB.cuts r (loanOf_some found).1)
+        (fun r found => staticB.linked r (loanOf_some found).1)
+        (keptA.live g.loan (held_loan hg)) (keptA.named g hg).1 (keptA.sourced hg)
+        (keptA.sound g hg)
+  have links := linked_meet_left keptA.linked staticB
+  refine ⟨?_, links.cuts, ?_, links.live, ?_, ?_, ?_⟩
   · intro x hx
     obtain ⟨g, hg, e⟩ := joinLeft_held hx
     rw [e]
     exact ⟨(each g hg).1, (each g hg).2.1.held⟩
   · intro x hx
-    exact (loans x hx).1
-  · intro x hx
     obtain ⟨g, hg, e⟩ := joinLeft_held hx
     rw [e]
     exact (each g hg).2.2.1
-  · intro x hx p inside live
-    cases (loans x hx).2 p inside live with
-    | inl mine => exact joinLeft_active_left mine
-    | inr theirs => exact joinLeft_active_right theirs
   · intro x hx k descends
     obtain ⟨g, hg, e⟩ := joinLeft_held hx
     rw [e, joined_id] at descends
@@ -987,42 +1068,49 @@ theorem joinRight_active_right {a b : Ledger} {k : Nat} (active : k ∈ b.active
             (v := pruneCovered { x with sources := normalizeSources (x.sources ++ x.sources) })
             (joinRight_leaves_right vacant found rfl)
 
+/-- The same for a run that came by the other path, where the state `merge`
+    keeps is `Static`. -/
+theorem linked_meet_right {a b : Ledger} (staticA : Static a.loans a.maybeLive)
+    (linksB : Linked b) : Linked (a.joinRight b) := by
+  have loans :=
+    fun (x : Loan) (hx : x ∈ (a.joinRight b).loans) =>
+      match joinRight_loans_from hx with
+      | ⟨_, _, merged, fromA, fromB⟩ =>
+          mergeLoan_kept merged (fun l same => staticA.cuts l (fromA l same))
+            (fun r same => linksB.cuts r (fromB r same))
+            (fun l same => staticA.linked l (fromA l same))
+            (fun r same => linksB.live r (fromB r same))
+  refine ⟨fun x hx => (loans x hx).1, ?_⟩
+  intro x hx p inside live
+  cases (loans x hx).2 p inside live with
+  | inl mine => exact joinRight_active_left mine
+  | inr theirs => exact joinRight_active_right theirs
+
 /-- The ledger after a join keeps what `Kept` asks for a run that came by
-    the other path too. -/
-theorem kept_merge_right {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m)
-    {a b : Ledger} (keptA : Kept w m a) (keptB : Kept w m b) : Kept w m (a.joinRight b) := by
+    the other path too. The state `merge` keeps is then the path the run
+    did not come by, and `Static` is all that is asked of it. -/
+theorem kept_meet_right {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w m)
+    {a b : Ledger} (staticA : Static a.loans a.maybeLive) (keptB : Kept w m b) :
+    Kept w m (a.joinRight b) := by
   have each :=
     fun (g : Held) (hg : g ∈ b.held) =>
       held_merge_right (anc := b.anc) (g := g) (left := a.loanOf g.holder.id)
         (activeLeft := a.active) (activeRight := b.active) unique lent
         (fun l found => (loanOf_some found).2)
-        (fun l found => keptA.cuts l (loanOf_some found).1)
-        (fun l found => keptA.live l (loanOf_some found).1)
+        (fun l found => staticA.cuts l (loanOf_some found).1)
+        (fun l found => staticA.linked l (loanOf_some found).1)
         (keptB.live g.loan (held_loan hg)) (keptB.named g hg).1 (keptB.sourced hg)
         (keptB.sound g hg)
-  have loans :=
-    fun (x : Loan) (hx : x ∈ (a.joinRight b).loans) =>
-      match joinRight_loans_from hx with
-      | ⟨_, _, merged, fromA, fromB⟩ =>
-          mergeLoan_kept merged (fun l same => keptA.cuts l (fromA l same))
-            (fun r same => keptB.cuts r (fromB r same))
-            (fun l same => keptA.live l (fromA l same))
-            (fun r same => keptB.live r (fromB r same))
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have links := linked_meet_right staticA keptB.linked
+  refine ⟨?_, links.cuts, ?_, links.live, ?_, ?_, ?_⟩
   · intro x hx
     obtain ⟨g, hg, e⟩ := joinRight_held hx
     rw [e]
     exact ⟨(each g hg).1, (each g hg).2.1.held⟩
   · intro x hx
-    exact (loans x hx).1
-  · intro x hx
     obtain ⟨g, hg, e⟩ := joinRight_held hx
     rw [e]
     exact (each g hg).2.2.1
-  · intro x hx p inside live
-    cases (loans x hx).2 p inside live with
-    | inl mine => exact joinRight_active_left mine
-    | inr theirs => exact joinRight_active_right theirs
   · intro x hx k descends
     obtain ⟨g, hg, e⟩ := joinRight_held hx
     rw [e, joined_id] at descends
@@ -1157,7 +1245,7 @@ theorem joinLeft_loans (a b : Ledger) : (a.joinLeft b).loans = mergeLoans a.loan
 
 /-- For a run that came by the other state the ledger lists the same loans,
     where each state has one loan for a holder. `joinRight_loans` is this
-    for two reached states, which have it. -/
+    for a `Static` state and a reached one, which have it. -/
 theorem joinRight_loans_distinct {a b : Ledger} (distinctA : a.active.Nodup)
     (distinctB : b.active.Nodup) {x : Loan} :
     x ∈ (a.joinRight b).loans ↔ x ∈ mergeLoans a.loans b.loans := by
@@ -1400,13 +1488,15 @@ theorem joinLeft_active (a b : Ledger) :
     `merge` leaves a holder live only where both paths did. A holder that
     the other path alone has a loan for was not live on this one, so it is
     not live after the join, and it is vacant here. It is possibly live
-    after the join, since the other path left it so. -/
-theorem tracked_merge_left {a b : Ledger} (trackedA : Tracked a) (trackedB : Tracked b) :
-    Tracked (a.joinLeft b) := by
+    after the join, since the other path left it so. The other path is
+    `Static`: it has one loan for a holder, and a holder with a loan there
+    is possibly live there. -/
+theorem tracked_meet_left {a b : Ledger} (trackedA : Tracked a)
+    (staticB : Static b.loans b.maybeLive) : Tracked (a.joinLeft b) := by
   refine ⟨?_, ?_, ?_, ?_⟩
   · rw [joinLeft_active]
     refine nodup_append trackedA.distinct ?_ ?_
-    · exact List.Nodup.sublist (List.Sublist.map _ List.filter_sublist) trackedB.distinct
+    · exact List.Nodup.sublist (List.Sublist.map _ List.filter_sublist) staticB.distinct
     · intro x hx y hy same
       obtain ⟨r, hr, e⟩ := List.mem_map.mp hy
       have missing : a.loanOf r.holder = none :=
@@ -1423,7 +1513,7 @@ theorem tracked_merge_left {a b : Ledger} (trackedA : Tracked a) (trackedB : Tra
     | inr theirs =>
         obtain ⟨r, hr, e⟩ := List.mem_map.mp theirs
         exact List.mem_append.mpr
-          (Or.inr (trackedB.owned k (mem_active.mpr ⟨r, (List.mem_filter.mp hr).1, e⟩)))
+          (Or.inr (staticB.owned k (mem_active.mpr ⟨r, (List.mem_filter.mp hr).1, e⟩)))
   · intro v vacant live
     have listed : v.holder ∈ a.live.filter (fun k => decide (k ∈ b.live)) := live
     have mine : v.holder ∈ a.live := (List.mem_filter.mp listed).1
@@ -1493,9 +1583,13 @@ theorem joinRight_active (a b : Ledger) :
 /-- A join keeps the bookkeeping for a run that came by the other state
     too. A holder of the kept state that holds no reference here is vacant
     after the join. It was not live on this path: a live holder has a
-    loan, and this path's loan for it, if it has one, is vacant. -/
-theorem tracked_merge_right {a b : Ledger} (trackedA : Tracked a) (trackedB : Tracked b) :
-    Tracked (a.joinRight b) := by
+    loan, and this path's loan for it, if it has one, is vacant. The kept
+    state is `Static`: it has one loan for a holder, and a holder with a
+    loan there is possibly live there. A holder that is live after the
+    join was live on this path, so it has a loan here: nothing is asked of
+    the locals that are live on the other path. -/
+theorem tracked_meet_right {a b : Ledger} (staticA : Static a.loans a.maybeLive)
+    (trackedB : Tracked b) : Tracked (a.joinRight b) := by
   have split :
       (b.held.map (fun g => g.holder.id) ++ b.vacant.map (fun v => v.holder)).Nodup := by
     rw [← active_eq]
@@ -1504,7 +1598,7 @@ theorem tracked_merge_right {a b : Ledger} (trackedA : Tracked a) (trackedB : Tr
   refine ⟨?_, ?_, ?_, ?_⟩
   · rw [joinRight_active]
     refine nodup_append heldB (nodup_append ?_ ?_ ?_) ?_
-    · exact List.Nodup.sublist (List.Sublist.map _ List.filter_sublist) trackedA.distinct
+    · exact List.Nodup.sublist (List.Sublist.map _ List.filter_sublist) staticA.distinct
     · exact List.Nodup.sublist (List.Sublist.map _ List.filter_sublist) vacantB
     · intro x hx y hy same
       obtain ⟨l, hl, el⟩ := List.mem_map.mp hx
@@ -1528,7 +1622,8 @@ theorem tracked_merge_right {a b : Ledger} (trackedA : Tracked a) (trackedB : Tr
           exact apartB x hx y (List.mem_map.mpr ⟨v, (List.mem_filter.mp hv).1, ev⟩) same
   · intro k live
     have listed : k ∈ a.live.filter (fun k => decide (k ∈ b.live)) := live
-    exact joinRight_active_left (trackedA.alive k (List.mem_filter.mp listed).1)
+    exact joinRight_active_right
+      (trackedB.alive k (of_decide_eq_true (List.mem_filter.mp listed).2))
   · intro k active
     rw [joinRight_active] at active
     show k ∈ a.maybeLive ++ b.maybeLive
@@ -1541,7 +1636,7 @@ theorem tracked_merge_right {a b : Ledger} (trackedA : Tracked a) (trackedB : Tr
         | inl mine =>
             obtain ⟨l, hl, e⟩ := List.mem_map.mp mine
             exact List.mem_append.mpr
-              (Or.inl (trackedA.owned k (mem_active.mpr ⟨l, (List.mem_filter.mp hl).1, e⟩)))
+              (Or.inl (staticA.owned k (mem_active.mpr ⟨l, (List.mem_filter.mp hl).1, e⟩)))
         | inr theirs =>
             obtain ⟨v, hv, e⟩ := List.mem_map.mp theirs
             exact List.mem_append.mpr
@@ -1573,7 +1668,8 @@ theorem tracked_merge_right {a b : Ledger} (trackedA : Tracked a) (trackedB : Tr
         exact trackedB.dead u hu theirs
 
 /-- The kernel's bookkeeping in every reached state. It needs neither the
-    tree nor fact 1. -/
+    tree nor fact 1. At a join it has the run's path by induction and the
+    other path by `Static`. -/
 theorem recorded_tracked {w : World} {m : Mem} {l : Ledger} (recorded : Recorded w m l) :
     Tracked l := by
   induction recorded with
@@ -1581,8 +1677,81 @@ theorem recorded_tracked {w : World} {m : Mem} {l : Ledger} (recorded : Recorded
   | borrow h rest dst mutable cell _ _ _ fresh _ ih =>
       exact tracked_borrow ih h rest mutable cell fresh
   | finish old instruction _ _ ih => exact tracked_finish ih old instruction
-  | joinLeft _ _ ihA ihB => exact tracked_merge_left ihA ihB
-  | joinRight _ _ ihA ihB => exact tracked_merge_right ihA ihB
+  | joinLeft _ staticB ihA => exact tracked_meet_left ihA staticB
+  | joinRight staticA _ ihB => exact tracked_meet_right staticA ihB
+
+/-- The loans of every reached state have their cuts, and their live links
+    name holders with a loan. The induction reads no memory: a borrow goes
+    through a holder with a loan, whatever the run holds in it. -/
+theorem recorded_linked {w : World} {m : Mem} {l : Ledger} (recorded : Recorded w m l) :
+    Linked l := by
+  induction recorded with
+  | entry held _ unlinked =>
+      exact linked_entry
+        (fun g hg => ⟨(unlinked g hg).1, (unlinked g hg).2.2.1, (unlinked g hg).2.2.2⟩)
+  | borrow h rest dst mutable cell _ source _ _ _ ih =>
+      exact linked_borrow ih (source.elim held_loan vacant_loan) rest dst mutable cell
+  | finish old instruction _ _ ih => exact linked_finish ih old instruction
+  | joinLeft _ staticB ihA => exact linked_meet_left ihA staticB
+  | joinRight staticA _ ihB => exact linked_meet_right staticA ihB
+
+/-- A ledger whose loans have their cuts and their live links, and whose
+    bookkeeping is the kernel's, is `Static`. -/
+theorem linked_static {l : Ledger} (links : Linked l) (tracked : Tracked l) :
+    Static l.loans l.maybeLive :=
+  ⟨links.cuts, links.live, tracked.distinct, tracked.owned⟩
+
+/-- `Static` asks no more than `Kept` and `Tracked` have. -/
+theorem kept_static {w : World} {m : Mem} {l : Ledger} (kept : Kept w m l) (tracked : Tracked l) :
+    Static l.loans l.maybeLive :=
+  linked_static kept.linked tracked
+
+/-- Every reached state is `Static`, in any memory: the proof uses neither
+    the tree nor fact 1, and no cell. So `Static` asks of the path the run
+    did not come by nothing that a run of it would not give. -/
+theorem recorded_static {w : World} {m : Mem} {l : Ledger} (recorded : Recorded w m l) :
+    Static l.loans l.maybeLive :=
+  linked_static (recorded_linked recorded) (recorded_tracked recorded)
+
+/-- The join rule the model had before the other path was `Static`: two
+    reached states of one memory meet. It is a case of `Recorded.joinLeft`,
+    so nothing that rule reached is lost. -/
+theorem recorded_join_left {w : World} {m : Mem} {a b : Ledger} (reachedA : Recorded w m a)
+    (reachedB : Recorded w m b) : Recorded w m (a.joinLeft b) :=
+  Recorded.joinLeft reachedA (recorded_static reachedB)
+
+/-- The same for a run that came by the other state. -/
+theorem recorded_join_right {w : World} {m : Mem} {a b : Ledger} (reachedA : Recorded w m a)
+    (reachedB : Recorded w m b) : Recorded w m (a.joinRight b) :=
+  Recorded.joinRight (recorded_static reachedA) reachedB
+
+/-- A join reads the other path through its loans and its two sets of
+    locals alone: two ledgers that agree on those give one ledger after the
+    join. The references the other ledger lists, their cells and its
+    histories play no part. -/
+theorem joinLeft_reads (a : Ledger) {b c : Ledger} (loans : b.loans = c.loans)
+    (live : b.live = c.live) (maybeLive : b.maybeLive = c.maybeLive) :
+    a.joinLeft b = a.joinLeft c := by
+  unfold Ledger.joinLeft Ledger.loanOf Ledger.active
+  rw [loans, live, maybeLive]
+
+/-- The same where the run came by the other state: the join reads the kept
+    state through its loans and its two sets alone. -/
+theorem joinRight_reads {a c : Ledger} (b : Ledger) (loans : a.loans = c.loans)
+    (live : a.live = c.live) (maybeLive : a.maybeLive = c.maybeLive) :
+    a.joinRight b = c.joinRight b := by
+  unfold Ledger.joinRight Ledger.loanOf Ledger.active
+  rw [loans, live, maybeLive]
+
+/-- So the other path may be given as its state alone, with no reference
+    and no cell. -/
+theorem joinLeft_untaken (a b : Ledger) :
+    a.joinLeft (Ledger.untaken b.loans b.live b.maybeLive) = a.joinLeft b :=
+  joinLeft_reads a rfl rfl rfl
+
+theorem joinRight_untaken (a b : Ledger) :
+    (Ledger.untaken a.loans a.live a.maybeLive).joinRight b = a.joinRight b :=
+  joinRight_reads b rfl rfl rfl
 
 /-- Every reached state has one loan for a holder, as the kernel's map by
     holder has: the list of loans stands for that map. -/
@@ -1621,12 +1790,12 @@ theorem recorded_put_fresh {w : World} {m : Mem} {l : Ledger} (recorded : Record
   fun active => fresh ((recorded_tracked recorded).owned dst active)
 
 /-- For a run that came by the other state the ledger after a join lists
-    the loans `merge` records too. The two joined states are reached, so
-    each has one loan for a holder. -/
-theorem joinRight_loans {w : World} {m : Mem} {a b : Ledger} (reachedA : Recorded w m a)
-    (reachedB : Recorded w m b) {x : Loan} :
+    the loans `merge` records too. The kept state is `Static` and the
+    other is reached, so each has one loan for a holder. -/
+theorem joinRight_loans {w : World} {m : Mem} {a b : Ledger}
+    (staticA : Static a.loans a.maybeLive) (reachedB : Recorded w m b) {x : Loan} :
     x ∈ (a.joinRight b).loans ↔ x ∈ mergeLoans a.loans b.loans :=
-  joinRight_loans_distinct (recorded_distinct reachedA) (recorded_distinct reachedB)
+  joinRight_loans_distinct staticA.distinct (recorded_distinct reachedB)
 
 /-! ## Every reached loan state -/
 
@@ -1646,8 +1815,8 @@ theorem recorded_kept {w : World} {m : Mem} (unique : Unique w m) (lent : Lent w
       exact kept_borrow unique lent ih (live_held tracked source live) mutable
         (fun active => fresh (tracked.owned dst active)) named
   | finish old instruction _ _ ih => exact kept_finish ih old instruction
-  | joinLeft _ _ ihA ihB => exact kept_merge_left unique lent ihA ihB
-  | joinRight _ _ ihA ihB => exact kept_merge_right unique lent ihA ihB
+  | joinLeft _ staticB ihA => exact kept_meet_left unique lent ihA staticB
+  | joinRight staticA _ ihB => exact kept_meet_right unique lent staticA ihB
 
 /-- `admitted_access_untouched` for the loans the kernel records, with no
     link assumption: an access the test admits through a held reference
