@@ -1,0 +1,20 @@
+// expect: value 593
+// witness: {}
+// Provided methods with by-value, shared and exclusive receivers, an imported
+// trait and a trait argument fixed by the implementation.
+mod m {
+    pub trait Counter { fn bump(&mut self) -> u64 { self.step() + 1 } fn step(&self) -> u64; }
+}
+use m::Counter;
+trait Monoid: Sized { fn pow(self, n: u64) -> u64 { n + 1 } }
+trait Scale<T> { fn scaled(&self, x: T) -> T { x } }
+struct P { v: u64 }
+impl Counter for P { fn step(&self) -> u64 { self.v } }
+impl Monoid for P {}
+impl Scale<u32> for P {}
+pub fn probe() -> u64 {
+    let mut p = P { v: 4 };
+    let a = p.bump();
+    let b = p.scaled(9u32) as u64;
+    a * 100 + b * 10 + p.pow(2)
+}

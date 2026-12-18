@@ -935,6 +935,13 @@ trait, so specialization cannot replace that evidence with a different argument
 or a same-spelled inherent method. Provided bodies substitute trait parameters
 independently from implementation parameters. Supertrait cycles and recursively
 expanding proof arguments are refused without a search-depth threshold.
+An implementation that does not override a provided method still supplies it to
+method calls on a concrete receiver: with `impl Locate for Left {}`, `left.index()`
+uses the same witness and provided body as `<Left as Locate>::index(&left)`,
+including inside generic bodies. The trait must be in scope, inherent methods
+keep precedence, the implementation's prerequisites are checked, and two traits
+providing the same method name are ambiguous (`E_TRAIT`).
+[Cases](../tests/conformance/trait_resolution/).
 An implementation parameter can also be inferred from an exact prerequisite's
 associated equality, as in `P: Parser<I, Output = O, Error = E>`. The receiver and
 trait arguments must be known before that prerequisite is proved and its

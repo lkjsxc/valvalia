@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0034"}
+trait A { fn name(&self) -> u64 { 1 } }
+trait B { fn name(&self) -> u64 { 2 } }
+struct S {}
+impl A for S {}
+impl B for S {}
+pub fn probe() -> u64 { let s = S {}; s.name() }

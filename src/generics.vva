@@ -2174,6 +2174,21 @@ impl ImplementationIndex {
     pub(crate) fn associated_method_candidates_by_head(
         &self, source: &Program, head: Option<&str>, name: &str,
     ) -> Vec<usize> {
+        self.provided_candidates_by_head(source, head, name, false)
+    }
+
+    /// Method-call syntax gives the same inheritance to provided methods that
+    /// take `self`; the caller still proves and scopes the implementation.
+    pub(crate) fn receiver_method_candidates(
+        &self, source: &Program, types: &[crate::ir::Type],
+        applications: &BTreeMap<usize, (String, Vec<usize>)>, ty: usize, name: &str,
+    ) -> Vec<usize> {
+        self.provided_candidates_by_head(source, Self::receiver_head(types, applications, ty), name, true)
+    }
+
+    fn provided_candidates_by_head(
+        &self, source: &Program, head: Option<&str>, name: &str, receiver: bool,
+    ) -> Vec<usize> {
         let mut candidates = BTreeSet::new();
         for candidate in self.method_candidates_by_head(head, name) {
             candidates.insert(candidate);

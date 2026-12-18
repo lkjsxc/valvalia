@@ -1,0 +1,6 @@
+// expect: value 5
+// witness: {}
+trait Show { fn show(&self) -> u64 { 5 } }
+struct W<T> { t: T }
+impl<T: Copy> Show for W<T> {}
+pub fn probe() -> u64 { let w = W { t: 3u8 }; w.show() + (w.t as u64) - 3 }

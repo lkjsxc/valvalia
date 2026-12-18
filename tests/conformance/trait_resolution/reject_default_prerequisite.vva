@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0599"}
+trait Show { fn show(&self) -> u64 { 5 } }
+struct W<T> { t: T }
+impl<T: Copy> Show for W<T> {}
+pub fn probe() -> u64 { let w = W { t: String::new() }; w.show() + w.t.len() as u64 }

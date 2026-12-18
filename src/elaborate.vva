@@ -5358,10 +5358,13 @@ impl Builder<'_, '_> {
                 let mut candidates: Vec<(usize, BTreeMap<String, usize>, BTreeMap<String, usize>)> = Vec::new();
                 let mut inherent_candidates: Vec<(usize, BTreeMap<String, usize>, BTreeMap<String, usize>)> = Vec::new();
                 let mut library_fallback = Vec::new();
+                // (provided trait method, implementation, implementation application)
+                let mut provided_candidates: Vec<(usize, usize, BTreeMap<String, usize>)> = Vec::new();
                 let mut unavailable_trait = false;
                 let mut private_trait = false;
                 let mut prerequisite_problem = None;
-                let impls = self.compiler.implementations.method_candidates(
+                let impls = self.compiler.implementations.receiver_method_candidates(
+                    self.compiler.source,
                     &self.compiler.types,
                     &self.compiler.applications,
                     base,
@@ -5383,7 +5386,14 @@ impl Builder<'_, '_> {
                                     break;
                                 }
                             }
-                            if !has_name {
+                            // An implementation that does not override a provided
+                            // method still supplies it, as a qualified call does.
+                            let provided = if has_name { None } else {
+                                crate::generics::implementation_method(self.compiler.source, index, name)
+                                    .filter(|method| self.compiler.source.functions[*method].params.first()
+                                        .is_some_and(|parameter| parameter.name == "self"))
+                            };
+                            if !has_name && provided.is_none() {
                                 continue;
                             }
                             if !self.trait_available(&im, base, span) {
@@ -5397,6 +5407,16 @@ impl Builder<'_, '_> {
                                         });
                                     }
                                 }
+                                continue;
+                            }
+                            if let Some(method) = provided {
+                                let mut application = sub.clone();
+                                if let Err(problem) = self.compiler.implementation_bounds(index, &application) {
+                                    prerequisite_problem.get_or_insert(problem);
+                                    continue;
+                                }
+                                application.insert("Self".to_string(), base);
+                                provided_candidates.push((method, index, application));
                                 continue;
                             }
                             for method in &im.methods {
@@ -5426,15 +5446,21 @@ impl Builder<'_, '_> {
                 }
                 if !inherent_candidates.is_empty() {
                     candidates = inherent_candidates;
-                } else if candidates.is_empty() {
+                    provided_candidates.clear();
+                } else if candidates.is_empty() && provided_candidates.is_empty() {
                     candidates = library_fallback;
                 }
-                if candidates.is_empty() {
+                if candidates.is_empty() && provided_candidates.len() == 1usize {
+                    let (method, implementation, application) = provided_candidates.pop().unwrap();
+                    return self.provided_method(&target, base, expression, method, implementation,
+                        &application, _types, args, span);
+                }
+                if candidates.is_empty() && provided_candidates.is_empty() {
                     if let Some(problem) = prerequisite_problem {
                         return Err(problem);
                     }
                 }
-                if candidates.is_empty() && unavailable_trait {
+                if candidates.is_empty() && provided_candidates.is_empty() && unavailable_trait {
                     return Err(err(
                         span,
                         if private_trait {
@@ -5449,15 +5475,16 @@ impl Builder<'_, '_> {
                         },
                     ));
                 }
-                if candidates.is_empty() {
+                if candidates.is_empty() && provided_candidates.is_empty() {
                     if let Some(problem) = self.receiver_diagnostic(expression, receiver, base, name, span) {
                         return Err(problem);
                     }
                 }
-                if candidates.len() != 1 {
+                let applicable = candidates.len() + provided_candidates.len();
+                if applicable != 1 {
                     return Err(err(
                         span,
-                        if candidates.is_empty() {
+                        if applicable == 0 {
                             "E_UNSUPPORTED"
                         } else {
                             "E_TRAIT"
@@ -5465,7 +5492,7 @@ impl Builder<'_, '_> {
                         &format!(
                             "method {name} on {} has {} applicable implementations; help: use an implemented method or write an explicit loop",
                             self.compiler.display_type(base),
-                            candidates.len()
+                            applicable
                         ),
                     ));
                 }

@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0599"}
+mod m { pub trait Hidden { fn h(&self) -> u64 { 1 } } pub struct S {} impl Hidden for S {} }
+pub fn probe() -> u64 { let s = m::S {}; s.h() }

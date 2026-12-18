@@ -1659,6 +1659,11 @@ impl Compiler<'_> {
                 *evidence = region;
             }
             if let Some(contracts) = &mut self.contracts {
+                // A provided body selected for a concrete receiver is an
+                // ordinary concrete instance, not an abstract trait promise.
+                let abstract_receiver = substitutions.get(&"Self".to_string())
+                    .is_some_and(|receiver| contracts.has_trait_assumption(*receiver, &identity));
+                if !abstract_receiver { return; }
                 contracts.methods.insert(
                     called,
                     MethodWitness {
@@ -1899,6 +1904,34 @@ impl super::Builder<'_, '_> {
             substitutions,
             None,
         )
+    }
+
+    /// A concrete receiver whose implementation inherits a provided method
+    /// calls it through the same trait witness as a bound or qualified call.
+    pub(super) fn provided_method(
+        &mut self,
+        target: &ir::Place,
+        base: usize,
+        expression: a::ExprId,
+        method: usize,
+        implementation: usize,
+        application: &BTreeMap<String, usize>,
+        types: &[usize],
+        args: &[usize],
+        span: a::Span,
+    ) -> Result<(usize, usize)> {
+        let trait_type = self.compiler.source.impls[implementation].trait_ty
+            .ok_or_else(|| err(span, "E_GENERIC", "provided method has no implemented trait"))?;
+        let a::Type::Path(path) = self.compiler.source.types[trait_type].kind.clone() else {
+            return Err(err(span, "E_GENERIC", "provided method has no implemented trait"));
+        };
+        let identity = self.compiler.trait_identity(base, &path, application, span)?;
+        if let Some(evidence) = self.compiler.semantic_evidence.as_mut() { evidence.method(expression, method); }
+        if self.compiler.contracts.is_some() {
+            let selected = self.compiler.bound_method_target(&identity, &self.sub, span)?;
+            self.compiler.method_selections.get_mut(&expression).unwrap().target = selected;
+        }
+        self.witnessed_method(target, base, &identity, expression, types, args)
     }
 
     pub(super) fn complete_method_application(&self, expression: a::ExprId,

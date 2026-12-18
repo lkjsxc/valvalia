@@ -1,0 +1,9 @@
+// expect: value 2946
+// witness: {}
+use std::hash::Hasher;
+struct H { v: u64 }
+impl Hasher for H {
+    fn write(&mut self, bytes: &[u8]) { for b in bytes { self.v = self.v * 31 + (*b as u64); } }
+    fn finish(&self) -> u64 { self.v }
+}
+pub fn probe() -> u64 { let mut h = H { v: 0 }; h.write_u8(3); h.write_u16(258); h.finish() }

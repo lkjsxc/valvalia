@@ -1,0 +1,9 @@
+// expect: value 22
+// witness: {}
+// A provided body selected for a concrete receiver inside a generic function is
+// an ordinary concrete instance, through both method and qualified syntax.
+trait Locate { fn index(&self) -> u64 { 11 } }
+struct Left {}
+impl Locate for Left {}
+fn generic<T>(_t: T) -> u64 { let l = Left {}; <Left as Locate>::index(&l) + l.index() }
+pub fn probe() -> u64 { generic(1u8) }

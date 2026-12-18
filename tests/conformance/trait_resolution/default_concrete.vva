@@ -1,0 +1,26 @@
+// expect: value 1185122
+// witness: {}
+// Real-program gap: a provided method called on a concrete receiver whose
+// implementation does not override it. Each route selects the same body.
+trait Locate {
+    fn base(&self) -> u64 { 10 }
+    fn index(&self) -> u64 { self.base() + 1 }
+}
+struct Left {}
+struct Right {}
+impl Locate for Left {}
+impl Locate for Right { fn index(&self) -> u64 { 7 } fn base(&self) -> u64 { 3 } }
+fn through(x: &dyn Locate) -> u64 { x.index() }
+fn generic<T: Locate>(t: &T) -> u64 { let l = Left {}; l.index() + t.base() }
+pub fn probe() -> u64 {
+    let left = Left {};
+    let right = Right {};
+    let inherited = left.index();
+    let overridden = right.index();
+    let dynamic = through(&left);
+    let qualified = <Left as Locate>::index(&left);
+    let in_generic = generic(&right);
+    let r = &left;
+    let referenced = r.index();
+    inherited * 100000 + overridden * 10000 + in_generic * 1000 + dynamic * 100 + qualified + referenced
+}

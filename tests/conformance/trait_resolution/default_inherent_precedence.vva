@@ -1,0 +1,7 @@
+// expect: value 2
+// witness: {}
+trait T { fn v(&self) -> u64 { 1 } }
+struct S {}
+impl S { fn v(&self) -> u64 { 2 } }
+impl T for S {}
+pub fn probe() -> u64 { let s = S {}; s.v() }
