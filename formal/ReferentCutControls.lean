@@ -1,4 +1,4 @@
-import ReferentCutIndex
+import ReferentCutValues
 
 /-!
 # Controls for the cut of a stored shared reference
@@ -1936,6 +1936,48 @@ theorem replacement_clears :
     (retainedTable.push nextLoan).mutableTargets 0 = none ∧
     5 ∉ (retainedTable.push nextLoan).candidates (wholeW.place readR) false ∧
     5 ∈ staleTable.candidates (wholeW.place readR) false := by
+  decide
+
+/-- The run borrowed directly, so the kept state alone has a loan for
+    holder 1. The join both preserves that vacant loan and adds its link
+    to holder 5. Ending holder 1 must then visit holder 5. -/
+def vacantTable : Loans :=
+  throughLedger.snapshot.meet ((Loans.empty.extend entryLedger.loans).borrow 0
+    [Proj.field 1] 5 true) throughLedger.active directLedger.active
+
+def endedTable : Loans := vacantTable.endLocal vacantLedger.active 1 7
+
+theorem vacant_agreement :
+    Agrees vacantTable vacantLedger ∧ Agrees endedTable (vacantLedger.finish heldE.loan 7) ∧
+    ¬ Agrees (vacantTable.remove 1) (vacantLedger.finish heldE.loan 7) ∧
+    vacantTable.values 1 = some heldE.loan ∧ vacantTable.values 5 = some (earlierX.loan true) ∧
+    endedTable.values 5 = some (laterX.loan true) ∧
+    (Loans.empty.push loopCarrier).values 7 = some { loopCarrier with parents := [] } := by
+  have start : Along entryLedger (Loans.empty.extend entryLedger.loans) := by
+    apply Along.entry (recorded_distinct entry_recorded)
+    intro x member
+    have eq : x = heldW.loan := List.mem_singleton.mp member
+    rw [eq]
+    rfl
+  have direct := Along.borrow heldW [Proj.field 1] 5 true cellX start (by decide) (by decide)
+  have joined : Along vacantLedger vacantTable :=
+    Along.joinRight (recorded_static through_recorded.1) direct
+      (recorded_distinct direct_recorded.1)
+  have ended : Along (vacantLedger.finish heldE.loan 7) endedTable :=
+    Along.finish heldE.loan 7 joined (recorded_distinct join_recorded.1) (by decide)
+  refine ⟨joined.sound.2, ended.sound.2, ?_, by decide, by decide, by decide, by decide⟩
+  intro stale
+  have wrong := (stale 5 (laterX.loan true)).mpr ⟨by decide, rfl⟩
+  exact absurd wrong (by decide)
+
+/-- Static checks the loans as given. Replaying the untaken table
+    through push would change even a left-only loan of the join. -/
+def loopSnapshot : Ledger := Ledger.untaken [loopCarrier] [] [7]
+
+theorem static_snapshot :
+    Static loopSnapshot.loans loopSnapshot.maybeLive ∧
+    (loopSnapshot.snapshot.meet Loans.empty [7] []).values 7 = some loopCarrier ∧
+    (Loans.empty.extend loopSnapshot.loans).values 7 ≠ some loopCarrier := by
   decide
 
 /-! ## A join with a path this memory cannot run -/

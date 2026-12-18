@@ -67,15 +67,20 @@ root maps and the map of loans by holder at c130e711. It follows the calls
 of `push` and `remove` inside `remove_place`, including `unindex_sources`
 and `remove_index`. The candidate scan reads the value through `Loans::get`.
 
-The runner pins the text of 58 functions and 15 blocks. Five are
+[`ReferentCutValues.lean`](../ReferentCutValues.lean) follows the values
+through the parameter pushes, borrow, end and join at 6b8dee9f. It uses
+`within` on whole locals and the selections of `for_holder` and
+`descendants` by their intended membership.
+
+The runner pins the text of 62 functions and 15 blocks. Five are
 inside `walk_origin` (a step through a holder, the end of a path, the
 pending paths with the order the walk takes them in, what the walk
 returns, and the search for the holder a path steps through, down to the
 test that sends only a stored copy past the step). The rest cover the
 candidates and conflict test of `access`, in `check_function_body` the empty sets of live
 locals the state starts with, the loan a parameter holds at entry, its two
-bits and `Op::Borrow` with the two tests it runs, the loop of `merge` over
-the loans of the other path, the test and the two bits of `put`, what
+bits and `Op::Borrow` with the two tests it runs, the absence and loan loops of
+`merge`, the test and the two bits of `put`, what
 `forget` clears, and `impl PartialEq for Loan`. Eight of the functions are
 the methods of `Facts` that the liveness lines call, in `src/facts.vva`.
 It checks nine lines including the empty loan table at entry, each inside
@@ -606,16 +611,46 @@ The two independent maps can process the sources separately.
   `for_target` results with a stored loan satisfying `Loan.candidate`.
   `Indexed.admits` applies `candidates_admit` to each value. If the
   conflict test passes for every listed value it passes for every value.
-- `indexed_ledger_admits` transfers that conclusion to a ledger **assuming**
-  that `values` agrees by holder with its loans, including vacant ones.
+- `indexed_ledger_admits` transfers that conclusion to a ledger given
+  agreement by holder. `Along.admits` supplies both invariants.
 
-For `remove_place` the input supplies the selected holders, the children
-removed after each and the rewritten loans pushed for them. The proof
-allows arbitrary selections and rewrites. It needs no invariants of the
-holder, parent or effect maps. It assumes ordinary map and set operations
-and completed updates. It does not derive the selections, prove that
-lookups unwrapped by the kernel succeed, or connect a checked body and
-its control flow to this sequence of updates.
+### Following values by holder
+
+`Agrees` compares the entire modeled loan by equality, including the
+order of links and sources, for held and vacant loans. `recorded_along`
+constructs a table alongside every `Recorded` ledger. `Along.sound`
+proves both `Indexed` and `Agrees` for any such sequence of table steps.
+
+- The parameter loop in `check_function_body` pushes loans with no
+  parents into an empty table. `Loans.extend` models that sequence of
+  pushes. The kernel also calls `extend` inside `widen_exact` on an
+  existing loop entry. The proof of parameter entry uses no widening.
+- At the common `Op::Borrow` and `Op::SliceBorrow` push, the source
+  lookup finds the loan of the accessing holder. `recorded_put_fresh`
+  rules out overwriting an existing loan. The ledger's `borrowLoan`
+  already includes the pruning that `push` applies to `borrowInput`.
+- For whole locals only the equal holder is within the ended place.
+  `Loans.endLocal` removes it. `Loans.visitChild` visits just the
+  remaining loans with a live link to it, removes each, applies
+  `retire_parent` or `drop_parent` and pushes it again. The result
+  after pruning equals `endChild`, also for a vacant child.
+- At a reachable join `Agrees.merge` assumes both incoming sets of
+  loans are active. In this fragment `loan_active` returns true because
+  no holder has a variant projection. The absence pass removes nothing
+  and the right loop skips nothing. Each iteration reads the evolving
+  left table and pushes the joined loan. Distinct keys ensure that the
+  read still sees the original left value (`values_loop`). The result
+  agrees with both run directions, including loans on only one side.
+  The untaken side supplies a snapshot of its `Static` loans. Rebuilding
+  it with pushes could prune a covered link in a left-only loan that
+  the join leaves untouched. `Static` makes no promise about pruning.
+
+The model enumerates the map in ledger key order (`Agrees.enumerate`).
+It assumes ordinary maps and sets, completed operations and correct
+selection by the holder and parent indexes. It computes that selection
+by scanning the values. Maintenance of those indexes and the effect
+map, success of kernel unwraps, and the correspondence of checked bodies
+and control flow with these steps remain outside the proof.
 
 ## What is proved
 
@@ -836,8 +871,14 @@ The positives show the theorems are not vacuous.
   `replacement_clears` reuses the holder on root 1. The read on root 0
   no longer lists it. Skipping the initial removal leaves it listed
   despite storing the same new value.
+- `vacant_agreement` follows the direct borrow through a join with
+  the path that borrowed through `k`. Its vacant loan survives. Ending
+  `k` must rewrite the joined child. Removing `k` alone breaks agreement.
+- `static_snapshot` exhibits a left-only loan with a covered link.
+  The untaken map passes `Static`. The join preserves that loan, while
+  pushing it into a fresh table would change it.
 
-The runner also has Lean refute 55 weakened readings.
+The runner also has Lean refute 60 weakened readings.
 
 ## What the model does not cover
 
@@ -868,9 +909,8 @@ The runner also has Lean refute 55 weakened readings.
   kernel never reads one.
 - **Which two states meet.** `Recorded` joins a reached state with any
   state that is `Static`. The kernel joins the two ends of a branch; the
-  model does not say which pairs those are, that the state on the edge the
-  run did not take is `Static`, or that the kernel's loans after the join
-  are those of the run's ledger joined with it. No induction over the
+  model does not say which pairs those are or that the state on the edge
+  the run did not take is `Static`. No induction over the
   kernel's own steps shows `Static` of a kernel state without a run, and
   no check of it on the joins of a real program is built.
 - **A backedge inside `Recorded`.** `backedge_sound` speaks of one loan.

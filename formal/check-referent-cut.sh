@@ -28,7 +28,7 @@ trap 'exit 1' HUP INT TERM
 cd "$out"
 mkdir src deps
 modules='ReferentCut ReferentCutGhost ReferentCutSound ReferentCutLinks ReferentCutJoins
-    ReferentCutRecorded ReferentCutIndex ReferentCutControls'
+    ReferentCutRecorded ReferentCutIndex ReferentCutValues ReferentCutControls'
 for module in $modules; do cp "$here/$module.lean" src/; done
 
 # The kernel functions the model transcribes, as text. A
@@ -58,14 +58,14 @@ functions='is_prefix overlaps holds_reference overlaps_bound conflicts conflicts
     overlaps_sources copies_reference resolve_shared_borrow join_parents join_parent
     split_proven exclusive_bounds vacuous_parents normalize_sources same_set
     widen_exact loan_active finish_path resolve_place shared_reference
-    disjoint_partitions source_origins dedup_adjacent get_or_default remove_index'
+    disjoint_partitions source_origins dedup_adjacent get_or_default remove_index within'
 methods='live same_loan covers along push remove_place index_sources for_target
-    remove unindex_sources get'
+    remove unindex_sources get extend for_holder descendants'
 {
     for name in $functions; do function_text "$kernel" "$name"; done
     function_text "$scalar" path_overlaps
 } >modeled.vva
-[ "$(grep -c '^}' modeled.vva)" -eq 38 ] || refuse 'a modeled kernel function is missing'
+[ "$(grep -c '^}' modeled.vva)" -eq 39 ] || refuse 'a modeled kernel function is missing'
 # `overlaps` in the kernel calls the method of `Origin`, which is `Storage`:
 # the root comparison is there, and `path_overlaps` alone does not have it.
 # The method is taken inside `impl Storage`; `Term` has one of the same name.
@@ -100,11 +100,11 @@ facts_text() {
 for name in $bits; do
     facts_text "$name" || refuse "expected one Facts::$name"
 done >facts.vva
-# Four methods of Parent and seven of Loans. Pin both directions of
+# Four methods of Parent and ten of Loans. Pin both directions of
 # root maintenance and the value lookup used by the candidate scan.
 for name in $methods; do method_text "$kernel" "$name"; done >methods.vva
-[ "$(grep -c '^    }' methods.vva)" -eq 11 ] || refuse 'a modeled method is missing'
-[ "$(grep -c '^    fn ' methods.vva)" -eq 11 ] || refuse 'a modeled method is not alone'
+[ "$(grep -c '^    }' methods.vva)" -eq 14 ] || refuse 'a modeled method is missing'
+[ "$(grep -c '^    fn ' methods.vva)" -eq 14 ] || refuse 'a modeled method is not alone'
 for name in $methods; do
     [ "$(grep -c "^    fn $name(" "$kernel")" -eq 1 ] || refuse "more than one method named $name"
 done
@@ -116,8 +116,8 @@ done
 # with the test that sends only a stored copy past that step, the
 # candidates of `access` from the root index, the conflict test of `access`
 # against one loan, the loan a parameter holds at entry,
-# `Op::Borrow` with its two tests and the loan it records, and what `merge`
-# does with the loans of the other path. Four are the liveness the model
+# `Op::Borrow` with its two tests and the loan it records, and both passes of
+# `merge` over the incoming loans. Four are the liveness the model
 # keeps: no local is live or possibly live before the parameters are set,
 # a parameter is both at entry, `put` refuses a destination that is
 # possibly live and makes it both, and `forget` clears both and ends the
@@ -145,9 +145,11 @@ block_text() {
         'for holder in candidates {'
     block_text access 'for holder in candidates {' \
         '|| crossed_conflicts(loan, &parents, &resolved.crossed, write)'
-    block_text check_function_body 'root: Root::Parameter(i),' '});'
+    block_text check_function_body 'for (path, mutable) in reference_paths(types, function.locals[i].ty) {' \
+        'let input_regions = scoped::InputRegions::new('
     block_text check_function_body 'Op::Borrow {' '});'
-    block_text merge 'let mut active_a: BTreeSet<Place> = BTreeSet::new();' 'a.loans.push(joined);'
+    block_text merge 'let mut absent: Vec<Place> = Vec::new();' \
+        'a.absent_references.extend_from_slice(&b.absent_references);'
     block_text check_function_body 'let mut state = State {' \
         'maybe_live: Facts::new(function.locals.len()),'
     block_text check_function_body 'for i in 0..function.params {' 'state.maybe_live.set(i, true);'
@@ -162,11 +164,11 @@ block_text() {
     ' "$kernel"
 } >blocks.vva
 sha256sum -c >/dev/null <<'PIN' || refuse 'a modeled kernel function changed'
-f12c50158c6f7584544b0c84942473ab269808bc0186fe187b944e58a876822a  modeled.vva
+42e9f076670a7d206dd4829f4c7e6c29dff44afc8a28b161d8af9e1cdbd4c436  modeled.vva
 e2e2cd9809748043fbdc3e99496e190c32949c88aa54bb2e0b6f469401530699  storage.vva
-ee64f2415e87529e1fd5633be0864265f241a4ac57866b328ba003429177e99e  methods.vva
+d07643964a115ee8518563ed591fcbcad3b6840df8f7b9dab2d25c1c05468196  methods.vva
 3453bf17e96f24d2baf99febf0201c06eb2d2ee04589c9823c51d64dea147bfb  facts.vva
-c9d33df865e2ce297248756a2ab28cd52362ff87faed9ab63293e8340563bc95  blocks.vva
+0681229ec5512f210416214520c96f0a5cce7d561049f44ca678c8c6b4a54031  blocks.vva
 PIN
 # The other places the model relies on, each inside its function: the
 # sources of `access` and the roots it takes its candidates for, and that
@@ -242,7 +244,8 @@ done <named
     printf '%s %s\n' "$out/src/ReferentCutJoins.lean" ReferentCutLinks
     printf '%s %s\n' "$out/src/ReferentCutRecorded.lean" ReferentCutJoins
     printf '%s %s\n' "$out/src/ReferentCutIndex.lean" ReferentCutRecorded
-    printf '%s %s\n' "$out/src/ReferentCutControls.lean" ReferentCutIndex
+    printf '%s %s\n' "$out/src/ReferentCutValues.lean" ReferentCutIndex
+    printf '%s %s\n' "$out/src/ReferentCutControls.lean" ReferentCutValues
 } >manifest
 "$LEAN" -j1 -DwarningAsError=true --run "$here/ProofSourcePolicy.lean" "$out/manifest"
 for module in $modules; do
@@ -444,6 +447,29 @@ Vva.ReferentCut.Indexed.removePlace
 Vva.ReferentCut.Indexed.candidates
 Vva.ReferentCut.Indexed.admits
 Vva.ReferentCut.indexed_ledger_admits
+Vva.ReferentCut.lookup_iff
+Vva.ReferentCut.Agrees.lookup
+Vva.ReferentCut.values_remove_at
+Vva.ReferentCut.values_push
+Vva.ReferentCut.values_loop
+Vva.ReferentCut.Indexed.extend
+Vva.ReferentCut.agrees_entry
+Vva.ReferentCut.Agrees.borrow
+Vva.ReferentCut.Indexed.finish
+Vva.ReferentCut.outlive_loan
+Vva.ReferentCut.mem_finish_iff
+Vva.ReferentCut.Agrees.finish
+Vva.ReferentCut.Indexed.merge
+Vva.ReferentCut.merge_lookup
+Vva.ReferentCut.Agrees.merge
+Vva.ReferentCut.snapshot_agrees
+Vva.ReferentCut.snapshot_indexed
+Vva.ReferentCut.Agrees.enumerate
+Vva.ReferentCut.recorded_along
+Vva.ReferentCut.Along.sound
+Vva.ReferentCut.Along.admits
+Vva.ReferentCut.vacant_agreement
+Vva.ReferentCut.static_snapshot
 Vva.ReferentCut.unique_of_no_exclusive
 Vva.ReferentCut.lentMem_lent
 Vva.ReferentCut.selfMem_not_lent
@@ -535,7 +561,7 @@ Vva.ReferentCut.static_join_recorded
 Vva.ReferentCut.static_join_untouched
 Vva.ReferentCut.unstatic_join_countermodel
 NAMES
-[ "$(wc -l <audit.names)" -eq 274 ] || refuse 'expected 274 named results'
+[ "$(wc -l <audit.names)" -eq 297 ] || refuse 'expected 297 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -638,6 +664,13 @@ wrong MutableLeft '5 ∈ (retainedTable.remove 5).forTarget 0 true'
 wrong EmptyKept '(retainedTable.remove 5).targets 0 = some []'
 wrong ReplacementStale '5 ∈ (retainedTable.push nextLoan).candidates (wholeW.place readR) false'
 wrong OverwriteClears '5 ∉ staleTable.candidates (wholeW.place readR) false'
+# Replacing the join by a copy of the right loan loses a link. Skipping
+# the child leaves it live. Push prunes and extend visits both loans.
+wrong MergeCopiesRight 'vacantTable.values 5 = some (directX.loan true)'
+wrong EndSkipsChild 'endedTable.values 5 = some (earlierX.loan true)'
+wrong PushUnpruned '(Loans.empty.push loopCarrier).values 7 = some loopCarrier'
+wrong ExtendDropsLoan '(Loans.empty.extend [heldW.loan, heldE.loan]).values 0 = none'
+wrong StaticReplayed '(Loans.empty.extend loopSnapshot.loans).values 7 = some loopCarrier'
 wrong ArmDenotes 'den world nullMem 0 [Proj.field 0, Proj.deref true] = some outside'
 wrong UncutStatic 'Static [uncutS, heldW.loan] [12, 0]'
 wrong DanglingStatic 'Static [danglingS, heldW.loan] [12, 0]'
@@ -647,4 +680,4 @@ wrong SkipDropsArm 'skipLedger.vacant = []'
 wrong SkipLive '12 ∈ skipLedger.live'
 wrong SkipWriteRefused 'skipTLedger.loans.any (fun g => refuses g (wholeW.place [Proj.field 2]) true) = true'
 for module in $modules; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Referent cut passed: 58 kernel functions and 15 blocks bound, 274 results audited, 55 weakened readings refuted'
+echo 'Referent cut passed: 62 kernel functions and 15 blocks bound, 297 results audited, 60 weakened readings refuted'
