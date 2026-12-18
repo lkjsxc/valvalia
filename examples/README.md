@@ -72,6 +72,32 @@ The test compares the linked unit executable, whole native executable and
 whole interpreter against a hand-checked expected report, then verifies an
 observable core-only edit, its certificate, and rejection of widened authority.
 
+## Llama-2 inference
+
+[`llama`](llama/units.vva) runs llama2.c version-0 checkpoints and their
+`tokenizer.bin` with greedy decoding. It is written from the checkpoint format
+and the model math, in four units: `math` (binary32 kernels and pure-source
+exp, pow, sin and cos), `tokenizer` (byte-pair encoding with byte fallback),
+`transformer` (checkpoint parsing, KV cache, rotary grouped-query attention and
+SwiGLU) and `app`. The first three declare empty authority ceilings on every
+function. `app` alone holds Arguments, the model ReadDirectory, Clock, Stdout and
+Stderr, and prints the text to stdout and its load and decode timing to stderr.
+
+```sh
+export LLAMA_MODELS=/path/to/models   # stories260K.bin, tok512.bin, ...
+target/velvalia build examples/llama -o target/llama
+target/llama stories260K.bin tok512.bin 128 "Once upon a time"
+target/velvalia run examples/llama --engine interpreter -- stories260K.bin tok512.bin 8 "Once upon a time"
+bash tools/llama-test.sh target/velvalia
+```
+
+The focused test regenerates a small synthetic checkpoint and tokenizer
+([generator](llama/fixture/make.py)) and compares the unit executable, the whole
+native executable and the interpreter with upstream llama2.c output for three
+prompts. It also checks that a math-only edit rechecks one unit with a
+one-instance certificate, and that reading the environment inside `transformer`
+is refused. Weights from real checkpoints are not stored in the repository.
+
 ## HTTP documents
 
 `http.vva` serves files below a granted `Directory`. Its entry declares the six

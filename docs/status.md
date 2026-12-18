@@ -71,6 +71,8 @@ Extend the callable input proof to bounded type parameters and multiple inputs.
 
 ## Programs
 
+Llama-2 inference: [`examples/llama`](../examples/README.md#llama-2-inference) matches llama2.c token for token at temperature 0 on stories260K and stories15M (128 tokens) natively; three authority-free units, suite `llama`.
+
 History revisions: `examples/history/revision.vva` admits a revision to the guarded history only after its own tree passes `velvalia test --engine interpreter` under ForeignCommand ([section](../examples/README.md#history-revisions-and-the-candidate-gate), suite `history-revision`).
 
 Authenticated `components`/`app` document: native/whole-interpreter output
