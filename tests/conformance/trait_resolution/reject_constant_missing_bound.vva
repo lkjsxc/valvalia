@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+trait Alphabet { const BASE: u64; }
+struct Bin {}
+impl Alphabet for Bin { const BASE: u64 = 2; }
+fn base<A>() -> u64 { <A as Alphabet>::BASE }
+pub fn probe() -> u64 { base::<Bin>() }

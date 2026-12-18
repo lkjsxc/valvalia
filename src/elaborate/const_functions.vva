@@ -181,6 +181,48 @@ impl Compiler<'_> {
 }
 
 impl Builder<'_, '_> {
+    /// `<A as Trait>::NAME` with a type-parameter or Self receiver: a rigid
+    /// receiver reads the bound's declared value, and a concrete instance uses
+    /// its implementation's constant with the ordinary inert initializer.
+    pub(super) fn parameter_trait_constant(&mut self, path: &a::Path, span: a::Span)
+        -> Result<Option<(usize, usize)>> {
+        let Some(qualification) = path.qualification.clone() else { return Ok(None); };
+        if qualification.trait_ty.is_none() || path.declaration.is_some() { return Ok(None); }
+        let name = match path.name.rfind("::") { Some(at) => path.name[at + 2usize..].to_string(), None => path.name.clone() };
+        let receiver = self.compiler.resolve(qualification.receiver, &self.sub)?;
+        let sub = self.sub.clone();
+        let identity = self.compiler.qualified_trait(receiver, &qualification, &sub, span)?;
+        let owner = identity.declaration().unwrap();
+        let mut declared = None;
+        for member in &self.compiler.source.traits[owner].constants {
+            if member.name == name { declared = Some(member.ty); break; }
+        }
+        let Some(declared) = declared else { return Ok(None); };
+        let rigid = self.compiler.contracts.as_ref()
+            .is_some_and(|contracts| contracts.has_trait_assumption(receiver, &identity));
+        if rigid {
+            let mut environment = BTreeMap::new();
+            environment.insert("Self".to_string(), receiver);
+            let ty = self.compiler.resolve(declared, &environment)?;
+            let function = self.compiler.constant_contract(receiver, &identity, &name, ty, span);
+            let dst = self.temp(ty);
+            self.emit(ir::Op::Call { dst, function, args: Vec::new() }, span.line);
+            return Ok(Some((dst, ty)));
+        }
+        if !self.compiler.satisfies_identity(receiver, &identity) {
+            return Err(err(span, "E_TRAIT", "trait constant receiver lacks its declared trait bound"));
+        }
+        let witness = self.compiler.implementation_witness(receiver, &identity).ok_or_else(||
+            err(span, "E_TRAIT", "trait constant has no implementation witness"))?;
+        let mut selected = None;
+        for constant in &self.compiler.source.impls[witness.implementation].constants {
+            if self.compiler.source.constants[*constant].name == name { selected = Some(*constant); break; }
+        }
+        let selected = selected.ok_or_else(||
+            err(span, "E_TRAIT", "no exact implementation supplies this required trait constant"))?;
+        Ok(Some(self.associated_constant(selected)?))
+    }
+
     pub(super) fn associated_constant(&mut self, index: usize) -> Result<(usize, usize)> {
         let constant = self.compiler.source.constants[index].clone();
         let mut substitution = BTreeMap::new();

@@ -1,0 +1,10 @@
+// expect: value 259
+// witness: {}
+// Primitive implementors and a bounded parameter of a generic implementation.
+trait Alphabet { const BASE: u64; }
+impl Alphabet for u8 { const BASE: u64 = 256; }
+impl Alphabet for bool { const BASE: u64 = 2; }
+struct Wrap<T> { t: T }
+impl<T: Alphabet> Wrap<T> { fn base(&self) -> u64 { <T as Alphabet>::BASE + 1 } }
+fn base<A: Alphabet>() -> u64 { <A as Alphabet>::BASE }
+pub fn probe() -> u64 { base::<u8>() + Wrap { t: true }.base() + (Wrap { t: 0u8 }.t as u64) }

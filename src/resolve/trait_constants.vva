@@ -45,6 +45,13 @@ impl Resolver<'_> {
         Ok(None)
     }
 
+    fn parameter_receiver(&self, ty: TypeId) -> bool {
+        let node = &self.program.types[ty];
+        let Type::Path(path) = &node.kind else { return false; };
+        path.qualification.is_none() && path.declaration.is_none() && path.args.is_empty()
+            && path.bindings.is_empty() && !path.name.contains("::") && self.generic(node.span, &path.name)
+    }
+
     pub(super) fn index_trait_constants(&mut self) -> Result<()> {
         for (index, implementation) in self.program.impls.iter().enumerate() {
             let Some(trait_ty) = implementation.trait_ty else { continue; };
@@ -96,7 +103,10 @@ impl Resolver<'_> {
             return Err(Diagnostic::new(span, "E_TYPE", "associated constants take no generic arguments"));
         }
         let Some((receiver, _)) = self.constant_target(qualification.receiver)? else {
-            return Err(Diagnostic::new(span, "E_UNSUPPORTED", "trait constant selection requires a concrete primitive or nongeneric nominal receiver"));
+            // A type parameter or Self selects its implementation for each
+            // instance; elaboration proves the bound and finds the witness.
+            if self.parameter_receiver(qualification.receiver) { return Ok(()); }
+            return Err(Diagnostic::new(span, "E_UNSUPPORTED", "trait constant selection requires a concrete primitive, nongeneric nominal or type-parameter receiver"));
         };
         let Some(binding) = self.associated_constants.trait_members.get(&(receiver, trait_index, name)) else {
             return Err(Diagnostic::new(span, "E_TRAIT", "no exact implementation supplies this required trait constant"));

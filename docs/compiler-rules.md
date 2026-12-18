@@ -21,8 +21,9 @@ records project decisions.
 - Resolve nongeneric inherent constants and literal module constants used as array lengths in
  the producer and lower through ordinary IR. General compile-time evaluation needs its own
  design decision.
-- Select required trait constants by exact concrete source identity and lower to existing
- inert-value IR. Defaults, generic selection and complete cohort edits are separate decisions.
+- Select required trait constants by exact concrete source identity, or for a type-parameter
+ receiver by each instance's implementation witness, and lower to existing inert-value IR.
+ Defaults, type-relative selection and complete cohort edits are separate decisions.
 - Settle hoisted aliases before external fallback so globs preserve current provider members.
  Measure against the
  [selected-provider path controls](real-programs.md#ordinary-selected-provider-paths-in-refused-roots).

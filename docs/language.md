@@ -278,9 +278,14 @@ operation is added. The catalog exposes `Flag::EMPTY` and
 at the authored member token. Renaming these members refuses until a complete
 trait-member edit cohort is supported.
 
-Trait constant defaults, generic trait/implementation selection, type-relative
-trait selection, type-alias owners, type-level uses, constant patterns and calls that require
-compile-time evaluation remain source boundaries. Existing inherent member and
+Generic code reads a required constant through a type parameter or `Self` with
+the qualified form `<A as Alphabet>::BASE`. The definition checks the read against
+the declared bound, and each instance uses its implementation's constant through
+the same ordinary IR; a missing bound or implementation is `E_TRAIT`.
+[Cases](../tests/conformance/trait_resolution/).
+Trait constant defaults, constants in generic implementations, type-relative
+selection such as `A::BASE`, type-alias owners, type-level uses, constant patterns
+and calls that require compile-time evaluation remain source boundaries. Existing inherent member and
 generic method lookup keeps its own rules.
 
 Free functions and inherent methods may be declared `const fn`. Ordinary runtime

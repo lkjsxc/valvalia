@@ -1,0 +1,22 @@
+// expect: value 2100472
+// witness: {}
+// Real-program gap: generic code reads a required trait constant through a
+// type parameter. Two implementors give different values in one program.
+trait Alphabet { const BASE: u64; const NAME: usize; fn digits(&self) -> u64 { <Self as Alphabet>::BASE * 2 } }
+struct Bin {}
+struct Dec {}
+impl Alphabet for Bin { const BASE: u64 = 2; const NAME: usize = 3; }
+impl Alphabet for Dec { const BASE: u64 = 10; const NAME: usize = 7; }
+fn base<A: Alphabet>() -> u64 { <A as Alphabet>::BASE }
+fn width<A: Alphabet>(n: u64) -> u64 {
+    let b = <A as Alphabet>::BASE;
+    let mut w = 1;
+    let mut v = n;
+    while v >= b { v = v / b; w += 1; }
+    w
+}
+fn label<A: Alphabet>() -> usize { <A as Alphabet>::NAME }
+pub fn probe() -> u64 {
+    base::<Bin>() * 1000000 + base::<Dec>() * 10000 + width::<Bin>(8) * 100
+        + label::<Dec>() as u64 * 10 + Dec {}.digits() / 10
+}
