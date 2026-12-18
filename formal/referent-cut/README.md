@@ -62,19 +62,25 @@ kernel excuses an access, and a proof from those facts.
   `for_target` finds of it (`Loan.indexed`), and the candidates `access`
   takes for the roots of the place (`source_origins`, `Loan.candidate`).
 
-The runner pins the text of those 54 functions and of 15 blocks: five
+[`ReferentCutIndex.lean`](../ReferentCutIndex.lean) transcribes the two
+root maps and the map of loans by holder at c130e711. It follows the calls
+of `push` and `remove` inside `remove_place`, including `unindex_sources`
+and `remove_index`. The candidate scan reads the value through `Loans::get`.
+
+The runner pins the text of 58 functions and 15 blocks. Five are
 inside `walk_origin` (a step through a holder, the end of a path, the
 pending paths with the order the walk takes them in, what the walk
 returns, and the search for the holder a path steps through, down to the
-test that sends only a stored copy past the step), the candidates and the
-conflict test of `access`, in `check_function_body` the empty sets of live
+test that sends only a stored copy past the step). The rest cover the
+candidates and conflict test of `access`, in `check_function_body` the empty sets of live
 locals the state starts with, the loan a parameter holds at entry, its two
 bits and `Op::Borrow` with the two tests it runs, the loop of `merge` over
 the loans of the other path, the test and the two bits of `put`, what
 `forget` clears, and `impl PartialEq for Loan`. Eight of the functions are
 the methods of `Facts` that the liveness lines call, in `src/facts.vva`.
-It greps eight lines the model relies on, each inside its function, the
-comparison of two map values in `library/ordered_map.vva`, the map by
+It checks nine lines including the empty loan table at entry, each inside
+its function. It also checks the comparison of two map values in
+`library/ordered_map.vva`, the map by
 holder that `Loans` keeps and the two maps by root of its index, and the
 line that makes `Origin` a name of `Storage`. `get_or_default` and
 `dedup_adjacent` are pinned as the calls through which `index_sources` and
@@ -582,9 +588,34 @@ listed for the local root of a live link of the access. Both are local
 roots, which no source of the fragment has; they add candidates and take
 none away.
 
-What this does not say is that the index lists what the loans hold: that
-`push`, `remove` and `remove_place` keep the two maps in step with the
-loans over every step. The model has the loans and not the maps.
+### Keeping the root maps in step
+
+`Indexed` says that for every root and holder, each map lists the holder
+exactly when `values` has a loan there and `Loan.indexed` holds for that
+map. A map is modeled by its lookups. A set is a list read by membership.
+The two independent maps can process the sources separately.
+
+- `indexed_empty`, `Indexed.remove`, `Indexed.push` and `Indexed.removePlace`
+  establish the invariant from the empty table through any sequence of
+  these updates. Removal erases the holder for every footprint of the
+  stored loan. Repeated erasures agree, including when a shared source
+  and an exclusive retired footprint have the same root. Replacement
+  removes the old entries first, then indexes the loan `prune_covered`
+  leaves, the same loan that goes into `values`.
+- `Indexed.candidates` identifies membership in the union of the
+  `for_target` results with a stored loan satisfying `Loan.candidate`.
+  `Indexed.admits` applies `candidates_admit` to each value. If the
+  conflict test passes for every listed value it passes for every value.
+- `indexed_ledger_admits` transfers that conclusion to a ledger **assuming**
+  that `values` agrees by holder with its loans, including vacant ones.
+
+For `remove_place` the input supplies the selected holders, the children
+removed after each and the rewritten loans pushed for them. The proof
+allows arbitrary selections and rewrites. It needs no invariants of the
+holder, parent or effect maps. It assumes ordinary map and set operations
+and completed updates. It does not derive the selections, prove that
+lookups unwrapped by the kernel succeed, or connect a checked body and
+its control flow to this sequence of updates.
 
 ## What is proved
 
@@ -800,8 +831,13 @@ The positives show the theorems are not vacuous.
   place, and the retained footprint, the only footprint of `s` a read asks
   for. In the twin `s` ends before the read, and no loan refuses it. The
   candidate scan refuses where the scan of every loan does, in both.
+- `retained_reindexed` checks both maps after ending `k` and reinserting
+  `s`, then checks that removing the last holder drops both root entries.
+  `replacement_clears` reuses the holder on root 1. The read on root 0
+  no longer lists it. Skipping the initial removal leaves it listed
+  despite storing the same new value.
 
-The runner also has Lean refute 50 weakened readings.
+The runner also has Lean refute 55 weakened readings.
 
 ## What the model does not cover
 
@@ -880,10 +916,9 @@ The runner also has Lean refute 50 weakened readings.
   the other alternative that names its loan. The join theorems hold
   whatever the lists repeat. That no recorded loan and no place repeats a
   link is not proved; `same_set` at a backedge is where it would matter.
-- **The rest of `access`.** That the root index lists what the loans hold
-  after every step (`remove` and `unindex_sources` are not modeled); the
-  "uses reference storage frozen by" check and the view owner check, which
-  concern local roots; `loan_active`; `loan_use`.
+- **The rest of `access`.** The "uses reference storage frozen by" check
+  and the view owner check concern local roots. The model also leaves
+  `loan_active` and `loan_use` outside.
 - **The walk.** `walk_origin` is modeled for one step through one holder
   with exact sources: a path for each source, each ending in parameter
   storage. Chains of local holders, where a pending path steps through a

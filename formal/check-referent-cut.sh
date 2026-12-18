@@ -28,10 +28,10 @@ trap 'exit 1' HUP INT TERM
 cd "$out"
 mkdir src deps
 modules='ReferentCut ReferentCutGhost ReferentCutSound ReferentCutLinks ReferentCutJoins
-    ReferentCutRecorded ReferentCutControls'
+    ReferentCutRecorded ReferentCutIndex ReferentCutControls'
 for module in $modules; do cp "$here/$module.lean" src/; done
 
-# The kernel functions that formal/ReferentCut.lean transcribes, as text. A
+# The kernel functions the model transcribes, as text. A
 # change to one of them fails here: transcribe it again, or retire the proof.
 function_text() {
     awk -v name="$2" '
@@ -58,13 +58,14 @@ functions='is_prefix overlaps holds_reference overlaps_bound conflicts conflicts
     overlaps_sources copies_reference resolve_shared_borrow join_parents join_parent
     split_proven exclusive_bounds vacuous_parents normalize_sources same_set
     widen_exact loan_active finish_path resolve_place shared_reference
-    disjoint_partitions source_origins dedup_adjacent get_or_default'
-methods='live same_loan covers along push remove_place index_sources for_target'
+    disjoint_partitions source_origins dedup_adjacent get_or_default remove_index'
+methods='live same_loan covers along push remove_place index_sources for_target
+    remove unindex_sources get'
 {
     for name in $functions; do function_text "$kernel" "$name"; done
     function_text "$scalar" path_overlaps
 } >modeled.vva
-[ "$(grep -c '^}' modeled.vva)" -eq 37 ] || refuse 'a modeled kernel function is missing'
+[ "$(grep -c '^}' modeled.vva)" -eq 38 ] || refuse 'a modeled kernel function is missing'
 # `overlaps` in the kernel calls the method of `Origin`, which is `Storage`:
 # the root comparison is there, and `path_overlaps` alone does not have it.
 # The method is taken inside `impl Storage`; `Term` has one of the same name.
@@ -99,12 +100,11 @@ facts_text() {
 for name in $bits; do
     facts_text "$name" || refuse "expected one Facts::$name"
 done >facts.vva
-# The four `Parent` methods, `Loans::push` and `Loans::remove_place`, and the
-# root index: `Loans::index_sources`, which `push` calls for each footprint,
-# and `Loans::for_target`, which `access` reads.
+# Four methods of Parent and seven of Loans. Pin both directions of
+# root maintenance and the value lookup used by the candidate scan.
 for name in $methods; do method_text "$kernel" "$name"; done >methods.vva
-[ "$(grep -c '^    }' methods.vva)" -eq 8 ] || refuse 'a modeled method is missing'
-[ "$(grep -c '^    fn ' methods.vva)" -eq 8 ] || refuse 'a modeled method is not alone'
+[ "$(grep -c '^    }' methods.vva)" -eq 11 ] || refuse 'a modeled method is missing'
+[ "$(grep -c '^    fn ' methods.vva)" -eq 11 ] || refuse 'a modeled method is not alone'
 for name in $methods; do
     [ "$(grep -c "^    fn $name(" "$kernel")" -eq 1 ] || refuse "more than one method named $name"
 done
@@ -162,9 +162,9 @@ block_text() {
     ' "$kernel"
 } >blocks.vva
 sha256sum -c >/dev/null <<'PIN' || refuse 'a modeled kernel function changed'
-928d353c4fe60e8d04eb8141eb2cc7759e011edf19e9cf366f67d9a1ad3c9711  modeled.vva
+f12c50158c6f7584544b0c84942473ab269808bc0186fe187b944e58a876822a  modeled.vva
 e2e2cd9809748043fbdc3e99496e190c32949c88aa54bb2e0b6f469401530699  storage.vva
-ac12f38d4761ad2c67865f7558b4ace24066cb94f3d05d608ad56a5d1317065f  methods.vva
+ee64f2415e87529e1fd5633be0864265f241a4ac57866b328ba003429177e99e  methods.vva
 3453bf17e96f24d2baf99febf0201c06eb2d2ee04589c9823c51d64dea147bfb  facts.vva
 c9d33df865e2ce297248756a2ab28cd52362ff87faed9ab63293e8340563bc95  blocks.vva
 PIN
@@ -181,6 +181,7 @@ PIN
 bound() {
     "$1" "$kernel" "$2" | grep -Fq -- "$3" || refuse "$2 no longer has: $3"
 }
+bound function_text check_function_body 'loans: Loans::default(),'
 bound function_text access 'let resolved = resolve_place(state, types, function, place);'
 bound function_text access 'let targets = source_origins(&resolved.sources);'
 bound function_text remove_provenance 'state.loans.remove_place(place);'
@@ -214,12 +215,11 @@ awk '
 # of these lists: pinned whole above, bound in part (a block or a line),
 # named as outside the model, or a word of the text that a method of some
 # other type happens to share. A name on none of them fails here. Of the
-# methods of `Facts`, `new`, `get` and `set` are left off: the kernel and
-# `scalar.vva` have other methods of those names, which are not pinned.
+# methods of `Facts`, `new` and `set` are left off as other methods share
+# those names. Only Loans::get and Facts::get are pinned for `get`.
 whole="$functions path_overlaps $methods eq at resize combined intersection union"
 partly='access check_function_body merge put forget validate_merge walk_origin'
-outside='carried_provenance rebase_parents loan_use resolve_copied_reference resolve_origin
-    remove unindex_sources'
+outside='carried_provenance rebase_parents loan_use resolve_copied_reference resolve_origin'
 words='exact storage value'
 for module in $modules; do cat "src/$module.lean"; done | cat - "$here/referent-cut/README.md" |
     grep -o '`[^`]*`' | tr -d '`' | grep -E '^([A-Za-z]+::)?[a-z_][a-z0-9_]*$' |
@@ -241,7 +241,8 @@ done <named
     printf '%s %s\n' "$out/src/ReferentCutLinks.lean" ReferentCutSound
     printf '%s %s\n' "$out/src/ReferentCutJoins.lean" ReferentCutLinks
     printf '%s %s\n' "$out/src/ReferentCutRecorded.lean" ReferentCutJoins
-    printf '%s %s\n' "$out/src/ReferentCutControls.lean" ReferentCutRecorded
+    printf '%s %s\n' "$out/src/ReferentCutIndex.lean" ReferentCutRecorded
+    printf '%s %s\n' "$out/src/ReferentCutControls.lean" ReferentCutIndex
 } >manifest
 "$LEAN" -j1 -DwarningAsError=true --run "$here/ProofSourcePolicy.lean" "$out/manifest"
 for module in $modules; do
@@ -429,6 +430,20 @@ Vva.ReferentCut.crossed_root
 Vva.ReferentCut.root_filter
 Vva.ReferentCut.root_filter_candidate
 Vva.ReferentCut.candidates_admit
+Vva.ReferentCut.bucket_remove
+Vva.ReferentCut.bucket_editRoot
+Vva.ReferentCut.fold_membership
+Vva.ReferentCut.bucket_editSources
+Vva.ReferentCut.forTarget_edit
+Vva.ReferentCut.indexed_empty
+Vva.ReferentCut.Indexed.remove
+Vva.ReferentCut.values_remove
+Vva.ReferentCut.Indexed.push
+Vva.ReferentCut.indexed_fold
+Vva.ReferentCut.Indexed.removePlace
+Vva.ReferentCut.Indexed.candidates
+Vva.ReferentCut.Indexed.admits
+Vva.ReferentCut.indexed_ledger_admits
 Vva.ReferentCut.unique_of_no_exclusive
 Vva.ReferentCut.lentMem_lent
 Vva.ReferentCut.selfMem_not_lent
@@ -507,6 +522,8 @@ Vva.ReferentCut.retain_recorded
 Vva.ReferentCut.retained_crossed_refused
 Vva.ReferentCut.retained_root_filter
 Vva.ReferentCut.released_admitted
+Vva.ReferentCut.retained_reindexed
+Vva.ReferentCut.replacement_clears
 Vva.ReferentCut.nullMem_fields
 Vva.ReferentCut.nullMem_lent
 Vva.ReferentCut.arm_state
@@ -518,7 +535,7 @@ Vva.ReferentCut.static_join_recorded
 Vva.ReferentCut.static_join_untouched
 Vva.ReferentCut.unstatic_join_countermodel
 NAMES
-[ "$(wc -l <audit.names)" -eq 258 ] || refuse 'expected 258 named results'
+[ "$(wc -l <audit.names)" -eq 274 ] || refuse 'expected 274 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -614,6 +631,13 @@ wrong RetainedBySource 'refusesWithoutCrossed retainedS.loan (wholeW.place readR
 wrong RetainedUnindexed 'retainedS.loan.indexed 0 true = false'
 wrong CarrierIndexed 'retainedS.loan.carrierCandidate (wholeW.place readR) false = true'
 wrong ReleasedRefused 'releasedLedger.loans.any (fun g => refuses g (wholeW.place readR) false) = true'
+# An ended exclusive parent is reindexed at its own kind. Removal
+# clears both maps, and overwriting the value alone leaves a stale read.
+wrong RetiredMissing '5 ∉ retainedTable.candidates (wholeW.place readR) false'
+wrong MutableLeft '5 ∈ (retainedTable.remove 5).forTarget 0 true'
+wrong EmptyKept '(retainedTable.remove 5).targets 0 = some []'
+wrong ReplacementStale '5 ∈ (retainedTable.push nextLoan).candidates (wholeW.place readR) false'
+wrong OverwriteClears '5 ∉ staleTable.candidates (wholeW.place readR) false'
 wrong ArmDenotes 'den world nullMem 0 [Proj.field 0, Proj.deref true] = some outside'
 wrong UncutStatic 'Static [uncutS, heldW.loan] [12, 0]'
 wrong DanglingStatic 'Static [danglingS, heldW.loan] [12, 0]'
@@ -623,4 +647,4 @@ wrong SkipDropsArm 'skipLedger.vacant = []'
 wrong SkipLive '12 ∈ skipLedger.live'
 wrong SkipWriteRefused 'skipTLedger.loans.any (fun g => refuses g (wholeW.place [Proj.field 2]) true) = true'
 for module in $modules; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Referent cut passed: 54 kernel functions and 15 blocks bound, 258 results audited, 50 weakened readings refuted'
+echo 'Referent cut passed: 58 kernel functions and 15 blocks bound, 274 results audited, 55 weakened readings refuted'

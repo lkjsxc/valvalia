@@ -1,4 +1,4 @@
-import ReferentCutRecorded
+import ReferentCutIndex
 
 /-!
 # Controls for the cut of a stored shared reference
@@ -1906,6 +1906,36 @@ theorem released_admitted :
       (fun g => refuses g (wholeW.place readR) false) = true ∧
     (retainLedger.loans.filter (fun g => g.carrierCandidate (wholeW.place readR) false)).any
       (fun g => refuses g (wholeW.place readR) false) = false := by
+  decide
+
+/-! ## Root map updates -/
+
+/-- End `k` and reinsert its child `s` with the retired link. The shared
+    source and the exclusive footprint both use root 0. -/
+def retainedTable : Loans :=
+  ((Loans.empty.push heldE.loan).push heldSX.loan).removePlace [(1, [(5, retainedS.loan)])]
+
+theorem retained_reindexed :
+    retainedTable.values 5 = some retainedS.loan ∧
+    retainedTable.targets 0 = some [5] ∧ retainedTable.mutableTargets 0 = some [5] ∧
+    5 ∈ retainedTable.candidates (wholeW.place readR) false ∧
+    (retainedTable.remove 5).targets 0 = none ∧
+    (retainedTable.remove 5).mutableTargets 0 = none := by
+  decide
+
+/-- Reuse the holder for a loan on root 1 alone. Compare with inserting
+    the same value and sources without first removing the old loan. -/
+def nextLoan : Loan := ⟨5, [{ storageAll with root := 1 }], false, []⟩
+
+def staleTable : Loans := retainedTable.edit true 5 (pruneCovered nextLoan)
+
+theorem replacement_clears :
+    (retainedTable.push nextLoan).values 5 = staleTable.values 5 ∧
+    (retainedTable.push nextLoan).targets 1 = some [5] ∧
+    (retainedTable.push nextLoan).targets 0 = none ∧
+    (retainedTable.push nextLoan).mutableTargets 0 = none ∧
+    5 ∉ (retainedTable.push nextLoan).candidates (wholeW.place readR) false ∧
+    5 ∈ staleTable.candidates (wholeW.place readR) false := by
   decide
 
 /-! ## A join with a path this memory cannot run -/
