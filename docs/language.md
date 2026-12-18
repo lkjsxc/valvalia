@@ -2016,7 +2016,8 @@ reference implementations use the existing trait selection and loan checks.
 The grouped name/signature inventory is the stable Rust 1.97 primitive API;
 nightly and later additions are not reserved. Integer signedness and the u8
 ASCII members remain distinct. i128 and u128 use the same grouped inventory;
-f32 still has no admitted scalar type. Existing direct operations and the exact
+f32 members come from the checked source library listed under
+[single-precision floats](#single-precision-floats). Existing direct operations and the exact
 source CheckedArithmetic, SaturatingArithmetic and ByteAscii declarations provide
 implemented behavior; a same-spelled user trait cannot become one of those
 providers. No arithmetic body or checked-IR operation is added by lookup. These source providers also
@@ -2908,8 +2909,8 @@ with the first network-order segment in the most significant 16 bits. These
 operations are ordinary source arithmetic and add no capability or runtime hook.
 
 Pure methods outside the represented surface remain ordinary unsupported-method
-refusals, not capability claims. `f32` and Duration's f32 methods remain
-unrepresented. Duration `+`, `-` and `*` await the corresponding general source
+refusals, not capability claims. Duration's f32 methods are listed under
+[single-precision floats](#single-precision-floats). Duration `+`, `-` and `*` await the corresponding general source
 operator contracts. Its checked methods already express these operations
 without extending trusted semantics.
 
