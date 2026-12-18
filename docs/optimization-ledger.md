@@ -208,3 +208,24 @@ switches and observers; it was requalified against a control built on the
 same parent for ordered output in one- to three-source, IR, edited and
 mixed streams, cold, warm and without a store, and for the conformance and
 diagnostics suites.
+
+## Llama example kernels (2026-12-18)
+
+Workload: [`examples/llama`](../examples/README.md#llama-2-inference) on
+stories15M, greedy, prompt "Once upon a time", one process per run on an AMD
+Ryzen 9 9955HX. Oracle: byte-identical text from upstream llama2.c.
+A sampling profile of the one-row source put 83.3% of samples in
+`math::matmul`; 14.0% of self samples were emitted check instructions.
+
+| Approach | Measured result | Verdict |
+| --- | --- | --- |
+| Four rows share each `x[j]` load; each row keeps ascending summation | 128 tokens: decode 5.79 -> 3.09 s (-46.6%), text identical on stories260K and stories15M | Kept (`a5edda06`). |
+| Eight rows per pass | 128 tokens: decode 3.19 s against 3.09 s for four rows | Not kept. |
+
+With four rows, five interleaved 256-token runs gave median decode rates of
+34.0 tok/s for velvalia and 155.9, 171.5 and 167.7 tok/s for llama2.c built
+with gcc 13.3 `-O2`, `-O3` and `-O3 -march=native`
+(measured: `tools/llama-reproduce.sh` at `12c3a1a8`, load average 6.9).
+gcc's `-fopt-info-vec` reports the llama2.c matmul loop (run.c:224) vectorized
+at `-O3` and `-O3 -march=native` but not at `-O2`, and all three builds produce
+the same text. velvalia emits scalar code with per-element checks.
