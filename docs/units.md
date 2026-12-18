@@ -599,12 +599,10 @@ checks `revision` again and reuses `app`. Widening the `Component::lay_out`
 ceiling instead is refused in `revision` before `app` is visited, because
 `revise` allows no host operations. [Reproduction protocol](../bench/compiler-warm-check.protocol.md)
 
-On ordinary `check`, the body edits preserve the queried caller authority facts
-and each edit requires one fresh independent IR body
-check. Both edits still elaborate every frontend definition. The unchanged
-compiler does resume from its existing frontend checkpoint. This supports
-testing checkpoint reuse for a changed nongeneric method with the same
-receiver and checked call contracts. [Measurements](../bench/compiler-warm-check.md)
+On ordinary `check`, the compiler edit rebuilds one definition and the
+dyn-dependent document rebuilds all definitions. A new process checks every
+IR body in either case. The separate Counter probes cover called and unused
+plain and generic methods. [Measurements](../bench/compiler-warm-check.md)
 
 ## Native admission and memory
 

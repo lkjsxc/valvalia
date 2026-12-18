@@ -1,8 +1,63 @@
 # Warm re-check of one implementation body
 
+## Method definitions and concrete demand (2026-12-18)
+
+Both producers checked source `cb008151571a243857faa74ad9729a359aa068bf`
+on the same shared Linux x86-64 host with tmpfs stores. The baseline producer
+SHA-256 was `adf61dc7d9b6b36aed8c877649b13e113bf57e50fcc922b97e43fbb733d8aaaf`.
+The stored-seed fixed point at `0599ef62` was
+`29796189e51a20b13878e07762bed55abbffbef306469e1f57f36bfb5480700f`.
+The [protocol](compiler-warm-check.protocol.md) edits one method per root.
+For the baseline, use the script at `cb008151` with the driver path updated
+from `src/driver.vva` to `src/check/driver.vva` to retain its generic miss
+expectation.
+
+Each cell shows baseline → candidate for a warm body edit. These are single
+observations. The one-minute load average at the start of the four Counter
+edits ranged from 4.49 to 4.83 before and 7.74 to 9.13 after.
+
+| Root | Definitions fresh / reused | Functions rebuilt | IR bodies checked | Wall (s) |
+| --- | ---: | ---: | ---: | ---: |
+| plain | 1 / 2013 → 1 / 2013 | 1 → 1 | 2 → 2 | 0.73 → 0.98 |
+| plain-unused | 2014 / 0 → 1 / 2013 | 1 → 0 | 1 → 1 | 1.28 → 0.86 |
+| generic | 2014 / 0 → 1 / 2013 | 2 → 1 | 2 → 2 | 1.13 → 0.86 |
+| generic-unused | 2014 / 0 → 1 / 2013 | 1 → 0 | 1 → 1 | 1.14 → 0.83 |
+| document | 2037 / 0 → 2037 / 0 | 104 → 104 | 104 → 104 | 1.24 → 1.26 |
+| compiler | 1 / 8141 → 1 / 8141 | 1 → 1 | 29901 → 29901 | 51.85 → 52.45 |
+
+Both runs completed all 32 timed checks. Every warm body export matched
+the cold bytes. The compiler and document retained the same checked caller
+authority facts, and both engines observed the expected output for each
+variant. Invalid unused methods produced identical warm and cold `E_TYPE`
+diagnostics with the candidate.
+
+The [frontend](../src/elaborate/incremental.vva) verifies each edited
+method at its definition parameters and reconstructs every saved instance.
+The unused cases leave only the unchanged `probe`. The compiler edit still
+spends 45.61 s checking bodies. Each process independently checks the full
+IR inventory. The document uses dyn witnesses absent from the checkpoint.
+Its separate unit route checked `revision` and reused `app` in both runs
+(1.49 → 1.72 s).
+
+A stable checkpoint binds non-body bytes including signatures, impl and
+trait declarations, constants and attributes. It also binds included data,
+type spellings, scopes and arena positions. Macro expansions, opaque results,
+generic impl owners and changed const methods require full elaboration.
+Saved concrete applications must retain the same catalog and storage and
+call structure.
+
+An uninstantiated caller can still rely on a method's effects or returned
+origins. [Definition verification](../src/elaborate/generic_check.vva)
+records implementation targets of calls, bindings and cleanup before
+discarding its IR. Edits to these targets and newly observed targets force
+a miss. The [warm controls](../tools/warm-identity-test.sh) compare two
+generic specializations, same-width invalid unused edits, a changed constant
+and a generic authority caller with no emitted instance. Removing the target
+guard let a warm edit introduce a forbidden write that cold checking refused.
+
 ## Definition replay and unspecialized bodies (2026-12-13)
 
-The [current protocol](compiler-warm-check.protocol.md) checks source
+The earlier protocol checked source
 `bb4bc3ae29229780dcd5db43b3240e8bebadb6db` with stored-seed fixed point
 `67757fce99cf0d705756e1b6fcd08094b14f9160a2900b9b34d2b1dd585f1c87`.
 Each cell is one process on a shared Linux x86-64 host with source and stores
@@ -28,8 +83,8 @@ variants replace the only call with a field read.
 
 The unchanged warm checks reused all 2,013 definitions in each method
 case. After an edit only the called plain method replayed incrementally.
-The [frontend](../src/elaborate/incremental.vva) excludes generic methods
-and requires a saved instance for a changed plain method. Neither unused
+That frontend excluded generic methods
+and required a saved instance for a changed plain method. Neither unused
 method produced an instance. Each edit left the exported `probe` unchanged.
 An invalid addition in either unused method still failed at its definition
 with `E_TYPE` on warm and cold checks.

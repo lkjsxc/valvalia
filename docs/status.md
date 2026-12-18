@@ -49,9 +49,7 @@
 - Fixed arrays support consuming iteration. Cleanup refuses mixed whole and partial moves.
   [Drop and refusal controls](../tests/affine-arrays/README.md)
 - Private edits [reuse units](units.md#real-compiler-checker-partition).
-  [Warm replay](../bench/compiler-warm-check.md) reused 7,883/7,884 compiler
-  definitions and rechecked 29,228 IR bodies. Both uncalled method edits
-  rebuilt all 2,013 definitions and emitted only the unchanged probe.
+  [Warm replay](../bench/compiler-warm-check.md) rebuilt one definition for each called and unused Counter method edit and reused 8,141/8,142 compiler definitions.
 - `contracts-unchanged` accepts moved guards and atomically refuses graph edits or deletion.
   [Checked editing](structure.md#inspecting-function-specifications)
 - Checked cells preserve 112 objects and 7,352 item identities.
@@ -63,8 +61,7 @@
 
 ## Next
 
-Try a library-scale package with a separate Rust client. Measure whether
-an uncalled method edit can replay just its definition.
+Try a library-scale package with a separate Rust client.
 
 Extend the callable input proof to bounded type parameters and multiple inputs.
 [Declared regions and closures](language.md#declared-regions-and-closures)
