@@ -2,7 +2,7 @@
 # Reserve shard 1 for the four-worker conformance run at both limits.
 # Give the slower shard-8 suites another runner and run bounds on shard 8.
 shard-1 conformance
-shard-2 process-workers generate generated ir-mutation
+shard-2 process-workers generate generated ir-mutation loan-index-scan
 shard-3 closed-build macro-pattern-recovery closed-semantics closed-proof-attacks semantic-query type-outlives generated-source census-identity program-directory semantic-structure semantic-host qualified-paths return-impl-trait const-functions module-path structure-projection http lending-callables
 shard-4 macro-origins-native macro-origins-expression macro-origins-statement macro-origins-type-fragment-lexical trait-constants macro-statements object-graphs document-units
 shard-5 associated-query const-generics maybe-sized std-cow wide-scalars outlives-where borrowed-callable macro-providers provider-paths partial-check container-closure structure-require source-units store semantic-cases
