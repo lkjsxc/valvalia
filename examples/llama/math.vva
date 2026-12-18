@@ -185,11 +185,38 @@ pub fn softmax(x: &mut [f32]) {
 
 /// out[i] = sum_j w[i * n + j] * x[j] for a row-major (out.len(), n) matrix;
 /// a short w traps at the first row beyond its end.
+///
+/// Four rows share each load of x[j]. Every row still accumulates in
+/// ascending j, so results match the one-row loop bit for bit.
 #[authority()]
 pub fn matmul(out: &mut [f32], x: &[f32], w: &[f32]) {
     let n = x.len();
     let d = out.len();
     let mut i = 0usize;
+    while i + 4 <= d {
+        let r0 = &w[i * n..i * n + n];
+        let r1 = &w[i * n + n..i * n + 2 * n];
+        let r2 = &w[i * n + 2 * n..i * n + 3 * n];
+        let r3 = &w[i * n + 3 * n..i * n + 4 * n];
+        let mut v0 = 0.0f32;
+        let mut v1 = 0.0f32;
+        let mut v2 = 0.0f32;
+        let mut v3 = 0.0f32;
+        let mut j = 0usize;
+        while j < n {
+            let xj = x[j];
+            v0 = v0 + r0[j] * xj;
+            v1 = v1 + r1[j] * xj;
+            v2 = v2 + r2[j] * xj;
+            v3 = v3 + r3[j] * xj;
+            j += 1;
+        }
+        out[i] = v0;
+        out[i + 1] = v1;
+        out[i + 2] = v2;
+        out[i + 3] = v3;
+        i += 4;
+    }
     while i < d {
         let row = &w[i * n..i * n + n];
         let mut value = 0.0f32;
