@@ -97,6 +97,10 @@ native executable and the interpreter with upstream llama2.c output for three
 prompts. It also checks that a math-only edit rechecks one unit with a
 one-instance certificate, and that reading the environment inside `transformer`
 is refused. Weights from real checkpoints are not stored in the repository.
+[`tools/llama-reproduce.sh WORK [--interpreter]`](../tools/llama-reproduce.sh)
+downloads stories260K and stories15M, checks their SHA-256, builds upstream
+llama2.c at a pinned commit with `-O2`, `-O3` and `-O3 -march=native`, compares
+128 greedy tokens and reports the median decode rate of five runs.
 
 ## HTTP documents
 
