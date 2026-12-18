@@ -927,6 +927,23 @@ conservative operation names and positional entry or child grants before
 and after. A callable, dyn slot or cleanup ceiling bounds operations.
 It says nothing about arguments such as which bytes get written.
 
+The header counts only rows the human form shows. An `operations` row
+lists added and removed authority call sites per changed instance: each
+call to an authority intrinsic, or to a function whose summary holds one,
+names the callee and quotes immutable text arguments (`_` for any other
+argument). A new open of a different path therefore shows even when the
+authority row is unchanged. Sites are a review aid: a path built at run
+time shows as `_`, and the authority row stays the bound.
+
+The `Rows` line counts direct and layout-ripple rows and the rows folded
+out of the human form: changed test functions, `std::` instances and
+added or removed types. Authority, ceiling, contract and unit-interface
+rows never fold. An instance row tagged `edit=layout-ripple` changed but
+has an equal projection when types are compared by nominal identity, so
+only a changed type reached it. JSON keeps every fact and adds `origin`
+(`local`, `test` or `std`) and `edit` (`direct` or `layout-ripple`) per
+instance change, plus `operation_sites`.
+
 Each candidate instance belongs to one class, in this order.
 
 - **Affected** includes added and changed instances, users of changed

@@ -38,7 +38,8 @@ jq -e '([.changes[] | select(.kind=="instance") | .identity] == ["ir:accepts"]) 
     { echo 'missing reverse reachability from accepts to header and probe' >&2; exit 1; }
 note --format note --limit 2 > "$work/short"
 grep -q 'candidate=4 affected=3 unaffected=1 unknown=0 .*omitted-affected=2' "$work/short"
-[[ $(wc -l < "$work/short") == 7 ]]
+grep -q '^Rows  direct=1 layout-ripple=0 ' "$work/short"
+[[ $(wc -l < "$work/short") == 8 ]]
 note --format note-json --limit 0 | jq -e '.impact.affected.omitted==3 and .impact.unaffected.omitted==1
     and .changes==[] and .impact.affected.instances==[]' >/dev/null
 
@@ -112,4 +113,34 @@ check_note
 jq -e '.counts.modified==0 and .counts.by_kind.destructor==0 and
     (.impact.affected.instances|sort)==["ir:main","ir:switch"] and
     (.impact.unaffected.instances|index("ir:keep")!=null)' "$work/note.json" >/dev/null
-echo 'ok change note expected=7 completed=7 results=7 complete'
+# A new open of a different path keeps the same authority kind, so only the
+# itemized call site shows it. The note must name the immutable path argument.
+cat >"$work/old.vva" <<'SOURCE'
+fn load(docs: &mut ReadDirectory) -> usize {
+    match docs.open("a.txt") { Ok(mut f) => match f.read_to_end() { Ok(b) => b.len(), Err(_) => 0usize }, Err(_) => 0usize }
+}
+pub fn main(mut docs: ReadDirectory) -> usize { load(&mut docs) }
+SOURCE
+sed 's/Err(_) => 0usize }$/Err(_) => match docs.open("b.txt") { Ok(mut g) => match g.read_to_end() { Ok(b) => b.len(), Err(_) => 0usize }, Err(_) => 0usize } }/' \
+    "$work/old.vva" > "$work/new.vva"
+check_note
+jq -e '.operation_sites==[{"identity":"ir:load","origin":"local","removed":[],
+    "added":["std::read_io::__velvalia_read_open(_, \"b.txt\")"]}] and
+    all(.changes[]; .kind!="authority")' "$work/note.json" >/dev/null
+note --format note | grep -q '^operations "load" added=\["std::read_io::__velvalia_read_open(_, \\"b.txt\\")"\]$'
+
+# A trailing field changes the layout of R. make is edited; get and probe are
+# not, and their instance rows must say they changed only through the layout.
+cat >"$work/old.vva" <<'SOURCE'
+pub struct R { pub a: usize }
+fn make(a: usize) -> R { R { a } }
+fn get(r: &R) -> usize { r.a }
+pub fn probe() -> usize { get(&make(1usize)) }
+SOURCE
+sed 's/pub struct R { pub a: usize }/pub struct R { pub a: usize, pub b: usize }/; s/R { a }/R { a, b: 0usize }/' \
+    "$work/old.vva" > "$work/new.vva"
+check_note
+jq -e '[.changes[]|select(.kind=="instance")|{identity,edit}]==[{"identity":"ir:get","edit":"layout-ripple"},
+    {"identity":"ir:make","edit":"direct"},{"identity":"ir:probe","edit":"layout-ripple"}]' "$work/note.json" >/dev/null
+note --format note | grep -q '^Rows  direct=[0-9]* layout-ripple=2 '
+echo 'ok change note expected=9 completed=9 results=9 complete'

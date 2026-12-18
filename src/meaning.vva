@@ -389,6 +389,110 @@ pub(crate) mod verified {
         for value in values { if !out.is_empty() { out.push(','); } out.push_str(value); }
         out
     }
+    /// Review-only detail for change notes. Sites name each call in a body
+    /// whose callee reaches a host operation, with immutable text arguments
+    /// spelled out, so a new path on an already-held operation is visible.
+    pub struct NoteDetail {
+        pub sites: BTreeMap<String, (Vec<String>, Vec<String>)>,
+        pub ripples: BTreeSet<String>,
+        pub tests: BTreeSet<String>,
+    }
+    fn operation_site(texts: &BTreeMap<usize, String>, name: &str, args: &[usize]) -> String {
+        let mut site = name.to_string();
+        site.push('(');
+        for (at, arg) in args.iter().enumerate() {
+            if at != 0usize { site.push_str(", "); }
+            match texts.get(arg) {
+                Some(text) => site.push_str(text),
+                None => site.push('_'),
+            }
+        }
+        site.push(')');
+        site
+    }
+    fn operation_sites(checked: &crate::check::CheckedProgram, ids: &[String], display: &[String]) -> BTreeMap<String, BTreeSet<String>> {
+        let program = checked.program();
+        let summaries = crate::check::authority_summaries(checked);
+        let mut out = BTreeMap::new();
+        for index in 0usize..program.functions.len() {
+            let function = &program.functions[index];
+            let mut texts: BTreeMap<usize, String> = BTreeMap::new();
+            for instruction in &function.body {
+                if let ir::Op::Text { dst, bytes } = &instruction.op {
+                    if !function.locals[*dst].mutable {
+                        let text = match String::from_utf8(bytes.clone()) {
+                            Ok(text) => semantic::quote(&text),
+                            Err(_) => "<bytes>".to_string(),
+                        };
+                        texts.insert(*dst, text);
+                    }
+                }
+            }
+            let mut sites: BTreeSet<String> = BTreeSet::new();
+            for instruction in &function.body {
+                match &instruction.op {
+                    ir::Op::Call { function: callee, args, .. } => {
+                        let mut authority = false;
+                        for operation in &summaries[*callee] {
+                            if ir::authority_operation(operation.as_str()) { authority = true; }
+                        }
+                        if authority {
+                            sites.insert(operation_site(&texts, &display[*callee], args));
+                        }
+                    }
+                    ir::Op::Intrinsic { name, args, .. } => {
+                        if ir::authority_operation(name.as_str()) {
+                            sites.insert(operation_site(&texts, name.as_str(), args));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            out.insert(ids[index].clone(), sites);
+        }
+        out
+    }
+    fn note_detail(old: &crate::check::CheckedProgram, old_ids: &[String], old_display: &[String], old_types: &[String],
+        new: &crate::check::CheckedProgram, new_ids: &[String], new_display: &[String], new_types: &[String], facts: &[Fact]) -> NoteDetail {
+        let before = operation_sites(old, old_ids, old_display);
+        let after = operation_sites(new, new_ids, new_display);
+        let empty: BTreeSet<String> = BTreeSet::new();
+        let mut names: BTreeSet<String> = BTreeSet::new();
+        for (name, _) in &before { names.insert(name.clone()); }
+        for (name, _) in &after { names.insert(name.clone()); }
+        let mut sites = BTreeMap::new();
+        for name in names {
+            let old_sites = before.get(&name).unwrap_or(&empty);
+            let new_sites = after.get(&name).unwrap_or(&empty);
+            if old_sites == new_sites { continue; }
+            let mut removed = Vec::new();
+            let mut added = Vec::new();
+            for site in old_sites { if !new_sites.contains(site) { removed.push(site.clone()); } }
+            for site in new_sites { if !old_sites.contains(site) { added.push(site.clone()); } }
+            sites.insert(name, (removed, added));
+        }
+        // A modified instance whose body is identical when types are named
+        // rather than laid out changed only through the layout of a type.
+        let mut old_nominal = BTreeMap::new();
+        let mut new_nominal = BTreeMap::new();
+        let mut tests = BTreeSet::new();
+        for index in 0usize..old.program().functions.len() {
+            old_nominal.insert(old_ids[index].clone(), instance(old.program(), old_ids, old_types, index));
+            if old.program().functions[index].test { tests.insert(old_ids[index].clone()); }
+        }
+        for index in 0usize..new.program().functions.len() {
+            new_nominal.insert(new_ids[index].clone(), instance(new.program(), new_ids, new_types, index));
+            if new.program().functions[index].test { tests.insert(new_ids[index].clone()); }
+        }
+        let mut ripples = BTreeSet::new();
+        for fact in facts {
+            if fact.kind == "instance" && fact.before != "absent" && fact.after != "absent"
+                && old_nominal.get(&fact.identity) == new_nominal.get(&fact.identity) {
+                ripples.insert(fact.identity.clone());
+            }
+        }
+        NoteDetail { sites, ripples, tests }
+    }
     pub fn authority_sets(checked: &crate::check::CheckedProgram, catalog: &semantic::Catalog) -> BTreeMap<String, BTreeSet<String>> {
         let summaries = crate::check::authority_summaries(checked);
         let mut result = BTreeMap::new();
@@ -660,6 +764,7 @@ pub(crate) mod verified {
         pub removed: usize,
         pub correspondence: String,
         pub display: BTreeMap<String, String>,
+        pub detail: Option<NoteDetail>,
     }
     pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::CheckedProgram,
         old_units: &BTreeMap<String, crate::check::units::ReviewIdentity>, new_units: &BTreeMap<String, crate::check::units::ReviewIdentity>,
@@ -716,8 +821,9 @@ pub(crate) mod verified {
             Some(super::impact::partition(old.program(), &old_ids, &old_names.types,
                 new.program(), &new_ids, &new_names.types, &facts))
         } else { None };
+        let detail = if note { Some(note_detail(old, &old_ids, &old_names.display, &old_names.types, new, &new_ids, &new_names.display, &new_names.types, &facts)) } else { None };
         Ok((Certificate { refused, witnesses, facts, parent, candidate, identical: parent - modified - removed,
-            modified, added, removed, correspondence, display }, impact))
+            modified, added, removed, correspondence, display, detail }, impact))
     }
     // Unit evidence is review-only and must have been admitted/authenticated by
     // the unit driver. Imported placeholder bodies are never compared as local
@@ -758,7 +864,7 @@ pub(crate) mod verified {
         let witnesses = crate::check::refactor_equivalence::Witnesses { functions: BTreeMap::new(), helpers: BTreeSet::new() };
         let refused = if policy { refusals(&facts, &before, &after, refactor, &witnesses) } else { String::new() };
         Ok(Certificate { refused, witnesses, facts, parent, candidate, identical: parent - modified - removed,
-            modified, added, removed, correspondence: "checked-canonical-instance".to_string(), display })
+            modified, added, removed, correspondence: "checked-canonical-instance".to_string(), display, detail: None })
     }
     fn unit_facts(input: Option<(&ir::Program, &[bool], &[Vec<String>], &super::certificate_names::Names)>, renamed: &[String], policy: bool,
         display: &mut BTreeMap<String, String>) -> Result<CertificateFacts, String> {
@@ -863,11 +969,19 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
         }
     }
     let mut rows = 0usize;
+    // The human note folds test, std-instance and added/removed type rows into
+    // counts and keeps layout ripples apart from direct edits. JSON keeps all.
+    let ripple_group = kinds.len();
+    groups.push(Vec::new());
+    let mut folded_test = 0usize;
+    let mut folded_std = 0usize;
+    let mut folded_types = 0usize;
     for (index, fact) in report.facts.iter().enumerate() {
         // A presence row represents the whole function, not six repetitions
         // of the same addition/removal. JSON and policy keep every fact.
         let kind = kinds.iter().position(|kind| kind.as_str() == fact.kind.as_str()).unwrap();
-        counts[kind] += 1usize;
+        // The note header counts only the facts it would show.
+        if format != "note" { counts[kind] += 1usize; }
         if fact.kind != "instance" && presence.contains(&fact.identity) {
             if !note { continue; }
             let value = if fact.before == "absent" { &fact.after } else { &fact.before };
@@ -877,8 +991,21 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
                 continue;
             }
         }
+        if format == "note" {
+            counts[kind] += 1usize;
+            match fold_class(&report, fact) {
+                Some("test") => { folded_test += 1usize; continue; }
+                Some("std") => { folded_std += 1usize; continue; }
+                Some(_) => { folded_types += 1usize; continue; }
+                None => {}
+            }
+        }
         rows += 1usize;
-        groups[kind].push(index);
+        if format == "note" && fact.kind == "instance" && report.detail.as_ref().unwrap().ripples.contains(&fact.identity) {
+            groups[ripple_group].push(index);
+        } else {
+            groups[kind].push(index);
+        }
     }
     let units = if units_selected { "checked-or-authenticated-current-producer" } else { "not-selected" };
     // Round-robin by category, so a large instance population cannot hide every
@@ -886,9 +1013,18 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
     let mut selected = Vec::new();
     let mut at = 0usize;
     let mut row_limit = limit;
+    let mut local_affected: Vec<String> = Vec::new();
+    let mut affected_test = 0usize;
+    let mut affected_std = 0usize;
     if format == "note" {
-        let affected = impact.as_ref().unwrap().affected.len();
-        row_limit -= affected.min(limit / 2usize);
+        for id in &impact.as_ref().unwrap().affected {
+            match origin(&report, id) {
+                "test" => { affected_test += 1usize; }
+                "std" => { affected_std += 1usize; }
+                _ => { local_affected.push(id.clone()); }
+            }
+        }
+        row_limit -= local_affected.len().min(limit / 2usize);
     }
     while selected.len() < row_limit && selected.len() < rows {
         for group in &groups {
@@ -920,6 +1056,13 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
             out.push_str(&format!("{{\"identity\":{},\"kind\":{},\"level\":{},\"before\":{},\"after\":{}",
                 semantic::quote(&fact.identity), semantic::quote(&fact.kind), semantic::quote(level),
                 semantic::quote(&fact.before), semantic::quote(&fact.after)));
+            if let Some(detail) = &report.detail {
+                out.push_str(&format!(",\"origin\":{}", semantic::quote(origin(&report, &fact.identity))));
+                if fact.kind == "instance" && fact.before != "absent" && fact.after != "absent" {
+                    let edit = if detail.ripples.contains(&fact.identity) { "layout-ripple" } else { "direct" };
+                    out.push_str(&format!(",\"edit\":{}", semantic::quote(edit)));
+                }
+            }
             if fact.kind == "unit-interface" {
                 let (removed, added) = binding_changes(&fact.identity, old_units, new_units);
                 if !removed.is_empty() || !added.is_empty() {
@@ -929,6 +1072,16 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
             out.push('}');
         }
         out.push_str("],\"all_other_instances_identical\":true");
+        if let Some(detail) = &report.detail {
+            out.push_str(",\"operation_sites\":[");
+            let mut first = true;
+            for (identity, (removed, added)) in &detail.sites {
+                if !first { out.push(','); } first = false;
+                out.push_str(&format!("{{\"identity\":{},\"origin\":{},\"removed\":{},\"added\":{}}}",
+                    semantic::quote(identity), semantic::quote(origin(&report, identity)), binding_list(removed), binding_list(added)));
+            }
+            out.push(']');
+        }
         if let Some(partition) = &impact {
             out.push_str(",\"impact\":{\"scope\":\"checked-ir reachability in either revision\"");
             impact_list(&mut out, "affected", &partition.affected, limit);
@@ -948,14 +1101,26 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
         out.push_str("}\n");
     } else {
         if let Some(partition) = &impact {
-            let shown = partition.affected.len().min(limit - selected.len());
-            out.push_str(&format!("Operations  authority={} ceilings={}\nPromises  requires={} ensures={} signatures={}\nDefinitions  modified={} added={} removed={} layouts={} types={} destructors={}\n",
-                counts[1], counts[2], counts[3], counts[4], counts[5], report.modified, report.added,
+            let detail = report.detail.as_ref().unwrap();
+            let shown = local_affected.len().min(limit - selected.len());
+            out.push_str(&format!("Operations  authority={} ceilings={} call-sites={}\nPromises  requires={} ensures={} signatures={}\nDefinitions  modified={} added={} removed={} layouts={} types={} destructors={}\n",
+                counts[1], counts[2], detail.sites.len(), counts[3], counts[4], counts[5], report.modified, report.added,
                 report.removed, counts[7], counts[8], counts[9]));
-            out.push_str(&format!("Checked reachability  candidate={} affected={} unaffected={} unknown={} omitted-changes={omitted} omitted-affected={}\n",
+            out.push_str(&format!("Rows  direct={} layout-ripple={} folded-test={folded_test} folded-std={folded_std} folded-types={folded_types} (note-json lists every fact)\n",
+                rows - groups[ripple_group].len(), groups[ripple_group].len()));
+            for (identity, (removed, added)) in &detail.sites {
+                let name = report.display.get(identity).map_or(identity.as_str(), |value| value.as_str());
+                out.push_str(&format!("operations {}", semantic::quote(name)));
+                let class = origin(&report, identity);
+                if class != "local" { out.push_str(&format!(" origin={class}")); }
+                if !added.is_empty() { out.push_str(&format!(" added={}", binding_list(added))); }
+                if !removed.is_empty() { out.push_str(&format!(" removed={}", binding_list(removed))); }
+                out.push('\n');
+            }
+            out.push_str(&format!("Checked reachability  candidate={} affected={} unaffected={} unknown={} omitted-changes={omitted} omitted-affected={} folded-affected-test={affected_test} folded-affected-std={affected_std}\n",
                 report.candidate, partition.affected.len(), partition.unaffected.len(), partition.unknown.len(),
-                partition.affected.len() - shown));
-            for id in &partition.affected[..shown] {
+                local_affected.len() - shown));
+            for id in &local_affected[..shown] {
                 out.push_str(&format!("affected {}\n", semantic::quote(report.display.get(id).unwrap())));
             }
         } else {
@@ -979,6 +1144,13 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
             if before != "present" || after != "present" {
                 out.push_str(&format!(" before={} after={}", semantic::quote(before), semantic::quote(after)));
             }
+            if format == "note" {
+                let class = origin(&report, &fact.identity);
+                if class != "local" { out.push_str(&format!(" origin={class}")); }
+                if fact.kind == "instance" && report.detail.as_ref().unwrap().ripples.contains(&fact.identity) {
+                    out.push_str(" edit=layout-ripple");
+                }
+            }
             if fact.kind == "unit-interface" {
                 let (removed, added) = binding_changes(&fact.identity, old_units, new_units);
                 if !removed.is_empty() || !added.is_empty() {
@@ -996,6 +1168,26 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
     Ok((out, report.refused))
 }
 
+/// Review origin of a changed fact in a note: a test function, a standard
+/// library instance, or local code.
+fn origin(report: &verified::Certificate, identity: &String) -> &'static str {
+    if let Some(detail) = &report.detail {
+        if detail.tests.contains(identity) { return "test"; }
+    }
+    let name = report.display.get(identity).map_or(identity.as_str(), |value| value.as_str());
+    if name.starts_with("std::") { "std" } else { "local" }
+}
+/// Authority and contract facts are never folded.
+fn fold_class(report: &verified::Certificate, fact: &verified::Fact) -> Option<&'static str> {
+    if matches!(fact.kind.as_str(), "authority" | "ceiling" | "requires" | "ensures" | "unit-interface") { return None; }
+    if matches!(fact.kind.as_str(), "layout" | "type-identity") {
+        return if fact.before == "absent" || fact.after == "absent" { Some("type") } else { None };
+    }
+    match origin(report, &fact.identity) {
+        "local" => None,
+        class => Some(class),
+    }
+}
 pub(crate) fn review_summary(counts: &[usize], modified: usize, added: usize, removed: usize, omitted: usize) -> String {
     let mut out = if modified == 0usize { "No changed functions".to_string() }
         else { format!("{modified} changed functions") };
