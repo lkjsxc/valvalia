@@ -2197,7 +2197,7 @@ impl ImplementationIndex {
             let provided = declaration.methods.iter().any(|method| {
                 let function = &source.functions[*method];
                 function.name == name && function.body.is_some()
-                    && function.params.first().is_none_or(|parameter| parameter.name != "self")
+                    && function.params.first().is_some_and(|parameter| parameter.name == "self") == receiver
             });
             if !provided { continue; }
             for candidate in self.trait_candidates_by_head(owner, head) {
@@ -3126,7 +3126,9 @@ fn symbolic_bound(
             "$std::marker::PhantomData" if children.len() == 1usize => {
                 if name == "Send" || name == "Sync" { pending.push((children[0], bound)); }
             }
-            "String" => {
+            // The library String's canonical identity, never a same-spelled
+            // user nominal: structurally it has every marker except Copy.
+            "$std::string::String" => {
                 if name == "Copy" {
                     return false;
                 }

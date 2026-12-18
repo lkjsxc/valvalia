@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+// A user nominal spelled String has no comparison implementation.
+struct String { v: u8 }
+trait LabelSource { type Label: Ord; }
+struct S {}
+impl LabelSource for S { type Label = String; }
+pub fn probe() -> u64 { let s = String { v: 1 }; s.v as u64 }

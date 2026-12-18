@@ -1,0 +1,9 @@
+// expect: value 1
+// witness: {}
+// Real-program gap: the library String establishes declared comparison bounds.
+trait LabelSource { type Label: Ord; fn label(&self) -> Self::Label; }
+trait EqSource { type Label: PartialEq; }
+struct S {}
+impl LabelSource for S { type Label = String; fn label(&self) -> String { String::from("a") } }
+impl EqSource for S { type Label = String; }
+pub fn probe() -> u64 { let s = S {}; if s.label() < String::from("b") { 1 } else { 0 } }
