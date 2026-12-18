@@ -331,6 +331,11 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
                 }
             }
         }
+        self.attach(key, value, parent, left);
+        Option::None
+    }
+    // Node indices stay fixed through rebalancing rotations.
+    fn attach(&mut self, key: IR, value: V, parent: usize, left: bool) -> usize {
         let index = self.allocate(key, value, parent);
         if parent == 0 {
             self.root = index;
@@ -341,7 +346,67 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
         }
         self.count = self.count + 1usize;
         self.balance(parent);
-        Option::None
+        index
+    }
+    // The caller has established that the key is absent.
+    fn insert_absent(&mut self, key: IR, value: V) -> usize {
+        let mut parent = 0usize;
+        let mut index = self.root;
+        let mut left = false;
+        while index != 0 {
+            parent = index;
+            left = self.compare_key(index, &key) < 0;
+            index = if left { self.nodes[index].left } else { self.nodes[index].right };
+        }
+        self.attach(key, value, parent, left)
+    }
+    /// The entry borrows the map exclusively until it is used or dropped.
+    pub fn entry<'a>(&'a mut self, key: IR) -> Entry<'a, IR, V> {
+        let index = self.find_node(&key);
+        if index == 0 { Entry::Vacant(VacantEntry { map: self, key }) }
+        else { Entry::Occupied(OccupiedEntry { map: self, index }) }
+    }
+    // The first node whose key satisfies a lower bound, or 0. An inclusive
+    // reading accepts equal keys for Included and rejects them for Excluded;
+    // the end of a range reads its bound the other way round.
+    fn lower_node(&self, bound: crate::range::Bound<&IR>, inclusive_equal: bool) -> usize {
+        let (limit, accept_equal) = match bound {
+            crate::range::Bound::Included(limit) => (limit, inclusive_equal),
+            crate::range::Bound::Excluded(limit) => (limit, !inclusive_equal),
+            crate::range::Bound::Unbounded => return self.first_node(self.root),
+        };
+        let mut index = self.root;
+        let mut best = 0usize;
+        while index != 0 {
+            let ordering = self.compare_key(index, limit);
+            let above = ordering < 0 || (accept_equal && ordering == 0);
+            if above {
+                best = index;
+                index = self.nodes[index].left;
+            } else {
+                index = self.nodes[index].right;
+            }
+        }
+        best
+    }
+    /// Entries with keys inside the range, in key order. Like Rust, a start
+    /// after the end, or equal excluded bounds, panics.
+    pub fn range<'a, R: crate::range::RangeBounds<IR>>(&'a self, range: R) -> Range<'a, IR, V> {
+        let invalid = match (range.start_bound(), range.end_bound()) {
+            (crate::range::Bound::Excluded(start), crate::range::Bound::Excluded(end)) => *start >= *end,
+            (crate::range::Bound::Included(start), crate::range::Bound::Included(end))
+            | (crate::range::Bound::Included(start), crate::range::Bound::Excluded(end))
+            | (crate::range::Bound::Excluded(start), crate::range::Bound::Included(end)) => *start > *end,
+            _ => false,
+        };
+        if invalid { panic!("range start is greater than range end in BTreeMap"); }
+        let next = self.lower_node(range.start_bound(), true);
+        // The end node is the first key past the end bound; Unbounded has none.
+        let end = match range.end_bound() {
+            crate::range::Bound::Unbounded => 0usize,
+            bound => self.lower_node(bound, false),
+        };
+        Range { map: self, next, end }
     }
     pub fn remove(&mut self, key: &IR) -> Option<V> {
         let index = self.find_node(key);
@@ -351,6 +416,112 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
             Option::Some(self.remove_node(index).value)
         }
     }
+}
+
+impl<IR, V> BTreeMap<IR, V> {
+    fn key_at(&self, index: usize) -> &IR {
+        match &self.nodes[index].entry {
+            Option::Some(entry) => &entry.key,
+            Option::None => unreachable!(),
+        }
+    }
+    fn value_mut(&mut self, index: usize) -> &mut V {
+        match &mut self.nodes[index].entry {
+            Option::Some(entry) => &mut entry.value,
+            Option::None => unreachable!(),
+        }
+    }
+    fn value_at(&self, index: usize) -> &V {
+        match &self.nodes[index].entry {
+            Option::Some(entry) => &entry.value,
+            Option::None => unreachable!(),
+        }
+    }
+    fn last_node(&self) -> usize {
+        let mut index = self.root;
+        if index != 0 {
+            while self.nodes[index].right != 0 {
+                index = self.nodes[index].right;
+            }
+        }
+        index
+    }
+    pub fn last_key_value(&self) -> Option<(&IR, &V)> {
+        let index = self.last_node();
+        if index == 0 { Option::None } else { Option::Some((self.key_at(index), self.value_at(index))) }
+    }
+    pub fn pop_last(&mut self) -> Option<(IR, V)> {
+        let index = self.last_node();
+        if index == 0 {
+            Option::None
+        } else {
+            let entry = self.remove_node(index);
+            Option::Some((entry.key, entry.value))
+        }
+    }
+}
+
+pub enum Entry<'a, IR, V> {
+    Vacant(VacantEntry<'a, IR, V>),
+    Occupied(OccupiedEntry<'a, IR, V>),
+}
+pub struct VacantEntry<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, key: IR }
+pub struct OccupiedEntry<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, index: usize }
+impl<'a, IR: Ord, V> Entry<'a, IR, V> {
+    pub fn key(&self) -> &IR { match self { Entry::Occupied(entry) => entry.key(), Entry::Vacant(entry) => entry.key() } }
+    pub fn or_insert(self, value: V) -> &'a mut V {
+        match self { Entry::Occupied(entry) => entry.into_mut(), Entry::Vacant(entry) => entry.insert(value) }
+    }
+    pub fn or_insert_with<F: FnOnce() -> V>(self, create: F) -> &'a mut V {
+        match self { Entry::Occupied(entry) => entry.into_mut(), Entry::Vacant(entry) => entry.insert(create()) }
+    }
+    pub fn or_default(self) -> &'a mut V where V: crate::prelude::Default {
+        match self { Entry::Occupied(entry) => entry.into_mut(), Entry::Vacant(entry) => entry.insert(V::default()) }
+    }
+    pub fn and_modify<F: FnOnce(&mut V)>(mut self, modify: F) -> Self {
+        match &mut self { Entry::Occupied(entry) => modify(entry.get_mut()), Entry::Vacant(_) => () }
+        self
+    }
+}
+impl<'a, IR: Ord, V> OccupiedEntry<'a, IR, V> {
+    pub fn key(&self) -> &IR { self.map.key_at(self.index) }
+    pub fn get(&self) -> &V { self.map.value_at(self.index) }
+    pub fn get_mut(&mut self) -> &mut V { self.map.value_mut(self.index) }
+    pub fn into_mut(self) -> &'a mut V { let OccupiedEntry { map, index } = self; map.value_mut(index) }
+    pub fn insert(&mut self, value: V) -> V { std::mem::replace(self.map.value_mut(self.index), value) }
+    pub fn remove(self) -> V { self.map.remove_node(self.index).value }
+    pub fn remove_entry(self) -> (IR, V) { let pair = self.map.remove_node(self.index); (pair.key, pair.value) }
+}
+impl<'a, IR: Ord, V> VacantEntry<'a, IR, V> {
+    pub fn key(&self) -> &IR { &self.key }
+    pub fn into_key(self) -> IR { self.key }
+    pub fn insert(self, value: V) -> &'a mut V {
+        let VacantEntry { map, key } = self;
+        let index = map.insert_absent(key, value);
+        map.value_mut(index)
+    }
+}
+
+pub struct Range<'a, IR, V> {
+    map: &'a BTreeMap<IR, V>,
+    next: usize,
+    end: usize,
+}
+impl<'a, IR, V> crate::iter::Iterator for Range<'a, IR, V> {
+    type Item = (&'a IR, &'a V);
+    fn next(&mut self) -> Option<(&'a IR, &'a V)> {
+        if self.next == 0 || self.next == self.end {
+            return Option::None;
+        }
+        let index = self.next;
+        let map = self.map;
+        self.next = map.successor(index);
+        Option::Some((map.key_at(index), map.value_at(index)))
+    }
+}
+impl<'a, IR, V> crate::iter::IntoIterator for Range<'a, IR, V> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
 }
 
 impl<IR, V> Drop for BTreeMap<IR, V> {

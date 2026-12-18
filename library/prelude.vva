@@ -7,6 +7,8 @@ pub use crate::iter::{FromIterator, Extend, DoubleEndedIterator, DoubleEndedIter
 pub use crate::sequence::{
     SequencePrefix, SliceClone, SliceCopy, SliceSplitSource, VecAccess, VecAccessMut, VecClear,
     VecContains, VecExtend, VecMutate, VecRemove, VecSort, VecSortByKey,
+    VecReshape, VecResize, VecDedup, VecSortBy, VecSortUnstable, SlicePermute, SliceSort,
+    SliceViews, SliceSearch,
 };
 pub use crate::str::{ParseInteger, SplitAsciiWhitespaceSource, TextView};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

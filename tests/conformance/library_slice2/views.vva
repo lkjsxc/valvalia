@@ -1,0 +1,29 @@
+// expect: value 0
+// Shared split_at, chunks, chunks_exact, windows and Rust's binary search order.
+pub fn probe() -> i32 {
+    let values = vec![1i64, 2, 3, 4, 5];
+    let (left, right) = values.split_at(0);
+    if left.len() != 0 || right.len() != 5 { return 1; }
+    let (left, right) = values.split_at(5);
+    if left.len() != 5 || right.len() != 0 { return 2; }
+    let mut sizes = Vec::new();
+    for chunk in values.chunks(2) { sizes.push(chunk.len()); }
+    if sizes != vec![2, 2, 1] { return 3; }
+    let mut sums = Vec::new();
+    for chunk in values.chunks_exact(2) { sums.push(chunk[0] + chunk[1]); }
+    if sums != vec![3, 7] { return 4; }
+    let mut steps = 0i64;
+    for window in values[..].windows(3) { steps += window[2] - window[0]; }
+    if steps != 6 { return 5; }
+    if values.windows(6).count() != 0 { return 6; }
+    let sorted = vec![1i64, 2, 2, 2, 3];
+    if sorted.binary_search(&2) != Ok(3) { return 7; }
+    if sorted.binary_search(&0) != Err(0) || sorted.binary_search(&9) != Err(5) { return 8; }
+    let pairs = vec![(1i64, 'a'), (4, 'b'), (9, 'c')];
+    if pairs.binary_search_by_key(&4, |pair| pair.0) != Ok(1) { return 9; }
+    if pairs[..].binary_search_by(|pair| pair.0.cmp(&5)) != Err(2) { return 10; }
+    let mut owned = vec![1i64, 2];
+    if let Some(first) = owned.first_mut() { *first = 7; }
+    if owned[0] != 7 { return 11; }
+    0
+}

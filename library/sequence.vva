@@ -309,10 +309,14 @@ impl<T: PartialEq> VecContains<T> for [T] {
 }
 
 pub trait VecAccessMut<T> {
+    fn first_mut<'a>(&'a mut self) -> Option<&'a mut T>;
     fn get_mut<'a>(&'a mut self, index: usize) -> Option<&'a mut T>;
     fn last_mut<'a>(&'a mut self) -> Option<&'a mut T>;
 }
 impl<T> VecAccessMut<T> for Vec<T> {
+    fn first_mut<'a>(&'a mut self) -> Option<&'a mut T> {
+        if self.len() == 0 { Option::None } else { Option::Some(&mut self[0usize]) }
+    }
     fn get_mut<'a>(&'a mut self, index: usize) -> Option<&'a mut T> {
         if index < self.len() {
             Option::Some(&mut self[index])
@@ -330,6 +334,9 @@ impl<T> VecAccessMut<T> for Vec<T> {
     }
 }
 impl<T> VecAccessMut<T> for [T] {
+    fn first_mut<'a>(&'a mut self) -> Option<&'a mut T> {
+        if self.len() == 0 { Option::None } else { Option::Some(&mut self[0usize]) }
+    }
     fn get_mut<'a>(&'a mut self, index: usize) -> Option<&'a mut T> {
         if index < self.len() {
             Option::Some(&mut self[index])
@@ -519,5 +526,428 @@ impl<T> SliceSplitSource<T> for [T] {
             start: 0,
             done: false,
         }
+    }
+}
+
+/// Normalize a usize range against a length, panicking as slice indexing does.
+fn checked_range<R: crate::range::RangeBounds<usize>>(range: &R, len: usize) -> (usize, usize) {
+    let start = match range.start_bound() {
+        crate::range::Bound::Included(start) => *start,
+        crate::range::Bound::Excluded(start) => *start + 1,
+        crate::range::Bound::Unbounded => 0usize,
+    };
+    let end = match range.end_bound() {
+        crate::range::Bound::Included(end) => *end + 1,
+        crate::range::Bound::Excluded(end) => *end,
+        crate::range::Bound::Unbounded => len,
+    };
+    if start > end { panic!("slice index starts after its end"); }
+    if end > len { panic!("range end index out of range for slice"); }
+    (start, end)
+}
+
+/// Length changes and bulk moves transfer each affine owner exactly once.
+/// `drain` and `splice` are eager: the vector already has its final contents
+/// when they return, and the returned iterator owns the removed elements.
+/// Rust's lazy versions borrow the vector until dropped, so the only visible
+/// difference is that `splice` consumes its replacement before returning.
+pub trait VecReshape<T> {
+    fn resize_with<F: FnMut() -> T>(&mut self, new_len: usize, f: F);
+    fn reverse(&mut self);
+    fn append(&mut self, other: &mut Vec<T>);
+    fn split_off(&mut self, at: usize) -> Vec<T>;
+    fn retain_mut<F: FnMut(&mut T) -> bool>(&mut self, predicate: F);
+    fn dedup_by_key<K: PartialEq, F: FnMut(&mut T) -> K>(&mut self, key: F);
+    fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<T>;
+    fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator>(&mut self, range: R, replace_with: I)
+        -> crate::iter::IntoIter<T> where I::IntoIter: crate::iter::Iterator<Item = T>;
+}
+#[allow(clippy::mem_replace_with_default)]
+impl<T> VecReshape<T> for Vec<T> {
+    fn resize_with<F: FnMut() -> T>(&mut self, new_len: usize, mut f: F) {
+        if new_len <= self.len() {
+            self.truncate(new_len);
+            return;
+        }
+        while self.len() < new_len {
+            self.push(f());
+        }
+    }
+    fn reverse(&mut self) {
+        let mut reversed: Vec<T> = Vec::new();
+        while let Option::Some(value) = self.pop() {
+            reversed.push(value);
+        }
+        let _ = std::mem::replace(self, reversed);
+    }
+    fn append(&mut self, other: &mut Vec<T>) {
+        let mut moved = crate::iter::owned(std::mem::replace(other, Vec::new()));
+        while let Option::Some(value) = crate::iter::__velvalia_next(&mut moved) {
+            self.push(value);
+        }
+    }
+    fn split_off(&mut self, at: usize) -> Vec<T> {
+        if at > self.len() { panic!("`at` split index should be <= len"); }
+        let mut tail: Vec<T> = Vec::new();
+        while self.len() > at {
+            tail.push(self.pop().unwrap());
+        }
+        tail.reverse();
+        tail
+    }
+    fn retain_mut<F: FnMut(&mut T) -> bool>(&mut self, mut predicate: F) {
+        let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
+        while let Option::Some(mut value) = crate::iter::__velvalia_next(&mut remaining) {
+            if predicate(&mut value) {
+                self.push(value);
+            }
+        }
+    }
+    /// Keep the first element of each run whose keys compare equal.
+    fn dedup_by_key<K: PartialEq, F: FnMut(&mut T) -> K>(&mut self, mut key: F) {
+        let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
+        let mut previous: Option<K> = Option::None;
+        while let Option::Some(mut value) = crate::iter::__velvalia_next(&mut remaining) {
+            let current = key(&mut value);
+            let duplicate = match &previous {
+                Option::Some(last) => *last == current,
+                Option::None => false,
+            };
+            if !duplicate {
+                self.push(value);
+                previous = Option::Some(current);
+            }
+        }
+    }
+    fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<T> {
+        let (start, end) = checked_range(&range, self.len());
+        let mut all = crate::iter::owned(std::mem::replace(self, Vec::new()));
+        let mut removed: Vec<T> = Vec::new();
+        let mut index = 0usize;
+        while let Option::Some(value) = crate::iter::__velvalia_next(&mut all) {
+            if index >= start && index < end {
+                removed.push(value);
+            } else {
+                self.push(value);
+            }
+            index += 1;
+        }
+        crate::iter::owned(removed)
+    }
+    fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator>(&mut self, range: R, replace_with: I)
+        -> crate::iter::IntoIter<T> where I::IntoIter: crate::iter::Iterator<Item = T>
+    {
+        let (start, end) = checked_range(&range, self.len());
+        let mut all = crate::iter::owned(std::mem::replace(self, Vec::new()));
+        let mut removed: Vec<T> = Vec::new();
+        let mut index = 0usize;
+        while index < end {
+            let value = crate::iter::__velvalia_next(&mut all).unwrap();
+            if index < start {
+                self.push(value);
+            } else {
+                removed.push(value);
+            }
+            index += 1;
+        }
+        let mut incoming = replace_with.into_iter();
+        while let Option::Some(value) = crate::iter::__velvalia_next(&mut incoming) {
+            self.push(value);
+        }
+        while let Option::Some(value) = crate::iter::__velvalia_next(&mut all) {
+            self.push(value);
+        }
+        crate::iter::owned(removed)
+    }
+}
+
+impl<T> crate::iter::Extend<T> for Vec<T> {
+    fn extend<I: crate::iter::IntoIterator>(&mut self, values: I) where I::IntoIter: crate::iter::Iterator<Item = T> {
+        let mut incoming = values.into_iter();
+        while let Option::Some(value) = crate::iter::__velvalia_next(&mut incoming) {
+            self.push(value);
+        }
+    }
+}
+
+/// Resizing clones the fill value for each new slot but the last, which
+/// receives the value itself; shrinking drops the value and the removed tail.
+pub trait VecResize<T: Clone> {
+    fn resize(&mut self, new_len: usize, value: T);
+    fn fill(&mut self, value: T);
+}
+impl<T: Clone> VecResize<T> for Vec<T> {
+    fn resize(&mut self, new_len: usize, value: T) {
+        let len = self.len();
+        if new_len <= len {
+            self.truncate(new_len);
+            return;
+        }
+        let mut remaining = new_len - len - 1;
+        while remaining > 0 {
+            self.push(value.clone());
+            remaining -= 1;
+        }
+        self.push(value);
+    }
+    fn fill(&mut self, value: T) {
+        let mut index = 0usize;
+        while index < self.len() {
+            self[index] = value.clone();
+            index += 1;
+        }
+    }
+}
+
+/// Remove consecutive equal elements, keeping the first of each run.
+pub trait VecDedup<T: PartialEq> {
+    fn dedup(&mut self);
+}
+#[allow(clippy::mem_replace_with_default)]
+impl<T: PartialEq> VecDedup<T> for Vec<T> {
+    fn dedup(&mut self) {
+        let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
+        while let Option::Some(value) = crate::iter::__velvalia_next(&mut remaining) {
+            let duplicate = match self.last() {
+                Option::Some(last) => value == *last,
+                Option::None => false,
+            };
+            if !duplicate {
+                self.push(value);
+            }
+        }
+    }
+}
+
+/// Stable comparator sorting; Greater moves the left element after the right.
+/// The unstable names use the same stable merge, which Rust permits.
+pub trait VecSortBy<T> {
+    fn sort_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F);
+    fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F);
+    fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
+}
+impl<T> VecSortBy<T> for Vec<T> {
+    fn sort_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, mut compare: F) {
+        stable_sort(self, |left: &T, right: &T| compare(left, right) != crate::cmp::Ordering::Greater);
+    }
+    fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, mut compare: F) {
+        stable_sort(self, |left: &T, right: &T| compare(left, right) != crate::cmp::Ordering::Greater);
+    }
+    fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
+        stable_sort(self, |left: &T, right: &T| key(left) <= key(right));
+    }
+}
+pub trait VecSortUnstable<T: Ord> {
+    fn sort_unstable(&mut self);
+}
+impl<T: Ord> VecSortUnstable<T> for Vec<T> {
+    fn sort_unstable(&mut self) {
+        stable_sort(self, |left: &T, right: &T| *left <= *right);
+    }
+}
+
+/// Slices cannot vacate a slot, so in-place slice permutation clones each
+/// moved element once and replaces the original: these need `T: Clone`,
+/// unlike the Vec versions, until a checked slot exchange exists.
+pub trait SlicePermute<T: Clone> {
+    fn swap(&mut self, a: usize, b: usize);
+    fn reverse(&mut self);
+    fn fill(&mut self, value: T);
+    fn sort_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F);
+    fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
+    fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F);
+    fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
+}
+fn sort_slice<T: Clone, F: FnMut(&T, &T) -> bool>(target: &mut [T], before: F) {
+    let mut values: Vec<T> = Vec::new();
+    let mut index = 0usize;
+    while index < target.len() {
+        values.push(target[index].clone());
+        index += 1;
+    }
+    stable_sort(&mut values, before);
+    let mut sorted = crate::iter::owned(values);
+    index = 0usize;
+    while let Option::Some(value) = crate::iter::__velvalia_next(&mut sorted) {
+        target[index] = value;
+        index += 1;
+    }
+}
+impl<T: Clone> SlicePermute<T> for [T] {
+    fn swap(&mut self, a: usize, b: usize) {
+        if a == b {
+            if a >= self.len() { panic!("swap index should be < len"); }
+            return;
+        }
+        let (left, right) = self.disjoint_mut(a, b);
+        let saved = left.clone();
+        let old_right = std::mem::replace(right, saved);
+        *left = old_right;
+    }
+    fn reverse(&mut self) {
+        let len = self.len();
+        let mut index = 0usize;
+        while index < len / 2 {
+            self.swap(index, len - 1 - index);
+            index += 1;
+        }
+    }
+    fn fill(&mut self, value: T) {
+        let mut index = 0usize;
+        while index < self.len() {
+            self[index] = value.clone();
+            index += 1;
+        }
+    }
+    fn sort_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, mut compare: F) {
+        sort_slice(self, |left: &T, right: &T| compare(left, right) != crate::cmp::Ordering::Greater);
+    }
+    fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
+        sort_slice(self, |left: &T, right: &T| key(left) <= key(right));
+    }
+    fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, mut compare: F) {
+        sort_slice(self, |left: &T, right: &T| compare(left, right) != crate::cmp::Ordering::Greater);
+    }
+    fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
+        sort_slice(self, |left: &T, right: &T| key(left) <= key(right));
+    }
+}
+pub trait SliceSort<T: Clone + Ord> {
+    fn sort(&mut self);
+    fn sort_unstable(&mut self);
+}
+impl<T: Clone + Ord> SliceSort<T> for [T] {
+    fn sort(&mut self) {
+        sort_slice(self, |left: &T, right: &T| *left <= *right);
+    }
+    fn sort_unstable(&mut self) {
+        sort_slice(self, |left: &T, right: &T| *left <= *right);
+    }
+}
+
+/// Fixed arrays share slice inspection through their whole-array view.
+impl<T: PartialEq, const N: usize> VecContains<T> for [T; N] {
+    fn contains(&self, value: &T) -> bool {
+        <[T] as VecContains<T>>::contains(self.as_slice(), value)
+    }
+}
+
+/// Shared views over consecutive elements. A zero size panics, as in Rust.
+pub struct Chunks<'a, T> {
+    items: &'a [T],
+    size: usize,
+    start: usize,
+    exact: bool,
+}
+impl<'a, T> crate::iter::Iterator for Chunks<'a, T> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        let start = self.start;
+        let remaining = items.len() - start;
+        if remaining == 0 || (self.exact && remaining < self.size) {
+            return Option::None;
+        }
+        let end = if remaining < self.size { items.len() } else { start + self.size };
+        self.start = end;
+        Option::Some(&items[start..end])
+    }
+}
+impl<'a, T> crate::iter::IntoIterator for Chunks<'a, T> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
+}
+pub struct Windows<'a, T> {
+    items: &'a [T],
+    size: usize,
+    start: usize,
+}
+impl<'a, T> crate::iter::Iterator for Windows<'a, T> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        let start = self.start;
+        if items.len() - start < self.size {
+            return Option::None;
+        }
+        self.start = start + 1;
+        Option::Some(&items[start..start + self.size])
+    }
+}
+impl<'a, T> crate::iter::IntoIterator for Windows<'a, T> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
+}
+
+/// Shared slicing helpers; Vec forwards to its whole-slice view.
+pub trait SliceViews<T> {
+    fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]);
+    fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T>;
+    fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T>;
+    fn windows<'a>(&'a self, size: usize) -> Windows<'a, T>;
+    fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize>;
+    fn binary_search_by_key<B: Ord, F: FnMut(&T) -> B>(&self, key: &B, extract: F) -> crate::Result<usize, usize>;
+}
+impl<T> SliceViews<T> for [T] {
+    fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]) {
+        if mid > self.len() { panic!("mid > len"); }
+        (&self[..mid], &self[mid..])
+    }
+    fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T> {
+        if size == 0 { panic!("chunk size must be non-zero"); }
+        Chunks { items: self, size, start: 0, exact: false }
+    }
+    fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T> {
+        if size == 0 { panic!("chunk size must be non-zero"); }
+        Chunks { items: self, size, start: 0, exact: true }
+    }
+    fn windows<'a>(&'a self, size: usize) -> Windows<'a, T> {
+        if size == 0 { panic!("window size must be non-zero"); }
+        Windows { items: self, size, start: 0 }
+    }
+    /// Rust 1.97's search order: on duplicates it returns the same index.
+    fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, mut compare: F) -> crate::Result<usize, usize> {
+        let mut size = self.len();
+        if size == 0 { return crate::Result::Err(0); }
+        let mut base = 0usize;
+        while size > 1 {
+            let half = size / 2;
+            let mid = base + half;
+            if compare(&self[mid]) != crate::cmp::Ordering::Greater { base = mid; }
+            size -= half;
+        }
+        match compare(&self[base]) {
+            crate::cmp::Ordering::Equal => crate::Result::Ok(base),
+            crate::cmp::Ordering::Less => crate::Result::Err(base + 1),
+            crate::cmp::Ordering::Greater => crate::Result::Err(base),
+        }
+    }
+    fn binary_search_by_key<B: Ord, F: FnMut(&T) -> B>(&self, key: &B, mut extract: F) -> crate::Result<usize, usize> {
+        self.binary_search_by(|value: &T| extract(value).cmp(key))
+    }
+}
+impl<T> SliceViews<T> for Vec<T> {
+    fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]) { self.as_slice().split_at(mid) }
+    fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T> { self.as_slice().chunks(size) }
+    fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T> { self.as_slice().chunks_exact(size) }
+    fn windows<'a>(&'a self, size: usize) -> Windows<'a, T> { self.as_slice().windows(size) }
+    fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize> {
+        self.as_slice().binary_search_by(compare)
+    }
+    fn binary_search_by_key<B: Ord, F: FnMut(&T) -> B>(&self, key: &B, extract: F) -> crate::Result<usize, usize> {
+        self.as_slice().binary_search_by_key(key, extract)
+    }
+}
+pub trait SliceSearch<T: Ord> {
+    fn binary_search(&self, value: &T) -> crate::Result<usize, usize>;
+}
+impl<T: Ord> SliceSearch<T> for [T] {
+    fn binary_search(&self, value: &T) -> crate::Result<usize, usize> {
+        self.binary_search_by(|item: &T| item.cmp(value))
+    }
+}
+impl<T: Ord> SliceSearch<T> for Vec<T> {
+    fn binary_search(&self, value: &T) -> crate::Result<usize, usize> {
+        self.as_slice().binary_search_by(|item: &T| item.cmp(value))
     }
 }

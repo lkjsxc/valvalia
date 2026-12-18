@@ -93,7 +93,7 @@ pub(super) fn validate(source: &Program, implementation: &Impl, identity: &Trait
     if !primitive_operand(source, implementation, implementation.target) { return Ok(()); }
     // Existing explicit RHS contracts permit a nominal RHS on a primitive LHS,
     // such as Shl<Count> for u64. They do not reopen the all-primitive domain.
-    if matches!(source.traits[owner].name.as_str(), "Add" | "Div" | "Shl" | "Shr") {
+    if matches!(source.traits[owner].name.as_str(), "Add" | "AddAssign" | "Div" | "Shl" | "Shr") {
         let Some(trait_ty) = implementation.trait_ty else { return Ok(()); };
         let Type::Path(path) = &source.types[trait_ty].kind else { return Ok(()); };
         if let Some(rhs) = path.args.first() {

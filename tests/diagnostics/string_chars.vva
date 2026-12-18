@@ -1,5 +1,5 @@
-// expect: reject E_UNSUPPORTED
-// Diagnostic: explain the str view receiver and suggest value.as_str().chars().
+// expect: value 4
+// cause: formerly a str-view receiver diagnostic; String now offers the str views directly.
 pub fn probe() -> usize {
     let value = "text".to_string();
     let mut count = 0usize;

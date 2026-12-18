@@ -89,6 +89,26 @@ impl<T> VecDeque<T> {
         let index = self.length - 1;
         self.get_mut(index)
     }
+    /// Move the first n elements to the back; n must not exceed the length.
+    pub fn rotate_left(&mut self, n: usize) {
+        if n > self.length { panic!("rotation amount should be <= len"); }
+        let mut remaining = n;
+        while remaining > 0 {
+            let value = self.pop_front().unwrap();
+            self.push_back(value);
+            remaining -= 1;
+        }
+    }
+    /// Move the last n elements to the front; n must not exceed the length.
+    pub fn rotate_right(&mut self, n: usize) {
+        if n > self.length { panic!("rotation amount should be <= len"); }
+        let mut remaining = n;
+        while remaining > 0 {
+            let value = self.pop_back().unwrap();
+            self.push_front(value);
+            remaining -= 1;
+        }
+    }
     pub fn clear(&mut self) {
         while self.length > 0 { self.pop_front(); }
     }
@@ -197,4 +217,14 @@ impl<'a, T> crate::iter::ExactSizeIterator for Iter<'a, T> {
 }
 impl<T> crate::iter::ExactSizeIterator for IntoIter<T> {
     fn len(&self) -> usize { self.deque.len() }
+}
+
+impl<T> crate::ops::Index<usize> for VecDeque<T> {
+    type Output = T;
+    fn index(&self, index: usize) -> &T {
+        match self.get(index) {
+            Some(value) => value,
+            None => panic!("Out of bounds access"),
+        }
+    }
 }

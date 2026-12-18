@@ -106,6 +106,18 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
     if integer(primitive) && matches!(name, "checked_add" | "checked_sub" | "checked_mul" | "checked_div" | "checked_rem")
     { return Some(("integer", "CheckedArithmetic")); }
     if integer(primitive) && name == "saturating_add" { return Some(("integer", "SaturatingArithmetic")); }
+    if integer(primitive) && matches!(name, "div_euclid" | "rem_euclid" | "checked_div_euclid" | "checked_rem_euclid")
+    { return Some(("integer", "EuclidArithmetic")); }
+    if integer(primitive) && matches!(name, "to_le_bytes" | "to_be_bytes" | "to_ne_bytes"
+        | "from_le_bytes" | "from_be_bytes" | "from_ne_bytes") {
+        return Some(("integer", match primitive {
+            "u8" | "i8" => "IntegerBytes1",
+            "u16" | "i16" => "IntegerBytes2",
+            "u32" | "i32" => "IntegerBytes4",
+            "u128" | "i128" => "IntegerBytes16",
+            _ => "IntegerBytes8",
+        }));
+    }
     if primitive == "u8" && member(primitive, name) == Some(Receiver::Shared) { return Some(("integer", "ByteAscii")); }
     if (primitive == "f32" || primitive == "f64") && matches!(name,
         "from_be_bytes" | "from_le_bytes" | "from_ne_bytes" | "total_cmp"

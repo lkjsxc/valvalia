@@ -68,6 +68,14 @@
 - [HTTP header rejection](../tests/beyond-census/21-universal-http-rejection/NOTE.md)
   reaches the status caller under stated frame and allocator premises.
 
+- Library slice 2 closes the Dot-probe gaps for Vec reshaping, drain/splice,
+  comparator and slice sorts, String's str views, Unicode `trim`, `+`/`+=` on
+  String, ParseIntError text, integer byte order and Euclidean division,
+  Ordering predicates, BTreeMap entry/range and VecDeque rotation; Rust 1.97
+  agrees on all 11 cases (tools/rust-value-parity.sh).
+  [Cases](../tests/conformance/library_slice2/) · `split_at_mut`,
+  `chunks_exact_mut` and `mem::swap` await checked range separation and slot exchange.
+
 ## Next
 
 Try a library-scale package with a separate Rust client.

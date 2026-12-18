@@ -98,9 +98,6 @@ fn advice(program: &a::Program, problem: &Diagnostic) -> Option<String> {
         if let Some(message) = option_type(program, problem) { return Some(message); }
         return vector_loop(program, problem);
     }
-    if problem.code == "E_UNSUPPORTED" && problem.message.contains("method chars on string::String has 0 applicable implementations") {
-        return Some("chars() is provided on a str view; help: borrow the owned String with value.as_str().chars() (docs/language.md, Source library)".to_string());
-    }
     None
 }
 

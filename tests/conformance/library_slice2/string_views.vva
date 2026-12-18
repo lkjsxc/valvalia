@@ -1,0 +1,32 @@
+// expect: value 0
+// String offers its str views; results borrow it exactly as as_str() would.
+// trim uses Unicode White_Space (U+3000 and U+00A0 included), like Rust.
+pub fn probe() -> i32 {
+    let line = String::from("key=value=more");
+    let (key, value) = match line.split_once('=') { Some(pair) => pair, None => return 1 };
+    if key != "key" || value != "value=more" { return 2; }
+    if line.rsplit_once('=') != Some(("key=value", "more")) { return 3; }
+    let mut pieces = line.splitn(2, '=');
+    if pieces.next() != Some("key") || pieces.next() != Some("value=more") || pieces.next().is_some() { return 4; }
+    if "a,b,c".splitn(1, ',').next() != Some("a,b,c") || "a,b".splitn(0, ',').next().is_some() { return 5; }
+    if "a,b".splitn(5, ',').count() != 2 { return 6; }
+    let mut count = 0;
+    for character in line.chars() { if character == '=' { count += 1; } }
+    if count != 2 { return 7; }
+    let padded = String::from("\u{3000} \tword\u{a0}\n");
+    if padded.trim() != "word" || padded.trim_start() != "word\u{a0}\n" || padded.trim_end() != "\u{3000} \tword" { return 8; }
+    if "  ".trim() != "" || "x".trim() != "x" { return 9; }
+    let mut words = " one  two\u{2003}three ".split_whitespace();
+    if words.next() != Some("one") || words.next() != Some("two") || words.next() != Some("three") || words.next().is_some() { return 10; }
+    let file = String::from("name.tar.gz");
+    if file.strip_suffix(".gz") != Some("name.tar") || file.strip_suffix(".zip").is_some() { return 11; }
+    if "xxabxx".trim_start_matches('x') != "abxx" || "xxabxx".trim_end_matches("x") != "xxab" { return 12; }
+    let text = "a\u{e9}";
+    if !text.is_char_boundary(0) || !text.is_char_boundary(1) || text.is_char_boundary(2) { return 13; }
+    if !text.is_char_boundary(3) || text.is_char_boundary(4) { return 14; }
+    let number = String::from(" 42 ");
+    let parsed: i64 = number.trim().parse().unwrap();
+    if parsed != 42 { return 15; }
+    if String::from("a\nb").lines().count() != 2 || String::from("ab").bytes().count() != 2 { return 16; }
+    0
+}

@@ -257,7 +257,7 @@
             "Physical zero-length array representation cannot authorize marker construction, indexing, array methods/traits/patterns, slicing or nominal interchange.",
             "PhantomData does not gain Send/Sync or whole-value outlives facts without T's corresponding proof and never runs T's destructor.",
             "The canonical PhantomData parameter must have no default argument; field/bound/derive/predicate/default provider mutations must all be rejected.",
-            "Primitive Display-derived ToString, Result::expect, AsRef, IteratorCompare, SliceParts and the later nom API slice remain separate; the original primitive_to_string diagnostic remains in pure core.",
+            "Primitive Display-derived ToString and Result::expect now exist (3c313a2c); AsRef, IteratorCompare, SliceParts and the later nom API slice remain separate.",
             "The method result fix does not authorize mutable reborrows from solved method arguments or bypass missing-bound, unknown-argument, wrong-result or move errors.",
             "The exact foreign RangeFrom<Custom> implementation returned 42 on the old library and received the located overlapping trait implementations refusal at corrected range.vva:152:1. Rust rejects that foreign implementation for E0117 at its authored header; this is a separate boundary, not parity."
          ],

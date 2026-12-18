@@ -1,0 +1,38 @@
+// expect: value 0
+// BTreeMap entry and range, VecDeque rotation and indexing, array contains and iter.
+use std::collections::{BTreeMap, VecDeque};
+pub fn probe() -> i32 {
+    let mut counts: BTreeMap<String, i64> = BTreeMap::new();
+    for word in "b a b c b".split(' ') {
+        *counts.entry(word.to_string()).or_insert(0) += 1;
+    }
+    if counts.get(&String::from("b")) != Some(&3) || counts.len() != 3 { return 1; }
+    counts.entry(String::from("a")).and_modify(|value| *value += 10).or_insert(0);
+    *counts.entry(String::from("d")).or_default() += 4;
+    if counts.get(&String::from("a")) != Some(&11) || counts.get(&String::from("d")) != Some(&4) { return 2; }
+    let mut map: BTreeMap<i64, i64> = BTreeMap::new();
+    for key in [1i64, 5, 9, 13] { map.insert(key, key * 10); }
+    let mut sum = 0;
+    for (key, _) in map.range(2..10) { sum += *key; }
+    if sum != 14 { return 3; }
+    if map.range(..=5).count() != 2 || map.range(5..).count() != 3 || map.range(..).count() != 4 { return 4; }
+    if map.range(3..3).count() != 0 || map.range(14..).count() != 0 || map.range(6..9).count() != 0 { return 5; }
+    if map.last_key_value() != Some((&13, &130)) { return 6; }
+    if map.pop_last() != Some((13, 130)) || map.len() != 3 { return 13; }
+    let mut deque: VecDeque<i64> = VecDeque::new();
+    deque.push_back(1); deque.push_back(2); deque.push_back(3); deque.push_front(0);
+    deque.rotate_left(1);
+    if deque[0] != 1 || deque[3] != 0 { return 7; }
+    deque.rotate_right(2);
+    if deque[0] != 3 || deque[1] != 0 { return 8; }
+    deque.rotate_left(0); deque.rotate_right(4);
+    if deque[0] != 3 { return 9; }
+    let small = [1i64, 2, 3];
+    if !small.contains(&2) || small.contains(&5) { return 10; }
+    let names = [String::from("x"), String::from("y")];
+    if !names.contains(&String::from("y")) { return 11; }
+    let mut total = 0;
+    for value in small.iter() { total += *value; }
+    if total != 6 { return 12; }
+    0
+}

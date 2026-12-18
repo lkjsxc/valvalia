@@ -1,0 +1,9 @@
+// expect: trap R0004
+// A range whose start follows its end panics, as in Rust.
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let mut map: BTreeMap<i64, i64> = BTreeMap::new();
+    map.insert(1, 1);
+    let start = 5i64;
+    map.range(start..2).count() as i32
+}

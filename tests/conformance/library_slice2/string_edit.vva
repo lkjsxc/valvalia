@@ -1,0 +1,28 @@
+// expect: value 0
+// String concatenation, += and in-place edits work on char boundaries.
+pub fn probe() -> i32 {
+    let mut text = String::from("a");
+    let tail = String::from("c");
+    text += "b";
+    text += &tail;
+    if text != "abc" { return 1; }
+    let joined = text + "-" + &tail;
+    if joined != "abc-c" { return 2; }
+    let mut edit = String::with_capacity(8);
+    edit.push_str("h\u{e9}llo");
+    edit.insert(0, '>');
+    edit.insert_str(1, "> ");
+    if edit != ">> h\u{e9}llo" { return 3; }
+    if edit.pop() != Some('o') { return 4; }
+    if edit.remove(4) != '\u{e9}' || edit != ">> hll" { return 5; }
+    edit.truncate(3);
+    if edit != ">> " { return 6; }
+    edit.retain(|character| character != ' ');
+    if edit != ">>" { return 7; }
+    let mut whole = String::from("left|right");
+    let right = whole.split_off(5);
+    if whole != "left|" || right != "right" { return 8; }
+    let mut empty = String::new();
+    if empty.pop().is_some() { return 9; }
+    0
+}

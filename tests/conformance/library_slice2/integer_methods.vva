@@ -1,0 +1,20 @@
+// expect: value 0
+// Ordering predicates, integer byte order and Euclidean division match Rust.
+pub fn probe() -> i32 {
+    let order = 1i64.cmp(&2);
+    if !order.is_lt() || order.is_ge() || !order.is_le() || order.is_eq() || !order.is_ne() || order.is_gt() { return 1; }
+    if !2u8.cmp(&2).is_eq() || !3u8.cmp(&2).is_ge() { return 2; }
+    if 0x01020304u32.to_le_bytes() != [4, 3, 2, 1] || 0x01020304u32.to_be_bytes() != [1, 2, 3, 4] { return 3; }
+    if (-2i32).to_le_bytes() != [254, 255, 255, 255] || i32::from_le_bytes([254, 255, 255, 255]) != -2 { return 4; }
+    if u64::from_be_bytes(1u64.to_be_bytes()) != 1 || 1u64.to_be_bytes()[7] != 1 { return 5; }
+    if u16::from_le_bytes([0x34, 0x12]) != 0x1234 || 0xabcdu16.to_ne_bytes() != [0xcd, 0xab] { return 6; }
+    if usize::from_le_bytes(7usize.to_le_bytes()) != 7 || (-1i64).to_be_bytes() != [255; 8] { return 7; }
+    if i128::from_be_bytes((-5i128).to_be_bytes()) != -5 || 1u128.to_le_bytes()[0] != 1 { return 8; }
+    if (-7i64).rem_euclid(3) != 2 || (-7i64).div_euclid(3) != -3 { return 9; }
+    if 7i64.rem_euclid(-3) != 1 || 7i64.div_euclid(-3) != -2 { return 10; }
+    if (-7i32).rem_euclid(-3) != 2 || (-7i32).div_euclid(-3) != 3 { return 11; }
+    if (-7i128).rem_euclid(3) != 2 || 7u32.div_euclid(2) != 3 || 7u32.rem_euclid(2) != 1 { return 12; }
+    if (-128i8).checked_div_euclid(-1).is_some() || 5i8.checked_rem_euclid(0).is_some() { return 13; }
+    if (-128i8).checked_rem_euclid(3) != Some(1) { return 14; }
+    0
+}

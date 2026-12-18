@@ -436,8 +436,26 @@ impl SplitAsciiWhitespaceSource for str {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct ParseIntError;
+/// Why integer text was rejected; the variants and their texts follow Rust.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntErrorKind { Empty, InvalidDigit, PosOverflow, NegOverflow, Zero }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParseIntError { kind: IntErrorKind }
+impl ParseIntError {
+    pub fn kind(&self) -> &IntErrorKind { &self.kind }
+}
+impl crate::fmt::Display for ParseIntError {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        formatter.pad(match self.kind {
+            IntErrorKind::Empty => "cannot parse integer from empty string",
+            IntErrorKind::InvalidDigit => "invalid digit found in string",
+            IntErrorKind::PosOverflow => "number too large to fit in target type",
+            IntErrorKind::NegOverflow => "number too small to fit in target type",
+            IntErrorKind::Zero => "number would be zero for non-zero type",
+        })
+    }
+}
+fn int_error(kind: IntErrorKind) -> ParseIntError { ParseIntError { kind } }
 
 // Integer parsing separates checked magnitude decoding from value construction.
 pub trait ParseInteger {
@@ -453,7 +471,7 @@ fn decimal_magnitude(
 ) -> Result<(u64, bool), ParseIntError> {
     let bytes = value.as_bytes();
     if bytes.len() == 0 {
-        return Result::Err(ParseIntError);
+        return Result::Err(int_error(IntErrorKind::Empty));
     }
     let mut index = 0usize;
     let mut negative = false;
@@ -461,24 +479,24 @@ fn decimal_magnitude(
         index = 1;
     } else if bytes[0] == 45u8 {
         if !signed {
-            return Result::Err(ParseIntError);
+            return Result::Err(int_error(IntErrorKind::InvalidDigit));
         }
         negative = true;
         index = 1;
     }
     if index == bytes.len() {
-        return Result::Err(ParseIntError);
+        return Result::Err(int_error(IntErrorKind::InvalidDigit));
     }
     let limit = if negative { maximum + 1u64 } else { maximum };
     let mut result = 0u64;
     while index < bytes.len() {
         let byte = bytes[index];
         if byte < 48u8 || byte > 57u8 {
-            return Result::Err(ParseIntError);
+            return Result::Err(int_error(IntErrorKind::InvalidDigit));
         }
         let digit = (byte - 48u8) as u64;
         if result > (limit - digit) / 10u64 {
-            return Result::Err(ParseIntError);
+            return Result::Err(int_error(if negative { IntErrorKind::NegOverflow } else { IntErrorKind::PosOverflow }));
         }
         result = result * 10u64 + digit;
         index += 1;
@@ -584,7 +602,7 @@ fn decimal_magnitude128(
 ) -> Result<(u128, bool), ParseIntError> {
     let bytes = value.as_bytes();
     if bytes.len() == 0 {
-        return Result::Err(ParseIntError);
+        return Result::Err(int_error(IntErrorKind::Empty));
     }
     let mut index = 0usize;
     let mut negative = false;
@@ -592,24 +610,24 @@ fn decimal_magnitude128(
         index = 1;
     } else if bytes[0] == 45u8 {
         if !signed {
-            return Result::Err(ParseIntError);
+            return Result::Err(int_error(IntErrorKind::InvalidDigit));
         }
         negative = true;
         index = 1;
     }
     if index == bytes.len() {
-        return Result::Err(ParseIntError);
+        return Result::Err(int_error(IntErrorKind::InvalidDigit));
     }
     let limit = if negative { maximum + 1u128 } else { maximum };
     let mut result = 0u128;
     while index < bytes.len() {
         let byte = bytes[index];
         if byte < 48u8 || byte > 57u8 {
-            return Result::Err(ParseIntError);
+            return Result::Err(int_error(IntErrorKind::InvalidDigit));
         }
         let digit = (byte - 48u8) as u128;
         if result > (limit - digit) / 10u128 {
-            return Result::Err(ParseIntError);
+            return Result::Err(int_error(if negative { IntErrorKind::NegOverflow } else { IntErrorKind::PosOverflow }));
         }
         result = result * 10u128 + digit;
         index += 1;
@@ -645,6 +663,16 @@ pub trait TextView {
     fn split_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)>;
     fn split<'a, P: Pattern>(&'a self, pattern: P) -> Split<'a, P>;
     fn parse<T: FromStr>(&self) -> Result<T, T::Err>;
+    fn strip_suffix<'a, P: Pattern>(&'a self, suffix: P) -> Option<&'a str>;
+    fn rsplit_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)>;
+    fn splitn<'a, P: Pattern>(&'a self, count: usize, pattern: P) -> SplitN<'a, P>;
+    fn split_whitespace<'a>(&'a self) -> SplitWhitespace<'a>;
+    fn trim<'a>(&'a self) -> &'a str;
+    fn trim_start<'a>(&'a self) -> &'a str;
+    fn trim_end<'a>(&'a self) -> &'a str;
+    fn trim_start_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str;
+    fn trim_end_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str;
+    fn is_char_boundary(&self, index: usize) -> bool;
 }
 impl TextView for str {
     fn bytes<'a>(&'a self) -> Bytes<'a> {
@@ -693,6 +721,161 @@ impl TextView for str {
         }
     }
     fn parse<T: FromStr>(&self) -> Result<T, T::Err> { T::from_str(self) }
+    fn strip_suffix<'a, P: Pattern>(&'a self, suffix: P) -> Option<&'a str> {
+        let length = suffix.byte_len();
+        let total = self.len();
+        if length <= total && suffix.matches_at(self.as_bytes(), total - length) {
+            Option::Some(&self[..total - length])
+        } else {
+            Option::None
+        }
+    }
+    fn rsplit_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)> {
+        let length = pattern.byte_len();
+        match __velvalia_rfind(self, pattern) {
+            Option::Some(index) => Option::Some((&self[..index], &self[index + length..])),
+            Option::None => Option::None,
+        }
+    }
+    fn splitn<'a, P: Pattern>(&'a self, count: usize, pattern: P) -> SplitN<'a, P> {
+        SplitN { split: self.split(pattern), remaining: count }
+    }
+    fn split_whitespace<'a>(&'a self) -> SplitWhitespace<'a> {
+        SplitWhitespace { value: self, index: 0 }
+    }
+    fn trim<'a>(&'a self) -> &'a str {
+        self.trim_start().trim_end()
+    }
+    fn trim_start<'a>(&'a self) -> &'a str {
+        let mut start = 0usize;
+        for scalar in self.chars() {
+            if !scalar.is_whitespace() { break; }
+            start += scalar.len_utf8();
+        }
+        &self[start..]
+    }
+    fn trim_end<'a>(&'a self) -> &'a str {
+        let mut end = 0usize;
+        let mut at = 0usize;
+        for scalar in self.chars() {
+            at += scalar.len_utf8();
+            if !scalar.is_whitespace() { end = at; }
+        }
+        &self[..end]
+    }
+    fn trim_start_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str {
+        let length = pattern.byte_len();
+        let bytes = self.as_bytes();
+        let mut start = 0usize;
+        if length == 0 { return self; }
+        while length <= bytes.len() - start && pattern.matches_at(bytes, start) {
+            start += length;
+        }
+        &self[start..]
+    }
+    fn trim_end_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str {
+        let length = pattern.byte_len();
+        let bytes = self.as_bytes();
+        let mut end = bytes.len();
+        if length == 0 { return self; }
+        while length <= end && pattern.matches_at(bytes, end - length) {
+            end -= length;
+        }
+        &self[..end]
+    }
+    /// True at 0, at the length, and before any byte that starts a scalar.
+    fn is_char_boundary(&self, index: usize) -> bool {
+        let bytes = self.as_bytes();
+        if index == 0 { return true; }
+        if index >= bytes.len() { return index == bytes.len(); }
+        bytes[index] & 0xc0u8 != 0x80u8
+    }
+}
+
+/// An owned String offers the same views as `value.as_str()`: each result
+/// borrows the String for exactly the lifetime the explicit form would.
+impl TextView for String {
+    fn bytes<'a>(&'a self) -> Bytes<'a> { self.as_str().bytes() }
+    fn chars<'a>(&'a self) -> Chars<'a> { self.as_str().chars() }
+    fn char_indices<'a>(&'a self) -> CharIndices<'a> { self.as_str().char_indices() }
+    fn lines<'a>(&'a self) -> Lines<'a> { self.as_str().lines() }
+    fn strip_prefix<'a, P: Pattern>(&'a self, prefix: P) -> Option<&'a str> { self.as_str().strip_prefix(prefix) }
+    fn split_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)> { self.as_str().split_once(pattern) }
+    fn split<'a, P: Pattern>(&'a self, pattern: P) -> Split<'a, P> { self.as_str().split(pattern) }
+    fn parse<T: FromStr>(&self) -> Result<T, T::Err> { T::from_str(self.as_str()) }
+    fn strip_suffix<'a, P: Pattern>(&'a self, suffix: P) -> Option<&'a str> { self.as_str().strip_suffix(suffix) }
+    fn rsplit_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)> { self.as_str().rsplit_once(pattern) }
+    fn splitn<'a, P: Pattern>(&'a self, count: usize, pattern: P) -> SplitN<'a, P> { self.as_str().splitn(count, pattern) }
+    fn split_whitespace<'a>(&'a self) -> SplitWhitespace<'a> { self.as_str().split_whitespace() }
+    fn trim<'a>(&'a self) -> &'a str { self.as_str().trim() }
+    fn trim_start<'a>(&'a self) -> &'a str { self.as_str().trim_start() }
+    fn trim_end<'a>(&'a self) -> &'a str { self.as_str().trim_end() }
+    fn trim_start_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str { self.as_str().trim_start_matches(pattern) }
+    fn trim_end_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str { self.as_str().trim_end_matches(pattern) }
+    fn is_char_boundary(&self, index: usize) -> bool { self.as_str().is_char_boundary(index) }
+}
+impl SplitAsciiWhitespaceSource for String {
+    fn split_ascii_whitespace<'a>(&'a self) -> SplitAsciiWhitespace<'a> { self.as_str().split_ascii_whitespace() }
+}
+
+/// At most `count` pieces; the last is the unsplit remainder.
+pub struct SplitN<'a, P> {
+    split: Split<'a, P>,
+    remaining: usize,
+}
+impl<'a, P: Pattern> Iterator for SplitN<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        if self.remaining == 0 {
+            return Option::None;
+        }
+        self.remaining -= 1;
+        if self.remaining > 0 {
+            return self.split.next();
+        }
+        if self.split.done {
+            return Option::None;
+        }
+        self.split.done = true;
+        let value = self.split.value;
+        Option::Some(&value[self.split.start..])
+    }
+}
+impl<'a, P: Pattern> IntoIterator for SplitN<'a, P> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
+}
+
+/// Nonempty pieces separated by Unicode White_Space, as char::is_whitespace.
+pub struct SplitWhitespace<'a> {
+    value: &'a str,
+    index: usize,
+}
+impl<'a> Iterator for SplitWhitespace<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        let value = self.value;
+        let mut start = self.index;
+        let mut found = false;
+        let mut end = start;
+        for scalar in value[self.index..].chars() {
+            let width = scalar.len_utf8();
+            if scalar.is_whitespace() {
+                if found { break; }
+                start += width;
+                end = start;
+            } else {
+                found = true;
+                end += width;
+            }
+        }
+        self.index = end;
+        if found { Option::Some(&value[start..end]) } else { Option::None }
+    }
+}
+impl<'a> IntoIterator for SplitWhitespace<'a> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
 }
 
 impl ParseInteger for u8 {

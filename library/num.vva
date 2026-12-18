@@ -1,5 +1,6 @@
 //! A checked nonzero value. No niche or external ABI equivalence is claimed.
 use crate::Option;
+pub use crate::str::{IntErrorKind, ParseFloatError, ParseIntError};
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NonZeroUsize { value: usize }
 impl NonZeroUsize {

@@ -1,0 +1,8 @@
+// expect: trap R0003
+// Swapping with an index at the length traps in the checked element pair.
+pub fn probe() -> i32 {
+    let mut values = vec![1i64, 2];
+    let index = values.len();
+    values[..].swap(0, index);
+    values[0] as i32
+}

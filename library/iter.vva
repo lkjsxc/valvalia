@@ -78,6 +78,11 @@ impl<T> IterSource<T> for [T] {
         shared(self)
     }
 }
+impl<T, const N: usize> IterSource<T> for [T; N] {
+    fn iter<'a>(&'a self) -> Iter<'a, T> {
+        shared(self.as_slice())
+    }
+}
 
 
 pub use crate::range::{RangeFrom, range_from};

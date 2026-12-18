@@ -1,4 +1,3 @@
-// expect: reject E_UNSUPPORTED
-// cause: expected a Rust form.
-// pending: Closed unit harness used str.trim before parsing an ASCII generated count; preserve the explicit std::str::trim_ascii guidance.
+// expect: value 10
+// cause: formerly an expected Rust form; the closed unit harness may now call str.trim before parsing.
 pub fn probe() -> usize { "10\n".trim().parse::<usize>().unwrap() }

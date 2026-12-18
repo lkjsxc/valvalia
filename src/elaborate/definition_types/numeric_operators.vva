@@ -133,7 +133,8 @@ impl Infer<'_, '_> {
         }
         let Some(arguments) = selected else { return Ok(false); };
         if operation.compound() {
-            self.coerce(right, left, span)?;
+            let expected = if operation.rhs_parameter() { arguments[0usize] } else { left };
+            self.coerce(right, expected, span)?;
             let unit = self.atom("()"); self.unify(result, unit, span)?;
         } else {
             if !operation.unary() {

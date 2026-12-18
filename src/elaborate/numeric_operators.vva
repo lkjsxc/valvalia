@@ -93,7 +93,9 @@ impl Operator {
         matches!(self, Self::AddAssign | Self::SubAssign | Self::MulAssign | Self::DivAssign | Self::RemAssign | Self::BitOrAssign | Self::BitAndAssign | Self::BitXorAssign | Self::ShlAssign | Self::ShrAssign)
     }
     pub(super) fn unary(&self) -> bool { matches!(self, Self::Neg | Self::Not) }
-    pub(super) fn rhs_parameter(&self) -> bool { matches!(self, Self::Add | Self::Shl | Self::Shr | Self::Div | Self::Index) }
+    pub(super) fn rhs_parameter(&self) -> bool { matches!(self, Self::Add | Self::AddAssign | Self::Shl | Self::Shr | Self::Div | Self::Index) }
+    /// Only these operators accept a borrowed RHS such as `String + &str`.
+    pub(super) fn regional_rhs(&self) -> bool { matches!(self, Self::Add | Self::AddAssign) }
     pub(super) fn shift(&self) -> bool { matches!(self, Self::Shl | Self::Shr | Self::ShlAssign | Self::ShrAssign) }
 }
 
@@ -136,7 +138,7 @@ impl Builder<'_, '_> {
         right: usize, span: a::Span) -> Result<TraitIdentity> {
         let arguments = vec![right];
         let ordinary = TraitIdentity::application(owner, arguments.clone());
-        if operation != Operator::Add || !self.operator_arguments_have_regions(&arguments) {
+        if !operation.regional_rhs() || !self.operator_arguments_have_regions(&arguments) {
             return Ok(ordinary);
         }
         let mut selected = None;
@@ -216,7 +218,7 @@ impl Builder<'_, '_> {
             let right = right_type.ok_or_else(|| err(span, "E_TYPE", "operator right operand needs a type annotation"))?;
             self.operator_identity(owner, operation, base, right, span)?
         };
-        if operation != Operator::Add && self.operator_arguments_have_regions(&identity.arguments()) {
+        if !operation.regional_rhs() && self.operator_arguments_have_regions(&identity.arguments()) {
             return Err(err(span, "E_UNSUPPORTED",
                 "reference-bearing operator trait arguments require a source region recipe"));
         }

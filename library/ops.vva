@@ -15,8 +15,8 @@ pub fn __velvalia_deref<T: ?Sized + Deref>(value: &T) -> &T::Target {
     value.deref()
 }
 
-pub trait AddAssign: Sized {
-    fn add_assign(&mut self, rhs: Self);
+pub trait AddAssign<Rhs = Self>: Sized {
+    fn add_assign(&mut self, rhs: Rhs);
 }
 pub trait Shl<Rhs>: Sized {
     type Output;

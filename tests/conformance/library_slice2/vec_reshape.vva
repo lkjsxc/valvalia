@@ -1,0 +1,52 @@
+// expect: value 0
+// Vec resize, reverse, append, split_off, retain_mut, dedup, extend and fill
+// keep affine owners; literal ranges read as usize for drain and splice.
+pub fn probe() -> i32 {
+    let mut words = vec![String::from("a")];
+    words.resize(3, String::from("z"));
+    if words != vec![String::from("a"), String::from("z"), String::from("z")] { return 1; }
+    words.resize(1, String::from("unused"));
+    if words.len() != 1 || words[0] != "a" { return 2; }
+    let mut counter = 0;
+    let mut grown: Vec<i64> = Vec::new();
+    grown.resize_with(3, || { counter += 1; counter * 10 });
+    if grown != vec![10, 20, 30] { return 3; }
+    grown.reverse();
+    if grown != vec![30, 20, 10] { return 4; }
+    let mut tail = vec![40i64, 50];
+    grown.append(&mut tail);
+    if grown.len() != 5 || !tail.is_empty() { return 5; }
+    let rest = grown.split_off(3);
+    if grown != vec![30, 20, 10] || rest != vec![40, 50] { return 6; }
+    let whole = grown.split_off(0);
+    if !grown.is_empty() || whole.len() != 3 { return 7; }
+    let mut values = vec![1i64, 2, 3, 4];
+    values.retain_mut(|value| { *value *= 10; *value != 20 });
+    if values != vec![10, 30, 40] { return 8; }
+    let mut runs = vec![1i64, 1, 2, 2, 2, 1, 3, 3];
+    runs.dedup();
+    if runs != vec![1, 2, 1, 3] { return 9; }
+    let mut keyed = vec![10i64, 11, 21, 30, 31];
+    keyed.dedup_by_key(|value| *value / 10);
+    if keyed != vec![10, 21, 30] { return 10; }
+    let mut numbers = vec![1i64, 2, 3, 4, 5];
+    let drained: Vec<i64> = numbers.drain(1..3).collect();
+    if drained != vec![2, 3] || numbers != vec![1, 4, 5] { return 11; }
+    let front: Vec<i64> = numbers.drain(..1).collect();
+    if front != vec![1] || numbers != vec![4, 5] { return 12; }
+    let all: Vec<i64> = numbers.drain(..).collect();
+    if all != vec![4, 5] || !numbers.is_empty() { return 13; }
+    let mut spliced: Vec<i64> = Vec::new();
+    spliced.splice(0..0, [8]);
+    if spliced != vec![8] { return 14; }
+    let mut middle = vec![1i64, 2, 3];
+    let removed: Vec<i64> = middle.splice(1..2, vec![7, 7]).collect();
+    if removed != vec![2] || middle != vec![1, 7, 7, 3] { return 15; }
+    let cut: Vec<i64> = middle.splice(1..=2, Vec::new()).collect();
+    if cut != vec![7, 7] || middle != vec![1, 3] { return 16; }
+    middle.extend(vec![5, 6]);
+    if middle != vec![1, 3, 5, 6] { return 17; }
+    middle.fill(9);
+    if middle != vec![9, 9, 9, 9] { return 18; }
+    0
+}

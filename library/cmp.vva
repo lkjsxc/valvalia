@@ -13,6 +13,20 @@ impl Ordering {
         }
     }
 
+    pub fn is_eq(self) -> bool { match self { Ordering::Equal => true, _ => false } }
+    pub fn is_ne(self) -> bool { !self.is_eq() }
+    pub fn is_lt(self) -> bool { match self { Ordering::Less => true, _ => false } }
+    pub fn is_gt(self) -> bool { match self { Ordering::Greater => true, _ => false } }
+    pub fn is_le(self) -> bool { !self.is_gt() }
+    pub fn is_ge(self) -> bool { !self.is_lt() }
+    pub fn reverse(self) -> Ordering {
+        match self {
+            Ordering::Less => Ordering::Greater,
+            Ordering::Equal => Ordering::Equal,
+            Ordering::Greater => Ordering::Less,
+        }
+    }
+
     pub fn then_with<F: FnOnce() -> Ordering>(self, compare: F) -> Ordering {
         match self {
             Ordering::Equal => compare(),

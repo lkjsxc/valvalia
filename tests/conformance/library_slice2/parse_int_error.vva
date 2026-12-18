@@ -1,0 +1,21 @@
+// expect: value 0
+// ParseIntError carries Rust's kind, Display text and derived Debug.
+use std::num::{IntErrorKind, ParseIntError};
+fn text(value: &str) -> String {
+    match value.parse::<i8>() {
+        Ok(_) => String::from("ok"),
+        Err(error) => format!("{}", error),
+    }
+}
+pub fn probe() -> i32 {
+    if text("") != "cannot parse integer from empty string" { return 1; }
+    if text("1x") != "invalid digit found in string" || text("-") != "invalid digit found in string" { return 2; }
+    if text("128") != "number too large to fit in target type" { return 3; }
+    if text("-129") != "number too small to fit in target type" { return 4; }
+    let error: ParseIntError = "-1".parse::<u8>().unwrap_err();
+    if *error.kind() != IntErrorKind::InvalidDigit { return 5; }
+    if format!("{:?}", error) != "ParseIntError { kind: InvalidDigit }" { return 6; }
+    let large = "340282366920938463463374607431768211456".parse::<u128>().unwrap_err();
+    if *large.kind() != IntErrorKind::PosOverflow { return 7; }
+    0
+}

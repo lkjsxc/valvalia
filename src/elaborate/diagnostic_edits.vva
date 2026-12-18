@@ -26,16 +26,6 @@ impl Builder<'_, '_> {
             (types.is_empty(), args.len())
         };
         let receiver_span = self.compiler.source.exprs[receiver].span;
-        if name == "split" && no_types && argument_count == 1usize && self.library_string(base, span) {
-            let mut problem = err(
-                span,
-                "E_UNSUPPORTED",
-                "String.split requires a str receiver; help: write text.as_str().split(separator) (docs/language.md, Source library)",
-            );
-            problem.edits = receiver_edits(receiver_span, ".as_str()");
-            self.split_count_diagnostic(expression, span, &mut problem);
-            return Some(problem);
-        }
         if name == "copy_from_slice" && no_types && argument_count == 1usize {
             if let ir::TypeKind::Array { inner, .. } = self.compiler.types[base].kind {
                 if self.compiler.satisfies_identity(inner, &TraitIdentity::Builtin("Copy".to_string())) {
@@ -45,28 +35,6 @@ impl Builder<'_, '_> {
                     return Some(problem);
                 }
             }
-        }
-        if name == "trim" && no_types && argument_count == 0usize
-            && matches!(self.compiler.types[base].kind, ir::TypeKind::Str)
-        {
-            let mut problem = err(span, "E_UNSUPPORTED",
-                "str.trim is unavailable; help: use std::str::trim_ascii(value) only when stripping ASCII whitespace bytes 9..13 and 32 is intended; non-breaking and other Unicode spaces are preserved (docs/language.md, Source library)");
-            let a::Expr::String(value) = &self.compiler.source.exprs[receiver].kind else { return Some(problem); };
-            for byte in value.as_bytes() { if *byte >= 128u8 { return Some(problem); } }
-            let Ok(helper) = self.compiler.names.library_function("str", "trim_ascii", span) else { return Some(problem); };
-            let path = a::Path { qualification: None, bindings: Vec::new(), declaration: None, name: "std::str::trim_ascii".to_string(), args: Vec::new() };
-            let scope = self.compiler.source.exprs[expression].scope;
-            let Ok(path) = self.compiler.names.value_path(scope, &path, span) else { return Some(problem); };
-            let Some(declaration) = path.declaration else { return Some(problem); };
-            if self.compiler.source.declarations[declaration].item != a::Item::Function(helper)
-                || receiver_span.start != span.start || receiver_span.end + 7usize != span.end
-            { return Some(problem); }
-            // Tight literal extent avoids guessing parentheses discarded by the AST.
-            problem.edits = vec![
-                Edit { start: receiver_span.start, end: receiver_span.start, replacement: "std::str::trim_ascii(".to_string() },
-                Edit { start: receiver_span.end, end: span.end, replacement: ")".to_string() },
-            ];
-            return Some(problem);
         }
         if argument_count != 0usize { return None; }
         if name == "to_vec" && no_types {
@@ -82,15 +50,6 @@ impl Builder<'_, '_> {
                 problem.edits = receiver_edits(receiver_span, "[..]");
                 return Some(problem);
             }
-        }
-        if name == "parse" && self.library_string(base, span) {
-            let mut problem = err(
-                span,
-                "E_UNSUPPORTED",
-                "String.parse requires a str receiver; help: write text.as_str().parse::<T>() (docs/language.md, Source library)",
-            );
-            problem.edits = receiver_edits(receiver_span, ".as_str()");
-            return Some(problem);
         }
         None
     }
@@ -206,38 +165,6 @@ impl Builder<'_, '_> {
 }
 
 impl Builder<'_, '_> {
-    fn split_count_diagnostic(
-        &self,
-        expression: a::ExprId,
-        span: a::Span,
-        problem: &mut a::Diagnostic,
-    ) {
-        // Do not replace a user's count method, including a trait method whose
-        // applicability becomes known only after repairing the split receiver.
-        for index in 0..self.compiler.source.functions.len() {
-            let function = &self.compiler.source.functions[index];
-            if function.name == "count"
-                && self.compiler.source.function_owner(a::FunctionId { index }) != a::FunctionOwner::Free
-            {
-                return;
-            }
-        }
-        for node in &self.compiler.source.exprs {
-            let a::Expr::Method { receiver, name, types, args } = &node.kind else { continue; };
-            if *receiver == expression && name == "count" && types.is_empty() && args.is_empty()
-                && node.span.file == span.file && node.span.start == span.start && node.span.end > span.end
-            {
-                problem.message.push_str("; source IteratorExt has no count method; use fold(0usize, |n: usize, _: &str| -> usize { n + 1usize })");
-                problem.edits.push(Edit {
-                    start: span.end,
-                    end: node.span.end,
-                    replacement: ".fold(0usize, |n: usize, _: &str| -> usize { n + 1usize })".to_string(),
-                });
-                return;
-            }
-        }
-    }
-
     pub(super) fn empty_array_diagnostic(
         &self,
         expected: Option<usize>,
