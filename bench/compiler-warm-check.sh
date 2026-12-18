@@ -95,9 +95,9 @@ for variant in base body contract; do
 done
 unit_args=(units.vva --source-dir split "${library[@]}")
 
-cp src/driver.vva "$work/driver.base"
+cp src/check/driver.vva "$work/driver.base"
 replace_once '\"route\":\"compiler\"' '\"route\":\"frontend\"' \
-    src/driver.vva "$work/driver.body"
+    src/check/driver.vva "$work/driver.body"
 cat > "$work/generic.base" <<'SOURCE'
 struct Counter { value: i64 }
 impl Counter {
@@ -172,7 +172,7 @@ measure_edits() {
 printf '%s\n' $'route\tphase\texit\twall_s\tpeak_rss_KiB\tload_before_1_5_15\tload_after_1_5_15\tfrontend_definitions\tIR_bodies_checked\tIR_body_proofs_reused\tunits_checked\tunits_reused\tproducer_hash_ms\tfrontend_ms\tchecker_ms\tfrontend_reused\tfiles_parsed\tfiles_reused\tfrontend_functions'
 measure_edits document "$document" "$work/document" check "$document"
 measure_edits document-units split/revision.vva "$work/revision" check-units units.vva --source-dir split
-measure_edits compiler src/driver.vva "$work/driver" check src/main.vva
+measure_edits compiler src/check/driver.vva "$work/driver" check src/main.vva
 for route in generic generic-unused plain plain-unused; do
     measure_edits "$route" generic.vva "$work/$route" check generic.vva
 done
@@ -350,18 +350,27 @@ for method in generic plain; do
         grep -Eq '^generic\.vva:3:[0-9]+: E_TYPE ' "$work/$label.err" ||
             { cat "$work/$label.err" >&2; fail "wrong $label refusal"; }
     done
+    cmp "$work/$unused-invalid-warm.err" "$work/$unused-invalid-cold.err"
     printf '# %s produced no instance; unchanged probe IR; invalid definition refused warm and cold\n' "$unused"
 done
-for label in generic-body-warm generic-body-ir; do
-    sed -n 's/^VELVALIA_STATS //p' "$work/$label.err" |
-        jq -e '.front_reused == 0 and .front_definitions > 1 and has("front_miss_ms")' > /dev/null ||
-        fail "$label did not fall back to full elaboration"
+for route in generic generic-unused plain plain-unused; do
+    functions=1
+    if [[ $route == *-unused ]]; then functions=0; fi
+    total=$(fresh_definitions "$route-base-cold")
+    for phase in warm ir; do
+        label=$route-body-$phase
+        sed -n 's/^VELVALIA_STATS //p' "$work/$label.err" |
+            jq -e --argjson total "$total" --argjson functions "$functions" '
+                .front_definitions == 1 and .front_reused == ($total - 1) and
+                .front_functions == $functions' > /dev/null ||
+            fail "$label did not replay exactly one definition and $functions instances"
+    done
 done
-printf '# generic method edit fell back to full elaboration\n'
+printf '# all four method edits isolated one definition and rebuilt only demanded instances\n'
 
 for variant in base body; do
     label=compiler-$variant
-    cp "$work/driver.$variant" src/driver.vva
+    cp "$work/driver.$variant" src/check/driver.vva
     export_variant compiler "$variant" src/main.vva
     index "$label" src/main.vva
     fact "$label" src/main.vva check::driver::main

@@ -4,7 +4,7 @@ Run from the checkout with a bootstrapped native producer and GNU `time`,
 `timeout`, Bash and `jq` available:
 
 ```sh
-TMPDIR=/dev/shm bash bench/compiler-warm-check.sh target/velvalia bb4bc3ae
+TMPDIR=/dev/shm bash bench/compiler-warm-check.sh target/velvalia cb008151
 ```
 
 The second argument selects the source revision and defaults to `HEAD`. The
@@ -30,12 +30,13 @@ semantic snapshots for both compiler variants. It sets no process memory cap.
    edit preserves the literal length, the method contract and the caller.
    The compiler is checked as its authored root, with all its source modules.
 4. Change the integer literal in the generic method `Counter::count<T>`.
-   Check that the warmed store still takes the full elaboration path. Repeat
-   with a plain method whose argument type is fixed to the same `()`.
+   Repeat with a plain method whose argument type is fixed to the same `()`.
+   Each warm edit must replay one definition and rebuild one instance.
 5. For each method repeat the edit with its sole call replaced by a field
    read. Compare the two complete exports, require only `probe` in the IR and
-   verify that it is rechecked. A type error in the uncalled method must still
-   refuse at its definition both with the warmed store and with storage disabled.
+   verify that it is rechecked. Each warm edit must replay one definition
+   and rebuild zero instances. A type error in the uncalled method must
+   give identical diagnostics at its definition with and without the store.
 
 Each route checks the baseline into an empty store, checks the unchanged
 baseline again, overwrites the same source path with the body edit and checks

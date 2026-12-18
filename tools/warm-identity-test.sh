@@ -73,3 +73,96 @@ SOURCE
 done
 cmp base.names shifted.names
 printf 'ok declaration-relative closure labels and both engines\n'
+
+# The two definitions produce one probe plus zero, one or two instances.
+# Keep even the invalid replacement the same width to exercise body replay.
+method_ir() {
+    "$C" ir main.vva --no-library --store "$W/store" --store-key "$W/key" --stats \
+        -o warm.vvair >warm.out 2>warm.log
+    "$C" ir main.vva --no-library --no-store -o cold.vvair >cold.out 2>cold.log
+    cmp warm.vvair cold.vvair
+    cmp warm.out cold.out
+    grep -Ev '^VELVALIA_(STATS|STORE_IO) ' warm.log > warm.diag || true
+    cmp warm.diag cold.log
+}
+method_refusal() {
+    local reason=$1 diagnostic=$2 phase status
+    for phase in cold warm; do
+        options=(--no-store)
+        if [[ $phase == warm ]]; then options=(--store "$W/store" --store-key "$W/key"); fi
+        status=0
+        "$C" ir main.vva --no-library "${options[@]}" -o refused.vvair >"$phase.out" 2>"$phase.log" || status=$?
+        if ((status == 0)); then echo "$phase accepted $reason" >&2; exit 1; fi
+        [[ $status == 1 && ! -e refused.vvair && ! -s $phase.out ]]
+    done
+    grep -Eq "$diagnostic" cold.log
+    cmp warm.log cold.log
+}
+for method in plain generic; do
+    signature='count(&self, _marker: ())'
+    demanded='Counter { value: 40 }.count(())'
+    count=1
+    if [[ $method == generic ]]; then
+        signature='count<T>(&self, _marker: T)'
+        demanded+=' + Counter { value: 40 }.count(true)'
+        count=2
+    fi
+    for instances in "$count" 0; do
+        probe=$demanded
+        if ((instances == 0)); then probe='Counter { value: 40 }.value'; fi
+        cat > main.vva <<SOURCE
+const STEP: i64 = 1;
+struct Counter { value: i64 }
+impl Counter {
+    fn $signature -> i64 { self.value + STEP + 1i64 }
+}
+pub fn probe() -> i64 { $probe }
+SOURCE
+        method_ir
+        cp warm.vvair original.vvair
+        sed -i 's/+ 1i64/+ 2i64/' main.vva
+        method_ir
+        [[ $(field warm.log front_definitions) == 1 && $(field warm.log front_reused) == 1 ]]
+        [[ $(field warm.log front_functions) == "$instances" ]]
+        [[ $(field warm.log checked_rechecked) == $((instances + 1)) ]]
+        if ((instances == 0)); then
+            cmp original.vvair warm.vvair
+            sed -i 's/+ 2i64/+ true/' main.vva
+            method_refusal "invalid unused $method method" '^main\.vva:4:[0-9]+: E_TYPE '
+        else
+            ! cmp -s original.vvair warm.vvair || exit 1
+            cp warm.vvair original.vvair
+            sed -i 's/STEP: i64 = 1/STEP: i64 = 3/' main.vva
+            method_ir
+            [[ $(field warm.log front_definitions) == 2 && $(field warm.log front_reused) == 0 ]]
+            ! cmp -s original.vvair warm.vvair || exit 1
+        fi
+        printf 'ok %s method, %d instances, exact warm and cold results\n' "$method" "$instances"
+    done
+done
+
+# Verification of bounded observes emit's effects even though neither
+# definition has a concrete instance. The emitted functions stay unchanged.
+cat > main.vva <<'SOURCE'
+struct Sink {}
+fn pure(out: &mut Stdout) { let _ = out; }
+fn calm(_out: &mut Stdout) {}
+fn loud(out: &mut Stdout) { out.write(b"x"); }
+impl Sink {
+    fn emit(&self, out: &mut Stdout) { pure(out); }
+}
+#[authority()]
+fn bounded<T>(out: &mut Stdout, _x: T) { Sink {}.emit(out); }
+pub fn probe() -> i64 { 42 }
+SOURCE
+method_ir
+[[ $(field warm.log ir_functions) == 4 ]]
+cp warm.vvair original.vvair
+sed -i 's/{ pure(out); }/{ calm(out); }/' main.vva
+method_ir
+cmp original.vvair warm.vvair
+reused=$(field warm.log front_reused)
+sed -i 's/{ calm(out); }/{ loud(out); }/' main.vva
+method_refusal 'changed authority dependency' '^main\.vva:8:1: E_AUTHORITY function bounded.* exceeds declared authority: stdout_write'
+[[ $reused == 0 ]]
+printf 'ok changed method rechecks the uninstantiated authority caller\n'

@@ -398,6 +398,26 @@ fn validate_selected(
         problems.push(problem);
     }
     compiler.seal_members()?;
+    // A method can supply effects or a refined return to another definition
+    // even when neither has an emitted instance. Keep the target declarations
+    // across verifier resets, including implicit cleanup and forwarding calls.
+    let mut targets = vec![false; compiler.functions.len()];
+    for (_, id) in &compiler.destructors { targets[*id] = true; }
+    for function in &compiler.functions {
+        for instruction in &function.body {
+            if let ir::Op::Call { function, .. } | ir::Op::Bind { function, .. } = &instruction.op {
+                targets[*function] = true;
+            }
+        }
+    }
+    for (id, pending) in &compiler.pending_functions {
+        if !targets[*id] { continue; }
+        if let super::PendingFunction::Source(instance) = pending {
+            if let a::FunctionOwner::Implementation(_) = source.function_owner(a::FunctionId { index: instance.source }) {
+                compiler.verification_targets.insert(instance.source);
+            }
+        }
+    }
     let mut program = ir::Program {
         sources: super::source_paths(compiler.source), types: std::mem::replace(&mut compiler.types, Vec::new()),
         functions: std::mem::replace(&mut compiler.functions, Vec::new()),

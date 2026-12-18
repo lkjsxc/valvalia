@@ -147,6 +147,8 @@ struct Compiler<'a> {
     pending_functions: Vec<(usize, PendingFunction)>,
     derived_functions: BTreeMap<(usize, generic_check::BuiltinMethod), usize>,
     instance_names: BTreeMap<(usize, Vec<(String, usize)>), usize>,
+    // Source methods observed by definition verification, across demand batches.
+    verification_targets: BTreeSet<usize>,
     applications: BTreeMap<usize, (String, Vec<usize>)>,
     phantom_spans: BTreeMap<usize, a::Span>,
     destructors: Vec<(usize, usize)>,
@@ -902,7 +904,7 @@ fn elaborate_definitions(
         problems.push(problem);
     }
     c.seal_members()?;
-    if catalog.is_some() { *catalog = Some(incremental::catalog(&c)); }
+    if catalog.is_some() { *catalog = Some(incremental::catalog(&c, &verifier.verification_targets)); }
     *footprint = container_replay::finish(&mut c);
     *structural = semantic::finish(&mut c);
     let inherited = spec_discharge::inherited_returns(&c);
@@ -985,6 +987,7 @@ impl<'a> Compiler<'a> {
             pending_functions: Vec::new(),
             derived_functions: BTreeMap::new(),
             instance_names: BTreeMap::new(),
+            verification_targets: BTreeSet::new(),
             applications: BTreeMap::new(),
             phantom_spans: BTreeMap::new(),
             destructors: Vec::new(),

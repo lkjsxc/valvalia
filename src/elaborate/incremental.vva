@@ -354,8 +354,10 @@ fn take_key(input: &mut Reader<'_>) -> Option<TypeKey> {
         _ => return None,
     })
 }
-pub(super) fn catalog(c: &Compiler<'_>) -> Vec<u8> {
+pub(super) fn catalog(c: &Compiler<'_>, verification_targets: &BTreeSet<usize>) -> Vec<u8> {
     let mut out = Vec::new();
+    word(&mut out, verification_targets.len());
+    for target in verification_targets { word(&mut out, *target); }
     word(&mut out, c.type_names.len());
     for (name, id) in &c.type_names { bytes(&mut out, name.as_bytes()); word(&mut out, *id); }
     word(&mut out, c.type_keys.len());
@@ -387,6 +389,9 @@ pub(super) fn catalog(c: &Compiler<'_>) -> Vec<u8> {
 }
 fn restore(c: &mut Compiler<'_>, data: &[u8]) -> Option<()> {
     let mut input = Reader::new(data);
+    // Retain prior targets. The final catalog equality also rejects any
+    // newly observed method dependency of the edited definitions.
+    for _ in 0..input.count()? { c.verification_targets.insert(input.word()?); }
     c.type_names.clear();
     for _ in 0..input.count()? { let name = input.text()?; let id = input.word()?; c.type_names.insert(name, id); }
     for _ in 0..input.count()? { let value = take_key(&mut input)?; let id = input.word()?; c.type_keys.insert(value, id); }
@@ -416,7 +421,7 @@ fn restore(c: &mut Compiler<'_>, data: &[u8]) -> Option<()> {
 }
 
 pub fn encode(fingerprint: &Fingerprint, catalog: &[u8], program: &ir::Program) -> Vec<u8> {
-    let mut out = b"VVAFRONT5"[..].to_vec();
+    let mut out = b"VVAFRONT6"[..].to_vec();
     bytes(&mut out, fingerprint.shape.as_bytes()); word(&mut out, fingerprint.bodies.len());
     for body in &fingerprint.bodies { bytes(&mut out, body.as_bytes()); }
     bytes(&mut out, catalog); bytes(&mut out, &ir_binary::write(program)); out
@@ -458,7 +463,7 @@ pub struct Resumed {
     pub functions: usize,
 }
 pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, data: &[u8], mark: &mut F) -> Option<Resumed> {
-    if !data.starts_with(b"VVAFRONT5") { return None; }
+    if !data.starts_with(b"VVAFRONT6") { return None; }
     let mut input = Reader::new(&data[9..]);
     if input.text()? != fingerprint.shape || input.count()? != fingerprint.bodies.len() { return None; }
     let mut changed = BTreeSet::new();
@@ -483,7 +488,7 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
             a::FunctionOwner::Implementation(owner) => {
                 let implementation = &source.impls[owner.index];
                 // Const checking needs the pending-source catalog, which is not restored.
-                if function.const_qualified || !function.generics.is_empty() || !implementation.generics.is_empty() {
+                if function.const_qualified || !implementation.generics.is_empty() || super::library_definition(source, *index) {
                     return None;
                 }
                 changed_methods.insert(*index);
@@ -516,7 +521,7 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
     mark("type");
     c.types = original.types; c.functions = original.functions; c.destructors = original.destructors;
     restore(&mut c, &saved)?;
-    // A generic body is replayable here when a saved function item demands it.
+    // A generic free body is replayable here when a saved function item demands it.
     // All saved instances of that declaration still need fresh bodies.
     for (item, _) in c.closures.items.keys() {
         // The saved call skeleton does not preserve a proof of the body's
@@ -525,6 +530,9 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
         changed_generics.remove(item);
     }
     if !changed_generics.is_empty() { return None; }
+    for method in &changed_methods {
+        if c.verification_targets.contains(method) { return None; }
+    }
     if !changed_methods.is_empty() {
         for (index, function) in c.functions.iter().enumerate() {
             if function.name.starts_with("$closure:") || function.name.starts_with("$reference-call:") {
@@ -539,14 +547,13 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
     for ((source, args), id) in &c.instance_names {
         if changed.contains(source) {
             if c.return_inference.contains(id) { return None; }
-            changed_methods.remove(source);
             let mut substitutions = BTreeMap::new();
             for (name, value) in args { substitutions.insert(name.clone(), *value); }
             instances.push((*id, super::Instance { source: *source, substitutions }));
         }
     }
-    // A dormant method has no saved concrete call skeleton to compare.
-    if !changed_methods.is_empty() { return None; }
+    // validate_demand has already checked every changed method with its
+    // definition parameters. Only demanded applications need concrete IR.
     let count = instances.len();
     for (id, instance) in instances {
         let before = c.functions[id].clone();
@@ -558,7 +565,7 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
         c.functions[id] = after;
     }
     if c.functions.len() != original_functions || c.types != original_types
-        || c.destructors != original_destructors || catalog(&c) != saved { return None; }
+        || c.destructors != original_destructors || catalog(&c, &c.verification_targets) != saved { return None; }
     let mut roots = BTreeSet::new();
     for id in c.scoped_bodies.keys() { roots.insert(*id); }
     let (scopes, problems) = c.scoped_definitions(&roots);

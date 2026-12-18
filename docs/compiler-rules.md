@@ -462,9 +462,11 @@ admission and execution, and retain refusal controls for diagnostic changes.
  and bodies. Share exact-namespace fragment snapshots across entries.
 - Reuse only stable source/arena spans, lexical block owners, declarations, included
  data, type spellings, catalogs and IR storage/call skeletons in frontend checkpoints.
-- Re-infer and construct changed nongeneric free bodies and instantiated implementation
- bodies with the same owner, receiver, signature and selected calls. Rebuild all saved
- instances of a changed generic free body when a saved function item demands it. Bind each
+- Re-infer changed nongeneric free bodies. Verify changed non-const methods of
+ nongeneric implementations at their definition parameters, even without an instance.
+ Fall back for methods observed by other definition checks, including cleanup.
+ Rebuild every saved application under the same owner, receiver, signature and
+ selected calls. Replay generic free bodies when a saved function item demands them. Bind each
  item to its declaration, concrete application and forwarding entry. Replay a method's
  unchanged closure helpers only when fresh layouts and helper IR match exactly. Fall back
  for dyn sources, other generic bodies and changed contracts. Independently check all resulting IR.
