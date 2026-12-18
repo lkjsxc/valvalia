@@ -1,0 +1,6 @@
+// expect: value 42
+// witness: {}
+// Formerly recorded gap 25 as a rejection: a generic function that reads a
+// required trait constant through its type parameter is accepted even when
+// no caller specializes it.
+trait Flag { const VALUE: i64; } fn read<T: Flag>() -> i64 { <T as Flag>::VALUE } pub fn probe() -> i64 { 42 }
