@@ -26,6 +26,7 @@ pub fn library(path: &str) -> Option<Vec<u8>> {
         "$std/sha256.vva" => include_str!("../library/sha256.vva"),
         "$std/char.vva" => include_str!("../library/char.vva"),
         "$std/fmt.vva" => include_str!("../library/fmt.vva"),
+        "$std/float_text.vva" => include_str!("../library/float_text.vva"),
         "$std/iter.vva" => include_str!("../library/iter.vva"),
         "$std/hash.vva" => include_str!("../library/hash.vva"),
         "$std/hash_map.vva" => include_str!("../library/hash_map.vva"),

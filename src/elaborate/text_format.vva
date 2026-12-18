@@ -240,6 +240,20 @@ impl Builder<'_, '_> {
             )?
             .0;
         self.cleanup_place(ir::Place::local(unit), span.line);
+        if let Some(precision) = specification.precision {
+            let receiver = self.borrow(ir::Place::local(formatter), true, span.line)?.0;
+            let precision = self.format_constant(ir::U64, precision as i64, span.line);
+            let unit = self
+                .source_library_call(
+                    "fmt",
+                    "__velvalia_precision",
+                    BTreeMap::new(),
+                    vec![receiver, precision],
+                    span,
+                )?
+                .0;
+            self.cleanup_place(ir::Place::local(unit), span.line);
+        }
         Ok(())
     }
     pub(super) fn format_macro(

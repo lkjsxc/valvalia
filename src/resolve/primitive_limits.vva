@@ -7,7 +7,7 @@ impl Resolver<'_> {
             return Ok(None);
         }
         let (module, suffix) = match parts[0].as_str() {
-            "f32" => match parts[1].as_str() {
+            "f32" | "f64" => match parts[1].as_str() {
                 "MIN" => ("num", "min"), "MAX" => ("num", "max"),
                 "MIN_POSITIVE" => ("num", "min_positive"), "EPSILON" => ("num", "epsilon"),
                 "INFINITY" => ("num", "infinity"), "NEG_INFINITY" => ("num", "neg_infinity"),

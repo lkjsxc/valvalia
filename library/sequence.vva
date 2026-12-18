@@ -131,6 +131,7 @@ pub trait VecRemove<T> {
     fn remove(&mut self, index: usize) -> T;
     fn swap_remove(&mut self, index: usize) -> T;
     fn insert(&mut self, index: usize, value: T);
+    fn swap(&mut self, a: usize, b: usize);
 }
 impl<T> VecRemove<T> for Vec<T> {
     /// Transfer the selected owner and move the last owner into its slot.
@@ -154,6 +155,21 @@ impl<T> VecRemove<T> for Vec<T> {
             position += 1;
         }
         self.push(value);
+    }
+    /// Exchange two owners in constant time by passing one through the last slot.
+    fn swap(&mut self, a: usize, b: usize) {
+        let len = self.len();
+        if a >= len || b >= len { panic!("swap index should be < len"); }
+        if a == b { return; }
+        let (low, high) = if a < b { (a, b) } else { (b, a) };
+        let high_value = self.swap_remove(high);
+        let low_value = std::mem::replace(&mut self[low], high_value);
+        if high == len - 1 {
+            self.push(low_value);
+        } else {
+            let last = std::mem::replace(&mut self[high], low_value);
+            self.push(last);
+        }
     }
     fn remove(&mut self, index: usize) -> T {
         let len = self.len();

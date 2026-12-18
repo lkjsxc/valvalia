@@ -1,4 +1,4 @@
-// expect: reject E_UNSUPPORTED
+// expect: value 42
 // witness: {"rustAccept":true}
 trait Shadow {
     fn sqrt(self) -> f64;
@@ -8,6 +8,7 @@ impl Shadow for f64 {
         1.0
     }
 }
+// The library f64 method wins over a user trait, as Rust's inherent f64::sqrt does.
 pub fn probe() -> i64 {
     1764.0f64.sqrt() as i64
 }

@@ -1,0 +1,563 @@
+//! Exact conversion between binary floating-point values and decimal text.
+//! Every routine compares exact integers, so shortest output round-trips,
+//! fixed precision rounds the exact binary value half to even, and parsing
+//! rounds the exact decimal value half to even. Speed is secondary to
+//! exactness here; the integers grow to at most a few thousand bits except
+//! for very long decimal inputs, which stay exact.
+use crate::{Option, Result, String};
+
+// A nonnegative integer in little-endian base 2^32 without high zero limbs.
+#[derive(Clone)]
+struct Big { limbs: Vec<u32> }
+
+impl Big {
+    fn from_u64(value: u64) -> Big {
+        let mut limbs = Vec::new();
+        if value != 0 {
+            limbs.push(value as u32);
+            if value >> 32 != 0 { limbs.push((value >> 32) as u32); }
+        }
+        Big { limbs }
+    }
+    fn is_zero(&self) -> bool { self.limbs.len() == 0 }
+    fn trim(&mut self) {
+        while self.limbs.len() > 0 && self.limbs[self.limbs.len() - 1] == 0 {
+            let _ = self.limbs.pop();
+        }
+    }
+    fn bit_length(&self) -> u32 {
+        let count = self.limbs.len();
+        if count == 0 { return 0; }
+        (count as u32 - 1) * 32 + bit_count(self.limbs[count - 1] as u64)
+    }
+    fn mul_add_small(&mut self, factor: u32, addend: u32) {
+        let mut carry = addend as u64;
+        let mut index = 0usize;
+        while index < self.limbs.len() {
+            let product = self.limbs[index] as u64 * factor as u64 + carry;
+            self.limbs[index] = product as u32;
+            carry = product >> 32;
+            index += 1;
+        }
+        if carry != 0 { self.limbs.push(carry as u32); }
+        self.trim();
+    }
+    fn mul_pow10(&mut self, exponent: u32) {
+        let mut remaining = exponent;
+        while remaining >= 9 {
+            self.mul_add_small(1_000_000_000, 0);
+            remaining -= 9;
+        }
+        let mut factor = 1u32;
+        while remaining > 0 {
+            factor *= 10;
+            remaining -= 1;
+        }
+        if factor != 1 { self.mul_add_small(factor, 0); }
+    }
+    fn shl(&mut self, bits: u32) {
+        if self.is_zero() || bits == 0 { return; }
+        let rest = bits % 32;
+        let mut result = Vec::new();
+        let mut word = 0u32;
+        while word < bits / 32 {
+            result.push(0u32);
+            word += 1;
+        }
+        let mut carry = 0u32;
+        let mut index = 0usize;
+        while index < self.limbs.len() {
+            let limb = self.limbs[index];
+            if rest == 0 { result.push(limb); }
+            else {
+                result.push((limb << rest) | carry);
+                carry = limb >> (32 - rest);
+            }
+            index += 1;
+        }
+        if carry != 0 { result.push(carry); }
+        self.limbs = result;
+    }
+    fn shr1(&mut self) {
+        let mut index = 0usize;
+        while index < self.limbs.len() {
+            let high = if index + 1 < self.limbs.len() { self.limbs[index + 1] << 31 } else { 0 };
+            self.limbs[index] = (self.limbs[index] >> 1) | high;
+            index += 1;
+        }
+        self.trim();
+    }
+    // Returns the remainder and replaces self with the quotient.
+    fn div_small(&mut self, divisor: u32) -> u32 {
+        let mut remainder = 0u64;
+        let mut index = self.limbs.len();
+        while index > 0 {
+            index -= 1;
+            let current = (remainder << 32) | self.limbs[index] as u64;
+            self.limbs[index] = (current / divisor as u64) as u32;
+            remainder = current % divisor as u64;
+        }
+        self.trim();
+        remainder as u32
+    }
+    // -1, 0 or 1 as self is below, equal to or above other.
+    fn compare(&self, other: &Big) -> i32 {
+        if self.limbs.len() != other.limbs.len() {
+            return if self.limbs.len() < other.limbs.len() { -1 } else { 1 };
+        }
+        let mut index = self.limbs.len();
+        while index > 0 {
+            index -= 1;
+            if self.limbs[index] != other.limbs[index] {
+                return if self.limbs[index] < other.limbs[index] { -1 } else { 1 };
+            }
+        }
+        0
+    }
+    fn add(&mut self, other: &Big) {
+        let mut carry = 0u64;
+        let mut index = 0usize;
+        while index < self.limbs.len() || index < other.limbs.len() {
+            let left = if index < self.limbs.len() { self.limbs[index] as u64 } else { 0 };
+            let right = if index < other.limbs.len() { other.limbs[index] as u64 } else { 0 };
+            let sum = left + right + carry;
+            if index < self.limbs.len() { self.limbs[index] = sum as u32; } else { self.limbs.push(sum as u32); }
+            carry = sum >> 32;
+            index += 1;
+        }
+        if carry != 0 { self.limbs.push(carry as u32); }
+    }
+    // Requires self >= other.
+    fn subtract(&mut self, other: &Big) {
+        let mut borrow = 0u64;
+        let mut index = 0usize;
+        while index < self.limbs.len() {
+            let right = if index < other.limbs.len() { other.limbs[index] as u64 } else { 0 };
+            let left = self.limbs[index] as u64;
+            let needed = right + borrow;
+            if left >= needed {
+                self.limbs[index] = (left - needed) as u32;
+                borrow = 0;
+            } else {
+                self.limbs[index] = (left + 4294967296u64 - needed) as u32;
+                borrow = 1;
+            }
+            index += 1;
+        }
+        self.trim();
+    }
+    fn times(&self, factor: u32) -> Big {
+        let mut result = self.clone();
+        result.mul_add_small(factor, 0);
+        result
+    }
+}
+
+fn bit_count(value: u64) -> u32 {
+    let mut count = 0u32;
+    let mut rest = value;
+    while rest != 0 {
+        rest >>= 1;
+        count += 1;
+    }
+    count
+}
+
+fn push_u64(output: &mut String, value: u64) {
+    let mut digits = [0u8; 20];
+    let mut count = 0usize;
+    let mut rest = value;
+    loop {
+        digits[count] = (rest % 10) as u8 + 48u8;
+        count += 1;
+        rest /= 10;
+        if rest == 0 { break; }
+    }
+    while count > 0 {
+        count -= 1;
+        output.push(digits[count] as char);
+    }
+}
+
+fn push_big(output: &mut String, value: Big) {
+    let mut rest = value;
+    let mut chunks = Vec::new();
+    while !rest.is_zero() { chunks.push(rest.div_small(1_000_000_000)); }
+    if chunks.len() == 0 {
+        output.push('0');
+        return;
+    }
+    let mut index = chunks.len() - 1;
+    push_u64(output, chunks[index] as u64);
+    while index > 0 {
+        index -= 1;
+        let chunk = chunks[index];
+        let mut divisor = 100_000_000u32;
+        while divisor > 0 {
+            output.push((chunk / divisor % 10 + 48) as u8 as char);
+            divisor /= 10;
+        }
+    }
+}
+
+/// A finite nonzero magnitude `significand * 2^power`. `lower_closer` marks
+/// a power-of-two significand whose lower neighbour is half as far away.
+/// Returns the shortest digits that round back to the same value, their count
+/// and the decimal exponent of the first digit. Ties between two shortest
+/// candidates choose the nearer one and then the larger, like Rust.
+pub(crate) fn shortest(significand: u64, power: i32, lower_closer: bool) -> (u64, u32, i32) {
+    let even = significand & 1 == 0;
+    let mut remainder = Big::from_u64(significand << 2);
+    let mut below = Big::from_u64(if lower_closer { 1 } else { 2 });
+    let mut above = Big::from_u64(2);
+    let mut scale = Big::from_u64(1);
+    let shift = power - 2;
+    if shift < 0 {
+        scale.shl((-shift) as u32);
+    } else {
+        remainder.shl(shift as u32);
+        below.shl(shift as u32);
+        above.shl(shift as u32);
+    }
+    // log10(2) is just above 78913 / 2^18; the estimate is at most one low.
+    let magnitude_bits = bit_count(significand) as i64 + power as i64 - 1;
+    let estimate = ((magnitude_bits * 78913) >> 18) as i32;
+    let mut order = estimate;
+    if estimate > 0 { scale.mul_pow10(estimate as u32); }
+    else if estimate < 0 {
+        remainder.mul_pow10((-estimate) as u32);
+        below.mul_pow10((-estimate) as u32);
+        above.mul_pow10((-estimate) as u32);
+    }
+    while remainder.compare(&scale) < 0 {
+        remainder.mul_add_small(10, 0);
+        below.mul_add_small(10, 0);
+        above.mul_add_small(10, 0);
+        order -= 1;
+    }
+    while remainder.compare(&scale.times(10)) >= 0 {
+        scale.mul_add_small(10, 0);
+        order += 1;
+    }
+    let mut digits = 0u64;
+    let mut length = 0u32;
+    let mut limit = 1u64;
+    loop {
+        let mut digit = 0u64;
+        while remainder.compare(&scale) >= 0 {
+            remainder.subtract(&scale);
+            digit += 1;
+        }
+        digits = digits * 10 + digit;
+        length += 1;
+        limit *= 10;
+        let mut distance_up = scale.clone();
+        distance_up.subtract(&remainder);
+        let low = remainder.compare(&below);
+        let high = distance_up.compare(&above);
+        let down = low < 0 || (even && low == 0);
+        let up = high < 0 || (even && high == 0);
+        if up || down {
+            if up && (!down || remainder.compare(&distance_up) >= 0) { digits += 1; }
+            if digits == limit { return (1, 1, order + 1); }
+            while digits % 10 == 0 {
+                digits /= 10;
+                length -= 1;
+            }
+            return (digits, length, order);
+        }
+        remainder.mul_add_small(10, 0);
+        below.mul_add_small(10, 0);
+        above.mul_add_small(10, 0);
+    }
+}
+
+/// Appends the finite magnitude `significand * 2^power` with exactly
+/// `precision` fraction digits, rounding the exact value half to even.
+pub(crate) fn push_fixed(output: &mut String, significand: u64, power: i32, precision: usize) {
+    if power >= 0 {
+        let mut integral = Big::from_u64(significand);
+        integral.shl(power as u32);
+        push_big(output, integral);
+        if precision > 0 {
+            output.push('.');
+            let mut index = 0usize;
+            while index < precision {
+                output.push('0');
+                index += 1;
+            }
+        }
+        return;
+    }
+    let shift = (-power) as u32;
+    let mut integral = if shift >= 64 { 0u64 } else { significand >> shift };
+    let mut fraction = Big::from_u64(if shift >= 64 { significand } else { significand - (integral << shift) });
+    let mut denominator = Big::from_u64(1);
+    denominator.shl(shift);
+    let mut digits: Vec<u8> = Vec::new();
+    while digits.len() < precision && !fraction.is_zero() {
+        fraction.mul_add_small(10, 0);
+        let mut digit = 0u8;
+        while fraction.compare(&denominator) >= 0 {
+            fraction.subtract(&denominator);
+            digit += 1;
+        }
+        digits.push(digit);
+    }
+    let half = fraction.times(2).compare(&denominator);
+    let last_odd = if digits.len() == precision && precision > 0 { digits[precision - 1] & 1 == 1 }
+        else if precision == 0 { integral & 1 == 1 } else { false };
+    if half > 0 || (half == 0 && last_odd) {
+        let mut index = digits.len();
+        let mut carry = true;
+        while carry && index > 0 {
+            index -= 1;
+            if digits[index] == 9 { digits[index] = 0; }
+            else {
+                digits[index] += 1;
+                carry = false;
+            }
+        }
+        if carry { integral += 1; }
+    }
+    push_u64(output, integral);
+    if precision > 0 {
+        output.push('.');
+        let mut index = 0usize;
+        while index < precision {
+            output.push(if index < digits.len() { (digits[index] + 48u8) as char } else { '0' });
+            index += 1;
+        }
+    }
+}
+
+/// Appends `length` digits with the decimal point before digit `point`
+/// (which may lie outside the digits). A whole number gets `.0` when asked.
+pub(crate) fn push_digits(output: &mut String, digits: u64, length: u32, point: i32, whole_suffix: bool) {
+    let mut divisor = 1u64;
+    let mut count = 1u32;
+    while count < length {
+        divisor *= 10;
+        count += 1;
+    }
+    if point <= 0 {
+        output.push_str("0.");
+        let mut zero = point;
+        while zero < 0 {
+            output.push('0');
+            zero += 1;
+        }
+    }
+    let mut index = 0u32;
+    while index < length {
+        if index != 0 && point == index as i32 { output.push('.'); }
+        output.push((digits / divisor % 10 + 48) as u8 as char);
+        divisor /= 10;
+        index += 1;
+    }
+    if point >= length as i32 {
+        let mut zero = length as i32;
+        while zero < point {
+            output.push('0');
+            zero += 1;
+        }
+        if whole_suffix { output.push_str(".0"); }
+    }
+}
+
+/// Binary interchange layouts this module converts: (fraction bits, exponent bits).
+pub(crate) const BINARY32: (u32, u32) = (23, 8);
+pub(crate) const BINARY64: (u32, u32) = (52, 11);
+
+/// Rounds the exact positive ratio `numerator / denominator * 2^power`
+/// half to even into the layout and returns its unsigned bits.
+fn round_ratio(numerator: Big, denominator: Big, power: i32, layout: (u32, u32)) -> u64 {
+    let (fraction_bits, exponent_bits) = layout;
+    let bias = (1i32 << (exponent_bits - 1)) - 1;
+    let infinity = ((1u64 << exponent_bits) - 1) << fraction_bits;
+    let mut numerator = numerator;
+    let mut denominator = denominator;
+    // Scale so the quotient has fraction_bits + 1 bits: 2^P <= n/d < 2^(P+1).
+    let precision = fraction_bits as i32;
+    // The bit lengths place n/d * 2^(power - exponent) in (2^(P-1), 2^(P+1)).
+    let mut exponent = power + numerator.bit_length() as i32 - denominator.bit_length() as i32 - precision;
+    if exponent > power { denominator.shl((exponent - power) as u32); }
+    else if exponent < power { numerator.shl((power - exponent) as u32); }
+    let mut threshold = denominator.clone();
+    threshold.shl(fraction_bits);
+    if numerator.compare(&threshold) < 0 {
+        numerator.shl(1);
+        exponent -= 1;
+    }
+    // Values below the normal range keep the fixed subnormal exponent.
+    let subnormal = 1 - bias - precision;
+    if exponent < subnormal {
+        let shift = (subnormal - exponent) as u32;
+        if shift > fraction_bits + 2 { return 0; }
+        denominator.shl(shift);
+        exponent = subnormal;
+    }
+    if exponent + precision + bias >= (1i32 << exponent_bits) - 1 { return infinity; }
+    // Long division for the fraction_bits + 1 quotient bits.
+    let mut quotient = 0u64;
+    let mut divisor = denominator.clone();
+    divisor.shl(fraction_bits);
+    let mut bit = fraction_bits as i32;
+    while bit >= 0 {
+        if numerator.compare(&divisor) >= 0 {
+            numerator.subtract(&divisor);
+            quotient |= 1u64 << bit;
+        }
+        divisor.shr1();
+        bit -= 1;
+    }
+    let half = numerator.times(2).compare(&denominator);
+    if half > 0 || (half == 0 && quotient & 1 == 1) { quotient += 1; }
+    if quotient >> (fraction_bits + 1) != 0 {
+        quotient >>= 1;
+        exponent += 1;
+    }
+    let field = if quotient >> fraction_bits != 0 { (exponent + precision + bias) as u64 } else { 0 };
+    if field >= (1u64 << exponent_bits) - 1 { return infinity; }
+    (field << fraction_bits) | (quotient & ((1u64 << fraction_bits) - 1))
+}
+
+/// Rounds the exact signed sum of `left * 2^left_power` and
+/// `right * 2^right_power` with the given signs into the layout, returning
+/// signed bits. An exact zero is negative only when both terms are negative.
+pub(crate) fn round_sum(left: (bool, u128, i32), right: (bool, u64, i32), layout: (u32, u32)) -> u64 {
+    let (left_negative, left_magnitude, left_power) = left;
+    let (right_negative, right_magnitude, right_power) = right;
+    let sign = 1u64 << (layout.0 + layout.1);
+    let power = if left_power < right_power { left_power } else { right_power };
+    let mut first = Big::from_u64(left_magnitude as u64);
+    let mut high = Big::from_u64((left_magnitude >> 64) as u64);
+    high.shl(64);
+    first.add(&high);
+    if left_magnitude != 0 { first.shl((left_power - power) as u32); }
+    let mut second = Big::from_u64(right_magnitude);
+    if right_magnitude != 0 { second.shl((right_power - power) as u32); }
+    let (negative, magnitude) = if left_negative == right_negative {
+        first.add(&second);
+        (left_negative, first)
+    } else if first.compare(&second) >= 0 {
+        first.subtract(&second);
+        (left_negative, first)
+    } else {
+        second.subtract(&first);
+        (right_negative, second)
+    };
+    if magnitude.is_zero() {
+        return if left_negative && right_negative { sign } else { 0 };
+    }
+    let bits = round_ratio(magnitude, Big::from_u64(1), power, layout);
+    if negative { bits | sign } else { bits }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParseFailure { Empty, Invalid }
+
+fn with_sign(bits: u64, negative: bool, sign: u64) -> u64 { if negative { bits | sign } else { bits } }
+
+fn lower(byte: u8) -> u8 { if byte >= 65u8 && byte <= 90u8 { byte + 32u8 } else { byte } }
+
+fn matches_word(bytes: &[u8], start: usize, word: &str) -> bool {
+    let expected = word.as_bytes();
+    if bytes.len() - start != expected.len() { return false; }
+    let mut index = 0usize;
+    while index < expected.len() {
+        if lower(bytes[start + index]) != expected[index] { return false; }
+        index += 1;
+    }
+    true
+}
+
+/// Parses Rust's decimal float grammar: an optional sign, then `inf`,
+/// `infinity` or `nan` in any case, or digits with an optional point and
+/// an optional `e`/`E` exponent; at least one digit before the exponent.
+/// Returns signed bits for the layout, rounded half to even.
+pub(crate) fn parse(text: &str, layout: (u32, u32)) -> Result<u64, ParseFailure> {
+    let bytes = text.as_bytes();
+    if bytes.len() == 0 { return Result::Err(ParseFailure::Empty); }
+    let (fraction_bits, exponent_bits) = layout;
+    let sign = 1u64 << (fraction_bits + exponent_bits);
+    let infinity = ((1u64 << exponent_bits) - 1) << fraction_bits;
+    let mut index = 0usize;
+    let mut negative = false;
+    if bytes[0] == 43u8 || bytes[0] == 45u8 {
+        negative = bytes[0] == 45u8;
+        index = 1;
+    }
+    if matches_word(bytes, index, "inf") || matches_word(bytes, index, "infinity") {
+        return Result::Ok(with_sign(infinity, negative, sign));
+    }
+    if matches_word(bytes, index, "nan") {
+        return Result::Ok(with_sign(infinity | (1u64 << (fraction_bits - 1)), negative, sign));
+    }
+    let mut digits = Big::from_u64(0);
+    let mut pending = 0u32;
+    let mut pending_count = 0u32;
+    let mut significant = 0i64;
+    let mut seen_digit = false;
+    let mut seen_point = false;
+    let mut point_shift = 0i64;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte >= 48u8 && byte <= 57u8 {
+            seen_digit = true;
+            if seen_point { point_shift -= 1; }
+            if significant > 0 || byte != 48u8 {
+                significant += 1;
+                pending = pending * 10 + (byte - 48u8) as u32;
+                pending_count += 1;
+                if pending_count == 9 {
+                    digits.mul_add_small(1_000_000_000, pending);
+                    pending = 0;
+                    pending_count = 0;
+                }
+            }
+        } else if byte == 46u8 && !seen_point {
+            seen_point = true;
+        } else { break; }
+        index += 1;
+    }
+    if !seen_digit { return Result::Err(ParseFailure::Invalid); }
+    if pending_count > 0 {
+        let mut factor = 1u32;
+        let mut count = 0u32;
+        while count < pending_count {
+            factor *= 10;
+            count += 1;
+        }
+        digits.mul_add_small(factor, pending);
+    }
+    let mut exponent = 0i64;
+    if index < bytes.len() && (bytes[index] == 101u8 || bytes[index] == 69u8) {
+        index += 1;
+        let mut exponent_negative = false;
+        if index < bytes.len() && (bytes[index] == 43u8 || bytes[index] == 45u8) {
+            exponent_negative = bytes[index] == 45u8;
+            index += 1;
+        }
+        let start = index;
+        while index < bytes.len() && bytes[index] >= 48u8 && bytes[index] <= 57u8 {
+            // Saturate far beyond any finite or nonzero result.
+            if exponent < 100_000_000 { exponent = exponent * 10 + (bytes[index] - 48u8) as i64; }
+            index += 1;
+        }
+        if index == start { return Result::Err(ParseFailure::Invalid); }
+        if exponent_negative { exponent = -exponent; }
+    }
+    if index != bytes.len() { return Result::Err(ParseFailure::Invalid); }
+    if digits.is_zero() { return Result::Ok(with_sign(0, negative, sign)); }
+    let decimal_power = exponent + point_shift;
+    // The value lies in [10^(order-1), 10^order).
+    let order = significant + decimal_power;
+    let (overflow_order, underflow_order) = if exponent_bits == 11 { (310i64, -324i64) } else { (40i64, -46i64) };
+    if order > overflow_order { return Result::Ok(with_sign(infinity, negative, sign)); }
+    if order < underflow_order { return Result::Ok(with_sign(0, negative, sign)); }
+    let mut denominator = Big::from_u64(1);
+    if decimal_power >= 0 { digits.mul_pow10(decimal_power as u32); }
+    else { denominator.mul_pow10((-decimal_power) as u32); }
+    Result::Ok(with_sign(round_ratio(digits, denominator, 0, layout), negative, sign))
+}

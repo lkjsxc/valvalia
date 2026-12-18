@@ -253,3 +253,311 @@ fn round_f32(value: f32, ties_even: bool) -> f32 {
         integral + 1.0f32.copysign(value)
     } else { integral }
 }
+
+#[doc(hidden)] pub const __velvalia_f64_min: f64 = -1.7976931348623157e308f64;
+#[doc(hidden)] pub const __velvalia_f64_max: f64 = 1.7976931348623157e308f64;
+#[doc(hidden)] pub const __velvalia_f64_min_positive: f64 = 2.2250738585072014e-308f64;
+#[doc(hidden)] pub const __velvalia_f64_epsilon: f64 = 2.220446049250313e-16f64;
+#[doc(hidden)] pub const __velvalia_f64_infinity: f64 = 1.0f64 / 0.0f64;
+#[doc(hidden)] pub const __velvalia_f64_neg_infinity: f64 = -1.0f64 / 0.0f64;
+#[doc(hidden)] pub const __velvalia_f64_nan: f64 = 0.0f64 / 0.0f64;
+#[doc(hidden)] pub const __velvalia_f64_radix: u32 = 2;
+#[doc(hidden)] pub const __velvalia_f64_mantissa_digits: u32 = 53;
+#[doc(hidden)] pub const __velvalia_f64_digits: u32 = 15;
+#[doc(hidden)] pub const __velvalia_f64_min_exp: i32 = -1021;
+#[doc(hidden)] pub const __velvalia_f64_max_exp: i32 = 1024;
+#[doc(hidden)] pub const __velvalia_f64_min_10_exp: i32 = -307;
+#[doc(hidden)] pub const __velvalia_f64_max_10_exp: i32 = 308;
+
+/// Ordinary checked source providers for primitive binary64 receivers.
+/// Results match Rust's correctly rounded operations bit for bit, except
+/// that NaN results carry the canonical quiet NaN, as all arithmetic does.
+#[doc(hidden)]
+pub trait DoublePrecision: Sized {
+    fn from_be_bytes(bytes: [u8; 8]) -> Self;
+    fn from_le_bytes(bytes: [u8; 8]) -> Self;
+    fn from_ne_bytes(bytes: [u8; 8]) -> Self;
+    fn to_be_bytes(self) -> [u8; 8];
+    fn to_le_bytes(self) -> [u8; 8];
+    fn to_ne_bytes(self) -> [u8; 8];
+    fn total_cmp(&self, other: &Self) -> crate::cmp::Ordering;
+    fn classify(self) -> FpCategory;
+    fn is_nan(self) -> bool;
+    fn is_infinite(self) -> bool;
+    fn is_finite(self) -> bool;
+    fn is_subnormal(self) -> bool;
+    fn is_normal(self) -> bool;
+    fn is_sign_positive(self) -> bool;
+    fn is_sign_negative(self) -> bool;
+    fn next_up(self) -> Self;
+    fn next_down(self) -> Self;
+    fn abs(self) -> Self;
+    fn signum(self) -> Self;
+    fn copysign(self, sign: Self) -> Self;
+    fn trunc(self) -> Self;
+    fn floor(self) -> Self;
+    fn ceil(self) -> Self;
+    fn round(self) -> Self;
+    fn round_ties_even(self) -> Self;
+    fn fract(self) -> Self;
+    fn div_euclid(self, rhs: Self) -> Self;
+    fn rem_euclid(self, rhs: Self) -> Self;
+    fn sqrt(self) -> Self;
+    fn mul_add(self, multiplier: Self, addend: Self) -> Self;
+    fn powi(self, exponent: i32) -> Self;
+    fn abs_sub(self, rhs: Self) -> Self;
+    fn recip(self) -> Self;
+    fn to_degrees(self) -> Self;
+    fn to_radians(self) -> Self;
+    fn midpoint(self, other: Self) -> Self;
+    fn min(self, other: Self) -> Self;
+    fn max(self, other: Self) -> Self;
+    fn clamp(self, min: Self, max: Self) -> Self;
+}
+
+impl DoublePrecision for f64 {
+    fn from_be_bytes(bytes: [u8; 8]) -> Self {
+        f64::from_le_bytes([bytes[7], bytes[6], bytes[5], bytes[4], bytes[3], bytes[2], bytes[1], bytes[0]])
+    }
+    fn from_le_bytes(bytes: [u8; 8]) -> Self {
+        let mut bits = 0u64;
+        let mut index = 8usize;
+        while index > 0 {
+            index -= 1;
+            bits = (bits << 8) | bytes[index] as u64;
+        }
+        f64::from_bits(bits)
+    }
+    fn from_ne_bytes(bytes: [u8; 8]) -> Self { f64::from_le_bytes(bytes) }
+    fn to_be_bytes(self) -> [u8; 8] {
+        let b = self.to_le_bytes();
+        [b[7], b[6], b[5], b[4], b[3], b[2], b[1], b[0]]
+    }
+    fn to_le_bytes(self) -> [u8; 8] {
+        let bits = self.to_bits();
+        [bits as u8, (bits >> 8) as u8, (bits >> 16) as u8, (bits >> 24) as u8,
+            (bits >> 32) as u8, (bits >> 40) as u8, (bits >> 48) as u8, (bits >> 56) as u8]
+    }
+    fn to_ne_bytes(self) -> [u8; 8] { self.to_le_bytes() }
+    fn total_cmp(&self, other: &Self) -> crate::cmp::Ordering {
+        let a = f64_total_key(self.to_bits());
+        let b = f64_total_key(other.to_bits());
+        if a < b { crate::cmp::Ordering::Less }
+        else if a > b { crate::cmp::Ordering::Greater }
+        else { crate::cmp::Ordering::Equal }
+    }
+    fn classify(self) -> FpCategory {
+        let magnitude = self.to_bits() & 0x7fff_ffff_ffff_ffff;
+        if magnitude > 0x7ff0_0000_0000_0000 { FpCategory::Nan }
+        else if magnitude == 0x7ff0_0000_0000_0000 { FpCategory::Infinite }
+        else if magnitude == 0 { FpCategory::Zero }
+        else if magnitude < 0x0010_0000_0000_0000 { FpCategory::Subnormal }
+        else { FpCategory::Normal }
+    }
+    fn is_nan(self) -> bool { self.to_bits() & 0x7fff_ffff_ffff_ffff > 0x7ff0_0000_0000_0000 }
+    fn is_infinite(self) -> bool { self.to_bits() & 0x7fff_ffff_ffff_ffff == 0x7ff0_0000_0000_0000 }
+    fn is_finite(self) -> bool { self.to_bits() & 0x7fff_ffff_ffff_ffff < 0x7ff0_0000_0000_0000 }
+    fn is_subnormal(self) -> bool {
+        let magnitude = self.to_bits() & 0x7fff_ffff_ffff_ffff;
+        magnitude != 0 && magnitude < 0x0010_0000_0000_0000
+    }
+    fn is_normal(self) -> bool {
+        let magnitude = self.to_bits() & 0x7fff_ffff_ffff_ffff;
+        magnitude >= 0x0010_0000_0000_0000 && magnitude < 0x7ff0_0000_0000_0000
+    }
+    fn is_sign_positive(self) -> bool { self.to_bits() >> 63 == 0 }
+    fn is_sign_negative(self) -> bool { self.to_bits() >> 63 != 0 }
+    fn next_up(self) -> Self {
+        let bits = self.to_bits();
+        if self.is_nan() || bits == 0x7ff0_0000_0000_0000 { return self; }
+        if bits & 0x7fff_ffff_ffff_ffff == 0 { return f64::from_bits(1); }
+        f64::from_bits(if bits >> 63 == 0 { bits + 1 } else { bits - 1 })
+    }
+    fn next_down(self) -> Self {
+        let bits = self.to_bits();
+        if self.is_nan() || bits == 0xfff0_0000_0000_0000 { return self; }
+        if bits & 0x7fff_ffff_ffff_ffff == 0 { return f64::from_bits(0x8000_0000_0000_0001); }
+        f64::from_bits(if bits >> 63 == 0 { bits - 1 } else { bits + 1 })
+    }
+    fn abs(self) -> Self { f64::from_bits(self.to_bits() & 0x7fff_ffff_ffff_ffff) }
+    fn signum(self) -> Self {
+        if self.is_nan() { __velvalia_f64_nan } else { 1.0f64.copysign(self) }
+    }
+    fn copysign(self, sign: Self) -> Self {
+        f64::from_bits((self.to_bits() & 0x7fff_ffff_ffff_ffff) | (sign.to_bits() & 0x8000_0000_0000_0000))
+    }
+    fn trunc(self) -> Self {
+        let bits = self.to_bits();
+        let exponent = (bits >> 52) & 0x7ff;
+        if exponent < 1023 { return f64::from_bits(bits & 0x8000_0000_0000_0000); }
+        if exponent >= 1075 { return self; }
+        f64::from_bits(bits & !((1u64 << (1075 - exponent)) - 1))
+    }
+    fn floor(self) -> Self {
+        let integral = self.trunc();
+        if self < integral { integral - 1.0f64 } else { integral }
+    }
+    fn ceil(self) -> Self {
+        let integral = self.trunc();
+        if self > integral { integral + 1.0f64 } else { integral }
+    }
+    fn round(self) -> Self { round_f64(self, false) }
+    fn round_ties_even(self) -> Self { round_f64(self, true) }
+    fn fract(self) -> Self { self - self.trunc() }
+    fn div_euclid(self, rhs: Self) -> Self {
+        let quotient = (self / rhs).trunc();
+        if f64_remainder(self, rhs) < 0.0f64 {
+            if rhs > 0.0f64 { quotient - 1.0f64 } else { quotient + 1.0f64 }
+        } else { quotient }
+    }
+    fn rem_euclid(self, rhs: Self) -> Self {
+        let remainder = f64_remainder(self, rhs);
+        if remainder < 0.0f64 { remainder + rhs.abs() } else { remainder }
+    }
+    fn sqrt(self) -> Self {
+        if self < 0.0f64 || self.is_nan() { return __velvalia_f64_nan; }
+        if self == 0.0f64 || self.is_infinite() { return self; }
+        let (_, mut significand, mut power) = f64_parts(self);
+        while significand >> 52 == 0 {
+            significand <<= 1;
+            power -= 1;
+        }
+        // value = significand * 2^power with a 53-bit significand. Scaling
+        // to [2^106, 2^108) with an even power gives a 54-bit integer root;
+        // its low bit is the rounding bit. An exact tie is impossible, since
+        // an odd root squares to an odd number and the scaled input is even.
+        let mut wide = significand as u128;
+        if power & 1 != 0 {
+            wide <<= 1;
+            power -= 1;
+        }
+        let root = isqrt_u128(wide << 54);
+        let mut result = (root >> 1) as u64 + (root & 1) as u64;
+        let mut result_power = (power - 54) / 2 + 1;
+        if result >> 53 != 0 {
+            result >>= 1;
+            result_power += 1;
+        }
+        f64::from_bits(((result_power + 1075) as u64) << 52 | (result & 0x000f_ffff_ffff_ffff))
+    }
+    fn mul_add(self, multiplier: Self, addend: Self) -> Self {
+        if !self.is_finite() || !multiplier.is_finite() { return self * multiplier + addend; }
+        // A finite product never meets an infinite addend's opposite overflow.
+        if !addend.is_finite() { return addend + 0.0f64; }
+        let (left_negative, left, left_power) = f64_parts(self);
+        let (right_negative, right, right_power) = f64_parts(multiplier);
+        let (addend_negative, addend_significand, addend_power) = f64_parts(addend);
+        let bits = crate::float_text::round_sum(
+            (left_negative != right_negative, left as u128 * right as u128, left_power + right_power),
+            (addend_negative, addend_significand, addend_power),
+            crate::float_text::BINARY64);
+        f64::from_bits(bits)
+    }
+    fn powi(self, exponent: i32) -> Self {
+        let mut power = if exponent < 0 { 0u32.wrapping_sub(exponent as u32) } else { exponent as u32 };
+        let mut result = 1.0f64;
+        let mut base = self;
+        while power != 0 {
+            if power & 1 != 0 { result *= base; }
+            power >>= 1;
+            if power != 0 { base *= base; }
+        }
+        if exponent < 0 { 1.0f64 / result } else { result }
+    }
+    fn abs_sub(self, rhs: Self) -> Self {
+        if self <= rhs { 0.0f64 } else { self - rhs }
+    }
+    fn recip(self) -> Self { 1.0f64 / self }
+    // Rust multiplies by the correctly rounded 180/pi and by fl(pi)/180.
+    fn to_degrees(self) -> Self { self * 57.2957795130823208767981548141051703f64 }
+    fn to_radians(self) -> Self { self * 0.017453292519943295f64 }
+    fn midpoint(self, other: Self) -> Self {
+        let low = 2.0f64 * __velvalia_f64_min_positive;
+        let high = __velvalia_f64_max / 2.0f64;
+        let left = self.abs();
+        let right = other.abs();
+        if left <= high && right <= high { (self + other) / 2.0f64 }
+        else if left < low { self + other / 2.0f64 }
+        else if right < low { self / 2.0f64 + other }
+        else { self / 2.0f64 + other / 2.0f64 }
+    }
+    fn min(self, other: Self) -> Self {
+        if self.is_nan() || other < self { other } else { self }
+    }
+    fn max(self, other: Self) -> Self {
+        if self.is_nan() || other > self { other } else { self }
+    }
+    fn clamp(self, min: Self, max: Self) -> Self {
+        assert!(min <= max, "min > max, or either was NaN");
+        if self < min { min } else if self > max { max } else { self }
+    }
+}
+
+fn f64_total_key(bits: u64) -> u64 {
+    if bits >> 63 == 0 { bits ^ 0x8000_0000_0000_0000 } else { !bits }
+}
+
+// Sign, integer significand and power of two of a finite value.
+fn f64_parts(value: f64) -> (bool, u64, i32) {
+    let bits = value.to_bits();
+    let field = ((bits >> 52) & 0x7ff) as i32;
+    let fraction = bits & 0x000f_ffff_ffff_ffff;
+    let significand = if field == 0 { fraction } else { fraction | 0x0010_0000_0000_0000 };
+    (bits >> 63 != 0, significand, (if field == 0 { 1 } else { field }) - 1075)
+}
+
+// Rust's `%` for binary64 (C fmod). The IR has no binary64 remainder yet, but
+// the exact remainder is always representable, so shift-and-subtract on the
+// significands computes it without rounding.
+fn f64_remainder(dividend: f64, divisor: f64) -> f64 {
+    if !dividend.is_finite() || divisor.is_nan() || divisor == 0.0f64 { return __velvalia_f64_nan; }
+    if dividend.abs() < divisor.abs() { return dividend; }
+    let (negative, mut remainder, mut power) = f64_parts(dividend);
+    let (_, mut divisor_significand, mut divisor_power) = f64_parts(divisor);
+    while remainder >> 52 == 0 {
+        remainder <<= 1;
+        power -= 1;
+    }
+    while divisor_significand >> 52 == 0 {
+        divisor_significand <<= 1;
+        divisor_power -= 1;
+    }
+    loop {
+        if remainder >= divisor_significand { remainder -= divisor_significand; }
+        if power == divisor_power { break; }
+        remainder <<= 1;
+        power -= 1;
+    }
+    let sign = if negative { 0x8000_0000_0000_0000u64 } else { 0 };
+    if remainder == 0 { return f64::from_bits(sign); }
+    while remainder >> 52 == 0 && power > -1074 {
+        remainder <<= 1;
+        power -= 1;
+    }
+    let field = if remainder >> 52 == 0 { 0 } else { (power + 1075) as u64 };
+    f64::from_bits(sign | field << 52 | (remainder & 0x000f_ffff_ffff_ffff))
+}
+
+fn isqrt_u128(value: u128) -> u128 {
+    let mut remainder = value;
+    let mut root = 0u128;
+    let mut bit = 1u128 << 126;
+    while bit > value { bit >>= 2; }
+    while bit != 0 {
+        if remainder >= root + bit {
+            remainder -= root + bit;
+            root = (root >> 1) + bit;
+        } else { root >>= 1; }
+        bit >>= 2;
+    }
+    root
+}
+
+fn round_f64(value: f64, ties_even: bool) -> f64 {
+    let integral = value.trunc();
+    if !value.is_finite() || value == integral { return integral; }
+    let fraction = (value - integral).abs();
+    if fraction > 0.5f64 || (fraction == 0.5f64 && (!ties_even || (integral as i64) & 1 != 0)) {
+        integral + 1.0f64.copysign(value)
+    } else { integral }
+}

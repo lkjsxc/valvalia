@@ -1,8 +1,6 @@
-// expect: reject E_UNSUPPORTED
-// cause: expected Rust form/support gap.
-// pending: Primitive Display/ToString library forwarding, with a format! rewrite.
-// The real-program corpus adapter accepts format!("{}", value) instead.
-pub fn probe() -> String {
+// expect: value 0
+// cause: formerly an expected Rust form/support gap; primitive Display now forwards to ToString.
+pub fn probe() -> i64 {
     let value = 7usize;
-    value.to_string()
+    if value.to_string() == "7" { 0 } else { 1 }
 }

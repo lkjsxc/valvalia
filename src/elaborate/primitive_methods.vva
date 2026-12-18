@@ -107,7 +107,7 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
     { return Some(("integer", "CheckedArithmetic")); }
     if integer(primitive) && name == "saturating_add" { return Some(("integer", "SaturatingArithmetic")); }
     if primitive == "u8" && member(primitive, name) == Some(Receiver::Shared) { return Some(("integer", "ByteAscii")); }
-    if primitive == "f32" && matches!(name,
+    if (primitive == "f32" || primitive == "f64") && matches!(name,
         "from_be_bytes" | "from_le_bytes" | "from_ne_bytes" | "total_cmp"
         | "floor" | "ceil" | "round" | "round_ties_even" | "trunc" | "fract"
         | "mul_add" | "div_euclid" | "rem_euclid" | "powi" | "sqrt" | "abs_sub"
@@ -115,7 +115,7 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
         | "is_sign_positive" | "is_sign_negative" | "next_up" | "next_down" | "recip"
         | "to_degrees" | "to_radians" | "max" | "min" | "midpoint"
         | "to_be_bytes" | "to_le_bytes" | "to_ne_bytes" | "clamp" | "abs" | "signum" | "copysign") {
-        return Some(("num", "SinglePrecision"));
+        return Some(("num", if primitive == "f32" { "SinglePrecision" } else { "DoublePrecision" }));
     }
     None
 }

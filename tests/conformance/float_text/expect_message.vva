@@ -1,0 +1,7 @@
+// expect: trap R0004 6
+// stdout:
+pub fn probe() -> i32 {
+    let present: Option<i32> = Some(2);
+    let missing: Option<i32> = None;
+    present.expect("present") + missing.expect("configuration value is missing")
+}

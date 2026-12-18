@@ -1,4 +1,4 @@
-// expect: reject E_UNSUPPORTED
+// expect: value 42
 // witness: {"rustAccept":true}
 trait Shadow {
     fn total_cmp(&self, other: &f64) -> i64;
@@ -8,6 +8,11 @@ impl Shadow for f64 {
         42
     }
 }
+// The library f64 method wins over a user trait, as Rust's inherent f64::total_cmp does.
+// Matching avoids `Ordering as i64`, which velvalia does not lower yet.
 pub fn probe() -> i64 {
-    0.0f64.total_cmp(&1.0f64) as i64
+    match 0.0f64.total_cmp(&1.0f64) {
+        std::cmp::Ordering::Less => 42,
+        _ => 0,
+    }
 }

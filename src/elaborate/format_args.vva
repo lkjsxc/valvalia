@@ -103,6 +103,12 @@ impl Generated<'_, '_> {
                     let fill = self.integer(character, specification.fill as i64);
                     let unit = self.call("__velvalia_settings", BTreeMap::new(), vec![receiver, width, flags, fill])?;
                     self.emit(ir::Op::Drop { place: ir::Place::local(unit) });
+                    if let Some(precision) = specification.precision {
+                        let receiver = self.borrow(formatter);
+                        let precision = self.integer(ir::U64, precision as i64);
+                        let unit = self.call("__velvalia_precision", BTreeMap::new(), vec![receiver, precision])?;
+                        self.emit(ir::Op::Drop { place: ir::Place::local(unit) });
+                    }
                     let receiver = self.borrow(formatter);
                     let reference = self.compiler.reference(ty, false);
                     let value = self.local(reference);

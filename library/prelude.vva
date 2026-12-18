@@ -1,6 +1,7 @@
 //! The source prelude. These enums own their payloads and work with affine values.
 pub use crate::convert::{AsRef, From, Into};
 pub use crate::borrow::ToOwned;
+pub use crate::string::ToString;
 pub use crate::integer::{ByteAscii, CheckedArithmetic, SaturatingArithmetic, ScalarOrder};
 pub use crate::iter::{FromIterator, Extend, DoubleEndedIterator, DoubleEndedIteratorExt, ExactSizeIterator, IntoIterator, IterSource, Iterator, IteratorExt};
 pub use crate::sequence::{
@@ -27,8 +28,13 @@ impl<T> Option<T> {
             Option::None => Option::None,
         }
     }
+    // A string-literal message becomes the call site's static trap text in
+    // the producer; this body serves every other message expression.
     pub fn expect(self, _message: &str) -> T {
-        self.unwrap()
+        match self {
+            Option::Some(value) => return value,
+            Option::None => panic!("called Option::expect on None; static trap text keeps only a string-literal message"),
+        }
     }
     pub fn and<U>(self, other: Option<U>) -> Option<U> {
         match self {
@@ -181,6 +187,14 @@ impl<T, E> Result<T, E> {
         match self {
             Result::Ok(value) => return value,
             Result::Err(_) => panic!("called Result::unwrap on Err; static trap text omits the error payload; help: replace unwrap() with an explicit match, write the Err(error) detail through an already granted output capability, then panic!() (docs/language.md, Source library)"),
+        }
+    }
+
+    // As Option::expect, a string-literal message is the call site's trap text.
+    pub fn expect(self, _message: &str) -> T {
+        match self {
+            Result::Ok(value) => return value,
+            Result::Err(_) => panic!("called Result::expect on Err; static trap text keeps only a string-literal message and omits the error payload"),
         }
     }
 

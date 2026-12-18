@@ -23,6 +23,7 @@ mod text_debug;
 pub mod bytes;
 pub mod char;
 pub mod fmt;
+mod float_text;
 pub mod integer;
 pub mod convert;
 pub mod ops;
@@ -114,5 +115,53 @@ mod alloc {
     }
     pub mod collections {
         pub use crate::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque, btree_map, btree_set, vec_deque};
+    }
+}
+/// Mathematical constants, rounded to the nearest binary64 value as in Rust.
+pub mod f64 {
+    pub mod consts {
+        pub const PI: f64 = 3.141592653589793f64;
+        pub const TAU: f64 = 6.283185307179586f64;
+        pub const E: f64 = 2.718281828459045f64;
+        pub const SQRT_2: f64 = 1.4142135623730951f64;
+        pub const FRAC_1_SQRT_2: f64 = 0.7071067811865476f64;
+        pub const LN_2: f64 = 0.6931471805599453f64;
+        pub const LN_10: f64 = 2.302585092994046f64;
+        pub const LOG2_E: f64 = 1.4426950408889634f64;
+        pub const LOG10_E: f64 = 0.4342944819032518f64;
+        pub const LOG2_10: f64 = 3.321928094887362f64;
+        pub const LOG10_2: f64 = 0.3010299956639812f64;
+        pub const FRAC_PI_2: f64 = 1.5707963267948966f64;
+        pub const FRAC_PI_3: f64 = 1.0471975511965979f64;
+        pub const FRAC_PI_4: f64 = 0.7853981633974483f64;
+        pub const FRAC_PI_6: f64 = 0.5235987755982989f64;
+        pub const FRAC_PI_8: f64 = 0.39269908169872414f64;
+        pub const FRAC_1_PI: f64 = 0.3183098861837907f64;
+        pub const FRAC_2_PI: f64 = 0.6366197723675814f64;
+        pub const FRAC_2_SQRT_PI: f64 = 1.1283791670955126f64;
+    }
+}
+/// Mathematical constants, rounded to the nearest binary32 value as in Rust.
+pub mod f32 {
+    pub mod consts {
+        pub const PI: f32 = 3.1415927f32;
+        pub const TAU: f32 = 6.2831855f32;
+        pub const E: f32 = 2.7182817f32;
+        pub const SQRT_2: f32 = 1.4142135f32;
+        pub const FRAC_1_SQRT_2: f32 = 0.70710677f32;
+        pub const LN_2: f32 = 0.6931472f32;
+        pub const LN_10: f32 = 2.3025851f32;
+        pub const LOG2_E: f32 = 1.442695f32;
+        pub const LOG10_E: f32 = 0.4342945f32;
+        pub const LOG2_10: f32 = 3.321928f32;
+        pub const LOG10_2: f32 = 0.30103f32;
+        pub const FRAC_PI_2: f32 = 1.5707964f32;
+        pub const FRAC_PI_3: f32 = 1.0471976f32;
+        pub const FRAC_PI_4: f32 = 0.7853982f32;
+        pub const FRAC_PI_6: f32 = 0.5235988f32;
+        pub const FRAC_PI_8: f32 = 0.3926991f32;
+        pub const FRAC_1_PI: f32 = 0.31830987f32;
+        pub const FRAC_2_PI: f32 = 0.63661975f32;
+        pub const FRAC_2_SQRT_PI: f32 = 1.1283792f32;
     }
 }

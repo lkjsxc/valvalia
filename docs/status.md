@@ -17,6 +17,12 @@
   [Declared regions and closures](language.md#declared-regions-and-closures)
 - Trait defaults and mixed-type operators lower to checked calls.
   [Operator cases](../tests/conformance/operator_traits/)
+- f64 and f32 [text conversion](language.md#floats) is exact: shortest Display
+  and Debug, `{:.N}` precision and `parse` match Rust 1.97 on 5,148 randomized
+  and boundary checks on both engines
+  ([witness](../tools/float-text-witness.sh), seed 7). f64 gains constants, `std::f64::consts`
+  and the f32 method surface; `to_string()` covers every Display value;
+  `Vec::swap`, `Vec::with_capacity` and literal `expect` messages work.
 
 [Refusal yield](refusal-yield.md) · [Authenticated unit refusal yield](refusal-yield-units.md)
 

@@ -1,0 +1,15 @@
+// expect: value 0
+// Every Display value has to_string, as with Rust's blanket implementation.
+#[derive(Clone, Copy)]
+struct Celsius(i32);
+impl std::fmt::Display for Celsius {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result { write!(formatter, "{} C", self.0) }
+}
+pub fn probe() -> i32 {
+    let mut failed = 0;
+    if 11i64.to_string() != "11" || (-128i8).to_string() != "-128" || u128::MAX.to_string() != "340282366920938463463374607431768211455" { failed += 1; }
+    if 2.5f64.to_string() != "2.5" || 1e21f64.to_string() != "1000000000000000000000" || 0.1f32.to_string() != "0.1" { failed += 1; }
+    if true.to_string() != "true" || Celsius(-4).to_string() != "-4 C" { failed += 1; }
+    if "text".to_string() != "text" || 'x'.to_string() != "x" || String::from("owned").to_string() != "owned" { failed += 1; }
+    failed
+}

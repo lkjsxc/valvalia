@@ -1,0 +1,21 @@
+// expect: value 0
+// Vec::swap exchanges affine owners in place; Vec::with_capacity starts empty.
+pub fn probe() -> i32 {
+    let mut failed = 0;
+    let mut words: Vec<String> = Vec::with_capacity(3);
+    if words.len() != 0 { failed += 1; }
+    words.push(String::from("a"));
+    words.push(String::from("b"));
+    words.push(String::from("c"));
+    words.swap(0, 2);
+    words.swap(1, 1);
+    words.swap(2, 1);
+    if words[0] != "c" || words[1] != "a" || words[2] != "b" || words.len() != 3 { failed += 1; }
+    let mut numbers = vec![1, 2, 3, 4];
+    numbers.swap(3, 0);
+    numbers.swap(1, 2);
+    if numbers != vec![4, 3, 2, 1] { failed += 1; }
+    let reserved = Vec::<u8>::with_capacity(16);
+    if !reserved.is_empty() { failed += 1; }
+    failed
+}

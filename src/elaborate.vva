@@ -4540,7 +4540,9 @@ impl Builder<'_, '_> {
             self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, line);
             return Ok((dst, ty));
         }
-        if path.declaration.is_none() && (path.name == "Vec::new" || path.name == "Box::new") {
+        if path.declaration.is_none()
+            && matches!(path.name.as_str(), "Vec::new" | "Vec::with_capacity" | "Box::new")
+        {
             let boxed = path.name.contains("Box");
             // Allocate the concrete operand first. The enclosing coercion
             // transfers its allocation into the erased owner.
@@ -4592,6 +4594,16 @@ impl Builder<'_, '_> {
                     return Err(err(span, "E_TYPE", "Box::new requires one argument"));
                 }
                 values.push(self.expr(args[0], Some(inner))?.0);
+            } else if path.name == "Vec::with_capacity" {
+                // Capacity is only a reservation hint; evaluate it for its effects.
+                if args.len() != 1 {
+                    return Err(err(span, "E_TYPE", "Vec::with_capacity requires one usize argument"));
+                }
+                let capacity = self.expr(args[0], Some(ir::U64))?;
+                if capacity.1 != ir::U64 {
+                    return Err(err(span, "E_TYPE", "Vec::with_capacity requires one usize argument"));
+                }
+                self.emit(ir::Op::Drop { place: ir::Place::local(capacity.0) }, line);
             } else if !args.is_empty() {
                 return Err(err(span, "E_TYPE", "Vec::new takes no arguments"));
             }
@@ -5039,6 +5051,9 @@ impl Builder<'_, '_> {
         args: &[usize],
         span: a::Span,
     ) -> Result<(usize, usize)> {
+        if let Some(value) = self.literal_expect(expression, receiver, name, _types, args, span)? {
+            return Ok(value);
+        }
         let place = self.addressable(receiver)?;
         let mut base = place_type(&self.compiler.types, self.function, &place)
             .ok_or_else(|| err(span, "E_TYPE", "invalid method receiver"))?;

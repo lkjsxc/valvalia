@@ -538,6 +538,45 @@ impl FromStr for isize {
     fn from_str(value: &str) -> Result<Self, ParseIntError> { parse_integer::<isize>(value) }
 }
 
+/// Rust's float grammar and its two error kinds; see float_text::parse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FloatErrorKind { Empty, Invalid }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParseFloatError { kind: FloatErrorKind }
+impl crate::fmt::Display for ParseFloatError {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        formatter.pad(match self.kind {
+            FloatErrorKind::Empty => "cannot parse float from empty string",
+            FloatErrorKind::Invalid => "invalid float literal",
+        })
+    }
+}
+fn parse_float_bits(value: &str, layout: (u32, u32)) -> Result<u64, ParseFloatError> {
+    match crate::float_text::parse(value, layout) {
+        Result::Ok(bits) => Result::Ok(bits),
+        Result::Err(crate::float_text::ParseFailure::Empty) => Result::Err(ParseFloatError { kind: FloatErrorKind::Empty }),
+        Result::Err(crate::float_text::ParseFailure::Invalid) => Result::Err(ParseFloatError { kind: FloatErrorKind::Invalid }),
+    }
+}
+impl FromStr for f64 {
+    type Err = ParseFloatError;
+    fn from_str(value: &str) -> Result<Self, ParseFloatError> {
+        match parse_float_bits(value, crate::float_text::BINARY64) {
+            Result::Ok(bits) => Result::Ok(f64::from_bits(bits)),
+            Result::Err(error) => Result::Err(error),
+        }
+    }
+}
+impl FromStr for f32 {
+    type Err = ParseFloatError;
+    fn from_str(value: &str) -> Result<Self, ParseFloatError> {
+        match parse_float_bits(value, crate::float_text::BINARY32) {
+            Result::Ok(bits) => Result::Ok(f32::from_bits(bits as u32)),
+            Result::Err(error) => Result::Err(error),
+        }
+    }
+}
+
 fn decimal_magnitude128(
     value: &str,
     maximum: u128,

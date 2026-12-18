@@ -6,6 +6,7 @@ pub(crate) struct Specification {
     pub width: usize,
     pub flags: u8,
     pub fill: char,
+    pub precision: Option<usize>,
     pub method: String,
 }
 #[derive(Clone)]
@@ -30,6 +31,7 @@ fn specification(text: &str, span: Span) -> Result<Specification, Diagnostic> {
         width: 0,
         flags: 0,
         fill: ' ',
+        precision: None,
         method: "display".to_string(),
     };
     let alignment = |value| match value {
@@ -71,6 +73,21 @@ fn specification(text: &str, span: Span) -> Result<Specification, Diagnostic> {
             .and_then(|width| width.checked_add(*value as usize - '0' as usize))
             .ok_or_else(|| invalid(span, "format width does not fit usize"))?;
         at += 1;
+    }
+    if chars.get(at) == Some(&'.') && chars.get(at + 1).is_some_and(|value| value.is_ascii_digit()) {
+        at += 1;
+        let mut precision = 0usize;
+        while let Some(value) = chars.get(at) {
+            if !value.is_ascii_digit() {
+                break;
+            }
+            precision = precision
+                .checked_mul(10)
+                .and_then(|precision| precision.checked_add(*value as usize - '0' as usize))
+                .ok_or_else(|| invalid(span, "format precision does not fit usize"))?;
+            at += 1;
+        }
+        result.precision = Some(precision);
     }
     if at < chars.len() {
         result.method = match chars[at] {

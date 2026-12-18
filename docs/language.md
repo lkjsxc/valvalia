@@ -89,6 +89,36 @@ the [unchecked interpreter model](../tests/fixtures/wide_scalars/model/main.vva)
 which invokes the independent interpreter without the checker. Rust comparison
 remains an optional witness.
 
+### Floats
+
+`f64` is IEEE binary64 and `f32` is IEEE binary32. Both provide the same
+checked source surface: primitive constants (`f64::MAX`, `f64::NAN`, ...),
+`std::f64::consts` and `std::f32::consts`, byte conversions, classification,
+total ordering, adjacent values, sign operations, rounding, correctly rounded
+square root and fused multiply-add, integer powers, `to_degrees`/`to_radians`,
+`midpoint`, `min`/`max`/`clamp`, and method-call syntax such as `2.0f64.sqrt()`.
+Results match Rust bit for bit, except that NaN results are the canonical quiet
+NaN. `ln`, `exp`, trigonometry and the other platform math methods, and
+`to_int_unchecked`, retain the inherent-member refusal. The `%` operator is
+still binary32-only in the IR; binary64 `rem_euclid` and `div_euclid` compute
+the exact remainder in library source.
+
+Text conversion is exact. `Display` prints the shortest decimal that reads back
+to the same value, in fixed notation; `Debug` keeps `.0` on whole numbers and
+switches to scientific notation below 1e-4 and from 1e16. A precision such as
+`{:.2}` rounds the exact binary value half to even, so `{:.1}` of `0.25` is
+`0.2` and of `0.35` (stored as 0.34999...) is `0.3`. Signed zero prints as
+`-0`, infinities as `inf` and `-inf`, and NaN as `NaN` without a sign, even
+with `+`. Width, fill, alignment, sign and zero padding apply as for integers.
+`str::parse::<f64>()` and `::<f32>()` accept Rust's grammar: an optional sign,
+then `inf`, `infinity` or `nan` in any case, or decimal digits with an optional
+point and `e`/`E` exponent. They round the exact decimal value half to even, so
+every Display or Debug output parses back to the same bits. Errors are
+`ParseFloatError`, displayed as `cannot parse float from empty string` or
+`invalid float literal`. These outputs match Rust 1.97 on randomized bit
+patterns, exact halfway decimals and the grammar's edge cases
+([float text cases](../tests/conformance/float_text)).
+
 ### Single-precision floats
 
 `f32` has IEEE binary32 precision, subnormal values and four-byte storage and
@@ -99,15 +129,7 @@ sign. Comparisons are unordered for NaN. Explicit numeric casts implement
 round-to-nearest ties-to-even for integer-to-float and f64-to-f32 conversions,
 and truncation with saturation for float-to-integer conversions.
 
-The checked source library provides the primitive constants, byte conversions,
-classification, total ordering, adjacent values, sign operations, rounding,
-square root, fused multiply-add, integer powers and the basic arithmetic
-members. Other platform math methods and the unsafe `to_int_unchecked`
-retain the inherent-member refusal. `Display` prints the shortest round-trip
-decimal in fixed notation. `Debug` includes a fractional digit for integral
-values in fixed notation and uses scientific notation for small and large
-magnitudes. Both use the ordinary formatter's width, alignment, sign and
-zero padding.
+The library surface and text conversion are described under [Floats](#floats).
 
 `Duration` provides `as_secs_f32`, `try_from_secs_f32`, `from_secs_f32`,
 `mul_f32`, `div_f32` and `div_duration_f32`. Converting f32 seconds to a
@@ -636,6 +658,9 @@ separation contracts remain separate work. Equal or out-of-bounds indices still
 trap R0003 in the underlying operation on both engines. Element moves require
 replacement with another owner; borrowing never creates an uninitialized slot.
 
+`Vec::swap(a, b)` exchanges two owners in constant time by passing one through
+the last slot; an index at or past the length panics. `Vec::with_capacity(n)`
+evaluates `n` and returns an empty vector, since capacity is only a hint here.
 `Vec::swap_remove(index)` transfers the selected value to the caller and moves
 the former last value into its slot, in constant time. `Vec::insert(index, value)`
 preserves existing order and shifts the suffix using owned replacements, in
@@ -1621,9 +1646,9 @@ Only borrowed_closure_escape remains pending; concurrency uses isolated processe
 | str::from_utf8 | Checked runtime validation returns source Result<&str, Utf8Error>, borrowing original bytes. Utf8Error is an opaque marker. | No unchecked conversion or error-position/length API. |
 | Text methods | Prefix/suffix, contains/find/rfind, ASCII case/comparison, repeat/replace, bytes/chars, LF/CRLF lines, strip_prefix, split_once and split (including empty patterns). `str::split_ascii_whitespace` borrows nonempty UTF-8 words from either end and splits only on bytes 9, 10, 12, 13 and 32. Pattern shares text/char needles. Integer decimal parse covers twelve types with validity/range checks. | General Unicode case conversion and str.trim are unsupported. std::str::trim_ascii(value) strips only bytes 9..13 and 32, preserving Unicode spaces. Only proved ASCII literals receive an automatic trim edit. Borrowed iterators retain owners. |
 | Character helpers | UTF-8/UTF-16 lengths, ASCII predicates/case, Unicode whitespace/control, to_digit and to_string. | Operate on Unicode scalars, never arbitrary code points. |
-| Formatting | Arguments evaluate once in order; macros call source String/Formatter traits. Display, Debug ?/#?, x/X/b/o, positional/named/captured arguments, escaped braces, fixed width, Unicode fill, alignment, sign/prefix/zero padding. Explicit zero width remains distinguishable. | write!/writeln! target String (Write in scope) or Formatter; arbitrary Write sinks, f64 formatting, x?/X? debug modes and dynamic width/precision remain unsupported. Errors stop later formatting; format! traps on failure. |
-| Debug | The declared std::fmt::Debug trait formats integers, f32, bool, char, str/String, references, Box, slices/arrays/Vec, BTreeMap/BTreeSet, HashMap/HashSet, Option/Result, unit and tuples of one through twelve fields. Source DebugStruct/DebugTuple/DebugList/DebugMap/DebugSet builders preserve field order, child options, lazy alternate indentation and partial output on errors; all support finish_non_exhaustive. Map key/value sequencing is checked, and an error suppresses later child formatting. Collection Debug requires Debug bounds without Ord. derive(Debug) generates ordinary checked struct/enum implementations, including generic field obligations before use. | Unicode escaping follows the library's Unicode 17.0.0 table. Builders retain the formatter's exclusive loan, not their entry arguments. No byte inspection, reflection intrinsic or opaque formatting authority is added. Iterator-based entries and f64 Debug remain absent. |
-| Option/Result | Canonical source declarations and re-exports; conditional derives, views, owned and/or/transpose and selected map/default combinators. Eager arguments evaluate before call, lazy callbacks only on selected variants; unused captures/payloads still clean up normally. | Some nested receiver expressions need annotations. Option::expect evaluates its message but retains fixed trap text. Result::unwrap omits its dynamic error payload and reports the callee site; all sites retain their source path and line. To retain errno and the operation site, use an already granted output writer: `match operation() { Ok(value) => value, Err(errno) => { output.write(format!("operation: errno {errno}\n").as_bytes()); panic!("operation failed") } }`. |
+| Formatting | Arguments evaluate once in order; macros call source String/Formatter traits. Display, Debug ?/#?, x/X/b/o, positional/named/captured arguments, escaped braces, fixed width, Unicode fill, alignment, sign/prefix/zero padding. Explicit zero width remains distinguishable. A literal precision `{:.N}` formats floats exactly and truncates text. Every Display value has `to_string()`. | write!/writeln! target String (Write in scope) or Formatter; arbitrary Write sinks, x?/X? debug modes and dynamic width/precision remain unsupported. Errors stop later formatting; format! traps on failure. |
+| Debug | The declared std::fmt::Debug trait formats integers, f32, f64, bool, char, str/String, references, Box, slices/arrays/Vec, BTreeMap/BTreeSet, HashMap/HashSet, Option/Result, unit and tuples of one through twelve fields. Source DebugStruct/DebugTuple/DebugList/DebugMap/DebugSet builders preserve field order, child options, lazy alternate indentation and partial output on errors; all support finish_non_exhaustive. Map key/value sequencing is checked, and an error suppresses later child formatting. Collection Debug requires Debug bounds without Ord. derive(Debug) generates ordinary checked struct/enum implementations, including generic field obligations before use. | Unicode escaping follows the library's Unicode 17.0.0 table. Builders retain the formatter's exclusive loan, not their entry arguments. No byte inspection, reflection intrinsic or opaque formatting authority is added. Iterator-based entries remain absent. |
+| Option/Result | Canonical source declarations and re-exports; conditional derives, views, owned and/or/transpose and selected map/default combinators. Eager arguments evaluate before call, lazy callbacks only on selected variants; unused captures/payloads still clean up normally. | Some nested receiver expressions need annotations. Option::expect and Result::expect with a string-literal message trap at the call site with that message (Result omits its error payload); another message expression is evaluated and the trap keeps fixed library text. Result::unwrap omits its dynamic error payload and reports the callee site; all sites retain their source path and line. To retain errno and the operation site, use an already granted output writer: `match operation() { Ok(value) => value, Err(errno) => { output.write(format!("operation: errno {errno}\n").as_bytes()); panic!("operation failed") } }`. |
 | Option extras | xor, zip/unzip, flatten, replace/insert/get_or_insert, is_some_and/is_none_or, ok_or/ok_or_else. None predicates yield false/true respectively. filter borrows the payload then keeps/drops the owner. | Returned views preserve selected input/factory origins. |
 | Option<&T>/Option<&mut T> | copied uses Copy without Clone; cloned invokes Clone once for Some, never None. | Owned clones may be independent, but nested views retain external origins. |
 | Vec/slice access | is_empty/get/first/last and mutable slice counterparts; invalid get returns None, including usize::MAX. contains borrows query/elements and uses eq in order without copying/consuming. | Returned references retain collection footprints. |
@@ -1925,8 +1950,9 @@ arguments. Its declared result conservatively carries the Arguments input
 lifetime, rather than Rust's static result lifetime: static nominal reference
 fields are outside the current source contract. An attempted static extraction
 therefore remains a located refusal. Arguments are not Send, Sync or Data;
-arbitrary Write sinks, f64 formatting and dynamic width/precision
-retain their existing boundaries.
+arbitrary Write sinks and dynamic width/precision (`{:.*}`, `{:.name$}`)
+retain their existing boundaries. A literal precision applies to floats and
+truncates text to that many characters; integers ignore it, as in Rust.
 
 Option/Result also provide map, map_or/map_or_else, and_then/or_else/unwrap_or_else;
 Option has filter and Result map_err. A map_err closure needs known input/result types: annotate the missing type. For a literal.to_string() result use |_| -> std::String { literal.to_string() }; this supplies the result type while preserving receiver evaluation and the closure's capture/return/? scope. String ordering/from conversion, scalar

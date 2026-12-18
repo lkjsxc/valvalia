@@ -1,0 +1,7 @@
+// expect: trap R0004 6
+// stdout:
+pub fn probe() -> i32 {
+    let good: Result<i32, String> = "7".parse::<i32>().map_err(|_| String::from("bad"));
+    let bad: Result<i32, String> = Err(String::from("bad"));
+    good.expect("good") + bad.expect("second value must parse")
+}

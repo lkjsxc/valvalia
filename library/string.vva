@@ -7,6 +7,15 @@ pub struct String {
     bytes: Vec<u8>,
 }
 
+/// Text for every Display value, as Rust's blanket implementation provides.
+/// Text views, characters and String keep their direct inherent conversions.
+pub trait ToString {
+    fn to_string(&self) -> String;
+}
+impl<T: crate::fmt::Display> ToString for T {
+    fn to_string(&self) -> String { format!("{}", self) }
+}
+
 pub struct FromUtf8Error {
     bytes: Vec<u8>,
 }
