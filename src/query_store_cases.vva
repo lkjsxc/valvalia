@@ -213,6 +213,12 @@ fn poisoned_writer(world: &mut World, path: &Option<String>, key: &Option<String
     cache.put("a-poison", &first, &vec![1u8; 14000usize]);
     cache.put("b-poison", &blocked, &vec![2u8; 64usize]);
     cache.finish();
+    // A later command of the same compiler evicts the earlier command's
+    // entries; its own touched entries would never be eviction victims.
+    drop(cache);
+    let mut cache = store::Store::open_bounded(world, path, key, 24000usize).ok_or("store reopen")?;
+    // Its own small write takes the writer before the second row is replaced.
+    if !staged { cache.put("e-poison", &sha256::hex_digest(b"later"), b"later command"); }
     let slot = sha256::hex_digest(&from_hex(&cache.query_producer()));
     let blocked_name = format!("b-poison-{slot}-{blocked}");
     let mut directory = world.directory(path.as_ref().unwrap()).unwrap();

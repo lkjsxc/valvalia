@@ -51,6 +51,9 @@ pub struct Store {
     query_container: Option<QueryContainerRead>,
     pub retained_bytes: usize,
     pub evicted: usize,
+    // Entries this command read or wrote; eviction of the current compiler's
+    // own generation spares them (budget_host::evict_oldest).
+    touched: BTreeSet<String>,
     pub hits: usize,
     pub misses: usize,
     pub rejected: usize,
@@ -127,7 +130,7 @@ impl Store {
             producer_slot: sha256::hex_digest(&producer), secret,
             sequence: 0, hits: 0, misses: 0, rejected: 0, writes: 0,
             capacity, index_bytes: 0, writer: None, write_state: 0u8, budget: None, dirty: false, query_container: None,
-            retained_bytes: 0, evicted: 0,
+            retained_bytes: 0, evicted: 0, touched: BTreeSet::new(),
         })
     }
 
@@ -153,6 +156,7 @@ impl Store {
             row.authenticated_envelope_bytes = io_add(row.authenticated_envelope_bytes, payload.bytes().len() + reuse::header_size(), &mut row.overflow);
         }
     }
+    if result.is_some() { self.touched.insert(name); }
     if opened && result.is_none() { self.rejected += 1; self.discard(namespace, key); }
     result
 }
@@ -1382,6 +1386,7 @@ impl Store {
                 row.authenticated_envelope_bytes = io_add(row.authenticated_envelope_bytes, 490usize, &mut row.overflow);
             }
         }
+        if result.is_some() { self.touched.insert(name); }
         if opened && result.is_none() {
             self.rejected += 1usize;
             self.discard("semantic-container-v3", identity);
@@ -1414,6 +1419,7 @@ impl Store {
                 row.authenticated_envelope_bytes = io_add(row.authenticated_envelope_bytes, payload.bytes().len() + 90usize, &mut row.overflow);
             }
         }
+        if result.is_some() { self.touched.insert(name); }
         if opened && result.is_none() {
             self.rejected += 1usize;
             self.discard("semantic-latest-v3", selector);

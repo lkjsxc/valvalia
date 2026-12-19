@@ -217,6 +217,26 @@ impl Budget {
         };
         self.end(result)
     }
+    /// The producer queued `offset` generations after the oldest, if any.
+    pub(super) fn queued_at(&mut self, offset: usize) -> Result<Option<String>, String> {
+        self.begin()?;
+        let ordinal = self.head.checked_add(offset);
+        let result = match ordinal {
+            Some(ordinal) if ordinal < self.tail => self.queued(ordinal).map(|value: String| -> Option<String> { Some(value) }),
+            _ => Ok(None),
+        };
+        self.end(result)
+    }
+    /// Live entries charged to a queued producer generation.
+    pub(super) fn generation_entries(&mut self, producer: &str) -> Result<usize, String> {
+        self.begin()?;
+        let result = match self.generation(producer) {
+            Ok(Some((_, count))) => Ok(count),
+            Ok(None) => Err(failure("generation is not queued")),
+            Err(detail) => Err(detail),
+        };
+        self.end(result)
+    }
     fn retire_inner(&mut self, producer: &str) -> Result<(), String> {
         let head = self.head;
         if head == self.tail || self.queued(head)? != producer {

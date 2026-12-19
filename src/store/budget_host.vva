@@ -35,7 +35,10 @@ impl Store {
             Some(budget) => budget.remember(name, &producer, length),
             None => { self.budget_failure(); return false; }
         };
-        match result { Ok(()) => true, Err(_) => { self.budget_failure(); false } }
+        match result {
+            Ok(()) => { self.touched.insert(name.to_string()); true }
+            Err(_) => { self.budget_failure(); false }
+        }
     }
     pub(super) fn budget_scratch(&mut self) -> Option<File> {
         let stamp = self.clock.nanoseconds().ok()?;
@@ -73,29 +76,60 @@ impl Store {
             Err(_) => { self.budget_failure(); false }
         }
     }
+    /// Evict the oldest entries outside this command's touched set.
+    ///
+    /// Generations are keyed by compiler, so one compiler's entries from every
+    /// earlier command share its generation with the entries this command has
+    /// read or written. Within that generation the untouched entries are the
+    /// older ones: they go first, as one unit, and the touched ones stay. When
+    /// the oldest generation belongs to another compiler it goes whole, as
+    /// before; when only touched entries remain in the oldest generation, the
+    /// next generations in FIFO order go instead. False means nothing outside
+    /// this command's touched set is left: a true over-budget refusal.
     pub(super) fn evict_oldest(&mut self) -> bool {
         if self.write_state != 1u8 { return false; }
         if self.budget.is_none() { self.budget_failure(); return false; }
-        let oldest = self.budget.as_mut().unwrap().oldest();
-        let producer = match oldest {
-            Ok(Some(producer)) => producer, Ok(None) => return false,
-            Err(_) => { self.budget_failure(); return false; }
-        };
+        let mut offset = 0usize;
+        loop {
+            let queued = self.budget.as_mut().unwrap().queued_at(offset);
+            let producer = match queued {
+                Ok(Some(producer)) => producer, Ok(None) => return false,
+                Err(_) => { self.budget_failure(); return false; }
+            };
+            let spare = producer == self.producer_slot;
+            let Some(erased) = self.erase_generation(&producer, spare) else { return false; };
+            let counted = self.budget.as_mut().unwrap().generation_entries(&producer);
+            let remaining = match counted {
+                Ok(count) => count, Err(_) => { self.budget_failure(); return false; }
+            };
+            if offset == 0usize && remaining == 0usize {
+                let retired = self.budget.as_mut().unwrap().retire(&producer);
+                if retired.is_err() {
+                    self.budget_failure(); return false;
+                }
+                self.dirty = true; return true;
+            }
+            if erased > 0usize { self.dirty = true; return true; }
+            offset += 1usize;
+        }
+    }
+    /// Erase a generation's entries, sparing this command's touched ones when asked.
+    fn erase_generation(&mut self, producer: &str, spare_touched: bool) -> Option<usize> {
         let mut after = None;
+        let mut erased = 0usize;
         loop {
             let selected = self.budget.as_mut().unwrap().next(&after);
             let next = match selected {
-                Ok(next) => next, Err(_) => { self.budget_failure(); return false; }
+                Ok(next) => next, Err(_) => { self.budget_failure(); return None; }
             };
             let Some((name, entry)) = next else { break; };
-            if entry.producer == producer && !self.erase(&name) { return false; }
+            if entry.producer == producer && !(spare_touched && self.touched.contains(&name)) {
+                if !self.erase(&name) { return None; }
+                erased += 1usize;
+            }
             after = Some(name);
         }
-        let retired = self.budget.as_mut().unwrap().retire(&producer);
-        if retired.is_err() {
-            self.budget_failure(); return false;
-        }
-        self.dirty = true; true
+        Some(erased)
     }
     pub(super) fn snapshot_budget_names(&mut self) -> bool {
         let mut names = match budget_io::DirectoryNames::new(&mut self.directory) {

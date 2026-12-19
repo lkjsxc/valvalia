@@ -92,7 +92,7 @@ measured "$fixture/anonymous.time" "$fixture/unit_budget_main" \
 measured "$fixture/host.time" "$fixture/unit_budget_host_main" "$fixture/owned" \
     > "$fixture/host.stdout" 2> "$fixture/host.stderr"
 # Index replacement preserves the ordinary publisher's mode under this umask.
-owned=$(sed -n 's/^ok budget host 11 controls; owned fixture //p' "$fixture/host.stdout")
+owned=$(sed -n 's/^ok budget host 13 controls; owned fixture //p' "$fixture/host.stdout")
 case "$owned" in "$fixture"/owned/.unit-budget-controls-*) ;; *) echo 'unexpected fixture owner' >&2; exit 1 ;; esac
 ordinary=$(find "$owned/profiling" -maxdepth 1 -type f -name 'capacity-*' -print -quit)
 [[ -n $ordinary ]]

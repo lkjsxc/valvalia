@@ -176,6 +176,58 @@ fn producer_fifo(world: &mut World, directory: &mut Directory, path: &str, key: 
     assert_eq!(store.budget.as_mut().unwrap().oldest().unwrap(), Some(store.producer_slot.clone()));
     store.finish();
 }
+// One compiler, two commands: the new command's touched entries outlive the
+// earlier command's, and only a store full of touched entries refuses.
+fn command_touched(world: &mut World, directory: &mut Directory, path: &str, key: &str) {
+    let mut store = fixture(world, directory, path, key, "command-touched");
+    let earlier = put(&mut store, "earlier command");
+    let read = put(&mut store, "earlier and read again");
+    store.touched.clear();
+    let written = put(&mut store, "this command");
+    assert_eq!(store.get("capacity", &sha256::hex_digest(b"earlier and read again")).unwrap(), b"earlier and read again"[..].to_vec());
+    assert!(store.evict_oldest());
+    assert!(store.directory.open_regular(&earlier).is_err());
+    assert!(store.directory.open_regular(&read).is_ok());
+    assert!(store.directory.open_regular(&written).is_ok());
+    assert_eq!(store.budget.as_mut().unwrap().oldest().unwrap(), Some(store.producer_slot.clone()));
+    assert!(!store.evict_oldest());
+    assert!(store.directory.open_regular(&read).is_ok());
+    assert!(store.directory.open_regular(&written).is_ok());
+    // A replacement stays touched under its new bytes.
+    let replaced = format!("capacity-{}-{}", store.producer_slot, sha256::hex_digest(b"this command"));
+    store.put("capacity", &sha256::hex_digest(b"this command"), b"replacement");
+    assert!(!store.evict_oldest());
+    assert_eq!(store.get("capacity", &sha256::hex_digest(b"this command")).unwrap(), b"replacement"[..].to_vec());
+    assert!(store.directory.open_regular(&replaced).is_ok());
+    // The next command touched nothing yet: the whole generation goes and retires.
+    store.touched.clear();
+    assert!(store.evict_oldest());
+    assert!(store.directory.open_regular(&read).is_err());
+    assert!(store.directory.open_regular(&written).is_err());
+    assert_eq!(store.budget.as_mut().unwrap().oldest().unwrap(), None);
+    store.finish();
+}
+// The current compiler's generation is oldest but fully touched: a newer
+// compiler's generation goes next, then the store refuses.
+fn command_touched_newer(world: &mut World, directory: &mut Directory, path: &str, key: &str) {
+    let mut store = fixture(world, directory, path, key, "command-touched-newer");
+    let kept = put(&mut store, "A kept");
+    let original = store.producer.clone(); let original_slot = store.producer_slot.clone();
+    store.producer = sha256::digest(b"fixture producer B")[..].to_vec();
+    store.producer_slot = sha256::hex_digest(&store.producer);
+    let newer = put(&mut store, "B newer");
+    let newer_slot = store.producer_slot.clone();
+    store.producer = original; store.producer_slot = original_slot;
+    store.touched.clear(); store.touched.insert(kept.clone());
+    assert!(store.evict_oldest());
+    assert!(store.directory.open_regular(&newer).is_err());
+    assert!(store.directory.open_regular(&kept).is_ok());
+    assert_eq!(store.budget.as_mut().unwrap().generation_entries(&newer_slot).unwrap(), 0usize);
+    assert!(!store.evict_oldest());
+    assert!(store.directory.open_regular(&kept).is_ok());
+    assert_eq!(store.budget.as_mut().unwrap().oldest().unwrap(), Some(store.producer_slot.clone()));
+    store.finish();
+}
 fn profiling(world: &mut World, directory: &mut Directory, path: &str, key: &str) {
     let mut store = fixture(world, directory, path, key, "profiling");
     store.enable_io_stats();
@@ -261,7 +313,9 @@ pub(super) fn run(world: &mut World, parent: &str) -> Result<String, String> {
     directory_snapshot(world, &mut directory, &path, &key);
     reconcile_pages(world, &mut directory, &path, &key);
     producer_fifo(world, &mut directory, &path, &key);
+    command_touched(world, &mut directory, &path, &key);
+    command_touched_newer(world, &mut directory, &path, &key);
     profiling(world, &mut directory, &path, &key);
     restore_and_reconcile(world, &mut directory, &path, &key);
-    Ok(format!("ok budget host 11 controls; owned fixture {path}\n"))
+    Ok(format!("ok budget host 13 controls; owned fixture {path}\n"))
 }
