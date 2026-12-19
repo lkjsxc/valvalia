@@ -1,0 +1,3 @@
+// expect: trap R0005
+fn exercise(x: isize) -> i64 { x.ilog10() as i64 }
+fn main() -> i64 { exercise(-1isize) }

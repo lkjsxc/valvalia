@@ -41,6 +41,23 @@ non-scalar storage are outside the checked fragment.
 Independent IR admission and runtime `R0001` apply as before, including to
 calls inside caller branches and loops or with unknown arguments.
 
+### Integer arithmetic methods
+
+All twelve integer types expose saturating add/subtract/multiply, overflowing
+add/subtract, checked shifts, Euclidean quotient/remainder and base-two and
+base-ten integer logarithms. Overflowing methods return the modular result and
+an overflow flag. Checked shifts take a `u32` amount, return `None` at or above
+the receiver width, and otherwise retain the receiver's usual shift bits.
+Euclidean remainder is nonnegative; zero divisors and the signed minimum with
+divisor minus one still trap. Logarithms require a positive value and round down.
+
+Signed integers expose `abs`; the signed minimum traps with debug assertions on
+and returns itself with them off. Unsigned integers expose `isqrt` (rounded down),
+`is_power_of_two` and `next_power_of_two`. Zero is not a power of two, but its
+next power of two is one. A next-power result outside the receiver width traps
+with debug assertions on and returns zero with them off. All use ordinary
+checked source-library providers.
+
 ### Wide integers
 
 `i128` spans -2^127 through 2^127-1; `u128` spans zero through 2^128-1.
@@ -2065,13 +2082,18 @@ The facade does not introduce a public layout-inspection or raw-memory API.
 is private. Copy, Clone, comparisons, Display and Debug use that checked value.
 Its source representation carries no Rust niche or external ABI claim.
 
-Primitive `MIN/MAX` paths for the twelve integer types select typed constants
+Primitive `MIN/MAX/BITS` paths for the twelve integer types select typed constants
 from the source integer module. The primitive must be written directly to use
 this library mapping. A local
 module or generic parameter named `usize` prevents the primitive shortcut.
 An absent integer library refuses the spelling rather than supplying a hidden
 value. The source `SaturatingArithmetic::saturating_add` implementations use
 checked addition and the corresponding typed limit on overflow.
+`BITS` is a `u32` width (64 for pointer-sized integers on the current target).
+All twelve types support bit counts, leading and trailing zero/one counts,
+bit reversal, byte swapping and circular rotations. Counts are `u32`,
+signed receivers use their exact-width two's-complement patterns, and
+rotations reduce their `u32` amount modulo the receiver width.
 
 ### Primitive method selection
 
@@ -2088,7 +2110,7 @@ nightly and later additions are not reserved. Integer signedness and the u8
 ASCII members remain distinct. i128 and u128 use the same grouped inventory;
 f32 members come from the checked source library listed under
 [single-precision floats](#single-precision-floats). Existing direct operations and the exact
-source CheckedArithmetic, SaturatingArithmetic, ByteAscii, EuclidArithmetic
+source CheckedArithmetic, IntegerBits, SaturatingArithmetic, ByteAscii, EuclidArithmetic
 (`div_euclid`, `rem_euclid` and their checked forms) and IntegerBytes1/2/4/8/16
 (`to_le_bytes`, `to_be_bytes`, `to_ne_bytes` and the matching `from_*_bytes`;
 usize and isize use the 64-bit little-endian target) declarations provide

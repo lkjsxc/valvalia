@@ -1,0 +1,234 @@
+// expect: value 42
+// witness: {}
+
+fn i8_cases() {
+    assert_eq!(127i8.saturating_add(1), 127i8);
+    assert_eq!((-128i8).saturating_sub(1), -128i8);
+    assert_eq!(127i8.saturating_mul(2), 127i8);
+    assert_eq!((-128i8).saturating_mul(2), -128i8);
+    assert_eq!(3i8.saturating_mul(2), 6i8);
+    assert_eq!(3i8.saturating_add(2), 5i8);
+    assert_eq!(3i8.saturating_sub(2), 1i8);
+    assert_eq!(127i8.overflowing_add(1), ((-128i8), true));
+    assert_eq!((-128i8).overflowing_sub(1), (127i8, true));
+    assert_eq!(2i8.overflowing_add(1), (3i8, false));
+    assert_eq!(2i8.overflowing_sub(1), (1i8, false));
+    assert_eq!((-128i8).saturating_add(-1), -128i8);
+    assert_eq!(127i8.saturating_sub(-1), 127i8);
+    assert_eq!((-128i8).saturating_mul(-1), 127i8);
+    assert_eq!(1i8.checked_shl(7u32).unwrap(), -128i8);
+    assert_eq!(127i8.checked_shl(1u32).unwrap(), -2i8);
+    assert!(1i8.checked_shl(8u32).is_none());
+    assert_eq!((-2i8).checked_shr(7u32).unwrap(), -1i8);
+    assert!(127i8.checked_shr(8u32).is_none());
+    assert_eq!(127i8.ilog2(), 6u32);
+    assert_eq!(127i8.ilog10(), 2u32);
+    assert_eq!(1i8.ilog2(), 0u32);
+    assert_eq!(10i8.ilog10(), 1u32);
+    assert_eq!(17i8.rem_euclid(5), 2i8);
+    assert_eq!(17i8.div_euclid(5), 3i8);
+    assert_eq!((-17i8).rem_euclid(5), 3i8);
+    assert_eq!((-17i8).div_euclid(5), -4i8);
+    assert_eq!((-17i8).rem_euclid(-5), 3i8);
+    assert_eq!((-17i8).div_euclid(-5), 4i8);
+    assert_eq!((-1i8).rem_euclid(-128i8), 127i8);
+    assert_eq!((-1i8).div_euclid(-128i8), 1i8);
+    assert_eq!(0i8.abs(), 0i8);
+    assert_eq!((-127i8).abs(), 127i8);
+    assert_eq!(if cfg!(debug_assertions) { 0i8 } else { (-128i8).abs() }, if cfg!(debug_assertions) { 0i8 } else { -128i8 });
+}
+
+fn i16_cases() {
+    assert_eq!(32767i16.saturating_add(1), 32767i16);
+    assert_eq!((-32768i16).saturating_sub(1), -32768i16);
+    assert_eq!(32767i16.saturating_mul(2), 32767i16);
+    assert_eq!((-32768i16).saturating_mul(2), -32768i16);
+    assert_eq!(3i16.saturating_mul(2), 6i16);
+    assert_eq!(3i16.saturating_add(2), 5i16);
+    assert_eq!(3i16.saturating_sub(2), 1i16);
+    assert_eq!(32767i16.overflowing_add(1), ((-32768i16), true));
+    assert_eq!((-32768i16).overflowing_sub(1), (32767i16, true));
+    assert_eq!(2i16.overflowing_add(1), (3i16, false));
+    assert_eq!(2i16.overflowing_sub(1), (1i16, false));
+    assert_eq!((-32768i16).saturating_add(-1), -32768i16);
+    assert_eq!(32767i16.saturating_sub(-1), 32767i16);
+    assert_eq!((-32768i16).saturating_mul(-1), 32767i16);
+    assert_eq!(1i16.checked_shl(15u32).unwrap(), -32768i16);
+    assert_eq!(32767i16.checked_shl(1u32).unwrap(), -2i16);
+    assert!(1i16.checked_shl(16u32).is_none());
+    assert_eq!((-2i16).checked_shr(15u32).unwrap(), -1i16);
+    assert!(32767i16.checked_shr(16u32).is_none());
+    assert_eq!(32767i16.ilog2(), 14u32);
+    assert_eq!(32767i16.ilog10(), 4u32);
+    assert_eq!(1i16.ilog2(), 0u32);
+    assert_eq!(10i16.ilog10(), 1u32);
+    assert_eq!(17i16.rem_euclid(5), 2i16);
+    assert_eq!(17i16.div_euclid(5), 3i16);
+    assert_eq!((-17i16).rem_euclid(5), 3i16);
+    assert_eq!((-17i16).div_euclid(5), -4i16);
+    assert_eq!((-17i16).rem_euclid(-5), 3i16);
+    assert_eq!((-17i16).div_euclid(-5), 4i16);
+    assert_eq!((-1i16).rem_euclid(-32768i16), 32767i16);
+    assert_eq!((-1i16).div_euclid(-32768i16), 1i16);
+    assert_eq!(0i16.abs(), 0i16);
+    assert_eq!((-32767i16).abs(), 32767i16);
+    assert_eq!(if cfg!(debug_assertions) { 0i16 } else { (-32768i16).abs() }, if cfg!(debug_assertions) { 0i16 } else { -32768i16 });
+}
+
+fn i32_cases() {
+    assert_eq!(2147483647i32.saturating_add(1), 2147483647i32);
+    assert_eq!((-2147483648i32).saturating_sub(1), -2147483648i32);
+    assert_eq!(2147483647i32.saturating_mul(2), 2147483647i32);
+    assert_eq!((-2147483648i32).saturating_mul(2), -2147483648i32);
+    assert_eq!(3i32.saturating_mul(2), 6i32);
+    assert_eq!(3i32.saturating_add(2), 5i32);
+    assert_eq!(3i32.saturating_sub(2), 1i32);
+    assert_eq!(2147483647i32.overflowing_add(1), ((-2147483648i32), true));
+    assert_eq!((-2147483648i32).overflowing_sub(1), (2147483647i32, true));
+    assert_eq!(2i32.overflowing_add(1), (3i32, false));
+    assert_eq!(2i32.overflowing_sub(1), (1i32, false));
+    assert_eq!((-2147483648i32).saturating_add(-1), -2147483648i32);
+    assert_eq!(2147483647i32.saturating_sub(-1), 2147483647i32);
+    assert_eq!((-2147483648i32).saturating_mul(-1), 2147483647i32);
+    assert_eq!(1i32.checked_shl(31u32).unwrap(), -2147483648i32);
+    assert_eq!(2147483647i32.checked_shl(1u32).unwrap(), -2i32);
+    assert!(1i32.checked_shl(32u32).is_none());
+    assert_eq!((-2i32).checked_shr(31u32).unwrap(), -1i32);
+    assert!(2147483647i32.checked_shr(32u32).is_none());
+    assert_eq!(2147483647i32.ilog2(), 30u32);
+    assert_eq!(2147483647i32.ilog10(), 9u32);
+    assert_eq!(1i32.ilog2(), 0u32);
+    assert_eq!(10i32.ilog10(), 1u32);
+    assert_eq!(17i32.rem_euclid(5), 2i32);
+    assert_eq!(17i32.div_euclid(5), 3i32);
+    assert_eq!((-17i32).rem_euclid(5), 3i32);
+    assert_eq!((-17i32).div_euclid(5), -4i32);
+    assert_eq!((-17i32).rem_euclid(-5), 3i32);
+    assert_eq!((-17i32).div_euclid(-5), 4i32);
+    assert_eq!((-1i32).rem_euclid(-2147483648i32), 2147483647i32);
+    assert_eq!((-1i32).div_euclid(-2147483648i32), 1i32);
+    assert_eq!(0i32.abs(), 0i32);
+    assert_eq!((-2147483647i32).abs(), 2147483647i32);
+    assert_eq!(if cfg!(debug_assertions) { 0i32 } else { (-2147483648i32).abs() }, if cfg!(debug_assertions) { 0i32 } else { -2147483648i32 });
+}
+
+fn i64_cases() {
+    assert_eq!(9223372036854775807i64.saturating_add(1), 9223372036854775807i64);
+    assert_eq!((-9223372036854775808i64).saturating_sub(1), -9223372036854775808i64);
+    assert_eq!(9223372036854775807i64.saturating_mul(2), 9223372036854775807i64);
+    assert_eq!((-9223372036854775808i64).saturating_mul(2), -9223372036854775808i64);
+    assert_eq!(3i64.saturating_mul(2), 6i64);
+    assert_eq!(3i64.saturating_add(2), 5i64);
+    assert_eq!(3i64.saturating_sub(2), 1i64);
+    assert_eq!(9223372036854775807i64.overflowing_add(1), ((-9223372036854775808i64), true));
+    assert_eq!((-9223372036854775808i64).overflowing_sub(1), (9223372036854775807i64, true));
+    assert_eq!(2i64.overflowing_add(1), (3i64, false));
+    assert_eq!(2i64.overflowing_sub(1), (1i64, false));
+    assert_eq!((-9223372036854775808i64).saturating_add(-1), -9223372036854775808i64);
+    assert_eq!(9223372036854775807i64.saturating_sub(-1), 9223372036854775807i64);
+    assert_eq!((-9223372036854775808i64).saturating_mul(-1), 9223372036854775807i64);
+    assert_eq!(1i64.checked_shl(63u32).unwrap(), -9223372036854775808i64);
+    assert_eq!(9223372036854775807i64.checked_shl(1u32).unwrap(), -2i64);
+    assert!(1i64.checked_shl(64u32).is_none());
+    assert_eq!((-2i64).checked_shr(63u32).unwrap(), -1i64);
+    assert!(9223372036854775807i64.checked_shr(64u32).is_none());
+    assert_eq!(9223372036854775807i64.ilog2(), 62u32);
+    assert_eq!(9223372036854775807i64.ilog10(), 18u32);
+    assert_eq!(1i64.ilog2(), 0u32);
+    assert_eq!(10i64.ilog10(), 1u32);
+    assert_eq!(17i64.rem_euclid(5), 2i64);
+    assert_eq!(17i64.div_euclid(5), 3i64);
+    assert_eq!((-17i64).rem_euclid(5), 3i64);
+    assert_eq!((-17i64).div_euclid(5), -4i64);
+    assert_eq!((-17i64).rem_euclid(-5), 3i64);
+    assert_eq!((-17i64).div_euclid(-5), 4i64);
+    assert_eq!((-1i64).rem_euclid(-9223372036854775808i64), 9223372036854775807i64);
+    assert_eq!((-1i64).div_euclid(-9223372036854775808i64), 1i64);
+    assert_eq!(0i64.abs(), 0i64);
+    assert_eq!((-9223372036854775807i64).abs(), 9223372036854775807i64);
+    assert_eq!(if cfg!(debug_assertions) { 0i64 } else { (-9223372036854775808i64).abs() }, if cfg!(debug_assertions) { 0i64 } else { -9223372036854775808i64 });
+}
+
+fn i128_cases() {
+    assert_eq!(170141183460469231731687303715884105727i128.saturating_add(1), 170141183460469231731687303715884105727i128);
+    assert_eq!((-170141183460469231731687303715884105728i128).saturating_sub(1), -170141183460469231731687303715884105728i128);
+    assert_eq!(170141183460469231731687303715884105727i128.saturating_mul(2), 170141183460469231731687303715884105727i128);
+    assert_eq!((-170141183460469231731687303715884105728i128).saturating_mul(2), -170141183460469231731687303715884105728i128);
+    assert_eq!(3i128.saturating_mul(2), 6i128);
+    assert_eq!(3i128.saturating_add(2), 5i128);
+    assert_eq!(3i128.saturating_sub(2), 1i128);
+    assert_eq!(170141183460469231731687303715884105727i128.overflowing_add(1), ((-170141183460469231731687303715884105728i128), true));
+    assert_eq!((-170141183460469231731687303715884105728i128).overflowing_sub(1), (170141183460469231731687303715884105727i128, true));
+    assert_eq!(2i128.overflowing_add(1), (3i128, false));
+    assert_eq!(2i128.overflowing_sub(1), (1i128, false));
+    assert_eq!((-170141183460469231731687303715884105728i128).saturating_add(-1), -170141183460469231731687303715884105728i128);
+    assert_eq!(170141183460469231731687303715884105727i128.saturating_sub(-1), 170141183460469231731687303715884105727i128);
+    assert_eq!((-170141183460469231731687303715884105728i128).saturating_mul(-1), 170141183460469231731687303715884105727i128);
+    assert_eq!(1i128.checked_shl(127u32).unwrap(), -170141183460469231731687303715884105728i128);
+    assert_eq!(170141183460469231731687303715884105727i128.checked_shl(1u32).unwrap(), -2i128);
+    assert!(1i128.checked_shl(128u32).is_none());
+    assert_eq!((-2i128).checked_shr(127u32).unwrap(), -1i128);
+    assert!(170141183460469231731687303715884105727i128.checked_shr(128u32).is_none());
+    assert_eq!(170141183460469231731687303715884105727i128.ilog2(), 126u32);
+    assert_eq!(170141183460469231731687303715884105727i128.ilog10(), 38u32);
+    assert_eq!(1i128.ilog2(), 0u32);
+    assert_eq!(10i128.ilog10(), 1u32);
+    assert_eq!(17i128.rem_euclid(5), 2i128);
+    assert_eq!(17i128.div_euclid(5), 3i128);
+    assert_eq!((-17i128).rem_euclid(5), 3i128);
+    assert_eq!((-17i128).div_euclid(5), -4i128);
+    assert_eq!((-17i128).rem_euclid(-5), 3i128);
+    assert_eq!((-17i128).div_euclid(-5), 4i128);
+    assert_eq!((-1i128).rem_euclid(-170141183460469231731687303715884105728i128), 170141183460469231731687303715884105727i128);
+    assert_eq!((-1i128).div_euclid(-170141183460469231731687303715884105728i128), 1i128);
+    assert_eq!(0i128.abs(), 0i128);
+    assert_eq!((-170141183460469231731687303715884105727i128).abs(), 170141183460469231731687303715884105727i128);
+    assert_eq!(if cfg!(debug_assertions) { 0i128 } else { (-170141183460469231731687303715884105728i128).abs() }, if cfg!(debug_assertions) { 0i128 } else { -170141183460469231731687303715884105728i128 });
+}
+
+fn isize_cases() {
+    assert_eq!(9223372036854775807isize.saturating_add(1), 9223372036854775807isize);
+    assert_eq!((-9223372036854775808isize).saturating_sub(1), -9223372036854775808isize);
+    assert_eq!(9223372036854775807isize.saturating_mul(2), 9223372036854775807isize);
+    assert_eq!((-9223372036854775808isize).saturating_mul(2), -9223372036854775808isize);
+    assert_eq!(3isize.saturating_mul(2), 6isize);
+    assert_eq!(3isize.saturating_add(2), 5isize);
+    assert_eq!(3isize.saturating_sub(2), 1isize);
+    assert_eq!(9223372036854775807isize.overflowing_add(1), ((-9223372036854775808isize), true));
+    assert_eq!((-9223372036854775808isize).overflowing_sub(1), (9223372036854775807isize, true));
+    assert_eq!(2isize.overflowing_add(1), (3isize, false));
+    assert_eq!(2isize.overflowing_sub(1), (1isize, false));
+    assert_eq!((-9223372036854775808isize).saturating_add(-1), -9223372036854775808isize);
+    assert_eq!(9223372036854775807isize.saturating_sub(-1), 9223372036854775807isize);
+    assert_eq!((-9223372036854775808isize).saturating_mul(-1), 9223372036854775807isize);
+    assert_eq!(1isize.checked_shl(63u32).unwrap(), -9223372036854775808isize);
+    assert_eq!(9223372036854775807isize.checked_shl(1u32).unwrap(), -2isize);
+    assert!(1isize.checked_shl(64u32).is_none());
+    assert_eq!((-2isize).checked_shr(63u32).unwrap(), -1isize);
+    assert!(9223372036854775807isize.checked_shr(64u32).is_none());
+    assert_eq!(9223372036854775807isize.ilog2(), 62u32);
+    assert_eq!(9223372036854775807isize.ilog10(), 18u32);
+    assert_eq!(1isize.ilog2(), 0u32);
+    assert_eq!(10isize.ilog10(), 1u32);
+    assert_eq!(17isize.rem_euclid(5), 2isize);
+    assert_eq!(17isize.div_euclid(5), 3isize);
+    assert_eq!((-17isize).rem_euclid(5), 3isize);
+    assert_eq!((-17isize).div_euclid(5), -4isize);
+    assert_eq!((-17isize).rem_euclid(-5), 3isize);
+    assert_eq!((-17isize).div_euclid(-5), 4isize);
+    assert_eq!((-1isize).rem_euclid(-9223372036854775808isize), 9223372036854775807isize);
+    assert_eq!((-1isize).div_euclid(-9223372036854775808isize), 1isize);
+    assert_eq!(0isize.abs(), 0isize);
+    assert_eq!((-9223372036854775807isize).abs(), 9223372036854775807isize);
+    assert_eq!(if cfg!(debug_assertions) { 0isize } else { (-9223372036854775808isize).abs() }, if cfg!(debug_assertions) { 0isize } else { -9223372036854775808isize });
+}
+
+fn main() -> i64 {
+    i8_cases();
+    i16_cases();
+    i32_cases();
+    i64_cases();
+    i128_cases();
+    isize_cases();
+    42
+}

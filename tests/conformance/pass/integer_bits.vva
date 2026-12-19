@@ -1,0 +1,319 @@
+// expect: value 42
+// witness: {}
+// Each type is exercised at zero, MIN, MAX and a mixed pattern. The fixture
+// records exact values, not merely identities between related methods.
+fn bits_u8(value: u8, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: u8, e7: u8, e8: u8, e9: u8) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+fn bits_u16(value: u16, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: u16, e7: u16, e8: u16, e9: u16) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+fn bits_u32(value: u32, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: u32, e7: u32, e8: u32, e9: u32) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+fn bits_u64(value: u64, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: u64, e7: u64, e8: u64, e9: u64) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+fn bits_u128(value: u128, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: u128, e7: u128, e8: u128, e9: u128) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+fn bits_usize(value: usize, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: usize, e7: usize, e8: usize, e9: usize) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+fn bits_i8(value: i8, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: i8, e7: i8, e8: i8, e9: i8) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+fn bits_i16(value: i16, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: i16, e7: i16, e8: i16, e9: i16) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+fn bits_i32(value: i32, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: i32, e7: i32, e8: i32, e9: i32) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+fn bits_i64(value: i64, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: i64, e7: i64, e8: i64, e9: i64) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+fn bits_i128(value: i128, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: i128, e7: i128, e8: i128, e9: i128) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+fn bits_isize(value: isize, amount: u32, e0: u32, e1: u32, e2: u32, e3: u32, e4: u32, e5: u32, e6: isize, e7: isize, e8: isize, e9: isize) {
+    assert_eq!(value.count_ones(), e0);
+    assert_eq!(value.count_zeros(), e1);
+    assert_eq!(value.leading_zeros(), e2);
+    assert_eq!(value.trailing_zeros(), e3);
+    assert_eq!(value.leading_ones(), e4);
+    assert_eq!(value.trailing_ones(), e5);
+    assert_eq!(value.reverse_bits(), e6);
+    assert_eq!(value.swap_bytes(), e7);
+    assert_eq!(value.rotate_left(amount), e8);
+    assert_eq!(value.rotate_right(amount), e9);
+}
+
+const WIDE_WIDTH: u32 = u128::BITS;
+
+mod shadow {
+    mod u8 { pub const BITS: u32 = 99u32; }
+    pub fn width() -> u32 { u8::BITS }
+}
+
+pub fn probe() -> i64 {
+    assert_eq!(WIDE_WIDTH, 128u32);
+    assert_eq!(shadow::width(), 99u32);
+    assert_eq!(u8::BITS, 8u32);
+    bits_u8(0u8, 0u32, 0u32, 8u32, 8u32, 8u32, 0u32, 0u32,
+        0u8, 0u8, 0u8, 0u8);
+    bits_u8(255u8, 7u32, 8u32, 0u32, 0u32, 0u32, 8u32, 8u32,
+        255u8, 255u8, 255u8, 255u8);
+    bits_u8(1u8, 8u32, 1u32, 7u32, 7u32, 0u32, 0u32, 1u32,
+        128u8, 1u8, 1u8, 1u8);
+    bits_u8(15u8, 4294967295u32, 4u32, 4u32, 4u32, 0u32, 0u32, 4u32,
+        240u8, 15u8, 135u8, 30u8);
+    bits_u8(255u8, 9u32, 8u32, 0u32, 0u32, 0u32, 8u32, 8u32,
+        255u8, 255u8, 255u8, 255u8);
+    bits_u8(1u8, 9u32, 1u32, 7u32, 7u32, 0u32, 0u32, 1u32,
+        128u8, 1u8, 2u8, 128u8);
+    assert_eq!(u16::BITS, 16u32);
+    bits_u16(0u16, 0u32, 0u32, 16u32, 16u32, 16u32, 0u32, 0u32,
+        0u16, 0u16, 0u16, 0u16);
+    bits_u16(65535u16, 15u32, 16u32, 0u32, 0u32, 0u32, 16u32, 16u32,
+        65535u16, 65535u16, 65535u16, 65535u16);
+    bits_u16(1u16, 16u32, 1u32, 15u32, 15u32, 0u32, 0u32, 1u32,
+        32768u16, 256u16, 1u16, 1u16);
+    bits_u16(33039u16, 4294967295u32, 6u32, 10u32, 0u32, 0u32, 1u32, 4u32,
+        61569u16, 3969u16, 49287u16, 543u16);
+    bits_u16(65535u16, 17u32, 16u32, 0u32, 0u32, 0u32, 16u32, 16u32,
+        65535u16, 65535u16, 65535u16, 65535u16);
+    bits_u16(1u16, 17u32, 1u32, 15u32, 15u32, 0u32, 0u32, 1u32,
+        32768u16, 256u16, 2u16, 32768u16);
+    assert_eq!(u32::BITS, 32u32);
+    bits_u32(0u32, 0u32, 0u32, 32u32, 32u32, 32u32, 0u32, 0u32,
+        0u32, 0u32, 0u32, 0u32);
+    bits_u32(4294967295u32, 31u32, 32u32, 0u32, 0u32, 0u32, 32u32, 32u32,
+        4294967295u32, 4294967295u32, 4294967295u32, 4294967295u32);
+    bits_u32(1u32, 32u32, 1u32, 31u32, 31u32, 0u32, 0u32, 1u32,
+        2147483648u32, 16777216u32, 1u32, 1u32);
+    bits_u32(3674243343u32, 4294967295u32, 12u32, 20u32, 0u32, 0u32, 2u32, 4u32,
+        4034986203u32, 260112603u32, 3984605319u32, 3053519391u32);
+    bits_u32(4294967295u32, 33u32, 32u32, 0u32, 0u32, 0u32, 32u32, 32u32,
+        4294967295u32, 4294967295u32, 4294967295u32, 4294967295u32);
+    bits_u32(1u32, 33u32, 1u32, 31u32, 31u32, 0u32, 0u32, 1u32,
+        2147483648u32, 16777216u32, 2u32, 2147483648u32);
+    assert_eq!(u64::BITS, 64u32);
+    bits_u64(0u64, 0u32, 0u32, 64u32, 64u32, 64u32, 0u32, 0u32,
+        0u64, 0u64, 0u64, 0u64);
+    bits_u64(18446744073709551615u64, 63u32, 64u32, 0u32, 0u32, 0u32, 64u32, 64u32,
+        18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64);
+    bits_u64(1u64, 64u32, 1u32, 63u32, 63u32, 0u32, 0u32, 1u32,
+        9223372036854775808u64, 72057594037927936u64, 1u64, 1u64);
+    bits_u64(11745501085849125135u64, 4294967295u32, 22u32, 42u32, 0u32, 0u32, 1u32, 4u32,
+        17330133783858774213u64, 1117175123185959075u64, 15096122579779338375u64, 5044258097988698655u64);
+    bits_u64(18446744073709551615u64, 65u32, 64u32, 0u32, 0u32, 0u32, 64u32, 64u32,
+        18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64);
+    bits_u64(1u64, 65u32, 1u32, 63u32, 63u32, 0u32, 0u32, 1u32,
+        9223372036854775808u64, 72057594037927936u64, 2u64, 9223372036854775808u64);
+    assert_eq!(u128::BITS, 128u32);
+    bits_u128(0u128, 0u32, 0u32, 128u32, 128u32, 128u32, 0u32, 0u32,
+        0u128, 0u128, 0u128, 0u128);
+    bits_u128(340282366920938463463374607431768211455u128, 127u32, 128u32, 0u32, 0u32, 0u32, 128u32, 128u32,
+        340282366920938463463374607431768211455u128, 340282366920938463463374607431768211455u128, 340282366920938463463374607431768211455u128, 340282366920938463463374607431768211455u128);
+    bits_u128(1u128, 128u32, 1u32, 127u32, 127u32, 0u32, 0u32, 1u32,
+        170141183460469231731687303715884105728u128, 1329227995784915872903807060280344576u128, 1u128, 1u128);
+    bits_u128(216666252548136452544236077412574593295u128, 4294967295u32, 44u32, 84u32, 0u32, 0u32, 1u32, 4u32,
+        319684542673990530731866311291472052421u128, 20608243582926328858705583928362074275u128, 278474309734537458003805342422171402375u128, 93050138175334441625097547393380975135u128);
+    bits_u128(340282366920938463463374607431768211455u128, 129u32, 128u32, 0u32, 0u32, 0u32, 128u32, 128u32,
+        340282366920938463463374607431768211455u128, 340282366920938463463374607431768211455u128, 340282366920938463463374607431768211455u128, 340282366920938463463374607431768211455u128);
+    bits_u128(1u128, 129u32, 1u32, 127u32, 127u32, 0u32, 0u32, 1u32,
+        170141183460469231731687303715884105728u128, 1329227995784915872903807060280344576u128, 2u128, 170141183460469231731687303715884105728u128);
+    assert_eq!(usize::BITS, 64u32);
+    bits_usize(0usize, 0u32, 0u32, 64u32, 64u32, 64u32, 0u32, 0u32,
+        0usize, 0usize, 0usize, 0usize);
+    bits_usize(18446744073709551615usize, 63u32, 64u32, 0u32, 0u32, 0u32, 64u32, 64u32,
+        18446744073709551615usize, 18446744073709551615usize, 18446744073709551615usize, 18446744073709551615usize);
+    bits_usize(1usize, 64u32, 1u32, 63u32, 63u32, 0u32, 0u32, 1u32,
+        9223372036854775808usize, 72057594037927936usize, 1usize, 1usize);
+    bits_usize(11745501085849125135usize, 4294967295u32, 22u32, 42u32, 0u32, 0u32, 1u32, 4u32,
+        17330133783858774213usize, 1117175123185959075usize, 15096122579779338375usize, 5044258097988698655usize);
+    bits_usize(18446744073709551615usize, 65u32, 64u32, 0u32, 0u32, 0u32, 64u32, 64u32,
+        18446744073709551615usize, 18446744073709551615usize, 18446744073709551615usize, 18446744073709551615usize);
+    bits_usize(1usize, 65u32, 1u32, 63u32, 63u32, 0u32, 0u32, 1u32,
+        9223372036854775808usize, 72057594037927936usize, 2usize, 9223372036854775808usize);
+    assert_eq!(i8::BITS, 8u32);
+    bits_i8(0i8, 0u32, 0u32, 8u32, 8u32, 8u32, 0u32, 0u32,
+        0i8, 0i8, 0i8, 0i8);
+    bits_i8(-128i8, 7u32, 1u32, 7u32, 0u32, 7u32, 1u32, 0u32,
+        1i8, -128i8, 64i8, 1i8);
+    bits_i8(127i8, 8u32, 7u32, 1u32, 1u32, 0u32, 0u32, 7u32,
+        -2i8, 127i8, 127i8, 127i8);
+    bits_i8(15i8, 4294967295u32, 4u32, 4u32, 4u32, 0u32, 0u32, 4u32,
+        -16i8, 15i8, -121i8, 30i8);
+    bits_i8(-1i8, 9u32, 8u32, 0u32, 0u32, 0u32, 8u32, 8u32,
+        -1i8, -1i8, -1i8, -1i8);
+    bits_i8(1i8, 9u32, 1u32, 7u32, 7u32, 0u32, 0u32, 1u32,
+        -128i8, 1i8, 2i8, -128i8);
+    assert_eq!(i16::BITS, 16u32);
+    bits_i16(0i16, 0u32, 0u32, 16u32, 16u32, 16u32, 0u32, 0u32,
+        0i16, 0i16, 0i16, 0i16);
+    bits_i16(-32768i16, 15u32, 1u32, 15u32, 0u32, 15u32, 1u32, 0u32,
+        1i16, 128i16, 16384i16, 1i16);
+    bits_i16(32767i16, 16u32, 15u32, 1u32, 1u32, 0u32, 0u32, 15u32,
+        -2i16, -129i16, 32767i16, 32767i16);
+    bits_i16(-32497i16, 4294967295u32, 6u32, 10u32, 0u32, 0u32, 1u32, 4u32,
+        -3967i16, 3969i16, -16249i16, 543i16);
+    bits_i16(-1i16, 17u32, 16u32, 0u32, 0u32, 0u32, 16u32, 16u32,
+        -1i16, -1i16, -1i16, -1i16);
+    bits_i16(1i16, 17u32, 1u32, 15u32, 15u32, 0u32, 0u32, 1u32,
+        -32768i16, 256i16, 2i16, -32768i16);
+    assert_eq!(i32::BITS, 32u32);
+    bits_i32(0i32, 0u32, 0u32, 32u32, 32u32, 32u32, 0u32, 0u32,
+        0i32, 0i32, 0i32, 0i32);
+    bits_i32(-2147483648i32, 31u32, 1u32, 31u32, 0u32, 31u32, 1u32, 0u32,
+        1i32, 128i32, 1073741824i32, 1i32);
+    bits_i32(2147483647i32, 32u32, 31u32, 1u32, 1u32, 0u32, 0u32, 31u32,
+        -2i32, -129i32, 2147483647i32, 2147483647i32);
+    bits_i32(-620723953i32, 4294967295u32, 12u32, 20u32, 0u32, 0u32, 2u32, 4u32,
+        -259981093i32, 260112603i32, -310361977i32, -1241447905i32);
+    bits_i32(-1i32, 33u32, 32u32, 0u32, 0u32, 0u32, 32u32, 32u32,
+        -1i32, -1i32, -1i32, -1i32);
+    bits_i32(1i32, 33u32, 1u32, 31u32, 31u32, 0u32, 0u32, 1u32,
+        -2147483648i32, 16777216i32, 2i32, -2147483648i32);
+    assert_eq!(i64::BITS, 64u32);
+    bits_i64(0i64, 0u32, 0u32, 64u32, 64u32, 64u32, 0u32, 0u32,
+        0i64, 0i64, 0i64, 0i64);
+    bits_i64(-9223372036854775808i64, 63u32, 1u32, 63u32, 0u32, 63u32, 1u32, 0u32,
+        1i64, 128i64, 4611686018427387904i64, 1i64);
+    bits_i64(9223372036854775807i64, 64u32, 63u32, 1u32, 1u32, 0u32, 0u32, 63u32,
+        -2i64, -129i64, 9223372036854775807i64, 9223372036854775807i64);
+    bits_i64(-6701242987860426481i64, 4294967295u32, 22u32, 42u32, 0u32, 0u32, 1u32, 4u32,
+        -1116610289850777403i64, 1117175123185959075i64, -3350621493930213241i64, 5044258097988698655i64);
+    bits_i64(-1i64, 65u32, 64u32, 0u32, 0u32, 0u32, 64u32, 64u32,
+        -1i64, -1i64, -1i64, -1i64);
+    bits_i64(1i64, 65u32, 1u32, 63u32, 63u32, 0u32, 0u32, 1u32,
+        -9223372036854775808i64, 72057594037927936i64, 2i64, -9223372036854775808i64);
+    assert_eq!(i128::BITS, 128u32);
+    bits_i128(0i128, 0u32, 0u32, 128u32, 128u32, 128u32, 0u32, 0u32,
+        0i128, 0i128, 0i128, 0i128);
+    bits_i128(-170141183460469231731687303715884105728i128, 127u32, 1u32, 127u32, 0u32, 127u32, 1u32, 0u32,
+        1i128, 128i128, 85070591730234615865843651857942052864i128, 1i128);
+    bits_i128(170141183460469231731687303715884105727i128, 128u32, 127u32, 1u32, 1u32, 0u32, 0u32, 127u32,
+        -2i128, -129i128, 170141183460469231731687303715884105727i128, 170141183460469231731687303715884105727i128);
+    bits_i128(-123616114372802010919138530019193618161i128, 4294967295u32, 44u32, 84u32, 0u32, 0u32, 1u32, 4u32,
+        -20597824246947932731508296140296159035i128, 20608243582926328858705583928362074275i128, -61808057186401005459569265009596809081i128, 93050138175334441625097547393380975135i128);
+    bits_i128(-1i128, 129u32, 128u32, 0u32, 0u32, 0u32, 128u32, 128u32,
+        -1i128, -1i128, -1i128, -1i128);
+    bits_i128(1i128, 129u32, 1u32, 127u32, 127u32, 0u32, 0u32, 1u32,
+        -170141183460469231731687303715884105728i128, 1329227995784915872903807060280344576i128, 2i128, -170141183460469231731687303715884105728i128);
+    assert_eq!(isize::BITS, 64u32);
+    bits_isize(0isize, 0u32, 0u32, 64u32, 64u32, 64u32, 0u32, 0u32,
+        0isize, 0isize, 0isize, 0isize);
+    bits_isize(-9223372036854775808isize, 63u32, 1u32, 63u32, 0u32, 63u32, 1u32, 0u32,
+        1isize, 128isize, 4611686018427387904isize, 1isize);
+    bits_isize(9223372036854775807isize, 64u32, 63u32, 1u32, 1u32, 0u32, 0u32, 63u32,
+        -2isize, -129isize, 9223372036854775807isize, 9223372036854775807isize);
+    bits_isize(-6701242987860426481isize, 4294967295u32, 22u32, 42u32, 0u32, 0u32, 1u32, 4u32,
+        -1116610289850777403isize, 1117175123185959075isize, -3350621493930213241isize, 5044258097988698655isize);
+    bits_isize(-1isize, 65u32, 64u32, 0u32, 0u32, 0u32, 64u32, 64u32,
+        -1isize, -1isize, -1isize, -1isize);
+    bits_isize(1isize, 65u32, 1u32, 63u32, 63u32, 0u32, 0u32, 1u32,
+        -9223372036854775808isize, 72057594037927936isize, 2isize, -9223372036854775808isize);
+    assert_eq!(u16::rotate_right(1u16, 1u32), 32768u16);
+    assert_eq!(i128::swap_bytes(i128::MIN), 128i128);
+    42
+}

@@ -19,7 +19,8 @@ impl Resolver<'_> {
             },
             "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
             | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" => match parts[1].as_str() {
-                "MIN" => ("integer", "min"), "MAX" => ("integer", "max"), _ => return Ok(None),
+                "MIN" => ("integer", "min"), "MAX" => ("integer", "max"),
+                "BITS" => ("integer", "bits"), _ => return Ok(None),
             },
             _ => return Ok(None),
         };
@@ -34,7 +35,7 @@ impl Resolver<'_> {
             return Err(Diagnostic::new(span, "E_TYPE", "primitive limit provider must be an ordinary constant"));
         }
         self.access(&binding, scope, span)?;
-        // MAX/MIN is a stable source spelling, just like an explicit import
+        // MAX/MIN/BITS is a stable source spelling, just like an explicit import
         // alias. Query records its exact token without pretending it spells
         // the provider's declaration name.
         binding.semantic_alias = true;
