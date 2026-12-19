@@ -1,0 +1,6 @@
+// expect: trap R0001
+// Integer sums and products trap on the first overflowing partial result, as Rust does with overflow checks.
+pub fn probe() -> i64 {
+    let values: Vec<i8> = vec![100, 100, -100];
+    values.into_iter().sum::<i8>() as i64
+}
