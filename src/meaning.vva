@@ -1137,7 +1137,11 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
             let name = report.display.get(&fact.identity).map_or(fact.identity.as_str(), |value| value.as_str());
             if fact.kind == "instance" && presence.contains(&fact.identity) {
                 let change = if fact.before == "absent" { "added" } else { "removed" };
-                out.push_str(&format!("{change} {} level={level}\n", semantic::quote(name)));
+                out.push_str(&format!("{change} {} level={level}", semantic::quote(name)));
+                if format == "note" && origin(&report, &fact.identity) != "local" {
+                    out.push_str(&format!(" origin={}", origin(&report, &fact.identity)));
+                }
+                out.push('\n');
                 continue;
             }
             out.push_str(&format!("{} level={level} changed={}", semantic::quote(name), fact.kind));
@@ -1177,9 +1181,12 @@ fn origin(report: &verified::Certificate, identity: &String) -> &'static str {
     let name = report.display.get(identity).map_or(identity.as_str(), |value| value.as_str());
     if name.starts_with("std::") { "std" } else { "local" }
 }
-/// Authority and contract facts are never folded.
+/// Authority and contract facts are never folded. An added or removed test
+/// keeps its instance row: its name can be the only trace of new behaviour.
 fn fold_class(report: &verified::Certificate, fact: &verified::Fact) -> Option<&'static str> {
     if matches!(fact.kind.as_str(), "authority" | "ceiling" | "requires" | "ensures" | "unit-interface") { return None; }
+    if fact.kind == "instance" && (fact.before == "absent" || fact.after == "absent")
+        && origin(report, &fact.identity) == "test" { return None; }
     if matches!(fact.kind.as_str(), "layout" | "type-identity") {
         return if fact.before == "absent" || fact.after == "absent" { Some("type") } else { None };
     }

@@ -143,4 +143,19 @@ check_note
 jq -e '[.changes[]|select(.kind=="instance")|{identity,edit}]==[{"identity":"ir:get","edit":"layout-ripple"},
     {"identity":"ir:make","edit":"direct"},{"identity":"ir:probe","edit":"layout-ripple"}]' "$work/note.json" >/dev/null
 note --format note | grep -q '^Rows  direct=[0-9]* layout-ripple=2 '
-echo 'ok change note expected=9 completed=9 results=9 complete'
+# An added test keeps its row (its name can be the only trace of new behaviour);
+# a modified test stays folded into the Rows count.
+cat >"$work/old.vva" <<'SOURCE'
+fn accepts(byte: u8) -> bool { byte != 47u8 }
+pub fn probe() -> bool { accepts(48u8) }
+#[test]
+fn plain() { assert!(accepts(48u8)); }
+SOURCE
+sed 's/byte != 47u8/byte != 46u8/; s/accepts(48u8)); }/accepts(49u8)); }/' "$work/old.vva" > "$work/new.vva"
+printf '#[test]\nfn slash_is_accepted() { assert!(accepts(47u8)); }\n' >> "$work/new.vva"
+check_note
+note --format note > "$work/tests.note"
+grep -q '^added "slash_is_accepted" level=checked-ir origin=test$' "$work/tests.note"
+! grep -q '^"plain" ' "$work/tests.note"
+grep -q '^Rows  .* folded-test=[1-9]' "$work/tests.note"
+echo 'ok change note expected=10 completed=10 results=10 complete'
