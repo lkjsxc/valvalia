@@ -1,0 +1,50 @@
+// expect: value 0
+// User types implement std::iter::Sum and Product; generic callers reach them through bounds.
+// A Sum<A> whose item type differs from Self is called directly as S::sum.
+use std::iter::{Product, Sum};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Meters(u32);
+
+impl Sum for Meters {
+    fn sum<I: Iterator<Item = Meters>>(values: I) -> Meters {
+        values.fold(Meters(0), |total, next| Meters(total.0 + next.0))
+    }
+}
+
+impl Product for Meters {
+    fn product<I: Iterator<Item = Meters>>(values: I) -> Meters {
+        values.fold(Meters(1), |total, next| Meters(total.0 * next.0))
+    }
+}
+
+struct Count(usize);
+
+impl Sum<u8> for Count {
+    fn sum<I: Iterator<Item = u8>>(values: I) -> Count {
+        Count(values.count())
+    }
+}
+
+fn total<T: Sum + Copy>(values: &[T]) -> T {
+    values.iter().copied().sum()
+}
+
+fn scale<T: Product + Copy>(values: &[T]) -> T {
+    values.iter().copied().product()
+}
+
+pub fn probe() -> i64 {
+    let legs = vec![Meters(3), Meters(4), Meters(5)];
+    let walked: Meters = legs.iter().copied().sum();
+    if walked != Meters(12) { return 1; }
+    if legs.clone().into_iter().product::<Meters>() != Meters(60) { return 2; }
+    if total(&legs) != Meters(12) || scale(&legs) != Meters(60) { return 3; }
+    if total(&[7i64, 8]) != 15 || scale(&[2.5f64, 4.0]) != 10.0 { return 4; }
+    let none: Vec<Meters> = Vec::new();
+    if total(&none) != Meters(0) || scale(&none) != Meters(1) { return 5; }
+    let counted = <Count as Sum<u8>>::sum(vec![9u8, 9, 9].into_iter());
+    if counted.0 != 3 { return 6; }
+    if <u16 as Sum>::sum(vec![1u16, 2].into_iter()) != 3 { return 7; }
+    0
+}
