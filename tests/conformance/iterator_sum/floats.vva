@@ -1,0 +1,32 @@
+// expect: value 0
+// Float sums start from -0.0 as in Rust 1.97, so an empty or all -0.0 sum stays -0.0.
+// Items combine left to right: rounding depends on order.
+pub fn probe() -> i64 {
+    let empty: Vec<f64> = Vec::new();
+    let zero: f64 = empty.iter().sum();
+    if zero != 0.0 || !zero.is_sign_negative() { return 1; }
+    if empty.iter().product::<f64>() != 1.0 { return 2; }
+    let negative: f64 = vec![-0.0f64, -0.0].into_iter().sum();
+    if !negative.is_sign_negative() { return 3; }
+    let mixed: f64 = vec![0.0f64, -0.0].into_iter().sum();
+    if mixed.is_sign_negative() { return 4; }
+    let cancel: f64 = vec![1e16f64, 1.0, -1e16].iter().sum();
+    let kept: f64 = vec![1e16f64, -1e16, 1.0].iter().sum();
+    if cancel != 0.0 || kept != 1.0 { return 5; }
+    let xs: Vec<f64> = vec![0.5, 1.25, 2.0];
+    if xs.iter().sum::<f64>() != 3.75 || xs.iter().product::<f64>() != 1.25 { return 6; }
+    let mean = xs.iter().map(|x| x * 2.0).sum::<f64>() / xs.len() as f64;
+    if mean != 2.5 { return 7; }
+    let tenth: f64 = vec![0.1f64; 10].iter().sum();
+    if tenth.to_bits() != 0x3fefffffffffffff { return 8; }
+    let single: Vec<f32> = vec![0.1, 0.2, 0.3];
+    if single.iter().sum::<f32>().to_bits() != 0x3f19999a { return 9; }
+    let none: f32 = Vec::<f32>::new().into_iter().sum();
+    if !none.is_sign_negative() || Vec::<f32>::new().into_iter().product::<f32>() != 1.0 { return 10; }
+    if single.iter().copied().filter(|x| *x > 0.15).product::<f32>().to_bits() != 0x3d75c290 { return 11; }
+    let infinite: f64 = vec![f64::MAX, f64::MAX].iter().sum();
+    if infinite != f64::INFINITY { return 12; }
+    let nan: f64 = vec![f64::INFINITY, f64::NEG_INFINITY].into_iter().sum();
+    if !nan.is_nan() { return 13; }
+    0
+}

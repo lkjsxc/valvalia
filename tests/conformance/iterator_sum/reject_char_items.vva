@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// Characters have no numeric product.
+pub fn probe() -> i64 {
+    "ab".chars().product::<u32>() as i64
+}

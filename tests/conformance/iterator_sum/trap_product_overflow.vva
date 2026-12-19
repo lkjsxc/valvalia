@@ -1,0 +1,5 @@
+// expect: trap R0001
+// Integer sums and products trap on the first overflowing partial result, as Rust does with overflow checks.
+pub fn probe() -> i64 {
+    (1..=21i64).product::<i64>()
+}

@@ -1,0 +1,58 @@
+// expect: value 0
+// Iterator::sum and product over owned and borrowed items of every integer width,
+// through adapters, with turbofish and expected-type results. Empty input gives 0 and 1.
+pub fn probe() -> i64 {
+    let a: Vec<u8> = vec![1, 2, 3, 4];
+    if a.iter().sum::<u8>() != 10 || a.iter().product::<u8>() != 24 { return 1; }
+    let copy: Vec<u8> = a.clone();
+    let s: u8 = copy.into_iter().sum();
+    let p: u8 = a.into_iter().product();
+    if s != 10 || p != 24 { return 2; }
+    let b: Vec<i8> = vec![-3, 5, -7];
+    if b.iter().sum::<i8>() != -5 || b.iter().product::<i8>() != 105 { return 3; }
+    let c: Vec<u16> = vec![300, 200];
+    if c.iter().sum::<u16>() != 500 || c.iter().product::<u16>() != 60000 { return 4; }
+    let d: Vec<i16> = vec![-300, 100];
+    if d.iter().sum::<i16>() != -200 || d.iter().product::<i16>() != -30000 { return 5; }
+    let e: Vec<u32> = vec![70000, 3];
+    if e.iter().sum::<u32>() != 70003 || e.iter().product::<u32>() != 210000 { return 6; }
+    let f: Vec<i32> = vec![-2, 3, -4];
+    if f.iter().sum::<i32>() != -3 || f.iter().product::<i32>() != 24 { return 7; }
+    let g: Vec<u64> = vec![1 << 40, 1 << 20];
+    if g.iter().sum::<u64>() != (1 << 40) + (1 << 20) || g.iter().product::<u64>() != 1 << 60 { return 8; }
+    let h: Vec<i64> = vec![-5, 10, -15];
+    if h.iter().sum::<i64>() != -10 || h.iter().product::<i64>() != 750 { return 9; }
+    let i: Vec<u128> = vec![1 << 100, 1 << 27];
+    if i.iter().sum::<u128>() != (1 << 100) + (1 << 27) || i.iter().product::<u128>() != 1 << 127 { return 10; }
+    let j: Vec<i128> = vec![-(1 << 100), 3];
+    if j.iter().sum::<i128>() != -(1 << 100) + 3 || j.iter().product::<i128>() != -3 * (1 << 100) { return 11; }
+    let k: Vec<usize> = vec![4, 5, 6];
+    if k.iter().sum::<usize>() != 15 || k.iter().product::<usize>() != 120 { return 12; }
+    let l: Vec<isize> = vec![-4, 5, 6];
+    if l.iter().sum::<isize>() != 7 || l.iter().product::<isize>() != -120 { return 13; }
+
+    let empty: Vec<i32> = Vec::new();
+    if empty.iter().sum::<i32>() != 0 || empty.iter().product::<i32>() != 1 { return 14; }
+    let none: u128 = Vec::<u128>::new().into_iter().product();
+    if none != 1 || Vec::<i8>::new().into_iter().sum::<i8>() != 0 { return 15; }
+
+    let xs: Vec<u64> = vec![1, 2, 3, 4, 5, 6];
+    if xs.iter().map(|x| x * x).sum::<u64>() != 91 { return 16; }
+    let filtered: u64 = xs.iter().filter(|x| **x % 2 == 0).sum();
+    if filtered != 12 { return 17; }
+    if xs.iter().copied().filter(|x| *x > 3).product::<u64>() != 120 { return 18; }
+    if xs.iter().map(|x| x + 1).filter(|x| *x > 4).sum::<u64>() != 18 { return 19; }
+    if xs.iter().filter_map(|x| if *x > 4 { Some(*x) } else { None }).sum::<u64>() != 11 { return 20; }
+    if xs.iter().rev().take(2).sum::<u64>() != 11 || xs.iter().skip(4).product::<u64>() != 30 { return 21; }
+    if xs.iter().enumerate().map(|(n, x)| n as u64 * x).sum::<u64>() != 70 { return 22; }
+    if xs.iter().zip(xs.iter()).map(|(x, y)| x * y).sum::<u64>() != 91 { return 23; }
+    if xs.iter().chain(xs.iter()).sum::<u64>() != 42 { return 24; }
+    if (1..=5).sum::<i32>() != 15 || (1..6u64).product::<u64>() != 120 { return 25; }
+    if (5..5i64).sum::<i64>() != 0 || (5i64..5).product::<i64>() != 1 { return 26; }
+    if Some(9u32).into_iter().sum::<u32>() != 9 || None::<u32>.into_iter().product::<u32>() != 1 { return 27; }
+    let fixed = [2i16, 3, 7];
+    if fixed.iter().product::<i16>() != 42 || fixed.into_iter().sum::<i16>() != 12 { return 28; }
+    let total: i64 = h.iter().map(|x| x.abs()).sum::<i64>() + xs.iter().count() as i64;
+    if total != 36 { return 29; }
+    0
+}
