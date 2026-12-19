@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// A failed None test must leave the iterator and the live payload protected.
+struct S { unused: i64 }
+impl S {
+    fn find(t: &mut Vec<i64>, n: i64) -> i64 {
+        match t.iter().find(|v: &&i64| -> bool { **v == n }) {
+            None => n,
+            Some(v) => { t.push(n); *v }
+        }
+    }
+}
+pub fn probe() -> i64 { let mut t = vec![1i64]; S::find(&mut t, 1) }

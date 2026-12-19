@@ -1,0 +1,22 @@
+// expect: value 5
+// witness: {}
+// The returned view can point into the temporary itself. On failure of the
+// first tag test the second arm must still be able to read that storage.
+struct W<'a> { items: &'a [i64], key: i64 }
+impl<'a> W<'a> {
+    fn get(&self) -> Option<&i64> {
+        if self.items.is_empty() { None } else { Some(&self.key) }
+    }
+}
+fn lookup(t: &mut Vec<i64>) -> i64 {
+    match (W { items: &t[..], key: 5 }).get() {
+        None => { t.push(1); 0 }
+        Some(v) => *v,
+    }
+}
+pub fn probe() -> i64 {
+    let mut t: Vec<i64> = Vec::new();
+    assert_eq!(lookup(&mut t), 0);
+    assert_eq!(t.len(), 1);
+    lookup(&mut t)
+}

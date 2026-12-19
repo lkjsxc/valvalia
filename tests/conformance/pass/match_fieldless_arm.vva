@@ -1,0 +1,33 @@
+// expect: value 2
+// witness: {}
+// A miss can release the result and its iterator before the push. Check both
+// ordinary calls and calls whose body also undergoes definition verification.
+struct S { unused: i64 }
+
+fn find(t: &mut Vec<i64>, n: i64) -> i64 {
+    match t.iter().find(|v: &&i64| -> bool { **v == n }) {
+        Some(v) => *v,
+        None => { t.push(n); n }
+    }
+}
+
+impl S {
+    fn find(t: &mut Vec<i64>, n: i64) -> i64 {
+        match t.iter().find(|v: &&i64| -> bool { **v == n }) {
+            Some(v) => *v,
+            None => { t.push(n); n }
+        }
+    }
+}
+
+pub fn probe() -> i64 {
+    let mut a = vec![1i64];
+    assert_eq!(find(&mut a, 1), 1);
+    assert_eq!(find(&mut a, 2), 2);
+    assert_eq!(a.len(), 2);
+    let mut b = vec![1i64];
+    assert_eq!(S::find(&mut b, 1), 1);
+    let result = S::find(&mut b, 2);
+    assert_eq!(b.len(), 2);
+    result
+}

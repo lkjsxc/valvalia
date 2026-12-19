@@ -283,18 +283,16 @@ impl Builder<'_, '_> {
 
     /// Ends scrutinee temporaries that only hold loans, such as a slice argument
     /// or an iterator, before the match arms. Rust keeps them through the arms, but
-    /// their trivial destruction uses no loan. A temporary that the scrutinee may
-    /// still depend on under the callee's contract keeps its lexical end; this
-    /// schedule uses the same conservative carrier map as other early cleanup.
-    /// IR checks every loan independently, so a wrong schedule can only refuse.
-    pub(super) fn end_scrutinee_holders(&mut self, start: usize, scrutinee: usize, line: usize) {
+    /// their trivial destruction uses no loan. Return a second candidate set for
+    /// fieldless arms where the result itself can end before its carriers.
+    pub(super) fn end_scrutinee_holders(&mut self, start: usize, scrutinee: usize, line: usize) -> BTreeSet<usize> {
         let mut candidates = BTreeSet::new();
         for local in super::live_indices(&self.live, start) {
             let temporary = {
                 let name = &self.function.locals[local].name;
                 name.starts_with('$') && self.binding(name) != Some(local)
             };
-            if local == scrutinee || !temporary || !self.definite_live.at(local)
+            if !temporary || !self.definite_live.at(local)
                 || self.capture_locals.contains(&local)
             {
                 continue;
@@ -304,12 +302,21 @@ impl Builder<'_, '_> {
                 candidates.insert(local);
             }
         }
-        self.drop_unused_references(candidates, line);
+        // The tag test still needs the result. Only retry with it when it
+        // passed the same temporary, liveness and destruction checks.
+        let can_end_result = candidates.remove(&scrutinee);
+        let mut pending = self.drop_unused_references(candidates, line);
+        if can_end_result && !pending.is_empty() {
+            pending.insert(scrutinee);
+            return pending;
+        }
+        BTreeSet::new()
     }
 
-    pub(super) fn drop_unused_references(&mut self, mut candidates: BTreeSet<usize>, line: usize) {
+    /// Return only the proposed locals protected by an outside dependent.
+    pub(super) fn drop_unused_references(&mut self, mut candidates: BTreeSet<usize>, line: usize) -> BTreeSet<usize> {
         if candidates.is_empty() {
-            return;
+            return candidates;
         }
         // Reverse edges limit this query to the proposed descriptors. A live
         // value outside the set protects its carriers and their ancestors.
@@ -335,8 +342,11 @@ impl Builder<'_, '_> {
             }
         }
         let mut remaining = BTreeSet::new();
+        let mut protected = BTreeSet::new();
         for local in candidates {
-            if !needed.contains(&local) {
+            if needed.contains(&local) {
+                protected.insert(local);
+            } else {
                 remaining.insert(local);
             }
         }
@@ -409,5 +419,6 @@ impl Builder<'_, '_> {
         }
         // A dependency cycle has no early-drop order. Leave it to ordinary
         // scope cleanup and the IR check rather than inventing a lifetime rule.
+        protected
     }
 }

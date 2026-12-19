@@ -5819,13 +5819,14 @@ impl Builder<'_, '_> {
             a::Expr::Unary { op, .. } => op == "*",
             _ => false,
         };
+        let mut fieldless_cleanup = BTreeSet::new();
         let original = if existing {
             self.place(value)?
         } else {
             let before = self.live.len();
             let (local, _) = self.expr(value, hint)?;
             self.function.locals[local].mutable = true;
-            self.end_scrutinee_holders(before, local, span.line);
+            fieldless_cleanup = self.end_scrutinee_holders(before, local, span.line);
             ir::Place::local(local)
         };
         let ty = place_type(&self.compiler.types, self.function, &original)
@@ -5921,6 +5922,11 @@ impl Builder<'_, '_> {
             let failure = self.snapshot();
             if flat {
                 self.bind_pattern_values(plan.bindings(pattern, original.clone()), arm.span.line)?;
+                // The tag succeeded. Keep the result and its holders intact on
+                // the failure edge, where another arm may still read a payload.
+                if !extends_scrutinee && !fieldless_cleanup.is_empty() && self.fieldless_variant(&plan, pattern) {
+                    self.drop_unused_references(fieldless_cleanup.clone(), arm.span.line);
+                }
             } else {
                 self.bind_pattern_choice(
                     &plan,
