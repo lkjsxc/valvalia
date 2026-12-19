@@ -3,23 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Client-required operator laws — design only · velvalia</title>
+<title>Client-required operator laws — design only · valvalia</title>
 <meta name="description" content="Operator traits provide checked signatures and ordinary calls. This slice does not add law syntax, algebraic assumptions, proof discharge or a new trusted IR rule. The gap…">
-<link rel="canonical" href="https://velvalia.com/docs/operator-laws">
+<link rel="canonical" href="https://valvalia.com/docs/operator-laws">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/assets/site.03babc8761ef.css">
+<link rel="stylesheet" href="/assets/site.2ba10e673676.css">
 <meta name="theme-color" content="#12101a">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="velvalia">
-<meta property="og:title" content="Client-required operator laws — design only · velvalia">
+<meta property="og:site_name" content="valvalia">
+<meta property="og:title" content="Client-required operator laws — design only · valvalia">
 <meta property="og:description" content="Operator traits provide checked signatures and ordinary calls. This slice does not add law syntax, algebraic assumptions, proof discharge or a new trusted IR rule. The gap…">
-<meta property="og:url" content="https://velvalia.com/docs/operator-laws">
+<meta property="og:url" content="https://valvalia.com/docs/operator-laws">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="top-inner">
-<a class="brand" href="/" aria-label="velvalia home"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="vg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#4b23c9"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#vg1)"/><path d="M8.5 10.5 15 22.5l8.5-15" fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23.6" cy="21.4" r="2.3" fill="#7fe3cd"/></svg><span>velvalia</span></a>
-<nav class="primary" aria-label="Primary"><a href="/docs" aria-current="page">Docs</a><a href="/playground">Tour</a><a href="/search">Search</a><a href="https://github.com/lkjsxc/velvalia" rel="noopener">GitHub</a></nav>
+<a class="brand" href="/" aria-label="valvalia home"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="vg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#4b23c9"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#vg1)"/><path d="M8.5 10.5 15 22.5l8.5-15" fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23.6" cy="21.4" r="2.3" fill="#7fe3cd"/></svg><span>valvalia</span></a>
+<nav class="primary" aria-label="Primary"><a href="/docs" aria-current="page">Docs</a><a href="/playground">Tour</a><a href="/search">Search</a><a href="https://github.com/lkjsxc/valvalia" rel="noopener">GitHub</a></nav>
 <form class="top-search" action="/search" method="get" role="search"><input type="search" name="q" placeholder="Search the docs" aria-label="Search the documentation"></form>
 </div></header>
 <main id="main">
@@ -29,8 +29,8 @@
 <details class="docs-menu"><summary>Documentation menu</summary><div class="docs-nav"><h2>Start</h2><ul><li><a href="/docs/overview">Overview</a></li><li><a href="/docs/direction">Direction</a></li><li><a href="/docs/status">Status</a></li><li><a href="/docs/examples">Example programs</a></li></ul><h2>Language and checked IR</h2><ul><li><a href="/docs/language">Language reference</a></li><li><a href="/docs/ir">Checked IR reference</a></li><li><a href="/docs/compiler-rules">Compiler rules</a></li><li><a href="/docs/operator-laws" aria-current="page">Operator laws</a></li></ul><h2>Architecture</h2><ul><li><a href="/docs/structure">Structural operations</a></li><li><a href="/docs/structure-refactors">Structural refactors</a></li><li><a href="/docs/units">Checking units</a></li><li><a href="/docs/handoff-check">Handoff checks</a></li></ul><h2>Security and authority</h2><ul><li><a href="/docs/runtime-admission">Runtime code admission</a></li><li><a href="/docs/child-image">Child images</a></li><li><a href="/docs/foreign-session">Foreign sessions</a></li><li><a href="/docs/effects">Effects and cancellation</a></li></ul><h2>Real programs and evidence</h2><ul><li><a href="/docs/real-programs">Real programs</a></li><li><a href="/docs/runtime-demands">Runtime demands</a></li><li><a href="/docs/refusal-yield">Refusal yield</a></li><li><a href="/docs/refusal-yield-units">Refusal yield: units</a></li><li><a href="/docs/optimization-ledger">Optimization ledger</a></li></ul></div></details>
 <p class="eyebrow">Language and checked IR</p>
 <h1>Client-required operator laws — design only</h1>
-<p class="doc-meta"><span>3 min read</span><a href="https://github.com/lkjsxc/velvalia/blob/main/docs/operator-laws.md" rel="noopener">Source: docs/operator-laws.md</a></p>
-<p>Operator traits provide checked signatures and ordinary calls. This slice does not add law syntax, algebraic assumptions, proof discharge or a new trusted IR rule. The <a href="https://github.com/lkjsxc/velvalia/blob/main/tests/gap-census/README.md" rel="noopener">gap census</a> motivates client-required laws independently of operator syntax.</p>
+<p class="doc-meta"><span>3 min read</span><a href="https://github.com/lkjsxc/valvalia/blob/main/docs/operator-laws.md" rel="noopener">Source: docs/operator-laws.md</a></p>
+<p>Operator traits provide checked signatures and ordinary calls. This slice does not add law syntax, algebraic assumptions, proof discharge or a new trusted IR rule. The <a href="https://github.com/lkjsxc/valvalia/blob/main/tests/gap-census/README.md" rel="noopener">gap census</a> motivates client-required laws independently of operator syntax.</p>
 <h2 id="state-the-proposition-over-a-model"><a class="anchor" href="#state-the-proposition-over-a-model" aria-hidden="true" tabindex="-1">#</a>State the proposition over a model</h2>
 <p>A client could require a bitset provider's <code>BitOr</code> to be idempotent and commutative. The proposition should name an abstract set model, the invariant relating each admitted value to that model, and model equality:</p>
 <ul><li>For every admitted model value <code>x</code>, <code>union(x, x) = x</code>.</li><li>For every admitted pair <code>x, y</code>, <code>union(x, y) = union(y, x)</code>.</li></ul>
@@ -50,10 +50,10 @@
 </div>
 </main>
 <footer class="foot"><div class="foot-inner">
-<div><p class="built"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="vg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#4b23c9"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#vg2)"/><path d="M8.5 10.5 15 22.5l8.5-15" fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23.6" cy="21.4" r="2.3" fill="#7fe3cd"/></svg>Built and served in velvalia</p>
-<p>This site is one static executable compiled by the velvalia compiler. Its pages, docs and search index are sealed in at build time; at run time it holds only a listener, a clock and its output.</p></div>
-<nav aria-label="Footer"><a href="/docs">Documentation</a><a href="/playground">Tour</a><a href="/search">Search</a><a href="https://github.com/lkjsxc/velvalia" rel="noopener">Source</a><a href="https://github.com/lkjsxc/velvalia/releases" rel="noopener">Releases</a></nav>
-<p class="legal">velvalia is open source under the Apache License 2.0. Original creator: lkjsxc.</p>
+<div><p class="built"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="vg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#4b23c9"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#vg2)"/><path d="M8.5 10.5 15 22.5l8.5-15" fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23.6" cy="21.4" r="2.3" fill="#7fe3cd"/></svg>Built and served in valvalia</p>
+<p>This site is one static executable compiled by the valvalia compiler. Its pages, docs and search index are sealed in at build time; at run time it holds only a listener, a clock and its output.</p></div>
+<nav aria-label="Footer"><a href="/docs">Documentation</a><a href="/playground">Tour</a><a href="/search">Search</a><a href="https://github.com/lkjsxc/valvalia" rel="noopener">Source</a><a href="https://github.com/lkjsxc/valvalia/releases" rel="noopener">Releases</a></nav>
+<p class="legal">valvalia is open source under the Apache License 2.0. Original creator: lkjsxc.</p>
 </div></footer>
 </body>
 </html>

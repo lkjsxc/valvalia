@@ -16,7 +16,7 @@ STOPS = [
         "short": "Capabilities",
         "title": "Effects need capabilities",
         "kicker": "World and Stdout",
-        "lead": "A velvalia program has no ambient authority. The entry receives a World, and every effect "
+        "lead": "A valvalia program has no ambient authority. The entry receives a World, and every effect "
                 "flows from a capability derived from it. This program can write to standard output only "
                 "because main asked World for an owned Stdout.",
         "points": [
@@ -135,9 +135,9 @@ STOPS = [
                 "elaboration. The IR checker is independent of elaboration, and native emission assumes only "
                 "checked IR. Change one operand in exported IR and the checker refuses it on its own.",
         "points": [
-            "This is the IR of the first stop, exported with velvalia ir.",
+            "This is the IR of the first stop, exported with valvalia ir.",
             "The edited copy borrows local 13, the temporary array already moved into bytes.",
-            "velvalia check on the .vvair file refuses it: no source is involved.",
+            "valvalia check on the .vvair file refuses it: no source is involved.",
         ],
         "program": "capabilities.vva",
         "fixtures": [],
@@ -244,7 +244,7 @@ def verify_fixture(compiler, tour_dir, work, fixture):
         interpreted = run([compiler, "run", path, "--engine", "interpreter"], tour_dir)
         if interpreted[0] == 0 or diagnostics(interpreted[1], interpreted[2]) != message:
             raise TourError(f"{path}: interpreter route did not refuse identically")
-        return {"fixture": fixture, "source": source, "message": message, "command": f"velvalia check {path}"}
+        return {"fixture": fixture, "source": source, "message": message, "command": f"valvalia check {path}"}
     executable = os.path.join(work, path[:-4])
     status, out, err = run([compiler, "build", path, "-o", executable], tour_dir)
     if status != 0:
@@ -257,4 +257,4 @@ def verify_fixture(compiler, tour_dir, work, fixture):
     if native[0] == 0 or f" {fixture['code']} " not in message:
         raise TourError(f"{path}: expected trap {fixture['code']}, got {native!r}")
     return {"fixture": fixture, "source": source, "message": message, "status": native[0],
-            "command": f"velvalia build {path} -o {path[:-4]} && ./{path[:-4]}"}
+            "command": f"valvalia build {path} -o {path[:-4]} && ./{path[:-4]}"}

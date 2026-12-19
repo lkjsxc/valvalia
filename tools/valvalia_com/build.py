@@ -18,7 +18,7 @@ from . import tour
 
 ORIGIN = "https://valvalia.com"
 REPOSITORY = "https://github.com/lkjsxc/valvalia"
-FORBIDDEN = re.compile(r"lkjscript|\.lkj\b|built in rust", re.IGNORECASE)
+FORBIDDEN = re.compile(r"velvalia|lkjscript|\.lkj\b|built in rust", re.IGNORECASE)
 # Host-local home paths name private evidence or worktrees, never public content.
 HOST_PATH = re.compile(r"/home/[a-z_][a-z0-9_-]*/")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -82,7 +82,7 @@ class Site:
         self.add(path, name, text, "text/html; charset=utf-8", cache)
 
     def layout(self, path, title, description, body, active):
-        full_title = title if title.startswith("velvalia") else f"{title} · velvalia"
+        full_title = title if title.startswith("valvalia") else f"{title} · valvalia"
         nav = []
         for label, href, key in [("Docs", "/docs", "docs"), ("Tour", "/playground", "tour"), ("Search", "/search", "search")]:
             current = ' aria-current="page"' if key == active else ""
@@ -101,7 +101,7 @@ class Site:
 <link rel="stylesheet" href="{self.css_path}">
 <meta name="theme-color" content="#12101a">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="velvalia">
+<meta property="og:site_name" content="valvalia">
 <meta property="og:title" content="{esc(full_title)}">
 <meta property="og:description" content="{esc(description)}">
 <meta property="og:url" content="{esc(canonical)}">
@@ -109,7 +109,7 @@ class Site:
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="top-inner">
-<a class="brand" href="/" aria-label="velvalia home">{self.mark()}<span>velvalia</span></a>
+<a class="brand" href="/" aria-label="valvalia home">{self.mark()}<span>valvalia</span></a>
 <nav class="primary" aria-label="Primary">{''.join(nav)}</nav>
 <form class="top-search" action="/search" method="get" role="search"><input type="search" name="q" placeholder="Search the docs" aria-label="Search the documentation"></form>
 </div></header>
@@ -117,10 +117,10 @@ class Site:
 {body}
 </main>
 <footer class="foot"><div class="foot-inner">
-<div><p class="built">{self.mark()}Built and served in velvalia</p>
-<p>This site is one static executable compiled by the velvalia compiler. Its pages, docs and search index are sealed in at build time; at run time it holds only a listener, a clock and its output.</p></div>
+<div><p class="built">{self.mark()}Built and served in valvalia</p>
+<p>This site is one static executable compiled by the valvalia compiler. Its pages, docs and search index are sealed in at build time; at run time it holds only a listener, a clock and its output.</p></div>
 <nav aria-label="Footer"><a href="/docs">Documentation</a><a href="/playground">Tour</a><a href="/search">Search</a><a href="{REPOSITORY}" rel="noopener">Source</a><a href="{REPOSITORY}/releases" rel="noopener">Releases</a></nav>
-<p class="legal">velvalia is open source under the Apache License 2.0. Original creator: lkjsxc.</p>
+<p class="legal">valvalia is open source under the Apache License 2.0. Original creator: lkjsxc.</p>
 </div></footer>
 </body>
 </html>
@@ -245,12 +245,12 @@ class Site:
             groups.append(f'<section><h2>{esc(name)}</h2><div class="cards">{"".join(cards)}</div></section>')
         body = f"""<div class="shell">
 <header class="page-head"><p class="eyebrow">Documentation</p><h1>The language, its checked IR and the evidence behind them</h1>
-<p class="lead">These pages are generated from the documentation in the velvalia repository and sealed into this server when it is built. Search covers every section.</p>
+<p class="lead">These pages are generated from the documentation in the valvalia repository and sealed into this server when it is built. Search covers every section.</p>
 <form class="search-form" action="/search" method="get" role="search"><input type="search" name="q" placeholder="Search the documentation" aria-label="Search the documentation"><button type="submit">Search</button></form></header>
 <div class="catalogue">{''.join(groups)}</div>
 </div>"""
         self.page("/docs", "docs.html", "Documentation",
-                  "Documentation for velvalia: language reference, checked IR, architecture, authority and real-program evidence.",
+                  "Documentation for valvalia: language reference, checked IR, architecture, authority and real-program evidence.",
                   body, "docs")
 
     # -- tour -----------------------------------------------------------
@@ -272,17 +272,17 @@ class Site:
                          f'<span class="codes"><span class="tag ok">runs</span>{code_tags}</span></a>')
         body = f"""<div class="shell">
 <header class="page-head"><p class="eyebrow">Interactive tour</p><h1>Real programs, their checked IR, and what must be refused</h1>
-<p class="lead">Each stop is a small velvalia program verified against the compiler when this site is built: its source, the checked IR it lowers to, the output of the native executable built from that IR, its authority report, and twins that the checker must refuse.</p></header>
+<p class="lead">Each stop is a small valvalia program verified against the compiler when this site is built: its source, the checked IR it lowers to, the output of the native executable built from that IR, its authority report, and twins that the checker must refuse.</p></header>
 <div class="tour-index">{''.join(cards)}</div>
 <div class="method">
-<div><strong>1 · Check</strong><span><code>velvalia check</code> accepts the program silently.</span></div>
-<div><strong>2 · Export IR</strong><span><code>velvalia ir</code> writes the checked IR shown beside the source.</span></div>
+<div><strong>1 · Check</strong><span><code>valvalia check</code> accepts the program silently.</span></div>
+<div><strong>2 · Export IR</strong><span><code>valvalia ir</code> writes the checked IR shown beside the source.</span></div>
 <div><strong>3 · Build and run</strong><span>A static ELF is built from that IR and run; the interpreter must match its stdout, stderr and status.</span></div>
 <div><strong>4 · Refuse</strong><span>Every twin must fail with its stated code, on both routes.</span></div>
 </div>
 </div>"""
         self.page("/playground", "playground.html", "Tour",
-                  "An interactive tour of velvalia: real programs with their checked IR, native output and checker refusals.",
+                  "An interactive tour of valvalia: real programs with their checked IR, native output and checker refusals.",
                   body, "tour")
 
     def tour_rail(self, current):
@@ -367,8 +367,8 @@ class Site:
         ir_pane = (f'<figure class="pane ir"><figcaption class="pane-head"><strong>Checked IR</strong>'
                    f'<span>positions link to source · <a href="{ir_file}">full {esc(name)}.vvair</a></span></figcaption>'
                    f'<pre class="lines"><code>{"".join(ir_rendered)}</code></pre></figure>')
-        run_text = (f'<span class="prompt">$ </span><span class="cmd">velvalia ir {esc(stop["program"])} -o {esc(name)}.vvair</span>\n'
-                    f'<span class="prompt">$ </span><span class="cmd">velvalia build {esc(name)}.vvair -o {esc(name)}</span>\n'
+        run_text = (f'<span class="prompt">$ </span><span class="cmd">valvalia ir {esc(stop["program"])} -o {esc(name)}.vvair</span>\n'
+                    f'<span class="prompt">$ </span><span class="cmd">valvalia build {esc(name)}.vvair -o {esc(name)}</span>\n'
                     f'<span class="prompt">$ </span><span class="cmd">./{esc(name)}</span>\n'
                     f'<span class="out">{self.show_bytes(record["stdout"])}</span>')
         if record["stderr"]:
@@ -376,7 +376,7 @@ class Site:
         run_pane = (f'<figure class="pane"><figcaption class="pane-head"><strong>Native run</strong><span>static x86-64 ELF</span></figcaption>'
                     f'<pre><code>{run_text}</code></pre>'
                     f'<div class="verdict">{CHECK_ICON}Interpreter run: identical stdout, stderr and exit status {record["status"]}</div></figure>')
-        authority_pane = (f'<figure class="pane"><figcaption class="pane-head"><strong>Authority</strong><span>velvalia authority {esc(stop["program"])}</span></figcaption>'
+        authority_pane = (f'<figure class="pane"><figcaption class="pane-head"><strong>Authority</strong><span>valvalia authority {esc(stop["program"])}</span></figcaption>'
                           f'<pre class="scroll"><code>{esc(record["authority"].rstrip())}</code></pre></figure>')
         points = "".join(f"<li>{esc(point)}</li>" for point in stop["points"])
         fixtures = []
@@ -442,7 +442,7 @@ class Site:
         diff = (f'<span class="c"># {esc(record["name"])}.vvair, line {edit["line"]}</span>\n'
                 f'<span class="no-line">- {esc(spec["from"])}</span>\n'
                 f'<span class="ok-line">+ {esc(spec["to"])}</span>')
-        terminal = (f'<span class="prompt">$ </span><span class="cmd">velvalia check {esc(spec["file"])}</span>\n'
+        terminal = (f'<span class="prompt">$ </span><span class="cmd">valvalia check {esc(spec["file"])}</span>\n'
                     f'<span class="no-line">{esc(edit["message"])}</span>')
         return f"""<div class="fixture"><h3><span class="tag no">{esc(spec["code"])}</span>{esc(spec["label"])}</h3>
 <div class="panes"><figure class="pane"><figcaption class="pane-head"><strong>{esc(spec["file"])}</strong><span>edited IR</span></figcaption><pre><code>{diff}</code></pre></figure>
@@ -459,14 +459,14 @@ class Site:
 <div>
 <p class="eyebrow">Self-hosted · checked IR · static x86-64</p>
 <h1>Native code, <em>admitted by proof.</em></h1>
-<p class="lede">velvalia is an AI-native systems language. One self-reproducing compiler, a checked IR as the single trust boundary, and a capability for every effect let an agent own a program completely, and let anyone verify it independently.</p>
+<p class="lede">valvalia is an AI-native systems language. One self-reproducing compiler, a checked IR as the single trust boundary, and a capability for every effect let an agent own a program completely, and let anyone verify it independently.</p>
 <div class="hero-actions"><a class="button primary-cta" href="/playground">Take the tour</a><a class="button quiet" href="/docs/overview">Read the docs</a></div>
 <p class="hero-install">Build from a checkout: <code>sh tools/bootstrap.sh</code></p>
 </div>
 <figure class="pane"><figcaption class="pane-head"><strong>authority.vva</strong><a href="/playground/authority">open in the tour</a></figcaption>
 <pre><code>{source}</code></pre>
-<div class="term"><pre><code><span class="prompt">$ </span><span class="cmd">velvalia run authority.vva</span>
-<span class="out">{output}</span><span class="prompt">$ </span><span class="cmd">velvalia run authority.vva --engine interpreter</span>
+<div class="term"><pre><code><span class="prompt">$ </span><span class="cmd">valvalia run authority.vva</span>
+<span class="out">{output}</span><span class="prompt">$ </span><span class="cmd">valvalia run authority.vva --engine interpreter</span>
 <span class="out">{output}</span></code></pre></div></figure>
 </div></section>
 <div class="proofbar"><ul>
@@ -488,7 +488,7 @@ class Site:
 <section class="band"><div class="band-head"><p class="eyebrow">What you get</p><h2>A language an agent can own and you can verify</h2></div>
 <div class="pillars">
 <div class="pillar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15"/><path d="M4 20v-5h5"/></svg>
-<h3>Self-hosted and self-reproducing</h3><p>The compiler is written in velvalia. Bootstrap builds it from a stored seed and requires the next generation to reproduce it byte for byte, without Rust or Node.</p><a href="/docs/overview#bootstrap-and-use">Bootstrap and use</a></div>
+<h3>Self-hosted and self-reproducing</h3><p>The compiler is written in valvalia. Bootstrap builds it from a stored seed and requires the next generation to reproduce it byte for byte, without Rust or Node.</p><a href="/docs/overview#bootstrap-and-use">Bootstrap and use</a></div>
 <div class="pillar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4.4 3.4 8.2 8 9 4.6-.8 8-4.6 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
 <h3>Checked IR, one trust boundary</h3><p>The IR checker is independent of elaboration and rechecks optimizer output. Edited IR is refused on its own terms, with no source involved.</p><a href="/playground/checked-ir">See an IR refusal</a></div>
 <div class="pillar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -514,8 +514,8 @@ class Site:
 <section class="cta"><div><h2>Read the language, then read the evidence.</h2><p>The reference, the checked IR contract and every real-program result, searchable in one place.</p></div>
 <div class="hero-actions"><a class="button primary-cta" href="/docs">Open the docs</a><a class="button quiet" href="/search?q=checked+IR">Search</a></div></section>
 </div>"""
-        self.page("/", "index.html", "velvalia: native code, admitted by proof",
-                  "velvalia is an AI-native systems language: a self-hosted compiler, a checked IR as the single trust boundary, capabilities for every effect, and static x86-64 executables.",
+        self.page("/", "index.html", "valvalia: native code, admitted by proof",
+                  "valvalia is an AI-native systems language: a self-hosted compiler, a checked IR as the single trust boundary, capabilities for every effect, and static x86-64 executables.",
                   body, None)
 
     def landing_refusal(self):
@@ -535,7 +535,7 @@ class Site:
         return (f'<figure class="pane"><figcaption class="pane-head"><strong>{esc(fixture["fixture"]["file"])}</strong>'
                 f'<a href="/playground/arenas">open in the tour</a></figcaption>'
                 f'<pre class="lines snippet"><code>{"".join(rendered)}</code></pre>'
-                f'<div class="term"><pre class="wrap"><code><span class="prompt">$ </span><span class="cmd">velvalia check {esc(fixture["fixture"]["file"])}</span>\n'
+                f'<div class="term"><pre class="wrap"><code><span class="prompt">$ </span><span class="cmd">valvalia check {esc(fixture["fixture"]["file"])}</span>\n'
                 f'<span class="no-line">{esc(first)}</span></code></pre></div></figure>')
 
     def build_search(self):
@@ -547,7 +547,7 @@ class Site:
 {{{{RESULTS}}}}
 </div>"""
         self.mark_count = 0
-        text = self.layout("/search", "Search", "Search the velvalia documentation and tour.", body, "search")
+        text = self.layout("/search", "Search", "Search the valvalia documentation and tour.", body, "search")
         empty = (f'<p class="search-note">Search covers {len(self.search)} sections across every documentation page and tour stop. Try one of these:</p>'
                  f'<ul class="suggest">{chips}</ul>')
         if text.count("{{QUERY}}") != 1 or text.count("{{RESULTS}}") != 1:
@@ -570,7 +570,7 @@ class Site:
 <div class="hero-actions"><a class="button quiet" href="/">Home</a><a class="button quiet" href="/docs">Documentation</a><a class="button quiet" href="/playground">Tour</a></div>
 </section></div>"""
         self.mark_count = 0
-        text = self.layout("/404", "Page not found", "This address has no page on velvalia.com.", body, None)
+        text = self.layout("/404", "Page not found", "This address has no page on valvalia.com.", body, None)
         self.add("", "404.html", text, "", "")
         robots = f"User-agent: *\nAllow: /\n\nSitemap: {ORIGIN}/sitemap.xml\n"
         self.add("/robots.txt", "robots.txt", robots, "text/plain; charset=utf-8", "day")

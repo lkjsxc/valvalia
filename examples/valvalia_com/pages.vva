@@ -5,7 +5,7 @@ pub enum Cache { Page, Search, Day, Immutable }
 
 pub fn route(path: &str) -> Option<usize> {
     match path {
-        "/assets/site.03babc8761ef.css" => Some(0usize),
+        "/assets/site.2ba10e673676.css" => Some(0usize),
         "/favicon.svg" => Some(1usize),
         "/docs/overview" => Some(2usize),
         "/docs/direction" => Some(3usize),

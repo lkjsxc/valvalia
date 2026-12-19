@@ -3,23 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>velvalia: native code, admitted by proof</title>
-<meta name="description" content="velvalia is an AI-native systems language: a self-hosted compiler, a checked IR as the single trust boundary, capabilities for every effect, and static x86-64 executables.">
-<link rel="canonical" href="https://velvalia.com/">
+<title>valvalia: native code, admitted by proof</title>
+<meta name="description" content="valvalia is an AI-native systems language: a self-hosted compiler, a checked IR as the single trust boundary, capabilities for every effect, and static x86-64 executables.">
+<link rel="canonical" href="https://valvalia.com/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/assets/site.03babc8761ef.css">
+<link rel="stylesheet" href="/assets/site.2ba10e673676.css">
 <meta name="theme-color" content="#12101a">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="velvalia">
-<meta property="og:title" content="velvalia: native code, admitted by proof">
-<meta property="og:description" content="velvalia is an AI-native systems language: a self-hosted compiler, a checked IR as the single trust boundary, capabilities for every effect, and static x86-64 executables.">
-<meta property="og:url" content="https://velvalia.com/">
+<meta property="og:site_name" content="valvalia">
+<meta property="og:title" content="valvalia: native code, admitted by proof">
+<meta property="og:description" content="valvalia is an AI-native systems language: a self-hosted compiler, a checked IR as the single trust boundary, capabilities for every effect, and static x86-64 executables.">
+<meta property="og:url" content="https://valvalia.com/">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="top-inner">
-<a class="brand" href="/" aria-label="velvalia home"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="vg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#4b23c9"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#vg1)"/><path d="M8.5 10.5 15 22.5l8.5-15" fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23.6" cy="21.4" r="2.3" fill="#7fe3cd"/></svg><span>velvalia</span></a>
-<nav class="primary" aria-label="Primary"><a href="/docs">Docs</a><a href="/playground">Tour</a><a href="/search">Search</a><a href="https://github.com/lkjsxc/velvalia" rel="noopener">GitHub</a></nav>
+<a class="brand" href="/" aria-label="valvalia home"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="vg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#4b23c9"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#vg1)"/><path d="M8.5 10.5 15 22.5l8.5-15" fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23.6" cy="21.4" r="2.3" fill="#7fe3cd"/></svg><span>valvalia</span></a>
+<nav class="primary" aria-label="Primary"><a href="/docs">Docs</a><a href="/playground">Tour</a><a href="/search">Search</a><a href="https://github.com/lkjsxc/valvalia" rel="noopener">GitHub</a></nav>
 <form class="top-search" action="/search" method="get" role="search"><input type="search" name="q" placeholder="Search the docs" aria-label="Search the documentation"></form>
 </div></header>
 <main id="main">
@@ -27,7 +27,7 @@
 <div>
 <p class="eyebrow">Self-hosted · checked IR · static x86-64</p>
 <h1>Native code, <em>admitted by proof.</em></h1>
-<p class="lede">velvalia is an AI-native systems language. One self-reproducing compiler, a checked IR as the single trust boundary, and a capability for every effect let an agent own a program completely, and let anyone verify it independently.</p>
+<p class="lede">valvalia is an AI-native systems language. One self-reproducing compiler, a checked IR as the single trust boundary, and a capability for every effect let an agent own a program completely, and let anyone verify it independently.</p>
 <div class="hero-actions"><a class="button primary-cta" href="/playground">Take the tour</a><a class="button quiet" href="/docs/overview">Read the docs</a></div>
 <p class="hero-install">Build from a checkout: <code>sh tools/bootstrap.sh</code></p>
 </div>
@@ -49,9 +49,9 @@
     <span class="k">let</span> <span class="k">mut</span> out = world.<span class="f">stdout</span>();
     <span class="f">announce</span>(&amp;<span class="k">mut</span> out, <span class="f">prefix</span>(<span class="s">b"checked native code"</span>, <span class="n">7usize</span>));
 }</code></pre>
-<div class="term"><pre><code><span class="prompt">$ </span><span class="cmd">velvalia run authority.vva</span>
+<div class="term"><pre><code><span class="prompt">$ </span><span class="cmd">valvalia run authority.vva</span>
 <span class="out">checked
-</span><span class="prompt">$ </span><span class="cmd">velvalia run authority.vva --engine interpreter</span>
+</span><span class="prompt">$ </span><span class="cmd">valvalia run authority.vva --engine interpreter</span>
 <span class="out">checked
 </span></code></pre></div></figure>
 </div></section>
@@ -59,7 +59,7 @@
 <li><strong>One binary</strong>Compiler, IR checker, backend, interpreter and library</li>
 <li><strong>Byte-identical</strong>Self-reproduction on every bootstrap</li>
 <li><strong>No libc</strong>And no dynamic loader in the executables it emits</li>
-<li><strong>158 Lean files</strong>In the mechanized proof tree</li>
+<li><strong>216 Lean files</strong>In the mechanized proof tree</li>
 </ul></div>
 <div class="shell">
 <section class="band"><div class="band-head"><p class="eyebrow">How a program becomes native code</p>
@@ -74,7 +74,7 @@
 <section class="band"><div class="band-head"><p class="eyebrow">What you get</p><h2>A language an agent can own and you can verify</h2></div>
 <div class="pillars">
 <div class="pillar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15"/><path d="M4 20v-5h5"/></svg>
-<h3>Self-hosted and self-reproducing</h3><p>The compiler is written in velvalia. Bootstrap builds it from a stored seed and requires the next generation to reproduce it byte for byte, without Rust or Node.</p><a href="/docs/overview#bootstrap-and-use">Bootstrap and use</a></div>
+<h3>Self-hosted and self-reproducing</h3><p>The compiler is written in valvalia. Bootstrap builds it from a stored seed and requires the next generation to reproduce it byte for byte, without Rust or Node.</p><a href="/docs/overview#bootstrap-and-use">Bootstrap and use</a></div>
 <div class="pillar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4.4 3.4 8.2 8 9 4.6-.8 8-4.6 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
 <h3>Checked IR, one trust boundary</h3><p>The IR checker is independent of elaboration and rechecks optimizer output. Edited IR is refused on its own terms, with no source involved.</p><a href="/playground/checked-ir">See an IR refusal</a></div>
 <div class="pillar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -82,7 +82,7 @@
 <div class="pillar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 4v16M4 9h5M4 15h5"/></svg>
 <h3>Static x86-64 executables</h3><p>Programs build to static Linux ELF files with no libc or dynamic loader. Allocation and stack exhaustion are reported where they happen.</p><a href="/docs/direction#delivery">Delivery</a></div>
 <div class="pillar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/><path d="m15 17 2 2 4-4.5"/></svg>
-<h3>A mechanized proof boundary</h3><p>Lean models cover IR decoding, slots, loans, calls and native refinement. One opcode table drives both scalar-fact invalidation and the Lean decoder.</p><a href="https://github.com/lkjsxc/velvalia/tree/main/formal" rel="noopener">Formal sources</a></div>
+<h3>A mechanized proof boundary</h3><p>Lean models cover IR decoding, slots, loans, calls and native refinement. One opcode table drives both scalar-fact invalidation and the Lean decoder.</p><a href="https://github.com/lkjsxc/valvalia/tree/main/formal" rel="noopener">Formal sources</a></div>
 <div class="pillar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="4"/></svg>
 <h3>Ground for systems and OS work</h3><p>Explicit ownership, located traps, no hidden runtime and capability-scoped effects. New targets and execution hosts are reviewed against their semantic and trust contracts.</p><a href="/docs/direction">Direction</a></div>
 </div></section>
@@ -101,7 +101,7 @@
 </span><span class="ln"><span class="lnum">20</span>    plan.<span class="f">insert</span>(<span class="f">step</span>(<span class="s">"check"</span>, <span class="n">5u32</span>));
 </span><span class="ln"><span class="lnum">21</span>    <span class="k">let</span> stray = draft.<span class="f">insert</span>(<span class="f">step</span>(<span class="s">"sketch"</span>, <span class="n">1u32</span>));
 </span><span class="ln flag"><span class="lnum">22</span>    out.<span class="f">write</span>(<span class="m">format!</span>(<span class="s">"{}\n"</span>, <span class="f">minutes</span>(&amp;plan, stray)).<span class="f">as_bytes</span>());
-</span></code></pre><div class="term"><pre class="wrap"><code><span class="prompt">$ </span><span class="cmd">velvalia check arenas.refused.vva</span>
+</span></code></pre><div class="term"><pre class="wrap"><code><span class="prompt">$ </span><span class="cmd">valvalia check arenas.refused.vva</span>
 <span class="no-line">arenas.refused.vva:22:31: E_BRAND foreign arena handle: a handle from the arena created at arenas.refused.vva:19:40 is used with the arena created at arenas.refused.vva:18:39 through `minutes`; use `recognize` to move a handle between arenas</span></code></pre></div></figure>
 </section>
 <section class="cta"><div><h2>Read the language, then read the evidence.</h2><p>The reference, the checked IR contract and every real-program result, searchable in one place.</p></div>
@@ -109,10 +109,10 @@
 </div>
 </main>
 <footer class="foot"><div class="foot-inner">
-<div><p class="built"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="vg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#4b23c9"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#vg2)"/><path d="M8.5 10.5 15 22.5l8.5-15" fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23.6" cy="21.4" r="2.3" fill="#7fe3cd"/></svg>Built and served in velvalia</p>
-<p>This site is one static executable compiled by the velvalia compiler. Its pages, docs and search index are sealed in at build time; at run time it holds only a listener, a clock and its output.</p></div>
-<nav aria-label="Footer"><a href="/docs">Documentation</a><a href="/playground">Tour</a><a href="/search">Search</a><a href="https://github.com/lkjsxc/velvalia" rel="noopener">Source</a><a href="https://github.com/lkjsxc/velvalia/releases" rel="noopener">Releases</a></nav>
-<p class="legal">velvalia is open source under the Apache License 2.0. Original creator: lkjsxc.</p>
+<div><p class="built"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="vg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#4b23c9"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#vg2)"/><path d="M8.5 10.5 15 22.5l8.5-15" fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23.6" cy="21.4" r="2.3" fill="#7fe3cd"/></svg>Built and served in valvalia</p>
+<p>This site is one static executable compiled by the valvalia compiler. Its pages, docs and search index are sealed in at build time; at run time it holds only a listener, a clock and its output.</p></div>
+<nav aria-label="Footer"><a href="/docs">Documentation</a><a href="/playground">Tour</a><a href="/search">Search</a><a href="https://github.com/lkjsxc/valvalia" rel="noopener">Source</a><a href="https://github.com/lkjsxc/valvalia/releases" rel="noopener">Releases</a></nav>
+<p class="legal">valvalia is open source under the Apache License 2.0. Original creator: lkjsxc.</p>
 </div></footer>
 </body>
 </html>
