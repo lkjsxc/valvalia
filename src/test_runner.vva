@@ -450,21 +450,43 @@ pub fn observed_capture(mut capture: Capture) -> Result<Capture, String> {
     Ok(capture)
 }
 
+// A diagnostic is `path:line[:column]: CODE message` or a bare `CODE message`.
+// Read the code only from that field, at a line start or right after a
+// location, so paths such as `store-test.sRJE8e/` or `E_TYPE/` cannot supply it.
 fn diagnostic_code(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut at = 0usize;
-    while at + 2 < bytes.len() {
-        if bytes[at] == b'E' && (bytes[at + 1] == b'_' || (bytes[at + 1] >= b'0' && bytes[at + 1] <= b'9')) {
-            let begin = at;
-            at += 2;
-            while at < bytes.len() && ((bytes[at] >= b'A' && bytes[at] <= b'Z') || bytes[at] == b'_' || (bytes[at] >= b'0' && bytes[at] <= b'9')) {
-                at += 1;
-            }
-            return text[begin..at].to_string();
+    while at < bytes.len() {
+        if at == 0 || bytes[at - 1] == b'\n' || after_location(bytes, at) {
+            let code = code_field(bytes, at);
+            if !code.is_empty() { return code; }
         }
         at += 1;
     }
     String::new()
+}
+
+// `:digits: ` ends a `path:line: ` or `path:line:column: ` location.
+fn after_location(bytes: &[u8], at: usize) -> bool {
+    if at < 4 || bytes[at - 1] != b' ' || bytes[at - 2] != b':' { return false; }
+    let mut first = at - 2;
+    while first > 0 && bytes[first - 1] >= b'0' && bytes[first - 1] <= b'9' { first -= 1; }
+    first < at - 2 && first > 0 && bytes[first - 1] == b':'
+}
+
+// `E_NAME` or `E0123`, ended by a space, a newline or the end of the text.
+fn code_field(bytes: &[u8], at: usize) -> String {
+    if at + 2 > bytes.len() || bytes[at] != b'E'
+        || !(bytes[at + 1] == b'_' || (bytes[at + 1] >= b'0' && bytes[at + 1] <= b'9')) {
+        return String::new();
+    }
+    let mut end = at + 2;
+    while end < bytes.len() && ((bytes[end] >= b'A' && bytes[end] <= b'Z') || bytes[end] == b'_'
+        || (bytes[end] >= b'0' && bytes[end] <= b'9')) {
+        end += 1;
+    }
+    if end < bytes.len() && bytes[end] != b' ' && bytes[end] != b'\n' { return String::new(); }
+    String::from_utf8(bytes[at..end].to_vec()).unwrap()
 }
 
 fn raw_trap_code(text: &str) -> String {
@@ -856,6 +878,23 @@ fn expectations_detect_outputs_rejections_and_trap_locations() {
     actual.diagnostic = "case.vva:11: R0003 bounds".to_string();
     assert!(verify(&trap, &actual).is_err());
     assert!(case("case.vva", "// expect: check\n// expect: value 42\n").is_err());
+}
+
+fn rejection_codes_come_from_the_diagnostic_field() {
+    // Generated directories and user paths may contain code-shaped text.
+    let rejection = case("reject.vva", "// expect: reject E_TYPE\n").unwrap().unwrap();
+    let mut actual = record("{\"index\":0,\"engine\":\"native\",\"checkStatus\":1,\"status\":1,\"stdoutHex\":\"\",\"stderrHex\":\"\",\"stderr\":\"E_TYPE/reject.vva:2:15: E_PARSE expected an identifier\"}").unwrap();
+    assert!(verify(&rejection, &actual).is_err());
+    assert_eq!(diagnostic_code(&actual.diagnostic), "E_PARSE");
+    actual.diagnostic = "target/store-test.sRJE8e/source/paired/reject.vva:2:15: E_PARSE expected an identifier".to_string();
+    assert_eq!(diagnostic_code(&actual.diagnostic), "E_PARSE");
+    actual.diagnostic = "E_TYPE/reject.vva:2:15: E_TYPE mismatched types".to_string();
+    assert_eq!(verify(&rejection, &actual).unwrap(), false);
+    actual.diagnostic = "a.vva:0:0: E_BLOCKED semantic phase\nE_TYPE later".to_string();
+    assert_eq!(diagnostic_code(&actual.diagnostic), "E_BLOCKED");
+    assert_eq!(diagnostic_code("E_USAGE --also-default requires expectation tests"), "E_USAGE");
+    assert_eq!(diagnostic_code("a.vvair:37: E_SEAL sealed"), "E_SEAL");
+    assert_eq!(diagnostic_code("note: E_TYPE/x has no location"), "");
 }
 
 fn pending_specs_do_not_hide_unexpected_failures() {
@@ -1307,7 +1346,8 @@ pub fn closed_contracts() -> usize {
     worker_records_preserve_bytes_and_require_completion();
     expectations_detect_outputs_rejections_and_trap_locations();
     pending_specs_do_not_hide_unexpected_failures();
+    rejection_codes_come_from_the_diagnostic_field();
     comparisons_preserve_same_source_locations_and_reference_bytes();
     same_source_custom_traps_preserve_message_code_and_file();
-    5usize
+    6usize
 }

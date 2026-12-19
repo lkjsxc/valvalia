@@ -25,5 +25,5 @@ mod semantic_tests {
 pub fn main() {
     assert_eq!(semantic_tests::facts::run() + semantic_tests::ir_binary::run()
         + semantic_tests::parser_contracts::run() + semantic_tests::closed_units::run()
-        + test_runner::closed_contracts(), 28usize);
+        + test_runner::closed_contracts(), 29usize);
 }
