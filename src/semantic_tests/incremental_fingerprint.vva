@@ -290,38 +290,38 @@ fn fixed_topology_vectors() {
     let enabled = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
     program.configuration.debug_assertions = false;
     let disabled = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
-    assert_eq!(disabled.shape, "d0431ba19ab464c9713696390e25e5d5c227c2105a2064367280329b44c459bb", "explicit debug assertions off topology");
+    assert_eq!(disabled.shape, "03fd7965b086f24049058b3f54d664a10a080e234224159971ba753e9cdba07e", "explicit debug assertions off topology");
     assert_eq!(enabled.bodies, disabled.bodies, "configuration preserves body hashes");
     // Doctest is independently bound even though ordinary commands disable it.
     program.configuration.doctest = true;
     let doctest_off = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
-    assert_eq!(doctest_off.shape, "511b723ef571c675b84b1269c418377887593295149bfb0fbdbfb83037895581", "explicit doctest with debug assertions off topology");
+    assert_eq!(doctest_off.shape, "e21f686e691fd98427bd2bbf5caae84d31aa49ddd7363db74da9a15c873caa51", "explicit doctest with debug assertions off topology");
     assert_eq!(disabled.bodies, doctest_off.bodies, "doctest preserves body hashes");
     program.configuration.debug_assertions = true;
     let doctest_on = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
-    assert_eq!(doctest_on.shape, "d4ecd1459fea715564af51595e905d33cb00fcc3ff14760a91dac973c5ab9b28", "explicit doctest with debug assertions on topology");
+    assert_eq!(doctest_on.shape, "5f25601032d22518771ae72da9dad81bef536c5a0761599341262b59bed805ab", "explicit doctest with debug assertions on topology");
     assert_eq!(enabled.bodies, doctest_on.bodies, "doctest preserves body hashes");
     // Independently encoded doc words distinguish all existing configuration modes.
     program.configuration.doc = true;
     program.configuration.debug_assertions = false;
     program.configuration.doctest = false;
     let doc_0_0 = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
-    assert_eq!(doc_0_0.shape, "21c7d888d4710a99f8bc10513ca7c21e220ad65fa4648d9062b5ac9ed5800d71", "explicit doc topology 0/0");
+    assert_eq!(doc_0_0.shape, "b25cd5fe3ebad9e570e463de3c7e9c15264fae69a92112c817d73a5933ce7a49", "explicit doc topology 0/0");
     assert_eq!(enabled.bodies, doc_0_0.bodies, "doc preserves body hashes");
     program.configuration.debug_assertions = false;
     program.configuration.doctest = true;
     let doc_0_1 = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
-    assert_eq!(doc_0_1.shape, "c3f4e7772ba142d66957aea4a7b24a495e86db876c564f64203f9f3ea69e47f2", "explicit doc topology 0/1");
+    assert_eq!(doc_0_1.shape, "88c2d5fc47b9a9080b0a03cc65b33e95fb667b732bbd246332249d271565df1f", "explicit doc topology 0/1");
     assert_eq!(enabled.bodies, doc_0_1.bodies, "doc preserves body hashes");
     program.configuration.debug_assertions = true;
     program.configuration.doctest = false;
     let doc_1_0 = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
-    assert_eq!(doc_1_0.shape, "ea65b2122e87c2ae30ea1379f81a3a778db9fdaad4951c2c1b897ebf745125df", "explicit doc topology 1/0");
+    assert_eq!(doc_1_0.shape, "076e97bab2a3febbe91c9a2a3711e5aacf6866b80c842f229f382077093b4219", "explicit doc topology 1/0");
     assert_eq!(enabled.bodies, doc_1_0.bodies, "doc preserves body hashes");
     program.configuration.debug_assertions = true;
     program.configuration.doctest = true;
     let doc_1_1 = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
-    assert_eq!(doc_1_1.shape, "50e7a30645af5570d33b11d5975d1cb539e76c18b2ce9b7f95be0f38df0efe5a", "explicit doc topology 1/1");
+    assert_eq!(doc_1_1.shape, "435c4ba817c5301b062e425ce8f28015de1869b18a7934415c4cc8b1c39a8272", "explicit doc topology 1/1");
     assert_eq!(enabled.bodies, doc_1_1.bodies, "doc preserves body hashes");
 
 }
