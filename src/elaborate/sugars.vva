@@ -1,7 +1,17 @@
 //! Surface control forms lower to the ordinary checked IR operations.
 use super::{Builder, Result, a, err, ir};
+use std::collections::BTreeMap;
 
 impl Builder<'_, '_> {
+    // `?` on Result converts a differing error when From<input> is proved for
+    // the function's error type, exactly as an ordinary F::from call would.
+    fn from_evidence(&mut self, input: usize, output: usize, span: a::Span) -> Result<bool> {
+        let path = self.compiler.names.library_type("convert", "From", span)?;
+        let Some(declaration) = path.declaration else { return Ok(false) };
+        let a::Item::Trait(owner) = self.compiler.source.declarations[declaration].item else { return Ok(false) };
+        let identity = crate::generics::TraitIdentity::application(owner, vec![input]);
+        Ok(self.compiler.satisfies_identity(output, &identity))
+    }
     pub(super) fn try_expr(&mut self, expression: usize, span: a::Span) -> Result<(usize, usize)> {
         let (source, ty) = self.expr(expression, None)?;
         let declaration = self.nominal_declaration(ty, span)?;
@@ -62,11 +72,13 @@ impl Builder<'_, '_> {
             fields_differ = input_fields[field].ty != output_fields[field].ty;
             field += 1;
         }
-        if !convert_text && fields_differ {
+        let convert_from = !convert_text && fields_differ && input_fields.len() == 1 && output_fields.len() == 1
+            && self.from_evidence(input_fields[0].ty, output_fields[0].ty, span)?;
+        if !convert_text && fields_differ && !convert_from {
             return Err(err(
                 span,
                 "E_TYPE",
-                "? supports equal error types or &str into String; help: use map_err for another conversion",
+                "? requires equal error types, &str into String, or From<source error> for the function error; help: implement From or use map_err",
             ));
         }
         let payload = variants[success].fields[0].ty;
@@ -143,6 +155,11 @@ impl Builder<'_, '_> {
                     span,
                 )?
                 .0
+            } else if convert_from {
+                let mut substitutions = BTreeMap::new();
+                substitutions.insert("E".to_string(), input_fields[0].ty);
+                substitutions.insert("F".to_string(), output_fields[0].ty);
+                self.source_library_call("convert", "__valvalia_try_from", substitutions, vec![value], span)?.0
             } else {
                 value
             };
