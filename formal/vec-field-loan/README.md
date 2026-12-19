@@ -1,7 +1,7 @@
 # Linear Vec field loan
 
 Run `LEAN=/path/to/lean bash formal/check-vec-field-loan.sh` with Lean 4.19.0
-a bootstrapped compiler. Set `VELVALIA_COMPILER` to select a different
+a bootstrapped compiler. Set `VALVALIA_COMPILER` to select a different
 binary. This optional check quotes the full accepted and refused IR files.
 Both production engines return `42` on the accepted loan fixture. The runner retains
 the emitted ELFs and compiler, IR and ELF digests under
@@ -67,7 +67,7 @@ to body length in dormant code. The scan proof covers control targets only.
 The empty state used by `calls::forward` on backedges remains a separate
 dataflow obligation.
 
-All PCs use function-relative rows of checked velvalia IR and entry at row 0.
+All PCs use function-relative rows of checked valvalia IR and entry at row 0.
 A call enters another frame at row 0. Its successful same-frame continuation
 is the next row. The proof binds the fixtures by file, body and numeric offsets.
 The native runs use the unoptimized Linux x86-64 backend and the runner records

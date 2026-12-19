@@ -96,7 +96,7 @@ private def typed (t : Table) (id : Nat) (item : Option Nat) : Option Ty := do
     empty destructor. Its numeric type and function are recovered from the
     destructor row, not assumed to be 20 and 1. -/
 private def table (rows : List String) : Option (Table × Option Nat) := do
-  let "velvalia-ir 1" :: rest := rows | none
+  let "valvalia-ir 1" :: rest := rows | none
   let (sources, rest) := rest.span (fun r => (words r).head? == some "source")
   let (tys, rest) := rest.span (fun r => (words r).head? == some "type")
   if let row :: tail := rest then
@@ -105,7 +105,7 @@ private def table (rows : List String) : Option (Table × Option Nat) := do
       let fn ← num f
       let ["type", _, "struct", "move", _, "3"] := words (← tys[id]?) | none
       guard (id ≥ 7)
-      let t ← Bundle.parse (["velvalia-ir 1"] ++ sources ++ tys ++ tail)
+      let t ← Bundle.parse (["valvalia-ir 1"] ++ sources ++ tys ++ tail)
       let [header,self,u,a,b,c] ← t.bodies[fn]? | none
       let ["fn", _, "1", "0"] := words header | none
       let selfTy ← localType self

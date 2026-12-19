@@ -2,7 +2,7 @@
 # Narrow anonymous storage, checked authority, entry controls and unit interfaces.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 shift $(( $# > 0 ? 1 : 0 ))
 witness= evidence=
 while (($#)); do

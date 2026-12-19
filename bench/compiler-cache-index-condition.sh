@@ -16,7 +16,7 @@ if [[ $# == 2 && $1 == --cleanup ]]; then
         echo 'a process still references this run' >&2; exit 2
     fi
     key_directory=$(cat "$run/key-directory")
-    [[ $key_directory == /tmp/velvalia-cache-index-key.* && ! -L $key_directory ]] || exit 2
+    [[ $key_directory == /tmp/valvalia-cache-index-key.* && ! -L $key_directory ]] || exit 2
     [[ $(cat "$key_directory/owner") == "$run" ]] || exit 2
     rm -rf -- "$run" "$key_directory"
     exit 0
@@ -38,7 +38,7 @@ umask 077
 mkdir -p "$(dirname "$prefix")"
 mkdir "$prefix.raw"
 run=$(mktemp -d "$repository/target/compiler-cache-index-run.XXXXXX")
-key_directory=$(mktemp -d /tmp/velvalia-cache-index-key.XXXXXX)
+key_directory=$(mktemp -d /tmp/valvalia-cache-index-key.XXXXXX)
 printf '%s\n' "$repository" > "$run/owner"
 printf '%s\n' "$$" > "$run/pid"
 printf '%s\n' "$key_directory" > "$run/key-directory"

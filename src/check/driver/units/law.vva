@@ -28,7 +28,7 @@ pub(super) fn replay_transition(claim: &str, entry: &str, root: &str, store: &mu
     }
 }
 
-const NAMESPACE: &str = "velvalia-unit-law-body-1";
+const NAMESPACE: &str = "valvalia-unit-law-body-1";
 
 fn error(detail: &str) -> String { format!("E_UNIT_LAW {detail}") }
 
@@ -65,7 +65,7 @@ impl Requirement {
         let bytes = read_path(world, path)?;
         let source = String::from_utf8(bytes.clone()).map_err(|_| error("requirement must be UTF-8"))?;
         let mut lines = source.as_str().lines();
-        if lines.next() != Some("velvalia-unit-law 1") { return Err(error("expected velvalia-unit-law 1")); }
+        if lines.next() != Some("valvalia-unit-law 1") { return Err(error("expected valvalia-unit-law 1")); }
         let expected_entry = format!("entry {entry}");
         if lines.next() != Some(expected_entry.as_str()) { return Err(error("requirement entry differs from the selected manifest entry")); }
         let target = match lines.next().unwrap_or("").strip_prefix("target ") {
@@ -316,7 +316,7 @@ fn replay_lean(world: &mut World, options: &Options, request: &Requirement, prop
         if !line.is_empty() { proof.push_str(",\n"); quote(&mut proof, line); }
     }
     proof.push_str(&format!("\n]\nexample := certified_import rows 0 .{proposition} (by decide)\n"));
-    proof.push_str("#eval IO.println \"velvalia-import-law-accepted\"\n");
+    proof.push_str("#eval IO.println \"valvalia-import-law-accepted\"\n");
     let (parent, name) = location(options.unit_law_tool.as_ref().unwrap());
     let mut directory = world.directory(&parent).map_err(|_| error("could not open replayer directory"))?;
     let executable = directory.open(&name).map_err(|_| error("could not open replayer"))?;
@@ -333,6 +333,6 @@ fn replay_lean(world: &mut World, options: &Options, request: &Requirement, prop
     if code != 0 { return Err(error(&format!("scalar return proposition refused (replayer exit {code})"))); }
     output.rewind().map_err(|_| error("could not rewind replayer result"))?;
     let verdict = output.read_to_end().map_err(|_| error("could not read replayer result"))?;
-    if verdict.as_slice() != b"velvalia-import-law-accepted\n" { return Err(error("missing proof acceptance from replayer")); }
+    if verdict.as_slice() != b"valvalia-import-law-accepted\n" { return Err(error("missing proof acceptance from replayer")); }
     Ok(())
 }

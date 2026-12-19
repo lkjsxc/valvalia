@@ -69,7 +69,7 @@ pub(crate) fn environment_value(world: &mut World, name: &[u8]) -> Result<Option
 }
 
 fn temporary(world: &mut World) -> Result<File, String> {
-    match world.__velvalia_file(0u8) {
+    match world.__valvalia_file(0u8) {
         Ok(file) => Ok(file),
         Err(error) => Err(format!("capture file failed (errno {error})")),
     }
@@ -78,7 +78,7 @@ fn temporary(world: &mut World) -> Result<File, String> {
 fn write_all(file: &mut File, bytes: &[u8]) -> Result<(), i64> {
     let mut at = 0usize;
     while at < bytes.len() {
-        let result = file.__velvalia_write(&bytes[at..]);
+        let result = file.__valvalia_write(&bytes[at..]);
         if result < 0 {
             return Err(-result);
         }
@@ -91,7 +91,7 @@ fn write_all(file: &mut File, bytes: &[u8]) -> Result<(), i64> {
 }
 
 fn read_capture(file: &mut File) -> Result<Vec<u8>, String> {
-    let rewind = file.__velvalia_rewind();
+    let rewind = file.__valvalia_rewind();
     if rewind < 0 {
         return Err(format!("capture rewind failed (errno {})", -rewind));
     }
@@ -193,13 +193,13 @@ impl<'world, 'program> Host<'world, 'program> {
                     return Err(8);
                 }
             };
-            let mut file = self.world.__velvalia_file(0u8)?;
+            let mut file = self.world.__valvalia_file(0u8)?;
             file.write_all(&bytes)?;
             file.set_executable()?;
             self.executable = Some(file);
         }
         match self.executable.as_mut() {
-            Some(file) => file.__velvalia_readonly(),
+            Some(file) => file.__valvalia_readonly(),
             None => Err(8),
         }
     }
@@ -293,7 +293,7 @@ impl<'world, 'program> Host<'world, 'program> {
 
     fn write_stream(&mut self, kind: u8, bytes: &[u8]) -> Result<(), i64> {
         self.last_operation = 72;
-        let mut file = match self.world.__velvalia_file(kind) {
+        let mut file = match self.world.__valvalia_file(kind) {
             Ok(file) => file,
             Err(error) => return Err(error),
         };
@@ -407,10 +407,10 @@ impl interpreter::Host for Host<'_, '_> {
 
     fn read_stdin(&mut self, bytes: &mut [u8]) -> Result<usize, i64> {
         match self.capture.as_mut() {
-            Some(streams) => count(streams.input.__velvalia_read(bytes)),
+            Some(streams) => count(streams.input.__valvalia_read(bytes)),
             None => {
                 let mut input = self.world.stdin();
-                count(input.__velvalia_read(bytes))
+                count(input.__valvalia_read(bytes))
             }
         }
     }
@@ -756,7 +756,7 @@ impl interpreter::Host for Host<'_, '_> {
     fn duplicate_file(&mut self, handle: u64) -> Result<u64, i64> {
         let duplicated = match self.handles.get_mut(&handle) {
             Some(Handle::File(file)) | Some(Handle::ImportedFile(file, _)) => {
-                Handle::File(file.__velvalia_duplicate()?)
+                Handle::File(file.__valvalia_duplicate()?)
             }
             Some(Handle::RemoteFile(descriptor)) => {
                 Handle::RemoteFile(self.network.duplicate_remote(*descriptor)?)
@@ -769,7 +769,7 @@ impl interpreter::Host for Host<'_, '_> {
     fn readonly_file(&mut self, handle: u64) -> Result<u64, i64> {
         let opened = match self.handles.get_mut(&handle) {
             Some(Handle::File(file)) | Some(Handle::ImportedFile(file, _)) => {
-                Handle::File(file.__velvalia_readonly()?)
+                Handle::File(file.__valvalia_readonly()?)
             }
             Some(Handle::RemoteFile(descriptor)) => {
                 Handle::RemoteFile(self.network.readonly_remote(*descriptor)?)
@@ -781,7 +781,7 @@ impl interpreter::Host for Host<'_, '_> {
 
     fn read_file(&mut self, handle: u64, bytes: &mut [u8]) -> Result<usize, i64> {
         match self.handles.get_mut(&handle) {
-            Some(Handle::File(file)) | Some(Handle::ImportedFile(file, _)) => count(file.__velvalia_read(bytes)),
+            Some(Handle::File(file)) | Some(Handle::ImportedFile(file, _)) => count(file.__valvalia_read(bytes)),
             Some(Handle::RemoteFile(descriptor)) => self.network.read_remote(*descriptor, bytes),
             _ => Err(9),
         }
@@ -789,7 +789,7 @@ impl interpreter::Host for Host<'_, '_> {
 
     fn write_file(&mut self, handle: u64, bytes: &[u8]) -> Result<usize, i64> {
         match self.handles.get_mut(&handle) {
-            Some(Handle::File(file)) | Some(Handle::ImportedFile(file, _)) => count(file.__velvalia_write(bytes)),
+            Some(Handle::File(file)) | Some(Handle::ImportedFile(file, _)) => count(file.__valvalia_write(bytes)),
             Some(Handle::RemoteFile(descriptor)) => self.network.write_remote(*descriptor, bytes),
             _ => Err(9),
         }
@@ -811,12 +811,12 @@ impl interpreter::Host for Host<'_, '_> {
         }
         let file = match self.capture.as_mut() {
             Some(streams) => match kind {
-                1 => streams.input.__velvalia_duplicate(),
-                2 => streams.output.__velvalia_duplicate(),
-                3 => streams.errors.__velvalia_duplicate(),
-                _ => self.world.__velvalia_file(kind),
+                1 => streams.input.__valvalia_duplicate(),
+                2 => streams.output.__valvalia_duplicate(),
+                3 => streams.errors.__valvalia_duplicate(),
+                _ => self.world.__valvalia_file(kind),
             },
-            None => self.world.__velvalia_file(kind),
+            None => self.world.__valvalia_file(kind),
         }?;
         self.insert_handle(Handle::File(file))
     }
@@ -835,7 +835,7 @@ impl interpreter::Host for Host<'_, '_> {
     fn rewind_handle(&mut self, handle: u64) -> Result<(), i64> {
         match self.handles.get_mut(&handle) {
             Some(Handle::Directory(directory)) => self.network.rewind_remote(*directory),
-            Some(Handle::File(file)) | Some(Handle::ImportedFile(file, _)) => status(file.__velvalia_rewind()),
+            Some(Handle::File(file)) | Some(Handle::ImportedFile(file, _)) => status(file.__valvalia_rewind()),
             Some(Handle::RemoteFile(descriptor)) => self.network.rewind_remote(*descriptor),
             _ => Err(9),
         }
@@ -881,14 +881,14 @@ impl interpreter::Host for Host<'_, '_> {
     }
     fn file_executable(&mut self, file: u64) -> Result<(), i64> {
         match self.handles.get_mut(&file) {
-            Some(Handle::File(file)) | Some(Handle::ImportedFile(file, _)) => status(file.__velvalia_executable()),
+            Some(Handle::File(file)) | Some(Handle::ImportedFile(file, _)) => status(file.__valvalia_executable()),
             Some(Handle::RemoteFile(descriptor)) => self.network.executable_remote(*descriptor),
             _ => Err(9),
         }
     }
 
     fn monotonic_time(&mut self, bytes: &mut [u8]) -> Result<(), i64> {
-        status(self.clock.__velvalia_read(bytes))
+        status(self.clock.__valvalia_read(bytes))
     }
 
     fn spawn_process(

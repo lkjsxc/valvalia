@@ -35,7 +35,7 @@ status zero. Timing is sequential and observational; no time is an acceptance li
 | string_map.vva | 4,096 owned qualified String keys; 500,000 lookups with replacement/removal/reinsertion | Lookup and final ordered traversal checksum |
 
 Counts and seeds are runtime arguments. Call-chain functions use inline(never),
-which rustc honors. velvalia IR has no source inline hints: use --inline-limit 0
+which rustc honors. valvalia IR has no source inline hints: use --inline-limit 0
 for retained-call ABI comparisons; an enabled pass may remove those calls. Choose
 thresholds using the compiler and the HTTP/String-map rows, which carry no hints.
 Vector timings include construction. Buffer reuse and large vector remapping remain separate
@@ -61,8 +61,8 @@ costs as well as emitted-code costs. Neither new row applies inline hints.
 Optional comparisons:
 
 ```sh
-sh bench/run.sh --witness0 target/witness0/release/velvalia --witness target/witness/release/velvalia --rust
-sh bench/run.sh --compiler target/velvalia --previous target/previous-velvalia
+sh bench/run.sh --witness0 target/witness0/release/valvalia --witness target/witness/release/valvalia --rust
+sh bench/run.sh --compiler target/valvalia --previous target/previous-valvalia
 ```
 
 --inline-limit N selects the rechecked inliner threshold for the native compiler
@@ -106,12 +106,12 @@ execution of compiler code; warm image reuse is measured separately below.
 A profiled compiler can attribute its own build by function and emitted-code kind:
 
 ```sh
-target/velvalia build src/main.vva --library-dir library \
+target/valvalia build src/main.vva --library-dir library \
     --runtime-source library/runtime.vva --profile --no-store -o target/bench/compiler-profile
 rm -f target/bench/compiler-profile.samples.*
 target/bench/compiler-profile build src/main.vva --library-dir library \
     --runtime-source library/runtime.vva --no-store -o target/bench/profile-output
-target/velvalia profile target/bench/compiler-profile.samples.*
+target/valvalia profile target/bench/compiler-profile.samples.*
 ```
 
 The report has at most 37 lines: seven self functions, seven inclusive functions,
@@ -131,7 +131,7 @@ Measure reuse with the current compiler or an explicit executable:
 
 ```sh
 sh bench/reuse.sh
-sh bench/reuse.sh --compiler target/velvalia
+sh bench/reuse.sh --compiler target/valvalia
 ```
 
 The script copies `src/` and `library/` into a private snapshot beneath
@@ -158,7 +158,7 @@ differ from the original image.
 Each row reports elapsed seconds, peak RSS in KiB, store bytes including directory
 metadata, and the 1-, 5- and 15-minute load averages before and after the build.
 Cold overhead is `100 * (cold elapsed / no-store elapsed - 1)` percent. Cold
-means an empty velvalia store; filesystem caches remain in their ordinary state.
+means an empty valvalia store; filesystem caches remain in their ordinary state.
 Compare timings together with their loads on a shared host.
 
 A fresh private 32-byte key is created through `tools/store-key.sh`, outside
@@ -554,7 +554,7 @@ The largest candidate self functions returned by the same profile were:
 
 | Function | Self samples | Self % | Inclusive % |
 | --- | --- | --- | --- |
-| `$std::sequence::__velvalia_slice_order<T=t5;>` | 966 | 3.8 | 3.8 |
+| `$std::sequence::__valvalia_slice_order<T=t5;>` | 966 | 3.8 | 3.8 |
 | `$runtime::allocate` | 718 | 2.8 | 6.7 |
 | `$std::bytes::append_bytes` | 711 | 2.8 | 4.4 |
 | `$runtime::release` | 620 | 2.4 | 3.2 |
@@ -1148,7 +1148,7 @@ not the unchanged-warm or same-input cross-producer result.
 ### Landed source, seed and CI
 
 Source 4048e172 and the observation/results follow-up 70680680 landed with the
-separate seed commit 695d0fca. [CI43734314339](https://github.com/lkjsxc/velvalia/actions/runs/43734314339)
+separate seed commit 695d0fca. [CI43734314339](https://github.com/lkjsxc/valvalia/actions/runs/43734314339)
 ran exactly 695d0fcaed2a83b30d26ea081d7ced1611c20b5c and passed both jobs.
 The seed-only job starts with an empty store and no cargo, rustc or node
 executable. It ran all 5,356 reported requests freshly, plus the live suites.
@@ -1190,5 +1190,5 @@ no compiler, fixture, tool or seed bytes change in the result-only follow-up.
 
 Use the harness from a detached worktree at the recorded revision when a
 measurement reads historical files or invokes a historical seed. If the
-harness was added later, use the parent of the velvalia rename commit.
+harness was added later, use the parent of the valvalia rename commit.
 Those worktrees preserve the original paths, options and pinned bytes.

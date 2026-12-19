@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# != 1 ]]; then
-    echo "usage: $0 VELVALIA_COMPILER" >&2
+    echo "usage: $0 VALVALIA_COMPILER" >&2
     exit 2
 fi
 compiler=$(realpath "$1")
@@ -43,7 +43,7 @@ for case in production second-field long-name prefix-only; do
         printf '%s %s %s\n' "$case" "$engine" "$expected"
     done
     if [[ $case == production ]]; then
-        VELVALIA_COMPILER="$compiler" bash "$root/formal/check-http-name-control.sh" "$ir" 24 "$init" > production.log ||
+        VALVALIA_COMPILER="$compiler" bash "$root/formal/check-http-name-control.sh" "$ir" 24 "$init" > production.log ||
             { tail -30 production.log >&2; exit 1; }
         input=$(awk '/\/input.vvair$/ {print $2; exit}' production.log)
         cmp "$ir" "$input"

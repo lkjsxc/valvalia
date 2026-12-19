@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 out=$(realpath "${1:-target/ir-step/point-replay}")
-stock=$root/target/stack/target/velvalia
+stock=$root/target/stack/target/valvalia
 test -f "$out/verified"
 cd "$out/cases"
 run_case() {

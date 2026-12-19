@@ -2,7 +2,7 @@ import PinnedInventory
 
 /-!
 Independent layouts for the measurements in PinnedInventory.
-These describe the spellings in the specimens. The full velvalia IR grammar
+These describe the spellings in the specimens. The full valvalia IR grammar
 also admits other layouts (see src/ir_text.vva, read). The runner checks the
 controls with the stored checker. Stable input, faithful quotation and hashing,
 the checker, and authority for the expected principal and digest remain external.
@@ -38,7 +38,7 @@ structure Layout where
 def typeRows (row : String) := Input.splitChar '\n' row
 
 def Layout.preludeRows (l : Layout) :=
-  ["velvalia-ir 1", l.origin] ++ (l.types.map typeRows).flatten
+  ["valvalia-ir 1", l.origin] ++ (l.types.map typeRows).flatten
 
 def Layout.rows (l : Layout) := l.preludeRows ++ l.functions.flatMap Function.closed
 def render (rows : List String) := String.join (rows.map (· ++ "\n"))
@@ -179,7 +179,7 @@ def probes (l : Layout) : List Probe :=
     let extra := { f with name := "extra" }
     let edit := fun ops => l.rows.set (start + 1) ("authority @0/7:3" ++ ops)
     [⟨"no-header", l.rows.tail, none, false⟩,
-     ⟨"two-headers", "velvalia-ir 1" :: l.rows, none, false⟩,
+     ⟨"two-headers", "valvalia-ir 1" :: l.rows, none, false⟩,
      ⟨"no-source", l.rows.eraseIdx 1, some n, true⟩,
      ⟨"two-sources", l.rows.insertIdx 1 src, some n, true⟩,
      ⟨"late-source", l.rows ++ [src], none, false⟩,

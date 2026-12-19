@@ -82,7 +82,7 @@ printf '%s\n' "$trial_root" > "$run/owner-repository"
 printf '%s\n' "$BASHPID" > "$run/owner-pid"
 awk '{print $22}' "/proc/$BASHPID/stat" > "$run/owner-start"
 printf '%s\n' "$run" > "$results.fixture"
-git show "$seed_revision:seed/velvalia.gz" > "$run/emitter-seed.gz"
+git show "$seed_revision:seed/valvalia.gz" > "$run/emitter-seed.gz"
 archive_sha=$(sha256sum "$run/emitter-seed.gz" | cut -d ' ' -f 1)
 [[ $archive_sha == "$expected_archive_sha" ]] || { echo 'E_INLINE_SEED pinned seed archive digest differs' >&2; exit 1; }
 gzip -dc "$run/emitter-seed.gz" > "$run/emitter"
@@ -91,8 +91,8 @@ compiler_sha=$(sha256sum "$run/emitter" | cut -d ' ' -f 1)
 [[ $compiler_sha == "$expected_compiler_sha" && $(stat -c %s "$run/emitter") == 20627356 ]] || { echo 'E_INLINE_PRODUCER pinned emitter identity differs' >&2; exit 1; }
 compiler="$run/emitter"
 mkdir -p "$run/source/target"
-git archive "$revision" src library seed/velvalia.gz tools/optimizer-test.sh tools/generators tests/conformance/ir tests/fixtures/world/self_spawn.vva | tar -x -C "$run/source"
-gzip -dc "$run/source/seed/velvalia.gz" > "$run/expected"
+git archive "$revision" src library seed/valvalia.gz tools/optimizer-test.sh tools/generators tests/conformance/ir tests/fixtures/world/self_spawn.vva | tar -x -C "$run/source"
+gzip -dc "$run/source/seed/valvalia.gz" > "$run/expected"
 [[ $(sha256sum "$run/expected" | cut -d ' ' -f 1) == "$expected_output_sha" && $(stat -c %s "$run/expected") == 16228028 ]] || { echo 'E_INLINE_EXPECTED frozen seed identity differs' >&2; exit 1; }
 oracle_script="$run/source/tools/optimizer-test.sh"
 # Keep the frozen oracle itself byte-identical. Its exact optimized-limit argv

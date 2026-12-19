@@ -9,7 +9,7 @@ with an embedded identifier or metadata hint.
 Run one worker:
 
 ```sh
-bash bench/hash.sh --compiler target/velvalia --input target/velvalia \
+bash bench/hash.sh --compiler target/valvalia --input target/valvalia \
   --repeats 20 --results target/compiler-hash.tsv
 ```
 

@@ -154,7 +154,7 @@ fn encode(s: &LawStatement) -> Vec<u8> {
     out
 }
 fn fact_digest(bytes: &[u8], meter: &mut Meter) -> Result<Digest, Failure> {
-    hash(b"velvalia-law-fact-1\0", bytes, meter)
+    hash(b"valvalia-law-fact-1\0", bytes, meter)
 }
 fn evidence(out: &mut Vec<u8>, scheme: EvidenceScheme) {
     match scheme {
@@ -195,7 +195,7 @@ pub(super) fn requirement(decl: &ir::LawRequirementDecl) -> Result<Digest, Failu
         ir::RequiredFrame::ComparatorFrameV1 => { word(&mut bytes, 1); word(&mut bytes, 1); }
     }
     match decl.domain { ir::LawDomain::AllWellFormedValues => word(&mut bytes, 1) }
-    hash(b"velvalia-law-requirement-1\0", &bytes, &mut meter)
+    hash(b"valvalia-law-requirement-1\0", &bytes, &mut meter)
 }
 
 fn before(a: &[u8], b: &[u8]) -> bool {
@@ -478,7 +478,7 @@ fn model(checked: &Checked<'_>, owner: &str, meter: &mut Meter) -> Result<Digest
             }
             _ => word(&mut descriptor, 0),
         }
-        models.insert(*slot, hash(b"velvalia-order-model-1\0", &descriptor, meter)?);
+        models.insert(*slot, hash(b"valvalia-order-model-1\0", &descriptor, meter)?);
     }
     models.get(&subject).copied().ok_or(Failure::Binding)
 }
@@ -488,7 +488,7 @@ fn signature(subject: &TypeKey, ordering: &TypeKey, meter: &mut Meter) -> Result
     word(&mut bytes, 2);
     for _ in 0usize..2usize { word(&mut bytes, 1); type_key(&mut bytes, subject); }
     type_key(&mut bytes, ordering);
-    hash(b"velvalia-law-signature-1\0", &bytes, meter)
+    hash(b"valvalia-law-signature-1\0", &bytes, meter)
 }
 
 // Bind private evidence to the final closure, including cleanup, local
@@ -576,7 +576,7 @@ fn validation(checked: &Checked<'_>, digest: Digest, meter: &mut Meter)
     word(&mut bytes, 0); // no external admissions
     word(&mut bytes, 0); // no imported law identities
     Ok(OwnerValidationRecord { fact_digest: digest, evidence_scheme: scheme,
-        validation_digest: hash(b"velvalia-law-validation-1\0", &bytes, meter)? })
+        validation_digest: hash(b"valvalia-law-validation-1\0", &bytes, meter)? })
 }
 fn project_fields(values: &[ir::Field], meter: &mut Meter) -> Result<(), Failure> {
     meter.charge("projection fields", values.len(), 64, 256)?;

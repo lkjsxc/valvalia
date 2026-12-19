@@ -1,7 +1,7 @@
 import InstructionCoverage
 
 /-!
-Cleanup inventory for the measured velvalia IR layouts. In these descriptors
+Cleanup inventory for the measured valvalia IR layouts. In these descriptors
 a scalar-only table has no cleanup nodes. A table with any non-scalar
 type has one for every type slot, including unused scalars. This is a
 fixture convention, independent of which drops the graph claims. Unknown

@@ -26,7 +26,7 @@ The Default classifier checks the resolved struct target, definition and field
 spans, one derive request, one method with the exact implementation owner, its
 signature and block, and the named/tuple/unit constructor shape. It resolves
 fresh declaration-free paths for `std::default::Default` and
-`std::default::__velvalia_default` in the recorded scopes, then compares their
+`std::default::__valvalia_default` in the recorded scopes, then compares their
 canonical declaration identities and names. Re-exports remain valid; no
 `prelude` owner is hardcoded. A pre-existing declaration field on a malformed
 path cannot bypass this comparison.
@@ -47,7 +47,7 @@ Generated query signatures are logical descriptors with origin labels. Text
 queries return `text-unavailable`; each generated item metadata row marks its
 span as a definition anchor. Generated calls have
 `FUNCTION::derived:EPOCH::call:N` identities, with a domain-separated
-`velvalia-derived-default-body-1` epoch over the defining identity and
+`valvalia-derived-default-body-1` epoch over the defining identity and
 token-normalized declaration. Call metadata inherits that epoch. These call
 Items exist in both full and declaration-only catalogs. The previous erroneous
 source-body aliases are not retained.
@@ -91,7 +91,7 @@ The five successful requests contain **26 operations and 11 file facts**.
 Every file fact's before/after hashes chains to the parent Git blob and final
 source file. The initial new helper's bytes also match the operation's
 projection source exactly. Neither refused request changed a file.
-[audit.pl](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-generated-source-data/audit.pl) and
+[audit.pl](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-generated-source-data/audit.pl) and
 [audit.txt](compiler-generated-source-data/audit.txt) verify this chain;
 the request JSON, status, stdout, stderr and before/after manifests are retained.
 

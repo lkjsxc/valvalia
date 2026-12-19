@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_TYPE
 # The loop body replaces e with E::B after reading its E::A payload through the tag proved before the loop. That tag holds only on the first iteration: a backedge keeps the tags that every iteration restores.
 type "()" unit

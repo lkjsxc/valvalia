@@ -10,7 +10,7 @@ The replacement constructs a first-path map, a FileId-to-input-index vector and 
 
 This does not make a one-body edit independent of total program size. The historical 100k edit's 897.889 ms aggregate key/hash interval is not a measurement of this helper alone. The closed conditional-capture comparison used `--no-store` and never exercised this driver path; none of its twelve observations is reused as evidence for this change.
 
-The [frozen implementation and plan](compiler-fingerprint-index-data/preparation-1/PLAN.md) retain both complete function bodies and the brace-delimited replacement. The single production item keeps its signature and the `velvalia-front-topology-2` domain. No store format, authentication contract, checked-IR rule or optimizer changes.
+The [frozen implementation and plan](compiler-fingerprint-index-data/preparation-1/PLAN.md) retain both complete function bodies and the brace-delimited replacement. The single production item keeps its signature and the `valvalia-front-topology-2` domain. No store format, authentication contract, checked-IR rule or optimizer changes.
 
 ## Preserved behavior
 
@@ -18,7 +18,7 @@ The first-path map keeps the first matching input, including a truncated first d
 
 Regions still sort by `(start, end, function index)`. Raw gaps and suffixes, body hashes and their original vector slots, extra input order, type spellings, expanded include literals, all arena/scoping coordinates and the local-item refusal retain their exact encoding order. Duplicate unparsed inputs are still encoded individually in their original order.
 
-Index construction adds allocations before the old failure points, so resource behavior is not identical. A malformed type FileId still bounds-traps, now at the input-index vector instead of the source-file vector. The static review does not claim identical trap locations for malformed internal coordinates. These qualifications are recorded in the [root review](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-fingerprint-index-data/root-integration-review-1.json).
+Index construction adds allocations before the old failure points, so resource behavior is not identical. A malformed type FileId still bounds-traps, now at the input-index vector instead of the source-file vector. The static review does not claim identical trap locations for malformed internal coordinates. These qualifications are recorded in the [root review](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-fingerprint-index-data/root-integration-review-1.json).
 
 ## Original implementation as the oracle
 

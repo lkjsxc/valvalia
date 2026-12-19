@@ -67,7 +67,7 @@ impl Parser {
                 Expr::Path(Path {
                     qualification: None, bindings: Vec::new(),
                     declaration: None,
-                    name: format!("{root}::default::__velvalia_default"),
+                    name: format!("{root}::default::__valvalia_default"),
                     args: vec![field.ty],
                 }),
                 field.span,

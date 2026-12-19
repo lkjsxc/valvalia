@@ -86,7 +86,7 @@ def isSourceRow (row : String) : Bool := (Input.words row).head? == some "source
 /-- The complete quoted source table: the `source "PATH"` rows directly after
 the version line, in order. No other row may be a source row. -/
 def sourceTable (rows : List String) : Option (List String) := do
-  let "velvalia-ir 1" :: rest := rows | none
+  let "valvalia-ir 1" :: rest := rows | none
   let sources := rest.takeWhile isSourceRow
   -- Character lists, not `String.startsWith`: kernel reduction must decide it.
   guard (sources.all fun r =>

@@ -34,7 +34,7 @@ unit_baseline() {
         timeout 180 "$compiler" build-units units.vva --source-dir "$dir" \
             --library-dir "$library" "${store[@]}" --grant output --stats \
             -o "$dir/unit-$phase" >"$dir/unit-$phase.stats" 2>"$dir/unit-$phase.err"
-        if grep -qvE "^VELVALIA_(STATS|STORE_IO) " "$dir/unit-$phase.err"; then fail "unexpected baseline build stderr: $dir/$phase"; fi
+        if grep -qvE "^VALVALIA_(STATS|STORE_IO) " "$dir/unit-$phase.err"; then fail "unexpected baseline build stderr: $dir/$phase"; fi
         case $phase in
             cold) grep -Fq "checked=$total reused=0 emitted=$total" "$dir/unit-$phase.stats" ;;
             warm) grep -Fq "checked=0 reused=$total emitted=0" "$dir/unit-$phase.stats" ;;
@@ -143,7 +143,7 @@ score_units() {
             unit_check "$parent" "$dir/warm-parent"
             unit_check "$dir/unit-candidate" "$dir/warm-original"
             for log in "$dir/warm-parent" "$dir/warm-original"; do
-                [[ ! -s $log.err ]] && grep -Eq "^VELVALIA_UNITS checked=[0-9]+ reused=[0-9]+ emitted=0 total=$total$" "$log.out" ||
+                [[ ! -s $log.err ]] && grep -Eq "^VALVALIA_UNITS checked=[0-9]+ reused=[0-9]+ emitted=0 total=$total$" "$log.out" ||
                     fail "unconfirmed warm population: $log"
             done
         fi
@@ -209,7 +209,7 @@ Regenerate from the repository root containing this scorer, using an executable
 built from the recorded compiler revision:
 
 \`\`\`sh
-bench/refusal-yield.sh --units target/velvalia $main_rev > docs/refusal-yield-units.md
+bench/refusal-yield.sh --units target/valvalia $main_rev > docs/refusal-yield-units.md
 \`\`\`
 
 Four preselected pairs from the existing [corpus](../bench/refusal-yield-corpus/broad-edits.sh);

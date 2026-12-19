@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 lean=${LEAN:-lean}
-compiler=${VELVALIA_COMPILER:-target/velvalia}
+compiler=${VALVALIA_COMPILER:-target/valvalia}
 sh formal/check-safety.sh
 mkdir -p target
 tmp=$(mktemp -d "$PWD/target/formal-pairs.XXXXXX")

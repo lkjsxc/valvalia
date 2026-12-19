@@ -11,7 +11,7 @@ baseline=$(realpath "$1")
 candidate=$2
 if [[ $candidate != - ]]; then candidate=$(realpath "$candidate"); fi
 revision=$(git rev-parse --verify "${3:-HEAD}^{commit}")
-unset VELVALIA_STORE VELVALIA_STORE_KEY
+unset VALVALIA_STORE VALVALIA_STORE_KEY
 umask 077
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -42,7 +42,7 @@ sample() {
     fi
     after=$(cut -d' ' -f1-3 /proc/loadavg)
     read -r wall rss < "$work/$label.time"
-    sed -n 's/^VELVALIA_STATS //p' "$work/$label.err" | jq -er \
+    sed -n 's/^VALVALIA_STATS //p' "$work/$label.err" | jq -er \
         --arg label "$label" --arg role "$role" --arg variant "$variant" \
         --arg wall "$wall" --arg rss "$rss" --arg before "$before" --arg after "$after" '
         [$label, $role, $variant, $wall, $rss, $before, $after,
@@ -52,10 +52,10 @@ sample() {
          (.resolve_reused // "-"), .front_definitions, (.ir_functions - .checked_reused),
          .checked_reused] | @tsv'
     if [[ $label =~ ^literal ]]; then
-        sed -n 's/^VELVALIA_STATS //p' "$work/$label.err" | jq -e '
+        sed -n 's/^VALVALIA_STATS //p' "$work/$label.err" | jq -e '
             .front_definitions == 1 and .ir_functions - .checked_reused == 1' >/dev/null
         if [[ $role == B ]]; then
-            sed -n 's/^VELVALIA_STATS //p' "$work/$label.err" | jq -e '
+            sed -n 's/^VALVALIA_STATS //p' "$work/$label.err" | jq -e '
                 .parse_files_parsed == 1 and .parse_files_reused > 0' >/dev/null
         fi
     fi

@@ -3,7 +3,7 @@ mod diagnostic; mod facts; mod ir; mod ir_text; mod ir_binary; mod reuse; mod en
 mod check;
 pub use std::sha256;
 use check::units::{self, Import, Interface};
-fn provider() -> ir::Program { ir_text::read(r#"velvalia-ir 1
+fn provider() -> ir::Program { ir_text::read(r#"valvalia-ir 1
 type "()" unit
 type "bool" bool
 type "i32" int 32 signed

@@ -201,7 +201,7 @@ objects and test a new producer against prior store contents. If a proposed
 allocation cannot satisfy a pre-emission invariant, retain the original
 function plan before emitting any code.
 
-The hot `std::sequence::__velvalia_slice_order<T=t5>` has a loop,
+The hot `std::sequence::__valvalia_slice_order<T=t5>` has a loop,
 pointer-based reads and checked index work. Its 648 self samples include 13
 known aggregate-copy samples, and its body qualifies for none of the three
 direct sample categories. The mapped `builtin:$order:t271` likewise

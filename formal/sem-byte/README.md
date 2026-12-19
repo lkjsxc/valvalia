@@ -1,7 +1,7 @@
 # SemByte: parameterized semantic-to-byte refinement (Rank 3, first slice)
 
 This suite proves, in Lean 4.19.0 core with no Mathlib, that a selected
-checked-i64 straight-line Velvalia function's actual x86-64 body bytes refine
+checked-i64 straight-line Valvalia function's actual x86-64 body bytes refine
 its canonical IR, for **every** argument assignment and every valid initial
 frame and register state. The proofs rely only on `propext` and
 `Quot.sound`, checked by an exact 32-name audit.
@@ -9,7 +9,7 @@ frame and register state. The proofs rely only on `propext` and
 ```sh
 LEAN=/absolute/path/to/lean-4.19.0/bin/lean sh formal/check-sem-byte.sh
 # optional freshness check of the checked-in fixtures:
-LEAN=... VELVALIA_COMPILER=target/velvalia sh formal/check-sem-byte.sh
+LEAN=... VALVALIA_COMPILER=target/valvalia sh formal/check-sem-byte.sh
 # (the freshness check masks the whole-ELF digest, which embeds the build path)
 # shared strict-auditor regressions alone (policy and sweep controls run Lean):
 LEAN=... sh formal/check-axiom-audit-regressions.sh
@@ -64,7 +64,7 @@ The component lemmas are:
 
 - `sem-byte.vva` is the source. It contains `add2`, `pick_a`, `pick_b`, `pressure` and `pressure_sum`.
 - `sem-byte.vvair` is its canonical IR.
-- `captures.txt` holds **untrusted local captures**. They were made with `locate-local.mjs` from ELF files built by main's `target/velvalia ... --no-opt --no-store`.
+- `captures.txt` holds **untrusted local captures**. They were made with `locate-local.mjs` from ELF files built by main's `target/valvalia ... --no-opt --no-store`.
 - `*.packet` holds canonical packets proposed by the untrusted `SemBytePlanner`.
 
 `census.txt` is the reviewed fixed census: each mandatory label, its consumer-selected function ordinal, its parameter count and its freshness probe. `quote-captures.awk` builds every expected `Selection` from the census, never from a capture's own function field. It refuses a capture whose ordinal differs, a missing or extra label, two labels selecting one function, and two captures with identical function bytes. `PositiveControls` checks each label against the IR function header at its ordinal (for example `pressure` is `fn "pressure" 4 3` at ordinal 6). `BindingMutantControls` shows that pick_a's valid capture and packet refuse under the pressure selection, even when relabeled to ordinal 6.

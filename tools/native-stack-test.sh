@@ -2,7 +2,7 @@
 # Exercise the real Linux image and unit linkers with ephemeral local grants.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 umask 077
 work=$(mktemp -d "$PWD/target/native-stack-test.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT

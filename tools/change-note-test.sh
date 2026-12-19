@@ -3,7 +3,7 @@
 # unrelated function. Check the observed answer as well as the partition.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 work=$(mktemp -d "$PWD/target/change-note.XXXXXX")
 trap 'status=$?; if ((status)); then echo "change note fixture: $work" >&2; else rm -rf "$work"; fi' EXIT
@@ -125,9 +125,9 @@ sed 's/Err(_) => 0usize }$/Err(_) => match docs.open("b.txt") { Ok(mut g) => mat
     "$work/old.vva" > "$work/new.vva"
 check_note
 jq -e '.operation_sites==[{"identity":"ir:load","origin":"local","removed":[],
-    "added":["std::read_io::__velvalia_read_open(_, \"b.txt\")"]}] and
+    "added":["std::read_io::__valvalia_read_open(_, \"b.txt\")"]}] and
     all(.changes[]; .kind!="authority")' "$work/note.json" >/dev/null
-note --format note | grep -q '^operations "load" added=\["std::read_io::__velvalia_read_open(_, \\"b.txt\\")"\]$'
+note --format note | grep -q '^operations "load" added=\["std::read_io::__valvalia_read_open(_, \\"b.txt\\")"\]$'
 
 # A trailing field changes the layout of R. make is edited; get and probe are
 # not, and their instance rows must say they changed only through the layout.

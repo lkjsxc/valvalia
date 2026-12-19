@@ -95,7 +95,7 @@ reference on a two-body graph gives `E_EMIT` at line 7, column 3 for an
 unbound x86-64 label.
 
 The [CLI checks](../tests/native-preparation/cli.sh) compare source and
-serialized velvalia IR, with one common profile
+serialized valvalia IR, with one common profile
 path, across no-store, cold, warm and mixed builds. Only complete-image
 records are removed from the private store between fragment trials. Both
 engines return 42 and agree on the destructor trap. Explicit storage and an
@@ -271,7 +271,7 @@ umask 077
 d="$PWD/target/preparation"
 mkdir -p target
 mkdir "$d"
-git show e597fad99463f97bd5ae608f779e407e62e41b36:seed/velvalia.gz | gzip -dc > "$d/A"
+git show e597fad99463f97bd5ae608f779e407e62e41b36:seed/valvalia.gz | gzip -dc > "$d/A"
 chmod +x "$d/A"
 "$d/A" build src/main.vva --runtime-source library/runtime.vva --inline-limit 64 --no-store -o "$d/B"
 bash tools/native-preparation-test.sh "$d/B" "$d/A" "$d/traces"
@@ -303,7 +303,7 @@ HTTP and String-map both use a rewritten program. The workload check
 requires all three selection outcomes and adds their visit counts to
 `$d/traces/visits.tsv`.
 
-| Selected velvalia IR | Bytes | SHA-256 |
+| Selected valvalia IR | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Compiler | 84,194,726 | `7a496fca7e82621cb07c4c52625d29e81f1f4c1b8a5a0e8539d24a1cea690e47` |
 | HTTP | 515,706 | `55762c6186c141f640ad80baf64918a4cb7539bdb89ee275171b40c8575c35f6` |
@@ -349,26 +349,26 @@ images. The stored-seed and handoff checks use the unmodified repository.
 
 The [handoff check](../tools/handoff-check.sh) passed all 44 suites in
 8,044.774 s with two workers. For local reproduction in the same checkout,
-keep `target/velvalia` idle during bootstrap and keep the private candidates
+keep `target/valvalia` idle during bootstrap and keep the private candidates
 at `$d/A` and `$d/B` from above.
 
 ~~~bash
 export XDG_STATE_HOME="$d/state"
-unset VELVALIA_STORE_KEY
+unset VALVALIA_STORE_KEY
 sh tools/check-independence.sh
 sh tools/check-roots.sh
 sh tools/harness-closure.sh
 sh tools/native-stack-pin.sh
-VELVALIA_STORE="$d/bootstrap-store" sh tools/bootstrap.sh
-cmp "$d/B" target/velvalia
+VALVALIA_STORE="$d/bootstrap-store" sh tools/bootstrap.sh
+cmp "$d/B" target/valvalia
 bash tools/native-stack-test.sh "$d/B" --debug
 bash tools/resource-test.sh "$d/B"
 sh tools/profile-test.sh "$d/B"
 bash tools/optimizer-test.sh "$d/B"
-VELVALIA_COMPILER="$d/B" bash tools/unit-native.sh
-VELVALIA_BINARY="$d/B" bash tools/unit-source-test.sh
-VELVALIA_BINARY="$d/B" sh tools/check-units.sh
-VELVALIA_GATE_JOBS=2 bash tools/handoff-check.sh "$d/B" "$d/A"
+VALVALIA_COMPILER="$d/B" bash tools/unit-native.sh
+VALVALIA_BINARY="$d/B" bash tools/unit-source-test.sh
+VALVALIA_BINARY="$d/B" sh tools/check-units.sh
+VALVALIA_GATE_JOBS=2 bash tools/handoff-check.sh "$d/B" "$d/A"
 ~~~
 
 The full integration gate, seed publication and hosted check belong to

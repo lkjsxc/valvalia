@@ -62,7 +62,7 @@ sub equal { defined($_[0]) && defined($_[1]) && !ref($_[0]) && !ref($_[1]) && $_
 my($path,$repo,$results)=@ARGV;
 my $c=object($path);
 equal($c->{version},1,'checkpoint version');
-equal($c->{protocol},'velvalia-current50-checkpoint-continuation-1','checkpoint protocol');
+equal($c->{protocol},'valvalia-current50-checkpoint-continuation-1','checkpoint protocol');
 equal($c->{results},$results,'single declared result destination');
 equal($c->{repository},$repo,'owned repository differs');
 equal($c->{prior_query_launches},0,'prior query count differs');
@@ -131,7 +131,7 @@ cmp "$fixture/bin/producer" "$fixture/output/unchanged-index.image"
 printf 'offline cmp: cold=unchanged=gated canonical; no build repeated\n' > "$results/imported-image-parity"
 sha256sum "$checkpoint" "$validator" "$questions" "$benchmark_root/bench/compiler-query-current-continue.sh" > "$results/control-inputs.sha256"
 {
-    printf 'protocol=velvalia-current50-checkpoint-continuation-1\n'
+    printf 'protocol=valvalia-current50-checkpoint-continuation-1\n'
     printf 'original_attempt=%s\nfixture=%s\nsource_root=%s\nsource_grant=.\n' "$original" "$fixture" "$source_root"
     printf 'snapshot=%s\nbuilds_repeated=0\nprior_query_launches=0\nquery_launches_planned=50\n' "$snapshot"
     printf 'warm_sequence=cold_index,unchanged_index,validation_stop,offline_inspection_pause,first_fifty_queries\n'
@@ -172,7 +172,7 @@ while IFS=$'\t' read -r ordinal group kind identity depth limit bytes; do
     [[ $ordinal == "$count" ]] || exit 1
     tag=$(printf 'query-%02d' "$ordinal")
     # A refusal remains a row; no pin repair, rerun or substitute is permitted.
-    measure "$tag" 2147483648 30 env -u VELVALIA_STORE_IO "$fixture/bin/producer" \
+    measure "$tag" 2147483648 30 env -u VALVALIA_STORE_IO "$fixture/bin/producer" \
         "${query_argv[@]}" --kind "$kind" --id "$identity" --depth "$depth" --limit "$limit" --bytes "$bytes" || true
 done < "$results/requests.tsv"
 [[ $count == 50 ]] || exit 1

@@ -3,14 +3,14 @@
 # declaration-relative closure labels after a preceding arena shift.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-C=$(realpath "${1:-target/velvalia}")
+C=$(realpath "${1:-target/valvalia}")
 W=$(mktemp -d "$PWD/target/warm-identity-test.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 umask 077
 head -c 32 /dev/urandom > "$W/key"
 mkdir "$W/store"
 cd "$W"
-field() { sed -n "s/^VELVALIA_STATS .*\"$2\":\([0-9][0-9]*\).*/\1/p" "$1"; }
+field() { sed -n "s/^VALVALIA_STATS .*\"$2\":\([0-9][0-9]*\).*/\1/p" "$1"; }
 for variant in base width header line; do
     value=1
     visibility=
@@ -31,7 +31,7 @@ SOURCE
     "$C" ir main.vva --no-store -o cold.vvair >"$variant.cold.out" 2>"$variant.cold.log"
     cmp warm.vvair cold.vvair
     cmp "$variant.out" "$variant.cold.out"
-    grep -v '^VELVALIA_' "$variant.log" > "$variant.diag" || true
+    grep -v '^VALVALIA_' "$variant.log" > "$variant.diag" || true
     cmp "$variant.diag" "$variant.cold.log"
     if [[ "$variant" == width ]]; then
         [[ $(field "$variant.log" front_definitions) == 1 ]]
@@ -82,7 +82,7 @@ method_ir() {
     "$C" ir main.vva --no-library --no-store -o cold.vvair >cold.out 2>cold.log
     cmp warm.vvair cold.vvair
     cmp warm.out cold.out
-    grep -Ev '^VELVALIA_(STATS|STORE_IO) ' warm.log > warm.diag || true
+    grep -Ev '^VALVALIA_(STATS|STORE_IO) ' warm.log > warm.diag || true
     cmp warm.diag cold.log
 }
 method_refusal() {

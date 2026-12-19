@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value f32:0x80000001
 type "()" unit
 type bool bool

@@ -138,7 +138,7 @@ pub(super) fn epoch(epoch: &mut Vec<u8>, files: &[SourceText], program: &a::Prog
             for neighbor in neighbors { pending.push(*neighbor); }
         }
     }
-    bytes(epoch, b"velvalia-macro-dependency-epoch-2");
+    bytes(epoch, b"valvalia-macro-dependency-epoch-2");
     word(epoch, selected.len());
     for index in &selected {
         word(epoch, *index);

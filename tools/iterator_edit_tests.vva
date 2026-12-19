@@ -15,12 +15,12 @@ pub fn run(world: &mut World, executable: &File, directory: &mut Directory,
         case("iterator-control-edit.vva", r#"struct Table { fields: Vec<(String, String)> }
 impl Table {
     fn get(&self, key: &str, seen: &mut usize) -> Option<&String> {
-        let __velvalia_iterator_index_0 = 77usize;
-        let __velvalia_iterator_current_0 = 88usize;
+        let __valvalia_iterator_index_0 = 77usize;
+        let __valvalia_iterator_current_0 = 88usize;
         for field in &self.fields {
             *seen += 1usize;
-            assert!(__velvalia_iterator_index_0 == 77usize);
-            assert!(__velvalia_iterator_current_0 == 88usize);
+            assert!(__valvalia_iterator_index_0 == 77usize);
+            assert!(__valvalia_iterator_current_0 == 88usize);
             if field.0.as_str() == "skip" { continue; }
             if field.0.as_str() == "stop" { break; }
             if field.0.as_str() == key { return Some(&field.1); }
@@ -80,8 +80,8 @@ pub fn main(mut world: World) {
         let rewritten = diagnostic_edits::apply(&item.source, &rejected.errors, &path(config, &item.name))
             .map_err(|error: String| -> String { format!("{}: {error}; diagnostic {}", item.name, display_bytes(&rejected.errors)) })?;
         if item.name == "iterator-control-edit.vva" {
-            report.require(rewritten.contains("let mut __velvalia_iterator_index_1")
-                && rewritten.contains("let __velvalia_iterator_current_1")
+            report.require(rewritten.contains("let mut __valvalia_iterator_index_1")
+                && rewritten.contains("let __valvalia_iterator_current_1")
                 && rewritten.contains("if field.0.as_str() == \"skip\" { continue; }"),
                 "iterator rewrite captured a local name or changed the original body".to_string());
         }
@@ -115,7 +115,7 @@ pub fn main(mut world: World) {
         write(directory, &name, source.as_bytes())?;
         let rejected = invoke(world, executable, &command(config, "check", &name), b"")?;
         report.require(rejected.status == 1 && contains(&rejected.errors, b"E_BORROW")
-            && contains(&rejected.errors, b":iterator conflicts") && !contains(&rejected.errors, b"VELVALIA_EDITS "),
+            && contains(&rejected.errors, b":iterator conflicts") && !contains(&rejected.errors, b"VALVALIA_EDITS "),
             format!("unsafe iterator rewrite or unrelated rejection for {name}: {}", display_bytes(&rejected.errors)));
     }
     run_values(world, executable, config, report, &values)

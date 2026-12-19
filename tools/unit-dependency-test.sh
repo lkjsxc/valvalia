@@ -2,7 +2,7 @@
 # Exercise the private input in the staged kernel without a production test API.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 work=$(mktemp -d "$PWD/target/unit-dependency.XXXXXX")
 trap 'rm -rf "$work"' EXIT

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/catalog-roots.XXXXXX")
 cleanup() {
@@ -37,7 +37,7 @@ SOURCE
 }
 source_state() {
     # The writer lock is operational; every other file and generation must match.
-    (cd "$project"; find . -type f ! -name '.velvalia-edit.lock' -print0 |
+    (cd "$project"; find . -type f ! -name '.valvalia-edit.lock' -print0 |
         LC_ALL=C sort -z | xargs -0 sha256sum) > "$1"
 }
 source_count() {
@@ -54,7 +54,7 @@ value() {
 index() {
     "$compiler" build "${common[@]}" --index --store "$fixture/store" --store-bytes 268435456 \
         --store-key "$fixture/key" -o "$fixture/image" > "$fixture/index" 2> "$fixture/error" || return $?
-    pin=$(awk '$1=="VELVALIA_SNAPSHOT" {print $2}' "$fixture/index")
+    pin=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$fixture/index")
     [[ ${#pin} == 64 ]] || fail 'missing authenticated snapshot'
 }
 index_refuse() {
@@ -65,7 +65,7 @@ index_refuse() {
     grep -Fq "$code" "$fixture/error" || fail "index missed $code"
     source_state "$fixture/after-state"
     cmp "$fixture/before-state" "$fixture/after-state"
-    [[ ! -e "$project/.velvalia-edit.pending" ]] || fail 'index refusal left intent'
+    [[ ! -e "$project/.valvalia-edit.pending" ]] || fail 'index refusal left intent'
 }
 query() {
     "$compiler" query "${common[@]}" --store "$fixture/store" --store-key "$fixture/key" \
@@ -86,7 +86,7 @@ edit() {
 apply() {
     edit
     grep -q 'mode=apply' "$fixture/plan" || fail 'missing apply report'
-    [[ ! -e "$project/.velvalia-edit.pending" ]] || fail 'apply left intent'
+    [[ ! -e "$project/.valvalia-edit.pending" ]] || fail 'apply left intent'
 }
 refuse() {
     local code=$1 status=0
@@ -97,7 +97,7 @@ refuse() {
     grep -Fq "$code" "$fixture/error" || fail "edit missed $code"
     source_state "$fixture/after-state"
     cmp "$fixture/before-state" "$fixture/after-state"
-    [[ ! -e "$project/.velvalia-edit.pending" ]] || fail 'refusal left intent'
+    [[ ! -e "$project/.valvalia-edit.pending" ]] || fail 'refusal left intent'
 }
 meta() {
     query meta "$1" > "$fixture/meta"
@@ -315,7 +315,7 @@ for side in application library both; do
     "$compiler" edit "${common[@]}" --no-store --store-key "$fixture/key" --against main.vva \
         --against-source-dir "$desired" --against-library-dir "$desired/library" > "$fixture/plan" 2> "$fixture/error"
     grep -q 'verified=true' "$fixture/plan"
-    [[ ! -e "$project/.velvalia-edit.pending" ]]
+    [[ ! -e "$project/.valvalia-edit.pending" ]]
     if [[ $side == application ]]; then cmp "$fixture/replay-library-before" "$library/lib.vva"; fi
     if [[ $side == library ]]; then cmp "$fixture/replay-main-before" "$project/main.vva"; fi
     source_count 2
@@ -480,7 +480,7 @@ for id in builtin@Vec type@Vec; do grep -Fq "\"$id\"" "$fixture/error"; done
 # Edits and comparisons see the same two candidates as query, in every selector.
 request '{"op":"add-item","id":"type@Vec","source":"pub fn inserted() -> i64 { 9i64 }"}'
 apply
-[[ -s "$project/.velvalia-edit.generation" ]] || fail 'canonical addition did not publish a generation'
+[[ -s "$project/.valvalia-edit.generation" ]] || fail 'canonical addition did not publish a generation'
 index
 meta value@Vec::inserted type@Vec "$project/main.vva"
 for mode in dry-run apply; do
@@ -508,7 +508,7 @@ grep -Fq 'E_COMPARE_AMBIGUOUS' "$fixture/error"
 for id in builtin@Vec type@Vec; do grep -Fq "\"$id\"" "$fixture/error"; done
 source_state "$fixture/after-state"
 cmp "$fixture/before-state" "$fixture/after-state"
-[[ ! -e "$project/.velvalia-edit.pending" ]] || fail 'comparison refusal left intent'
+[[ ! -e "$project/.valvalia-edit.pending" ]] || fail 'comparison refusal left intent'
 "$compiler" compare "${common[@]}" --against main.vva --against-source-dir "$project" \
     --against-library-dir "$library" --no-store --id type@Vec > "$fixture/comparison" 2> "$fixture/error"
 grep -Fq 'text identical, checked IR identical' "$fixture/comparison"

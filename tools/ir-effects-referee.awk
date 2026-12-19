@@ -1,12 +1,12 @@
 # Compare effect-table roles with ownership observations from the production
 # checker. The caller gives each run a private cache shared with table mutations.
 BEGIN {
-    table = ENVIRON["VELVALIA_REFEREE_TABLE"]
-    work = ENVIRON["VELVALIA_REFEREE_WORK"]
+    table = ENVIRON["VALVALIA_REFEREE_TABLE"]
+    work = ENVIRON["VALVALIA_REFEREE_WORK"]
     probe = work "/probe.vvair"
     cache_file = work "/observations"
-    check = "\"$VELVALIA_REFEREE_COMPILER\" check \"$VELVALIA_REFEREE_WORK/probe.vvair\" --no-store 2>&1"
-    compiler_id = ENVIRON["VELVALIA_REFEREE_COMPILER_ID"]
+    check = "\"$VALVALIA_REFEREE_COMPILER\" check \"$VALVALIA_REFEREE_WORK/probe.vvair\" --no-store 2>&1"
+    compiler_id = ENVIRON["VALVALIA_REFEREE_COMPILER_ID"]
     if (length(compiler_id) != 64 || compiler_id !~ /^[0-9a-f]+$/) fatal("missing compiler digest")
     required_count = split(required, required_ops, ",")
     read_table()

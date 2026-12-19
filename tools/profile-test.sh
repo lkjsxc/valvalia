@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 profile_test=$(mktemp -d target/profile-test.XXXXXX)
 profile_key_directory=
 trap 'chmod u+w "$profile_test/publish-stage/blocked" 2>/dev/null || :; rm -rf "$profile_test"; if [ -n "$profile_key_directory" ]; then rm -rf "$profile_key_directory"; fi' EXIT HUP INT TERM
@@ -308,7 +308,7 @@ copy_without_dac_override() {
 }
 copy_no_publication() {
     test -z "$(find "$1" -maxdepth 1 -type f \( -name 'image-*' -o -name 'inputs-image-*' \) -print)"
-    test -z "$(find "$2" -name '.velvalia-*.tmp' -print)"
+    test -z "$(find "$2" -name '.valvalia-*.tmp' -print)"
 }
 mkdir "$profile_test/publish-same" "$profile_test/publish-same/store"
 printf 'old same output\n' > "$profile_test/publish-same/image"

@@ -1,6 +1,6 @@
 // expect: value 42
 // Cost regression for this library's merge implementation. The API leaves
-// exact key-call counts unspecified; this is an velvalia engine check.
+// exact key-call counts unspecified; this is an valvalia engine check.
 fn verify(count: usize, mode: usize) {
     let mut values: Vec<i64> = Vec::new();
     for index in 0..count {

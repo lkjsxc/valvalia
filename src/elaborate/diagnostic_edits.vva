@@ -215,7 +215,7 @@ impl Builder<'_, '_> {
         if problem.code != "E_TRAIT"
             || problem.message != "associated projection needs its declared implementation witness"
             || arguments.len() != 1usize || values.len() != 1usize
-            || self.compiler.names.library_function("iter", "__velvalia_into_iter", span).ok() != Some(target)
+            || self.compiler.names.library_function("iter", "__valvalia_into_iter", span).ok() != Some(target)
         {
             return problem;
         }

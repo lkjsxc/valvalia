@@ -50,7 +50,7 @@ kernel stack. None of these paths acquires a managed Linux stack.
 
 ## Reproduction
 
-`bash tools/resource-test.sh target/velvalia` checks the memory limits,
+`bash tools/resource-test.sh target/valvalia` checks the memory limits,
 [reviewed emitter sites](../tools/native-stack.sites), assembler refusals,
 direct and unit-linked ELF guards and local worker and file operations.
 The inventory records a SHA-256 digest for every module in the native and
@@ -69,7 +69,7 @@ sh tools/native-stack-pin.sh
 ```
 
 For the Linux boundary checks run
-`bash tools/native-stack-test.sh target/velvalia --debug` with a Python-enabled
+`bash tools/native-stack-test.sh target/valvalia --debug` with a Python-enabled
 GDB and permission to trace its own processes. The harness varies the idle
 space below a real call by relocating its return word. It exercises the
 emitted cold routines with controlled syscall outcomes and checks the

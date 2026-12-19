@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_IR_TEXT
 type "()" unit
 type "bool" bool

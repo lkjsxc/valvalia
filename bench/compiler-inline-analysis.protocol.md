@@ -39,10 +39,10 @@ d=$(mktemp -d target/inline.XXXXXX)
 out=$PWD/$d
 mkdir "$d/base"
 git archive "$base" src library | tar -xf - -C "$d/base"
-git show "${base}:seed/velvalia.gz" | gzip -dc > "$d/parent"
+git show "${base}:seed/valvalia.gz" | gzip -dc > "$d/parent"
 chmod +x "$d/parent"
 sh tools/bootstrap.sh
-cp target/velvalia "$d/candidate"
+cp target/valvalia "$d/candidate"
 (
   cd "$d/base"
   set -- src/main.vva --library-dir library --runtime-source library/runtime.vva \
@@ -203,7 +203,7 @@ before remembering the image in a private build of each producer.
 
 | Artifact | SHA-256 |
 | --- | --- |
-| Frozen original velvalia IR text | `7a496fca7e82621cb07c4c52625d29e81f1f4c1b8a5a0e8539d24a1cea690e47` |
+| Frozen original valvalia IR text | `7a496fca7e82621cb07c4c52625d29e81f1f4c1b8a5a0e8539d24a1cea690e47` |
 | Unprofiled selected program from `ir_binary::write` | `b33935b2e0455e934a11ffb587767ba9f1f7ec42703137678e3ca6ab4d067a31` |
 | Frozen native compiler from either producer | `577394606fc9cbf2766b54e943fb42c6838f6f58654cb77d6c55da4776d57fef` |
 | Candidate built from its own source | `323e3759b61909c6d38ad68da7c344bc63827ef251eb7c725ef785b2b261bc9a` |

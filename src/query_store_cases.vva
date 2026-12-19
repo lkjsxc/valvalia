@@ -160,8 +160,8 @@ pub fn execute(world: &mut World) -> Result<(), String> {
     let question = sha256::hex_digest(b"fixed query");
     let legacy = reuse::seal(&from_hex(producer), &secret, "semantic-cursor", &question, b"v1 state");
     assert!(query.open_query_cursor(&question, &legacy).is_none());
-    let protocol = sha256::digest(b"velvalia-semantic-cursor-2");
-    let mut framed = b"velvalia-semantic-cursor-question-2"[..].to_vec();
+    let protocol = sha256::digest(b"valvalia-semantic-cursor-2");
+    let mut framed = b"valvalia-semantic-cursor-question-2"[..].to_vec();
     store::push_bytes(&mut framed, &from_hex(producer));
     store::push_bytes(&mut framed, question.as_bytes());
     let old_key = sha256::hex_digest(&framed);

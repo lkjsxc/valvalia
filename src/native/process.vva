@@ -210,7 +210,7 @@ fn files(a: &mut Assembler, p: Platform) {
     a.immediate(A, (-22i64) as u64);
     a.ret();
     a.bind(name);
-    a.raw(b"velvalia\0");
+    a.raw(b"valvalia\0");
     a.bind(self_path);
     a.raw(b"/proc/self/exe\0");
 }

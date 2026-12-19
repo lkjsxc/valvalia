@@ -2,7 +2,7 @@
 # Sequential fixed-byte SHA attribution; native, optional Rust witness, and profile.
 set -euo pipefail
 task_root=$(cd "$(dirname "$0")/.." && pwd)
-compiler="$task_root/target/velvalia"
+compiler="$task_root/target/valvalia"
 input=
 previous=
 repeats=20

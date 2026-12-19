@@ -1,5 +1,5 @@
 fn greet() {
-    println!("Hello from velvalia.");
+    println!("Hello from valvalia.");
 }
 
 pub fn main(world: World) {

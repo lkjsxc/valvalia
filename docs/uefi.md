@@ -2,8 +2,8 @@
 
 ## Scalar route
 
-`velvalia check --target x86_64-uefi SOURCE` checks the ordinary program and
-admits the selected scalar entry. `velvalia build` with the same target writes
+`valvalia check --target x86_64-uefi SOURCE` checks the ordinary program and
+admits the selected scalar entry. `valvalia build` with the same target writes
 a PE32+ EFI application. Both commands accept source or checked IR and select
 `main`, then `probe`, unless given `--entry NAME`. The default image path adds
 `.efi` to the input path.
@@ -30,7 +30,7 @@ Build with `--stats` to count the platform text and checked text separately.
 Their sum excludes PE headers, relocations, section padding and zero fill.
 
 Run the source, IR and firmware checks with
-`sh tools/uefi-s1-test.sh target/velvalia`. The test defaults to TCG
+`sh tools/uefi-s1-test.sh target/valvalia`. The test defaults to TCG
 `pc-q35-8.2` and OVMF 4 MiB firmware. Set `QEMU_SYSTEM_X86_64`, `OVMF_CODE`
 and `OVMF_VARS` to select the installed tools and firmware. QEMU modifies a
 private copy of the variables image for each boot.
@@ -38,7 +38,7 @@ private copy of the variables image for each boot.
 ## Sealed machine route
 
 The machine entry has signature `fn(BootServices) -> u8`. Build the specimen
-with `velvalia build platform/uefi/main.vva --target x86_64-uefi --grant
+with `valvalia build platform/uefi/main.vva --target x86_64-uefi --grant
 serial/com1 --grant timer -o machine.efi`. `check` accepts the same target and
 grants, and identifies a missing grant at its reachable sealed leaf. The
 machine route admits stack-backed aggregates and views as well as scalar
@@ -64,9 +64,9 @@ leaf. An independent QEMU debug channel records the stale-key refusal, serial
 read readiness, timer arming and delivery. COM1 carries only the specimen's
 serial trace. Values returned by the checked entry still use debug exit.
 
-Run `python3 tools/uefi-m0-test.py target/velvalia` with the firmware variables
+Run `python3 tools/uefi-m0-test.py target/valvalia` with the firmware variables
 above to compare QEMU against the deterministic interpreter model. For manual
-interpreter execution use `velvalia run platform/uefi/main.vva --target
+interpreter execution use `valvalia run platform/uefi/main.vva --target
 x86_64-uefi --grant serial/com1 --grant timer --engine interpreter -- 65`.
 The model reports serial bytes, timer vector, retries and the entry result or
 idle state. Pass `--entry masked` to keep the timer masked. The QEMU masked
@@ -79,10 +79,10 @@ The checked specimen is [kernel.vva](../platform/uefi/kernel.vva). Build a
 read-only child image from source and then embed it in the EFI image:
 
 ```sh
-velvalia build tests/uefi/user/success.vva --target velvalia-user -o child.vvauser
-velvalia build platform/uefi/kernel.vva --target x86_64-uefi \
+valvalia build tests/uefi/user/success.vva --target valvalia-user -o child.vvauser
+valvalia build platform/uefi/kernel.vva --target x86_64-uefi \
   --grant serial/com1 --grant timer --user-image child.vvauser -o kernel.efi
-velvalia run platform/uefi/kernel.vva --target x86_64-uefi \
+valvalia run platform/uefi/kernel.vva --target x86_64-uefi \
   --grant serial/com1 --grant timer --user-image child.vvauser --engine interpreter
 ```
 
@@ -123,17 +123,17 @@ kernel writes child fault and trap codes plus numeric source file and line to
 COM1. The v1 model treats ordinary child completion as occurring before the
 scripted positive deadline and models the explicit timer-expiry probe. The parity
 fixture pins q35 TCG, the OVMF route, the memory size and the child/deadline cases.
-The target reserves the four `velvalia-user … probe` trap messages used by
+The target reserves the four `valvalia-user … probe` trap messages used by
 the fixtures to test hardware fault and timer delivery. Other trap messages
 use the ordinary located child trap event.
 
-Run `python3 tools/uefi-m1-test.py target/velvalia` with the S1 firmware
+Run `python3 tools/uefi-m1-test.py target/valvalia` with the S1 firmware
 environment to exercise both engines, wrong-target refusal, checked-IR replay,
 page reuse and hardware faults on write-to-executable and execute-from-writable
 pages. To include the platform sources and user fixtures in the
 lexical census, run:
 
 ```sh
-tools/real-programs/census.sh --velvalia --source-root platform/uefi \
+tools/real-programs/census.sh --valvalia --source-root platform/uefi \
   --test-root tests/uefi .
 ```

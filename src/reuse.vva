@@ -76,7 +76,7 @@ impl Keys {
         let shape = check_graph(program);
         let encoded = ir_binary::write(&shape);
         let mut hash = sha256::Sha256::new();
-        hash.update(b"velvalia-reuse-graph-1\0");
+        hash.update(b"valvalia-reuse-graph-1\0");
         hash.update(&encoded);
         // Preserve the explicit return-contract domain in graph identities.
         hash.update(b"\0return-contract-tags\0");
@@ -91,13 +91,13 @@ impl Keys {
         }
         let graph = hash.finish();
         let mut complete = sha256::Sha256::new();
-        complete.update(b"velvalia-reuse-program-1\0");
+        complete.update(b"valvalia-reuse-program-1\0");
         complete.update(&graph);
         let mut functions = Vec::new();
         for function in &program.functions {
             let text = ir_binary::write_function(function);
             let mut hash = sha256::Sha256::new();
-            hash.update(b"velvalia-reuse-function-1\0");
+            hash.update(b"valvalia-reuse-function-1\0");
             hash.update(&graph);
             hash.update(&text);
             let digest = hash.finish();
@@ -186,7 +186,7 @@ pub fn hmac(secret: &[u8], bytes: &[u8]) -> [u8; 32] {
 
 fn root_tag(producer: &[u8], secret: &[u8], namespace: &str, key: &str, length: usize, digest: &[u8]) -> [u8; 32] {
     let mut mac = Hmac::new(secret);
-    mac.field(b"velvalia-authenticated-store-root-2");
+    mac.field(b"valvalia-authenticated-store-root-2");
     mac.field(producer);
     mac.field(b"linux-x86_64");
     mac.field(namespace.as_bytes());
@@ -201,7 +201,7 @@ fn equal_digest(expected: &[u8], supplied: &[u8]) -> bool {
     for index in 0usize..32usize { different |= expected[index] ^ supplied[index]; }
     different == 0u8
 }
-fn magic() -> &'static [u8] { b"velvalia-store-v2\n" }
+fn magic() -> &'static [u8] { b"valvalia-store-v2\n" }
 
 /// Fixed framing, length, payload digest and root MAC. There is no trailing tag.
 pub fn header_size() -> usize { magic().len() + 8usize + 64usize }

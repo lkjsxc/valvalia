@@ -21,10 +21,10 @@ or reversed pairs and independently proved early returns use the same rule.
 ## Reproduction
 
 ```sh
-VELVALIA_GATE_JOBS=4 sh tools/bootstrap.sh
-bash tools/transport-test.sh target/velvalia
-VELVALIA_GATE_JOBS=4 bash tools/disjoint-loans-test.sh target/velvalia
-VELVALIA_CENSUS_COMPILER=target/velvalia bash tests/gap-census/reproduce.sh
+VALVALIA_GATE_JOBS=4 sh tools/bootstrap.sh
+bash tools/transport-test.sh target/valvalia
+VALVALIA_GATE_JOBS=4 bash tools/disjoint-loans-test.sh target/valvalia
+VALVALIA_CENSUS_COMPILER=target/valvalia bash tests/gap-census/reproduce.sh
 ```
 
 `transport-test.sh` is part of the hosted native gate. It first verifies every
@@ -32,8 +32,8 @@ static refusal without executing any refused fixture, then exercises check,
 build, native run and independent-interpreter run, then checks both engines with
 inline limit 64 in both debug modes. It also builds a fixture
 against the real checker and runs authenticated source-unit changes.
-`VELVALIA_TRANSPORT_OUT` selects the retained log directory;
-`VELVALIA_TRANSPORT_TIMEOUT` selects the public-route watchdog in seconds.
+`VALVALIA_TRANSPORT_OUT` selects the retained log directory;
+`VALVALIA_TRANSPORT_TIMEOUT` selects the public-route watchdog in seconds.
 
 | Obligation | Deciding control |
 | --- | --- |

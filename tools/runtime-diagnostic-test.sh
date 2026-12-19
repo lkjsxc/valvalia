@@ -3,7 +3,7 @@
 # are created/stopped; the production documentation origin is never involved.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(readlink -f "${1:-target/velvalia}")
+compiler=$(readlink -f "${1:-target/valvalia}")
 work=$(mktemp -d "$PWD/target/runtime-diagnostics.XXXXXX")
 unit_prefix="compiler-diagnostics-$$"
 units=()
@@ -75,9 +75,9 @@ pub fn main(mut incoming: Listener, mut output: Stdout) {
 }
 SOURCE
 "$compiler" build "$work/directory.vva" --grant "_root=$work/missing" --grant _errors --no-store -o "$work/directory"
-"$compiler" build "$work/directory.vva" --grant "_root=env:VELVALIA_DIAGNOSTIC_ABSENT_$$" --grant _errors --no-store -o "$work/environment"
+"$compiler" build "$work/directory.vva" --grant "_root=env:VALVALIA_DIAGNOSTIC_ABSENT_$$" --grant _errors --no-store -o "$work/environment"
 "$compiler" build "$work/read-directory.vva" --grant "_root=$work/missing" --grant _errors --no-store -o "$work/read-directory"
-"$compiler" build "$work/read-directory.vva" --grant "_root=env:VELVALIA_DIAGNOSTIC_ABSENT_$" --grant _errors --no-store -o "$work/read-environment"
+"$compiler" build "$work/read-directory.vva" --grant "_root=env:VALVALIA_DIAGNOSTIC_ABSENT_$" --grant _errors --no-store -o "$work/read-environment"
 "$compiler" build "$work/foreign-acquire.vva" --grant "_tool=$work/missing-image" --grant _errors --no-store -o "$work/foreign-missing"
 "$compiler" build "$work/foreign-acquire.vva" --grant "_tool=$work/invalid-image" --grant _errors --no-store -o "$work/foreign-invalid"
 "$compiler" build "$work/null-device.vva" --grant _sink --grant _errors --no-store -o "$work/null-device"
@@ -107,10 +107,10 @@ for route in artifact native interpreter; do
         readiness=("$work/readiness"); stop=("$work/stop"); output=("$work/stdout"); errors=("$work/stderr")
     else
         directory=("$compiler" run "$work/directory.vva" --engine "$route" --grant "_root=$work/missing" --grant _errors --no-store)
-        environment=("$compiler" run "$work/directory.vva" --engine "$route" --grant "_root=env:VELVALIA_DIAGNOSTIC_ABSENT_$$" --grant _errors --no-store)
+        environment=("$compiler" run "$work/directory.vva" --engine "$route" --grant "_root=env:VALVALIA_DIAGNOSTIC_ABSENT_$$" --grant _errors --no-store)
         listener=("$compiler" run "$work/listener.vva" --engine "$route" --grant "_incoming=127.0.0.1:$port" --grant _errors --no-store)
         read_directory=("$compiler" run "$work/read-directory.vva" --engine "$route" --grant "_root=$work/missing" --grant _errors --no-store)
-        read_environment=("$compiler" run "$work/read-directory.vva" --engine "$route" --grant "_root=env:VELVALIA_DIAGNOSTIC_ABSENT_$" --grant _errors --no-store)
+        read_environment=("$compiler" run "$work/read-directory.vva" --engine "$route" --grant "_root=env:VALVALIA_DIAGNOSTIC_ABSENT_$" --grant _errors --no-store)
         foreign_missing=("$compiler" run "$work/foreign-acquire.vva" --engine "$route" --grant "_tool=$work/missing-image" --grant _errors --no-store)
         foreign_invalid=("$compiler" run "$work/foreign-acquire.vva" --engine "$route" --grant "_tool=$work/invalid-image" --grant _errors --no-store)
         null_device=("$compiler" run "$work/null-device.vva" --engine "$route" --grant _sink --grant _errors --no-store)
@@ -120,9 +120,9 @@ for route in artifact native interpreter; do
         errors=("$compiler" run "$work/stderr.vva" --engine "$route" --grant errors --grant _output --no-store)
     fi
     run_unit "directory-$route" "$work/directory.vva:1: R0007 Directory $work/missing openat: ENOENT (2)" -- "${directory[@]}"
-    run_unit "environment-$route" "$work/directory.vva:1: R0007 Directory env:VELVALIA_DIAGNOSTIC_ABSENT_$$ lookup: ENOENT (2)" -- "${environment[@]}"
+    run_unit "environment-$route" "$work/directory.vva:1: R0007 Directory env:VALVALIA_DIAGNOSTIC_ABSENT_$$ lookup: ENOENT (2)" -- "${environment[@]}"
     run_unit "read-directory-$route" "$work/read-directory.vva:1: R0007 ReadDirectory $work/missing openat: ENOENT (2)" -- "${read_directory[@]}"
-    run_unit "read-environment-$route" "$work/read-directory.vva:1: R0007 ReadDirectory env:VELVALIA_DIAGNOSTIC_ABSENT_$ lookup: ENOENT (2)" -- "${read_environment[@]}"
+    run_unit "read-environment-$route" "$work/read-directory.vva:1: R0007 ReadDirectory env:VALVALIA_DIAGNOSTIC_ABSENT_$ lookup: ENOENT (2)" -- "${read_environment[@]}"
     run_unit "foreign-missing-$route" "$work/foreign-acquire.vva:1: R0007 ForeignCommand $work/missing-image openat: ENOENT (2)" -- "${foreign_missing[@]}"
     run_unit "foreign-invalid-$route" "$work/foreign-acquire.vva:1: R0007 ForeignCommand $work/invalid-image validate-image: ENOEXEC (8)" -- "${foreign_invalid[@]}"
     run_unit "null-invalid-$route" "$work/null-device.vva:1: R0007 NullDevice /dev/null validate-device: ENODEV (19)" \

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -le 1 ]] || { printf 'usage: %s [compiler]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library=$PWD/library
 mkdir -p target
 work=$(mktemp -d "$PWD/target/macro-pattern-recovery.XXXXXX")
@@ -15,7 +15,7 @@ cleanup() {
             [[ ! -s $work/$log ]] || tail -n 50 "$work/$log" >&2
         done
     fi
-    if [[ ${VELVALIA_MACRO_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
+    if [[ ${VALVALIA_MACRO_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"
 }
@@ -46,7 +46,7 @@ for mode in off on; do
                 --engine "$engine" --no-store > "$work/output" 2> "$work/error" || status=$?
             [[ $status == 1 && ! -s $work/output ]] || fail "$specimen/$mode/$engine executed refused source"
             grep -Fq 'E_UNSUPPORTED_MACRO unsupported macro: missing!' "$work/error" || fail 'execution lost primary refusal'
-            if grep -q '^VELVALIA_ITEMS ' "$work/error"; then fail 'partial item facts leaked into execution admission'; fi
+            if grep -q '^VALVALIA_ITEMS ' "$work/error"; then fail 'partial item facts leaked into execution admission'; fi
             refusals=$((refusals + 1))
         done
         for command in build ir; do
@@ -58,7 +58,7 @@ for mode in off on; do
             [[ $status == 1 && ! -s $work/output ]] || fail "$specimen/$mode/$command admitted refused source"
             grep -Fq 'E_UNSUPPORTED_MACRO unsupported macro: missing!' "$work/error" || fail 'publication lost primary refusal'
             cmp "$work/destination-before" "$work/destination" || fail "$command replaced destination after refusal"
-            if grep -q '^VELVALIA_ITEMS ' "$work/error"; then fail 'partial item facts leaked into publication admission'; fi
+            if grep -q '^VALVALIA_ITEMS ' "$work/error"; then fail 'partial item facts leaked into publication admission'; fi
             refusals=$((refusals + 1))
         done
     done

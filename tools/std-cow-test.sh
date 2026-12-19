@@ -24,7 +24,7 @@ cleanup() {
     if ((status)); then
         [[ ! -s $work/error ]] || tail -n 30 "$work/error" >&2
     fi
-    if [[ ${VELVALIA_STD_COW_KEEP:-0} == 1 ]]; then
+    if [[ ${VALVALIA_STD_COW_KEEP:-0} == 1 ]]; then
         printf 'retained_fixture=%s\n' "$work" >&2
     else
         rm -rf -- "$work"

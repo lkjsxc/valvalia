@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Reproduce the llama example's parity and speed claims against upstream llama2.c.
 # Usage: tools/llama-reproduce.sh WORK_DIRECTORY [--interpreter]
-# Needs git, curl, cc, sha256sum and a built target/velvalia. The work directory
+# Needs git, curl, cc, sha256sum and a built target/valvalia. The work directory
 # receives the downloads, builds and report.txt; nothing is written to the repository.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 (( $# >= 1 )) || { echo 'usage: tools/llama-reproduce.sh WORK_DIRECTORY [--interpreter]' >&2; exit 2; }
 repo=$PWD
-compiler=$repo/target/velvalia
+compiler=$repo/target/valvalia
 mkdir -p "$1"
 work=$(realpath "$1")
 interpreter=${2:-}
@@ -36,7 +36,7 @@ printf '%s  %s\n' 50a52ef822ee9e83de5ce9d0be0a025a773d019437f58b5ff9dcafb063ece3
     | sha256sum --quiet -c - || fail 'digest of tokenizer.bin'
 say "input tokenizer.bin 50a52ef822ee9e83de5ce9d0be0a025a773d019437f58b5ff9dcafb063ece361 llama2.c@$upstream"
 
-say "velvalia $(git rev-parse HEAD) compiler sha256 $(sha256sum "$compiler" | cut -d' ' -f1)"
+say "valvalia $(git rev-parse HEAD) compiler sha256 $(sha256sum "$compiler" | cut -d' ' -f1)"
 say "machine $(lscpu | sed -n 's/^Model name: *//p'), $(nproc) CPUs, Linux $(uname -r)"
 say "cc $(cc --version | head -1)"
 say "load average before benchmark: $(cut -d" " -f1-3 /proc/loadavg)"
@@ -51,9 +51,9 @@ parity() {
     "$work/run-O3" "$models/$model" -z "$models/$tokenizer" -t 0 -n "$steps" -i "$prompt" \
         > "$work/$model.$steps.reference" 2> /dev/null
     LLAMA_MODELS=$models "$work/llama" "$model" "$tokenizer" "$steps" "$prompt" \
-        > "$work/$model.$steps.velvalia" 2> /dev/null
-    cmp "$work/$model.$steps.reference" "$work/$model.$steps.velvalia" || fail "$model output differs"
-    say "parity native $model steps=$steps identical $(sha256sum < "$work/$model.$steps.velvalia" | cut -d' ' -f1)"
+        > "$work/$model.$steps.valvalia" 2> /dev/null
+    cmp "$work/$model.$steps.reference" "$work/$model.$steps.valvalia" || fail "$model output differs"
+    say "parity native $model steps=$steps identical $(sha256sum < "$work/$model.$steps.valvalia" | cut -d' ' -f1)"
 }
 parity stories260K.bin tok512.bin 128
 parity stories15M.bin tokenizer.bin 128
@@ -78,16 +78,16 @@ for round in 1 2 3 4 5; do
     done
     start=$(date +%s%N)
     timing=$(LLAMA_MODELS=$models "$work/llama" stories15M.bin tokenizer.bin $steps "$prompt" 2>&1 >/dev/null)
-    walls[velvalia]+="$(( ($(date +%s%N) - start) / 1000000 )) "
+    walls[valvalia]+="$(( ($(date +%s%N) - start) / 1000000 )) "
     tokens=$(sed -n 's/^decode_tokens \([0-9]*\) .*/\1/p' <<< "$timing")
     micros=$(sed -n 's/.* decode_us \([0-9]*\)$/\1/p' <<< "$timing")
-    rates[velvalia]+="$(awk -v t="$tokens" -v u="$micros" 'BEGIN { printf "%.3f", t / u * 1000000 }') "
-    loads[velvalia]+="$(sed -n 's/^load_ms //p' <<< "$timing") "
+    rates[valvalia]+="$(awk -v t="$tokens" -v u="$micros" 'BEGIN { printf "%.3f", t / u * 1000000 }') "
+    loads[valvalia]+="$(sed -n 's/^load_ms //p' <<< "$timing") "
 done
 median() { tr ' ' '\n' | sed '/^$/d' | sort -g | sed -n 3p; }
 say "benchmark stories15M.bin steps=$steps median of 5 decode tok/s (all five in brackets)"
-for binary in run-O2 run-O3 run-O3-native velvalia; do
+for binary in run-O2 run-O3 run-O3-native valvalia; do
     say "  $binary $(median <<< "${rates[$binary]}") [${rates[$binary]% }] wall_ms median $(median <<< "${walls[$binary]}")"
 done
-say "  velvalia load_ms median $(median <<< "${loads[velvalia]}") [${loads[velvalia]% }]"
+say "  valvalia load_ms median $(median <<< "${loads[valvalia]}") [${loads[valvalia]% }]"
 say 'complete'

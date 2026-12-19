@@ -16,12 +16,12 @@ cleanup() {
             tail -12 "$log" >&2
         done
     fi
-    if [[ -n ${VELVALIA_CACHE_IO_EVIDENCE:-} ]]; then
-        mkdir -p "$VELVALIA_CACHE_IO_EVIDENCE"
+    if [[ -n ${VALVALIA_CACHE_IO_EVIDENCE:-} ]]; then
+        mkdir -p "$VALVALIA_CACHE_IO_EVIDENCE"
         while IFS= read -r -d '' record; do
             case $(basename "$record") in key|image|expected|body-image|index-image) continue ;; esac
             if [[ ! -s $record ]] || LC_ALL=C grep -Iq '' "$record"; then
-                cp "$record" "$VELVALIA_CACHE_IO_EVIDENCE/"
+                cp "$record" "$VALVALIA_CACHE_IO_EVIDENCE/"
             fi
         done < <(find "$fixture" -maxdepth 1 -type f -print0)
     fi
@@ -97,7 +97,7 @@ perl -MJSON::PP - "$fixture" <<'PERL'
 use strict;
 use warnings;
 my ($fixture) = @ARGV;
-my $header = length("velvalia-store-v2\n") + 8 + 64;
+my $header = length("valvalia-store-v2\n") + 8 + 64;
 my $container_nodes = 0;
 my %allowed = map { $_ => 1 } qw(front parse native image inputs-image index inputs-index test inputs-test metadata other);
 sub read_rows {
@@ -105,8 +105,8 @@ sub read_rows {
     open my $in, '<', "$fixture/$phase.stderr" or die $!;
     my (%rows, $stats, $summary);
     while (<$in>) {
-        if (s/^VELVALIA_STATS //) { die "duplicate stats\n" if $stats; $stats = decode_json($_); }
-        elsif (s/^VELVALIA_STORE_IO //) {
+        if (s/^VALVALIA_STATS //) { die "duplicate stats\n" if $stats; $stats = decode_json($_); }
+        elsif (s/^VALVALIA_STORE_IO //) {
             my $row = decode_json($_);
             my $category = $row->{category};
             if ($category eq 'summary') {

@@ -34,10 +34,10 @@ The frozen computation is unchanged:
 | library tree | e442fb3920db7eda2377f92fde0d92761f0562be |
 | library/runtime.vva SHA-256 | eeeb173d23c597d7b666aca949a32ba171fa5407be4173ad4626abe1ad295d14 |
 | src/optimizer.vva SHA-256 | 961d59858c83afd8c5e8e2f9ec00d0f3a90cc91953ba8903528589f41a9da705 |
-| seed/velvalia.gz, 3,145,429 bytes | 85b4e70de34dfa759aaf3cfb7e1009ba6b49b57499e01e4a3d49ae9182a6193c |
+| seed/valvalia.gz, 3,145,429 bytes | 85b4e70de34dfa759aaf3cfb7e1009ba6b49b57499e01e4a3d49ae9182a6193c |
 | Decompressed expected image, 16,228,028 bytes | 8ca3225bebb5738376479d7556cd6d88b666805391fd2477331523ee6c666132 |
 
-All 172 paths selected by Git archive of src, library and seed/velvalia.gz
+All 172 paths selected by Git archive of src, library and seed/valvalia.gz
 exist in the repository's frozen tree. Preparation must archive exactly this
 set, record and check its path/content inventory, and decompress the expected
 seed only as data. Both physical source-library and runtime selectors point
@@ -61,7 +61,7 @@ expects VVAPROF3 and must not be applied to VVAPROF4 or quietly modified.
 ## Required prelaunch release, presently unfilled
 
 The release must bind the exact future gated current producer, not a moving
-target/velvalia, the old 34491766 producer, or an ungated candidate. Record:
+target/valvalia, the old 34491766 producer, or an ungated candidate. Record:
 
 - producer path, byte size and SHA-256; producer source commit and src/library/
   runtime identities; its seed and bootstrap recipe identity;

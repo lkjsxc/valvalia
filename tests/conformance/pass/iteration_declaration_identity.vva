@@ -5,11 +5,11 @@ enum Option {
 }
 struct Iterator;
 mod std {
-    pub fn __velvalia_next() -> i64 {
+    pub fn __valvalia_next() -> i64 {
         0
     }
 }
-fn __velvalia_into_iter() -> i64 {
+fn __valvalia_into_iter() -> i64 {
     0
 }
 pub fn probe() -> i64 {

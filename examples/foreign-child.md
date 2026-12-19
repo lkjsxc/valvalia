@@ -19,7 +19,7 @@ The consumer's reviewed grants are:
 
 ```text
 tool=/usr/bin/git                    ForeignCommand
-root=env:VELVALIA_FOREIGN_ROOT       ReadDirectory
+root=env:VALVALIA_FOREIGN_ROOT       ReadDirectory
 sink                                NullDevice
 output                              Stdout
 errors                              Stderr
@@ -33,7 +33,7 @@ rebases its ELF interpreter path and seals the resulting memfd against write,
 growth, shrink and further seal changes. A FIFO or device cannot be data-opened
 as an image. The pathname can subsequently change without changing the admitted
 snapshot. This is an immutable foreign ELF snapshot, not an authenticated
-velvalia image or a checked authority manifest.
+valvalia image or a checked authority manifest.
 
 `NullDevice` has no value argument. It pins `/dev/null`, verifies a character
 device with major 1, minor 3, then reopens that same inode for read/write.
@@ -246,7 +246,7 @@ Those are different, broader authorities, each of which must appear in a report.
 Landlock port rules alone cannot honestly promise a particular remote hostname.
 A future profile must name writable roots, secret inputs, network scope and child lifetime.
 Until those policies are implemented and proved, those tools remain host compositions.
-Authenticated velvalia children separately await compiler image identity, a comparable entry-authority manifest and descriptor-only startup.
+Authenticated valvalia children separately await compiler image identity, a comparable entry-authority manifest and descriptor-only startup.
 This foreign ELF profile supplies none of those proofs, and does not start cxloop.
 
 ## Long-lived foreign code

@@ -2,7 +2,7 @@
 # Lookup/disposal must not hold the store writer lock while a closed child runs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 runner=${2:-target/gate/closed/runner}
 test_directory=$(mktemp -d target/gate-reuse-lock.XXXXXX)
 runner_pid=
@@ -79,7 +79,7 @@ use warnings;
 sub bytes { open my $in, '<:raw', $_[0] or die $!; local $/; return <$in> // ''; }
 sub frame { return pack('Q<', length($_[0])) . $_[0]; }
 my ($runner, $image, $authority, $script) = @ARGV;
-my $identity = "velvalia-closed-gate-3\0";
+my $identity = "valvalia-closed-gate-3\0";
 $identity .= frame(bytes($image)) . frame(bytes($authority)) . frame(bytes($script));
 $identity .= pack('Q<', 1) . frame('main');
 $identity .= frame('argv=[];stdin=[];status=0;stdout=[];stderr=[];result=[]');

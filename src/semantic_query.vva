@@ -67,7 +67,7 @@ fn start(options: &Options) -> Vec<Work> {
     state
 }
 fn identity(snapshot: &str, options: &Options) -> String {
-    let mut bytes = b"velvalia-semantic-query-3"[..].to_vec();
+    let mut bytes = b"valvalia-semantic-query-3"[..].to_vec();
     store::push_bytes(&mut bytes, snapshot.as_bytes());
     store::push_bytes(&mut bytes, options.kind.as_bytes()); store::push_bytes(&mut bytes, options.identity.as_bytes());
     store::push_word(&mut bytes, options.depth);
@@ -120,7 +120,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 pub fn run<Q: store::QueryAccess>(store: &mut Q, selector: &str, options: &Options) -> Result<String, String> {
     if !matches!(options.kind.as_str(), "outline" | "file-outline" | "neighborhood" | "item" | "text" | "slice" | "signature" | "meta" | "references" |
         "uses" | "callers" | "callees" | "impls" | "instances" | "type" | "layout" | "authority" | "contracts" | "dependents") {
-        return Err("E_QUERY_KIND expected neighborhood|outline|file-outline|signature|meta|text|item|slice|references|uses|callers|callees|impls|instances|type|layout|authority|contracts|dependents; see velvalia query --help".to_string());
+        return Err("E_QUERY_KIND expected neighborhood|outline|file-outline|signature|meta|text|item|slice|references|uses|callers|callees|impls|instances|type|layout|authority|contracts|dependents; see valvalia query --help".to_string());
     }
     if options.limit == 0usize || options.bytes == 0usize || options.depth == 0usize {
         return Err("E_QUERY_BOUND --limit, --bytes and --depth must be positive".to_string());
@@ -206,7 +206,7 @@ pub fn run<Q: store::QueryAccess>(store: &mut Q, selector: &str, options: &Optio
             Some(page) => page,
             None => {
                 if current.kind == "@file-neighborhood" {
-                    return Err(format!("E_QUERY_ID no authenticated file neighborhood for {} in this snapshot; build with --index; see velvalia query --help", semantic::quote(&current.identity)));
+                    return Err(format!("E_QUERY_ID no authenticated file neighborhood for {} in this snapshot; build with --index; see valvalia query --help", semantic::quote(&current.identity)));
                 }
                 if hidden { continue; }
                 if current.kind == "file-outline" {

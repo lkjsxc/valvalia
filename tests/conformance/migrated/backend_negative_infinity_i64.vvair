@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value -9223372036854775808
 type "()" unit
 type "bool" bool

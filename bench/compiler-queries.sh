@@ -29,7 +29,7 @@ my $stats = read_text("$directory/stats");
 my ($file, $start, $end) = $meta =~ /fact=item\t[^\n]*? file=("(?:\\.|[^"])*") start=(\d+) end=(\d+)/;
 die "missing source item $identity\n" unless defined($end);
 $file = decode_json($file);
-my ($json) = $stats =~ /VELVALIA_STATS (\{[^\n]*\})/;
+my ($json) = $stats =~ /VALVALIA_STATS (\{[^\n]*\})/;
 my $timing = decode_json($json);
 my ($cursor, $facts) = $answer =~ /fact=continuation\tcursor=([^ ]+) facts=(\d+)/;
 die "missing continuation $identity\n" unless defined($facts);

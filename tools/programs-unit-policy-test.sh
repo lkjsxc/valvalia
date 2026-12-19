@@ -2,7 +2,7 @@
 # Concrete export graphs only: no package identity or future-template ceiling.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-${VELVALIA_BINARY:-target/velvalia}}
+compiler=${1:-${VALVALIA_BINARY:-target/valvalia}}
 [[ $# -le 1 ]] || { printf 'usage: %s [COMPILER]\n' "$0" >&2; exit 2; }
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler" ;; esac
 mkdir -p target

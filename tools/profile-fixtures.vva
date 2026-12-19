@@ -97,7 +97,7 @@ fn has_operation(ir: &str, opcode: &str, operand: &str) -> bool {
 fn stats(log: &str) -> Result<Value, String> {
     let mut record: Option<String> = None;
     for line in log.split('\n') {
-        if let Some(payload) = line.strip_prefix("VELVALIA_STATS ") {
+        if let Some(payload) = line.strip_prefix("VALVALIA_STATS ") {
             if payload.is_empty() { continue; }
             require(record.is_none(), "one stats record required")?;
             record = Some(payload.to_string());

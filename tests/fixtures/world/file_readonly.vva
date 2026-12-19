@@ -11,8 +11,8 @@ pub fn main(mut world: World) {
     assert_eq!(byte[0], b'a');
     assert_eq!(original.read(&mut byte).unwrap(), 1);
     assert_eq!(byte[0], b'b');
-    assert_eq!(readonly.__velvalia_write(b"changed"), -9);
-    let mut second = readonly.__velvalia_readonly().unwrap();
+    assert_eq!(readonly.__valvalia_write(b"changed"), -9);
+    let mut second = readonly.__valvalia_readonly().unwrap();
     assert_eq!(second.read(&mut byte).unwrap(), 1);
     assert_eq!(byte[0], b'a');
     drop(original);

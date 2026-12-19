@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -le 3 ]] || { printf 'usage: %s [compiler [rustc [baseline-compiler]]]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 baseline=${3:-}
 [[ -z $witness ]] || witness=$(command -v "$witness")
@@ -18,7 +18,7 @@ cleanup() {
             [[ ! -s $work/$log ]] || tail -n 30 "$work/$log" >&2
         done
     fi
-    if [[ ${VELVALIA_QUALIFIED_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
+    if [[ ${VALVALIA_QUALIFIED_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"
 }
@@ -87,7 +87,7 @@ for mode in off on; do
             "$compiler" run "$source" --entry probe --library-dir "$library" --debug-assertions "$mode" \
                 --no-store --engine "$engine" > "$work/output" 2> "$work/error" || status=$?
             [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode/$engine executed refused source"
-            ! grep -q '^VELVALIA_ITEMS ' "$work/error" || fail 'item diagnostics authorized execution'
+            ! grep -q '^VALVALIA_ITEMS ' "$work/error" || fail 'item diagnostics authorized execution'
             refusals=$((refusals + 1))
         done
         for command in build ir; do
@@ -110,7 +110,7 @@ for mode in off on; do
                 > "$work/output" 2> "$work/error" || status=$?
             [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode/$edit_mode edited refused source"
             cmp "$source" "$work/edit/main.vva" || fail 'refused edit changed source'
-            [[ ! -e $work/edit/.velvalia-edit.pending ]] || fail 'refused edit left a pending transaction'
+            [[ ! -e $work/edit/.valvalia-edit.pending ]] || fail 'refused edit left a pending transaction'
             refusals=$((refusals + 1))
         done
         if [[ -n $witness ]]; then

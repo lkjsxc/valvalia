@@ -2,7 +2,7 @@
 # Attack execution proofs separately from compiler verdict reuse.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 runner=${2:-target/gate/closed/runner}
 test_directory=$(mktemp -d target/gate-reuse.XXXXXX)
 trap 'rm -rf "$test_directory"' EXIT HUP INT TERM

@@ -1,5 +1,5 @@
 // Run with a compiler executable and an existing empty work directory.
-// This suite uses only velvalia capabilities and leaves that directory empty.
+// This suite uses only valvalia capabilities and leaves that directory empty.
 mod residual_witness;
 struct Outcome {
     status: i64,
@@ -375,7 +375,7 @@ fn exercise(
         report.require(outcome.status != 0 && contains(&outcome.errors, b"R0003"), format!("invalid arguments/{route}"));
         residual_trap(world, compiler, "invalid_argument", &outcome.errors)?;
         let outcome = execute(world, compiler, config, "status_marker", route, &empty, b"", "")?;
-        report.outcome(&format!("status marker/{route}"), &outcome, 101, b"", b"VELVALIA_RUST_TRAP R0005\n");
+        report.outcome(&format!("status marker/{route}"), &outcome, 101, b"", b"VALVALIA_RUST_TRAP R0005\n");
         let outcome = execute(world, compiler, config, "status", route, &empty, b"", "")?;
         report.outcome(&format!("status bytes/{route}"), &outcome, 23, &[0u8,255u8], &[255u8,0u8,128u8]);
         let root = data_directory(directory, config, &format!("system-{route}"))?;

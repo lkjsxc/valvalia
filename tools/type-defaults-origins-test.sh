@@ -2,7 +2,7 @@
 # Defaults remain authored or generated according to their exact source owner.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 shift $(( $# > 0 ? 1 : 0 ))
 witness=
 if (($#)); then
@@ -12,7 +12,7 @@ fi
 library="$PWD/library"
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/type-defaults-origins.XXXXXX")
-trap 'if [[ ${VELVALIA_TYPE_DEFAULTS_KEEP:-0} == 1 ]]; then printf "retained_fixture=%s\n" "$fixture" >&2; else rm -rf -- "$fixture"; fi' EXIT HUP INT TERM
+trap 'if [[ ${VALVALIA_TYPE_DEFAULTS_KEEP:-0} == 1 ]]; then printf "retained_fixture=%s\n" "$fixture" >&2; else rm -rf -- "$fixture"; fi' EXIT HUP INT TERM
 umask 077
 mkdir "$fixture/project" "$fixture/store"
 head -c 32 /dev/urandom > "$fixture/key"
@@ -20,7 +20,7 @@ fail() { printf 'type-defaults-origins: %s\n' "$*" >&2; exit 1; }
 common=(main.vva --source-dir "$fixture/project" --library-dir "$library" --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index -o "$fixture/image" > "$fixture/index" 2> "$fixture/error" || { cat "$fixture/error" >&2; fail build; }
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
     [[ ${#snapshot} == 64 ]] || fail 'missing snapshot'
 }
 query() { "$compiler" query "${common[@]}" --snapshot "$snapshot" --kind "$1" --id "$2" --limit 128 --bytes 65536; }
@@ -32,7 +32,7 @@ value() {
 edit() {
     "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/transaction" 2> "$fixture/error" || { cat "$fixture/error" >&2; fail edit; }
     grep -q 'mode=apply' "$fixture/transaction"
-    [[ ! -e $fixture/project/.velvalia-edit.pending ]]
+    [[ ! -e $fixture/project/.valvalia-edit.pending ]]
 }
 epoch() { sed -n 's/.*derived-epoch=\([0-9a-f]*\).*/\1/p' "$1" | head -n 1; }
 binding_type() {

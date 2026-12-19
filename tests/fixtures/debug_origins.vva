@@ -26,7 +26,7 @@ fn parsed() -> ast::Program {
 }
 fn defaulted() -> ast::Program {
     let root = "#[derive(Default)] struct Defaults<T = i64> { value:T }";
-    let standard = "pub mod default { pub trait Default { fn default() -> Self; } pub fn __velvalia_default<T: Default>() -> T { T::default() } }";
+    let standard = "pub mod default { pub trait Default { fn default() -> Self; } pub fn __valvalia_default<T: Default>() -> T { T::default() } }";
     let report = source::load_report("main.vva", Some("$std/lib.vva"), &mut |path:&str| -> Result<Option<Vec<u8>>,String> {
         Ok(match path { "main.vva"=>Some(root.as_bytes().to_vec()), "$std/lib.vva"=>Some(standard.as_bytes().to_vec()), _=>None })
     });

@@ -47,7 +47,7 @@ to have equal bytes or claim a new current-compiler fixed point.
 The order was fixed before launch as **0,64,64,0,0,64**, representing
 0/64, 64/0, 0/64 pairs. No runtime observation was repeated or discarded.
 Filesystem caches were not reset. The construction reads therefore precede
-the six execution observations for both policies. No velvalia store participates
+the six execution observations for both policies. No valvalia store participates
 in construction or these execution rows.
 
 | Producer / sample | Wall / user / kernel s | Peak RSS KiB | Load before → after, 1/5/15 min |
@@ -132,7 +132,7 @@ address-space requirements at arbitrary thresholds.
 The first outer launcher failed before the harness started because the new
 worktree lacked `target/` for its log redirection. It started no compiler and
 produced zero timed observations. Creating that directory allowed the sole
-campaign to start. [The exact setup failure](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-native-inline64-attempts.log)
+campaign to start. [The exact setup failure](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-native-inline64-attempts.log)
 is retained. No measured phase was retried, and no other threshold was selected
 after seeing the result.
 
@@ -151,7 +151,7 @@ All raw timing, parity, metadata and capture bytes are unchanged.
 
 ```sh
 bash bench/compiler_native_inline64.sh \
-  --compiler target/velvalia \
+  --compiler target/valvalia \
   --expect-compiler-sha SHA256_OF_THAT_EXECUTABLE \
   --emitter-revision COMMIT_FOR_THAT_EXECUTABLE \
   --results target/compiler-native-inline64.tsv \
@@ -167,9 +167,9 @@ a new separately identified campaign; it does not overwrite this observation.
 
 - [All nine timing rows](compiler-native-inline64.tsv).
 - [Six exact-output parity rows](compiler-native-inline64-parity.tsv).
-- [Protocol and input metadata](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-native-inline64.meta).
-- [Complete phase captures, arguments, stdout and stderr](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-native-inline64-raw.log).
-- [Setup-attempt and final outcome records](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-native-inline64-attempts.log).
+- [Protocol and input metadata](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-native-inline64.meta).
+- [Complete phase captures, arguments, stdout and stderr](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-native-inline64-raw.log).
+- [Setup-attempt and final outcome records](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-native-inline64-attempts.log).
 
 This measurement commit adds only the harness, report and measurement evidence.
 It makes no changes to the inliner, native emitter, source language, compiler

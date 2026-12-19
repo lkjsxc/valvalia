@@ -2,7 +2,7 @@
 # Type-outlives predicates keep scoped identities and checked edit obligations.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/type-outlives.XXXXXX")
 cleanup() {
@@ -13,7 +13,7 @@ cleanup() {
             [[ ! -f "$file" ]] || cat "$file" >&2
         done
     fi
-    if [[ ${VELVALIA_TYPE_OUTLIVES_KEEP:-0} != 1 ]]; then rm -rf "$fixture"; fi
+    if [[ ${VALVALIA_TYPE_OUTLIVES_KEEP:-0} != 1 ]]; then rm -rf "$fixture"; fi
     exit "$status"
 }
 trap cleanup EXIT
@@ -39,7 +39,7 @@ SOURCE
 common=(main.vva --source-dir "$fixture/source" --library-dir "$PWD/library" --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index --stats -o "$fixture/program" > "$fixture/$1.log" 2>&1
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
     [[ ${#snapshot} == 64 ]]
 }
 query() {
@@ -122,7 +122,7 @@ if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/reje
 fi
 grep -Eq 'E_EDIT_CHECK|E_BORROW' "$fixture/rejected-bound.log"
 cmp "$fixture/before-invalid" "$fixture/source/main.vva"
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 publish rollback
 [[ $snapshot == "$valid_snapshot" ]]
 grep -Eq '"build_reused":1' "$fixture/rollback.log"

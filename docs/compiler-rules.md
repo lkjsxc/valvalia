@@ -397,7 +397,7 @@ admission and execution, and retain refusal controls for diagnostic changes.
  schemas change.
 - Use value/output/diagnostic/trap expectations in case files. Run both engines in separate
  test processes and show details on failure.
-- Keep seeded generators, IR mutation and disagreement reduction in velvalia. Run a fixed
+- Keep seeded generators, IR mutation and disagreement reduction in valvalia. Run a fixed
  mutation slice at each gate, a long campaign after each milestone, and record count and
  throughput. Turn every finding into a permanent case.
 - Keep reference examples executable. Cover forms, meaning, lowering, refusal and rewrite in

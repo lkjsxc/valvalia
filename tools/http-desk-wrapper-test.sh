@@ -19,7 +19,7 @@ trap 'exit 143' TERM
 load_before=$(cat /proc/loadavg)
 started=$(date +%s%N)
 mkdir "$work/state"
-sed "s|^image=/home/coder/.local/libexec/velvalia/desk$|image=$work/image|" examples/desk-command > "$work/desk"
+sed "s|^image=/home/coder/.local/libexec/valvalia/desk$|image=$work/image|" examples/desk-command > "$work/desk"
 chmod 700 "$work/desk"
 cat > "$work/image" <<'IMAGE'
 #!/bin/sh

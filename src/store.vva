@@ -484,7 +484,7 @@ fn read_store_secret(world: &mut World, key: &str) -> Option<Vec<u8>> {
     Some(secret)
 }
 
-fn query_locator_producer() -> [u8; 32] { sha256::digest(b"velvalia-semantic-locator-3") }
+fn query_locator_producer() -> [u8; 32] { sha256::digest(b"valvalia-semantic-locator-3") }
 
 fn read_query_locator(directory: &mut Directory, secret: &[u8], capacity: usize,
     identity: &str) -> Option<(Vec<u8>, String, String)> {
@@ -501,19 +501,19 @@ fn read_query_locator(directory: &mut Directory, secret: &[u8], capacity: usize,
 }
 
 fn query_cursor_key(producer: &[u8], question: &str) -> String {
-    let mut bytes = b"velvalia-semantic-cursor-question-3"[..].to_vec();
+    let mut bytes = b"valvalia-semantic-cursor-question-3"[..].to_vec();
     push_bytes(&mut bytes, producer);
     push_bytes(&mut bytes, question.as_bytes());
     sha256::hex_digest(&bytes)
 }
 
 fn seal_query_cursor(producer: &[u8], secret: &[u8], question: &str, payload: &[u8]) -> Vec<u8> {
-    let protocol = sha256::digest(b"velvalia-semantic-cursor-3");
+    let protocol = sha256::digest(b"valvalia-semantic-cursor-3");
     reuse::seal(&protocol, secret, "semantic-cursor-3", &query_cursor_key(producer, question), payload)
 }
 
 fn authenticate_query_cursor(producer: &[u8], secret: &[u8], question: &str, bytes: &[u8]) -> Option<Vec<u8>> {
-    let protocol = sha256::digest(b"velvalia-semantic-cursor-3");
+    let protocol = sha256::digest(b"valvalia-semantic-cursor-3");
     reuse::authenticate(&protocol, secret, "semantic-cursor-3", &query_cursor_key(producer, question), bytes)
 }
 
@@ -851,9 +851,9 @@ impl Store {
         for (_, row) in &io.rows { if row.overflow { overflow = true; } }
         let overflow = if overflow { 1usize } else { 0usize };
         let pending = if self.write_state == 1u8 && self.dirty { 1usize } else { 0usize };
-        output.push_str(&format!("VELVALIA_STORE_IO {{\"category\":\"summary\",\"global_timing_failures\":{},\"global_counter_overflow\":{overflow},\"pending_checkpoint\":{pending},\"accounted_ns\":{}}}\n", io.clock_failures, io.accounted_ns));
+        output.push_str(&format!("VALVALIA_STORE_IO {{\"category\":\"summary\",\"global_timing_failures\":{},\"global_counter_overflow\":{overflow},\"pending_checkpoint\":{pending},\"accounted_ns\":{}}}\n", io.clock_failures, io.accounted_ns));
         for (category, row) in &io.rows {
-            output.push_str(&format!("VELVALIA_STORE_IO {{\"category\":\"{category}\""));
+            output.push_str(&format!("VALVALIA_STORE_IO {{\"category\":\"{category}\""));
             output.push_str(&format!(",\"read_attempts\":{}", row.read_attempts));
             output.push_str(&format!(",\"authenticated_reads\":{}", row.authenticated_reads));
             output.push_str(&format!(",\"authenticated_payload_bytes\":{}", row.authenticated_payload_bytes));
@@ -1245,7 +1245,7 @@ impl<'a> QueryContainerWriter<'a> {
         if self.file.seek(0i64, 2u8).ok() != Some(self.position) { return false; }
         let mut destination = name.as_bytes().to_vec();
         destination.push(0u8);
-        self.temporary.__velvalia_rename(b"entry\0", &mut self.store.directory, &destination) == 0i64
+        self.temporary.__valvalia_rename(b"entry\0", &mut self.store.directory, &destination) == 0i64
     }
     pub fn finish(mut self, source: &str, checked_ir: &str, selector: &str,
         facts: usize, root: &QueryExtent) -> Result<QueryManifest, String> {

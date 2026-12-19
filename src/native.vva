@@ -1,4 +1,4 @@
-//! Direct instruction selection from checked velvalia IR to native x86-64.
+//! Direct instruction selection from checked valvalia IR to native x86-64.
 use crate::diagnostic::{Diagnostic, Span};
 use crate::check::CheckedProgram;
 use crate::ir::{

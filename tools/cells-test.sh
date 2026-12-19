@@ -177,7 +177,7 @@ HOST
                         ;;
                     trap\ *)
                         # Same verdict class and the same conflict: Rust panics
-                        # where velvalia traps, after the same output.
+                        # where valvalia traps, after the same output.
                         [[ $compiled == 0 ]] || { cat "$work/error" >&2; exit 1; }
                         status=0
                         "$work/probe" > "$work/rust.out" 2> "$work/rust.err" || status=$?

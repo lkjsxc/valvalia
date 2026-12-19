@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -le 2 ]] || { printf 'usage: %s [compiler [baseline-compiler]]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 baseline=${2:-}
 [[ -z $baseline ]] || baseline=$(realpath "$baseline")
 mkdir -p target

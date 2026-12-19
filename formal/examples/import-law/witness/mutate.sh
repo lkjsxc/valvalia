@@ -71,4 +71,4 @@ replace_once "$transition" \
             super::selected_mutant(program, "witness-law-payload."))'
 replace_once "$transition" 'if !supported {' \
     'if !supported && !(f.name == "witness::index" && super::selected_mutant(program, "witness-law-shallow.")) {'
-replace_once "$harness" 'witness-law.XXXXXX' 'witness-law-${VELVALIA_WITNESS_MUTANT}.XXXXXX'
+replace_once "$harness" 'witness-law.XXXXXX' 'witness-law-${VALVALIA_WITNESS_MUTANT}.XXXXXX'

@@ -191,7 +191,7 @@ accepted="$repository/bench/compiler-query-container-data/measurement-1"
 cp "$accepted/shape" "$evidence/shape"
 printf 'factory_revision=%s\nshape_revision=%s\nshape_sha256=%s\ngenerator_source_sha256=%s\nfactory_producer_sha256=%s\nseed=20261116\nspecimen_inline_limit=0\nstore_budget_bytes=2147483648\n' \
     "$factory_revision" "$shape_revision" "$shape_sha" "$generator_sha" "$factory_producer_sha" >> "$evidence/protocol.meta"
-git show 13c4e6fd:seed/velvalia.gz | gzip -dc > "$fixture/factory-producer"
+git show 13c4e6fd:seed/valvalia.gz | gzip -dc > "$fixture/factory-producer"
 [[ $(sha256sum "$fixture/factory-producer" | awk '{print $1}') == "$factory_producer_sha" ]] || stop factory_producer_mismatch
 chmod 500 "$fixture/factory-producer"
 mkdir "$fixture/factory" "$fixture/frozen"
@@ -215,7 +215,7 @@ inventory "$tree" "$evidence/100000-inputs.sha256"
 cmp "$evidence/100000-inputs.sha256" "$accepted/100000-S0-inputs.sha256" || stop control_source_mismatch
 cp "$tree/workload.txt" "$evidence/100000-workload.txt"
 control_status=0
-run_phase 100000-cold build "$tree" 4294967296 900 /dev/null env VELVALIA_STORE_IO=1 \
+run_phase 100000-cold build "$tree" 4294967296 900 /dev/null env VALVALIA_STORE_IO=1 \
     "$producer" build main.vva --source-dir "$tree" --library-dir "$fixture/frozen/library" \
     --runtime-source "$fixture/frozen/library/runtime.vva" --store "$store" --store-key "$key" \
     --store-bytes 2147483648 --inline-limit 0 --stats -o "$image" || control_status=$?
@@ -240,7 +240,7 @@ inventory "$tree" "$evidence/1000000-inputs.sha256"
 cp "$tree/workload.txt" "$evidence/1000000-workload.txt"
 primary_status=0
 primary_started=yes
-run_phase 1000000-cold build "$tree" "$memory" "$deadline" /dev/null env VELVALIA_STORE_IO=1 \
+run_phase 1000000-cold build "$tree" "$memory" "$deadline" /dev/null env VALVALIA_STORE_IO=1 \
     "$producer" build main.vva --source-dir "$tree" --library-dir "$fixture/frozen/library" \
     --runtime-source "$fixture/frozen/library/runtime.vva" --store "$store" --store-key "$key" \
     --store-bytes 2147483648 --inline-limit 0 --stats -o "$image" || primary_status=$?
@@ -266,7 +266,7 @@ check_store="$fixture/store-1000000-check"
 mkdir "$check_store"
 check_status=0
 check_started=yes
-run_phase 1000000-check check "$tree" "$memory" "$deadline" /dev/null env VELVALIA_STORE_IO=1 \
+run_phase 1000000-check check "$tree" "$memory" "$deadline" /dev/null env VALVALIA_STORE_IO=1 \
     "$producer" check main.vva --source-dir "$tree" --library-dir "$fixture/frozen/library" \
     --runtime-source "$fixture/frozen/library/runtime.vva" --store "$check_store" --store-key "$key" \
     --store-bytes 2147483648 --inline-limit 0 --stats || check_status=$?

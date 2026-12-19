@@ -3056,7 +3056,7 @@ fn finish(program: &a::Program, records: Vec<Record>, failures: &[Recovery], pro
     for row in &records {
         match row.status.as_str() { "checked" => checked += 1usize, "rejected" => rejected += 1usize, _ => blocked += 1usize }
     }
-    let mut out = format!("VELVALIA_ITEMS {{\"schema\":1,\"checked\":{checked},\"blocked\":{blocked},\"rejected\":{rejected},\"items\":[").into_bytes();
+    let mut out = format!("VALVALIA_ITEMS {{\"schema\":1,\"checked\":{checked},\"blocked\":{blocked},\"rejected\":{rejected},\"items\":[").into_bytes();
     for (at, row) in records.iter().enumerate() {
         if at != 0usize { out.push(b','); }
         let f = &program.functions[row.function];

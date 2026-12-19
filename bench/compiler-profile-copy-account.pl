@@ -594,7 +594,7 @@ write_file('width-roles.tsv', $joint_tsv);
 
 my $increment = big($copy_count)->bmul($COPY_ROW)->badd(big($map_count)->bmul(16))->badd(80);
 my $accounting = {
-    schema => 'velvalia-copy-site-accounting-1',
+    schema => 'valvalia-copy-site-accounting-1',
     format => 'VVAPROF4',
     complete => JSON::PP::true,
     integers => 'all observed integer values are exact decimal strings',
@@ -658,7 +658,7 @@ for my $name (sort keys %output_hashes) {
 }
 write_file('manifest.sha256', $manifest);
 print $json->encode({
-    status => 'ok', schema => 'velvalia-copy-site-accounting-1',
+    status => 'ok', schema => 'valvalia-copy-site-accounting-1',
     output => $args{output}, manifest_sha256 => $output_hashes{'manifest.sha256'}{sha256},
     profile_sha256 => $inputs{profile}{sha256}, companion_sha256 => $inputs{companion}{sha256},
     C => dec($copy_count), F => dec($map_count), completed_T => dec($total->bstr),

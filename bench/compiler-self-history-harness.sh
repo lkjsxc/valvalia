@@ -15,15 +15,15 @@ count=${6:-30}
 scan=${7:-300}
 [[ $mode == replay || $mode == compare ]] || exit 2
 [[ $count =~ ^[1-9][0-9]*$ && $scan =~ ^[1-9][0-9]*$ ]] || exit 2
-memory_bytes=${VELVALIA_HISTORY_MEMORY_BYTES:-4294967296}
-timeout_seconds=${VELVALIA_HISTORY_TIMEOUT_SECONDS:-240}
-store_bytes=${VELVALIA_HISTORY_STORE_BYTES:-2147483648}
-keep_fixture=${VELVALIA_HISTORY_KEEP_FIXTURE:-0}
+memory_bytes=${VALVALIA_HISTORY_MEMORY_BYTES:-4294967296}
+timeout_seconds=${VALVALIA_HISTORY_TIMEOUT_SECONDS:-240}
+store_bytes=${VALVALIA_HISTORY_STORE_BYTES:-2147483648}
+keep_fixture=${VALVALIA_HISTORY_KEEP_FIXTURE:-0}
 [[ $keep_fixture == 0 || $keep_fixture == 1 ]] || exit 2
-history_head=$(git -C "$repository" rev-parse --verify "${VELVALIA_HISTORY_HEAD:-HEAD}^{commit}")
+history_head=$(git -C "$repository" rev-parse --verify "${VALVALIA_HISTORY_HEAD:-HEAD}^{commit}")
 compiler_bytes=$(stat -c %s "$compiler")
 compiler_sha=$(sha256sum "$compiler" | cut -d ' ' -f 1)
-resume=${VELVALIA_HISTORY_RESUME:-0}
+resume=${VALVALIA_HISTORY_RESUME:-0}
 [[ $resume == 0 || $resume == 1 ]] || exit 2
 specification="mode=$mode root_policy=common-main-otherwise-common-lib scan=$scan wanted=$count memory_bytes=$memory_bytes timeout_seconds=$timeout_seconds store_bytes=$store_bytes"
 passed=0
@@ -51,7 +51,7 @@ if [[ $resume == 1 ]]; then
     rm -f -- "$output.stop"
 else
     if [[ -e $output || -e $output.logs || -e $output.meta ]]; then
-        printf 'E_HISTORY_EXISTS choose a new output or set VELVALIA_HISTORY_RESUME=1\n' >&2
+        printf 'E_HISTORY_EXISTS choose a new output or set VALVALIA_HISTORY_RESUME=1\n' >&2
         exit 2
     fi
 fi
@@ -270,7 +270,7 @@ PERL
         if rg -q 'E_REPLAY_(SOURCE|SPAN).*(duplicate source path|conflicting|absent from snapshot|does not match source)' "$stem.err"; then
             status=implementation-failure
         fi
-        if [[ -e "$fixture/before/.velvalia-edit.pending" ]]; then
+        if [[ -e "$fixture/before/.valvalia-edit.pending" ]]; then
             (
                 cd "$fixture"
                 prlimit --as="$memory_bytes" -- timeout --kill-after=5s "$timeout_seconds" \

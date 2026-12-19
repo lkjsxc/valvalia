@@ -7,15 +7,15 @@ if (($# > 2)); then
     printf 'usage: %s [COMPILER [SOURCE_REVISION]]\n' "$0" >&2
     exit 2
 fi
-compiler=$(realpath -- "${1:-target/velvalia}")
+compiler=$(realpath -- "${1:-target/valvalia}")
 revision=$(git rev-parse --verify "${2:-HEAD}^{commit}")
 [[ -x $compiler ]]
-index_timeout=${VELVALIA_WARM_INDEX_TIMEOUT_SECONDS:-2400}
+index_timeout=${VALVALIA_WARM_INDEX_TIMEOUT_SECONDS:-2400}
 if [[ ! $index_timeout =~ ^[1-9][0-9]*$ ]]; then
-    echo 'VELVALIA_WARM_INDEX_TIMEOUT_SECONDS must be a positive integer' >&2
+    echo 'VALVALIA_WARM_INDEX_TIMEOUT_SECONDS must be a positive integer' >&2
     exit 2
 fi
-unset VELVALIA_STORE VELVALIA_STORE_KEY
+unset VALVALIA_STORE VALVALIA_STORE_KEY
 umask 077
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -125,7 +125,7 @@ measure() {
         --store "$store" "${store_options[@]}" --stats
     after=$(cut -d' ' -f1-3 /proc/loadavg)
     read -r wall rss < <(tail -n 1 "$work/$label.time")
-    stats=$(sed -n 's/^VELVALIA_STATS //p' "$work/$label.err")
+    stats=$(sed -n 's/^VALVALIA_STATS //p' "$work/$label.err")
     [[ -n $stats && $rss =~ ^[0-9]+$ ]] || fail "$label missing measurements"
     jq -er --arg route "$route" --arg phase "$phase" --arg wall "$wall" --arg rss "$rss" \
         --arg before "$before" --arg after "$after" --argjson exit "$expected" '
@@ -179,7 +179,7 @@ done
 
 for row in 'base-cold 2 0' 'base-warm 0 2' 'body-warm 1 1' 'body-cold 2 0'; do
     read -r phase checked reused <<< "$row"
-    grep -Fxq "VELVALIA_UNITS checked=$checked reused=$reused emitted=0 total=2" \
+    grep -Fxq "VALVALIA_UNITS checked=$checked reused=$reused emitted=0 total=2" \
         "$work/document-units-$phase.out" || fail "unexpected unit selection in $phase"
 done
 printf '# units body-warm checked=revision reused=app; contract refused in revision before app\n'
@@ -192,7 +192,7 @@ export_ir() {
 }
 
 fresh_definitions() {
-    sed -n 's/^VELVALIA_STATS //p' "$work/$1.err" | jq -er '.front_definitions'
+    sed -n 's/^VALVALIA_STATS //p' "$work/$1.err" | jq -er '.front_definitions'
 }
 
 export_variant() {
@@ -214,7 +214,7 @@ export_variant() {
 proof_counts() {
     local route=$1 count=$2 phase
     for phase in base-cold base-warm body-warm body-cold; do
-        sed -n 's/^VELVALIA_STATS //p' "$work/$route-$phase.err" |
+        sed -n 's/^VALVALIA_STATS //p' "$work/$route-$phase.err" |
             jq -e --argjson count "$count" \
                 '.ir_functions == $count and .checked_rechecked == $count and
                  .checked_local_reused == 0 and .checked_reused == 0' > /dev/null \
@@ -256,7 +256,7 @@ index() {
     status_is "$label-index" 0 timeout --kill-after=10s "${index_timeout}s" "$compiler" build "$input" \
         "${library[@]}" "${runtime[@]}" "${store_options[@]}" --store "$work/index" --index \
         -o "$work/$label.exe" "$@"
-    snapshot=$(awk '/^VELVALIA_SNAPSHOT / { print $2 }' "$work/$label-index.out")
+    snapshot=$(awk '/^VALVALIA_SNAPSHOT / { print $2 }' "$work/$label-index.out")
     [[ $snapshot =~ ^[0-9a-f]{64}$ ]] || fail "$label missing snapshot"
 }
 
@@ -359,7 +359,7 @@ for route in generic generic-unused plain plain-unused; do
     total=$(fresh_definitions "$route-base-cold")
     for phase in warm ir; do
         label=$route-body-$phase
-        sed -n 's/^VELVALIA_STATS //p' "$work/$label.err" |
+        sed -n 's/^VALVALIA_STATS //p' "$work/$label.err" |
             jq -e --argjson total "$total" --argjson functions "$functions" '
                 .front_definitions == 1 and .front_reused == ($total - 1) and
                 .front_functions == $functions' > /dev/null ||
@@ -379,11 +379,11 @@ for variant in base body; do
     status_is "$label-interpreter" 0 timeout --kill-after=10s 900s "$compiler" run "$work/$label.vvair" \
         --engine interpreter --no-store -- --help --stats --no-store
     cmp "$work/$label-native.out" "$work/$label-interpreter.out"
-    grep -q '^velvalia check|build|' "$work/$label-native.out"
+    grep -q '^valvalia check|build|' "$work/$label-native.out"
     stats_route=compiler
     if [[ $variant == body ]]; then stats_route=frontend; fi
     for engine in native interpreter; do
-        sed -n 's/^VELVALIA_STATS //p' "$work/$label-$engine.err" |
+        sed -n 's/^VALVALIA_STATS //p' "$work/$label-$engine.err" |
             jq -e --arg route "$stats_route" '.route == $route and .stopped_stage == "done"' > /dev/null \
             || fail "$label $engine did not observe the edited implementation"
     done

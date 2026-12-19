@@ -8,7 +8,7 @@ expected_output_sha=8ca3225bebb5738376479d7556cd6d88b666805391fd2477331523ee6c66
 expected_source_tree=3431671024d0a550b3130f2401bde067026d9bd3
 expected_library_tree=e442fb3920db7eda2377f92fde0d92761f0562be
 expected_runtime_sha=eeeb173d23c597d7b666aca949a32ba171fa5407be4173ad4626abe1ad295d14
-compiler=target/velvalia
+compiler=target/valvalia
 expected_compiler_sha=
 emitter_revision=unrecorded
 results=target/compiler-scalar-replace.tsv
@@ -57,8 +57,8 @@ compiler_sha=$(sha256sum "$run/emitter" | cut -d ' ' -f 1)
 [[ $compiler_sha == "$expected_compiler_sha" ]] || { echo 'E_SRA_PRODUCER copied emitter digest differs' >&2; exit 1; }
 compiler="$run/emitter"
 mkdir -p "$run/source/target"
-git archive "$revision" src library witness seed/velvalia.gz tools/optimizer-test.sh tools/generators tests/conformance/ir tests/fixtures/world/self_spawn.vva | tar -x -C "$run/source"
-gzip -dc "$run/source/seed/velvalia.gz" > "$run/expected"
+git archive "$revision" src library witness seed/valvalia.gz tools/optimizer-test.sh tools/generators tests/conformance/ir tests/fixtures/world/self_spawn.vva | tar -x -C "$run/source"
+gzip -dc "$run/source/seed/valvalia.gz" > "$run/expected"
 [[ $(sha256sum "$run/expected" | cut -d ' ' -f 1) == "$expected_output_sha" && $(stat -c %s "$run/expected") == 16228028 ]] || { echo 'E_SRA_EXPECTED frozen seed identity differs' >&2; exit 1; }
 [[ $(sha256sum "$run/source/library/runtime.vva" | cut -d ' ' -f 1) == "$expected_runtime_sha" ]] || { echo 'E_SRA_RUNTIME frozen runtime differs' >&2; exit 1; }
 oracle_script="$run/source/tools/optimizer-test.sh"
@@ -110,8 +110,8 @@ grep -q '"scalar_attempts":0' "$raw/construct.sra0.1.stderr"
 grep -Eq '"scalar_accepted":[1-9][0-9]*' "$raw/construct.sra1.1.stderr"
 grep -q '"scalar_rejected":0' "$raw/construct.sra1.1.stderr"
 if cmp -s "$run/producer-0" "$run/producer-1"; then echo 'E_SRA_UNCHANGED no producer bytes changed' >&2; exit 1; fi
-measure construct rust-O 1 "$run/cargo/release/velvalia" env -u RUSTC_BOOTSTRAP CARGO_BUILD_JOBS=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_OPT_LEVEL=3 CARGO_TARGET_DIR="$run/cargo" RUSTFLAGS= cargo build --manifest-path "$run/source/witness/Cargo.toml" --release --quiet --locked --offline --bin velvalia
-cp "$run/cargo/release/velvalia" "$run/rust-O"
+measure construct rust-O 1 "$run/cargo/release/valvalia" env -u RUSTC_BOOTSTRAP CARGO_BUILD_JOBS=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_OPT_LEVEL=3 CARGO_TARGET_DIR="$run/cargo" RUSTFLAGS= cargo build --manifest-path "$run/source/witness/Cargo.toml" --release --quiet --locked --offline --bin valvalia
+cp "$run/cargo/release/valvalia" "$run/rust-O"
 rm -rf -- "$run/cargo"
 repeat0=0
 repeat1=0

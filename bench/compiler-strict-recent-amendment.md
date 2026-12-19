@@ -75,7 +75,7 @@ prefix. These six cases add no external source file or new root.
 
 `meaning::projection` removes source names and diagnostic file/line/column
 positions before `meaning::identity` hashes domain
-`velvalia-checked-meaning-1`. It retains operations, literals, type graphs,
+`valvalia-checked-meaning-1`. It retains operations, literals, type graphs,
 authority, ownership contracts, and call edges. This static trace explains why
 diagnostic-path spelling does not itself alter the comparison domain. The
 actual candidate and desired programs must still independently check and compare

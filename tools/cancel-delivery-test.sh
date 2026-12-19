@@ -2,7 +2,7 @@
 # D5: ordinary cleanup does not discharge a protocol obligation.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixtures=$PWD/tests/fixtures/cancel-delivery
 mkdir -p target
 work=$(mktemp -d "$PWD/target/cancel-delivery.XXXXXX")

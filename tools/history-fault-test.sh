@@ -26,7 +26,7 @@ export LC_ALL=C
 unset DEBUGINFOD_URLS
 self=$(readlink -f "$0")
 repo=$(cd "$(dirname "$self")/.." && pwd)
-compiler=$repo/target/velvalia
+compiler=$repo/target/valvalia
 prebuilt=
 user=
 dry=false
@@ -63,7 +63,7 @@ if ! $dry; then
     done
 fi
 
-W=$(mktemp -d /tmp/velvalia-history-faults.XXXXXX)
+W=$(mktemp -d /tmp/valvalia-history-faults.XXXXXX)
 chmod 711 "$W"
 loop= dmname= dev= loaded=
 cleanup() {
@@ -111,7 +111,7 @@ else
     echo "repo $(git -c safe.directory='*' -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown) compiler $(sha256sum "$compiler" | cut -c1-16) user $user"
     (cd "$W/build" && as_user "$compiler" build "$repo/examples/history/main.vva" --library-dir "$repo/library" \
         --entry main --grant input --grant output --grant errors --grant status \
-        --grant root=env:VELVALIA_HISTORY_STATE -o "$W/build/history") >"$W/build.log" 2>&1 \
+        --grant root=env:VALVALIA_HISTORY_STATE -o "$W/build/history") >"$W/build.log" 2>&1 \
         || { cat "$W/build.log"; echo "history-fault-test: build failed" >&2; exit 1; }
 fi
 bin=$W/build/history
@@ -120,7 +120,7 @@ echo "binary $(sha256sum "$bin" | cut -c1-16)"
 # One process, one request; sets reply and code.
 call() {
     code=0
-    printf '%s\n' "$2" | VELVALIA_HISTORY_STATE=$1 "$bin" >"$W/out" 2>"$W/err" || code=$?
+    printf '%s\n' "$2" | VALVALIA_HISTORY_STATE=$1 "$bin" >"$W/out" 2>"$W/err" || code=$?
     reply=$(cat "$W/out")
 }
 ref() { printf "$1%.0s" $(seq 64); }
@@ -332,7 +332,7 @@ run_case() { # NAME KIND SYSCALLS NTH PHASE FAULT NEED TARGET THEN
     : >"$W/out"; : >"$W/err"; rm -f "$W/target"
     if [ "$fault" = drop ]; then after=kill; elif $dry; then after=inject; else after=resume; fi
     $dry || dmesg_at=$(dmesg | wc -l)
-    VELVALIA_HISTORY_STATE=$state VVA_DIR=$W VVA_SYSCALLS=$calls VVA_NTH=$nth VVA_PHASE=$phase VVA_AFTER=$after \
+    VALVALIA_HISTORY_STATE=$state VVA_DIR=$W VVA_SYSCALLS=$calls VVA_NTH=$nth VVA_PHASE=$phase VVA_AFTER=$after \
         VVA_HOOK="$(hook "$fault")" SHELL=/bin/sh HOME=$W/home XDG_CACHE_HOME=$W/home/.cache timeout -k 5 120 \
         gdb -q -nx -batch -iex 'set debuginfod enabled off' -x "$W/stop.py" --args "$bin" >"$W/gdb.log" 2>&1 \
         || { sed 's/^/  gdb: /' "$W/gdb.log" >>"$W/case.log"; bad "gdb stop failed"; return 1; }

@@ -227,7 +227,7 @@ private structure RawFile where
   functions : List Func
 
 private def file (lines : List String) (imported : Option (String × RawFile)) : Option RawFile := do
-  let "velvalia-ir 1" :: rows := lines | none
+  let "valvalia-ir 1" :: rows := lines | none
   let (members, rows) := rows.partition (fun row => kind row == some "seal-members")
   let (decls,fns) := rows.span fun s => kind s != some "fn"
   let (typeRows, witnesses) := decls.span (fun r => kind r != some "witness")
@@ -343,7 +343,7 @@ A spelling outside the fragment fails. -/
 def reuseInput (provider consumer : String) (ownerRows clientRows : List String) :
     Option (OpaqueAdmission.Input Key) := do
   let [_,client] ← pair provider consumer ownerRows clientRows | none
-  let "velvalia-ir 1" :: rows := clientRows | none
+  let "valvalia-ir 1" :: rows := clientRows | none
   let (decls,rest) := rows.span (fun r => kind r != some "fn" && kind r != some "witness")
   let chunks ← typeChunks decls
   let ts := client.scope.types

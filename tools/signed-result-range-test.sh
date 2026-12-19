@@ -25,17 +25,17 @@ refuse() {
     shift
     if build "$@"; then fail "published: $detail"; fi
     grep -Fq "$detail" "$work/log" || fail "missing refusal: $detail"
-    if grep -q '^VELVALIA_UNIT_SIGNED_RANGE ' "$work/log"; then fail 'receipt issued on refusal'; fi
+    if grep -q '^VALVALIA_UNIT_SIGNED_RANGE ' "$work/log"; then fail 'receipt issued on refusal'; fi
     cmp "$work/previous" "$work/image" || fail 'refusal replaced executable'
 }
 warm() {
-    [[ $(grep -c '^VELVALIA_UNIT_DETAIL name=.* disposition=reused checked_bodies=0 ' "$work/log") == 2 ]] \
+    [[ $(grep -c '^VALVALIA_UNIT_DETAIL name=.* disposition=reused checked_bodies=0 ' "$work/log") == 2 ]] \
         || fail 'expected both units from warm replay'
 }
 for phase in cold warm; do
     build || fail "$phase lawful build"
     [[ $("$work/image") == cells=2 ]] || fail "$phase image value"
-    grep '^VELVALIA_UNIT_SIGNED_RANGE ' "$work/log" > "$work/$phase.receipt"
+    grep '^VALVALIA_UNIT_SIGNED_RANGE ' "$work/log" > "$work/$phase.receipt"
     [[ $(wc -l < "$work/$phase.receipt") == 3 ]] || fail 'expected three call receipts'
     if [[ $phase == warm ]]; then
         warm
@@ -44,8 +44,8 @@ for phase in cold warm; do
     fi
     cp "$work/image" "$work/previous"
 done
-client_body=$(sed -n 's/^VELVALIA_UNIT_DETAIL name=app .* body=\([^ ]*\) .*/\1/p' "$work/log")
-provider_identity=$(sed -n 's/^VELVALIA_UNIT_DETAIL name=quota .* interface=\([^ ]*\) body=\([^ ]*\) .*/interface=\1 provider_body=\2/p' "$work/log")
+client_body=$(sed -n 's/^VALVALIA_UNIT_DETAIL name=app .* body=\([^ ]*\) .*/\1/p' "$work/log")
+provider_identity=$(sed -n 's/^VALVALIA_UNIT_DETAIL name=quota .* interface=\([^ ]*\) body=\([^ ]*\) .*/interface=\1 provider_body=\2/p' "$work/log")
 [[ ${#client_body} == 64 && -n $provider_identity ]] || fail 'missing admitted body identities'
 
 printf '%s\n' 'pub mod quota; pub mod app;' 'fn main(out: Stdout) { app::main(out); }' > "$work/source/whole.vva"

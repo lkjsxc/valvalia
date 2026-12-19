@@ -3,7 +3,7 @@
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/maybe-sized.XXXXXX")
 cleanup() {
@@ -15,7 +15,7 @@ cleanup() {
             [[ ! -f "$file" ]] || cat "$file" >&2
         done
     fi
-    if [[ ${VELVALIA_MAYBE_SIZED_KEEP:-0} == 1 ]]; then
+    if [[ ${VALVALIA_MAYBE_SIZED_KEEP:-0} == 1 ]]; then
         printf 'retained_fixture=%s\n' "$fixture" >&2
     else
         rm -rf -- "$fixture"
@@ -39,7 +39,7 @@ SOURCE
 common=(main.vva --source-dir "$fixture/source" --no-library --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index --stats -o "$fixture/program" > "$fixture/$1.log" 2>&1
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
     [[ ${#snapshot} == 64 ]] || fail 'missing indexed snapshot'
 }
 # Full reference capture skips frontend checkpoints. This store deliberately
@@ -92,7 +92,7 @@ PERL
 edit() {
     "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/$1.log" 2>&1
     grep -Fq 'mode=apply' "$fixture/$1.log" || fail 'checked edit did not apply'
-    [[ ! -e "$fixture/source/.velvalia-edit.pending" ]] || fail 'edit left a pending transaction'
+    [[ ! -e "$fixture/source/.valvalia-edit.pending" ]] || fail 'edit left a pending transaction'
 }
 execute() {
     local expected=$1 actual engine
@@ -159,7 +159,7 @@ fi
 grep -Eq 'E_TYPE|E_TRAIT' "$fixture/rejected.log" || fail 'rejected bound edit omitted a type diagnostic'
 grep -Fq 'Sized' "$fixture/rejected.log" || fail 'rejected bound edit omitted its Sized reason'
 cmp "$fixture/before-rejected" "$fixture/source/main.vva" || fail 'rejected edit changed source bytes'
-[[ ! -e "$fixture/source/.velvalia-edit.pending" ]] || fail 'rejected edit left a pending transaction'
+[[ ! -e "$fixture/source/.valvalia-edit.pending" ]] || fail 'rejected edit left a pending transaction'
 publish rollback
 [[ $snapshot == "$accepted_snapshot" ]] || fail 'rejected edit changed the admitted snapshot'
 grep -Eq '"build_reused":1' "$fixture/rollback.log" || fail 'rejected edit lost the reusable valid image'

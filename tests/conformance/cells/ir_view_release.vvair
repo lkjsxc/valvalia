@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 # Passing twin of forged_release_live_view: the payload is read through a
 # shared view, the view ends, and only then is the guard released.

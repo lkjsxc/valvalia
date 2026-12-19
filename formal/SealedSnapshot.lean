@@ -55,7 +55,7 @@ def parse (rows : List String) : Option File := do
   guard (table.members == [(20,[5,6,7,8])] && Bundle.wordViewForwarder modelExport "model" 8)
   guard (l.head? == some "fn \"left\" 1 3" && r.head? == some "fn \"right\" 1 3" &&
     d.head? == some "fn \"decode\" 1 3")
-  let kernels := ["velvalia-ir 1"] ++ table.types ++ [l,r,d].flatMap (· ++ ["endfn"])
+  let kernels := ["valvalia-ir 1"] ++ table.types ++ [l,r,d].flatMap (· ++ ["endfn"])
   let fs ← parseProgram kernels
   let head ← o.head?
   guard (Bundle.memberHeader head "open" " 0 20")

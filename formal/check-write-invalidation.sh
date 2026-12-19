@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 lean=$(command -v "${LEAN:-lean}")
-compiler=$(realpath "${VELVALIA_COMPILER:-target/velvalia}")
+compiler=$(realpath "${VALVALIA_COMPILER:-target/valvalia}")
 mkdir -p target
 out=$(mktemp -d "$PWD/target/formal-write-invalidation.XXXXXX")
 printf 'Write invalidation proof output %s\n' "$out"

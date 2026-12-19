@@ -79,7 +79,7 @@ fn parse_symbol(name: &str) -> Option<Binding> {
 fn platform_symbol(index: usize) -> String { format!("platform:{index}") }
 fn runtime_symbol(name: &str) -> String { format!("runtime:{name}") }
 fn context_key(runtime: &Runtime) -> String {
-    let mut bytes = b"velvalia-unit-native-context-1\0linux-x86_64\0"[..].to_vec();
+    let mut bytes = b"valvalia-unit-native-context-1\0linux-x86_64\0"[..].to_vec();
     blob(&mut bytes, &crate::ir_binary::write(runtime.checked_program()));
     crate::sha256::hex_digest(&bytes)
 }
@@ -96,7 +96,7 @@ impl<'a> Context<'a> {
 }
 pub fn namespace() -> &'static str { NAMESPACE }
 pub fn object_key(interface: &Interface, context: &Context<'_>, source_base: usize, sources: &[String]) -> String {
-    let mut bytes = b"velvalia-unit-native-object-3\0"[..].to_vec();
+    let mut bytes = b"valvalia-unit-native-object-3\0"[..].to_vec();
     string(&mut bytes, interface.name()); string(&mut bytes, interface.identity());
     // This digest retains concrete representation, fresh binding selection and
     // local IR. Dependency source spelling is not a native input.

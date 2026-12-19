@@ -3,7 +3,7 @@
 # and interpreter routes, then replies, log bytes and object names compared.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --compiler) [ "$#" -ge 2 ] || { echo "missing value for $1" >&2; exit 2; }; compiler=$2; shift 2 ;;
@@ -24,13 +24,13 @@ source=examples/history/revision.vva
 cc -Wall -Wextra -Werror "$fixture/landlock.c" -o "$work/landlock"
 launch_errno=$("$work/landlock")
 stdio="--grant input --grant output --grant errors --grant status"
-state="--grant root=env:VELVALIA_HISTORY_STATE"
-gate="--grant scratch=env:VELVALIA_HISTORY_SCRATCH --grant view=env:VELVALIA_HISTORY_SCRATCH --grant sink --grant entropy"
+state="--grant root=env:VALVALIA_HISTORY_STATE"
+gate="--grant scratch=env:VALVALIA_HISTORY_SCRATCH --grant view=env:VALVALIA_HISTORY_SCRATCH --grant sink --grant entropy"
 grants() {
     case "$1" in
         main) printf '%s %s' "$stdio" "$state" ;;
-        put) printf '%s %s --grant tree=env:VELVALIA_HISTORY_TREE --grant requests=env:VELVALIA_HISTORY_REQUESTS' "$stdio" "$state" ;;
-        get) printf '%s %s --grant target=env:VELVALIA_HISTORY_TARGET' "$stdio" "$state" ;;
+        put) printf '%s %s --grant tree=env:VALVALIA_HISTORY_TREE --grant requests=env:VALVALIA_HISTORY_REQUESTS' "$stdio" "$state" ;;
+        get) printf '%s %s --grant target=env:VALVALIA_HISTORY_TARGET' "$stdio" "$state" ;;
         submit) printf '%s %s %s --grant compiler=%s' "$stdio" "$state" "$gate" "$gate_compiler" ;;
         refuse) printf '%s %s %s --grant compiler=%s' "$stdio" "$state" "$gate" "$work/refuse" ;;
         verify) printf '%s %s' "--grant output --grant errors --grant status" "$state" ;;
@@ -40,7 +40,7 @@ entry() { case "$1" in refuse) printf submit ;; *) printf '%s' "$1" ;; esac; }
 file() { case "$1" in main) printf examples/history/main.vva ;; *) printf '%s' "$source" ;; esac; }
 # The module cases (record encoding, store round trips) on both routes.
 "$compiler" test examples/history --jobs 1
-# A compiler grant that always fails: a velvalia program that exits 1.
+# A compiler grant that always fails: a valvalia program that exits 1.
 printf 'pub fn main(mut status: ExitStatus) { status.set_status(1u8); }\n' >"$work/refuse.vva"
 "$compiler" build "$work/refuse.vva" --library-dir library --grant status -o "$work/refuse"
 for name in main put get submit refuse verify; do
@@ -68,7 +68,7 @@ expect() {
 }
 # put TREE REQUESTS PARENT: sets id.
 put() {
-    export VELVALIA_HISTORY_TREE=$1 VELVALIA_HISTORY_REQUESTS=$2
+    export VALVALIA_HISTORY_TREE=$1 VALVALIA_HISTORY_REQUESTS=$2
     call put "$3"
     id=${reply#revision }
     [ "$code" -eq 0 ] && [ "$reply" = "revision $id" ] && [ "${#id}" -eq 64 ] || fail "put $1: '$reply' $(cat "$work/err")"
@@ -76,17 +76,17 @@ put() {
 # Outcome 5: inode, size and bytes of log and head before and after a reply.
 snapshot() {
     for name in log head; do
-        stat -c '%i %s' "$VELVALIA_HISTORY_STATE/$name" >"$work/stat.$name"
-        cp "$VELVALIA_HISTORY_STATE/$name" "$work/bytes.$name"
+        stat -c '%i %s' "$VALVALIA_HISTORY_STATE/$name" >"$work/stat.$name"
+        cp "$VALVALIA_HISTORY_STATE/$name" "$work/bytes.$name"
     done
 }
 unchanged() {
     for name in log head; do
-        [ "$(stat -c '%i %s' "$VELVALIA_HISTORY_STATE/$name")" = "$(cat "$work/stat.$name")" ] || fail "$1 changed the $name inode or size"
-        cmp -s "$VELVALIA_HISTORY_STATE/$name" "$work/bytes.$name" || fail "$1 changed the $name bytes"
+        [ "$(stat -c '%i %s' "$VALVALIA_HISTORY_STATE/$name")" = "$(cat "$work/stat.$name")" ] || fail "$1 changed the $name inode or size"
+        cmp -s "$VALVALIA_HISTORY_STATE/$name" "$work/bytes.$name" || fail "$1 changed the $name bytes"
     done
 }
-objects() { ls -A --full-time "$VELVALIA_HISTORY_STATE/objects"; }
+objects() { ls -A --full-time "$VALVALIA_HISTORY_STATE/objects"; }
 blob() { sha256sum "$1" | cut -c1-64; }
 # Trees that differ from the fixture by one comment.
 for name in x y z; do
@@ -99,7 +99,7 @@ scenario() {
     base=$work/$engine
     mkdir "$base" "$base/state" "$base/scratch"
     : >"$base/transcript"
-    export VELVALIA_HISTORY_STATE=$base/state VELVALIA_HISTORY_SCRATCH=$base/scratch
+    export VALVALIA_HISTORY_STATE=$base/state VALVALIA_HISTORY_SCRATCH=$base/scratch
     put "$fixture/r0" "$work/none" none
     r0=$id
     call main "init demo $r0"
@@ -167,7 +167,7 @@ admit() {
     # Rx and Ry at the same time, in a copy of the state: one writes, one is stale.
     cp -a "$base/state" "$base/race"
     (
-        export VELVALIA_HISTORY_STATE=$base/race
+        export VALVALIA_HISTORY_STATE=$base/race
         for side in x y; do
             if [ "$side" = x ]; then request="X $t2 $rx xi"; else request="Y $t2 $ry upsilon"; fi
             if [ "$engine" = native ]; then
@@ -201,19 +201,19 @@ check_objects() {
     chmod u+w "$damaged"
     printf 'X' | dd of="$damaged" bs=1 seek=3 conv=notrunc status=none
     expect verify '' "incomplete $check_at"
-    export VELVALIA_HISTORY_TARGET=$base/refused
-    mkdir "$VELVALIA_HISTORY_TARGET"
+    export VALVALIA_HISTORY_TARGET=$base/refused
+    mkdir "$VALVALIA_HISTORY_TARGET"
     expect get "$check_ref" incomplete
-    [ -z "$(ls -A "$VELVALIA_HISTORY_TARGET")" ] || fail 'get wrote before checking every object'
+    [ -z "$(ls -A "$VALVALIA_HISTORY_TARGET")" ] || fail 'get wrote before checking every object'
     cp "$work/saved" "$damaged"
     expect verify '' "verified $last"
     unchanged verify
 
     # get writes a revision into an empty directory only.
-    export VELVALIA_HISTORY_TARGET=$base/checkout
-    mkdir "$VELVALIA_HISTORY_TARGET"
+    export VALVALIA_HISTORY_TARGET=$base/checkout
+    mkdir "$VALVALIA_HISTORY_TARGET"
     expect get "$ok" 'files 3'
-    diff -r "$fixture/ok" "$VELVALIA_HISTORY_TARGET" || fail 'get of Rok differs from its tree'
+    diff -r "$fixture/ok" "$VALVALIA_HISTORY_TARGET" || fail 'get of Rok differs from its tree'
     expect get "$ok" occupied
     unchanged get
     [ -z "$(ls -A "$base/scratch")" ] || fail 'a gate checkout was left'

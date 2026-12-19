@@ -59,7 +59,7 @@ pub fn cases() -> Vec<(String, String)> {
                     format!("value {result}")
                 };
                 let name = format!("integer_{ty}_{operation}_{index}.vvair");
-                let text=format!("velvalia-ir 1\n# expect: {expectation}\ntype \"()\" unit\ntype \"bool\" bool\ntype \"i32\" int 32 signed\ntype \"i64\" int 64 signed\ntype \"usize\" int 64 unsigned\ntype \"u8\" int 8 unsigned\ntype \"f64\" f64\nfn \"probe\" 0 {ty}\nlocal \"a\" {ty} let\nlocal \"b\" {ty} let\nlocal \"result\" {ty} let\n@1 int 0 {a}\n@2 int 1 {b}\n@3 binary 2 \"{operator}\" 0 1\n@4 return 2\nendfn\n");
+                let text=format!("valvalia-ir 1\n# expect: {expectation}\ntype \"()\" unit\ntype \"bool\" bool\ntype \"i32\" int 32 signed\ntype \"i64\" int 64 signed\ntype \"usize\" int 64 unsigned\ntype \"u8\" int 8 unsigned\ntype \"f64\" f64\nfn \"probe\" 0 {ty}\nlocal \"a\" {ty} let\nlocal \"b\" {ty} let\nlocal \"result\" {ty} let\n@1 int 0 {a}\n@2 int 1 {b}\n@3 binary 2 \"{operator}\" 0 1\n@4 return 2\nendfn\n");
                 cases.push((name, text));
             }
         }

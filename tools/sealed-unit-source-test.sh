@@ -2,7 +2,7 @@
 # Source emission, ordinary manifest admission, exact reuse, and a changed by-value ABI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 work=$(mktemp -d "$PWD/target/sealed-source.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -128,17 +128,17 @@ run() {
             "$compiler" check-units units.vva --source-dir "$work/src" --library-dir library \
                 --store "$work/check-store" --store-key "$work/key" --stats > "$work/check-$phase.log" 2>&1 || { cat "$work/check-$phase.log" >&2; return 1; }
             printf 'check-only %s ' "$phase"
-            grep '^VELVALIA_UNITS ' "$work/check-$phase.log"
+            grep '^VALVALIA_UNITS ' "$work/check-$phase.log"
             ;;
     esac
     "$compiler" build-units units.vva --source-dir "$work/src" --library-dir library \
         --store "$store" --store-key "$work/key" --grant out -o "$work/image" --stats > "$work/$phase.log" 2>&1 || { cat "$work/$phase.log" >&2; return 1; }
     [[ $("$work/image") == 42 ]]
     printf '%s ' "$phase"
-    grep '^VELVALIA_UNITS ' "$work/$phase.log"
+    grep '^VALVALIA_UNITS ' "$work/$phase.log"
     case "$phase" in
         by-value|changed-layout|changed-layout-cold)
-            awk -v phase="$phase" '/^VELVALIA_UNIT_DETAIL name=app / {
+            awk -v phase="$phase" '/^VALVALIA_UNIT_DETAIL name=app / {
                 for (i=1; i<=NF; ++i) if ($i ~ /^object_code_bytes=/) print phase, "app", $i
             }' "$work/$phase.log"
             ;;
@@ -148,7 +148,7 @@ run() {
 # Read the per-unit receipt as well: an aggregate hit alone cannot identify the client.
 field() {
     awk -v name="name=$2" -v key="$3=" '
-        $1 == "VELVALIA_UNIT_DETAIL" && $2 == name {
+        $1 == "VALVALIA_UNIT_DETAIL" && $2 == name {
             for (i=3; i<=NF; ++i) if (index($i, key) == 1) { print substr($i, length(key)+1); found++ }
         }
         END { if (found != 1) exit 1 }
@@ -156,7 +156,7 @@ field() {
 }
 expect() {
     local phase=$1 checked=$2 reused=$3 emitted=$4 disposition=$5
-    grep -Fqx "VELVALIA_UNITS checked=$checked reused=$reused emitted=$emitted total=2" "$work/$phase.log" ||
+    grep -Fqx "VALVALIA_UNITS checked=$checked reused=$reused emitted=$emitted total=2" "$work/$phase.log" ||
         { cat "$work/$phase.log" >&2; return 1; }
     [[ $(field "$phase" app disposition) == "$disposition" ]]
     if [[ $phase != check-* ]]; then
@@ -266,7 +266,7 @@ new_object=("$work/store"/unit-native-3-*-"$(field changed-layout app object_key
 [[ ${#old_object[@]} == 1 && -f ${old_object[0]} && ${#new_object[@]} == 1 && -f ${new_object[0]} ]]
 cp "${old_object[0]}" "${new_object[0]}"
 run stale-native-object "$work/store"
-grep -Eq '^VELVALIA_UNITS .* emitted=1 total=2$' "$work/stale-native-object.log"
+grep -Eq '^VALVALIA_UNITS .* emitted=1 total=2$' "$work/stale-native-object.log"
 [[ $(field stale-native-object app object) == "$(field changed-layout-cold app object)" ]]
 cmp "$work/warm-image" "$work/image"
 echo 'ok sealed unit source and native layouts'

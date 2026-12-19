@@ -2,7 +2,7 @@
 # Explicit configuration is part of source selection, replay and reusable identities.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 mkdir -p target
 work=$(mktemp -d "$PWD/target/debug-configuration.XXXXXX")
@@ -90,8 +90,8 @@ for setting in on off; do
     done
     "$compiler" build "${snapshot_args[@]}" --debug-assertions "$setting" --index --store "$work/store" --store-key "$work/key" -o "$work/image-$setting" > "$work/index-$setting"
 done
-on_snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" {print $2}' "$work/index-on")
-off_snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" {print $2}' "$work/index-off")
+on_snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$work/index-on")
+off_snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$work/index-off")
 [[ ${#on_snapshot} == 64 && ${#off_snapshot} == 64 && $on_snapshot != "$off_snapshot" ]] || fail 'configuration snapshot identity collision'
 on_source=$(sed -n 's/.* source=\([^ ]*\).*/\1/p' "$work/index-on")
 off_source=$(sed -n 's/.* source=\([^ ]*\).*/\1/p' "$work/index-off")
@@ -113,7 +113,7 @@ for setting in on off; do
     grep -q E_QUERY_SNAPSHOT "$work/err" || fail 'opposite snapshot diagnostic'
 done
 [[ $("$compiler" run "${args[@]}" --no-opt --no-store) == 41 ]] || fail 'default differs from on'
-[[ $(VELVALIA_DEBUG_ASSERTIONS=off RUSTFLAGS='-C debug-assertions=off' "$compiler" run "${args[@]}" --no-store) == 41 ]] || fail 'ambient configuration leaked'
+[[ $(VALVALIA_DEBUG_ASSERTIONS=off RUSTFLAGS='-C debug-assertions=off' "$compiler" run "${args[@]}" --no-store) == 41 ]] || fail 'ambient configuration leaked'
 negative() {
     local name=$1 source=$2 code=$3
     printf '%s\n' "$source" > "$work/source/$name.vva"

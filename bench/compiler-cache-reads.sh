@@ -72,7 +72,7 @@ for role in baseline candidate; do
     executable=${!role}
     measure setup "$role" 0 "$fixture/$role-store" "$executable" build "${common[@]}" --inline-limit 0 --index --stats \
         --store "$fixture/$role-store" --store-key "$fixture/key" -o "$fixture/$role-image"
-    snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$prefix.raw/$last.stdout")
+    snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$prefix.raw/$last.stdout")
     [[ ${#snapshot} == 64 ]]
     printf '%s_snapshot=%s\n' "$role" "$snapshot" >> "$prefix.meta"
     [[ $role != baseline ]] || baseline_snapshot=$snapshot

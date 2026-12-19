@@ -2,7 +2,7 @@
 # Named lifetime predicates retain scope, direction and meaning through edits.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/outlives-where.XXXXXX")
 cleanup() {
@@ -44,7 +44,7 @@ common=(main.vva --source-dir "$fixture/source" --no-library --store "$fixture/s
 publish() {
     local phase=${1:-build}
     "$compiler" build "${common[@]}" --index --stats -o "$fixture/program" > "$fixture/$phase.log" 2>&1
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/$phase.log")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/$phase.log")
     [[ ${#snapshot} == 64 ]]
 }
 query() {
@@ -125,7 +125,7 @@ if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/reje
 fi
 grep -Eq 'E_EDIT_CHECK|E_BORROW' "$fixture/rejected.log"
 cmp "$fixture/before-invalid" "$fixture/source/main.vva"
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 execute 44
 
 # Const qualification and all three binder domains retain their independent
@@ -196,7 +196,7 @@ if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/mixe
 fi
 grep -Eq 'E_EDIT_CHECK|E_BORROW' "$fixture/mixed-rejected.log"
 cmp "$fixture/mixed-before-invalid" "$fixture/source/main.vva"
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 publish mixed-rollback
 [[ $snapshot == "$mixed_snapshot" ]]
 grep -Eq '"build_reused":1' "$fixture/mixed-rollback.log"

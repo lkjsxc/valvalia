@@ -27,7 +27,7 @@ impl World {
     }
 }
 impl Stdin {
-    fn __velvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
+    fn __valvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
         bytes[0] = self.value as u8;
         1
     }
@@ -38,12 +38,12 @@ impl Stderr {
     }
 }
 impl Directory {
-    fn __velvalia_open(&mut self, _path: &[u8], _create: bool) -> File {
+    fn __valvalia_open(&mut self, _path: &[u8], _create: bool) -> File {
         File { value: self.value }
     }
 }
 impl File {
-    fn __velvalia_write(&mut self, bytes: &[u8]) -> i64 {
+    fn __valvalia_write(&mut self, bytes: &[u8]) -> i64 {
         self.value + bytes.len() as i64
     }
 }
@@ -51,11 +51,11 @@ pub fn probe() -> i64 {
     let mut world = World { value: 40 };
     let mut input = world.stdin();
     let mut bytes = [0u8; 2];
-    assert_eq!(input.__velvalia_read(&mut bytes), 1);
+    assert_eq!(input.__valvalia_read(&mut bytes), 1);
     assert_eq!(bytes[0], 40u8);
     let mut error = world.stderr();
     assert_eq!(error.write(&bytes), 40);
     let mut directory = world.directory("ordinary data");
-    let mut file = directory.__velvalia_open(&bytes, false);
-    file.__velvalia_write(&bytes)
+    let mut file = directory.__valvalia_open(&bytes, false);
+    file.__valvalia_write(&bytes)
 }

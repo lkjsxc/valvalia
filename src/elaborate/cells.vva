@@ -104,16 +104,16 @@ impl Compiler<'_> {
         }
         let source = &self.source.functions[instance.source];
         let name = match super::qualified(&source.module, &source.name).as_str() {
-            "$std::cell::__velvalia_cell_new" | "$std::cell::__velvalia_refcell_new" => {
+            "$std::cell::__valvalia_cell_new" | "$std::cell::__valvalia_refcell_new" => {
                 ir::IntrinsicOp::CellNew
             }
-            "$std::cell::__velvalia_cell_into_inner"
-            | "$std::cell::__velvalia_refcell_into_inner" => ir::IntrinsicOp::CellIntoInner,
-            "$std::cell::__velvalia_cell_get" => ir::IntrinsicOp::CellGet,
-            "$std::arena::__velvalia_arena_incarnation" => ir::IntrinsicOp::ArenaIncarnation,
-            "$std::cell::__velvalia_cell_replace" => ir::IntrinsicOp::CellReplace,
-            "$std::cell::__velvalia_refcell_try_borrow" => ir::IntrinsicOp::RefCellTryBorrow,
-            "$std::cell::__velvalia_refcell_try_borrow_mut" => {
+            "$std::cell::__valvalia_cell_into_inner"
+            | "$std::cell::__valvalia_refcell_into_inner" => ir::IntrinsicOp::CellIntoInner,
+            "$std::cell::__valvalia_cell_get" => ir::IntrinsicOp::CellGet,
+            "$std::arena::__valvalia_arena_incarnation" => ir::IntrinsicOp::ArenaIncarnation,
+            "$std::cell::__valvalia_cell_replace" => ir::IntrinsicOp::CellReplace,
+            "$std::cell::__valvalia_refcell_try_borrow" => ir::IntrinsicOp::RefCellTryBorrow,
+            "$std::cell::__valvalia_refcell_try_borrow_mut" => {
                 ir::IntrinsicOp::RefCellTryBorrowMut
             }
             _ => return None,

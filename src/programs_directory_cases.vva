@@ -25,7 +25,7 @@ fn reviewed_manifest_contracts() {
     assert_eq!(site.grants.len(), 5usize); assert_eq!(site.cases, vec!["routes.vva".to_string()]);
     let journal = program_directory::parse("/specimen/journal", include_str!("../examples/journal/program.vva")).unwrap();
     assert_eq!(journal.source, "main.vva"); assert_eq!(journal.entry, "main");
-    assert!(journal.grants.contains(&"root=env:VELVALIA_JOURNAL_STATE".to_string()));
+    assert!(journal.grants.contains(&"root=env:VALVALIA_JOURNAL_STATE".to_string()));
     assert_eq!(journal.cases, vec!["contract.vva".to_string()]);
     let desk = program_directory::parse("/specimen/desk", include_str!("../examples/desk/program.vva")).unwrap();
     assert_eq!(desk.source, "main.vva"); assert_eq!(desk.entry, "serve");

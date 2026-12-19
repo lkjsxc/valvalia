@@ -18,7 +18,7 @@ any measured rung. Historical benchmark observations are unchanged.
 
 The baseline was materialized into the owned
 target/compiler-container-baseline from the exact retained Git blob
-13c4e6fd:seed/velvalia.gz. This is the provenance correction for the earlier
+13c4e6fd:seed/valvalia.gz. This is the provenance correction for the earlier
 plan to copy the live main executable: main had already refreshed that path,
 so it was not used. The decompressed bytes match the previously pinned ADC
 digest. No main seed or executable was changed.
@@ -98,7 +98,7 @@ and successful requests, exact transfer bytes and the final correction.
 
 The initial migrated test built a v2-shaped cursor using a wrongly framed
 semantic-cursor-question-2 key prefix. The actual historical derivation starts
-with the raw bytes velvalia-semantic-cursor-question-2, then length-frames the
+with the raw bytes valvalia-semantic-cursor-question-2, then length-frames the
 raw producer digest and question identity. Request
 93aae9a9624f01f554415dfb8866292de252f8fb1d03572b857add7fa0c2345e
 corrected only this standalone fixture.
@@ -171,7 +171,7 @@ The expected shape digest remains
 0457f8f9424882d2e3160a568f280193d49b9b046a5fae2d6e2d0b6da047072c.
 
 Both producing compilers use inline 64. Generated images use inline 0.
-Every measured build explicitly enables VELVALIA_STORE_IO=1 and must emit
+Every measured build explicitly enables VALVALIA_STORE_IO=1 and must emit
 the summary plus category records. A missing attribution record is a failed
 control, not a zero. Explicit-pinned correctness queries may omit Store I/O
 records, but must report producer_bytes_hashed=0.

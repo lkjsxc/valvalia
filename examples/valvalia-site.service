@@ -1,5 +1,5 @@
 [Unit]
-Description=velvalia documentation origin
+Description=valvalia documentation origin
 After=network.target
 
 [Service]
@@ -9,7 +9,7 @@ WorkingDirectory=/
 StandardInput=null
 StandardOutput=journal
 StandardError=inherit
-ExecStart=/opt/velvalia-site/current/velvalia-site
+ExecStart=/opt/valvalia-site/current/valvalia-site
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=10

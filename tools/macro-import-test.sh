@@ -14,7 +14,7 @@ if [[ ${1:-} == --rust-only ]]; then
     witness=$2
 else
     [[ $# -le 2 ]] || usage
-    compiler=$(realpath "${1:-target/velvalia}")
+    compiler=$(realpath "${1:-target/valvalia}")
     witness=${2:-}
     child_args=("$witness")
     if [[ $witness == --native ]]; then
@@ -27,9 +27,9 @@ else
 fi
 if [[ -n $witness ]]; then witness=$(command -v "$witness"); fi
 root=$PWD
-jobs=${VELVALIA_MACRO_IMPORT_JOBS:-1}
+jobs=${VALVALIA_MACRO_IMPORT_JOBS:-1}
 [[ $jobs =~ ^[1-4]$ ]] || usage
-parent=${VELVALIA_MACRO_IMPORT_OUTPUT:-$root/target}
+parent=${VALVALIA_MACRO_IMPORT_OUTPUT:-$root/target}
 mkdir -p "$parent"
 work=$(mktemp -d "$parent/macro-imports.XXXXXX")
 cleanup() {
@@ -40,7 +40,7 @@ cleanup() {
             [[ ! -s $file ]] || tail -n 35 "$file" >&2
         done
     fi
-    if [[ -n ${VELVALIA_MACRO_IMPORT_OUTPUT:-} ]]; then
+    if [[ -n ${VALVALIA_MACRO_IMPORT_OUTPUT:-} ]]; then
         printf 'macro_import_results=%s\n' "$work"
     else
         rm -rf -- "$work"
@@ -99,7 +99,7 @@ if [[ -n $witness ]]; then
                     classification=value
                     rust_values=$((rust_values + 1))
                 elif grep -Eq '^// witness: .*"rustAccept":[[:space:]]*true' "$source"; then
-                    # Explicit velvalia boundaries remain separate from agreed refusals.
+                    # Explicit valvalia boundaries remain separate from agreed refusals.
                     [[ $status == 0 ]] || fail "Rust $name $mode/opt$level expected accepted boundary"
                     result=$(sed -n 's|^// rust-value: ||p' "$source")
                     [[ -n $result ]] || fail "missing Rust boundary value: $source"
@@ -131,7 +131,7 @@ if [[ -n $witness ]]; then
             done
         done
     done
-    printf 'ok macro-imports Rust: %s agreed values, %s agreed refusals and %s explicit velvalia boundaries at opt0/opt3 in both debug configurations\n' "$rust_values" "$rust_refusals" "$rust_boundaries"
+    printf 'ok macro-imports Rust: %s agreed values, %s agreed refusals and %s explicit valvalia boundaries at opt0/opt3 in both debug configurations\n' "$rust_values" "$rust_refusals" "$rust_boundaries"
 fi
 if [[ -n $compiler ]]; then
     bash tools/macro-import-provider-test.sh "$compiler" "${child_args[@]}"

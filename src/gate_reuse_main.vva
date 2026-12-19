@@ -124,7 +124,7 @@ fn run(world: &mut World) -> Result<(), String> {
         return Err("E_GATE_REUSE missing checked closure identity".to_string());
     }
     let script = read(world, &args[2])?;
-    let mut identity = b"velvalia-closed-gate-3\0"[..].to_vec();
+    let mut identity = b"valvalia-closed-gate-3\0"[..].to_vec();
     store::push_bytes(&mut identity, &bytes);
     store::push_bytes(&mut identity, &authority);
     store::push_bytes(&mut identity, &script);
@@ -153,7 +153,7 @@ fn run(world: &mut World) -> Result<(), String> {
     }
     let skipped = if reused { count } else { 0usize };
     let rerun = if reused { 0usize } else { count };
-    world.stdout().write(format!("VELVALIA_CLOSED_GATE reused={skipped} rerun={rerun} proof=authenticated-checked-closure-exact-runner-sealed-ELF-and-input-contract closure={closure_digest}\n").as_bytes());
+    world.stdout().write(format!("VALVALIA_CLOSED_GATE reused={skipped} rerun={rerun} proof=authenticated-checked-closure-exact-runner-sealed-ELF-and-input-contract closure={closure_digest}\n").as_bytes());
     Ok(())
 }
 pub fn main(mut world: World) {

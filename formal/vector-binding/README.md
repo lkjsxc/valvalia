@@ -13,7 +13,7 @@ the pristine detached stack at `be4fe3917`:
 LEAN=/path/to/lean-4.19.0-linux/bin/lean bash formal/vector-binding/replay.sh
 ```
 
-Optional `VELVALIA_P7_RUNTIME` requires byte identity to the historical
+Optional `VALVALIA_P7_RUNTIME` requires byte identity to the historical
 P7 mutant. Logs, selected images, generated proof modules and timings
 are in `target/ir-step/vector-replay/`.
 

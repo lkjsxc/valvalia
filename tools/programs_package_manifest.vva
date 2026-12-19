@@ -478,7 +478,7 @@ fn dependencies(host:&mut Host,pins:&[String])->Result<String,String>{
         let pin=json::parse(&raw).map_err(|_| -> String {"invalid dependency pin".to_string()})?;
         let fields=pin.as_array().ok_or("invalid dependency pin".to_string())?;
         require(fields.len()==3usize,"invalid dependency pin")?;
-        require(fields[0].as_str()==Some("velvalia-package-pin-1") && fields[2].as_array().is_some(),"invalid dependency pin")?;
+        require(fields[0].as_str()==Some("valvalia-package-pin-1") && fields[2].as_array().is_some(),"invalid dependency pin")?;
         let edge=fields[1].as_array().ok_or("invalid dependency pin".to_string())?;
         canonical_numbers(&pin)?;
         require(edge.len()==5usize && canonical(&pin).as_bytes()==raw.as_slice(),"invalid dependency pin")?;
@@ -533,13 +533,13 @@ fn run(host:&mut Host,o:Options)->Result<(),String>{
     let mut notices=Vec::new();for notice in &notice_set {notices.push(st(notice));}
     let notice_json=compact(&Value::Array(notices));
     let edges=dependencies(host,&o.pins)?;
-    let mut preimage=b"velvalia-source-tree-1\0"[..].to_vec();preimage.extend_from_slice(files.as_bytes());
+    let mut preimage=b"valvalia-source-tree-1\0"[..].to_vec();preimage.extend_from_slice(files.as_bytes());
     let tree=sha256::hex_digest(&preimage);
     // Perl's CLI arguments and abs_path result are octet strings. Preserve the
     // historical JSON::PP encoding of identity text and the absolute root.
     let identity=compact(&Value::Array(vec![st(&o.name),st(&latin1(o.version.as_bytes())),st(&latin1(o.origin.as_bytes())),st(&revision),st(&tree)]));
-    let manifest=format!("[\"velvalia-package-source-1-regular\",{identity},{edges},{files},{notice_json}]");
-    let pin=format!("[\"velvalia-package-pin-1\",{identity},{edges}]");
+    let manifest=format!("[\"valvalia-package-source-1-regular\",{identity},{edges},{files},{notice_json}]");
+    let pin=format!("[\"valvalia-package-pin-1\",{identity},{edges}]");
     let report=format!("{{\"acquisition\":{acquisition},\"authentication\":\"local issuer only; this inventory producer has no key and makes no publisher-signature or execution-authority claim\",\"configuration\":\"build target, features and test selection are separate caller policy\",\"dependencies\":{edges},\"files\":{},\"identity\":{identity},\"notices\":{notice_json},\"source_root\":{}}}\n",records.len(),quote(&latin1(root.as_bytes())));
     publish(host,&o.output,&manifest,&pin)?;
     host.result(&report)

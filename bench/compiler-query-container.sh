@@ -101,8 +101,8 @@ my ($path,$expected)=@ARGV;
 open my $in,'<',$path or die $!;
 my ($stats,$summary,%rows);
 while (<$in>) {
-    if (s/^VELVALIA_STATS //) { die "duplicate stats\n" if $stats; $stats=decode_json($_); }
-    elsif (s/^VELVALIA_STORE_IO //) {
+    if (s/^VALVALIA_STATS //) { die "duplicate stats\n" if $stats; $stats=decode_json($_); }
+    elsif (s/^VALVALIA_STORE_IO //) {
         my $row=decode_json($_);
         my $category=$row->{category};
         if ($category eq 'summary') { die "duplicate summary\n" if $summary; $summary=$row; }
@@ -131,7 +131,7 @@ snapshot_from() {
     perl - "$evidence/$label.stdout" <<'PERL'
 use strict;use warnings;
 open my $in,'<',$ARGV[0] or die $!;my @pins;
-while(<$in>){push @pins,$1 if /^VELVALIA_SNAPSHOT ([0-9a-f]{64}) source=[0-9a-f]{64} checked-ir=[0-9a-f]{64}\n$/;}
+while(<$in>){push @pins,$1 if /^VALVALIA_SNAPSHOT ([0-9a-f]{64}) source=[0-9a-f]{64} checked-ir=[0-9a-f]{64}\n$/;}
 die "exactly one snapshot expected\n" unless @pins==1;print "$pins[0]\n";
 PERL
 }
@@ -147,7 +147,7 @@ build_phase() {
     [[ $indexed == 0 ]] || argv+=(--index)
     printf '%s\t%s\t%s\t%s\t%s\n' "$label" "$rung" "$mode" "$state" "$indexed" >> "$evidence/phase-order.tsv"
     local status=0 census_status=0
-    run_timed "$label" "$tree" env VELVALIA_STORE_IO=1 "$compiler" "${argv[@]}" || status=$?
+    run_timed "$label" "$tree" env VALVALIA_STORE_IO=1 "$compiler" "${argv[@]}" || status=$?
     census "$label" "$store" || census_status=$?
     ((status==0)) || return "$status"
     ((census_status==0)) || return "$census_status"

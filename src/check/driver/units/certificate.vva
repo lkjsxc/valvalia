@@ -15,7 +15,7 @@ fn select(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Me
     Ok(Selection { interfaces: interfaces.unwrap(), bodies: bodies.unwrap() })
 }
 fn digest(selected: &Selection) -> String {
-    let mut bytes = b"velvalia-unit-certificate-receipts-1\0"[..].to_vec();
+    let mut bytes = b"valvalia-unit-certificate-receipts-1\0"[..].to_vec();
     for (name, claim) in &selected.bodies {
         store::push_bytes(&mut bytes, name.as_bytes());
         store::push_bytes(&mut bytes, claim.exact.as_bytes());

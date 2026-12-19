@@ -34,7 +34,7 @@ my $meta=read_text("$work/meta"); my $answer=read_text("$work/answer"); my $stat
 my ($from,$to)=$meta=~/fact=item\t[^\n]*? start=(\d+) end=(\d+)/;
 my ($cursor,$facts)=$answer=~/fact=continuation\tcursor=([^ ]+) facts=(\d+)/;
 die "missing metadata/continuation for $identity\n" unless defined($from) && defined($facts);
-my ($json)=$stats=~/VELVALIA_STATS (\{[^\n]*\})/; my $timing=decode_json($json);
+my ($json)=$stats=~/VALVALIA_STATS (\{[^\n]*\})/; my $timing=decode_json($json);
 my ($wall,$user,$kernel,$rss)=read_text("$work/time")=~/([\d.]+) ([\d.]+) ([\d.]+) (\d+)\n?\z/;
 die "missing completed timing\n" unless defined $rss;
 $before=~s/ /\//g; $after=~s/ /\//g;

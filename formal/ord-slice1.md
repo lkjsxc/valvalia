@@ -2,7 +2,7 @@
 
 ## Scope of the Phase A judgment
 
-This is an executable, provisional judgment over a fixed velvalia IR program.
+This is an executable, provisional judgment over a fixed valvalia IR program.
 The [package rule](package-rule.md) still governs production admission. The
 new controls return counts, diagnostics and data. They cannot construct an
 interface, grant authority, change a receipt or authorize native emission.
@@ -18,7 +18,7 @@ c(&x, &y)  ⇓  encode_O(compare_T(x, y))
 
 Here `encode_O` maps negative, zero and positive signs to Less, Equal and
 Greater. Each result is normal, independent of input location and free of
-observable effects. The assumptions are ordinary checked velvalia IR semantics,
+observable effects. The assumptions are ordinary checked valvalia IR semantics,
 live immutable input loans, correct initial values and enough execution
 resources. Two input references may alias. The proof allows all value pairs,
 including equality on one location. No ISA, physical stack, executable image,
@@ -195,7 +195,7 @@ OwnerRecord  = Digest(fact) 1 1 Digest(validation)
 The intrinsic type tags 1 and 2 denote Unit and Bool. The statement's
 first two words select CanonicalStructuralOrder/v1. The signature hashes
 arity two, two shared input type keys and the standard Ordering key in
-`velvalia-law-signature-1`. The following tags select all well-formed values,
+`valvalia-law-signature-1`. The following tags select all well-formed values,
 structural equality of this model, normal totality, no language trap,
 immutable extensional inputs, no observable effects and the structural model
 language and version. Equality and model commitments must agree. The issuer
@@ -210,20 +210,20 @@ Generic application, reexport and authenticated owner resolution remain
 integration work. The grammar can represent ordered type and constant
 actuals independently of that resolution.
 
-* `velvalia-order-model-1` commits bottom-up to the model version, subject,
+* `valvalia-order-model-1` commits bottom-up to the model version, subject,
   domain, structural self-equality and representation. Scalar, product and
   sum tags are 0, 1 and 2. Ordered variant and field names and child model
   digests bind selector meaning. Within each product or active payload
   field keys must be distinct. The same applies to tag keys within a sum.
   No model embeds its own digest.
-* `velvalia-law-requirement-1` commits to the checked abstract declaration,
+* `valvalia-law-requirement-1` commits to the checked abstract declaration,
   including its requirement ID, binder, role, shared comparison signature
   with resolved Ordering, frame version and domain. Private carrier slots
   and call-site ordinals are checked separately.
-* `velvalia-law-fact-1` hashes the entire statement, including the final
+* `valvalia-law-fact-1` hashes the entire statement, including the final
   trust count. The digest stays stable across a revalidated equivalent
   implementation with unchanged keys, model and premises.
-* `velvalia-law-validation-1` commits to judgment version, fact digest,
+* `valvalia-law-validation-1` commits to judgment version, fact digest,
   evidence scheme and version, exact typed closure bytes, sparse original
   function, type and file rosters, ordinary frame and invariant context,
   current dependency identities and consumed law identities. The latter
@@ -238,7 +238,7 @@ A reference is ordered by kind, version and raw ID. Kinds 1 and 2 denote
 ExternalAttestation/v1 and ExplicitForeignAssumption/v1 respectively.
 A future authority would need to resolve each ID against a currently
 authenticated, typed, immutable descriptor committed under
-`velvalia-trust-premise-1` including the kind, precise claim, scope,
+`valvalia-trust-premise-1` including the kind, precise claim, scope,
 provenance and grants. No such authority or descriptor implementation
 exists in this slice.
 
@@ -258,8 +258,8 @@ From the repository root, with a current compiler and Python 3 available,
 run the following commands.
 
 ```sh
-bash tools/ord-structural-test.sh target/velvalia
-bash tools/package-rule-test.sh target/velvalia
+bash tools/ord-structural-test.sh target/valvalia
+bash tools/package-rule-test.sh target/valvalia
 ```
 
 [The focused script](../tools/ord-structural-test.sh) stages the compiler

@@ -9,12 +9,12 @@ fixture=$(realpath "$fixture")
 finish() {
     local status=$?
     trap - EXIT HUP INT TERM
-    if [[ -n ${VELVALIA_CACHE_READ_EVIDENCE:-} ]]; then
-        mkdir -p "$VELVALIA_CACHE_READ_EVIDENCE"
+    if [[ -n ${VALVALIA_CACHE_READ_EVIDENCE:-} ]]; then
+        mkdir -p "$VALVALIA_CACHE_READ_EVIDENCE"
         while IFS= read -r -d '' record; do
             case $(basename "$record") in key|probe|historical-probe) continue ;; esac
             if [[ ! -s $record ]] || LC_ALL=C grep -Iq '' "$record"; then
-                cp "$record" "$VELVALIA_CACHE_READ_EVIDENCE/"
+                cp "$record" "$VALVALIA_CACHE_READ_EVIDENCE/"
             fi
         done < <(find "$fixture" -maxdepth 1 -type f -print0)
     fi
@@ -95,7 +95,7 @@ fn main(mut world: World) {
 SOURCE
 sh tools/harness-closure.sh "$fixture/source/main.vva" "$fixture/source"
 # An explicit saved source is used only for the retained pre-fix refusal control.
-if [[ -n ${VELVALIA_CACHE_READ_SOURCE:-} ]]; then cp "$VELVALIA_CACHE_READ_SOURCE" "$fixture/source/store.vva"; fi
+if [[ -n ${VALVALIA_CACHE_READ_SOURCE:-} ]]; then cp "$VALVALIA_CACHE_READ_SOURCE" "$fixture/source/store.vva"; fi
 cp "$fixture/source/main.vva" "$fixture/probe-source.vva"
 sha256sum "$fixture/source/store.vva" > "$fixture/store-source.sha256"
 run() {

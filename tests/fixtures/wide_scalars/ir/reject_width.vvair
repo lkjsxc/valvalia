@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_IR
 # exact: $SOURCE:1:1: E_IR unsupported integer representation
 type "()" unit

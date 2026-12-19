@@ -1,6 +1,6 @@
 //! Vec operations are ordinary source over checked element access.
 use crate::prelude::Option;
-pub fn __velvalia_vec_clone<T: Clone>(source: &Vec<T>) -> Vec<T> {
+pub fn __valvalia_vec_clone<T: Clone>(source: &Vec<T>) -> Vec<T> {
     let mut result: Vec<T> = Vec::new();
     let mut index: usize = 0;
     while index < source.len() {
@@ -10,7 +10,7 @@ pub fn __velvalia_vec_clone<T: Clone>(source: &Vec<T>) -> Vec<T> {
     result
 }
 
-pub fn __velvalia_vec_equal<T: PartialEq>(left: &Vec<T>, right: &Vec<T>) -> bool {
+pub fn __valvalia_vec_equal<T: PartialEq>(left: &Vec<T>, right: &Vec<T>) -> bool {
     if left.len() != right.len() {
         return false;
     }
@@ -27,7 +27,7 @@ pub fn __velvalia_vec_equal<T: PartialEq>(left: &Vec<T>, right: &Vec<T>) -> bool
 
 // Clone the first count-1 elements and move the original into the last slot.
 // The element expression is evaluated even when count is zero.
-pub fn __velvalia_vec_repeat<T: Clone>(value: T, count: usize) -> Vec<T> {
+pub fn __valvalia_vec_repeat<T: Clone>(value: T, count: usize) -> Vec<T> {
     let mut result: Vec<T> = Vec::new();
     if count == 0 {
         return result;
@@ -118,7 +118,7 @@ impl<T> VecMutate<T> for Vec<T> {
     #[allow(clippy::mem_replace_with_default)]
     fn retain<F: FnMut(&T) -> bool>(&mut self, mut predicate: F) {
         let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
-        while let Option::Some(value) = crate::iter::__velvalia_next(&mut remaining) {
+        while let Option::Some(value) = crate::iter::__valvalia_next(&mut remaining) {
             if predicate(&value) {
                 self.push(value);
             }
@@ -217,7 +217,7 @@ impl<T> VecSortByKey<T> for Vec<T> {
 fn stable_sort<T, F: FnMut(&T, &T) -> bool>(target: &mut Vec<T>, mut before: F) {
     let mut remaining = crate::iter::owned(std::mem::replace(target, Vec::new()));
     let mut values: Vec<Option<T>> = Vec::new();
-    while let Option::Some(value) = crate::iter::__velvalia_next(&mut remaining) {
+    while let Option::Some(value) = crate::iter::__valvalia_next(&mut remaining) {
         values.push(Option::Some(value));
     }
     let count = values.len();
@@ -441,7 +441,7 @@ impl<T> VecClear<T> for Vec<T> {
 /// A four-way lexicographic result: less, equal, greater, or unordered.
 /// Relational operators are used directly so custom equality does not affect order.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-pub fn __velvalia_slice_order<T: PartialOrd>(left: &[T], right: &[T]) -> i32 {
+pub fn __valvalia_slice_order<T: PartialOrd>(left: &[T], right: &[T]) -> i32 {
     let mut index = 0usize;
     while index < left.len() && index < right.len() {
         if left[index] < right[index] {
@@ -464,11 +464,11 @@ pub fn __velvalia_slice_order<T: PartialOrd>(left: &[T], right: &[T]) -> i32 {
     }
 }
 
-pub fn __velvalia_vec_order<T: PartialOrd>(left: &Vec<T>, right: &Vec<T>) -> i32 {
-    __velvalia_slice_order(&left[..], &right[..])
+pub fn __valvalia_vec_order<T: PartialOrd>(left: &Vec<T>, right: &Vec<T>) -> i32 {
+    __valvalia_slice_order(&left[..], &right[..])
 }
 
-pub fn __velvalia_slice_equal<T: PartialEq>(left: &[T], right: &[T]) -> bool {
+pub fn __valvalia_slice_equal<T: PartialEq>(left: &[T], right: &[T]) -> bool {
     if left.len() != right.len() {
         return false;
     }
@@ -582,7 +582,7 @@ impl<T> VecReshape<T> for Vec<T> {
     }
     fn append(&mut self, other: &mut Vec<T>) {
         let mut moved = crate::iter::owned(std::mem::replace(other, Vec::new()));
-        while let Option::Some(value) = crate::iter::__velvalia_next(&mut moved) {
+        while let Option::Some(value) = crate::iter::__valvalia_next(&mut moved) {
             self.push(value);
         }
     }
@@ -597,7 +597,7 @@ impl<T> VecReshape<T> for Vec<T> {
     }
     fn retain_mut<F: FnMut(&mut T) -> bool>(&mut self, mut predicate: F) {
         let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
-        while let Option::Some(mut value) = crate::iter::__velvalia_next(&mut remaining) {
+        while let Option::Some(mut value) = crate::iter::__valvalia_next(&mut remaining) {
             if predicate(&mut value) {
                 self.push(value);
             }
@@ -607,7 +607,7 @@ impl<T> VecReshape<T> for Vec<T> {
     fn dedup_by_key<K: PartialEq, F: FnMut(&mut T) -> K>(&mut self, mut key: F) {
         let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
         let mut previous: Option<K> = Option::None;
-        while let Option::Some(mut value) = crate::iter::__velvalia_next(&mut remaining) {
+        while let Option::Some(mut value) = crate::iter::__valvalia_next(&mut remaining) {
             let current = key(&mut value);
             let duplicate = match &previous {
                 Option::Some(last) => *last == current,
@@ -624,7 +624,7 @@ impl<T> VecReshape<T> for Vec<T> {
         let mut all = crate::iter::owned(std::mem::replace(self, Vec::new()));
         let mut removed: Vec<T> = Vec::new();
         let mut index = 0usize;
-        while let Option::Some(value) = crate::iter::__velvalia_next(&mut all) {
+        while let Option::Some(value) = crate::iter::__valvalia_next(&mut all) {
             if index >= start && index < end {
                 removed.push(value);
             } else {
@@ -642,7 +642,7 @@ impl<T> VecReshape<T> for Vec<T> {
         let mut removed: Vec<T> = Vec::new();
         let mut index = 0usize;
         while index < end {
-            let value = crate::iter::__velvalia_next(&mut all).unwrap();
+            let value = crate::iter::__valvalia_next(&mut all).unwrap();
             if index < start {
                 self.push(value);
             } else {
@@ -651,10 +651,10 @@ impl<T> VecReshape<T> for Vec<T> {
             index += 1;
         }
         let mut incoming = replace_with.into_iter();
-        while let Option::Some(value) = crate::iter::__velvalia_next(&mut incoming) {
+        while let Option::Some(value) = crate::iter::__valvalia_next(&mut incoming) {
             self.push(value);
         }
-        while let Option::Some(value) = crate::iter::__velvalia_next(&mut all) {
+        while let Option::Some(value) = crate::iter::__valvalia_next(&mut all) {
             self.push(value);
         }
         crate::iter::owned(removed)
@@ -664,7 +664,7 @@ impl<T> VecReshape<T> for Vec<T> {
 impl<T> crate::iter::Extend<T> for Vec<T> {
     fn extend<I: crate::iter::IntoIterator>(&mut self, values: I) where I::IntoIter: crate::iter::Iterator<Item = T> {
         let mut incoming = values.into_iter();
-        while let Option::Some(value) = crate::iter::__velvalia_next(&mut incoming) {
+        while let Option::Some(value) = crate::iter::__valvalia_next(&mut incoming) {
             self.push(value);
         }
     }
@@ -707,7 +707,7 @@ pub trait VecDedup<T: PartialEq> {
 impl<T: PartialEq> VecDedup<T> for Vec<T> {
     fn dedup(&mut self) {
         let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
-        while let Option::Some(value) = crate::iter::__velvalia_next(&mut remaining) {
+        while let Option::Some(value) = crate::iter::__valvalia_next(&mut remaining) {
             let duplicate = match self.last() {
                 Option::Some(last) => value == *last,
                 Option::None => false,
@@ -768,7 +768,7 @@ fn sort_slice<T: Clone, F: FnMut(&T, &T) -> bool>(target: &mut [T], before: F) {
     stable_sort(&mut values, before);
     let mut sorted = crate::iter::owned(values);
     index = 0usize;
-    while let Option::Some(value) = crate::iter::__velvalia_next(&mut sorted) {
+    while let Option::Some(value) = crate::iter::__valvalia_next(&mut sorted) {
         target[index] = value;
         index += 1;
     }

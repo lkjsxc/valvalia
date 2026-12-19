@@ -130,7 +130,7 @@ export function report(data) {
     '| Report | Rows | Checked | Blocked | Rejected | Raw on/off | Historical baseline | First causes |',
     '| --- | ---: | ---: | ---: | ---: | --- | --- | --- |',
     ...data.controls.map(c => `| ${c.report} | ${c.rows} | ${c.checked} | ${c.blocked} | ${c.rejected} | exact | ${c.baseline_equal?'exact':'changed (--current)'} | exact |`), '',
-    'Raw on/off control compares the complete original item-catalog bytes (including every item, dependency and tombstone) and all ordinary diagnostic bytes. Only elapsed-time/resource `VELVALIA_STATS` records and the new measurement envelope are separated. Exit status, signal and stdout also match. The default also requires historical baseline byte identity; --current explicitly permits historical output changes after a later language slice. Source/provider/generated/library trees are hashed before and after and must equal the pinned baseline.', '',
+    'Raw on/off control compares the complete original item-catalog bytes (including every item, dependency and tombstone) and all ordinary diagnostic bytes. Only elapsed-time/resource `VALVALIA_STATS` records and the new measurement envelope are separated. Exit status, signal and stdout also match. The default also requires historical baseline byte identity; --current explicitly permits historical output changes after a later language slice. Source/provider/generated/library trees are hashed before and after and must equal the pinned baseline.', '',
     '## Complete refused-row partition', '',
     '| Observed set size | Closed inspection | Unknown frontier |', '| --- | ---: | ---: |',
     ...population.map(p=>`| ${p.size} | ${p.closed} | ${p.open} |`), '',
@@ -164,7 +164,7 @@ export function report(data) {
     'No slice is selected from an open cohort by this report. Close the relevant inspection or source frontier, then rerun the same pinned inputs and use ordinary compiler outcomes to measure actual admissions. The complete incidence table and supporting row keys are in incidence.json and blocker-sets.json.', '');
   lines.push('## Reproduction', '', '```sh', data.command, '```', '',
     'Use a fresh output directory. `blocker-sets.json` contains every normalized set, first cause/reason, full row identity, transitive dependency list and indexed exact observation/frontier witnesses. `ranking.json` contains all singleton and relevant pair entries and their row keys. Raw paired captures remain under `off/` and `on/`. `inputs-before.json`, `inputs-after.json` and `controls.json` record the control outcome.', '',
-    'This optional host command uses Node for capture/aggregation. The compiler measurement itself is checked velvalia; it does not authorize IR, execution, publication or edits. It is intentionally outside `tools/check.sh`.', '');
+    'This optional host command uses Node for capture/aggregation. The compiler measurement itself is checked valvalia; it does not authorize IR, execution, publication or edits. It is intentionally outside `tools/check.sh`.', '');
   return lines.join('\n');
 }
 export function rerank(directory) {
@@ -226,17 +226,17 @@ function main() {
     if(run.error)throw run.error;
     assert.equal(run.status,1,stem+' source refusal'); assert.equal(run.signal,null); assert.equal(fs.statSync(path.join(dir,stem+'.out')).size,0);
     const lines=fs.readFileSync(path.join(dir,stem+'.err'),'utf8').split('\n');
-    const catalogs=lines.filter(line=>line.startsWith('VELVALIA_ITEMS '));
-    const measurements=lines.filter(line=>line.startsWith('VELVALIA_BLOCKER_SETS '));
+    const catalogs=lines.filter(line=>line.startsWith('VALVALIA_ITEMS '));
+    const measurements=lines.filter(line=>line.startsWith('VALVALIA_BLOCKER_SETS '));
     assert.equal(catalogs.length,1); assert.equal(measurements.length,enabled?1:0);
-    const raw=catalogs[0].slice('VELVALIA_ITEMS '.length)+'\n';
-    const ordinary=lines.filter(line=>!line.startsWith('VELVALIA_ITEMS ')&&!line.startsWith('VELVALIA_BLOCKER_SETS ')&&!line.startsWith('VELVALIA_STATS ')).join('\n');
+    const raw=catalogs[0].slice('VALVALIA_ITEMS '.length)+'\n';
+    const ordinary=lines.filter(line=>!line.startsWith('VALVALIA_ITEMS ')&&!line.startsWith('VALVALIA_BLOCKER_SETS ')&&!line.startsWith('VALVALIA_STATS ')).join('\n');
     fs.writeFileSync(path.join(dir,stem+'.items'),raw); fs.writeFileSync(path.join(dir,stem+'.ordinary'),ordinary);
     const baselineCatalogEqual=raw===fs.readFileSync(path.join(baseline,stem+'.items'),'utf8');
     const baselineOrdinaryEqual=ordinary===fs.readFileSync(path.join(baseline,stem+'.ordinary'),'utf8');
     if(strictBaseline){assert(baselineCatalogEqual,stem+' complete raw catalog');assert(baselineOrdinaryEqual,stem+' ordinary diagnostic bytes');}
     if(enabled){assert.equal(raw,fs.readFileSync(path.join(output,'off',stem+'.items'),'utf8'),stem+' mode-on/off complete raw catalog');assert.equal(ordinary,fs.readFileSync(path.join(output,'off',stem+'.ordinary'),'utf8'),stem+' mode-on/off ordinary bytes');}
-    const catalog=JSON.parse(raw), measurement=enabled?JSON.parse(measurements[0].slice('VELVALIA_BLOCKER_SETS '.length)):null;
+    const catalog=JSON.parse(raw), measurement=enabled?JSON.parse(measurements[0].slice('VALVALIA_BLOCKER_SETS '.length)):null;
     const seconds=Number(process.hrtime.bigint()-begin)/1e9;
     console.log(JSON.stringify({report:stem,measurement:enabled,seconds,rows:catalog.items.length}));
     return {catalog,measurement,seconds,baselineCatalogEqual,baselineOrdinaryEqual};

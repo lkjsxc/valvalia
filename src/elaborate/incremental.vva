@@ -143,7 +143,7 @@ fn fingerprint_impl(source: &a::Program, inputs: &[(String, Vec<u8>)], included_
     if !source.macro_expansions.is_empty() { return None; }
     // Deferred formatting helpers are body-dependent and absent from this catalog.
     if source.exprs.iter().any(|expr| matches!(&expr.kind, a::Expr::Macro { name, .. } if name == "format_args")) { return None; }
-    let mut data = if relative { b"velvalia-front-relative-width-1"[..].to_vec() } else { b"velvalia-front-topology-10"[..].to_vec() };
+    let mut data = if relative { b"valvalia-front-relative-width-1"[..].to_vec() } else { b"valvalia-front-topology-10"[..].to_vec() };
     shape_word(&mut data, source.configuration.debug_assertions as usize);
     shape_word(&mut data, source.configuration.doctest as usize);
     shape_word(&mut data, source.configuration.doc as usize);
@@ -285,7 +285,7 @@ fn fingerprint_impl(source: &a::Program, inputs: &[(String, Vec<u8>)], included_
     // Extend the old topology domain only for roots containing generated
     // iteration annotations; existing no-iteration golden vectors stay exact.
     if !iteration_units.is_empty() {
-        shape_bytes(&mut data, b"velvalia-iteration-unit-1");
+        shape_bytes(&mut data, b"valvalia-iteration-unit-1");
         shape_word(&mut data, iteration_units.len());
         for id in iteration_units { shape_word(&mut data, id); }
     }

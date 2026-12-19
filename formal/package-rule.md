@@ -225,7 +225,7 @@ ordering already had five witness-marked conformance files and consuming
 arrays had one. The package gap spanned ownership, loans and trait bounds
 across a separately compiled client.
 
-Run `bash witness/packages.sh target/velvalia rustc` after bootstrap.
+Run `bash witness/packages.sh target/valvalia rustc` after bootstrap.
 The [witness](../witness/packages.sh) uses all three source fixture groups
 from the [unit suite](../tools/package-rule-test.sh). Rust compiles the owner
 as a separate library with private fields, removing only the `sealed` keyword.
@@ -234,7 +234,7 @@ levels 0 and 3, the linked unit image and both engines running the exported
 whole-program IR must match the same exact output, including destructor bytes.
 The trapping destructor must fail before the client prints a value, at the
 same source line with the same message. The linked entry can report the trap
-only through its `Stdout` grant. Rust and velvalia have distinct exit codes.
+only through its `Stdout` grant. Rust and valvalia have distinct exit codes.
 The clients exercise Vault transfers, Reader and Stack loans, Winner comparisons
 and Duo binder order. Six negative edits compare located move, loan, bound
 and type errors at the owner or client.
@@ -252,4 +252,4 @@ before `observe "$name-linked"`. The first build passes and the substituted
 image fails at byte 5 of line 1.
 
 Rust checks shared behavior. Seal privileges, correspondence and cache
-validity remain velvalia obligations.
+validity remain valvalia obligations.

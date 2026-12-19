@@ -2,7 +2,7 @@
 # Semantic contracts and cold object selection across source-unit store transitions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 previous=${2:-}
 if [[ -n $previous ]]; then previous=$(realpath "$previous"); fi
 mkdir -p target
@@ -16,10 +16,10 @@ build() {
     local store=$1 expected=$2
     "$compiler" build-units "${common[@]}" --store "$store" --grant out -o "$work/image" > "$work/log" 2>&1
     [[ $("$work/image") == "$expected" ]]
-    grep '^VELVALIA_UNITS ' "$work/log"
+    grep '^VALVALIA_UNITS ' "$work/log"
 }
 checked() {
-    grep -Eq "^VELVALIA_UNIT_DETAIL name=$1 disposition=checked checked_bodies=[1-9][0-9]* " "$work/log"
+    grep -Eq "^VALVALIA_UNIT_DETAIL name=$1 disposition=checked checked_bodies=[1-9][0-9]* " "$work/log"
 }
 refuse() {
     local diagnostic=$1
@@ -138,11 +138,11 @@ refuse 'app.vva:[0-9]+:[0-9]+: E_SEAL'
 # the retired namespace. Restoring such a receipt must miss on every unit.
 sed -i 's/let answer = word.value/let answer = crate::facade::read(\&word)/' "$work/src/app.vva"
 shopt -s nullglob
-current=("$work/fresh"/velvalia-unit-interface-7-*)
+current=("$work/fresh"/valvalia-unit-interface-7-*)
 (( ${#current[@]} >= 3 ))
 for entry in "${current[@]}"; do
-    name=${entry##*/velvalia-unit-interface-7-}
-    mv "$entry" "$work/fresh/velvalia-unit-interface-2-$name"
+    name=${entry##*/valvalia-unit-interface-7-}
+    mv "$entry" "$work/fresh/valvalia-unit-interface-2-$name"
 done
 build "$work/fresh" 42
 for unit in owner facade app; do checked "$unit"; done
@@ -152,7 +152,7 @@ cmp "$work/image" "$work/three-unit"
 if [[ -n $previous ]]; then
     mkdir "$work/v2"
     "$previous" build-units "${common[@]}" --store "$work/v2" --grant out -o "$work/legacy-image" > "$work/log" 2>&1
-    retired=("$work/v2"/velvalia-unit-interface-2-*)
+    retired=("$work/v2"/valvalia-unit-interface-2-*)
     (( ${#retired[@]} >= 3 ))
     [[ $("$work/legacy-image") == 42 ]]
     build "$work/v2" 42
@@ -185,8 +185,8 @@ VVA
 build "$work/store" 42
 sed -i 's/payload/words/g' "$work/src/owner.vva"
 build "$work/store" 42
-grep -Fqx 'VELVALIA_UNITS checked=1 reused=1 emitted=1 total=2' "$work/log"
-grep -Eq '^VELVALIA_UNIT_DETAIL name=app disposition=reused checked_bodies=0 ' "$work/log"
+grep -Fqx 'VALVALIA_UNITS checked=1 reused=1 emitted=1 total=2' "$work/log"
+grep -Eq '^VALVALIA_UNIT_DETAIL name=app disposition=reused checked_bodies=0 ' "$work/log"
 # The opaque type can acquire another, purely private nominal type. The
 # dependent has no instruction, signature or destructor mentioning PrivateWord.
 mkdir "$work/wrapper-store"
@@ -209,15 +209,15 @@ pub fn read(word: &Word) -> i64 { Word::read(word) }
 VVA
 build "$work/wrapper-store" 42
 app_object_key() {
-    sed -n 's/^VELVALIA_UNIT_DETAIL name=app .* object_key=\([0-9a-f]\{64\}\) .*/\1/p' "$work/log"
+    sed -n 's/^VALVALIA_UNIT_DETAIL name=app .* object_key=\([0-9a-f]\{64\}\) .*/\1/p' "$work/log"
 }
 previous_object=$(app_object_key)
 [[ -n $previous_object ]]
 check_private_edit() {
     local phase=$1 fresh="$work/$1-fresh" next_object
     build "$work/wrapper-store" 42
-    grep -Fxq 'VELVALIA_UNITS checked=1 reused=1 emitted=2 total=2' "$work/log"
-    grep -Eq '^VELVALIA_UNIT_DETAIL name=app disposition=reused checked_bodies=0 ' "$work/log"
+    grep -Fxq 'VALVALIA_UNITS checked=1 reused=1 emitted=2 total=2' "$work/log"
+    grep -Eq '^VALVALIA_UNIT_DETAIL name=app disposition=reused checked_bodies=0 ' "$work/log"
     next_object=$(app_object_key)
     [[ -n $next_object && $next_object != "$previous_object" ]]
     cp "$work/image" "$work/$phase"
@@ -265,7 +265,7 @@ pub fn read(value: &Value) -> i64 { Value::read(value) }
 VVA
 build "$work/enum-store" 42
 before_enum=$(app_object_key)
-before_enum_bytes=$(sed -n 's/^VELVALIA_UNIT_DETAIL name=app .* object_code_bytes=//p' "$work/log")
+before_enum_bytes=$(sed -n 's/^VALVALIA_UNIT_DETAIL name=app .* object_code_bytes=//p' "$work/log")
 [[ -n $before_enum && -n $before_enum_bytes ]]
 cat > "$work/src/owner.vva" <<'VVA'
 pub sealed enum Value { Empty, Word(i64), Wide(i64, i64, i64) }
@@ -279,10 +279,10 @@ pub fn make() -> Value { Value::make() }
 pub fn read(value: &Value) -> i64 { Value::read(value) }
 VVA
 build "$work/enum-store" 42
-grep -Fxq 'VELVALIA_UNITS checked=1 reused=1 emitted=2 total=2' "$work/log"
-grep -Eq '^VELVALIA_UNIT_DETAIL name=app disposition=reused checked_bodies=0 ' "$work/log"
+grep -Fxq 'VALVALIA_UNITS checked=1 reused=1 emitted=2 total=2' "$work/log"
+grep -Eq '^VALVALIA_UNIT_DETAIL name=app disposition=reused checked_bodies=0 ' "$work/log"
 after_enum=$(app_object_key)
-after_enum_bytes=$(sed -n 's/^VELVALIA_UNIT_DETAIL name=app .* object_code_bytes=//p' "$work/log")
+after_enum_bytes=$(sed -n 's/^VALVALIA_UNIT_DETAIL name=app .* object_code_bytes=//p' "$work/log")
 [[ -n $after_enum && $before_enum != "$after_enum" ]]
 (( after_enum_bytes > before_enum_bytes ))
 cp "$work/image" "$work/enum-warm"
@@ -308,7 +308,7 @@ cp "$work/image" "$work/first-entry"
 sed -i 's/owner::first/owner::second/' "$work/src/units.vva"
 build "$work/entry-store" second
 checked owner
-grep -Eq '^VELVALIA_UNIT_DETAIL name=bystander disposition=reused checked_bodies=0 ' "$work/log"
+grep -Eq '^VALVALIA_UNIT_DETAIL name=bystander disposition=reused checked_bodies=0 ' "$work/log"
 cp "$work/image" "$work/second-entry"
 build "$work/entry-cold" second
 cmp "$work/second-entry" "$work/image"

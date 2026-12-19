@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 while (($#)); do
     case "$1" in
         --compiler) compiler=$2; shift 2 ;;

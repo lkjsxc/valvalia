@@ -2,15 +2,15 @@
 # A final memo write must not advertise a snapshot it evicted.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixture=$(mktemp -d target/query-publication.XXXXXX)
 finish() {
     local result=$?
     trap - EXIT HUP INT TERM
-    if [[ -n "${VELVALIA_QUERY_PUBLICATION_EVIDENCE:-}" ]]; then
-        mkdir -p "$VELVALIA_QUERY_PUBLICATION_EVIDENCE"
+    if [[ -n "${VALVALIA_QUERY_PUBLICATION_EVIDENCE:-}" ]]; then
+        mkdir -p "$VALVALIA_QUERY_PUBLICATION_EVIDENCE"
         for evidence in "$fixture"/*.out "$fixture"/*.err "$fixture"/*.tsv; do
-            [[ ! -f "$evidence" ]] || cp "$evidence" "$VELVALIA_QUERY_PUBLICATION_EVIDENCE/"
+            [[ ! -f "$evidence" ]] || cp "$evidence" "$VALVALIA_QUERY_PUBLICATION_EVIDENCE/"
         done
     fi
     rm -rf "$fixture"
@@ -31,7 +31,7 @@ timed() {
     printf '%s\tload-before\t%s\n' "$label" "$(cat /proc/loadavg)" >> "$fixture/timing.tsv"
     # Minimal CI images need no separate time package. The explicit switch
     # exercises exactly the same fallback without changing the host.
-    if [[ -x /usr/bin/time && ${VELVALIA_QUERY_PUBLICATION_NO_TIME:-0} != 1 ]]; then
+    if [[ -x /usr/bin/time && ${VALVALIA_QUERY_PUBLICATION_NO_TIME:-0} != 1 ]]; then
         if /usr/bin/time -f 'wall=%e user=%U sys=%S peak-kib=%M' -o "$fixture/$label.time" \
             "$@" > "$fixture/$label.out" 2> "$fixture/$label.err"; then
             status=0
@@ -61,7 +61,7 @@ common=(main.vva --source-dir "$fixture/source" --no-library --store-key "$fixtu
 printf 'compiler-sha256\t%s\n' "$(sha256sum "$compiler" | cut -d' ' -f1)" > "$fixture/boundary.tsv"
 timed roomy-build "$compiler" build "${common[@]}" --store "$fixture/roomy" \
     --store-bytes 67108864 --index -o "$fixture/program" || fail 'roomy indexed build failed'
-snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/roomy-build.out")
+snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/roomy-build.out")
 [[ ${#snapshot} == 64 ]] || fail 'roomy build omitted its snapshot'
 timed roomy-query "$compiler" query "${common[@]}" --store "$fixture/roomy" \
     --snapshot "$snapshot" --kind meta --id crate || fail 'roomy snapshot was unusable'
@@ -95,7 +95,7 @@ inventory "$fixture/tight" > "$fixture/tight-inventory.tsv"
 [[ -f "$fixture/tight/$plan" ]] || fail 'tight build stopped before the final semantic memo write'
 [[ $(stat -c '%s' "$fixture/tight/$plan") == "$plan_bytes" ]] || fail 'final semantic memo shape changed'
 if [[ $status == 0 ]]; then
-    advertised=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/tight-build.out")
+    advertised=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/tight-build.out")
     [[ ${#advertised} == 64 ]] || fail 'tight build succeeded without a snapshot or refusal'
     if timed lost-query "$compiler" query "${common[@]}" --store "$fixture/tight" \
         --snapshot "$advertised" --kind meta --id crate; then

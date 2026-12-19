@@ -2,7 +2,7 @@
 # Source meaning and checked transactions retain associated equality bindings.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/programs-associated-bindings.XXXXXX")
 cleanup() {
@@ -32,7 +32,7 @@ fn main() -> i64 { take(Number {}) }
 SOURCE
 common=(main.vva --source-dir "$fixture/project" --no-library --store "$fixture/store" --store-key "$fixture/key")
 "$compiler" build "${common[@]}" --index -o "$fixture/image" > "$fixture/index"
-snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
+snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
 [[ ${#snapshot} == 64 ]]
 "$compiler" query "${common[@]}" --snapshot "$snapshot" --kind signature --id take --limit 32 --bytes 8192 > "$fixture/signature"
 grep -Fq 'Source<Item = i64>' "$fixture/signature"

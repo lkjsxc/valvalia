@@ -3,8 +3,8 @@
 # Print the actual checked nominal rows from the three marker probes.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-compiler=${VELVALIA_CENSUS_COMPILER:-target/velvalia}
-out=${VELVALIA_CENSUS_OUT:-target/gap-census}/markers
+compiler=${VALVALIA_CENSUS_COMPILER:-target/valvalia}
+out=${VALVALIA_CENSUS_OUT:-target/gap-census}/markers
 mkdir -p "$out"
 
 emit_marker() {

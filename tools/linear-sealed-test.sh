@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixtures="$PWD/tests/fixtures/linear-sealed"
 mkdir -p target
 work=$(mktemp -d "$PWD/target/linear-sealed.XXXXXX")
@@ -171,11 +171,11 @@ link() {
     fi
     "$work/image" > "$work/native.out"
     cmp "$work/42" "$work/native.out"
-    grep '^VELVALIA_UNITS ' "$work/$phase.log"
+    grep '^VALVALIA_UNITS ' "$work/$phase.log"
 }
 link first "$work/store"
 link warm "$work/store"
-grep -Fxq 'VELVALIA_UNITS checked=0 reused=2 emitted=0 total=2' "$work/warm.log"
+grep -Fxq 'VALVALIA_UNITS checked=0 reused=2 emitted=0 total=2' "$work/warm.log"
 cp "$work/image" "$work/warm-image"
 link cold "$work/cold-store"
 cmp "$work/image" "$work/warm-image"
@@ -227,7 +227,7 @@ summary_options=(units.vva --source-dir "$work/mutations" --library-dir library 
     --stats --grant out -o "$work/summary-image")
 "$compiler" build-units "${summary_options[@]}" --store "$work/summary-store"
 "$compiler" build-units "${summary_options[@]}" --store "$work/summary-store" > "$work/summary-warm"
-grep -Fx 'VELVALIA_UNITS checked=0 reused=2 emitted=0 total=2' "$work/summary-warm"
+grep -Fx 'VALVALIA_UNITS checked=0 reused=2 emitted=0 total=2' "$work/summary-warm"
 cp "$work/summary-image" "$work/summary-before"
 "$work/summary-image" > "$work/summary.out"
 cmp "$work/42" "$work/summary.out"

@@ -1,5 +1,5 @@
 // Run with a compiler executable and an existing empty work directory.
-// This suite uses only velvalia capabilities and leaves that directory empty.
+// This suite uses only valvalia capabilities and leaves that directory empty.
 mod static_view_edit_tests;
 mod diagnostic_edits;
 mod borrow_edit_tests;
@@ -276,10 +276,10 @@ fn run_values(
     let details = text(actual.errors, "value batch diagnostics")?;
     let mut statistics = 0usize;
     for line in details.as_str().lines() {
-        if line.starts_with("VELVALIA_STATS ") {
+        if line.starts_with("VALVALIA_STATS ") {
             world.stdout().write(format!("{line}\n").as_bytes());
             statistics += 1usize;
-        } else if line.starts_with("VELVALIA_STORE_IO ") {
+        } else if line.starts_with("VALVALIA_STORE_IO ") {
             world.stdout().write(format!("{line}\n").as_bytes());
         } else if !line.is_empty() {
             report.failures.push(format!("unexpected value batch diagnostic: {line}"));
@@ -466,12 +466,12 @@ pub fn probe() -> i64 {
     calls * 1000i64 + value as i64
 }"#.to_string(), "probe".to_string(), "1123\n".to_string()),
         ("map-once.vva".to_string(), r#"fn scenario(world: &mut World, bad: bool) {
-    let __velvalia_result_0 = 2i64;
-    let __velvalia_value_0 = 5i64;
+    let __valvalia_result_0 = 2i64;
+    let __valvalia_value_0 = 5i64;
     let result: Result<i64, i64> = if bad { Err(7i64) } else { Ok(42i64) };
     let good = { world.stdout().write(b"R"); result }
         .map_err(|_| "invalid".to_string()).is_ok();
-    assert!(__velvalia_result_0 + __velvalia_value_0 == 7i64);
+    assert!(__valvalia_result_0 + __valvalia_value_0 == 7i64);
     if good { world.stdout().write(b"O"); } else { world.stdout().write(b"E"); }
 }
 pub fn main(mut world: World) { scenario(&mut world, false); scenario(&mut world, true); world.stdout().write(b"\n"); }
@@ -492,7 +492,7 @@ pub fn main(mut world: World) { scenario(&mut world, false); scenario(&mut world
             report.require(
                 checked.status == 1
                     && contains(&checked.errors, b"E_TRAIT method count on str::Split<char> has 2 applicable implementations")
-                    && !contains(&checked.errors, b"VELVALIA_EDITS "),
+                    && !contains(&checked.errors, b"VALVALIA_EDITS "),
                 format!("custom count ambiguity: {}", display_bytes(&checked.errors)),
             );
             continue;
@@ -577,7 +577,7 @@ pub fn main(mut world: World) {
         write(directory, &name, source.as_bytes())?;
         let rejected = invoke(world, executable, &command(config, "check", &name), b"")?;
         report.require(
-            rejected.status == 1 && !contains(&rejected.errors, b"VELVALIA_EDITS "),
+            rejected.status == 1 && !contains(&rejected.errors, b"VALVALIA_EDITS "),
             format!("unsafe or context-dependent diagnostic rewrite for {name}: {}", display_bytes(&rejected.errors)),
         );
     }
@@ -605,7 +605,7 @@ pub fn probe() -> u64 {
     }
     report.require(
         rejected.status == 1 && rejected.output.is_empty() && rejected.result.is_empty()
-            && overlap_sites == 1usize && !details.as_str().contains("VELVALIA_EDITS "),
+            && overlap_sites == 1usize && !details.as_str().contains("VALVALIA_EDITS "),
         format!("array implementation overlap omitted its two sites or proposed a rewrite: {}", details.as_str()),
     );
     // A source implementation for a nominal wrapper still reaches ordinary
@@ -761,7 +761,7 @@ fn exercise(
         "check --stats failed".to_string(),
     );
     report.require(
-        contains(&result.errors, b"VELVALIA_STATS {")
+        contains(&result.errors, b"VALVALIA_STATS {")
             && contains(&result.errors, b"\"total_ms\":")
             && contains(&result.errors, b"\"type_ms\":"),
         "check --stats omitted phase timings".to_string(),
@@ -979,7 +979,7 @@ fn exercise(
     }
 
     write(directory, "invalid.vva", b"fn probe() -> i64 { true }\n")?;
-    write(directory, "invalid.vvair", b"velvalia-ir 999\n")?;
+    write(directory, "invalid.vvair", b"valvalia-ir 999\n")?;
     write(directory, "preserved", b"existing artifact\0\xff")?;
     for name in pair("invalid.vva", "invalid.vvair") {
         let diagnostic = if name == "invalid.vva" {

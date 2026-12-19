@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 baseline=${2:-}
 if [[ -n "$baseline" ]]; then baseline=$(realpath "$baseline"); fi
 fixture=$(mktemp -d target/compiler-generated-source.XXXXXX)
@@ -10,11 +10,11 @@ finish() {
     local status=$?
     trap - EXIT HUP INT TERM
     if [[ -f "$fixture/source/main.vva" ]]; then cp "$fixture/source/main.vva" "$fixture/final-source.txt"; fi
-    if [[ -n "${VELVALIA_GENERATED_EVIDENCE:-}" ]]; then
-        mkdir -p "$VELVALIA_GENERATED_EVIDENCE"
+    if [[ -n "${VALVALIA_GENERATED_EVIDENCE:-}" ]]; then
+        mkdir -p "$VALVALIA_GENERATED_EVIDENCE"
         while IFS= read -r -d '' file; do
             [[ $(basename "$file") == key ]] && continue
-            if [[ ! -s "$file" ]] || LC_ALL=C grep -Iq '' "$file"; then cp "$file" "$VELVALIA_GENERATED_EVIDENCE/"; fi
+            if [[ ! -s "$file" ]] || LC_ALL=C grep -Iq '' "$file"; then cp "$file" "$VALVALIA_GENERATED_EVIDENCE/"; fi
         done < <(find "$fixture" -maxdepth 1 -type f -print0)
     fi
     if [[ $status != 0 ]]; then
@@ -69,8 +69,8 @@ generated='<Record as std::prelude::Default>::default'
 manual='<Manual as std::prelude::Default>::default'
 build() {
     "$compiler" build "${common[@]}" --index --stats -o "$fixture/image" > "$fixture/build.out" 2> "$fixture/build.err"
-    snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build.out")
-    [[ ${#snapshot} == 64 ]] || snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build.err")
+    snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build.out")
+    [[ ${#snapshot} == 64 ]] || snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build.err")
     [[ ${#snapshot} == 64 ]] || fail 'snapshot missing'
 }
 query() { "$compiler" query "${common[@]}" --snapshot "$snapshot" --kind "$1" --id "$2" --depth 1 --limit 96 --bytes 32768 > "$3" 2> "$fixture/query.err"; }
@@ -87,7 +87,7 @@ refuse() {
     grep -Fq "$expected" "$fixture/edit.err" || fail "missing $expected refusal"
     sha256sum "$fixture/source/"*.vva > "$fixture/after.sha256"
     cmp "$fixture/before.sha256" "$fixture/after.sha256"
-    if find "$fixture/source" -maxdepth 1 -name '.velvalia*pending*' | grep -q .; then fail 'refusal published an intent'; fi
+    if find "$fixture/source" -maxdepth 1 -name '.valvalia*pending*' | grep -q .; then fail 'refusal published an intent'; fi
     { cat "$request"; cat "$fixture/edit.err"; } >> "$fixture/refusals.log"
 }
 request() {
@@ -137,7 +137,7 @@ request add-item "$implementation" 'fn extra() {}'
 refuse E_EDIT_GENERATED_SOURCE "$fixture/request.json"
 request replace-item "$call" 'fn extra() {}'
 refuse E_EDIT_GENERATED_SOURCE "$fixture/request.json"
-request change-signature 'std::prelude::__velvalia_default' ''
+request change-signature 'std::prelude::__valvalia_default' ''
 refuse E_EDIT_GENERATED_REFERENCE "$fixture/request.json"
 # A new small fixture, never the preserved historical case.
 sed 's/struct Record { record_field: FieldType }/struct Record { record_field: FieldType, extra: i64 }/' "$fixture/original.vva" > "$fixture/desired/main.vva"
@@ -196,7 +196,7 @@ mod diagnostics {
 }
 fn parsed() -> ast::Program {
     let root = "mod external; trait Bound {} struct Field; #[derive(Default)] struct Named<T:Bound> { field:Field, value:T } #[derive(Default)] struct Tuple(Field); #[derive(Default)] struct Unit; struct Manual; impl std::default::Default for Manual { fn default()->Self { Manual } } fn free() { fn nested() {} nested(); }";
-    let standard = "pub mod default { pub trait Default { fn default()->Self; } pub fn __velvalia_default<T:Default>()->T { T::default() } }";
+    let standard = "pub mod default { pub trait Default { fn default()->Self; } pub fn __valvalia_default<T:Default>()->T { T::default() } }";
     let report = source::load_report("main.vva", Some("$std/lib.vva"), &mut |path:&str| -> Result<Option<Vec<u8>>,String> {
         Ok(match path { "main.vva"=>Some(root.as_bytes().to_vec()), "$std/lib.vva"=>Some(standard.as_bytes().to_vec()), "external.vva"=>Some("pub fn external_function() {}".as_bytes().to_vec()), _=>None })
     });
@@ -256,7 +256,7 @@ fn main() {
     let mut helper = None; let mut free_declaration = None;
     for (index, node) in program.exprs.iter().enumerate() {
         if let ast::Expr::Path(path) = &node.kind {
-            if path.name == "std::default::__velvalia_default" { helper = Some(index); break; }
+            if path.name == "std::default::__valvalia_default" { helper = Some(index); break; }
         }
     }
     for (index, declaration) in program.declarations.iter().enumerate() {

@@ -29,7 +29,7 @@ struct Entry {
 pub struct Page { pub lines: Vec<String>, pub next: Option<usize> }
 
 pub fn selector(path: &str, source: &Option<String>, library: &Option<String>, no_library: bool, configuration: crate::ast::BuildConfiguration) -> String {
-    let mut bytes = b"velvalia-semantic-selector-2"[..].to_vec();
+    let mut bytes = b"valvalia-semantic-selector-2"[..].to_vec();
     store::push_word(&mut bytes, configuration.debug_assertions as usize);
     store::push_word(&mut bytes, configuration.doctest as usize);
     store::push_word(&mut bytes, configuration.doc as usize);

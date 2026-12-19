@@ -2,7 +2,7 @@
 # Signed intent publication is complete after authenticated recovery.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 fixture=$(mktemp -d target/compiler-structure-test.XXXXXX)
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
@@ -26,7 +26,7 @@ refuse() {
     fi
     snapshot > "$fixture/after"
     cmp "$fixture/before" "$fixture/after"
-    test ! -e "$fixture/source/.velvalia-edit.pending"
+    test ! -e "$fixture/source/.valvalia-edit.pending"
     test -s "$fixture/error"
 }
 printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"a::first","source":"{ value + 2 }"}]}' > "$fixture/request"
@@ -305,21 +305,21 @@ grep -q 'private.*key' "$fixture/error"
 rm "$fixture/source/private.vva"
 # Planted data and FIFO intents neither mutate sources nor block indefinitely.
 snapshot > "$fixture/before"
-printf '%s\n' 'untrusted journal' > "$fixture/source/.velvalia-edit.pending"
+printf '%s\n' 'untrusted journal' > "$fixture/source/.valvalia-edit.pending"
 if "$compiler" edit "${common[@]}" --recover --store-key "$fixture/key" > "$fixture/plan" 2> "$fixture/error"; then exit 1; fi
 snapshot > "$fixture/after"
 cmp "$fixture/before" "$fixture/after"
-rm "$fixture/source/.velvalia-edit.pending"
-mkfifo "$fixture/source/.velvalia-edit.pending"
+rm "$fixture/source/.valvalia-edit.pending"
+mkfifo "$fixture/source/.valvalia-edit.pending"
 if timeout --kill-after=2s 10s "$compiler" edit "${common[@]}" --recover --store-key "$fixture/key" > "$fixture/plan" 2> "$fixture/error"; then exit 1; else code=$?; test "$code" -ne 124; fi
 snapshot > "$fixture/after"
 cmp "$fixture/before" "$fixture/after"
-rm "$fixture/source/.velvalia-edit.pending"
+rm "$fixture/source/.valvalia-edit.pending"
 # Nonoverlapping edits and independent insertions share one checked candidate.
 printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"a::increment","source":"{ value + 3 }"},{"op":"replace-body","id":"b::second","source":"{ value + 4 }"},{"op":"add-item","id":"crate","source":"fn added_one() -> i64 { 1 }"},{"op":"add-item","id":"crate","source":"fn added_two() -> i64 { 2 }"}]}' > "$fixture/request"
 edit --store-key "$fixture/key"
 test "$("$compiler" run "$fixture/source/main.vva" --no-library --no-store)" = 47
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 # A missing spelling span for a known, unrelated standard-library intrinsic
 # does not make a user free function ambiguous.
 cp -a "$fixture/source" "$fixture/before-library-rename"
@@ -357,14 +357,14 @@ grep -q 'E_EDIT_CHECK' "$fixture/library-error"
 grep -q 'missing' "$fixture/library-error"
 (cd "$fixture/library-edit"; sha256sum main.vva library/lib.vva) > "$fixture/library-after"
 cmp "$fixture/library-before" "$fixture/library-after"
-test ! -e "$fixture/library-edit/.velvalia-edit.pending"
+test ! -e "$fixture/library-edit/.valvalia-edit.pending"
 printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"std::unused","source":"{ value + 2i64 }"}]}' > "$fixture/library-request"
 "$compiler" edit "${library_common[@]}" --request "$fixture/library-request" > "$fixture/library-plan" 2> "$fixture/library-error" || { cat "$fixture/library-error" >&2; exit 1; }
 grep -q 'library-validation=all' "$fixture/library-plan"
 grep -q 'mode=apply' "$fixture/library-plan"
 grep -Fq '{ value + 2i64 }' "$fixture/library-edit/library/lib.vva"
 cmp "$fixture/library-main-before" "$fixture/library-edit/main.vva"
-test ! -e "$fixture/library-edit/.velvalia-edit.pending"
+test ! -e "$fixture/library-edit/.valvalia-edit.pending"
 printf '%s\n' 'fn main() -> i64 { std::unused(40i64) }' > "$fixture/library-edit/probe.vva"
 test "$("$compiler" run "$fixture/library-edit/probe.vva" --library-dir "$fixture/library-edit/library" --no-store)" = 42
 # Promotion keeps mixed transactions atomic, bypasses warm demanded-only
@@ -386,7 +386,7 @@ grep -q 'E_EDIT_CHECK' "$fixture/promotion-error"
 grep -q 'missing' "$fixture/promotion-error"
 promotion_snapshot > "$fixture/promotion-after"
 cmp "$fixture/promotion-before" "$fixture/promotion-after"
-test ! -e "$fixture/promotion/.velvalia-edit.pending"
+test ! -e "$fixture/promotion/.valvalia-edit.pending"
 for pass in 1 2; do
     "$compiler" check "${promotion_common[@]}" --store "$fixture/promotion-store" --store-key "$fixture/key" --inline-limit 0 --stats > "$fixture/promotion-warm" 2> "$fixture/promotion-warm-stats"
 done
@@ -400,7 +400,7 @@ grep -q 'std::unused_generic' "$fixture/promotion-error"
 grep -q 'missing' "$fixture/promotion-error"
 promotion_snapshot > "$fixture/promotion-after"
 cmp "$fixture/promotion-before" "$fixture/promotion-after"
-test ! -e "$fixture/promotion/.velvalia-edit.pending"
+test ! -e "$fixture/promotion/.valvalia-edit.pending"
 mkdir -p "$fixture/promotion-desired/library"
 cp "$fixture/promotion/main.vva" "$fixture/promotion-desired/main.vva"
 sed 's/value + 1i64/value + 2i64/' "$fixture/promotion/library/lib.vva" > "$fixture/promotion-desired/library/lib.vva"
@@ -414,5 +414,5 @@ test -n "$before_identity"
 test "$before_identity" != "$after_identity"
 cmp "$fixture/promotion/main.vva" "$fixture/promotion-desired/main.vva"
 cmp "$fixture/promotion/library/lib.vva" "$fixture/promotion-desired/library/lib.vva"
-test ! -e "$fixture/promotion/.velvalia-edit.pending"
+test ! -e "$fixture/promotion/.valvalia-edit.pending"
 printf 'ok structural transactions: checks, refusals, untouched bytes, rename/comment identity, authenticated recovery\n'

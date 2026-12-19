@@ -2,7 +2,7 @@
 # Anonymous parameter meaning, bound references and checked source publication.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/argument-impl-trait.XXXXXX")
@@ -31,7 +31,7 @@ SOURCE
 common=(main.vva --source-dir "$fixture/source" --no-library --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index -o "$fixture/program" > "$fixture/build"
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/build")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/build")
     [[ ${#snapshot} == 64 ]]
 }
 query() {
@@ -65,5 +65,5 @@ done
 publish
 query type use_value > "$fixture/changed-type"
 grep -Fq 'fn(impl Readable<Output = i64>) -> i64' "$fixture/changed-type"
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 printf 'ok argument impl Trait: source meaning, trait and associated-bound rename, body publication and both engines\n'

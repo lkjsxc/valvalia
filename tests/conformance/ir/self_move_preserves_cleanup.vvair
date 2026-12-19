@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 # A self-move preserves the owner's cleanup state although no bytes move.
 type "()" unit

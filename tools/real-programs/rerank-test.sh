@@ -8,7 +8,7 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-compiler=${1:-"$root/target/velvalia"}
+compiler=${1:-"$root/target/valvalia"}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler" ;; esac
 mkdir -p "$root/target"
 work=$(mktemp -d "$root/target/rerank-test.XXXXXX")
@@ -116,7 +116,7 @@ while read -r id out report; do
     report_sha[$id]=$report
 done <<'GOLDENS'
 0 fb3999f62374c7726aff9e355edcfcac869f96e20d4ad341b36ba26cc0e73226 2c8f887fba4ff9f017f973139b4a427ab977396b8676ebbd4f3113f4ed5f9ce7
-1 b7e5b8bebde9740a5e3e774f2c50da569b14d76b1e73bc8c3ac93af885bfc4f3 10ff10503d56b33c4b3404bf5ed3c957759b9f939677127543409b4c99112d76
+1 b7e5b8bebde9740a5e3e774f2c50da569b14d76b1e73bc8c3ac93af885bfc4f3 b35f06386cff9d4ae4617f72363df4a07fec6a80994629399ef16b2a288c62ae
 2 fe5533999c7c8eabe5b9b707a207511cb985b469a2b7307f609373ba10848d4d 53523d9d8b56e2be22dd444106eb8780d4a8b89e83d1e6d1c10ac7b04d6fdf2e
 9 763019c17551402e6b0245d6b49cea203955536aea4f6416f68e12ffdb172ec3 a3fc93454aec169836d07bf29049f067ebd44d59e3ccecb3c89c09e9edac923a
 10 2ef2dd617efacb58e58dd326df5caab4d13f345912b1da5b10cc3c3e98a0fe40 409e284b90fcf1cf8f70c0587278a1d0dd2219a4c9df0606f4ff1e563dedec75
@@ -153,7 +153,7 @@ invoke() {
 cp case/before.json case/after.json
 invoke 0 'unchanged nom; primary, recovery and E_BLOCKED' pass
 invoke 30 'default manifest source' pass
-make_after "$(captured "$diag"$'src/lib.vva:3:1: E_PARSE é 🦀\nVELVALIA_EDITS {"x":"é"}\n' base64)"
+make_after "$(captured "$diag"$'src/lib.vva:3:1: E_PARSE é 🦀\nVALVALIA_EDITS {"x":"é"}\n' base64)"
 invoke 1 'non-ASCII source and diagnostics, base64, edit annotation' pass
 absolute=''
 for d in "$d0" "$d1" "$d2" "$d3"; do absolute+="/captured/projected/$d"$'\n'; done
@@ -303,7 +303,7 @@ printf '%s' "${after/"\"stdout\":$empty"/"\"stdout\":null"}" > case/after.json
 invoke 46 'missing stdout capture' 'missing captured stream'
 printf '%s' "${after/"\"time_report\":$time_report"/"\"time_report\":{}"}" > case/after.json
 invoke 47 'missing time_report capture' 'captured stream has neither text nor base64'
-with_diagnostics "$diag"$'VELVALIA_EDITS []\n'
+with_diagnostics "$diag"$'VALVALIA_EDITS []\n'
 invoke 48 'array edit annotation' 'malformed diagnostic edit annotation'
 with_diagnostics $'src/lib.vva:1:+11: E_PARSE wrong\n'
 invoke 49 'non-decimal coordinate' 'unparsed diagnostic line (must be reviewed): src/lib.vva:1:+11: E_PARSE wrong'

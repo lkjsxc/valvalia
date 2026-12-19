@@ -795,7 +795,7 @@ pub fn run_stored(
     }
     let mut clock = world.clock();
     let started = clock.nanoseconds().map_err(|e: i64| io("clock", e))?;
-    let temporary = format!(".velvalia-test-{started}");
+    let temporary = format!(".valvalia-test-{started}");
     let mut parent = world.directory(".").map_err(|e: i64| io("current directory", e))?;
     parent.create_directory(&temporary).map_err(|e: i64| io("worker directory", e))?;
     let result = match parent.open_directory(&temporary) {
@@ -1001,7 +1001,7 @@ fn witness_invoke(
     let mut command = vec![
         "-c".as_bytes().to_vec(),
         "exec \"$@\"".as_bytes().to_vec(),
-        "velvalia-witness".as_bytes().to_vec(),
+        "valvalia-witness".as_bytes().to_vec(),
         "/usr/bin/env".as_bytes().to_vec(),
     ];
     for argument in arguments { command.push(argument.clone()); }
@@ -1055,7 +1055,7 @@ fn witness_build(
     let arguments = vec![
         "PATH=/usr/local/bin:/usr/bin:/bin".as_bytes().to_vec(), rustc.as_bytes().to_vec(),
         "--edition=2024".as_bytes().to_vec(), "--cfg".as_bytes().to_vec(),
-        "velvalia_control".as_bytes().to_vec(), "-C".as_bytes().to_vec(),
+        "valvalia_control".as_bytes().to_vec(), "-C".as_bytes().to_vec(),
         "overflow-checks=yes".as_bytes().to_vec(), "-C".as_bytes().to_vec(),
         "opt-level=1".as_bytes().to_vec(), "-C".as_bytes().to_vec(),
         format!("debug-assertions={}", if configuration.debug_assertions { "yes" } else { "no" }).into_bytes(),
@@ -1068,7 +1068,7 @@ fn witness_build(
 
 fn witness_with_root_host(source: &str, host: &str, bindings: &str) -> String {
     // Append a glob prelude so authored declarations still take precedence.
-    format!("{source}\nmod __velvalia_witness {{\n{host}\npub(crate) mod prelude {{ pub(crate) use super::{{{bindings}}}; }}\n}}\nuse self::__velvalia_witness::prelude::*;\n")
+    format!("{source}\nmod __valvalia_witness {{\n{host}\npub(crate) mod prelude {{ pub(crate) use super::{{{bindings}}}; }}\n}}\nuse self::__valvalia_witness::prelude::*;\n")
 }
 
 fn witness_run_root(
@@ -1087,9 +1087,9 @@ fn witness_run_root(
     }
     let specimen = read(world, &case.path)?;
     let (bindings, adapter) = if case.kind == "value" {
-        ("", format!("fn main() {{ __velvalia_witness::observe(|| {{ ::std::println!(\"{{}}\", crate::{entry}()); 0 }}); }}\n"))
+        ("", format!("fn main() {{ __valvalia_witness::observe(|| {{ ::std::println!(\"{{}}\", crate::{entry}()); 0 }}); }}\n"))
     } else {
-        ("World", format!("fn main() {{ __velvalia_witness::enter(crate::{entry}); }}\n"))
+        ("World", format!("fn main() {{ __valvalia_witness::enter(crate::{entry}); }}\n"))
     };
     let mut source = witness_with_root_host(&specimen, host, bindings);
     source.push_str(&adapter);
@@ -1134,7 +1134,7 @@ fn witness_inner(
         harness.push_str(&read(world, &case.path)?);
         harness.push_str("\n}\n");
     }
-    harness.push_str("fn main(){let name=std::env::var(\"VELVALIA_ORACLE_CASE\").unwrap();match name.as_str(){\n");
+    harness.push_str("fn main(){let name=std::env::var(\"VALVALIA_ORACLE_CASE\").unwrap();match name.as_str(){\n");
     for (index, case) in cases.iter().enumerate() {
         if case.kind == "reject" || witness_is_root(case) { continue; }
         if case.kind == "value" {
@@ -1162,7 +1162,7 @@ fn witness_inner(
             let capture = if witness_is_root(case) {
                 witness_run_root(world, &shell, rustc, temporary, directory, case, &host, configuration)?
             } else {
-                let arguments = vec![format!("VELVALIA_ORACLE_CASE={index}").into_bytes(),
+                let arguments = vec![format!("VALVALIA_ORACLE_CASE={index}").into_bytes(),
                     format!("{temporary}/positive").into_bytes()];
                 witness_invoke(world, &shell, &arguments)?
             };
@@ -1218,7 +1218,7 @@ fn witness_inner(
 
 pub fn witness(world: &mut World, path: &str, rustc: &str, input_limit: usize, configuration: crate::ast::BuildConfiguration) -> Result<u8, String> {
     let stamp = world.clock().nanoseconds().map_err(|e: i64| io("clock", e))?;
-    let temporary = format!(".velvalia-witness-{stamp}");
+    let temporary = format!(".valvalia-witness-{stamp}");
     let mut parent = world.directory(".").map_err(|e: i64| io("current directory", e))?;
     parent.create_directory(&temporary).map_err(|e: i64| io("witness directory", e))?;
     let outcome = {
@@ -1261,7 +1261,7 @@ pub fn evaluate(
         return Err("E_TEST batch paths and entries cannot contain tab or newline".to_string());
     }
     let stamp = world.clock().nanoseconds().map_err(|e: i64| io("clock", e))?;
-    let name = format!(".velvalia-observe-{stamp}");
+    let name = format!(".valvalia-observe-{stamp}");
     let mut directory = world.directory(".").map_err(|e: i64| io("current directory", e))?;
     write(&mut directory, &name, &format!("run\t{entry}\t{path}\n"))?;
     let mut arguments = vec![

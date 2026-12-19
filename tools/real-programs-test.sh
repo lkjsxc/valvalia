@@ -3,7 +3,7 @@
 # The expensive full interpreted corpus is an explicit milestone rerun only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 full_interpreter=no
 if (($#)) && [[ $1 != --* ]]; then compiler=$1; shift; fi
 while (($#)); do
@@ -36,9 +36,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 "$compiler" build tools/real-programs/levenshtein-provenance.vva --library-dir library --no-store \
-    --grant source=env:VELVALIA_PROVENANCE_SOURCE --grant output --grant errors --grant status \
+    --grant source=env:VALVALIA_PROVENANCE_SOURCE --grant output --grant errors --grant status \
     -o "$work/provenance" > "$work/provenance-build.out" 2> "$work/provenance-build.err"
-VELVALIA_PROVENANCE_SOURCE="$PWD/$source" "$work/provenance" > "$work/provenance.json" 2> "$work/provenance.err"
+VALVALIA_PROVENANCE_SOURCE="$PWD/$source" "$work/provenance" > "$work/provenance.json" 2> "$work/provenance.err"
 test ! -s "$work/provenance.err"
 "$compiler" build tools/real-programs/levenshtein-checksums.vva --library-dir library --no-store \
     --grant report --grant output --grant errors --grant status -o "$work/checksums" \
@@ -60,7 +60,7 @@ mkdir "$work/changed"
 cp "$source/upstream.json" "$source/LICENSE" "$work/changed/"
 { printf ' '; cat "$source/upstream.vva"; } > "$work/changed/upstream.vva"
 provenance_status=0
-VELVALIA_PROVENANCE_SOURCE="$work/changed" "$work/provenance" \
+VALVALIA_PROVENANCE_SOURCE="$work/changed" "$work/provenance" \
     > "$work/provenance-refused.out" 2> "$work/provenance-refused.reason" || provenance_status=$?
 test "$provenance_status" -eq 255
 test ! -s "$work/provenance-refused.out"
@@ -71,18 +71,18 @@ printf 'provenance refusal: upstream bytes differ: src/lib.rs\n' | cmp - "$work/
 restored="$work/restored"
 mkdir "$restored"
 "$compiler" build tools/real-programs/restore-levenshtein.vva --library-dir library --no-store \
-    --grant arguments --grant source=env:VELVALIA_RESTORE_SOURCE --grant output=env:VELVALIA_RESTORE_OUTPUT \
+    --grant arguments --grant source=env:VALVALIA_RESTORE_SOURCE --grant output=env:VALVALIA_RESTORE_OUTPUT \
     --grant errors --grant status -o "$work/restore" > "$work/restore-build.out" 2> "$work/restore-build.err"
-VELVALIA_RESTORE_SOURCE="$PWD/$source" VELVALIA_RESTORE_OUTPUT="$restored" "$work/restore"
+VALVALIA_RESTORE_SOURCE="$PWD/$source" VALVALIA_RESTORE_OUTPUT="$restored" "$work/restore"
 original="$work/original"
 mkdir "$original"
 mv "$restored/upstream.vva" "$original/upstream.vva"
 cp "$source/main.vva" "$source/corpus.vva" "$original/"
-# The importer itself is now velvalia: exercise both routes against the exact
+# The importer itself is now valvalia: exercise both routes against the exact
 # restored upstream tree and refuse a changed digest before writing a request.
 import_source="$work/import-upstream"
 mkdir -p "$import_source/src" "$import_source/tests"
-VELVALIA_RESTORE_SOURCE="$PWD/$source" VELVALIA_RESTORE_OUTPUT="$restored" "$work/restore" --rust
+VALVALIA_RESTORE_SOURCE="$PWD/$source" VALVALIA_RESTORE_OUTPUT="$restored" "$work/restore" --rust
 mv "$restored/upstream.rs" "$import_source/src/lib.rs"
 mv "$restored/upstream_tests.rs" "$import_source/tests/lib.rs"
 # The compiler under test builds the restorer; foreign tools check every byte.
@@ -93,7 +93,7 @@ mv "$restored/upstream_tests.rs" "$import_source/tests/lib.rs"
 # A refusal must precede publication of either restored file.
 mkdir "$work/refused"
 restore_status=0
-VELVALIA_RESTORE_SOURCE="$work/changed" VELVALIA_RESTORE_OUTPUT="$work/refused" \
+VALVALIA_RESTORE_SOURCE="$work/changed" VALVALIA_RESTORE_OUTPUT="$work/refused" \
     "$work/restore" --rust > "$work/refused.out" 2> "$work/refused.reason" || restore_status=$?
 test "$restore_status" -eq 1
 test ! -s "$work/refused.out"

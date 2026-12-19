@@ -131,7 +131,7 @@ impl Builder<'_, '_> {
             let function =
                 self.compiler
                     .names
-                    .library_function("string", "__velvalia_as_str", span)?;
+                    .library_function("string", "__valvalia_as_str", span)?;
             let function = self.compiler.instantiate(function, BTreeMap::new())?;
             let result = self.compiler.functions[function].result;
             let output = self.temp(result);

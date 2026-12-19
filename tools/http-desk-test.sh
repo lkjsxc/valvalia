@@ -2,7 +2,7 @@
 # Isolated CLI and HTTP regression; --oracle adds the recorded Python session.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 oracle=
 measure=no
 while (($#)); do
@@ -285,7 +285,7 @@ if [[ "$measure" = yes ]]; then
     test -n "$oracle"
     printf 'Desk short proofs before optional measurements: %s ms; load %s -> %s\n' \
         "$((($(date +%s%N)-desk_started_ns)/1000000))" "$desk_load_before" "$(cat /proc/loadavg)"
-    sed "s|^image=/home/coder/.local/libexec/velvalia/desk$|image=$desk_work/desk|" \
+    sed "s|^image=/home/coder/.local/libexec/valvalia/desk$|image=$desk_work/desk|" \
         examples/desk-command > "$desk_work/desk-command"
     chmod 700 "$desk_work/desk-command"
     # Launch/control includes the delivered shell's setup/exec but no note storage.

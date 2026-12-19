@@ -2,7 +2,7 @@
 # Full language proof. C files are optional test adversaries/supervisors, never runtime helpers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 while (($#)); do
     case "$1" in
         --compiler) compiler=$2; shift 2 ;;
@@ -30,8 +30,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 before=$(cat /proc/loadavg)
 started=$(date +%s%N)
-export VELVALIA_FOREIGN_ROOT="$work/root"
-root="$VELVALIA_FOREIGN_ROOT"
+export VALVALIA_FOREIGN_ROOT="$work/root"
+root="$VALVALIA_FOREIGN_ROOT"
 mkdir -p "$root/.runtime" "$work/no-runtime"
 cc -std=c11 -O2 -Wall -Wextra -Werror tools/foreign-child-proof.c -o "$work/probe-original"
 cc -std=c11 -O2 -Wall -Wextra -Werror tools/foreign-child-lifecycle.c -o "$work/lifecycle"
@@ -47,7 +47,7 @@ ln -s "$work/outside.txt" "$root/escape"
 # Also leaves a rebased, permitted reexec adversary inside the fresh root.
 "$work/probe-original" "$root" "$work/outside.txt" "$work/probe-original" >"$work/proof"
 fixture=tests/fixtures/authority/foreign_command.vva
-base=(--grant "tool=$work/probe" --grant root=env:VELVALIA_FOREIGN_ROOT --grant sink)
+base=(--grant "tool=$work/probe" --grant root=env:VALVALIA_FOREIGN_ROOT --grant sink)
 grants_for() {
     grants=("${base[@]}")
     case "$1" in
@@ -85,10 +85,10 @@ command_for() {
 }
 for engine in standalone native interpreter; do
     cp "$work/probe-original" "$work/probe"
-    export VELVALIA_FOREIGN_ROOT="$root"
+    export VALVALIA_FOREIGN_ROOT="$root"
     # Deliberately inherited input FD and environment must not enter foreign code.
     exec 100<"$work/outside.txt"
-    export VELVALIA_FOREIGN_UNGRANTED_SECRET=must-not-arrive
+    export VALVALIA_FOREIGN_UNGRANTED_SECRET=must-not-arrive
     run_entry main "$root" "$work/outside.txt" >"$work/output" 2>"$work/error"
     exec 100<&-
     grep -Eq '^ok foreign capture, exit, signal, deadline, confined reexec, identity$' "$work/output"
@@ -98,11 +98,11 @@ for engine in standalone native interpreter; do
     fi
     grep -Eq '^\?\? inside.txt$' "$work/output"
     test ! -s "$work/error"
-    export VELVALIA_FOREIGN_ROOT="$work/no-runtime"
+    export VALVALIA_FOREIGN_ROOT="$work/no-runtime"
     run_entry missing_runtime >"$work/output" 2>"$work/error"
     grep -Eq '^ok launch errno and reap$' "$work/output"
     test ! -s "$work/error"
-    export VELVALIA_FOREIGN_ROOT="$root"
+    export VALVALIA_FOREIGN_ROOT="$root"
     command_for unsupported
     "$work/lifecycle" --unavailable "${command[@]}" >"$work/output" 2>"$work/error"
     grep -Eq '^ok unavailable kernel fails closed$' "$work/output"

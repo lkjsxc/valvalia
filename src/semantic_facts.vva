@@ -522,11 +522,11 @@ pub fn build_emitted(catalog: &semantic::Catalog, checked: &crate::check::Checke
         let selected = semantic::ir_type_key(catalog, ty, &identity_name);
         let layout = &layouts[index];
         let line = fact(&identity, "checked-ir", "layout",
-            &format!("target=linux-x86_64 bytes={} alignment={} fields={} cleanup={} representation-id={} representation-domain=velvalia-ir-type-identity-linux-x86_64-1",
+            &format!("target=linux-x86_64 bytes={} alignment={} fields={} cleanup={} representation-id={} representation-domain=valvalia-ir-type-identity-linux-x86_64-1",
                 layout.bytes, layout.alignment, numbers(&layout.fields), layout.cleanup, type_ids[index]));
         result.add("layout", &identity, line.clone());
         result.add("layout", &selected, line);
-        let type_fact = fact(&identity, "checked-ir", "type", &format!("name={} representation-id={} representation-domain=velvalia-ir-type-identity-linux-x86_64-1", semantic::quote(&name), type_ids[index]));
+        let type_fact = fact(&identity, "checked-ir", "type", &format!("name={} representation-id={} representation-domain=valvalia-ir-type-identity-linux-x86_64-1", semantic::quote(&name), type_ids[index]));
         result.add("type", &identity, type_fact.clone());
         result.add("type", &selected, type_fact);
         if !catalog.by_identity.contains_key(&selected) {
@@ -542,7 +542,7 @@ pub fn build_emitted(catalog: &semantic::Catalog, checked: &crate::check::Checke
         let base_identity = semantic::type_key(catalog, base);
         if nominal && base != identity_name.as_str() && catalog.by_identity.contains_key(&base_identity) {
             result.add("layout", &base_identity, fact(&identity, "checked-ir", "layout",
-                &format!("target=linux-x86_64 bytes={} alignment={} source-claim={} representation-id={} representation-domain=velvalia-ir-type-identity-linux-x86_64-1", layout.bytes, layout.alignment, semantic::quote(&base_identity), type_ids[index])));
+                &format!("target=linux-x86_64 bytes={} alignment={} source-claim={} representation-id={} representation-domain=valvalia-ir-type-identity-linux-x86_64-1", layout.bytes, layout.alignment, semantic::quote(&base_identity), type_ids[index])));
         }
     }
     let records = std::mem::replace(&mut result.records, BTreeMap::new());

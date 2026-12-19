@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: check
 # cause: bad message.
 # pending: E_IR_TEXT unknown type shape should include the rejected spelling; this accepted new spelling also guards its decoder dispatch.

@@ -24,7 +24,7 @@ if [[ ${1-} == --cleanup ]]; then
     printf 'removed interrupted tree; evidence=%s\n' "$evidence"
     exit 0
 fi
-compiler=target/velvalia
+compiler=target/valvalia
 revision=26bf2c3c021dd79810a81fa1d9054d59f3768b06
 memory_mib=3072
 deadline=900
@@ -60,8 +60,8 @@ printf 'run_directory=%s\n' "$run"
 trap 'rm -rf -- "$run"' EXIT
 trap 'exit 130' HUP INT TERM
 mkdir "$run/source"
-git archive "$revision" src library witness seed/velvalia.gz | tar -x -C "$run/source"
-gzip -dc "$run/source/seed/velvalia.gz" > "$run/seed"
+git archive "$revision" src library witness seed/valvalia.gz | tar -x -C "$run/source"
+gzip -dc "$run/source/seed/valvalia.gz" > "$run/seed"
 chmod 700 "$run/seed"
 {
     printf 'revision=%s\nsource_tree=%s\nlibrary_tree=%s\nwitness_tree=%s\n' "$revision" "$(git rev-parse "$revision:src")" "$(git rev-parse "$revision:library")" "$(git rev-parse "$revision:witness")"
@@ -112,11 +112,11 @@ for route in opt0 opt1 opt2 opt3 opt3-no-mir opt3-noinline; do
     if [[ $route == opt3-noinline ]]; then
         rust_flags+=' -C llvm-args=--force-remove-attribute=alwaysinline -C llvm-args=--force-attribute=noinline'
     fi
-    measure build "$route" 1 "$run/cargo/release/velvalia" "${bootstrap[@]}" \
+    measure build "$route" 1 "$run/cargo/release/valvalia" "${bootstrap[@]}" \
         CARGO_BUILD_JOBS=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_OPT_LEVEL="$level" \
         CARGO_TARGET_DIR="$run/cargo" RUSTFLAGS="$rust_flags" \
-        cargo build --manifest-path "$run/source/witness/Cargo.toml" --release --quiet --locked --offline --bin velvalia
-    cp "$run/cargo/release/velvalia" "$run/$route"
+        cargo build --manifest-path "$run/source/witness/Cargo.toml" --release --quiet --locked --offline --bin valvalia
+    cp "$run/cargo/release/valvalia" "$run/$route"
     rm -rf -- "$run/cargo"
     routes+=("$route")
 done

@@ -3,13 +3,13 @@
 # and explicitly expected protocol counterexamples. Outputs remain under target/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 output=${2:-target/effects-d5/latest}
 mkdir -p "$output"
 output=$(cd "$output" && pwd)
 root="$PWD/experiments/effects-d5"
-export VELVALIA_GATE_JOBS=4
+export VALVALIA_GATE_JOBS=4
 bash "$root/oracle-test.sh" > "$output/oracle-controls.log"
 fail() { echo "FAIL effects-d5: $*" >&2; exit 1; }
 first_code() { sed -n 's/.*: \(E_[A-Z_0-9]*\) .*/\1/p' "$1" | head -n 1; }

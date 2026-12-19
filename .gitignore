@@ -3,9 +3,9 @@
 /.artifacts/
 *.wasm
 # Structural transaction coordination; sources remain the stored projection.
-.velvalia-edit.lock
-.velvalia-edit.pending
-.velvalia-edit.generation
-.*.velvalia-next
+.valvalia-edit.lock
+.valvalia-edit.pending
+.valvalia-edit.generation
+.*.valvalia-next
 # Crew worker progress notes stay local to each worktree.
 /.crew-progress.md

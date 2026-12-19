@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 # Passing twin of the forged-IR controls: a guard moves out of its acquisition
 # result, lends a view of the payload, is released after that view ends, and

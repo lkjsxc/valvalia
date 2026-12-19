@@ -131,7 +131,7 @@ else
 fi
 [[ $notice == yes ]] || fail 'unlisted notice'
 file_json=$(IFS=,; printf '[%s]' "${files[*]}")
-read -r tree _ < <(printf 'velvalia-source-tree-1\0%s' "$file_json" | sha256sum)
+read -r tree _ < <(printf 'valvalia-source-tree-1\0%s' "$file_json" | sha256sum)
 identity="[\"$name\",\"$version\",\"$origin\",\"$revision\",\"$tree\"]"
 edges='[]'
 if [[ -n $child ]]; then
@@ -139,7 +139,7 @@ if [[ -n $child ]]; then
     pin=$(cat "$child")
     # Only the leaf child produced by this fixture is supported. Check the
     # literal byte encoding, including absence of trailing newlines.
-    pattern='^\["velvalia-package-pin-1",(\["[A-Za-z0-9_-]+","[0-9.]+","https://example\.invalid/fixture","[0-9a-f]{40}([0-9a-f]{24})?","[0-9a-f]{64}"\]),\[\]\]$'
+    pattern='^\["valvalia-package-pin-1",(\["[A-Za-z0-9_-]+","[0-9.]+","https://example\.invalid/fixture","[0-9a-f]{40}([0-9a-f]{24})?","[0-9a-f]{64}"\]),\[\]\]$'
     [[ $pin =~ $pattern ]] || fail 'invalid fixture dependency pin'
     edge=${BASH_REMATCH[1]}
     printf '%s' "$pin" | cmp -s "$child" - || fail 'noncanonical fixture dependency pin'
@@ -147,6 +147,6 @@ if [[ -n $child ]]; then
 fi
 [[ ! -e $output.manifest.json && ! -L $output.manifest.json && ! -e $output.pin.json && ! -L $output.pin.json ]] || fail 'fixture output exists'
 set -C
-printf '["velvalia-package-source-1-regular",%s,%s,%s,["LICENSE"]]' "$identity" "$edges" "$file_json" > "$output.manifest.json"
-printf '["velvalia-package-pin-1",%s,%s]' "$identity" "$edges" > "$output.pin.json"
+printf '["valvalia-package-source-1-regular",%s,%s,%s,["LICENSE"]]' "$identity" "$edges" "$file_json" > "$output.manifest.json"
+printf '["valvalia-package-pin-1",%s,%s]' "$identity" "$edges" > "$output.pin.json"
 printf '%s\n' "$tree"

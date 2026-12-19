@@ -2,7 +2,7 @@
 # Short replay regression; --campaign also proves 990 idle/10 active peers and slow-reader expiry.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 peers=20
 while (($#)); do
     case "$1" in

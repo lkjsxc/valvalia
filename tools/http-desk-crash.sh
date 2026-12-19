@@ -2,7 +2,7 @@
 # Optional durable-publication campaign. Deliberately outside the ordinary gate.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 oracle=
 wanted=96
 while (($#)); do

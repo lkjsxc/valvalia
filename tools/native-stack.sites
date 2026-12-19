@@ -203,7 +203,7 @@ src/native/cache.vva encode
 src/native/cache.vva decode
   VVACODE4
 src/native/cache.vva namespace
-  velvalia-native-functions-4
+  valvalia-native-functions-4
 src/native/cache.vva emit
   .append_fragment(&fragment,selection.functions[index],cache.prefix,literals)
 src/native/cache.vva fixture
@@ -268,7 +268,7 @@ src/native/foreign.vva run
   .call(copy)
 src/native/foreign.vva emit
   .call(write)
-  .raw(b"velvalia-foreign\0")
+  .raw(b"valvalia-foreign\0")
   .raw(b"/proc/self/fd/5/.runtime/ld.so\0")
   .raw(b"/dev/null\0")
   .raw(&[0])
@@ -542,7 +542,7 @@ owner src/native/process.vva linux ac953f2122f87a7e0d5d922429776d347c24baa75f9f3
 src/native/process.vva files
   prologue(a,p,160,Span::default())
   .restore_frame()
-  .raw(b"velvalia\0")
+  .raw(b"valvalia\0")
   .raw(b"/proc/self/exe\0")
 src/native/process.vva directories
   .bind(p.directory_open_directory)
@@ -582,7 +582,7 @@ src/native/read_region.vva region
 src/native/read_region.vva buffer
   .bind(p.image_buffer)
   helper_frame(a,p,64)
-  .raw(b"velvalia-read-region\0")
+  .raw(b"valvalia-read-region\0")
 owner src/native/readiness.vva linux 8c8cf29d9f6d8283fa5a4bd2191fbd0c10795c51284438901e02060d622a69f8
 src/native/readiness.vva emit_nonblocking
   prologue(a,p,16,Span::default())
@@ -873,14 +873,14 @@ src/native/workers.vva image
   helper_frame(a,p,96)
   .bind(p.image_drop)
   helper_frame(a,p,16)
-  .raw(b"velvalia-image\0")
+  .raw(b"valvalia-image\0")
 src/native/workers.vva spawn
   .bind(p.image_spawn)
   helper_frame(a,p,352)
   .call(ready)
   .call(p.worker_drop)
   .raw(&[0])
-  .raw(b"velvalia-worker\0")
+  .raw(b"valvalia-worker\0")
 src/native/workers.vva wait_ready
   .bind(label)
   helper_frame(a,p,64)

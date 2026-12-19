@@ -2,11 +2,11 @@
 # Debug formatting keeps ordinary source contracts and checked edit semantics.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library="$PWD/library"
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/debug-format.XXXXXX")
-trap 'if [[ ${VELVALIA_DEBUG_KEEP:-0} == 1 ]]; then printf "retained_fixture=%s\n" "$fixture" >&2; else rm -rf -- "$fixture"; fi' EXIT HUP INT TERM
+trap 'if [[ ${VALVALIA_DEBUG_KEEP:-0} == 1 ]]; then printf "retained_fixture=%s\n" "$fixture" >&2; else rm -rf -- "$fixture"; fi' EXIT HUP INT TERM
 umask 077
 mkdir "$fixture/project" "$fixture/store"
 head -c 32 /dev/urandom > "$fixture/key"
@@ -15,7 +15,7 @@ project="$fixture/project"
 common=(main.vva --source-dir "$project" --library-dir "$library" --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index -o "$fixture/image" > "$fixture/index" 2> "$fixture/error" || { cat "$fixture/error" >&2; fail build; }
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
     [[ ${#snapshot} == 64 ]] || fail 'missing indexed snapshot'
 }
 query() {
@@ -80,7 +80,7 @@ cat > "$fixture/request" <<'REQUEST'
 REQUEST
 if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/refused" 2> "$fixture/refused-error"; then fail 'invalid replacement accepted'; fi
 cmp "$fixture/unchanged" "$fixture/project/main.vva" || fail 'failed transaction wrote source'
-[[ ! -e $fixture/project/.velvalia-edit.pending ]] || fail 'failed transaction left pending state'
+[[ ! -e $fixture/project/.valvalia-edit.pending ]] || fail 'failed transaction left pending state'
 value 43
 # Implicit captures keep their existing located edit refusal; no guessed byte span.
 cat > "$fixture/request" <<'REQUEST'
@@ -95,15 +95,15 @@ query references value@rendered > "$fixture/capture-references"
 grep -Eq '^"value@rendered".*fact=unresolved-reference.*kind=local-value( |$)' "$fixture/capture-references" ||
     fail 'implicit capture lost its unresolved local reference'
 cp "$fixture/project/main.vva" "$fixture/capture-unchanged"
-cp "$fixture/project/.velvalia-edit.generation" "$fixture/capture-generation"
+cp "$fixture/project/.valvalia-edit.generation" "$fixture/capture-generation"
 cat > "$fixture/request" <<'REQUEST'
 {"version":1,"operations":[{"op":"rename","id":"rendered","name":"captured"}]}
 REQUEST
 if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/capture-plan" 2> "$fixture/capture-error"; then fail 'implicit capture rename guessed source spans'; fi
 grep -Fq E_EDIT_REFERENCES "$fixture/capture-error" || { cat "$fixture/capture-error" >&2; fail 'capture refusal'; }
 cmp "$fixture/capture-unchanged" "$fixture/project/main.vva" || fail 'capture refusal wrote source'
-cmp "$fixture/capture-generation" "$fixture/project/.velvalia-edit.generation" || fail 'capture refusal changed generation'
-[[ ! -e $fixture/project/.velvalia-edit.pending ]] || fail 'capture refusal left pending state'
+cmp "$fixture/capture-generation" "$fixture/project/.valvalia-edit.generation" || fail 'capture refusal changed generation'
+[[ ! -e $fixture/project/.valvalia-edit.pending ]] || fail 'capture refusal left pending state'
 value 43
 
 # Canonical ancestry must keep a same-named module independent of the function.
@@ -112,7 +112,7 @@ cat > "$fixture/request" <<'REQUEST'
 REQUEST
 edit
 cp "$fixture/project/main.vva" "$fixture/capture-with-module"
-cp "$fixture/project/.velvalia-edit.generation" "$fixture/capture-generation"
+cp "$fixture/project/.valvalia-edit.generation" "$fixture/capture-generation"
 cat > "$fixture/request" <<'REQUEST'
 {"version":1,"operations":[{"op":"rename","id":"value@rendered","name":"captured"}]}
 REQUEST
@@ -121,8 +121,8 @@ if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/cano
 fi
 grep -Fq E_EDIT_REFERENCES "$fixture/canonical-capture-error" || fail 'canonical capture refusal'
 cmp "$fixture/capture-with-module" "$fixture/project/main.vva" || fail 'canonical capture refusal wrote source'
-cmp "$fixture/capture-generation" "$fixture/project/.velvalia-edit.generation" || fail 'canonical capture refusal changed generation'
-[[ ! -e $fixture/project/.velvalia-edit.pending ]] || fail 'canonical capture refusal left pending state'
+cmp "$fixture/capture-generation" "$fixture/project/.valvalia-edit.generation" || fail 'canonical capture refusal changed generation'
+[[ ! -e $fixture/project/.valvalia-edit.pending ]] || fail 'canonical capture refusal left pending state'
 perl -0777 -e '
 my $text=<>; my $before="mod rendered {}"; my $at=index($text,$before);
 die "expected exactly one same-named module\n" unless $at>=0 && index($text,$before,$at+length($before))<0;
@@ -153,7 +153,7 @@ for target in Packet 'Wrapper<T>' 'Choice<T>'; do
     if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/generated-plan-$target" 2> "$fixture/generated-error-$target"; then fail "generated body is editable for $target"; fi
     grep -Fq E_EDIT_GENERATED_SOURCE "$fixture/generated-error-$target" || { cat "$fixture/generated-error-$target" >&2; fail "generated edit refusal for $target"; }
     cmp "$fixture/capture-unchanged" "$fixture/project/main.vva" || fail "generated refusal wrote source for $target"
-    [[ ! -e $fixture/project/.velvalia-edit.pending ]] || fail "generated refusal left pending state for $target"
+    [[ ! -e $fixture/project/.valvalia-edit.pending ]] || fail "generated refusal left pending state for $target"
 done
 
 mkdir "$fixture/contracts"
@@ -200,7 +200,7 @@ grep -Fq 'rendered(&Entry' "$fixture/collection-project/main.vva" || fail 'colle
 value 4
 publish
 cp "$fixture/collection-project/main.vva" "$fixture/collection-unchanged"
-cp "$fixture/collection-project/.velvalia-edit.generation" "$fixture/collection-generation"
+cp "$fixture/collection-project/.valvalia-edit.generation" "$fixture/collection-generation"
 cat > "$fixture/request" <<'REQUEST'
 {"version":1,"operations":[{"op":"replace-body","id":"<Entry as std::fmt::Debug>::fmt","source":"{ let mut builder = f.debug_map(); let _ = f.write_str(\"conflict\"); builder.finish() }"}]}
 REQUEST
@@ -209,8 +209,8 @@ if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/coll
 fi
 grep -Fq E_BORROW "$fixture/collection-error" || { cat "$fixture/collection-error" >&2; fail 'builder loan refusal'; }
 cmp "$fixture/collection-unchanged" "$fixture/collection-project/main.vva" || fail 'builder refusal changed source'
-cmp "$fixture/collection-generation" "$fixture/collection-project/.velvalia-edit.generation" || fail 'builder refusal changed generation'
-[[ ! -e $fixture/collection-project/.velvalia-edit.pending ]] || fail 'builder refusal left pending state'
+cmp "$fixture/collection-generation" "$fixture/collection-project/.valvalia-edit.generation" || fail 'builder refusal changed generation'
+[[ ! -e $fixture/collection-project/.valvalia-edit.pending ]] || fail 'builder refusal left pending state'
 value 4
 
 # An untrusted producer cannot turn either exclusive builder view into static data.

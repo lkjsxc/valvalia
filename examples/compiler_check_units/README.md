@@ -8,9 +8,9 @@ mounts. It does not generate alternative implementations or relax visibility.
 
 Run from the repository root:
 
-    bash tools/compiler-check-units-test.sh target/velvalia
+    bash tools/compiler-check-units-test.sh target/valvalia
 
-Set VELVALIA_COMPILER_CHECK_KEEP=1 to retain measured output, image digests,
+Set VALVALIA_COMPILER_CHECK_KEEP=1 to retain measured output, image digests,
 unit details, timings and the staged source directory under target/.
 
 The probe admits raw IR via the binary codec and real check_all, verifies a

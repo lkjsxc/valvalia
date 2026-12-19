@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -le 3 ]] || { printf 'usage: %s [compiler [rustc [baseline-compiler]]]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 rustc=${2:-}
 baseline=${3:-}
 [[ -z $rustc ]] || rustc=$(command -v "$rustc")
@@ -26,7 +26,7 @@ printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"probe","sou
 
 admitted=(block documentation empty explicit_lifetime five_tables generated known_attribute nonliteral_block
     ordinary_comments raw_name repeat scalar simple strings trailing visibility)
-velvalia_only=(doc_name doc_value unknown_attribute)
+valvalia_only=(doc_name doc_value unknown_attribute)
 refused=(implementation interior_mutable malformed malformed_tail mutable nonliteral_call
     nonliteral_path nonstring opaque_macro opaque_type trait_member unsafe_initializer unsafe_qualifier)
 constants=(valid_const valid_array)
@@ -46,7 +46,7 @@ modes=(on)
 if [[ -n $baseline || -n $rustc ]]; then modes=(off on); fi
 for mode in "${modes[@]}"; do
     flags=(--library-dir "$library" --debug-assertions "$mode" --no-store)
-    for name in "${admitted[@]}" "${velvalia_only[@]}" "${constants[@]}"; do
+    for name in "${admitted[@]}" "${valvalia_only[@]}" "${constants[@]}"; do
         source=$fixtures/$name.vva
         entry=dependent
         expected=42
@@ -120,12 +120,12 @@ for mode in "${modes[@]}"; do
             [[ $status == 1 && ! -s $work/output ]] || fail "$mode/$name/$edit_mode edited refused source"
             grep -Fq -- ":${primary#"$source:"}" "$work/error" || fail "$mode/$name/$edit_mode changed its primary refusal"
             cmp "$source" "$work/edit/main.vva" || fail "$mode/$name/$edit_mode changed source"
-            [[ ! -e $work/edit/.velvalia-edit.pending ]] || fail "$mode/$name/$edit_mode left a pending edit"
+            [[ ! -e $work/edit/.valvalia-edit.pending ]] || fail "$mode/$name/$edit_mode left a pending edit"
             refusals=$((refusals + 1))
         done
     done
     if [[ -n $baseline ]]; then
-        for name in "${admitted[@]}" "${velvalia_only[@]}" "${refused[@]}"; do
+        for name in "${admitted[@]}" "${valvalia_only[@]}" "${refused[@]}"; do
             source=$fixtures/$name.vva
             status=0
             "$baseline" check "$source" "${flags[@]}" > "$work/output" 2> "$work/error" || status=$?

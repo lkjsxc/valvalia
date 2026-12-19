@@ -7,7 +7,7 @@ pub fn main(mut world: World) {
         return;
     }
     let mut clock = world.clock();
-    let name = format!("velvalia-storage-process-{}", clock.nanoseconds().unwrap());
+    let name = format!("valvalia-storage-process-{}", clock.nanoseconds().unwrap());
     let mut temporary = world.directory("/tmp").unwrap();
     temporary.create_directory(&name).unwrap();
     let mut directory = temporary.open_directory(&name).unwrap();

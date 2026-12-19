@@ -8,8 +8,8 @@ mkdir -p "$parent"
 out=$(mktemp -d "$parent/point-run.XXXXXX")
 lean=${LEAN:-lean}
 export LEAN="$lean"
-export VELVALIA_COMPILER
-VELVALIA_COMPILER=$(realpath "${VELVALIA_COMPILER:-target/velvalia}")
+export VALVALIA_COMPILER
+VALVALIA_COMPILER=$(realpath "${VALVALIA_COMPILER:-target/valvalia}")
 export LEAN_PATH="$out/lean"
 mkdir -p "$LEAN_PATH"
 printf 'point witness work directory %s\n' "$out"

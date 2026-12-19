@@ -27,7 +27,7 @@ private def primitivePrefix := ["type \"()\" unit", "type \"bool\" bool", "type 
 /-- The raw function section in a production-checked file. Clients looking up
     types beyond the primitive prefix must decode the prelude itself. -/
 def functionSection (lines : List String) : Option (List String) := do
-  let "velvalia-ir 1" :: rest := lines | none
+  let "valvalia-ir 1" :: rest := lines | none
   let (_, rest) := rest.span (fun s => (words s).head? == some "source")
   guard (rest.take primitivePrefix.length == primitivePrefix)
   let (_, bodies) := rest.span fun s =>
@@ -45,7 +45,7 @@ def functionAt (ordinal : Nat) (rows : List String) : Option (List String) := do
   | n + 1 => functionAt n remaining
 
 def parse (lines : List String) : Option Table := do
-  let "velvalia-ir 1" :: rest := lines | none
+  let "valvalia-ir 1" :: rest := lines | none
   let (_, rest) := rest.span (fun s => (words s).head? == some "source")
   let (decls, rest) := rest.span (fun s => [some "type", some "seal-members"].contains (words s).head?)
   let mut types := []

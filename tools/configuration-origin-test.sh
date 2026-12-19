@@ -7,7 +7,7 @@ case "$mode:$#" in all:[01]|--native:2|--interpreter:2) ;; *)
     printf 'usage: %s [compiler [--native | --interpreter]]\n' "$0" >&2
     exit 2
 esac
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library="$PWD/library"
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/configuration-origins.XXXXXX")

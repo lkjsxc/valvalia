@@ -4,14 +4,14 @@ use crate::Result as CoreResult;
 pub use crate::io_values::{Error, ErrorKind, IoSlice, Result};
 use crate::bytes::append_bytes;
 
-pub fn __velvalia_args(world: &mut World) -> Vec<Vec<u8>> {
-    let count = world.__velvalia_arg_count();
+pub fn __valvalia_args(world: &mut World) -> Vec<Vec<u8>> {
+    let count = world.__valvalia_arg_count();
     let mut values: Vec<Vec<u8>> = Vec::new();
     let mut index = 0usize;
     while index < count {
-        let length = world.__velvalia_arg_len(index);
+        let length = world.__valvalia_arg_len(index);
         let mut bytes = vec![0u8; length];
-        let copied = world.__velvalia_arg_copy(index, &mut bytes);
+        let copied = world.__valvalia_arg_copy(index, &mut bytes);
         assert_eq!(copied, length);
         values.push(bytes);
         index = index + 1;
@@ -34,31 +34,31 @@ fn path_bytes(path: &str) -> CoreResult<Vec<u8>, i64> {
     CoreResult::Ok(bytes)
 }
 
-pub fn __velvalia_directory(world: &mut World, path: &str) -> CoreResult<Directory, i64> {
+pub fn __valvalia_directory(world: &mut World, path: &str) -> CoreResult<Directory, i64> {
     let bytes = path_bytes(path)?;
-    world.__velvalia_directory(&bytes)
+    world.__valvalia_directory(&bytes)
 }
 
 /// Open a program file by ordinary host resolution, as World.directory does.
-pub fn __velvalia_open_executable(world: &mut World, path: &str) -> CoreResult<File, i64> {
+pub fn __valvalia_open_executable(world: &mut World, path: &str) -> CoreResult<File, i64> {
     let bytes = path_bytes(path)?;
-    world.__velvalia_open_executable(&bytes)
+    world.__valvalia_open_executable(&bytes)
 }
 
-pub fn __velvalia_open(directory: &mut Directory, path: &str) -> CoreResult<File, i64> {
+pub fn __valvalia_open(directory: &mut Directory, path: &str) -> CoreResult<File, i64> {
     let bytes = path_bytes(path)?;
-    directory.__velvalia_open(&bytes, false)
+    directory.__valvalia_open(&bytes, false)
 }
 
-pub fn __velvalia_create(directory: &mut Directory, path: &str) -> CoreResult<File, i64> {
+pub fn __valvalia_create(directory: &mut Directory, path: &str) -> CoreResult<File, i64> {
     let bytes = path_bytes(path)?;
-    directory.__velvalia_open(&bytes, true)
+    directory.__valvalia_open(&bytes, true)
 }
 
 // Exclusive, append and private opens share this path validation. Private opens
 // choose mode0600 atomically in the kernel; set_private is a separate operation.
 // An invalid embedded NUL becomes the raw operation's invalid empty path.
-pub fn __velvalia_storage_path(path: &str) -> Vec<u8> {
+pub fn __valvalia_storage_path(path: &str) -> Vec<u8> {
     match path_bytes(path) {
         CoreResult::Ok(bytes) => bytes,
         CoreResult::Err(_) => Vec::new(),
@@ -73,23 +73,23 @@ fn count_result(count: i64) -> CoreResult<usize, i64> {
     }
 }
 
-pub fn __velvalia_stdin_read(input: &mut Stdin, bytes: &mut [u8]) -> CoreResult<usize, i64> {
-    count_result(input.__velvalia_read(bytes))
+pub fn __valvalia_stdin_read(input: &mut Stdin, bytes: &mut [u8]) -> CoreResult<usize, i64> {
+    count_result(input.__valvalia_read(bytes))
 }
 
-pub fn __velvalia_file_read(file: &mut File, bytes: &mut [u8]) -> CoreResult<usize, i64> {
-    count_result(file.__velvalia_read(bytes))
+pub fn __valvalia_file_read(file: &mut File, bytes: &mut [u8]) -> CoreResult<usize, i64> {
+    count_result(file.__valvalia_read(bytes))
 }
 
-pub fn __velvalia_file_write(file: &mut File, bytes: &[u8]) -> CoreResult<usize, i64> {
-    count_result(file.__velvalia_write(bytes))
+pub fn __valvalia_file_write(file: &mut File, bytes: &[u8]) -> CoreResult<usize, i64> {
+    count_result(file.__valvalia_write(bytes))
 }
 
-pub fn __velvalia_stdin_read_to_end(input: &mut Stdin) -> CoreResult<Vec<u8>, i64> {
+pub fn __valvalia_stdin_read_to_end(input: &mut Stdin) -> CoreResult<Vec<u8>, i64> {
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 8192];
     loop {
-        let count = __velvalia_stdin_read(input, &mut buffer)?;
+        let count = __valvalia_stdin_read(input, &mut buffer)?;
         if count == 0 {
             break;
         }
@@ -98,11 +98,11 @@ pub fn __velvalia_stdin_read_to_end(input: &mut Stdin) -> CoreResult<Vec<u8>, i6
     CoreResult::Ok(bytes)
 }
 
-pub fn __velvalia_file_read_to_end(file: &mut File) -> CoreResult<Vec<u8>, i64> {
+pub fn __valvalia_file_read_to_end(file: &mut File) -> CoreResult<Vec<u8>, i64> {
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 8192];
     loop {
-        let count = __velvalia_file_read(file, &mut buffer)?;
+        let count = __valvalia_file_read(file, &mut buffer)?;
         if count == 0 {
             break;
         }
@@ -111,10 +111,10 @@ pub fn __velvalia_file_read_to_end(file: &mut File) -> CoreResult<Vec<u8>, i64> 
     CoreResult::Ok(bytes)
 }
 
-pub fn __velvalia_file_write_all(file: &mut File, bytes: &[u8]) -> CoreResult<(), i64> {
+pub fn __valvalia_file_write_all(file: &mut File, bytes: &[u8]) -> CoreResult<(), i64> {
     let mut position = 0usize;
     while position < bytes.len() {
-        let count = __velvalia_file_write(file, &bytes[position..])?;
+        let count = __valvalia_file_write(file, &bytes[position..])?;
         if count == 0 {
             return CoreResult::Err(5);
         }
@@ -131,33 +131,33 @@ fn unit_result(value: i64) -> CoreResult<(), i64> {
     }
 }
 
-pub fn __velvalia_temporary_file(world: &mut World) -> CoreResult<File, i64> {
-    world.__velvalia_file(0u8)
+pub fn __valvalia_temporary_file(world: &mut World) -> CoreResult<File, i64> {
+    world.__valvalia_file(0u8)
 }
-pub fn __velvalia_stdin_file(world: &mut World) -> CoreResult<File, i64> {
-    world.__velvalia_file(1u8)
+pub fn __valvalia_stdin_file(world: &mut World) -> CoreResult<File, i64> {
+    world.__valvalia_file(1u8)
 }
-pub fn __velvalia_stdout_file(world: &mut World) -> CoreResult<File, i64> {
-    world.__velvalia_file(2u8)
+pub fn __valvalia_stdout_file(world: &mut World) -> CoreResult<File, i64> {
+    world.__valvalia_file(2u8)
 }
-pub fn __velvalia_stderr_file(world: &mut World) -> CoreResult<File, i64> {
-    world.__velvalia_file(3u8)
+pub fn __valvalia_stderr_file(world: &mut World) -> CoreResult<File, i64> {
+    world.__valvalia_file(3u8)
 }
-pub fn __velvalia_executable(world: &mut World) -> CoreResult<File, i64> {
-    world.__velvalia_file(4u8)
+pub fn __valvalia_executable(world: &mut World) -> CoreResult<File, i64> {
+    world.__valvalia_file(4u8)
 }
-pub fn __velvalia_file_readonly(file: &mut File) -> CoreResult<File, i64> {
-    file.__velvalia_readonly()
+pub fn __valvalia_file_readonly(file: &mut File) -> CoreResult<File, i64> {
+    file.__valvalia_readonly()
 }
-pub fn __velvalia_file_rewind(file: &mut File) -> CoreResult<(), i64> {
-    unit_result(file.__velvalia_rewind())
+pub fn __valvalia_file_rewind(file: &mut File) -> CoreResult<(), i64> {
+    unit_result(file.__valvalia_rewind())
 }
 /// Permanently prevent writes, growth and shrinking on this same sealable file.
-pub fn __velvalia_file_seal(file: &mut File) -> CoreResult<(), i64> {
-    unit_result(file.__velvalia_seal())
+pub fn __valvalia_file_seal(file: &mut File) -> CoreResult<(), i64> {
+    unit_result(file.__valvalia_seal())
 }
-pub fn __velvalia_file_executable(file: &mut File) -> CoreResult<(), i64> {
-    unit_result(file.__velvalia_executable())
+pub fn __valvalia_file_executable(file: &mut File) -> CoreResult<(), i64> {
+    unit_result(file.__valvalia_executable())
 }
 
 fn word(bytes: &[u8], offset: usize) -> usize {
@@ -169,13 +169,13 @@ fn word(bytes: &[u8], offset: usize) -> usize {
     }
     value
 }
-pub fn __velvalia_clock_nanoseconds(clock: &mut Clock) -> CoreResult<usize, i64> {
+pub fn __valvalia_clock_nanoseconds(clock: &mut Clock) -> CoreResult<usize, i64> {
     let mut time = [0u8; 16];
-    unit_result(clock.__velvalia_read(&mut time))?;
+    unit_result(clock.__valvalia_read(&mut time))?;
     CoreResult::Ok(word(&time, 0) * 1_000_000_000 + word(&time, 8))
 }
 
-pub fn __velvalia_process_spawn(
+pub fn __valvalia_process_spawn(
     process: &mut Process,
     executable: &File,
     arguments: &[Vec<u8>],
@@ -185,7 +185,7 @@ pub fn __velvalia_process_spawn(
     result: &File,
 ) -> CoreResult<Child, i64> {
     let mut bytes = Vec::new();
-    append_bytes(&mut bytes, b"velvalia\0");
+    append_bytes(&mut bytes, b"valvalia\0");
     for argument in arguments {
         for byte in argument {
             if *byte == 0u8 {
@@ -195,7 +195,7 @@ pub fn __velvalia_process_spawn(
         }
         bytes.push(0u8);
     }
-    process.__velvalia_spawn(executable, &bytes, input, output, errors, result)
+    process.__valvalia_spawn(executable, &bytes, input, output, errors, result)
 }
 
 fn process_status(status: i64) -> i64 {
@@ -206,16 +206,16 @@ fn process_status(status: i64) -> i64 {
         128 + signal
     }
 }
-pub fn __velvalia_child_wait(child: &mut Child) -> CoreResult<i64, i64> {
-    let status = child.__velvalia_wait(false);
+pub fn __valvalia_child_wait(child: &mut Child) -> CoreResult<i64, i64> {
+    let status = child.__valvalia_wait(false);
     if status < 0 {
         CoreResult::Err(-status)
     } else {
         CoreResult::Ok(process_status(status - 1))
     }
 }
-pub fn __velvalia_child_try_wait(child: &mut Child) -> CoreResult<crate::Option<i64>, i64> {
-    let status = child.__velvalia_wait(true);
+pub fn __valvalia_child_try_wait(child: &mut Child) -> CoreResult<crate::Option<i64>, i64> {
+    let status = child.__valvalia_wait(true);
     if status < 0 {
         CoreResult::Err(-status)
     } else if status == 0 {
@@ -224,12 +224,12 @@ pub fn __velvalia_child_try_wait(child: &mut Child) -> CoreResult<crate::Option<
         CoreResult::Ok(crate::Option::Some(process_status(status - 1)))
     }
 }
-pub fn __velvalia_child_terminate(child: &mut Child) -> CoreResult<(), i64> {
-    unit_result(child.__velvalia_terminate())
+pub fn __valvalia_child_terminate(child: &mut Child) -> CoreResult<(), i64> {
+    unit_result(child.__valvalia_terminate())
 }
 
-pub fn __velvalia_open_directory(directory: &mut Directory, path: &str) -> CoreResult<Directory, i64> {
-    directory.__velvalia_open_directory(&path_bytes(path)?)
+pub fn __valvalia_open_directory(directory: &mut Directory, path: &str) -> CoreResult<Directory, i64> {
+    directory.__valvalia_open_directory(&path_bytes(path)?)
 }
 fn parent(directory: &mut Directory, path: &str) -> CoreResult<(Directory, Vec<u8>), i64> {
     let mut split = 0usize;
@@ -253,39 +253,39 @@ fn parent(directory: &mut Directory, path: &str) -> CoreResult<(Directory, Vec<u
     if name.is_empty() || name == "." || name == ".." {
         return CoreResult::Err(22);
     }
-    let owner = __velvalia_open_directory(directory, parent)?;
+    let owner = __valvalia_open_directory(directory, parent)?;
     CoreResult::Ok((owner, path_bytes(name)?))
 }
-pub fn __velvalia_create_directory(directory: &mut Directory, path: &str) -> CoreResult<(), i64> {
+pub fn __valvalia_create_directory(directory: &mut Directory, path: &str) -> CoreResult<(), i64> {
     let (mut owner, name) = parent(directory, path)?;
-    unit_result(owner.__velvalia_create_directory(&name))
+    unit_result(owner.__valvalia_create_directory(&name))
 }
-pub fn __velvalia_directory_remove(directory: &mut Directory, path: &str) -> CoreResult<(), i64> {
+pub fn __valvalia_directory_remove(directory: &mut Directory, path: &str) -> CoreResult<(), i64> {
     let (mut owner, name) = parent(directory, path)?;
-    unit_result(owner.__velvalia_remove(&name, false))
+    unit_result(owner.__valvalia_remove(&name, false))
 }
-pub fn __velvalia_directory_remove_directory(
+pub fn __valvalia_directory_remove_directory(
     directory: &mut Directory,
     path: &str,
 ) -> CoreResult<(), i64> {
     let (mut owner, name) = parent(directory, path)?;
-    unit_result(owner.__velvalia_remove(&name, true))
+    unit_result(owner.__valvalia_remove(&name, true))
 }
-pub fn __velvalia_directory_rename(
+pub fn __valvalia_directory_rename(
     directory: &mut Directory,
     old: &str,
     new: &str,
 ) -> CoreResult<(), i64> {
     let (mut from, old_name) = parent(directory, old)?;
     let (mut to, new_name) = parent(directory, new)?;
-    unit_result(from.__velvalia_rename(&old_name, &mut to, &new_name))
+    unit_result(from.__valvalia_rename(&old_name, &mut to, &new_name))
 }
-pub fn __velvalia_directory_list(directory: &mut Directory) -> CoreResult<Vec<Vec<u8>>, i64> {
-    let mut opened = __velvalia_open_directory(directory, ".")?;
+pub fn __valvalia_directory_list(directory: &mut Directory) -> CoreResult<Vec<Vec<u8>>, i64> {
+    let mut opened = __valvalia_open_directory(directory, ".")?;
     let mut names = Vec::new();
     let mut buffer = [0u8; 8192];
     loop {
-        let count = count_result(opened.__velvalia_read(&mut buffer))?;
+        let count = count_result(opened.__valvalia_read(&mut buffer))?;
         if count == 0 {
             break;
         }
@@ -312,12 +312,12 @@ pub fn __velvalia_directory_list(directory: &mut Directory) -> CoreResult<Vec<Ve
     CoreResult::Ok(names)
 }
 
-pub fn __velvalia_ipv4_host(address: &str) -> Vec<u8> {
-    let endpoint = __velvalia_ipv4_address(address, 0u16);
+pub fn __valvalia_ipv4_host(address: &str) -> Vec<u8> {
+    let endpoint = __valvalia_ipv4_address(address, 0u16);
     if endpoint.len() == 16usize { endpoint[4usize..8usize].to_vec() } else { Vec::new() }
 }
 
-pub fn __velvalia_ipv4_address(
+pub fn __valvalia_ipv4_address(
     address: &str,
     port: u16,
 ) -> Vec<u8> {
@@ -358,18 +358,18 @@ pub fn __velvalia_ipv4_address(
     bytes[..].to_vec()
 }
 
-pub fn __velvalia_listen(
+pub fn __valvalia_listen(
     world: &mut World,
     address: &str,
     port: u16,
 ) -> CoreResult<Listener, i64> {
-    let bytes = __velvalia_ipv4_address(address, port);
-    world.__velvalia_listen(&bytes)
+    let bytes = __valvalia_ipv4_address(address, port);
+    world.__valvalia_listen(&bytes)
 }
 
-pub fn __velvalia_listener_port(listener: &mut Listener) -> CoreResult<u16, i64> {
+pub fn __valvalia_listener_port(listener: &mut Listener) -> CoreResult<u16, i64> {
     let mut address = [0u8; 16];
-    unit_result(listener.__velvalia_address(&mut address))?;
+    unit_result(listener.__valvalia_address(&mut address))?;
     if address[0] != 2 || address[1] != 0 {
         return CoreResult::Err(22);
     }
@@ -514,36 +514,36 @@ pub fn errno_name(errno: i64) -> &'static str {
     }
 }
 
-pub fn __velvalia_directory_rename_new(
+pub fn __valvalia_directory_rename_new(
     directory: &mut Directory,
     old: &str,
     new: &str,
 ) -> CoreResult<(), i64> {
     let old = path_bytes(old)?;
     let new = path_bytes(new)?;
-    unit_result(directory.__velvalia_rename_new(&old, &new))
+    unit_result(directory.__valvalia_rename_new(&old, &new))
 }
 
-pub fn __velvalia_directory_open_regular(directory: &mut Directory, name: &str) -> CoreResult<File, i64> {
-    directory.__velvalia_open_regular(&path_bytes(name)?)
+pub fn __valvalia_directory_open_regular(directory: &mut Directory, name: &str) -> CoreResult<File, i64> {
+    directory.__valvalia_open_regular(&path_bytes(name)?)
 }
 
 pub fn directory_identity(directory: &mut Directory) -> CoreResult<[u8; 16], i64> {
     let mut bytes = [0u8; 16];
-    unit_result(directory.__velvalia_identity(&mut bytes))?;
+    unit_result(directory.__valvalia_identity(&mut bytes))?;
     CoreResult::Ok(bytes)
 }
 
 /// Connect only the explicit absolute Unix path; the result is an ordinary owned File.
-pub fn __velvalia_unix_connect(world: &mut World, path: &str) -> CoreResult<File, i64> {
-    let bytes = path_bytes(path)?; world.__velvalia_unix_connect(&bytes)
+pub fn __valvalia_unix_connect(world: &mut World, path: &str) -> CoreResult<File, i64> {
+    let bytes = path_bytes(path)?; world.__valvalia_unix_connect(&bytes)
 }
 
-pub fn __velvalia_unix_listen(world: &mut World, path: &str) -> CoreResult<Listener, i64> {
+pub fn __valvalia_unix_listen(world: &mut World, path: &str) -> CoreResult<Listener, i64> {
     let bytes = path_bytes(path)?;
-    world.__velvalia_unix_listen(&bytes)
+    world.__valvalia_unix_listen(&bytes)
 }
 /// Resolve beneath the held Directory, retain the socket inode, then connect to that inode.
-pub fn __velvalia_directory_unix_connect(directory: &mut Directory, path: &str) -> CoreResult<File, i64> {
-    let bytes = path_bytes(path)?; directory.__velvalia_unix_connect(&bytes)
+pub fn __valvalia_directory_unix_connect(directory: &mut Directory, path: &str) -> CoreResult<File, i64> {
+    let bytes = path_bytes(path)?; directory.__valvalia_unix_connect(&bytes)
 }

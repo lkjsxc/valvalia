@@ -35,9 +35,9 @@ nonnegative `i64`. No wrapping cast may turn a disk value into a seek/allocation
 | --- | --- | --- |
 | Container | `semantic-container-v3-SLOT-SNAPSHOT` | namespace `semantic-container-v3`, raw producer, key SNAPSHOT |
 | Embedded node | no separate file; key NODE_DIGEST | namespace `semantic-node-v3`, raw producer |
-| Locator | `semantic-locator-v3-SNAPSHOT` | namespace `semantic-locator-v3`, protocol producer SHA256(`velvalia-semantic-locator-3`) |
+| Locator | `semantic-locator-v3-SNAPSHOT` | namespace `semantic-locator-v3`, protocol producer SHA256(`valvalia-semantic-locator-3`) |
 | Latest | `semantic-latest-v3-SLOT-SELECTOR` | namespace `semantic-latest-v3`, raw producer, key SELECTOR |
-| Cursor | no file | namespace `semantic-cursor-3`, protocol producer SHA256(`velvalia-semantic-cursor-3`) |
+| Cursor | no file | namespace `semantic-cursor-3`, protocol producer SHA256(`valvalia-semantic-cursor-3`) |
 
 SLOT remains the existing SHA256 of the raw executable digest. SNAPSHOT and
 NODE_DIGEST are lowercase 64-character hexadecimal SHA256 identities. Existing
@@ -93,7 +93,7 @@ The locator payload remains exactly 104 bytes: version 3, raw producer32,
 selector32 and root digest32. SNAPSHOT is bound by its envelope key. Latest
 contains the same 400-byte manifest, authenticated under the current producer.
 Cursor traversal payload and public query metadata become version 3. The cursor
-question-key domain becomes `velvalia-semantic-cursor-question-3`, retaining the
+question-key domain becomes `valvalia-semantic-cursor-question-3`, retaining the
 existing raw-producer/question binding and snapshot/question/depth validation.
 
 ## Concrete source APIs and ownership
@@ -392,7 +392,7 @@ not a tracked production-source edit. Each step executes exactly once. A
 failure is recorded and stops dependent phases; no enlarged limit or silent
 rerun. Cold means empty disposable store, not flushed host filesystem caches.
 Record GNU wall/user/system/peak-RSS/exit, wrapper wall separately, all load
-averages before/after, complete stdout/stderr and VELVALIA_STATS/STORE_IO.
+averages before/after, complete stdout/stderr and VALVALIA_STATS/STORE_IO.
 
 After each command record static namespace census: file counts and physical
 bytes, signed budget/index size, semantic container/page/locator/latest sizes,

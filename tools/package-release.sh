@@ -2,16 +2,16 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 output=${2:-release}
 mkdir -p "$output"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-cp "$compiler" "$stage/velvalia"
-chmod 0755 "$stage/velvalia"
+cp "$compiler" "$stage/valvalia"
+chmod 0755 "$stage/valvalia"
 cp LICENSE NOTICE "$stage/"
-name=velvalia-x86_64-linux.tar.gz
-tar -C "$stage" -czf "$output/$name" velvalia LICENSE NOTICE
+name=valvalia-x86_64-linux.tar.gz
+tar -C "$stage" -czf "$output/$name" valvalia LICENSE NOTICE
 for file in LICENSE NOTICE; do
     tar -xOzf "$output/$name" "$file" | cmp - "$file"
 done

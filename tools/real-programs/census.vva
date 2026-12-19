@@ -1,4 +1,4 @@
-//! Lexical Rust and velvalia source inventory without compiler semantics.
+//! Lexical Rust and valvalia source inventory without compiler semantics.
 use std::json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sha256;
@@ -6,7 +6,7 @@ mod census_data;
 use census_data::{XID_START, XID_CONTINUE, STANDARD, SELF_SOURCE, LIMITATIONS};
 
 const FEATURES: &str = "macro_rules_definitions macro_invocations nonbuiltin_macro_invocations derive_attributes derived_traits test_attributes async await dyn unsafe extern";
-const HELP: &str = "Usage: census.sh [--source-root REL] [--test-root REL] [--self-test] [--velvalia] PACKAGE_ROOT\nInventory .rs files by default or .vva files with --velvalia. Test roots override source roots. Symlinks fail.\nCounts are lexical inventories, not compiler refusals or macro expansions.\n";
+const HELP: &str = "Usage: census.sh [--source-root REL] [--test-root REL] [--self-test] [--valvalia] PACKAGE_ROOT\nInventory .rs files by default or .vva files with --valvalia. Test roots override source roots. Symlinks fail.\nCounts are lexical inventories, not compiler refusals or macro expansions.\n";
 
 fn hex_digit(b: u8) -> u32 {
     if b <= b'9' { (b - b'0') as u32 } else { (b - b'a' + 10u8) as u32 }
@@ -580,7 +580,7 @@ fn entries(dir: &mut ReadDirectory) -> Result<Vec<Entry>,String> {
     let mut result = Vec::new();
     let mut buffer = [0u8;8192];
     loop {
-        let n = scan.__velvalia_read(&mut buffer);
+        let n = scan.__valvalia_read(&mut buffer);
         if n < 0i64 { return Err(format!("read directory: errno {}",-n)); }
         if n == 0i64 { break; }
         let count = n as usize;
@@ -698,8 +698,8 @@ fn feature_fields(sites: Vec<Vec<Value>>) -> Value {
     }
     object(result)
 }
-fn conventions(velvalia: bool) -> Value {
-    let limits = if velvalia {
+fn conventions(valvalia: bool) -> Value {
+    let limits = if valvalia {
         LIMITATIONS.replace(".rs roots", ".vva roots").as_str().replace("other Rust syntax", "other syntax")
     } else { LIMITATIONS.to_string() };
     object(vec![
@@ -711,9 +711,9 @@ fn conventions(velvalia: bool) -> Value {
         field("limitations",strings(limits.as_str(),'\n')),
     ])
 }
-fn census(root: &mut ReadDirectory, package: &str, sources: &[String], tests: &[String], velvalia: bool, controls: Option<Value>) -> Result<Value,String> {
+fn census(root: &mut ReadDirectory, package: &str, sources: &[String], tests: &[String], valvalia: bool, controls: Option<Value>) -> Result<Value,String> {
     let mut files: BTreeMap<String,bool> = BTreeMap::new();
-    let suffix = if velvalia { ".vva" } else { ".rs" };
+    let suffix = if valvalia { ".vva" } else { ".rs" };
     for rel in sources { select_root(root,package,rel.as_str(),suffix,false,&mut files)?; }
     for rel in tests { select_root(root,package,rel.as_str(),suffix,true,&mut files)?; }
     if files.is_empty() { return Err(format!("no {suffix} files under selected roots")); }
@@ -739,10 +739,10 @@ fn census(root: &mut ReadDirectory, package: &str, sources: &[String], tests: &[
     let mut summary = total.fields();
     summary.push(field("source",object(source.fields())));
     summary.push(field("external_test",object(test.fields())));
-    let mut result = vec![field("schema",num(1usize)),field("inventory_kind",string(if velvalia { "lexical_velvalia_source" } else { "lexical_rust_source" })),
+    let mut result = vec![field("schema",num(1usize)),field("inventory_kind",string(if valvalia { "lexical_valvalia_source" } else { "lexical_rust_source" })),
         field("scope",object(vec![field("source_roots",string_array(sources)),field("external_test_roots",string_array(tests)),
             field("suffix",string(suffix)),field("overlap_precedence",string("external_test"))])),
-        field("conventions",conventions(velvalia)),field("summary",object(summary)),field("files",Value::Array(records))];
+        field("conventions",conventions(valvalia)),field("summary",object(summary)),field("files",Value::Array(records))];
     if let Some(value) = controls { result.push(field("self_test",value)); }
     Ok(object(result))
 }
@@ -759,12 +759,12 @@ fn run(args: &mut Arguments, root: &mut ReadDirectory, package: &mut Environment
     let mut rest = 0usize;
     let mut help = false;
     let mut self_test_requested = false;
-    let mut velvalia = false;
+    let mut valvalia = false;
     let mut i = 0usize;
     while i < words.len() {
         let a = words[i].as_str();
         if a == "--self-test" { self_test_requested = true; }
-        else if a == "--velvalia" { velvalia = true; }
+        else if a == "--valvalia" { valvalia = true; }
         else if a == "--help" { help = true; }
         else if a == "--source-root" || a == "--test-root" {
             i += 1usize;
@@ -789,7 +789,7 @@ fn run(args: &mut Arguments, root: &mut ReadDirectory, package: &mut Environment
     if test_roots.is_empty() && hints.ends_with("t") { test_roots.push("tests".to_string()); }
     let sources = roots(&source_roots)?;
     let tests = roots(&test_roots)?;
-    Ok(json_line(&census(root,package_name.as_str(),&sources,&tests,velvalia,controls)?))
+    Ok(json_line(&census(root,package_name.as_str(),&sources,&tests,valvalia,controls)?))
 }
 pub fn main(mut arguments: Arguments, mut root: ReadDirectory, mut package: Environment, mut defaults: Environment,
     mut output: Stdout, mut errors: Stderr, mut status: ExitStatus) {

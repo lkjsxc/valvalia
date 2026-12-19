@@ -3,9 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
-parent=${VELVALIA_PROVIDER_PATH_OUTPUT:-$root/target}
+parent=${VALVALIA_PROVIDER_PATH_OUTPUT:-$root/target}
 mkdir -p "$parent"
 work=$(mktemp -d "$parent/provider-paths.XXXXXX")
 cleanup() {
@@ -14,7 +14,7 @@ cleanup() {
     if ((status)); then
         for file in "$work"/*.error; do [[ ! -s $file ]] || tail -n 12 "$file" >&2; done
     fi
-    if [[ -n ${VELVALIA_PROVIDER_PATH_OUTPUT:-} ]]; then printf 'provider_path_results=%s\n' "$work"
+    if [[ -n ${VALVALIA_PROVIDER_PATH_OUTPUT:-} ]]; then printf 'provider_path_results=%s\n' "$work"
     else rm -rf -- "$work"; fi
     exit "$status"
 }
@@ -383,13 +383,13 @@ for mode in off on; do
             status=0
             "$compiler" "$command" "$name.vva" "${args[@]}" --entry independent -o "$work/refused-product" > "$work/compiler.output" 2> "$work/compiler.error" || status=$?
             [[ $status == 1 && ! -s $work/compiler.output && ! -e $work/refused-product ]] || fail "$name $command publication"
-            ! grep -q '^VELVALIA_ITEMS ' "$work/compiler.error" || fail 'partial facts entered publication'
+            ! grep -q '^VALVALIA_ITEMS ' "$work/compiler.error" || fail 'partial facts entered publication'
         done
         for engine in "${engines[@]}"; do
             status=0
             "$compiler" run "$name.vva" "${args[@]}" --entry independent --engine "$engine" > "$work/compiler.output" 2> "$work/compiler.error" || status=$?
             [[ $status == 1 && ! -s $work/compiler.output ]] || fail "$name $engine execution"
-            ! grep -q '^VELVALIA_ITEMS ' "$work/compiler.error" || fail 'partial facts entered execution'
+            ! grep -q '^VALVALIA_ITEMS ' "$work/compiler.error" || fail 'partial facts entered execution'
         done
     done
 done

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 out=$root/target/ir-step
 export LEAN=${LEAN:-lean}
-export VELVALIA_GATE_JOBS=4
+export VALVALIA_GATE_JOBS=4
 test "$(git -C target/stack rev-parse HEAD)" = be4fe391788a97a34fdd28a30cd2a9dd65ee89e2
 test -z "$(git -C target/stack status --short)"
 case "$("$LEAN" --version)" in "Lean (version 4.19.0,"*) ;; *) exit 1;; esac
@@ -23,7 +23,7 @@ measure vector bash formal/vector-binding/replay.sh
 measure row-audit bash formal/ir-step/audit.sh
 # Separate historical numeric observation replay; the shared row decoder
 # deliberately does not admit these library bodies.
-if [[ ${VELVALIA_STEP_REPLAY_REAL:-1} == 1 ]]; then
+if [[ ${VALVALIA_STEP_REPLAY_REAL:-1} == 1 ]]; then
     measure point-real bash formal/point-binding/replay-real.sh "$out/point-replay"
 fi
 test -z "$(git -C target/stack status --short)"

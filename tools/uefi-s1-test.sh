@@ -2,7 +2,7 @@
 # Exercise source admission, checked IR admission and the firmware boot path.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 qemu=${QEMU_SYSTEM_X86_64:-qemu-system-x86_64}
 machine=${QEMU_UEFI_MACHINE:-pc-q35-8.2}
 code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}

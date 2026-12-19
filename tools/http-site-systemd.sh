@@ -2,7 +2,7 @@
 # Run only a uniquely named candidate; never change the live origin or /opt.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --compiler) compiler=$2; shift 2 ;;
@@ -10,7 +10,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 work=$(mktemp -d target/http-site-systemd.XXXXXX)
-unit="velvalia-programs-$(basename "$work" | tr . -)"
+unit="valvalia-programs-$(basename "$work" | tr . -)"
 stage="/run/$unit"
 stage_owned=0
 active=0
@@ -136,7 +136,7 @@ cleanup() {
     fi
     if [ -z "$live_pid" ]; then
         cleanup_failed "initial live origin PID was unavailable; preservation cannot be verified"
-    elif ! current_live=$(timeout --kill-after=1s 5s systemctl show velvalia-site.service -p MainPID --value); then
+    elif ! current_live=$(timeout --kill-after=1s 5s systemctl show valvalia-site.service -p MainPID --value); then
         cleanup_failed "live origin PID cannot be rechecked"
     elif [ "$current_live" != "$live_pid" ]; then
         cleanup_failed "live origin PID changed externally: $live_pid -> $current_live"
@@ -160,7 +160,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
-live_pid=$(timeout --kill-after=1s 5s systemctl show velvalia-site.service -p MainPID --value)
+live_pid=$(timeout --kill-after=1s 5s systemctl show valvalia-site.service -p MainPID --value)
 test "$live_pid" -gt 0
 test "$(systemctl show "$unit.service" -p LoadState --value)" = not-found
 sudo -n test ! -e "$stage"
@@ -171,7 +171,7 @@ printf 'Candidate build load before: %s\n' "$(cut -d ' ' -f 1-3 /proc/loadavg)"
     --grant listener=127.0.0.1:0 \
     --grant clock --grant ready --grant stop -o "$work/server"
 printf 'Candidate build load after: %s\n' "$(cut -d ' ' -f 1-3 /proc/loadavg)"
-sudo -n install -m 0755 "$work/server" "$stage/velvalia-site"
+sudo -n install -m 0755 "$work/server" "$stage/valvalia-site"
 before=$(cut -d ' ' -f 1-3 /proc/loadavg)
 begin=$(date +%s%N)
 invocation=
@@ -195,7 +195,7 @@ start_candidate() {
     port=
     : >"$work/run.out"
     sudo -n systemd-run --collect --wait --unit="$unit" --service-type=simple \
-        --property='Description=velvalia documentation origin' --property=After=network.target \
+        --property='Description=valvalia documentation origin' --property=After=network.target \
         --property=DynamicUser=yes --property=WorkingDirectory=/ \
         --property=Restart=on-failure --property=RestartSec=3 \
         --property=StandardInput=null --property=StandardOutput=journal --property=StandardError=inherit \
@@ -207,7 +207,7 @@ start_candidate() {
         --property=CapabilityBoundingSet= --property=AmbientCapabilities= \
         --property='RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX' \
         --property=MemoryMax=128M --property=TasksMax=32 --property=LimitNOFILE=512 \
-        "$stage/velvalia-site" >"$work/launcher.out" 2>"$work/run.err" &
+        "$stage/valvalia-site" >"$work/launcher.out" 2>"$work/run.err" &
     runner=$!
     started=$runner
     active=1
@@ -251,7 +251,7 @@ stop_candidate() {
         sleep 0.05
     done
 }
-settings velvalia-site >"$work/live.settings"
+settings valvalia-site >"$work/live.settings"
 : >"$work/run.out"
 start_candidate
 fixed_port=$port
@@ -273,7 +273,7 @@ for round in first restarted; do
         hex=$(printf '%04X' "$fixed_port")
         awk -v wanted="$hex" '$4 == "06" {split($2, address, ":"); if(address[2] == wanted) found++}
             END {printf "Closed candidate TIME_WAIT sockets before restart: %d\n", found; exit found ? 0 : 1}' /proc/net/tcp
-        sudo -n install -m 0755 "$work/rebound" "$stage/velvalia-site"
+        sudo -n install -m 0755 "$work/rebound" "$stage/valvalia-site"
         start_candidate
         test "$port" = "$fixed_port"
     fi

@@ -183,7 +183,7 @@ widened ceilings, and the unchanged unbounded identity.
 Reproduce only this authority-edit measurement with:
 
 ```sh
-TMPDIR=/dev/shm bash bench/compiler-unit-ceilings.sh target/velvalia cf02bbe58
+TMPDIR=/dev/shm bash bench/compiler-unit-ceilings.sh target/valvalia cf02bbe58
 ```
 
 The change stabilizes the declared host-operation contract. Different non-host

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>https://valvalia.com/docs/overview</loc></url>
+<url><loc>https://valvalia.com/docs/direction</loc></url>
+<url><loc>https://valvalia.com/docs/status</loc></url>
+<url><loc>https://valvalia.com/docs/examples</loc></url>
+<url><loc>https://valvalia.com/docs/language</loc></url>
+<url><loc>https://valvalia.com/docs/ir</loc></url>
+<url><loc>https://valvalia.com/docs/compiler-rules</loc></url>
+<url><loc>https://valvalia.com/docs/operator-laws</loc></url>
+<url><loc>https://valvalia.com/docs/structure</loc></url>
+<url><loc>https://valvalia.com/docs/structure-refactors</loc></url>
+<url><loc>https://valvalia.com/docs/units</loc></url>
+<url><loc>https://valvalia.com/docs/handoff-check</loc></url>
+<url><loc>https://valvalia.com/docs/runtime-admission</loc></url>
+<url><loc>https://valvalia.com/docs/child-image</loc></url>
+<url><loc>https://valvalia.com/docs/foreign-session</loc></url>
+<url><loc>https://valvalia.com/docs/effects</loc></url>
+<url><loc>https://valvalia.com/docs/real-programs</loc></url>
+<url><loc>https://valvalia.com/docs/runtime-demands</loc></url>
+<url><loc>https://valvalia.com/docs/refusal-yield</loc></url>
+<url><loc>https://valvalia.com/docs/refusal-yield-units</loc></url>
+<url><loc>https://valvalia.com/docs/optimization-ledger</loc></url>
+<url><loc>https://valvalia.com/docs</loc></url>
+<url><loc>https://valvalia.com/playground/capabilities</loc></url>
+<url><loc>https://valvalia.com/playground/authority</loc></url>
+<url><loc>https://valvalia.com/playground/contracts</loc></url>
+<url><loc>https://valvalia.com/playground/ownership</loc></url>
+<url><loc>https://valvalia.com/playground/overflow</loc></url>
+<url><loc>https://valvalia.com/playground/arenas</loc></url>
+<url><loc>https://valvalia.com/playground/checked-ir</loc></url>
+<url><loc>https://valvalia.com/playground</loc></url>
+<url><loc>https://valvalia.com/</loc></url>
+</urlset>

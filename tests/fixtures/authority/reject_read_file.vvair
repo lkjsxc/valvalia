@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: check
 # ReadFile remains ungrantable; only explicit Unix authority grants an owned File.
 type "()" unit

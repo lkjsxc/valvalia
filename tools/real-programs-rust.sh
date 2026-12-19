@@ -8,11 +8,11 @@ command -v "$rustc_bin" >/dev/null || { printf 'Rust witness compiler unavailabl
 source=examples/real_programs/levenshtein
 golden=tests/fixtures/real_programs_levenshtein.output.gz
 [[ -f "$golden" ]] || { printf 'missing checked corpus: %s\n' "$golden" >&2; exit 1; }
-vva_compiler=${VELVALIA_COMPILER:-"$PWD/target/velvalia"}
+vva_compiler=${VALVALIA_COMPILER:-"$PWD/target/valvalia"}
 case "$vva_compiler" in /*) ;; *) vva_compiler="$PWD/$vva_compiler" ;; esac
-if [[ ! -x "$vva_compiler" && -z ${VELVALIA_COMPILER:-} ]]; then sh tools/bootstrap.sh; fi
+if [[ ! -x "$vva_compiler" && -z ${VALVALIA_COMPILER:-} ]]; then sh tools/bootstrap.sh; fi
 [[ -x "$vva_compiler" ]] || { printf 'checked compiler unavailable: %s\n' "$vva_compiler" >&2; exit 1; }
-export VELVALIA_COMPILER="$vva_compiler"
+export VALVALIA_COMPILER="$vva_compiler"
 mkdir -p target
 work=$(mktemp -d "$PWD/target/real-programs-rust.XXXXXX")
 cleanup() {
@@ -40,7 +40,7 @@ for foreign_case in macro_rules impl_trait qualified_type qualified_call nested_
         "$foreign_source" -o "$work/foreign_$foreign_case.rmeta" \
         > "$work/foreign_$foreign_case.out" 2> "$work/foreign_$foreign_case.err"
 done
-env -u VELVALIA_VERIFY_LEVENSHTEIN_BINARY bash tools/real-programs/verify-levenshtein.sh "$source" > "$work/provenance.json"
+env -u VALVALIA_VERIFY_LEVENSHTEIN_BINARY bash tools/real-programs/verify-levenshtein.sh "$source" > "$work/provenance.json"
 # Check the files rustc will read against the checked provenance report.
 "$vva_compiler" build tools/real-programs/levenshtein-checksums.vva --library-dir library --no-store \
     --grant report --grant output --grant errors --grant status -o "$work/checksums" \

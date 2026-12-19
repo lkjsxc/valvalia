@@ -100,7 +100,7 @@ impl Network {
         address.extend_from_slice(&nonce);
         let mut listener = world.listen("127.0.0.1", 0u16)?;
         let mut local = [0u8; 16];
-        let status = listener.__velvalia_address(&mut local);
+        let status = listener.__valvalia_address(&mut local);
         if status < 0 { return Err(-status); }
         let image = broker::image(&local, &address, &nonce)?;
         let mut executable = world.temporary_file()?;

@@ -2,7 +2,7 @@
 # Exercise private parser cursor/rollback contracts using the production source.
 set -euo pipefail
 [[ $# -le 2 ]] || { printf 'usage: %s [compiler [entry]]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-$(dirname "$0")/../target/velvalia}")
+compiler=$(realpath "${1:-$(dirname "$0")/../target/valvalia}")
 cd "$(dirname "$0")/.."
 entry=${2:-main}
 case "$entry" in

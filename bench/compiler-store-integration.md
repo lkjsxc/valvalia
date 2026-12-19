@@ -28,8 +28,8 @@ the focused suites had not covered.
 ## Statistics consumer
 
 `tools/toolchain-test.vva::run_values` treated every stderr line except
-`VELVALIA_STATS` as an unexpected diagnostic. The newly documented
-`VELVALIA_STORE_IO` records are optional statistics emitted by the same
+`VALVALIA_STATS` as an unexpected diagnostic. The newly documented
+`VALVALIA_STORE_IO` records are optional statistics emitted by the same
 `--stats` request. The repair forwards that second exact prefix and still
 requires exactly one legacy statistics record. Other nonempty diagnostic lines
 continue to fail the test.
@@ -100,7 +100,7 @@ in 76.946 s (load 6.32 → 4.28). Relevant integration suites were:
 | Store I/O statistics | 4.436 | 11.16 → 10.91 |
 | No-create cache reads | 1.076 | 11.16 → 11.16 |
 
-The [accepted gate log](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-store-gate-data/accepted-cold.log) has SHA-256
+The [accepted gate log](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-store-gate-data/accepted-cold.log) has SHA-256
 `9f901ab92fad2bdaa2ef214b17e1e1d6d03d726b6a7c5ad86a44dfbd931fb555`.
 Its time and metadata files are preserved beside it. The data manifest covers
 both runs, the toolchain operation proof and the independent witness.
@@ -114,12 +114,12 @@ through `a0da7d7f`. Seed-only commit `13c4e6fd` stores the accepted
 seed is 6,367,172 bytes, SHA-256
 `6dbe650ab9e04d2391140e8e6ab53983672cd8bd3fdda284b330f4991e9835bb`.
 A second compression compares byte-for-byte, and decompression compares exactly
-with `target/velvalia`. New CI acceptance will be recorded in
+with `target/valvalia`. New CI acceptance will be recorded in
 `docs/status.md`; no latency improvement is inferred from these correctness runs.
 
 ## Accepted Store integration CI
 
-Both jobs of [CI43827465744](https://github.com/lkjsxc/velvalia/actions/runs/43827465744)
+Both jobs of [CI43827465744](https://github.com/lkjsxc/valvalia/actions/runs/43827465744)
 passed at `2bdab38837e54c3057489891e0e33b7a8beea178`.
 The seed-only native gate ran 5,448 case requests fresh, with zero case reuse,
 in **1,641.955 s (load 0.74 → 2.08)**. Its bootstrap took 87.269 s
@@ -127,9 +127,9 @@ in **1,641.955 s (load 0.74 → 2.08)**. Its bootstrap took 87.269 s
 cases, 344 verdicts and exact compiler bytes; both Directory suites passed
 across native, interpretation and Rust routes.
 
-The downloaded [native log](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-store-gate-data/ci-gate.log) has SHA-256
+The downloaded [native log](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-store-gate-data/ci-gate.log) has SHA-256
 `e1952492373748ae5deb124174a3f8465be83abb2a88b70db1828c59b04f3edc`;
-the [witness log](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-store-gate-data/ci-witness.log) has SHA-256
+the [witness log](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-store-gate-data/ci-witness.log) has SHA-256
 `d4a42a92a42a4b4a5719f18f0f1eb9422dc13803833ec54c83b99749e7875801`.
 This acceptance belongs to the Store integration and its ADC producer. The
 later explicit source-scope change has a separate gate and CI history.

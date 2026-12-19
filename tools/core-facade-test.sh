@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 trap 'status=$?; printf "core facade: %s:%s: command failed (%s): %s\n" "${BASH_SOURCE[0]}" "$LINENO" "$status" "$BASH_COMMAND" >&2' ERR
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 [[ -z "$witness" || "$witness" == --witness ]]
 mkdir -p target
@@ -15,7 +15,7 @@ cleanup() {
             [[ ! -f "$file" ]] || cat "$file" >&2
         done
     fi
-    if [[ ${VELVALIA_CORE_KEEP:-0} != 1 ]]; then rm -rf "$fixture"; fi
+    if [[ ${VALVALIA_CORE_KEEP:-0} != 1 ]]; then rm -rf "$fixture"; fi
     exit "$status"
 }
 trap cleanup EXIT
@@ -49,7 +49,7 @@ common=(main.vva --source-dir "$fixture/source" --library-dir "$fixture/library"
     --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index --stats -o "$fixture/program" > "$fixture/$1.log" 2>&1
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
     [[ ${#snapshot} == 64 ]]
 }
 query() {
@@ -78,7 +78,7 @@ perl -MJSON::PP - "$fixture/source/main.vva" "$fixture/primitive-limit.query" "$
 use strict; use warnings;
 my ($path,$primitive,$local)=@ARGV;
 open my $input,'<:raw',$path or die $!; local $/; my $source=<$input>; close $input;
-for my $entry ([$primitive,'value@std::integer::__velvalia_usize_max','alias-value'],
+for my $entry ([$primitive,'value@std::integer::__valvalia_usize_max','alias-value'],
                [$local,'value@local::usize::MAX','value']) {
     open my $facts,'<',$entry->[0] or die $!;
     my $text=<$facts>; close $facts;
@@ -122,7 +122,7 @@ if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/reje
 fi
 grep -Eq 'E_EDIT_CHECK|E_TYPE' "$fixture/rejected-array.log"
 cmp "$fixture/before-invalid" "$fixture/source/main.vva"
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 publish rollback
 [[ $snapshot == "$valid_snapshot" ]]
 grep -Eq '"build_reused":1' "$fixture/rollback.log"

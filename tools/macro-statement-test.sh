@@ -2,14 +2,14 @@
 # Captured local edits and statement-generated bindings use authenticated replay.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 root=$PWD
 work=$(mktemp -d "$root/target/macro-statements.XXXXXX")
 cleanup() {
     code=$?
     trap - EXIT HUP INT TERM
     if ((code)); then [[ ! -f $work/error ]] || cat "$work/error" >&2; fi
-    if [[ ${VELVALIA_MACRO_KEEP:-0} == 1 ]]; then
+    if [[ ${VALVALIA_MACRO_KEEP:-0} == 1 ]]; then
         rm -f "$work/key"
         printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
@@ -34,13 +34,13 @@ refuse() {
     local expected=$1
     cp "$project/main.vva" "$work/before"
     rm -f "$work/generation"
-    if [[ -f $project/.velvalia-edit.generation ]]; then cp "$project/.velvalia-edit.generation" "$work/generation"; fi
+    if [[ -f $project/.valvalia-edit.generation ]]; then cp "$project/.valvalia-edit.generation" "$work/generation"; fi
     if "$compiler" edit "${common[@]}" --request "$work/request" > "$work/edit" 2> "$work/error"; then fail "accepted $expected refusal"; fi
     grep -Fq "$expected" "$work/error" || fail "missing $expected"
     cmp "$work/before" "$project/main.vva"
-    if [[ -f $work/generation ]]; then cmp "$work/generation" "$project/.velvalia-edit.generation"
-    else [[ ! -e $project/.velvalia-edit.generation ]]; fi
-    [[ ! -e $project/.velvalia-edit.pending ]]
+    if [[ -f $work/generation ]]; then cmp "$work/generation" "$project/.valvalia-edit.generation"
+    else [[ ! -e $project/.valvalia-edit.generation ]]; fi
+    [[ ! -e $project/.valvalia-edit.pending ]]
 }
 value() {
     for engine in native interpreter; do

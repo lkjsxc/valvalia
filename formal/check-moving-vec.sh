@@ -7,7 +7,7 @@ case "$("$lean" --version)" in
     *) echo "expected Lean 4.19.0" >&2; exit 1 ;;
 esac
 # Drift tripwire for the manually modeled source, not a translation proof.
-runtime=${VELVALIA_MOVING_VEC_RUNTIME:-library/runtime.vva}
+runtime=${VALVALIA_MOVING_VEC_RUNTIME:-library/runtime.vva}
 digest=$(awk '/^(pub )?fn (add_extent|payload_class|take_region|allocate|release|reallocate)\(/ { printing=1 } printing { print } printing && /^}$/ {printing=0}' "$runtime" | sha256sum)
 case "$digest" in
     "6e3281588fa9873578c539d50b099bda6065a3fc80fbaff1a527a6cb9b3edb1a  -") ;;

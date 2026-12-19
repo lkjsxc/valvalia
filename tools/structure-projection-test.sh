@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 mkdir -p target/gate
 fixture=$(mktemp -d "$PWD/target/compiler-module-projection.XXXXXX")
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 cp -a src "$fixture/src"
-cat > "$fixture/src/compiler_projection_cases.vva" <<'VELVALIA_CASES'
+cat > "$fixture/src/compiler_projection_cases.vva" <<'VALVALIA_CASES'
 //! Pure external-module provenance and projection planner cases.
 mod ast; mod check; mod diagnostic; mod diagnostics; mod dimension_syntax; mod elaborate; mod facts;
 mod frontend; mod generics; mod interpreter; mod ir; mod ir_binary; mod ir_text;
@@ -200,6 +200,6 @@ mod cases {
     pub fn run() -> Result<(), String> { provenance()?; planner()?; replay()?; Ok(()) }
 }
 
-VELVALIA_CASES
+VALVALIA_CASES
 "$compiler" build "$fixture/src/compiler_projection_cases.vva" --library-dir "$PWD/library" --no-store -o "$fixture/cases"
 "$fixture/cases"

@@ -1,7 +1,7 @@
 # Disjoint ownership models
 
 Run `LEAN=/path/to/lean bash formal/check-ownership.sh` with Lean 4.19.0 and a
-bootstrapped compiler. Set `VELVALIA_COMPILER` to select a different binary.
+bootstrapped compiler. Set `VALVALIA_COMPILER` to select a different binary.
 The runner checks the proof axioms, exercises closed controls, and recompiles
 four altered decisions against their named counterexamples. It quotes the
 entire checked or refused fixture file and binds function-table index, numeric

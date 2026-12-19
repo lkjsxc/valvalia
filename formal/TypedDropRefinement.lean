@@ -164,7 +164,7 @@ private def drop0 : Drop := ⟨"provider::release", 0, 0, false⟩
 
 def decoded : Decoded :=
   ⟨⟨"fixture/direct.vvair",
-    "sha256:f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838"⟩,
+    "sha256:205ad4adf58f5059033374a9f348be57182c3fa8cebc7bfcc081266dafc97e16"⟩,
    [.unit, .bool, .int 32 true, .int 64 true, .int 64 false, .int 8 false, .f64, .file],
    [("provider::release", [7, 0]), ("app::close", [7, 0])], [drop0]⟩
 

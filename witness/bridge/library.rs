@@ -1,5 +1,5 @@
 //! Bootstrap source-library byte provisioning. Owned compilation takes these as ordinary inputs.
-use velvalia::source::SourceInput;
+use valvalia::source::SourceInput;
 
 /// Explicit bootstrap library inputs. Callers include these files in their bundle;
 /// parse_bundle never substitutes bytes that are absent from that bundle.

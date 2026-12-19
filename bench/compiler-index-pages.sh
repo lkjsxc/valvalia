@@ -70,7 +70,7 @@ for rung in 10000 100000; do
         common=(main.vva --source-dir "$tree" --library-dir "$fixture/frozen/library" --runtime-source "$fixture/frozen/library/runtime.vva" --store "$store" --store-key "$key" --store-bytes "$budget" --inline-limit 0 --stats -o "$fixture/image-$rung-$mode")
         measure "$rung-$mode-cold" "$compiler" build "${common[@]}"
         measure "$rung-$mode-index" "$compiler" build "${common[@]}" --index
-        snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]\{64\}\) .*/\1/p' "$evidence/$rung-$mode-index.out")
+        snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]\{64\}\) .*/\1/p' "$evidence/$rung-$mode-index.out")
         [[ ${#snapshot} == 64 ]]
         printf '%s\n' "$snapshot" > "$evidence/$rung-$mode.snapshot"
         find "$store" -maxdepth 1 -type f -printf '%s\n' | awk '{sum+=$1;n++} END{printf "files=%d\nstored_bytes=%.0f\n",n,sum}' > "$evidence/$rung-$mode-store.meta"

@@ -2,7 +2,7 @@
 # Explicit provider selection supplies qualified macros without implicit macro_use.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 engines=(native interpreter)
 engine_label=native/interpreter

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 fixtures=formal/examples/import-law/reader
 offset="$fixtures/offset.vva"
 mkdir -p target
@@ -75,7 +75,7 @@ done
 store="$tmp/offset-1"
 cp "$fixtures/offset.vva" "$provider"
 accept 8
-identity=$(sed -n 's/^VELVALIA_UNIT_DETAIL name=owner .* interface=\([0-9a-f]*\) .*/\1/p' "$tmp/log")
+identity=$(sed -n 's/^VALVALIA_UNIT_DETAIL name=owner .* interface=\([0-9a-f]*\) .*/\1/p' "$tmp/log")
 test "${#identity}" -eq 64
 cp "$fixtures/remaining.vva" "$provider"
 accept 8

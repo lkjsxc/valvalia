@@ -79,8 +79,8 @@ impl Generated<'_, '_> {
         let dst = self.local(ty); self.emit(ir::Op::Borrow { dst, place: ir::Place::local(formatter), mutable: true }); dst
     }
     fn render(&mut self, text: &str, argument_types: &[usize]) -> Result<()> {
-        let formatter = self.call("__velvalia_nested", BTreeMap::new(), vec![1])?;
-        let result = self.call("__velvalia_success", BTreeMap::new(), Vec::new())?;
+        let formatter = self.call("__valvalia_nested", BTreeMap::new(), vec![1])?;
+        let result = self.call("__valvalia_success", BTreeMap::new(), Vec::new())?;
         for part in formatting::parse(text, self.span)? {
             let condition = self.local(ir::BOOL);
             self.emit(ir::Op::TagTest { dst: condition, place: ir::Place::local(result), variant: 0 });
@@ -91,7 +91,7 @@ impl Generated<'_, '_> {
                     let inner = self.compiler.intern(String::new(), ir::TypeKind::Str);
                     let ty = self.compiler.reference(inner, false);
                     let value = self.local(ty); self.emit(ir::Op::Text { dst: value, bytes: text.into_bytes() });
-                    self.call("__velvalia_literal", BTreeMap::new(), vec![receiver, value])?
+                    self.call("__valvalia_literal", BTreeMap::new(), vec![receiver, value])?
                 }
                 Part::Value { argument, specification, .. } => {
                     let index = argument.as_str().parse::<usize>().map_err(|_| err(self.span, "E_FORMAT", "format argument was not normalized"))?;
@@ -101,19 +101,19 @@ impl Generated<'_, '_> {
                     let flags = self.integer(ir::U8, specification.flags as i64);
                     let character = *self.compiler.type_names.get(&"char".to_string()).unwrap();
                     let fill = self.integer(character, specification.fill as i64);
-                    let unit = self.call("__velvalia_settings", BTreeMap::new(), vec![receiver, width, flags, fill])?;
+                    let unit = self.call("__valvalia_settings", BTreeMap::new(), vec![receiver, width, flags, fill])?;
                     self.emit(ir::Op::Drop { place: ir::Place::local(unit) });
                     if let Some(precision) = specification.precision {
                         let receiver = self.borrow(formatter);
                         let precision = self.integer(ir::U64, precision as i64);
-                        let unit = self.call("__velvalia_precision", BTreeMap::new(), vec![receiver, precision])?;
+                        let unit = self.call("__valvalia_precision", BTreeMap::new(), vec![receiver, precision])?;
                         self.emit(ir::Op::Drop { place: ir::Place::local(unit) });
                     }
                     let receiver = self.borrow(formatter);
                     let reference = self.compiler.reference(ty, false);
                     let value = self.local(reference);
                     self.emit(ir::Op::Read { dst: value, place: ir::Place { local: 0, projections: vec![ir::Projection::Deref, ir::Projection::Field(index)] }, moving: false });
-                    let helper = if matches!(self.compiler.types[ty].kind, ir::TypeKind::Str) && specification.method == "display" { "__velvalia_display_str".to_string() } else { format!("__velvalia_{}", specification.method) };
+                    let helper = if matches!(self.compiler.types[ty].kind, ir::TypeKind::Str) && specification.method == "display" { "__valvalia_display_str".to_string() } else { format!("__valvalia_{}", specification.method) };
                     let mut substitutions = BTreeMap::new(); substitutions.insert("T".to_string(), ty);
                     self.call(&helper, substitutions, vec![receiver, value])?
                 }

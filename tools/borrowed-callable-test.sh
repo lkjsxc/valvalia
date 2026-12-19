@@ -2,7 +2,7 @@
 # Raw descriptors are checked, independently interpreted, and exercised by native ABI/linkage.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-${VELVALIA_BINARY:-target/velvalia}}")
+compiler=$(realpath "${1:-${VALVALIA_BINARY:-target/valvalia}}")
 library="$PWD/library"
 mkdir -p target
 work=$(mktemp -d "$PWD/target/borrowed-callable.XXXXXX")
@@ -15,7 +15,7 @@ cleanup() {
             head -n 60 "$log" >&2
         done
     fi
-    if [[ ${VELVALIA_CALLABLE_KEEP:-0} == 1 ]]; then
+    if [[ ${VALVALIA_CALLABLE_KEEP:-0} == 1 ]]; then
         rm -rf -- "$work/key-state"
         printf 'retained_fixture=%s\n' "$work" >&2
     else

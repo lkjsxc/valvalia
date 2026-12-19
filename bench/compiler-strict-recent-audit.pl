@@ -74,7 +74,7 @@ sub verify_case {
         $files.=join("\t",$path,$required{$path}?'yes':'no',$old,$old,$new,$published,$target,$equal?'yes':'no')."\n";
     }
     if (!$live) { bytes("$stem.files.tsv") eq $files or die "retained publication digest rows differ\n"; }
-    !-e "$before/.velvalia-edit.pending" or die "successful transaction has a pending source intent\n";
+    !-e "$before/.valvalia-edit.pending" or die "successful transaction has a pending source intent\n";
     return {
         files=>$files, required=>scalar(@required), operations=>$replay[2],
         desired=>$replay[0], candidate=>$replay[1], source_before=>$transaction[0],
@@ -125,7 +125,7 @@ for my $expected (
     [superseded_preparation_commit=>'803c7367c8e7bd3858652001a98176ef68fdc15f'],
     [memory_bytes=>'4294967296'],[timeout_seconds=>'900'],[store_bytes=>'2147483648'],
     [workers=>'1'],[resume=>'false'],[retries=>'false'],
-    [identity_domain=>'velvalia-checked-meaning-1']
+    [identity_domain=>'valvalia-checked-meaning-1']
 ) { ($meta{$expected->[0]}//'') eq $expected->[1] or die "metadata differs: $expected->[0]\n"; }
 for my $part (qw(src library)) {
     ($meta{"producer_${part}_tree"}//'') eq line(git('rev-parse',"$meta{producer_source_commit}:$part"))

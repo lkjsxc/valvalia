@@ -1,4 +1,4 @@
-//! Adapt velvalia module filenames for the optional Rust witness only.
+//! Adapt valvalia module filenames for the optional Rust witness only.
 //! Original .vva bytes and embedded inputs remain unchanged. Rust module copies
 //! bind the language's JSON/ASCII helpers and capability prelude explicitly.
 use std::env;
@@ -7,7 +7,7 @@ use std::io;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-// Adapt velvalia-only tokens in the Rust copy while preserving literals and comments.
+// Adapt valvalia-only tokens in the Rust copy while preserving literals and comments.
 fn adapt_source_tokens(text: &str) -> String {
     let bytes = text.as_bytes();
     let directory_identity = b"std::io::directory_identity";

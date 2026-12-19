@@ -344,7 +344,7 @@ whole-tree atomicity are the transaction driver's separate contract.
 
 Run `bash tools/structure-refactor-test.sh PATH_TO_COMPILER` from the repository
 root to build and execute the focused native harness. The compiler argument
-defaults to `target/velvalia`.
+defaults to `target/valvalia`.
 
 
 ## Rename and relocation postcondition

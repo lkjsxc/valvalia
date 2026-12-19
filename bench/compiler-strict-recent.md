@@ -96,7 +96,7 @@ The six complete quoted identities, rule, and detail are retained in
 Both sides of every pair contain the same expression in
 `src/embedded.vva`:
 
-```velvalia
+```valvalia
 Some(include_str!("../library/runtime.vva").to_string())
 ```
 
@@ -148,7 +148,7 @@ timed command. The final helper, aggregate manifests, and logs are retained.
 
 The acceptance boundary remains **complete changed-language coverage plus
 selected-root canonical checked-meaning identity**, in domain
-`velvalia-checked-meaning-1`. This cohort contributes no such proof. It does
+`valvalia-checked-meaning-1`. This cohort contributes no such proof. It does
 not establish raw serialized IR identity, all-root/configuration equivalence,
 or reproduction of non-language Git effects. There is no new target-text
 equality result from an applied transaction.

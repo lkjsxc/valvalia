@@ -3,9 +3,9 @@
 # the invoking directory, not the compiler's source root.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-compiler=${VELVALIA_COMPILER:-$root/target/velvalia}
+compiler=${VALVALIA_COMPILER:-$root/target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler" ;; esac
-work=$(mktemp -d "${TMPDIR:-/tmp}/velvalia-rerank.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/valvalia-rerank.XXXXXX")
 work=$(cd -- "$work" && pwd)
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT

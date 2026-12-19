@@ -18,13 +18,13 @@ esac
 "$LEAN" --version
 here=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
 root=$(CDPATH= cd "$here/.." && pwd -P)
-out=$(mktemp -d /tmp/velvalia-owner-map.XXXXXXXX)
+out=$(mktemp -d /tmp/valvalia-owner-map.XXXXXXXX)
 trap 'rm -rf "$out"' 0
 trap 'exit 1' HUP INT TERM
 cd "$out"
 mkdir harness src deps
-gzip -dc "$root/seed/velvalia.gz" >velvalia
-chmod 700 velvalia
+gzip -dc "$root/seed/valvalia.gz" >valvalia
+chmod 700 valvalia
 sh "$root/tools/harness-closure.sh" tests/fixtures/authority_ceiling.vva "$out/harness"
 for name in direct contracts drop_contract; do
     cp "$root/tests/fixtures/authority_ceiling/$name.vvair" harness/
@@ -33,9 +33,9 @@ cp "$root/tests/conformance/cells/ir_callable_cell.vvair" harness/callable.vvair
 cp "$root/tests/fixtures/dyn_trait/ir/dispatch.vvair" harness/dyn.vvair
 mv harness/main.vva original
 sha256sum -c <<'PIN'
-4d83237f3b1ebfe6ee6e8814d427609607aa90c3d4c8d1f1fcba2e9b60abcdd1  velvalia
+d95ec0943e7d0940a9d4b457be058c6fce2535ff1576f89fb905864184100051  valvalia
 698c970221418c36ec1ceb1261462ceefa169b86664f982ea515f123e380fc59  original
-ac8d67546130ee49467db0bb4076924385017e44b82ac9373d46fe957ec96f99  harness/drop_contract.vvair
+dba1ed6724a0dab0486dab4834349f9cb5915e02ddbee15d87ba4d4d8ee603f2  harness/drop_contract.vvair
 PIN
 
 # Keep every original check. Record the Owner split after the whole-program
@@ -46,9 +46,9 @@ grep -Fxq '    capture_owner(&mut out);' harness/main.vva || refuse 'the harness
 sed -e '/^fn capture_split(/,$d' "$here/file-link/capture.vva" >>harness/main.vva
 cat "$here/owner-map/capture.vva" >>harness/main.vva
 set -- main.vva --source-dir "$out/harness" --library-dir "$root/library" --grant out --no-store
-./velvalia build "$@" -o measure
+./valvalia build "$@" -o measure
 ./measure >capture
-./velvalia run "$@" --engine interpreter >interpreted
+./valvalia run "$@" --engine interpreter >interpreted
 cmp capture interpreted
 sha256sum capture
 # Exact production results in order, before any proof reads the capture.

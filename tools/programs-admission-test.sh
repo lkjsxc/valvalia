@@ -3,10 +3,10 @@
 # zero-authority entries. Each invocation ends before any next frame is consumed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 reuse=()
-if [[ -n "${VELVALIA_STORE_KEY:-}" ]]; then
-    reuse=(--store "${VELVALIA_STORE:-target/store}" --store-key "$VELVALIA_STORE_KEY")
+if [[ -n "${VALVALIA_STORE_KEY:-}" ]]; then
+    reuse=(--store "${VALVALIA_STORE:-target/store}" --store-key "$VALVALIA_STORE_KEY")
 fi
 directory=$(mktemp -d target/programs-admission-test.XXXXXX)
 host_pid=
@@ -23,15 +23,15 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 read -r load_before _ < /proc/loadavg
 started=$(date +%s%N)
-if [[ -n "${VELVALIA_ADMISSION_HOST:-}" ]]; then
-    host=$VELVALIA_ADMISSION_HOST
+if [[ -n "${VALVALIA_ADMISSION_HOST:-}" ]]; then
+    host=$VALVALIA_ADMISSION_HOST
 else
     "$compiler" build src/programs_admission_main.vva --library-dir library --runtime-source library/runtime.vva \
         -o "$directory/host" "${reuse[@]}" >"$directory/build.log" 2>&1 || { cat "$directory/build.log" >&2; exit 1; }
     host="$directory/host"
 fi
 cat >"$directory/header" <<'IR'
-velvalia-ir 1
+valvalia-ir 1
 type "()" unit
 type "bool" bool
 type "i32" int 32 signed

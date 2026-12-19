@@ -11,5 +11,5 @@ The redirect fails at the altered call while the two other calls still
 select the lawful provider. The unannotated clamp retains the same proof.
 
 Run `tools/real-programs/beyond-census.sh --check 14-client-pinned-law`.
-Run `bash tools/signed-result-range-test.sh target/velvalia` for exact PC,
+Run `bash tools/signed-result-range-test.sh target/valvalia` for exact PC,
 query, endpoint and cache-reuse controls. See the [unit law contract](../../../docs/units.md#required-scalar-import-laws).

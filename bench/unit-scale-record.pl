@@ -11,7 +11,7 @@ sub read_file {
 }
 my $stats = {};
 for my $line (split /\n/, read_file("$prefix.stderr")) {
-    if ($line =~ /^VELVALIA_STATS (\{.*\})$/) {
+    if ($line =~ /^VALVALIA_STATS (\{.*\})$/) {
         my $value = eval { decode_json($1) };
         $stats = $value if ref($value) eq 'HASH';
     }

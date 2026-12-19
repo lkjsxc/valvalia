@@ -19,7 +19,7 @@ pub fn main(mut world: World) {
     private.write_all(b"secret").unwrap();
     private.sync().unwrap();
     drop(private);
-    assert_eq!(directory.__velvalia_remove(b"private\0", false), 0i64);
+    assert_eq!(directory.__valvalia_remove(b"private\0", false), 0i64);
     let mut append = directory.open_append("record").unwrap();
     assert_eq!(&append.read_to_end().unwrap()[..], b"first");
     append.write_all(b"second").unwrap();
@@ -28,14 +28,14 @@ pub fn main(mut world: World) {
     assert_eq!(&append.read_to_end().unwrap()[..], b"firstsecond");
     drop(append);
     let mut target = world.directory(&path).unwrap();
-    assert_eq!(directory.__velvalia_rename(b"record\0", &mut target, b"moved\0"), 0i64);
-    assert_eq!(directory.__velvalia_remove(b"moved\0", false), 0i64);
-    assert_eq!(directory.__velvalia_create_directory(b"child\0"), 0i64);
+    assert_eq!(directory.__valvalia_rename(b"record\0", &mut target, b"moved\0"), 0i64);
+    assert_eq!(directory.__valvalia_remove(b"moved\0", false), 0i64);
+    assert_eq!(directory.__valvalia_create_directory(b"child\0"), 0i64);
     let mut child = directory.open_directory("child").unwrap();
     assert!(child.list().unwrap().is_empty());
     child.sync().unwrap();
     drop(child);
-    assert_eq!(directory.__velvalia_remove(b"child\0", true), 0i64);
+    assert_eq!(directory.__valvalia_remove(b"child\0", true), 0i64);
     // Read-open observes whether this execution has a DAC bypass (as the root
     // CI container does). Sync/list must agree with that actual kernel result.
     match directory.open(".") {

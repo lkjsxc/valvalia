@@ -54,7 +54,7 @@ fn offsets(out: &mut Vec<u8>, values: &[u64]) {
     for value in values { wide(out, *value); }
 }
 pub(super) fn store_key(name: &str, input: &str, values: &[Dependency]) -> String {
-    let mut out = b"velvalia-unit-input-1\0"[..].to_vec();
+    let mut out = b"valvalia-unit-input-1\0"[..].to_vec();
     text(&mut out, TARGET_ABI); text(&mut out, name); text(&mut out, input);
     dependencies(&mut out, values);
     sha256::hex_digest(&out)
@@ -104,7 +104,7 @@ fn seal_identity(out: &mut Vec<u8>, owner: &Seal) {
 }
 
 pub(super) fn admission_key(input: &super::BoundDependencyInput) -> String {
-    let mut semantic = b"velvalia-opaque-admission-3\0"[..].to_vec();
+    let mut semantic = b"valvalia-opaque-admission-3\0"[..].to_vec();
     let bindings = &input.bindings;
     text(&mut semantic, &input.name);
     word(&mut semantic, input.foreign as usize);
@@ -157,7 +157,7 @@ pub(super) fn admission_key(input: &super::BoundDependencyInput) -> String {
 // Keep the concrete layout, original dependency generations and bodies. No
 // projected checker input can stand in for the native IR here.
 pub(super) fn native_body(input: &super::BoundDependencyInput) -> String {
-    let mut native = b"velvalia-native-body-1\0"[..].to_vec();
+    let mut native = b"valvalia-native-body-1\0"[..].to_vec();
     let bindings = &input.bindings;
     text(&mut native, &input.name);
     text(&mut native, &input.native_ir);

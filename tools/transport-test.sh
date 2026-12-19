@@ -4,10 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# == 1 ]] || { printf 'usage: %s COMPILER\n' "$0" >&2; exit 2; }
 compiler=$(realpath "$1")
-out=${VELVALIA_TRANSPORT_OUT:-target/transport-qualification}
+out=${VALVALIA_TRANSPORT_OUT:-target/transport-qualification}
 mkdir -p "$out"
 out=$(realpath "$out")
-limit=${VELVALIA_TRANSPORT_TIMEOUT:-180}
+limit=${VALVALIA_TRANSPORT_TIMEOUT:-180}
 printf 'case\tphase\tstatus\tverdict\n' > "$out/results.tsv"
 fail() { printf 'transport: %s; logs: %s\n' "$*" "$out" >&2; exit 1; }
 # Establish every static refusal before requesting any execution route.

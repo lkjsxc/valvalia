@@ -1,4 +1,4 @@
-// Emits a velvalia program measuring ln, exp and atan2 against this host's libm.
+// Emits a valvalia program measuring ln, exp and atan2 against this host's libm.
 // Usage: math_truth SEED; the program prints count, identical and maximum ulp error.
 fn main() {
     let mut seed: u64 = std::env::args().nth(1).unwrap().parse().unwrap();

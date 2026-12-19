@@ -76,7 +76,7 @@ if [[ $id == 4 ]]; then
     sed -i '/^        self.reads += 1usize;$/d; /^    fn page_checked.*{$/a\        self.reads += 1usize;' "$path"
 fi
 stage=build
-git show "$rev:seed/velvalia.gz" | gzip -dc > "$out/seed"
+git show "$rev:seed/valvalia.gz" | gzip -dc > "$out/seed"
 chmod +x "$out/seed"
 if ! (cd "$tree"; timeout --kill-after=5s 300s "$out/seed" build src/main.vva --library-dir library --runtime-source library/runtime.vva -o "$out/compiler" --no-store) > "$out/build.log" 2>&1; then exit 0; fi
 sha256sum "$out/compiler" > "$out/compiler.sha256"

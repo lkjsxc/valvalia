@@ -320,7 +320,7 @@ my $ok=eval {
         my ($raw)=@_; $line_no++;
         my $length=length($raw); my $span=[$offset,$length]; $offset+=$length;
         if ($line_no==1) { my $v=$raw; $v =~ s/\r?\n\z//;
-            die "unsupported IR header\n" unless $v eq 'velvalia-ir 1'; return; }
+            die "unsupported IR header\n" unless $v eq 'valvalia-ir 1'; return; }
         my $w=words($raw,$line_no); return unless @$w;
         if ($enumeration) {
             if ($w->[0] eq 'variant') {

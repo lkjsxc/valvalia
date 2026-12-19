@@ -18,7 +18,7 @@ additional workload. The original incomplete 1M cohort remains unchanged.
 ## Protocol, producer and execution
 
 The [protocol](compiler-scale-refusal-plan.md) and corrected harness/helper were
-committed before execution. The [actual release](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-scale-refusal-release-62fa76f4.json)
+committed before execution. The [actual release](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-scale-refusal-release-62fa76f4.json)
 was committed at `15171eeaddd0029b23cbae17d4657b4252896b3e`, JSON SHA-256
 `790022df0306aa06f6543caaa9c51a8dbf24bea2b0626fe60ffe45f9ccebb494`.
 Root independently inspected that input and ran its release validator, then
@@ -71,7 +71,7 @@ This was not a missing-supervisor or timeout result.
 The 100k control passed the predeclared no-reuse, no-inlining, positive instance/
 image and error-free Store-counter checks. Its current-producer statistics
 report 4,209 IR functions, 896,361 instructions and 11,194.718 ms total.
-Neither 1M command emitted `VELVALIA_STATS` or a Store I/O summary.
+Neither 1M command emitted `VALVALIA_STATS` or a Store I/O summary.
 Their phase totals, checked instance counts and compiler-reported retained
 bytes therefore remain unavailable.
 

@@ -45,7 +45,7 @@ done
 
 # Fresh raw imports repeat the owner's current type declaration. Preserve every
 # authored client function row across the edit and quote exactly what each engine saw.
-compiler=${1:-${VELVALIA_COMPILER:-target/velvalia}}
+compiler=${1:-${VALVALIA_COMPILER:-target/valvalia}}
 for phase in half pair open; do
     mkdir -p "$tmp/$phase"
     owner="$tmp/$phase/vault.vvair"

@@ -7,8 +7,8 @@ Run these commands from the repository root after `sh tools/bootstrap.sh`.
 `hello.vva` writes through an owned `Stdout` derived from its `World` entry:
 
 ```sh
-target/velvalia run examples/hello.vva
-target/velvalia run examples/hello.vva --engine interpreter
+target/valvalia run examples/hello.vva
+target/valvalia run examples/hello.vva --engine interpreter
 ```
 
 ## Document revision
@@ -20,9 +20,9 @@ and reject stale edits after a deletion. A layout pass wraps paragraphs and
 maps each surviving node to its line range.
 
 ```sh
-target/velvalia check examples/document_tree
-target/velvalia run examples/document_tree
-target/velvalia run examples/document_tree --engine interpreter
+target/valvalia check examples/document_tree
+target/valvalia run examples/document_tree
+target/valvalia run examples/document_tree --engine interpreter
 ```
 
 The manifest grants only `Stdout`. Both methods declare empty authority ceilings
@@ -39,11 +39,11 @@ authority ceilings. The app mutates the graph, renders the layout and prints.
 
 ```sh
 key=$(sh tools/store-key.sh)
-target/velvalia build-units units.vva --source-dir examples/document_units \
+target/valvalia build-units units.vva --source-dir examples/document_units \
     --store target/store --store-key "$key" --grant output -o target/document-units
 target/document-units
-target/velvalia run examples/document_units --engine interpreter
-bash tools/document-units-test.sh target/velvalia
+target/valvalia run examples/document_units --engine interpreter
+bash tools/document-units-test.sh target/valvalia
 ```
 
 The focused test asserts byte-for-byte native/interpreter output, independent
@@ -61,11 +61,11 @@ Only the app owns stdout authority; the remaining units have empty ceilings.
 
 ```sh
 key=$(sh tools/store-key.sh)
-target/velvalia build-units units.vva --source-dir examples/schedule_units \
+target/valvalia build-units units.vva --source-dir examples/schedule_units \
     --store target/store --store-key "$key" --grant output -o target/schedule-units
 target/schedule-units
-target/velvalia run examples/schedule_units --engine interpreter
-bash tools/schedule-units-test.sh target/velvalia
+target/valvalia run examples/schedule_units --engine interpreter
+bash tools/schedule-units-test.sh target/valvalia
 ```
 
 The test compares the linked unit executable, whole native executable and
@@ -85,10 +85,10 @@ Stderr, and prints the text to stdout and its load and decode timing to stderr.
 
 ```sh
 export LLAMA_MODELS=/path/to/models   # stories260K.bin, tok512.bin, ...
-target/velvalia build examples/llama -o target/llama
+target/valvalia build examples/llama -o target/llama
 target/llama stories260K.bin tok512.bin 128 "Once upon a time"
-target/velvalia run examples/llama --engine interpreter -- stories260K.bin tok512.bin 8 "Once upon a time"
-bash tools/llama-test.sh target/velvalia
+target/valvalia run examples/llama --engine interpreter -- stories260K.bin tok512.bin 8 "Once upon a time"
+bash tools/llama-test.sh target/valvalia
 ```
 
 The focused test regenerates a small synthetic checkpoint and tokenizer
@@ -120,16 +120,16 @@ The executable has no `World`, process capability or ambient filesystem access.
 Inspect authority from checked source or from its checked IR:
 
 ```sh
-target/velvalia authority examples/http.vva
-target/velvalia ir examples/http.vva -o target/http.vvair
-target/velvalia authority target/http.vvair
+target/valvalia authority examples/http.vva
+target/valvalia ir examples/http.vva -o target/http.vvair
+target/valvalia authority target/http.vvair
 ```
 
 Build with each entry grant supplied explicitly. Port zero asks the kernel to
 choose a free local port; the program prints `port NUMBER` after startup.
 
 ```sh
-target/velvalia build examples/http.vva --profile \
+target/valvalia build examples/http.vva --profile \
     --grant output --grant root=docs \
     --grant listener=127.0.0.1:0 --grant clock --grant ready --grant stop -o target/http
 target/http
@@ -138,7 +138,7 @@ target/http
 From another terminal, substitute the printed port:
 
 ```sh
-target/velvalia build tools/http-get.vva --grant output --grant input \
+target/valvalia build tools/http-get.vva --grant output --grant input \
     --grant target=127.0.0.1:NUMBER -o target/http-get
 printf 'GET /language.md HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' | target/http-get
 ```
@@ -148,7 +148,7 @@ grant: `--profile` writes `target/http.samples.PID`, where PID has twenty decima
 digits. The file contains its function map and remains readable after termination.
 
 ```sh
-target/velvalia profile target/http.samples.PID
+target/valvalia profile target/http.samples.PID
 ```
 
 ### Request behavior
@@ -208,7 +208,7 @@ cover request syntax and incremental header recognition through both execution
 routes:
 
 ```sh
-target/velvalia test library/http_protocol.vva --jobs 1
+target/valvalia test library/http_protocol.vva --jobs 1
 ```
 
 ### Graceful stop
@@ -243,7 +243,7 @@ after consumption. A repeated signal during final cleanup does not change exit 0
 ```sh
 sh tools/http-stop.sh
 # Select a compiler:
-sh tools/http-stop.sh --compiler target/velvalia
+sh tools/http-stop.sh --compiler target/valvalia
 # Tiny interpreted consumer smoke using the published broker endpoint:
 sh tools/http-stop.sh --engine interpreter
 ```
@@ -264,7 +264,7 @@ an owned `File` stream; the caller cannot substitute another destination.
 `tools/http-get.vva` accepts a raw request on its granted input and writes one
 framed response to its granted output. It recognizes HEAD and Content-Length.
 
-`tools/http-test.vva` connects directly through velvalia and checks GET/HEAD bytes
+`tools/http-test.vva` connects directly through valvalia and checks GET/HEAD bytes
 and headers, missing files, traversal and symlinks, malformed requests, request
 bodies, a 65,537-byte header, persistent requests and pipelining.
 `tools/http-load.vva` holds one TCP connection open, pipelines requests, and checks
@@ -331,7 +331,7 @@ and should be a private directory used by one journal.
 
 ```sh
 mkdir -p target/journal-data
-target/velvalia build examples/journal/main.vva \
+target/valvalia build examples/journal/main.vva \
     --grant output --grant root=target/journal-data \
     --grant listener=127.0.0.1:0 --grant clock --grant ready --grant stop --grant entropy -o target/journal
 target/journal
@@ -342,11 +342,11 @@ and `stop-target PID`. After that first startup, issue a write token from a sepa
 program that receives the signing-key directory:
 
 ```sh
-target/velvalia build examples/journal/token.vva \
+target/valvalia build examples/journal/token.vva \
     --grant output --grant errors --grant input --grant root=target/journal-data \
     --grant entropy --grant clock -o target/journal-token
 journal_token=$(printf '3600\n' | target/journal-token)
-target/velvalia build tools/http-get.vva --grant output --grant input \
+target/valvalia build tools/http-get.vva --grant output --grant input \
     --grant target=127.0.0.1:NUMBER -o target/journal-get
 printf 'POST /entries HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{"text":"hello"}' "$journal_token" | target/journal-get
 ```
@@ -465,7 +465,7 @@ and exits as described in the graceful-stop section.
 
 ### Focused journal checks
 
-`tools/http-journal-cases.vva` uses the velvalia HTTP client to check append,
+`tools/http-journal-cases.vva` uses the valvalia HTTP client to check append,
 replace, exact Unicode/control-character roundtrips, pipelining, reads, ranges,
 HEAD and strict JSON input. Its shell supervisor checks single-writer refusal,
 three incomplete-tail boundaries, abandoned staging files, adoption of a complete
@@ -481,7 +481,7 @@ sh tools/http-journal-cases.sh
 # Small interpreted CRUD, pipeline and restart smoke:
 sh tools/http-journal-cases.sh --engine interpreter
 # Select the compiler under review:
-sh tools/http-journal-cases.sh --compiler target/velvalia
+sh tools/http-journal-cases.sh --compiler target/valvalia
 ```
 
 The wrapper kills and reaps its crash-test servers, then asks the final server
@@ -497,7 +497,7 @@ Run the final stress campaign separately from the ordinary gate:
 sh tools/http-journal-test.sh --cycles 1000
 ```
 
-The velvalia supervisor creates 128 entries, then runs 1,000 rounds. Each round
+The valvalia supervisor creates 128 entries, then runs 1,000 rounds. Each round
 first receives a new acknowledged mutation, starts pipelined append/replace load,
 and sends SIGKILL at a seeded random deadline with a complete request still in
 flight. It next kills recovery after a randomly selected observed replay
@@ -542,8 +542,8 @@ opaque. EVENT is the rest of the line, at most 4,096 bytes. `no-history`,
 
 ```sh
 mkdir -p target/history-data
-target/velvalia build examples/history -o target/history
-export VELVALIA_HISTORY_STATE=target/history-data
+target/valvalia build examples/history -o target/history
+export VALVALIA_HISTORY_STATE=target/history-data
 echo "init demo $(printf '0%.0s' $(seq 64))" | target/history
 echo show | target/history
 ```
@@ -567,7 +567,7 @@ and sends no reply; the next opening settles the log. A reply other than
 is nothing to repair.
 
 ```sh
-sh tools/history-test.sh --compiler target/velvalia
+sh tools/history-test.sh --compiler target/valvalia
 ```
 
 The test builds `main` and the `cut` test entry, which stops a write in the
@@ -684,7 +684,7 @@ Each compiler run uses a fresh checkout under the scratch grant, a confined
 `ForeignCommand` and a 600-second deadline. A launch error in any run gives
 `gate-unavailable`. Compiler output goes only to stderr. The checkout is
 removed after each run. The test command is
-`velvalia test . --no-store --engine interpreter` on REF's own tree.
+`valvalia test . --no-store --engine interpreter` on REF's own tree.
 The native route needs to make an executable and start a child, both denied
 by the foreign profile. A test failure, signal or timeout gets `gate-failed`.
 On success, `submit` retakes the lock, repeats the action and tip checks, then
@@ -692,7 +692,7 @@ appends through the store. `verify` checks objects and parent links throughout
 the log without rerunning the compiler.
 
 ```sh
-sh tools/history-revision-test.sh --compiler target/velvalia
+sh tools/history-revision-test.sh --compiler target/valvalia
 ```
 
 The test uses the program directories in
@@ -714,7 +714,7 @@ The compiler's `edit` command takes an entry file, so replay currently
 requires `main.vva` at the root.
 
 ```sh
-velvalia edit main.vva --source-dir parent --request request.json --dry-run --plan-only --no-store
+valvalia edit main.vva --source-dir parent --request request.json --dry-run --plan-only --no-store
 ```
 
 Replay uses the checked file plan and skips optional reference targets.
@@ -730,7 +730,7 @@ end with ` mode=dry-run`. A mismatch gives `not-a-replay`. This catches even
 a comment added by hand to an otherwise correct edit.
 
 ```sh
-sh tools/history-request-test.sh --compiler target/velvalia
+sh tools/history-request-test.sh --compiler target/valvalia
 ```
 
 The [fixture](../tools/fixtures/history-request) publishes a rename from
@@ -745,17 +745,17 @@ host they require `gate-unavailable` and check that no revision was admitted.
 `site/main.vva` embeds the exact twelve-path public documentation snapshot and computes
 dynamic search, with explicit Listener, Clock, Readiness, Stop and output grants. [site.md](site.md) explains the captured content, text helpers,
 independent live parity, offline regression checks and temporary systemd proof.
-The candidate unit is [velvalia-site.service](velvalia-site.service); the
+The candidate unit is [valvalia-site.service](valvalia-site.service); the
 [24-line switch and rollback procedure](site-switch.md) is for Claude to execute.
 The live origin and /opt are left untouched during preparation.
 
-## velvalia.com
+## valvalia.com
 
-`velvalia_com` is the public site: landing page, generated documentation,
+`valvalia_com` is the public site: landing page, generated documentation,
 server-side search and a tour whose panels are verified against the compiler
 when the content is generated. It holds the same five grants as the
-documentation origin and no runtime file access. [velvalia_com.md](velvalia_com.md)
-covers regeneration, routes and headers; `sh tools/velvalia-com-test.sh` verifies it.
+documentation origin and no runtime file access. [valvalia_com.md](valvalia_com.md)
+covers regeneration, routes and headers; `sh tools/valvalia-com-test.sh` verifies it.
 
 ## Confined foreign command
 
@@ -763,7 +763,7 @@ covers regeneration, routes and headers; `sh tools/velvalia-com-test.sh` verifie
 ForeignCommand snapshot of `/usr/bin/git`, one ReadDirectory root and an explicit
 NullDevice. The kernel profile denies outside-root file content, sockets,
 filesystem mutation, descendants and privilege regain; the caller supplies the
-deadline. It is a separate authority model from checked velvalia children.
+deadline. It is a separate authority model from checked valvalia children.
 Runtime staging, exact report limits and the adversarial proof are in
 [foreign-child.md](foreign-child.md). Run `bash tools/foreign-child-test.sh` for
 the compiler-only three-engine Git proof; unsupported kernel profiles refuse

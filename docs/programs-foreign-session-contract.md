@@ -22,8 +22,8 @@ Here `usize` is the IR unsigned 64-bit integer. Result types are structural
 | `foreign_exchange` | `(&mut ForeignSession, &[u8], &mut [u8], usize) -> i64` |
 | `foreign_finish` | `(&mut ForeignSession, usize) -> i64` |
 
-The source receiver methods are respectively `ForeignCommand.__velvalia_start`,
-`ForeignSession.__velvalia_exchange` and `ForeignSession.__velvalia_finish`.
+The source receiver methods are respectively `ForeignCommand.__valvalia_start`,
+`ForeignSession.__valvalia_exchange` and `ForeignSession.__valvalia_finish`.
 Argument/result types, reference mutability and argument counts are checked from
 IR alone. Mutable borrowing serializes operations on one session; no thread or
 shared-mutable handle rule is implied. The source library offers

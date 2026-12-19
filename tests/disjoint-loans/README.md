@@ -20,16 +20,16 @@ rule. Vec and array source methods lower through an exclusive slice loan.
 From the repository root:
 
 ```sh
-VELVALIA_GATE_JOBS=4 sh tools/bootstrap.sh
-VELVALIA_GATE_JOBS=4 bash tools/disjoint-loans-test.sh target/velvalia
+VALVALIA_GATE_JOBS=4 sh tools/bootstrap.sh
+VALVALIA_GATE_JOBS=4 bash tools/disjoint-loans-test.sh target/valvalia
 sh tools/check-independence.sh
-VELVALIA_GATE_JOBS=4 bash tools/handoff-check.sh target/velvalia
+VALVALIA_GATE_JOBS=4 bash tools/handoff-check.sh target/valvalia
 ```
 
 The qualification script records commands, stdout, stderr and exit status for
 `check`, `build`, native `run`, interpreter `run`, and accepted built images.
-Set `VELVALIA_DISJOINT_OUT` to retain results at a chosen fresh directory;
-`VELVALIA_DISJOINT_TIMEOUT` controls the per-command timeout (default 120 seconds).
+Set `VALVALIA_DISJOINT_OUT` to retain results at a chosen fresh directory;
+`VALVALIA_DISJOINT_TIMEOUT` controls the per-command timeout (default 120 seconds).
 The ordinary conformance runner additionally checks IR round trips, optimization
 rechecking and residual trap identities. Cold/warm frontend checkpoints must
 produce identical IR and fresh checker admission, then pass both engines.
@@ -37,12 +37,12 @@ produce identical IR and fresh checker admission, then pass both engines.
 For the embedded library and ordinary collection regression surface:
 
 ```sh
-target/velvalia check-library --library-dir library --no-store
-target/velvalia test tests/conformance/std_collections --jobs 4 --no-store
-target/velvalia test tests/conformance/document_library --jobs 4 --no-store
-bash tools/closed-semantics.sh target/velvalia build target/disjoint-closed
-bash tools/closed-semantics.sh target/velvalia run target/disjoint-closed
-VELVALIA_GATE_JOBS=4 bash tools/closed-semantics.sh target/velvalia structure target/disjoint-closed
+target/valvalia check-library --library-dir library --no-store
+target/valvalia test tests/conformance/std_collections --jobs 4 --no-store
+target/valvalia test tests/conformance/document_library --jobs 4 --no-store
+bash tools/closed-semantics.sh target/valvalia build target/disjoint-closed
+bash tools/closed-semantics.sh target/valvalia run target/disjoint-closed
+VALVALIA_GATE_JOBS=4 bash tools/closed-semantics.sh target/valvalia structure target/disjoint-closed
 ```
 
 ## Deciding controls

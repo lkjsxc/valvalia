@@ -128,7 +128,7 @@ fn dependencies(value: &Value) -> Result<Vec<Identity>, Error> {
 pub fn expected(bytes: &[u8]) -> Result<Expected, Error> {
     let value = canonical(bytes)?;
     let fields = array(&value)?;
-    if fields.len() != 3usize || text(&fields[0usize])? != "velvalia-package-pin-1" {
+    if fields.len() != 3usize || text(&fields[0usize])? != "valvalia-package-pin-1" {
         return Err(Error::Schema);
     }
     Ok(Expected { identity: identity(&fields[1usize])?, dependencies: dependencies(&fields[2usize])? })
@@ -136,7 +136,7 @@ pub fn expected(bytes: &[u8]) -> Result<Expected, Error> {
 fn manifest(bytes: &[u8]) -> Result<Package, Error> {
     let value = canonical(bytes)?;
     let fields = array(&value)?;
-    if fields.len() != 5usize || text(&fields[0usize])? != "velvalia-package-source-1-regular" {
+    if fields.len() != 5usize || text(&fields[0usize])? != "valvalia-package-source-1-regular" {
         return Err(Error::Schema);
     }
     let identity = identity(&fields[1usize])?;
@@ -160,7 +160,7 @@ fn manifest(bytes: &[u8]) -> Result<Package, Error> {
     let records_text = match json::stringify(&fields[3usize]) {
         Ok(value) => value, Err(_) => return Err(Error::Json),
     };
-    let mut tree_bytes = (b"velvalia-source-tree-1\0")[..].to_vec();
+    let mut tree_bytes = (b"valvalia-source-tree-1\0")[..].to_vec();
     tree_bytes.extend_from_slice(records_text.as_bytes());
     if sha256::hex_digest(&tree_bytes) != identity.tree { return Err(Error::Tree); }
     let mut notices: Vec<String> = Vec::new();
@@ -182,7 +182,7 @@ fn matches(package: &Package, expected: &Expected) -> Result<(), Error> {
     if package.dependencies != expected.dependencies { return Err(Error::Dependencies); }
     Ok(())
 }
-fn producer() -> [u8; 32] { sha256::digest(b"velvalia-package-source-reader-1") }
+fn producer() -> [u8; 32] { sha256::digest(b"valvalia-package-source-reader-1") }
 /// The issuer/key is trusted tooling. Source and manifest producers are untrusted.
 /// Every listed source is verified before issuance; enumeration is a separate duty.
 pub fn issue(secret: &[u8], expected: &Expected, description: &[u8], source: &mut ReadDirectory) -> Result<Vec<u8>, Error> {

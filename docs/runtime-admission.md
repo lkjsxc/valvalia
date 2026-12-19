@@ -1,6 +1,6 @@
 # Runtime code admission: the process form
 
-The first specimen is a running compiler producer that receives velvalia IR,
+The first specimen is a running compiler producer that receives valvalia IR,
 checks an empty authority ceiling, emits native code and calls it in an attached
 child. It is not a JIT, an in-image loader or a compiler for another language.
 The request is delivered only after the producer announces readiness.

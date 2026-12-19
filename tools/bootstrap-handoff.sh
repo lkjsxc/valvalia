@@ -63,12 +63,12 @@ case "${1:-}" in
         receipt=$2
         [[ $receipt =~ ^target/bootstrap\.[[:alnum:]]{6}/handoff$ &&
            -f $receipt && ! -L $receipt && ! -L ${receipt%/*} ]] || refuse 'missing private receipt'
-        [[ -f target/velvalia && ! -L target/velvalia && -x target/velvalia ]] || refuse 'missing or invalid compiler'
+        [[ -f target/valvalia && ! -L target/valvalia && -x target/valvalia ]] || refuse 'missing or invalid compiler'
         claim=$(sed -n '2p' "$receipt") || refuse 'cannot read receipt'
         live_owner "$claim"
         actual_inputs=$(inputs "$3" "$4") || refuse 'cannot hash bootstrap inputs'
-        actual_compiler=$(sha256sum target/velvalia | cut -d' ' -f1) || refuse 'cannot hash compiler'
-        if ! printf 'velvalia-bootstrap-handoff-v2\n%s\n%s\n%s\n' "$claim" "$actual_inputs" "$actual_compiler" | cmp -s - "$receipt"; then
+        actual_compiler=$(sha256sum target/valvalia | cut -d' ' -f1) || refuse 'cannot hash compiler'
+        if ! printf 'valvalia-bootstrap-handoff-v2\n%s\n%s\n%s\n' "$claim" "$actual_inputs" "$actual_compiler" | cmp -s - "$receipt"; then
             refuse 'changed inputs or compiler identity'
         fi
         rm -- "$receipt" || refuse 'cannot consume receipt'

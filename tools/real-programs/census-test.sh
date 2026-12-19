@@ -95,24 +95,24 @@ refusal() {
 }
 main() {
     cd "$(dirname "$0")/../.."
-    local compiler=${1:-target/velvalia} entry=${2:-tools/real-programs/census.vva}
+    local compiler=${1:-target/valvalia} entry=${2:-tools/real-programs/census.vva}
     case "$compiler" in /*) ;; *) compiler="$PWD/$compiler" ;; esac
     mkdir -p target
     work=$(mktemp -d "$PWD/target/census-test.XXXXXX")
     trap 'rm -rf -- "$work"' EXIT
     export LC_ALL=C.UTF-8
     "$compiler" build "$entry" --library-dir library --no-store \
-        --grant arguments --grant root=env:VELVALIA_CENSUS_ROOT --grant package=VELVALIA_CENSUS_ROOT \
-        --grant defaults=VELVALIA_CENSUS_DEFAULTS --grant output --grant errors --grant status \
+        --grant arguments --grant root=env:VALVALIA_CENSUS_ROOT --grant package=VALVALIA_CENSUS_ROOT \
+        --grant defaults=VALVALIA_CENSUS_DEFAULTS --grant output --grant errors --grant status \
         -o "$work/census"
-    export VELVALIA_CENSUS_BINARY="$work/census"
+    export VALVALIA_CENSUS_BINARY="$work/census"
     runner="$PWD/tools/real-programs/census.sh"
     make_fixtures "$work"
     success self b52d7670c99756ab5d32c9a591f1490119b4856fd3a5c2b66b15b0f8863bc1c1 --self-test
     # Independently exercise the standalone wrapper build and grant manifest.
     (
-        unset VELVALIA_CENSUS_BINARY
-        export VELVALIA_COMPILER="$compiler"
+        unset VALVALIA_CENSUS_BINARY
+        export VALVALIA_COMPILER="$compiler"
         success uncached-self b52d7670c99756ab5d32c9a591f1490119b4856fd3a5c2b66b15b0f8863bc1c1 --self-test
     )
     success defaults 9ccd14b2245d0514bcbec8c65dc9dcabb704a9e63b1fcb6bc0cc2f6d7fb328e1 "$work/package"
@@ -128,8 +128,8 @@ main() {
     success prototype 41f56f6985988c41e01b91eadc5deb02d8eeb7b8a72b8b5e824824eff64c5089 "$work/prototype"
     "$runner" --help > "$work/help.out" 2>"$work/help.err"
     test ! -s "$work/help.err"
-    printf 'Usage: census.sh [--source-root REL] [--test-root REL] [--self-test] [--velvalia] PACKAGE_ROOT\nInventory .rs files by default or .vva files with --velvalia. Test roots override source roots. Symlinks fail.\nCounts are lexical inventories, not compiler refusals or macro expansions.\n' | cmp - "$work/help.out"
-    "$runner" --velvalia --source-root platform/uefi --test-root tests/uefi . >"$work/uefi.out"
+    printf 'Usage: census.sh [--source-root REL] [--test-root REL] [--self-test] [--valvalia] PACKAGE_ROOT\nInventory .rs files by default or .vva files with --valvalia. Test roots override source roots. Symlinks fail.\nCounts are lexical inventories, not compiler refusals or macro expansions.\n' | cmp - "$work/help.out"
+    "$runner" --valvalia --source-root platform/uefi --test-root tests/uefi . >"$work/uefi.out"
     for path in platform/uefi/{kernel,machine,main,memory}.vva tests/uefi/user/success.vva; do
         grep -Fq "\"path\" : \"$path\"" "$work/uefi.out"
     done

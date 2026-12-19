@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 # entry: semantic_values
 type "()" unit
@@ -7345,7 +7345,7 @@ local "$" 4 let
 @102:9 drop 0
 @102:9 return 2
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t19;>" 1 43 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t19;>" 1 43 file 3
 local "source" 79 let
 local "$" 43 let
 local "result" 43 mut
@@ -10336,7 +10336,7 @@ local "v1" 1 let
 @386:18 drop 0
 @386:18 return 1
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t14;>" 1 18 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t14;>" 1 18 file 3
 local "source" 70 let
 local "$" 18 let
 local "result" 18 mut
@@ -10399,7 +10399,7 @@ local "$" 18 let
 @3:5 drop 0
 @3:5 return 22
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t17;>" 1 21 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t17;>" 1 21 file 3
 local "source" 71 let
 local "$" 21 let
 local "result" 21 mut
@@ -10495,7 +10495,7 @@ local "v4" 1 let
 @387:13 drop 0
 @387:13 return 4
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t14;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t14;>" 2 1 file 3
 local "left" 70 let
 local "right" 70 let
 local "$" 70 let
@@ -10609,7 +10609,7 @@ local "$" 1 let
 @13:5 drop 0
 @13:5 return 37
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t17;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t17;>" 2 1 file 3
 local "left" 71 let
 local "right" 71 let
 local "$" 71 let
@@ -10736,7 +10736,7 @@ local "v4" 1 let
 @387:13 drop 0
 @387:13 return 4
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t5;>" 1 16 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t5;>" 1 16 file 3
 local "source" 58 let
 local "$" 16 let
 local "result" 16 mut
@@ -10828,7 +10828,7 @@ local "v5" 22 let
 @400:18 drop 0
 @400:18 return 5
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t4;>" 1 28 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t4;>" 1 28 file 3
 local "source" 62 let
 local "$" 28 let
 local "result" 28 mut
@@ -10932,7 +10932,7 @@ local "$" 15 let
 @127:5 drop 0
 @127:5 return 7
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t5;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t5;>" 2 1 file 3
 local "left" 58 let
 local "right" 58 let
 local "$" 58 let
@@ -11109,7 +11109,7 @@ local "v10" 1 let
 @401:13 drop 0
 @401:13 return 10
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t4;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t4;>" 2 1 file 3
 local "left" 62 let
 local "right" 62 let
 local "$" 62 let
@@ -12605,7 +12605,7 @@ local "$" 1 let
 @140:5 drop 0
 @140:5 return 9
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t36;>" 1 44 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t36;>" 1 44 file 3
 local "source" 102 let
 local "$" 44 let
 local "result" 44 mut
@@ -12668,7 +12668,7 @@ local "$" 44 let
 @3:5 drop 0
 @3:5 return 22
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t45;>" 1 46 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t45;>" 1 46 file 3
 local "source" 105 let
 local "$" 46 let
 local "result" 46 mut
@@ -12731,7 +12731,7 @@ local "$" 46 let
 @3:5 drop 0
 @3:5 return 22
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t19;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t19;>" 2 1 file 3
 local "left" 79 let
 local "right" 79 let
 local "$" 79 let
@@ -12845,7 +12845,7 @@ local "$" 1 let
 @13:5 drop 0
 @13:5 return 37
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t36;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t36;>" 2 1 file 3
 local "left" 102 let
 local "right" 102 let
 local "$" 102 let
@@ -12959,7 +12959,7 @@ local "$" 1 let
 @13:5 drop 0
 @13:5 return 37
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t45;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t45;>" 2 1 file 3
 local "left" 105 let
 local "right" 105 let
 local "$" 105 let
@@ -13377,7 +13377,7 @@ local "v10" 1 let
 @20:14 drop 0
 @20:14 return 10
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t23;>" 1 24 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t23;>" 1 24 file 3
 local "source" 51 let
 local "$" 24 let
 local "result" 24 mut
@@ -13440,7 +13440,7 @@ local "$" 24 let
 @3:5 drop 0
 @3:5 return 22
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t23;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t23;>" 2 1 file 3
 local "left" 51 let
 local "right" 51 let
 local "$" 51 let
@@ -13915,7 +13915,7 @@ local "v10" 1 let
 @20:14 drop 0
 @20:14 return 10
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t33;>" 1 38 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t33;>" 1 38 file 3
 local "source" 85 let
 local "$" 38 let
 local "result" 38 mut
@@ -13978,7 +13978,7 @@ local "$" 38 let
 @3:5 drop 0
 @3:5 return 22
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t33;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t33;>" 2 1 file 3
 local "left" 85 let
 local "right" 85 let
 local "$" 85 let
@@ -14281,7 +14281,7 @@ local "v33" 1 let
 @20:14 end
 @20:14 trap "invalid enum discriminant"
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t25;>" 1 40 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t25;>" 1 40 file 3
 local "source" 116 let
 local "$" 40 let
 local "result" 40 mut
@@ -14344,7 +14344,7 @@ local "$" 40 let
 @3:5 drop 0
 @3:5 return 22
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t26;>" 1 41 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t26;>" 1 41 file 3
 local "source" 89 let
 local "$" 41 let
 local "result" 41 mut
@@ -14407,7 +14407,7 @@ local "$" 41 let
 @3:5 drop 0
 @3:5 return 22
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t25;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t25;>" 2 1 file 3
 local "left" 116 let
 local "right" 116 let
 local "$" 116 let
@@ -14521,7 +14521,7 @@ local "$" 1 let
 @13:5 drop 0
 @13:5 return 37
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t26;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t26;>" 2 1 file 3
 local "left" 89 let
 local "right" 89 let
 local "$" 89 let
@@ -14926,7 +14926,7 @@ local "v17" 1 let
 @20:14 end
 @20:14 trap "invalid enum discriminant"
 endfn
-fn "$std::sequence::__velvalia_vec_clone<T=t32;>" 1 35 file 3
+fn "$std::sequence::__valvalia_vec_clone<T=t32;>" 1 35 file 3
 local "source" 92 let
 local "$" 35 let
 local "result" 35 mut
@@ -14989,7 +14989,7 @@ local "$" 35 let
 @3:5 drop 0
 @3:5 return 22
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t32;>" 2 1 file 3
+fn "$std::sequence::__valvalia_vec_equal<T=t32;>" 2 1 file 3
 local "left" 92 let
 local "right" 92 let
 local "$" 92 let

@@ -28,11 +28,11 @@ fn main() {
     print!("{}", duration_summary());
 }
 SOURCE
-# Every Rust and IR artifact is made before any velvalia run starts, so a setup
+# Every Rust and IR artifact is made before any valvalia run starts, so a setup
 # failure never leaves a run behind. The eight runs then share the witness
-# worker budget: at most VELVALIA_WITNESS_JOBS of them run at once.
-workers=${VELVALIA_WITNESS_JOBS:-1}
-[[ $workers =~ ^[1-4]$ ]] || { printf 'VELVALIA_WITNESS_JOBS must be between one and four\n' >&2; exit 2; }
+# worker budget: at most VALVALIA_WITNESS_JOBS of them run at once.
+workers=${VALVALIA_WITNESS_JOBS:-1}
+[[ $workers =~ ^[1-4]$ ]] || { printf 'VALVALIA_WITNESS_JOBS must be between one and four\n' >&2; exit 2; }
 for mode in off on; do
     if [[ $mode == on ]]; then assertion=yes; else assertion=no; fi
     for optimization in 0 3; do

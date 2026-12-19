@@ -25,7 +25,7 @@ pub fn issue(root: &mut Directory, entropy: &mut Entropy, now: i64, lifetime: i6
     io(entropy.fill(&mut nonce), "test session nonce")?;
     let expires = now.checked_add(lifetime).ok_or("test expiry overflow".to_string())?;
     let prefix = format!("v1.{expires}.{}", hex(&nonce));
-    let input = format!("velvalia-journal-session-v1\n{prefix}");
+    let input = format!("valvalia-journal-session-v1\n{prefix}");
     let tag = std::hmac::sha256(&key[..32], input.as_bytes());
     Ok(format!("{prefix}.{}", hex(&tag)))
 }

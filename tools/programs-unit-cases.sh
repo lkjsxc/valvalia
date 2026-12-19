@@ -29,8 +29,8 @@ run() {
     return "$status"
 }
 reuse=()
-store_path=${VELVALIA_STORE:-target/store}
-key_path=${VELVALIA_STORE_KEY:-}
+store_path=${VALVALIA_STORE:-target/store}
+key_path=${VALVALIA_STORE_KEY:-}
 if [[ "$store_path" != /* ]]; then store_path="$repo/$store_path"; fi
 if [[ -n "$key_path" ]]; then
     if [[ "$key_path" != /* ]]; then key_path="$repo/$key_path"; fi
@@ -105,7 +105,7 @@ observe() {
         || { cat "$work/observation" >&2; return 1; }
     [[ $(wc -l <"$work/observation") -eq 1 ]] || { cat "$work/observation" >&2; return 1; }
     read -r tag cached fresh proof closure extra <"$work/observation"
-    [[ "$tag" == VELVALIA_CLOSED_GATE && "$proof" == proof=authenticated-checked-closure-exact-runner-sealed-ELF-and-input-contract \
+    [[ "$tag" == VALVALIA_CLOSED_GATE && "$proof" == proof=authenticated-checked-closure-exact-runner-sealed-ELF-and-input-contract \
         && "$closure" =~ ^closure=[0-9a-f]{64}$ && -z "$extra" ]] \
         || { cat "$work/observation" >&2; return 1; }
     if [[ "$cached" == "reused=$cases" && "$fresh" == rerun=0 ]]; then
@@ -121,5 +121,5 @@ observe() {
 for index in "${!entries[@]}"; do observe "$work/native/native-$index" 1 "${entries[$index]}"; done
 observe "$work/model/interpreted" "$count" main
 [[ $((reused + rerun)) -eq $((count * 2)) ]]
-printf 'VELVALIA_UNIT_GATE cases=%s observations=%s reused=%s rerun=%s source=%s\n' \
+printf 'VALVALIA_UNIT_GATE cases=%s observations=%s reused=%s rerun=%s source=%s\n' \
     "$count" "$((count * 2))" "$reused" "$rerun" "$source"

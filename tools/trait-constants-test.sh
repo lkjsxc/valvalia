@@ -2,7 +2,7 @@
 # Exact trait-constant source owners, member uses and conservative checked edits.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/trait-constants.XXXXXX")
@@ -24,7 +24,7 @@ specimen=tests/fixtures/trait-constants
 cp "$specimen/before.vva" "$fixture/source/main.vva"
 common=(main.vva --source-dir "$fixture/source" --no-library --store "$fixture/store" --store-key "$fixture/key")
 "$compiler" build "${common[@]}" --index -o "$fixture/program" > "$fixture/index.log"
-snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/index.log")
+snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/index.log")
 [[ ${#snapshot} == 64 ]]
 query() {
     local kind=$1 identity=$2
@@ -101,7 +101,7 @@ for identity in 'left::Flag::VALUE' '<Ready as left::Flag>::VALUE'; do
     fi
     grep -Fq E_EDIT_REFERENCES "$fixture/rename.log"
     cmp "$fixture/unchanged" "$fixture/source/main.vva"
-    test ! -e "$fixture/source/.velvalia-edit.pending"
+    test ! -e "$fixture/source/.valvalia-edit.pending"
 done
 for engine in native interpreter; do
     [[ $("$compiler" run "${common[@]}" --engine "$engine") == 42 ]]
@@ -127,7 +127,7 @@ mkdir "$fixture/collisions"
 cp tests/conformance/pass/trait_constant_receiver_identity.vva "$fixture/collisions/main.vva"
 "$compiler" build main.vva --source-dir "$fixture/collisions" --no-library --store "$fixture/store" --store-key "$fixture/key" --index \
     -o "$fixture/collision-program" > "$fixture/collision-index.log"
-collision_snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/collision-index.log")
+collision_snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/collision-index.log")
 [[ "$collision_snapshot" =~ ^[0-9a-f]{64}$ ]]
 "$compiler" query main.vva --source-dir "$fixture/collisions" --no-library --store "$fixture/store" --store-key "$fixture/key" \
     --snapshot "$collision_snapshot" --kind outline --id crate --depth 8 --limit 128 --bytes 100000 > "$fixture/collision-outline.query"

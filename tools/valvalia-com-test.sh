@@ -1,17 +1,17 @@
 #!/bin/sh
-# Verify the velvalia.com origin: generated content is current, the search unit
+# Verify the valvalia.com origin: generated content is current, the search unit
 # tests pass on both engines, and a freshly built server answers every sealed
 # route correctly on an ephemeral loopback port. Never touches a live service.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --compiler) [ "$#" -ge 2 ] || { echo "usage: sh tools/velvalia-com-test.sh [--compiler PATH]" >&2; exit 2; }; compiler=$2; shift 2 ;;
-        *) echo "usage: sh tools/velvalia-com-test.sh [--compiler PATH]" >&2; exit 2 ;;
+        --compiler) [ "$#" -ge 2 ] || { echo "usage: sh tools/valvalia-com-test.sh [--compiler PATH]" >&2; exit 2; }; compiler=$2; shift 2 ;;
+        *) echo "usage: sh tools/valvalia-com-test.sh [--compiler PATH]" >&2; exit 2 ;;
     esac
 done
-work=$(mktemp -d target/velvalia-com-test.XXXXXX)
+work=$(mktemp -d target/valvalia-com-test.XXXXXX)
 server_pid=
 cleanup() {
     status=$?
@@ -28,13 +28,13 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-fail() { printf 'velvalia.com: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'valvalia.com: %s\n' "$*" >&2; exit 1; }
 
-python3 tools/velvalia-com.py --compiler "$compiler" --check
-"$compiler" test examples/velvalia_com
-"$compiler" build examples/velvalia_com -o "$work/server"
+python3 tools/valvalia-com.py --compiler "$compiler" --check
+"$compiler" test examples/valvalia_com
+"$compiler" build examples/valvalia_com -o "$work/server"
 printf 'ok build: %s bytes\n' "$(wc -c < "$work/server")"
-"$compiler" authority examples/velvalia_com > "$work/authority"
+"$compiler" authority examples/valvalia_com > "$work/authority"
 # The reviewed entry may hold only these capabilities: no Directory, World,
 # process, outbound connection or entropy parameter.
 grep -q '^declared authority:' "$work/authority" || fail "authority report has no declared section"
@@ -55,7 +55,7 @@ port=$(awk '$1 == "port" {print $2}' "$work/server.out")
 test "$(awk '$1 == "stop-target" {print $2}' "$work/server.out")" = "$server_pid" || fail "stop target is not the server"
 base="http://127.0.0.1:$port"
 
-routes=$(sed -n 's/^        "\(\/[^"]*\)" => Some.*/\1/p' examples/velvalia_com/pages.vva)
+routes=$(sed -n 's/^        "\(\/[^"]*\)" => Some.*/\1/p' examples/valvalia_com/pages.vva)
 count=0
 bytes=0
 : > "$work/bodies"

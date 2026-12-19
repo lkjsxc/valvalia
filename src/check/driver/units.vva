@@ -47,7 +47,7 @@ fn detail(world: &mut World, interface: &Interface, record: &Record, reused: boo
         None => ("-".to_string(), "-".to_string(), 0usize),
     };
     let disposition = if reused { "reused" } else { "checked" };
-    world.stderr().write(format!("VELVALIA_UNIT_DETAIL name={} disposition={disposition} checked_bodies={checked_bodies} input={} sources={} interface={} body={} admission={} projection={} dependency_sources={} dependencies={} object={} object_key={} object_code_bytes={object_bytes}\n",
+    world.stderr().write(format!("VALVALIA_UNIT_DETAIL name={} disposition={disposition} checked_bodies={checked_bodies} input={} sources={} interface={} body={} admission={} projection={} dependency_sources={} dependencies={} object={} object_key={} object_code_bytes={object_bytes}\n",
         record.name, record.input, sha256::hex_digest(&record.inputs), record.interface, interface.body_identity(),
         interface.admission_identity(), record.projection, record.dependency_sources, csv(&dependencies), object_digest, object_key).as_bytes());
     for (index, function) in interface.program().functions.iter().enumerate() {
@@ -57,7 +57,7 @@ fn detail(world: &mut World, interface: &Interface, record: &Record, reused: boo
         for operation in interface.effects(index) {
             if ir::authority_operation(operation) { host.push(operation.clone()); }
         }
-        world.stderr().write(format!("VELVALIA_UNIT_AUTHORITY unit={} function={} declared=\"{}\" host=\"{}\"\n",
+        world.stderr().write(format!("VALVALIA_UNIT_AUTHORITY unit={} function={} declared=\"{}\" host=\"{}\"\n",
             record.name, function.name, csv(&bound.operations), csv(&host)).as_bytes());
     }
 }
@@ -78,7 +78,7 @@ fn read_strings(reader: &mut store::Reader<'_>, limit: usize) -> Option<Vec<Stri
 }
 impl Record {
     fn encode(&self) -> Vec<u8> {
-        let mut result = b"velvalia-unit-inputs-1\n"[..].to_vec();
+        let mut result = b"valvalia-unit-inputs-1\n"[..].to_vec();
         for value in vec![self.name.clone(), self.input.clone(), self.interface.clone(), self.projection.clone(), self.dependency_sources.clone()] {
             store::push_bytes(&mut result, value.as_bytes());
         }
@@ -93,7 +93,7 @@ impl Record {
         result
     }
     fn decode(bytes: &[u8], expected: &str) -> Option<Self> {
-        let magic = b"velvalia-unit-inputs-1\n";
+        let magic = b"valvalia-unit-inputs-1\n";
         if !bytes.starts_with(magic) { return None; }
         let mut reader = store::Reader::new(&bytes[magic.len()..]);
         let name = reader.text()?;
@@ -120,7 +120,7 @@ impl Record {
     }
 }
 fn request_key(unit: &Definition, root: &str, options: &Options, entry: &str) -> String {
-    let mut result = b"velvalia-source-unit-request-2\n"[..].to_vec();
+    let mut result = b"valvalia-source-unit-request-2\n"[..].to_vec();
     // The virtual root appears in native source tables under the manifest path.
     for value in vec![unit.name.clone(), unit.source.clone(), root.to_string(), options.path.clone()] {
         store::push_bytes(&mut result, value.as_bytes());
@@ -658,7 +658,7 @@ impl Publication {
         let mut directory = world.directory(&parent).map_err(|errno: i64| io(&parent, "open output directory", errno))?;
         let mut clock = world.clock();
         let stamp = clock.nanoseconds().map_err(|errno: i64| io("clock", "read", errno))?;
-        let temporary = format!(".velvalia-unit-{stamp}.tmp");
+        let temporary = format!(".valvalia-unit-{stamp}.tmp");
         let image = directory.create_new(&temporary).map_err(|errno: i64| io(path, "create temporary output", errno))?;
         Ok((Self { directory, temporary, name, path: path.to_string(), complete: false }, image))
     }
@@ -922,7 +922,7 @@ fn run_selected(world: &mut World, options: &Options, stats: &mut Stats, memo: &
     }
     if let Some(receipt) = &law_receipt { world.stdout().write(receipt.as_bytes()); }
     if review.is_none() {
-        world.stdout().write(format!("VELVALIA_UNITS checked={checked} reused={reused} emitted={emitted} total={total}\n").as_bytes());
+        world.stdout().write(format!("VALVALIA_UNITS checked={checked} reused={reused} emitted={emitted} total={total}\n").as_bytes());
         if let Some(certificate) = call_certificate { world.stdout().write(certificate.as_bytes()); }
     }
     Ok(0u8)
@@ -935,7 +935,7 @@ fn scratch_file(world: &mut World, options: &Options, kind: &str) -> Result<File
         .map_err(|errno: i64| io(root.as_str(), "open scratch directory", errno))?;
     let mut clock = world.clock();
     let stamp = clock.nanoseconds().map_err(|errno: i64| io("unit scratch clock", "read", errno))?;
-    let name = format!(".velvalia-unit-{stamp}-{kind}.scratch");
+    let name = format!(".valvalia-unit-{stamp}-{kind}.scratch");
     let path = format!("{root}/{name}");
     let file = match directory.create_private(&name) {
         Ok(file) => file,

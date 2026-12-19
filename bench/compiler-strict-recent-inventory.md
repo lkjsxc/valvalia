@@ -105,6 +105,6 @@ This command reads Git objects and existing proof tables. It verifies the fixed
 300-commit list, all prior memberships, six disjoint candidates, exact changed
 paths, ordinary direct-root declarations on both sides, file hashes, source and
 library trees, and the eleven-commit classification. It never invokes
-velvalia. The separate predeclared runtime protocol is
+valvalia. The separate predeclared runtime protocol is
 `compiler-strict-recent.plan.md`; runtime results have not been substituted for
 this static inventory.

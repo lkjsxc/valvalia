@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=tests/gap-census
-out=${VELVALIA_CENSUS_OUT:-target/gap-census}/rust
+out=${VALVALIA_CENSUS_OUT:-target/gap-census}/rust
 mkdir -p "$out"
 rustc --version >"$out/version"
 printf 'program\tcurrent\tdesired\n'

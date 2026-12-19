@@ -107,7 +107,7 @@ test_probe() (
     trap 'exit 143' HUP TERM
     build_probe "$compiler" "$probe_source" "$repo/library" "$work"
     "$compiler" build "$repo/tools/real-programs/probe-test.vva" --library-dir "$repo/library" --no-store \
-        --grant arguments --grant fixture=env:VELVALIA_PROBE_TEST_ROOT --grant output --grant errors --grant status -o "$work/validate"
+        --grant arguments --grant fixture=env:VALVALIA_PROBE_TEST_ROOT --grant output --grant errors --grant status -o "$work/validate"
     fixture_tools "$tmp"
     fixture "$tmp" ascii src/lib.rs no
     fixture "$tmp" utf-entry src/café.rs no
@@ -123,7 +123,7 @@ test_probe() (
         fixture_args "$tmp" "$label" "$entry" "$unicode" "$output"
         invoke "${args[@]}" > "$tmp/stdout" 2> "$tmp/stderr" || { cat "$tmp/stderr" >&2; exit 1; }
         test ! -s "$tmp/stderr"
-        VELVALIA_PROBE_TEST_ROOT=$tmp "$work/validate" "$tmp" "$label" "$entry" "$unicode" "$receipt" "$(cat "$tmp/$label/commit")"
+        VALVALIA_PROBE_TEST_ROOT=$tmp "$work/validate" "$tmp" "$label" "$entry" "$unicode" "$receipt" "$(cat "$tmp/$label/commit")"
         [[ $(stat -c '%a' "$output") == 600 ]]
         checks=$((checks+1))
     done
@@ -243,7 +243,7 @@ CHANGE
 )
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-    compiler=${1:-"$repo/target/velvalia"}
+    compiler=${1:-"$repo/target/valvalia"}
     if [[ $compiler == --help ]]; then
         printf 'Usage: probe-test.sh [COMPILER] [--probe SOURCE.vva]\nNo real compiler observation or network is used.\n'
         exit 0

@@ -4,7 +4,7 @@ import Init
 Finite unit effects at the descriptor boundary. A candidate supplies rows separately.
 Sites, cleanup shapes, imported contracts and constructions determine the abstract
 events even when no candidate is available. Nothing here certifies extraction from
-velvalia IR, authentication, capability provenance, termination or native behavior.
+valvalia IR, authentication, capability provenance, termination or native behavior.
 
 The three lists are the literal parse/as_str, pure and synthetic cleanup inventory
 in src/ir.vva at 91376fd4. In particular child termination and wait are intrinsics.

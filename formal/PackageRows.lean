@@ -126,7 +126,7 @@ private def rawRow (count : Nat) (f : Function) (line : String) : Option Unit :=
 
 /-- Every function's rows are consumed, including nonselected client/Drop bodies. -/
 def program (rows : List String) : Option Program := do
-  let "velvalia-ir 1" :: rest := rows | none
+  let "valvalia-ir 1" :: rest := rows | none
   let (sources,rest) := rest.span (fun s => (words s).head? == some "source")
   for s in sources do
     let ["source ",name,""] := Vva.Input.splitChar '"' s | none

@@ -105,14 +105,14 @@ lifetime and an exclusive receiver. The input and other receivers retain
 their own storage and lifetime. The larger decoder supplies the checked call
 roots. The full decoder and decoded program validity require separate proofs.
 
-Run `sh tools/production-reader-law-test.sh target/velvalia` for three paired
+Run `sh tools/production-reader-law-test.sh target/valvalia` for three paired
 measurements, native and interpreter controls, and the cold/warm refusals.
 The exact-slice replay refuses a changed start endpoint on both cache paths.
 Each refusal must preserve the last accepted executable byte for byte.
 
 ## Reproduction and cost
 
-Run `sh tools/reader-law-test.sh target/velvalia`. The suite builds the two
+Run `sh tools/reader-law-test.sh target/valvalia`. The suite builds the two
 implementations through the same unit manifest, compares their native and
 whole-interpreter observations, and checks that an encoding replacement
 reuses the authenticated client. The offset provider reads its exact view with

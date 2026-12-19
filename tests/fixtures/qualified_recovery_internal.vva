@@ -15,7 +15,7 @@ fn qualified_precision(report: &mut source::SourceReport) {
     }
 }
 fn qualified_assert(report: &partial_check::Report, name: &str, status: &str, line: usize, column: usize) {
-    let value = std::json::parse(report.text["VELVALIA_ITEMS ".len()..].as_bytes()).unwrap();
+    let value = std::json::parse(report.text["VALVALIA_ITEMS ".len()..].as_bytes()).unwrap();
     let mut found = false;
     for row in value.get("items").unwrap().as_array().unwrap() {
         if row.get("name").unwrap().as_str().unwrap() != name { continue; }

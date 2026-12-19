@@ -56,8 +56,8 @@ mod string;
 pub use string::{FromUtf8Error, String};
 mod sequence;
 pub use sequence::{
-    __velvalia_slice_equal, __velvalia_slice_order, __velvalia_vec_clone, __velvalia_vec_equal, __velvalia_vec_order,
-    __velvalia_vec_repeat,
+    __valvalia_slice_equal, __valvalia_slice_order, __valvalia_vec_clone, __valvalia_vec_equal, __valvalia_vec_order,
+    __valvalia_vec_repeat,
 };
 pub use sequence::{SliceSplit, SliceSplitSource};
 
@@ -99,7 +99,7 @@ pub mod result {
 }
 
 pub mod default {
-    pub use crate::prelude::{__velvalia_default, Default};
+    pub use crate::prelude::{__valvalia_default, Default};
 }
 
 mod alloc {

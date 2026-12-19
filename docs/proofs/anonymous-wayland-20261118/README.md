@@ -17,7 +17,7 @@ Weston's own screenshot with the source-generated gradient.
 
 | Parameter | Grant | Purpose |
 | --- | --- | --- |
-| `socket: File` | `socket=unix:env:VELVALIA_UNIX_FRAME_SOCKET` | Connect directly to the harness's private Weston socket. |
+| `socket: File` | `socket=unix:env:VALVALIA_UNIX_FRAME_SOCKET` | Connect directly to the harness's private Weston socket. |
 | `storage: TemporaryFiles` | `storage` | Create the anonymous writable frame backing. |
 | `tcp: TcpPort` | `tcp=PORT` | Connect to the peer's nonzero port at the address received at run time. |
 | `ready: Readiness` | `ready` | Wait for Wayland events. |
@@ -41,7 +41,7 @@ a transport for test input. The client connects directly to Weston: no Unix
 proxy, custom wire prefix, byte bridge, or descriptor bridge is involved.
 The independent peer still binds its ordinary loopback address and selects its
 port at run time. Neither its port nor its numeric address is compiled into the
-velvalia entry source.
+valvalia entry source.
 
 `weston-input.c` targets the already available Weston 13 ABI. Its opaque
 iteration declaration was checked against Ubuntu's matching
@@ -57,7 +57,7 @@ The entry waits for `wl_surface.frame` completion before writing its ready line
 to stdout. The harness captures and verifies the frame, then closes its own
 compositor. Unix socket EOF is the capture-complete signal to the entry. There
 are no ready or capture-complete files. Screenshot and log files belong only to
-the external observer; the velvalia program cannot name them.
+the external observer; the valvalia program cannot name them.
 
 ## Reproduce
 
@@ -65,12 +65,12 @@ Run from the compiler checkout, using existing dependencies:
 
 ```sh
 bash docs/proofs/anonymous-wayland-20261118/run.sh \
-  --compiler target/velvalia \
+  --compiler target/valvalia \
   --deps /home/coder/workspace/lkjbrowser/.deps/root \
   --output bench/anonymous-files-data/weston-native
 
 bash docs/proofs/anonymous-wayland-20261118/run.sh \
-  --compiler target/velvalia \
+  --compiler target/valvalia \
   --deps /home/coder/workspace/lkjbrowser/.deps/root \
   --engine interpreter \
   --output bench/anonymous-files-data/weston-interpreter

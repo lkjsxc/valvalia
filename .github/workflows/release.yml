@@ -98,7 +98,7 @@ jobs:
         run: sh tools/bootstrap.sh
       - name: Run a program with the built compiler
         if: steps.due.outputs.due == 'yes'
-        run: target/velvalia run examples/hello.vva
+        run: target/valvalia run examples/hello.vva
       - name: Publish
         if: steps.due.outputs.due == 'yes'
         env:
@@ -107,12 +107,12 @@ jobs:
           tag="$(date -u +%Y.%m.%d)-$(printf %s "$RELEASE_COMMIT" | cut -c1-9)"
           sh tools/package-release.sh
           {
-            printf 'The velvalia toolchain as one static Linux x86-64 executable, built from commit %s after both checks passed.\n\n' "$RELEASE_COMMIT"
-            printf '```sh\ncurl -fLO https://github.com/%s/releases/latest/download/velvalia-x86_64-linux.tar.gz\ntar -xzf velvalia-x86_64-linux.tar.gz\n./velvalia run hello.vva\n```\n\n' "$GITHUB_REPOSITORY"
+            printf 'The valvalia toolchain as one static Linux x86-64 executable, built from commit %s after both checks passed.\n\n' "$RELEASE_COMMIT"
+            printf '```sh\ncurl -fLO https://github.com/%s/releases/latest/download/valvalia-x86_64-linux.tar.gz\ntar -xzf valvalia-x86_64-linux.tar.gz\n./valvalia run hello.vva\n```\n\n' "$GITHUB_REPOSITORY"
             printf 'It needs no adjacent compiler or library files. Releases named v0.1.x are the earlier, incompatible generation.\n'
           } > notes.md
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" --title "velvalia $tag" \
-            --notes-file notes.md --latest release/velvalia-x86_64-linux.tar.gz release/SHA256SUMS
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" --title "valvalia $tag" \
+            --notes-file notes.md --latest release/valvalia-x86_64-linux.tar.gz release/SHA256SUMS
       - name: Keep the newest fourteen dated releases
         if: steps.due.outputs.due == 'yes'
         run: |

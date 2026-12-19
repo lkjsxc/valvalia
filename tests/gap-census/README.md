@@ -1,7 +1,7 @@
 # Programmer expressiveness gap census — 2026-12-07
 
-Original census baseline: `fc41b8a15d81d22ea1ec83bb3ec5fd689c3a883d`. Branch: `work/velvalia-gap-census-20261207`.
-Fresh `VELVALIA_GATE_JOBS=4 sh tools/bootstrap.sh` reached the stored-seed bridge fixed point, exit 0.
+Original census baseline: `fc41b8a15d81d22ea1ec83bb3ec5fd689c3a883d`. Branch: `work/valvalia-gap-census-20261207`.
+Fresh `VALVALIA_GATE_JOBS=4 sh tools/bootstrap.sh` reached the stored-seed bridge fixed point, exit 0.
 Compiler SHA-256: `1a67439b6de3215eac3701fde2319ea61959d8a0354abf5992a48c9ae0a0b1f3`.
 The initial census left the compiler, runtime, seed, library and production gates unchanged.
 
@@ -71,8 +71,8 @@ This is not a wrong runtime result; do not classify it as a missing Result or qu
 ## Reproduction and corpus design
 
 ```sh
-VELVALIA_GATE_JOBS=4 sh tools/bootstrap.sh
-VELVALIA_GATE_JOBS=4 tests/gap-census/reproduce.sh
+VALVALIA_GATE_JOBS=4 sh tools/bootstrap.sh
+VALVALIA_GATE_JOBS=4 tests/gap-census/reproduce.sh
 # Individual stages; prints one line per program, with four independently attempted phases.
 tests/gap-census/run.sh corpus
 tests/gap-census/run.sh minimal
@@ -107,7 +107,7 @@ tests/gap-census/rust.sh
   an independent linked-unit admission check. [units/](units/) contains all provider/client variants.
 - [observations/rust.tsv](observations/rust.tsv) independently compiles the identical Rust-compatible source
   (only appending a scalar-output main), Rust 1.97.0, edition 2024. No syntax transformation silently erases
-  a requirement. Sources with velvalia-only guards, seals, obligations or std::arena are marked
+  a requirement. Sources with valvalia-only guards, seals, obligations or std::arena are marked
   `not-comparable`. The stable Rust generic constant product is refused too; see the Rust compile stderr.
   This is a host witness, not a dependency of the compiler.
 
@@ -181,16 +181,16 @@ Where a branch accepts a narrow deciding fixture, do not infer general feature s
 
 | Report / reviewed tip | Census closure | Limits |
 |---|---|---|
-| velvalia-sealed-owner-1207, final compiler sources 3d5fbe835, controls through 22a1a287a | 08 owner-only nongeneric construction/projection/matching; rejects foreign raw accesses | Explicit nongeneric seal only; generic and ambient library cases not automatically sealed; no behavioral proof |
-| velvalia-opaque-reuse-1207, 3fee333cf | Compatible private layout/body changes preserve consumer body admission for sealed nongeneric owners; addresses unit layout experiment | Native object may still be reemitted for ABI change; does not supply a law or generic seal |
-| velvalia-generic-owners-1207, 4a176a0b | Diagnoses 12/26; concrete/abstract controls and provenance deciding evidence | Does not itself close generic sealing; explicitly stopped at package-rule direction |
-| velvalia-package-rule-1207, 46330b2bc | One-field sealed affine Vault<T> make/take with owned T, exact correspondence and private consumer semantic reuse; directly relevant to 26 | 12 Queue<T> has multiple fields, references/ordinary calls and mutation outside tested package fragment; full generic containers, arbitrary generics and generalized methods remain unproven |
-| velvalia-arena-identity-1207, d15c8e546 | 07 duplicate-owner failure: new API mints unique execution-local incarnation, same-Kind foreign handles miss | Requires using new Arena::new() API. No raw generic seal, persistence across process restart or static fresh brand |
-| velvalia-cancel-probe-1207, 204b35ef6; velvalia-obligation-1207, a318ae6ca | 28 first-order checked must-consume tokens; silent/early-return drop refused, payload Cell/RefCell/dyn exclusion | No universal rollback proof, no async suspension, payload restrictions; not a proof that every cancellation implementation compensates |
-| velvalia-formal2-1206, fe0457c36 | Acyclic scalar return and lending relation, foundation for universal-law and typed loan evidence | Optional Lean witness, not production link binding |
-| velvalia-formal3-1206, point-binding-1207, vector-binding-1207, ir-step-1207 d8a8a0475 and ir-refine-1207 22f310ee8 | Exact program-point/selected-body facts, bounded loop and non-Copy push; actual decoded step refinement controls | No production guard omission or general dynamic disjoint-loan/source contract rule |
-| velvalia-sealed-binding-1207, ea9dcbe7b | Concrete counter update/reader law over actual selected IR, useful next step for 13 and 22 | Bounded model, one reader, external proof; general multi-reader contract, linkage and all inputs of arbitrary models not closed |
-| velvalia-formal5-1207 and formal6-1207 c88697b56 | Moving vector permission/allocator laws, mutants rejected in Lean; useful to 21, 32, and owner conservation | Conditional operation/source-level model; not verified machine execution or new language permission core |
+| valvalia-sealed-owner-1207, final compiler sources 3d5fbe835, controls through 22a1a287a | 08 owner-only nongeneric construction/projection/matching; rejects foreign raw accesses | Explicit nongeneric seal only; generic and ambient library cases not automatically sealed; no behavioral proof |
+| valvalia-opaque-reuse-1207, 3fee333cf | Compatible private layout/body changes preserve consumer body admission for sealed nongeneric owners; addresses unit layout experiment | Native object may still be reemitted for ABI change; does not supply a law or generic seal |
+| valvalia-generic-owners-1207, 4a176a0b | Diagnoses 12/26; concrete/abstract controls and provenance deciding evidence | Does not itself close generic sealing; explicitly stopped at package-rule direction |
+| valvalia-package-rule-1207, 46330b2bc | One-field sealed affine Vault<T> make/take with owned T, exact correspondence and private consumer semantic reuse; directly relevant to 26 | 12 Queue<T> has multiple fields, references/ordinary calls and mutation outside tested package fragment; full generic containers, arbitrary generics and generalized methods remain unproven |
+| valvalia-arena-identity-1207, d15c8e546 | 07 duplicate-owner failure: new API mints unique execution-local incarnation, same-Kind foreign handles miss | Requires using new Arena::new() API. No raw generic seal, persistence across process restart or static fresh brand |
+| valvalia-cancel-probe-1207, 204b35ef6; valvalia-obligation-1207, a318ae6ca | 28 first-order checked must-consume tokens; silent/early-return drop refused, payload Cell/RefCell/dyn exclusion | No universal rollback proof, no async suspension, payload restrictions; not a proof that every cancellation implementation compensates |
+| valvalia-formal2-1206, fe0457c36 | Acyclic scalar return and lending relation, foundation for universal-law and typed loan evidence | Optional Lean witness, not production link binding |
+| valvalia-formal3-1206, point-binding-1207, vector-binding-1207, ir-step-1207 d8a8a0475 and ir-refine-1207 22f310ee8 | Exact program-point/selected-body facts, bounded loop and non-Copy push; actual decoded step refinement controls | No production guard omission or general dynamic disjoint-loan/source contract rule |
+| valvalia-sealed-binding-1207, ea9dcbe7b | Concrete counter update/reader law over actual selected IR, useful next step for 13 and 22 | Bounded model, one reader, external proof; general multi-reader contract, linkage and all inputs of arbitrary models not closed |
+| valvalia-formal5-1207 and formal6-1207 c88697b56 | Moving vector permission/allocator laws, mutants rejected in Lean; useful to 21, 32, and owner conservation | Conditional operation/source-level model; not verified machine execution or new language permission core |
 
 No branch report is evidence of execution on this worktree. The baseline measurement remains exact even
 if integration advances main during this census. The next council should replay this corpus on each

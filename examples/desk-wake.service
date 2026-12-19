@@ -13,7 +13,7 @@ Environment=DESK_STATE=/home/coder/.local/state/desk
 Environment=DESK_HANDOFF=/home/coder/.claude/projects/-home-coder-workspace/memory
 Environment=DESK_RELAY=/home/coder/workspace/agent-toolkit/bin/cxloop
 Environment=PATH=/home/coder/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/home/coder/.local/libexec/velvalia/desk-wake
+ExecStart=/home/coder/.local/libexec/valvalia/desk-wake
 StandardInput=null
 StandardOutput=journal
 StandardError=inherit

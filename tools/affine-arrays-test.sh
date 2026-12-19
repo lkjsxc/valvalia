@@ -5,10 +5,10 @@ cd "$(dirname "$0")/.."
 [[ $# == 1 ]] || { printf 'usage: %s COMPILER\n' "$0" >&2; exit 2; }
 compiler=$(realpath "$1")
 [[ -x $compiler ]] || exit 2
-out=${VELVALIA_AFFINE_OUT:-target/affine-arrays}
+out=${VALVALIA_AFFINE_OUT:-target/affine-arrays}
 mkdir -p "$out"
 out=$(realpath "$out")
-limit=${VELVALIA_AFFINE_TIMEOUT:-120}
+limit=${VALVALIA_AFFINE_TIMEOUT:-120}
 printf 'case\tphase\tstatus\tverdict\n' > "$out/results.tsv"
 sha256sum "$compiler" > "$out/compiler.sha256"
 failures=0

@@ -2,7 +2,7 @@
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 source "$repo/tools/real-programs/probe-host.sh"
-compiler=${VELVALIA_COMPILER:-"$repo/target/velvalia"}
+compiler=${VALVALIA_COMPILER:-"$repo/target/valvalia"}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler" ;; esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

@@ -46,10 +46,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Native gate
         env:
-          VELVALIA_GATE_SHARD: ${{ matrix.shard }}
-          VELVALIA_GATE_JOBS: '4'
+          VALVALIA_GATE_SHARD: ${{ matrix.shard }}
+          VALVALIA_GATE_JOBS: '4'
           # Hosted runners exhausted the shorter suite watchdogs during passing work.
-          VELVALIA_GATE_WATCHDOG_SCALE: '4'
+          VALVALIA_GATE_WATCHDOG_SCALE: '4'
         run: |
           for tool in cargo rustc curl node nodejs; do
             if command -v "$tool" >/dev/null 2>&1; then
@@ -60,11 +60,11 @@ jobs:
           done
           # The gate checks its roots and closure, then bootstraps and verifies the fixed point.
           test ! -e target/store
-          bash tools/check.sh --shard "$VELVALIA_GATE_SHARD"
+          bash tools/check.sh --shard "$VALVALIA_GATE_SHARD"
       - name: Record compiler identities
         run: |
           printf '%s\n' "$GITHUB_SHA"
-          sha256sum target/velvalia seed/velvalia.gz
+          sha256sum target/valvalia seed/valvalia.gz
   # The release verifier and required checks keep the stable gate job name.
   gate:
     if: ${{ always() && github.event_name != 'workflow_dispatch' }}
@@ -97,7 +97,7 @@ jobs:
             fi
           done
           sh tools/bootstrap.sh
-          bash tools/real-programs/project-test.sh target/velvalia
+          bash tools/real-programs/project-test.sh target/valvalia
       - name: Beyond-Rust census verdicts
         run: tools/real-programs/beyond-census.sh --check
   change-certificate:
@@ -152,7 +152,7 @@ jobs:
           # usize::MAX on the x86-64 compiler displays every human review row.
           # Keep the artifact unabridged; bound only the Markdown preview.
           status=0
-          bash tools/review-commit.sh HEAD^ target/velvalia 18446744073709551615 \
+          bash tools/review-commit.sh HEAD^ target/valvalia 18446744073709551615 \
             > target/change-certificate/review.txt \
             2> target/change-certificate/stderr.txt || status=$?
           cat target/change-certificate/review.txt

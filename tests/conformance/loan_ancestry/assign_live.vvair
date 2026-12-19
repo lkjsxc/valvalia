@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_BORROW
 # assign can replace a live descriptor without an explicit drop.
 type "()" unit

@@ -16,7 +16,7 @@ SHA-256 `dbefff80f9fd1164e81bf429a73a5978ef783868312309578e06cdf5ea1e4d21`.
 There is no adaptive replacement, threshold search, retry, resume, or quota stop.
 
 The released candidate is expected to be the root session's
-`/home/coder/workspace/velvalia/target/velvalia`, 31,716,730 bytes,
+`/home/coder/workspace/velvalia/target/valvalia`, 31,716,730 bytes,
 SHA-256 `adc0b26f2c6db38710971b48ca88a6598078537959e04accbaae60a07a82ccc7`,
 built from `4f8c213559b7de96b3b6bd6199da661dfc95f778` (production change
 `08b94d9a`). The harness requires those exact producer and source pins, copies
@@ -133,7 +133,7 @@ A launched case passes only when all of these hold:
 
 This establishes **complete changed-language coverage plus selected-root
 canonical checked-meaning identity**, in domain
-`velvalia-checked-meaning-1`. It does not establish raw serialized IR byte
+`valvalia-checked-meaning-1`. It does not establish raw serialized IR byte
 identity, equivalence of every possible root/configuration, or reproduction of
 non-language Git effects. Exact published text equality to the desired commit
 is recorded separately; it is not an acceptance prerequisite.
@@ -152,7 +152,7 @@ After explicit worker release, run the checked-in harness once with a new output
 
 ```sh
 bench/compiler-strict-recent.sh /home/coder/workspace/velvalia \
-  /home/coder/workspace/velvalia/target/velvalia \
+  /home/coder/workspace/velvalia/target/valvalia \
   adc0b26f2c6db38710971b48ca88a6598078537959e04accbaae60a07a82ccc7 \
   4f8c213559b7de96b3b6bd6199da661dfc95f778 \
   bench/compiler-strict-recent.tsv \

@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 source "function-item-controls"
 type "()" unit

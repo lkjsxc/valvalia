@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -le 3 ]] || { printf 'usage: %s [compiler [rustc [baseline-compiler]]]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 baseline=${3:-}
 [[ -z $witness ]] || witness=$(command -v "$witness")
@@ -20,7 +20,7 @@ cleanup() {
         done
     fi
     rm -f -- "$work/edit-key"
-    if [[ ${VELVALIA_TRAIT_DEFAULT_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
+    if [[ ${VALVALIA_TRAIT_DEFAULT_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"
 }
@@ -48,7 +48,7 @@ refuse_routes() {
             --no-store --engine "$engine" > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$(basename "$source")/$mode/$engine executed refused source"
         grep -Fqx -- "$source:$cause" "$work/error" || fail 'execution lost exact original cause'
-        ! grep -q '^VELVALIA_ITEMS ' "$work/error" || fail 'partial catalog authorized execution'
+        ! grep -q '^VALVALIA_ITEMS ' "$work/error" || fail 'partial catalog authorized execution'
         refusals=$((refusals + 1))
     done
     for command in build ir; do
@@ -77,7 +77,7 @@ refuse_edit() {
         [[ $status == 1 && ! -s $work/output ]] || fail "$mode/$operation edited refused source"
         grep -Fqx -- "main.vva:$cause" "$work/error" || fail 'checked edit lost exact original cause'
         cmp "$work/edit-before" "$work/edit/main.vva" || fail 'refused edit changed source'
-        [[ ! -e $work/edit/.velvalia-edit.pending ]] || fail 'refused edit left pending publication'
+        [[ ! -e $work/edit/.valvalia-edit.pending ]] || fail 'refused edit left pending publication'
         edits=$((edits + 1))
     done
 }
@@ -119,7 +119,7 @@ for mode in off on; do
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail 'ordinary wrong default accepted'
     grep -Fqx -- "$source:$cause" "$work/error" || fail 'ordinary wrong default lost exact type error'
-    ! grep -q '^VELVALIA_ITEMS ' "$work/error" || fail 'ordinary type error became a recovery catalog'
+    ! grep -q '^VALVALIA_ITEMS ' "$work/error" || fail 'ordinary type error became a recovery catalog'
     if [[ -n $baseline ]]; then
         cp "$work/error" "$work/type-error"
         status=0

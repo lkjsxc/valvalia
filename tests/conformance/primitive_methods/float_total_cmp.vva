@@ -9,7 +9,7 @@ impl Shadow for f64 {
     }
 }
 // The library f64 method wins over a user trait, as Rust's inherent f64::total_cmp does.
-// Matching avoids `Ordering as i64`, which velvalia does not lower yet.
+// Matching avoids `Ordering as i64`, which valvalia does not lower yet.
 pub fn probe() -> i64 {
     match 0.0f64.total_cmp(&1.0f64) {
         std::cmp::Ordering::Less => 42,

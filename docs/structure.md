@@ -206,7 +206,7 @@ Generated facts carry `origin=generated`, the `definition` identity and
 Signatures describe the generated callable or implementation; `text` returns
 `text-unavailable` instead of the defining declaration's bytes. Generated calls use
 `FUNCTION::derived:EPOCH::call:N`; the epoch hashes the defining identity and
-token-normalized declaration under `velvalia-derived-default-body-1` for Default or `velvalia-derive-debug-body-1` for Debug. The `expansion` fact names the producer. It is
+token-normalized declaration under `valvalia-derived-default-body-1` for Default or `valvalia-derive-debug-body-1` for Debug. The `expansion` fact names the producer. It is
 distinct from a source-body epoch. Changing that declaration invalidates these
 call IDs; whitespace and comments do not. There are no aliases for the old
 erroneous source-span call IDs.
@@ -367,9 +367,9 @@ After a successful dry run, remove `--dry-run` and any `--plan-only` flag to
 check and publish the same edit. Run the next check on the published source.
 
 ```sh
-velvalia edit src/main.vva --source-dir . --library-dir library \
+valvalia edit src/main.vva --source-dir . --library-dir library \
   --request changes.json --store-key /private/compiler.key --dry-run
-velvalia edit src/main.vva --source-dir . --library-dir library \
+valvalia edit src/main.vva --source-dir . --library-dir library \
   --request changes.json --store-key /private/compiler.key
 ```
 
@@ -669,7 +669,7 @@ The loader records embedded origin before assigning diagnostic paths. A physical
 `include_bytes!` input with the same displayed path cannot turn embedded code
 into editable source, even when its length and all later spans match.
 
-One writer holds `.velvalia-edit.lock`. Preparation retains the project root
+One writer holds `.valvalia-edit.lock`. Preparation retains the project root
 and each existing output parent as Directory capabilities. A changed slot is the
 parent's observed device/inode pair plus its basename; two path spellings of the
 same slot refuse before any intent. Equal basenames in distinct parents are valid.
@@ -692,10 +692,10 @@ Ordinary build/query source loading is unchanged by this rule.
 Expected-present reads are bounded by the captured length and require exact EOF.
 
 Source inputs cannot occupy a changed leaf `NAME`'s staging basename
-`.NAME.velvalia-next`, or the root `.velvalia-edit.lock`,
-`.velvalia-edit.pending`, `.velvalia-edit.generation`,
-`..velvalia-edit.pending.velvalia-next` and
-`..velvalia-edit.generation.velvalia-next` slots.
+`.NAME.valvalia-next`, or the root `.valvalia-edit.lock`,
+`.valvalia-edit.pending`, `.valvalia-edit.generation`,
+`..valvalia-edit.pending.valvalia-next` and
+`..valvalia-edit.generation.valvalia-next` slots.
 `E_EDIT_RESERVED_INPUT` identifies that refusal; differently spelled aliases of
 changed source slots use `E_EDIT_PARENT_ALIAS`. Checks use parent identity as
 well as basename, including inputs discovered only while checking the candidate.
@@ -709,7 +709,7 @@ exact new bytes, as applicable, before writing any projected source. Only
 `ENOENT` beneath an already-held existing parent establishes creation absence.
 
 After checking all source and dependency preconditions, the writer syncs the
-authenticated `.velvalia-edit.pending` intent. That durable intent is the
+authenticated `.valvalia-edit.pending` intent. That durable intent is the
 commit point. Source staging starts only after it. Each output uses a private
 same-parent temporary and file fsync; the generation stamp is published and
 synced before the first source leaf. Replacements use atomic rename. Creations
@@ -726,7 +726,7 @@ Participating compiler reads reject a pending transaction and bracket compilatio
 with the relevant generation stamps; stored-image publication uses that fence too.
 
 ```sh
-velvalia edit src/main.vva --source-dir . --recover \
+valvalia edit src/main.vva --source-dir . --recover \
   --store-key /private/compiler.key
 ```
 
@@ -787,7 +787,7 @@ reuse continue to use their exact domains; a review digest alone never admits
 an untrusted program.
 
 Type/layout queries expose `representation-id` in domain
-`velvalia-ir-type-identity-linux-x86_64-1`. It binds canonical nominal names,
+`valvalia-ir-type-identity-linux-x86_64-1`. It binds canonical nominal names,
 field/variant order and types, copy rules, actual target layout and cleanup
 requirements. Cyclic type components are encoded once; dependency digests make
 unrelated arena renumbering irrelevant. Equality is a representation contract,
@@ -913,8 +913,8 @@ separately. It is not a behavioral equivalence solver or an admission token.
 #### Change notes
 
 ```sh
-target/velvalia certificate new.vva --against old.vva --format note
-target/velvalia certificate new.vva --against old.vva --format note-json --limit 10000
+target/valvalia certificate new.vva --against old.vva --format note
+target/valvalia certificate new.vva --against old.vva --format note-json --limit 10000
 tools/review-commit.sh --note PARENT CANDIDATE
 ```
 

@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)
-compiler=target/velvalia
+compiler=target/valvalia
 witness=
 witness0=
 inline_limit=
@@ -93,10 +93,10 @@ while read -r program count length seed small_count small_length; do
     fi
     if [ "$rust" = yes ]; then
         {
-            printf '#[path="%s/%s"] mod __velvalia_host;\nmod case {\n' "$root" "$host"
+            printf '#[path="%s/%s"] mod __valvalia_host;\nmod case {\n' "$root" "$host"
             sed -e "s|^mod common;$|#[path=\"$root/bench/common.vva\"] mod common;|" \
                 -e "s|^mod http_protocol;$|#[path=\"$root/library/http_protocol.vva\"] mod http_protocol;|" "$source"
-            printf '\nuse crate::__velvalia_host::World;\n}\nfn main(){__velvalia_host::enter(case::main);}\n'
+            printf '\nuse crate::__valvalia_host::World;\n}\nfn main(){__valvalia_host::enter(case::main);}\n'
         } > "$output/$program-witness.rs"
         for level in 0 3; do
             rustc --edition=2024 --crate-name benchmark -C overflow-checks=yes \

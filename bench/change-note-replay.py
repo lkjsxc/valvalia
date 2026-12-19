@@ -44,7 +44,7 @@ def replay(args, work):
     pairs = [(row[0], row[1]) for row in commits if len(row) > 1]
     if not pairs:
         raise ValueError("no first-parent pairs")
-    compiler = work / "velvalia"
+    compiler = work / "valvalia"
     compiler.write_bytes(Path(args.compiler).read_bytes())
     compiler.chmod(0o700)
     emit(head=head, compiler=hashlib.sha256(compiler.read_bytes()).hexdigest(),
@@ -126,7 +126,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--since", default="2026-12-07T00:00:00+09:00")
-    parser.add_argument("--compiler", default="target/velvalia")
+    parser.add_argument("--compiler", default="target/valvalia")
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--sample", type=int, default=7, help="even sample size above six serial hours")
     parser.add_argument("--limit", type=int, default=27)

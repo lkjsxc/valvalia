@@ -11,7 +11,7 @@ pub fn main(mut world: World) {
     let input = String::from_utf8(world.stdin().read_to_end().unwrap()).unwrap();
     let mut encoded = String::new(); let mut catalogs = 0usize;
     for line in input.as_str().lines() {
-        if line.starts_with("VELVALIA_ITEMS ") { encoded = line["VELVALIA_ITEMS ".len()..].to_string(); catalogs += 1usize; }
+        if line.starts_with("VALVALIA_ITEMS ") { encoded = line["VALVALIA_ITEMS ".len()..].to_string(); catalogs += 1usize; }
     }
     assert_eq!(catalogs, 1usize);
     let report = json::parse(encoded.as_bytes()).unwrap();

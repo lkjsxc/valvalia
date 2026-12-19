@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 test_directory=$(mktemp -d target/optimizer-test.XXXXXX)
 cleanup() {
     local status=$?
@@ -29,7 +29,7 @@ pub fn probe() -> i64 { helper::add(40) + 1 }
 SOURCE
 printf 'pub fn add(value: i64) -> i64 { value + 1 }\n' > "$source_directory/helper.vva"
 cat > "$test_directory/invalid.vvair" <<'IR'
-velvalia-ir 1
+valvalia-ir 1
 type "()" unit
 type "bool" bool
 type "i32" int 32 signed

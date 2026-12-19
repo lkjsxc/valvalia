@@ -352,12 +352,12 @@ refused_ir join_index edit join_index '@9:1 read 4 copy 3 deref' '@9:1 read 4 co
 refused_ir join_deref_scalar edit join_deref_scalar '@9:1 read 4 copy 3 deref' '@9:1 read 4 copy 4 deref'
 # Source metadata: order, canonical quoting, arity and file references.
 refused_ir join_source_late add join_source_late 'type "()" unit' 'source "late.vva"'
-refused_ir join_source_slash add join_source_slash 'velvalia-ir 1' 'source "a\/b.vva"'
-refused_ir join_source_upper add join_source_upper 'velvalia-ir 1' "$(printf 'source "a\134u001Bb.vva"')"
-refused_ir join_source_printable add join_source_printable 'velvalia-ir 1' "$(printf 'source "\134u0041.vva"')"
-refused_ir join_source_tab add join_source_tab 'velvalia-ir 1' "$(printf 'source "a\tb.vva"')"
-refused_ir join_source_extra add join_source_extra 'velvalia-ir 1' 'source "a.vva" extra'
-refused_ir join_source_glued add join_source_glued 'velvalia-ir 1' 'source "a.vva"x'
+refused_ir join_source_slash add join_source_slash 'valvalia-ir 1' 'source "a\/b.vva"'
+refused_ir join_source_upper add join_source_upper 'valvalia-ir 1' "$(printf 'source "a\134u001Bb.vva"')"
+refused_ir join_source_printable add join_source_printable 'valvalia-ir 1' "$(printf 'source "\134u0041.vva"')"
+refused_ir join_source_tab add join_source_tab 'valvalia-ir 1' "$(printf 'source "a\tb.vva"')"
+refused_ir join_source_extra add join_source_extra 'valvalia-ir 1' 'source "a.vva" extra'
+refused_ir join_source_glued add join_source_glued 'valvalia-ir 1' 'source "a.vva"x'
 refused_ir join_file_range edit join_file_range '@1:1 int 1 3' '@0/1:1 int 1 3'
 # Positive twins: a joinless helper function (whole-file scope) and an f32
 # local whose origin must appear in the context.

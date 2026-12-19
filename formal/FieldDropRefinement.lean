@@ -377,14 +377,14 @@ theorem Exact.projected (h : Exact d cs g) (member : s ∈ d.drops) (proj : s.pa
 
 namespace Fixture
 
-/-! Run `velvalia check formal/fixtures/field-drop.vvair` to check the pinned
+/-! Run `valvalia check formal/fixtures/field-drop.vvair` to check the pinned
 input. In release, unit precedes both drops.
 Instruction 1 (@12:1) drops the right File. Instruction 2 (@13:1) drops the
 record. Its static cleanup includes both File positions and the ReadFile.
 The digest label and t-index keys are local conventions. -/
 private def scope : UnitKey :=
   ⟨"fixture/field-drop.vvair",
-   "sha256:0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15"⟩
+   "sha256:ed0487ea54bf69d195cb5488962a1bd3c4e6480888a7627c43376acbba94c599"⟩
 
 def decoded : Decoded :=
   ⟨scope, [("release", [9, 0])],

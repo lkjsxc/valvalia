@@ -36,22 +36,22 @@ before replacing it.
 ## Switch
 
 ~~~sh
-cd /home/coder/workspace/velvalia-programs-20261115
+cd /home/coder/workspace/valvalia-programs-20261115
 desk_release="$PWD/target/desk-switch-$(git rev-parse --short HEAD)"; mkdir -p "$desk_release"
 test "$(command -v desk)" = /home/coder/.local/bin/desk
 cp -a examples/desk "$desk_release/program"; sed -i 's/127.0.0.1:0/127.0.0.1:8911/' "$desk_release/program/program.vva"
-target/velvalia build "$desk_release/program" --library-dir library -o "$desk_release/desk-service"
-target/velvalia build examples/desk/main.vva --library-dir library -o "$desk_release/desk" --grant args --grant state=env:DESK_STATE --grant state_env=DESK_STATE --grant timezone=TZ --grant output --grant errors --grant input --grant clock --grant entropy --grant exit
+target/valvalia build "$desk_release/program" --library-dir library -o "$desk_release/desk-service"
+target/valvalia build examples/desk/main.vva --library-dir library -o "$desk_release/desk" --grant args --grant state=env:DESK_STATE --grant state_env=DESK_STATE --grant timezone=TZ --grant output --grant errors --grant input --grant clock --grant entropy --grant exit
 cp -a /home/coder/.local/bin/desk "$desk_release/desk-command.before"
 sudo cp "$(systemctl show desk -p FragmentPath --value)" "$desk_release/desk.service.before"
-install -d /home/coder/.local/libexec/velvalia; install -m755 "$desk_release/desk" "$desk_release/desk-service" examples/desk-command examples/desk-wake /home/coder/.local/libexec/velvalia/
+install -d /home/coder/.local/libexec/valvalia; install -m755 "$desk_release/desk" "$desk_release/desk-service" examples/desk-command examples/desk-wake /home/coder/.local/libexec/valvalia/
 sudo systemctl stop desk.service
 sudo install -m644 examples/desk.service examples/desk-wake.service examples/desk-wake.path /etc/systemd/system/
-ln -s /home/coder/.local/libexec/velvalia/desk-command /home/coder/.local/bin/.desk-next; mv -Tf /home/coder/.local/bin/.desk-next /home/coder/.local/bin/desk
+ln -s /home/coder/.local/libexec/valvalia/desk-command /home/coder/.local/bin/.desk-next; mv -Tf /home/coder/.local/bin/.desk-next /home/coder/.local/bin/desk
 sudo systemctl daemon-reload; sudo systemctl start desk.service
 curl -fsS http://127.0.0.1:8911/state | jq -e '.board_status and .cursor'
 sudo systemctl enable --now desk-wake.path
-desk note "velvalia deskへの切替と状態の読出しを確認しました。" --from claude
+desk note "valvalia deskへの切替と状態の読出しを確認しました。" --from claude
 ~~~
 
 ## Rollback

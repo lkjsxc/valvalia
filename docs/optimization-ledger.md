@@ -224,9 +224,9 @@ A sampling profile of the one-row source put 83.3% of samples in
 | Eight rows per pass | 128 tokens: decode 3.19 s against 3.09 s for four rows | Not kept. |
 
 With four rows, five interleaved 256-token runs gave median decode rates of
-34.0 tok/s for velvalia and 155.9, 171.5 and 167.7 tok/s for llama2.c built
+34.0 tok/s for valvalia and 155.9, 171.5 and 167.7 tok/s for llama2.c built
 with gcc 13.3 `-O2`, `-O3` and `-O3 -march=native`
 (measured: `tools/llama-reproduce.sh` at `12c3a1a8`, load average 6.9).
 gcc's `-fopt-info-vec` reports the llama2.c matmul loop (run.c:224) vectorized
 at `-O3` and `-O3 -march=native` but not at `-O2`, and all three builds produce
-the same text. velvalia emits scalar code with per-element checks.
+the same text. valvalia emits scalar code with per-element checks.

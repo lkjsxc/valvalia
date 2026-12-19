@@ -13,7 +13,7 @@ cleanup() {
     local status=$?
     trap - EXIT HUP INT TERM
     if ((status)); then [[ ! -f $work/error ]] || tail -n 40 "$work/error" >&2; fi
-    if [[ ${VELVALIA_SELF_ITEM_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work"; else rm -rf -- "$work"; fi
+    if [[ ${VALVALIA_SELF_ITEM_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work"; else rm -rf -- "$work"; fi
     exit "$status"
 }
 trap cleanup EXIT

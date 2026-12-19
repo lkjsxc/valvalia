@@ -83,7 +83,7 @@ impl Builder<'_, '_> {
     ) -> Result<(usize, usize)> {
         let equal = self.source_library_call(
             "str",
-            "__velvalia_eq",
+            "__valvalia_eq",
             BTreeMap::new(),
             vec![left, right],
             span,
@@ -180,7 +180,7 @@ impl Builder<'_, '_> {
         }
         self.source_library_call(
             "str",
-            &format!("__velvalia_{name}"),
+            &format!("__valvalia_{name}"),
             substitutions,
             values,
             span,
@@ -233,7 +233,7 @@ impl Builder<'_, '_> {
         let unit = self
             .source_library_call(
                 "fmt",
-                "__velvalia_settings",
+                "__valvalia_settings",
                 BTreeMap::new(),
                 vec![receiver, width, flags, fill],
                 span,
@@ -246,7 +246,7 @@ impl Builder<'_, '_> {
             let unit = self
                 .source_library_call(
                     "fmt",
-                    "__velvalia_precision",
+                    "__valvalia_precision",
                     BTreeMap::new(),
                     vec![receiver, precision],
                     span,
@@ -302,9 +302,9 @@ impl Builder<'_, '_> {
             self.source_library_call(
                 "fmt",
                 if ty == formatter_type {
-                    "__velvalia_nested"
+                    "__valvalia_nested"
                 } else {
-                    "__velvalia_new"
+                    "__valvalia_new"
                 },
                 BTreeMap::new(),
                 vec![receiver],
@@ -315,7 +315,7 @@ impl Builder<'_, '_> {
             let string = self
                 .source_library_call(
                     "string",
-                    "__velvalia_new",
+                    "__valvalia_new",
                     BTreeMap::new(),
                     Vec::new(),
                     span,
@@ -326,7 +326,7 @@ impl Builder<'_, '_> {
             let receiver = self.borrow(ir::Place::local(string), true, span.line)?.0;
             self.source_library_call(
                 "fmt",
-                "__velvalia_new",
+                "__valvalia_new",
                 BTreeMap::new(),
                 vec![receiver],
                 span,
@@ -336,7 +336,7 @@ impl Builder<'_, '_> {
         self.function.locals[formatter].mutable = true;
         let (initial, result_type) = self.source_library_call(
             "fmt",
-            "__velvalia_success",
+            "__valvalia_success",
             BTreeMap::new(),
             Vec::new(),
             span,
@@ -368,7 +368,7 @@ impl Builder<'_, '_> {
                     let text = self.format_text(text, span.line);
                     self.source_library_call(
                         "fmt",
-                        "__velvalia_literal",
+                        "__valvalia_literal",
                         BTreeMap::new(),
                         vec![receiver, text],
                         span,
@@ -394,9 +394,9 @@ impl Builder<'_, '_> {
                     let helper = if matches!(self.compiler.types[ty].kind, ir::TypeKind::Str)
                         && specification.method == "display"
                     {
-                        "__velvalia_display_str".to_string()
+                        "__valvalia_display_str".to_string()
                     } else {
-                        format!("__velvalia_{}", specification.method)
+                        format!("__valvalia_{}", specification.method)
                     };
                     self.source_library_call(
                         "fmt",

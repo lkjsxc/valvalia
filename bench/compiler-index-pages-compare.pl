@@ -8,13 +8,13 @@ my $secret=raw($key_path); die "private key length\n" unless length($secret)==32
 sub frame { return pack('Q<',length($_[0])).$_[0]; }
 sub envelope {
  my($path,$producer,$namespace,$key,$maximum)=@_;
- my $bytes=raw($path); my $magic="velvalia-store-v2\n"; my $head=length($magic)+72;
+ my $bytes=raw($path); my $magic="valvalia-store-v2\n"; my $head=length($magic)+72;
  die "envelope framing $path\n" unless length($bytes)>=$head && substr($bytes,0,length($magic)) eq $magic;
  my $size=unpack('Q<',substr($bytes,length($magic),8));
  die "envelope length $path\n" unless $size<=$maximum && length($bytes)==$head+$size;
  my $digest=substr($bytes,length($magic)+8,32); my $tag=substr($bytes,length($magic)+40,32);
  my $body=substr($bytes,$head);
- my $message=frame('velvalia-authenticated-store-root-2').frame(pack('H*',$producer)).frame('linux-x86_64').frame($namespace).frame($key).pack('Q<',$size).frame($digest);
+ my $message=frame('valvalia-authenticated-store-root-2').frame(pack('H*',$producer)).frame('linux-x86_64').frame($namespace).frame($key).pack('Q<',$size).frame($digest);
  die "envelope authentication $path\n" unless hmac_sha256($message,$secret) eq $tag && sha256($body) eq $digest;
  return $body;
 }
@@ -27,7 +27,7 @@ sub snapshot {
  my $at=0; die "snapshot version\n" unless word($s,\$at)==2;
  my @v=map { field($s,\$at) } 1..5; my $facts=word($s,\$at);
  die "snapshot shape/producer\n" unless $at==length($s) && $v[0] eq $producer;
- my $locator=envelope("$directory/semantic-locator-$id",sha256_hex('velvalia-semantic-locator-2'),'semantic-locator',$id,104);
+ my $locator=envelope("$directory/semantic-locator-$id",sha256_hex('valvalia-semantic-locator-2'),'semantic-locator',$id,104);
  my $expected=pack('Q<',2).pack('H*',$producer).pack('H*',$v[4]).pack('H*',$v[3]);
  die "locator relation\n" unless $locator eq $expected;
  return {producer=>$v[0], source=>$v[1], checked_ir=>$v[2], root=>$v[3], selector=>$v[4], facts=>$facts, slot=>$slot};

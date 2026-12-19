@@ -25,7 +25,7 @@ for mode in off on; do
             exit 1
         fi
         if [[ $name == invalid_output ]]; then
-            catalog=$(sed -n 's/^VELVALIA_ITEMS //p' "$work/error")
+            catalog=$(sed -n 's/^VALVALIA_ITEMS //p' "$work/error")
             [[ $catalog == *'"name":"before"'* && $catalog == *'"name":"after"'* ]]
             [[ $catalog != *'"name":"prefix"'* && $catalog != *'"name":"suffix"'* ]]
         fi

@@ -32,8 +32,8 @@ subtree, pending intent or staging leaf is admitted by the inventory.
 
 ## Completed metadata and key lifetime
 
-The before archive's empty `.velvalia-edit.lock` and 64-byte
-`.velvalia-edit.generation` have been copied byte-identically into
+The before archive's empty `.valvalia-edit.lock` and 64-byte
+`.valvalia-edit.generation` have been copied byte-identically into
 `compiler-strict-derived-cleanup-data/metadata/`. Those durable evidence copies
 will remain after deletion. Their original files are included in the accepted
 disposable historical archive. There is no worktree-root edit metadata.
@@ -45,7 +45,7 @@ has SHA-256
 the exact source excerpts are retained beside this plan.
 
 - `Writer::pending` uses the private secret to authenticate an existing
-  `.velvalia-edit.pending`; it returns None on ENOENT.
+  `.valvalia-edit.pending`; it returns None on ENOENT.
 - `Writer::publish_prepared` derives the generation from a fresh entropy
   nonce, separately sealing the pending intent with the private secret.
 - `Writer::complete` publishes that generation, completes and synchronizes

@@ -1,6 +1,6 @@
 # Runtime demands at large-program scale
 
-Chromium is a yardstick, not a port or a source dependency. The rows are velvalia decisions, not claims that its current runtime matches Chromium.
+Chromium is a yardstick, not a port or a source dependency. The rows are valvalia decisions, not claims that its current runtime matches Chromium.
 Initial baseline: `6632d1ca`; the table now includes this note's process, foreign-session, admission and graph work. "Needs" identifies a remaining boundary or implementation gap.
 
 | Order / demand | What holds today | Honest form here | Specimen / remaining proof obligation |

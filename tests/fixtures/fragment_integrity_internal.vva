@@ -29,7 +29,7 @@ fn fragment_cause(problem: &ast::Diagnostic, expected: ast::Span, code: &str, me
 }
 fn fragment_row(result: &partial_check::Report, name: &str, status: &str,
     expected: ast::Span, code: &str, message: &str, reason: &str) {
-    let value = std::json::parse(result.text["VELVALIA_ITEMS ".len()..].as_bytes()).unwrap();
+    let value = std::json::parse(result.text["VALVALIA_ITEMS ".len()..].as_bytes()).unwrap();
     let mut found = false;
     for row in value.get("items").unwrap().as_array().unwrap() {
         if row.get("name").unwrap().as_str().unwrap() != name { continue; }
@@ -48,7 +48,7 @@ fn fragment_row(result: &partial_check::Report, name: &str, status: &str,
 }
 fn fragment_owner(result: &partial_check::Report, index: usize, span: ast::Span,
     block: Option<usize>, kind: &str) {
-    let value = std::json::parse(result.text["VELVALIA_ITEMS ".len()..].as_bytes()).unwrap();
+    let value = std::json::parse(result.text["VALVALIA_ITEMS ".len()..].as_bytes()).unwrap();
     let tombstone = &value.get("tombstones").unwrap().as_array().unwrap()[index];
     assert_eq!(tombstone.get("start").unwrap().as_usize().unwrap(), span.start);
     assert_eq!(tombstone.get("end").unwrap().as_usize().unwrap(), span.end);

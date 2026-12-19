@@ -8,7 +8,7 @@ root=$PWD
 replay=$root/target/ir-step
 out=$replay/refine-check
 lean=${LEAN:-lean}
-export VELVALIA_GATE_JOBS=4
+export VALVALIA_GATE_JOBS=4
 case "$("$lean" --version)" in "Lean (version 4.19.0,"*) ;; *) exit 1;; esac
 test -f "$replay/verified"
 test -f "$replay/point-replay/verified"

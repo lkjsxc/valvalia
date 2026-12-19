@@ -54,7 +54,7 @@ each individual stored build.
 
 ## Counter meanings
 
-Stats are opt-in. Existing VELVALIA_STATS fields remain; VELVALIA_STORE_IO adds
+Stats are opt-in. Existing VALVALIA_STATS fields remain; VALVALIA_STORE_IO adds
 one summary and at most eleven fixed namespace-family rows. It never prints a
 secret, raw payload, source text, physical path or namespace identity digest.
 

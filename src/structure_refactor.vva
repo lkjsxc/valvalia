@@ -78,7 +78,7 @@ pub(crate) fn at_site(id: &str, rule: &str, site: &semantic::Reference, reason: 
         semantic::quote(&site.owner), semantic::quote(&site.file), site.start, site.end, site.kind))
 }
 fn expression(id: &str, value: &str, configuration: a::BuildConfiguration) -> Result<(), String> {
-    let wrapped = format!("fn __velvalia_expression() {{ {value} }}");
+    let wrapped = format!("fn __valvalia_expression() {{ {value} }}");
     let tree = syntax::parse_configured(&wrapped, configuration).map_err(|problem| fail(id, "EXPRESSION", &problem.message))?;
     if tree.items.len() != 1usize { return Err(fail(id, "EXPRESSION", "expected exactly one expression")); }
     let index = match tree.items[0usize] { a::Item::Function(index) => index, _ => return Err(fail(id, "EXPRESSION", "expected an expression")) };
@@ -87,7 +87,7 @@ fn expression(id: &str, value: &str, configuration: a::BuildConfiguration) -> Re
     Ok(())
 }
 fn type_source(id: &str, value: &str, configuration: a::BuildConfiguration) -> Result<(), String> {
-    let wrapped = format!("fn __velvalia_type(__value: {value}) {{}}");
+    let wrapped = format!("fn __valvalia_type(__value: {value}) {{}}");
     let tree = syntax::parse_configured(&wrapped, configuration).map_err(|problem| fail(id, "TYPE", &problem.message))?;
     if tree.items.len() != 1usize || tree.functions.len() != 1usize || tree.functions[0usize].params.len() != 1usize {
         return Err(fail(id, "TYPE", "expected one type"));
@@ -127,7 +127,7 @@ fn fresh(unit: &Unit, operation: &edit::Operation, site: usize, extra: &str) -> 
     let digest = sha256::hex_digest(format!("{}:{site}", operation.data).as_bytes());
     let mut number = 0usize;
     loop {
-        let prefix = format!("__velvalia_edit_{}_{}_", &digest[..16usize], number);
+        let prefix = format!("__valvalia_edit_{}_{}_", &digest[..16usize], number);
         let mut collision = false;
         for token in &unit.tokens { if token.kind == 0u8 && syntax::identifier_name(&token.text).starts_with(&prefix) { collision = true; } }
         for token in &added { if token.kind == 0u8 && syntax::identifier_name(&token.text).starts_with(&prefix) { collision = true; } }
@@ -441,7 +441,7 @@ fn declaration_container(catalog: &semantic::Catalog, target: &semantic::Item,
     } else { Err(fail(&target.identity, "FIELD", "expected a struct or named-variant identity")) }
 }
 fn field_fragment(id: &str, source: &str, configuration: a::BuildConfiguration) -> Result<String, String> {
-    let wrapped = format!("struct __velvalia_field {{ {source} }}");
+    let wrapped = format!("struct __valvalia_field {{ {source} }}");
     let tree = syntax::parse_configured(&wrapped, configuration).map_err(|problem| fail(id, "FIELD", &problem.message))?;
     if tree.items.len() != 1usize || tree.structs.len() != 1usize || tree.structs[0usize].fields.len() != 1usize {
         return Err(fail(id, "FIELD", "source must contain exactly one named field"));
@@ -670,7 +670,7 @@ fn catch_all(program: &a::Program, index: usize) -> bool {
     }
 }
 fn variant_fragment(id: &str, source: &str, configuration: a::BuildConfiguration) -> Result<String, String> {
-    let wrapped = format!("enum __velvalia_variant {{ {source} }}");
+    let wrapped = format!("enum __valvalia_variant {{ {source} }}");
     let tree = syntax::parse_configured(&wrapped, configuration).map_err(|problem| fail(id, "VARIANT", &problem.message))?;
     if tree.items.len() != 1usize || tree.enums.len() != 1usize || tree.enums[0usize].variants.len() != 1usize {
         return Err(fail(id, "VARIANT", "source must contain exactly one variant"));
@@ -678,7 +678,7 @@ fn variant_fragment(id: &str, source: &str, configuration: a::BuildConfiguration
     Ok(tree.enums[0usize].variants[0usize].name.clone())
 }
 fn arm_fragment(id: &str, source: &str, name: &str, configuration: a::BuildConfiguration) -> Result<String, String> {
-    let wrapped = format!("fn __velvalia_arm() {{ match () {{ {source} }} }}");
+    let wrapped = format!("fn __valvalia_arm() {{ match () {{ {source} }} }}");
     let tree = syntax::parse_configured(&wrapped, configuration).map_err(|problem| fail(id, "MATCH_ARM", &problem.message))?;
     if tree.items.len() != 1usize || tree.functions.len() != 1usize { return Err(fail(id, "MATCH_ARM", "expected one match arm")); }
     let body = &tree.blocks[tree.functions[0usize].body.unwrap()];
@@ -1350,7 +1350,7 @@ pub mod annotations {
     }
     fn intrinsic(name: &str) -> bool { crate::resolve::intrinsic_type_name(name) }
     pub fn render(catalog: &semantic::Catalog, unit: &Unit, name: &str) -> Result<String, String> {
-        let wrapped = format!("fn __velvalia_annotation(value: {name}) {{}}");
+        let wrapped = format!("fn __valvalia_annotation(value: {name}) {{}}");
         let parsed = syntax::parse_configured(&wrapped, catalog.configuration).map_err(|problem| fail(&unit.owner.identity, "TYPE_IDENTITY", &problem.message))?;
         let parameter = &parsed.functions[0usize].params[0usize]; let span = parsed.types[parameter.ty].span;
         let tokens = syntax::semantic_tokens(&wrapped).map_err(|problem| fail(&unit.owner.identity, "TYPE_IDENTITY", &problem.message))?;
@@ -2023,7 +2023,7 @@ fn nominal_head(catalog: &semantic::Catalog, name: &str) -> Result<Option<String
     let mut frames: Vec<(Vec<String>, Vec<(String, Option<usize>)>)> = Vec::new();
     let mut aliases: BTreeSet<String> = BTreeSet::new();
     loop {
-        let wrapped = format!("fn __velvalia_type(value: {current}) {{}}");
+        let wrapped = format!("fn __valvalia_type(value: {current}) {{}}");
         let parsed = syntax::parse_configured(&wrapped, catalog.configuration).map_err(|problem| fail(name, "ALIAS_HEAD", &problem.message))?;
         let mut index = parsed.functions[0usize].params[0usize].ty;
         while let a::Type::Ref { inner, .. } = parsed.types[index].kind { index = inner; }

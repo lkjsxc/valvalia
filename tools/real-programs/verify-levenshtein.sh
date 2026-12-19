@@ -14,20 +14,20 @@ if ! IFS= read -r -d '' logical < <(realpath -msz -- "${1:-.}" 2>/dev/null) ||
     printf 'provenance refusal: cannot resolve specimen directory\n' >&2
     exit 255
 fi
-export VELVALIA_VERIFY_LEVENSHTEIN_SOURCE="$directory"
-if [[ -n ${VELVALIA_VERIFY_LEVENSHTEIN_BINARY:-} ]]; then
-    exec "$VELVALIA_VERIFY_LEVENSHTEIN_BINARY" "$@"
+export VALVALIA_VERIFY_LEVENSHTEIN_SOURCE="$directory"
+if [[ -n ${VALVALIA_VERIFY_LEVENSHTEIN_BINARY:-} ]]; then
+    exec "$VALVALIA_VERIFY_LEVENSHTEIN_BINARY" "$@"
 fi
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-compiler=${VELVALIA_COMPILER:-"$repo/target/velvalia"}
+compiler=${VALVALIA_COMPILER:-"$repo/target/valvalia"}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler" ;; esac
-work=$(mktemp -d "${TMPDIR:-/tmp}/velvalia-verify-levenshtein.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/valvalia-verify-levenshtein.XXXXXX")
 work=$(cd -- "$work" && pwd)
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 (cd "$repo"; "$compiler" build tools/real-programs/verify-levenshtein.vva \
     --library-dir "$repo/library" --no-store \
-    --grant arguments --grant source=env:VELVALIA_VERIFY_LEVENSHTEIN_SOURCE \
+    --grant arguments --grant source=env:VALVALIA_VERIFY_LEVENSHTEIN_SOURCE \
     --grant output --grant errors --grant status -o "$work/verify")
 "$work/verify" "$@"

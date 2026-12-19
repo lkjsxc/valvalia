@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 compiler=$(realpath "$compiler")
 fixture=$(mktemp -d target/semantic-query.XXXXXX)
 finish() {
     local result=$?
     trap - EXIT HUP INT TERM
-    if [[ -n "${VELVALIA_QUERY_EVIDENCE:-}" ]]; then
-        mkdir -p "$VELVALIA_QUERY_EVIDENCE"
+    if [[ -n "${VALVALIA_QUERY_EVIDENCE:-}" ]]; then
+        mkdir -p "$VALVALIA_QUERY_EVIDENCE"
         while IFS= read -r -d '' evidence; do
             [[ $(basename "$evidence") == key ]] && continue
             if [[ ! -s "$evidence" ]] || LC_ALL=C grep -Iq '' "$evidence"; then
-                cp "$evidence" "$VELVALIA_QUERY_EVIDENCE/"
+                cp "$evidence" "$VALVALIA_QUERY_EVIDENCE/"
             fi
         done < <(find "$fixture" -maxdepth 1 -type f -print0)
     fi
@@ -119,7 +119,7 @@ fail() { printf 'semantic-query: %s\n' "$*" >&2; exit 1; }
 common=(main.vva --source-dir "$fixture/source" --no-library --store "$fixture/store" --store-key "$fixture/key")
 build() {
     "$compiler" build "${common[@]}" --index -o "$fixture/program" > "$fixture/build.log" 2>&1 || { cat "$fixture/build.log" >&2; fail build; }
-    snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build.log")
+    snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build.log")
     [[ ${#snapshot} == 64 ]] || fail 'build did not return snapshot identity'
 }
 query() { "$compiler" query "${common[@]}" --snapshot "$snapshot" --kind "$1" --id "$2" "${@:3}"; }
@@ -166,7 +166,7 @@ producer_a_cursor=$(sed -n 's/.*cursor=\([0-9a-f]*\) facts=.*/\1/p' "$fixture/pr
 [[ -n "$producer_a_cursor" ]] || fail 'missing producer A cursor'
 "$reader" query "${common[@]}" --snapshot "$first" --kind outline --id helpers --limit 1 --cursor "$producer_a_cursor" > "$fixture/cross-reader-cursor"
 "$reader" build "${common[@]}" --index --stats -o "$fixture/producer-b-program" > "$fixture/producer-b-build.log" 2>&1 || { cat "$fixture/producer-b-build.log" >&2; fail 'producer B build'; }
-second=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/producer-b-build.log")
+second=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/producer-b-build.log")
 [[ ${#second} == 64 && "$second" != "$first" ]] || fail 'snapshot identity did not bind producer'
 for statistic in checked_reused build_reused; do
     count=$(sed -n "s/.*\"$statistic\":\([0-9][0-9]*\).*/\1/p" "$fixture/producer-b-build.log")
@@ -461,7 +461,7 @@ pub mod scope {
 SOURCE
 untyped_common=(main.vva --source-dir "$fixture/untyped" --library-dir "$fixture/untyped-library" --store "$fixture/untyped-store" --store-key "$fixture/key")
 "$compiler" build "${untyped_common[@]}" --index -o "$fixture/untyped-image" > "$fixture/untyped-build.log" 2>&1 || { cat "$fixture/untyped-build.log" >&2; fail 'untyped library build'; }
-untyped_snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/untyped-build.log")
+untyped_snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/untyped-build.log")
 [[ ${#untyped_snapshot} == 64 ]] || fail 'untyped library snapshot'
 untyped_query() { "$compiler" query "${untyped_common[@]}" --snapshot "$untyped_snapshot" --kind "$1" --id "$2" --limit 80; }
 untyped_query references std::scope::unshadowed > "$fixture/untyped-param"
@@ -531,7 +531,7 @@ pub mod scope {
 SOURCE
 capture_common=(main.vva --source-dir "$fixture/capture" --library-dir "$fixture/capture/lib" --store "$fixture/capture-store" --store-key "$fixture/key")
 "$compiler" build "${capture_common[@]}" --index -o "$fixture/capture-image" > "$fixture/capture-build.log" 2>&1 || { cat "$fixture/capture-build.log" >&2; fail 'capture fixture build'; }
-capture_snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/capture-build.log")
+capture_snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/capture-build.log")
 [[ ${#capture_snapshot} == 64 ]] || fail 'capture fixture snapshot'
 cp "$fixture/capture/lib/lib.vva" "$fixture/capture-before.vva"
 for owner in capture generic_capture; do
@@ -607,7 +607,7 @@ fn main() -> i64 { (types::Item { value: 21i64 }).value + (Alias { value: 21i64 
 SOURCE
 self_common=(main.vva --source-dir "$fixture/self-source" --no-library --store "$fixture/self-store" --store-key "$fixture/key")
 "$compiler" build "${self_common[@]}" --index -o "$fixture/self-image" > "$fixture/self-build.log" 2>&1 || { cat "$fixture/self-build.log" >&2; fail 'Self record index'; }
-self_snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/self-build.log")
+self_snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/self-build.log")
 self_query() { "$compiler" query "${self_common[@]}" --snapshot "$self_snapshot" --kind "$1" --id "$2" --limit 80; }
 self_query references types::Item::new > "$fixture/self-references"
 grep -Eq '^"type@types::Item".*kind=alias-constructor$' "$fixture/self-references" || fail 'Self nominal constructor identity missing'
@@ -637,7 +637,7 @@ pub trait Abstract { fn make() -> Self { Self { value: 3i64 } } }
 SOURCE
 self_untyped_common=(main.vva --source-dir "$fixture/self-untyped" --library-dir "$fixture/self-library" --store "$fixture/self-untyped-store" --store-key "$fixture/key")
 "$compiler" build "${self_untyped_common[@]}" --index -o "$fixture/self-untyped-image" > "$fixture/self-untyped-build.log" 2>&1 || { cat "$fixture/self-untyped-build.log" >&2; fail 'undemanded Self index'; }
-self_untyped_snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/self-untyped-build.log")
+self_untyped_snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/self-untyped-build.log")
 for identity in 'std::$block0::nested_self_constructor' std::Abstract::make; do
     "$compiler" query "${self_untyped_common[@]}" --snapshot "$self_untyped_snapshot" --kind references --id "$identity" > "$fixture/self-unresolved"
     grep -Eq 'kind=constructor claim=partial' "$fixture/self-unresolved" || fail "Self borrowed an unproved nominal owner: $identity"
@@ -689,7 +689,7 @@ SOURCE
     capture_index() {
         local phase=$1
         capture_build "$@" --index
-        snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/capture-$phase.log")
+        snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/capture-$phase.log")
         [[ ${#snapshot} == 64 ]] || fail "capture snapshot $phase"
     }
     capture_facts() {

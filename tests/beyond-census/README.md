@@ -1,13 +1,13 @@
 # Beyond-Rust census
 
 The [source census](../../docs/real-programs.md) measures distance from real Rust. This
-corpus measures the other direction: what velvalia can check that Rust cannot. Each entry
+corpus measures the other direction: what valvalia can check that Rust cannot. Each entry
 is a small real program in one axis:
 
 - `right.vva` must be accepted and print any expected output on both engines.
   `right.units` builds a unit graph and checks the expected native output.
 - Each `wrong-*.vva` or staged `wrong-*.sed` edit is a twin that Rust accepts
-  or detects only at runtime. velvalia must refuse it at `check` or `build-units`.
+  or detects only at runtime. valvalia must refuse it at `check` or `build-units`.
 - an optional `control-*.vva` must stay accepted, so a twin's refusal is not a blanket ban;
 - `NOTE.md` names the closest Rust program and why Rust cannot refuse the twin.
 
@@ -60,7 +60,7 @@ control counts for the write frame and header rejection.
 
 Both specimens are recorded for later work.
 
-Run each supplemental probe with `target/velvalia test PATH` to check both engines.
+Run each supplemental probe with `target/valvalia test PATH` to check both engines.
 
 - A conditionally selected short frame traps at the precondition. [Frame probe](09-static-preconditions/boundary-conditional-frame.vva)
 - A call that passes a known foreign handle is refused. [Handle probe](15-arena-identity/boundary-selected-handle.vva)

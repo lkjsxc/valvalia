@@ -13,7 +13,7 @@ METHODS = b"GET, HEAD"
 
 def checked_ir(path):
     text = path.read_text()
-    require(text.startswith("velvalia-ir 1\n"), "IR version")
+    require(text.startswith("valvalia-ir 1\n"), "IR version")
     functions = re.split(r'^fn ', text, flags=re.M)[1:]
     status, probe, parser = (functions[i] for i in (0, 1, 24))
     require(status.startswith('"status" 1 9\n') and probe.startswith('"probe" 1 0\n')

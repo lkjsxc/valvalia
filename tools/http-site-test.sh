@@ -2,7 +2,7 @@
 # Live-origin parity by default; the regular gate uses frozen offline observations.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 offline=no
 systemd=no
 campaign=no

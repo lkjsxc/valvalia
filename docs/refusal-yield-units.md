@@ -8,7 +8,7 @@ Regenerate from the repository root containing this scorer, using an executable
 built from the recorded compiler revision:
 
 ```sh
-bench/refusal-yield.sh --units target/velvalia 8e6c6de1556f332c7004cd6c24f60b3f907f84c7 > docs/refusal-yield-units.md
+bench/refusal-yield.sh --units target/valvalia 8e6c6de1556f332c7004cd6c24f60b3f907f84c7 > docs/refusal-yield-units.md
 ```
 
 Four preselected pairs from the existing [corpus](../bench/refusal-yield-corpus/broad-edits.sh);

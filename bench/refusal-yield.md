@@ -7,7 +7,7 @@ Rust: `rustc 1.98.1 (48a229cea 2026-09-01)`; `clippy 0.1.98 (48a229ceae 2026-09-
 Certificate branch compiler: `fc20dbbb6` (SHA-256 `590c10dca48f6fea85d7b07f70105c495f664302b1b1ebbf7a464183c5a11249`).
 
 Ten unchanged checked fixtures (six authority-ceiling and four specification fixtures) each passed
-`velvalia check`, rustc and default stable Clippy with warnings denied. Their stdout and stderr
+`valvalia check`, rustc and default stable Clippy with warnings denied. Their stdout and stderr
 matched on native, interpreter and Rust: stdout `42\n`, empty stderr. The score does not
 execute mutants. Each seeded pair starts from the original fixture; the Rust counterpart
 uses ordinary assertions for nontrivial contracts, elides tautological assertions and prints the
@@ -30,7 +30,7 @@ independent input admission refusals. The parent is the original fixture.
 The parenthesized policy breakdown gives input-admission refusals, admitted
 policy refusals, and errors. A structural policy cannot prove equivalence.
 
-| Seed kind | velvalia check refused / total | rustc + Clippy refused / total | Certificate branch reported / total (not admitted; errors) | Policy refused / total (not admitted; policy; errors) |
+| Seed kind | valvalia check refused / total | rustc + Clippy refused / total | Certificate branch reported / total (not admitted; errors) | Policy refused / total (not admitted; policy; errors) |
 | --- | ---: | ---: | ---: | ---: |
 | authority | 7 / 10 | 0 / 10 | 3 / 10 (7; 0) | 10 / 10 (7; 3; 0) |
 | guard | 0 / 11 | 0 / 11 | 11 / 11 (0; 0) | 11 / 11 (0; 11; 0) |
@@ -64,7 +64,7 @@ The certificate is advisory unless its policy flag is selected; policy acceptanc
 does not establish behavioral equivalence.
 The score is conditioned on clean baselines, not a population estimate.
 
-| Seed kind | velvalia check refused / total | rustc + Clippy refused / total | Certificate branch reported / total (not admitted; errors) | Policy refused / total (not admitted; policy; errors) |
+| Seed kind | valvalia check refused / total | rustc + Clippy refused / total | Certificate branch reported / total (not admitted; errors) | Policy refused / total (not admitted; policy; errors) |
 | --- | ---: | ---: | ---: | ---: |
 | authority | 12 / 20 | 0 / 20 | 8 / 20 (12; 0) | 20 / 20 (12; 8; 0) |
 | authority/stderr | 7 / 10 | 0 / 10 | 3 / 10 (7; 0) | 10 / 10 (7; 3; 0) |

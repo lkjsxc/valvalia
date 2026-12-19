@@ -710,7 +710,7 @@ None is a defect of the kernel rule.
   use `Unique`; the access theorems do, for names that both stay in the
   storage.
 - **An exclusive loan and a write name storage.** Their path crosses no shared
-  dereference. velvalia's typing refuses the rest; the model takes it as a
+  dereference. valvalia's typing refuses the rest; the model takes it as a
   hypothesis (`gOwned`, `kOwned`, `target`).
 - **`WellCut`: the cut is the first shared dereference.** The model proves it
   is kept by `resolve_place` and assumes it of each loan's sources.

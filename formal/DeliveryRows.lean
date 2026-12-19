@@ -278,7 +278,7 @@ private def pendingName (name origin : String) (source : Nat) : String :=
   s!"{name}$origin_{origin}$f{source}<$family::implementation:1$origin_50656e64696e67=t24;Self=t24;>"
 
 private def bodies (rows : List String) : Result (Body × Body × Option Body × Body) := do
-  let "velvalia-ir 1" :: tail := rows | throw .format
+  let "valvalia-ir 1" :: tail := rows | throw .format
   let (sources, rest) := tail.span (fun s => begins s "source ")
   require (!sources.isEmpty)
   let (types, fns) := rest.span (fun s => !begins s "fn ")

@@ -1,6 +1,6 @@
 // expect: value 42
 // attr-rust: reject E0658
-// Bare inner/expression tool attributes are an velvalia extension.
+// Bare inner/expression tool attributes are an valvalia extension.
 #![rustfmt::skip]
 mod values {
     #![rustfmt::skip]

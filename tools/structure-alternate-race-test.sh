@@ -2,7 +2,7 @@
 # One syscall-boundary mutation after the alternate module probe returns ENOENT.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/compiler-alternate-race.XXXXXX")
@@ -45,9 +45,9 @@ cmp "$fixture/main-before" "$fixture/source/main.vva"
 cmp "$fixture/keep-before" "$fixture/source/keep.vva"
 test ! -e "$fixture/source/added.vva"
 test ! -L "$fixture/source/added.vva"
-test ! -e "$fixture/source/.velvalia-edit.pending"
-test ! -e "$fixture/source/.velvalia-edit.generation"
-test -z "$(find "$fixture/source" -name '*.velvalia-next' -print -quit)"
+test ! -e "$fixture/source/.valvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.generation"
+test -z "$(find "$fixture/source" -name '*.valvalia-next' -print -quit)"
 printf '%s\n' 'pub fn value() -> i64 { 99i64 }' > "$fixture/competitor-expected"
 cmp "$fixture/competitor-expected" "$fixture/source/added/mod.vva"
 # Retain both expected refusals in the caller log before removing the fixture.

@@ -1,4 +1,4 @@
-// A refund calculator; the history-revision gate runs `velvalia test` on it.
+// A refund calculator; the history-revision gate runs `valvalia test` on it.
 const SOURCE: &str = "main.vva";
 const ENTRY: &str = "main";
 const GRANTS: &[&str] = &["output"];

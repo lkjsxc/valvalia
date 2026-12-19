@@ -2,11 +2,11 @@
 # Complete scoped qualification for the committed D5 experiment.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-export VELVALIA_GATE_JOBS=4
+export VALVALIA_GATE_JOBS=4
 output=${1:-target/effects-d5/qualified}
-# Keep target/velvalia idle while bootstrap replaces its seed-bridge ELF.
+# Keep target/valvalia idle while bootstrap replaces its seed-bridge ELF.
 sh tools/bootstrap.sh
-bash tools/effects-d5-test.sh target/velvalia "$output"
+bash tools/effects-d5-test.sh target/valvalia "$output"
 for fixture in \
     tests/conformance/output/drop_order.vva \
     tests/conformance/output/drop_if_order.vva \
@@ -17,7 +17,7 @@ for fixture in \
     tests/conformance/pass/generic_view_arguments.vva \
     tests/reference/holder_scope.vva \
     tests/reference/holder_liveness.vva; do
-    target/velvalia test "$fixture" --jobs 3
+    target/valvalia test "$fixture" --jobs 3
 done
 sh tools/check-independence.sh
 printf 'ok effects-d5 complete scoped qualification\n'

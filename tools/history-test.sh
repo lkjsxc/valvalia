@@ -3,7 +3,7 @@
 # native and interpreter routes, then both transcripts and every log compared.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --compiler) [ "$#" -ge 2 ] || { echo "missing value for $1" >&2; exit 2; }; compiler=$2; shift 2 ;;
@@ -17,7 +17,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 source=examples/history/main.vva
-grants="--grant input --grant output --grant errors --grant status --grant root=env:VELVALIA_HISTORY_STATE"
+grants="--grant input --grant output --grant errors --grant status --grant root=env:VALVALIA_HISTORY_STATE"
 # The manifest build route and the record/head encoding cases, on both routes.
 "$compiler" test examples/history --jobs 1
 for entry in main cut; do
@@ -36,10 +36,10 @@ call() {
     entry=$1 state=$2 request=$3
     code=0
     if [ "$engine" = native ]; then
-        printf '%s\n' "$request" | VELVALIA_HISTORY_STATE=$state "$work/$entry" >"$work/out" 2>"$work/err" || code=$?
+        printf '%s\n' "$request" | VALVALIA_HISTORY_STATE=$state "$work/$entry" >"$work/out" 2>"$work/err" || code=$?
     else
         # shellcheck disable=SC2086
-        printf '%s\n' "$request" | VELVALIA_HISTORY_STATE=$state "$compiler" run "$source" --engine interpreter \
+        printf '%s\n' "$request" | VALVALIA_HISTORY_STATE=$state "$compiler" run "$source" --engine interpreter \
             --library-dir library --entry "$entry" $grants >"$work/out" 2>"$work/err" || code=$?
     fi
     reply=$(cat "$work/out")

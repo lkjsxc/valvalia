@@ -16,7 +16,7 @@ edit, extracts the complete reallocate body and three native snippets, and
 quotes them as Lean inputs. It checks the helper/native drift digests,
 compiles nine modules in a temporary directory, audits the 18 named theorem
 axiom lists and independently attempts five false positive proofs. Set
-`VELVALIA_P7_RUNTIME` to the historical `runtime-mut1.vva` to require an
+`VALVALIA_P7_RUNTIME` to the historical `runtime-mut1.vva` to require an
 exact byte-for-byte match and use that file instead of the generated P7
 copy. The other mutations are derived from the current runtime source.
 
@@ -83,7 +83,7 @@ loan), a pending input and representable growth. It does not cover initial
 null allocation, arbitrary stride, other vector paths, or destructor code.
 
 The quotation bridge and correspondence of the hand-written schedule to
-actual velvalia/emitter/ISA execution remain trusted. The digests and exact
+actual valvalia/emitter/ISA execution remain trusted. The digests and exact
 recognizers guard against drift but are not general parsers, checked-IR or
 machine-code semantics. In particular no physical runtime epoch is added:
 its validity is a ghost hypothesis, not enforcement of raw address safety.

@@ -2,10 +2,10 @@
 # Numeric syntax keeps canonical source dependencies and checked edit boundaries.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/programs-numeric-traits.XXXXXX")
-trap 'if [[ ${VELVALIA_NUMERIC_TRAITS_KEEP:-0} == 1 ]]; then printf "retained_fixture=%s\n" "$fixture" >&2; else rm -rf -- "$fixture"; fi' EXIT HUP INT TERM
+trap 'if [[ ${VALVALIA_NUMERIC_TRAITS_KEEP:-0} == 1 ]]; then printf "retained_fixture=%s\n" "$fixture" >&2; else rm -rf -- "$fixture"; fi' EXIT HUP INT TERM
 umask 077
 mkdir "$fixture/project" "$fixture/store"
 head -c 32 /dev/urandom > "$fixture/key"
@@ -33,7 +33,7 @@ SOURCE
 common=(main.vva --source-dir "$fixture/project" --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index -o "$fixture/image" > "$fixture/index"
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
     [[ ${#snapshot} == 64 ]]
 }
 query() { "$compiler" query "${common[@]}" --snapshot "$snapshot" --kind "$1" --id "$2" --limit 128 --bytes 65536; }
@@ -45,7 +45,7 @@ value() {
 edit() {
     "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/transaction"
     grep -q 'mode=apply' "$fixture/transaction"
-    [[ ! -e $fixture/project/.velvalia-edit.pending ]]
+    [[ ! -e $fixture/project/.valvalia-edit.pending ]]
 }
 token_reference() {
     perl -e '

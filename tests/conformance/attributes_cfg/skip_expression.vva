@@ -1,6 +1,6 @@
 // expect: value 42
 // attr-rust: reject E0658
-// Bare inner/expression tool attributes are an velvalia extension.
+// Bare inner/expression tool attributes are an valvalia extension.
 fn probe() -> i64 {
     let value = #[rustfmt::skip] 40i64;
     #[rustfmt::skip] { value + 2i64 }

@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ $# != 1 ]]; then echo "usage: $0 OUTPUT_DIR" >&2; exit 2; fi
-compiler=$(realpath "${VELVALIA_COMPILER:-target/velvalia}")
+compiler=$(realpath "${VALVALIA_COMPILER:-target/valvalia}")
 mkdir -p "$1"
 out=$(realpath "$1")
 src="$out/source"

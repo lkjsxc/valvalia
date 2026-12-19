@@ -9,14 +9,14 @@ engine_label=native/interpreter
 [[ $# -le 2 ]] || exit 2
 if [[ ${1:-} == --rust-only ]]; then witness=$(command -v "$2")
 else
-    compiler=$(realpath "${1:-target/velvalia}")
+    compiler=$(realpath "${1:-target/valvalia}")
     if [[ ${2:-} == --native ]]; then
         engines=(native)
         engine_label=native
     elif [[ -n ${2:-} ]]; then witness=$(command -v "$2"); fi
 fi
 root=$PWD
-parent=${VELVALIA_MACRO_IMPORT_OUTPUT:-$root/target}
+parent=${VALVALIA_MACRO_IMPORT_OUTPUT:-$root/target}
 mkdir -p "$parent"
 work=$(mktemp -d "$parent/macro-import-providers.XXXXXX")
 cleanup() {
@@ -25,7 +25,7 @@ cleanup() {
     if ((status)); then
         for file in "$work"/*.error; do [[ ! -s $file ]] || tail -n 25 "$file" >&2; done
     fi
-    if [[ -n ${VELVALIA_MACRO_IMPORT_OUTPUT:-} ]]; then printf 'macro_import_provider_results=%s\n' "$work"
+    if [[ -n ${VALVALIA_MACRO_IMPORT_OUTPUT:-} ]]; then printf 'macro_import_provider_results=%s\n' "$work"
     else rm -rf -- "$work"; fi
     exit "$status"
 }

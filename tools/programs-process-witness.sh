@@ -2,7 +2,7 @@
 # Optional independent OS witness; not a production host or default gate dependency.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 part=all
 while (($#)); do
     case "$1" in

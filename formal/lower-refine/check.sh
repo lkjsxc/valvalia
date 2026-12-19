@@ -6,8 +6,8 @@ root=$PWD
 gate_started_ns=$(date +%s%N)
 out=$root/target/lower-refine/check
 lean=${LEAN:-lean}
-compiler=${VELVALIA_COMPILER:-$root/target/velvalia}
-export VELVALIA_GATE_JOBS=4
+compiler=${VALVALIA_COMPILER:-$root/target/valvalia}
+export VALVALIA_GATE_JOBS=4
 case "$("$lean" --version)" in "Lean (version 4.19.0,"*) ;; *) exit 1;; esac
 lean=$(command -v "$lean")
 test -x "$compiler"
@@ -35,7 +35,7 @@ compile() {
     "$lean" -DwarningAsError=true -o "$out/lean/LowerControls.olean" formal/lower-refine/Controls.lean
     /usr/bin/time -a -o "$out/timings.tsv" -f 'actual-bytes\t%e\t%M' \
         node formal/lower-refine/replay.mjs "$compiler" "$lean" "$out/replay"
-    if [[ ${VELVALIA_OBSERVE_ELF:-0} == 1 ]]; then
+    if [[ ${VALVALIA_OBSERVE_ELF:-0} == 1 ]]; then
         /usr/bin/time -a -o "$out/timings.tsv" -f 'exact-image-observation\t%e\t%M' \
             node formal/lower-refine/observe.mjs "$out/replay"
     fi

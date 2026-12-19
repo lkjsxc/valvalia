@@ -2,7 +2,7 @@
 # Compiler/image proof gate; optional C is an independent Linux startup witness.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 native=no
 if (($#)); then shift; fi
 if (($#)); then [[ $1 == --native-witness ]] || exit 2; native=yes; shift; fi

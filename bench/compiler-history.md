@@ -38,7 +38,7 @@ A counted replay requires all of the following:
 - A nonempty transaction applied through the structural edit command.
 - The candidate is elaborated and checked by the normal compiler path.
 - The driver prints equal desired/candidate checked-meaning identities in
-  domain `velvalia-checked-meaning-1`.
+  domain `valvalia-checked-meaning-1`.
 - Every changed historical `src/` or `library/` filename, with only the stated
   `.rs` filename projection, appears in the transaction's exact file facts.
   This last test excludes compiler-only changes whose accompanying test sources
@@ -181,16 +181,16 @@ matching the recorded producer hash to reproduce this exact producer run; a
 new binary yields new evidence and needs a distinct output basename. Example:
 
 ```sh
-VELVALIA_HISTORY_HEAD=1f48bd24 bash bench/compiler-history.sh \
+VALVALIA_HISTORY_HEAD=1f48bd24 bash bench/compiler-history.sh \
   replay /absolute/repository /absolute/compiler /private/store-key \
   target/compiler-history-replay.tsv 30 300
-VELVALIA_HISTORY_HEAD=1f48bd24 bash bench/compiler-history.sh \
+VALVALIA_HISTORY_HEAD=1f48bd24 bash bench/compiler-history.sh \
   compare /absolute/repository /absolute/compiler /private/store-key \
   target/compiler-history-compare.tsv 50 300
 ```
 
 Creating `OUTPUT.stop` pauses after the active bounded subprocess. Resume with
-`VELVALIA_HISTORY_RESUME=1` and the same arguments. The harness requires the
+`VALVALIA_HISTORY_RESUME=1` and the same arguments. The harness requires the
 same history head, producer hash, limits and schema, skips completed revisions,
 and records that the resumed store is cold. A completed-success resume witness
 runs no new compiler process; a different-producer witness refuses before store
@@ -198,5 +198,5 @@ creation. The final campaigns did not need a pause or resume.
 
 Supporting data: [population inventory](compiler-history-population.tsv),
 [replay measurements](compiler-history-replay.tsv),
-[replay metadata](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-history-replay.meta), and
-[comparison metadata](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-history-compare.meta).
+[replay metadata](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-history-replay.meta), and
+[comparison metadata](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-history-compare.meta).

@@ -22,7 +22,7 @@ The earlier passing Rust witness is bound to the integrated candidate through
 bytes. It was not rerun. Its 499 values/output cases, 652 verdicts and independent
 compiler-byte equality retain their original run and toolchain provenance.
 [Integrated validation](compiler-call-data/integration/README.md) and the
-[machine-readable receipt](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/integration/validation.json)
+[machine-readable receipt](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/integration/validation.json)
 record the new gate separately from that historical witness.
 
 The implementation experiments and verification below describe the original
@@ -213,8 +213,8 @@ the following warm apply took 0.37 s wall, 0.34 s user and 32,704 KiB. The sampl
 host load was 6.40 before and after. These are single observations on a four-instance
 fixture, with a prior indexed baseline and the apply warmed by the dry-run. They
 are not final-producer timing, an isolated checking cost or a speedup measurement.
-The exact [time](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/controlled-dry-run.time)
-[records](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/controlled-apply.time) and load samples are retained.
+The exact [time](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/controlled-dry-run.time)
+[records](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/controlled-apply.time) and load samples are retained.
 
 ## Shape defects found and corrected before the full gate
 
@@ -244,7 +244,7 @@ empty or statement source, delimiter escape, bare comma versus explicit tuple,
 block/if/match arithmetic, block casts, inferred closure calls, recovered syntax
 errors, nested overlap, grouped spans, generic/method scopes, real-scope macro
 replacement, generated macro/derive refusals and undemanded-library promotion.
-Every refusal snapshots all source files and `.velvalia-edit.generation`, requires
+Every refusal snapshots all source files and `.valvalia-edit.generation`, requires
 an empty success receipt and verifies that no pending transaction remains.
 
 ## Unfamiliar command-only replay
@@ -354,7 +354,7 @@ The [full log](compiler-call-data/gate/full-gate.log),
 [provenance](compiler-call-data/gate/provenance.txt),
 [output hashes](compiler-call-data/gate/output.sha256),
 [time record](compiler-call-data/gate/time.txt) and
-[machine-readable verification](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/verification.json) retain the
+[machine-readable verification](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/verification.json) retain the
 result. Native output is byte-identical to the reviewed 40,989,463-byte producer,
 and the public seed is unchanged. GNU time reports 3,160.62 s user, 82.25 s system
 and 1,576,788 KiB maximum RSS for the script; that RSS metric is not a measurement
@@ -369,7 +369,7 @@ commit does not change those compiler or gate inputs. The shared gate lock was
 released, and the native gate process exited zero.
 
 The real-programs suite passed **inside** this full gate; its
-[receipt](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/gate-details/real-programs.log) retains the original
+[receipt](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/gate-details/real-programs.log) retains the original
 library/provenance controls, eight tests per engine and 7,239 native corpus rows.
 After the full gate, lead requested separate landing checks. The standalone
 real-programs script passed in **4.02 s** on the frozen reviewed producer. The
@@ -378,9 +378,9 @@ complete documented `bash witness/check.sh` passed in **156.87 s**, including
 boundaries and the original real-program Rust profiles. Its independently
 Rust-built compiler emitted a byte-identical copy of the reviewed native compiler.
 The [standalone receipt](compiler-call-data/landing/standalone.log),
-[witness log](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/landing/witness.log),
-[time record](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/landing/witness.time) and
-[output identities](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/landing/witness-output.sha256) are retained.
+[witness log](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/landing/witness.log),
+[time record](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/landing/witness.time) and
+[output identities](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/landing/witness-output.sha256) are retained.
 Cargo and its release code generation used one worker/unit; the native witness
 coordinator's default is one worker. There is no CI result for this unpublished
 slice. The published parent's separate CI hit its macro-origins watchdog; Programs
@@ -395,18 +395,18 @@ tracked seed path: gzip SHA-256
 `65408daa78849909a0a3ddcf0a2cab29120b9ddfc095ffb2095c422261f6a6ee`,
 8,204,839 bytes, decoding exactly to native `103557eddf…a5d35`. The current tracked
 seed remains `9327f64a…5f612`, 8,192,800 bytes. Applying the proposal would change
-only `seed/velvalia.gz` in a separate compiler-owned seed commit after lead's
+only `seed/valvalia.gz` in a separate compiler-owned seed commit after lead's
 decision. No proposed-seed gate, tracked seed change or publication was performed.
-The [packet manifest](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/landing/manifest.json) records the exact
+The [packet manifest](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-call-data/landing/manifest.json) records the exact
 artifact path, both seed identities and the reviewable delta.
 
 The normal reproduction in this checkout is:
 
 ```sh
 bash tools/bootstrap.sh
-bash tools/structure-call-test.sh target/velvalia
-bash tools/structure-help-test.sh target/velvalia
-VELVALIA_GATE_JOBS=4 VELVALIA_STORE=target/call-reproduction-store bash tools/check.sh
+bash tools/structure-call-test.sh target/valvalia
+bash tools/structure-help-test.sh target/valvalia
+VALVALIA_GATE_JOBS=4 VALVALIA_STORE=target/call-reproduction-store bash tools/check.sh
 ```
 
 Use a new empty gate store and the shared crew gate slot. The source/seed/producer

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 root=$(pwd)
 suite_started_ns=$(date +%s%N)
 suite_load_before=$(cat /proc/loadavg)
 adoption_reuse=()
-if [[ -n "${VELVALIA_STORE:-}" && -n "${VELVALIA_STORE_KEY:-}" ]]; then
-    adoption_reuse=(--store "$VELVALIA_STORE" --store-key "$VELVALIA_STORE_KEY")
+if [[ -n "${VALVALIA_STORE:-}" && -n "${VALVALIA_STORE_KEY:-}" ]]; then
+    adoption_reuse=(--store "$VALVALIA_STORE" --store-key "$VALVALIA_STORE_KEY")
 fi
 if [[ "$compiler" != /* ]]; then compiler="$root/$compiler"; fi
 work=$(mktemp -d "$root/target/program-directory.XXXXXX")
@@ -103,16 +103,16 @@ cp "$work/manifest" "$program/program.vva"
 
 # An existing env: directory grant selects its value at invocation; it is not
 # a manifest-relative path. The same built image must observe either directory.
-sed 's/root=data/root=env:VELVALIA_PROGRAM_DIRECTORY_ROOT/' "$work/manifest" > "$program/program.vva"
+sed 's/root=data/root=env:VALVALIA_PROGRAM_DIRECTORY_ROOT/' "$work/manifest" > "$program/program.vva"
 "$compiler" build "$program" "${reuse[@]}" -o "$work/environment"
 "$compiler" authority "$program" > "$work/authority"
-grep -Fq 'root=env:VELVALIA_PROGRAM_DIRECTORY_ROOT' "$work/authority" || fail 'authority lost the environment grant'
+grep -Fq 'root=env:VALVALIA_PROGRAM_DIRECTORY_ROOT' "$work/authority" || fail 'authority lost the environment grant'
 for selection in data other; do
-    (cd /; env VELVALIA_PROGRAM_DIRECTORY_ROOT="$program/$selection" "$work/environment") > "$work/output"
+    (cd /; env VALVALIA_PROGRAM_DIRECTORY_ROOT="$program/$selection" "$work/environment") > "$work/output"
     cmp "$program/$selection/number" "$work/output"
 done
 for engine in native interpreter; do
-    env VELVALIA_PROGRAM_DIRECTORY_ROOT="$program/other" "$compiler" run "$program" --engine "$engine" --no-store > "$work/output"
+    env VALVALIA_PROGRAM_DIRECTORY_ROOT="$program/other" "$compiler" run "$program" --engine "$engine" --no-store > "$work/output"
     cmp "$program/other/number" "$work/output"
 done
 sed 's/root=data/root=env:/' "$work/manifest" > "$program/program.vva"

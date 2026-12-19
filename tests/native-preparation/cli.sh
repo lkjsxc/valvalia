@@ -23,9 +23,9 @@ build() {
     "$compiler" build "$input" "${common[@]}" "${profile[@]}" "$@" --stats -o "$work/image" \
         > "$work/out" 2> "$work/build.log" || { cat "$work/build.log" >&2; return 1; }
     test ! -s "$work/out"
-    test "$(grep -c '^VELVALIA_STATS ' "$work/build.log")" -eq 1
-    if grep -Ev '^VELVALIA_(STATS|STORE_IO) ' "$work/build.log" >&2; then return 1; fi
-    grep -q '^VELVALIA_STATS .*"stopped_stage":"done"' "$work/build.log"
+    test "$(grep -c '^VALVALIA_STATS ' "$work/build.log")" -eq 1
+    if grep -Ev '^VALVALIA_(STATS|STORE_IO) ' "$work/build.log" >&2; then return 1; fi
+    grep -q '^VALVALIA_STATS .*"stopped_stage":"done"' "$work/build.log"
     [[ $(field build_reused) == 0 ]]
     same "$stem-$stage" "$work/image"
 }

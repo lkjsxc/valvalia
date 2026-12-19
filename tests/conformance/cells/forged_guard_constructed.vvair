@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_TYPE
 # A guard is built by an aggregate constructor instead of an acquisition.
 type "()" unit

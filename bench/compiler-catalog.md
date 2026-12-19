@@ -44,7 +44,7 @@ All implementation changes were authored through guarded edits and receive **zer
 The [reproduction harness](compiler-catalog-data/exercise-compiler-edit.sh) creates its own key, archive, request and independent expected file:
 
 ```sh
-bash bench/compiler-catalog-data/exercise-compiler-edit.sh target/velvalia
+bash bench/compiler-catalog-data/exercise-compiler-edit.sh target/valvalia
 ```
 
 The harness completed dry-run, apply, rebuild, reproduction and both execution routes on the final producer; every stage exited successfully.
@@ -63,7 +63,7 @@ The full four-worker gate passes in **1,361.762 seconds**, rerunning **6,840 cas
 
 Baseline `7dd89b8fb` and repaired `7e08803ba` index identical source and checked IR from retained revision `62fa76f4f863a169b906094f0dd9998c8421e77a`. The unchanged [50-question cohort](compiler-query-current-questions.tsv) uses its original bare selectors, depths, 96-fact limits and 32,768-byte limits. One untimed warmup precedes three alternating matched rounds under the shared gate lock after this stream's other compiler/test workers stop.
 
-The unchanged [Number::doubled request](compiler-call-data/call.request.json) supplies the change control. Each sample starts from the same source; exact resulting text and both-engine result 43 are checked outside timing. The [archived measurement harness](https://github.com/lkjsxc/velvalia/blob/evidence-archive-20261120/bench/compiler-catalog-data/measure-latency.pl) rejects mismatched source/IR and violated query bounds.
+The unchanged [Number::doubled request](compiler-call-data/call.request.json) supplies the change control. Each sample starts from the same source; exact resulting text and both-engine result 43 are checked outside timing. The [archived measurement harness](https://github.com/lkjsxc/valvalia/blob/evidence-archive-20261120/bench/compiler-catalog-data/measure-latency.pl) rejects mismatched source/IR and violated query bounds.
 
 | Observation | Baseline | Repaired |
 |---|---:|---:|

@@ -78,8 +78,8 @@ sub capture {
 sub stats {
     my($path,$expected)=@_;my($stats,$summary,%categories);my @extra;
     for my $line(split /\n/,raw($path)) {
-        if($line=~s/^VELVALIA_STATS //){die "duplicate stats\n" if $stats;$stats=decode_json($line);}
-        elsif($line=~s/^VELVALIA_STORE_IO //){my $row=decode_json($line);my $cat=$row->{category}//die "I/O category missing\n";
+        if($line=~s/^VALVALIA_STATS //){die "duplicate stats\n" if $stats;$stats=decode_json($line);}
+        elsif($line=~s/^VALVALIA_STORE_IO //){my $row=decode_json($line);my $cat=$row->{category}//die "I/O category missing\n";
             if($cat eq 'summary'){die "duplicate I/O summary\n" if $summary;$summary=$row;}
             else{die "duplicate I/O category\n" if exists $categories{$cat};$categories{$cat}=$row;}}
         elsif(length $line){push @extra,$line;}
@@ -107,7 +107,7 @@ sub builds {
         else {
             eval{my $cap=capture($dir,$tag);%row=(%row,%$cap);push @errors,"exit=$cap->{status}" if $cap->{status};
                 my $valid=stats("$dir/raw/$tag.stderr",'build');$row{stats}=$valid->{stats};$row{io}=$valid;
-                my $out=raw("$dir/raw/$tag.stdout");my @found=($out=~/^VELVALIA_SNAPSHOT ([0-9a-f]{64}) source=([0-9a-f]{64}) checked-ir=([0-9a-f]{64})\n/gm);
+                my $out=raw("$dir/raw/$tag.stdout");my @found=($out=~/^VALVALIA_SNAPSHOT ([0-9a-f]{64}) source=([0-9a-f]{64}) checked-ir=([0-9a-f]{64})\n/gm);
                 die "snapshot record count\n" unless @found==3;
                 @row{qw(snapshot source checked_ir)}=@found;push @pins,\%row;
                 my $image="$fixture/output/$tag.image";$row{image_sha256}=digest($image);$row{image_bytes}=-s $image;

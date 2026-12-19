@@ -1,6 +1,6 @@
 # Language
 
-velvalia has a Rust-shaped surface over independently checked monomorphic IR.
+valvalia has a Rust-shaped surface over independently checked monomorphic IR.
 Programs both compilers accept behave the same. [Status](status.md) records gaps;
 [IR](ir.md) defines the admission boundary. Executable reference examples live in
 [tests/reference](../tests/reference/), with expectations checked by the native gate.
@@ -411,8 +411,8 @@ with `E_UNSUPPORTED`, including bare names. Unifying direct bare-attribute admis
 requires an authenticated model of external derive helpers. Non-doc bare values keep
 their single-token boundary, also for implemented conditional outputs. Leading `::`
 does not select the tool prelude. Arguments, including empty parentheses, on rustfmt::skip remain an
-explicit velvalia boundary: Rust accepts those tool inputs. Inner tool attributes
-and several expression placements are velvalia extensions to stable Rust.
+explicit valvalia boundary: Rust accepts those tool inputs. Inner tool attributes
+and several expression placements are valvalia extensions to stable Rust.
 
 Resolution uses declaration/module identities, lexical scopes, aliases, qualified
 crate/self/super paths and prelude priority. Local declarations shadow prelude and
@@ -1163,7 +1163,7 @@ Signature comparison imports concrete parent equations only after proving the
 selected implementation's complete premises, then refreshes projected impl
 predicates. Predicate checking retains the enclosing implementation identity.
 This adds no checked-IR type, operation or trusted trait evidence. The existing
-current-trait precedence is an velvalia extension: Rust reports E0221 when a
+current-trait precedence is an valvalia extension: Rust reports E0221 when a
 trait and a parent both declare that name. The [32 focused cases](../tests/conformance/self_item)
 and [source/IR/refusal and optional Rust matrix](../tools/self-item-test.sh)
 keep that extension separate from the shared Rust outcomes.
@@ -1834,7 +1834,7 @@ The default hasher is 64-bit FNV-1a followed by a fixed fmix64 avalanche,
 which mixes high input bits into the low bucket bits. Integer helpers write
 little-endian bytes; `RandomState` always constructs the same default state and
 reads no entropy. The fixed `DefaultHasher` algorithm and deterministic
-`RandomState` are velvalia extensions; Rust does not specify these guarantees.
+`RandomState` are valvalia extensions; Rust does not specify these guarantees.
 FNV-1a is neither a cryptographic hash nor protection against deliberately
 colliding keys.
 Custom builders use `with_hasher` or `with_capacity_and_hasher`.
@@ -1910,7 +1910,7 @@ comparison bounds; key operations require `Eq + Hash` and a `BuildHasher`.
 | Set operations | `insert`, `contains`, `get`, `remove`, `take`, `retain`, `union`, `intersection`, `difference`, `symmetric_difference`, `is_disjoint`, `is_subset`, and `is_superset`. |
 
 Iteration follows insertion order, including after growth and compaction.
-This insertion order is an velvalia extension; Rust leaves hash iteration
+This insertion order is an valvalia extension; Rust leaves hash iteration
 order unspecified.
 Replacing a value leaves its position unchanged; removing and reinserting a
 key places it last. Set difference and intersection follow the left set.
@@ -2474,15 +2474,15 @@ reproduction without Rust or Node. The optional witness lives under witness/.
 
 | Command | Result |
 | --- | --- |
-| velvalia check PATH | Source/.vvair check; silent success or located diagnostics. |
-| velvalia ir PATH [-o FILE] | Checked textual IR, to stdout unless an output file is supplied. |
-| velvalia build-child SOURCE --entry NAME --image-key KEY -o IMAGE; velvalia image-authority IMAGE --image-key KEY | Checked transfer-only image and authenticated canonical authority; verification retains a sealed executable File. See [child image ABI](child-image.md). |
-| velvalia build PATH [-o FILE]; velvalia build-entries SOURCE -o DIR --artifact NAME=ENTRY ... | Static executable(s); build defaults to PATH.elf and preserves an existing destination on rejection. Multi-entry checks one source/runtime snapshot and every entry/grant before publishing each NAME and its matched NAME.authority report. |
-| velvalia run PATH [--entry NAME] | Execute main, else probe, with native default or --engine interpreter. |
-| velvalia test PATH | Discover expectation cases or execute #[test]/IR test functions across native/interpreter routes; details on failure. |
-| velvalia authority PATH | Entry grants and conservatively reachable operations/calls/owned cleanup, from checked IR alone. |
-| velvalia delta | Frequent accepted rewrites for a writer who knows Rust; ordered from retained diagnostic cases. |
-| velvalia build PATH --profile [--profile-ir IR]; velvalia profile FILE [--copy-sites --profile-ir IR --limit N --bytes B] | Sample CPU instruction/frame addresses to OUTPUT.samples.PID; optionally retain exact selected native IR. The default function/kind summary remains at most 40 lines. Explicit copy-site detail requires the matching companion and positive row/byte bounds; see [profile contract](ir.md#native-cpu-profiles-and-selected-ir). |
+| valvalia check PATH | Source/.vvair check; silent success or located diagnostics. |
+| valvalia ir PATH [-o FILE] | Checked textual IR, to stdout unless an output file is supplied. |
+| valvalia build-child SOURCE --entry NAME --image-key KEY -o IMAGE; valvalia image-authority IMAGE --image-key KEY | Checked transfer-only image and authenticated canonical authority; verification retains a sealed executable File. See [child image ABI](child-image.md). |
+| valvalia build PATH [-o FILE]; valvalia build-entries SOURCE -o DIR --artifact NAME=ENTRY ... | Static executable(s); build defaults to PATH.elf and preserves an existing destination on rejection. Multi-entry checks one source/runtime snapshot and every entry/grant before publishing each NAME and its matched NAME.authority report. |
+| valvalia run PATH [--entry NAME] | Execute main, else probe, with native default or --engine interpreter. |
+| valvalia test PATH | Discover expectation cases or execute #[test]/IR test functions across native/interpreter routes; details on failure. |
+| valvalia authority PATH | Entry grants and conservatively reachable operations/calls/owned cleanup, from checked IR alone. |
+| valvalia delta | Frequent accepted rewrites for a writer who knows Rust; ordered from retained diagnostic cases. |
+| valvalia build PATH --profile [--profile-ir IR]; valvalia profile FILE [--copy-sites --profile-ir IR --limit N --bytes B] | Sample CPU instruction/frame addresses to OUTPUT.samples.PID; optionally retain exact selected native IR. The default function/kind summary remains at most 40 lines. Explicit copy-site detail requires the matching companion and positive row/byte bounds; see [profile contract](ir.md#native-cpu-profiles-and-selected-ir). |
 
 Program arguments after -- remain exact bytes; compiler arguments require UTF-8.
 Scalar runs print integer decimal, bool text, UTF-8 char (including NUL), or
@@ -2504,13 +2504,13 @@ shared signatures, independent inference/IR body errors accumulate; each failing
 body stops at its diagnostic. Diagnostic-only placeholders preserve known signatures
 for dependent checks, never executable authority. Shared resolution/signature errors
 block dependent work; no fabricated types or ownership facts continue analysis.
-Single-error APIs select the first diagnostic from these same production paths. When a rewrite is available, stderr adds VELVALIA_EDITS followed by one JSON object {version:1,path,code,edits:[{start,end,replacement}]}; edits use half-open UTF-8 byte offsets in the unchanged input named by path. Apply each nonoverlapping set atomically, then check the rewritten source again; display line/column values are not edit offsets.
+Single-error APIs select the first diagnostic from these same production paths. When a rewrite is available, stderr adds VALVALIA_EDITS followed by one JSON object {version:1,path,code,edits:[{start,end,replacement}]}; edits use half-open UTF-8 byte offsets in the unchanged input named by path. Apply each nonoverlapping set atomically, then check the rewritten source again; display line/column values are not edit offsets.
 
 ### Item diagnostics after a source refusal
 
 A source refusal remains authoritative: the command fails and publishes no
 checked IR, executable or execution authority. The `check` command additionally emits
-`VELVALIA_ITEMS` followed by a schema-1 JSON report of independent function
+`VALVALIA_ITEMS` followed by a schema-1 JSON report of independent function
 checks. This report cannot replace the ordinary successful source check. Fully
 valid inputs retain their existing checking and output behavior.
 
@@ -3099,7 +3099,7 @@ Until its first true, requested() consumes one pending SIGTERM or returns false 
 Native Stop.target is the program PID; interpreted Stop.target is the owned syscall broker PID. The interpreter CLI driver/wrapper PID is not this endpoint: graceful requests must use the published target.
 After a successful Stop claim, spawned children restore only the SIGTERM mask bit saved before the first successful acquisition, preserving every other bit. Without a claim the mask stays unchanged; an originally blocked SIGTERM remains blocked.
 
-Captured process files share offsets; rewind before reading. Closed File returns EBADF, drops harmlessly and closes the assigned child stream. Spawn validates NUL-free arguments, chooses argv0 velvalia, clears environment and executes the File with execveat, without PATH/shell fallback; exec failure returns errno. Direct children receive parent-death SIGKILL. No caller slice pointer survives I/O.
+Captured process files share offsets; rewind before reading. Closed File returns EBADF, drops harmlessly and closes the assigned child stream. Spawn validates NUL-free arguments, chooses argv0 valvalia, clears environment and executes the File with execveat, without PATH/shell fallback; exec failure returns errno. Direct children receive parent-death SIGKILL. No caller slice pointer survives I/O.
 File/ReadFile/Directory/ReadDirectory/ForeignCommand/Image/Channel/NullDevice/Listener/Readiness/Stop drops close once; ReadRegion unmaps/closes; Worker and ForeignSession kill/reap/close. Standard-stream drops leave inherited streams open; acquisition preserves inherited closed streams.
 TemporaryFiles grants only creation of fresh, initially empty anonymous read/write Files through the same operation as World.temporary_file(). Grant acquisition and destruction perform no host I/O; each temporary_file call exclusively borrows the affine grant, returns an independent owned File, and propagates existing host errors. The File can outlive the grant and retains ordinary File operations, including sealing and typed descriptor transfer. This grant has no path or environment selector, no byte/file-count policy, no implicit stream or executable access, no source constructor or World factory, and no child-image transfer slot. `Image.buffer(bytes)` instead returns sealed immutable storage; a Weston wl_shm pool refuses its writable shared mapping. [Narrow grant and real compositor proof](../bench/anonymous-files.md).
 
@@ -3110,7 +3110,7 @@ Connector.connect_deadline checks expiry before opening its destination socket a
 Readiness drops only its wait set. Unwatch before closing a watched descriptor if aliases remain. Wait batches at most 64 events without limiting registrations; expired deadlines poll once.
 Read interest reports half-close; drain readable final bytes. Write-only interest does not report peer write-half closure repeatedly.
 
-ForeignCommand admits one immutable initial image, then borrows a read/execute subtree and explicit null device under kernel confinement: no sockets/descendants, credential changes or filesystem metadata mutation syscalls; parent death and deadline kill the child; reexec keeps confinement. The child may create and ftruncate anonymous memfds for scratch and capture memory, and those or its private read/write/seekable output memfds can supply reexecuted anonymous code under the same confinement. Preexisting special files and mutable runtime code inside the root remain available, and outside metadata/clock/entropy remain observable. This is not an authenticated velvalia child. The exact fixed environment and limits are in docs/ir.md.
+ForeignCommand admits one immutable initial image, then borrows a read/execute subtree and explicit null device under kernel confinement: no sockets/descendants, credential changes or filesystem metadata mutation syscalls; parent death and deadline kill the child; reexec keeps confinement. The child may create and ftruncate anonymous memfds for scratch and capture memory, and those or its private read/write/seekable output memfds can supply reexecuted anonymous code under the same confinement. Preexisting special files and mutable runtime code inside the root remain available, and outside metadata/clock/entropy remain observable. This is not an authenticated valvalia child. The exact fixed environment and limits are in docs/ir.md.
 Generated programs have no ambient filesystem/environment/process imports or source-declared host imports. std::time::http_date formats supplied time; it grants no ambient clock. std::text supplies source-only utf8_lossy (maximal ill-formed subparts), form_decode, escape_html, Unicode whitespace trim and Unicode 17 scalar lowercase_chars (expansions, no contextual final sigma); it grants no effects.
 Normal destruction follows the [ownership rules](#ownership-storage-and-views),
 including the order for partially consumed arrays. Outputs and statuses stay
@@ -3220,7 +3220,7 @@ and invoked by the imported name or an accessible module path. Nested groups,
 module aliases, explicit roots, glob reexports and block-local imports use the
 same source bindings. A grouped `self` leaf never imports a macro; for ordinary
 names it keeps binding every namespace of the named item, and a `self` segment
-inside a path stays transparent, as before (both are velvalia extensions).
+inside a path stays transparent, as before (both are valvalia extensions).
 Private, parent, crate and ancestor-restricted visibility apply at every path
 component; a reexport cannot widen the imported binding. A nonexported textual
 macro can be reexported within its crate; public reexports require an exported

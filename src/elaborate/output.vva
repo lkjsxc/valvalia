@@ -242,7 +242,7 @@ impl Builder<'_, '_> {
         }
         if matches!(method, capabilities::Method::DirectoryCreateNew | capabilities::Method::DirectoryCreatePrivate | capabilities::Method::DirectoryOpenAppend) {
             let path = self.source_library_call(
-                "io", "__velvalia_storage_path", BTreeMap::new(), vec![values[1]], span,
+                "io", "__valvalia_storage_path", BTreeMap::new(), vec![values[1]], span,
             )?;
             let bytes = self.capability_type(capabilities::Value::Bytes, span)?;
             let borrowed = self.temp(bytes);
@@ -263,7 +263,7 @@ impl Builder<'_, '_> {
         if matches!(method, capabilities::Method::WorldConnector | capabilities::Method::TcpPortConnector) {
             let restricted = matches!(method, capabilities::Method::TcpPortConnector);
             let address = self.source_library_call(
-                "io", if restricted { "__velvalia_ipv4_host" } else { "__velvalia_ipv4_address" }, BTreeMap::new(),
+                "io", if restricted { "__valvalia_ipv4_host" } else { "__valvalia_ipv4_address" }, BTreeMap::new(),
                 if restricted { vec![values[1]] } else { vec![values[1], values[2]] }, span,
             )?;
             let bytes = self.capability_type(capabilities::Value::Bytes, span)?;

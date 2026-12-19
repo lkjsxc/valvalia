@@ -74,7 +74,7 @@ sub string {
 sub digest { my ($s,$name)=@_; string($s,$name); die "invalid $name\n" unless $s=~/\A[0-9a-f]{64}\z/; return $s; }
 my ($pin,$harness,$out)=@ARGV;
 my $p=JSON::PP->new->decode(bytes($pin));
-die "pin schema\n" unless $p->{schema} eq 'velvalia-scalar-six-run-1';
+die "pin schema\n" unless $p->{schema} eq 'valvalia-scalar-six-run-1';
 die "harness identity\n" unless sha256_hex(bytes($harness)) eq digest($p->{harness_sha256},'harness');
 my $protocol=string($p->{protocol_path},'protocol_path');
 die "protocol identity\n" unless sha256_hex(bytes($protocol)) eq digest($p->{protocol_sha256},'protocol');
@@ -128,9 +128,9 @@ chmod 500 "$fixture/emitter"
    $(stat -c %s "$fixture/emitter") == "$compiler_bytes" ]] ||
     { printf 'E_SCALAR_PRODUCER copied emitter differs\n' >&2; exit 1; }
 compiler="$fixture/emitter"
-git archive "$revision" src library seed/velvalia.gz > "$fixture/source.tar"
+git archive "$revision" src library seed/valvalia.gz > "$fixture/source.tar"
 tar -xf "$fixture/source.tar" -C "$fixture/source"
-gzip -dc "$fixture/source/seed/velvalia.gz" > "$fixture/expected"
+gzip -dc "$fixture/source/seed/valvalia.gz" > "$fixture/expected"
 [[ $(sha256sum "$fixture/expected" | cut -d ' ' -f 1) == "$expected_output_sha" &&
    $(stat -c %s "$fixture/expected") == "$expected_output_bytes" &&
    $(sha256sum "$fixture/source/library/runtime.vva" | cut -d ' ' -f 1) == "$expected_runtime_sha" ]] ||
@@ -139,7 +139,7 @@ source_manifest() {
     (cd "$fixture/source"; rg --files --hidden -0 src library | sort -z | xargs -0 sha256sum)
 }
 source_manifest > "$results/source-before.sha256"
-sha256sum "$fixture/source.tar" "$fixture/source/seed/velvalia.gz" "$fixture/expected" "$compiler" > "$results/input-artifacts.sha256"
+sha256sum "$fixture/source.tar" "$fixture/source/seed/valvalia.gz" "$fixture/expected" "$compiler" > "$results/input-artifacts.sha256"
 {
     printf 'frozen_revision=%s\nsource_tree=%s\nlibrary_tree=%s\n' "$revision" "$expected_source_tree" "$expected_library_tree"
     printf 'emitter_sha256=%s\nemitter_bytes=%s\nemitter_source_commit=%s\n' "$compiler_sha" "$compiler_bytes" "$compiler_revision"
@@ -206,7 +206,7 @@ my @keys=qw(scalar_attempts scalar_accepted scalar_rejected scalar_constants sca
     scalar_branches scalar_functions scalar_trap_guard_rejections scalar_message_mismatches);
 for my $i (0..1) {
     open my $f,'<:raw',$ARGV[$i] or die "$!\n"; local $/; my $t=<$f>; close $f or die "$!\n";
-    my @rows=$t=~/^VELVALIA_STATS (.+)$/mg; die "construction stats count\n" unless @rows==1;
+    my @rows=$t=~/^VALVALIA_STATS (.+)$/mg; die "construction stats count\n" unless @rows==1;
     my $s=JSON::PP->new->decode($rows[0]);
     for my $k (@keys,qw(inline_accepted inline_rejected)) {
         die "missing construction count $k\n" unless exists($s->{$k}) && "$s->{$k}"=~/\A[0-9]+\z/;

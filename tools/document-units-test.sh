@@ -2,7 +2,7 @@
 # Document composition through two independently checked and linked units.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library=$PWD/library
 umask 077
 mkdir -p target
@@ -14,7 +14,7 @@ cleanup() {
         printf 'document-units failure; diagnostics:\n' >&2
         for log in "$work"/*.err; do [[ ! -s $log ]] || { echo "$log" >&2; tail -n 50 "$log" >&2; }; done
     fi
-    if [[ ${VELVALIA_DOCUMENT_UNITS_KEEP:-0} == 1 ]]; then
+    if [[ ${VALVALIA_DOCUMENT_UNITS_KEEP:-0} == 1 ]]; then
         printf 'retained_fixture=%s\n' "$work" >&2
     else
         rm -rf -- "$work"

@@ -1,6 +1,6 @@
-# velvalia IR reference
+# valvalia IR reference
 
-The velvalia IR has explicit types, functions, local slots, places and structured
+The valvalia IR has explicit types, functions, local slots, places and structured
 instructions. Executable bodies are monomorphic; checked unit package envelopes
 also describe abstract owned parameters and concrete specializations. Producers may construct arbitrary IR.
 Only the checker can produce the `CheckedProgram` or `CheckedUnit` accepted by a backend.
@@ -38,9 +38,9 @@ instructions and monomorphic calls produced by ordinary lowering.
 
 ## Text and identity
 
-Files use `.vvair` and begin with the exact first line `velvalia-ir 1`.
+Files use `.vvair` and begin with the exact first line `valvalia-ir 1`.
 The revision describes the text format. Unsupported or absent headers are errors.
-`velvalia ir SOURCE` writes it; `check`, `build`, `run`, `test` and `authority` accept it.
+`valvalia ir SOURCE` writes it; `check`, `build`, `run`, `test` and `authority` accept it.
 
 `ir` serializes the admitted original program. Native emission may instead use
 a rechecked optimization of that program. `build --profile --profile-ir PATH`
@@ -873,9 +873,9 @@ manifest and checked interfaces.
 
 ```sh
 fixtures=tests/fixtures/sealed-units
-target/velvalia check "$fixtures/foreign_construct.vvair" --unit-provider "$fixtures/even.vvair"
-target/velvalia run "$fixtures/honest.vvair" --unit-provider "$fixtures/even.vvair" --engine interpreter
-target/velvalia run "$fixtures/foreign_construct.vvair" --unit-provider "$fixtures/even.vvair" --engine interpreter --unchecked-ir
+target/valvalia check "$fixtures/foreign_construct.vvair" --unit-provider "$fixtures/even.vvair"
+target/valvalia run "$fixtures/honest.vvair" --unit-provider "$fixtures/even.vvair" --engine interpreter
+target/valvalia run "$fixtures/foreign_construct.vvair" --unit-provider "$fixtures/even.vvair" --engine interpreter --unchecked-ir
 ```
 
 The honest invocation prints 42. The other two invocations locate the same
@@ -1237,7 +1237,7 @@ callee's private site identity. Opaque contracts without that mode remain
 conservative. Indexed affine moves and consuming fixed arrays remain separate
 from this borrowing rule.
 
-Qualification: `bash tools/disjoint-loans-test.sh target/velvalia` covers source
+Qualification: `bash tools/disjoint-loans-test.sh target/valvalia` covers source
 and raw IR through admission, publication, both engines and unchecked independent
 interpretation, with exact payload identity/drop traces and conservative boundary
 controls. This is executable qualification, not a formal machine-code proof.
@@ -1304,7 +1304,7 @@ slots carrying this mode currently refuse `E_SEPARATION`.
 This adds a static checker rule and no new execution operation. The independent
 interpreter continues to enforce actual cells and loan ancestry; native code
 executes the existing guarded split and ordinary calls. Qualification:
-`bash tools/transport-test.sh target/velvalia`.
+`bash tools/transport-test.sh target/valvalia`.
 
 `text` produces a shared loan of immutable UTF-8 text or an exact-length byte
 array. `image-ref DST NAME HEX` produces a shared loan of named image storage.
@@ -1408,7 +1408,7 @@ with no environment selector; NullDevice takes no payload and verifies the opene
 /dev/null device identity. Neither kind derives from World or a raw scalar.
 The initial image is snapshotted immutably; its ELF interpreter path is transformed
 to the fixed retained-root descriptor before sealing. Its readable identity is not
-an authenticated velvalia entry-authority manifest.
+an authenticated valvalia entry-authority manifest.
 ForeignRun retains the exclusive root and null-device loans until reap. Its kernel
 profile permits read/execute access beneath that root, including preexisting
 special files and mutable runtime code, and verified null-device read/write without
@@ -1461,9 +1461,9 @@ executable, interpreter run or checked edit of the refused source root.
 CPU profiling is an explicit build option:
 
 ```text
-velvalia build SOURCE --profile --profile-ir PROGRAM.native.vvair -o PROGRAM
-velvalia profile PROGRAM.samples.PID
-velvalia profile PROGRAM.samples.PID --copy-sites \
+valvalia build SOURCE --profile --profile-ir PROGRAM.native.vvair -o PROGRAM
+valvalia profile PROGRAM.samples.PID
+valvalia profile PROGRAM.samples.PID --copy-sites \
   --profile-ir PROGRAM.native.vvair --limit 100 --bytes 65536
 ```
 
@@ -1639,7 +1639,7 @@ traffic or recoverable execution time.
 ## Structural questions and snapshot identity
 
 `build SOURCE --index --store DIRECTORY --store-key KEY` publishes an immutable
-source/checked-IR snapshot and prints `VELVALIA_SNAPSHOT ID`. `query SOURCE`
+source/checked-IR snapshot and prints `VALVALIA_SNAPSHOT ID`. `query SOURCE`
 uses the same source/library selection and store, with `--kind`, `--id`,
 `--snapshot ID`, `--depth`, `--limit`, `--bytes` and `--cursor`.
 Kinds are outline, item/text, slice, uses, callers, callees, impls, instances,
@@ -1760,7 +1760,7 @@ later changes the inode; no filesystem freshness is inferred from that cache.
 An explicit pin uses a separately authenticated version-three locator and a
 narrow query reader; it does not read or hash the current executable. The locator
 binds raw producer, selector and root digest in 104 bytes, under the snapshot key
-and protocol producer SHA-256(`velvalia-semantic-locator-3`). The answer reports
+and protocol producer SHA-256(`valvalia-semantic-locator-3`). The answer reports
 the producing digest and `validation=authenticated-producing-compiler`.
 These are historical facts admitted by that producer, not an assertion that
 the current checker would admit them. This reader cannot create general store
@@ -1931,7 +1931,7 @@ that is process-kill atomicity, not a sudden-power-loss experiment.
 
 ## Residual instruction report
 
-`velvalia residual SOURCE_OR_IR --entry FUNCTION` lists instruction traps and
+`valvalia residual SOURCE_OR_IR --entry FUNCTION` lists instruction traps and
 function specification guards in
 any checked function's call and owned-cleanup closure, using the existing
 `authority::relations` graph. Arguments are already supplied. Executable entries

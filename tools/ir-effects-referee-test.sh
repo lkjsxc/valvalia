@@ -30,8 +30,8 @@ required+=,tag-test-place:dst,tag-test-place:place,tag-test:dst,tag-test:place,t
 required+=,unary:src,unit:dst,variant:dst,variant:fields,view-range:dst,view-range:end
 required+=,view-range:place,view-range:start
 referee() {
-    VELVALIA_REFEREE_TABLE="$1" VELVALIA_REFEREE_COMPILER="$compiler" VELVALIA_REFEREE_WORK="$2" \
-        VELVALIA_REFEREE_COMPILER_ID="$compiler_id" \
+    VALVALIA_REFEREE_TABLE="$1" VALVALIA_REFEREE_COMPILER="$compiler" VALVALIA_REFEREE_WORK="$2" \
+        VALVALIA_REFEREE_COMPILER_ID="$compiler_id" \
         awk -v required="$required" -f tools/ir-effects-referee.awk "${inputs[@]}"
 }
 compiler_id=$(sha256sum "$compiler" | cut -d " " -f1)

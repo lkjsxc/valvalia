@@ -301,7 +301,7 @@ impl Builder<'_, '_> {
                         left = self
                             .source_library_call(
                                 "string",
-                                "__velvalia_as_str",
+                                "__valvalia_as_str",
                                 std::collections::BTreeMap::new(),
                                 vec![left],
                                 span,
@@ -312,7 +312,7 @@ impl Builder<'_, '_> {
                         right = self
                             .source_library_call(
                                 "string",
-                                "__velvalia_as_str",
+                                "__valvalia_as_str",
                                 std::collections::BTreeMap::new(),
                                 vec![right],
                                 span,
@@ -381,7 +381,7 @@ impl Builder<'_, '_> {
                     }
                     ir::TypeKind::Slice { inner, .. } => {
                         let function = self.compiler.sequence_instance(
-                            "__velvalia_slice_equal",
+                            "__valvalia_slice_equal",
                             inner,
                             span,
                         )?;

@@ -304,9 +304,9 @@ fn main(mut world: World) {
     let mut records = 0usize;
     let mut report: Option<Value> = None;
     for line in diagnostics.as_str().lines() {
-        if line.starts_with("VELVALIA_ITEMS ") {
+        if line.starts_with("VALVALIA_ITEMS ") {
             records += 1usize;
-            report = Some(json::parse(line["VELVALIA_ITEMS ".len()..].as_bytes()).unwrap());
+            report = Some(json::parse(line["VALVALIA_ITEMS ".len()..].as_bytes()).unwrap());
         }
     }
     assert_eq!(records, 1usize);

@@ -1,13 +1,13 @@
 # Independently authored programs
 
 These specimens measure distance from real Rust, rather than applications written
-to fit velvalia. Upstream bytes and licences are retained once in the shared
-private `velvalia-specimens` source store. Git records the derived
-velvalia projections, exact origins and hashes, checked edit receipts, and the
+to fit valvalia. Upstream bytes and licences are retained once in the shared
+private `valvalia-specimens` source store. Git records the derived
+valvalia projections, exact origins and hashes, checked edit receipts, and the
 fixtures that the gate actually reads. No deployed service is changed.
 
 The [beyond-Rust census](../tests/beyond-census/README.md) measures the other
-direction: real programs whose wrong twins Rust accepts and velvalia must refuse
+direction: real programs whose wrong twins Rust accepts and valvalia must refuse
 before publication, scored by `tools/real-programs/beyond-census.sh`.
 
 ## First route: levenshtein 1.0.5
@@ -55,7 +55,7 @@ a checked operation does not erase the source-normalization cost.
 
 ### Oracle and measured result
 
-All eight original tests pass separately under velvalia native and independent
+All eight original tests pass separately under valvalia native and independent
 interpretation, and under the **unmodified** Rust source/tests at opt-level 0 and 3.
 The independent provenance verifier reverses only the declared normalization and
 restores only the exact integration header. Whole-file byte equality preserves
@@ -68,7 +68,7 @@ combining characters, NUL, CRLF, zero-width joiners and 65-character inputs.
 All **7,239 complete output rows are byte-identical on all four routes**.
 The compressed Rust output is a gate input, not an unused observation archive.
 The checked-IR query for `upstream::levenshtein` reports no reachable capability operations;
-the Rust oracle is never called from the velvalia specimen.
+the Rust oracle is never called from the valvalia specimen.
 
 The three direct corpus executions were each below GNU time's 0.01 s resolution,
 with load 8.35→8.35; observed peak RSS was native/Rust0/Rust3
@@ -80,19 +80,19 @@ the already-executed full interpreted corpus is an explicit slow option.
 
 ### Reproduction and boundaries
 
-The granted velvalia restorer is built by the compiler under test. The offline
+The granted valvalia restorer is built by the compiler under test. The offline
 gate uses Bash and base utilities to authenticate the exact reviewed projection,
 manifest and license, reconstruct the two original Rust files, and verify their
 upstream digests. It compares the complete provenance report, checksum list and
 both importer requests with independently constructed expectations. It checks
-the restored bytes before either velvalia engine reads them and exercises the
+the restored bytes before either valvalia engine reads them and exercises the
 restorer's refusal before publication. The optional Rust route uses its own Node
 provenance verifier and checks the restored files before rustc reads them.
 
-`bash tools/real-programs-test.sh target/velvalia` is offline and needs no Rust.
+`bash tools/real-programs-test.sh target/valvalia` is offline and needs no Rust.
 `bash tools/real-programs-rust.sh` reconstructs and hash-checks the original
 upstream files, then reruns both Rust profiles. The optional witness gate calls it.
-`bash tools/real-programs-test.sh target/velvalia --full-interpreter` additionally
+`bash tools/real-programs-test.sh target/valvalia --full-interpreter` additionally
 reruns the complete interpreted corpus. Every wrapper removes its fresh state.
 
 The library regression separately checks ownership/destructor order, terminal
@@ -133,7 +133,7 @@ a port cost even when the checked operation publishes it.
 
 The first route and its own-test oracle completed before this cohort began.
 All three roots below were checked without source edits. None yet admits as a
-large velvalia program, and none has run its own suite under velvalia. Their
+large valvalia program, and none has run its own suite under valvalia. Their
 Rust baselines establish the upstream oracle; they do not establish a completed
 port or a native speed ratio.
 
@@ -210,7 +210,7 @@ dangling, cyclic, untracked or alias-only targets and gitlinks. Review also
 corrected Git owner-execute interpretation and UTF-8 entry/path handling.
 The native real-program gate runs the checked source census (19 self-tests,
 6 exact package-report controls and 21 refusals). Run it with
-`tools/real-programs/census.sh [--source-root REL] [--test-root REL] [--velvalia] PACKAGE_ROOT`.
+`tools/real-programs/census.sh [--source-root REL] [--test-root REL] [--valvalia] PACKAGE_ROOT`.
 The separate host-tool checks run 81 projection and 68 probe
 controls, including exact diagnostic bytes and non-ASCII roots. Sources must be
 quiescent during projection and census; neither is a hostile concurrent-namespace
@@ -222,8 +222,8 @@ following an unclassified descendant.
 `tools/real-programs/rerank.vva` repeats the accounting from the complete probe
 receipts and the reviewed site tables below. Run it once with identical `--before`
 and `--after` inputs to reproduce the baseline, then against each new producer.
-The wrapper builds the ordinary checked tool with `target/velvalia` (override
-with `VELVALIA_COMPILER`); input paths remain relative to the caller:
+The wrapper builds the ordinary checked tool with `target/valvalia` (override
+with `VALVALIA_COMPILER`); input paths remain relative to the caller:
 
 ```sh
 bash tools/real-programs/rerank.sh --baseline docs/real-programs-nom.json \
@@ -492,7 +492,7 @@ edges and cannot supply a semantic-check substitute. The agreed next slice is
 therefore the first conservative stage of item diagnostics after source refusal,
 with exact recovery ownership and dependency accounting.
 
-The initial implementation made `check` emit a non-authorizing `VELVALIA_ITEMS`
+The initial implementation made `check` emit a non-authorizing `VALVALIA_ITEMS`
 report. Refused regions retain tombstones, and uncertain names, imports, macros
 and coherence inputs poison affected lookups. Eligible nongeneric free functions
 and their complete direct-call closures are reparsed from the exact loaded source
@@ -576,7 +576,7 @@ passes eight native/interpreter source-and-IR value routes and 60 execution or
 publication refusals, and runs Rust opt0/opt3 controls covering eight value
 observations and 56 context/boundary verdicts. Twelve accepted Rust context
 executions and four unsafe-shadowing value observations exercise intentional
-velvalia boundaries; these are not claims of identical admission decisions. Regressions include mutable/qualified headers,
+valvalia boundaries; these are not claims of identical admission decisions. Regressions include mutable/qualified headers,
 intermediate and normalized-`self` imports, transitive import poison, structural
 library inputs and exact dependency causes. Standalone bootstrap passes in
 186.965 s and reproduces native SHA-256
@@ -999,7 +999,7 @@ stderr changes only its statistics line, with decoded differences limited to
 timings and peak RSS. These are refusal-frontier measurements, not a performance
 or whole-program admission claim. Raw commands, source inventories, generated
 source provenance and independent comparisons are retained outside the repository
-in the private evidence store under `velvalia-web-atoms-pro/`:
+in the private evidence store under `valvalia-web-atoms-pro/`:
 `census-investigation/generation-provenance.json` and
 `final/census-report.md` identify the exact preparation and final runs.
 
@@ -1083,7 +1083,7 @@ original capability refusal and uncertainty for opaque or malformed producers.
 
 Commands, exact input inventories, raw streams and the independent comparison
 are retained in the private evidence store under
-`velvalia-qualified-recovery-pro/`:
+`valvalia-qualified-recovery-pro/`:
 `final/comparison/report.md` summarizes the census and `report.md` records
 verification and the bounded next work. Lead owns the full integration gate.
 
@@ -1094,7 +1094,7 @@ The receiver fixture retains Sōzu's `Ready` tuple declaration and
 `is_empty` method, a named-field buffer capacity reduction, two applications
 of a source trait, a second trait with the same short name, and the buffer
 destructor. Checked item records advance from one to seven in each debug mode.
-The corresponding valid source evaluates to 42 on both velvalia engines and at Rust opt0 and
+The corresponding valid source evaluates to 42 on both valvalia engines and at Rust opt0 and
 opt3. An unresolved import and an ambient-output refusal keep the reduced root
 in item-reporting mode.
 
@@ -1122,7 +1122,7 @@ The full Sōzu and nom roots keep their existing checked sets while unrelated
 opaque implementation producers remain in their source closures.
 
 The independent fixture checks one borrowed scalar method across a refused
-sibling. Its valid twin agrees on 42 across both velvalia engines and Rust.
+sibling. Its valid twin agrees on 42 across both valvalia engines and Rust.
 The semantic-only control enters the report through ordinary checking,
 retains the unresolved-name diagnostic, and still checks the sibling method.
 A repeated member name or refused member header blocks the affected owner.
@@ -1146,7 +1146,7 @@ The nom 8.0.0 reduction retains the authored `ToUsize` declaration and the
 `u8`, `u16` and `usize` implementations, with a re-export alias and a
 refused `u32` member. In both modes, it advances from zero checked methods to
 three at the original lines 1240, 1247 and 1254. The valid twin evaluates to 42
-on both velvalia engines and in Rust at opt0 and opt3. The full pinned Sōzu and
+on both valvalia engines and in Rust at opt0 and opt3. The full pinned Sōzu and
 nom roots at that revision still have opaque declaration producers and keep
 eight, nine and eight checked items respectively.
 
@@ -1313,7 +1313,7 @@ nom sites and 17 DOM sites. The primary frontier is nom **149→17** and DOM
 explicit type-outlives where refusals and one removed named-lifetime predicate.
 Sōzu remains at **448 classified sites and 34 prior-unclassified rows**.
 No large root or real nom module tree has been admitted, and no nom own test
-has run under velvalia.
+has run under valvalia.
 
 | Stage | nom primary sites | DOM primary sites | Original target diagnostics absent | Semantic scope established |
 | --- | ---: | ---: | ---: | --- |
@@ -1463,7 +1463,7 @@ unchanged `bool` functions also exposes their partial `(_, u32)` annotation
 boundary, even with explicit producer arguments. Completing that annotation in
 a separate control makes the baseline execute. These are remaining boundaries,
 not admissions credited to this change. No whole nom root or upstream test suite
-is claimed to execute under velvalia.
+is claimed to execute under valvalia.
 
 #### nom: generic code
 
@@ -1617,7 +1617,7 @@ ERROR, HUP and ALL in command/src/ready.rs. The original build script generates
 command/src/proto/command.rs: isolated Rust output is 1,678 lines/68,847 bytes,
 SHA-256 145d713a68f1ffb6b05de24ddfcae546a0e67a003fad306648022ba4c8accfdc.
 That file is absent from the pristine original and is counted separately,
-not silently supplied to the unmodified velvalia check.
+not silently supplied to the unmodified valvalia check.
 
 ### Port cost and command adoption
 
@@ -1692,7 +1692,7 @@ All build scripts and broad tests use fresh user/mount/PID/network/IPC/UTS
 namespaces with loopback, no host home/credentials, read-only toolchains,
 registry, system and protoc, private writable source overlays/targets/tmp,
 dropped capabilities and no-new-privileges. This contains Rust oracle tooling;
-it does not establish a velvalia package authority guarantee.
+it does not establish a valvalia package authority guarantee.
 
 These are one-shot shared-host measurements. One-minute load before/after
 build then test is nom0 7.35→7.15 / 7.15→6.69; nom3 6.69→7.34 / 7.34→6.46;
@@ -1700,7 +1700,7 @@ DOM0 3.69→3.69 / 3.69→3.63; DOM3 3.63→3.62 / 3.62→3.81;
 Sōzu0 4.10→7.25 / 6.39→3.64; Sōzu3 4.30→6.53 / 8.22→6.39.
 Test-driver time includes Cargo verification, additional compilation and rustdoc
 compilation. GNU time reports the maximum RSS of an individual measured process,
-not the simultaneous aggregate. No large velvalia execution exists yet
+not the simultaneous aggregate. No large valvalia execution exists yet
 against which to calculate a ratio.
 
 Disposable Rust build outputs (about 4.4 GiB Sōzu, 677 MiB nom and 1.2 GiB DOM)
@@ -1720,7 +1720,7 @@ belong to the sealed runtime contract; ordinary code cannot add an unchecked
 intrinsic or a same-address-space FFI call. When an implementation must remain
 foreign, place it behind the existing explicit ForeignCommand/process boundary
 and validate its returned data. This preserves a port route without treating the
-foreign implementation as checked velvalia.
+foreign implementation as checked valvalia.
 
 **Raw pointers.** Replace address arithmetic with bounds-checked slices and
 temporary shared or exclusive views. Represent persistent graphs with owned
@@ -1803,7 +1803,7 @@ runs the 21 independent inventory controls, 80 checked CLI controls, six pure
 contract tests on each execution engine,
 and 24 native read/issue/substitution controls including catalog isolation.
 This is source authentication; none of these large crates thereby becomes an
-admitted velvalia program.
+admitted valvalia program.
 
 The final source-store native phase passed in 1.20 s with peak process RSS
 65,388 KiB. The subsequent private-catalog migration, three envelope reissues
@@ -2002,7 +2002,7 @@ every branch and nested block while retaining uncertainty for opaque producers,
 malformed delimiters and unproved attributes. No footprint code changes here.
 
 Commands, exact input inventories, raw reports and comparison results are in the private
-evidence store under `velvalia-fragment-integrity-pro/`.
+evidence store under `valvalia-fragment-integrity-pro/`.
 The report records final verification and the commit;
 `final/comparison/summary.json` and `differences.json` retain the complete paired
 accounting. Lead owns the full integration gate.
@@ -2071,7 +2071,7 @@ coherence footprint while retaining static refusals.
 
 Raw input inventories, exact commands, paired outputs, full changed rows and
 verification logs are in the private
-evidence store under `velvalia-match-footprint-pro/`.
+evidence store under `valvalia-match-footprint-pro/`.
 Lead owns tools/check.sh at integration; this slice does not run that full gate.
 
 #### Literal string table declaration footprints
@@ -2142,7 +2142,7 @@ compiler-in-interpreter replay and the Rust matrix are witness-only.
 
 Raw inputs, full paired outputs, independent census audit, exact first-cause
 transitions and focused verification results are retained in the private
-evidence store under `velvalia-literal-statics-pro/`.
+evidence store under `valvalia-literal-statics-pro/`.
 Real immutable static storage is a separate candidate for the 2026-12-01 language
 council; this slice does not start that implementation.
 
@@ -2227,7 +2227,7 @@ independent blockers. No unchecked SIMD support follows from this result.
 
 Raw source inventories, all paired outputs, exact changed rows and source ranges,
 independent raw-output audit and verification logs are retained in the private
-evidence store under `velvalia-unsafe-block-pro/`.
+evidence store under `valvalia-unsafe-block-pro/`.
 
 #### DOM blocker inventory and first default-body admissions
 
@@ -2602,7 +2602,7 @@ its local IDs; unrelated anchors cannot.
 
 The refreshed baseline and complete raw captures, inputs, commands, mappings and
 verifiers are retained in the private crew report
-`reports/velvalia-census-identity/census/accepted-after`. Its input/source copies
+`reports/valvalia-census-identity/census/accepted-after`. Its input/source copies
 and compiler are hash-verified before making the baseline read-only. Six verifier
 mutants reject reordered rows, changed non-ID bytes, collisions, changed ordinary
 diagnostics, a wrong report envelope and an unmapped catalog field.
@@ -2677,7 +2677,7 @@ agrees with Rust, while storing `HashSet<(&str, &Key)>` retains its exact E_BORR
 
 All **5,471 tombstones** remain. Adding generated blocks shifts only `block`
 and `owner.block` in **1,040** of them; every other tombstone field is exact.
-The private `reports/velvalia-derive-hash/census` evidence retains fresh
+The private `reports/valvalia-derive-hash/census` evidence retains fresh
 before/after captures, raw row comparisons, explicit empty admission/diagnostic
 lists, all added rows and the complete tombstone comparison.
 
@@ -2706,8 +2706,8 @@ with **two pending**, in **343.845 seconds**. Lead owns the full integration gat
 
 ## Independent blocker-set measurement
 
-`check --blocker-sets` appends a non-authorizing `VELVALIA_BLOCKER_SETS`
-JSON envelope after a refused source check's ordinary `VELVALIA_ITEMS` report.
+`check --blocker-sets` appends a non-authorizing `VALVALIA_BLOCKER_SETS`
+JSON envelope after a refused source check's ordinary `VALVALIA_ITEMS` report.
 The ordinary analysis finishes first. Its statuses, first causes/reasons,
 dependencies, diagnostic streams and tombstones are unchanged. The flag is
 accepted only by source `check`; it grants no IR, execution, publication or edit
@@ -2735,9 +2735,9 @@ Regenerate the ten-report table and machine-readable sets in one command, with
 input root:
 
 ```sh
-node tools/blocker-sets.mjs target/velvalia \
-  "$EVIDENCE/velvalia-trait-contract/census/accepted-after" \
-  "$EVIDENCE/velvalia-blocker-sets/NEW_CAPTURE" \
+node tools/blocker-sets.mjs target/valvalia \
+  "$EVIDENCE/valvalia-trait-contract/census/accepted-after" \
+  "$EVIDENCE/valvalia-blocker-sets/NEW_CAPTURE" \
   --input-root "$INPUTS"
 ```
 
@@ -2747,7 +2747,7 @@ SHA-256 still has to match the historical baseline. Original command bytes and
 logical root identities remain fixed; input manifests record the physical
 working-directory mapping separately. Duplicate root names are refused.
 Authenticated backup trees survive in the private evidence store under
-`velvalia-derive-hash/census/accepted-after/input-files`.
+`valvalia-derive-hash/census/accepted-after/input-files`.
 The recovery proof is beside the report in input-recovery.json.
 
 For a later language slice, append `--current` to the same command. It still
@@ -2848,7 +2848,7 @@ manifest before execution. The actual cwd map is explicit; the saved frozen
 commands retain the original paths. The unchanged DOM benchmark-only test-pages
 symlink has a removed external referent, is not consumed by the selected library
 root, and makes no benchmark-byte claim. The ordinary root test-pages files
-remain hashed regular inputs. Private reports/velvalia-std-values/census holds
+remain hashed regular inputs. Private reports/valvalia-std-values/census holds
 the complete streams, raw object comparisons, source snapshots, execution map,
 compiler/source/library identities and reproduction scripts.
 
@@ -2858,7 +2858,7 @@ ordinary IR values, 12 located traps, 54 exact refusal observations and four
 empty-authority closures. The required suite takes **125.954 seconds**, within
 its 300-second watchdog. Four Rust opt0/opt3 suites agree on 72 ordinary values,
 12 traps, eight shared borrow refusals, four ordinary namespace-collision
-refusals and 96 explicitly classified Rust-accepted velvalia boundaries.
+refusals and 96 explicitly classified Rust-accepted valvalia boundaries.
 The complete optional matrix takes **131.337 seconds**. Default embedded-library
 execution also passes the ErrorKind/Simple/Custom padding control on both engines.
 Optional Rust comparisons remain in witness/check.sh.
@@ -2974,7 +2974,7 @@ The blocker observer passes 22 raw ordinary/flag-off/flag-on controls with the v
 
 4. **Prove a narrow coherence footprint before reducing poison.** `dom-off::./providers/html5ever-0.39.0/src/util/str.vva@20:12` (`lower_ascii_letter`) is a character match returning `Option<char>`, with a sole observed coherence refusal carrying `std::cell::Ref` provenance. Inspect the exact selected operations and retained producer before changing that boundary.
 
-Accepted evidence: `velvalia-partial-nominal/census/accepted-after/acceptance.json` in the private evidence store. It authenticates identical before/after source, input, provider and library manifests; raw flag-off/on parity; preserved ordinary records; and exact row-level cause movement. The early `trial-1` capture failed its source-stability guard and is excluded from acceptance.
+Accepted evidence: `valvalia-partial-nominal/census/accepted-after/acceptance.json` in the private evidence store. It authenticates identical before/after source, input, provider and library manifests; raw flag-off/on parity; preserved ordinary records; and exact row-level cause movement. The early `trial-1` capture failed its source-stability guard and is excluded from acceptance.
 
 ## Compiler-owned derives in refused roots
 
@@ -3116,7 +3116,7 @@ declaration incidence falls from 3,437 to 555; 594 competing-trait and 214 expli
 nominal-argument observations expose more precise remaining boundaries. All
 7,220 remaining blocked observations are open, so their counts are not promised
 admissions. Exact anchors, changed incidences, final verification and ranked
-follow-ups are recorded in the slice report, `velvalia-container-closure/report.md` in the
+follow-ups are recorded in the slice report, `valvalia-container-closure/report.md` in the
 private evidence store.
 
 ### Text receiver closure
@@ -3211,7 +3211,7 @@ under its existing opaque `*` refusal.
 
 A missing-module control for each helper checks the same body with and
 without a competing inherent implementation. Both implementations are
-accepted by ordinary velvalia and change the result on both engines. With
+accepted by ordinary valvalia and change the result on both engines. With
 the module missing, item checking preserves the receiver boundary and whole
 source execution and artifact publication refuse. Certifying either call in
 an open root requires exact evidence that excludes such a competing provider.

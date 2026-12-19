@@ -10,7 +10,7 @@ WorkingDirectory=/
 Environment=DESK_STATE=/home/coder/.local/state/desk
 Environment=DESK_BOARD=/home/coder/.local/state/cxloop
 Environment=DESK_HANDOFF=/home/coder/.claude/projects/-home-coder-workspace/memory
-ExecStart=/home/coder/.local/libexec/velvalia/desk-service
+ExecStart=/home/coder/.local/libexec/valvalia/desk-service
 StandardInput=null
 StandardOutput=journal
 StandardError=inherit

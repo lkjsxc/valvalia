@@ -126,7 +126,7 @@ def observe(process, console, masked):
 
 
 def main():
-    compiler = str(Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/velvalia").resolve())
+    compiler = str(Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/valvalia").resolve())
     # A short path keeps the socket within sockaddr_un on Linux.
     with tempfile.TemporaryDirectory(prefix="vva-uefi-") as temporary:
         work = Path(temporary)

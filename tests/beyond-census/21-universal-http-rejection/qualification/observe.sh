@@ -33,7 +33,7 @@ printf '93,400,400,505\n' > expected
 cmp native.out expected
 cmp interpreter.out expected
 # A Python exception in this GDB command produces a nonzero batch exit.
-export VELVALIA_FIELD_OBSERVER="$qual/observe-fields.py"
-gdb -q -nx -batch -ex 'python import os, runpy; runpy.run_path(os.environ["VELVALIA_FIELD_OBSERVER"])' ./mixed
+export VALVALIA_FIELD_OBSERVER="$qual/observe-fields.py"
+gdb -q -nx -batch -ex 'python import os, runpy; runpy.run_path(os.environ["VALVALIA_FIELD_OBSERVER"])' ./mixed
 sha256sum mixed.vvair mixed
 cat native.out

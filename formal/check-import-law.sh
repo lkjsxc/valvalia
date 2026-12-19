@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-compiler=${VELVALIA_COMPILER:-target/velvalia}
+compiler=${VALVALIA_COMPILER:-target/valvalia}
 lean=$(command -v "${LEAN:-lean}")
 env_tool=$(command -v env)
 fixtures=$PWD/formal/examples/import-law
@@ -54,14 +54,14 @@ fixture() {
         cmp "$case_dir/stdout" "$case_dir/expected"
         cp "$case_dir/image" "$case_dir/previous"
         build > "$case_dir/$variant.reused" 2>&1 || { cat "$case_dir/$variant.reused"; exit 1; }
-        grep -F 'VELVALIA_UNITS checked=0 reused=2 emitted=0 total=2' "$case_dir/$variant.reused"
+        grep -F 'VALVALIA_UNITS checked=0 reused=2 emitted=0 total=2' "$case_dir/$variant.reused"
         cmp "$case_dir/image" "$case_dir/previous"
         printf 'ok %s %s: checked and reused units publish identical images\n' "$case_name" "$variant"
     done
     cp "$fixtures/$case_name/$4.vva" "$case_dir/src/$provider.vva"
     refuse "$4.checked" 'E_UNIT_LAW scalar return proposition refused'
     refuse "$4.reused" 'E_UNIT_LAW scalar return proposition refused'
-    grep -F "VELVALIA_UNIT_DETAIL name=$provider disposition=reused" "$case_dir/$4.reused" >/dev/null
+    grep -F "VALVALIA_UNIT_DETAIL name=$provider disposition=reused" "$case_dir/$4.reused" >/dev/null
 }
 
 fixture pick sel rewrite wrong 'smoke 21 first 20'
@@ -70,19 +70,19 @@ fixture audit device good split '50 50 0'
 # The provider has no dependencies. Reconstruct its store key from the selected
 # input identity to move a genuine good record into the wrong provider's slot.
 provider_record() {
-    input=$(sed -n 's/^VELVALIA_UNIT_DETAIL name=sel .* input=\([a-f0-9]*\) .*$/\1/p' "$case_dir/$1.checked")
+    input=$(sed -n 's/^VALVALIA_UNIT_DETAIL name=sel .* input=\([a-f0-9]*\) .*$/\1/p' "$case_dir/$1.checked")
     [ "${#input}" = 64 ]
     digest=$(
         {
-            printf 'velvalia-unit-input-1\000'
-            for value in linux-x86_64-velvalia-layout-1 sel "$input"; do
+            printf 'valvalia-unit-input-1\000'
+            for value in linux-x86_64-valvalia-layout-1 sel "$input"; do
                 printf '%b' "\\$(printf '%03o' "${#value}")\000\000\000\000\000\000\000"
                 printf '%s' "$value"
             done
             printf '\000\000\000\000\000\000\000\000'
         } | sha256sum | cut -d ' ' -f 1
     )
-    find "$case_dir/store" -maxdepth 1 -name "velvalia-unit-law-body-1-*-$digest"
+    find "$case_dir/store" -maxdepth 1 -name "valvalia-unit-law-body-1-*-$digest"
 }
 
 case_dir=$tmp/pick

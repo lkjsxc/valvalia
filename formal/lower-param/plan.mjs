@@ -20,7 +20,7 @@ function words(line) { return line.match(/"(?:[^"\\]|\\.)*"|\S+/g) ?? []; }
 function functions(text) {
   check(typeof text === 'string', 'IR input must be text');
   const lines = text.trimEnd().split(/\r?\n/);
-  check(lines[0] === 'velvalia-ir 1', 'expected canonical velvalia IR');
+  check(lines[0] === 'valvalia-ir 1', 'expected canonical valvalia IR');
   const blocks = [];
   let active = null;
   for (const line of lines.slice(1)) {

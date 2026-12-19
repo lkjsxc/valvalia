@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 trial_root=$PWD
-compiler=target/velvalia
+compiler=target/valvalia
 revision=26bf2c3c021dd79810a81fa1d9054d59f3768b06
 results=target/compiler-native-inline.tsv
 hash_source=bench/hash.vva
@@ -42,11 +42,11 @@ printf '%s\n' "$BASHPID" > "$run/owner-pid"
 trap 'rm -rf -- "$run"' EXIT
 trap 'exit 130' HUP INT TERM
 mkdir -p "$run/source" "$run/source/target" "$run/source/bench" "$run/source/tools" "$run/source/tests/fixtures/world"
-git archive "$revision" src library seed/velvalia.gz tools/optimizer-test.sh tools/generators tests/conformance/ir tests/fixtures/world/self_spawn.vva | tar -x -C "$run/source"
+git archive "$revision" src library seed/valvalia.gz tools/optimizer-test.sh tools/generators tests/conformance/ir tests/fixtures/world/self_spawn.vva | tar -x -C "$run/source"
 cp "$hash_source" "$run/source/bench/hash.vva"
 oracle_script="$run/source/tools/optimizer-test.sh"
 oracle_fixture="$run/source/tests/fixtures/world/self_spawn.vva"
-gzip -dc "$run/source/seed/velvalia.gz" > "$run/expected"
+gzip -dc "$run/source/seed/valvalia.gz" > "$run/expected"
 {
     printf 'revision=%s\nsource_tree=%s\nlibrary_tree=%s\n' "$revision" "$(git rev-parse "$revision:src")" "$(git rev-parse "$revision:library")"
     printf 'emitter_sha256=%s\nexpected_output_sha256=%s\nexpected_output_bytes=%s\n' "$(sha256sum "$compiler" | cut -d ' ' -f 1)" "$(sha256sum "$run/expected" | cut -d ' ' -f 1)" "$(stat -c %s "$run/expected")"

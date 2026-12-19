@@ -23,9 +23,9 @@ pub fn main(mut world: World) {
     ];
     for address in invalid { errno(world.connector(&address, 1u16), 22); }
     assert!(world.connector("255.255.255.255", 65535u16).is_ok());
-    errno(world.__velvalia_connector(&[2u8, 0u8]), 22);
+    errno(world.__valvalia_connector(&[2u8, 0u8]), 22);
     let mut address = [0u8; 16];
-    errno(world.__velvalia_connector(&address), 22);
+    errno(world.__valvalia_connector(&address), 22);
     let mut listener = world.listen("127.0.0.1", 0u16).unwrap();
     let port = listener.port().unwrap();
     address[0] = 2;
@@ -34,9 +34,9 @@ pub fn main(mut world: World) {
     address[4] = 127;
     address[7] = 1;
     address[15] = 1;
-    errno(world.__velvalia_connector(&address), 22);
+    errno(world.__valvalia_connector(&address), 22);
     address[15] = 0;
-    let mut endpoint = world.__velvalia_connector(&address).unwrap();
+    let mut endpoint = world.__valvalia_connector(&address).unwrap();
     // The authority snapshots the endpoint; later buffer mutation cannot retarget it.
     address[4] = 1;
     let mut stream = endpoint.connect().unwrap();

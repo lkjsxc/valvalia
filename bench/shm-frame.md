@@ -5,7 +5,7 @@ The existing owned-file interface can prepare a 1920 × 1080 XRGB8888 frame with
 ## Reproduce
 
 ```sh
-target/velvalia build tools/shm-frame-bench.vva -o target/shm-frame-bench
+target/valvalia build tools/shm-frame-bench.vva -o target/shm-frame-bench
 target/shm-frame-bench
 ```
 

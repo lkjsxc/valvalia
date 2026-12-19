@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 77
 # Two disjoint sets of call-crossing spills can reuse their frame homes.
 type "()" unit

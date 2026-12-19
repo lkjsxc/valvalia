@@ -4,10 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 stack=$root/target/stack
-compiler=$stack/target/velvalia
+compiler=$stack/target/valvalia
 out=$root/target/ir-step/vector-replay
 lean=${LEAN:-lean}
-export VELVALIA_GATE_JOBS=4
+export VALVALIA_GATE_JOBS=4
 export LEAN_PATH=$out/lean
 mkdir -p "$LEAN_PATH"
 test "$(git -C "$stack" rev-parse HEAD)" = be4fe391788a97a34fdd28a30cd2a9dd65ee89e2
@@ -36,8 +36,8 @@ d32af0bda9da59782f20a18f5a1d910cca0892f3d1b536475360bee2532965f5  native-remap
 HASH
 )
 sed 's/if bytes <= old_size {/if bytes <= old_size * 2 {/' "$runtime" > "$out/p7-runtime.vva"
-if [[ -n ${VELVALIA_P7_RUNTIME:-} ]]; then
-    cmp "$out/p7-runtime.vva" "$VELVALIA_P7_RUNTIME"
+if [[ -n ${VALVALIA_P7_RUNTIME:-} ]]; then
+    cmp "$out/p7-runtime.vva" "$VALVALIA_P7_RUNTIME"
     echo 'P7 historical mutant: byte-identical'
 fi
 sed '/^pub fn reallocate(pointer: u64, bytes: u64) -> u64 {/a\    if pointer != 0 { return raw_fail(); }' "$runtime" > "$out/refuse-runtime.vva"

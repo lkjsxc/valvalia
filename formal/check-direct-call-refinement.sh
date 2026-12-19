@@ -11,7 +11,7 @@ esac
 [ "$("$LEAN" --short-version)" = 4.19.0 ] || { echo 'expected Lean 4.19.0' >&2; exit 1; }
 "$LEAN" --version
 here=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
-out=$(mktemp -d /tmp/velvalia-direct.XXXXXXXX)
+out=$(mktemp -d /tmp/valvalia-direct.XXXXXXXX)
 trap 'rm -rf "$out"' EXIT
 trap 'exit 1' HUP INT TERM
 cd "$out"
@@ -26,30 +26,30 @@ cp "$here/../tests/semantics/ir/$packet_file" packet.vvair
 cp "$here/fixtures/packet-twin.vvair" .
 cp "$here/fixtures/array-first.vvair" "$here/fixtures/array-second.vvair" "$here/fixtures/array-empty.vvair" .
 cp "$here/fixtures/array-first-if.vvair" .
-gzip -dc "$here/../seed/velvalia.gz" >velvalia
-chmod 700 velvalia
+gzip -dc "$here/../seed/valvalia.gz" >valvalia
+chmod 700 valvalia
 sha256sum -c <<'PIN'
-4d83237f3b1ebfe6ee6e8814d427609607aa90c3d4c8d1f1fcba2e9b60abcdd1  velvalia
-f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838  direct.vvair
-eb11257a760047b1e1412d217c4c05b3b33029ee1af3e575b63ac03f6f90b417  direct-inferred.vvair
-91ab2a337d84cfc979f42e3c7e83ff2aaef88c15d3d6c9ad2f320b246246ad83  direct-inferred-if.vvair
-9fc642fcbb4a543f8ac2bf32df1e391390113c49116c369cb51b12486e1b7b98  spare-if.vvair
-a955ea726b8ca0d21098c1ebc482e9ebfc459611fce912e99ede44dbc264fa72  spare-off.vvair
-6298a4552116def98ce41af20f1b29bc6ac5c2e602b62cde6a701ff08adf2da0  spare-off-empty.vvair
-0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15  field-drop.vvair
-a44c131efde7b4aba2c7e67d67f2a35fd23d05c032e00e7f51428bb2886a9d30  optional-ceilings.vvair
-c93b9a40243387838c8797d50f8a098365181bbd63aee61e79c97737a3b02971  two-level.vvair
-f50e5939e831e0c5cf8f0c0c0b3d6f88d53070eb17c17c132f9cc5ff6e11acd9  grid-same.vvair
-22a77355d12bc74f98f26bf0651f4b16475e77368b98f66a55e9c1d0ce8c0a0e  grid-mixed.vvair
-618ab4103f731afccb225c836a7d714245b0aab6f9b22274245c719eee562605  packet.vvair
-9de4c218d2c13d318317bc16890b85a29a244d8aece500d14ae0c9eb130fb058  packet-twin.vvair
-5a3b44d31bfd897f8a9eb918b8ffce7946094e668eaec92df3c164b7d2ee215d  array-first.vvair
-b4de5245987cecf1025864dd4be635c01cc171351854dd9892e9a5731944668d  array-second.vvair
-33ef85a9927178b7bc81b9345b83eba8b169ee01e7381e13eaeb02da15adc186  array-empty.vvair
-de5ad557e3cf87974494d36595b4b535ec0bd90f53181665447bb921bd665af0  array-first-if.vvair
+d95ec0943e7d0940a9d4b457be058c6fce2535ff1576f89fb905864184100051  valvalia
+205ad4adf58f5059033374a9f348be57182c3fa8cebc7bfcc081266dafc97e16  direct.vvair
+9d453c1842fd52e8f3a47e33e066901a7beb13ea0fbbb1c34065a5610aaa61d5  direct-inferred.vvair
+992df5f970b5db524370310f125f40c13e2c01f920fe83af9a03c5be34e146eb  direct-inferred-if.vvair
+16a3a0058634d439581cddbac34ff8135c1413d28e82c3ba04db315fe9005c4a  spare-if.vvair
+6cc787437eeeda961187b19ed9b140f6a09051dff091e53648618c27a1d68a1d  spare-off.vvair
+000290d1968a11e8ad81651f6a7c8035b8e0b0e7e8a4cd1562f57ea08dbd4478  spare-off-empty.vvair
+ed0487ea54bf69d195cb5488962a1bd3c4e6480888a7627c43376acbba94c599  field-drop.vvair
+f9a01d972c64a720f69dc889bd89e344e9eb3ee1ff64eea359e2ccafe17d3cdb  optional-ceilings.vvair
+7de80f9095db0e52b6753f5ebbfc98323f2b659d40e3d620e44c0a4e6eea6b02  two-level.vvair
+239d6c0ceb81c93b8791ee27095641cc099c14b19ed1a35463b05a93d27a8382  grid-same.vvair
+a57079480f5fbbcf25e88c3c426e6ebc9ab3833d066f75a4148039e81cb772f7  grid-mixed.vvair
+33f9a3f845dcf69f0b46a8764ae25a9387562fa7e083a37f3edf10aa101b597e  packet.vvair
+5c82ede441094b26ece16e6873542421d276a32c33ad13645d2fb3a634ae5ec8  packet-twin.vvair
+26e7c0707278cc9fdce365b323bb6911e40bd76b221122cae8a545047642b666  array-first.vvair
+4c6f28d9b5ebb5f96308ce3d1717adb0ac42a617d70890ee10dc25a44eeae020  array-second.vvair
+cfeb1b3fa92e9f41ebc4bc36f49f97c696181d2f63a6e97a1b07bfb532e684de  array-empty.vvair
+bf439667871e9c2e41efc0ad9ee43edf68591b8630bcb6b5f240251bd496ce78  array-first-if.vvair
 PIN
 direct_roundtrip() {
-    ./velvalia ir "$1.vvair" --no-store -o "$2.vvair"
+    ./valvalia ir "$1.vvair" --no-store -o "$2.vvair"
     sed -e 's/ file_close$/ "file_close"/' -e 's/^@\([0-9]*\) /@\1:1 /' "$1.vvair" >canonical
     cmp canonical "$2.vvair"
 }
@@ -61,14 +61,14 @@ for name in spare-if spare-off spare-off-empty; do
 done
 for name in field-drop two-level grid-same grid-mixed \
     array-first array-second array-empty array-first-if; do
-    ./velvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
+    ./valvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
     cmp "$name.vvair" "$name-roundtrip.vvair"
 done
 # The measured packet inputs have comments and no source record. Re-emission
 # fills in the filename and physical line numbers. Keep the originals pinned.
 packet_roundtrip() {
     name=$1
-    ./velvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
+    ./valvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
     awk -v file="$name.vvair" '
         NR == 2 { print "source \"" file "\""; next }
         /^@1:1 / { sub(/^@1:1 /, "@" NR ":1 ") }
@@ -78,22 +78,22 @@ packet_roundtrip() {
 }
 packet_roundtrip packet
 packet_roundtrip packet-twin
-./velvalia ir optional-ceilings.vvair --no-store -o optional-roundtrip.vvair
+./valvalia ir optional-ceilings.vvair --no-store -o optional-roundtrip.vvair
 sed 's/"file_read" file_close file_read$/"file_close" "file_read"/' optional-ceilings.vvair >sorted
 cmp sorted optional-roundtrip.vvair
 sha256sum -c <<'PIN'
-f23863ce4b650bad3fc5410c90ccd662bcbce64a8f8c9da267eb4714889ea7a9  reemitted.vvair
-abcf60f44cdb274585923a5e5af9d73b173d02038e3162e287b257601c279b03  inferred-roundtrip.vvair
-d25b3c904ce224b7b3695e801d9ddc146fca0763598b38d6e984fa2e03d39942  inferred-if-roundtrip.vvair
-dcda79b7f5fa14a465a09051cccac6c4068249e4f895da05b81c0041dc186f79  spare-if-roundtrip.vvair
-2f209b8037837724f017ec37ef1f461378f02eff0858ddc45242600fcc8288fe  spare-off-roundtrip.vvair
-6c485c4a2288b0a2695424633c07a4d1d3f4285587f09bd8816bba1d9b095928  spare-off-empty-roundtrip.vvair
+5c53a1e89421c51202fcd6e1c86ee6d29bbccd85d346d042ee9fe7ba8d8724c7  reemitted.vvair
+e14edf8f1c25d37edae4877ef11a47cad4b281f2075a5442b066493b0e04441f  inferred-roundtrip.vvair
+563dfc9632327c7bd7fb0c83ceabacbaea0342a588909c8e7e5450da7aece1de  inferred-if-roundtrip.vvair
+68bbe1ee767957f6294830ab6fbdf2b154e32f030b9a40cd5ea5bbdbdfd2acf3  spare-if-roundtrip.vvair
+9df6ff98040b8667776c2cea84191daebc14d236951f09b78c3521fe3d94a1dd  spare-off-roundtrip.vvair
+19bfb7407d27de34671e7abd024dc0032687ffbfcdab3878b8b00ceb13991c9d  spare-off-empty-roundtrip.vvair
 PIN
 
 # The only changes are the local types of the caller and callee parameters.
 # Keep the scalar comparison outside Pinned.checkedText's accepted inputs.
 sed 's/^local "owned" 7 let$/local "owned" 6 let/' direct.vvair >scalar-drop.vvair
-./velvalia ir scalar-drop.vvair --no-store -o scalar-roundtrip.vvair
+./valvalia ir scalar-drop.vvair --no-store -o scalar-roundtrip.vvair
 sed 's/^local "owned" 7 let$/local "owned" 6 let/' reemitted.vvair >scalar-canonical
 cmp scalar-canonical scalar-roundtrip.vvair
 
@@ -101,7 +101,7 @@ cmp scalar-canonical scalar-roundtrip.vvair
 # Check, hash and quote the same private copy. The final LF is significant.
 # Keep the direct principal across re-emission. Lean holds the expected pins.
 quote_artifact() {
-    ./velvalia check "$2" --no-store
+    ./valvalia check "$2" --no-store
     digest=$(sha256sum "$2")
     printf 'def %sScope : UnitKey := ⟨"fixture/%s", "sha256:%s"⟩\n' "$1" "$3" "${digest%% *}"
     printf 'def %sText : String := "' "$1"
@@ -441,7 +441,7 @@ cmp optional.original optional-ceilings.vvair
 refusal() {
     file=$1-$2.vvair
     status=0
-    ./velvalia check "$file" --no-store >actual 2>&1 || status=$?
+    ./valvalia check "$file" --no-store >actual 2>&1 || status=$?
     printf '%s:%s:%s: %s\n' "$file" "$3" "${5:-1}" "$4" >expected
     if [ "$status" -ne 1 ] || ! cmp expected actual; then
         echo "unexpected checker result for $file (exit $status)" >&2
@@ -457,14 +457,14 @@ for specimen in direct field-drop; do
     # Source records and bounds are optional. At top level sources and
     # types can follow functions, and a file can have no functions at all.
     for label in no-source two-sources late-source twice-types late-types no-bound repeat-op no-bodies extra-body; do
-        ./velvalia check "$specimen-$label.vvair" --no-store
+        ./valvalia check "$specimen-$label.vvair" --no-store
     done
     for label in empty-bound changed-bound; do
         refusal "$specimen" "$label" 7 \
             "E_AUTHORITY function $fn exceeds declared authority: file_close; call path: $fn -> file_close" 3
     done
     refusal "$specimen" nonhost-bound 7 'E_AUTHORITY unknown authority operation str_len' 3
-    refusal "$specimen" no-header 1 'E_IR_TEXT expected velvalia-ir 1 header'
+    refusal "$specimen" no-header 1 'E_IR_TEXT expected valvalia-ir 1 header'
     refusal "$specimen" two-headers 2 'E_IR_TEXT expected type or function'
     refusal "$specimen" lost-quote 2 'E_IR_TEXT unterminated quoted string'
     refusal "$specimen" no-types 1 'E_IR primitive types are missing'
@@ -475,7 +475,7 @@ for specimen in direct field-drop; do
     refusal "$specimen" late-op "$((last + 1))" 'E_IR_TEXT expected type or function'
 done
 refusal direct joined 18 'E_IR_TEXT instruction needs @[file/]source-line[:column]'
-./velvalia check field-drop-wide-bound.vvair --no-store
+./valvalia check field-drop-wide-bound.vvair --no-store
 refusal direct wide-bound 17 \
     'E_AUTHORITY function app::close exceeds declared authority: file_read; call path: app::close -> provider::release (declared ceiling) -> file_read' 2
 echo 'reader framing: matched three files, 19 checker successes and 26 exact refusals'
@@ -491,8 +491,8 @@ swap_paths() {
         -e "s/^@12:$2 drop 0 field $3 field $4$/@12:$2 drop 0 field 0 field 0/" \
         "$1.vvair" >"$5.vvair"
     if cmp -s "$1.vvair" "$5.vvair"; then exit 1; fi
-    ./velvalia check "$5.vvair" --no-store
-    ./velvalia ir "$5.vvair" --no-store -o "$5-roundtrip.vvair"
+    ./valvalia check "$5.vvair" --no-store
+    ./valvalia ir "$5.vvair" --no-store -o "$5-roundtrip.vvair"
     cmp "$5.vvair" "$5-roundtrip.vvair"
 }
 swap_paths grid-same 2 0 1 grid-inner
@@ -535,7 +535,7 @@ sed -e 's/tag-test-place 1 0 0/tag-test-place 1 1 0/' \
 sed -e 's/tag-test-place 1 0 0/tag-test-place 1 1 0/' \
     -e 's/read 3 copy 0 variant 0 1/int 3 0/' twin-retag.vvair >twin-valid.vvair
 for specimen in boundary-valid retag-valid twin-valid; do
-    ./velvalia check "$specimen.vvair" --no-store
+    ./valvalia check "$specimen.vvair" --no-store
     packet_roundtrip "$specimen"
 done
 echo 'variant drops: matched two files, three checked alternatives and nine exact refusals'
@@ -555,8 +555,8 @@ refusal array whole-one 7 \
     'E_AUTHORITY function release exceeds declared authority: file_close; call path: release -> file_close' 3
 sed 's/^authority @0\/7:3$/authority @0\/7:3 "file_close"/' array-whole-one.vvair >array-charged.vvair
 for name in array-shrink array-grow array-last array-max-last array-charged; do
-    ./velvalia check "$name.vvair" --no-store
-    ./velvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
+    ./valvalia check "$name.vvair" --no-store
+    ./valvalia ir "$name.vvair" --no-store -o "$name-roundtrip.vvair"
     cmp "$name.vvair" "$name-roundtrip.vvair"
 done
 bad_array() {
@@ -590,8 +590,8 @@ awk '/^@12:1 drop-if 0 field 0$/ {print "@12:1 drop 0 field 0"} {print}' \
     array-first-if.vvair >conditional-repeat-if.vvair
 sed 's/^@12:1 drop-if 0 field 0$/@12:1 drop 0 field 0/' \
     conditional-repeat-if.vvair >conditional-repeat.vvair
-./velvalia check conditional-repeat-if.vvair --no-store
-./velvalia ir conditional-repeat-if.vvair --no-store -o repeat-roundtrip.vvair
+./valvalia check conditional-repeat-if.vvair --no-store
+./valvalia ir conditional-repeat-if.vvair --no-store -o repeat-roundtrip.vvair
 cmp conditional-repeat-if.vvair repeat-roundtrip.vvair
 refusal conditional repeat 12 'E_MOVE cannot drop slots[0]: slots[0] was moved or already dropped'
 echo 'drop modes: matched the one-opcode pair, one checked repeat and six exact refusals'
@@ -613,7 +613,7 @@ REPORT
 # With an empty caller ceiling the diagnostic distinguishes inference at
 # the provider from using its original declared ceiling. Check both modes.
 sed 's/^@8 drop 0$/@8 drop-if 0/' direct.vvair >direct-if.vvair
-./velvalia check direct-if.vvair --no-store
+./valvalia check direct-if.vvair --no-store
 direct_roundtrip direct-if declared-if-roundtrip
 for suffix in '' -if; do
     declared=direct$suffix
@@ -627,7 +627,7 @@ for suffix in '' -if; do
     cp authority-body expected
     printf 'checked-closure-sha256 %s\n' "$closure" >>expected
     for name in "$inferred" "inferred$suffix-roundtrip"; do
-        ./velvalia authority "$name.vvair" --no-store --entry app::close >actual 2>&1
+        ./valvalia authority "$name.vvair" --no-store --entry app::close >actual 2>&1
         cmp expected actual
     done
     for name in "$declared" "$inferred"; do
@@ -643,7 +643,7 @@ echo 'whole-local drops: matched both inferred files, four authority reports and
 # the drop-if, then only the operation in the caller's ceiling.
 for name in spare-if spare-off spare-off-empty; do
     cmp "$name.original" "$name.vvair"
-    ./velvalia check "$name-roundtrip.vvair" --no-store
+    ./valvalia check "$name-roundtrip.vvair" --no-store
 done
 sed '/^@8 drop-if 1$/d' spare-if.vvair | cmp - spare-off.vvair
 sed 's/^authority @0\/17:2 file_close$/authority @0\/17:2/' spare-off.vvair | cmp - spare-off-empty.vvair
@@ -686,7 +686,7 @@ for suffix in if off off-empty; do
         echo "checked-closure-sha256 $closure"
     } >expected
     for name in "$entry" "$entry-roundtrip"; do
-        ./velvalia authority "$name.vvair" --no-store --entry app::close >actual 2>&1
+        ./valvalia authority "$name.vvair" --no-store --entry app::close >actual 2>&1
         cmp expected actual
     done
 done

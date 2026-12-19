@@ -18,14 +18,14 @@ remain separate; they do not establish parameterized arithmetic refinement.
 From the worktree root, with the ordinary bootstrapped compiler and Lean 4.19.0:
 
 ```sh
-export VELVALIA_GATE_JOBS=4
+export VALVALIA_GATE_JOBS=4
 export LEAN=/absolute/path/to/lean-4.19.0-linux/bin/lean
 sh tools/bootstrap.sh
 bash formal/lower-param/check.sh
 bash formal/lower-refine/check.sh
 ```
 
-`VELVALIA_COMPILER` optionally selects a different compiler. The check rebuilds
+`VALVALIA_COMPILER` optionally selects a different compiler. The check rebuilds
 its Lean dependencies with warnings as errors, obtains fresh canonical IR and
 actual unoptimized ELFs, quotes the complete IR and selected callee bytes,
 checks the proposals by kernel reduction and audits wrapped dependency lists

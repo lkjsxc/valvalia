@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixtures=formal/examples/import-law/witness
 counter=formal/examples/import-law/transition
 mkdir -p target
@@ -49,7 +49,7 @@ counts() {
 }
 
 identity() {
-    value=$(sed -n "s/^VELVALIA_UNIT_DETAIL name=witness .* $1=\([0-9a-f]*\) .*/\1/p" "$log")
+    value=$(sed -n "s/^VALVALIA_UNIT_DETAIL name=witness .* $1=\([0-9a-f]*\) .*/\1/p" "$log")
     [ "${#value}" -eq 64 ] || fail "missing witness $1 identity"
     printf '%s\n' "$value"
 }
@@ -153,7 +153,7 @@ qualify_and_swap lawful "$tmp/order-store" "$tmp/cyclic-witness"
 oracle cyclic
 refuse cyclic-warm-swap "$tmp/order-store" "$triple_trap" "$tmp/last-lawful"
 counts 1 2 1
-grep -Fq 'VELVALIA_UNIT_DETAIL name=witness disposition=checked ' "$log" || fail 'wrong rechecked unit'
+grep -Fq 'VALVALIA_UNIT_DETAIL name=witness disposition=checked ' "$log" || fail 'wrong rechecked unit'
 [ "$(identity interface)" = "$lawful_interface" ]
 [ "$(identity projection)" = "$lawful_projection" ]
 [ "$(identity body)" != "$lawful_body" ]

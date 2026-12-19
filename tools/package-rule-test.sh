@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixtures="$PWD/tests/fixtures/package-rule/source"
 mkdir -p target
-work=${VELVALIA_PACKAGE_WORK:-$(mktemp -d "$PWD/target/package-rule-test.XXXXXX")}
+work=${VALVALIA_PACKAGE_WORK:-$(mktemp -d "$PWD/target/package-rule-test.XXXXXX")}
 mkdir -p "$work/src" "$work/logs" "$work/store" target/package-rule
 work=$(realpath "$work")
 umask 077
@@ -15,7 +15,7 @@ common=(units.vva --source-dir "$work/src" --library-dir library --store-key "$w
 grants=(--grant out)
 field() {
     awk -v name="name=$2" -v key="$3=" '
-      $1 == "VELVALIA_UNIT_DETAIL" && $2 == name {
+      $1 == "VALVALIA_UNIT_DETAIL" && $2 == name {
         for (i=3; i<=NF; ++i) if (index($i,key)==1) { print substr($i,length(key)+1); found++ }
       }
       END { if (found!=1) exit 1 }
@@ -30,9 +30,9 @@ build() {
     [[ $(cat "$work/logs/$phase-native.log") == "$expected" ]]
     "$compiler" run whole.vva --source-dir "$work/src" --library-dir library --engine interpreter > "$work/logs/$phase-interpreter.log" 2>&1
     [[ $(cat "$work/logs/$phase-interpreter.log") == "$expected" ]]
-    printf '%s ' "$phase"; grep '^VELVALIA_UNITS ' "$work/logs/$phase.log"
+    printf '%s ' "$phase"; grep '^VALVALIA_UNITS ' "$work/logs/$phase.log"
 }
-counts() { grep -Fqx "VELVALIA_UNITS checked=$2 reused=$3 emitted=$4 total=2" "$work/logs/$1.log"; }
+counts() { grep -Fqx "VALVALIA_UNITS checked=$2 reused=$3 emitted=$4 total=2" "$work/logs/$1.log"; }
 cold_equal() {
     local phase=$1 expected=$2
     cp "$work/image" "$work/warm-image"

@@ -223,7 +223,7 @@ int main(int argc, char **argv) {
     int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0); demand(listener >= 0, "listener socket");
     struct sockaddr_un address = {0}; address.sun_family = AF_UNIX; memcpy(address.sun_path, path, strlen(path) + 1); unlink(path);
     demand(bind(listener, (struct sockaddr *)&address, sizeof address) == 0 && listen(listener, 8) == 0, "bind/listen");
-    demand(setenv("VELVALIA_UNIX_TEST_SOCKET", path, 1) == 0 && setenv("VELVALIA_UNIX_TEST_ROOT", argv[1], 1) == 0, "set endpoint grants");
+    demand(setenv("VALVALIA_UNIX_TEST_SOCKET", path, 1) == 0 && setenv("VALVALIA_UNIX_TEST_ROOT", argv[1], 1) == 0, "set endpoint grants");
     child = fork(); demand(child >= 0, "fork consumer");
     if (!child) {
         setpgid(0, 0); struct rlimit limit = {64, 64}; if (setrlimit(RLIMIT_NOFILE, &limit) < 0) _exit(125);

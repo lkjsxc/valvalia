@@ -11,7 +11,7 @@ pub trait Deref {
     fn deref(&self) -> &Self::Target;
 }
 
-pub fn __velvalia_deref<T: ?Sized + Deref>(value: &T) -> &T::Target {
+pub fn __valvalia_deref<T: ?Sized + Deref>(value: &T) -> &T::Target {
     value.deref()
 }
 
@@ -289,7 +289,7 @@ pub trait Index<Idx> {
     type Output: ?Sized;
     fn index(&self, index: Idx) -> &Self::Output;
 }
-pub fn __velvalia_index<'a, T: ?Sized + Index<I>, I>(value: &'a T, index: I) -> &'a T::Output {
+pub fn __valvalia_index<'a, T: ?Sized + Index<I>, I>(value: &'a T, index: I) -> &'a T::Output {
     value.index(index)
 }
 

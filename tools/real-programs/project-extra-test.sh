@@ -196,11 +196,11 @@ BAD
     printf 'mod child;\nfn main() -> i64 { child::value() }\n' > "$source/src/lib.rs"
     printf 'pub fn value() -> i64 { 42 }\n' > "$source/src/child.rs"
     commit fixture
-    VELVALIA_COMPILER=$compiler "$repo/tools/real-programs/project.sh" "$source" "$production/projection" > "$tmp/stdout" 2> "$tmp/stderr"
+    VALVALIA_COMPILER=$compiler "$repo/tools/real-programs/project.sh" "$source" "$production/projection" > "$tmp/stdout" 2> "$tmp/stderr"
     test ! -s "$tmp/stderr"; report "$production/projection" create 2 2 0
     local compiler_hash
     compiler_hash=$(sha256sum "$compiler"); compiler_hash=${compiler_hash%% *}
-    VELVALIA_COMPILER=$compiler "$repo/tools/real-programs/probe.sh" \
+    VALVALIA_COMPILER=$compiler "$repo/tools/real-programs/probe.sh" \
         --compiler "$compiler" --library "$repo/library" --time /usr/bin/time \
         --source "$source" --projection "$production/projection" --package fixture --version 1.0.0 \
         --entry src/lib.rs --output "$production/receipt.json" > "$tmp/stdout" 2> "$tmp/stderr"
@@ -210,7 +210,7 @@ BAD
     [[ $source/src/lib.rs -ef $production/projection/src/lib.vva && $source/src/child.rs -ef $production/projection/src/child.vva ]]
     # A real corrupt projection must block the public probe before publication.
     rm "$production/projection/src/lib.vva"; cp "$source/src/lib.rs" "$production/projection/src/lib.vva"
-    rc=0; VELVALIA_COMPILER=$compiler "$repo/tools/real-programs/probe.sh" \
+    rc=0; VALVALIA_COMPILER=$compiler "$repo/tools/real-programs/probe.sh" \
         --compiler "$compiler" --library "$repo/library" --time /usr/bin/time \
         --source "$source" --projection "$production/projection" --package fixture --version 1.0.0 \
         --entry src/lib.rs --output "$production/refused.json" > "$tmp/stdout" 2> "$tmp/stderr" || rc=$?
@@ -302,7 +302,7 @@ COMPILER
     chmod +x "$tmp/paused-compiler"
     for signal in INT TERM; do
         rm -f "$tmp/ready" "$tmp/release"
-        PROJECT_LAUNCHER_ROOT=$tmp VELVALIA_COMPILER=$tmp/paused-compiler TMPDIR=$tmp/launcher-tmp \
+        PROJECT_LAUNCHER_ROOT=$tmp VALVALIA_COMPILER=$tmp/paused-compiler TMPDIR=$tmp/launcher-tmp \
             "$tmp/host-faults" --launcher "$repo/tools/real-programs/project.sh" --verify "$source" "$tmp/signal-verify" \
             > "$tmp/stdout" 2> "$tmp/stderr" & pid=$!
         end=$((SECONDS+20))

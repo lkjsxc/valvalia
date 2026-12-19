@@ -14,7 +14,7 @@ use IO::Select;
 use Symbol qw(gensym);
 my $json=JSON::PP->new->canonical->utf8;
 my $harness=abs_path("$FindBin::Bin/compiler-stranger.pl");
-my $fixture=tempdir('velvalia-stranger-gates.XXXXXX',TMPDIR=>1,CLEANUP=>1);
+my $fixture=tempdir('valvalia-stranger-gates.XXXXXX',TMPDIR=>1,CLEANUP=>1);
 sub bytes {open my $f,'<:raw',$_[0] or die $!;local $/;return <$f>;}
 sub write_bytes {open my $f,'>:raw',$_[0] or die $!;print $f $_[1];close $f or die $!;}
 sub put {write_bytes($_[0],$json->encode($_[1])."\n");}
@@ -52,8 +52,8 @@ write_bytes("$repository/fixtures/expected-library","parent library\n");
 write_bytes("$repository/tools/check.sh", <<'GATE');
 #!/bin/sh
 set -eu
-printf 'visit\n' >> "$VELVALIA_STORE/visits"
-test "$VELVALIA_GATE_JOBS" = 4
+printf 'visit\n' >> "$VALVALIA_STORE/visits"
+test "$VALVALIA_GATE_JOBS" = 4
 test ! -e src/target-only.vva
 cmp library/core.vva fixtures/expected-library
 cmp src/main.vva fixtures/expected-source

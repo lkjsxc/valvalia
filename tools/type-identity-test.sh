@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 fixture=$(mktemp -d target/compiler-type-identity.XXXXXX)
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
@@ -16,10 +16,10 @@ identity() {
     local side=$1 snapshot
     local options=(main.vva --source-dir "$fixture/$side" --no-library --store "$fixture/store" --store-key "$fixture/key")
     "$compiler" build "${options[@]}" --index -o "$fixture/$side/image" > "$fixture/build"
-    snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build")
+    snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build")
     "$compiler" query "${options[@]}" --snapshot "$snapshot" --kind type --id Message > "$fixture/$side/type"
     "$compiler" query "${options[@]}" --snapshot "$snapshot" --kind layout --id Message > "$fixture/$side/layout"
-    grep -Eq 'level=checked-ir.*representation-id=[0-9a-f]{64}.*representation-domain=velvalia-ir-type-identity-linux-x86_64-1' "$fixture/$side/type"
+    grep -Eq 'level=checked-ir.*representation-id=[0-9a-f]{64}.*representation-domain=valvalia-ir-type-identity-linux-x86_64-1' "$fixture/$side/type"
     sed -n 's/.*representation-id=\([0-9a-f]*\).*/\1/p' "$fixture/$side/type" > "$fixture/$side/id"
     sed -n 's/.*representation-id=\([0-9a-f]*\).*/\1/p' "$fixture/$side/layout" > "$fixture/$side/layout-id"
     test "$(wc -l < "$fixture/$side/id")" -eq 1

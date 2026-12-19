@@ -2,7 +2,7 @@
 # Unit source presentation is selected before ordinary and imported generic lowering.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 work=$(mktemp -d "$PWD/target/unit-file-path.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT

@@ -22,7 +22,7 @@ impl IndexReader {
         -> Result<Option<Self>, String> {
         let mut header = vec![0u8; reuse::header_size()];
         if !read_exact(&mut file, &mut header) { return Ok(None); }
-        let identity = sha256::digest(b"velvalia-store-size-index-1");
+        let identity = sha256::digest(b"valvalia-store-size-index-1");
         let Some(root) = reuse::AuthenticatedRoot::new(&identity, secret, "size-index", "1", &header) else {
             return Ok(None);
         };
@@ -223,7 +223,7 @@ impl<'a, 'b, 'c> IndexWriter<'a, 'b, 'c> {
             return Err("budget index physical extent changed".to_string());
         }
         let span = self.begin();
-        let identity = sha256::digest(b"velvalia-store-size-index-1");
+        let identity = sha256::digest(b"valvalia-store-size-index-1");
         let digest = self.hash.snapshot().finish();
         let header = reuse::seal_header(&identity, secret, "size-index", "1", self.length, &digest);
         self.end(span, true);
@@ -253,7 +253,7 @@ impl DirectoryNames {
         loop {
             if self.ended { return Ok(None); }
             if self.at == self.available {
-                let count = self.directory.__velvalia_read(&mut self.buffer);
+                let count = self.directory.__valvalia_read(&mut self.buffer);
                 if count < 0i64 { return Err(-count); }
                 self.at = 0usize; self.available = count as usize;
                 if self.available > self.buffer.len() { return Err(5i64); }

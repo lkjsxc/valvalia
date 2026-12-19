@@ -77,7 +77,7 @@ The emitted replay proof reports both desired and published checked meaning as:
 2c178793d5b3aaefe27c4fce4dd36f90a69745e4f9b82878a5218a80eae70802
 ```
 
-Its identity domain is `velvalia-checked-meaning-1`.
+Its identity domain is `valvalia-checked-meaning-1`.
 The exact source snapshot before the transaction was
 `4b0fa976d9dea035b01292771da50bd1153c2182a691a0de73e2783ad7d99838`;
 after publication it was
@@ -124,7 +124,7 @@ The committed proof auditor verified the producer/pin and source associations,
 exact argv/cwd/key exclusion, timestamp/load records, one applied transaction,
 canonical meaning equality, every required path and all publication digests.
 Its output is [the proof table](compiler-strict-derived.proofs.tsv), with its
-[full audit log](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-strict-derived.audit.log).
+[full audit log](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-strict-derived.audit.log).
 
 The separate live archive auditor checked **two archives and 3,695 file
 instances**: 1,847 before files and 1,848 desired files. Every desired file/path
@@ -140,7 +140,7 @@ Both retained source include expressions remain
 `Some(include_str!("../library/runtime.vva").to_string())`.
 The [archive table](compiler-strict-derived.archives.tsv),
 [runtime table](compiler-strict-derived.runtime-inputs.tsv), and
-[state-audit log](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-strict-derived.state-audit.log) retain those checks.
+[state-audit log](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-strict-derived.state-audit.log) retain those checks.
 
 The proof auditor also rechecked named-window membership and disjointness:
 

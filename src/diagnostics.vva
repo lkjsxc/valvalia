@@ -56,7 +56,7 @@ fn complete_lexical_unsupported(report: &mut SourceReport) {
 /// never to line/column display coordinates or an already edited intermediate.
 pub fn edit_record(path: &str, problem: &crate::diagnostic::Diagnostic) -> String {
     let mut out: Vec<u8> = Vec::new();
-    out.extend_from_slice(b"VELVALIA_EDITS {\"version\":1,\"path\":");
+    out.extend_from_slice(b"VALVALIA_EDITS {\"version\":1,\"path\":");
     crate::json::write_string(&mut out, path);
     out.extend_from_slice(b",\"code\":");
     crate::json::write_string(&mut out, &problem.code);

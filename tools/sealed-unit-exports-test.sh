@@ -3,7 +3,7 @@
 # placeholder stays unavailable as an authenticated client function.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 work=$(mktemp -d "$PWD/target/seal-exports.XXXXXX")
 trap 'status=$?; if ((status)) && [[ -e "$work/log" ]]; then tail -35 "$work/log" >&2; fi; rm -rf "$work"' EXIT
@@ -46,8 +46,8 @@ VVA
 opts=(units.vva --source-dir "$work/src" --library-dir library --store "$work/store" --store-key "$work/key" --stats)
 "$compiler" build-units "${opts[@]}" --grant out -o "$work/positive" > "$work/log" 2>&1 || { cat "$work/log" >&2; exit 1; }
 [[ $("$work/positive") == 42 ]]
-grep -Eq '^VELVALIA_UNIT_AUTHORITY unit=state function=state::detail::selected ' "$work/log"
-if grep -E '^VELVALIA_UNIT_AUTHORITY unit=state .*private_(factory|read|path|associated)' "$work/log"; then exit 1; fi
+grep -Eq '^VALVALIA_UNIT_AUTHORITY unit=state function=state::detail::selected ' "$work/log"
+if grep -E '^VALVALIA_UNIT_AUTHORITY unit=state .*private_(factory|read|path|associated)' "$work/log"; then exit 1; fi
 # An owner exporting sealed state diagnoses its public templates when its
 # own interface is admitted, before any consumer can request an instance.
 cp "$work/src/state.vva" "$work/state-positive"

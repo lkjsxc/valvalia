@@ -428,8 +428,8 @@ fn observations(world: &mut World, receipt: &Value, manifest: &Value, digest: &s
                     put(&mut row,"root",st(&entry)); put(&mut row,"diagnostic_index",num(index)); put(&mut row,"raw",st(line));
                     result.rows.push(row);
                     index += 1usize;
-                } else if line.starts_with("VELVALIA_EDITS ") {
-                    let edits = json::parse(line["VELVALIA_EDITS ".len()..].as_bytes()).map_err(|_| -> String { "malformed diagnostic edit annotation".to_string() })?;
+                } else if line.starts_with("VALVALIA_EDITS ") {
+                    let edits = json::parse(line["VALVALIA_EDITS ".len()..].as_bytes()).map_err(|_| -> String { "malformed diagnostic edit annotation".to_string() })?;
                     require(edits.as_object().is_some(), "malformed diagnostic edit annotation")?;
                     result.annotations.push(object!("root"=>st(&entry),"raw"=>st(line)));
                 } else { return Err(format!("unparsed diagnostic line (must be reviewed): {line}")); }

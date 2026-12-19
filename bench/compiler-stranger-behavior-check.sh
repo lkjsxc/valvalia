@@ -15,7 +15,7 @@ store=(--store "$fixture/store" --store-key "$fixture/key")
 fail() { echo "behavior case $id: $*" >&2; exit 1; }
 index() {
     "$compiler" build "${common[@]}" "${store[@]}" --index -o image > build.log 2>&1 || { cat build.log >&2; fail index; }
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT"{print $2}' build.log)
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT"{print $2}' build.log)
     [[ ${#snapshot} == 64 ]] || fail snapshot
 }
 query() { "$compiler" query "${common[@]}" "${store[@]}" --snapshot "$snapshot" --kind "$1" --id "$2" --limit 80; }
@@ -24,7 +24,7 @@ reject() { if grep -Eq -- "$1" "$2"; then cat "$2" >&2; fail "unexpected: $1"; f
 apply() {
     printf '%s\n' "$1" > request
     "$compiler" edit "${common[@]}" --no-store --store-key "$fixture/key" --request "$fixture/request" > plan 2> error || { cat error >&2; fail edit; }
-    test ! -e source/.velvalia-edit.pending
+    test ! -e source/.valvalia-edit.pending
 }
 case "$id" in
 1)
@@ -41,7 +41,7 @@ case "$id" in
     if "$compiler" edit "${common[@]}" --no-store --store-key "$fixture/key" --request "$fixture/request" > plan 2> error; then fail 'shadow accepted'; fi
     expect E_EDIT_TYPE_IDENTITY error
     cmp before source/main.vva
-    test ! -e source/.velvalia-edit.pending
+    test ! -e source/.valvalia-edit.pending
     ;;
 4)
     # Instrumented pages-read counts decoded logical requests, not raw reads.
@@ -121,7 +121,7 @@ SOURCE
         expect --library-dir error
         cmp original source/library/bytes.vva
         cmp before source/main.vva
-        test ! -e source/.velvalia-edit.pending
+        test ! -e source/.valvalia-edit.pending
     done
     ;;
 8)
@@ -256,7 +256,7 @@ SOURCE
         expect missing error
         cmp before-main source/main.vva
         cmp before-lib source/lib/lib.vva
-        test ! -e source/.velvalia-edit.pending
+        test ! -e source/.valvalia-edit.pending
     done
     ;;
 15)
@@ -355,7 +355,7 @@ SOURCE
         fail "announced snapshot after memo eviction at $budget bytes"
     fi
     expect 'E_QUERY_STORE.*--store-bytes' error
-    reject VELVALIA_SNAPSHOT build.log
+    reject VALVALIA_SNAPSHOT build.log
     ;;
 17)
     set -x

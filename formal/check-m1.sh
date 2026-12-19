@@ -2,7 +2,7 @@
 # Replay the qualified M1 artifact and build only its Lean witnesses.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=${VELVALIA_COMPILER:-target/velvalia}
+compiler=${VALVALIA_COMPILER:-target/valvalia}
 lean=$(command -v "${LEAN:-lean}")
 case "$("$lean" --version)" in
     "Lean (version 4.19.0,"*) ;;
@@ -15,7 +15,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 "$compiler" ir platform/uefi/kernel.vva --no-store -o "$tmp/kernel.vvair"
 "$compiler" check "$tmp/kernel.vvair" --no-store
-"$compiler" build tests/uefi/user/success.vva --target velvalia-user --no-store -o "$tmp/success.vvauser"
+"$compiler" build tests/uefi/user/success.vva --target valvalia-user --no-store -o "$tmp/success.vvauser"
 "$compiler" build "$tmp/kernel.vvair" --target x86_64-uefi --grant serial/com1 --grant timer \
     --user-image "$tmp/success.vvauser" --no-store -o "$tmp/success.efi"
 python3 formal/m1-input.py "$tmp"

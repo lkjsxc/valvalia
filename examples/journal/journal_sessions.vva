@@ -5,7 +5,7 @@ use std::hmac;
 
 const KEY: &str = "session.key";
 const STAGING: &str = ".session-key-next";
-const DOMAIN: &[u8] = b"velvalia-journal-session-v1\n";
+const DOMAIN: &[u8] = b"valvalia-journal-session-v1\n";
 
 pub struct Sessions { key: [u8; 32] }
 fn io<T>(value: Result<T, i64>, operation: &str) -> Result<T, String> {

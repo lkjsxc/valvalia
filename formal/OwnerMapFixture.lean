@@ -10,9 +10,9 @@ check of the map.
 namespace Vva.UnitEffects.OwnerMap.Fixture
 
 def provider : UnitKey := ⟨"provider",
-  "4fecdb1a9b892831fbee38e1dd978c1a05529545a45cdd335496bfa459ce3530"⟩
+  "57bc70b515c75d0d265c3c0a882339a2cc6acdff61f4eb6b19d996b73d2208e4"⟩
 def app : UnitKey := ⟨"app",
-  "5e85e113b3da94f922063a27749ba9a5e96c48338ead04a561b911cb11c56289"⟩
+  "ad3d0b4cfb8aeb830f7bf51ac7cf7001d99e0ae6e6da3c2d17e401fef5c8eee8"⟩
 
 def writes : Row := [.hostOp "stdout_write" (by decide +kernel)]
 -- Both public tables have Owner at t7 and OwnerRef at t8. Signatures
@@ -55,7 +55,7 @@ def projectApp : Mapping := ⟨swapped, [(0, 0), (1, 2), (2, 1)]⟩
 
 -- A second provider publishes the same types and promises no destructor.
 def plain : UnitKey := ⟨"plain",
-  "682683323cd9fc2c2b68a645460648ef70406687e1dbb74aa62f115c6390ca22"⟩
+  "5dbe64de7dbe39f7b86517695fd9d541d1df8f7afd2d4c85718612d13489c4c3"⟩
 def bare : Table := ⟨types, [], []⟩
 def selective : Mapping := {imports with functions := []}
 -- The client before its import: every body is local.
@@ -103,7 +103,7 @@ def cases : List Case :=
 -- A client of both the provider and the app's re-export. Both claims
 -- name its one stub.
 def consumer : UnitKey := ⟨"client",
-  "539cbc6a946cba9be5e29ec7db927b4c218f0d850769d23159e2e8399068cb62"⟩
+  "09d8ccf730537410ec6f2cd0a62e1d0f7dffa884d2f4d345e57a349238c1a725"⟩
 def finish : Contract :=
   ⟨⟨consumer, "client::finish"⟩, "(t7:Owner)->t0:()", some writes, writes⟩
 private def finishing := header finish "@0/5:1" "owned"
@@ -116,7 +116,7 @@ def projectClient : Mapping := ⟨swapped, [(0, 1), (1, 0)]⟩
 private def pairs (tag : String) (xs : Pairs) :=
   xs.map fun (i, j) => tag ++ " " ++ toString i ++ " " ++ toString j
 private def ir (t : Table) :=
-  ["velvalia-ir 1", "source \"drop_contract.vva\""] ++ t.types ++
+  ["valvalia-ir 1", "source \"drop_contract.vva\""] ++ t.types ++
     pairs "destructor" t.destructors ++ t.bodies.flatMap (· ++ ["endfn"])
 private def unitRow (u : UnitKey) (body : String) :=
   String.intercalate " " ["unit", u.principal, body, u.identity, body]
@@ -159,10 +159,10 @@ private def admittedClient :=
 private def unusedPublic : Table := ⟨types, [(7, 1)], [self decoy 8, self drop 8]⟩
 private def unusedProject : Mapping := ⟨swapped, identityPairs 2⟩
 private def unusedProvider : Admission :=
-  ⟨unusedOmitted.imports, ⟨"app", "398375fbea9ea092bbaeb3a4f781f577564a7004c21f01baa8f0b52e67f935da"⟩,
+  ⟨unusedOmitted.imports, ⟨"app", "3a9dfc34eeb9f1a1b0fefffeb1cf071feb00c3133f9e45d13d0d52b125260bc1"⟩,
     unusedStub, unusedPublic, unusedProject⟩
 private def unusedPlain : Admission :=
-  ⟨unusedAdded.imports, ⟨"app", "dc87d890d0e25b1b3ae7f142a2bae69e427cbbba57c2e5cd9835fb390076a98e"⟩,
+  ⟨unusedAdded.imports, ⟨"app", "9da7834f0599e6b27cf5ceb6c422eba72fe5dce56b6b147b2c90519b2915c0e8"⟩,
     {unusedLocal with destructors := []}, {unusedPublic with destructors := []}, unusedProject⟩
 
 private def admittedApp (label body : String) (a : Admission) (dep : UnitKey) (stub : Bool) :=
@@ -193,7 +193,7 @@ def capture :=
   ["refused E_UNIT 0/1:1 imported destructor was omitted, replaced or newly introduced"] ++
   ((cases.drop 1).take 2).flatMap recorded ++
   [unitRow plain "e2722a6674134f672b8361038d0d8466d93a4cc4a141e4cda8e17a2d8ef13712"] ++
-  pairs "type" (identityPairs 9) ++ ir bare ++ ["velvalia-ir 1"] ++ bare.types ++
+  pairs "type" (identityPairs 9) ++ ir bare ++ ["valvalia-ir 1"] ++ bare.types ++
   ((cases.drop 3).take 2).flatMap recorded ++ importRows "diamond" diamond.imports ++
   admittedClient ++ ((cases.drop 5).take 1).flatMap recorded ++
   ["control absent rows 3 empty 3", "control bare admitted"] ++
@@ -403,7 +403,7 @@ private def readKnown (rows : List String) (s : Split) : Option (List (UnitKey �
   let p ← readUnit (← rows[0]?)
   let a ← readUnit (← rows[58]?)
   let q ← readUnit (← rows[253]?)
-  let "velvalia-ir 1" :: shared := (rows.drop 274).take 10 | none
+  let "valvalia-ir 1" :: shared := (rows.drop 274).take 10 | none
   guard (shared.all (tagged "type"))
   return [(p, s.interface), (a, s.reexport), (q, ⟨shared, [], []⟩)]
 
@@ -480,7 +480,7 @@ private def readAdmissionAt (rows : List String) (start size : Nat) (label : Str
   let "admitted" :: unit :: rest := rest | none
   let (ts, rest) := (rest.dropWhile (tagged "depends")).span (tagged "type")
   let version :: body := rest.drop 4 | none
-  let (localRows, publicRows) := body.span (· != "velvalia-ir 1")
+  let (localRows, publicRows) := body.span (· != "valvalia-ir 1")
   let t ← readTable (version :: localRows)
   let r ← readTable publicRows
   let right ← projection t r (← ts.mapM (readPair "type"))

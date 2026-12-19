@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 fixtures=formal/examples/import-law/transition
 mkdir -p target
 tmp=$(mktemp -d "$PWD/target/transition-law.XXXXXX")
@@ -16,7 +16,7 @@ build() {
 accept() {
     build >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
     grep -F '"unit_transition_valid_states":512' "$tmp/log" >/dev/null
-    grep -F 'VELVALIA_UNITS ' "$tmp/log"
+    grep -F 'VALVALIA_UNITS ' "$tmp/log"
     sed -n 's/.*"unit_transition_replay_ms":\([^,}]*\).*/transition replay \1 ms/p' "$tmp/log"
     "$tmp/image" >"$tmp/actual"
     cmp "$tmp/expected" "$tmp/actual"
@@ -32,7 +32,7 @@ printf '%s\n' 'pub mod counter; pub mod client; fn main(output: Stdout) { client
 for layout in counter remaining; do
     cp "$fixtures/$layout.vva" "$provider"
     accept
-    identity=$(sed -n 's/^VELVALIA_UNIT_DETAIL name=counter .* interface=\([0-9a-f]*\) .*/\1/p' "$tmp/log")
+    identity=$(sed -n 's/^VALVALIA_UNIT_DETAIL name=counter .* interface=\([0-9a-f]*\) .*/\1/p' "$tmp/log")
     test "${#identity}" -eq 64
     if [ "$layout" = counter ]; then
         interface=$identity

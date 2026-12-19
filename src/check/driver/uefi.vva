@@ -13,19 +13,19 @@ fn read_user_image(world: &mut World, path: &str) -> Result<(check::CheckedProgr
         let count = file.read(&mut buffer[..]).map_err(|errno: i64| io(path, "read user image", errno))?;
         if count == 0 { break; }
         if bytes.len() + count > user::MAX_IR + 4096 + user::MAGIC.len() + 8 {
-            return Err(format!("{path}:1:1: E_TARGET velvalia-user image exceeds its extent"));
+            return Err(format!("{path}:1:1: E_TARGET valvalia-user image exceeds its extent"));
         }
         bytes.extend_from_slice(&buffer[..count]);
     }
     let Some((entry, ir, code)) = user::unpack(&bytes) else {
-        return Err(format!("{path}:1:1: E_TARGET expected velvalia-user v1 image"));
+        return Err(format!("{path}:1:1: E_TARGET expected valvalia-user v1 image"));
     };
     let ir = text(ir.to_vec(), path)?;
     let program = ir_text::read_located(&ir, path).map_err(|problem| report(path, problem))?;
     let checked = check::check(program).map_err(|problem| report(path, problem))?;
     let image = user::emit(&checked, entry).map_err(|problem| report(path, problem))?;
     if image.bytes[..] != code[..] {
-        return Err(format!("{path}:1:1: E_TARGET velvalia-user bytes differ from checked IR"));
+        return Err(format!("{path}:1:1: E_TARGET valvalia-user bytes differ from checked IR"));
     }
     Ok((checked, entry, image.bytes))
 }

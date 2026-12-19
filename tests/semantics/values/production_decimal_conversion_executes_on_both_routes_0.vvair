@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 # entry: semantic_values
 type "()" unit
@@ -3979,7 +3979,7 @@ local "$" 14 let
 @19:9 struct 1 0
 @18:5 return 1
 endfn
-fn "$std::iter::__velvalia_into_iter<I=t25;I::IntoIter=t26;>" 1 26 file 8
+fn "$std::iter::__valvalia_into_iter<I=t25;I::IntoIter=t26;>" 1 26 file 8
 local "value" 25 let
 local "$" 25 let
 local "$" 26 let
@@ -3987,7 +3987,7 @@ local "$" 26 let
 @59:5 call 2 36 1
 @58:5 return 2
 endfn
-fn "$std::iter::__velvalia_next<I=t26;I::Item=t5;>" 1 28 file 8
+fn "$std::iter::__valvalia_next<I=t26;I::Item=t5;>" 1 28 file 8
 local "iterator" 27 let
 local "$" 27 let
 local "$" 28 let
@@ -4231,7 +4231,7 @@ local "$" 1 let
 @53:5 drop 0
 @53:5 return 6
 endfn
-fn "$std::iter::__velvalia_into_iter<I=t33;I::IntoIter=t35;>" 1 35 file 8
+fn "$std::iter::__valvalia_into_iter<I=t33;I::IntoIter=t35;>" 1 35 file 8
 return-leaf 0 field 0 bound 0
 local "value" 33 let
 local "$" 33 let
@@ -4241,7 +4241,7 @@ local "$" 35 let
 @58:5 drop 0
 @58:5 return 2
 endfn
-fn "$std::iter::__velvalia_next<I=t35;I::Item=t34;>" 1 39 file 8
+fn "$std::iter::__valvalia_next<I=t35;I::Item=t34;>" 1 39 file 8
 return-leaf 0 variant 1 0 bound 0 deref field 0
 local "iterator" 38 let
 local "$" 38 let

@@ -1,6 +1,6 @@
 # Semantic contracts
 
-`velvalia test tests/semantics` runs 328 checked-IR acceptance/rejection cases
+`valvalia test tests/semantics` runs 328 checked-IR acceptance/rejection cases
 and 108 value programs. The value programs share functions while retaining 2,902
 scalar assertions, including integer boundaries, aggregate layout, native register
 preservation, projection/drop interactions and checked runtime operations. Both the
@@ -17,7 +17,7 @@ modules come from the current embedded library. The native gate builds and shard
 this executable automatically:
 
 ```sh
-target/velvalia build src/semantic_main.vva -o target/semantic-test
+target/valvalia build src/semantic_main.vva -o target/semantic-test
 target/semantic-test 0 1
 ```
 

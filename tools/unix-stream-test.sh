@@ -2,7 +2,7 @@
 # Focused authority/ownership gate, with a raw protocol peer independent of both engines.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 while (($#)); do
     case "$1" in
         --compiler) compiler=$2; shift 2 ;;
@@ -10,7 +10,7 @@ while (($#)); do
     esac
 done
 # Keep AF_UNIX's pathname bound independent of the checkout's absolute path length.
-work=$(mktemp -d /tmp/velvalia-unix.XXXXXX)
+work=$(mktemp -d /tmp/valvalia-unix.XXXXXX)
 cleanup() {
     local code=$?
     trap - EXIT HUP INT TERM
@@ -48,7 +48,7 @@ for engine in native interpreter; do
         grep -qx 42 "$work/output"
         printf 'ok Unix %s %s: Wayland byte wire, bidirectional owned rights, bounded cleanup\n' "$entry" "$engine"
     done
-    timeout --kill-after=3s 60s "$work/witness" "$work/root" --close-stdin -- "$compiler" run "$source" --library-dir library --no-store --engine "$engine" --grant socket=unix:env:VELVALIA_UNIX_TEST_SOCKET --grant root=env:VELVALIA_UNIX_TEST_ROOT --grant clock --grant ready >"$work/output" 2>"$work/witness.err"
+    timeout --kill-after=3s 60s "$work/witness" "$work/root" --close-stdin -- "$compiler" run "$source" --library-dir library --no-store --engine "$engine" --grant socket=unix:env:VALVALIA_UNIX_TEST_SOCKET --grant root=env:VALVALIA_UNIX_TEST_ROOT --grant clock --grant ready >"$work/output" 2>"$work/witness.err"
     grep -qx 42 "$work/output"
     printf 'ok Unix environment grants %s, closed stdin preserves descriptor sentinel\n' "$engine"
     mkdir "$work/replacement-$engine"
@@ -65,7 +65,7 @@ for engine in native interpreter; do
     done
     printf 'ok Unix %s: final socket links refuse with ELOOP with and without openat2\n' "$engine"
 done
-"$compiler" build "$source" --library-dir library --no-store --grant socket=unix:env:VELVALIA_UNIX_TEST_SOCKET --grant root=env:VELVALIA_UNIX_TEST_ROOT --grant clock --grant ready -o "$work/standalone" >"$work/output" 2>"$work/error"
+"$compiler" build "$source" --library-dir library --no-store --grant socket=unix:env:VALVALIA_UNIX_TEST_SOCKET --grant root=env:VALVALIA_UNIX_TEST_ROOT --grant clock --grant ready -o "$work/standalone" >"$work/output" 2>"$work/error"
 timeout --kill-after=3s 60s "$work/witness" "$work/root" --close-stdin -- "$work/standalone" >"$work/output" 2>"$work/witness.err"
 [[ ! -s "$work/output" ]]
 printf 'ok Unix standalone resolves only explicit environment selectors at startup\n'
@@ -91,18 +91,18 @@ for grant in "$work/root/socket" unix:relative unix:env:; do
 done
 if "$compiler" build "$source" --library-dir library --no-store --grant "root=$work/root" --grant clock --grant ready -o "$work/refused" >"$work/output" 2>"$work/error"; then printf 'accepted missing socket grant\n' >&2; exit 1; fi
 for engine in native interpreter; do
-    if env -u VELVALIA_UNIX_MISSING "$compiler" run "$source" --library-dir library --no-store --engine "$engine" --grant socket=unix:env:VELVALIA_UNIX_MISSING --grant "root=$work/root" --grant clock --grant ready >"$work/output" 2>"$work/error"; then printf 'accepted missing environment selector\n' >&2; exit 1; fi
-    grep -q 'File unix:env:VELVALIA_UNIX_MISSING' "$work/error"
+    if env -u VALVALIA_UNIX_MISSING "$compiler" run "$source" --library-dir library --no-store --engine "$engine" --grant socket=unix:env:VALVALIA_UNIX_MISSING --grant "root=$work/root" --grant clock --grant ready >"$work/output" 2>"$work/error"; then printf 'accepted missing environment selector\n' >&2; exit 1; fi
+    grep -q 'File unix:env:VALVALIA_UNIX_MISSING' "$work/error"
 done
 status=0
-env -u VELVALIA_UNIX_TEST_SOCKET "$work/standalone" >"$work/output" 2>"$work/error" || status=$?
+env -u VALVALIA_UNIX_TEST_SOCKET "$work/standalone" >"$work/output" 2>"$work/error" || status=$?
 [[ $status == 1 && ! -s "$work/output" && ! -s "$work/error" ]]
 # A standalone image may report the acquisition failure only with output authority.
-"$compiler" build tests/fixtures/unix/entry_diagnostic.vva --library-dir library --no-store --grant socket=unix:env:VELVALIA_UNIX_TEST_SOCKET --grant errors -o "$work/diagnostic" >"$work/output" 2>"$work/error"
+"$compiler" build tests/fixtures/unix/entry_diagnostic.vva --library-dir library --no-store --grant socket=unix:env:VALVALIA_UNIX_TEST_SOCKET --grant errors -o "$work/diagnostic" >"$work/output" 2>"$work/error"
 status=0
-env -u VELVALIA_UNIX_TEST_SOCKET "$work/diagnostic" >"$work/output" 2>"$work/error" || status=$?
+env -u VALVALIA_UNIX_TEST_SOCKET "$work/diagnostic" >"$work/output" 2>"$work/error" || status=$?
 [[ $status == 1 && ! -s "$work/output" ]]
-grep -Fxq 'tests/fixtures/unix/entry_diagnostic.vva:1: R0007 File unix:env:VELVALIA_UNIX_TEST_SOCKET lookup: ENOENT (2)' "$work/error"
+grep -Fxq 'tests/fixtures/unix/entry_diagnostic.vva:1: R0007 File unix:env:VALVALIA_UNIX_TEST_SOCKET lookup: ENOENT (2)' "$work/error"
 [[ $(wc -l < "$work/error") == 1 ]]
 # Runtime feature bit 18 must survive separate unit admission and linking.
 mkdir "$work/units" "$work/store"
@@ -114,7 +114,7 @@ const ENTRY: &str = "app::main";
 MANIFEST
 head -c 32 /dev/urandom >"$work/store-key"
 for state in cold warm; do
-    "$compiler" build-units manifest.vva --source-dir "$work/units" --library-dir library --store "$work/store" --store-key "$work/store-key" --grant socket=unix:env:VELVALIA_UNIX_TEST_SOCKET --grant root=env:VELVALIA_UNIX_TEST_ROOT --grant clock --grant ready -o "$work/unit-$state" >"$work/output" 2>"$work/error"
+    "$compiler" build-units manifest.vva --source-dir "$work/units" --library-dir library --store "$work/store" --store-key "$work/store-key" --grant socket=unix:env:VALVALIA_UNIX_TEST_SOCKET --grant root=env:VALVALIA_UNIX_TEST_ROOT --grant clock --grant ready -o "$work/unit-$state" >"$work/output" 2>"$work/error"
     timeout --kill-after=3s 60s "$work/witness" "$work/root" -- "$work/unit-$state" >"$work/output" 2>"$work/witness.err"
     [[ ! -s "$work/output" ]]
 done

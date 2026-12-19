@@ -8,7 +8,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-/* Test adversary only: never linked into an velvalia runtime. */
+/* Test adversary only: never linked into an valvalia runtime. */
 static void demand(int ok) { if (!ok) _exit(99); }
 static void output(const char *bytes, size_t count) { while(count) { ssize_t n=write(1,bytes,count); if(n<0 && errno==EINTR) continue; demand(n>0); bytes+=n; count-=(size_t)n; } }
 int main(int argc,char **argv) {
@@ -25,7 +25,7 @@ int main(int argc,char **argv) {
     file=socket(AF_INET,SOCK_STREAM,0); demand(file<0 && errno==EPERM);
     demand(fork()<0 && errno==EPERM);
     struct stat status; demand(fstat(100,&status)<0 && errno==EBADF);
-    demand(getenv("VELVALIA_FOREIGN_UNGRANTED_SECRET")==NULL);
+    demand(getenv("VALVALIA_FOREIGN_UNGRANTED_SECRET")==NULL);
     file=open("inside",O_RDONLY); demand(file>=0); char inside[7]={0}; demand(read(file,inside,6)==6); close(file); demand(!strcmp(inside,"inside"));
     output("PASS\n",5);
     char bytes[1024]; for(;;) { ssize_t count=read(0,bytes,sizeof(bytes)); if(count<0 && errno==EINTR) continue; demand(count>=0); if(!count) return 0; output(bytes,(size_t)count); }

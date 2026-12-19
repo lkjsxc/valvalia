@@ -95,7 +95,7 @@ pub(crate) fn key_input(program: &Program, source: &str, file: FileId, scope: Mo
         || !program.macro_expansions.is_empty() || !program.macro_parse_writes.is_empty() {
         return None;
     }
-    let mut out = b"velvalia-authored-parse-3"[..].to_vec();
+    let mut out = b"valvalia-authored-parse-3"[..].to_vec();
     put_bool(&mut out, &program.configuration.debug_assertions);
     put_bool(&mut out, &program.configuration.doctest);
     put_bool(&mut out, &program.configuration.doc);

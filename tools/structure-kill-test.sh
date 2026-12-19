@@ -2,7 +2,7 @@
 # Optional campaign: kill publication, authenticate recovery, require one whole projection.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 fixture=$(mktemp -d target/compiler-structure-kill.XXXXXX)
 child=
@@ -36,7 +36,7 @@ for ((trial=0; trial<32; trial++)); do
     child=$!
     for ((poll=0; poll<200000; poll++)); do
         kill -0 "$child" 2>/dev/null || break
-        if [[ -f "$fixture/source/.velvalia-edit.pending" ]]; then
+        if [[ -f "$fixture/source/.valvalia-edit.pending" ]]; then
             if ((trial%2==0)) || cmp -s "$fixture/source/m$((trial/2)).vva" "$fixture/new/m$((trial/2)).vva"; then
                 kill -KILL "$child" 2>/dev/null || true
                 interrupted=$((interrupted+1))
@@ -46,19 +46,19 @@ for ((trial=0; trial<32; trial++)); do
     done
     wait "$child" 2>/dev/null || true
     child=
-    if [[ -f "$fixture/source/.velvalia-edit.pending" && "$attacked" == 0 ]]; then
+    if [[ -f "$fixture/source/.valvalia-edit.pending" && "$attacked" == 0 ]]; then
         # Retain the valid committed intent; hostile envelopes must change nothing.
-        cp "$fixture/source/.velvalia-edit.pending" "$fixture/intent"
+        cp "$fixture/source/.valvalia-edit.pending" "$fixture/intent"
         (cd "$fixture/source"; sha256sum *.vva) > "$fixture/before"
         if "$compiler" edit main.vva --source-dir "$fixture/source" --no-library --no-store --recover --store-key "$fixture/wrong-key" > "$fixture/recovery" 2> "$fixture/error"; then exit 1; fi
         (cd "$fixture/source"; sha256sum *.vva) > "$fixture/after"
         cmp "$fixture/before" "$fixture/after"
-        size=$(stat -c %s "$fixture/source/.velvalia-edit.pending")
-        printf '\377' | dd of="$fixture/source/.velvalia-edit.pending" bs=1 seek="$((size-1))" conv=notrunc status=none
+        size=$(stat -c %s "$fixture/source/.valvalia-edit.pending")
+        printf '\377' | dd of="$fixture/source/.valvalia-edit.pending" bs=1 seek="$((size-1))" conv=notrunc status=none
         if "$compiler" edit main.vva --source-dir "$fixture/source" --no-library --no-store --recover --store-key "$fixture/key" > "$fixture/recovery" 2> "$fixture/error"; then exit 1; fi
         (cd "$fixture/source"; sha256sum *.vva) > "$fixture/after"
         cmp "$fixture/before" "$fixture/after"
-        cp "$fixture/intent" "$fixture/source/.velvalia-edit.pending"
+        cp "$fixture/intent" "$fixture/source/.valvalia-edit.pending"
         # The ordinary compiler refuses a projection interrupted after commit.
         if "$compiler" check main.vva --source-dir "$fixture/source" --no-library --no-store > "$fixture/check" 2> "$fixture/error"; then exit 1; fi
         grep -q E_EDIT_RECOVERY "$fixture/error"
@@ -74,8 +74,8 @@ for ((trial=0; trial<32; trial++)); do
     test "$((old+new))" -eq 1
     cmp "$fixture/source/main.vva" "$fixture/old/main.vva"
     committed=$((committed+new))
-    test ! -e "$fixture/source/.velvalia-edit.pending"
-    test ! -e "$fixture/source/..velvalia-edit.pending.velvalia-next"
+    test ! -e "$fixture/source/.valvalia-edit.pending"
+    test ! -e "$fixture/source/..valvalia-edit.pending.valvalia-next"
     "$compiler" check main.vva --source-dir "$fixture/source" --no-library --no-store > "$fixture/check" 2> "$fixture/error"
 done
 test "$interrupted" -gt 0

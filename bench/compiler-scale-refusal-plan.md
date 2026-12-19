@@ -48,7 +48,7 @@ it is not replaced by an average, padded lines or the evolving compiler source.
 
 The generator factory is an archive of src/library at
 a0da7d7fd98e0897856d7c94fe5622f949509c7f with src/main.vva replaced by the exact
-generator source. Build it using the decompressed 13c4e6fd:seed/velvalia.gz,
+generator source. Build it using the decompressed 13c4e6fd:seed/valvalia.gz,
 whose raw SHA256 must be
 adc0b26f2c6db38710971b48ca88a6598078537959e04accbaae60a07a82ccc7.
 The factory command, executed from the factory directory, is:
@@ -117,11 +117,11 @@ the old, differently shaped 1M specimen.
 All compiler commands use a copied, read-only executable with the exact released
 raw SHA256. The producer was built at inline limit 64; specimen output uses
 inline limit 0. The harness refuses an unreleased template. It never uses the
-mutable target/velvalia implicitly.
+mutable target/valvalia implicitly.
 
 From the corresponding source directory, each primary command is:
 
-    env VELVALIA_STORE_IO=1 PRODUCER build main.vva --source-dir SOURCE \
+    env VALVALIA_STORE_IO=1 PRODUCER build main.vva --source-dir SOURCE \
       --library-dir RUN/frozen/library \
       --runtime-source RUN/frozen/library/runtime.vva \
       --store FRESH_BUILD_STORE --store-key EXTERNAL_KEY \

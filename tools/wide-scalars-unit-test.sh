@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -le 1 ]] || { printf 'usage: %s [COMPILER]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 work=$(mktemp -d "$PWD/target/wide-units.XXXXXX")
 cleanup() {
@@ -14,7 +14,7 @@ cleanup() {
             [[ ! -s $log ]] || tail -n 20 "$log" >&2
         done
     fi
-    if [[ ${VELVALIA_WIDE_UNITS_KEEP:-0} == 1 ]]; then
+    if [[ ${VALVALIA_WIDE_UNITS_KEEP:-0} == 1 ]]; then
         printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"

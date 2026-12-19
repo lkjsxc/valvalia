@@ -13,17 +13,17 @@ private_key=$(realpath "$3")
 output=$(realpath -m "$4")
 count=4
 scan=300
-memory_bytes=${VELVALIA_HISTORY_MEMORY_BYTES:-4294967296}
-timeout_seconds=${VELVALIA_HISTORY_TIMEOUT_SECONDS:-900}
-store_bytes=${VELVALIA_HISTORY_STORE_BYTES:-2147483648}
-keep_fixture=${VELVALIA_HISTORY_KEEP_FIXTURE:-0}
+memory_bytes=${VALVALIA_HISTORY_MEMORY_BYTES:-4294967296}
+timeout_seconds=${VALVALIA_HISTORY_TIMEOUT_SECONDS:-900}
+store_bytes=${VALVALIA_HISTORY_STORE_BYTES:-2147483648}
+keep_fixture=${VALVALIA_HISTORY_KEEP_FIXTURE:-0}
 [[ $keep_fixture == 0 || $keep_fixture == 1 ]] || exit 2
-history_head=$(git -C "$repository" rev-parse --verify "${VELVALIA_HISTORY_HEAD:-a4fd685a9bb2e7736110a4ed2a43651dfe040d56}^{commit}")
+history_head=$(git -C "$repository" rev-parse --verify "${VALVALIA_HISTORY_HEAD:-a4fd685a9bb2e7736110a4ed2a43651dfe040d56}^{commit}")
 [[ $history_head == a4fd685a9bb2e7736110a4ed2a43651dfe040d56 ]] || exit 2
 [[ $memory_bytes == 4294967296 && $timeout_seconds == 900 && $store_bytes == 2147483648 ]] || exit 2
 compiler_bytes=$(stat -c %s "$compiler")
 compiler_sha=$(sha256sum "$compiler" | cut -d ' ' -f 1)
-resume=${VELVALIA_HISTORY_RESUME:-0}
+resume=${VALVALIA_HISTORY_RESUME:-0}
 [[ $resume == 0 ]] || { printf 'E_PROBE_RESUME this is a separate non-resuming segment\n' >&2; exit 2; }
 [[ $compiler_sha == 4c4537ea7ccb31213f376d1402f619883eea6f8877fdb8b752b31df364099e09 ]] || exit 2
 verify_record() {
@@ -64,7 +64,7 @@ if [[ $resume == 1 ]]; then
     rm -f -- "$output.stop"
 else
     if [[ -e $output || -e $output.logs || -e $output.meta ]]; then
-        printf 'E_HISTORY_EXISTS choose a new output or set VELVALIA_HISTORY_RESUME=1\n' >&2
+        printf 'E_HISTORY_EXISTS choose a new output or set VALVALIA_HISTORY_RESUME=1\n' >&2
         exit 2
     fi
 fi
@@ -290,7 +290,7 @@ PERL
         if rg -q 'E_REPLAY_(SOURCE|SPAN).*(duplicate source path|conflicting|absent from snapshot|does not match source)' "$stem.err"; then
             status=implementation-failure
         fi
-        if [[ -e "$fixture/before/.velvalia-edit.pending" ]]; then
+        if [[ -e "$fixture/before/.valvalia-edit.pending" ]]; then
             (
                 cd "$fixture"
                 prlimit --as="$memory_bytes" -- timeout --kill-after=5s "$timeout_seconds" \

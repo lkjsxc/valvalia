@@ -71,10 +71,10 @@ record() {
 }
 {
     if [[ $explicit_only = 0 ]]; then
-        record Luna-files "$out/baseline/velvalia-stranger-luna-baseline-20261117" files
-        record Luna-commands "$out/baseline/velvalia-stranger-luna-baseline-20261117" commands
-        record Astra-files "$out/baseline/velvalia-stranger-astra-baseline-20261117" files
-        record Astra-commands "$out/baseline/velvalia-stranger-astra-baseline-20261117" commands
+        record Luna-files "$out/baseline/valvalia-stranger-luna-baseline-20261117" files
+        record Luna-commands "$out/baseline/valvalia-stranger-luna-baseline-20261117" commands
+        record Astra-files "$out/baseline/valvalia-stranger-astra-baseline-20261117" files
+        record Astra-commands "$out/baseline/valvalia-stranger-astra-baseline-20261117" commands
     fi
     for cohort in "$@"; do
         label=${cohort%%=*}; dir=${cohort#*=}; mode=all

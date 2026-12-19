@@ -3,11 +3,11 @@
 # deadlines, transfer/lifetime mutations. --bench is the explicit four-CPU run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ "${VELVALIA_PROGRAMS_TEST_REAPER:-0}" != 1 ]]; then
+if [[ "${VALVALIA_PROGRAMS_TEST_REAPER:-0}" != 1 ]]; then
     exec perl -e '
         use strict;use warnings;
         syscall(157,36,1,0,0,0)==0 or die "subreaper: $!";
-        $ENV{VELVALIA_PROGRAMS_TEST_REAPER}=1;
+        $ENV{VALVALIA_PROGRAMS_TEST_REAPER}=1;
         my $child=fork();defined($child) or die "fork: $!";
         if(!$child){exec "bash",@ARGV;die "exec: $!";}
         $SIG{TERM}=sub{kill "TERM",$child;};$SIG{INT}=sub{kill "INT",$child;};$SIG{HUP}=sub{kill "HUP",$child;};
@@ -21,7 +21,7 @@ if [[ "${VELVALIA_PROGRAMS_TEST_REAPER:-0}" != 1 ]]; then
         exit(($status&127)?128+($status&127):$status>>8);
     ' "$0" "$@"
 fi
-compiler=target/velvalia
+compiler=target/valvalia
 part=contracts
 while (($#)); do
     case "$1" in

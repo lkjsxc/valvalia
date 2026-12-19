@@ -6,7 +6,7 @@ use Digest::SHA qw(sha256 sha256_hex hmac_sha256);
 use JSON::PP;
 my $mode = shift @ARGV // '';
 my $secret;
-my $magic = "velvalia-store-v2\n";
+my $magic = "valvalia-store-v2\n";
 my $maximum_offset = unpack('Q<', pack('H*', 'ffffffffffffff7f'));
 my $no_next = unpack('Q<', pack('H*', 'ffffffffffffffff'));
 sub raw {
@@ -42,7 +42,7 @@ sub authenticate {
     my $digest = substr($bytes, 26, 32);
     my $tag = substr($bytes, 58, 32);
     my $body = substr($bytes, 90);
-    my $message = frame('velvalia-authenticated-store-root-2') . frame(pack('H*', $producer))
+    my $message = frame('valvalia-authenticated-store-root-2') . frame(pack('H*', $producer))
         . frame('linux-x86_64') . frame($namespace) . frame($key) . pack('Q<', $size) . frame($digest);
     die "envelope authentication\n" unless hmac_sha256($message, $secret) eq $tag && sha256($body) eq $digest;
     return $body;
@@ -95,7 +95,7 @@ sub snapshot {
     }
     die "snapshot trailing bytes\n" unless $at == length($body);
     my $namespace = $version == 2 ? 'semantic-locator' : 'semantic-locator-v3';
-    my $protocol = sha256_hex("velvalia-semantic-locator-$version");
+    my $protocol = sha256_hex("valvalia-semantic-locator-$version");
     my $locator = envelope("$directory/$namespace-$id", $protocol, $namespace, $id, 104);
     my $expected = pack('Q<', $version) . pack('H*', $producer) . pack('H*', $out->{selector}) . pack('H*', $out->{root});
     die "locator relation\n" unless $locator eq $expected;
@@ -213,7 +213,7 @@ sub map_comparison {
     die "container complete extent\n" unless $end == $right_snapshot->{total} && (-s $right_snapshot->{handle}) == $right_snapshot->{total};
     die "snapshot fact count\n" unless $facts == $left_snapshot->{facts};
     my $map_hash = Digest::SHA->new(256);
-    $map_hash->add('velvalia-logical-map-oracle-1');
+    $map_hash->add('valvalia-logical-map-oracle-1');
     for my $name (sort keys %logical) { $map_hash->add(frame($name), frame($logical{$name}[0]), pack('Q<', $logical{$name}[1])); }
     print JSON::PP->new->canonical->pretty->encode({
         status=>'exact-logical-map', version_a=>2, version_b=>3,
@@ -257,11 +257,11 @@ sub normalized_query {
     die "duplicate continuation\n" if grep { /\tlevel=protocol\tfact=continuation\t/ } @rows;
     if ($cursor ne 'none') {
         die "cursor hex\n" unless $cursor =~ /\A(?:[0-9a-f]{2})+\z/;
-        my $question = sha256_hex("velvalia-semantic-query-$version" . frame($snapshot)
+        my $question = sha256_hex("valvalia-semantic-query-$version" . frame($snapshot)
             . frame($kind) . frame($id) . pack('Q<', $depth));
-        my $cursor_key = sha256_hex("velvalia-semantic-cursor-question-$version"
+        my $cursor_key = sha256_hex("valvalia-semantic-cursor-question-$version"
             . frame(pack('H*', $producer)) . frame($question));
-        my $state = authenticate(pack('H*', $cursor), sha256_hex("velvalia-semantic-cursor-$version"),
+        my $state = authenticate(pack('H*', $cursor), sha256_hex("valvalia-semantic-cursor-$version"),
             "semantic-cursor-$version", $cursor_key, 32768);
         my $at = 0;
         die "cursor state version\n" unless word($state, \$at) == $version;

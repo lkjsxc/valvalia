@@ -2792,7 +2792,7 @@ impl Infer<'_, '_> {
                 if direct == Some(super::methods::Direct::Character) {
                     let function = self.names.library_function(
                         "char",
-                        &format!("__velvalia_{name}"),
+                        &format!("__valvalia_{name}"),
                         span,
                     )?;
                     let mut values = vec![base];

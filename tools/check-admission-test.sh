@@ -2,7 +2,7 @@
 # A/B: executable controls against the actual checker and compile-time authority attacks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library=$PWD/library
 mkdir -p target
 work=$(mktemp -d "$PWD/target/check-admission.XXXXXX")

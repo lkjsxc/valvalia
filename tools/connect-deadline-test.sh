@@ -2,7 +2,7 @@
 # Real pending connections, delayed peer bytes and descriptor cleanup, all on loopback.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 shift $(( $# > 0 ? 1 : 0 ))
 witness=
 if (($#)); then
@@ -41,7 +41,7 @@ if [[ -n $witness ]]; then
         printf 'mod specimen { use super::host::{Arguments, Clock, Connector, Stdout}; include!("%s"); }\n' "$source"
         cat <<'RUST'
 fn enter(mut world: host::World) {
-    let port = std::env::var("VELVALIA_CONNECT_DEADLINE_PORT").unwrap().parse::<u16>().unwrap();
+    let port = std::env::var("VALVALIA_CONNECT_DEADLINE_PORT").unwrap().parse::<u16>().unwrap();
     let target = world.connector("127.0.0.1", port).unwrap();
     let clock = world.clock();
     let arguments = host::argument_grant(&mut world);
@@ -65,7 +65,7 @@ for mode in timeout reply; do
     done
     read -r port < "$work/port"
     [[ $port =~ ^[0-9]+$ ]] || exit 1
-    export VELVALIA_CONNECT_DEADLINE_PORT=$port
+    export VALVALIA_CONNECT_DEADLINE_PORT=$port
     grants=(--grant "target=127.0.0.1:$port" --grant clock --grant arguments --grant out)
     "$compiler" build "$source" --library-dir "$root/library" --no-store "${grants[@]}" -o "$work/native" >"$work/build.out" 2>"$work/build.err"
     "$compiler" authority "$source" --library-dir "$root/library" >"$work/authority" 2>>"$work/build.err"

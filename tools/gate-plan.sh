@@ -2,7 +2,7 @@
 # A single manifest drives both validation and the hosted matrix. Enumerate the
 # real declarations with inert step functions; do not parse shell source text.
 gate_inventory() (
-    check_binary=target/velvalia
+    check_binary=target/valvalia
     check_reuse=()
     shared_step() { printf 'shared %s\n' "$1"; }
     serial_step() { printf 'suite %s\n' "$1"; }

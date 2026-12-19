@@ -3,8 +3,8 @@
 # topology changes, refusal replay, and authenticated corruption.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
-unset VELVALIA_STORE VELVALIA_STORE_KEY
+compiler=$(realpath "${1:-target/valvalia}")
+unset VALVALIA_STORE VALVALIA_STORE_KEY
 umask 077
 mkdir -p target
 work=$(mktemp -d "$PWD/target/parse-cache.XXXXXX")
@@ -34,7 +34,7 @@ VVA
 printf '\001' > "$source/data.bin"
 cp "$source/leaf.vva" "$work/leaf.base"
 stat_value() {
-    sed -n "s/^VELVALIA_STATS .*\"$2\":\([0-9][0-9]*\)[,}].*/\1/p" "$work/$1.err"
+    sed -n "s/^VALVALIA_STATS .*\"$2\":\([0-9][0-9]*\)[,}].*/\1/p" "$work/$1.err"
 }
 export_pair() {
     local label=$1

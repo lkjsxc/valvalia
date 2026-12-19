@@ -13,7 +13,7 @@ pub struct Outcome {
 }
 
 /// Arguments exclude argv[0]. Their bytes are never decoded or shell-expanded.
-pub fn __velvalia_run(
+pub fn __valvalia_run(
     tool: &mut ForeignCommand,
     root: &mut ReadDirectory,
     sink: &mut NullDevice,
@@ -26,7 +26,7 @@ pub fn __velvalia_run(
         append_bytes(&mut encoded, argument);
         encoded.push(0u8);
     }
-    tool.__velvalia_run(root, sink, &encoded, duration_ns)
+    tool.__valvalia_run(root, sink, &encoded, duration_ns)
 }
 fn word(bytes: &[u8], at: usize) -> u64 {
     let mut value = 0u64;
@@ -65,7 +65,7 @@ pub fn run(
     arguments: &[Vec<u8>],
     duration_ns: usize,
 ) -> Result<Outcome, i64> {
-    decode(__velvalia_run(tool, root, sink, arguments, duration_ns)?)
+    decode(__valvalia_run(tool, root, sink, arguments, duration_ns)?)
 }
 /// Identity of the sealed, interpreter-rebased bytes that will be executed.
 /// Runtime libraries beneath the read root are separate, untrusted inputs.

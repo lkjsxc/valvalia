@@ -929,12 +929,12 @@ fn self_test(world: &mut World) -> Result<(), String> {
     if kinds.len() < 5 {
         return Err("E_MUTATION too few exercised operators".to_string());
     }
-    let authority = "velvalia-ir 1\ntype \"World\" world\nfn \"probe\" 0 0\nendfn\n";
+    let authority = "valvalia-ir 1\ntype \"World\" world\nfn \"probe\" 0 0\nendfn\n";
     if mutation::prepare("authority", authority.to_string()).is_ok() {
         return Err("E_MUTATION authority admitted as pure seed".to_string());
     }
     for kind in vec!["world".to_string(), "listener".to_string(), "connector".to_string(), "tcp_port".to_string(), "temporary_files".to_string(), "readiness".to_string()] {
-        let text = format!("velvalia-ir 1\ntype \"authority\" {kind}\nfn \"probe\" 0 0\nendfn\n");
+        let text = format!("valvalia-ir 1\ntype \"authority\" {kind}\nfn \"probe\" 0 0\nendfn\n");
         match mutation::prepare("authority", text) {
             Err(problem) if problem.contains("authority type") => {}
             _ => return Err("E_MUTATION listener type admitted as pure seed".to_string()),
@@ -961,7 +961,7 @@ fn self_test(world: &mut World) -> Result<(), String> {
         "listener_address".to_string(),
     ] {
         let text = format!(
-            "velvalia-ir 1\ntype \"unit\" unit\nfn \"probe\" 0 0\n@1 intrinsic 0 \"{name}\"\nendfn\n"
+            "valvalia-ir 1\ntype \"unit\" unit\nfn \"probe\" 0 0\n@1 intrinsic 0 \"{name}\"\nendfn\n"
         );
         match mutation::prepare("authority", text) {
             Err(problem) if problem.contains("authority intrinsic") => {}

@@ -4,7 +4,7 @@
 # http-test.sh and program-directory-test.sh against fresh state.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 work=$(mktemp -d target/programs-consumer-closure.XXXXXX)
 active=
 cleanup() {
@@ -27,8 +27,8 @@ run() {
 umask 077
 mkdir "$work/store"
 head -c 32 /dev/urandom >"$work/key"
-export VELVALIA_STORE="$work/store"
-export VELVALIA_STORE_KEY="$work/key"
+export VALVALIA_STORE="$work/store"
+export VALVALIA_STORE_KEY="$work/key"
 # As in gate-reuse-test.sh, change executable producer identity without changing
 # its semantics. Every case is freshly checked/emitted by the renewed producer.
 # This is a producer-renewal proof, not a compiler rebuild benchmark.
@@ -43,7 +43,7 @@ started=$(date +%s%N)
 total=0
 for source in library/http_protocol.vva library/http_policy.vva tools/http_client.vva src/programs_directory_cases.vva; do
     run bash tools/programs-unit-cases.sh "$work/compiler" "$source" >"$work/cold" 2>&1 || { cat "$work/cold" >&2; exit 1; }
-    summary=$(grep -E '^VELVALIA_UNIT_GATE ' "$work/cold")
+    summary=$(grep -E '^VALVALIA_UNIT_GATE ' "$work/cold")
     [[ $(printf '%s\n' "$summary" | wc -l) -eq 1 ]] || { cat "$work/cold" >&2; exit 1; }
     read -r tag cases observations cached fresh rest <<<"$summary"
     [[ "$cases" =~ ^cases=[1-9][0-9]*$ && "$observations" =~ ^observations=[1-9][0-9]*$ ]] \
@@ -53,8 +53,8 @@ for source in library/http_protocol.vva library/http_policy.vva tools/http_clien
     [[ "$observations" == "observations=$expected" && "$cached" == reused=0 && "$fresh" == "rerun=$expected" ]] \
         || { cat "$work/cold" >&2; exit 1; }
     run bash tools/programs-unit-cases.sh "$work/compiler-next" "$source" >"$work/renewed" 2>&1 || { cat "$work/renewed" >&2; exit 1; }
-    expected_summary="VELVALIA_UNIT_GATE cases=$count observations=$expected reused=$expected rerun=0 source=$source"
-    [[ $(grep -E '^VELVALIA_UNIT_GATE ' "$work/renewed") == "$expected_summary" ]] \
+    expected_summary="VALVALIA_UNIT_GATE cases=$count observations=$expected reused=$expected rerun=0 source=$source"
+    [[ $(grep -E '^VALVALIA_UNIT_GATE ' "$work/renewed") == "$expected_summary" ]] \
         || { cat "$work/renewed" >&2; exit 1; }
     cat "$work/renewed"
     total=$((total + expected))

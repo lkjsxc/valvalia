@@ -18,7 +18,7 @@ open my $checks, '>', "$output.checks.tsv" or die $!;
 print $io join("\t", qw(sequence rung role phase category), @fields, 'total_ns'), "\n";
 print $checks join("\t", qw(sequence rung role phase status has_summary global_timing_failures global_counter_overflow pending_checkpoint accounted_ns category_sum_ns store_io_ns semantic_index_ns coverage_scope coverage_ns residual_ns validity)), "\n";
 my $invalid = 0;
-my $envelope_header = length("velvalia-store-v2\n") + 8 + 64;
+my $envelope_header = length("valvalia-store-v2\n") + 8 + 64;
 while (<$input>) {
     chomp;
     my @values = split /\t/, $_, -1;
@@ -31,8 +31,8 @@ while (<$input>) {
     my @problems;
     while (my $line = <$error>) {
         my $kind;
-        if ($line =~ s/^VELVALIA_STATS //) { $kind = 'stats'; }
-        elsif ($line =~ s/^VELVALIA_STORE_IO //) { $kind = 'store_io'; }
+        if ($line =~ s/^VALVALIA_STATS //) { $kind = 'stats'; }
+        elsif ($line =~ s/^VALVALIA_STORE_IO //) { $kind = 'store_io'; }
         else { next; }
         my $fact = decode_json($line);
         print $raw $json->encode({ observation => \%row, kind => $kind, fact => $fact }), "\n";

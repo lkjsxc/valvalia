@@ -227,7 +227,7 @@ fn token_at(tokens: &[syntax::SemanticToken], position: usize) -> usize {
     low
 }
 fn token_digest(tokens: &[syntax::SemanticToken], start: usize, end: usize) -> String {
-    let mut out = b"velvalia-semantic-tokens-1"[..].to_vec();
+    let mut out = b"valvalia-semantic-tokens-1"[..].to_vec();
     let mut at = token_at(tokens, start);
     while at < tokens.len() && tokens[at].span.start < end {
         let token = &tokens[at];
@@ -760,7 +760,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
     let resolver = resolve::Resolver::new(program).map_err(|problem| problem.message)?;
     let origins = origins::collect(program, &resolver)?;
     let mut by_path: BTreeMap<String, usize> = BTreeMap::new();
-    let mut input_identity = b"velvalia-source-snapshot-2"[..].to_vec();
+    let mut input_identity = b"valvalia-source-snapshot-2"[..].to_vec();
     word(&mut input_identity, program.configuration.debug_assertions as usize);
     word(&mut input_identity, program.configuration.doctest as usize);
     word(&mut input_identity, program.configuration.doc as usize);
@@ -1366,8 +1366,8 @@ mod origins;
 mod macro_sources;
 
 pub fn generated_epoch_domain(expansion: &str) -> String {
-    if expansion == "derive-default" { "velvalia-derived-default-body-1".to_string() }
-    else { format!("velvalia-{expansion}-body-1") }
+    if expansion == "derive-default" { "valvalia-derived-default-body-1".to_string() }
+    else { format!("valvalia-{expansion}-body-1") }
 }
 
 fn origin_identity(program: &a::Program, origin: origins::Origin) -> String {

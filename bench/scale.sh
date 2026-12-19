@@ -22,7 +22,7 @@ if [[ ${1-} == --cleanup ]]; then
         echo 'a command still refers to the benchmark tree; cleanup refused' >&2; exit 2
     fi
     authority=$(cat "$candidate/owner-key")
-    [[ $authority == /tmp/velvalia-scale-key.* && ${authority#/tmp/} != */* && ! -L $authority ]] || exit 2
+    [[ $authority == /tmp/valvalia-scale-key.* && ${authority#/tmp/} != */* && ! -L $authority ]] || exit 2
     [[ -f $authority/owner-run && $(cat "$authority/owner-run") == "$candidate" ]] || exit 2
     evidence="$scale_root/target/${candidate##*/}.recovery"
     mkdir "$evidence"
@@ -33,7 +33,7 @@ if [[ ${1-} == --cleanup ]]; then
     printf 'removed interrupted run; retained evidence %s\n' "$evidence"
     exit 0
 fi
-compiler=target/velvalia
+compiler=target/valvalia
 rungs=10000,100000,1000000,10000000
 seed=20261116
 memory_ceiling_mib=8192
@@ -95,7 +95,7 @@ done
 umask 077
 mkdir -p target "$(dirname "$results")"
 temporary=$(mktemp -d "$scale_root/target/scale.XXXXXX")
-authority_directory=$(mktemp -d /tmp/velvalia-scale-key.XXXXXX)
+authority_directory=$(mktemp -d /tmp/valvalia-scale-key.XXXXXX)
 printf '%s\n' "$scale_root" > "$temporary/owner-repository"
 printf '%s\n' "$BASHPID" > "$temporary/owner-pid"
 printf '%s\n' "$authority_directory" > "$temporary/owner-key"
@@ -169,7 +169,7 @@ measure() {
     if [[ -f $image ]]; then image_bytes=$(wc -c < "$image"); fi
     if [[ -d $store ]]; then store_bytes=$(du -sb "$store" | awk '{print $1}'); fi
     if ((store_bytes > rung_store_peak)); then rung_store_peak=$store_bytes; fi
-    statistics=$(sed -n '/^VELVALIA_STATS /p' "$temporary/stderr" | head -n 1)
+    statistics=$(sed -n '/^VALVALIA_STATS /p' "$temporary/stderr" | head -n 1)
     observed=$(printf '%s\n' "$statistics" | sed -n 's/.*"ir_functions":\([0-9][0-9]*\).*/\1/p')
     if [[ -n $observed && $observed != 0 ]]; then instances=$observed; fi
     if [[ $rss =~ ^[0-9]+$ ]] && ((rss > rung_peak)); then rung_peak=$rss; fi
@@ -186,7 +186,7 @@ measure() {
     printf '%s %s %s %s %s %s %s %s %s %s %s %s\n' "$label" "$phase" "$outcome" \
         "$wall" "$cpu" "$rss" "$limit_mib" "$store_bytes" "$image_bytes" "$instances" "$before" "$after"
     if [[ -n $statistics ]]; then
-        sed -n '/^VELVALIA_STATS /p' "$temporary/stderr" | awk -v rung="$label" -v phase="$phase" '{print rung, phase, $0}' >> "$results.phases"
+        sed -n '/^VALVALIA_STATS /p' "$temporary/stderr" | awk -v rung="$label" -v phase="$phase" '{print rung, phase, $0}' >> "$results.phases"
     fi
     if [[ $phase == *_transaction || $phase == rename ]]; then
         printf '%s %s\n' "$label" "$phase" >> "$results.operations"
@@ -294,10 +294,10 @@ for line_count in "${sizes[@]}"; do
     cmp "$temporary/baseline-image" "$image"
     if [[ -n $query_driver ]]; then
         if ! build index --index; then stopped=yes; rm -rf "$tree" "$store" "$image"; continue; fi
-        snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$temporary/stdout")
+        snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$temporary/stdout")
         [[ $snapshot =~ ^[0-9a-f]{64}$ ]] || { echo 'indexed build omitted snapshot' >&2; exit 1; }
         if ! build index_unchanged --index; then stopped=yes; rm -rf "$tree" "$store" "$image"; continue; fi
-        repeated=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$temporary/stdout")
+        repeated=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$temporary/stdout")
         [[ $repeated == "$snapshot" ]] || { echo 'unchanged index identity differs' >&2; exit 1; }
         cmp "$temporary/baseline-image" "$image"
         query_status=0

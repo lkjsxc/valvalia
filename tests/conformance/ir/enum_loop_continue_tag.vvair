@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_TYPE
 # As enum_loop_backedge_tag, but the replacement reaches the backedge through continue.
 type "()" unit

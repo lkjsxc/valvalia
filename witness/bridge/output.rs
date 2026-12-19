@@ -27,9 +27,9 @@ pub struct Environment { name: Vec<u8> }
 pub struct ExitStatus { status: Rc<Cell<u8>> }
 impl Arguments {
     pub fn args(&mut self) -> Vec<Vec<u8>> { self.arguments.clone() }
-    pub fn __velvalia_arg_count(&mut self) -> usize { self.arguments.len() }
-    pub fn __velvalia_arg_len(&mut self, index: usize) -> usize { self.arguments[index].len() }
-    pub fn __velvalia_arg_copy(&mut self, index: usize, bytes: &mut [u8]) -> usize {
+    pub fn __valvalia_arg_count(&mut self) -> usize { self.arguments.len() }
+    pub fn __valvalia_arg_len(&mut self, index: usize) -> usize { self.arguments[index].len() }
+    pub fn __valvalia_arg_copy(&mut self, index: usize, bytes: &mut [u8]) -> usize {
         let count = bytes.len().min(self.arguments[index].len());
         bytes[..count].copy_from_slice(&self.arguments[index][..count]);
         count
@@ -39,8 +39,8 @@ impl Environment {
     pub fn get(&mut self) -> Option<Vec<u8>> {
         std::env::var_os(std::ffi::OsStr::from_bytes(&self.name)).map(|value| value.as_os_str().as_bytes().to_vec())
     }
-    pub fn __velvalia_len(&mut self) -> i64 { self.get().map_or(-1, |value| value.len() as i64) }
-    pub fn __velvalia_copy(&mut self, bytes: &mut [u8]) -> usize {
+    pub fn __valvalia_len(&mut self) -> i64 { self.get().map_or(-1, |value| value.len() as i64) }
+    pub fn __valvalia_copy(&mut self, bytes: &mut [u8]) -> usize {
         let value = self.get().unwrap_or_default();
         let count = bytes.len().min(value.len());
         bytes[..count].copy_from_slice(&value[..count]);
@@ -70,43 +70,43 @@ pub struct ReadFile { handle: std::fs::File }
 pub struct ForeignCommand { _seal: () }
 pub struct ForeignSession { _seal: () }
 impl ForeignSession {
-    pub fn __velvalia_exchange(&mut self, _request: &[u8], _response: &mut [u8], _duration: usize) -> i64 { -38 }
-    pub fn __velvalia_finish(&mut self, _duration: usize) -> i64 { -38 }
+    pub fn __valvalia_exchange(&mut self, _request: &[u8], _response: &mut [u8], _duration: usize) -> i64 { -38 }
+    pub fn __valvalia_finish(&mut self, _duration: usize) -> i64 { -38 }
 }
 pub struct NullDevice { _seal: () }
 impl ForeignCommand {
-    pub fn __velvalia_start(&mut self, _root: &mut ReadDirectory, _sink: &mut NullDevice, _arguments: &[u8], _duration: usize) -> Result<ForeignSession, i64> { Err(38) }
+    pub fn __valvalia_start(&mut self, _root: &mut ReadDirectory, _sink: &mut NullDevice, _arguments: &[u8], _duration: usize) -> Result<ForeignSession, i64> { Err(38) }
     pub fn run(&mut self, _root: &mut ReadDirectory, _sink: &mut NullDevice, _arguments: &[Vec<u8>], _duration: usize) -> Result<ReadFile, i64> { Err(38) }
-    pub fn __velvalia_run(&mut self, _root: &mut ReadDirectory, _sink: &mut NullDevice, _arguments: &[u8], _duration: usize) -> Result<ReadFile, i64> { Err(38) }
-    pub fn __velvalia_image(&mut self) -> Result<ReadFile, i64> { Err(38) }
+    pub fn __valvalia_run(&mut self, _root: &mut ReadDirectory, _sink: &mut NullDevice, _arguments: &[u8], _duration: usize) -> Result<ReadFile, i64> { Err(38) }
+    pub fn __valvalia_image(&mut self) -> Result<ReadFile, i64> { Err(38) }
     pub fn image(&mut self) -> Result<ReadFile, i64> { Err(38) }
 }
 impl ReadDirectory {
     pub fn open(&mut self, path: &str) -> Result<ReadFile, i64> {
-        self.__velvalia_open(&files::path_bytes(path)?)
+        self.__valvalia_open(&files::path_bytes(path)?)
     }
-    pub fn __velvalia_open(&mut self, path: &[u8]) -> Result<ReadFile, i64> {
+    pub fn __valvalia_open(&mut self, path: &[u8]) -> Result<ReadFile, i64> {
         Ok(ReadFile { handle: files::open_regular(&self.handle, path)? })
     }
     pub fn open_directory(&mut self, path: &str) -> Result<ReadDirectory, i64> {
-        self.__velvalia_open_directory(&files::path_bytes(path)?)
+        self.__valvalia_open_directory(&files::path_bytes(path)?)
     }
-    pub fn __velvalia_open_directory(&mut self, path: &[u8]) -> Result<ReadDirectory, i64> {
+    pub fn __valvalia_open_directory(&mut self, path: &[u8]) -> Result<ReadDirectory, i64> {
         Ok(ReadDirectory { handle: files::open_subdirectory(&self.handle, path)? })
     }
     pub fn list(&mut self) -> Result<Vec<Vec<u8>>, i64> {
         let mut readable = Directory { handle: self.handle.try_clone().map_err(files::error)? };
         readable.list()
     }
-    pub fn __velvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
+    pub fn __valvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
         count(files::read_directory(self.handle.as_raw_fd(), bytes))
     }
-    pub fn __velvalia_rewind(&mut self) -> i64 {
+    pub fn __valvalia_rewind(&mut self) -> i64 {
         files::rewind(self.handle.as_raw_fd()).map_or_else(|e| -e, |()| 0)
     }
 }
 impl ReadFile {
-    pub fn __velvalia_read(&mut self, bytes: &mut [u8]) -> i64 { count(self.read(bytes)) }
+    pub fn __valvalia_read(&mut self, bytes: &mut [u8]) -> i64 { count(self.read(bytes)) }
     pub fn read(&mut self, bytes: &mut [u8]) -> Result<usize, i64> { files::read(self.handle.as_raw_fd(), bytes) }
     pub fn read_to_end(&mut self) -> Result<Vec<u8>, i64> { files::read_to_end(self.handle.as_raw_fd()) }
     pub fn modified_nanoseconds(&mut self) -> Result<usize, i64> { files::modified(&self.handle) }
@@ -155,9 +155,9 @@ impl World {
             bytes[4 + part] = value as u8;
         }
         if parts.next().is_some() { return Err(22); }
-        self.__velvalia_connector(&bytes)
+        self.__valvalia_connector(&bytes)
     }
-    pub fn __velvalia_connector(&mut self, address: &[u8]) -> Result<Connector, i64> {
+    pub fn __valvalia_connector(&mut self, address: &[u8]) -> Result<Connector, i64> {
         if address.len() != 16 || address[0] != 2 || address[1] != 0
             || address[8..].iter().any(|byte| *byte != 0) {
             return Err(22);
@@ -184,9 +184,9 @@ impl World {
             bytes[4 + part] = value as u8;
         }
         if parts.next().is_some() { return Err(22); }
-        self.__velvalia_listen(&bytes)
+        self.__valvalia_listen(&bytes)
     }
-    pub fn __velvalia_listen(&mut self, address: &[u8]) -> Result<Listener, i64> {
+    pub fn __valvalia_listen(&mut self, address: &[u8]) -> Result<Listener, i64> {
         Ok(Listener { handle: files::listen(address)? })
     }
 }
@@ -239,9 +239,9 @@ impl TcpPort {
             bytes[part] = value as u8;
         }
         if parts.next().is_some() { return Err(22); }
-        self.__velvalia_connector(&bytes)
+        self.__valvalia_connector(&bytes)
     }
-    pub fn __velvalia_connector(&mut self, host: &[u8]) -> Result<Connector, i64> {
+    pub fn __valvalia_connector(&mut self, host: &[u8]) -> Result<Connector, i64> {
         if host.len() != 4 { return Err(22); }
         let mut address = [0u8; 16];
         address[0] = 2;
@@ -258,7 +258,7 @@ impl Connector {
     pub fn connect(&mut self) -> Result<File, i64> {
         Ok(File { handle: Some(files::connect(&self.address)?) })
     }
-    pub fn __velvalia_connect(&mut self) -> Result<File, i64> {
+    pub fn __valvalia_connect(&mut self) -> Result<File, i64> {
         self.connect()
     }
 }
@@ -275,7 +275,7 @@ impl Listener {
         files::set_nodelay(handle.as_raw_fd())?;
         Ok(File { handle: Some(handle) })
     }
-    pub fn __velvalia_accept(&mut self) -> Result<File, i64> {
+    pub fn __valvalia_accept(&mut self) -> Result<File, i64> {
         self.accept()
     }
     pub fn port(&mut self) -> Result<u16, i64> {
@@ -284,7 +284,7 @@ impl Listener {
         if address[0] != 2 || address[1] != 0 { return Err(22); }
         Ok(u16::from_be_bytes([address[2], address[3]]))
     }
-    pub fn __velvalia_address(&mut self, address: &mut [u8]) -> i64 {
+    pub fn __valvalia_address(&mut self, address: &mut [u8]) -> i64 {
         files::listener_address(self.handle.as_raw_fd(), address).map_or_else(|error| -error, |()| 0)
     }
 }
@@ -302,30 +302,30 @@ impl World {
     pub fn args(&mut self) -> Vec<Vec<u8>> {
         self.arguments.clone()
     }
-    pub fn __velvalia_arg_count(&mut self) -> usize {
+    pub fn __valvalia_arg_count(&mut self) -> usize {
         self.arguments.len()
     }
-    pub fn __velvalia_arg_len(&mut self, index: usize) -> usize {
+    pub fn __valvalia_arg_len(&mut self, index: usize) -> usize {
         self.arguments[index].len()
     }
-    pub fn __velvalia_arg_copy(&mut self, index: usize, bytes: &mut [u8]) -> usize {
+    pub fn __valvalia_arg_copy(&mut self, index: usize, bytes: &mut [u8]) -> usize {
         let argument = &self.arguments[index];
         let count = argument.len().min(bytes.len());
         bytes[..count].copy_from_slice(&argument[..count]);
         count
     }
     pub fn directory(&mut self, path: &str) -> Result<Directory, i64> {
-        self.__velvalia_directory(&files::path_bytes(path)?)
+        self.__valvalia_directory(&files::path_bytes(path)?)
     }
-    pub fn __velvalia_directory(&mut self, path: &[u8]) -> Result<Directory, i64> {
+    pub fn __valvalia_directory(&mut self, path: &[u8]) -> Result<Directory, i64> {
         Ok(Directory {
             handle: files::open_directory(path)?,
         })
     }
     pub fn open_executable(&mut self, path: &str) -> Result<File, i64> {
-        self.__velvalia_open_executable(&files::path_bytes(path)?)
+        self.__valvalia_open_executable(&files::path_bytes(path)?)
     }
-    pub fn __velvalia_open_executable(&mut self, path: &[u8]) -> Result<File, i64> {
+    pub fn __valvalia_open_executable(&mut self, path: &[u8]) -> Result<File, i64> {
         Ok(File { handle: Some(files::open_executable(path)?) })
     }
     pub fn set_exit_status(&mut self, status: u8) {
@@ -347,7 +347,7 @@ impl Stderr {
     }
 }
 impl Stdin {
-    pub fn __velvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
+    pub fn __valvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
         count(files::read(0, bytes))
     }
     pub fn read(&mut self, bytes: &mut [u8]) -> Result<usize, i64> {
@@ -359,45 +359,45 @@ impl Stdin {
 }
 pub fn directory_identity(directory: &mut Directory) -> Result<[u8; 16], i64> {
     let mut bytes = [0u8; 16];
-    let status = directory.__velvalia_identity(&mut bytes);
+    let status = directory.__valvalia_identity(&mut bytes);
     if status < 0 { Err(-status) } else { Ok(bytes) }
 }
 impl Directory {
-    pub fn __velvalia_identity(&mut self, bytes: &mut [u8]) -> i64 {
+    pub fn __valvalia_identity(&mut self, bytes: &mut [u8]) -> i64 {
         files::directory_identity(&self.handle, bytes).map_or_else(|error| -error, |()| 0)
     }
     fn descriptor(&self) -> i32 {
         self.handle.as_raw_fd()
     }
     pub fn open(&mut self, path: &str) -> Result<File, i64> {
-        self.__velvalia_open(&files::path_bytes(path)?, false)
+        self.__valvalia_open(&files::path_bytes(path)?, false)
     }
     pub fn create(&mut self, path: &str) -> Result<File, i64> {
-        self.__velvalia_open(&files::path_bytes(path)?, true)
+        self.__valvalia_open(&files::path_bytes(path)?, true)
     }
     pub fn create_private(&mut self, path: &str) -> Result<File, i64> {
-        self.__velvalia_create_private(&files::path_bytes(path)?)
+        self.__valvalia_create_private(&files::path_bytes(path)?)
     }
-    pub fn __velvalia_create_private(&mut self, path: &[u8]) -> Result<File, i64> {
+    pub fn __valvalia_create_private(&mut self, path: &[u8]) -> Result<File, i64> {
         Ok(File { handle: Some(files::open_private(&self.handle, path)?) })
     }
     pub fn create_new(&mut self, path: &str) -> Result<File, i64> {
-        self.__velvalia_create_new(&files::path_bytes(path)?)
+        self.__valvalia_create_new(&files::path_bytes(path)?)
     }
     pub fn open_append(&mut self, path: &str) -> Result<File, i64> {
-        self.__velvalia_open_append(&files::path_bytes(path)?)
+        self.__valvalia_open_append(&files::path_bytes(path)?)
     }
-    pub fn __velvalia_create_new(&mut self, path: &[u8]) -> Result<File, i64> {
+    pub fn __valvalia_create_new(&mut self, path: &[u8]) -> Result<File, i64> {
         Ok(File { handle: Some(files::open_storage(&self.handle, path, false)?) })
     }
-    pub fn __velvalia_open_append(&mut self, path: &[u8]) -> Result<File, i64> {
+    pub fn __valvalia_open_append(&mut self, path: &[u8]) -> Result<File, i64> {
         Ok(File { handle: Some(files::open_storage(&self.handle, path, true)?) })
     }
     pub fn sync(&mut self) -> Result<(), i64> {
         let file = files::open_file(&self.handle, b".\0", false)?;
         files::sync_file(file.as_raw_fd())
     }
-    pub fn __velvalia_open(&mut self, path: &[u8], create: bool) -> Result<File, i64> {
+    pub fn __valvalia_open(&mut self, path: &[u8], create: bool) -> Result<File, i64> {
         Ok(File {
             handle: Some(files::open_file(&self.handle, path, create)?),
         })
@@ -424,10 +424,10 @@ impl File {
 
         self.handle.as_ref().map_or(-1, |file| file.as_raw_fd())
     }
-    pub fn __velvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
+    pub fn __valvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
         count(self.read(bytes))
     }
-    pub fn __velvalia_write(&mut self, bytes: &[u8]) -> i64 {
+    pub fn __valvalia_write(&mut self, bytes: &[u8]) -> i64 {
         count(self.write(bytes))
     }
     pub fn read(&mut self, bytes: &mut [u8]) -> Result<usize, i64> {
@@ -468,31 +468,31 @@ impl World {
     pub fn clock(&mut self) -> Clock {
         Clock { _seal: () }
     }
-    pub fn __velvalia_file(&mut self, kind: u8) -> Result<File, i64> {
+    pub fn __valvalia_file(&mut self, kind: u8) -> Result<File, i64> {
         Ok(File {
             handle: files::world_file(kind)?,
         })
     }
     pub fn temporary_file(&mut self) -> Result<File, i64> {
-        self.__velvalia_file(0)
+        self.__valvalia_file(0)
     }
     pub fn stdin_file(&mut self) -> Result<File, i64> {
-        self.__velvalia_file(1)
+        self.__valvalia_file(1)
     }
     pub fn stdout_file(&mut self) -> Result<File, i64> {
-        self.__velvalia_file(2)
+        self.__valvalia_file(2)
     }
     pub fn stderr_file(&mut self) -> Result<File, i64> {
-        self.__velvalia_file(3)
+        self.__valvalia_file(3)
     }
     pub fn executable(&mut self) -> Result<File, i64> {
-        self.__velvalia_file(4)
+        self.__valvalia_file(4)
     }
 }
 impl Clock {
     pub fn unix_seconds(&mut self) -> Result<i64, i64> { files::realtime_seconds() }
     pub fn unix_nanoseconds(&mut self) -> Result<usize, i64> { files::realtime_nanoseconds() }
-    pub fn __velvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
+    pub fn __valvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
         files::monotonic_time(bytes).map_or_else(|e| -e, |()| 0)
     }
     pub fn nanoseconds(&mut self) -> Result<usize, i64> {
@@ -505,7 +505,7 @@ impl Clock {
     }
 }
 impl Process {
-    pub fn __velvalia_spawn(
+    pub fn __valvalia_spawn(
         &mut self,
         executable: &File,
         arguments: &[u8],
@@ -536,7 +536,7 @@ impl Process {
         errors: &File,
         result: &File,
     ) -> Result<Child, i64> {
-        let mut bytes = b"velvalia\0".to_vec();
+        let mut bytes = b"valvalia\0".to_vec();
         for argument in arguments {
             if argument.contains(&0) {
                 return Err(22);
@@ -544,7 +544,7 @@ impl Process {
             bytes.extend_from_slice(argument);
             bytes.push(0);
         }
-        self.__velvalia_spawn(executable, &bytes, input, output, errors, result)
+        self.__valvalia_spawn(executable, &bytes, input, output, errors, result)
     }
 }
 impl Child {
@@ -552,7 +552,7 @@ impl Child {
         let child = self.handle.as_ref().ok_or(10i64)?;
         files::request_stop(child.id())
     }
-    pub fn __velvalia_wait(&mut self, nonblocking: bool) -> i64 {
+    pub fn __valvalia_wait(&mut self, nonblocking: bool) -> i64 {
         let Some(child) = self.handle.as_mut() else {
             return -10;
         };
@@ -565,14 +565,14 @@ impl Child {
             }
         }
     }
-    pub fn __velvalia_terminate(&mut self) -> i64 {
+    pub fn __valvalia_terminate(&mut self) -> i64 {
         let Some(child) = self.handle.as_mut() else {
             return -10;
         };
         child.kill().map_or_else(|e| -files::error(e), |()| 0)
     }
     pub fn wait(&mut self) -> Result<i64, i64> {
-        let status = self.__velvalia_wait(false);
+        let status = self.__valvalia_wait(false);
         if status < 0 {
             Err(-status)
         } else {
@@ -580,7 +580,7 @@ impl Child {
         }
     }
     pub fn try_wait(&mut self) -> Result<Option<i64>, i64> {
-        let status = self.__velvalia_wait(true);
+        let status = self.__valvalia_wait(true);
         if status < 0 {
             Err(-status)
         } else if status == 0 {
@@ -590,36 +590,36 @@ impl Child {
         }
     }
     pub fn terminate(&mut self) -> Result<(), i64> {
-        let status = self.__velvalia_terminate();
+        let status = self.__valvalia_terminate();
         if status < 0 { Err(-status) } else { Ok(()) }
     }
 }
 impl File {
-    pub fn __velvalia_rewind(&mut self) -> i64 {
+    pub fn __valvalia_rewind(&mut self) -> i64 {
         files::rewind(self.descriptor()).map_or_else(|e| -e, |()| 0)
     }
-    pub fn __velvalia_seal(&mut self) -> i64 {
+    pub fn __valvalia_seal(&mut self) -> i64 {
         files::seal(self.descriptor()).map_or_else(|e| -e, |()| 0)
     }
     pub fn seal(&mut self) -> Result<(), i64> { files::seal(self.descriptor()) }
-    pub fn __velvalia_executable(&mut self) -> i64 {
+    pub fn __valvalia_executable(&mut self) -> i64 {
         files::executable(self.descriptor()).map_or_else(|e| -e, |()| 0)
     }
-    pub fn __velvalia_duplicate(&mut self) -> Result<File, i64> {
+    pub fn __valvalia_duplicate(&mut self) -> Result<File, i64> {
         Ok(File {
             handle: self.handle.as_ref().map(files::duplicate).transpose()?,
         })
     }
-    pub fn __velvalia_readonly(&mut self) -> Result<File, i64> {
+    pub fn __valvalia_readonly(&mut self) -> Result<File, i64> {
         Ok(File {
             handle: self.handle.as_ref().map(files::readonly).transpose()?,
         })
     }
     pub fn readonly(&mut self) -> Result<File, i64> {
-        self.__velvalia_readonly()
+        self.__valvalia_readonly()
     }
     pub fn duplicate(&mut self) -> Result<File, i64> {
-        self.__velvalia_duplicate()
+        self.__valvalia_duplicate()
     }
     pub fn rewind(&mut self) -> Result<(), i64> {
         files::rewind(self.descriptor())
@@ -629,40 +629,40 @@ impl File {
     }
 }
 impl Directory {
-    pub fn __velvalia_open_directory(&mut self, path: &[u8]) -> Result<Directory, i64> {
+    pub fn __valvalia_open_directory(&mut self, path: &[u8]) -> Result<Directory, i64> {
         Ok(Directory {
             handle: files::open_subdirectory(&self.handle, path)?,
         })
     }
     pub fn open_directory(&mut self, path: &str) -> Result<Directory, i64> {
-        self.__velvalia_open_directory(&files::path_bytes(path)?)
+        self.__valvalia_open_directory(&files::path_bytes(path)?)
     }
-    pub fn __velvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
+    pub fn __valvalia_read(&mut self, bytes: &mut [u8]) -> i64 {
         count(files::read_directory(self.descriptor(), bytes))
     }
-    pub fn __velvalia_rewind(&mut self) -> i64 {
+    pub fn __valvalia_rewind(&mut self) -> i64 {
         files::rewind(self.descriptor()).map_or_else(|e| -e, |()| 0)
     }
-    pub fn __velvalia_create_directory(&mut self, name: &[u8]) -> i64 {
+    pub fn __valvalia_create_directory(&mut self, name: &[u8]) -> i64 {
         files::create_directory(&self.handle, name).map_or_else(|e| -e, |()| 0)
     }
-    pub fn __velvalia_remove(&mut self, name: &[u8], directory: bool) -> i64 {
+    pub fn __valvalia_remove(&mut self, name: &[u8], directory: bool) -> i64 {
         files::remove_entry(&self.handle, name, directory).map_or_else(|e| -e, |()| 0)
     }
-    pub fn __velvalia_rename(&mut self, old: &[u8], to: &mut Directory, new: &[u8]) -> i64 {
+    pub fn __valvalia_rename(&mut self, old: &[u8], to: &mut Directory, new: &[u8]) -> i64 {
         files::rename_entry(&self.handle, old, &to.handle, new).map_or_else(|e| -e, |()| 0)
     }
-    pub fn __velvalia_rename_new(&mut self, old: &[u8], new: &[u8]) -> i64 {
+    pub fn __valvalia_rename_new(&mut self, old: &[u8], new: &[u8]) -> i64 {
         files::rename_new_entry(&self.handle, old, new).map_or_else(|e| -e, |()| 0)
     }
     pub fn rename_new(&mut self, old: &str, new: &str) -> Result<(), i64> {
         files::rename_new_entry(&self.handle, &files::path_bytes(old)?, &files::path_bytes(new)?)
     }
-    pub fn __velvalia_open_regular(&mut self, name: &[u8]) -> Result<File, i64> {
+    pub fn __valvalia_open_regular(&mut self, name: &[u8]) -> Result<File, i64> {
         Ok(File { handle: Some(files::open_regular_basename(&self.handle, name)?) })
     }
     pub fn open_regular(&mut self, name: &str) -> Result<File, i64> {
-        self.__velvalia_open_regular(&files::path_bytes(name)?)
+        self.__valvalia_open_regular(&files::path_bytes(name)?)
     }
     fn parent(&mut self, path: &str) -> Result<(Directory, Vec<u8>), i64> {
         let split = path.rfind('/').map_or(0, |at| at + 1);
@@ -729,14 +729,14 @@ fn count(result: Result<usize, i64>) -> i64 {
     }
 }
 
-#[cfg(velvalia_control)]
+#[cfg(valvalia_control)]
 fn control(code: u64, status: u8) {
     let mut bytes = [0u8; 24];
     bytes[..8].copy_from_slice(&code.to_le_bytes());
     bytes[16..].copy_from_slice(&u64::from(status).to_le_bytes());
     let _ = files::write_all(3, &bytes);
 }
-#[cfg(not(velvalia_control))]
+#[cfg(not(valvalia_control))]
 fn control(_code: u64, _status: u8) {}
 
 #[allow(clippy::exit)]
@@ -746,9 +746,9 @@ fn trap(code: &str) -> ! {
         .and_then(|digits| digits.parse::<u64>().ok())
         .unwrap_or(4);
     control(number, 0);
-    #[cfg(not(velvalia_control))]
+    #[cfg(not(valvalia_control))]
     {
-        let message = std::format!("VELVALIA_RUST_TRAP {code}\n");
+        let message = std::format!("VALVALIA_RUST_TRAP {code}\n");
         // Legacy Rust helpers have no control pipe. A closed stderr must not
         // turn the language trap into a second Rust panic.
         let _ = files::write_all(2, message.as_bytes());
@@ -756,7 +756,7 @@ fn trap(code: &str) -> ! {
     std::process::exit(101);
 }
 
-/// The test host owns fd3 only when compiled with --cfg velvalia_control. Its record
+/// The test host owns fd3 only when compiled with --cfg valvalia_control. Its record
 /// distinguishes a trap from arbitrary program stderr or a normal status101.
 #[allow(clippy::exit)]
 pub fn observe(entry: impl FnOnce() -> u8) {
@@ -1127,7 +1127,7 @@ pub(crate) mod files {
     }
     pub fn world_file(kind: u8) -> Result<Option<std::fs::File>, i64> {
         let descriptor = match kind {
-            0 => retry(|| unsafe { syscall(319, c"velvalia".as_ptr(), 3_i64) }),
+            0 => retry(|| unsafe { syscall(319, c"valvalia".as_ptr(), 3_i64) }),
             1..=3 => retry(|| unsafe { syscall(72, i64::from(kind) - 1, 1030_i64, 3_i64) }),
             4 => retry(|| unsafe {
                 syscall(

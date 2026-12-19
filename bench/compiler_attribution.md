@@ -17,7 +17,7 @@ ratios here.
 Run one worker with the current producer:
 
 ```sh
-bash bench/compiler_attribution.sh --compiler target/velvalia \
+bash bench/compiler_attribution.sh --compiler target/valvalia \
   --results target/compiler-fixed-26bf.tsv
 ```
 

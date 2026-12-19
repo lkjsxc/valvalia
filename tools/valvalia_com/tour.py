@@ -1,6 +1,6 @@
 """Tour stops, and the compiler runs that verify every panel at build time.
 
-Each stop is a real program in examples/velvalia_com/tour. The build checks it,
+Each stop is a real program in examples/valvalia_com/tour. The build checks it,
 exports its checked IR, builds a native executable from that IR, runs it, runs
 the same source on the independent interpreter, and requires identical stdout,
 stderr and exit status. Every twin must be refused (or trap) with the stated
@@ -166,13 +166,13 @@ def run(command, cwd):
 def diagnostics(stdout, stderr):
     """Human diagnostic lines; the machine-readable item report is omitted."""
     text = (stdout + stderr).decode("utf-8")
-    return "\n".join(line for line in text.split("\n") if line and not line.startswith("VELVALIA_ITEMS "))
+    return "\n".join(line for line in text.split("\n") if line and not line.startswith("VALVALIA_ITEMS "))
 
 
 def verify(compiler, tour_dir):
     compiler = os.path.abspath(compiler)
     results = []
-    with tempfile.TemporaryDirectory(prefix="velvalia-com-tour.") as work:
+    with tempfile.TemporaryDirectory(prefix="valvalia-com-tour.") as work:
         for stop in STOPS:
             results.append(verify_stop(compiler, tour_dir, work, stop))
     return results

@@ -7,9 +7,9 @@ gate_before_bootstrap() {
     shared_step harness-closure sh tools/harness-closure.sh
     serial_step harness-closure-test sh tools/harness-closure-test.sh
     serial_step parallel-suites bash tools/parallel-suites-test.sh
-    if [[ ${VELVALIA_BOOTSTRAP_HANDOFF+x} ]]; then
-        shared_step bootstrap bash tools/bootstrap-handoff.sh verify "$VELVALIA_BOOTSTRAP_HANDOFF" "${VELVALIA_STORE_KEY:-}" "${VELVALIA_STORE:-}"
-        unset VELVALIA_BOOTSTRAP_HANDOFF
+    if [[ ${VALVALIA_BOOTSTRAP_HANDOFF+x} ]]; then
+        shared_step bootstrap bash tools/bootstrap-handoff.sh verify "$VALVALIA_BOOTSTRAP_HANDOFF" "${VALVALIA_STORE_KEY:-}" "${VALVALIA_STORE:-}"
+        unset VALVALIA_BOOTSTRAP_HANDOFF
     else
         shared_step bootstrap timeout --kill-after=10s "${check_timeout[600]}" sh tools/bootstrap.sh
     fi
@@ -19,9 +19,9 @@ gate_prepare() {
     serial_step tool-build timeout --kill-after=10s "${check_timeout[600]}" bash -c '
         set -e
         reuse=()
-        if [[ -n "$VELVALIA_STORE_KEY" ]]; then reuse=(--store "$VELVALIA_STORE" --store-key "$VELVALIA_STORE_KEY"); fi
-        target/velvalia build tools/toolchain-test.vva -o target/gate/toolchain-test "${reuse[@]}"
-        target/velvalia build tools/world-test.vva -o target/gate/world-test "${reuse[@]}"
+        if [[ -n "$VALVALIA_STORE_KEY" ]]; then reuse=(--store "$VALVALIA_STORE" --store-key "$VALVALIA_STORE_KEY"); fi
+        target/valvalia build tools/toolchain-test.vva -o target/gate/toolchain-test "${reuse[@]}"
+        target/valvalia build tools/world-test.vva -o target/gate/world-test "${reuse[@]}"
     '
     serial_step closed-build timeout --kill-after=10s "${check_timeout[600]}" bash tools/closed-semantics.sh "$check_binary" build
     serial_step generate generate
@@ -35,7 +35,7 @@ gate_parallel_suites() {
     parallel_step 1 macro-origins-type-fragment-lexical macro_origin_type_fragment_lexical
     parallel_step 1 macro-pattern-edits timeout --kill-after=10s "${check_timeout[1800]}" bash tools/macro-pattern-edit-test.sh "$check_binary"
     parallel_step 1 macro-pattern-recovery timeout --kill-after=10s "${check_timeout[600]}" bash tools/macro-pattern-recovery-test.sh "$check_binary"
-    parallel_step 2 macro-pattern-parity timeout --kill-after=10s "${check_timeout[600]}" env VELVALIA_MACRO_PATTERN_JOBS=2 bash tools/macro-pattern-parity.sh "$check_binary"
+    parallel_step 2 macro-pattern-parity timeout --kill-after=10s "${check_timeout[600]}" env VALVALIA_MACRO_PATTERN_JOBS=2 bash tools/macro-pattern-parity.sh "$check_binary"
     parallel_step 1 closed-semantics timeout --kill-after=10s "${check_timeout[600]}" bash tools/closed-semantics.sh "$check_binary" run
     parallel_step 1 closed-proof-attacks timeout --kill-after=10s "${check_timeout[600]}" bash tools/gate-reuse-test.sh "$check_binary"
     parallel_step 1 toolchain toolchain
@@ -78,7 +78,7 @@ gate_parallel_suites() {
     parallel_step 1 declarative-macros timeout --kill-after=10s "${check_timeout[600]}" bash tools/declarative-macro-test.sh "$check_binary"
     # Retain every native route; the optional witness runs the interpreter and Rust
     # matrices. The four macro-import configurations use a two-worker test pool.
-    parallel_step 2 macro-providers timeout --kill-after=10s "${check_timeout[1200]}" env VELVALIA_MACRO_IMPORT_JOBS=2 bash tools/macro-provider-test.sh "$check_binary" --native
+    parallel_step 2 macro-providers timeout --kill-after=10s "${check_timeout[1200]}" env VALVALIA_MACRO_IMPORT_JOBS=2 bash tools/macro-provider-test.sh "$check_binary" --native
     parallel_step 1 macro-provider-dependencies timeout --kill-after=10s "${check_timeout[900]}" bash tools/macro-provider-dependency-test.sh "$check_binary"
     parallel_step 1 provider-paths timeout --kill-after=10s "${check_timeout[900]}" bash tools/provider-path-test.sh "$check_binary"
     parallel_step 1 macro-provider-generated timeout --kill-after=10s "${check_timeout[900]}" bash tools/macro-provider-generated-test.sh "$check_binary"
@@ -140,13 +140,13 @@ gate_parallel_suites() {
     parallel_step 1 history-replay timeout --kill-after=10s "${check_timeout[600]}" bash tools/replay-test.sh "$check_binary"
     parallel_step 1 profiler timeout --kill-after=10s "${check_timeout[600]}" sh tools/profile-test.sh "$check_binary"
     parallel_step 1 optimizer timeout --kill-after=10s "${check_timeout[600]}" bash tools/optimizer-test.sh "$check_binary"
-    parallel_step 1 checked-units timeout --kill-after=10s "${check_timeout[600]}" env VELVALIA_BINARY="$check_binary" sh tools/check-units.sh
-    parallel_step 1 unit-native timeout --kill-after=10s "${check_timeout[600]}" env VELVALIA_COMPILER="$check_binary" bash tools/unit-native.sh
-    parallel_step 1 source-units timeout --kill-after=10s "${check_timeout[600]}" env VELVALIA_BINARY="$check_binary" bash tools/unit-source-test.sh
+    parallel_step 1 checked-units timeout --kill-after=10s "${check_timeout[600]}" env VALVALIA_BINARY="$check_binary" sh tools/check-units.sh
+    parallel_step 1 unit-native timeout --kill-after=10s "${check_timeout[600]}" env VALVALIA_COMPILER="$check_binary" bash tools/unit-native.sh
+    parallel_step 1 source-units timeout --kill-after=10s "${check_timeout[600]}" env VALVALIA_BINARY="$check_binary" bash tools/unit-source-test.sh
     # Hosted runners need more time for the authenticated scratch controls in the interpreter smoke.
-    parallel_step 1 unit-manifest timeout --kill-after=10s "${check_timeout[1800]}" env VELVALIA_BINARY="$check_binary" bash tools/unit-plan-test.sh
+    parallel_step 1 unit-manifest timeout --kill-after=10s "${check_timeout[1800]}" env VALVALIA_BINARY="$check_binary" bash tools/unit-plan-test.sh
     parallel_step 1 cache-budget timeout --kill-after=10s "${check_timeout[600]}" bash tools/budget-test.sh "$check_binary"
-    parallel_step 1 unit-boundaries timeout --kill-after=10s "${check_timeout[600]}" env VELVALIA_BINARY="$check_binary" bash tools/unit-boundaries-test.sh
+    parallel_step 1 unit-boundaries timeout --kill-after=10s "${check_timeout[600]}" env VALVALIA_BINARY="$check_binary" bash tools/unit-boundaries-test.sh
     parallel_step 1 resources timeout --kill-after=10s "${check_timeout[600]}" bash tools/resource-test.sh "$check_binary"
     parallel_step 1 diagnostic-cases diagnostic_cases
     parallel_step 1 cache-io timeout --kill-after=10s "${check_timeout[600]}" bash tools/cache-io-test.sh "$check_binary"

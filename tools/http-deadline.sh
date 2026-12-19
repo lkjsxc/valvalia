@@ -2,7 +2,7 @@
 # One private native server/client pair; durations are regression-test policy.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 usage() {
     printf 'usage: sh tools/http-deadline.sh [--compiler PATH]\n' >&2
     exit 2

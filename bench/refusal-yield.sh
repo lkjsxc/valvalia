@@ -270,7 +270,7 @@ fi
 batch baseline "$work"/base/*
 batch score "$work"/edits/*
 {
-    printf 'kind\tid\tprogram\tintent\tvelvalia\trust\tcertificate\tpolicy'
+    printf 'kind\tid\tprogram\tintent\tvalvalia\trust\tcertificate\tpolicy'
     if ((publish)); then printf '\trustc_exit\tclippy_exit'; fi
     printf '\n'
     cat "$work"/edits/*/result.tsv | LC_ALL=C sort
@@ -305,7 +305,7 @@ Regenerate from the repository root with an executable built from the recorded
 compiler source revision (see [bootstrap](../README.md#bootstrap-and-use)):
 
 \`\`\`sh
-bench/refusal-yield.sh --publish target/velvalia $main_rev > docs/refusal-yield.md
+bench/refusal-yield.sh --publish target/valvalia $main_rev > docs/refusal-yield.md
 \`\`\`
 
 The command requires stable Rust, Clippy and jq. Set \`REFUSAL_YIELD_RESULTS\`
@@ -336,7 +336,7 @@ This is a static, whole-source score on selected seeds, not a population estimat
 It does not prove general behavioral equivalence, authenticated unit-interface
 selection, runtime safety of mutants or detection of arbitrary incorrect edits.
 
-| Seed kind | velvalia check refused / total | rustc refused / total | Clippy refused / total | Advisory certificate reported / total (not admitted; errors) | Policy refused / total (not admitted; policy; errors) |
+| Seed kind | valvalia check refused / total | rustc refused / total | Clippy refused / total | Advisory certificate reported / total (not admitted; errors) | Policy refused / total (not admitted; policy; errors) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 TEXT
 else
@@ -360,7 +360,7 @@ The certificate is advisory unless its policy flag is selected; policy acceptanc
 does not establish behavioral equivalence.
 The score is conditioned on clean baselines, not a population estimate.
 
-| Seed kind | velvalia check refused / total | rustc + Clippy refused / total | Certificate branch reported / total (not admitted; errors) | Policy refused / total (not admitted; policy; errors) |
+| Seed kind | valvalia check refused / total | rustc + Clippy refused / total | Certificate branch reported / total (not admitted; errors) | Policy refused / total (not admitted; policy; errors) |
 | --- | ---: | ---: | ---: | ---: |
 TEXT
 fi

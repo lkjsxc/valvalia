@@ -72,6 +72,6 @@ fn buffer(a: &mut Assembler, p: Platform) {
     a.bind(invalid); a.immediate(A,(-5i64) as u64); a.jump(failed);
     a.bind(overflow); a.immediate(A,(-75i64) as u64);
     a.bind(failed); a.store(BP,-40,A); close_slot(a,-24); a.load(A,BP,-40);
-    a.bind(finish); super::epilogue(a); a.bind(name); a.raw(b"velvalia-read-region\0");
+    a.bind(finish); super::epilogue(a); a.bind(name); a.raw(b"valvalia-read-region\0");
 }
 pub(super) fn emit(a: &mut Assembler, p: Platform) { region(a,p); buffer(a,p); }

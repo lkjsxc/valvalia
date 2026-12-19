@@ -2,7 +2,7 @@
 # New external-module projections stay absent until a complete checked transaction.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 fixture=$(mktemp -d "$PWD/target/compiler-module-projection.XXXXXX")
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
@@ -27,8 +27,8 @@ edit() {
 applied() {
     edit --store-key "$fixture/key" || { cat "$fixture/error" >&2; exit 1; }
     grep -q 'mode=apply' "$fixture/plan"
-    test ! -e "$fixture/source/.velvalia-edit.pending"
-    test -z "$(find "$fixture/source" -name '*.velvalia-next' -print -quit)"
+    test ! -e "$fixture/source/.valvalia-edit.pending"
+    test -z "$(find "$fixture/source" -name '*.valvalia-next' -print -quit)"
     cmp "$fixture/source/keep.vva" "$fixture/keep-before"
     cases=$((cases + 1))
 }
@@ -44,8 +44,8 @@ refuse() {
     snapshot > "$fixture/after"
     cmp "$fixture/before" "$fixture/after"
     grep -Fq "${1:-E_EDIT_}" "$fixture/error"
-    test ! -e "$fixture/source/.velvalia-edit.pending"
-    test -z "$(find "$fixture/source" -name '*.velvalia-next' -print -quit)"
+    test ! -e "$fixture/source/.valvalia-edit.pending"
+    test -z "$(find "$fixture/source" -name '*.valvalia-next' -print -quit)"
     cases=$((cases + 1))
 }
 reset_source
@@ -59,7 +59,7 @@ cmp "$fixture/before" "$fixture/after"
 grep -q 'mode=dry-run' "$fixture/plan"
 grep -q 'file before=absent after=' "$fixture/plan"
 test ! -e "$fixture/source/child.vva"
-test ! -e "$fixture/source/.velvalia-edit.lock"
+test ! -e "$fixture/source/.valvalia-edit.lock"
 cases=$((cases + 1))
 applied
 test "$("$compiler" run "$fixture/source/main.vva" --no-library --no-store)" = 42
@@ -212,6 +212,6 @@ grep -q 'file before=absent after=' "$fixture/plan"
 cmp "$fixture/source/added.vva" "$fixture/desired/added.vva"
 cmp "$fixture/source/keep.vva" "$fixture/keep-before"
 test "$("$compiler" run "$fixture/source/main.vva" --no-library --no-store)" = 42
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 cases=$((cases + 1))
 printf 'ok external module projections: %s dry/apply/refusal/replay observations\n' "$cases"

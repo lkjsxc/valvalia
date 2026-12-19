@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 out=$(realpath -m "${1:-target/point-binding}")
 stack=$root/target/stack
-compiler=$stack/target/velvalia
+compiler=$stack/target/valvalia
 lean=${LEAN:-lean}
 export LEAN_PATH="$out/lean"
 mkdir -p "$LEAN_PATH" "$out/cases"

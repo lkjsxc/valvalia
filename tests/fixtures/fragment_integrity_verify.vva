@@ -42,7 +42,7 @@ fn main(mut world: World) {
     let mut reports: Vec<Value> = Vec::new();
     let mut primary: Vec<String> = Vec::new();
     for line in diagnostics.as_str().lines() {
-        if line.starts_with("VELVALIA_ITEMS ") { reports.push(json::parse(line["VELVALIA_ITEMS ".len()..].as_bytes()).unwrap()); }
+        if line.starts_with("VALVALIA_ITEMS ") { reports.push(json::parse(line["VALVALIA_ITEMS ".len()..].as_bytes()).unwrap()); }
         else if !line.contains(": E_BLOCKED ") { primary.push(line.to_string()); }
     }
     assert_eq!(reports.len(), 1usize);

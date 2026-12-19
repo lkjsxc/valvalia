@@ -1,4 +1,4 @@
-velvalia-unit-law 1
+valvalia-unit-law 1
 entry client::main
 target sel::pick
 proposition first-argument

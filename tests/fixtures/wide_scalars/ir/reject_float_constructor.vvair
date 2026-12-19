@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_TYPE
 # exact: $SOURCE:15:1: E_TYPE float destination is not f64 or f32
 type "()" unit

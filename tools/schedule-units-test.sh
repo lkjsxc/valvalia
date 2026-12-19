@@ -2,14 +2,14 @@
 # Eight independently checked units, whole-program parity, incremental review.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library=$PWD/library
 umask 077
 mkdir -p target
 work=$(mktemp -d "$PWD/target/schedule-units.XXXXXX")
 cleanup() {
     local status=$?
-    if ((status)) || [[ ${VELVALIA_SCHEDULE_UNITS_KEEP:-0} == 1 ]]; then
+    if ((status)) || [[ ${VALVALIA_SCHEDULE_UNITS_KEEP:-0} == 1 ]]; then
         printf 'schedule-units fixture: %s\n' "$work" >&2
         if ((status)); then
             for log in "$work"/*.err; do
@@ -35,7 +35,7 @@ build() {
         "$compiler" build-units units.vva "${common[@]}" "${store[@]}" --grant output \
         -o "$work/$phase" --stats > "$work/$phase.stats" 2> "$work/$phase.err" \
         || fail "$phase unit build"
-    grep -Fx "VELVALIA_UNITS $counts total=8" "$work/$phase.stats" || fail "$phase reuse counts"
+    grep -Fx "VALVALIA_UNITS $counts total=8" "$work/$phase.stats" || fail "$phase reuse counts"
     printf '%s wall_seconds=%s\n' "$phase" "$(cat "$work/$phase.time")"
 }
 image_value() {

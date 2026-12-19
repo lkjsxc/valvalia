@@ -78,7 +78,7 @@ fn main() { let Reply { kind: _, text } = reply("text/plain", "hello".to_string(
     for (name, source) in negatives {
         write(directory, &name, source.as_bytes())?;
         let rejected = invoke(world, executable, &command(config, "check", &name), b"")?;
-        report.require(rejected.status == 1 && !contains(&rejected.errors, b"VELVALIA_EDITS "),
+        report.require(rejected.status == 1 && !contains(&rejected.errors, b"VALVALIA_EDITS "),
             format!("unsafe static label rewrite for {name}: {}", display_bytes(&rejected.errors)));
     }
     run_values(world, executable, config, report, &values)

@@ -19,7 +19,7 @@ fn error(code: &str, detail: &str) -> Diagnostic {
     Diagnostic::new(Span::default(), code, detail)
 }
 fn policy(allowed: Vec<String>) -> Policy {
-    let mut bytes = b"velvalia-concrete-export-computation-1\n"[..].to_vec();
+    let mut bytes = b"valvalia-concrete-export-computation-1\n"[..].to_vec();
     for operation in &allowed {
         bytes.extend_from_slice(operation.as_bytes());
         bytes.push(b'\n');

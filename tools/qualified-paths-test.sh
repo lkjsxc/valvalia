@@ -2,10 +2,10 @@
 # Qualified receivers, trait identities and member spans survive source edits.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/programs-qualified-paths.XXXXXX")
-trap 'if [[ ${VELVALIA_QUALIFIED_PATHS_KEEP:-0} == 1 ]]; then printf "retained_fixture=%s\n" "$fixture" >&2; else rm -rf -- "$fixture"; fi' EXIT HUP INT TERM
+trap 'if [[ ${VALVALIA_QUALIFIED_PATHS_KEEP:-0} == 1 ]]; then printf "retained_fixture=%s\n" "$fixture" >&2; else rm -rf -- "$fixture"; fi' EXIT HUP INT TERM
 umask 077
 mkdir "$fixture/project" "$fixture/store"
 head -c 32 /dev/urandom > "$fixture/key"
@@ -13,7 +13,7 @@ fail() { printf 'qualified-paths: %s\n' "$*" >&2; exit 1; }
 common=(main.vva --source-dir "$fixture/project" --no-library --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index -o "$fixture/image" > "$fixture/index" 2> "$fixture/error" || { cat "$fixture/error" >&2; fail build; }
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
     [[ ${#snapshot} == 64 ]] || fail 'missing indexed snapshot'
 }
 query() {
@@ -64,7 +64,7 @@ binding() {
 edit() {
     "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/plan" 2> "$fixture/error" || { cat "$fixture/error" >&2; fail 'checked edit'; }
     grep -q 'mode=apply' "$fixture/plan" || fail 'edit did not apply'
-    [[ ! -e $fixture/project/.velvalia-edit.pending ]] || fail 'edit left a pending transaction'
+    [[ ! -e $fixture/project/.valvalia-edit.pending ]] || fail 'edit left a pending transaction'
     cmp "$fixture/untouched-right" "$fixture/project/right.vva" || fail 'unrelated same-name trait changed'
 }
 rename() {

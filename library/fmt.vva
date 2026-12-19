@@ -7,8 +7,8 @@ pub type Result = crate::Result<(), Error>;
 // callable representation. It has no source constructor or owned values.
 struct __FormatThunk;
 // Like the source mem wrappers, this declaration is lowered by the producer.
-pub fn __velvalia_invoke(value: &__FormatThunk, formatter: &mut Formatter) -> Result {
-    std::fmt::__velvalia_invoke(value, formatter)
+pub fn __valvalia_invoke(value: &__FormatThunk, formatter: &mut Formatter) -> Result {
+    std::fmt::__valvalia_invoke(value, formatter)
 }
 #[derive(Copy, Clone)]
 enum ArgumentKind<'a> {
@@ -26,7 +26,7 @@ impl Display for Arguments<'_> {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
         match &self.inner {
             ArgumentKind::Literal(value) => formatter.write_str(*value),
-            ArgumentKind::Formatted(value) => std::fmt::__velvalia_invoke(*value, formatter),
+            ArgumentKind::Formatted(value) => std::fmt::__valvalia_invoke(*value, formatter),
         }
     }
 }
@@ -309,7 +309,7 @@ impl Display for char {
         f.pad(value.as_str())
     }
 }
-pub fn __velvalia_new<'a>(output: &'a mut String) -> Formatter<'a> {
+pub fn __valvalia_new<'a>(output: &'a mut String) -> Formatter<'a> {
     Formatter {
         output,
         width: 0usize,
@@ -318,7 +318,7 @@ pub fn __velvalia_new<'a>(output: &'a mut String) -> Formatter<'a> {
         precision: Option::None,
     }
 }
-pub fn __velvalia_nested<'a, 'b>(outer: &'a mut Formatter<'b>) -> Formatter<'a> {
+pub fn __valvalia_nested<'a, 'b>(outer: &'a mut Formatter<'b>) -> Formatter<'a> {
     Formatter {
         output: &mut *outer.output,
         width: 0usize,
@@ -327,34 +327,34 @@ pub fn __velvalia_nested<'a, 'b>(outer: &'a mut Formatter<'b>) -> Formatter<'a> 
         precision: Option::None,
     }
 }
-pub fn __velvalia_settings(formatter: &mut Formatter, width: usize, flags: u8, fill: char) {
+pub fn __valvalia_settings(formatter: &mut Formatter, width: usize, flags: u8, fill: char) {
     formatter.width = width;
     formatter.flags = flags;
     formatter.fill = fill;
     formatter.precision = Option::None;
 }
-pub fn __velvalia_precision(formatter: &mut Formatter, precision: usize) {
+pub fn __valvalia_precision(formatter: &mut Formatter, precision: usize) {
     formatter.precision = Option::Some(precision);
 }
-pub fn __velvalia_literal(formatter: &mut Formatter, value: &str) -> Result {
+pub fn __valvalia_literal(formatter: &mut Formatter, value: &str) -> Result {
     formatter.write_str(value)
 }
-pub fn __velvalia_display<T: Display>(formatter: &mut Formatter, value: &T) -> Result {
+pub fn __valvalia_display<T: Display>(formatter: &mut Formatter, value: &T) -> Result {
     value.fmt(formatter)
 }
-pub fn __velvalia_display_str(formatter: &mut Formatter, value: &str) -> Result {
+pub fn __valvalia_display_str(formatter: &mut Formatter, value: &str) -> Result {
     formatter.pad(value)
 }
-pub fn __velvalia_lower_hex<T: LowerHex>(formatter: &mut Formatter, value: &T) -> Result {
+pub fn __valvalia_lower_hex<T: LowerHex>(formatter: &mut Formatter, value: &T) -> Result {
     value.fmt(formatter)
 }
-pub fn __velvalia_upper_hex<T: UpperHex>(formatter: &mut Formatter, value: &T) -> Result {
+pub fn __valvalia_upper_hex<T: UpperHex>(formatter: &mut Formatter, value: &T) -> Result {
     value.fmt(formatter)
 }
-pub fn __velvalia_binary<T: Binary>(formatter: &mut Formatter, value: &T) -> Result {
+pub fn __valvalia_binary<T: Binary>(formatter: &mut Formatter, value: &T) -> Result {
     value.fmt(formatter)
 }
-pub fn __velvalia_octal<T: Octal>(formatter: &mut Formatter, value: &T) -> Result {
+pub fn __valvalia_octal<T: Octal>(formatter: &mut Formatter, value: &T) -> Result {
     value.fmt(formatter)
 }
 
@@ -720,7 +720,7 @@ impl Octal for isize {
     }
 }
 
-pub fn __velvalia_success() -> Result {
+pub fn __valvalia_success() -> Result {
     crate::Result::Ok(())
 }
 
@@ -728,7 +728,7 @@ pub fn __velvalia_success() -> Result {
 // Debug implementations and builders are ordinary source contracts. The
 // compiler selects this trait; it does not inspect object bytes or manufacture
 // formatting authority.
-pub fn __velvalia_debug<T: Debug + ?Sized>(formatter: &mut Formatter, value: &T) -> Result {
+pub fn __valvalia_debug<T: Debug + ?Sized>(formatter: &mut Formatter, value: &T) -> Result {
     value.fmt(formatter)
 }
 
@@ -774,7 +774,7 @@ impl Debug for str {
 }
 impl Debug for String {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        __velvalia_debug(formatter, self.as_str())
+        __valvalia_debug(formatter, self.as_str())
     }
 }
 impl Debug for char {
@@ -793,13 +793,13 @@ impl Debug for Error {
     fn fmt(&self, formatter: &mut Formatter) -> Result { formatter.write_str("Error") }
 }
 impl<T: Debug + ?Sized> Debug for &T {
-    fn fmt(&self, formatter: &mut Formatter) -> Result { __velvalia_debug(formatter, *self) }
+    fn fmt(&self, formatter: &mut Formatter) -> Result { __valvalia_debug(formatter, *self) }
 }
 impl<T: Debug + ?Sized> Debug for &mut T {
-    fn fmt(&self, formatter: &mut Formatter) -> Result { __velvalia_debug(formatter, &**self) }
+    fn fmt(&self, formatter: &mut Formatter) -> Result { __valvalia_debug(formatter, &**self) }
 }
 impl<T: Debug> Debug for Box<T> {
-    fn fmt(&self, formatter: &mut Formatter) -> Result { __velvalia_debug(formatter, &**self) }
+    fn fmt(&self, formatter: &mut Formatter) -> Result { __valvalia_debug(formatter, &**self) }
 }
 
 // Children use owned scratch text, then preserve every byte before an error.
@@ -824,7 +824,7 @@ fn debug_child<T: Debug + ?Sized>(formatter: &mut Formatter, value: &T, on_newli
             output: &mut bytes, width: formatter.width, flags: formatter.flags, fill: formatter.fill,
             precision: formatter.precision,
         };
-        __velvalia_debug(&mut child, value)
+        __valvalia_debug(&mut child, value)
     };
     debug_write(formatter, bytes.as_str(), on_newline)?;
     result

@@ -2,7 +2,7 @@
 # Native scale generator and ordinary wall/RSS measurement; never a pass/fail budget.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-binary=${1:-target/velvalia}
+binary=${1:-target/valvalia}
 if (($#)); then shift; fi
 sizes=8000,16000,32000
 families=funcs,ifs,match,boxes,vecs

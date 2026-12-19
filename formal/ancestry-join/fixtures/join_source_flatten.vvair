@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 source "join_source_flatten.vva"
 source "library/a \"quoted\" \\ name\u0007.vva"
 type "()" unit

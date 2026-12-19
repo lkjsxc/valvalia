@@ -1,4 +1,4 @@
-//! velvalia.com: landing page, documentation, search and tour in one sealed executable.
+//! valvalia.com: landing page, documentation, search and tour in one sealed executable.
 //! Every page is a compiler input embedded at build time. At run time the server
 //! holds only its output, one listener, a clock, readiness and Stop: no Directory,
 //! process, outbound connection or entropy authority.

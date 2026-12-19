@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# != 2 ]]; then
-    echo "usage: $0 VELVALIA_COMPILER PRIOR_117_MODULE_DIRECTORY" >&2
+    echo "usage: $0 VALVALIA_COMPILER PRIOR_117_MODULE_DIRECTORY" >&2
     exit 2
 fi
 compiler=$(realpath "$1")

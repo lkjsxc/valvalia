@@ -12,7 +12,7 @@ fn files(path: &str) -> String {
         notice.len(), sha256::hex_digest(notice), path, code.len(), sha256::hex_digest(code))
 }
 fn tree(files: &str) -> String {
-    let mut bytes = (b"velvalia-source-tree-1\0")[..].to_vec();
+    let mut bytes = (b"valvalia-source-tree-1\0")[..].to_vec();
     bytes.extend_from_slice(files.as_bytes());
     sha256::hex_digest(&bytes)
 }
@@ -21,16 +21,16 @@ fn id(name: &str, version: &str, origin: &str, revision: &str, tree: &str) -> St
 }
 fn fixture_id(name: &str) -> String { id(name, "1.0", "https://example.invalid/source", "commit-one", tree(files("src/lib.rs").as_str()).as_str()) }
 fn pin(identity: &str, dependencies: &str) -> Expected {
-    checked(programs_package::expected(format!("[\"velvalia-package-pin-1\",{identity},{dependencies}]").as_bytes()))
+    checked(programs_package::expected(format!("[\"valvalia-package-pin-1\",{identity},{dependencies}]").as_bytes()))
 }
 fn document(identity: &str, dependencies: &str, files: &str, notices: &str) -> String {
-    format!("[\"velvalia-package-source-1-regular\",{identity},{dependencies},{files},{notices}]")
+    format!("[\"valvalia-package-source-1-regular\",{identity},{dependencies},{files},{notices}]")
 }
 fn fixture(identity: &str, dependencies: &str) -> String {
     document(identity, dependencies, files("src/lib.rs").as_str(), "[\"LICENSE\"]")
 }
 fn seal(text: &str) -> Vec<u8> {
-    reuse::seal(&sha256::digest(b"velvalia-package-source-reader-1"), &[31u8; 32],
+    reuse::seal(&sha256::digest(b"valvalia-package-source-reader-1"), &[31u8; 32],
         "package-source-1", "manifest", text.as_bytes())
 }
 fn open(text: &str, expected: &Expected) -> Result<Package, Error> {
@@ -61,7 +61,7 @@ fn authentication_rejects_bytes_key_and_namespace_substitution() {
     rejected(programs_package::authenticate(&[31u8; 32], &expected, &envelope[..envelope.len() - 1usize]), Error::Authentication);
     rejected(programs_package::authenticate(&[32u8; 32], &expected, &envelope), Error::Authentication);
     rejected(programs_package::authenticate(&[31u8; 31], &expected, &envelope), Error::Key);
-    let other_namespace = reuse::seal(&sha256::digest(b"velvalia-package-source-reader-1"), &[31u8; 32],
+    let other_namespace = reuse::seal(&sha256::digest(b"valvalia-package-source-reader-1"), &[31u8; 32],
         "other-source-namespace", "manifest", text.as_bytes());
     rejected(programs_package::authenticate(&[31u8; 32], &expected, &other_namespace), Error::Authentication);
     let other_producer = reuse::seal(&sha256::digest(b"different-reader"), &[31u8; 32],

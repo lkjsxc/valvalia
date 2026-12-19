@@ -18,13 +18,13 @@ esac
 "$LEAN" --version
 here=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
 root=$(CDPATH= cd "$here/.." && pwd -P)
-out=$(mktemp -d /tmp/velvalia-file-link.XXXXXXXX)
+out=$(mktemp -d /tmp/valvalia-file-link.XXXXXXXX)
 trap 'rm -rf "$out"' 0
 trap 'exit 1' HUP INT TERM
 cd "$out"
 mkdir harness src deps
-gzip -dc "$root/seed/velvalia.gz" >velvalia
-chmod 700 velvalia
+gzip -dc "$root/seed/valvalia.gz" >valvalia
+chmod 700 valvalia
 sh "$root/tools/harness-closure.sh" tests/fixtures/authority_ceiling.vva "$out/harness"
 for name in direct contracts drop_contract; do
     cp "$root/tests/fixtures/authority_ceiling/$name.vvair" harness/
@@ -33,9 +33,9 @@ cp "$root/tests/conformance/cells/ir_callable_cell.vvair" harness/callable.vvair
 cp "$root/tests/fixtures/dyn_trait/ir/dispatch.vvair" harness/dyn.vvair
 mv harness/main.vva original
 sha256sum -c <<'PIN'
-4d83237f3b1ebfe6ee6e8814d427609607aa90c3d4c8d1f1fcba2e9b60abcdd1  velvalia
+d95ec0943e7d0940a9d4b457be058c6fce2535ff1576f89fb905864184100051  valvalia
 698c970221418c36ec1ceb1261462ceefa169b86664f982ea515f123e380fc59  original
-f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838  harness/direct.vvair
+205ad4adf58f5059033374a9f348be57182c3fa8cebc7bfcc081266dafc97e16  harness/direct.vvair
 PIN
 
 # Keep the original checks. Name the exact map passed into check_unit and
@@ -51,9 +51,9 @@ sed -e 's/^fn unit_controls() {$/fn unit_controls(out: \&mut Stdout) {/' \
     }' original >harness/main.vva
 cat "$here/file-link/capture.vva" >>harness/main.vva
 set -- main.vva --source-dir "$out/harness" --library-dir "$root/library" --grant out --no-store
-./velvalia build "$@" -o measure
+./valvalia build "$@" -o measure
 ./measure >capture
-./velvalia run "$@" --engine interpreter >interpreted
+./valvalia run "$@" --engine interpreter >interpreted
 cmp capture interpreted
 sha256sum capture
 "$LEAN" -j1 -DwarningAsError=true --run "$here/QuoteIR.lean" capture src/FileLinkInput.lean \

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library=$PWD/library
 spec=$PWD/tests/beyond-census/18-decoder-cursor
 umask 077
@@ -10,7 +10,7 @@ work=$(mktemp -d "$PWD/target/production-reader-law.XXXXXX")
 cleanup() {
     status=$?
     rm -f "$work/key"
-    if [ "$status" -ne 0 ] || [ "${VELVALIA_READER_LAW_KEEP:-0}" = 1 ]; then
+    if [ "$status" -ne 0 ] || [ "${VALVALIA_READER_LAW_KEEP:-0}" = 1 ]; then
         printf 'Reader evidence retained at %s\n' "$work" >&2
     else
         rm -rf "$work"
@@ -36,7 +36,7 @@ unit() {
 }
 
 build() { unit build-units --grant out -o "$work/image"; }
-disposition() { grep -Fq "VELVALIA_UNITS $2 total=2" "$1" || { cat "$1" >&2; exit 1; }; }
+disposition() { grep -Fq "VALVALIA_UNITS $2 total=2" "$1" || { cat "$1" >&2; exit 1; }; }
 state_count() {
     grep -Eq "\"unit_transition_valid_states\":$states[,}]" "$1" || { cat "$1" >&2; exit 1; }
 }

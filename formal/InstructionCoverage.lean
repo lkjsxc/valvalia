@@ -6,7 +6,7 @@ import TypedDropRefinement
 import FieldDropRefinement
 
 /-!
-Instruction coverage for the checked velvalia IR specimens. Run
+Instruction coverage for the checked valvalia IR specimens. Run
 `sh formal/check-direct-call-refinement.sh` with LEAN set to Lean 4.19.0.
 The runner supplies CoverageInput with the complete ASCII text of each file.
 PinnedInventory combines the measured scope, coverage, typed projections and L1.

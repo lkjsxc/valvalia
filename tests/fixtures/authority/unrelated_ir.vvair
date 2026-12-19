@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 # authority-expect: declared none; reachable operations none; reachable functions probe only
 type "()" unit

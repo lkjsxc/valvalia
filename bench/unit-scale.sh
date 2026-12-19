@@ -28,7 +28,7 @@ while (($#)); do
         *) printf 'unknown unit-scale option: %s\n' "$1" >&2; exit 2 ;;
     esac
 done
-[[ -n "$compiler" ]] || compiler="$repository/target/velvalia"
+[[ -n "$compiler" ]] || compiler="$repository/target/valvalia"
 [[ -n "$results" ]] || results="$repository/bench/unit-scale-results"
 [[ -x "$compiler" && -d "$repository/library" && -f "$repository/src/main.vva" ]] || exit 2
 [[ "$memory_ceiling" =~ ^[1-9][0-9]*$ && "$time_ceiling" =~ ^[1-9][0-9]*$ && "$unit_lines" =~ ^[1-9][0-9]*$ ]] || exit 2
@@ -45,7 +45,7 @@ mkdir -p "$repository/target"
 mkdir -p "$(dirname "$results")"
 mkdir "$results"
 run=$(mktemp -d "$repository/target/unit-scale.XXXXXX")
-key_root=$(mktemp -d /tmp/velvalia-unit-scale-key.XXXXXX)
+key_root=$(mktemp -d /tmp/valvalia-unit-scale-key.XXXXXX)
 cleanup() {
     local status=$?
     trap - EXIT
@@ -61,7 +61,7 @@ cp "$compiler" "$run/producer"
 chmod u-w "$run/producer"
 producer="$run/producer"
 producer_sha=$(sha256sum "$producer" | cut -d' ' -f1)
-unset VELVALIA_STORE VELVALIA_STORE_KEY
+unset VALVALIA_STORE VALVALIA_STORE_KEY
 {
     printf 'started_utc=%s\nrepository=%s\ncompiler=%s\nrungs=%s\n' "$(date -u +%FT%TZ)" "$repository" "$compiler" "$rungs"
     printf 'compiler_sha256=%s\n' "$producer_sha"

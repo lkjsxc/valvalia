@@ -3,7 +3,7 @@
 # Regression: --no-store is a value-less switch and overrides store options
 # regardless of their position; neither coordinator nor workers publish entries.
 set -eu
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 mkdir -p target
 mutation_directory=$(mktemp -d target/mutation-no-store.XXXXXX)
 trap 'rm -rf "$mutation_directory"' EXIT

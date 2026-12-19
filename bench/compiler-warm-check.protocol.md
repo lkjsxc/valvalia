@@ -4,7 +4,7 @@ Run from the checkout with a bootstrapped native producer and GNU `time`,
 `timeout`, Bash and `jq` available:
 
 ```sh
-TMPDIR=/dev/shm bash bench/compiler-warm-check.sh target/velvalia cb008151
+TMPDIR=/dev/shm bash bench/compiler-warm-check.sh target/valvalia cb008151
 ```
 
 The second argument selects the source revision and defaults to `HEAD`. The
@@ -47,7 +47,7 @@ input once against the warmed store and once against an empty store. Each
 cell is one invocation. OS file cache stays in its observed state. There is
 one compiler process at a time. A 900 s watchdog stopped an untimed compiler
 index build on the shared host. Index builds now allow 2,400 s each, adjustable
-with `VELVALIA_WARM_INDEX_TIMEOUT_SECONDS`. Measured checks retain the 900 s
+with `VALVALIA_WARM_INDEX_TIMEOUT_SECONDS`. Measured checks retain the 900 s
 watchdog. GNU `time` records wall time and peak process RSS. The table includes all three
 load-average windows immediately before and after each sample.
 

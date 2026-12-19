@@ -2,7 +2,7 @@
 # Const source qualification survives questions, cached builds and checked edits.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/const-functions.XXXXXX")
@@ -30,7 +30,7 @@ SOURCE
 common=(main.vva --source-dir "$fixture/source" --no-library --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index --stats -o "$fixture/program" > "$fixture/$1.log" 2>&1
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
     [[ ${#snapshot} == 64 ]]
 }
 query() {
@@ -108,7 +108,7 @@ grep -Fq 'value="const fn(i64) -> i64"' "$fixture/header-after-type"
 header_build header-qualified-warm
 grep -Eq '"build_reused":1' "$fixture/header-qualified-warm.log"
 execute 42
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 cp tests/conformance/pass/inherent_associated_constant.vva "$fixture/source/main.vva"
 publish associated
 query references value@readiness::Ready::WRITABLE > "$fixture/references"

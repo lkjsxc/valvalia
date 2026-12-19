@@ -1,5 +1,5 @@
-velvalia-ir 1
-source "authority.vva"
+valvalia-ir 1
+source "capabilities.vva"
 source "library/lib.vva"
 source "library/command.vva"
 source "library/workers.vva"
@@ -32,6 +32,7 @@ source "library/io.vva"
 source "library/ops.vva"
 source "library/convert.vva"
 source "library/integer.vva"
+source "library/float_text.vva"
 source "library/fmt.vva"
 source "library/char.vva"
 source "library/bytes.vva"
@@ -71,92 +72,59 @@ type "f32" f32
 type "$std::net::Ipv4Addr" struct copy "a" 5 "b" 5 "c" 5 "d" 5
 type "$std::net::Ipv6Addr" struct copy "a" 9 "b" 9 "c" 9 "d" 9 "e" 9 "f" 9 "g" 9 "h" 9
 type "$std::duration::Duration" struct copy "secs" 7 "nanos" 10
-type "[t5]" slice shared 5
-type "&t20" ref shared 20
-type "Stdout" stdout
-type "&mut t22" ref mut 22
 type "World" world
-type "$const-value:1" struct copy
-type "[t5;1]" array 5 1
-type "&t26" ref shared 26
-type "$const-value:19" struct copy
-type "[t5;19]" array 5 19
-type "&t29" ref shared 29
-type "&mut t24" ref mut 24
-fn "prefix" 2 21 from 0
-authority @0/3:1
-requires @0/1:1 param:1 param_len:0 binary:<=:0:1
-ensures @0/2:1 result_len param:1 binary:==:0:1
-local "input" 21 let
-local "count" 4 let
-local "$" 21 let
-local "$" 4 let
-local "$" 4 let
-local "$" 21 let
-local "$" 21 let
-@5:5 borrow 2 shared 0 deref
-@5:5 int 3 0
-@5:14 read 4 copy 1
-@5:5 view-range 5 shared exclusive 3 4 2 deref
-@5:5 borrow 6 shared 5 deref
-@4:1 drop 5
-@4:1 drop 2
-@4:1 drop 1
-@4:1 drop 0
-@4:1 return 6
-endfn
-fn "announce" 2 0
-authority @0/8:1 "stdout_write"
-local "out" 23 let
-local "line" 21 let
-local "$" 23 let
-local "$" 21 let
-local "$" 0 let
-local "$" 23 let
-local "$" 27 let
-local "$" 21 let
-local "$" 0 let
-local "$" 0 let
-@10:13 borrow 2 mut 0 deref
-@10:23 read 3 copy 1
-@10:13 intrinsic 4 "stdout_write" 2 3
-@10:1 drop 4
-@11:13 borrow 5 mut 0 deref
-@11:23 text 6 "0a"
-@11:23 slice-borrow 7 shared 6 deref
-@11:23 drop 6
-@11:13 intrinsic 8 "stdout_write" 5 7
-@11:1 drop 8
-@9:1 unit 9
-@9:1 drop 1
-@9:1 drop 0
-@9:1 return 9
-endfn
+type "Stdout" stdout
+type "str" str
+type "&t22" ref shared 22
+type "[t5]" slice shared 5
+type "&t24" ref shared 24
+type "$const-value:4" struct copy
+type "[t5;4]" array 5 4
+type "&mut t20" ref mut 20
+type "&mut t21" ref mut 21
 fn "main" 1 0
-local "world" 24 mut
-local "$" 31 let
-local "$" 22 let
-local "out" 22 mut
+local "world" 20 mut
+local "$" 28 let
+local "$" 21 let
+local "out" 21 mut
+local "$" 29 let
+local "$" 23 mut
 local "$" 23 let
-local "$" 30 let
-local "$" 21 let
-local "$" 4 let
-local "$" 21 let
+local "$" 25 let
+local "$" 0 let
+local "$" 5 let
+local "$" 5 let
+local "$" 5 let
+local "$" 5 let
+local "$" 27 let
+local "bytes" 27 let
+local "$" 29 let
+local "$" 25 let
 local "$" 0 let
 local "$" 0 let
-@15:19 borrow 1 mut 0
-@15:19 intrinsic 2 "world_stdout" 1
-@15:1 assign 2 3
-@16:14 borrow 4 mut 3
-@16:31 text 5 "636865636b6564206e617469766520636f6465"
-@16:31 slice-borrow 6 shared 5 deref
-@16:31 drop 5
-@16:55 int 7 7
-@16:24 call 8 0 6 7
-@16:5 call 9 1 4 8
-@14:5 drop 9
-@14:5 unit 10
-@14:5 drop 3
-@14:5 drop 0
-@14:5 return 10
+@2:27 borrow 1 mut 0
+@2:27 intrinsic 2 "world_stdout" 1
+@2:1 assign 2 3
+@3:5 borrow 4 mut 3
+@3:15 text 5 "48656c6c6f2066726f6d2076616c76616c69612e0a"
+@3:15 borrow 6 shared 5 deref
+@3:15 intrinsic 7 "str_as_bytes" 6
+@3:5 intrinsic 8 "stdout_write" 4 7
+@1:5 drop 8
+@1:5 drop 5
+@4:27 int 9 0
+@4:32 int 10 255
+@4:39 int 11 65
+@4:45 int 12 10
+@4:26 array 13 9 10 11 12
+@4:1 assign 13 14
+@5:5 borrow 15 mut 3
+@5:15 slice-borrow 16 shared 14
+@5:5 intrinsic 17 "stdout_write" 15 16
+@1:5 drop 17
+@1:5 unit 18
+@1:5 drop 14
+@1:5 drop 3
+@1:5 drop 0
+@1:5 return 18
 endfn

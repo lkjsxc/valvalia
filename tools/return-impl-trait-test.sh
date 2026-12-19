@@ -2,7 +2,7 @@
 # Opaque source meaning survives body edits that change the hidden ABI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/return-impl-trait.XXXXXX")
@@ -33,7 +33,7 @@ SOURCE
 common=(main.vva --source-dir "$fixture/source" --no-library --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index --stats -o "$fixture/program" > "$fixture/$1.log" 2>&1
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
     [[ ${#snapshot} == 64 ]]
 }
 query() {
@@ -84,7 +84,7 @@ publish narrow
 [[ $(stat narrow front_reused) == 0 ]]
 meaning narrow 'Readable<Output = i64>'
 execute 42
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 # Later callable use supplies the producer's T through its advertised contract.
 # Rename and body publication must rebuild those call applications from source.
 cat > "$fixture/source/main.vva" <<'SOURCE'
@@ -116,5 +116,5 @@ fi
 grep -Fq 'E_TYPE' "$fixture/inferred-refusal.log"
 cmp "$fixture/before-refusal" "$fixture/source/main.vva"
 execute 43
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 printf 'ok return impl Trait: opaque queries, inferred calls, renames, body edits and rollback, warm cache and both engines\n'

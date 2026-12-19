@@ -2,7 +2,7 @@
 # Explicit outbound ports choose run-time IPv4 hosts without ambient World authority.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 shift $(( $# > 0 ? 1 : 0 ))
 witness=
 if (($#)); then
@@ -37,7 +37,7 @@ for ((attempt=0; attempt<6000; attempt++)); do
 done
 read -r port < "$work/port"
 [[ $port =~ ^[0-9]+$ ]] || exit 1
-export VELVALIA_TCP_PORT=$port
+export VALVALIA_TCP_PORT=$port
 source=$root/tests/fixtures/authority/tcp_port_boundary.vva
 grants=(--grant "tcp=$port" --grant clock --grant arguments --grant out)
 "$compiler" build "$source" --library-dir "$root/library" --no-store "${grants[@]}" -o "$work/native" >"$work/build.out" 2>"$work/build.err"
@@ -57,7 +57,7 @@ if [[ -n $witness ]]; then
         printf 'mod specimen { use super::host::{Arguments, Clock, TcpPort, Stdout}; include!("%s"); }\n' "$source"
         cat <<'RUST'
 fn enter(mut world: host::World) {
-    let port = std::env::var("VELVALIA_TCP_PORT").unwrap().parse::<u16>().unwrap();
+    let port = std::env::var("VALVALIA_TCP_PORT").unwrap().parse::<u16>().unwrap();
     let tcp = world.tcp_port(port).unwrap();
     let clock = world.clock();
     let arguments = host::argument_grant(&mut world);

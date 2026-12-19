@@ -1,5 +1,5 @@
 // expect: value 42
-// The fixed default hash and its small-bucket dispersion are velvalia extensions.
+// The fixed default hash and its small-bucket dispersion are valvalia extensions.
 use std::hash::{DefaultHasher, Hasher};
 pub fn probe() -> i64 {
     let mut seen = [false; 8];

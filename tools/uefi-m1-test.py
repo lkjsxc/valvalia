@@ -12,7 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL = "platform/uefi/kernel.vva"
 GRANTS = ("--grant", "serial/com1", "--grant", "timer")
-USER_TARGET = ("--target", "velvalia-user", "--no-store")
+USER_TARGET = ("--target", "valvalia-user", "--no-store")
 KERNEL_TARGET = ("--target", "x86_64-uefi", *GRANTS, "--no-store")
 
 
@@ -61,7 +61,7 @@ def refuse(result, explanation, artifact):
 
 def verify_inventory(image, user_stats, efi, kernel_stats):
     def counts(output):
-        return json.loads(output.strip().splitlines()[-1].removeprefix("VELVALIA_STATS "))
+        return json.loads(output.strip().splitlines()[-1].removeprefix("VALVALIA_STATS "))
 
     user = counts(user_stats)
     kernel = counts(kernel_stats)
@@ -143,13 +143,13 @@ def qualify(compiler, work):
     output = work / "must-refuse.efi"
     run("build", "tests/uefi/user/success.vva", "--no-store", "-o", wrong)
     refuse(run("build", KERNEL, *KERNEL_TARGET, "--user-image", wrong, "-o", output, check=False),
-           "E_TARGET expected velvalia-user v1 image", output)
+           "E_TARGET expected valvalia-user v1 image", output)
     mutated = work / "mutated.vvauser"
     bytes_ = bytearray((work / "success.vvauser").read_bytes())
     bytes_[-1] ^= 1
     mutated.write_bytes(bytes_)
     refuse(run("build", KERNEL, *KERNEL_TARGET, "--user-image", mutated, "-o", output, check=False),
-           "E_TARGET velvalia-user bytes differ from checked IR", output)
+           "E_TARGET valvalia-user bytes differ from checked IR", output)
     refuse(run("build", KERNEL, "--target", "x86_64-uefi", "--grant", "serial/com1",
                "--user-image", work / "success.vvauser", "-o", output, check=False),
            "E_GRANT x86_64-uefi requires --grant timer", output)
@@ -179,7 +179,7 @@ def qualify(compiler, work):
 
 
 if __name__ == "__main__":
-    compiler = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/velvalia").resolve()
+    compiler = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/valvalia").resolve()
     if len(sys.argv) > 2:
         work = Path(sys.argv[2]).resolve()
         work.mkdir()

@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_UNSUPPORTED
 # entry: probe
 type "()" unit

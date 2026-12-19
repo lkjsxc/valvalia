@@ -2,7 +2,7 @@
 # A stranger can discover the schema and use the printed request without source setup.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 fixture=$(mktemp -d target/compiler-structure-help.XXXXXX)
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
@@ -11,7 +11,7 @@ for topic in query edit compare; do
     "$compiler" "$topic" missing.vva --source-dir "$fixture/absent" \
         --store "$fixture/absent-store" --store-key "$fixture/absent-key" -h > "$fixture/late-help"
     cmp "$fixture/$topic-help" "$fixture/late-help"
-    grep -q "^velvalia $topic SOURCE" "$fixture/$topic-help"
+    grep -q "^valvalia $topic SOURCE" "$fixture/$topic-help"
 done
 grep -Fxq 'put the complete JSON in request and omit --request from argv.' "$fixture/edit-help"
 grep -Fq 'contracts-unchanged preserves the checked requires and ensures graphs' "$fixture/edit-help"
@@ -24,7 +24,7 @@ grep -q 'query --help' "$fixture/global-help"
 grep -q 'edit --help' "$fixture/global-help"
 grep -q 'compare --help' "$fixture/global-help"
 # Only the commands that load program.vva list a program directory.
-grep -Fxq 'velvalia check|ir|build|run|test|authority PROGRAM_DIRECTORY [options]' "$fixture/global-help"
+grep -Fxq 'valvalia check|ir|build|run|test|authority PROGRAM_DIRECTORY [options]' "$fixture/global-help"
 if grep -Fq 'program.vvair|directory>' "$fixture/global-help"; then exit 1; fi
 # Use the first complete JSON request printed by the binary, without a test copy.
 awk '/^{/ {copy=1} copy {print} copy && /^}/ {exit}' "$fixture/edit-help" > "$fixture/request"
@@ -59,19 +59,19 @@ done
 printf '%s\n' '{"version":2,"operations":[]}' > "$fixture/request"
 if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
 grep -q 'E_EDIT_VERSION' "$fixture/error"
-grep -q 'velvalia edit --help' "$fixture/error"
+grep -q 'valvalia edit --help' "$fixture/error"
 printf '%s\n' '{' > "$fixture/request"
 if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
 grep -q 'E_EDIT_REQUEST' "$fixture/error"
-grep -q 'velvalia edit --help' "$fixture/error"
+grep -q 'valvalia edit --help' "$fixture/error"
 # The real stranger's guessed operation name must lead to the supported schema.
 printf '%s\n' '{"version":1,"operations":[{"op":"replace","id":"math::increment"}]}' > "$fixture/request"
 if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
 grep -q 'E_EDIT_OPERATION' "$fixture/error"
-grep -q 'velvalia edit --help' "$fixture/error"
+grep -q 'valvalia edit --help' "$fixture/error"
 if "$compiler" query "${common[@]}" --kind missing > "$fixture/out" 2> "$fixture/error"; then exit 1; fi
 grep -q 'E_QUERY_KIND' "$fixture/error"
-grep -q 'velvalia query --help' "$fixture/error"
+grep -q 'valvalia query --help' "$fixture/error"
 # A transaction names its SOURCE file; a directory gets that route, not a suffix error.
 for topic in edit compare certificate; do
     if [[ $topic == edit ]]; then selector=(--request "$fixture/request"); else selector=(--against main.vva --against-source-dir "$fixture/source"); fi

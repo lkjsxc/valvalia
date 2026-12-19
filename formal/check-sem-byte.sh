@@ -1,9 +1,9 @@
 #!/bin/sh
-# SemByte proof suite: Velvalia Rank 3 semantic-to-byte refinement.
+# SemByte proof suite: Valvalia Rank 3 semantic-to-byte refinement.
 #
 #   LEAN=/absolute/path/to/lean-4.19.0/bin/lean sh formal/check-sem-byte.sh
 #
-# Optional: VELVALIA_COMPILER=target/velvalia additionally rebuilds the
+# Optional: VALVALIA_COMPILER=target/valvalia additionally rebuilds the
 # hand-authored fixture source and requires the checked-in IR and captures to
 # be byte-identical (freshness only; the proofs never call the compiler).
 #
@@ -135,18 +135,18 @@ while read -r name sha hex; do
     [ "$got" = "$sha" ] || { echo "function byte identity mismatch for $name" >&2; exit 1; }
 done || refuse "function byte identities do not match captures"
 
-if [ -n "${VELVALIA_COMPILER:-}" ]; then
-    step "fixture freshness against $VELVALIA_COMPILER"
+if [ -n "${VALVALIA_COMPILER:-}" ]; then
+    step "fixture freshness against $VALVALIA_COMPILER"
     fresh=$out/fresh
     mkdir -p "$fresh"
     cp "$fixtures/sem-byte.vva" "$fresh/sb.vva"
-    "$VELVALIA_COMPILER" ir "$fresh/sb.vva" --no-store -o "$fresh/sb.vvair" || refuse "fixture IR build failed"
+    "$VALVALIA_COMPILER" ir "$fresh/sb.vva" --no-store -o "$fresh/sb.vvair" || refuse "fixture IR build failed"
     sed 's|^source "[^"]*sb.vva"$|source "target/sb/sb.vva"|' "$fresh/sb.vvair" | cmp -s - "$fixtures/sem-byte.vvair" ||
         refuse "checked-in IR differs from a fresh build"
     : > "$fresh/captures.txt"
     for spec in $(awk '!/^#/ && NF { print $1 ":" $2 ":" $4 }' "$census"); do
         name=${spec%%:*}; rest=${spec#*:}; id=${rest%%:*}; entry=${rest#*:}
-        "$VELVALIA_COMPILER" build "$fresh/sb.vvair" --entry "$entry" --no-opt --no-store -o "$fresh/$entry.elf" ||
+        "$VALVALIA_COMPILER" build "$fresh/sb.vvair" --entry "$entry" --no-opt --no-store -o "$fresh/$entry.elf" ||
             refuse "fixture build failed for $entry"
         node "$fixtures/locate-local.mjs" "$name" "$id" "$fresh/$entry.elf" >> "$fresh/captures.txt" ||
             refuse "local locator failed for $entry"

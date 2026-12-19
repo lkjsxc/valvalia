@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 resource_directory=$(mktemp -d target/resource-test.XXXXXX)
 trap 'rm -rf "$resource_directory"' EXIT HUP INT TERM
 "$compiler" build examples/hello.vva -o "$resource_directory/hello"

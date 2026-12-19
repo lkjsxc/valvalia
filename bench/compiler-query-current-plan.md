@@ -40,7 +40,7 @@ Retain fixture/store/key/images after completion until root audit acceptance. Co
 ## Fixed warm sequence
 
 1. Record source/producer/harness identities and resource/free-space preflight.
-2. Run exactly one indexed build into an empty dedicated store: `build src/main.vva --library-dir library --runtime-source library/runtime.vva ... --index --inline-limit 64 --stats`, with `VELVALIA_STORE_IO=1`.
+2. Run exactly one indexed build into an empty dedicated store: `build src/main.vva --library-dir library --runtime-source library/runtime.vva ... --index --inline-limit 64 --stats`, with `VALVALIA_STORE_IO=1`.
 3. Run exactly one unchanged indexed build with the same arguments and store.
 4. Validate the two captured build replies without a metadata query: snapshot/source/checked-IR IDs and both output images must agree; the indexed image must also be byte-identical to the gated canonical executable, and the unchanged build must report genuine image reuse. Record any retained store writes; do not silently assume a zero-write invariant that a changed current retention contract does not guarantee.
 5. Execute the 40 owner-core requests in paired order, then the ten supplemental requests. There is no full-map walk, store census, metadata prequery, old-reader oracle, or benchmark query before these 50 observations.

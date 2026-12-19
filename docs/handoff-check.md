@@ -3,10 +3,10 @@
 Run this from a compiler worktree before handing a change to integration:
 
 ```sh
-VELVALIA_GATE_JOBS=4 tools/handoff-check.sh COMPILER [BASELINE]
+VALVALIA_GATE_JOBS=4 tools/handoff-check.sh COMPILER [BASELINE]
 ```
 
-COMPILER is an executable bootstrap producer, such as target/velvalia or an
+COMPILER is an executable bootstrap producer, such as target/valvalia or an
 uncompressed stored seed. The command builds the current source, requires two
 consecutive current-emitter generations to be byte-identical, checks the source
 library, and runs the focused suites with the resulting compiler. As in
@@ -38,7 +38,7 @@ the parser, cache, edit and unit controls after a configuration matrix. The
 combined specification-contracts suite starts first and gets sixty minutes so
 its source, IR, unit and proof checks can run alongside other suites.
 
-On slower hosts, set `VELVALIA_GATE_WATCHDOG_SCALE` to an integer from 1 to 99
+On slower hosts, set `VALVALIA_GATE_WATCHDOG_SCALE` to an integer from 1 to 99
 (default 1), as in `tools/check.sh`. It multiplies both the outer budgets and
 shorter suite limits. For example, a scale of 4 gives trait-authority 40 minutes
 inside an 80-minute outer watchdog. The ten-second kill grace and test programs'
@@ -103,7 +103,7 @@ invalidation, and contract query/meaning facts. It runs in both the handoff and
 full gate through `tools/spec-contracts-test.sh`. It is charged two gate workers and uses
 exactly two: the proved-requires lane runs beside the fixture loops, and the
 core, units and proof lanes then run one at a time. The optional witness runs
-the eight f32 programs under `VELVALIA_WITNESS_JOBS` (one to four, default one;
+the eight f32 programs under `VALVALIA_WITNESS_JOBS` (one to four, default one;
 hosted CI sets four on its dedicated runner) after all Rust and IR setup.
 `tools/parallel-suites-test.sh` checks both budgets with stub workers, and checks
 that a setup failure, a failed run or a signal leaves no worker running.

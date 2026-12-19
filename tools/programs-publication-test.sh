@@ -2,7 +2,7 @@
 # Gate: complete ordered result publication. Optional: killed parent at every phase.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 campaign=0
 while (($#)); do
     case "$1" in

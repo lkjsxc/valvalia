@@ -22,7 +22,7 @@ if [[ ${1-} == --cleanup ]]; then
     printf 'removed interrupted tree; checkpoint=%s; timed logs remain beside results\n' "$evidence"
     exit 0
 fi
-compiler=target/velvalia
+compiler=target/valvalia
 revision=20d5f7e98fe4501d441b3ac357733a8a7ba942e7
 expected_producer=
 results=target/compiler-query-v2.tsv
@@ -101,9 +101,9 @@ sub read_text { open my $f,'<:raw',shift or die $!; local $/; return <$f>; }
 my ($status,$start,$finish,$before,$after)=split /\t/,read_text("$results.raw/$phase.capture");
 chomp $after; $before=~s/ /\//g; $after=~s/ /\//g;
 my $out=read_text("$results.raw/$phase.stdout"); my $err=read_text("$results.raw/$phase.stderr");
-my ($json)=$err=~/VELVALIA_STATS (\{[^\n]*\})/; my $stats=defined($json)?decode_json($json):{};
+my ($json)=$err=~/VALVALIA_STATS (\{[^\n]*\})/; my $stats=defined($json)?decode_json($json):{};
 my ($wall,$user,$kernel,$rss)=read_text("$results.raw/$phase.time")=~/([\d.]+) ([\d.]+) ([\d.]+) (\d+)\n?\z/;
-my ($snapshot,$source,$ir)=$out=~/VELVALIA_SNAPSHOT ([0-9a-f]{64}) source=([0-9a-f]{64}) checked-ir=([0-9a-f]{64})/;
+my ($snapshot,$source,$ir)=$out=~/VALVALIA_SNAPSHOT ([0-9a-f]{64}) source=([0-9a-f]{64}) checked-ir=([0-9a-f]{64})/;
 my @errors; push @errors,"exit=$status" if $status; push @errors,"missing stats" unless defined $json;
 push @errors,"missing timing" unless defined $rss; push @errors,"missing snapshot" unless defined $ir;
 my ($image_bytes,$image_hash)=('NA','NA');
@@ -153,7 +153,7 @@ sub read_text { open my $f,'<:raw',shift or die $!; local $/; return <$f>; }
 my ($status,$start,$finish,$before,$after)=split /\t/,read_text("$results.raw/$tag.capture");
 chomp $after; $before=~s/ /\//g; $after=~s/ /\//g;
 my $answer=read_text("$results.raw/$tag.stdout"); my $err=read_text("$results.raw/$tag.stderr");
-my ($json)=$err=~/VELVALIA_STATS (\{[^\n]*\})/; my $stats=defined($json)?decode_json($json):{};
+my ($json)=$err=~/VALVALIA_STATS (\{[^\n]*\})/; my $stats=defined($json)?decode_json($json):{};
 my ($wall,$user,$kernel,$rss)=read_text("$results.raw/$tag.time")=~/([\d.]+) ([\d.]+) ([\d.]+) (\d+)\n?\z/;
 my ($header)=$answer=~/\A([^\n]*)\n/; $header//='';
 my ($producer)=$header=~/\bproducer=([0-9a-f]{64})(?: |$)/;

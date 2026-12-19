@@ -66,7 +66,7 @@ private def scalar : Framing.Layout :=
 
 private def scalarPin : UnitKey :=
   ⟨"fixture/direct.vvair",
-   "sha256:f0a40747b6fa9825c680c02ff04a9dedaa092c7a94bcf0cfab2cbc20d329e1db"⟩
+   "sha256:353f85b482ebea8765a385bfdd7487fdead3f9ff6244fe12df1658f2d6daabef"⟩
 private def sig := "(t6:f64)->t0:()"
 private def decls := [provider, app].map fun d =>
   { d with key := { d.key with scope := scalarPin }, signature := sig }

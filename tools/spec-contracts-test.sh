@@ -27,7 +27,7 @@ cleanup() {
             [[ ! -s $log ]] || tail -n 60 "$log" >&2
         done
     fi
-    if [[ ${VELVALIA_SPEC_KEEP:-0} == 1 ]]; then
+    if [[ ${VALVALIA_SPEC_KEEP:-0} == 1 ]]; then
         printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kernel feasibility witness; never a child-launch helper used by velvalia.
+# Kernel feasibility witness; never a child-launch helper used by valvalia.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p target

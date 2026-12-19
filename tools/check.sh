@@ -2,10 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 check_started_ns=$(date +%s%N)
-check_jobs="${VELVALIA_GATE_JOBS:-4}"
-check_watchdog_scale="${VELVALIA_GATE_WATCHDOG_SCALE:-1}"
+check_jobs="${VALVALIA_GATE_JOBS:-4}"
+check_watchdog_scale="${VALVALIA_GATE_WATCHDOG_SCALE:-1}"
 if [[ ! "$check_watchdog_scale" =~ ^[1-9][0-9]?$ ]]; then
-    echo 'VELVALIA_GATE_WATCHDOG_SCALE must be an integer from 1 to 99' >&2
+    echo 'VALVALIA_GATE_WATCHDOG_SCALE must be an integer from 1 to 99' >&2
     exit 1
 fi
 # Scale the outer wall-clock watchdogs for slow hosts. The test programs
@@ -15,7 +15,7 @@ for check_seconds in 270 300 600 900 1200 1500 1800 2700; do
     check_timeout[$check_seconds]="$((check_seconds * check_watchdog_scale))s"
 done
 if [[ "$check_jobs" != 4 ]]; then
-    echo 'VELVALIA_GATE_JOBS must be four (the process pool specimens exercise four workers)' >&2
+    echo 'VALVALIA_GATE_JOBS must be four (the process pool specimens exercise four workers)' >&2
     exit 1
 fi
 check_suite_jobs=$((check_jobs < 4 ? check_jobs : 4))
@@ -46,11 +46,11 @@ case $gate_mode in
 esac
 sh tools/ir-effects.sh --check
 read -r check_load_start _ < /proc/loadavg
-export VELVALIA_STORE="${VELVALIA_STORE:-target/store}"
-export VELVALIA_STORE_KEY="${VELVALIA_STORE_KEY:-$(sh tools/store-key.sh || true)}"
-mkdir -p "$VELVALIA_STORE"
+export VALVALIA_STORE="${VALVALIA_STORE:-target/store}"
+export VALVALIA_STORE_KEY="${VALVALIA_STORE_KEY:-$(sh tools/store-key.sh || true)}"
+mkdir -p "$VALVALIA_STORE"
 check_reuse=()
-if [[ -n "$VELVALIA_STORE_KEY" ]]; then check_reuse=(--store "$VELVALIA_STORE" --store-key "$VELVALIA_STORE_KEY"); fi
+if [[ -n "$VALVALIA_STORE_KEY" ]]; then check_reuse=(--store "$VALVALIA_STORE" --store-key "$VALVALIA_STORE_KEY"); fi
 mkdir -p target/gate
 step() {
     local label=$1
@@ -60,7 +60,7 @@ step() {
     started_ns=$(date +%s%N)
     offset_ns=$((started_ns - check_started_ns))
     local details="target/gate/details-$label.log"
-    local TIMEFORMAT="VELVALIA_GATE_CPU user_s=%U system_s=%S"
+    local TIMEFORMAT="VALVALIA_GATE_CPU user_s=%U system_s=%S"
     { time "$@" >"$details" 2>&1; } 2>>"$details" || result=$?
     if ((result)); then
         local ended_ns failure_timing=
@@ -77,9 +77,9 @@ step() {
     awk -v label="$label" -v elapsed_ns="$elapsed_ns" -v before="$load_start" -v after="$load_end" -v offset_ns="$offset_ns" '
         label ~ /^macro-origins-/ && /^macro-origins (shard |scope=|entry=)/ { print }
         label == "bootstrap" && /^ok bootstrap handoff / { print }
-        /^VELVALIA_GATE_WORKER / { sub(/^VELVALIA_GATE_WORKER /, ""); printf "gate worker suite=%s %s\n", label, $0 }
-        /^VELVALIA_GATE_CPU / { sub(/^VELVALIA_GATE_CPU /, ""); printf "gate cpu suite=%s %s\n", label, $0 }
-        /^VELVALIA_STATS / {
+        /^VALVALIA_GATE_WORKER / { sub(/^VALVALIA_GATE_WORKER /, ""); printf "gate worker suite=%s %s\n", label, $0 }
+        /^VALVALIA_GATE_CPU / { sub(/^VALVALIA_GATE_CPU /, ""); printf "gate cpu suite=%s %s\n", label, $0 }
+        /^VALVALIA_STATS / {
             if (match($0, /"test_reused":[0-9]+/)) {
                 value=substr($0, RSTART, RLENGTH); sub(/^[^:]*:/, "", value)
                 reused += value; counted=1
@@ -89,7 +89,7 @@ step() {
                 rerun += value
             }
         }
-        /^VELVALIA_CLOSED_GATE / {
+        /^VALVALIA_CLOSED_GATE / {
             for (i=1; i<=NF; i++) {
                 if ($i ~ /^reused=/) { value=$i; sub(/^reused=/, "", value); reused += value }
                 if ($i ~ /^rerun=/) { value=$i; sub(/^rerun=/, "", value); rerun += value }
@@ -110,7 +110,7 @@ serial_step() {
     if gate_selected "$1"; then step "$@"; fi
 }
 gate_before_bootstrap
-check_binary=target/velvalia
+check_binary=target/valvalia
 toolchain() (
     toolchain_directory=target/gate/toolchain-work
     mkdir "$toolchain_directory" || { echo "toolchain fixture directory is already claimed" >&2; exit 1; }

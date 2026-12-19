@@ -7,9 +7,9 @@ if (($# > 2)); then
     printf 'usage: %s [COMPILER [SOURCE_REVISION]]\n' "$0" >&2
     exit 2
 fi
-compiler=$(realpath -- "${1:-target/velvalia}")
+compiler=$(realpath -- "${1:-target/valvalia}")
 revision=$(git rev-parse --verify "${2:-HEAD}^{commit}")
-unset VELVALIA_STORE VELVALIA_STORE_KEY
+unset VALVALIA_STORE VALVALIA_STORE_KEY
 umask 077
 work=$(mktemp -d)
 cleanup() {
@@ -18,7 +18,7 @@ cleanup() {
     if ((status)); then
         for log in "$work"/*.err; do [[ ! -s $log ]] || tail -n 30 "$log" >&2; done
     fi
-    if [[ ${VELVALIA_UNIT_CEILING_BENCH_KEEP:-0} == 1 ]]; then
+    if [[ ${VALVALIA_UNIT_CEILING_BENCH_KEEP:-0} == 1 ]]; then
         printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"

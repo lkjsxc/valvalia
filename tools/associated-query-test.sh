@@ -2,7 +2,7 @@
 # Exact associated-call source evidence and conservative refactoring consumers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 mode=${2:-cases}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 [[ $mode == cases || $mode == baseline ]] || exit 2
@@ -16,7 +16,7 @@ common=(main.vva --source-dir "$fixture/project" --no-library --store "$fixture/
     --grant argv --grant input --grant output --grant error --grant status -o "$fixture/data"
 publish() {
     "$compiler" build "${common[@]}" --index -o "$fixture/image" > "$fixture/index"
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
     [[ ${#snapshot} == 64 ]]
     query outline crate --depth 8 > "$fixture/outline"
 }
@@ -42,7 +42,7 @@ rename() {
     "$fixture/data" rename "$1" "$2" > "$fixture/request"
     "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/plan"
     grep -q 'mode=apply' "$fixture/plan"
-    [[ ! -e $fixture/project/.velvalia-edit.pending ]]
+    [[ ! -e $fixture/project/.valvalia-edit.pending ]]
 }
 value() {
     [[ $("$compiler" run "$fixture/project/main.vva" --no-library --no-store) == "$1" ]]
@@ -56,7 +56,7 @@ refuse_rename() {
     fi
     grep -q E_EDIT_REFERENCES "$fixture/error"
     cmp "$fixture/unchanged" "$fixture/project/main.vva"
-    [[ ! -e $fixture/project/.velvalia-edit.pending ]]
+    [[ ! -e $fixture/project/.valvalia-edit.pending ]]
 }
 cat > "$fixture/project/main.vva" <<'SOURCE'
 struct Widget {}
@@ -210,7 +210,7 @@ if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/plan
 fi
 grep -Eq 'E_TYPE|E_EDIT_CHECK' "$fixture/error"
 cmp "$fixture/unchanged" "$fixture/project/main.vva"
-[[ ! -e $fixture/project/.velvalia-edit.pending ]]
+[[ ! -e $fixture/project/.valvalia-edit.pending ]]
 
 cat > "$fixture/project/main.vva" <<'SOURCE'
 struct Fixed {}

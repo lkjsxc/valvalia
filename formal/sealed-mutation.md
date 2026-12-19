@@ -58,4 +58,4 @@ The stronger refusals `lostCarryAnyDeclaration` and `partialAnyDeclaration` allo
 1. The [emitted counter binding](sealed-binding.md) now checks this staged replacement, its cleanup and both faulty providers. Production linking still needs authenticated final-body selection and replay.
 2. Extend to **aliasing beyond one exclusive reference**. Track allocation incarnation, overlapping projected places, suspended parents, reborrows and loan end at joins. Require a frame for unaffected aliases and invalidate observations on every affected alias before restoring observation rights.
 
-Run `sh formal/check-sealed-mutation.sh` with Lean 4.19.0 in `LEAN` and the current producer in `VELVALIA_COMPILER`.
+Run `sh formal/check-sealed-mutation.sh` with Lean 4.19.0 in `LEAN` and the current producer in `VALVALIA_COMPILER`.

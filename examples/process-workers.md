@@ -168,11 +168,11 @@ leaked test descendants. A Bash loopback client compares the exact HTTP
 responses from the parser supervisor.
 
 ```sh
-bash tools/programs-process-test.sh --compiler target/velvalia
-bash tools/programs-process-test.sh --compiler target/velvalia --bench
-bash tools/programs-publication-test.sh --compiler target/velvalia
-bash tools/programs-publication-test.sh --compiler target/velvalia --campaign
-bash tools/programs-process-witness.sh --compiler target/velvalia
+bash tools/programs-process-test.sh --compiler target/valvalia
+bash tools/programs-process-test.sh --compiler target/valvalia --bench
+bash tools/programs-publication-test.sh --compiler target/valvalia
+bash tools/programs-publication-test.sh --compiler target/valvalia --campaign
+bash tools/programs-process-witness.sh --compiler target/valvalia
 ```
 
 The last two campaigns use optional C witnesses; no C is linked into a language

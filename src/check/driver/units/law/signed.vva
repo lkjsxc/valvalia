@@ -90,7 +90,7 @@ pub(super) fn replay(request: &Requirement, root: &str, sites: &[Site], minimum:
     }
     let mut receipt = String::new();
     for (index, (pc, slot)) in edges.iter().enumerate() {
-        receipt.push_str(&format!("VELVALIA_UNIT_SIGNED_RANGE entry={} caller_slot={caller} site={} pc={pc} operand={slot} client_body={client_body} callee={} callee_slot={callee} interface={} provider_body={} returns={returns} minimum={lo} maximum={hi} required_minimum={minimum} required_maximum={maximum}\n",
+        receipt.push_str(&format!("VALVALIA_UNIT_SIGNED_RANGE entry={} caller_slot={caller} site={} pc={pc} operand={slot} client_body={client_body} callee={} callee_slot={callee} interface={} provider_body={} returns={returns} minimum={lo} maximum={hi} required_minimum={minimum} required_maximum={maximum}\n",
             request.entry, sites[index].coordinate(), binding.name, binding.interface_identity, provider.body_identity));
     }
     Ok(receipt)

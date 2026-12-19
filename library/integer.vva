@@ -582,30 +582,30 @@ impl SaturatingArithmetic for i128 {
 }
 
 // Primitive associated limits resolve to these ordinary typed constants.
-pub const __velvalia_u8_min: u8 = 0u8;
-pub const __velvalia_u8_max: u8 = 255u8;
-pub const __velvalia_u16_min: u16 = 0u16;
-pub const __velvalia_u16_max: u16 = 65535u16;
-pub const __velvalia_u32_min: u32 = 0u32;
-pub const __velvalia_u32_max: u32 = 4294967295u32;
-pub const __velvalia_u64_min: u64 = 0u64;
-pub const __velvalia_u64_max: u64 = 18446744073709551615u64;
-pub const __velvalia_usize_min: usize = 0usize;
-pub const __velvalia_usize_max: usize = 18446744073709551615usize;
-pub const __velvalia_i8_min: i8 = -128i8;
-pub const __velvalia_i8_max: i8 = 127i8;
-pub const __velvalia_i16_min: i16 = -32768i16;
-pub const __velvalia_i16_max: i16 = 32767i16;
-pub const __velvalia_i32_min: i32 = -2147483648i32;
-pub const __velvalia_i32_max: i32 = 2147483647i32;
-pub const __velvalia_i64_min: i64 = -9223372036854775808i64;
-pub const __velvalia_i64_max: i64 = 9223372036854775807i64;
-pub const __velvalia_isize_min: isize = -9223372036854775808isize;
-pub const __velvalia_isize_max: isize = 9223372036854775807isize;
-pub const __velvalia_u128_min: u128 = 0u128;
-pub const __velvalia_u128_max: u128 = 340282366920938463463374607431768211455u128;
-pub const __velvalia_i128_min: i128 = -170141183460469231731687303715884105728i128;
-pub const __velvalia_i128_max: i128 = 170141183460469231731687303715884105727i128;
+pub const __valvalia_u8_min: u8 = 0u8;
+pub const __valvalia_u8_max: u8 = 255u8;
+pub const __valvalia_u16_min: u16 = 0u16;
+pub const __valvalia_u16_max: u16 = 65535u16;
+pub const __valvalia_u32_min: u32 = 0u32;
+pub const __valvalia_u32_max: u32 = 4294967295u32;
+pub const __valvalia_u64_min: u64 = 0u64;
+pub const __valvalia_u64_max: u64 = 18446744073709551615u64;
+pub const __valvalia_usize_min: usize = 0usize;
+pub const __valvalia_usize_max: usize = 18446744073709551615usize;
+pub const __valvalia_i8_min: i8 = -128i8;
+pub const __valvalia_i8_max: i8 = 127i8;
+pub const __valvalia_i16_min: i16 = -32768i16;
+pub const __valvalia_i16_max: i16 = 32767i16;
+pub const __valvalia_i32_min: i32 = -2147483648i32;
+pub const __valvalia_i32_max: i32 = 2147483647i32;
+pub const __valvalia_i64_min: i64 = -9223372036854775808i64;
+pub const __valvalia_i64_max: i64 = 9223372036854775807i64;
+pub const __valvalia_isize_min: isize = -9223372036854775808isize;
+pub const __valvalia_isize_max: isize = 9223372036854775807isize;
+pub const __valvalia_u128_min: u128 = 0u128;
+pub const __valvalia_u128_max: u128 = 340282366920938463463374607431768211455u128;
+pub const __valvalia_i128_min: i128 = -170141183460469231731687303715884105728i128;
+pub const __valvalia_i128_max: i128 = 170141183460469231731687303715884105727i128;
 
 /// Byte-order conversions. usize and isize use the 64-bit little-endian target,
 /// so their native order is little-endian and their arrays have eight bytes.

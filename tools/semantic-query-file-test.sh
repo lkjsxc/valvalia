@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixture=$(realpath "$(mktemp -d target/semantic-query-file.XXXXXX)")
 trap 'rm -rf "$fixture"' EXIT
 umask 077
@@ -21,7 +21,7 @@ SOURCE
 touch "$source/empty.vva" "$source/unselected.vva"
 common=(main.vva --source-dir "$source" --no-library --store "$fixture/store" --store-key "$fixture/key")
 "$compiler" build "${common[@]}" --index -o "$fixture/program" > "$fixture/build"
-snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build")
+snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build")
 [[ ${#snapshot} == 64 ]]
 query() { "$compiler" query "${common[@]}" --snapshot "$snapshot" "$@"; }
 outline() { query --kind file-outline --id "$@"; }

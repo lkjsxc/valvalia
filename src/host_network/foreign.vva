@@ -316,7 +316,7 @@ pub(super) fn emit(a: &mut Assembler, p: ForeignCode) {
     a.test(A,true); a.condition(8,copy_error); a.condition(4,copied);
     a.mov(D,A); a.load(DI,BP,-16); a.lea(SI,BP,-8256); a.call(write); a.test(A,true); a.condition(8,copy_error); a.jump(reading);
     a.bind(copied); a.immediate(A,0); a.bind(copy_error); epilogue(a);
-    a.bind(name); a.raw(b"velvalia-foreign\0"); a.bind(loader); a.raw(b"/proc/self/fd/5/.runtime/ld.so\0");
+    a.bind(name); a.raw(b"valvalia-foreign\0"); a.bind(loader); a.raw(b"/proc/self/fd/5/.runtime/ld.so\0");
     a.bind(null_path); a.raw(b"/dev/null\0"); a.bind(empty); a.raw(&[0]); a.bind(filter); a.raw(&bytes);
     for (index,text) in texts.iter().enumerate() { a.bind(environment[index]); a.raw(text.as_bytes()); a.raw(&[0]); }
 }

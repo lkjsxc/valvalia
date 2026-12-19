@@ -22,15 +22,15 @@ pub fn main(mut world: World) {
     for address in vec!["".to_string(), "localhost".to_string(), "127.0.0".to_string(),
         "127.0.0.1:80".to_string(), "127.0.0.1.2".to_string(), "256.0.0.1".to_string(),
         "127.0.0.1\0".to_string(), "127..0.1".to_string()] { errno(tcp.connector(address.as_str()), 22); }
-    errno(tcp.__velvalia_connector(&[127u8, 0, 0]), 22);
-    errno(tcp.__velvalia_connector(&[127u8, 0, 0, 1, 80]), 22);
-    errno(tcp.__velvalia_connector(&[2u8, 0, 0, 80, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]), 22);
+    errno(tcp.__valvalia_connector(&[127u8, 0, 0]), 22);
+    errno(tcp.__valvalia_connector(&[127u8, 0, 0, 1, 80]), 22);
+    errno(tcp.__valvalia_connector(&[2u8, 0, 0, 80, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]), 22);
     let mut target = tcp.connector("127.000.000.001").unwrap();
     exchange(&mut target, &mut first, &mut clock);
     let mut other = tcp.connector("127.0.0.2").unwrap();
     exchange(&mut other, &mut second, &mut clock);
     let mut bytes = [127u8, 0, 0, 1];
-    let mut snapshot = tcp.__velvalia_connector(&bytes).unwrap();
+    let mut snapshot = tcp.__valvalia_connector(&bytes).unwrap();
     bytes[3] = 2;
     drop(tcp);
     exchange(&mut snapshot, &mut first, &mut clock);

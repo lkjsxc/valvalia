@@ -78,7 +78,7 @@ run() {
     measure "$label" "$out/$side" build "$source" "${args[@]}" --no-store --stats -o "$out/image"
     test ! -s "$out/raw/$label.out"
     test "$(wc -l < "$out/raw/$label.err")" -eq 1
-    grep -q '^VELVALIA_STATS .*"stopped_stage":"done".*"build_reused":0' "$out/raw/$label.err"
+    grep -q '^VALVALIA_STATS .*"stopped_stage":"done".*"build_reused":0' "$out/raw/$label.err"
     compare "$out/$kind.image" "$out/image"
     if [[ -n $graphs ]]; then
         cmp "$out/image" "$graphs/$kind-4096.bytes"

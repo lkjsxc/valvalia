@@ -44,7 +44,7 @@ refuses an existing `origin.json`; preserve the old file for comparison, then
 remove it intentionally before executing:
 
 ```sh
-target/velvalia build tools/http-site-record.vva --library-dir library \
+target/valvalia build tools/http-site-record.vva --library-dir library \
   --grant output --grant origin=127.0.0.1:8798 --grant root=. \
   -o target/http-site-record
 target/http-site-record

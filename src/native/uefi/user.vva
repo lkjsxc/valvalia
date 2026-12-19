@@ -4,7 +4,7 @@ use crate::{check, ir_text};
 use crate::ir::{Op, TypeKind};
 use crate::x86::*;
 
-pub(crate) const MAGIC: &[u8] = b"velvalia-user 1\n";
+pub(crate) const MAGIC: &[u8] = b"valvalia-user 1\n";
 pub(crate) const MAX_IR: usize = 1024 * 1024;
 pub(super) const CODE: u64 = 0x4000_0000;
 pub(super) const STACK: u64 = CODE + 4096;
@@ -20,17 +20,17 @@ pub(crate) fn emit(checked: &check::CheckedProgram, entry: usize) -> Result<Imag
         admit(checked, entry, &no_grants)?
     };
     if admitted.machine.is_some() || program.functions[entry].params != 0 {
-        return Err(Diagnostic::new(Span::default(), "E_TARGET", "velvalia-user requires fn() -> u8"));
+        return Err(Diagnostic::new(Span::default(), "E_TARGET", "valvalia-user requires fn() -> u8"));
     }
     for (index, function) in program.functions.iter().enumerate() {
         if !admitted.reachable[index] { continue; }
         if function.locals.iter().any(|local| matches!(program.types[local.ty].kind, TypeKind::F32 | TypeKind::F64))
             || matches!(program.types[function.result].kind, TypeKind::F32 | TypeKind::F64) {
-            return Err(Diagnostic::new(super::first_site(function), "E_TARGET", "velvalia-user v1 admits integer registers only"));
+            return Err(Diagnostic::new(super::first_site(function), "E_TARGET", "valvalia-user v1 admits integer registers only"));
         }
         if function.body.iter().any(|instruction| matches!(instruction.op, Op::Loop)
             || matches!(instruction.op, Op::Call { function: target, .. } if target == index)) {
-            return Err(Diagnostic::new(super::first_site(function), "E_TARGET", "velvalia-user v1 requires bounded control flow"));
+            return Err(Diagnostic::new(super::first_site(function), "E_TARGET", "valvalia-user v1 requires bounded control flow"));
         }
     }
     // Topological elimination refuses all reachable direct recursion, including mutual recursion.
@@ -53,12 +53,12 @@ pub(crate) fn emit(checked: &check::CheckedProgram, entry: usize) -> Result<Imag
         for item in &pending { remaining |= *item; }
         if !remaining { break; }
         if !progress {
-            return Err(Diagnostic::new(Span::default(), "E_TARGET", "velvalia-user v1 refuses recursive calls"));
+            return Err(Diagnostic::new(Span::default(), "E_TARGET", "valvalia-user v1 refuses recursive calls"));
         }
     }
     let image = admitted.encode(&[0u8; 0], true)?;
     if image.bytes.len() > 4096 {
-        return Err(Diagnostic::new(Span::default(), "E_TARGET", "velvalia-user text exceeds one page"));
+        return Err(Diagnostic::new(Span::default(), "E_TARGET", "valvalia-user text exceeds one page"));
     }
     Ok(image)
 }
@@ -66,7 +66,7 @@ pub(crate) fn emit(checked: &check::CheckedProgram, entry: usize) -> Result<Imag
 pub(crate) fn pack(checked: &check::CheckedProgram, entry: usize, image: &Image) -> Result<Vec<u8>, Diagnostic> {
     let ir = ir_text::write(checked.program());
     if ir.len() > MAX_IR {
-        return Err(Diagnostic::new(Span::default(), "E_TARGET", "velvalia-user checked IR exceeds the image limit"));
+        return Err(Diagnostic::new(Span::default(), "E_TARGET", "valvalia-user checked IR exceeds the image limit"));
     }
     let mut artifact = MAGIC.to_vec();
     for word in [entry, ir.len()] {
@@ -105,10 +105,10 @@ pub(super) fn emit_entry(a: &mut Assembler, p: Platform, entry: usize, messages:
     a.bind(p.trap);
     for kind in 0..4 {
         let probe: &str = match kind {
-            0 => "velvalia-user supervisor read probe",
-            1 => "velvalia-user executable write probe",
-            2 => "velvalia-user writable execute probe",
-            _ => "velvalia-user deadline probe",
+            0 => "valvalia-user supervisor read probe",
+            1 => "valvalia-user executable write probe",
+            2 => "valvalia-user writable execute probe",
+            _ => "valvalia-user deadline probe",
         };
         let address = match kind { 0 => SUPERVISOR, 1 => CODE, 2 => STACK, _ => 0 };
         for (index, message) in messages.iter().enumerate() {

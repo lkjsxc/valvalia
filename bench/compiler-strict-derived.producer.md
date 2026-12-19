@@ -10,7 +10,7 @@ and release one worker before the exact launch below.
 
 | Identity | Exact value |
 | --- | --- |
-| Canonical binary path | `/home/coder/workspace/velvalia/target/velvalia` |
+| Canonical binary path | `/home/coder/workspace/velvalia/target/valvalia` |
 | Executable SHA-256 | `34491766f5258dd3af3caf92db6b92dfeba09b405c00a8dd19cd955205c0d377` |
 | Executable bytes | 32,196,802 |
 | Producer source / gated commit | `62fa76f4f863a169b906094f0dd9998c8421e77a` |
@@ -116,7 +116,7 @@ Only after a separate explicit root execution release, from
 
 ```sh
 bench/compiler-strict-derived.sh /home/coder/workspace/velvalia \
-  /home/coder/workspace/velvalia/target/velvalia \
+  /home/coder/workspace/velvalia/target/valvalia \
   34491766f5258dd3af3caf92db6b92dfeba09b405c00a8dd19cd955205c0d377 \
   62fa76f4f863a169b906094f0dd9998c8421e77a \
   bench/compiler-strict-derived.tsv \

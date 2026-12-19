@@ -9,10 +9,10 @@ fixture=$(realpath "$fixture")
 finish() {
     local status=$?
     trap - EXIT HUP INT TERM
-    if [[ -n ${VELVALIA_BUDGET_EVIDENCE:-} ]]; then
-        mkdir -p "$VELVALIA_BUDGET_EVIDENCE"
+    if [[ -n ${VALVALIA_BUDGET_EVIDENCE:-} ]]; then
+        mkdir -p "$VALVALIA_BUDGET_EVIDENCE"
         for record in "$fixture"/*.stdout "$fixture"/*.stderr "$fixture"/*.time "$fixture"/*.sha256; do
-            [[ -f $record ]] && cp "$record" "$VELVALIA_BUDGET_EVIDENCE/"
+            [[ -f $record ]] && cp "$record" "$VALVALIA_BUDGET_EVIDENCE/"
         done
     fi
     if ((status != 0)); then
@@ -28,7 +28,7 @@ trap finish EXIT
 measured() {
     local record=$1
     shift
-    if [[ -n ${VELVALIA_BUDGET_EVIDENCE:-} ]]; then
+    if [[ -n ${VALVALIA_BUDGET_EVIDENCE:-} ]]; then
         /usr/bin/time -f 'elapsed_seconds=%e\nmaximum_resident_kib=%M\nexit_status=%x' -o "$record" "$@"
     else
         "$@"

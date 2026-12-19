@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_BORROW
 # The cell is consumed while its guard still exists.
 type "()" unit

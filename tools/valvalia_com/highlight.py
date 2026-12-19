@@ -1,4 +1,4 @@
-"""Lexical highlighting for .vva source, velvalia IR text and shell snippets.
+"""Lexical highlighting for .vva source, valvalia IR text and shell snippets.
 
 Highlighting is presentation only: every byte of the input is emitted, escaped,
 in order. Token classes are CSS hooks (k keyword, t type, s string, n number,
@@ -82,7 +82,7 @@ def ir_line(line, link_prefix=None):
     match = IR_LINE.match(line)
     if not match:
         words = line.split(" ", 1)
-        if words[0] in {"fn", "endfn", "type", "local", "source", "velvalia-ir", "spec", "trait", "impl", "static", "const", "authority", "requires", "ensures"}:
+        if words[0] in {"fn", "endfn", "type", "local", "source", "valvalia-ir", "spec", "trait", "impl", "static", "const", "authority", "requires", "ensures"}:
             rest = words[1] if len(words) > 1 else ""
             return span("k", words[0]) + (" " if len(words) > 1 else "") + ir_operands(rest)
         return ir_operands(line)

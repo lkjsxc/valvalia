@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 trial_root=$PWD
 revision=26bf2c3c021dd79810a81fa1d9054d59f3768b06
 expected_output_sha=8ca3225bebb5738376479d7556cd6d88b666805391fd2477331523ee6c666132
-compiler=target/velvalia
+compiler=target/valvalia
 expected_compiler_sha=
 emitter_revision=unrecorded
 results=target/compiler-native-inline64.tsv
@@ -87,8 +87,8 @@ compiler_sha=$(sha256sum "$run/emitter" | cut -d ' ' -f 1)
 [[ $compiler_sha == "$expected_compiler_sha" ]] || { echo 'E_INLINE_PRODUCER copied emitter digest differs' >&2; exit 1; }
 compiler="$run/emitter"
 mkdir -p "$run/source/target"
-git archive "$revision" src library seed/velvalia.gz tools/optimizer-test.sh tools/generators tests/conformance/ir tests/fixtures/world/self_spawn.vva | tar -x -C "$run/source"
-gzip -dc "$run/source/seed/velvalia.gz" > "$run/expected"
+git archive "$revision" src library seed/valvalia.gz tools/optimizer-test.sh tools/generators tests/conformance/ir tests/fixtures/world/self_spawn.vva | tar -x -C "$run/source"
+gzip -dc "$run/source/seed/valvalia.gz" > "$run/expected"
 [[ $(sha256sum "$run/expected" | cut -d ' ' -f 1) == "$expected_output_sha" && $(stat -c %s "$run/expected") == 16228028 ]] || { echo 'E_INLINE_EXPECTED frozen seed identity differs' >&2; exit 1; }
 oracle_script="$run/source/tools/optimizer-test.sh"
 {

@@ -2,7 +2,7 @@
 # Destination-module strings use ordinary checked IR and authenticated source edits.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 if (($#)); then compiler=$1; fi
 compiler=$(realpath "$compiler")
 witness=

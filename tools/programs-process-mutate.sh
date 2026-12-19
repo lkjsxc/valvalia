@@ -2,7 +2,7 @@
 # Independent direct-IR constructors exercise the checker, never frontend verdicts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 if [[ ${1:-} == --compiler ]]; then compiler=$2; shift 2; fi
 (($# == 0)) || exit 2
 work=$(mktemp -d "$PWD/target/programs-process-mutate.XXXXXX")

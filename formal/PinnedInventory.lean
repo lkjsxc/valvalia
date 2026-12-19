@@ -97,61 +97,61 @@ open Coverage.Fixture Direct.Fixture FieldDrop.Fixture
 -- Expectations are supplied independently of CoverageInput and the candidate.
 def directPin : UnitKey :=
   ⟨"fixture/direct.vvair",
-   "sha256:f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838"⟩
+   "sha256:205ad4adf58f5059033374a9f348be57182c3fa8cebc7bfcc081266dafc97e16"⟩
 def inferredPin : UnitKey :=
   ⟨"fixture/direct.vvair",
-   "sha256:eb11257a760047b1e1412d217c4c05b3b33029ee1af3e575b63ac03f6f90b417"⟩
+   "sha256:9d453c1842fd52e8f3a47e33e066901a7beb13ea0fbbb1c34065a5610aaa61d5"⟩
 def inferredIfPin : UnitKey :=
   ⟨"fixture/direct.vvair",
-   "sha256:91ab2a337d84cfc979f42e3c7e83ff2aaef88c15d3d6c9ad2f320b246246ad83"⟩
+   "sha256:992df5f970b5db524370310f125f40c13e2c01f920fe83af9a03c5be34e146eb"⟩
 def spareIfPin : UnitKey :=
   ⟨"fixture/direct.vvair",
-   "sha256:9fc642fcbb4a543f8ac2bf32df1e391390113c49116c369cb51b12486e1b7b98"⟩
+   "sha256:16a3a0058634d439581cddbac34ff8135c1413d28e82c3ba04db315fe9005c4a"⟩
 def spareOffPin : UnitKey :=
   ⟨"fixture/direct.vvair",
-   "sha256:a955ea726b8ca0d21098c1ebc482e9ebfc459611fce912e99ede44dbc264fa72"⟩
+   "sha256:6cc787437eeeda961187b19ed9b140f6a09051dff091e53648618c27a1d68a1d"⟩
 def spareOffEmptyPin : UnitKey :=
   ⟨"fixture/direct.vvair",
-   "sha256:6298a4552116def98ce41af20f1b29bc6ac5c2e602b62cde6a701ff08adf2da0"⟩
+   "sha256:000290d1968a11e8ad81651f6a7c8035b8e0b0e7e8a4cd1562f57ea08dbd4478"⟩
 
 def fieldPin : UnitKey :=
   ⟨"fixture/field-drop.vvair",
-   "sha256:0855b02dee581d36648cfd52d23f0d59e84039f59f98aa4574a206f8dafc3d15"⟩
+   "sha256:ed0487ea54bf69d195cb5488962a1bd3c4e6480888a7627c43376acbba94c599"⟩
 
 def twoLevelPin : UnitKey :=
   ⟨"fixture/two-level.vvair",
-   "sha256:c93b9a40243387838c8797d50f8a098365181bbd63aee61e79c97737a3b02971"⟩
+   "sha256:7de80f9095db0e52b6753f5ebbfc98323f2b659d40e3d620e44c0a4e6eea6b02"⟩
 def gridPin : UnitKey :=
   ⟨"fixture/grid-same.vvair",
-   "sha256:f50e5939e831e0c5cf8f0c0c0b3d6f88d53070eb17c17c132f9cc5ff6e11acd9"⟩
+   "sha256:239d6c0ceb81c93b8791ee27095641cc099c14b19ed1a35463b05a93d27a8382"⟩
 def mixedPin : UnitKey :=
   ⟨"fixture/grid-mixed.vvair",
-   "sha256:22a77355d12bc74f98f26bf0651f4b16475e77368b98f66a55e9c1d0ce8c0a0e"⟩
+   "sha256:a57079480f5fbbcf25e88c3c426e6ebc9ab3833d066f75a4148039e81cb772f7"⟩
 
 def packetPin : UnitKey :=
   ⟨"fixture/language__check__tests__payload_moves_and_field_writes_preserve_the_enclosing_enum_tag_0002.vvair",
-   "sha256:618ab4103f731afccb225c836a7d714245b0aab6f9b22274245c719eee562605"⟩
+   "sha256:33f9a3f845dcf69f0b46a8764ae25a9387562fa7e083a37f3edf10aa101b597e"⟩
 def twinPin : UnitKey :=
   ⟨"fixture/packet-twin.vvair",
-   "sha256:9de4c218d2c13d318317bc16890b85a29a244d8aece500d14ae0c9eb130fb058"⟩
+   "sha256:5c82ede441094b26ece16e6873542421d276a32c33ad13645d2fb3a634ae5ec8"⟩
 
 def arrayFirstPin : UnitKey :=
   ⟨"fixture/array-first.vvair",
-   "sha256:5a3b44d31bfd897f8a9eb918b8ffce7946094e668eaec92df3c164b7d2ee215d"⟩
+   "sha256:26e7c0707278cc9fdce365b323bb6911e40bd76b221122cae8a545047642b666"⟩
 def arraySecondPin : UnitKey :=
   ⟨"fixture/array-second.vvair",
-   "sha256:b4de5245987cecf1025864dd4be635c01cc171351854dd9892e9a5731944668d"⟩
+   "sha256:4c6f28d9b5ebb5f96308ce3d1717adb0ac42a617d70890ee10dc25a44eeae020"⟩
 def arrayEmptyPin : UnitKey :=
   ⟨"fixture/array-empty.vvair",
-   "sha256:33ef85a9927178b7bc81b9345b83eba8b169ee01e7381e13eaeb02da15adc186"⟩
+   "sha256:cfeb1b3fa92e9f41ebc4bc36f49f97c696181d2f63a6e97a1b07bfb532e684de"⟩
 -- One opcode changes under the same fixture principal.
 def arrayFirstIfPin : UnitKey :=
   ⟨"fixture/array-first.vvair",
-   "sha256:de5ad557e3cf87974494d36595b4b535ec0bd90f53181665447bb921bd665af0"⟩
+   "sha256:bf439667871e9c2e41efc0ad9ee43edf68591b8630bcb6b5f240251bd496ce78"⟩
 
 def optionalPin : UnitKey :=
   ⟨"fixture/optional-ceilings.vvair",
-   "sha256:a44c131efde7b4aba2c7e67d67f2a35fd23d05c032e00e7f51428bb2886a9d30"⟩
+   "sha256:f9a01d972c64a720f69dc889bd89e344e9eb3ee1ff64eea359e2ccafe17d3cdb"⟩
 
 theorem pins :
     checkedText directPin = some directText ∧ checkedText fieldPin = some fieldText := by

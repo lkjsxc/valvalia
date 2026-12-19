@@ -6,11 +6,11 @@ cd "$(dirname "$0")/.."
 [[ $# == 1 ]] || { echo "usage: $0 COMPILER" >&2; exit 2; }
 compiler=$(realpath "$1")
 mkdir -p target
-out=${VELVALIA_COLLECTION_OUT:-$(mktemp -d "$PWD/target/collection-ordering.XXXXXX")}
+out=${VALVALIA_COLLECTION_OUT:-$(mktemp -d "$PWD/target/collection-ordering.XXXXXX")}
 mkdir -p "$out"
 out=$(realpath "$out")
 [[ ! -e $out/results.tsv ]] || { echo "choose a fresh collection output directory: $out" >&2; exit 2; }
-limit=${VELVALIA_COLLECTION_TIMEOUT:-120}
+limit=${VALVALIA_COLLECTION_TIMEOUT:-120}
 printf 'case\tphase\texit\tverdict\n' > "$out/results.tsv"
 run() {
     local name=$1 phase=$2; shift 2
@@ -67,7 +67,7 @@ for name in 06-priority-scheduler 30-sort-records; do
         cmp -s "$out/$name/ir-$engine.stdout" <(printf '42\n') || fail "$name" "ir-$engine"
     done
 done
-success public conformance "$compiler" test tests/conformance/collection_ordering --no-store --jobs "${VELVALIA_GATE_JOBS:-4}"
+success public conformance "$compiler" test tests/conformance/collection_ordering --no-store --jobs "${VALVALIA_GATE_JOBS:-4}"
 
 # Add only a test entry and export to a private source-library copy. The heap,
 # comparator wrappers and transfer functions remain byte-for-byte production.

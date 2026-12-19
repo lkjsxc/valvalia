@@ -2,7 +2,7 @@
 # Optional real compositor proof. Reuse existing binaries without installing dependencies.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
-compiler=target/velvalia
+compiler=target/valvalia
 deps=/home/coder/workspace/lkjbrowser/.deps/root
 output="$PWD/docs/proofs/unix-wayland-20261118/evidence"
 while (($#)); do
@@ -18,7 +18,7 @@ deps=$(realpath "$deps")
 mkdir -p "$output"
 output=$(realpath "$output")
 [[ -x "$deps/usr/bin/weston" && -x "$deps/usr/bin/weston-screenshooter" ]]
-work=$(mktemp -d /tmp/velvalia-wayland.XXXXXX)
+work=$(mktemp -d /tmp/valvalia-wayland.XXXXXX)
 compositor= client=
 cleanup() {
     local code=$?
@@ -45,8 +45,8 @@ chmod 700 "$work/runtime"
     printf 'original-browser-source-commit 2d37da55ffd5b881b2d441b049c72642f8ef4b52\noriginal-browser-wayland-sha256 026490c4ca6a0d81ed60922cb54d697dd93329c0561ee07e790311c175e09f2a\n'
     printf 'compositor-dependencies %s\n' "$deps"
 } >"$output/provenance.txt"
-"$compiler" build docs/proofs/unix-wayland-20261118/main.vva --library-dir library --no-store --grant socket=unix:env:VELVALIA_UNIX_FRAME_SOCKET --grant root=env:VELVALIA_UNIX_FRAME_ROOT --grant ready --grant clock --grant output -o "$work/client" >"$output/build.out" 2>"$output/build.err"
-"$compiler" authority docs/proofs/unix-wayland-20261118/main.vva --library-dir library --no-store --grant socket=unix:env:VELVALIA_UNIX_FRAME_SOCKET --grant root=env:VELVALIA_UNIX_FRAME_ROOT --grant ready --grant clock --grant output >"$output/authority.txt" 2>"$output/authority.err"
+"$compiler" build docs/proofs/unix-wayland-20261118/main.vva --library-dir library --no-store --grant socket=unix:env:VALVALIA_UNIX_FRAME_SOCKET --grant root=env:VALVALIA_UNIX_FRAME_ROOT --grant ready --grant clock --grant output -o "$work/client" >"$output/build.out" 2>"$output/build.err"
+"$compiler" authority docs/proofs/unix-wayland-20261118/main.vva --library-dir library --no-store --grant socket=unix:env:VALVALIA_UNIX_FRAME_SOCKET --grant root=env:VALVALIA_UNIX_FRAME_ROOT --grant ready --grant clock --grant output >"$output/authority.txt" 2>"$output/authority.err"
 sha256sum "$work/client" >>"$output/provenance.txt"
 export XDG_RUNTIME_DIR="$work/runtime"
 export WAYLAND_DISPLAY=unix-proof
@@ -59,7 +59,7 @@ printf '\nXDG_RUNTIME_DIR=%q\nLD_LIBRARY_PATH=%q\nWESTON_MODULE_MAP=%q\n' "$XDG_
 compositor=$!
 for _ in {1..200}; do [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] || break; kill -0 "$compositor"; sleep 0.02; done
 [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]
-VELVALIA_UNIX_FRAME_SOCKET="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" VELVALIA_UNIX_FRAME_ROOT="$work/frame" "$work/client" >"$output/client.log" 2>"$output/client.err" &
+VALVALIA_UNIX_FRAME_SOCKET="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" VALVALIA_UNIX_FRAME_ROOT="$work/frame" "$work/client" >"$output/client.log" 2>"$output/client.err" &
 client=$!
 for _ in {1..300}; do [[ ! -s "$work/frame/ready" ]] || break; kill -0 "$client"; sleep 0.02; done
 [[ -s "$work/frame/ready" ]]

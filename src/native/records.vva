@@ -90,7 +90,7 @@ fn record_digest(offset: usize, bytes: &[u8]) -> [u8; 32] {
         location[index + 8usize] = (length >> shift) as u8;
     }
     let mut hash = Sha256::new();
-    hash.update(b"velvalia-command-record-location-1\0");
+    hash.update(b"valvalia-command-record-location-1\0");
     hash.update(&location); hash.update(bytes); hash.finish()
 }
 struct Reader<'a> {

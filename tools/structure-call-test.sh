@@ -2,7 +2,7 @@
 # Authored call identities select exact checked edits through the existing writer.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 authored="$PWD/tools/fixtures/structure-call"
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/compiler-structure-call.XXXXXX")
@@ -40,7 +40,7 @@ setup() {
 index() {
     "$compiler" build "${common[@]}" --index --store "$fixture/store" --store-key "$fixture/key" \
         -o "$fixture/image" > "$fixture/index" 2> "$fixture/error"
-    pin=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
+    pin=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
     [[ ${#pin} == 64 ]] || fail 'missing snapshot identity'
 }
 query() {
@@ -80,8 +80,8 @@ request() { printf '{"version":1,"operations":[%s]}\n' "$1" > "$fixture/request.
 snapshot() {
     (
         cd "$project"
-        find . \( -name '*.vva' -o -name '.velvalia-edit.generation' \) -printf '%y %P %l\n'
-        find . -type f \( -name '*.vva' -o -name '.velvalia-edit.generation' \) -exec sha256sum {} +
+        find . \( -name '*.vva' -o -name '.valvalia-edit.generation' \) -printf '%y %P %l\n'
+        find . -type f \( -name '*.vva' -o -name '.valvalia-edit.generation' \) -exec sha256sum {} +
     ) | LC_ALL=C sort > "$1"
 }
 edit() {
@@ -91,7 +91,7 @@ edit() {
 apply() {
     edit
     grep -q 'mode=apply' "$fixture/plan" || fail 'missing apply receipt'
-    [[ ! -e "$project/.velvalia-edit.pending" ]] || fail 'successful edit left pending state'
+    [[ ! -e "$project/.valvalia-edit.pending" ]] || fail 'successful edit left pending state'
 }
 refuse() {
     local expected=$1 status=0
@@ -103,7 +103,7 @@ refuse() {
     grep -Fq "$expected" "$fixture/error" || fail "missing refusal $expected"
     snapshot "$fixture/after"
     cmp "$fixture/before" "$fixture/after"
-    [[ ! -e "$project/.velvalia-edit.pending" ]] || fail 'refusal left pending state'
+    [[ ! -e "$project/.valvalia-edit.pending" ]] || fail 'refusal left pending state'
 }
 value() {
     local engine actual
@@ -139,7 +139,7 @@ edit --dry-run
 grep -q 'mode=dry-run' "$fixture/plan"
 snapshot "$fixture/after"
 cmp "$fixture/before" "$fixture/after"
-[[ ! -e "$project/.velvalia-edit.pending" ]]
+[[ ! -e "$project/.valvalia-edit.pending" ]]
 apply
 mkdir "$fixture/desired"
 cat > "$fixture/desired/main.vva" <<'SOURCE'

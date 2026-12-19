@@ -15,8 +15,8 @@ these acceptance cases.
 ## Implemented correspondence
 
 ```text
-velvalia build SOURCE --profile --profile-ir PROGRAM.native.vvair -o PROGRAM
-velvalia profile PROGRAM.samples.PID --copy-sites \
+valvalia build SOURCE --profile --profile-ir PROGRAM.native.vvair -o PROGRAM
+valvalia profile PROGRAM.samples.PID --copy-sites \
   --profile-ir PROGRAM.native.vvair --limit 100 --bytes 65536
 ```
 
@@ -225,7 +225,7 @@ with the fixed-point canonical image. Production source tree is
 `25bdb8ff8567b941790d3951c78e896b23e26e8e` and runtime blob
 `2fed59cd33d8a2ab80d562f160648b05f24b8c4c` are unchanged.
 
-[CI43872738366](https://github.com/lkjsxc/velvalia/actions/runs/43872738366),
+[CI43872738366](https://github.com/lkjsxc/valvalia/actions/runs/43872738366),
 at exact head `f9e4581ae815ba041510d31421e6b588d66b4059`, completes successfully
 on attempt 1. Both native gate job `133317833855` and optional witness job
 `133317833494` pass. The native log reports **1,677.588 s (load 1.18 → 2.15)**,
@@ -244,7 +244,7 @@ and load windows; their difference is not a measured source-change speed ratio.
 
 ## Evidence and next measurement
 
-[The focused summary](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-copy-sites-data/focused-summary.json) derives
+[The focused summary](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-copy-sites-data/focused-summary.json) derives
 the phase table from raw records. Source/proposal archives retain exact bytes,
 including refused candidates and the prevalidation role README. Its proposed
 projected-write coverage and standalone scalar output were corrected by the

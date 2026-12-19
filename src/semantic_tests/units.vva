@@ -1988,7 +1988,7 @@ mod ir_text_tests {
             ("".to_string(), vec![]),
             ("00ffC3a9".to_string(), vec![0u8, 255, 195, 169]),
         ] {
-            let text = format!("velvalia-ir 1\nfn \"x\" 0 0\n@1 text 0 \"{encoded}\"\nendfn\n");
+            let text = format!("valvalia-ir 1\nfn \"x\" 0 0\n@1 text 0 \"{encoded}\"\nendfn\n");
             assert!(
                 read(text.as_str()).unwrap().functions[0].body[0].op
                     == Op::Text {
@@ -2007,7 +2007,7 @@ mod ir_text_tests {
             "-1".to_string(),
             " 0".to_string(),
         ] {
-            let text = format!("velvalia-ir 1\nfn \"x\" 0 0\n@1 text 0 \"{encoded}\"\nendfn\n");
+            let text = format!("valvalia-ir 1\nfn \"x\" 0 0\n@1 text 0 \"{encoded}\"\nendfn\n");
             assert_eq!(
                 read(text.as_str())
                     .err()
@@ -2023,18 +2023,18 @@ mod ir_text_tests {
         for text in vec![
             "".to_string(),
             "type x unit\n".to_string(),
-            "velvalia-ir 0\n".to_string(),
-            "velvalia-ir 2\n".to_string(),
-            "\nvelvalia-ir 1\n".to_string(),
-            "velvalia-ir 1 extra\n".to_string(),
+            "valvalia-ir 0\n".to_string(),
+            "valvalia-ir 2\n".to_string(),
+            "\nvalvalia-ir 1\n".to_string(),
+            "valvalia-ir 1 extra\n".to_string(),
         ] {
             let problem = read(text.as_str()).err().unwrap();
             assert_eq!(problem.code, "E_IR_TEXT");
             assert_eq!(problem.line, 1);
         }
-        let program = read("velvalia-ir 1\n").unwrap();
-        assert_eq!(write(&program), "velvalia-ir 1\n");
-        let problem = read("velvalia-ir 1\ntype\n").err().unwrap();
+        let program = read("valvalia-ir 1\n").unwrap();
+        assert_eq!(write(&program), "valvalia-ir 1\n");
+        let problem = read("valvalia-ir 1\ntype\n").err().unwrap();
         assert_eq!(problem.line, 2);
     }
 
@@ -2060,7 +2060,7 @@ mod ir_text_tests {
     }
 
     pub fn no_allocation_uses_declared_parameter_count() {
-        let text = "velvalia-ir 1\nfn \"bad\" 18446744073709551615 3\nendfn\n".to_string();
+        let text = "valvalia-ir 1\nfn \"bad\" 18446744073709551615 3\nendfn\n".to_string();
         let mut decoded = read(text.as_str()).unwrap();
         decoded.types = primitives();
         assert_eq!(crate::check::check(decoded).err().unwrap().code, "E_IR");
@@ -2078,7 +2078,7 @@ mod ir_text_tests {
             "type \"x\" unit trailing".to_string(),
         ] {
             assert_eq!(
-                read(&format!("velvalia-ir 1\n{text}")).err().unwrap().code,
+                read(&format!("valvalia-ir 1\n{text}")).err().unwrap().code,
                 "E_IR_TEXT",
                 "{text}"
             );
@@ -2091,7 +2091,7 @@ mod ir_text_tests {
             "binary 0 add 1 2".to_string(),
             "intrinsic 0 arbitrary 1".to_string(),
         ] {
-            let text = format!("velvalia-ir 1\nfn \"probe\" 0 3\n@7 {instruction}\nendfn\n");
+            let text = format!("valvalia-ir 1\nfn \"probe\" 0 3\n@7 {instruction}\nendfn\n");
             let problem = read(text.as_str()).err().unwrap();
             assert_eq!(problem.code, "E_IR_TEXT");
             assert_eq!(problem.line, 3);
@@ -2109,7 +2109,7 @@ mod ir_text_tests {
             functions: Vec::new(),
         };
         assert_same_program(&read(&write(&p)).unwrap(), &p);
-        let decoded = read("velvalia-ir 1\ntype \"\\uD83D\\uDE00\" world\n").unwrap();
+        let decoded = read("valvalia-ir 1\ntype \"\\uD83D\\uDE00\" world\n").unwrap();
         assert_eq!(decoded.types[0].name, "😀");
     }
 

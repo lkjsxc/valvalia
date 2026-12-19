@@ -73,7 +73,7 @@ fn unbounded_identity() {
     let imports: Vec<Import> = Vec::new();
     let unit = units::check_unit("numbers", "numbers-v1", program, &imports).unwrap();
     assert_eq!(unit.interface().identity(),
-        "71ebd1bf9984a5e6c6cf2cc8c89a7933366bc9afbe93b3a81c41f4a2fa94c265");
+        "d01d3836f74abe8d24f26e6469c734173ad522dc263e748d3bd7baf33a3746da");
 }
 fn restore(interface: &Interface, payload: &[u8]) -> Option<Interface> {
     let producer = [31u8; 32]; let secret = [17u8; 32];

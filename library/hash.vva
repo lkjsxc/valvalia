@@ -106,7 +106,7 @@ impl Hasher for DefaultHasher {
     fn write_isize(&mut self, value: isize) { self.write_usize(value as usize); }
 }
 
-/// The familiar builder name is deterministic in velvalia, like every default.
+/// The familiar builder name is deterministic in valvalia, like every default.
 pub struct RandomState;
 impl RandomState { pub fn new() -> Self { RandomState } }
 impl Clone for RandomState { fn clone(&self) -> Self { RandomState } }

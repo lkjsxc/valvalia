@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Observe a timeout-wrapped velvalia test --stats command without replacing
+# Observe a timeout-wrapped valvalia test --stats command without replacing
 # its native batch workers. /proc samples are lower bounds, not exit accounting.
 set -euo pipefail
 mkdir -p target/gate
@@ -29,7 +29,7 @@ sample_workers() {
                     IFS= read -r -d '' command &&
                     IFS= read -r -d '' request
                 } 2>/dev/null <"/proc/$pid/cmdline" || continue
-                [[ $command == batch && $request =~ ^\.velvalia-test-[0-9]+/worker-([0-9]+)$ ]] || continue
+                [[ $command == batch && $request =~ ^\.valvalia-test-[0-9]+/worker-([0-9]+)$ ]] || continue
                 worker=${BASH_REMATCH[1]}
                 read -r record 2>/dev/null <"/proc/$pid/stat" || continue
                 # Fields after the last ") ": state is field 3. Include CPU
@@ -56,7 +56,7 @@ observer_pid=$!
 wait "$test_pid" || status=$?
 test_pid=
 : >"$scratch/stop"
-wait "$observer_pid" || printf 'VELVALIA_GATE_WORKER observation=unavailable\n' >>"$scratch/details"
+wait "$observer_pid" || printf 'VALVALIA_GATE_WORKER observation=unavailable\n' >>"$scratch/details"
 observer_pid=
 cat "$scratch/details"
 if ((status == 0)); then
@@ -76,9 +76,9 @@ if ((status == 0)); then
                 gsub(/"/, "", pair); sub(/:/, "=", pair)
                 result = result " " pair
             }
-            printf "VELVALIA_GATE_WORKER worker=%d %s%s\n", slot, (slot in cpu ? cpu[slot] : "cpu=unavailable"), result
+            printf "VALVALIA_GATE_WORKER worker=%d %s%s\n", slot, (slot in cpu ? cpu[slot] : "cpu=unavailable"), result
         }
-        /^VELVALIA_STATS / {
+        /^VALVALIA_STATS / {
             if (seen++) emit(previous, seen-2)
             previous = $0
         }

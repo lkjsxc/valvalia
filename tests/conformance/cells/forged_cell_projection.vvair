@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_TYPE
 # A place projection enters the cell without a guard.
 type "()" unit

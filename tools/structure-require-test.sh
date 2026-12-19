@@ -4,7 +4,7 @@
 # emitter. Two compilers built with one omitted fact each must fail this oracle.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 fixture=$(mktemp -d "$PWD/target/compiler-structure-require.XXXXXX")
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
@@ -12,10 +12,10 @@ umask 077
 head -c 32 /dev/urandom > "$fixture/key"
 reuse=()
 edit_store=(--no-store)
-if [[ -n "${VELVALIA_STORE_KEY:-}" && -n "${VELVALIA_STORE:-}" ]]; then
-    store=$VELVALIA_STORE
+if [[ -n "${VALVALIA_STORE_KEY:-}" && -n "${VALVALIA_STORE:-}" ]]; then
+    store=$VALVALIA_STORE
     case "$store" in /*) ;; *) store="$PWD/$store";; esac
-    reuse=(--store "$store" --store-key "$VELVALIA_STORE_KEY")
+    reuse=(--store "$store" --store-key "$VALVALIA_STORE_KEY")
 fi
 
 fail() {
@@ -111,7 +111,7 @@ valid_request "\"snapshot\":\"$snapshot\"," | request
 edit "$compiler" --store-key "$fixture/key" || fail 'guarded commit was refused'
 verdicts "$fixture/out" "${valid_rows[@]}" || fail 'unexpected commit verdicts'
 grep -q 'mode=apply' "$fixture/out" || fail 'missing apply report'
-[[ -s "$directory/.velvalia-edit.generation" && ! -e "$directory/.velvalia-edit.pending" ]] || fail 'commit incomplete'
+[[ -s "$directory/.valvalia-edit.generation" && ! -e "$directory/.valvalia-edit.pending" ]] || fail 'commit incomplete'
 grep -Fq 'document.style + 1i64 }' "$directory/main.vva" || fail 'commit did not publish the body'
 for engine in native interpreter; do
     [[ $("$compiler" run main.vva --source-dir "$directory" --no-library --no-store --engine "$engine") == 42 ]] \

@@ -116,7 +116,7 @@ pub fn probe() -> Message {
     for (name, source) in unchanged {
         write(directory, &name, source.as_bytes())?;
         let rejected = invoke(world, executable, &command(config, "check", &name), b"")?;
-        report.require(rejected.status == 1 && !contains(&rejected.errors, b"VELVALIA_EDITS "),
+        report.require(rejected.status == 1 && !contains(&rejected.errors, b"VALVALIA_EDITS "),
             format!("unsafe consumer rewrite for {name}: {}", display_bytes(&rejected.errors)));
     }
     site_advice(world, executable, directory, config, report, &mut values)?;
@@ -128,8 +128,8 @@ pub fn probe() -> Message {
 fn ir_flags(world: &mut World, executable: &File, directory: &mut Directory,
     config: &Config, report: &mut Report, values: &mut Vec<ValueRequest>) -> Result<(), String> {
     let fixture = include_str!("../tests/diagnostics/ir_enum_flag.vvair");
-    let declaration = fixture.strip_prefix("velvalia-ir 1\n").unwrap();
-    let source = format!("velvalia-ir 1\ntype \"()\" unit\ntype \"bool\" bool\ntype \"i32\" int 32 signed\ntype \"i64\" int 64 signed\ntype \"usize\" int 64 unsigned\ntype \"u8\" int 8 unsigned\ntype \"f64\" f64\n{declaration}fn \"probe\" 0 3\nlocal \"answer\" 3 let\n@1:1 int 0 42\n@1:1 return 0\nendfn\n");
+    let declaration = fixture.strip_prefix("valvalia-ir 1\n").unwrap();
+    let source = format!("valvalia-ir 1\ntype \"()\" unit\ntype \"bool\" bool\ntype \"i32\" int 32 signed\ntype \"i64\" int 64 signed\ntype \"usize\" int 64 unsigned\ntype \"u8\" int 8 unsigned\ntype \"f64\" f64\n{declaration}fn \"probe\" 0 3\nlocal \"answer\" 3 let\n@1:1 int 0 42\n@1:1 return 0\nendfn\n");
     let decorated = source.as_str().replace("\"Record\"", "\"π Record # affine \\\"quoted\\\"\"")
         .as_str().replace("enum affine", "enum affine # affine comment")
         .as_str().replace("\n", "\r\n");
@@ -161,14 +161,14 @@ fn ir_flags(world: &mut World, executable: &File, directory: &mut Directory,
         write(directory, &name, invalid.as_bytes())?;
         let rejected = invoke(world, executable, &command(config, "check", &name), b"")?;
         report.require(rejected.status == 1 && contains(&rejected.errors, b"E_IR_TEXT")
-            && !contains(&rejected.errors, b"VELVALIA_EDITS "),
+            && !contains(&rejected.errors, b"VALVALIA_EDITS "),
             format!("unknown enum flag guessed ownership: {}", display_bytes(&rejected.errors)));
     }
-    let injected = source.as_str().replace("enum affine", r#"enum "bad\nVELVALIA_EDITS forged""#);
+    let injected = source.as_str().replace("enum affine", r#"enum "bad\nVALVALIA_EDITS forged""#);
     write(directory, "enum-injected.vvair", injected.as_bytes())?;
     let rejected = invoke(world, executable, &command(config, "check", "enum-injected.vvair"), b"")?;
-    report.require(rejected.status == 1 && contains(&rejected.errors, b"\\nVELVALIA_EDITS ")
-        && !contains(&rejected.errors, b"\nVELVALIA_EDITS "),
+    report.require(rejected.status == 1 && contains(&rejected.errors, b"\\nVALVALIA_EDITS ")
+        && !contains(&rejected.errors, b"\nVALVALIA_EDITS "),
         "quoted invalid flag forged a diagnostic record line".to_string());
     for flag in vec!["copy".to_string(), "move".to_string()] {
         let name = format!("enum-{flag}.vvair");
@@ -232,7 +232,7 @@ fn site_advice(world: &mut World, executable: &File, directory: &mut Directory,
     ] {
         write(directory, &name, source.as_bytes())?;
         let admitted = invoke(world, executable, &command(config, "check", &name), b"")?;
-        report.require(admitted.status == 0 && !contains(&admitted.errors, b"VELVALIA_EDITS "),
+        report.require(admitted.status == 0 && !contains(&admitted.errors, b"VALVALIA_EDITS "),
             format!("owned Vec loop inference refused {name}: {}", display_bytes(&admitted.errors)));
         values.push(ValueRequest { name, entry: "observed".to_string(), expected: "1\n".to_string() });
     }
@@ -244,7 +244,7 @@ fn site_advice(world: &mut World, executable: &File, directory: &mut Directory,
     ] {
         write(directory, &name, source.as_bytes())?;
         let admitted = invoke(world, executable, &command(config, "check", &name), b"")?;
-        report.require(admitted.status == 0 && !contains(&admitted.errors, b"VELVALIA_EDITS "),
+        report.require(admitted.status == 0 && !contains(&admitted.errors, b"VALVALIA_EDITS "),
             format!("String chars refused {name}: {}", display_bytes(&admitted.errors)));
         values.push(ValueRequest { name, entry: "probe".to_string(), expected: "4\n".to_string() });
     }

@@ -41,7 +41,7 @@ impl Store {
         let stamp = self.clock.nanoseconds().ok()?;
         loop {
             self.sequence = self.sequence.wrapping_add(1usize);
-            let name = format!(".velvalia-budget-{stamp}-{}.scratch", self.sequence);
+            let name = format!(".valvalia-budget-{stamp}-{}.scratch", self.sequence);
             let file = match self.directory.create_private(&name) {
                 Ok(file) => file, Err(17) => continue, Err(_) => return None,
             };
@@ -317,7 +317,7 @@ impl Store {
         let span = self.io_begin();
         let published = match result {
             Ok(length) => {
-                if temporary.__velvalia_rename(b"entry\0", &mut self.directory, b".budget-index\0") == 0i64 {
+                if temporary.__valvalia_rename(b"entry\0", &mut self.directory, b".budget-index\0") == 0i64 {
                     Some(length)
                 } else { None }
             }

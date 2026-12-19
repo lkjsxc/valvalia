@@ -9,7 +9,7 @@ pub fn main(mut tool: ForeignCommand,mut root: ReadDirectory,mut sink: NullDevic
     }
     let mut worker=foreign_session::start(&mut tool,&mut root,&mut sink,&vec![b"--partial"[..].to_vec()],3_000_000_000usize).unwrap();
     let mut unchanged=[19u8;4];
-    assert_eq!(worker.__velvalia_exchange(b"",&mut unchanged,20_000_000usize),-110i64);
+    assert_eq!(worker.__valvalia_exchange(b"",&mut unchanged,20_000_000usize),-110i64);
     assert_eq!(unchanged,[19u8;4]);
     assert_eq!(foreign_session::exchange(&mut worker,b"",4usize,3_000_000_000usize).unwrap_err(),32i64);
     assert_eq!(foreign_session::finish(&mut worker,3_000_000_000usize).unwrap(),9usize);

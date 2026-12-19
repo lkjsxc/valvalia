@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 fixture=$(mktemp -d target/compiler-replay-test.XXXXXX)
 fixture=$(realpath "$fixture")
@@ -86,7 +86,7 @@ SOURCE
 if "$compiler" edit "${common[@]}" > "$fixture/plan" 2> "$fixture/error"; then exit 1; fi
 grep -q 'private.*key' "$fixture/error"
 cmp "$fixture/before" "$fixture/old/main.vva"
-test ! -e "$fixture/old/.velvalia-edit.pending"
+test ! -e "$fixture/old/.valvalia-edit.pending"
 # Both trees can carry narrow source roots even when the desired entry is relative
 # to another working directory. Include-only sibling data shares a directory with
 # explicit library declarations, matching the compiler's embedded runtime shape.
@@ -135,5 +135,5 @@ for command in edit compare; do
     grep -Fq 'E_USAGE --against-source-dir requires --against SOURCE' "$fixture/scoped-error"
     test ! -s "$fixture/scoped-plan"
 done
-test ! -e "$fixture/scoped-old/.velvalia-edit.pending"
+test ! -e "$fixture/scoped-old/.valvalia-edit.pending"
 printf 'ok history replay: checked target identity, exact kept bytes, dry run, framing, private-key exclusion, explicit desired scope and no cwd fallback\n'

@@ -2,9 +2,9 @@
 # Test-only eager publisher is the byte oracle for the production lazy publisher.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixture=$(mktemp -d "$PWD/target/compiler-index-page-oracle.XXXXXX")
-cleanup() { local status=$?; trap - EXIT; if [[ -n ${VELVALIA_INDEX_EVIDENCE:-} ]]; then mkdir -p "$VELVALIA_INDEX_EVIDENCE"; cp "$fixture"/*.out "$fixture"/*.err "$VELVALIA_INDEX_EVIDENCE/" 2>/dev/null || :; fi; rm -rf -- "$fixture"; exit "$status"; }
+cleanup() { local status=$?; trap - EXIT; if [[ -n ${VALVALIA_INDEX_EVIDENCE:-} ]]; then mkdir -p "$VALVALIA_INDEX_EVIDENCE"; cp "$fixture"/*.out "$fixture"/*.err "$VALVALIA_INDEX_EVIDENCE/" 2>/dev/null || :; fi; rm -rf -- "$fixture"; exit "$status"; }
 trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
 mkdir "$fixture/tree"

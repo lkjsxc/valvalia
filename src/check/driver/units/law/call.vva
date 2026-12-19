@@ -80,7 +80,7 @@ pub(super) fn replay(claim: &str, entry: &str, root: &str, store: &mut store::St
             return Err(site.refuse(&physical, &format!("call law at input {input} expected {expected}, observed {observed}")));
         }
     }
-    let certificate = format!("VELVALIA_UNIT_CALL_LAW entry={entry} import_slot={slot} caller={caller_name} caller_slot={caller} site={} instruction={instruction} callee={expected} callee_slot={callee} model={model_name} model_slot={model_slot} domain=u8 inputs={limit} client_body={client_body} provider_body={provider_body}\n",
+    let certificate = format!("VALVALIA_UNIT_CALL_LAW entry={entry} import_slot={slot} caller={caller_name} caller_slot={caller} site={} instruction={instruction} callee={expected} callee_slot={callee} model={model_name} model_slot={model_slot} domain=u8 inputs={limit} client_body={client_body} provider_body={provider_body}\n",
         words[4usize]);
     Ok(Replay::Call { inputs: limit as usize, certificate })
 }

@@ -1,21 +1,25 @@
-# velvalia
+# valvalia
 
-velvalia is a language an agent can own completely and trust without a sandbox:
+valvalia is a language an agent can own completely and trust without a sandbox:
 one small self-reproducing binary, a checked IR that admits native code by proof
 instead of by confinement, and capabilities for every effect.
 
-The velvalia IR is the semantic boundary. An independent checker verifies types,
+The valvalia IR is the semantic boundary. An independent checker verifies types,
 ownership, initialization, loans and capability use before native emission.
 The Rust-shaped source language uses `.vva` files and is one IR producer.
 The shared-source rule is to match Rust behavior on programs both compilers
 accept. The optional Rust witness checks shared forms. Modules use `child.vva` or
 `child/mod.vva`.
 
+## Contributions
+
+The repository does not take outside issues or pull requests. Reading, forking and reuse under Apache-2.0 are welcome.
+
 ## Repository history
 
-The [initial commit `5a8a6f5158d923380c83af13797e454e825006aa`](https://github.com/lkjsxc/velvalia/commit/5a8a6f5158d923380c83af13797e454e825006aa) starts this repository's history.
-See the [initial successor check](https://github.com/lkjsxc/velvalia/actions/runs/47792808087/attempts/1)
-and the [first successor release](https://github.com/lkjsxc/velvalia/releases/tag/2026.12.07-5a8a6f515). Browse [current releases](https://github.com/lkjsxc/velvalia/releases).
+The [initial commit `5a8a6f5158d923380c83af13797e454e825006aa`](https://github.com/lkjsxc/valvalia/commit/5a8a6f5158d923380c83af13797e454e825006aa) starts this repository's history.
+See the [initial successor check](https://github.com/lkjsxc/valvalia/actions/runs/47792808087/attempts/1)
+and the [first successor release](https://github.com/lkjsxc/valvalia/releases/tag/2026.12.07-5a8a6f515). Browse [current releases](https://github.com/lkjsxc/valvalia/releases).
 
 ## Bootstrap and use
 
@@ -23,8 +27,8 @@ A built toolchain for Linux x86-64 is published from `main` about once a day,
 after the gate passes:
 
 ```sh
-curl -fLO https://github.com/lkjsxc/velvalia/releases/latest/download/velvalia-x86_64-linux.tar.gz
-tar -xzf velvalia-x86_64-linux.tar.gz
+curl -fLO https://github.com/lkjsxc/valvalia/releases/latest/download/valvalia-x86_64-linux.tar.gz
+tar -xzf valvalia-x86_64-linux.tar.gz
 ```
 
 Or build it, on Linux x86-64, from this checkout:
@@ -33,25 +37,25 @@ Or build it, on Linux x86-64, from this checkout:
 sh tools/bootstrap.sh
 ```
 
-This unpacks the previous compiler stored in `seed/`, builds `target/velvalia`
+This unpacks the previous compiler stored in `seed/`, builds `target/valvalia`
 from the current source, and verifies that the new compiler reproduces itself
 byte for byte. Bootstrap requires neither Rust nor Node.
 
-`target/velvalia` is one static executable containing the frontend, IR checker,
+`target/valvalia` is one static executable containing the frontend, IR checker,
 native backend, independent interpreter, command line, library sources and runtime
 source. Copy that file to use the toolchain elsewhere; it needs no adjacent
 compiler or library files.
 
 ```sh
-target/velvalia check examples/hello.vva
-target/velvalia ir examples/hello.vva -o target/hello.vvair
-target/velvalia build target/hello.vvair -o target/hello
+target/valvalia check examples/hello.vva
+target/valvalia ir examples/hello.vva -o target/hello.vvair
+target/valvalia build target/hello.vvair -o target/hello
 target/hello
-target/velvalia run examples/hello.vva
-target/velvalia run examples/hello.vva --engine interpreter
-target/velvalia test path/to/tests.vva
-target/velvalia test tests/conformance --jobs 4
-target/velvalia authority examples/http.vva
+target/valvalia run examples/hello.vva
+target/valvalia run examples/hello.vva --engine interpreter
+target/valvalia test path/to/tests.vva
+target/valvalia test tests/conformance --jobs 4
+target/valvalia authority examples/http.vva
 ```
 
 All six commands accept source or `.vvair` input. `check` is silent on success.
@@ -95,7 +99,7 @@ phase durations](bench/compiler-cache-io.protocol.md) when stats are enabled.
 
 `build --profile` adds CPU sampling and a function-address map to the executable.
 Each process writes its own `OUTPUT.samples.PID` file, with a twenty-digit PID.
-Use `velvalia profile SAMPLE_FILE` for a compact report of self and inclusive
+Use `valvalia profile SAMPLE_FILE` for a compact report of self and inclusive
 function samples. Profiling needs no external profiler or symbol/debug package.
 
 ## Program directories
@@ -131,7 +135,7 @@ Bootstrap and the gate use a local, ignored `target/store`. Explicit builds opt 
 
 ```sh
 store_key=$(sh tools/store-key.sh)
-target/velvalia build examples/hello.vva -o target/hello \
+target/valvalia build examples/hello.vva -o target/hello \
     --store target/store --store-key "$store_key"
 ```
 
@@ -144,7 +148,7 @@ source file or previously absent module invalidates the affected result.
 `--no-store` disables reuse. Deleting the store is always safe.
 
 The signing key lives outside source and program Directory grants, normally under
-`$XDG_STATE_HOME/velvalia` or `$HOME/.local/state/velvalia`. Keep it private:
+`$XDG_STATE_HOME/valvalia` or `$HOME/.local/state/valvalia`. Keep it private:
 key readers and compiler replacers have the same trust. An untrusted store writer
 cannot authorize unchecked code. See [direction](docs/direction.md) for the trust
 rule and [benchmarks](bench/README.md) for cold, warm and one-edit measurements.
@@ -176,7 +180,7 @@ operations beneath its root. Connector connects only to its granted destination;
 Listener accepts connections as owned Files. File, Directory, Listener and Connector close
 on destruction; dropping a live Child terminates and reaps it.
 
-`velvalia authority PATH` reports the declared entry grants and conservatively
+`valvalia authority PATH` reports the declared entry grants and conservatively
 reachable effects, calls and owned cleanup from checked IR. Source and serialized
 IR produce the same report. The [HTTP example](examples/README.md) serves a granted
 directory with explicit Stdout, Directory, Listener and Clock parameters, and
@@ -192,19 +196,19 @@ includes a generated-traffic harness with memory measurement and CPU profiling.
 
 The native gate bootstraps from the stored seed and runs without Rust or Node.
 Some unrelated gate shell fixtures still invoke Perl.
-Census, reranking, probe observations and Git projection run as checked velvalia
+Census, reranking, probe observations and Git projection run as checked valvalia
 in the native gate. The projector uses a small C host bridge for Linux file identity,
 physical hardlinks and Git plumbing; building that bridge requires a C compiler.
 The public probe invokes the adjacent checked projector. A required sibling job
 also runs the projection controls and the production probe/projector witness,
 without Node (and without invoking Perl). A release requires both jobs on the same check attempt.
-The gate exercises HTTP with an explicit velvalia client.
+The gate exercises HTTP with an explicit valvalia client.
 
 The exact source-package inventory CLI is `tools/programs-package-manifest.sh`.
 Its checked policy decodes gzip/DEFLATE and uses a narrow Linux syscall
 adapter; the launcher and native package gate require a C compiler
 (`gcc libc6-dev` on Debian), not zlib. These are not compiler bootstrap
-requirements. Set `VELVALIA_COMPILER` to select a built compiler.
+requirements. Set `VALVALIA_COMPILER` to select a built compiler.
 
 Compiler input limits are inclusive. `--input-bytes` (128 MiB) covers the
 cumulative filesystem source, module, and include reads in one compilation or
@@ -218,16 +222,16 @@ bytes). Limits are inclusive. Inventory counts the whole expanded tar,
 including headers, member data, and padding.
 
 ```sh
-VELVALIA_GATE_JOBS=4 bash tools/check.sh
+VALVALIA_GATE_JOBS=4 bash tools/check.sh
 ```
 
 The gate uses four workers to exercise the process pool specimens.
-Individual `velvalia test --jobs 1` suites can still run with one worker.
+Individual `valvalia test --jobs 1` suites can still run with one worker.
 
 It compares native execution with the independent interpreter, checks serialized
 IR and executable identity, runs seeded source generators, mutates and reduces
 IR, and verifies compiler reproduction. Semantic tests, the runner, generators,
-mutator, reducer, and process tests are velvalia programs. The interpreter shares
+mutator, reducer, and process tests are valvalia programs. The interpreter shares
 no checker or backend implementation.
 
 Pushes to `work/**` and pull requests into `main` also get

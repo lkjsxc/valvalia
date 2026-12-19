@@ -118,7 +118,7 @@ sub prepare {
     if ($mode eq 'commands' || $mode eq 'hybrid' || defined $replicate_seed) {
         my $r=compiler_run($run,$state,'build','--index','-o',"$run/index-image",'--stats');
         save_json("$run/logs/setup-index.json",$r);
-        if (!$r->{exit} && $r->{stdout}=~/VELVALIA_SNAPSHOT ([0-9a-f]{64})/) {$state->{initial_snapshot}=$1;}
+        if (!$r->{exit} && $r->{stdout}=~/VALVALIA_SNAPSHOT ([0-9a-f]{64})/) {$state->{initial_snapshot}=$1;}
         else {$state->{setup_error}="index failed";$state->{setup_result}=$r;}
     }
     $state->{setup_seconds}=time-$state->{setup_started};
@@ -148,7 +148,7 @@ sub gate {
             '--against-source-dir',"$run/desired",'--against-library-dir',"$run/desired/library",'--limit','8');
         $result->{comparison}=$compare;
         $result->{canonical_target_pass}=JSON::PP::false if !$compare->{exit};
-        if (!$compare->{exit} && $compare->{stdout}=~/identity-domain=velvalia-checked-meaning-1 before=([0-9a-f]{64}) after=([0-9a-f]{64})/ && $1 eq $2) {
+        if (!$compare->{exit} && $compare->{stdout}=~/identity-domain=valvalia-checked-meaning-1 before=([0-9a-f]{64}) after=([0-9a-f]{64})/ && $1 eq $2) {
             $result->{canonical_target_pass}=JSON::PP::true;
         }
     }
@@ -270,7 +270,7 @@ sub serve {
         my $state=load_json("$run/state.json");
         my $response;
         if ($method eq 'initialize') {
-            $response={protocolVersion=>'2024-11-05',capabilities=>{tools=>{}},serverInfo=>{name=>'velvalia-stranger',version=>'1'}};
+            $response={protocolVersion=>'2024-11-05',capabilities=>{tools=>{}},serverInfo=>{name=>'valvalia-stranger',version=>'1'}};
         } elsif ($method eq 'ping') {$response={};}
         elsif ($method eq 'tools/list') {$response={tools=>tool_definitions($state)};}
         elsif ($method eq 'tools/call') {
@@ -547,7 +547,7 @@ sub gate_input_identity {
         push @delta,{path=>$path,sha256=>$after};
     }
     my $inputs={version=>1,source_parent=>$state->{parent},test_revision=>$state->{case}{revision},
-        source_delta=>\@delta,gate=>['env','VELVALIA_GATE_JOBS=4','bash','tools/check.sh'],
+        source_delta=>\@delta,gate=>['env','VALVALIA_GATE_JOBS=4','bash','tools/check.sh'],
         cache_policy=>'normal authenticated cache; shared infrastructure location does not bypass producer, runner, sealed artifact or closed-input validation'};
     return (sha256_hex($json->encode($inputs)),$inputs);
 }
@@ -614,14 +614,14 @@ sub full_gate {
         write_text($file,$files->{$path});
     }
     my $started=time;
-    my $result=capture($tree,undef,'env','VELVALIA_GATE_JOBS=4',"VELVALIA_STORE=$gate_store","VELVALIA_STORE_KEY=$gate_key",'bash','tools/check.sh');
+    my $result=capture($tree,undef,'env','VALVALIA_GATE_JOBS=4',"VALVALIA_STORE=$gate_store","VALVALIA_STORE_KEY=$gate_key",'bash','tools/check.sh');
     my $evidence={version=>1,case=>$state->{case}{id},arm=>$state->{mode},candidate=>1,candidate_kind=>'first-explicit-gate-submission',
         trial_run=>$run,source_parent=>$state->{parent},test_revision=>$state->{case}{revision},gate_inputs_sha256=>$gate_inputs_sha256,
         candidate_snapshot_sha256=>sha256_hex(read_bytes("$run/gate-01-files.json")),
         started=>$started,seconds=>time-$started,exit=>$result->{exit},
         stdout=>$result->{stdout},stderr=>$result->{stderr},store_directory=>$gate_store,store_key_path=>$gate_key,
         compiler_policy=>'historical tools/check.sh bootstraps the saved candidate compiler and runs its own tests/fixed point/mutants; frozen trial executor is not used'};
-    if (-f "$tree/target/velvalia") {$evidence->{candidate_compiler_sha256}=sha256_hex(read_bytes("$tree/target/velvalia"));}
+    if (-f "$tree/target/valvalia") {$evidence->{candidate_compiler_sha256}=sha256_hex(read_bytes("$tree/target/valvalia"));}
     save_json("$out/gate.json",$evidence);
     $state->{full_repository_gate}=$result->{exit}?'failed':'passed';
     $state->{full_gate_evidence}="$out/gate.json";

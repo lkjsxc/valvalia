@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 fixtures=formal/examples/import-law/call
 mkdir -p target
 tmp=$(mktemp -d "$PWD/target/client-call-law.XXXXXX")
@@ -32,20 +32,20 @@ units() {
 }
 build() { units build-units "$1" --grant output -o "$2"; }
 detail_field() {
-    sed -n "s/^VELVALIA_UNIT_DETAIL name=$1 .* $2=\([[:xdigit:]]*\) .*/\1/p" "$log"
+    sed -n "s/^VALVALIA_UNIT_DETAIL name=$1 .* $2=\([[:xdigit:]]*\) .*/\1/p" "$log"
 }
 receipt() {
     client_body=$(detail_field client body)
     provider_body=$(detail_field http_protocol body)
     test "${#client_body}" -eq 64
     test "${#provider_body}" -eq 64
-    grep -Ex "VELVALIA_UNIT_CALL_LAW entry=client::main import_slot=[0-9]+ caller=$caller caller_slot=[0-9]+ site=$1 instruction=[0-9]+ callee=http_protocol::token callee_slot=[0-9]+ model=client::allowed_header_byte model_slot=[0-9]+ domain=u8 inputs=256 client_body=$client_body provider_body=$provider_body" "$log"
+    grep -Ex "VALVALIA_UNIT_CALL_LAW entry=client::main import_slot=[0-9]+ caller=$caller caller_slot=[0-9]+ site=$1 instruction=[0-9]+ callee=http_protocol::token callee_slot=[0-9]+ model=client::allowed_header_byte model_slot=[0-9]+ domain=u8 inputs=256 client_body=$client_body provider_body=$provider_body" "$log"
     grep -F '"unit_call_law_inputs":256' "$log" >/dev/null
     sed -n 's/.*"unit_transition_replay_ms":\([^,}]*\).*/call replay \1 ms/p' "$log"
 }
 accept() {
     build store "$tmp/image" >"$log" 2>&1 || { cat "$log"; exit 1; }
-    grep -Fx "VELVALIA_UNITS $1 total=2" "$log" || { cat "$log"; exit 1; }
+    grep -Fx "VALVALIA_UNITS $1 total=2" "$log" || { cat "$log"; exit 1; }
     receipt "$site"
     digest=$(sha256sum <"$tmp/image")
     printf 'linked image sha256 %s\n' "${digest%% *}"
@@ -58,7 +58,7 @@ refuse() {
         exit 1
     fi
     grep -Fx "$tmp/src/$reason" "$log" || { cat "$log"; exit 1; }
-    if grep -q '^VELVALIA_UNIT_CALL_LAW ' "$log"; then cat "$log"; exit 1; fi
+    if grep -q '^VALVALIA_UNIT_CALL_LAW ' "$log"; then cat "$log"; exit 1; fi
     if [ "$image" = "$tmp/image" ]; then cmp "$image" "$tmp/previous"; else test ! -e "$image"; fi
 }
 behavior() {
@@ -133,6 +133,6 @@ cp "$fixtures/client.vva" "$client"
 units check-units store >"$log" 2>&1 || { cat "$log"; exit 1; }
 receipt "$site"
 units check-units store >"$log" 2>&1 || { cat "$log"; exit 1; }
-grep -Fx 'VELVALIA_UNITS checked=0 reused=2 emitted=0 total=2' "$log"
+grep -Fx 'VALVALIA_UNITS checked=0 reused=2 emitted=0 total=2' "$log"
 receipt "$site"
 printf 'ok finite client call law, shared provider interface %s\n' "$original_interface"

@@ -1,9 +1,9 @@
 #!/bin/sh
-# The native velvalia supervisor owns and reaps every journal process.
+# The native valvalia supervisor owns and reaps every journal process.
 # One final campaign uses 1,000 random write kills and 1,000 recovery kills.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 cycles=1000
 seed=6840227782638526189
 while [ "$#" -gt 0 ]; do

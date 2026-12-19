@@ -4,8 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=tests/gap-census/units
-compiler=$(realpath "${VELVALIA_CENSUS_COMPILER:-target/velvalia}")
-out=${VELVALIA_CENSUS_OUT:-target/gap-census}
+compiler=$(realpath "${VALVALIA_CENSUS_COMPILER:-target/valvalia}")
+out=${VALVALIA_CENSUS_OUT:-target/gap-census}
 mkdir -p "$out"
 work=$(mktemp -d "$(realpath "$out")/units.XXXXXX")
 mkdir "$work/source" "$work/store"

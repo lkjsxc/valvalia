@@ -477,7 +477,7 @@ pub fn project(name: &str, program: &ast::Program, inputs: &[(String, Vec<u8>)],
 }
 impl Projection {
     pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = b"velvalia-unit-source-2\n"[..].to_vec();
+        let mut bytes = b"valvalia-unit-source-2\n"[..].to_vec();
         store::push_bytes(&mut bytes, self.name.as_bytes());
         store::push_word(&mut bytes, self.files.len());
         for (path, value) in &self.files {
@@ -491,7 +491,7 @@ impl Projection {
         bytes
     }
     pub fn decode(bytes: &[u8], expected: &str) -> Option<Self> {
-        let magic = b"velvalia-unit-source-2\n";
+        let magic = b"valvalia-unit-source-2\n";
         if !bytes.starts_with(magic) { return None; }
         let mut reader = store::Reader::new(&bytes[magic.len()..]);
         let name = reader.text()?;

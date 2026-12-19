@@ -1,7 +1,7 @@
 # Invalidation through resolved writes
 
 Run `LEAN=/path/to/lean bash formal/check-write-invalidation.sh` with Lean
-4.19.0 and a bootstrapped compiler. Set `VELVALIA_COMPILER` to repeat with
+4.19.0 and a bootstrapped compiler. Set `VALVALIA_COMPILER` to repeat with
 another compiler. The runner retains the unoptimized checked IR, ELF files,
 engine results and axiom audit under `target/formal-write-invalidation.*`.
 

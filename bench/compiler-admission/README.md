@@ -19,7 +19,7 @@ set -eu
 mkdir -p target
 d=$(mktemp -d target/admission.XXXXXX)
 b=bench/compiler-admission
-gzip -dc seed/velvalia.gz > "$d/seed"
+gzip -dc seed/valvalia.gz > "$d/seed"
 chmod +x "$d/seed"
 "$d/seed" ir "$b/first.vva" --no-store -o "$d/first.vvair"
 for limit in 0 36 37 64
@@ -51,7 +51,7 @@ Limit 36 rewrites five functions at five sites and the candidate passes.
 At 37 and 64 there is one more expansion in the same five functions.
 The candidate fails. The selected IR at 37 and the native image at 64
 match their unoptimized counterparts byte for byte. The wrapper
-`__velvalia_next` has one parameter and, after rewriting, 36 instructions.
+`__valvalia_next` has one parameter and, after rewriting, 36 instructions.
 In [the inliner](../../src/optimizer.vva), the two returns of the 28-instruction
 `Iter::next` expand to transfers and breaks. The new loop, parameter transfer
 and three remaining wrapper instructions account for the rest. At 37 the

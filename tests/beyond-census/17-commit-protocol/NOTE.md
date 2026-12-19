@@ -8,7 +8,7 @@ the attached vector and leaves the obligation on the batch. The right program co
 rolls the batch back. The `?` twin uses the same borrowed update and is refused with
 `E_OBLIGATION` because its error path leaves a live batch.
 
-Run `bash tools/linear-sealed-test.sh target/velvalia` for the raw IR and
+Run `bash tools/linear-sealed-test.sh target/valvalia` for the raw IR and
 source controls. To replay the two checker deletions, use a separate
 worktree and rebuild after each change to `check_shape`. Remove the
 `VecPush` opcode test for the first build, and remove the receiver equality

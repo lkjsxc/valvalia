@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -le 2 ]] || { printf 'usage: %s [compiler [rustc]]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 [[ -z $witness ]] || witness=$(command -v "$witness")
 library=$PWD/library
@@ -18,7 +18,7 @@ cleanup() {
         done
     fi
     rm -f -- "$work/edit-key"
-    if [[ ${VELVALIA_PARTIAL_NOMINAL_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
+    if [[ ${VALVALIA_PARTIAL_NOMINAL_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"
 }
@@ -48,7 +48,7 @@ refuse_routes() {
             --no-store --engine "$engine" > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$(basename "$source")/$mode/$engine executed refused source"
         grep -Fqx -- "$primary" "$work/error" || fail 'execution lost the exact original diagnostic'
-        ! grep -q '^VELVALIA_ITEMS ' "$work/error" || fail 'partial facts escaped through execution'
+        ! grep -q '^VALVALIA_ITEMS ' "$work/error" || fail 'partial facts escaped through execution'
         refusals=$((refusals + 1))
     done
     for command in build ir; do
@@ -78,7 +78,7 @@ refuse_edit() {
         [[ $status == 1 && ! -s $work/output ]] || fail "$mode/$operation edited refused source"
         grep -Fqx -- "main.vva:$cause" "$work/error" || fail 'checked edit lost the exact original diagnostic'
         cmp "$work/edit-before" "$work/edit/main.vva" || fail 'refused edit changed source'
-        [[ ! -e $work/edit/.velvalia-edit.pending ]] || fail 'refused edit left pending publication'
+        [[ ! -e $work/edit/.valvalia-edit.pending ]] || fail 'refused edit left pending publication'
         edits=$((edits + 1))
     done
 }

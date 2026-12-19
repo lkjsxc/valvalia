@@ -6,7 +6,7 @@ if (($# > 2)); then
     printf 'usage: %s [COMPILER [RUSTC]]\n' "$0" >&2
     exit 2
 fi
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 root=$PWD
 library=$root/library
@@ -20,7 +20,7 @@ cleanup() {
             [[ ! -f $log ]] || sed -n '1,100p' "$log" >&2
         done
     fi
-    if [[ ${VELVALIA_FORMAT_ARGS_KEEP:-0} == 1 ]]; then
+    if [[ ${VALVALIA_FORMAT_ARGS_KEEP:-0} == 1 ]]; then
         rm -f -- "$work/key"
         printf 'retained_fixture=%s\n' "$work" >&2
     else
@@ -105,7 +105,7 @@ common=(main.vva --source-dir "$project" --library-dir "$library" --entry probe
 publish() {
     "$compiler" build "${common[@]}" --index --stats -o "$work/image" \
         > "$work/index" 2> "$work/error" || fail 'indexed build'
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$work/index")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$work/index")
     [[ ${#snapshot} == 64 ]] || fail 'missing indexed snapshot'
 }
 edit() {
@@ -124,16 +124,16 @@ project_value() {
 refuse_edit() {
     local diagnostic=$1
     cp "$project/main.vva" "$work/unchanged"
-    cp "$project/.velvalia-edit.generation" "$work/generation"
+    cp "$project/.valvalia-edit.generation" "$work/generation"
     if "$compiler" edit "${common[@]}" --request "$work/request" \
         > "$work/plan" 2> "$work/error"; then
         fail "published a transaction requiring $diagnostic"
     fi
     grep -Fq "$diagnostic" "$work/error" || fail "missing transaction diagnostic $diagnostic"
     cmp "$work/unchanged" "$project/main.vva" || fail 'refused edit changed source'
-    cmp "$work/generation" "$project/.velvalia-edit.generation" \
+    cmp "$work/generation" "$project/.valvalia-edit.generation" \
         || fail 'refused edit changed generation'
-    [[ ! -e $project/.velvalia-edit.pending ]] || fail 'refused edit left pending state'
+    [[ ! -e $project/.valvalia-edit.pending ]] || fail 'refused edit left pending state'
 }
 
 publish

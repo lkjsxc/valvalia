@@ -1,9 +1,9 @@
 #!/bin/sh
-# One native velvalia client interleaves ten active peers and the adversaries.
+# One native valvalia client interleaves ten active peers and the adversaries.
 # Sampling and watchdogs are test policy; no benchmark threshold gates the language.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 seconds=10
 idle=990
 while [ "$#" -gt 0 ]; do

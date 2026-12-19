@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 fixtures=$(realpath "$1")
 olean=$(realpath "$2")
 lean=$(command -v "${LEAN:-lean}")
-compiler=$(realpath "${VELVALIA_COMPILER:-target/velvalia}")
+compiler=$(realpath "${VALVALIA_COMPILER:-target/valvalia}")
 export LEAN_PATH="$olean"
 out=$(mktemp -d "$fixtures/transfer.XXXXXX")
 helper="$out/helper"

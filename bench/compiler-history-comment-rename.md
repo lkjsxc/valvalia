@@ -61,7 +61,7 @@ the changed tool/diagnostic roots. Their exact serialized IR digests differ.
 No additional identifier-only candidate emerged from the bounded lexical
 screen. The plausible broad naming commit
 `40acb5a7c83300e1d7d9fa1060d52e98ef1caf75` is not rename-only: besides names,
-its IR parser begins requiring a `velvalia-ir 1` header and its writer emits
+its IR parser begins requiring a `valvalia-ir 1` header and its writer emits
 that header. The naming-related `1fd442214a197d20a577debe7c37cbf694878f96`
 and `9e64aa7fb65cf853866386c691d2511aacb0ca63` likewise add substantive
 catalog/preservation behavior. The absence claim here is limited to the
@@ -81,7 +81,7 @@ The [exact retained diff](compiler-strict-derived.target-text.diff) has SHA-256
 `e285c3bdcf840d7d076ab45ee81e81f34407d95f4bf913029728b750cdae5842`.
 
 The existing replay proof gives both desired and candidate
-`velvalia-checked-meaning-1` identity
+`valvalia-checked-meaning-1` identity
 `2c178793d5b3aaefe27c4fce4dd36f90a69745e4f9b82878a5218a80eae70802`.
 Its result commit is `fdd47054346e280ba7b2a9711a158340109c4c6c`.
 This is an actual comment-only residual between two trees, not a comment-only

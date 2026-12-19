@@ -1,4 +1,4 @@
-// Shared by the velvalia and Rust witness routes. Each output line owns its
+// Shared by the valvalia and Rust witness routes. Each output line owns its
 // inputs so that a disagreement identifies an exact source-value specimen.
 use std::fmt::Write;
 use std::time::Duration;

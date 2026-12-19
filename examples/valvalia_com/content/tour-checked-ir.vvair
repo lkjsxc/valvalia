@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 source "capabilities.vva"
 source "library/lib.vva"
 source "library/command.vva"
@@ -32,6 +32,7 @@ source "library/io.vva"
 source "library/ops.vva"
 source "library/convert.vva"
 source "library/integer.vva"
+source "library/float_text.vva"
 source "library/fmt.vva"
 source "library/char.vva"
 source "library/bytes.vva"
@@ -105,7 +106,7 @@ local "$" 0 let
 @2:27 intrinsic 2 "world_stdout" 1
 @2:1 assign 2 3
 @3:5 borrow 4 mut 3
-@3:15 text 5 "48656c6c6f2066726f6d2076656c76616c69612e0a"
+@3:15 text 5 "48656c6c6f2066726f6d2076616c76616c69612e0a"
 @3:15 borrow 6 shared 5 deref
 @3:15 intrinsic 7 "str_as_bytes" 6
 @3:5 intrinsic 8 "stdout_write" 4 7

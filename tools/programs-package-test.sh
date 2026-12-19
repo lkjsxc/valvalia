@@ -7,7 +7,7 @@ source tools/fixture-bytes.sh
 io_only=no
 if [[ ${1:-} == --io-only ]]; then io_only=yes; shift; fi
 [[ $# -le 2 ]] || { printf 'usage: %s [--io-only] [COMPILER [NEW-IMAGE-OUTPUT]]\n' "$0" >&2; exit 2; }
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 image_output=${2:-}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler" ;; esac
 [[ -x "$compiler" ]] || { printf 'missing compiler: %s\n' "$compiler" >&2; exit 1; }
@@ -41,8 +41,8 @@ if [[ "$io_only" == no ]]; then
     printf 'ok package contracts: 6 tests on each engine\n'
 fi
 "$compiler" build src/programs_package_tool.vva --source-dir . --library-dir library --no-store \
-    --grant arguments --grant source=env:VELVALIA_PACKAGE_SOURCE --grant policy=env:VELVALIA_PACKAGE_POLICY --grant store=env:VELVALIA_PACKAGE_STORE \
-    --grant issuer=env:VELVALIA_PACKAGE_ISSUER --grant sink=env:VELVALIA_PACKAGE_SINK \
+    --grant arguments --grant source=env:VALVALIA_PACKAGE_SOURCE --grant policy=env:VALVALIA_PACKAGE_POLICY --grant store=env:VALVALIA_PACKAGE_STORE \
+    --grant issuer=env:VALVALIA_PACKAGE_ISSUER --grant sink=env:VALVALIA_PACKAGE_SINK \
     --grant output --grant errors --grant status -o "$work/package" > "$work/build.out" 2> "$work/build.err"
 mkdir -p "$work/source/src" "$work/catalog" "$work/store" "$work/issuer" "$work/wrong-issuer"
 dd if=/dev/urandom of="$work/issuer/source-key" bs=32 count=1 status=none
@@ -55,11 +55,11 @@ git -C "$work/source" -c core.hooksPath=/dev/null init -q
 git -C "$work/source" -c core.hooksPath=/dev/null add LICENSE src/lib.rs empty
 git -C "$work/source" -c core.hooksPath=/dev/null -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture
 revision=$(git -C "$work/source" rev-parse HEAD)
-export VELVALIA_PACKAGE_SOURCE="$work/source"
-export VELVALIA_PACKAGE_POLICY="$work/catalog"
-export VELVALIA_PACKAGE_STORE="$work/store"
-export VELVALIA_PACKAGE_ISSUER="$work/issuer"
-export VELVALIA_PACKAGE_SINK="$work/store"
+export VALVALIA_PACKAGE_SOURCE="$work/source"
+export VALVALIA_PACKAGE_POLICY="$work/catalog"
+export VALVALIA_PACKAGE_STORE="$work/store"
+export VALVALIA_PACKAGE_ISSUER="$work/issuer"
+export VALVALIA_PACKAGE_SINK="$work/store"
 producer=(bash tools/programs-package-fixture.sh git "$work/source" "$revision")
 "${producer[@]}" fixture 1.0 "$work/catalog/fixture" > "$work/inventory.tree"
 "$work/package" issue fixture > "$work/issue.out" 2> "$work/issue.err"
@@ -100,7 +100,7 @@ expect_reject source-missing "$work/package" read fixture src/lib.rs
 cp "$work/original.rs" "$work/source/src/lib.rs"
 cp "$work/catalog/fixture.pin.json" "$work/original.pin"
 # The producer writes compact JSON with no trailing newline. Change only the target fields.
-LC_ALL=C sed -E 's/^(\["velvalia-package-pin-1",\["fixture",)"1\.0"/\1"other-version"/' \
+LC_ALL=C sed -E 's/^(\["valvalia-package-pin-1",\["fixture",)"1\.0"/\1"other-version"/' \
     "$work/original.pin" > "$work/catalog/fixture.pin.json"
 expect_reject identity "$work/package" read fixture src/lib.rs
 LC_ALL=C sed -E 's/"([0-9a-f]{64})"\],\[\]\]$/"\1"],[["unused","1","local","revision","\1"]]]/' \
@@ -111,7 +111,7 @@ cp "$work/store/fixture.package" "$work/original.package"
 fixture_flip_last_byte "$work/store/fixture.package"
 expect_reject authentication "$work/package" read fixture src/lib.rs
 cp "$work/original.package" "$work/store/fixture.package"
-store_magic=$'velvalia-store-v2\n'
+store_magic=$'valvalia-store-v2\n'
 # Overwrite the eight-byte little-endian length with 1048576 (1 MiB).
 printf '\x00\x00\x10\x00\x00\x00\x00\x00' |
     dd of="$work/store/fixture.package" bs=1 seek="${#store_magic}" conv=notrunc status=none
@@ -124,7 +124,7 @@ cp "$work/original.package" "$work/store/fixture.package"
 printf '\0' >> "$work/store/fixture.package"
 expect_reject authentication "$work/package" read fixture src/lib.rs
 cp "$work/original.package" "$work/store/fixture.package"
-expect_reject authentication env VELVALIA_PACKAGE_ISSUER="$work/wrong-issuer" "$work/package" read fixture src/lib.rs
+expect_reject authentication env VALVALIA_PACKAGE_ISSUER="$work/wrong-issuer" "$work/package" read fixture src/lib.rs
 cp "$work/original.pin" "$work/catalog/candidate.pin.json"
 cp "$work/catalog/fixture.manifest.json" "$work/catalog/candidate.manifest.json"
 printf 'pub fn answer() -> u8 { 8 }\n' > "$work/source/src/lib.rs"
@@ -136,7 +136,7 @@ expect_reject canonical "$work/package" issue candidate
 LC_ALL=C sed 's/\["LICENSE"\]\]$/["unlisted"]]/' \
     "$work/catalog/fixture.manifest.json" > "$work/catalog/candidate.manifest.json"
 expect_reject notice "$work/package" issue candidate
-env VELVALIA_PACKAGE_SINK="$work/source" "$work/package" owned-snapshot fixture src/lib.rs > "$work/snapshot.out" 2> "$work/snapshot.err"
+env VALVALIA_PACKAGE_SINK="$work/source" "$work/package" owned-snapshot fixture src/lib.rs > "$work/snapshot.out" 2> "$work/snapshot.err"
 cmp "$work/original.rs" "$work/snapshot.out"
 test ! -s "$work/snapshot.err"
 ((package_controls+=1))

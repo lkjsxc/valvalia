@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 include_parts=1
 if [[ ${1:-} == --core-only ]]; then include_parts=0; shift; fi
 [[ $# -le 3 ]] || { printf 'usage: %s [--core-only] [compiler [rustc [baseline-compiler]]]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 baseline=${3:-}
 if [[ -n $witness ]]; then witness=$(command -v "$witness"); fi
@@ -23,7 +23,7 @@ cleanup() {
             if [[ -s $work/$name ]]; then tail -n 40 "$work/$name" >&2; fi
         done
     fi
-    if [[ ${VELVALIA_PARTIAL_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
+    if [[ ${VALVALIA_PARTIAL_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"
 }
@@ -49,7 +49,7 @@ fn probe() -> i64 {
 EOF
 mkdir "$work/library-mutant"
 printf 'pub mod char;\n' > "$work/library-mutant/lib.vva"
-printf 'pub fn __velvalia_is_ascii_digit(_value: char) -> bool { 1i64 }\n' > "$work/library-mutant/char.vva"
+printf 'pub fn __valvalia_is_ascii_digit(_value: char) -> bool { 1i64 }\n' > "$work/library-mutant/char.vva"
 sed 's/1i64 };/false };/' "$work/cases/grow_context.vva" > "$work/macro-mutant.vva"
 cp "$work/cases/grow_context.vva" "$work/method-mutant.vva"
 printf 'impl Counter { fn measured(&self) -> i64 { 0 } }\n' >> "$work/method-mutant.vva"
@@ -281,7 +281,7 @@ for mode in on off; do
             status=0
             "$compiler" run "$source" --entry probe --library-dir "$library" --debug-assertions "$mode" --engine "$engine" --no-store > "$work/output" 2> "$work/refused-error" || status=$?
             [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode/$engine executed an invalid root"
-            if grep -q '^VELVALIA_ITEMS ' "$work/refused-error"; then fail 'item reporting leaked into execution admission'; fi
+            if grep -q '^VALVALIA_ITEMS ' "$work/refused-error"; then fail 'item reporting leaked into execution admission'; fi
             refusals=$((refusals + 1))
         done
     done
@@ -294,7 +294,7 @@ for mode in on off; do
             "$compiler" "$command" "$work/cases/$name.vva" --entry probe --library-dir "$library" --debug-assertions "$mode" --no-store -o "$work/destination" > "$work/output" 2> "$work/refused-error" || status=$?
             [[ $status == 1 && ! -s $work/output ]] || fail "$command published an invalid source root"
             cmp "$work/destination-before" "$work/destination" || fail "$command changed the destination after refusal"
-            if grep -q '^VELVALIA_ITEMS ' "$work/refused-error"; then fail 'item reporting leaked into artifact admission'; fi
+            if grep -q '^VALVALIA_ITEMS ' "$work/refused-error"; then fail 'item reporting leaked into artifact admission'; fi
             refusals=$((refusals + 1))
         done
     done
@@ -309,7 +309,7 @@ for mode in on off; do
         [[ $status == 1 && ! -s $work/output ]] || fail "receiver edit $edit_mode $mode admitted a refused root"
         grep -q 'E_CAPABILITY' "$work/refused-error" || fail 'receiver edit lost the original refusal'
         cmp "$work/cases/receiver.vva" "$work/receiver-edit/main.vva"
-        [[ ! -e $work/receiver-edit/.velvalia-edit.pending ]] || fail 'receiver edit left a pending transaction'
+        [[ ! -e $work/receiver-edit/.valvalia-edit.pending ]] || fail 'receiver edit left a pending transaction'
         refusals=$((refusals + 1))
     done
 done
@@ -345,7 +345,7 @@ if [[ -n $witness ]]; then
                 esac
                 rust_verdicts=$((rust_verdicts + 1))
             done
-            sed "s/std::char::__velvalia_is_ascii_digit('9')/'9'.is_ascii_digit()/" "$work/grow-valid.vva" > "$work/rust.vva"
+            sed "s/std::char::__valvalia_is_ascii_digit('9')/'9'.is_ascii_digit()/" "$work/grow-valid.vva" > "$work/rust.vva"
             printf '\nfn main() { println!("{}", probe()); }\n' >> "$work/rust.vva"
             "$witness" --edition=2021 --crate-name partial_grow -C "debug-assertions=$mode" -C "opt-level=$level" "$work/rust.vva" -o "$work/rust" > "$work/rust-output" 2> "$work/rust-error" || fail "Rust grown closure $mode/$level"
             [[ $("$work/rust") == 42 ]] || fail "Rust grown closure $mode/$level value"

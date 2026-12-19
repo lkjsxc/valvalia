@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_OBLIGATION
 # A callable would hide access to the queue behind an indirect signature.
 type "()" unit

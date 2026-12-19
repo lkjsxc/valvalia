@@ -48,7 +48,7 @@ The construction phase load pairs above also apply to these internal stage measu
 | New producer128 | 28,383,764 | `23fd391b93b0609f3115a255029751c825ecad2e9f03d72044e380d4b5e4bb7b` |
 | Original expected seed and all six outputs | 16,228,028 | `8ca3225bebb5738376479d7556cd6d88b666805391fd2477331523ee6c666132` |
 
-The isolated worktree began at `d4d6911a99fc9f3daa6c6994f2898a5ecc528ad8`. The common emitter was decompressed directly from `a4fd685a9bb2e7736110a4ed2a43651dfe040d56:seed/velvalia.gz`; the compressed archive hash is `6c4b72837d4982c1c90c24ee8212c0934f6a5b836bb7d06194f5a894be3cf306`. The mutable main-worktree target was never used.
+The isolated worktree began at `d4d6911a99fc9f3daa6c6994f2898a5ecc528ad8`. The common emitter was decompressed directly from `a4fd685a9bb2e7736110a4ed2a43651dfe040d56:seed/valvalia.gz`; the compressed archive hash is `6c4b72837d4982c1c90c24ee8212c0934f6a5b836bb7d06194f5a894be3cf306`. The mutable main-worktree target was never used.
 
 Both constructed producers and their computation use revision `26bf2c3c021dd79810a81fa1d9054d59f3768b06`, source tree `3431671024d0a550b3130f2401bde067026d9bd3` and library tree `e442fb3920db7eda2377f92fde0d92761f0562be`. Source is literally `src/main.vva`; library and runtime selectors point to the same archived physical tree. Runtime-source SHA-256 is `eeeb173d23c597d7b666aca949a32ba171fa5407be4173ad4626abe1ad295d14`. All 171 actual archived source/library files were checked against their frozen Git blobs after the campaign.
 

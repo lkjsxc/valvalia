@@ -11,8 +11,8 @@ use crate::diagnostic::Diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
 pub use layout::Layout;
 
-pub const TARGET_ABI: &str = "linux-x86_64-velvalia-layout-1";
-pub const STORE_NAMESPACE: &str = "velvalia-unit-interface-7";
+pub const TARGET_ABI: &str = "linux-x86_64-valvalia-layout-1";
+pub const STORE_NAMESPACE: &str = "valvalia-unit-interface-7";
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Dependency {
@@ -181,7 +181,7 @@ impl Interface {
                 }
             }
         }
-        let mut bytes = b"velvalia-unit-review-2\0"[..].to_vec();
+        let mut bytes = b"valvalia-unit-review-2\0"[..].to_vec();
         bytes.extend_from_slice(graph.as_bytes());
         bytes.extend_from_slice(&encoding::encode(&value, true));
         Ok(ReviewIdentity { digest: sha256::hex_digest(&bytes), bindings, roles: roles.clone() })

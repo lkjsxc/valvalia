@@ -117,7 +117,7 @@ fn field_value(program: &a::Program, resolver: &crate::resolve::Resolver<'_>, fi
     };
     let root = program.generated_library_root(crate::resolve::module_scope(program, called.scope));
     let expected_path = a::Path { qualification: None, bindings: Vec::new(), declaration: None,
-        name: format!("{root}::default::__velvalia_default"), args: Vec::new() };
+        name: format!("{root}::default::__valvalia_default"), args: Vec::new() };
     let expected = match resolver.value_path(called.scope, &expected_path, called.span) {
         Ok(path) => path,
         Err(_) => return Err(failure("source", "canonical Default helper does not resolve")),

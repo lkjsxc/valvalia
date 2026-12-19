@@ -17,7 +17,7 @@ enabled. A setup approval refusal is infrastructure failure, not language eviden
 
 ## Baseline discovery
 
-The complete gpt-6-luna baseline in [compiler-stranger-initial.json](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-stranger-initial.json) contains twenty
+The complete gpt-6-luna baseline in [compiler-stranger-initial.json](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-stranger-initial.json) contains twenty
 fresh attempts per arm with the frozen b4594275-era producer. Every row keeps its
 actual calls, bytes, time, submitted source, checker and target comparison results.
 
@@ -70,7 +70,7 @@ preparation timing, so its active setup-tail measurement is not end-to-end setup
 
 ## Same-family baseline control
 
-The complete gpt-6-astra control is bound in [compiler-stranger-astra-initial.json](https://github.com/lkjsxc/velvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-stranger-astra-initial.json).
+The complete gpt-6-astra control is bound in [compiler-stranger-astra-initial.json](https://github.com/lkjsxc/valvalia/blob/589e11b5a5ede874d05917c2c8b9227c7af62fc5/bench/compiler-stranger-astra-initial.json).
 It uses the same frozen a92e81e2 producer and twenty historical changes, with fresh
 processes, medium reasoning and the same 900-second/24-call allowances.
 
@@ -229,8 +229,8 @@ directory. A later invocation with a different compiler refuses that directory.
 
 ~~~sh
 perl bench/compiler-stranger.pl campaign \
-  /path/to/velvalia /path/to/compiler \
-  /tmp/velvalia-stranger-before gpt-6-luna all files,commands 900 24
+  /path/to/valvalia /path/to/compiler \
+  /tmp/valvalia-stranger-before gpt-6-luna all files,commands 900 24
 ~~~
 
 The last two arguments are explicit experiment allowances: 900 seconds per
@@ -244,8 +244,8 @@ compiler and a new output directory. The desired historical programs stay fixed:
 
 ~~~sh
 perl bench/compiler-stranger.pl campaign \
-  /path/to/velvalia /path/to/new-compiler \
-  /tmp/velvalia-stranger-after gpt-6-luna all files,commands 900 24
+  /path/to/valvalia /path/to/new-compiler \
+  /tmp/valvalia-stranger-after gpt-6-luna all files,commands 900 24
 ~~~
 
 Run all twenty changes in both arms for gpt-6-luna and gpt-6-astra, with separate
@@ -262,8 +262,8 @@ There is one pause flag: COHORT/pause. Use the coordinator commands so an alread
 running cohort also stops at a boundary:
 
 ~~~sh
-perl bench/compiler-stranger.pl pause /tmp/velvalia-stranger-before
-perl bench/compiler-stranger.pl resume /tmp/velvalia-stranger-before
+perl bench/compiler-stranger.pl pause /tmp/valvalia-stranger-before
+perl bench/compiler-stranger.pl resume /tmp/valvalia-stranger-before
 ~~~
 
 Pause stops only this experiment's coordinator and lets its current compiler or
@@ -326,7 +326,7 @@ measured population.
 Read results.json with:
 
 ~~~sh
-perl bench/compiler-stranger.pl report /tmp/velvalia-stranger-before
+perl bench/compiler-stranger.pl report /tmp/valvalia-stranger-before
 ~~~
 
 Compare completed changes before comparing time. An arm that gives up sooner is
@@ -343,8 +343,8 @@ not the agent's corrected final files, for the separate full-gate metric:
 
 ~~~sh
 perl bench/compiler-stranger.pl full-gate \
-  /path/to/velvalia /tmp/velvalia-stranger-before/01-files \
-  /tmp/velvalia-stranger-before-full-gate-01-files
+  /path/to/valvalia /tmp/valvalia-stranger-before/01-files \
+  /tmp/valvalia-stranger-before-full-gate-01-files
 ~~~
 
 This creates a detached historical worktree with tests and bootstrap seed from the
@@ -366,8 +366,8 @@ List distinct gate inputs before reserving a gate window:
 
 ~~~sh
 perl bench/compiler-stranger.pl gate-inputs \
-  /path/to/velvalia /tmp/velvalia-stranger-gate-plan.json \
-  /tmp/velvalia-stranger-before
+  /path/to/valvalia /tmp/valvalia-stranger-gate-plan.json \
+  /tmp/valvalia-stranger-before
 ~~~
 
 The plan groups identical source deltas with the same source parent and historical
@@ -380,8 +380,8 @@ window:
 
 ~~~sh
 perl bench/compiler-stranger.pl full-gates \
-  /path/to/velvalia /tmp/velvalia-stranger-gate-plan.json \
-  /tmp/velvalia-stranger-first-candidate-gates
+  /path/to/valvalia /tmp/valvalia-stranger-gate-plan.json \
+  /tmp/valvalia-stranger-first-candidate-gates
 ~~~
 
 This preflights every saved first snapshot and its historical source/test identity
@@ -403,7 +403,7 @@ arguments select another external persistent store and existing private key.
 Only the infrastructure paths change: normal producer, runner, artifact, closure
 and closed-input authentication still decides reuse. The store and key must stay
 outside the ephemeral gate worktree, and the key outside the store. The same
-actual tools/check.sh runs with VELVALIA_GATE_JOBS=4 for every candidate.
+actual tools/check.sh runs with VALVALIA_GATE_JOBS=4 for every candidate.
 
 The gate evidence records both revisions, the candidate snapshot and resulting
 compiler hashes, exit status, duration and raw output. A failed historical

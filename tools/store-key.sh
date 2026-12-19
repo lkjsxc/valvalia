@@ -4,7 +4,7 @@
 set -eu
 umask 077
 state_root=${XDG_STATE_HOME:-"$HOME/.local/state"}
-state_directory="$state_root/velvalia"
+state_directory="$state_root/valvalia"
 mkdir -p "$state_directory"
 [ ! -L "$state_directory" ] || exit 1
 [ "$(stat -c %u "$state_directory")" = "$(id -u)" ] || exit 1

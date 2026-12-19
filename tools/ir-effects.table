@@ -1,4 +1,4 @@
-# velvalia IR opcode effects: the one source for two generated files.
+# valvalia IR opcode effects: the one source for two generated files.
 #   src/check/kernel/spec_flow/effects.vva   checker-private scalar-fact invalidation
 #   formal/TransferTable.lean                Lean bounded-loop transfer decoder
 # Regenerate both with `sh tools/ir-effects.sh`; `--check` refuses stale or

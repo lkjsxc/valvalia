@@ -2,7 +2,7 @@
 # Compare admitted evidence; diagnostic text and source declarations are separate.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 fixture=$(mktemp -d target/compiler-meaning-test.XXXXXX)
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM

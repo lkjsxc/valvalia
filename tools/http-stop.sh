@@ -2,7 +2,7 @@
 # Fixed deadlines and watchdogs here are explicit consumer/test policy.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 engine=native
 while [ "$#" -gt 0 ]; do
     case "$1" in

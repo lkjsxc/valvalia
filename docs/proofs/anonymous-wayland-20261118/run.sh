@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 root=$PWD
 proof=$root/docs/proofs/anonymous-wayland-20261118
-compiler=$root/target/velvalia
+compiler=$root/target/valvalia
 deps=/home/coder/workspace/lkjbrowser/.deps/root
 output=$proof/evidence
 engine=native
@@ -23,7 +23,7 @@ deps=$(realpath "$deps")
 mkdir -p "$output"
 output=$(realpath "$output")
 [[ -x $compiler && -x $deps/usr/bin/weston && -x $deps/usr/bin/weston-screenshooter ]]
-work=$(mktemp -d /tmp/velvalia-anonymous-frame.XXXXXX)
+work=$(mktemp -d /tmp/valvalia-anonymous-frame.XXXXXX)
 compositor= client= peer=
 cleanup() {
     local code=$?
@@ -51,7 +51,7 @@ peer=$!
 for ((attempt=0;attempt<6000;attempt++)); do [[ ! -s $output/peer-port.txt ]] || break; kill -0 "$peer"; sleep 0.01; done
 read -r port < "$output/peer-port.txt"
 [[ $port =~ ^[0-9]+$ ]]
-grants=(--grant socket=unix:env:VELVALIA_UNIX_FRAME_SOCKET --grant storage --grant "tcp=$port" --grant ready --grant clock --grant output)
+grants=(--grant socket=unix:env:VALVALIA_UNIX_FRAME_SOCKET --grant storage --grant "tcp=$port" --grant ready --grant clock --grant output)
 {
     date -u '+UTC %Y-%m-%dT%H:%M:%SZ'
     printf 'compiler-source-commit '; git rev-parse HEAD
@@ -77,19 +77,19 @@ export WESTON_MODULE_MAP="headless-backend.so=$deps/usr/lib/x86_64-linux-gnu/lib
 "$deps/usr/bin/weston" --version >"$output/weston-version.txt"
 weston=("$deps/usr/bin/weston" --backend=headless --renderer=pixman --width=320 --height=240 --shell="$deps/usr/lib/x86_64-linux-gnu/weston/kiosk-shell.so" --modules="$work/weston-input.so" --socket="$WAYLAND_DISPLAY" --idle-time=0 --no-config --debug --log="$output/weston.log")
 {
-    printf 'VELVALIA_PROOF_TCP_ADDRESS=127.0.0.1 WAYLAND_DEBUG=server '; printf '%q ' "${weston[@]}"; printf '\n'
+    printf 'VALVALIA_PROOF_TCP_ADDRESS=127.0.0.1 WAYLAND_DEBUG=server '; printf '%q ' "${weston[@]}"; printf '\n'
     printf 'XDG_RUNTIME_DIR=%q\nLD_LIBRARY_PATH=%q\nWESTON_MODULE_MAP=%q\n' "$XDG_RUNTIME_DIR" "$LD_LIBRARY_PATH" "$WESTON_MODULE_MAP"
 } >"$output/launch-command.txt"
-VELVALIA_PROOF_TCP_ADDRESS=127.0.0.1 WAYLAND_DEBUG=server "${weston[@]}" >"$output/weston-stdio.log" 2>&1 &
+VALVALIA_PROOF_TCP_ADDRESS=127.0.0.1 WAYLAND_DEBUG=server "${weston[@]}" >"$output/weston-stdio.log" 2>&1 &
 compositor=$!
 for ((attempt=0;attempt<200;attempt++)); do [[ ! -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ]] || break; kill -0 "$compositor"; sleep 0.02; done
 [[ -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ]]
 if [[ $engine == native ]]; then command=("$work/client");
 else command=("$compiler" run "$proof/main.vva" --library-dir "$root/library" --no-store --engine interpreter "${grants[@]}"); fi
-printf 'VELVALIA_UNIX_FRAME_SOCKET=%q ' "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" >>"$output/reproduction.txt"
+printf 'VALVALIA_UNIX_FRAME_SOCKET=%q ' "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" >>"$output/reproduction.txt"
 printf '%q ' "${command[@]}" >>"$output/reproduction.txt"
 printf '\n' >>"$output/reproduction.txt"
-VELVALIA_UNIX_FRAME_SOCKET="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" timeout --kill-after=5s 90s "${command[@]}" >"$output/client.log" 2>"$output/client.err" &
+VALVALIA_UNIX_FRAME_SOCKET="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" timeout --kill-after=5s 90s "${command[@]}" >"$output/client.log" 2>"$output/client.err" &
 client=$!
 for ((attempt=0;attempt<6000;attempt++)); do
     if grep -q '^anonymous frame committed: runtime_address=127.0.0.1 tcp=RQ committed=1 frame_bytes=616704$' "$output/client.log"; then break; fi

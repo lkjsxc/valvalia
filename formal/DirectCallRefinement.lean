@@ -109,7 +109,7 @@ is 1 and the callee index is 0. The digest and signature token below are
 fixture conventions, with both functions in one scope. -/
 private def scope : UnitKey :=
   ⟨"fixture/direct.vvair",
-   "sha256:f2631fcde17b7b6255b55c72ffee9ad4ede306337311f4d5dd59dd946994c838"⟩
+   "sha256:205ad4adf58f5059033374a9f348be57182c3fa8cebc7bfcc081266dafc97e16"⟩
 
 def decodedCalls : List Call :=
   [⟨⟨scope, "app::close", .function⟩, 0, ⟨scope, "provider::release", .function⟩⟩]

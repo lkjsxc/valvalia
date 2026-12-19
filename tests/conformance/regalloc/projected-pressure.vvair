@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 65
 # All eight sentinels remain live through the tag and indexed address calculations.
 type "()" unit

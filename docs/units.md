@@ -61,9 +61,9 @@ explicit source boundary, not automatic decomposition of an existing crate.
 
 ```sh
 key=$(sh tools/store-key.sh)
-target/velvalia check-units units.vva --source-dir example \
+target/valvalia check-units units.vva --source-dir example \
   --store target/unit-store --store-key "$key" --stats
-target/velvalia build-units units.vva --source-dir example \
+target/valvalia build-units units.vva --source-dir example \
   --store target/unit-store --store-key "$key" --grant out \
   -o target/example --stats
 ```
@@ -104,7 +104,7 @@ configuration under the client's control. A Lean requirement uses
 that uses the named imports.
 
 ```text
-velvalia-unit-law 1
+valvalia-unit-law 1
 entry client::main
 target sel::pick
 proposition first-argument
@@ -134,7 +134,7 @@ A `signed-result-range MINIMUM MAXIMUM` law uses the built-in checked IR
 query. Pass only `--require-unit-law FILE` for this proposition.
 
 ```text
-velvalia-unit-law 1
+valvalia-unit-law 1
 entry app::main
 target quota::clamp
 proposition signed-result-range 0 100
@@ -153,7 +153,7 @@ interval from checked IR. Both required endpoints apply to every normal
 return for the full signed input domain. The proof is independent of
 declared postconditions. Termination and freedom from traps require their own proof.
 
-On publication, `VELVALIA_UNIT_SIGNED_RANGE` reports the checked caller
+On publication, `VALVALIA_UNIT_SIGNED_RANGE` reports the checked caller
 slot, original call PC and operand, provider interface and definition slot,
 both body identities, zero-based return PCs and signed endpoints. A missing
 or redirected call or an unproved bound refuses publication with
@@ -229,7 +229,7 @@ interface and projection stable and still fail replay on a fully reused build.
 
 The stats fields `unit_transition_valid_states` and `unit_transition_replay_ms`
 record the related physical states and replay interval. Run
-`sh tools/transition-law-test.sh target/velvalia` to repeat the publication
+`sh tools/transition-law-test.sh target/valvalia` to repeat the publication
 checks and both execution routes.
 
 ## Finite call laws
@@ -251,7 +251,7 @@ Both the client model and target must be local `u8 -> bool` definitions. Replay
 projects their local helper closures through the finite fragment, rechecks
 the projections and compares both normal results for all 256 input bytes.
 A trap or disagreement refuses check and build, including fully reused
-invocations. After completion, `VELVALIA_UNIT_CALL_LAW` reports the selected
+invocations. After completion, `VALVALIA_UNIT_CALL_LAW` reports the selected
 entry, caller, site, zero-based instruction index, target, model, domain,
 input count and authenticated body identities.
 
@@ -259,7 +259,7 @@ The HTTP fixture certifies the selected header-name classifier. Its
 caller-edit control changes acceptance of `Bad/Name: x` while preserving
 the classifier law. Complete-request acceptance and conformance with an
 external standard are outside the claim. Run
-`sh tools/client-call-law-test.sh target/velvalia` to repeat the
+`sh tools/client-call-law-test.sh target/valvalia` to repeat the
 [production fixture](../formal/examples/import-law/call/) on both engines.
 
 ## Reader cursor laws
@@ -386,7 +386,7 @@ After import and package binding, the kernel constructs one
 `BoundDependencyInput`. For a projected body, the admission encoder and the
 ordinary checker share the compacted program and its `CanonicalTypeFacts`.
 Each retained type contributes six bits in order, each encoded as a
-little-endian 64-bit word in the `velvalia-opaque-admission-3` domain.
+little-endian 64-bit word in the `valvalia-opaque-admission-3` domain.
 
 | Vector | Observation |
 | --- | --- |
@@ -454,7 +454,7 @@ preserving the public row. Widening that row invalidates dependent admission.
 The format retains the ordered template and seal slots, identities that can
 open sealed declarations, separate admission and native digests, and
 authenticated package templates.
-Its framing is `VVAUNIT7` and namespace `velvalia-unit-interface-7`. Native
+Its framing is `VVAUNIT7` and namespace `valvalia-unit-interface-7`. Native
 objects retain `VVAUNITOBJECT3` and `unit-native-3`; their keys still bind the
 current compiler, concrete bodies, layouts and linkage. Old interface records
 require fresh admission.
@@ -726,7 +726,7 @@ The ordinary gate runs:
   The current focused run refuses 2,809 deliberate mutants.
   Its [dependency controls](../tests/fixtures/unit-dependency/controls.vva)
   also run separately with
-  `sh tools/unit-dependency-test.sh target/velvalia`. They change each
+  `sh tools/unit-dependency-test.sh target/valvalia`. They change each
   supplemental vector independently in the encoder and compare cold and
   replayed checks of legal nested owners, holder paths, nominal collisions,
   return exactness and destructor binding. Synthetic rows never enter the
@@ -822,7 +822,7 @@ See [mutable sealed invariants](ir.md#mutable-sealed-invariants).
 
 The Track E1 fixture in `examples/compiler_check_units` stages the actual
 IR/transport modules and pure checker under explicit unit roots. Run
-`bash tools/compiler-check-units-test.sh target/velvalia` after bootstrap.
+`bash tools/compiler-check-units-test.sh target/valvalia` after bootstrap.
 The production checker is not replaced by a reduced fixture. Its admission
 and proof facade has explicit empty host ceilings.
 
@@ -835,9 +835,9 @@ identities retain the canonical owner origin.
 Canonical ordering of those generic bindings makes the same specialization
 link across distinct unit elaborations.
 
-With `--stats`, `VELVALIA_UNIT_DETAIL` reports a unit's selected identities,
+With `--stats`, `VALVALIA_UNIT_DETAIL` reports a unit's selected identities,
 actual admitted local body count (zero for reused units) and object digest/key
-and code size when available. `VELVALIA_UNIT_AUTHORITY` reports the declared
+and code size when available. `VALVALIA_UNIT_AUTHORITY` reports the declared
 and reachable host operations of defined bounded functions. These receipts
 are observations, never inputs to admission. The digest instrumentation
 includes encoding the object in the measured run.

@@ -19,7 +19,7 @@ esac
 [ "$("$LEAN" --short-version)" = 4.19.0 ] || refuse 'expected Lean 4.19.0'
 "$LEAN" --version
 here=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
-out=$(mktemp -d /tmp/velvalia-effects.XXXXXXXX)
+out=$(mktemp -d /tmp/valvalia-effects.XXXXXXXX)
 trap 'rm -rf "$out"' 0
 trap 'exit 1' HUP INT TERM
 cd "$out"

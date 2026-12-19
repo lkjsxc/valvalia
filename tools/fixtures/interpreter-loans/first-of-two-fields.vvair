@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 type "()" unit
 type "i64" int 64 signed
 type "&mut i64" ref mut 1

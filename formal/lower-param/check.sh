@@ -6,8 +6,8 @@ root=$PWD
 started_ns=$(date +%s%N)
 out=$root/target/lower-param/check
 lean=${LEAN:-lean}
-compiler=${VELVALIA_COMPILER:-$root/target/velvalia}
-export VELVALIA_GATE_JOBS=4
+compiler=${VALVALIA_COMPILER:-$root/target/valvalia}
+export VALVALIA_GATE_JOBS=4
 case "$("$lean" --version)" in "Lean (version 4.19.0,"*) ;; *) exit 1;; esac
 lean=$(command -v "$lean")
 test -x "$compiler"

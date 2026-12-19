@@ -53,7 +53,7 @@ These six subprocess wall values sum to **398.80 s**, with **387.26 s user + 3.2
 
 ## Proof and complete changed-language coverage
 
-The five successful commands reported applied transactions and equal desired and candidate hashes in domain `velvalia-checked-meaning-1`. The full hashes and source-snapshot identities are in `compiler-strict-scoped.proofs.tsv`; each is tied to its original stdout/stderr SHA-256.
+The five successful commands reported applied transactions and equal desired and candidate hashes in domain `valvalia-checked-meaning-1`. The full hashes and source-snapshot identities are in `compiler-strict-scoped.proofs.tsv`; each is tied to its original stdout/stderr SHA-256.
 
 | Case | Every required changed-language path | Published file facts | Exact target text |
 | --- | --- | ---: | --- |
@@ -93,7 +93,7 @@ The exact retained source offsets, derived statically from the archived `src/ast
 | before | 8,939 | 8,969 | 9,684 | `242272272934546ee162f147b4cfe5551d5e0627190c3a9febd2bef42cbfc183` |
 | desired | 9,147 | 9,177 | 9,935 | `12cde633da8d5ac54bc71fe68b02017259a29ca3c44af23163565544464317bb` |
 
-Both prefixes are exactly `#[derive(Clone, Default)]` followed by newline and `pub `. The extracted desired body begins `struct Program {`. `structure_edit::one_item` prepends `fn __velvalia_transaction_body() `; the ordinary body parser then correctly expects an opening brace and refuses the `struct` token. No publication occurs.
+Both prefixes are exactly `#[derive(Clone, Default)]` followed by newline and `pub `. The extracted desired body begins `struct Program {`. `structure_edit::one_item` prepends `fn __valvalia_transaction_body() `; the ordinary body parser then correctly expects an opening brace and refuses the `struct` token. No publication occurs.
 
 The smallest real contract mismatch is treating a generated semantic identity as an independently authored source declaration. A future repair should preserve its semantic identity and relation to the owning declaration while selecting the actual authored struct for source edits. Merely changing the lexicographic tie-break or special-casing this method name would not establish source-origin evidence or protect other operations on the generated identity.
 

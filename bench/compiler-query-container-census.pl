@@ -7,7 +7,7 @@ use Digest::SHA qw(sha256 sha256_hex hmac_sha256);
 use JSON::PP;
 my ($directory, $key_path, $capacity) = @ARGV;
 die "usage: census STORE KEY WRITER_CAPACITY\n" unless defined($capacity) && $capacity =~ /\A[0-9]+\z/;
-my $magic = "velvalia-store-v2\n";
+my $magic = "valvalia-store-v2\n";
 sub read_exact {
     my ($file, $count) = @_;
     my $out = '';
@@ -50,7 +50,7 @@ sub authenticate {
     die "envelope size\n" unless $size <= $maximum && $size == length($bytes) - 90;
     my $digest = substr($bytes, 26, 32);
     my $body = substr($bytes, 90);
-    my $message = frame('velvalia-authenticated-store-root-2') . frame(pack('H*', $producer))
+    my $message = frame('valvalia-authenticated-store-root-2') . frame(pack('H*', $producer))
         . frame('linux-x86_64') . frame($namespace) . frame($key) . pack('Q<', $size) . frame($digest);
     die "envelope authentication\n" unless hex_id($producer)
         && hmac_sha256($message, $secret) eq substr($bytes, 58, 32) && sha256($body) eq $digest;
@@ -138,7 +138,7 @@ for my $name (@names) {
 my $budget = {status=>'absent'};
 if (exists $physical{'.budget-index'}) {
     my $raw = file_bytes("$directory/.budget-index", $capacity);
-    my $payload = authenticate($raw, sha256_hex('velvalia-store-size-index-1'), 'size-index', '1', $capacity);
+    my $payload = authenticate($raw, sha256_hex('valvalia-store-size-index-1'), 'size-index', '1', $capacity);
     my $at = 0; die "budget version\n" unless word($payload, \$at) == 2;
     my $n = word($payload, \$at); die "budget generation count\n" if $n > length($payload)/72;
     my (%generations, %entries); my @generation_order;

@@ -24,8 +24,8 @@ test_project() (
     "$compiler" build "$project_source" --entry self_checks --library-dir "$repo/library" --no-store \
         --grant output --grant errors --grant status -o "$tmp/self-checks"
     "$compiler" build "$repo/tools/real-programs/project-test.vva" --library-dir "$repo/library" --no-store \
-        --grant arguments --grant fixture=env:VELVALIA_PROJECT_TEST_ROOT --grant output --grant errors --grant status -o "$tmp/validate"
-    validate() { VELVALIA_PROJECT_TEST_ROOT=$tmp "$tmp/validate" "$@"; }
+        --grant arguments --grant fixture=env:VALVALIA_PROJECT_TEST_ROOT --grant output --grant errors --grant status -o "$tmp/validate"
+    validate() { VALVALIA_PROJECT_TEST_ROOT=$tmp "$tmp/validate" "$@"; }
     invoke() { "$built/host" "$built/project" "$@"; }
     pass() {
         invoke "$@" > "$tmp/stdout" 2> "$tmp/stderr" || { cat "$tmp/stderr" >&2; return 1; }
@@ -241,7 +241,7 @@ FAULT
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     set -euo pipefail
     repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-    compiler=${1:-"$repo/target/velvalia"}; (($#==0)) || shift
+    compiler=${1:-"$repo/target/valvalia"}; (($#==0)) || shift
     case "$compiler" in /*) ;; *) compiler="$PWD/$compiler" ;; esac
     project_source=$repo/tools/real-programs/project.vva
     if (($#)); then [[ $# == 2 && $1 == --project ]]; project_source=$2; fi

@@ -134,7 +134,7 @@ int main(int argc,char **argv) {
             }
         }
         if(!strcmp(mode,"unsealed-alias")) { int f=high(memfd_create("bad-packet",MFD_CLOEXEC|MFD_ALLOW_SEALING)); all(f,packet.p,packet.n); install(f,4); close(f); }
-        char *arguments[]={"child","explicit",NULL}; char *environment[]={"VELVALIA_AMBIENT=forbidden",NULL};
+        char *arguments[]={"child","explicit",NULL}; char *environment[]={"VALVALIA_AMBIENT=forbidden",NULL};
         if(!strcmp(mode,"deny-signals")) deny_syscall(SYS_rt_sigaction,EPERM);
         if(!strcmp(mode,"deny-mapping")) deny_syscall(SYS_mmap,ENOMEM);
         syscall(SYS_execveat,image_fd,"",arguments,environment,AT_EMPTY_PATH); die("execveat");

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -le 3 ]] || { printf 'usage: %s [compiler [rustc [--rust-only]]]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 if [[ -n $witness ]]; then witness=$(command -v "$witness"); fi
 mode=${3:-all}
@@ -19,7 +19,7 @@ cleanup() {
             [[ ! -s $log ]] || tail -n 45 "$log" >&2
         done
     fi
-    if [[ ${VELVALIA_ATTRIBUTES_KEEP:-0} == 1 ]]; then
+    if [[ ${VALVALIA_ATTRIBUTES_KEEP:-0} == 1 ]]; then
         printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"
@@ -147,7 +147,7 @@ for specimen in macro_doc cfg_attr_macro; do
     "$compiler" build "$specimen.vva" --source-dir "$cases" --library-dir "$library" --entry probe \
         --index --store "$work/store" --store-key "$work/key" -o "$work/macro-doc-image" \
         > "$work/macro-doc-index" 2> "$work/error"
-    grep -q '^VELVALIA_SNAPSHOT ' "$work/macro-doc-index" || fail "$specimen documentation source replay/index"
+    grep -q '^VALVALIA_SNAPSHOT ' "$work/macro-doc-index" || fail "$specimen documentation source replay/index"
 done
 cat > "$work/source/main.vva" <<'VVA'
 #![cfg_attr(not(doc), doc = include_str!("guide.txt"))]
@@ -185,7 +185,7 @@ for setting in on off; do
     "$compiler" build "${cache_args[@]}" --debug-assertions "$setting" --index --stats \
         -o "$work/image" > "$work/cold.index" 2> "$work/error"
     source_before=$(sed -n 's/.* source=\([^ ]*\).*/\1/p' "$work/cold.index")
-    snapshot_before=$(awk '$1=="VELVALIA_SNAPSHOT" {print $2}' "$work/cold.index")
+    snapshot_before=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$work/cold.index")
     [[ ${#source_before} == 64 && ${#snapshot_before} == 64 ]] || fail 'missing initial identities'
     "$compiler" build "${cache_args[@]}" --debug-assertions "$setting" --stats \
         -o "$work/image" > "$work/output" 2> "$work/warm.log"
@@ -195,7 +195,7 @@ for setting in on off; do
         -o "$work/image" > "$work/changed.index" 2> "$work/changed.log"
     (( $(field "$work/changed.log" build_reused) == 0 )) || fail "$setting doc change reused an old image"
     source_after=$(sed -n 's/.* source=\([^ ]*\).*/\1/p' "$work/changed.index")
-    snapshot_after=$(awk '$1=="VELVALIA_SNAPSHOT" {print $2}' "$work/changed.index")
+    snapshot_after=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$work/changed.index")
     [[ ${#source_after} == 64 && $source_before != "$source_after" &&
        ${#snapshot_after} == 64 && $snapshot_before != "$snapshot_after" ]] ||
         fail "$setting included doc bytes absent from source/snapshot identity"
@@ -311,9 +311,9 @@ fn main(mut world: World) {
     let mut probe = false;
     let mut dependent = false;
     for line in text.as_str().lines() {
-        if !line.starts_with("VELVALIA_ITEMS ") { continue; }
+        if !line.starts_with("VALVALIA_ITEMS ") { continue; }
         reports += 1usize;
-        let report = json::parse(line["VELVALIA_ITEMS ".len()..].as_bytes()).unwrap();
+        let report = json::parse(line["VALVALIA_ITEMS ".len()..].as_bytes()).unwrap();
         for item in report.get("items").unwrap().as_array().unwrap() {
             let name = item.get("name").unwrap().as_str().unwrap();
             let status = item.get("status").unwrap().as_str().unwrap();

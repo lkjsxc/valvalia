@@ -214,7 +214,7 @@ parametricity, universal law scaling or native observational equivalence.
 
 ```sh
 sh tools/bootstrap.sh
-VELVALIA_GATE_JOBS=4 bash tools/generic-owner-probe.sh target/velvalia
+VALVALIA_GATE_JOBS=4 bash tools/generic-owner-probe.sh target/valvalia
 LEAN=/path/to/lean-4.19.0-linux/bin/lean bash formal/check-generic-owners.sh
 ```
 

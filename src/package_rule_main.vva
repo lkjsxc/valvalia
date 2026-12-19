@@ -1316,7 +1316,7 @@ fn budget_controls(world: &mut World) {
 
 // Test data never enter an interface or the checked proof constructor.
 fn law_form(statement: &[u8]) -> Vec<u8> {
-    let mut bytes = b"velvalia-law-fact-1\0"[..].to_vec();
+    let mut bytes = b"valvalia-law-fact-1\0"[..].to_vec();
     bytes.extend_from_slice(statement);
     bytes
 }

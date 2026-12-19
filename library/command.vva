@@ -1,14 +1,14 @@
 //! Typed command helpers. The current loader mounts this optional library module.
 //! Keeping it outside lib.vva lets the stored seed compile the compiler without
 //! resolving capability types that were introduced after that seed.
-pub fn __velvalia_command_args(arguments: &mut Arguments) -> Vec<Vec<u8>> {
-    let count = arguments.__velvalia_arg_count();
+pub fn __valvalia_command_args(arguments: &mut Arguments) -> Vec<Vec<u8>> {
+    let count = arguments.__valvalia_arg_count();
     let mut values: Vec<Vec<u8>> = Vec::new();
     let mut index = 0usize;
     while index < count {
-        let length = arguments.__velvalia_arg_len(index);
+        let length = arguments.__valvalia_arg_len(index);
         let mut bytes = vec![0u8; length];
-        let copied = arguments.__velvalia_arg_copy(index, &mut bytes);
+        let copied = arguments.__valvalia_arg_copy(index, &mut bytes);
         assert_eq!(copied, length);
         values.push(bytes);
         index += 1;
@@ -16,11 +16,11 @@ pub fn __velvalia_command_args(arguments: &mut Arguments) -> Vec<Vec<u8>> {
     values
 }
 
-pub fn __velvalia_environment_get(environment: &mut Environment) -> Option<Vec<u8>> {
-    let length = environment.__velvalia_len();
+pub fn __valvalia_environment_get(environment: &mut Environment) -> Option<Vec<u8>> {
+    let length = environment.__valvalia_len();
     if length < 0 { return Option::None; }
     let mut bytes = vec![0u8; length as usize];
-    let copied = environment.__velvalia_copy(&mut bytes);
+    let copied = environment.__valvalia_copy(&mut bytes);
     assert_eq!(copied, length as usize);
     Option::Some(bytes)
 }

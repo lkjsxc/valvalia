@@ -44,7 +44,7 @@ stale objects referenced by events.
 ## Reproduce
 
 ```sh
-sh tools/history-request-test.sh --compiler target/velvalia
+sh tools/history-request-test.sh --compiler target/valvalia
 ```
 
 The [requests](../../tools/fixtures/history-request/requests/) rename

@@ -22,7 +22,7 @@ From the compiler checkout:
 
 ```sh
 bash docs/proofs/unix-wayland-20261118/run.sh \
-  --compiler target/velvalia \
+  --compiler target/valvalia \
   --deps /home/coder/workspace/lkjbrowser/.deps/root
 ```
 

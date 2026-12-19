@@ -1,4 +1,4 @@
-//! Direct velvalia TCP functional requests; the shell supervisor owns the server.
+//! Direct valvalia TCP functional requests; the shell supervisor owns the server.
 mod http_client;
 use http_client::{Connection, find, io, parse_header, require};
 struct Case {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Beyond-Rust census: score each corpus entry by a right program that must be
 # accepted (and, where it runs, print its expected output on both engines) and
-# wrong twins that Rust accepts but velvalia must refuse before publication.
+# wrong twins that Rust accepts but valvalia must refuse before publication.
 #
 #   beyond       right accepted and every twin refused with its expected code
 #   gap          right accepted but some twin publishes: not yet beyond Rust here
@@ -26,7 +26,7 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
-compiler=${VELVALIA_COMPILER:-"$repo/target/velvalia"}
+compiler=${VALVALIA_COMPILER:-"$repo/target/valvalia"}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler" ;; esac
 [[ -x $compiler ]] || { printf 'beyond-census: no compiler at %s\n' "$compiler" >&2; exit 2; }
 library="$repo/library"

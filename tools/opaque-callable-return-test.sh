@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/opaque-callable-return.XXXXXX")
@@ -28,7 +28,7 @@ publish() {
         cat "$fixture/$1.log" >&2
         return 1
     }
-    snapshot=$(awk '$1 == "VELVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
+    snapshot=$(awk '$1 == "VALVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
     [[ ${#snapshot} == 64 ]]
 }
 query() {
@@ -79,7 +79,7 @@ if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/refu
 fi
 grep -E 'main.vva:[0-9]+:[0-9]+: E_UNSUPPORTED hidden callable returns a view outside its advertised argument origins' "$fixture/refusal"
 cmp "$fixture/accepted.vva" "$fixture/source/main.vva"
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 for engine in native interpreter; do
     [[ $("$compiler" run "${common[@]}" --engine "$engine") == 42 ]]
 done

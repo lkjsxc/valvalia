@@ -24,7 +24,7 @@ die "expected one World type\n" unless @world == 1;
 my $world = $world[0];
 my ($mutref) = grep { $lines[$types[$_]] eq "type \"&mut t$world\" ref mut $world" } 0 .. $count - 1;
 die "no &mut World type\n" unless defined $mutref;
-my ($start) = grep { index($lines[$_], 'fn "$std::io::__velvalia_open_executable" ') == 0 } 0 .. $#lines;
+my ($start) = grep { index($lines[$_], 'fn "$std::io::__valvalia_open_executable" ') == 0 } 0 .. $#lines;
 die "no open_executable wrapper\n" unless defined $start;
 my ($end) = grep { $lines[$_] eq 'endfn' } $start .. $#lines;
 die "unterminated wrapper\n" unless defined $end;
@@ -60,7 +60,7 @@ if ($kind eq 'effect') {
     } else {
         die "unknown mutant kind: $kind\n";
     }
-    $body[0] =~ s/fn "\$std::io::__velvalia_open_executable"/fn "\$probe_open_executable"/;
+    $body[0] =~ s/fn "\$std::io::__valvalia_open_executable"/fn "\$probe_open_executable"/;
     splice @lines, $types[-1] + 1, 0, @added;
     pop @lines while @lines && $lines[-1] eq '';
     push @lines, @body, '';

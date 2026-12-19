@@ -1,7 +1,7 @@
 # Effects and suspension experiment (D5)
 
 This directory contains executable design evidence for the single checked-IR
-boundary. The implementation is ordinary velvalia source: a 24-code-line
+boundary. The implementation is ordinary valvalia source: a 24-code-line
 `Suspended<S>` library, explicit continuation states, and a restricted borrowed
 batch representation. The compiler, checked IR, runtime and stored seed are
 unchanged.
@@ -19,7 +19,7 @@ From the repository root:
 bash experiments/effects-d5/qualify.sh
 
 # Just the experiment using an already built compiler:
-bash tools/effects-d5-test.sh target/velvalia target/effects-d5/replay
+bash tools/effects-d5-test.sh target/valvalia target/effects-d5/replay
 
 # Independently test the history oracle:
 bash experiments/effects-d5/oracle-test.sh

@@ -2,14 +2,14 @@
 # The llama example: four checked units against outputs of upstream llama2.c.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library=$PWD/library
 umask 077
 mkdir -p target
 work=$(mktemp -d "$PWD/target/llama.XXXXXX")
 cleanup() {
     local status=$?
-    if ((status)) || [[ ${VELVALIA_LLAMA_KEEP:-0} == 1 ]]; then
+    if ((status)) || [[ ${VALVALIA_LLAMA_KEEP:-0} == 1 ]]; then
         printf 'llama fixture: %s\n' "$work" >&2
         if ((status)); then
             for log in "$work"/*.err; do
@@ -50,7 +50,7 @@ build() {
     "$compiler" build-units units.vva "${common[@]}" "${store[@]}" "${grants[@]}" \
         -o "$work/$phase" --stats > "$work/$phase.stats" 2> "$work/$phase.err" \
         || fail "$phase unit build"
-    grep -Fx "VELVALIA_UNITS $counts total=4" "$work/$phase.stats" || fail "$phase reuse counts"
+    grep -Fx "VALVALIA_UNITS $counts total=4" "$work/$phase.stats" || fail "$phase reuse counts"
     for case in 1 2 3; do generate "$work/$phase" "$case"; done
 }
 

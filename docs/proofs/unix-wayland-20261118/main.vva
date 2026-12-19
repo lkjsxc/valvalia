@@ -16,7 +16,7 @@ pub fn main(socket: File, mut root: Directory, ready: Readiness, clock: Clock, m
     frame.write_all(&pixels).unwrap();
     frame.write_all(&wayland::cursor_bytes()).unwrap();
     assert_eq!(frame.seek(0i64, 2u8).unwrap(), wayland::frame_file_size(320usize, 240usize));
-    let mut client = wayland::Wayland::open(socket, frame, ready, clock, 320i32, 240i32, "velvalia owned Unix File proof").unwrap();
+    let mut client = wayland::Wayland::open(socket, frame, ready, clock, 320i32, 240i32, "valvalia owned Unix File proof").unwrap();
     client.present(0u32).unwrap();
     let mut marker = root.create("ready").unwrap();
     marker.write_all(b"committed").unwrap();

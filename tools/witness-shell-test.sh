@@ -8,7 +8,7 @@
 # built against the stored seed library still follows links in Directory.open.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library=$PWD/library
 mkdir -p target
 work=$(mktemp -d "$PWD/target/witness-shell.XXXXXX")

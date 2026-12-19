@@ -15,8 +15,8 @@ jobs:
       CARGO_BUILD_JOBS: '1'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
       # Public ubuntu-latest runners have four vCPUs and the witness job runs alone.
-      VELVALIA_WITNESS_JOBS: '4'
-      VELVALIA_MACRO_IMPORT_JOBS: '2'
+      VALVALIA_WITNESS_JOBS: '4'
+      VALVALIA_MACRO_IMPORT_JOBS: '2'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -25,4 +25,4 @@ jobs:
       - name: Record compiler identities
         run: |
           printf '%s\n' "$GITHUB_SHA"
-          sha256sum target/velvalia seed/velvalia.gz
+          sha256sum target/valvalia seed/valvalia.gz

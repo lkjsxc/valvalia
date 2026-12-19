@@ -119,7 +119,7 @@ fn census(root: &mut Directory) -> Result<String, String> {
             }
         }
     }
-    let mut out = format!("velvalia-scale-shape 1\nsource_lines {source_lines}\nsource_bytes {source_bytes}\nsource_files {source_files}\n");
+    let mut out = format!("valvalia-scale-shape 1\nsource_lines {source_lines}\nsource_bytes {source_bytes}\nsource_files {source_files}\n");
     let mut modules: BTreeMap<String, usize> = BTreeMap::new();
     let mut function_count = 0usize;
     let mut call_count = 0usize;
@@ -171,7 +171,7 @@ fn number(text: &str) -> Result<usize, String> { text.parse::<usize>().map_err(|
 fn profile(text: &str) -> Result<Profile, String> {
     let mut result = Profile { functions: Vec::new(), types: Vec::new(), modules: Vec::new() };
     let mut records = text.split('\n');
-    if records.next() != Some("velvalia-scale-shape 1") { return Err("unknown shape format".to_string()); }
+    if records.next() != Some("valvalia-scale-shape 1") { return Err("unknown shape format".to_string()); }
     for record in records {
         let mut parts: Vec<String> = Vec::new();
         for part in record.split(' ') { parts.push(part.to_string()); }

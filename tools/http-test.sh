@@ -1,8 +1,8 @@
 #!/bin/sh
-# Duration and watchdogs are test policy. The clients are native velvalia.
+# Duration and watchdogs are test policy. The clients are native valvalia.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 seconds=3600
 engine=native
 pipeline=32
@@ -33,16 +33,16 @@ case "$verification" in full|framing) ;; *) echo "verification must be full or f
 # Reuse closed compiler inputs and pure case results only. Listener/file traffic
 # below still executes against fresh state on every invocation.
 compile_request() {
-    if [ -n "${VELVALIA_STORE_KEY:-}" ]; then
-        "$compiler" "$@" --store "${VELVALIA_STORE:-target/store}" --store-key "$VELVALIA_STORE_KEY"
+    if [ -n "${VALVALIA_STORE_KEY:-}" ]; then
+        "$compiler" "$@" --store "${VALVALIA_STORE:-target/store}" --store-key "$VALVALIA_STORE_KEY"
     else
         "$compiler" "$@"
     fi
 }
 # Background jobs must replace their shell so $! owns the real compiler/broker.
 exec_request() {
-    if [ -n "${VELVALIA_STORE_KEY:-}" ]; then
-        exec "$compiler" "$@" --store "${VELVALIA_STORE:-target/store}" --store-key "$VELVALIA_STORE_KEY"
+    if [ -n "${VALVALIA_STORE_KEY:-}" ]; then
+        exec "$compiler" "$@" --store "${VALVALIA_STORE:-target/store}" --store-key "$VALVALIA_STORE_KEY"
     else
         exec "$compiler" "$@"
     fi
@@ -77,7 +77,7 @@ trap 'exit 143' HUP TERM
 
 mkdir "$http_work/docs"
 cp docs/*.md "$http_work/docs/"
-printf 'velvalia\n' > "$http_work/docs/small.txt"
+printf 'valvalia\n' > "$http_work/docs/small.txt"
 : > "$http_work/docs/empty.bin"
 awk 'BEGIN { for (i=0; i<8192; i++) printf "%c", 33+i%94 }' > "$http_work/docs/chunk.bin"
 cp "$http_work/docs/chunk.bin" "$http_work/docs/chunk-tail.bin"

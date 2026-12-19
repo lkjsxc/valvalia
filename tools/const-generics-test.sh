@@ -2,7 +2,7 @@
 # Const source identities survive queries, checked edits and cached specialization.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/const-generics.XXXXXX")
@@ -30,7 +30,7 @@ SOURCE
 common=(main.vva --source-dir "$fixture/source" --no-library --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index --stats -o "$fixture/program" > "$fixture/$1.log" 2>&1
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
     [[ ${#snapshot} == 64 ]]
 }
 query() {
@@ -87,7 +87,7 @@ publish changed
 [[ $(stat changed front_reused) == 0 ]]
 meaning changed COUNT
 execute 42
-test ! -e "$fixture/source/.velvalia-edit.pending"
+test ! -e "$fixture/source/.valvalia-edit.pending"
 printf 'ok const generics: symbolic source types, exact references, checked rename, rollback, layout edits, warm cache and both engines\n'
 
 cp tests/conformance/pass/module_constant_array_length_import.vva "$fixture/source/main.vva"

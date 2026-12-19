@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 trial_root=$PWD
 revision=26bf2c3c021dd79810a81fa1d9054d59f3768b06
 expected_output_sha=8ca3225bebb5738376479d7556cd6d88b666805391fd2477331523ee6c666132
-seed_archive=seed/velvalia.gz
+seed_archive=seed/valvalia.gz
 expected_compiler_sha=4c4537ea7ccb31213f376d1402f619883eea6f8877fdb8b752b31df364099e09
 emitter_revision=ec3e2ce8
 results=target/compiler-profile-inline64.tsv
@@ -85,8 +85,8 @@ compiler_sha=$(sha256sum "$run/emitter" | cut -d ' ' -f 1)
 [[ $compiler_sha == "$expected_compiler_sha" ]] || { echo 'E_INLINE_PRODUCER copied emitter digest differs' >&2; exit 1; }
 compiler="$run/emitter"
 mkdir -p "$run/source/target"
-git archive "$revision" src library seed/velvalia.gz | tar -x -C "$run/source"
-gzip -dc "$run/source/seed/velvalia.gz" > "$run/expected"
+git archive "$revision" src library seed/valvalia.gz | tar -x -C "$run/source"
+gzip -dc "$run/source/seed/valvalia.gz" > "$run/expected"
 [[ $(sha256sum "$run/expected" | cut -d ' ' -f 1) == "$expected_output_sha" && $(stat -c %s "$run/expected") == 16228028 ]] || { echo 'E_INLINE_EXPECTED frozen seed identity differs' >&2; exit 1; }
 {
     printf 'revision=%s\nsource_tree=%s\nlibrary_tree=%s\n' "$revision" "$(git rev-parse "$revision:src")" "$(git rev-parse "$revision:library")"

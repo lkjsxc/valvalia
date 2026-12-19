@@ -7,7 +7,7 @@
 # A future identity-aware refusal must update this expected current behavior.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 if (($# > 1)); then exit 2; fi
 work=$(mktemp -d target/programs-image-key-overlap.XXXXXX)
 before=$(cut -d' ' -f1 /proc/loadavg)

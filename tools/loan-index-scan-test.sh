@@ -125,7 +125,7 @@ print $text;
 ' "$work/$kernel" >"$work/kernel.instrumented"
 mv "$work/kernel.instrumented" "$work/$kernel"
 
-gzip -dc seed/velvalia.gz >"$work/seed"
+gzip -dc seed/valvalia.gz >"$work/seed"
 chmod 700 "$work/seed"
 compiler=$work/probe
 (cd "$work" && ./seed build src/main.vva --runtime-source library/runtime.vva \

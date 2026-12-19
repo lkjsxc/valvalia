@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-compiler_unit_binary=${VELVALIA_BINARY:-target/velvalia}
+compiler_unit_binary=${VALVALIA_BINARY:-target/valvalia}
 mkdir -p target
 "$compiler_unit_binary" build src/unit_check_main.vva --source-dir . --library-dir library --runtime-source library/runtime.vva -o target/unit-check --stats
 target/unit-check

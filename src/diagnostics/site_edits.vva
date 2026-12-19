@@ -24,7 +24,7 @@ fn exclusions(report: &mut SourceReport) {
             let name = qualified(&report.program.scopes[crate::resolve::module_scope(&report.program, node.scope)].path, &path.name);
             for region in &excluded {
                 if region.reason == name {
-                    problem.message = format!("{}; declaration {} at {}:{} is excluded by #[cfg(test)], including under velvalia test; help: make the helper unconditional and keep the test entry separate (docs/language.md, Source graph and names)",
+                    problem.message = format!("{}; declaration {} at {}:{} is excluded by #[cfg(test)], including under valvalia test; help: make the helper unconditional and keep the test entry separate (docs/language.md, Source graph and names)",
                         problem.message, path.name, region.path, region.span.line);
                 }
             }
@@ -81,7 +81,7 @@ fn advice(program: &a::Program, problem: &Diagnostic) -> Option<String> {
         for node in &program.exprs {
             if !primary(problem, node.span) { continue; }
             let Expr::Method { name, .. } = &node.kind else { continue; };
-            if matches!(name.as_str(), "__velvalia_arg_count" | "__velvalia_arg_len" | "__velvalia_arg_copy") {
+            if matches!(name.as_str(), "__valvalia_arg_count" | "__valvalia_arg_len" | "__valvalia_arg_copy") {
                 return Some(format!("{name} requires a mutable Arguments capability (or the entry's explicit full World authority); generic T does not prove this receiver; help: write arguments: &mut Arguments and pass the granted Arguments value (docs/language.md, World and capabilities)"));
             }
         }

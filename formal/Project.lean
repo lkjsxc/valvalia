@@ -11,7 +11,7 @@ private def ensure (b : Bool) (reason : String) : Except String Unit :=
 
 private def entryText (ir : String) : Except String String := do
   let lines := ir.splitOn "\n"
-  ensure (lines.head? == some "velvalia-ir 1") "expected canonical IR version 1"
+  ensure (lines.head? == some "valvalia-ir 1") "expected canonical IR version 1"
   let prefixTypes := ["type \"()\" unit", "type \"bool\" bool", "type \"i32\" int 32 signed",
                       "type \"i64\" int 64 signed", "type \"usize\" int 64 unsigned",
                       "type \"u8\" int 8 unsigned", "type \"f64\" f64"]

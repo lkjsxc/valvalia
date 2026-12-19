@@ -116,7 +116,7 @@ pub(super) fn library_intrinsic(owner: &str, tail: &str) -> Option<Resolved> {
     let name = match tail {
         "vec::Vec" if std || alloc => "Vec",
         "boxed::Box" if std || alloc => "Box",
-        "fmt::__velvalia_invoke" if std => "std::fmt::__velvalia_invoke",
+        "fmt::__valvalia_invoke" if std => "std::fmt::__valvalia_invoke",
         "mem::replace" if std => "std::mem::replace",
         "mem::drop" if std => "std::mem::drop",
         "thread::scope" if std => "std::thread::scope",

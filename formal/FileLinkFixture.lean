@@ -11,14 +11,14 @@ first is the provider selected by the original measurement.
 namespace Vva.UnitEffects.FileLink.Fixture
 
 def provider : UnitKey := ⟨"provider",
-  "b17083e38820e78e3f4a30a12614f681be57867cbfef4d4e14527cd0260380f9"⟩
+  "72b203d38029a0b4347fed3506f6b8c76624935209d3e8977c2ad84550dc26ab"⟩
 def app : UnitKey := ⟨"app",
-  "e24b262cea78912a92df2e55b4e0c21dd1055de6ca16c568871889d06c4114f5"⟩
+  "2c2be1c5db8aee48912aa0526c4ce42142da32b96ecbac0e109c172620faa7c7"⟩
 
 def types := ["type \"()\" unit", "type \"bool\" bool", "type \"i32\" int 32 signed",
   "type \"i64\" int 64 signed", "type \"usize\" int 64 unsigned", "type \"u8\" int 8 unsigned",
   "type \"f64\" f64", "type \"File\" file"]
-def preludeRows := ["velvalia-ir 1", "source \"direct.vva\""] ++ types
+def preludeRows := ["valvalia-ir 1", "source \"direct.vva\""] ++ types
 def typeMap := (List.range types.length).map fun i => (i, i)
 def fileRow := Resource.labels .file
 -- The complete type tables and both maps below are identities on these

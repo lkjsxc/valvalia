@@ -2,7 +2,7 @@
 # Streaming manifest contracts and the actual unit-command integration.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-plan_compiler=$(realpath "${VELVALIA_BINARY:-target/velvalia}")
+plan_compiler=$(realpath "${VALVALIA_BINARY:-target/valvalia}")
 mkdir -p target
 plan_fixture=$(mktemp -d target/unit-plan.XXXXXX)
 plan_key_root=$(mktemp -d "$(pwd -P)/target/unit-plan-key.XXXXXX")
@@ -105,10 +105,10 @@ if "$plan_compiler" check-units private.vva --source-dir "$plan_root" \
     echo 'private key was accepted as a manifest' >&2; exit 1
 fi
 grep -Fq -- 'E_CHILD_IMAGE source or include attempted to read the private admission key' "$plan_root/key.err"
-if compgen -G "$plan_root/store/.velvalia-unit-*.scratch" > /dev/null; then
+if compgen -G "$plan_root/store/.valvalia-unit-*.scratch" > /dev/null; then
     echo 'manifest command left a named scratch file' >&2; exit 1
 fi
-if compgen -G "$plan_root/.velvalia-unit-*.tmp" > /dev/null; then
+if compgen -G "$plan_root/.valvalia-unit-*.tmp" > /dev/null; then
     echo 'manifest refusal left an unpublished output' >&2; exit 1
 fi
 printf 'ok streaming manifest commands: literal grammar, warm reuse, early cycle refusal, key exclusion and atomic publication\n'

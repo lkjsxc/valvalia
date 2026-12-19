@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: trap R0002 18
 type "()" unit
 type bool bool

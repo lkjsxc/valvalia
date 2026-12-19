@@ -1462,7 +1462,7 @@ impl Compiler<'_> {
     // Custom dereferencing is a call to an ordinary source contract. The
     // resulting shared reference retains the callee's checked return origins.
     fn deref_instance(&mut self, receiver: usize, span: a::Span) -> Result<usize> {
-        let source = self.names.library_function("ops", "__velvalia_deref", span)?;
+        let source = self.names.library_function("ops", "__valvalia_deref", span)?;
         let parameters: Vec<String> = self.source.functions[source].generics.iter()
             .filter(|parameter| !parameter.lifetime).map(|parameter| parameter.name.clone()).collect();
         if parameters.len() != 1usize {
@@ -1491,7 +1491,7 @@ impl Compiler<'_> {
             return Err(err(span, "E_TRAIT", &format!("{} has no applicable std::ops::Index<{}> implementation",
                 self.display_type(receiver), self.display_type(index))));
         }
-        let source = self.names.library_function("ops", "__velvalia_index", span)?;
+        let source = self.names.library_function("ops", "__valvalia_index", span)?;
         let parameters: Vec<String> = self.source.functions[source].generics.iter()
             .filter(|parameter| !parameter.lifetime).map(|parameter| parameter.name.clone()).collect();
         if parameters.len() != 2usize {
@@ -3226,7 +3226,7 @@ impl Builder<'_, '_> {
                             };
                             let result = self.source_library_call(
                                 "string",
-                                "__velvalia_as_str",
+                                "__valvalia_as_str",
                                 BTreeMap::new(),
                                 vec![argument],
                                 span,
@@ -4501,7 +4501,7 @@ impl Builder<'_, '_> {
             );
             return Ok((dst, inner));
         }
-        if path.declaration.is_none() && path.name == "std::fmt::__velvalia_invoke" {
+        if path.declaration.is_none() && path.name == "std::fmt::__valvalia_invoke" {
             return self.invoke_format_arguments(args, span);
         }
         if path.declaration.is_none() && (path.name == "drop" || path.name == "std::mem::drop") {
@@ -5174,7 +5174,7 @@ impl Builder<'_, '_> {
             }
             let source = self.compiler.names.library_function(
                 "char",
-                &format!("__velvalia_{name}"),
+                &format!("__valvalia_{name}"),
                 span,
             )?;
             let function = self.compiler.instantiate(source, BTreeMap::new())?;

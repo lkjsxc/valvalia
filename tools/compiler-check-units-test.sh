@@ -2,7 +2,7 @@
 # Real checker partition: exact unit reuse, live relink, admission and effect closure.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library=$PWD/library
 umask 077
 mkdir -p target
@@ -11,10 +11,10 @@ cleanup() {
     status=$?
     if ((status)); then
         for f in "$work"/*.log; do
-            [[ ! -f $f ]] || { echo "=== $f" >&2; grep -E '^E_|E_[A-Z]+ |^VELVALIA_UNITS|^VELVALIA_UNIT_DETAIL|^wall=' "$f" | tail -30 >&2 || :; }
+            [[ ! -f $f ]] || { echo "=== $f" >&2; grep -E '^E_|E_[A-Z]+ |^VALVALIA_UNITS|^VALVALIA_UNIT_DETAIL|^wall=' "$f" | tail -30 >&2 || :; }
         done
     fi
-    if ((status)) || [[ ${VELVALIA_COMPILER_CHECK_KEEP:-0} == 1 ]]; then
+    if ((status)) || [[ ${VALVALIA_COMPILER_CHECK_KEEP:-0} == 1 ]]; then
         echo "retained_fixture=$work"
     else rm -rf "$work"; fi
     exit "$status"
@@ -53,7 +53,7 @@ whole() {
     sha256sum "$work/$phase.image" > "$work/$phase.sha256"
     wc -c < "$work/$phase.image" > "$work/$phase.bytes"
 }
-counts() { grep -Fq "VELVALIA_UNITS checked=$2 reused=$3 emitted=$4 total=3" "$work/$1.log" || fail "$1 unit counts"; }
+counts() { grep -Fq "VALVALIA_UNITS checked=$2 reused=$3 emitted=$4 total=3" "$work/$1.log" || fail "$1 unit counts"; }
 # D/F: fresh and repeated source, then a same-width private diagnostic change.
 build cold; counts cold 3 0 3
 whole whole-cold
@@ -88,11 +88,11 @@ if measure whole-interface "$compiler" build whole.vva "${common[@]}" --store "$
 fi
 cp "$work/kernel.original" "$kernel"
 # F: receipts are diagnostic observations, not proof authority.
-detail() { grep -F "VELVALIA_UNIT_DETAIL name=$2 " "$work/$1.log"; }
+detail() { grep -F "VALVALIA_UNIT_DETAIL name=$2 " "$work/$1.log"; }
 field() { detail "$1" "$2" | tr ' ' '\n' | sed -n "s/^$3=//p"; }
 for phase in cold noop body; do
-    grep -F 'VELVALIA_UNIT_AUTHORITY unit=compiler_check function=compiler_check::check::kernel::check_all declared="" host=""' "$work/$phase.log"
-    grep -F 'VELVALIA_UNIT_AUTHORITY unit=compiler_check function=compiler_check::check::kernel::proved_result_bounds declared="" host=""' "$work/$phase.log"
+    grep -F 'VALVALIA_UNIT_AUTHORITY unit=compiler_check function=compiler_check::check::kernel::check_all declared="" host=""' "$work/$phase.log"
+    grep -F 'VALVALIA_UNIT_AUTHORITY unit=compiler_check function=compiler_check::check::kernel::proved_result_bounds declared="" host=""' "$work/$phase.log"
 done
 for unit in compiler_ir compiler_check compiler_check_probe; do
     test "$(field cold "$unit" checked_bodies)" -gt 0

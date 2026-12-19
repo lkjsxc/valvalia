@@ -1,4 +1,4 @@
-// Emits a velvalia program that checks float text against this Rust build.
+// Emits a valvalia program that checks float text against this Rust build.
 // Usage: truth SEED INPUTS; the program prints each mismatch, then "done".
 use std::io::Read;
 fn lit(s: &str) -> String { format!("{:?}", s) }

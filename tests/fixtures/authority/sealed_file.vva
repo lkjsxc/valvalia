@@ -2,7 +2,7 @@
 pub fn main(mut world: World) {
     let mut file = world.temporary_file().unwrap();
     file.write_all(b"immutable").unwrap();
-    let mut alias = file.__velvalia_duplicate().unwrap();
+    let mut alias = file.__valvalia_duplicate().unwrap();
     file.seal().unwrap();
     assert!(alias.write_all(b"changed").is_err());
     assert!(alias.truncate(1usize).is_err());

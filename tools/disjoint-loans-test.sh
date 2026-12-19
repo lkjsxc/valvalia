@@ -7,10 +7,10 @@ cd "$(dirname "$0")/.."
 compiler=$(realpath "$1")
 [[ -x $compiler ]] || exit 2
 mkdir -p target
-out=${VELVALIA_DISJOINT_OUT:-$(mktemp -d "$PWD/target/disjoint-loans.XXXXXX")}
+out=${VALVALIA_DISJOINT_OUT:-$(mktemp -d "$PWD/target/disjoint-loans.XXXXXX")}
 mkdir -p "$out"
 out=$(realpath "$out")
-limit=${VELVALIA_DISJOINT_TIMEOUT:-120}
+limit=${VALVALIA_DISJOINT_TIMEOUT:-120}
 printf 'case\tphase\tstatus\tverdict\n' > "$out/results.tsv"
 sha256sum "$compiler" > "$out/compiler.sha256"
 failed=0
@@ -131,7 +131,7 @@ fi
 sh tools/check-independence.sh
 if ((failed)); then printf '%s failures; logs: %s\n' "$failed" "$out" >&2; exit 1; fi
 # Exercise ordinary round-trip admission, optimizer rechecking and residual trap witnesses.
-"$compiler" test tests/conformance/disjoint_loans --no-store --jobs "${VELVALIA_GATE_JOBS:-4}" --inline-limit 64 > "$out/conformance.log" 2>&1 || {
+"$compiler" test tests/conformance/disjoint_loans --no-store --jobs "${VALVALIA_GATE_JOBS:-4}" --inline-limit 64 > "$out/conformance.log" 2>&1 || {
     cat "$out/conformance.log" >&2; exit 1;
 }
 printf 'ok disjoint loans: %s phase checks; logs: %s\n' "$(($(wc -l < "$out/results.tsv")-1))" "$out"

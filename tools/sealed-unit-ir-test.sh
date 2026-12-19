@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-compiler=${VELVALIA_BINARY:-target/velvalia}
+compiler=${VALVALIA_BINARY:-target/valvalia}
 mkdir -p target
 work=$(mktemp -d "$PWD/target/sealed-unit-ir.XXXXXX")
 trap 'rm -rf "$work"' EXIT

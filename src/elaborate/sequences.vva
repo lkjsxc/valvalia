@@ -56,7 +56,7 @@ impl Builder<'_, '_> {
             .compiler
             .intern(String::new(), ir::TypeKind::Vec { inner: element });
         self.sequence_call(
-            "__velvalia_vec_repeat",
+            "__valvalia_vec_repeat",
             element,
             vec![value, count],
             vector,
@@ -80,7 +80,7 @@ impl Builder<'_, '_> {
             ));
         }
         let compared = self.sequence_call(
-            "__velvalia_vec_equal",
+            "__valvalia_vec_equal",
             element,
             vec![left, right],
             ir::BOOL,
@@ -137,12 +137,12 @@ impl Compiler<'_> {
         );
         let slice_reference = self.reference(slice, false);
         let (parameters, result) = match name {
-            "__velvalia_vec_clone" => (vec![reference], vector),
-            "__velvalia_vec_equal" => (vec![reference, reference], ir::BOOL),
-            "__velvalia_vec_order" => (vec![reference, reference], ir::I32),
-            "__velvalia_slice_equal" => (vec![slice_reference, slice_reference], ir::BOOL),
-            "__velvalia_slice_order" => (vec![slice_reference, slice_reference], ir::I32),
-            "__velvalia_vec_repeat" => (vec![element, ir::U64], vector),
+            "__valvalia_vec_clone" => (vec![reference], vector),
+            "__valvalia_vec_equal" => (vec![reference, reference], ir::BOOL),
+            "__valvalia_vec_order" => (vec![reference, reference], ir::I32),
+            "__valvalia_slice_equal" => (vec![slice_reference, slice_reference], ir::BOOL),
+            "__valvalia_slice_order" => (vec![slice_reference, slice_reference], ir::I32),
+            "__valvalia_vec_repeat" => (vec![element, ir::U64], vector),
             _ => {
                 return Err(err(
                     span,

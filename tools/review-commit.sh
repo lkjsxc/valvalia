@@ -12,14 +12,14 @@ if [[ ${1:-} == --note ]]; then
     fi
     format=note
     candidate=${2:-HEAD}
-    compiler=${3:-target/velvalia}
+    compiler=${3:-target/valvalia}
     limit=${4:-27}
 else
     if (( $# < 1 || $# > 3 )); then
         echo "usage: tools/review-commit.sh PARENT [COMPILER [ROW_LIMIT]]" >&2
         exit 2
     fi
-    compiler=${2:-target/velvalia}
+    compiler=${2:-target/valvalia}
     limit=${3:-27}
 fi
 parent=$(git rev-parse --verify --end-of-options "$1^{commit}")

@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: check
 type "()" unit
 type "bool" bool
@@ -26,14 +26,14 @@ type "&t21" ref shared 21
 type "$rigid:T:23" struct move
 type "Vec<t23>" vec 23
 type "&t24" ref shared 24
-fn "__velvalia_vec_clone<T=t14;>" 1 15
+fn "__valvalia_vec_clone<T=t14;>" 1 15
 local "_value" 16 let
 local "$" 15 let
 @2:59 intrinsic 1 "vec_new"
 @2:1 drop 0
 @2:1 return 1
 endfn
-fn "__velvalia_vec_equal<T=t17;>" 2 1
+fn "__valvalia_vec_equal<T=t17;>" 2 1
 local "_left" 19 let
 local "_right" 19 let
 local "$" 1 let
@@ -42,14 +42,14 @@ local "$" 1 let
 @3:1 drop 0
 @3:1 return 2
 endfn
-fn "std::__velvalia_vec_clone<T=t20;>" 1 21
+fn "std::__valvalia_vec_clone<T=t20;>" 1 21
 local "_value" 22 let
 local "$" 21 let
 @5:67 intrinsic 1 "vec_new"
 @5:9 drop 0
 @5:9 return 1
 endfn
-fn "std::__velvalia_vec_equal<T=t23;>" 2 1
+fn "std::__valvalia_vec_equal<T=t23;>" 2 1
 local "_left" 25 let
 local "_right" 25 let
 local "$" 1 let

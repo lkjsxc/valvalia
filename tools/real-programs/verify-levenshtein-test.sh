@@ -3,13 +3,13 @@
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/../.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler" ;; esac
-export VELVALIA_COMPILER="$compiler"
-unset VELVALIA_VERIFY_LEVENSHTEIN_BINARY
+export VALVALIA_COMPILER="$compiler"
+unset VALVALIA_VERIFY_LEVENSHTEIN_BINARY
 specimen="$PWD/examples/real_programs/levenshtein"
 wrapper="$PWD/tools/real-programs/verify-levenshtein.sh"
-work=$(mktemp -d "${TMPDIR:-/tmp}/velvalia-verify-levenshtein-test.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/valvalia-verify-levenshtein-test.XXXXXX")
 work=$(cd "$work" && pwd)
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
@@ -64,10 +64,10 @@ check_report() {
 # with the cached executable and a deliberately unavailable compiler.
 check_report "$specimen"
 "$compiler" build tools/real-programs/verify-levenshtein.vva --library-dir library --no-store \
-    --grant arguments --grant source=env:VELVALIA_VERIFY_LEVENSHTEIN_SOURCE \
+    --grant arguments --grant source=env:VALVALIA_VERIFY_LEVENSHTEIN_SOURCE \
     --grant output --grant errors --grant status -o "$work/verify"
-export VELVALIA_VERIFY_LEVENSHTEIN_BINARY="$work/verify"
-export VELVALIA_COMPILER="$work/absent-compiler"
+export VALVALIA_VERIFY_LEVENSHTEIN_BINARY="$work/verify"
+export VALVALIA_COMPILER="$work/absent-compiler"
 check_report "$specimen"
 ln -s "$specimen" "$work/root-link"
 check_report "$work/root-link"

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source tools/fixture-bytes.sh
-unit_compiler=$(realpath "${VELVALIA_BINARY:-target/velvalia}")
+unit_compiler=$(realpath "${VALVALIA_BINARY:-target/valvalia}")
 unit_fixture=$(mktemp -d target/unit-source.XXXXXX)
 # Keep the key outside the source grant but on its filesystem for the hard-link attack.
 unit_key_root=$(mktemp -d "$(pwd -P)/target/unit-key.XXXXXX")
@@ -78,14 +78,14 @@ pub fn main(mut out: Stdout) {
 }
 SOURCE
 unit_no_scratch() {
-    if compgen -G "$unit_root/store/.velvalia-unit-*.scratch" > /dev/null; then
+    if compgen -G "$unit_root/store/.valvalia-unit-*.scratch" > /dev/null; then
         printf '%s unit build left a named scratch spool\n' "$1" >&2
         exit 1
     fi
 }
 unit_object_key() {
     awk -v name="name=$2" '
-      $1 == "VELVALIA_UNIT_DETAIL" && $2 == name {
+      $1 == "VALVALIA_UNIT_DETAIL" && $2 == name {
         for (i=3; i<=NF; ++i) if (index($i,"object_key=")==1) {
           print substr($i,length("object_key=")+1); found++
         }
@@ -129,7 +129,7 @@ sed -i 's/assert_eq!(original, "unit include");/assert!(original.contains("value
 "$unit_compiler" build-units "${unit_options[@]}" --grant out -o "$unit_root/include" > "$unit_root/include.out" 2> "$unit_root/include.err"
 [[ $("$unit_root/include") == 45 ]]
 # Corrupt every retained interface, including the currently selected versions.
-unit_interfaces=("$unit_root/store"/velvalia-unit-interface-7-*)
+unit_interfaces=("$unit_root/store"/valvalia-unit-interface-7-*)
 [[ -f ${unit_interfaces[0]} ]] || { echo 'no retained interfaces to corrupt' >&2; exit 1; }
 for unit_interface in "${unit_interfaces[@]}"; do
     fixture_flip_last_byte "$unit_interface"
@@ -144,7 +144,7 @@ if "$unit_compiler" build-units "${unit_options[@]}" --grant out -o "$unit_root/
 fi
 [[ $("$unit_root/edited") == 45 ]]
 unit_no_scratch refused
-if compgen -G "$unit_root/.velvalia-unit-*.tmp" > /dev/null; then
+if compgen -G "$unit_root/.valvalia-unit-*.tmp" > /dev/null; then
     echo 'refused unit build left an unpublished image' >&2; exit 1
 fi
 mv "$unit_root/base.saved" "$unit_root/base.vva"

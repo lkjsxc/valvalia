@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_IR
 # Neither the guard nor its cell is released before return.
 type "()" unit

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Focused HTTP journal framing, durability, corruption and single-writer cases.
 set -eu
-compiler=target/velvalia
+compiler=target/valvalia
 engine=native
 while [ "$#" -gt 0 ]; do
     case "$1" in

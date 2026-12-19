@@ -31,9 +31,9 @@ cp "$runtime" "$tmp/baseline.vva"
 sed 's/if bytes <= old_size {/if bytes <= old_size * 2 {/' "$runtime" > "$tmp/p7.vva"
 # When the historical file is available, verify byte-for-byte identity and
 # use the actual historical input. Default replay is standalone.
-if [ -n "${VELVALIA_P7_RUNTIME:-}" ]; then
-    cmp "$tmp/p7.vva" "$VELVALIA_P7_RUNTIME"
-    cp "$VELVALIA_P7_RUNTIME" "$tmp/p7.vva"
+if [ -n "${VALVALIA_P7_RUNTIME:-}" ]; then
+    cmp "$tmp/p7.vva" "$VALVALIA_P7_RUNTIME"
+    cp "$VALVALIA_P7_RUNTIME" "$tmp/p7.vva"
     echo 'P7 historical mutant: exact source match'
 fi
 sed '/raw_memory_copy(replacement, pointer, old_size);/a\

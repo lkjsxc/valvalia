@@ -12,7 +12,7 @@ extern void weston_head_set_monitor_strings(struct weston_head *, const char *, 
 int wet_module_init(struct weston_compositor *compositor, int *argc, char *argv[]) {
     (void)argc;
     (void)argv;
-    const char *address = getenv("VELVALIA_PROOF_TCP_ADDRESS");
+    const char *address = getenv("VALVALIA_PROOF_TCP_ADDRESS");
     struct in_addr parsed;
     if (!address || inet_pton(AF_INET, address, &parsed) != 1) {
         fputs("anonymous frame proof: missing numeric IPv4 harness input\n", stderr);
@@ -21,7 +21,7 @@ int wet_module_init(struct weston_compositor *compositor, int *argc, char *argv[
     struct weston_head *head = NULL;
     unsigned count = 0;
     while ((head = weston_compositor_iterate_heads(compositor, head))) {
-        weston_head_set_monitor_strings(head, "velvalia proof harness", address, "anonymous-frame");
+        weston_head_set_monitor_strings(head, "valvalia proof harness", address, "anonymous-frame");
         ++count;
     }
     fprintf(stderr, "anonymous frame proof: runtime model=%s heads=%u\n", address, count);

@@ -17,7 +17,7 @@ use POSIX qw(WNOHANG);
 my $json=JSON::PP->new->canonical->utf8;
 my $text_json=JSON::PP->new->canonical;
 my $harness=abs_path("$FindBin::Bin/compiler-stranger.pl");
-my $fixture=tempdir('velvalia-stranger-adapter.XXXXXX',TMPDIR=>1,CLEANUP=>1);
+my $fixture=tempdir('valvalia-stranger-adapter.XXXXXX',TMPDIR=>1,CLEANUP=>1);
 sub bytes {open my $f,'<:raw',$_[0] or die $!;local $/;return <$f>;}
 sub write_bytes {open my $f,'>:raw',$_[0] or die $!;print $f $_[1];close $f or die $!;}
 sub put {write_bytes($_[0],$json->encode($_[1])."\n");}
@@ -66,7 +66,7 @@ write_bytes($fake,<<'FAKE');
 #!/bin/sh
 if [ "$1" = --help ]; then printf 'fake help\n'; exit 0; fi
 if [ "$1" = build ] && [ "$2" = src/main.vva ]; then
-    for arg do if [ "$arg" = --index ]; then printf 'VELVALIA_SNAPSHOT %064d\n' 0; exit 0; fi; done
+    for arg do if [ "$arg" = --index ]; then printf 'VALVALIA_SNAPSHOT %064d\n' 0; exit 0; fi; done
 fi
 exit 7
 FAKE

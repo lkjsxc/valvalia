@@ -2,7 +2,7 @@
 # Shared source semantics only. The package checker owns seal and reuse proofs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 rustc=$(command -v "${2:-rustc}")
 fixtures=$PWD/tests/fixtures/package-rule
 library=$PWD/library
@@ -48,7 +48,7 @@ stage() {
 }
 
 # Preserve the owner/client boundary. Rust's private fields enforce ordinary
-# module privacy. The additional velvalia seal has no Rust syntax.
+# module privacy. The additional valvalia seal has no Rust syntax.
 rust_build() {
     local flags=(--edition=2021 --error-format=short -Awarnings -C overflow-checks=yes -C "opt-level=$1")
     sed 's/^pub sealed struct /pub struct /' src/owner.vva > owner.rs
@@ -156,8 +156,8 @@ VVA
 admit maximum '42 -17 7' private
 sed -i 's/0i64 == 0i64/0i64 == 1i64/' src/owner.vva
 admit first '42 -42 7' private
-grep -Fq 'VELVALIA_UNIT_DETAIL name=app disposition=reused checked_bodies=0 ' first.log &&
-    grep -Fxq 'VELVALIA_UNITS checked=1 reused=1 emitted=1 total=2' first.log ||
+grep -Fq 'VALVALIA_UNIT_DETAIL name=app disposition=reused checked_bodies=0 ' first.log &&
+    grep -Fxq 'VALVALIA_UNITS checked=1 reused=1 emitted=1 total=2' first.log ||
     { cat first.log >&2; fail 'private edit did not reuse the consumer'; }
 admit cold '42 -42 7' fresh
 cmp first.elf cold.elf

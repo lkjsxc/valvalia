@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 mkdir -p target
 fixture=$(mktemp -d target/compiler-refactor-cli.XXXXXX)
@@ -14,7 +14,7 @@ common=(main.vva --source-dir "$fixture/project" --no-library --no-store --store
 apply() {
     printf '{"version":1,"operations":[%s]}\n' "$1" > "$fixture/request.json"
     "$compiler" edit "${common[@]}" --request "$fixture/request.json" > "$fixture/plan"
-    test ! -e "$fixture/project/.velvalia-edit.pending"
+    test ! -e "$fixture/project/.valvalia-edit.pending"
 }
 value() {
     test "$("$compiler" run "$fixture/project/main.vva" --no-library --no-store)" = "$1"
@@ -77,13 +77,13 @@ extract_item='pub fn probe() -> i64 { 20i64 + 22i64 }'
 printf '%s\n' "$extract_item" > "$fixture/project/main.vva"
 mkdir "$fixture/store"
 "$compiler" build main.vva --source-dir "$fixture/project" --no-library --store "$fixture/store" --store-key "$fixture/key" --index -o "$fixture/extract-program" > "$fixture/index" 2>&1
-snapshot=$(awk '$1 == "VELVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
+snapshot=$(awk '$1 == "VALVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
 test "${#snapshot}" -eq 64
 "$compiler" query main.vva --source-dir "$fixture/project" --no-library --store "$fixture/store" --store-key "$fixture/key" --snapshot "$snapshot" --kind meta --id probe > "$fixture/meta"
 "$compiler" build tools/structure-refactor-fixture.vva --library-dir library --no-store \
-    --grant input --grant source=env:VELVALIA_REFACTOR_FIXTURE_SOURCE --grant output --grant errors --grant status \
+    --grant input --grant source=env:VALVALIA_REFACTOR_FIXTURE_SOURCE --grant output --grant errors --grant status \
     -o "$fixture/extract-request"
-VELVALIA_REFACTOR_FIXTURE_SOURCE="$fixture/project" "$fixture/extract-request" < "$fixture/meta" > "$fixture/request.json"
+VALVALIA_REFACTOR_FIXTURE_SOURCE="$fixture/project" "$fixture/extract-request" < "$fixture/meta" > "$fixture/request.json"
 # Reconstruct the exact request from the authored item, independently of query metadata.
 extract_expression='20i64 + 22i64'
 extract_prefix=${extract_item%%"$extract_expression"*}
@@ -94,7 +94,7 @@ cmp "$fixture/expected-request.json" "$fixture/request.json"
 mkdir "$fixture/changed-source"
 printf '%s\n' "${extract_item/20i64/21i64}" > "$fixture/changed-source/main.vva"
 fixture_status=0
-VELVALIA_REFACTOR_FIXTURE_SOURCE="$fixture/changed-source" "$fixture/extract-request" < "$fixture/meta" \
+VALVALIA_REFACTOR_FIXTURE_SOURCE="$fixture/changed-source" "$fixture/extract-request" < "$fixture/meta" \
     > "$fixture/extract-refused.out" 2> "$fixture/extract-refused.err" || fixture_status=$?
 test "$fixture_status" -eq 1
 test ! -s "$fixture/extract-refused.out"
@@ -122,6 +122,6 @@ printf '%s\n' '{"version":1,"operations":[{"op":"change-signature","id":"discard
 if "$compiler" edit "${common[@]}" --request "$fixture/request.json" > "$fixture/plan" 2> "$fixture/error"; then exit 1; fi
 grep -q 'E_EDIT_TYPE_IDENTITY' "$fixture/error"
 cmp "$fixture/annotation-before" "$fixture/project/main.vva"
-test ! -e "$fixture/project/.velvalia-edit.pending"
+test ! -e "$fixture/project/.valvalia-edit.pending"
 
 printf 'ok structural refactor CLI: seven kinds, exact checked results, untouched bytes and checked refusal\n'

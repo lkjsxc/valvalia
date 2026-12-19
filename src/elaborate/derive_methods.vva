@@ -137,9 +137,9 @@ impl Compiler<'_> {
         }
         if let ir::TypeKind::Vec { inner } = self.types[receiver].kind {
             let helper = match method {
-                BuiltinMethod::Clone => Some("__velvalia_vec_clone"),
-                BuiltinMethod::Eq => Some("__velvalia_vec_equal"),
-                BuiltinMethod::Order => Some("__velvalia_vec_order"),
+                BuiltinMethod::Clone => Some("__valvalia_vec_clone"),
+                BuiltinMethod::Eq => Some("__valvalia_vec_equal"),
+                BuiltinMethod::Order => Some("__valvalia_vec_order"),
                 _ => None,
             };
             if let Some(helper) = helper {
@@ -148,8 +148,8 @@ impl Compiler<'_> {
         }
         if let ir::TypeKind::Slice { inner, .. } = self.types[receiver].kind {
             let helper = match method {
-                BuiltinMethod::Eq => Some("__velvalia_slice_equal"),
-                BuiltinMethod::Order => Some("__velvalia_slice_order"),
+                BuiltinMethod::Eq => Some("__valvalia_slice_equal"),
+                BuiltinMethod::Order => Some("__valvalia_slice_order"),
                 _ => None,
             };
             if let Some(helper) = helper {
@@ -158,8 +158,8 @@ impl Compiler<'_> {
         }
         if matches!(self.types[receiver].kind, ir::TypeKind::Str) {
             let helper = match method {
-                BuiltinMethod::Eq => Some(("__velvalia_eq", ir::BOOL)),
-                BuiltinMethod::Order => Some(("__velvalia_compare", ir::I32)),
+                BuiltinMethod::Eq => Some(("__valvalia_eq", ir::BOOL)),
+                BuiltinMethod::Order => Some(("__valvalia_compare", ir::I32)),
                 _ => None,
             };
             if let Some((name, result)) = helper {
@@ -826,7 +826,7 @@ impl Generated<'_, '_> {
                 });
                 let function =
                     self.compiler
-                        .sequence_instance("__velvalia_slice_order", inner, self.span)?;
+                        .sequence_instance("__valvalia_slice_order", inner, self.span)?;
                 let compared = self.call(function, vec![left, right]);
                 self.finish(compared);
             }

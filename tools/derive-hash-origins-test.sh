@@ -12,7 +12,7 @@ cleanup() {
     local status=$?
     trap - EXIT HUP INT TERM
     if ((status)); then [[ ! -f $work/error ]] || tail -n 40 "$work/error" >&2; fi
-    if [[ ${VELVALIA_DERIVE_HASH_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work"; else rm -rf -- "$work"; fi
+    if [[ ${VALVALIA_DERIVE_HASH_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work"; else rm -rf -- "$work"; fi
     exit "$status"
 }
 trap cleanup EXIT
@@ -25,7 +25,7 @@ project=$work/project
 common=(main.vva --source-dir "$project" --library-dir "$library" --store "$work/store" --store-key "$work/key")
 publish() {
     "$compiler" build "${common[@]}" --index -o "$work/image" > "$work/index" 2> "$work/error" || fail 'indexed build'
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$work/index")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$work/index")
     [[ ${#snapshot} == 64 ]] || fail 'snapshot missing'
 }
 query() { "$compiler" query "${common[@]}" --snapshot "$snapshot" --kind "$1" --id "$2" --depth 2 --limit 128 --bytes 65536; }
@@ -68,7 +68,7 @@ for target in Key 'Wrapper<T>' 'Choice<T>'; do
     if "$compiler" edit "${common[@]}" --request "$work/request" > "$work/plan" 2> "$work/error"; then fail "generated edit accepted/$target"; fi
     grep -Fq E_EDIT_GENERATED_SOURCE "$work/error" || fail "generated edit diagnostic/$target"
     cmp "$work/unchanged" "$project/main.vva" || fail 'generated refusal changed source'
-    [[ ! -e $project/.velvalia-edit.pending ]] || fail 'generated refusal pending file'
+    [[ ! -e $project/.valvalia-edit.pending ]] || fail 'generated refusal pending file'
 done
 cat > "$work/request" <<'REQUEST'
 {"version":1,"operations":[{"op":"rename","id":"derive_hash_value","name":"derive_hash_renamed"}]}
@@ -88,7 +88,7 @@ cat > "$work/request" <<'REQUEST'
 REQUEST
 if "$compiler" edit "${common[@]}" --request "$work/request" > "$work/plan" 2> "$work/error"; then fail 'invalid replacement accepted'; fi
 cmp "$work/unchanged" "$project/main.vva" || fail 'invalid replacement changed source'
-[[ ! -e $project/.velvalia-edit.pending ]] || fail 'invalid replacement pending file'
+[[ ! -e $project/.valvalia-edit.pending ]] || fail 'invalid replacement pending file'
 value 42
 sh tools/harness-closure.sh tests/fixtures/hash_origins.vva "$work/contracts" main.vva origins=semantic/origins
 "$compiler" build main.vva --source-dir "$work/contracts" --library-dir "$library" --no-store -o "$work/contracts-image" > "$work/output" 2> "$work/error" || fail 'origin contract build'

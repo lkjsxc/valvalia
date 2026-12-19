@@ -101,7 +101,7 @@ refusals=(foreign:3:1:E0116 foreign_macro:2:1:E0116 vec:3:1:E0116
 foreign="inherent implementations require the type's defining crate"
 primitive="inherent implementations on primitive types belong to their intrinsic owner"
 nonnominal="inherent implementation target must be a nominal type"
-velvalia_values=0 velvalia_refusals=0 rust_values=0 rust_refusals=0
+valvalia_values=0 valvalia_refusals=0 rust_values=0 rust_refusals=0
 for mode in off on; do
     for limit in 0 64; do
         common=(--source-dir "$work" --library-dir "$library" --no-store --debug-assertions "$mode"
@@ -112,7 +112,7 @@ for mode in off on; do
                 actual=$("$compiler" run "$name.vva" "${common[@]}" --engine "$engine" 2>"$work/error") \
                     || fail "$name/$mode/inline$limit/$engine refused"
                 [[ $actual == "$expected" && ! -s $work/error ]] || fail "$name/$mode/inline$limit/$engine value"
-                velvalia_values=$((velvalia_values + 1))
+                valvalia_values=$((valvalia_values + 1))
             done
             for entry in "${refusals[@]}"; do
                 IFS=: read -r name line column code <<< "$entry"
@@ -126,7 +126,7 @@ for mode in off on; do
                 [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode/inline$limit/$engine executed"
                 grep -Fxq "$work/$name.vva:$line:$column: E_TRAIT $message" "$work/error" \
                     || fail "$name/$mode/inline$limit/$engine did not refuse at the impl header"
-                velvalia_refusals=$((velvalia_refusals + 1))
+                valvalia_refusals=$((valvalia_refusals + 1))
             done
         done
     done
@@ -153,5 +153,5 @@ for mode in off on; do
         done
     done
 done
-printf 'ok inherent locality (%d velvalia values, %d header refusals, %d Rust values, %d Rust verdicts)\n' \
-    "$velvalia_values" "$velvalia_refusals" "$rust_values" "$rust_refusals"
+printf 'ok inherent locality (%d valvalia values, %d header refusals, %d Rust values, %d Rust verdicts)\n' \
+    "$valvalia_values" "$valvalia_refusals" "$rust_values" "$rust_refusals"

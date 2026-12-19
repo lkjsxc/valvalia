@@ -130,7 +130,7 @@ build_argv=(build src/main.vva --library-dir library --runtime-source library/ru
     --index --inline-limit 64 --stats -o "$fixture/output/image")
 phase=cold-index
 status=0
-measure cold-index 4294967296 900 env VELVALIA_STORE_IO=1 "$fixture/bin/producer" "${build_argv[@]}" || status=$?
+measure cold-index 4294967296 900 env VALVALIA_STORE_IO=1 "$fixture/bin/producer" "${build_argv[@]}" || status=$?
 if ((status != 0)); then
     perl "$validator" builds "$results" "$fixture" "$results/identities.json" > "$results/build-validation.stdout" 2> "$results/build-validation.stderr" || true
     exit "$status"
@@ -139,7 +139,7 @@ fi
 cp "$fixture/output/image" "$fixture/output/cold-index.image"
 phase=unchanged-index
 status=0
-measure unchanged-index 4294967296 900 env VELVALIA_STORE_IO=1 "$fixture/bin/producer" "${build_argv[@]}" || status=$?
+measure unchanged-index 4294967296 900 env VALVALIA_STORE_IO=1 "$fixture/bin/producer" "${build_argv[@]}" || status=$?
 if [[ -f "$fixture/output/image" && ! -L "$fixture/output/image" ]]; then
     cp "$fixture/output/image" "$fixture/output/unchanged-index.image"
 fi
@@ -161,7 +161,7 @@ while IFS=$'\t' read -r ordinal group kind identity depth limit bytes; do
     [[ $ordinal == "$count" ]] || exit 1
     tag=$(printf 'query-%02d' "$ordinal")
     # A refusal remains a row; no pin repair, rerun or substitute is permitted.
-    measure "$tag" 2147483648 30 env -u VELVALIA_STORE_IO "$fixture/bin/producer" \
+    measure "$tag" 2147483648 30 env -u VALVALIA_STORE_IO "$fixture/bin/producer" \
         "${query_argv[@]}" --kind "$kind" --id "$identity" --depth "$depth" --limit "$limit" --bytes "$bytes" || true
 done < "$results/requests.tsv"
 [[ $count == 50 ]] || exit 1

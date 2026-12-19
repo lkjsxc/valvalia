@@ -3,13 +3,13 @@ pub fn main(mut world: World) {
     let path = std::str::from_utf8(&arguments[0]).unwrap();
     assert_eq!(world.unix_listen("relative").unwrap_err(), 22i64);
     assert_eq!(world.unix_listen("/tmp/has\0nul").unwrap_err(), 22i64);
-    assert_eq!(world.__velvalia_unix_listen(b"/missing-terminator").unwrap_err(), 22i64);
-    assert_eq!(world.__velvalia_unix_listen(b"/tmp/has\0nul\0").unwrap_err(), 22i64);
+    assert_eq!(world.__valvalia_unix_listen(b"/missing-terminator").unwrap_err(), 22i64);
+    assert_eq!(world.__valvalia_unix_listen(b"/tmp/has\0nul\0").unwrap_err(), 22i64);
     let mut listener = world.unix_listen(path).unwrap();
     assert_eq!(listener.accept().unwrap_err(), 11i64);
     assert_eq!(listener.port().unwrap_err(), 22i64);
     let mut address = [255u8; 16];
-    assert_eq!(listener.__velvalia_address(&mut address), -22i64);
+    assert_eq!(listener.__valvalia_address(&mut address), -22i64);
     assert_eq!(address, [255u8; 16]);
     assert_eq!(world.unix_listen(path).unwrap_err(), 98i64);
     let mut ready = world.readiness().unwrap();

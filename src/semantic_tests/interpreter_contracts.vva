@@ -1188,43 +1188,43 @@ fn listener_intrinsics_reject_wrong_signatures_without_host_effects() {
 
     let cases: Vec<(String, ir::IntrinsicOp, ir::IntrinsicOp, bool)> = vec![
         (
-            "fn main(mut world: World) { let _directory = world.__velvalia_directory(b\".\\0\"); }".to_string(),
+            "fn main(mut world: World) { let _directory = world.__valvalia_directory(b\".\\0\"); }".to_string(),
             ir::IntrinsicOp::WorldDirectory,
             ir::IntrinsicOp::WorldListen,
             false,
         ),
         (
-            "fn main(mut world: World) { let _directory = world.__velvalia_directory(b\".\\0\"); }".to_string(),
+            "fn main(mut world: World) { let _directory = world.__valvalia_directory(b\".\\0\"); }".to_string(),
             ir::IntrinsicOp::WorldDirectory,
             ir::IntrinsicOp::WorldReadiness,
             true,
         ),
         (
-            "fn main(mut world: World) { let mut clock = world.clock(); let mut bytes = [0u8; 16]; let _status = clock.__velvalia_read(&mut bytes); }".to_string(),
+            "fn main(mut world: World) { let mut clock = world.clock(); let mut bytes = [0u8; 16]; let _status = clock.__valvalia_read(&mut bytes); }".to_string(),
             ir::IntrinsicOp::ClockRead,
             ir::IntrinsicOp::FileSetNonblocking,
             false,
         ),
         (
-            "fn main(mut world: World) { let mut clock = world.clock(); let mut bytes = [0u8; 16]; let _status = clock.__velvalia_read(&mut bytes); }".to_string(),
+            "fn main(mut world: World) { let mut clock = world.clock(); let mut bytes = [0u8; 16]; let _status = clock.__valvalia_read(&mut bytes); }".to_string(),
             ir::IntrinsicOp::ClockRead,
             ir::IntrinsicOp::ListenerSetNonblocking,
             false,
         ),
         (
-            "fn main(mut world: World) { let _directory = world.__velvalia_directory(b\".\\0\"); }".to_string(),
+            "fn main(mut world: World) { let _directory = world.__valvalia_directory(b\".\\0\"); }".to_string(),
             ir::IntrinsicOp::WorldDirectory,
             ir::IntrinsicOp::ListenerAccept,
             true,
         ),
         (
-            "fn main(mut world: World) { let _directory = world.__velvalia_directory(b\".\\0\"); }".to_string(),
+            "fn main(mut world: World) { let _directory = world.__valvalia_directory(b\".\\0\"); }".to_string(),
             ir::IntrinsicOp::WorldDirectory,
             ir::IntrinsicOp::ListenerAcceptNoDelay,
             true,
         ),
         (
-            "fn main(mut world: World) { let mut clock = world.clock(); let mut bytes = [0u8; 16]; let _status = clock.__velvalia_read(&mut bytes); }".to_string(),
+            "fn main(mut world: World) { let mut clock = world.clock(); let mut bytes = [0u8; 16]; let _status = clock.__valvalia_read(&mut bytes); }".to_string(),
             ir::IntrinsicOp::ClockRead,
             ir::IntrinsicOp::ListenerAddress,
             false,

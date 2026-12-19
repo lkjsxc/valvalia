@@ -101,7 +101,7 @@ pub fn main(mut world: World) {
     let diagnostics = String::from_utf8(world.stdin().read_to_end().unwrap()).unwrap();
     let mut lines = 0usize; let mut encoded = String::new(); let mut output = String::new();
     for line in diagnostics.as_str().lines() {
-        if line.starts_with("VELVALIA_ITEMS ") { lines += 1usize; encoded = line["VELVALIA_ITEMS ".len()..].to_string(); }
+        if line.starts_with("VALVALIA_ITEMS ") { lines += 1usize; encoded = line["VALVALIA_ITEMS ".len()..].to_string(); }
         else { output.push_str(line); output.push('\n'); }
     }
     assert_eq!(lines, 1usize);

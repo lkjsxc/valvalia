@@ -96,7 +96,7 @@ compiler_bytes=$(stat -c %s "$compiler_origin")
 mkdir "$output.logs"
 : > "$output.space"
 printf 'ordinal\trevision\tparent\tstatus\texit_code\toperations\tstdout_lines\twall_s\tuser_s\tsys_s\tpeak_kib\tload_before\tload_after\treason\tlibrary_environment\tsource_root\n' > "$output"
-printf 'segment=separate-derived-origin-strict-case\nhistory_head=%s\nmode=replay\nroot_policy=explicit-src-main\nacceptance=canonical-checked-meaning-and-every-changed-language-file\nidentity_domain=velvalia-checked-meaning-1\nmemory_bytes=%s\ntimeout_seconds=%s\nstore_bytes=%s\nworkers=1\nresume=false\nretries=false\nstore_state=cold-single-case\nfile_cache_reset=false\n' \
+printf 'segment=separate-derived-origin-strict-case\nhistory_head=%s\nmode=replay\nroot_policy=explicit-src-main\nacceptance=canonical-checked-meaning-and-every-changed-language-file\nidentity_domain=valvalia-checked-meaning-1\nmemory_bytes=%s\ntimeout_seconds=%s\nstore_bytes=%s\nworkers=1\nresume=false\nretries=false\nstore_state=cold-single-case\nfile_cache_reset=false\n' \
     "$history_head" "$memory_bytes" "$timeout_seconds" "$store_bytes" > "$output.meta"
 printf 'compiler_origin=%s\ncompiler_sha256=%s\ncompiler_bytes=%s\nproducer_source_commit=%s\nproducer_src_tree=%s\nproducer_library_tree=%s\nsource_binding=explicit-owner-provided-gated-build-provenance\n' \
     "$compiler_origin" "$expected_sha" "$compiler_bytes" "$producer_source" \
@@ -360,12 +360,12 @@ while IFS=$'\t' read -r ordinal revision parent root weight file_count rest; do
         "$before" "$after" "$reason" "$root" >> "$output"
     ((completed += 1))
     printf 'strict-derived ordinal=%s revision=%s status=%s reason=%s\n' "$ordinal" "$revision" "$status" "$reason"
-    if [[ -z $active_pid && -e "$case_dir/before/.velvalia-edit.pending" ]]; then
+    if [[ -z $active_pid && -e "$case_dir/before/.valvalia-edit.pending" ]]; then
         # Recovery is a separately retained cleanup action, never a replay retry.
         recovery=0
         measure "$stem.recovery" "$case_dir/after" "$compiler" edit "$root" --source-dir "$case_dir/before" \
             --recover --no-store --store-key "$fixture/key" || recovery=$?
-        if [[ $recovery != 0 || -e "$case_dir/before/.velvalia-edit.pending" ]]; then
+        if [[ $recovery != 0 || -e "$case_dir/before/.valvalia-edit.pending" ]]; then
             stop_reason=unrecovered-source-intent
         fi
     fi

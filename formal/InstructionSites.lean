@@ -1,7 +1,7 @@
 import InstructionCoverage
 
 /-!
-Graph actions for the bounded velvalia IR reader. The full list at an
+Graph actions for the bounded valvalia IR reader. The full list at an
 instruction ordinal matters. An empty promise still counts as an action.
 Match resolved keys, allowing different references to the same target.
 The typed projections separately check the argument, place and cleanup

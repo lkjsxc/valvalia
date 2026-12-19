@@ -53,8 +53,8 @@ script recipe with symbolic substitutions**, not reconstructed literal process
 commands:
 
 ```text
-<EXTRACTED_SEED_AB2FA807> build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit 64 -o target/velvalia <BOOTSTRAP_STORE_ARGUMENTS>
-target/velvalia build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit 64 -o <BOOTSTRAP_DIRECTORY>/reproduced <BOOTSTRAP_STORE_ARGUMENTS>
+<EXTRACTED_SEED_AB2FA807> build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit 64 -o target/valvalia <BOOTSTRAP_STORE_ARGUMENTS>
+target/valvalia build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit 64 -o <BOOTSTRAP_DIRECTORY>/reproduced <BOOTSTRAP_STORE_ARGUMENTS>
 ```
 
 `<EXTRACTED_SEED_AB2FA807>` denotes the executable extracted from the gated

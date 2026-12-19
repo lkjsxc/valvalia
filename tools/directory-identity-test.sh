@@ -2,7 +2,7 @@
 # Exact held-directory identity and unchanged-on-error buffers in all three engines.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 shift $(( $# > 0 ? 1 : 0 ))
 witness=
 if (($#)); then
@@ -31,12 +31,12 @@ fail() { printf 'directory identity: %s\n' "$*" >&2; exit 1; }
 cat >"$work/specimen.vva" <<'SOURCE'
 fn malformed(root: &mut Directory) {
     let mut empty = [0u8; 0];
-    assert_eq!(root.__velvalia_identity(&mut empty), -22i64);
+    assert_eq!(root.__valvalia_identity(&mut empty), -22i64);
     let mut short = [0xa5u8; 15];
-    assert_eq!(root.__velvalia_identity(&mut short), -22i64);
+    assert_eq!(root.__valvalia_identity(&mut short), -22i64);
     assert_eq!(short, [0xa5u8; 15]);
     let mut long = [0xa5u8; 17];
-    assert_eq!(root.__velvalia_identity(&mut long), -22i64);
+    assert_eq!(root.__valvalia_identity(&mut long), -22i64);
     assert_eq!(long, [0xa5u8; 17]);
 }
 pub fn main(mut root: Directory, mut input: Stdin, mut out: Stdout) {
@@ -48,7 +48,7 @@ pub fn main(mut root: Directory, mut input: Stdin, mut out: Stdout) {
         let mut alias = root.open_directory(".").unwrap();
         assert_eq!(std::io::directory_identity(&mut alias).unwrap(), before);
         let mut bytes = [0xa5u8; 16];
-        assert_eq!(root.__velvalia_identity(&mut bytes), 0i64);
+        assert_eq!(root.__valvalia_identity(&mut bytes), 0i64);
         assert_eq!(bytes, before);
         out.write(&before);
         assert_eq!(input.read(&mut mode).unwrap(), 1usize);
@@ -58,7 +58,7 @@ pub fn main(mut root: Directory, mut input: Stdin, mut out: Stdout) {
         out.write(&after);
     } else if mode[0] == b'e' {
         let mut bytes = [0xa5u8; 16];
-        assert_eq!(root.__velvalia_identity(&mut bytes), -5i64);
+        assert_eq!(root.__valvalia_identity(&mut bytes), -5i64);
         assert_eq!(bytes, [0xa5u8; 16]);
         assert_eq!(std::io::directory_identity(&mut root).err().unwrap(), 5i64);
         out.write(b"ok\n");
@@ -69,7 +69,7 @@ pub fn main(mut root: Directory, mut input: Stdin, mut out: Stdout) {
 SOURCE
 bounded cc -std=c11 -O2 -Wall -Wextra -Werror tools/directory-identity-witness.c -o "$work/boundary"
 args=("$work/specimen.vva" --library-dir "$root/library" --no-store
-    --grant root=env:VELVALIA_DIRECTORY_IDENTITY_ROOT --grant input --grant out)
+    --grant root=env:VALVALIA_DIRECTORY_IDENTITY_ROOT --grant input --grant out)
 bounded "$compiler" build "${args[@]}" -o "$work/native" >"$work/build.out" 2>"$work/build.err"
 bounded "$compiler" authority "${args[@]}" >"$work/authority" 2>>"$work/build.err"
 grep -Fq directory_identity "$work/authority" || fail 'authority omitted held-directory identity effect'
@@ -82,7 +82,7 @@ if [[ -n $witness ]]; then
         printf 'mod specimen { use super::host; use super::host::{Directory, Stdin, Stdout}; include!("%s/witness-source.rs"); }\n' "$work"
         cat <<'RUST'
 fn enter(mut world: host::World) {
-    let root = world.directory(&std::env::var("VELVALIA_DIRECTORY_IDENTITY_ROOT").unwrap()).unwrap();
+    let root = world.directory(&std::env::var("VALVALIA_DIRECTORY_IDENTITY_ROOT").unwrap()).unwrap();
     let input = world.stdin();
     let out = world.stdout();
     specimen::main(root, input, out);
@@ -104,20 +104,20 @@ for route in "${routes[@]}"; do
     else command=("$work/rust"); fi
     directory="$work/$route-race"
     mkdir "$directory"
-    export VELVALIA_DIRECTORY_IDENTITY_ROOT="$directory"
+    export VALVALIA_DIRECTORY_IDENTITY_ROOT="$directory"
     bounded "$work/boundary" race "$directory" "${command[@]}" >"$work/run.out" 2>"$work/run.err"
     cat "$work/run.out"
     [[ ! -s "$work/run.err" ]] || fail "$route held identity wrote diagnostics"
     directory="$work/$route-error"
     mkdir "$directory"
-    export VELVALIA_DIRECTORY_IDENTITY_ROOT="$directory"
+    export VALVALIA_DIRECTORY_IDENTITY_ROOT="$directory"
     printf e >"$work/input"
     bounded "$work/boundary" deny "$directory" "${command[@]}" <"$work/input" >"$work/run.out" 2>"$work/run.err"
     [[ $(cat "$work/run.out") == ok && ! -s "$work/run.err" ]] || fail "$route metadata error did not preserve buffers"
     printf 'ok directory identity %s: lengths 0/15/17 refuse without changes; raw/helper metadata EIO preserves caller bytes\n' "$route"
 done
 cat >"$work/ref-good.vvair" <<'IR'
-velvalia-ir 1
+valvalia-ir 1
 type "()" unit
 type "bool" bool
 type "i32" int 32 signed

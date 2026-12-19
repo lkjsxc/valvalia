@@ -1,7 +1,7 @@
 import ScopedDeclarations
 
 /-!
-Controls for Scoped.ceiling. These use checked velvalia IR files, local
+Controls for Scoped.ceiling. These use checked valvalia IR files, local
 signature conventions and the same external premises as ScopedDeclarations.
 Run with LEAN set to Lean 4.19.0 and sh formal/check-direct-call-refinement.sh.
 -/

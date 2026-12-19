@@ -27,7 +27,7 @@ impl Resolver<'_> {
             || self.generic(span, parts[0].as_str()) { return Ok(None); }
         let owner = self.modules.get(&format!("$std::{module}")).copied()
             .ok_or_else(|| Diagnostic::new(span, "E_UNSUPPORTED", if module == "integer" { "primitive limits require the source integer library" } else { "primitive limits require the source numeric library" }))?;
-        let helper = format!("__velvalia_{}_{}", parts[0], suffix);
+        let helper = format!("__valvalia_{}_{}", parts[0], suffix);
         let mut binding = self.lookup(owner, &helper, Namespace::Value)
             .ok_or_else(|| Diagnostic::new(span, "E_NAME", if module == "integer" { "source integer limit declaration is missing" } else { "source float limit declaration is missing" }))?;
         if !matches!(self.declarations[binding.declaration].item, Item::Constant(_)) {

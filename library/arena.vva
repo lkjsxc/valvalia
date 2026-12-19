@@ -10,7 +10,7 @@
 use crate::Option;
 
 // Sealed library lowering; not a caller-supplied namespace.
-pub fn __velvalia_arena_incarnation() -> u64 { panic!("unsealed arena primitive") }
+pub fn __valvalia_arena_incarnation() -> u64 { panic!("unsealed arena primitive") }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Handle<Kind> {
@@ -44,7 +44,7 @@ pub struct Arena<T, Kind> {
 impl<T, Kind> Arena<T, Kind> {
     pub fn new() -> Arena<T, Kind> {
         Arena {
-            slots: Vec::new(), owner: __velvalia_arena_incarnation(), free: 0usize,
+            slots: Vec::new(), owner: __valvalia_arena_incarnation(), free: 0usize,
             count: 0usize, retired: 0usize, kind: [],
         }
     }

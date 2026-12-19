@@ -3,7 +3,7 @@
 This specimen is a Git object worker, not an application or deployment. It is the
 small proof for foreign libraries that must stay alive: foreign machine code runs
 in an attached kernel-confined process; no FFI, executable pointer or foreign
-unwinding enters a checked velvalia image.
+unwinding enters a checked valvalia image.
 
 `ForeignCommand` snapshots and seals the initial ELF as before. A mutable command,
 read-only root and explicit `NullDevice` start an affine `ForeignSession` through

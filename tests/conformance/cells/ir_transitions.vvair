@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 # Cell get/replace through shared references, overlapping readers, a refused
 # exclusive acquisition, release, then a successful mutation.

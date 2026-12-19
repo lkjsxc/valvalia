@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 # The descriptor retains the exact ordinary explicit-argument origin.
 type "()" unit

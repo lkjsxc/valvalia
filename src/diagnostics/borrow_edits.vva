@@ -70,7 +70,7 @@ fn unused(program: &a::Program, candidate: &str) -> bool {
 pub(super) fn fresh(program: &a::Program, stem: &str) -> String {
     let mut index = 0usize;
     loop {
-        let name = format!("__velvalia_{stem}_{index}");
+        let name = format!("__valvalia_{stem}_{index}");
         if unused(program, &name) { return name; }
         index += 1usize;
     }

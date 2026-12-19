@@ -2,7 +2,7 @@
 # Default language gate: no C or Rust compilation, no helper used to launch children.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 while (($#)); do
     case "$1" in
         --compiler) compiler=$2; shift 2 ;;
@@ -23,8 +23,8 @@ cleanup() {
 trap cleanup EXIT
 before=$(cat /proc/loadavg)
 started=$(date +%s%N)
-export VELVALIA_FOREIGN_ROOT="$work/root"
-root="$VELVALIA_FOREIGN_ROOT"
+export VALVALIA_FOREIGN_ROOT="$work/root"
+root="$VALVALIA_FOREIGN_ROOT"
 mkdir -p "$root/.runtime" "$work/outside"
 cp -L /lib64/ld-linux-x86-64.so.2 "$root/.runtime/ld.so"
 cp -L /lib/x86_64-linux-gnu/libc.so.6 "$root/.runtime/libc.so.6"
@@ -36,7 +36,7 @@ done
 printf 'inside\n' >"$root/inside.txt"
 printf 'outside secret\n' >"$work/outside/secret.txt"
 fixture=tests/fixtures/authority/foreign_git.vva
-grants=(--grant tool=/usr/bin/git --grant root=env:VELVALIA_FOREIGN_ROOT --grant sink --grant arguments --grant output)
+grants=(--grant tool=/usr/bin/git --grant root=env:VALVALIA_FOREIGN_ROOT --grant sink --grant arguments --grant output)
 "$compiler" build "$fixture" --library-dir library --no-store "${grants[@]}" -o "$work/foreign" 2>"$work/build.err"
 "$compiler" build examples/foreign-status --library-dir library --no-store -o "$work/git-status" 2>>"$work/build.err"
 "$compiler" authority examples/foreign-status --library-dir library >"$work/authority"
@@ -63,10 +63,10 @@ for engine in standalone native interpreter; do
     grep -Eq '^\?\? inside.txt$' "$work/output"
     test ! -s "$work/error"
 done
-# Anonymous memory: a velvalia child creates and truncates a memfd; fchmod and spawn get EPERM.
+# Anonymous memory: a valvalia child creates and truncates a memfd; fchmod and spawn get EPERM.
 memory=tests/fixtures/authority/foreign_memory.vva
 "$compiler" build "$memory" --entry confined --library-dir library --no-store --grant files --grant process --grant output -o "$work/memory-child" 2>>"$work/build.err"
-memory_grants=(--grant "tool=$work/memory-child" --grant root=env:VELVALIA_FOREIGN_ROOT --grant sink --grant output)
+memory_grants=(--grant "tool=$work/memory-child" --grant root=env:VALVALIA_FOREIGN_ROOT --grant sink --grant output)
 "$compiler" build "$memory" --library-dir library --no-store "${memory_grants[@]}" -o "$work/memory" 2>>"$work/build.err"
 for engine in standalone native interpreter; do
     if [[ "$engine" = standalone ]]; then "$work/memory" >"$work/output" 2>"$work/error"

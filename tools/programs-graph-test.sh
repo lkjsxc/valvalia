@@ -3,7 +3,7 @@
 # Optional --witness compiles exactly the same arena/graph source with Rust.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 nodes=1000000
 mutations=2000
 seed=6840227782638526189
@@ -66,7 +66,7 @@ printf 'ok document revision, layout and teardown on both engines\n'
 "$compiler" test examples/object_graph/main.vva --library-dir library --no-store --jobs 1
 # Module-private exhaustion/affine cases use the shipped operations and tests;
 # only the copied module's runtime leaf delegates to the real std primitive.
-sed 's/panic!("unsealed arena primitive")/std::arena::__velvalia_arena_incarnation()/' \
+sed 's/panic!("unsealed arena primitive")/std::arena::__valvalia_arena_incarnation()/' \
     library/arena.vva >"$work/arena.vva"
 cat >"$work/arena_main.vva" <<'SOURCE'
 pub use std::Option;

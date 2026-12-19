@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixture=$(realpath "$(mktemp -d target/semantic-neighborhood.XXXXXX)")
 trap 'rm -rf "$fixture"' EXIT
 umask 077
@@ -23,7 +23,7 @@ pub fn absent() -> i64 { 1 }
 SOURCE
 common=(main.vva --source-dir "$fixture/source" --no-library --store "$fixture/store" --store-key "$fixture/key")
 "$compiler" build "${common[@]}" --index -o "$fixture/app" > "$fixture/build"
-snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build")
+snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build")
 [[ ${#snapshot} == 64 ]]
 query() { "$compiler" query "${common[@]}" --snapshot "$snapshot" --kind neighborhood --id "$1" "${@:2}"; }
 refuse() {
@@ -80,7 +80,7 @@ query api::add > "$fixture/stale"
 grep -Fq 'freshness=not-asserted' "$fixture/stale"
 grep -Fq 'helper(value)' "$fixture/stale"
 "$compiler" build "${common[@]}" --index -o "$fixture/app2" > "$fixture/build2"
-next=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build2")
+next=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build2")
 [[ ${#next} == 64 && "$next" != "$snapshot" ]]
 snapshot=$next
 refuse query api::add --limit 1 --cursor "$cursor"

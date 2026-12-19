@@ -29,8 +29,8 @@ fn library_function_path(resolver: &Resolver<'_>, module: &str, name: &str, span
 impl Helpers {
     fn new(resolver: &Resolver<'_>, span: Span) -> Result<Self> {
         Ok(Self {
-            into: library_function_path(resolver, "iter", "__velvalia_into_iter", span)?,
-            next: library_function_path(resolver, "iter", "__velvalia_next", span)?,
+            into: library_function_path(resolver, "iter", "__valvalia_into_iter", span)?,
+            next: library_function_path(resolver, "iter", "__valvalia_next", span)?,
             option: resolver.library_type("prelude", "Option", span)?,
         })
     }

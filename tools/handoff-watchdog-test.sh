@@ -33,8 +33,8 @@ fi
 exec "$real_timeout" "$@"
 EOF
 chmod +x producer bin/timeout
-export PATH="$PWD/bin:$PATH" VELVALIA_GATE_JOBS=2
-unset VELVALIA_GATE_WATCHDOG_SCALE
+export PATH="$PWD/bin:$PATH" VALVALIA_GATE_JOBS=2
+unset VALVALIA_GATE_WATCHDOG_SCALE
 run_rows() {
     local expected=$2 status=0
     export scenario=$1
@@ -56,9 +56,9 @@ run_rows default 0
 budgets attributes-cfg 1200
 budgets specification-contracts 3600
 budgets trait-authority 1200 600
-VELVALIA_GATE_WATCHDOG_SCALE= run_rows empty 0
+VALVALIA_GATE_WATCHDOG_SCALE= run_rows empty 0
 budgets trait-authority 1200 600
-export VELVALIA_GATE_WATCHDOG_SCALE=4
+export VALVALIA_GATE_WATCHDOG_SCALE=4
 run_rows scaled 0
 budgets trait-authority 4800 2400
 budgets attributes-cfg 4800
@@ -67,14 +67,14 @@ for label in block-items generated-macro-definitions dyn-traits; do budgets "$la
 for label in trait-contract partial-nominal; do budgets "$label" 4800 1200; done
 for label in cells nominal-derive authority-ceiling; do budgets "$label" 4800 2400; done
 budgets container-closure 4800 3600
-VELVALIA_GATE_WATCHDOG_SCALE=99 run_rows failure 1
+VALVALIA_GATE_WATCHDOG_SCALE=99 run_rows failure 1
 budgets specification-contracts 356400
 row_failure 42
 run_rows timeout 1
 row_failure 124
 for scale in 0 01 -1 100 2x; do
-    VELVALIA_GATE_WATCHDOG_SCALE=$scale run_rows invalid 1
-    grep -Fxq 'VELVALIA_GATE_WATCHDOG_SCALE must be an integer from 1 to 99' output
+    VALVALIA_GATE_WATCHDOG_SCALE=$scale run_rows invalid 1
+    grep -Fxq 'VALVALIA_GATE_WATCHDOG_SCALE must be an integer from 1 to 99' output
     [[ ! -e target ]]
 done
 echo 'ok handoff watchdogs, row failures and timeout status'

@@ -68,7 +68,7 @@ The cleanup guards verified both source hashes.
 The relevant source rules are narrow:
 
 - `Writer::open` reads the external 32-byte key and acquires an empty
-  `.velvalia-edit.lock`.
+  `.valvalia-edit.lock`.
 - `Writer::pending` needs the key to authenticate the pending intent.
 - `Writer::publish_prepared` derives the generation token from a fresh
   entropy nonce; it does not derive that token from the signing key.
@@ -88,8 +88,8 @@ The preserved metadata hashes are:
 
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `.velvalia-edit.lock` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| `.velvalia-edit.generation` | 64 | `b79e9acd141ea40b4e77e31ccc9735c0849a197a59d1d735aeff6545ac8aaa07` |
+| `.valvalia-edit.lock` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `.valvalia-edit.generation` | 64 | `b79e9acd141ea40b4e77e31ccc9735c0849a197a59d1d735aeff6545ac8aaa07` |
 
 Their before/after manifest files compare exactly. The cleanup record contains
 only key identity/path/hash metadata; no private key bytes were printed or

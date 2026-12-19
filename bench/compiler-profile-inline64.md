@@ -6,7 +6,7 @@ The remaining machine-copy category is **1,568 of 15,122 samples (10.369%)**. A 
 
 ## Fixed protocol and identities
 
-The isolated worktree began at `c4b62ce6`. The common emitter was decompressed from that checkout's `seed/velvalia.gz`, copied into the owned fixture and verified before either construction. The mutable main-worktree target was not used.
+The isolated worktree began at `c4b62ce6`. The common emitter was decompressed from that checkout's `seed/valvalia.gz`, copied into the owned fixture and verified before either construction. The mutable main-worktree target was not used.
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
@@ -87,7 +87,7 @@ Selected functions show where the remaining computation occurs. Generic symbol s
 
 | Function | Policy0 self | Policy64 self | Policy0 inclusive | Policy64 inclusive |
 |---|---:|---:|---:|---:|
-| `std::sequence::__velvalia_slice_order<T=t5>` | 649 | 621 | 649 | 621 |
+| `std::sequence::__valvalia_slice_order<T=t5>` | 649 | 621 | 649 | 621 |
 | `runtime::allocate` | 375 | 460 | 961 | 1,056 |
 | `runtime::release` | 390 | 416 | 491 | 524 |
 | `runtime::payload_class` | 375 | 399 | 375 | 399 |
@@ -106,7 +106,7 @@ The checker body remains 40.544% inclusive and elaboration's `compile_function` 
 
 Frozen-source inspection limits the aggregate hypothesis:
 
-- `library/sequence.vva::__velvalia_slice_order`, the largest policy64 self symbol at 4.107%, is a scalar index/comparison loop. It does not construct a fresh aggregate in its main loop.
+- `library/sequence.vva::__valvalia_slice_order`, the largest policy64 self symbol at 4.107%, is a scalar index/comparison loop. It does not construct a fresh aggregate in its main loop.
 - `src/check.vva::place_type` repeatedly matches type/projection descriptors and propagates `Option<usize>`. Constructor/tag/field forwarding is a plausible local opportunity, but its policy64 self share is only 0.734%.
 - `check_function_body`, `resolve_origin` and `access` construct and transfer `Origin`, `SourceBound`, `Place`, `ResolvedOrigin`, loan records and `Result` values. Many contain owned vectors, sets or diagnostic data. They cannot be treated as destructor-free Copy records merely because their machine representation is copied.
 - `elaborate::borrow_cleanup::record_carriers` visits `Read`, `Assign`, `Struct`, `Variant` and `Call` while maintaining reference dependencies. Its hotness concerns the compiler processing those IR operations; it is not evidence that those operation kinds account for a particular portion of this producer's native copies.

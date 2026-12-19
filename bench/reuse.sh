@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)
-compiler=target/velvalia
+compiler=target/valvalia
 if [ "$#" -gt 0 ]; then
     if [ "$#" -ne 2 ] || [ "$1" != "--compiler" ]; then
         echo "usage: sh bench/reuse.sh [--compiler PATH]" >&2
@@ -43,7 +43,7 @@ measure() {
     store_bytes=$(du -sb "$store" | awk '{ print $1 }')
     printf '%s elapsed_s=%s peak_rss_kib=%s load_before=%s load_after=%s store_bytes=%s\n' \
         "$label" "$elapsed" "$rss" "$before" "$after" "$store_bytes"
-    sed -n '/^VELVALIA_STATS /p' "$bench_directory/$label.log"
+    sed -n '/^VALVALIA_STATS /p' "$bench_directory/$label.log"
 }
 
 printf 'compiler=%s (load averages are 1,5,15 minutes; store bytes include directories)\n' "$compiler"
@@ -84,8 +84,8 @@ closed_store="$bench_directory/closed-store"
 mkdir "$closed_store"
 proof_load_before=$(load)
 proof_started_ns=$(date +%s%N)
-VELVALIA_STORE_KEY= bash tools/closed-semantics.sh "$bench_directory/no-store.image" build "$closed_before"
-VELVALIA_STORE_KEY= bash tools/closed-semantics.sh "$bench_directory/checker-edit.image" build "$closed_after"
+VALVALIA_STORE_KEY= bash tools/closed-semantics.sh "$bench_directory/no-store.image" build "$closed_before"
+VALVALIA_STORE_KEY= bash tools/closed-semantics.sh "$bench_directory/checker-edit.image" build "$closed_after"
 for artifact in runner cases cases.authority structure-main structure-main.authority \
     structure-source_0 structure-source_0.authority structure-source_1 structure-source_1.authority \
     structure-source_2 structure-source_2.authority structure-source_3 structure-source_3.authority; do
@@ -105,7 +105,7 @@ for generation in before after; do
     proof_jobs=4
     if [ "$generation" = before ]; then proof_jobs=1; fi
     for action in run structure; do
-        if ! VELVALIA_GATE_JOBS="$proof_jobs" VELVALIA_STORE="$closed_store" VELVALIA_STORE_KEY="$key" \
+        if ! VALVALIA_GATE_JOBS="$proof_jobs" VALVALIA_STORE="$closed_store" VALVALIA_STORE_KEY="$key" \
             bash tools/closed-semantics.sh "$proof_compiler" "$action" "$proof_directory" \
             >> "$bench_directory/closed-$generation.log" 2>&1; then
             cat "$bench_directory/closed-$generation.log" >&2
@@ -116,7 +116,7 @@ done
 # Six exact images cover 28 independent + 185 core + four 134-source shards.
 proof_counts() {
     awk -v expected_reused="$1" -v expected_rerun="$2" '
-        /^VELVALIA_CLOSED_GATE / {
+        /^VALVALIA_CLOSED_GATE / {
             records++
             for (i=1; i<=NF; i++) {
                 if ($i ~ /^reused=/) { value=$i; sub(/^reused=/, "", value); reused += value }

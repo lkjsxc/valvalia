@@ -2,7 +2,7 @@
 # Namespace identity, exact selection and checked source publication.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 baseline=${2:-}
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/catalog-namespace.XXXXXX")
@@ -25,7 +25,7 @@ setup() {
 }
 index() {
     "$compiler" build "${common[@]}" --index --store "$fixture/store" --store-key "$fixture/key" -o "$fixture/image" > "$fixture/index" 2> "$fixture/error"
-    pin=$(awk '$1=="VELVALIA_SNAPSHOT" {print $2}' "$fixture/index")
+    pin=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$fixture/index")
     [[ ${#pin} == 64 ]] || fail 'no authenticated pin'
 }
 query() {
@@ -42,7 +42,7 @@ edit() {
     "$compiler" edit "${common[@]}" --no-store --store-key "$fixture/key" --request "$fixture/request.json" "$@" > "$fixture/plan" 2> "$fixture/error"
 }
 snapshot() {
-    (cd "$project"; find . -type f \( -name '*.vva' -o -name '.velvalia-edit.generation' \) -print0 | sort -z | xargs -0 sha256sum) > "$1"
+    (cd "$project"; find . -type f \( -name '*.vva' -o -name '.valvalia-edit.generation' \) -print0 | sort -z | xargs -0 sha256sum) > "$1"
 }
 refuse() {
     local code=$1 status=0
@@ -52,12 +52,12 @@ refuse() {
     grep -Fq "$code" "$fixture/error" || fail "edit missed $code"
     snapshot "$fixture/after"
     cmp "$fixture/before" "$fixture/after"
-    [[ ! -e "$project/.velvalia-edit.pending" ]] || fail 'refusal left intent'
+    [[ ! -e "$project/.valvalia-edit.pending" ]] || fail 'refusal left intent'
 }
 apply() {
     edit
     grep -q 'mode=apply' "$fixture/plan" || fail 'missing apply report'
-    [[ ! -e "$project/.velvalia-edit.pending" ]] || fail 'apply left intent'
+    [[ ! -e "$project/.valvalia-edit.pending" ]] || fail 'apply left intent'
 }
 value() {
     local engine actual
@@ -346,7 +346,7 @@ if [[ -n $baseline ]]; then
     setup historical
     printf 'pub fn probe() -> i64 { 42i64 }\n' > "$project/main.vva"
     "$baseline" build "${common[@]}" --index --store "$fixture/store" --store-key "$fixture/key" -o "$fixture/historical-image" > "$fixture/index"
-    pin=$(awk '$1=="VELVALIA_SNAPSHOT" {print $2}' "$fixture/index")
+    pin=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$fixture/index")
     "$baseline" query "${common[@]}" --store "$fixture/store" --store-key "$fixture/key" --snapshot "$pin" --kind item --id probe > "$fixture/historical-before"
     query item probe > "$fixture/historical-after"
     sed -n '/level=source-claim/p' "$fixture/historical-before" > "$fixture/old-facts"

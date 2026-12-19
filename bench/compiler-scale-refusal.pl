@@ -48,7 +48,7 @@ if ($mode eq 'release') {
     @ARGV == 3 or die "release REPOSITORY RELEASE PRODUCER\n";
     my ($repository, $path, $producer) = @ARGV;
     my $release = object($path);
-    ($release->{protocol} // '') eq 'velvalia-scale-refusal-1'
+    ($release->{protocol} // '') eq 'valvalia-scale-refusal-1'
         or die "wrong release protocol\n";
     JSON::PP::is_bool($release->{released}) && $release->{released}
         or die "root has not released this experiment\n";
@@ -107,12 +107,12 @@ if ($mode eq 'release') {
     open my $stderr, '<', "$evidence/$label.stderr" or die "$label stderr: $!\n";
     my ($stats_count, $io_count) = (0, 0);
     while (my $line = <$stderr>) {
-        if ($line =~ /^VELVALIA_STATS (.*)$/) {
+        if ($line =~ /^VALVALIA_STATS (.*)$/) {
             ++$stats_count;
             my $value = eval { decode_json($1) };
             $result->{stats} = $value if ref($value) eq 'HASH';
         }
-        if ($line =~ /^VELVALIA_STORE_IO (.*)$/) {
+        if ($line =~ /^VALVALIA_STORE_IO (.*)$/) {
             my $value = eval { decode_json($1) };
             if (ref($value) eq 'HASH' && ($value->{category} // '') eq 'summary') {
                 ++$io_count;

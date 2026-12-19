@@ -85,7 +85,7 @@ fn image(a: &mut Assembler, p: Platform) {
     a.bind(done); super::epilogue(a);
     a.bind(p.image_drop); super::helper_frame(a, p, 16); a.store(BP, -8, DI); a.load(DI, DI, 0); call(a, 3);
     a.load(DI, BP, -8); a.immediate(SI, 48); call(a, 11); super::epilogue(a);
-    a.bind(name); a.raw(b"velvalia-image\0");
+    a.bind(name); a.raw(b"valvalia-image\0");
 }
 fn spawn(a: &mut Assembler, p: Platform, ready: Label) {
     let name = a.label(); let empty = a.label(); let child = a.label(); let bad = a.label();
@@ -151,7 +151,7 @@ fn spawn(a: &mut Assembler, p: Platform, ready: Label) {
     a.bind(cleanup);
     for offset in vec![-24i64,-32,-40,-48,-56,-64,-72,-80,-88,-96] { close_at(a, offset); }
     a.load(A, BP, -136); a.bind(done); super::epilogue(a);
-    a.bind(empty); a.raw(&[0]); a.bind(name); a.raw(b"velvalia-worker\0");
+    a.bind(empty); a.raw(&[0]); a.bind(name); a.raw(b"valvalia-worker\0");
 }
 fn wait_ready(a: &mut Assembler, p: Platform, label: Label) {
     // DI fd, SI poll interest, D absolute monotonic nanoseconds. 0 or -errno.

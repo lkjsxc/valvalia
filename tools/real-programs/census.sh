@@ -16,7 +16,7 @@ for word in "$@"; do
     if [[ $root_value == yes ]]; then root_value=no; continue; fi
     case "$word" in
         --help) help=yes ;;
-        --self-test|--velvalia|--source-root=*|--test-root=*) ;;
+        --self-test|--valvalia|--source-root=*|--test-root=*) ;;
         --source-root|--test-root) root_value=yes ;;
         -*) valid=no ;;
         *) root_arg=$word; positionals=$((positionals+1)) ;;
@@ -39,21 +39,21 @@ fi
 defaults=''
 [[ ! -d $package/src ]] || defaults=s
 [[ ! -d $package/tests ]] || defaults+=t
-export VELVALIA_CENSUS_ROOT="$package" VELVALIA_CENSUS_DEFAULTS="$defaults"
+export VALVALIA_CENSUS_ROOT="$package" VALVALIA_CENSUS_DEFAULTS="$defaults"
 
 # Tests may reuse a checked executable they just built in a private directory.
-if [[ -n ${VELVALIA_CENSUS_BINARY:-} ]]; then
-    exec "$VELVALIA_CENSUS_BINARY" "$@"
+if [[ -n ${VALVALIA_CENSUS_BINARY:-} ]]; then
+    exec "$VALVALIA_CENSUS_BINARY" "$@"
 fi
 
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-compiler=${VELVALIA_COMPILER:-"$repo/target/velvalia"}
+compiler=${VALVALIA_COMPILER:-"$repo/target/valvalia"}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler" ;; esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 (cd "$repo"; "$compiler" build tools/real-programs/census.vva \
     --library-dir "$repo/library" --no-store \
-    --grant arguments --grant root=env:VELVALIA_CENSUS_ROOT --grant package=VELVALIA_CENSUS_ROOT \
-    --grant defaults=VELVALIA_CENSUS_DEFAULTS --grant output --grant errors --grant status \
+    --grant arguments --grant root=env:VALVALIA_CENSUS_ROOT --grant package=VALVALIA_CENSUS_ROOT \
+    --grant defaults=VALVALIA_CENSUS_DEFAULTS --grant output --grant errors --grant status \
     -o "$work/census")
 "$work/census" "$@"

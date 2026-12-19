@@ -2,7 +2,7 @@
 # Authenticated caller-binding sites, complete capture replay, and pattern epochs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 root=$PWD
 mkdir -p target
 work=$(mktemp -d "$root/target/macro-pattern-edits.XXXXXX")
@@ -13,7 +13,7 @@ cleanup() {
         for log in "$work/error" "$work/plan"; do [[ ! -f $log ]] || cat "$log" >&2; done
     fi
     rm -f -- "$work/key"
-    if [[ ${VELVALIA_MACRO_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
+    if [[ ${VALVALIA_MACRO_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"
 }
@@ -34,7 +34,7 @@ load() {
 }
 publish() {
     "$compiler" build "${common[@]}" --index -o "$work/image" > "$work/index" 2> "$work/error" || fail "$case_name indexed build"
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" {print $2}' "$work/index")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$work/index")
     [[ ${#snapshot} == 64 ]] || fail 'missing snapshot'
 }
 query() {
@@ -81,15 +81,15 @@ refuse() {
     local reason=$1
     cp "$project/main.vva" "$work/before"
     local generation=no
-    if [[ -f "$project/.velvalia-edit.generation" ]]; then
-        generation=yes; cp "$project/.velvalia-edit.generation" "$work/before-generation"
+    if [[ -f "$project/.valvalia-edit.generation" ]]; then
+        generation=yes; cp "$project/.valvalia-edit.generation" "$work/before-generation"
     fi
     if "$compiler" edit "${common[@]}" --request "$work/request" > "$work/plan" 2> "$work/error"; then fail "$case_name unsafe edit accepted"; fi
     grep -Eq "$reason" "$work/error" || fail "$case_name missing refusal $reason"
     cmp "$work/before" "$project/main.vva" || fail 'refusal changed source'
-    if [[ $generation == yes ]]; then cmp "$work/before-generation" "$project/.velvalia-edit.generation" || fail 'refusal changed generation'
-    else [[ ! -e "$project/.velvalia-edit.generation" ]] || fail 'refusal invented generation'; fi
-    [[ ! -e "$project/.velvalia-edit.pending" ]] || fail 'refusal left pending transaction'
+    if [[ $generation == yes ]]; then cmp "$work/before-generation" "$project/.valvalia-edit.generation" || fail 'refusal changed generation'
+    else [[ ! -e "$project/.valvalia-edit.generation" ]] || fail 'refusal invented generation'; fi
+    [[ ! -e "$project/.valvalia-edit.pending" ]] || fail 'refusal left pending transaction'
     checks=$((checks + 1))
 }
 epoch() {

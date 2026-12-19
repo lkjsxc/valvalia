@@ -2,7 +2,7 @@
 # Compile the production compaction guard against added opcode and operand forms.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 mkdir -p target
 work=$(mktemp -d "$PWD/target/opaque-opcode.XXXXXX")
 trap 'rm -rf "$work"' EXIT

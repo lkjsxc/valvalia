@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 lean=${LEAN:-lean}
-compiler=${VELVALIA_COMPILER:-target/velvalia}
+compiler=${VALVALIA_COMPILER:-target/valvalia}
 case "$("$lean" --version)" in "Lean (version 4.19.0,"*) ;; *) echo 'expected Lean 4.19.0' >&2; exit 1;; esac
 mkdir -p target
 tmp=$(mktemp -d "$PWD/target/sealed-mutation.XXXXXX")

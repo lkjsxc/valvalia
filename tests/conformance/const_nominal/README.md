@@ -1,6 +1,6 @@
 # Const nominals and checked dimensions
 
-Run `target/velvalia test tests/conformance/const_nominal --jobs 4`.
+Run `target/valvalia test tests/conformance/const_nominal --jobs 4`.
 The normal full gate discovers this directory. The unchanged census inputs
 `tests/gap-census/desired/15-matrix.vva` and `31-matrix-flat.vva` are the complete
 workload controls; both expect 42 in check/build/native/interpreter reproduction.

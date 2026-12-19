@@ -69,9 +69,9 @@ concerns normal control-flow exits.
 ## Reproduction and independent oracles
 
 ```sh
-VELVALIA_GATE_JOBS=4 sh tools/bootstrap.sh
-bash tools/affine-arrays-test.sh target/velvalia
-VELVALIA_GATE_JOBS=4 tests/gap-census/reproduce.sh
+VALVALIA_GATE_JOBS=4 sh tools/bootstrap.sh
+bash tools/affine-arrays-test.sh target/valvalia
+VALVALIA_GATE_JOBS=4 tests/gap-census/reproduce.sh
 # Optional host witness; Rust is not a compiler or native-gate dependency.
 bash tests/affine-arrays/rust-oracle.sh
 ```
@@ -101,9 +101,9 @@ World/Stdout and entry wrappers. All original destructor inventories and exact
 traces agree, including conditional `ABCEFD` and nested `AD|CB`; separate
 first/middle/last, nested-false and replacement-before-move cases exercise the MIR partition
 order. A separate unchanged, adapter-free `partial_drop_order.vva` asserts that
-Rust and both velvalia engines first reach the **second** element's panic on
+Rust and both valvalia engines first reach the **second** element's panic on
 the branch retaining every element. Rust's panic status/format differs because
-velvalia traps without unwinding; the selected failing destructor agrees.
+valvalia traps without unwinding; the selected failing destructor agrees.
 
 The source lowering splits definite fixed-array owner drops into checked
 `drop-if` operations: process intact runs and potentially moved slots from

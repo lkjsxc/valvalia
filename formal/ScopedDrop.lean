@@ -1,7 +1,7 @@
 import ScopedDeclarations
 
 /-!
-Drop correspondence for the measured standalone velvalia IR layouts.
+Drop correspondence for the measured standalone valvalia IR layouts.
 Start at the physical instruction, before L1 erases the place. A complete
 cleanup table alone does not tell us which entry that instruction uses.
 The same scoped check supplies the owner, exact action, alias resolution,

@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: check
 # Entry APIs validate the whole grant list before any acquisition.
 type "()" unit

@@ -10,7 +10,7 @@ Regenerate from the repository root with an executable built from the recorded
 compiler source revision (see [bootstrap](../README.md#bootstrap-and-use)):
 
 ```sh
-bench/refusal-yield.sh --publish target/velvalia 8e6c6de1556f332c7004cd6c24f60b3f907f84c7 > docs/refusal-yield.md
+bench/refusal-yield.sh --publish target/valvalia 8e6c6de1556f332c7004cd6c24f60b3f907f84c7 > docs/refusal-yield.md
 ```
 
 The command requires stable Rust, Clippy and jq. Set `REFUSAL_YIELD_RESULTS`
@@ -41,7 +41,7 @@ This is a static, whole-source score on selected seeds, not a population estimat
 It does not prove general behavioral equivalence, authenticated unit-interface
 selection, runtime safety of mutants or detection of arbitrary incorrect edits.
 
-| Seed kind | velvalia check refused / total | rustc refused / total | Clippy refused / total | Advisory certificate reported / total (not admitted; errors) | Policy refused / total (not admitted; policy; errors) |
+| Seed kind | valvalia check refused / total | rustc refused / total | Clippy refused / total | Advisory certificate reported / total (not admitted; errors) | Policy refused / total (not admitted; policy; errors) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | authority | 12 / 20 | 0 / 20 | 0 / 20 | 8 / 20 (12; 0) | 20 / 20 (12; 8; 0) |
 | authority/stderr | 7 / 10 | 0 / 10 | 0 / 10 | 3 / 10 (7; 0) | 10 / 10 (7; 3; 0) |

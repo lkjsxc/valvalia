@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -le 3 ]] || { printf 'usage: %s [compiler [rustc [baseline-compiler]]]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 baseline=${3:-}
 [[ -z $witness ]] || witness=$(command -v "$witness")
@@ -19,7 +19,7 @@ cleanup() {
             [[ ! -s $work/$log ]] || tail -n 25 "$work/$log" >&2
         done
     fi
-    if [[ ${VELVALIA_MATCH_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
+    if [[ ${VALVALIA_MATCH_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"
 }
@@ -89,7 +89,7 @@ for mode in off on; do
             [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode/$apply edited refused source"
             grep -Fqx -- "main.vva:$cause" "$work/error" || fail "edit lost original cause"
             cmp "$work/edit-before" "$work/edit/main.vva" || fail 'refused edit changed source'
-            [[ ! -e $work/edit/.velvalia-edit.pending ]] || fail 'refused edit left pending publication'
+            [[ ! -e $work/edit/.valvalia-edit.pending ]] || fail 'refused edit left pending publication'
             refusals=$((refusals + 1))
         done
     done

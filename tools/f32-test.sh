@@ -29,7 +29,7 @@ done
 # kind needs a refused out-of-range store and an accepted edge twin.
 while read -r name ty value; do
     cat > "$work/$name.vvair" <<IR
-velvalia-ir 1
+valvalia-ir 1
 type "()" unit
 type bool bool
 type u8 int 8 unsigned

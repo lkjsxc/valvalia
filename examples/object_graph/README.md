@@ -53,7 +53,7 @@ The load column is the host's one-minute average before and after each run.
 
 | Engine | Wall ms | User/system s | Peak RSS KiB | Load |
 | --- | ---: | ---: | ---: | --- |
-| velvalia native | 986 | 0.89 /0.06 | 254,556 | 5.35 -> 5.35 |
+| valvalia native | 986 | 0.89 /0.06 | 254,556 | 5.35 -> 5.35 |
 | Rust opt-level 0 | 660 | 0.60 /0.04 | 245,908 | 5.35 -> 5.35 |
 | Rust opt-level 3 | 274 | 0.21 /0.05 | 246,256 | 5.35 -> 5.35 |
 

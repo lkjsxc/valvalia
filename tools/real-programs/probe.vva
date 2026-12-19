@@ -152,7 +152,7 @@ fn entries(dir: &mut ReadDirectory) -> Result<Vec<Entry>,String> {
     let mut result = Vec::new();
     let mut buffer = [0u8;8192];
     loop {
-        let n = scan.__velvalia_read(&mut buffer);
+        let n = scan.__valvalia_read(&mut buffer);
         if n < 0i64 { return Err(format!("read directory: {}",std::io::errno_name(-n))); }
         if n == 0i64 { break; }
         let count = n as usize;

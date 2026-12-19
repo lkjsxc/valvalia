@@ -70,8 +70,8 @@ endfn
             run = subprocess.run(args, stderr=subprocess.PIPE, text=True)
             if run.returncode:
                 raise RuntimeError(run.stderr)
-            row, = [json.loads(line.removeprefix("VELVALIA_STATS ")) for line in run.stderr.splitlines()
-                    if line.startswith("VELVALIA_STATS ")]
+            row, = [json.loads(line.removeprefix("VALVALIA_STATS ")) for line in run.stderr.splitlines()
+                    if line.startswith("VALVALIA_STATS ")]
             values = [row[k] for k in ("check_attempts", "inline_rejected", "inline_accepted", "fresh_visits")]
             print(ir.name, limit, flags, values)
             if values != [2, rejected, 1 - rejected, count]:

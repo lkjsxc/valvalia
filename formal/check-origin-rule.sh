@@ -17,18 +17,18 @@ esac
 [ "$("$LEAN" --short-version)" = 4.19.0 ] || refuse 'expected Lean 4.19.0'
 here=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
 root=$(CDPATH= cd "$here/.." && pwd -P)
-out=$(mktemp -d /tmp/velvalia-origin-rule.XXXXXXXX)
+out=$(mktemp -d /tmp/valvalia-origin-rule.XXXXXXXX)
 trap 'rm -rf "$out"' 0
 trap 'exit 1' HUP INT TERM
 cd "$out"
 mkdir spec src deps
-# The compiler under test: VELVALIA_COMPILER, or the stored seed.
-if [ -n "${VELVALIA_COMPILER:-}" ]; then
-    cp "$VELVALIA_COMPILER" velvalia
+# The compiler under test: VALVALIA_COMPILER, or the stored seed.
+if [ -n "${VALVALIA_COMPILER:-}" ]; then
+    cp "$VALVALIA_COMPILER" valvalia
 else
-    gzip -dc "$root/seed/velvalia.gz" >velvalia
+    gzip -dc "$root/seed/valvalia.gz" >valvalia
 fi
-chmod 700 velvalia
+chmod 700 valvalia
 cp "$here/AncestryJoin.lean" "$here/AncestryGhost.lean" "$here/OriginRule.lean" src/
 # The Slice 1 model exactly as its owner audited it at
 # 71c7dc4ddaf604e2fb8a50341bcec0b714580d9e.
@@ -48,7 +48,7 @@ for program in "$here"/origin-rule/spec/*.vva; do
     name=$(basename "$program" .vva)
     cp "$program" spec/
     status=0
-    (cd spec && ../velvalia check "$name.vva" --library-dir "$root/library" --no-store \
+    (cd spec && ../valvalia check "$name.vva" --library-dir "$root/library" --no-store \
         >"$name.out" 2>"$name.err") || status=$?
     [ ! -s "spec/$name.out" ] || refuse "$name wrote to standard output"
     if [ -s "spec/$name.err" ]; then want=1; else want=0; fi
@@ -98,7 +98,7 @@ changed() {
 quote() {
     quoted=$1
     shift
-    (cd spec && ../velvalia ir "$quoted.vva" --library-dir "$root/library" --no-store \
+    (cd spec && ../valvalia ir "$quoted.vva" --library-dir "$root/library" --no-store \
         -o "$quoted.vvair")
     for line do
         grep -Fxq "$line" "spec/$quoted.vvair" || refuse "$quoted: missing $line"

@@ -2,7 +2,7 @@
 # Filesystem include bytes cannot make an embedded source item editable.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 library=${2:-library}
 fixture=$(mktemp -d target/compiler-embedded-source-test.XXXXXX)
@@ -39,6 +39,6 @@ for mode in dry apply; do
     grep -q 'E_EDIT_EMBEDDED' "$fixture/error" || { cat "$fixture/error" >&2; exit 1; }
     cmp "$fixture/original" "$fixture/source/library/bytes.vva"
     cmp "$fixture/main-before" "$fixture/source/main.vva"
-    test ! -e "$fixture/source/.velvalia-edit.pending"
+    test ! -e "$fixture/source/.valvalia-edit.pending"
 done
 printf 'ok embedded source provenance: include collision refuses dry/apply without writes\n'

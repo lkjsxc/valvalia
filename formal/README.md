@@ -18,7 +18,7 @@ export LEAN="$PWD/target/formal-tools/lean-4.19.0-linux/bin/lean"
 sh formal/check.sh
 ```
 
-`sh formal/check-safety.sh` needs only Lean. The full command also accepts `VELVALIA_COMPILER` for the checked compiler. The install and proof commands run separately from ordinary compiler builds and gates.
+`sh formal/check-safety.sh` needs only Lean. The full command also accepts `VALVALIA_COMPILER` for the checked compiler. The install and proof commands run separately from ordinary compiler builds and gates.
 
 ## What the kernel checks
 
@@ -219,7 +219,7 @@ The production ownership checker referees the table's roles independently of
 the generator. `tools/ir-effects-referee.awk` inserts a `drop` probe before and
 after each reachable instruction of checked IR (a source fixture and a
 hand-written callable with an argument in `tools/fixtures/ir-effects`, and five
-checked conformance/semantics files), runs `velvalia check`, and classifies
+checked conformance/semantics files), runs `valvalia check`, and classifies
 each operand local as dead (E_MOVE at the probe), loaned (E_BORROW) or live; a
 first diagnostic of another class elsewhere fails closed. A def must be dead
 before and live after, a use dead after, an observed operand unchanged and
@@ -368,8 +368,8 @@ arithmetic and slice/vector machine refinement remain open.
 
 ## Sealed owners at unit boundaries
 
-`sh formal/check-sealed.sh` uses the pinned Lean and `VELVALIA_COMPILER` (default
-`target/velvalia`). It regenerates the Snapshot provider, checks its constructor,
+`sh formal/check-sealed.sh` uses the pinned Lean and `VALVALIA_COMPILER` (default
+`target/valvalia`). It regenerates the Snapshot provider, checks its constructor,
 private-field wrappers and exact scalar call targets, and runs the XOR probe
 on both engines. The file witnesses include the original and changed encodings,
 the split readers, a stale model and a changed public initial value. The
@@ -420,7 +420,7 @@ checked write summary.
 
 Run `LEAN=/path/to/lean sh formal/check-origin-rule.sh` for the
 [root rule for `resolve_origin`](origin-rule/README.md): the exact verdict of
-the stored seed, or of `VELVALIA_COMPILER`, on 18 programs, the verdicts
+the stored seed, or of `VALVALIA_COMPILER`, on 18 programs, the verdicts
 measured under three uncommitted patches of the rule, and a model of its open
 points. The verdicts must equal one whole measured column: the baseline before
 the footprint form entered the checker, the footprint column since then.

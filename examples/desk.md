@@ -69,7 +69,7 @@ not exactly-once process execution. Claude owns the cxloop side and installation
 
 ## Program directory and entries
 
-`target/velvalia build examples/desk` builds the reviewed service in
+`target/valvalia build examples/desk` builds the reviewed service in
 `program.vva`; `authority examples/desk` reports its exact grants, and
 `test examples/desk` checks its declared cases. The manifest uses ephemeral
 loopback port zero for isolation. The production build in
@@ -83,7 +83,7 @@ consumers now have program directories.
 The command has a separate entry, so a note never binds a listener:
 
 ~~~sh
-target/velvalia build examples/desk/main.vva --library-dir library -o target/desk \
+target/valvalia build examples/desk/main.vva --library-dir library -o target/desk \
   --grant args --grant state=env:DESK_STATE --grant state_env=DESK_STATE \
   --grant timezone=TZ --grant output --grant errors --grant input \
   --grant clock --grant entropy --grant exit
@@ -197,12 +197,12 @@ these proofs.
 ## Verification
 
 ~~~sh
-bash tools/http-desk-test.sh --compiler target/velvalia
-bash tools/http-desk-events.sh --compiler target/velvalia
-bash tools/http-desk-test.sh --compiler target/velvalia --oracle /home/coder/workspace/agent-toolkit/bin/desk --measure
-bash tools/http-desk-crash.sh --compiler target/velvalia --oracle /home/coder/workspace/agent-toolkit/bin/desk
-bash tools/http-desk-events.sh --compiler target/velvalia --campaign
-bash tools/http-desk-systemd.sh target/velvalia
+bash tools/http-desk-test.sh --compiler target/valvalia
+bash tools/http-desk-events.sh --compiler target/valvalia
+bash tools/http-desk-test.sh --compiler target/valvalia --oracle /home/coder/workspace/agent-toolkit/bin/desk --measure
+bash tools/http-desk-crash.sh --compiler target/valvalia --oracle /home/coder/workspace/agent-toolkit/bin/desk
+bash tools/http-desk-events.sh --compiler target/valvalia --campaign
+bash tools/http-desk-systemd.sh target/valvalia
 ~~~
 
 The first two are short gate suites. The desk suite includes typed read-root

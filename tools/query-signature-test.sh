@@ -3,15 +3,15 @@
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixture=$(mktemp -d target/compiler-query-signature.XXXXXX)
 finish() {
     local status=$?
     trap - EXIT HUP INT TERM
-    if [[ -n ${VELVALIA_SIGNATURE_EVIDENCE:-} ]]; then
-        mkdir -p "$VELVALIA_SIGNATURE_EVIDENCE"
+    if [[ -n ${VALVALIA_SIGNATURE_EVIDENCE:-} ]]; then
+        mkdir -p "$VALVALIA_SIGNATURE_EVIDENCE"
         for file in "$fixture"/*.out "$fixture"/*.err "$fixture"/*.log "$fixture"/*.expected "$fixture"/*.joined "$fixture"/*.tsv; do
-            [[ -f $file ]] && cp -- "$file" "$VELVALIA_SIGNATURE_EVIDENCE/"
+            [[ -f $file ]] && cp -- "$file" "$VALVALIA_SIGNATURE_EVIDENCE/"
         done
     fi
     rm -rf -- "$fixture"
@@ -40,7 +40,7 @@ printf '%s\n' 'mod signatures; fn main() -> i64 { signatures::long_signature() +
 expected_bytes=$(wc -c < "$fixture/long.expected")
 common=(main.vva --source-dir "$fixture/source" --no-library --store "$fixture/store" --store-key "$fixture/key")
 "$compiler" build "${common[@]}" --index -o "$fixture/program" > "$fixture/build.log" 2>&1 || { cat "$fixture/build.log" >&2; exit 1; }
-snapshot=$(sed -n 's/^VELVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build.log")
+snapshot=$(sed -n 's/^VALVALIA_SNAPSHOT \([0-9a-f]*\) .*/\1/p' "$fixture/build.log")
 [[ ${#snapshot} == 64 ]] || { echo 'query-signature: missing snapshot' >&2; exit 1; }
 query() {
     "$compiler" query "${common[@]}" --snapshot "$snapshot" --kind "$1" --id "$2" --depth 1 --limit 2 --bytes 4096 "${@:3}"

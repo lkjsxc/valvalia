@@ -4,7 +4,7 @@ The root agent accepted result commit `fdd47054346e280ba7b2a9711a158340109c4c6c`
 
 ## Result and scope
 
-Revision `0a410badb7e96ed9f6cf185df7d1f781d71c5fdb`, parent `579cf55e88177b9c9a4c59e2ff6c1bf7829e2878`, passed **25 operations and all five required changed-language file proofs**. Its sole compiler command took **67.18 s wall / 64.94 s user / 0.58 s system**, peak RSS **1,258,692 KiB**, load **1.39/1.77/2.03 → 2.12/1.94/2.07**. Candidate and desired values in domain `velvalia-checked-meaning-1` are both:
+Revision `0a410badb7e96ed9f6cf185df7d1f781d71c5fdb`, parent `579cf55e88177b9c9a4c59e2ff6c1bf7829e2878`, passed **25 operations and all five required changed-language file proofs**. Its sole compiler command took **67.18 s wall / 64.94 s user / 0.58 s system**, peak RSS **1,258,692 KiB**, load **1.39/1.77/2.03 → 2.12/1.94/2.07**. Candidate and desired values in domain `valvalia-checked-meaning-1` are both:
 
 `2c178793d5b3aaefe27c4fce4dd36f90a69745e4f9b82878a5218a80eae70802`
 

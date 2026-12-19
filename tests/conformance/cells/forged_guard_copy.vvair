@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: reject E_MOVE
 # The acquired guard is copied instead of moved.
 type "()" unit

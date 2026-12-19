@@ -607,7 +607,7 @@ fn append_return_leaf(source: &mut Option<ReturnSource>, leaf: ReturnLeaf, line:
 /// Parse text into unchecked IR. Only check::check may grant backend access.
 pub fn read(text: &str) -> Result<Program> {
     if text.is_empty() {
-        return Err(error(1, "expected velvalia-ir 1 header"));
+        return Err(error(1, "expected valvalia-ir 1 header"));
     }
     let mut program = Program {
         sources: Vec::new(), destructors: Vec::new(), dyn_witnesses: Vec::new(),
@@ -621,8 +621,8 @@ pub fn read(text: &str) -> Result<Program> {
         let line = offset + 1;
         last_line = line;
         if offset == 0 {
-            if line_text != "velvalia-ir 1" {
-                return Err(error(1, "expected velvalia-ir 1 header"));
+            if line_text != "valvalia-ir 1" {
+                return Err(error(1, "expected valvalia-ir 1 header"));
             }
             continue;
         }
@@ -1222,7 +1222,7 @@ pub fn read_located(text: &str, path: &str) -> Result<Program> {
 }
 
 pub fn write(program: &Program) -> String {
-    let mut text = "velvalia-ir 1\n".to_string();
+    let mut text = "valvalia-ir 1\n".to_string();
     for source in &program.sources { text.push_str(&format!("source {}\n", quoted(source))); }
     for (index, ty) in program.types.iter().enumerate() {
         text.push_str(&format!("type {} ", quoted(&ty.name)));

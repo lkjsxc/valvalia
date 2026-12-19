@@ -4,10 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=tests/gap-census
-export VELVALIA_GATE_JOBS=${VELVALIA_GATE_JOBS:-4}
-export VELVALIA_CENSUS_OUT=${VELVALIA_CENSUS_OUT:-target/gap-census-replay}
-mkdir -p "$VELVALIA_CENSUS_OUT"
-out=$(realpath "$VELVALIA_CENSUS_OUT")
+export VALVALIA_GATE_JOBS=${VALVALIA_GATE_JOBS:-4}
+export VALVALIA_CENSUS_OUT=${VALVALIA_CENSUS_OUT:-target/gap-census-replay}
+mkdir -p "$VALVALIA_CENSUS_OUT"
+out=$(realpath "$VALVALIA_CENSUS_OUT")
 "$root/run.sh" corpus | tee "$out/corpus.tsv"
 "$root/run.sh" minimal | tee "$out/minimal.tsv"
 "$root/markers.sh" | tee "$out/markers.tsv"

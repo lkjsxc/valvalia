@@ -285,13 +285,13 @@ mod cases {
         let dispatch = "mod types { pub struct Value {} pub trait A { fn read(&self) -> i64; } pub trait B { fn read(&self) -> i64; } impl A for Value { fn read(&self) -> i64 { 1i64 } } impl B for Value { fn read(&self) -> i64 { 2i64 } } } mod left { use crate::types::{Value, A}; pub fn helper(value: &Value) -> i64 { value.read() } } mod right { use crate::types::{Value, B}; pub fn run() -> i64 { let value = Value {}; crate::left::helper(&value) } } fn main() -> i64 { right::run() }";
         refuses(dispatch, r#"{"op":"inline-function","id":"left::helper"}"#, "E_EDIT_METHOD_SCOPE")?;
         let operation = r#"{"op":"inline-function","id":"helper","remove":true}"#;
-        let template = "fn helper(__velvalia_edit_0000000000000000_0_1: i64, second: i64) -> i64 { second } fn main() -> i64 { helper(1i64, 2i64) }";
+        let template = "fn helper(__valvalia_edit_0000000000000000_0_1: i64, second: i64) -> i64 { second } fn main() -> i64 { helper(1i64, 2i64) }";
         let parsed = snapshot(template)?; let mut position = 0usize;
         for item in &parsed.catalog.items { if item.kind == "call-site" && item.parent == "value@main" { position = item.start; } }
         let request = structure_edit::parse(format!("{{\"version\":1,\"operations\":[{operation}]}}").as_bytes())?;
         let selected = structure_edit::selected_operation(&parsed.catalog, &request.operations[0usize])?;
         let digest = sha256::hex_digest(format!("{}:{position}", selected.data).as_bytes());
-        let collision = format!("fn helper(__velvalia_edit_{}_0_1: i64, second: i64) -> i64 {{ second }} fn main() -> i64 {{ helper(1i64, 2i64) }}", &digest[..16usize]);
+        let collision = format!("fn helper(__valvalia_edit_{}_0_1: i64, second: i64) -> i64 {{ second }} fn main() -> i64 {{ helper(1i64, 2i64) }}", &digest[..16usize]);
         assert_eq!(template.len(), collision.len()); same(&collision, operation)?;
         let parent_visibility = "mod inner { pub(super) fn helper(x: i64) -> i64 { x + 1i64 } } fn main() -> i64 { inner::helper(3i64) }";
         same(parent_visibility, r#"{"op":"inline-function","id":"inner::helper","remove":true}"#)?;

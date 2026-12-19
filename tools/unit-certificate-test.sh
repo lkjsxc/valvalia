@@ -3,12 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library=$PWD/library
 umask 077
 mkdir -p target
 work=$(mktemp -d "$PWD/target/unit-certificate.XXXXXX")
-trap 'status=$?; if ((status)) || [[ ${VELVALIA_UNIT_CERTIFICATE_KEEP:-0} == 1 ]]; then echo "unit certificate fixture: $work" >&2; else rm -rf "$work"; fi' EXIT
+trap 'status=$?; if ((status)) || [[ ${VALVALIA_UNIT_CERTIFICATE_KEEP:-0} == 1 ]]; then echo "unit certificate fixture: $work" >&2; else rm -rf "$work"; fi' EXIT
 mkdir "$work/store"
 head -c 32 /dev/urandom > "$work/key"
 store=(--store "$work/store" --store-key "$work/key")

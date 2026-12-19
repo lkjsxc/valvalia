@@ -3,7 +3,7 @@
 # The authored expected stdout remains the independent oracle.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-out=${VELVALIA_AFFINE_RUST_OUT:-target/affine-arrays-rust}
+out=${VALVALIA_AFFINE_RUST_OUT:-target/affine-arrays-rust}
 mkdir -p "$out"
 rustc --version > "$out/compiler.txt"
 printf 'case\ttrace\n' > "$out/trace-parity.tsv"
@@ -34,7 +34,7 @@ RS
 done
 
 # The same source compiles on both languages without World/Stdout adapters.
-# Rust aborts with its own status, while velvalia reports terminal R0016.
+# Rust aborts with its own status, while valvalia reports terminal R0016.
 panic_source=tests/affine-arrays/partial_drop_order.vva
 rustc --edition=2024 -Awarnings -C panic=abort "$panic_source" -o "$out/partial_drop_order"
 ulimit -c 0

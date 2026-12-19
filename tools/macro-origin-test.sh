@@ -21,7 +21,7 @@ case "$mode:$#" in
         esac ;;
     *) usage ;;
 esac
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library="$PWD/library"
 mkdir -p target
 fixture=$(mktemp -d "$PWD/target/macro-origins.XXXXXX")
@@ -51,7 +51,7 @@ cleanup() {
             fi
         done
     fi
-    if [[ ${VELVALIA_MACRO_KEEP:-0} == 1 ]] && rm -f -- "$fixture/key" && [[ ! -e "$fixture/key" ]]; then
+    if [[ ${VALVALIA_MACRO_KEEP:-0} == 1 ]] && rm -f -- "$fixture/key" && [[ ! -e "$fixture/key" ]]; then
         printf 'retained_fixture=%s\n' "$fixture" >&2
     else
         rm -rf -- "$fixture"
@@ -87,7 +87,7 @@ head -c 32 /dev/urandom > "$fixture/key"
 common=(main.vva --source-dir "$fixture/project" --library-dir "$library" --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index -o "$fixture/image" > "$fixture/index" 2> "$fixture/error" || { cat "$fixture/error" >&2; fail build; }
-    snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
+    snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/index")
     [[ ${#snapshot} == 64 ]] || fail 'missing indexed snapshot'
 }
 query() {
@@ -106,16 +106,16 @@ edit() {
 refuse() {
     local expected=$1
     cp "$fixture/project/main.vva" "$fixture/unchanged"
-    if [[ -f "$fixture/project/.velvalia-edit.generation" ]]; then
-        cp "$fixture/project/.velvalia-edit.generation" "$fixture/unchanged-generation"
+    if [[ -f "$fixture/project/.valvalia-edit.generation" ]]; then
+        cp "$fixture/project/.valvalia-edit.generation" "$fixture/unchanged-generation"
     fi
     if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/refused" 2> "$fixture/refused-error"; then fail 'unsafe projection edit accepted'; fi
     grep -Fq "$expected" "$fixture/refused-error" || { cat "$fixture/refused-error" >&2; fail "missing $expected"; }
     cmp "$fixture/unchanged" "$fixture/project/main.vva" || fail 'refusal wrote source'
     if [[ -f "$fixture/unchanged-generation" ]]; then
-        cmp "$fixture/unchanged-generation" "$fixture/project/.velvalia-edit.generation" || fail 'refusal changed generation'
+        cmp "$fixture/unchanged-generation" "$fixture/project/.valvalia-edit.generation" || fail 'refusal changed generation'
     fi
-    [[ ! -e $fixture/project/.velvalia-edit.pending ]] || fail 'refusal left pending state'
+    [[ ! -e $fixture/project/.valvalia-edit.pending ]] || fail 'refusal left pending state'
     { cat "$fixture/request"; cat "$fixture/refused-error"; } >> "$fixture/refusals"
 }
 epoch() {

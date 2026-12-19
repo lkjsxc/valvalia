@@ -4,7 +4,7 @@ import CleanupInventory
 
 /-!
 Numeric functions, signatures, declared host ceilings, cleanup nodes,
-construction witnesses and publications for the measured velvalia IR specimens.
+construction witnesses and publications for the measured valvalia IR specimens.
 The reader accepts one-parameter headers. The parameter is the first local
 and the result type comes from the header. The t-index and
 label encoding below is the fixture convention for L1's opaque signature.

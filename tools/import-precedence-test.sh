@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -le 2 ]] || { printf 'usage: %s [compiler [rustc]]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 if [[ -n $witness ]]; then witness=$(command -v "$witness"); fi
 root=$PWD
@@ -17,7 +17,7 @@ cleanup() {
             if [[ -s $work/$name ]]; then tail -n 35 "$work/$name" >&2; fi
         done
     fi
-    if [[ ${VELVALIA_IMPORT_PRECEDENCE_KEEP:-0} == 1 ]]; then
+    if [[ ${VALVALIA_IMPORT_PRECEDENCE_KEEP:-0} == 1 ]]; then
         printf 'retained_import_precedence_fixture=%s\n' "$work" >&2
     else
         rm -rf -- "$work"
@@ -49,8 +49,8 @@ for mode in off on; do
     "$compiler" test tests/conformance/import_precedence --library-dir "$root/library" \
         --debug-assertions "$mode" --jobs 2 --no-store > "$work/output" 2> "$work/error" || fail "native/interpreter $mode"
     cat "$work/output"
-    cp "$work/output" "$work/velvalia-$mode.output"
-    cp "$work/error" "$work/velvalia-$mode.error"
+    cp "$work/output" "$work/valvalia-$mode.output"
+    cp "$work/error" "$work/valvalia-$mode.error"
     for source in tests/conformance/import_precedence/*.vva; do
         grep -Fq '"rustAccept":true' "$source" || continue
         reason=$(sed -n 's|^// boundary: ||p' "$source")

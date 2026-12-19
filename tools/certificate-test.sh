@@ -2,7 +2,7 @@
 # Certificate controls over independently checked document source and unit interfaces.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 library=$PWD/library
 mkdir -p target
 umask 077
@@ -125,7 +125,7 @@ test "${#proofs[@]}" -gt 0
 for proof in "${proofs[@]}"; do printf 'invalid review proof' >"$proof"; done
 "$compiler" check-units units.vva --source-dir "$work/role-parent" --library-dir "$library" \
     --store "$work/store" --store-key "$work/key" >"$work/exact-reuse.txt"
-grep -F 'VELVALIA_UNITS checked=0 reused=1 emitted=0 total=1' "$work/exact-reuse.txt"
+grep -F 'VALVALIA_UNITS checked=0 reused=1 emitted=0 total=1' "$work/exact-reuse.txt"
 "$compiler" certificate whole.vva --against whole.vva --source-dir "$work/role-swap" \
     --against-source-dir "$work/role-parent" --library-dir "$library" --against-library-dir "$library" \
     --units units.vva --against-units units.vva --store "$work/store" --store-key "$work/key" \
@@ -151,7 +151,7 @@ fi
 test ! -s "$work/duplicate.out"
 grep -q 'E_CERTIFICATE_IDENTITY duplicate canonical type label' "$work/duplicate.err"
 # A malformed input cannot yield a successful-looking certificate.
-printf 'velvalia-ir 1\ninvalid\n' >"$work/invalid.vvair"
+printf 'valvalia-ir 1\ninvalid\n' >"$work/invalid.vvair"
 if "$compiler" certificate "$work/invalid.vvair" --against "$work/parent.vvair" >"$work/invalid.out" 2>"$work/invalid.err"; then
     echo "invalid checked input admitted" >&2; exit 1
 fi
@@ -271,7 +271,7 @@ jq -e '[.changes[]|select(.kind=="instance")|.identity] as $ids
 # Exact checked inputs may contain arbitrary labels; a canonical collision
 # must be refused rather than silently overwriting a reviewed instance.
 cat > "$work/stable-collision.vvair" <<'IR'
-velvalia-ir 1
+valvalia-ir 1
 type "()" unit
 type "bool" bool
 type "i32" int 32 signed

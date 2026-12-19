@@ -106,7 +106,7 @@ pub fn apply(source: &str, errors: &[u8], path: &str) -> Result<String, String> 
     let mut edits: BTreeMap<usize, Edit> = BTreeMap::new();
     let mut records = 0usize;
     for line in text.lines() {
-        if let Some(payload) = line.strip_prefix("VELVALIA_EDITS ") {
+        if let Some(payload) = line.strip_prefix("VALVALIA_EDITS ") {
             record(payload, path, &mut edits)?;
             records += 1usize;
         }
@@ -128,7 +128,7 @@ pub fn apply(source: &str, errors: &[u8], path: &str) -> Result<String, String> 
 }
 
 pub fn self_test() {
-    let good = b"VELVALIA_EDITS {\"version\":1,\"path\":\"case.vva\",\"code\":\"E_TYPE\",\"edits\":[{\"start\":2,\"end\":2,\"replacement\":\"!\"}]}\n";
+    let good = b"VALVALIA_EDITS {\"version\":1,\"path\":\"case.vva\",\"code\":\"E_TYPE\",\"edits\":[{\"start\":2,\"end\":2,\"replacement\":\"!\"}]}\n";
     assert!(apply("π", good, "case.vva").unwrap() == "π!");
     assert!(apply("π", good, "other.vva").is_err());
     for body in vec![
@@ -138,7 +138,7 @@ pub fn self_test() {
         "{\"start\":0,\"end\":2,\"replacement\":\"x\"},{\"start\":1,\"end\":2,\"replacement\":\"y\"}".to_string(),
         "{\"start\":2,\"end\":2,\"replacement\":\"x\"},{\"start\":2,\"end\":2,\"replacement\":\"y\"}".to_string(),
     ] {
-        let record = format!("VELVALIA_EDITS {{\"version\":1,\"path\":\"case.vva\",\"code\":\"E_TYPE\",\"edits\":[{body}]}}\n");
+        let record = format!("VALVALIA_EDITS {{\"version\":1,\"path\":\"case.vva\",\"code\":\"E_TYPE\",\"edits\":[{body}]}}\n");
         assert!(apply("π", record.as_bytes(), "case.vva").is_err());
     }
 }

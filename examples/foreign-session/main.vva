@@ -24,7 +24,7 @@ pub fn main(mut tool: ForeignCommand, mut root: ReadDirectory, mut sink: NullDev
     drop(session);
     let mut timeout=foreign_session::start(&mut tool,&mut root,&mut sink,&argv,3_000_000_000usize).unwrap();
     let mut buffer=vec![77u8;5usize];
-    assert_eq!(timeout.__velvalia_exchange(b"",&mut buffer,20_000_000usize),-110i64);
+    assert_eq!(timeout.__valvalia_exchange(b"",&mut buffer,20_000_000usize),-110i64);
     assert_eq!(buffer,vec![77u8;5usize]);
     assert_eq!(foreign_session::exchange(&mut timeout,&query,reply.len(),3_000_000_000usize).unwrap_err(),32i64);
     assert_eq!(foreign_session::finish(&mut timeout,3_000_000_000usize).unwrap(),9usize);

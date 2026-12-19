@@ -9,7 +9,7 @@ caller=$2
 pc=$3
 lean=$(command -v "${LEAN:-lean}")
 cd "$(dirname "$0")/.."
-compiler=${VELVALIA_COMPILER:-target/velvalia}
+compiler=${VALVALIA_COMPILER:-target/valvalia}
 mkdir -p target
 work=$(mktemp -d "$PWD/target/http-classifier.XXXXXX")
 export LEAN_PATH=$work

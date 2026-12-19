@@ -3,13 +3,13 @@
 Run a case or directory with the complete compiler:
 
 ```sh
-target/velvalia test tests/conformance --jobs 8
-target/velvalia test tests/reference
+target/valvalia test tests/conformance --jobs 8
+target/valvalia test tests/reference
 ```
 
 The compiler discovers source and IR files recursively. Each case declares its
 expectation in comments beside its program. Source comments use `//`;
-IR comments use `#` after the mandatory `velvalia-ir 1` first line.
+IR comments use `#` after the mandatory `valvalia-ir 1` first line.
 
 | Comment | Meaning |
 | --- | --- |
@@ -39,9 +39,9 @@ routes, round-trip serialized IR through the independent checker, and compare
 source/IR executable bytes when the invocation supplies every required grant.
 Check-only cases never create grants. Each execution has fresh owned state. Passing suites
 print one line; failures identify the case and route. The shell gate applies a
-generous suite watchdog and accounts for all workers within VELVALIA_GATE_JOBS
+generous suite watchdog and accounts for all workers within VALVALIA_GATE_JOBS
 (2..8). The HTTP suite reserves two workers for its server/client pair; individual
-`velvalia test --jobs 1` runs remain available.
+`valvalia test --jobs 1` runs remain available.
 
 Only borrowed_closure_escape remains pending. The former claim of three scoped-task
 cases was stale; concurrency now uses isolated processes, without shared-address-space
@@ -70,6 +70,6 @@ address bounds, failed-acquisition cleanup, affine ownership, and drop/rebind.
 startup/reservation reuse under explicit test limits.
 `tools/http-test.sh --seconds 0` retains all functional HTTP requests in the gate:
 large bodies/headers, binary bytes, GET/HEAD, framing and Directory confinement.
-Its clients are native velvalia. It starts a fresh local server with stdin
+Its clients are native valvalia. It starts a fresh local server with stdin
 closed, profiles that server, and closes every child before returning. The full
 hour load and focused interpreter route run use the same supervisor separately.

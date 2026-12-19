@@ -3,9 +3,9 @@
 # Refusal rationales remain exercised; sealed Vault now has an admitted package.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixtures="$PWD/tests/fixtures/generic-owners"
-work=${VELVALIA_GENERIC_OWNER_WORK:-$(mktemp -d "$PWD/target/generic-owners.XXXXXX")}
+work=${VALVALIA_GENERIC_OWNER_WORK:-$(mktemp -d "$PWD/target/generic-owners.XXXXXX")}
 mkdir -p "$work/src" "$work/logs" "$work/store"
 work=$(realpath "$work")
 umask 077
@@ -15,7 +15,7 @@ cp "$fixtures/source/units.vva" "$fixtures/source/whole.vva" "$work/src/"
 common=(units.vva --source-dir "$work/src" --library-dir library --store-key "$work/key" --stats)
 field() {
     awk -v name="name=$2" -v key="$3=" '
-      $1 == "VELVALIA_UNIT_DETAIL" && $2 == name {
+      $1 == "VALVALIA_UNIT_DETAIL" && $2 == name {
         for (i=3; i<=NF; ++i) if (index($i,key)==1) { print substr($i,length(key)+1); found++ }
       }
       END { if (found!=1) exit 1 }
@@ -29,7 +29,7 @@ build() {
     [[ $("$work/image") == "$expected" ]]
     [[ $("$compiler" run whole.vva --source-dir "$work/src" --library-dir library --engine interpreter) == "$expected" ]]
     printf '%s ' "$phase"
-    grep '^VELVALIA_UNITS ' "$work/logs/$phase.log"
+    grep '^VALVALIA_UNITS ' "$work/logs/$phase.log"
 }
 cold_equal() {
     local phase=$1 expected=$2
@@ -56,14 +56,14 @@ refuse_source() {
 cp "$fixtures/source/adapter-owner.vva" "$work/src/owner.vva"
 cp "$fixtures/source/adapter-app.vva" "$work/src/app.vva"
 build adapter-initial 42
-grep -Fqx 'VELVALIA_UNITS checked=2 reused=0 emitted=2 total=2' "$work/logs/adapter-initial.log"
+grep -Fqx 'VALVALIA_UNITS checked=2 reused=0 emitted=2 total=2' "$work/logs/adapter-initial.log"
 build adapter-unchanged 42
-grep -Fqx 'VELVALIA_UNITS checked=0 reused=2 emitted=0 total=2' "$work/logs/adapter-unchanged.log"
+grep -Fqx 'VALVALIA_UNITS checked=0 reused=2 emitted=0 total=2' "$work/logs/adapter-unchanged.log"
 
 # A private nongeneric owner edit already has the desired independent admission.
 sed -i 's/value: i64 }/half: i64 }/; s/Vault { value }/Vault { half: value \/ 2i64 }/; s/{ value.value }/{ value.half * 2i64 }/' "$work/src/owner.vva"
 build owner-private-edit 42
-grep -Fqx 'VELVALIA_UNITS checked=1 reused=1 emitted=1 total=2' "$work/logs/owner-private-edit.log"
+grep -Fqx 'VALVALIA_UNITS checked=1 reused=1 emitted=1 total=2' "$work/logs/owner-private-edit.log"
 [[ $(field owner-private-edit app checked_bodies) == 0 ]]
 cold_equal owner-private-edit 42
 
@@ -71,14 +71,14 @@ cold_equal owner-private-edit 42
 # Preserve line count and API; semantic result remains 42.
 sed -i 's/{ read(value) }/{ read(value) + 0i64 }/' "$work/src/owner.vva"
 build template-private-edit 42
-grep -Fqx 'VELVALIA_UNITS checked=2 reused=0 emitted=1 total=2' "$work/logs/template-private-edit.log"
+grep -Fqx 'VALVALIA_UNITS checked=2 reused=0 emitted=1 total=2' "$work/logs/template-private-edit.log"
 [[ $(field template-private-edit app checked_bodies) -gt 0 ]]
 [[ $(field owner-private-edit app admission) != "$(field template-private-edit app admission)" ]]
 [[ $(field owner-private-edit owner object_key) == "$(field template-private-edit owner object_key)" ]]
 cold_equal template-private-edit 42
 sed -i 's/+ 0i64/+ 7i64/' "$work/src/owner.vva"
 build template-behavior-edit 49
-grep -Fqx 'VELVALIA_UNITS checked=2 reused=0 emitted=1 total=2' "$work/logs/template-behavior-edit.log"
+grep -Fqx 'VALVALIA_UNITS checked=2 reused=0 emitted=1 total=2' "$work/logs/template-behavior-edit.log"
 [[ $(field template-private-edit owner object_key) == "$(field template-behavior-edit owner object_key)" ]]
 cold_equal template-behavior-edit 49
 

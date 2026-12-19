@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 fixtures=$(realpath "$1")
 export LEAN_PATH
 LEAN_PATH=$(realpath "$2")
-compiler=$(realpath "${VELVALIA_COMPILER:-target/velvalia}")
+compiler=$(realpath "${VALVALIA_COMPILER:-target/valvalia}")
 lean=$(command -v "${LEAN:-lean}")
 quote=$PWD/formal/QuoteIR.lean
 mkdir -p "$fixtures/edits"

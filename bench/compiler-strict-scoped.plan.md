@@ -184,7 +184,7 @@ before archives to their Git parent plus only the explicitly proven published
 file changes; every other archived byte/path must be unchanged.
 
 The claim is **complete changed-language coverage plus selected-root canonical
-checked-meaning identity**, domain `velvalia-checked-meaning-1`. It is not
+checked-meaning identity**, domain `valvalia-checked-meaning-1`. It is not
 raw serialized IR byte identity, equivalence of all roots/configurations or
 reproduction of non-language Git effects. Exact published target-text equality
 is recorded separately and is not an acceptance prerequisite.

@@ -88,7 +88,7 @@ fn producer(label: &str) -> String { sha256::hex_digest(label.as_bytes()) }
 fn name(producer: &str, label: &str) -> String { format!("capacity-{producer}-{}", sha256::hex_digest(label.as_bytes())) }
 fn secret() -> Vec<u8> { vec![41u8; 32] }
 fn sealed(payload: &[u8]) -> Vec<u8> {
-    reuse::seal(&sha256::digest(b"velvalia-store-size-index-1"), &secret(), "size-index", "1", payload)
+    reuse::seal(&sha256::digest(b"valvalia-store-size-index-1"), &secret(), "size-index", "1", payload)
 }
 fn file_bytes(file: &mut File) -> Vec<u8> {
     file.seek(0i64, 0u8).unwrap(); file.read_to_end().unwrap()

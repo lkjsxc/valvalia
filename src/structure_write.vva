@@ -10,7 +10,7 @@ fn io<T>(value: Result<T, i64>, action: &str) -> Result<T, String> {
     value.map_err(|errno| format!("transaction E_EDIT_IO {action}: errno {errno}"))
 }
 fn failure(detail: &str) -> String { format!("transaction E_EDIT_JOURNAL {detail}") }
-fn signer() -> [u8; 32] { sha256::digest(b"velvalia-source-transaction-writer-1") }
+fn signer() -> [u8; 32] { sha256::digest(b"valvalia-source-transaction-writer-1") }
 fn valid_path(path: &str) -> bool {
     if path.is_empty() || path.starts_with('/') || !path.ends_with(".vva") { return false; }
     for part in path.split('/') {
@@ -44,8 +44,8 @@ fn remove(root: &mut Directory, name: &str) -> Result<(), String> {
 }
 fn atomic(root: &mut Directory, path: &str, bytes: &[u8]) -> Result<(), String> {
     let (parent, name) = location(path);
-    let temporary = if parent == "." { format!(".{name}.velvalia-next") }
-        else { format!("{parent}/.{name}.velvalia-next") };
+    let temporary = if parent == "." { format!(".{name}.valvalia-next") }
+        else { format!("{parent}/.{name}.valvalia-next") };
     remove(root, &temporary)?;
     let mut file = io(root.create_private(&temporary), "create projection replacement")?;
     io(file.write_all(bytes), "write projection replacement")?;
@@ -78,14 +78,14 @@ impl Writer {
         if at != 32usize { return Err(failure("private key must contain exactly 32 bytes")); }
         secret.pop();
         let mut root = io(world.directory(scope), "open transaction root")?;
-        let mut lock = io(root.open_append(".velvalia-edit.lock"), "open transaction lock")?;
+        let mut lock = io(root.open_append(".valvalia-edit.lock"), "open transaction lock")?;
         io(lock.lock_wait(), "lock source transaction")?;
         Ok(Self { root, scope: scope.to_string(), secret, entropy: world.entropy(), lock })
     }
     pub fn private_source_digest(&self) -> [u8; 32] { sha256::digest(&self.secret) }
     fn key(&self) -> String { sha256::hex_digest(self.scope.as_bytes()) }
     fn pending(&mut self) -> Result<Option<Intent>, String> {
-        let mut file = match self.root.open_regular(".velvalia-edit.pending") {
+        let mut file = match self.root.open_regular(".valvalia-edit.pending") {
             Ok(file) => file,
             Err(2i64) => return Ok(None),
             Err(errno) => return Err(format!("transaction E_EDIT_IO open regular transaction intent: errno {errno}")),
@@ -145,8 +145,8 @@ impl Writer {
         let intent = match self.pending()? {
             Some(intent) => intent,
             None => {
-                remove(&mut self.root, "..velvalia-edit.pending.velvalia-next")?;
-                remove(&mut self.root, "..velvalia-edit.generation.velvalia-next")?;
+                remove(&mut self.root, "..valvalia-edit.pending.valvalia-next")?;
+                remove(&mut self.root, "..valvalia-edit.generation.valvalia-next")?;
                 return Ok(0usize);
             }
         };
@@ -177,7 +177,7 @@ pub fn stamp(world: &mut World, scope: &str) -> Result<String, String> {
     if has_pending(&mut root)? {
         return Err(format!("{} E_EDIT_RECOVERY interrupted publication; recover with edit --recover and its private key", scope));
     }
-    let value = match root.open_regular(".velvalia-edit.generation") {
+    let value = match root.open_regular(".valvalia-edit.generation") {
         Ok(mut file) => {
             let mut bytes = [0u8; 65];
             let mut at = 0usize;
@@ -221,7 +221,7 @@ pub struct Prepared {
 }
 
 fn binding(scope: &str, changes: &[structure_edit::Change]) -> Result<String, String> {
-    let mut bytes = b"velvalia-source-prepared-2\0"[..].to_vec();
+    let mut bytes = b"valvalia-source-prepared-2\0"[..].to_vec();
     binding_word(&mut bytes, scope.len());
     bytes.extend_from_slice(scope.as_bytes());
     binding_word(&mut bytes, changes.len());
@@ -331,7 +331,7 @@ fn prepare_at(root: &mut Directory, scope: &str, changes: &[structure_edit::Chan
         // Do not normalize the later input argument again.
         let physical = if change.file.starts_with("./") { change.file[2usize..].to_string() }
             else { change.file.clone() };
-        let temporary = format!(".{name}.velvalia-next");
+        let temporary = format!(".{name}.valvalia-next");
         slots.push(PinnedChange { owner, identity, physical, path, name, temporary });
     }
     let fingerprint = binding(scope, changes)?;
@@ -443,7 +443,7 @@ impl Writer {
         let envelope = reuse::seal(&producer, &self.secret, "source-transaction", &self.key(), payload.as_bytes());
         // No per-source temporary is created until the durable intent names it.
         // An error syncing this atomic publication can leave its commit uncertain.
-        atomic(&mut self.root, ".velvalia-edit.pending", &envelope)
+        atomic(&mut self.root, ".valvalia-edit.pending", &envelope)
             .map_err(|problem| -> String { format!("{problem}; intent publication may be committed; run edit --recover") })?;
         let intent = Intent { changes: draft.changes.clone(), generation };
         self.complete(&intent, prepared)
@@ -458,7 +458,7 @@ impl Writer {
         // Validate every old/absent/exact-new leaf before even the first write.
         let needed = verify_changes(&mut prepared.slots, &intent.changes, true)?;
         stage_changes(&mut prepared.slots, &intent.changes, &needed)?;
-        atomic(&mut self.root, ".velvalia-edit.generation", intent.generation.as_bytes())?;
+        atomic(&mut self.root, ".valvalia-edit.generation", intent.generation.as_bytes())?;
         for index in 0usize..intent.changes.len() {
             let slot = &mut prepared.slots[index];
             if needed[index] {
@@ -473,7 +473,7 @@ impl Writer {
             io(slot.owner.sync(), "sync pinned projection parent")?;
         }
         clear_stages(&mut prepared.slots)?;
-        remove(&mut self.root, ".velvalia-edit.pending")?;
+        remove(&mut self.root, ".valvalia-edit.pending")?;
         io(self.root.sync(), "sync completed transaction")?;
         Ok(intent.changes.len())
     }
@@ -488,12 +488,12 @@ fn identity_word(bytes: &[u8; 16], start: usize) -> u64 {
 }
 
 fn reserved_root(name: &str) -> bool {
-    matches!(name, ".velvalia-edit.lock" | ".velvalia-edit.pending" | ".velvalia-edit.generation"
-        | "..velvalia-edit.pending.velvalia-next" | "..velvalia-edit.generation.velvalia-next")
+    matches!(name, ".valvalia-edit.lock" | ".valvalia-edit.pending" | ".valvalia-edit.generation"
+        | "..valvalia-edit.pending.valvalia-next" | "..valvalia-edit.generation.valvalia-next")
 }
 
 fn has_pending(root: &mut Directory) -> Result<bool, String> {
-    match root.open_regular(".velvalia-edit.pending") {
+    match root.open_regular(".valvalia-edit.pending") {
         Ok(_) => Ok(true),
         Err(2i64) => Ok(false),
         Err(errno) => Err(format!("transaction E_EDIT_IO inspect regular transaction intent: errno {errno}")),

@@ -19,7 +19,7 @@ interface and source projection. Seed 5 represents the first failing triple
 Run the focused controls after bootstrap.
 
 ```sh
-sh tools/witness-law-test.sh target/velvalia
+sh tools/witness-law-test.sh target/valvalia
 ```
 
 The harness requires a lawful manifest build and an identical warm publication
@@ -32,7 +32,7 @@ To exercise a deliberate admission defect, build a separate compiler from an
 extracted copy of the candidate.
 
 ```sh
-compiler=$(realpath target/velvalia)
+compiler=$(realpath target/valvalia)
 scratch=$(mktemp -d)
 git archive HEAD | tar -x -C "$scratch"
 bash formal/examples/import-law/witness/mutate.sh "$scratch"
@@ -40,7 +40,7 @@ bash formal/examples/import-law/witness/mutate.sh "$scratch"
     cd "$scratch"
     "$compiler" build src/main.vva --library-dir library \
         --runtime-source library/runtime.vva --inline-limit 0 --no-store -o mutant
-    VELVALIA_WITNESS_MUTANT=stale sh tools/witness-law-test.sh ./mutant
+    VALVALIA_WITNESS_MUTANT=stale sh tools/witness-law-test.sh ./mutant
 )
 ```
 

@@ -1,6 +1,6 @@
 # Direction
 
-velvalia is an AI-native general-purpose language. Agents query and change
+valvalia is an AI-native general-purpose language. Agents query and change
 semantic structure at Chromium scale. One self-reproducing binary, checked
 IR and capabilities for every effect make this independently verifiable.
 Applications are specimens. Text is the mergeable projection. The owner decides
@@ -8,7 +8,7 @@ whether to change representation.
 
 ## Semantic boundary
 
-Checked velvalia IR defines program identity and is the single trust boundary.
+Checked valvalia IR defines program identity and is the single trust boundary.
 Keep elaboration untrusted and the checker independent. The interpreter shares
 only the IR data module with the checker and backend. Native emission consumes
 checked IR and the sealed runtime interface. Direct IR mutation and independent

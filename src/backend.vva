@@ -1,4 +1,4 @@
-//! Checked velvalia IR and a sealed runtime produce native bytes in memory.
+//! Checked valvalia IR and a sealed runtime produce native bytes in memory.
 use crate::diagnostic::{Diagnostic, Span};
 use crate::check::CheckedProgram;
 use crate::ir::{EntryGrant, TypeKind};

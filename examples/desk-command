@@ -4,5 +4,5 @@ set -eu
 DESK_STATE=${DESK_STATE-/home/coder/.local/state/desk}
 TZ=${TZ-UTC0}
 export DESK_STATE TZ
-image=/home/coder/.local/libexec/velvalia/desk
+image=/home/coder/.local/libexec/valvalia/desk
 exec "$image" "$@"

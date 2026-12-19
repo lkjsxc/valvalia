@@ -1,8 +1,8 @@
-# velvalia.com
+# valvalia.com
 
-[`velvalia_com`](velvalia_com/main.vva) is the public site for the language: a
+[`valvalia_com`](valvalia_com/main.vva) is the public site for the language: a
 landing page, the repository documentation, server-side search and an
-interactive tour. It is one static executable built by the velvalia compiler.
+interactive tour. It is one static executable built by the valvalia compiler.
 Every page, the stylesheet and the search corpus are compiler inputs sealed in
 at build time. The entry grants are output, listener, clock, ready and stop; it
 has no Directory, World, process, outbound connection or entropy authority.
@@ -12,16 +12,16 @@ keeps its frozen snapshot bytes for the weight-two offline gate check.
 
 ## Content
 
-`python3 tools/velvalia-com.py` regenerates `velvalia_com/content/` and the route
-module `velvalia_com/pages.vva` from:
+`python3 tools/valvalia-com.py` regenerates `valvalia_com/content/` and the route
+module `valvalia_com/pages.vva` from:
 
-- the Markdown documentation listed in `tools/velvalia_com/docs.py`, rendered
+- the Markdown documentation listed in `tools/valvalia_com/docs.py`, rendered
   by a small renderer that escapes all inline HTML and rewrites repository links
   to `/docs/*` pages or GitHub;
-- the tour programs in `velvalia_com/tour/`;
-- `tools/velvalia_com/site.css`, served under a content-digest name.
+- the tour programs in `valvalia_com/tour/`;
+- `tools/valvalia_com/site.css`, served under a content-digest name.
 
-The generator needs `target/velvalia`. For every tour stop it checks the
+The generator needs `target/valvalia`. For every tour stop it checks the
 program, exports its checked IR, builds a native executable from that IR, runs
 it, runs the source on the interpreter and requires identical stdout, stderr
 and exit status. Each `*.refused.vva` twin must be refused with its stated code
@@ -55,7 +55,7 @@ longer ones get status 400.
 ## Build and verify
 
 ```sh
-sh tools/velvalia-com-test.sh
+sh tools/valvalia-com-test.sh
 ```
 
 The test checks that the committed content is current, runs the search unit
@@ -67,11 +67,11 @@ scans every served body for retired names, and requires a graceful SIGTERM stop.
 A deployable binary grants the service port at build time:
 
 ```sh
-target/velvalia build examples/velvalia_com/main.vva --library-dir library \
+target/valvalia build examples/valvalia_com/main.vva --library-dir library \
     --grant output --grant listener=127.0.0.1:8798 --grant clock \
-    --grant ready --grant stop -o target/velvalia-site
+    --grant ready --grant stop -o target/valvalia-site
 ```
 
-The planned public route is `https://velvalia.com` through the edge proxy to
-`127.0.0.1:8798`, with `www.velvalia.com` redirecting to the apex. TLS, HSTS
+The planned public route is `https://valvalia.com` through the edge proxy to
+`127.0.0.1:8798`, with `www.valvalia.com` redirecting to the apex. TLS, HSTS
 and compression belong to the edge.

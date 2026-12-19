@@ -203,7 +203,7 @@ acceptance prerequisite.
 
 The claim remains **complete changed-language coverage plus selected-root
 canonical checked-meaning identity**, domain
-`velvalia-checked-meaning-1`. It is not serialized IR byte identity,
+`valvalia-checked-meaning-1`. It is not serialized IR byte identity,
 equivalence across every configuration/root, or reproduction of non-language
 Git effects.
 

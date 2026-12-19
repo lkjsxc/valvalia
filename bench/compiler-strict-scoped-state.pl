@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# Post-campaign read-only verification of retained archives; never runs velvalia.
+# Post-campaign read-only verification of retained archives; never runs valvalia.
 use strict;
 use warnings;
 use Digest::SHA qw(sha256_hex);
@@ -108,7 +108,7 @@ for my $record (@rows) {
         }},@areas);
         join("\0",sort @expected_paths) eq join("\0",sort @actual_paths)
             or die "archive path set changed in case $ordinal $side\n";
-        my $pending=(-e "$root/.velvalia-edit.pending")?'yes':'no';
+        my $pending=(-e "$root/.valvalia-edit.pending")?'yes':'no';
         $pending eq 'no' or die "pending intent remains: case $ordinal $side\n";
         $archives.=join("\t",$ordinal,$revision,$side,$git_revision,$files,$used_facts,
             sha256_hex($expected),sha256_hex($actual),'yes','yes',$pending)."\n";

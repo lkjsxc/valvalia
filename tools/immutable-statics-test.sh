@@ -125,5 +125,5 @@ for name in layout write effect; do
 done
 printf 'ok immutable statics: %s source/IR values, %s located refusals, 2 direct IR values, 3 forged IR refusals\n' \
     "$source_values" "$refusals"
-[[ -z $rustc ]] || printf 'ok Rust 2021 opt0/opt3: %s matching values, %s matching refusals, %s velvalia boundaries\n' \
+[[ -z $rustc ]] || printf 'ok Rust 2021 opt0/opt3: %s matching values, %s matching refusals, %s valvalia boundaries\n' \
     "$rust_values" "$rust_refusals" "$rust_boundaries"

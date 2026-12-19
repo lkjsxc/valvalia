@@ -1,5 +1,5 @@
 // Rust accepts and returns 42. Explicit named-region type arguments require a
-// checked type-instantiation contract; velvalia currently reports E_UNSUPPORTED.
+// checked type-instantiation contract; valvalia currently reports E_UNSUPPORTED.
 fn identity<T>(value: T) -> T {
     value
 }

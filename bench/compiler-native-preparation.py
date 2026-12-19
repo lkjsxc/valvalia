@@ -16,7 +16,7 @@ def observation(path, kind, pair, side):
     assert not Path(f"{prefix}-run.err").stat().st_size
     assert Path(f"{prefix}-run.out").read_bytes() == (path / f"{kind}.stdout").read_bytes()
     tag, fields = prefix.with_suffix(".err").read_text().split(" ", 1)
-    assert tag == "VELVALIA_STATS"
+    assert tag == "VALVALIA_STATS"
     stats = json.loads(fields)
     assert stats["stopped_stage"] == "done" and stats["build_reused"] == 0
     assert stats["emitted_reused"] == 0

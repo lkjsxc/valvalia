@@ -180,7 +180,7 @@ The first migrated standalone fixture used the wrong domain preimage for its
 v2-shaped envelope. Those earlier passes demonstrate rejection of that malformed
 keyed envelope, not rejection of a valid historical v2 cursor.
 The old v2 key derivation uses raw
-velvalia-semantic-cursor-question-2 bytes before framed producer/question fields.
+valvalia-semantic-cursor-question-2 bytes before framed producer/question fields.
 A case-only checked operation corrected the fixture, and the final inline64
 Store run passed with that exact historical preimage. The subsequent tiny
 oracle also authenticates an actual cursor emitted by the unchanged v2 ADC

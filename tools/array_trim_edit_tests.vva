@@ -103,7 +103,7 @@ pub fn probe() -> usize { " x ".trim().len() }
         write(directory, &name, source.as_bytes())?;
         let rejected = invoke(world, executable, &command(config, "check", &name), b"")?;
         report.require(rejected.status == 1 && contains(&rejected.errors, reason.as_bytes())
-            && !contains(&rejected.errors, b"VELVALIA_EDITS "),
+            && !contains(&rejected.errors, b"VALVALIA_EDITS "),
             format!("unsafe array/trim rewrite or unrelated rejection for {name}: {}", display_bytes(&rejected.errors)));
     }
     // std::str::trim_ascii stays ASCII-only and preserves Unicode spaces.

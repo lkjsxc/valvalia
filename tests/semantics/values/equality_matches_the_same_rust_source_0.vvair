@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 # entry: semantic_values
 type "()" unit
@@ -1369,7 +1369,7 @@ local "$" 1 let
 @153:9 drop 0
 @153:9 return 4
 endfn
-fn "$std::sequence::__velvalia_vec_equal<T=t3;>" 2 1 file 2
+fn "$std::sequence::__valvalia_vec_equal<T=t3;>" 2 1 file 2
 local "left" 37 let
 local "right" 37 let
 local "$" 37 let

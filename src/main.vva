@@ -1,4 +1,4 @@
-//! The complete velvalia toolchain, written in velvalia.
+//! The complete valvalia toolchain, written in valvalia.
 pub mod ast;
 pub mod authority;
 pub mod residual;

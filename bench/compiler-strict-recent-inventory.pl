@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# Static Git/proof inventory only. Never invokes velvalia or rewrites history.
+# Static Git/proof inventory only. Never invokes valvalia or rewrites history.
 use strict; use warnings; use Digest::SHA qw(sha256_hex);
 my ($repo,$prefix,$mode)=@ARGV;
 defined $prefix && @ARGV<=3 && (!defined $mode || $mode eq '--check')

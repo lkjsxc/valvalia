@@ -28,7 +28,7 @@ The service/wake units and file contracts are proved in fresh transient instance
 by tools/http-desk-systemd.sh. This report does not authenticate the unit files.
 
 Command entry: main
-Command: target/velvalia authority examples/desk/main.vva --entry main --library-dir library --no-store
+Command: target/valvalia authority examples/desk/main.vva --entry main --library-dir library --no-store
 
 entry main
 declared authority:
@@ -49,7 +49,7 @@ reachable operations (conservative checked-IR branches and owned cleanup):
     directory_close [structural cleanup]
   cli::run:
     stdout_write
-  $std::command::__velvalia_command_args:
+  $std::command::__valvalia_command_args:
     world_arg_count
     world_arg_len
     world_arg_copy
@@ -62,9 +62,9 @@ reachable operations (conservative checked-IR branches and owned cleanup):
   store::inbox:
     file_close [structural cleanup]
     directory_sync
-  $std::io::__velvalia_clock_nanoseconds:
+  $std::io::__valvalia_clock_nanoseconds:
     clock_read
-  $std::io::__velvalia_stdin_read:
+  $std::io::__valvalia_stdin_read:
     stdin_read
   store::lock:
     directory_open_append
@@ -78,7 +78,7 @@ reachable operations (conservative checked-IR branches and owned cleanup):
     file_truncate
     file_sync
     directory_sync
-  $std::command::__velvalia_environment_get:
+  $std::command::__valvalia_environment_get:
     environment_len
     environment_copy
   store::rows:
@@ -86,17 +86,17 @@ reachable operations (conservative checked-IR branches and owned cleanup):
     directory_open_append
     file_truncate
     file_sync
-  $std::io::__velvalia_directory_remove:
+  $std::io::__valvalia_directory_remove:
     directory_close [structural cleanup]
     directory_remove
   store::io<T=t16;>:
     file_close [structural cleanup]
-  $std::io::__velvalia_open:
+  $std::io::__valvalia_open:
     directory_open
   store::recover_tail:
     file_seek
     file_truncate
-  $std::io::__velvalia_file_write:
+  $std::io::__valvalia_file_write:
     file_write
   store::publish:
     directory_create_new
@@ -107,26 +107,26 @@ reachable operations (conservative checked-IR branches and owned cleanup):
     file_close [structural cleanup]
   $std::io::parent:
     directory_close [structural cleanup]
-  $std::io::__velvalia_file_read:
+  $std::io::__valvalia_file_read:
     file_read
-  $std::io::__velvalia_directory_rename:
+  $std::io::__valvalia_directory_rename:
     directory_close [structural cleanup]
     directory_rename
-  $std::io::__velvalia_open_directory:
+  $std::io::__valvalia_open_directory:
     directory_open_directory
 reachable functions (221; each listed once):
   main
   cli::run
-  $std::string::__velvalia_new
-  $std::fmt::__velvalia_new
-  $std::fmt::__velvalia_success
-  $std::fmt::__velvalia_literal
-  $std::fmt::__velvalia_settings
-  $std::fmt::__velvalia_display<T=t19;>
+  $std::string::__valvalia_new
+  $std::fmt::__valvalia_new
+  $std::fmt::__valvalia_success
+  $std::fmt::__valvalia_literal
+  $std::fmt::__valvalia_settings
+  $std::fmt::__valvalia_display<T=t19;>
   $std::string::as_bytes$f160<Self=t19;>
   store::now
-  $std::command::__velvalia_command_args
-  $std::sequence::__velvalia_vec_clone<T=t5;>
+  $std::command::__valvalia_command_args
+  $std::sequence::__valvalia_vec_clone<T=t5;>
   $std::string::from_utf8$f140<Self=t19;>
   $std::string::from_str$f142<Self=t19;>
   $std::sequence::is_empty$f98<Self=t59;T=t19;>
@@ -135,21 +135,21 @@ reachable functions (221; each listed once):
   arguments::option
   arguments::durability
   arguments::present
-  $std::str::__velvalia_eq
+  $std::str::__valvalia_eq
   $std::string::new$f139<Self=t19;>
-  $std::iter::__velvalia_into_iter<I=t187;I::IntoIter=t189;>
-  $std::iter::__velvalia_next<I=t189;I::Item=t120;>
+  $std::iter::__valvalia_into_iter<I=t187;I::IntoIter=t189;>
+  $std::iter::__valvalia_next<I=t189;I::Item=t120;>
   $std::string::is_empty$f159<Self=t19;>
   $std::string::push$f144<Self=t19;>
-  $std::string::__velvalia_as_str
+  $std::string::__valvalia_as_str
   $std::string::push_str$f143<Self=t19;>
-  $std::io::__velvalia_stdin_read_to_end
+  $std::io::__valvalia_stdin_read_to_end
   store::io<T=t17;>
   $std::text::trim
   store::new$f46<Self=t58;>
   $std::str::split$f220<P=t13;Self=t70;>
-  $std::iter::__velvalia_into_iter<I=t128;I::IntoIter=t128;>
-  $std::iter::__velvalia_next<I=t128;I::Item=t71;>
+  $std::iter::__valvalia_into_iter<I=t128;I::IntoIter=t128;>
+  $std::iter::__valvalia_next<I=t128;I::Item=t71;>
   store::new$f57<Self=t60;>
   store::append_with_policy
   cli::timing_line
@@ -160,44 +160,44 @@ reachable functions (221; each listed once):
   store::inbox
   $std::fmt::write_str$f515<Self=t122;>
   $std::fmt::fmt$f526<Self=t19;>
-  $std::io::__velvalia_clock_nanoseconds
+  $std::io::__valvalia_clock_nanoseconds
   store::io<T=t4;>
-  $std::sequence::__velvalia_vec_repeat<T=t5;>
+  $std::sequence::__valvalia_vec_repeat<T=t5;>
   $std::bytes::valid_utf8
   $std::prelude::unwrap$f775<E=t280;Self=t281;T=t71;>
   $std::string::starts_with$f145<P=t71;Self=t19;>
-  $std::iter::__velvalia_into_iter<I=t105;I::IntoIter=t189;>
+  $std::iter::__valvalia_into_iter<I=t105;I::IntoIter=t189;>
   $std::str::matches_bytes
   $std::iter::into_iter$f321<Self=t187;Self::IntoIter=t189;T=t19;>
   $std::iter::next$f318<Self=t189;Self::Item=t120;T=t19;>
   $std::bytes::append_bytes
-  $std::io::__velvalia_stdin_read
-  $std::fmt::__velvalia_display_str<T=t70;>
-  $std::fmt::__velvalia_display<T=t3;>
+  $std::io::__valvalia_stdin_read
+  $std::fmt::__valvalia_display_str<T=t70;>
+  $std::fmt::__valvalia_display<T=t3;>
   $std::str::chars$f216<Self=t70;>
-  $std::iter::__velvalia_into_iter<I=t174;I::IntoIter=t174;>
-  $std::iter::__velvalia_next<I=t174;I::Item=t13;>
-  $std::char::__velvalia_len_utf8
-  $std::char::__velvalia_is_whitespace
+  $std::iter::__valvalia_into_iter<I=t174;I::IntoIter=t174;>
+  $std::iter::__valvalia_next<I=t174;I::Item=t13;>
+  $std::char::__valvalia_len_utf8
+  $std::char::__valvalia_is_whitespace
   $std::str::into_iter$f203<P=t13;Self=t128;Self::IntoIter=t128;>
   $std::str::next$f202<P=t13;Self=t128;Self::Item=t71;>
   store::lock
   store::append_policy_locked
   store::alive_locked
-  $std::fmt::__velvalia_display<T=t4;>
-  $std::command::__velvalia_environment_get
+  $std::fmt::__valvalia_display<T=t4;>
+  $std::command::__valvalia_environment_get
   store::rows
   store::seen
   $std::time::local_minute
   store::unread_line
   store::replace
-  $std::io::__velvalia_directory_remove
+  $std::io::__valvalia_directory_remove
   store::io<T=t0;>
   $std::fmt::pad$f523<Self=t122;>
   $std::io::unit_result
   $std::io::word
   $std::prelude::is_ok$f773<E=t280;Self=t281;T=t71;>
-  $std::str::__velvalia_starts_with<P=t71;>
+  $std::str::__valvalia_starts_with<P=t71;>
   $std::iter::into_iter$f320<Self=t105;Self::IntoIter=t189;T=t19;>
   $std::iter::shared<T=t19;>
   $std::io::count_result
@@ -206,29 +206,29 @@ reachable functions (221; each listed once):
   $std::str::next$f198<Self=t174;Self::Item=t13;>
   $std::str::byte_len$f179<Self=t13;>
   $std::str::matches_at$f180<Self=t13;>
-  $std::io::__velvalia_storage_path
+  $std::io::__valvalia_storage_path
   store::io<T=t16;>
-  $std::fmt::__velvalia_lower_hex<T=t4;>
-  $std::iter::__velvalia_into_iter<I=t92;I::IntoIter=t159;>
-  $std::iter::__velvalia_next<I=t159;I::Item=t157;>
-  $std::fmt::__velvalia_lower_hex<T=t5;>
+  $std::fmt::__valvalia_lower_hex<T=t4;>
+  $std::iter::__valvalia_into_iter<I=t92;I::IntoIter=t159;>
+  $std::iter::__valvalia_next<I=t159;I::Item=t157;>
+  $std::fmt::__valvalia_lower_hex<T=t5;>
   store::value$f48<Self=t58;>
   store::json_text
-  $std::io::__velvalia_open
+  $std::io::__valvalia_open
   store::recover_tail
-  $std::io::__velvalia_file_write
+  $std::io::__valvalia_file_write
   $std::string::len$f158<Self=t19;>
   store::publish
   $std::fmt::fmt$f560<Self=t4;>
-  $std::io::__velvalia_file_read_to_end
+  $std::io::__valvalia_file_read_to_end
   $std::sequence::is_empty$f98<Self=t17;T=t5;>
   $std::sequence::truncate$f131<Self=t17;T=t5;>
   store::parse_rows
   store::read
   $std::str::parse$f221<Self=t70;T=t4;>
   $std::time::http_date
-  $std::iter::__velvalia_into_iter<I=t115;I::IntoIter=t203;>
-  $std::iter::__velvalia_next<I=t203;I::Item=t116;>
+  $std::iter::__valvalia_into_iter<I=t115;I::IntoIter=t203;>
+  $std::iter::__valvalia_next<I=t203;I::Item=t116;>
   $std::string::eq$f165<Self=t19;>
   $std::io::parent
   $std::fmt::padding$f522<Self=t122;>
@@ -242,9 +242,9 @@ reachable functions (221; each listed once):
   $std::fmt::fmt$f541<Self=t5;>
   store::text
   $std::json::stringify
-  $std::io::__velvalia_file_read
-  $std::io::__velvalia_file_write_all
-  $std::io::__velvalia_directory_rename
+  $std::io::__valvalia_file_read
+  $std::io::__valvalia_file_write_all
+  $std::io::__valvalia_directory_rename
   $std::sequence::retain$f107<F=t292;Self=t17;T=t5;>
   $std::json::parse
   store::parse$f47<Self=t58;>
@@ -258,7 +258,7 @@ reachable functions (221; each listed once):
   $std::iter::into_iter$f320<Self=t115;Self::IntoIter=t203;T=t58;>
   $std::iter::next$f318<Self=t203;Self::Item=t116;T=t58;>
   $std::bytes::starts_with
-  $std::io::__velvalia_open_directory
+  $std::io::__valvalia_open_directory
   $std::fmt::sign_plus$f518<Self=t122;>
   $std::fmt::alternate$f519<Self=t122;>
   $std::fmt::sign_aware_zero_pad$f520<Self=t122;>
@@ -266,7 +266,7 @@ reachable functions (221; each listed once):
   $std::json::write_value
   $std::prelude::unwrap$f775<E=t136;Self=t137;T=t19;>
   $std::iter::owned<T=t5;>
-  $std::iter::__velvalia_next<I=t347;I::Item=t5;>
+  $std::iter::__valvalia_next<I=t347;I::Item=t5;>
   $closure:5286:292
   $std::iter::drop$f392<Self=t347;T=t5;> [custom Drop]
   $std::json::invalid_utf8
@@ -278,8 +278,8 @@ reachable functions (221; each listed once):
   $std::str::parse$f221<Self=t70;T=t3;>
   store::field
   $std::json::as_array$f632<Self=t72;>
-  $std::iter::__velvalia_into_iter<I=t288;I::IntoIter=t290;>
-  $std::iter::__velvalia_next<I=t290;I::Item=t88;>
+  $std::iter::__valvalia_into_iter<I=t288;I::IntoIter=t290;>
+  $std::iter::__valvalia_next<I=t290;I::Item=t88;>
   $std::json::as_str$f629<Self=t72;>
   $std::iter::shared<T=t58;>
   $std::sequence::extend_from_slice$f105<Self=t17;T=t5;>
@@ -287,10 +287,10 @@ reachable functions (221; each listed once):
   $std::integer::checked_add$f458<Self=t4;>
   $std::prelude::unwrap_or$f768<Self=t131;T=t4;>
   $std::json::write_string
-  $std::iter::__velvalia_into_iter<I=t154;I::IntoIter=t290;>
+  $std::iter::__valvalia_into_iter<I=t154;I::IntoIter=t290;>
   $std::ordered_set::new$f259<Self=t209;T=t19;>
-  $std::iter::__velvalia_into_iter<I=t279;I::IntoIter=t344;>
-  $std::iter::__velvalia_next<I=t344;I::Item=t343;>
+  $std::iter::__valvalia_into_iter<I=t279;I::IntoIter=t344;>
+  $std::iter::__valvalia_next<I=t344;I::Item=t343;>
   $std::ordered_set::insert$f263<Self=t209;T=t19;>
   $std::ordered_map::drop$f302<IR=t19;Self=t210;V=t0;> [custom Drop]
   $std::prelude::unwrap$f766<Self=t349;T=t5;>
@@ -334,11 +334,11 @@ reachable functions (221; each listed once):
   $std::ordered_map::rotate_right$f284<IR=t19;Self=t210;V=t0;>
   $builtin:$order:t19
   $std::ordered_map::replace_parent$f282<IR=t19;Self=t210;V=t0;>
-  $std::sequence::__velvalia_vec_order<T=t5;>
-  $std::sequence::__velvalia_slice_order<T=t5;>
+  $std::sequence::__valvalia_vec_order<T=t5;>
+  $std::sequence::__valvalia_slice_order<T=t5;>
 
 Service program directory: examples/desk
-Command: target/velvalia authority examples/desk --library-dir library --no-store
+Command: target/valvalia authority examples/desk --library-dir library --no-store
 
 program "examples/desk/program.vva"
 configured grants:
@@ -381,9 +381,9 @@ reachable operations (conservative checked-IR branches and owned cleanup):
     directory_close [structural cleanup]
     stop_close [structural cleanup]
     readiness_close [structural cleanup]
-  $std::io::__velvalia_listener_port:
+  $std::io::__valvalia_listener_port:
     listener_address
-  $std::io::__velvalia_clock_nanoseconds:
+  $std::io::__valvalia_clock_nanoseconds:
     clock_read
   $std::http_server::shutdown$f696<Self=t14;>:
     file_close [structural cleanup]
@@ -411,26 +411,26 @@ reachable operations (conservative checked-IR branches and owned cleanup):
     file_modified_nanoseconds
   $std::http_server::update_interest$f679<Self=t15;>:
     readiness_watch_file
-  $std::read_io::__velvalia_read_open:
+  $std::read_io::__valvalia_read_open:
     read_directory_open
-  $std::read_io::__velvalia_read_directory_list:
+  $std::read_io::__valvalia_read_directory_list:
     directory_close [structural cleanup]
     directory_read
-  $std::io::__velvalia_open:
+  $std::io::__valvalia_open:
     directory_open
   $std::http_server::read_header_step$f683<H=t53;Self=t15;>:
     clock_unix_seconds
   $std::http_server::event_step$f687<H=t53;Self=t15;>:
     clock_unix_seconds
-  $std::read_io::__velvalia_read_open_directory:
+  $std::read_io::__valvalia_read_open_directory:
     read_directory_open_directory
   $std::http_server::bad_request$f681<Self=t15;>:
     clock_unix_seconds
-  $std::io::__velvalia_file_read:
+  $std::io::__valvalia_file_read:
     file_read
   $std::http_server::prepare$f682<H=t53;Self=t15;>:
     clock_unix_seconds
-  $std::io::__velvalia_file_write:
+  $std::io::__valvalia_file_write:
     file_write
   web::frame$f9<Self=t53;>:
     file_close [structural cleanup]
@@ -466,7 +466,7 @@ reachable operations (conservative checked-IR branches and owned cleanup):
     file_lock_exclusive
   store::io<T=t16;>:
     file_close [structural cleanup]
-  $std::io::__velvalia_directory_remove:
+  $std::io::__valvalia_directory_remove:
     directory_close [structural cleanup]
     directory_remove
   store::read:
@@ -482,7 +482,7 @@ reachable operations (conservative checked-IR branches and owned cleanup):
   store::position:
     file_close [structural cleanup]
     file_seek
-  $std::read_io::__velvalia_read_file_read:
+  $std::read_io::__valvalia_read_file_read:
     file_read
   $std::io::parent:
     directory_close [structural cleanup]
@@ -494,9 +494,9 @@ reachable operations (conservative checked-IR branches and owned cleanup):
   store::recover_tail:
     file_seek
     file_truncate
-  $std::io::__velvalia_open_directory:
+  $std::io::__valvalia_open_directory:
     directory_open_directory
-  $std::io::__velvalia_directory_rename:
+  $std::io::__valvalia_directory_rename:
     directory_close [structural cleanup]
     directory_rename
 reachable functions (485; each listed once):
@@ -506,29 +506,29 @@ reachable functions (485; each listed once):
   $std::string::new$f139<Self=t19;>
   $std::ordered_map::new$f275<IR=t19;Self=t48;V=t47;>
   $std::prelude::unwrap$f775<E=t3;Self=t196;T=t0;>
-  $std::io::__velvalia_listener_port
+  $std::io::__valvalia_listener_port
   $std::prelude::unwrap$f775<E=t3;Self=t234;T=t9;>
   $std::prelude::unwrap$f775<E=t3;Self=t235;T=t10;>
-  $std::string::__velvalia_new
-  $std::fmt::__velvalia_new
-  $std::fmt::__velvalia_success
-  $std::fmt::__velvalia_literal
-  $std::fmt::__velvalia_settings
-  $std::fmt::__velvalia_display<T=t9;>
-  $std::fmt::__velvalia_display<T=t10;>
+  $std::string::__valvalia_new
+  $std::fmt::__valvalia_new
+  $std::fmt::__valvalia_success
+  $std::fmt::__valvalia_literal
+  $std::fmt::__valvalia_settings
+  $std::fmt::__valvalia_display<T=t9;>
+  $std::fmt::__valvalia_display<T=t10;>
   $std::string::as_bytes$f160<Self=t19;>
   $std::http_server::new$f689<Self=t14;>
   web::event_interval$f27<Self=t53;>
-  $std::io::__velvalia_clock_nanoseconds
+  $std::io::__valvalia_clock_nanoseconds
   $std::prelude::unwrap$f775<E=t3;Self=t142;T=t4;>
   $std::prelude::unwrap$f775<E=t3;Self=t237;T=t1;>
   $std::prelude::take$f767<Self=t236;T=t67;>
   $std::http_server::deadline
   $std::http_server::shutdown$f696<Self=t14;>
-  $std::fmt::__velvalia_display<T=t4;>
+  $std::fmt::__valvalia_display<T=t4;>
   $std::prelude::unwrap$f775<E=t3;Self=t239;T=t3;>
   web::event_refresh$f29<Self=t53;>
-  $std::fmt::__velvalia_display<T=t19;>
+  $std::fmt::__valvalia_display<T=t19;>
   $std::http_server::notify_events$f695<Self=t14;>
   $std::http_server::expire$f691<Self=t14;>
   $std::http_server::is_empty$f697<Self=t14;>
@@ -537,10 +537,10 @@ reachable functions (485; each listed once):
   $std::prelude::unwrap_or$f768<Self=t131;T=t4;>
   $std::sequence::is_empty$f98<Self=t36;T=t4;>
   $std::prelude::unwrap$f775<E=t3;Self=t243;T=t242;>
-  $std::iter::__velvalia_into_iter<I=t244;I::IntoIter=t247;>
-  $std::iter::__velvalia_next<I=t247;I::Item=t245;>
-  $std::iter::__velvalia_into_iter<I=t242;I::IntoIter=t252;>
-  $std::iter::__velvalia_next<I=t252;I::Item=t241;>
+  $std::iter::__valvalia_into_iter<I=t244;I::IntoIter=t247;>
+  $std::iter::__valvalia_next<I=t247;I::Item=t245;>
+  $std::iter::__valvalia_into_iter<I=t242;I::IntoIter=t252;>
+  $std::iter::__valvalia_next<I=t252;I::Item=t241;>
   $std::prelude::is_none$f761<Self=t131;T=t4;>
   $std::http_server::accept$f692<Self=t14;>
   $std::prelude::is_err$f774<E=t3;Self=t196;T=t0;>
@@ -567,8 +567,8 @@ reachable functions (485; each listed once):
   web::file_revision
   $std::string::eq$f165<Self=t19;>
   $std::fmt::fmt$f526<Self=t19;>
-  $std::iter::__velvalia_into_iter<I=t323;I::IntoIter=t325;>
-  $std::iter::__velvalia_next<I=t325;I::Item=t148;>
+  $std::iter::__valvalia_into_iter<I=t323;I::IntoIter=t325;>
+  $std::iter::__valvalia_next<I=t325;I::Item=t148;>
   $std::prelude::as_mut$f751<Self=t34;T=t15;>
   $std::timers::due$f740<Self=t43;>
   $std::sequence::is_empty$f98<Self=t45;T=t44;>
@@ -580,8 +580,8 @@ reachable functions (485; each listed once):
   $std::http_server::new$f675<Self=t15;>
   $std::http_server::update_interest$f679<Self=t15;>
   $std::prelude::is_ok$f773<E=t3;Self=t196;T=t0;>
-  $std::iter::__velvalia_into_iter<I=t36;I::IntoIter=t331;>
-  $std::iter::__velvalia_next<I=t331;I::Item=t4;>
+  $std::iter::__valvalia_into_iter<I=t36;I::IntoIter=t331;>
+  $std::iter::__valvalia_next<I=t331;I::Item=t4;>
   $std::http_server::turn$f688<H=t53;Self=t15;>
   $std::iter::drop$f392<Self=t331;T=t4;> [custom Drop]
   $std::prelude::is_some$f760<Self=t20;T=t19;>
@@ -602,22 +602,22 @@ reachable functions (485; each listed once):
   $std::timers::down$f737<Self=t43;>
   $std::timers::cancel$f739<Self=t43;>
   $std::ordered_set::remove$f264<Self=t37;T=t4;>
-  $std::read_io::__velvalia_read_open
+  $std::read_io::__valvalia_read_open
   store::io<T=t4;>
-  $std::string::__velvalia_as_str
-  $std::read_io::__velvalia_read_directory_list
+  $std::string::__valvalia_as_str
+  $std::read_io::__valvalia_read_directory_list
   store::io<T=t139;>
   $std::sequence::sort$f109<Self=t139;T=t17;>
-  $std::iter::__velvalia_into_iter<I=t139;I::IntoIter=t144;>
-  $std::iter::__velvalia_next<I=t144;I::Item=t17;>
+  $std::iter::__valvalia_into_iter<I=t139;I::IntoIter=t144;>
+  $std::iter::__valvalia_next<I=t144;I::Item=t17;>
   $std::string::from_utf8$f140<Self=t19;>
   $std::string::starts_with$f145<P=t71;Self=t19;>
   $std::string::ends_with$f146<P=t71;Self=t19;>
   $std::string::len$f158<Self=t19;>
   $std::iter::drop$f392<Self=t144;T=t17;> [custom Drop]
-  $std::fmt::__velvalia_display<T=t3;>
-  $std::io::__velvalia_open
-  $std::fmt::__velvalia_display_str<T=t70;>
+  $std::fmt::__valvalia_display<T=t3;>
+  $std::io::__valvalia_open
+  $std::fmt::__valvalia_display_str<T=t70;>
   $std::bytes::starts_with
   $std::string::as_str$f157<Self=t19;>
   $std::fmt::pad$f523<Self=t122;>
@@ -653,9 +653,9 @@ reachable functions (485; each listed once):
   $std::ordered_map::remove$f301<IR=t4;Self=t38;V=t0;>
   $std::prelude::is_some$f760<Self=t300;T=t0;>
   $std::read_io::path_bytes
-  $std::read_io::__velvalia_read_open_directory
+  $std::read_io::__valvalia_read_open_directory
   $std::read_io::count_result
-  $std::sequence::__velvalia_slice_equal<T=t5;>
+  $std::sequence::__valvalia_slice_equal<T=t5;>
   $std::sequence::to_vec$f122<Self=t91;T=t5;>
   $std::iter::owned<T=t17;>
   $std::prelude::as_ref$f750<Self=t146;T=t17;>
@@ -666,8 +666,8 @@ reachable functions (485; each listed once):
   $std::iter::into_iter$f391<Self=t139;Self::IntoIter=t144;T=t17;>
   $std::iter::next$f389<Self=t144;Self::Item=t17;T=t17;>
   $std::bytes::valid_utf8
-  $std::str::__velvalia_starts_with<P=t71;>
-  $std::str::__velvalia_ends_with<P=t71;>
+  $std::str::__valvalia_starts_with<P=t71;>
+  $std::str::__valvalia_ends_with<P=t71;>
   $std::fmt::fmt$f580<Self=t3;>
   $std::io::path_bytes
   $std::prelude::unwrap$f775<E=t280;Self=t281;T=t71;>
@@ -684,7 +684,7 @@ reachable functions (485; each listed once):
   $std::http_server::new$f670<Self=t22;>
   $std::http_server::begin_write$f680<Self=t15;>
   web::retain_body$f24<Self=t53;>
-  $std::io::__velvalia_file_read
+  $std::io::__valvalia_file_read
   $std::sequence::extend_from_slice$f105<Self=t17;T=t5;>
   $std::http_server::prepare$f682<H=t53;Self=t15;>
   $std::prelude::unwrap$f766<Self=t29;T=t22;>
@@ -702,11 +702,11 @@ reachable functions (485; each listed once):
   $std::ordered_map::compare_key$f295<IR=t4;Self=t38;V=t0;>
   $std::ordered_map::allocate$f286<IR=t4;Self=t38;V=t0;>
   $std::ordered_map::balance$f285<IR=t4;Self=t38;V=t0;>
-  $std::str::__velvalia_replace<P=t71;>
+  $std::str::__valvalia_replace<P=t71;>
   $std::ordered_map::find_node$f296<IR=t4;Self=t38;V=t0;>
   $std::ordered_map::remove_node$f287<IR=t4;Self=t38;V=t0;>
   $std::sequence::contains$f103<Self=t17;T=t5;>
-  $std::sequence::__velvalia_vec_order<T=t5;>
+  $std::sequence::__valvalia_vec_order<T=t5;>
   $std::prelude::is_ok$f773<E=t280;Self=t281;T=t71;>
   $std::str::matches_at$f176<Self=t71;>
   $std::str::byte_len$f175<Self=t71;>
@@ -715,8 +715,8 @@ reachable functions (485; each listed once):
   $std::http_protocol::token
   $std::http_protocol::allowed
   $std::http_protocol::trim
-  $std::iter::__velvalia_into_iter<I=t92;I::IntoIter=t159;>
-  $std::iter::__velvalia_next<I=t159;I::Item=t157;>
+  $std::iter::__valvalia_into_iter<I=t92;I::IntoIter=t159;>
+  $std::iter::__valvalia_next<I=t159;I::Item=t157;>
   $std::http_protocol::same
   $std::http_protocol::authority
   $std::http_protocol::number
@@ -725,7 +725,7 @@ reachable functions (485; each listed once):
   $std::prelude::unwrap$f775<E=t136;Self=t137;T=t19;>
   $std::http_server::error$f671<Self=t22;>
   web::last_path
-  $std::str::__velvalia_eq
+  $std::str::__valvalia_eq
   web::empty
   $std::string::is_empty$f159<Self=t19;>
   $std::string::from_str$f142<Self=t19;>
@@ -734,14 +734,14 @@ reachable functions (485; each listed once):
   $std::time::month_name
   $std::buffer::len$f746<Self=t24;>
   $std::http_server::reason
-  $std::iter::__velvalia_into_iter<I=t87;I::IntoIter=t400;>
-  $std::iter::__velvalia_next<I=t400;I::Item=t47;>
+  $std::iter::__valvalia_into_iter<I=t87;I::IntoIter=t400;>
+  $std::iter::__valvalia_next<I=t400;I::Item=t47;>
   $std::iter::drop$f392<Self=t400;T=t47;> [custom Drop]
   $std::buffer::new$f743<Self=t28;>
   $std::io::count_result
   $std::prelude::unwrap$f766<Self=t21;T=t18;>
   web::respond$f25<Self=t53;>
-  $std::io::__velvalia_file_write
+  $std::io::__valvalia_file_write
   $std::buffer::position$f744<Self=t28;>
   $std::buffer::write_some$f748<Self=t24;>
   $std::sequence::retain$f107<F=t405;Self=t17;T=t5;>
@@ -752,7 +752,7 @@ reachable functions (485; each listed once):
   $std::ordered_map::rotate_right$f284<IR=t4;Self=t38;V=t0;>
   $std::prelude::unwrap$f766<Self=t41;T=t40;>
   $std::ordered_map::replace_parent$f282<IR=t4;Self=t38;V=t0;>
-  $std::sequence::__velvalia_slice_order<T=t5;>
+  $std::sequence::__valvalia_slice_order<T=t5;>
   $std::str::matches_bytes
   $std::ordered_map::iter$f292<IR=t4;Self=t38;V=t0;>
   $std::iter::into_iter$f320<Self=t92;Self::IntoIter=t159;T=t5;>
@@ -761,7 +761,7 @@ reachable functions (485; each listed once):
   $std::sequence::is_empty$f110<Self=t91;T=t5;>
   $std::http_protocol::hex
   $std::prelude::ok_or$f764<E=t9;Self=t349;T=t5;>
-  $std::str::__velvalia_rfind<P=t13;>
+  $std::str::__valvalia_rfind<P=t13;>
   web::reply
   $std::iter::into_iter$f391<Self=t87;Self::IntoIter=t400;T=t47;>
   $std::iter::next$f389<Self=t400;Self::Item=t47;T=t47;>
@@ -775,7 +775,7 @@ reachable functions (485; each listed once):
   store::record
   store::value$f48<Self=t58;>
   $std::iter::owned<T=t5;>
-  $std::iter::__velvalia_next<I=t347;I::Item=t5;>
+  $std::iter::__valvalia_next<I=t347;I::Item=t5;>
   $closure:5268:405:FnMut
   $std::iter::drop$f392<Self=t347;T=t5;> [custom Drop]
   $std::ordered_map::get$f298<IR=t19;Self=t48;V=t47;>
@@ -797,12 +797,12 @@ reachable functions (485; each listed once):
   $std::iter::owned<T=t47;>
   $std::prelude::unwrap$f766<Self=t402;T=t47;>
   $std::str::split$f220<P=t13;Self=t70;>
-  $std::iter::__velvalia_into_iter<I=t128;I::IntoIter=t128;>
-  $std::iter::__velvalia_next<I=t128;I::Item=t71;>
+  $std::iter::__valvalia_into_iter<I=t128;I::IntoIter=t128;>
+  $std::iter::__valvalia_next<I=t128;I::Item=t71;>
   composition::board
   composition::handoff
-  $std::iter::__velvalia_into_iter<I=t75;I::IntoIter=t150;>
-  $std::iter::__velvalia_next<I=t150;I::Item=t74;>
+  $std::iter::__valvalia_into_iter<I=t75;I::IntoIter=t150;>
+  $std::iter::__valvalia_next<I=t150;I::Item=t74;>
   $std::iter::drop$f392<Self=t150;T=t74;> [custom Drop]
   $std::json::parse
   $std::json::as_object$f633<Self=t72;>
@@ -812,8 +812,8 @@ reachable functions (485; each listed once):
   $std::text::trim
   web::limit
   store::rows
-  $std::iter::__velvalia_into_iter<I=t206;I::IntoIter=t203;>
-  $std::iter::__velvalia_next<I=t203;I::Item=t116;>
+  $std::iter::__valvalia_into_iter<I=t206;I::IntoIter=t203;>
+  $std::iter::__valvalia_next<I=t203;I::Item=t116;>
   $builtin:clone:t58
   store::ping
   store::wake
@@ -821,20 +821,20 @@ reachable functions (485; each listed once):
   store::new$f46<Self=t58;>
   store::append_locked
   store::text
-  $std::iter::__velvalia_into_iter<I=t187;I::IntoIter=t189;>
-  $std::iter::__velvalia_next<I=t189;I::Item=t120;>
+  $std::iter::__valvalia_into_iter<I=t187;I::IntoIter=t189;>
+  $std::iter::__valvalia_next<I=t189;I::Item=t120;>
   $std::prelude::unwrap$f766<Self=t349;T=t5;>
   $std::iter::next$f389<Self=t347;Self::Item=t5;T=t5;>
   $closure:5268:405
   $std::ordered_map::find_node$f296<IR=t19;Self=t48;V=t47;>
-  $std::io::__velvalia_storage_path
+  $std::io::__valvalia_storage_path
   store::io<T=t16;>
   store::seen
   $std::ordered_set::new$f259<Self=t209;T=t19;>
   $std::ordered_set::insert$f263<Self=t209;T=t19;>
   $std::sequence::sort$f109<Self=t216;T=t215;>
-  $std::iter::__velvalia_into_iter<I=t217;I::IntoIter=t219;>
-  $std::iter::__velvalia_next<I=t219;I::Item=t218;>
+  $std::iter::__valvalia_into_iter<I=t217;I::IntoIter=t219;>
+  $std::iter::__valvalia_next<I=t219;I::Item=t218;>
   $std::ordered_set::contains$f262<Self=t209;T=t19;>
   store::cursor
   $std::ordered_map::drop$f302<IR=t19;Self=t210;V=t0;> [custom Drop]
@@ -844,17 +844,17 @@ reachable functions (485; each listed once):
   $std::prelude::ok$f778<E=t126;Self=t158;T=t4;>
   $std::prelude::is_some$f760<Self=t81;T=t80;>
   store::parse_rows
-  $std::iter::__velvalia_into_iter<I=t107;I::IntoIter=t167;>
-  $std::iter::__velvalia_next<I=t167;I::Item=t58;>
+  $std::iter::__valvalia_into_iter<I=t107;I::IntoIter=t167;>
+  $std::iter::__valvalia_next<I=t167;I::Item=t58;>
   $std::iter::drop$f392<Self=t167;T=t58;> [custom Drop]
   $std::json::stringify
   $std::ordered_map::compare_key$f295<IR=t19;Self=t48;V=t47;>
   $std::ordered_map::allocate$f286<IR=t19;Self=t48;V=t47;>
   $std::ordered_map::balance$f285<IR=t19;Self=t48;V=t47;>
-  $std::char::__velvalia_len_utf8
+  $std::char::__valvalia_len_utf8
   $std::str::into_iter$f203<P=t13;Self=t128;Self::IntoIter=t128;>
   $std::str::next$f202<P=t13;Self=t128;Self::Item=t71;>
-  $std::read_io::__velvalia_read_file_read_to_end
+  $std::read_io::__valvalia_read_file_read_to_end
   composition::board_parse
   $builtin:gt:t19
   store::io<T=t17;>
@@ -866,21 +866,21 @@ reachable functions (485; each listed once):
   $std::json::whitespace$f642<Self=t283;>
   $std::prelude::is_some$f760<Self=t181;T=t180;>
   $std::str::chars$f216<Self=t70;>
-  $std::iter::__velvalia_into_iter<I=t174;I::IntoIter=t174;>
-  $std::iter::__velvalia_next<I=t174;I::Item=t13;>
-  $std::char::__velvalia_is_whitespace
-  $std::io::__velvalia_file_read_to_end
+  $std::iter::__valvalia_into_iter<I=t174;I::IntoIter=t174;>
+  $std::iter::__valvalia_next<I=t174;I::Item=t13;>
+  $std::char::__valvalia_is_whitespace
+  $std::io::__valvalia_file_read_to_end
   $std::sequence::truncate$f131<Self=t17;T=t5;>
   $std::iter::into_iter$f321<Self=t206;Self::IntoIter=t203;T=t58;>
   $std::iter::next$f318<Self=t203;Self::Item=t116;T=t58;>
-  $std::sequence::__velvalia_vec_clone<T=t19;>
+  $std::sequence::__valvalia_vec_clone<T=t19;>
   store::unread_line
-  $std::io::__velvalia_directory_remove
+  $std::io::__valvalia_directory_remove
   store::read
   store::replace
   $std::sequence::is_empty$f110<Self=t114;T=t58;>
   $std::string::ne$f166<Self=t19;>
-  $std::iter::__velvalia_into_iter<I=t115;I::IntoIter=t203;>
+  $std::iter::__valvalia_into_iter<I=t115;I::IntoIter=t203;>
   store::new$f57<Self=t60;>
   store::append_policy_locked
   $std::iter::into_iter$f321<Self=t187;Self::IntoIter=t189;T=t19;>
@@ -888,7 +888,7 @@ reachable functions (485; each listed once):
   $std::ordered_map::new$f275<IR=t19;Self=t210;V=t0;>
   $std::ordered_map::insert$f300<IR=t19;Self=t210;V=t0;>
   $std::iter::owned<T=t215;>
-  $std::iter::__velvalia_next<I=t302;I::Item=t215;>
+  $std::iter::__valvalia_next<I=t302;I::Item=t215;>
   $std::prelude::as_ref$f750<Self=t303;T=t215;>
   $std::prelude::unwrap$f766<Self=t223;T=t218;>
   $builtin:le:t215
@@ -900,7 +900,7 @@ reachable functions (485; each listed once):
   $std::ordered_map::contains_key$f297<IR=t19;Self=t210;V=t0;>
   store::position
   $std::ordered_map::clear$f288<IR=t19;Self=t210;V=t0;>
-  $std::str::__velvalia_find<P=t13;>
+  $std::str::__valvalia_find<P=t13;>
   $std::str::positive_maximum$f234<Self=t4;>
   $std::str::is_signed$f235<Self=t4;>
   $std::str::decimal_magnitude
@@ -914,7 +914,7 @@ reachable functions (485; each listed once):
   $std::ordered_map::height$f280<IR=t19;Self=t48;V=t47;>
   $std::ordered_map::rotate_left$f283<IR=t19;Self=t48;V=t47;>
   $std::ordered_map::rotate_right$f284<IR=t19;Self=t48;V=t47;>
-  $std::read_io::__velvalia_read_file_read
+  $std::read_io::__valvalia_read_file_read
   $std::str::parse$f221<Self=t70;T=t3;>
   $builtin:$order:t19
   $std::iter::owned<T=t74;>
@@ -933,8 +933,8 @@ reachable functions (485; each listed once):
   store::publish
   $std::iter::into_iter$f320<Self=t115;Self::IntoIter=t203;T=t58;>
   store::now
-  $std::fmt::__velvalia_lower_hex<T=t4;>
-  $std::fmt::__velvalia_lower_hex<T=t5;>
+  $std::fmt::__valvalia_lower_hex<T=t4;>
+  $std::fmt::__valvalia_lower_hex<T=t5;>
   store::recover_tail
   $std::iter::shared<T=t19;>
   $std::ordered_map::compare_key$f295<IR=t19;Self=t210;V=t0;>
@@ -949,14 +949,14 @@ reachable functions (485; each listed once):
   $std::prelude::take$f767<Self=t213;T=t212;>
   $std::json::as_number$f630<Self=t72;>
   $std::json::as_array$f632<Self=t72;>
-  $std::iter::__velvalia_into_iter<I=t288;I::IntoIter=t290;>
-  $std::iter::__velvalia_next<I=t290;I::Item=t88;>
+  $std::iter::__valvalia_into_iter<I=t288;I::IntoIter=t290;>
+  $std::iter::__valvalia_next<I=t290;I::Item=t88;>
   $std::iter::owned<T=t58;>
   $std::prelude::unwrap$f766<Self=t169;T=t58;>
   $std::json::write_string
-  $std::iter::__velvalia_into_iter<I=t154;I::IntoIter=t290;>
-  $std::iter::__velvalia_into_iter<I=t279;I::IntoIter=t344;>
-  $std::iter::__velvalia_next<I=t344;I::Item=t343;>
+  $std::iter::__valvalia_into_iter<I=t154;I::IntoIter=t290;>
+  $std::iter::__valvalia_into_iter<I=t279;I::IntoIter=t344;>
+  $std::iter::__valvalia_next<I=t344;I::Item=t343;>
   $std::ordered_map::replace_parent$f282<IR=t19;Self=t48;V=t47;>
   $std::str::positive_maximum$f246<Self=t3;>
   $std::str::is_signed$f247<Self=t3;>
@@ -966,9 +966,9 @@ reachable functions (485; each listed once):
   $std::json::push_scalar
   $std::prelude::unwrap$f766<Self=t176;T=t13;>
   $closure:5286:292
-  $std::io::__velvalia_open_directory
-  $std::io::__velvalia_file_write_all
-  $std::io::__velvalia_directory_rename
+  $std::io::__valvalia_open_directory
+  $std::io::__valvalia_file_write_all
+  $std::io::__valvalia_directory_rename
   $std::fmt::fmt$f561<Self=t4;>
   $std::fmt::fmt$f541<Self=t5;>
   $std::ordered_map::update_height$f281<IR=t19;Self=t210;V=t0;>

@@ -93,7 +93,7 @@ waitpid($pid, 0);
 my $setup = {exit=>exit_code($?), stdout=>text(read_bytes("$run/logs/setup-index.stdout")),
     stderr=>text(read_bytes("$run/logs/setup-index.stderr"))};
 save_json("$run/logs/setup-index.json", $setup);
-if (!$setup->{exit} && $setup->{stdout} =~ /VELVALIA_SNAPSHOT ([0-9a-f]{64})/) {
+if (!$setup->{exit} && $setup->{stdout} =~ /VALVALIA_SNAPSHOT ([0-9a-f]{64})/) {
     $state->{initial_snapshot} = $1;
 } else {
     $state->{setup_error} = 'index failed';

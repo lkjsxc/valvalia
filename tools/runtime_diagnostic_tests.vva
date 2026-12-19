@@ -23,7 +23,7 @@ fn locations(world: &mut World, executable: &File, directory: &mut Directory,
     write(directory, "runtime-root.vva", b"pub fn probe() {\n    let zero = 0i64;\n    let value = 1i64 / zero;\n}\n")?;
     write(directory, "runtime-module.vva", b"mod runtime_child;\npub fn probe() { runtime_child::fail(); }\n")?;
     write(directory, "runtime_child.vva", b"pub fn fail() {\n    let zero = 0i64;\n    let value = 1i64 / zero;\n}\n")?;
-    let raw = r#"velvalia-ir 1
+    let raw = r#"valvalia-ir 1
 type "()" unit
 type "bool" bool
 type "i32" int 32 signed

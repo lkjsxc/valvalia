@@ -32,7 +32,7 @@ fn inventory(out: &mut Vec<u8>, value: &a::MacroInventory) {
 }
 fn topology(program: &a::Program) -> String {
     let mut out = Vec::new();
-    bytes(&mut out, b"velvalia-capture-replay-2");
+    bytes(&mut out, b"valvalia-capture-replay-2");
     word(&mut out, program.macro_definitions.len());
     word(&mut out, program.macro_invocations.len());
     for call in &program.macro_invocations {

@@ -3,13 +3,13 @@
 # sh tools/bootstrap.sh --handoff bash tools/bootstrap-handoff-test.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${VELVALIA_BOOTSTRAP_HANDOFF:?run through bootstrap.sh --handoff}"
-receipt=$VELVALIA_BOOTSTRAP_HANDOFF
+: "${VALVALIA_BOOTSTRAP_HANDOFF:?run through bootstrap.sh --handoff}"
+receipt=$VALVALIA_BOOTSTRAP_HANDOFF
 directory=${receipt%/*}
-cmp target/velvalia "$directory/reproduced"
-if [[ -f $directory/confirmed ]]; then cmp target/velvalia "$directory/confirmed"; fi
+cmp target/valvalia "$directory/reproduced"
+if [[ -f $directory/confirmed ]]; then cmp target/valvalia "$directory/confirmed"; fi
 printf 'ok fixed-point compiler identity: '
-sha256sum target/velvalia
+sha256sum target/valvalia
 
 restore() {
     if [[ -n ${mutated:-} ]]; then
@@ -25,7 +25,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-scratch=$(mktemp -d /tmp/velvalia-handoff-test.XXXXXX)
+scratch=$(mktemp -d /tmp/valvalia-handoff-test.XXXXXX)
 mkdir "$scratch/bin"
 # Every negative check must stop at the bootstrap step. A regression must
 # not launch a real fallback bootstrap or any later timeout-wrapped suite.
@@ -52,13 +52,13 @@ expect_check_refusal() {
 }
 missing_directory=$(mktemp -d target/bootstrap.XXXXXX)
 cp "$receipt" "$scratch/outside-receipt"
-expect_check_refusal 'empty receipt' 'missing private receipt' env VELVALIA_BOOTSTRAP_HANDOFF=
-expect_check_refusal 'missing receipt' 'missing private receipt' env -u VELVALIA_STORE -u VELVALIA_STORE_KEY VELVALIA_BOOTSTRAP_HANDOFF="$missing_directory/handoff"
-expect_check_refusal 'outside-target receipt' 'missing private receipt' env VELVALIA_BOOTSTRAP_HANDOFF="$scratch/outside-receipt"
+expect_check_refusal 'empty receipt' 'missing private receipt' env VALVALIA_BOOTSTRAP_HANDOFF=
+expect_check_refusal 'missing receipt' 'missing private receipt' env -u VALVALIA_STORE -u VALVALIA_STORE_KEY VALVALIA_BOOTSTRAP_HANDOFF="$missing_directory/handoff"
+expect_check_refusal 'outside-target receipt' 'missing private receipt' env VALVALIA_BOOTSTRAP_HANDOFF="$scratch/outside-receipt"
 rmdir "$missing_directory"
 missing_directory=
 
-for file in src/main.vva library/runtime.vva library/sha256.vva seed/velvalia.gz target/velvalia; do
+for file in src/main.vva library/runtime.vva library/sha256.vva seed/valvalia.gz target/valvalia; do
     [[ $(stat -Lc %h "$file") == 1 ]] || { echo "refuse shared inode: $file" >&2; exit 1; }
     size=$(stat -Lc %s "$file")
     mutated=$file
@@ -89,13 +89,13 @@ expect_check_refusal 'retired SHA source alias' 'non-regular bootstrap input' en
 rm -- "$added"
 added=
 
-expect_check_refusal 'different store' 'changed inputs or compiler identity' env VELVALIA_STORE="$scratch/other-store"
-cp "$VELVALIA_STORE_KEY" "$scratch/other-key"
-expect_check_refusal 'different store key path (same bytes)' 'changed inputs or compiler identity' env VELVALIA_STORE_KEY="$scratch/other-key"
+expect_check_refusal 'different store' 'changed inputs or compiler identity' env VALVALIA_STORE="$scratch/other-store"
+cp "$VALVALIA_STORE_KEY" "$scratch/other-key"
+expect_check_refusal 'different store key path (same bytes)' 'changed inputs or compiler identity' env VALVALIA_STORE_KEY="$scratch/other-key"
 ln -s "$scratch/other-key" "$scratch/symlink-key"
-expect_check_refusal 'symlink store key' 'invalid store key' env VELVALIA_STORE_KEY="$scratch/symlink-key"
+expect_check_refusal 'symlink store key' 'invalid store key' env VALVALIA_STORE_KEY="$scratch/symlink-key"
 mkfifo "$scratch/fifo-key"
-if timeout 5s bash tools/bootstrap-handoff.sh inputs "$scratch/fifo-key" "$VELVALIA_STORE" >"$directory/refusal.log" 2>&1; then
+if timeout 5s bash tools/bootstrap-handoff.sh inputs "$scratch/fifo-key" "$VALVALIA_STORE" >"$directory/refusal.log" 2>&1; then
     echo 'FAIL accepted FIFO store key' >&2
     exit 1
 fi
@@ -114,7 +114,7 @@ fixture="$scratch/unconsumed"
 mkdir -p "$fixture"/{src,library,seed,tools}
 cp tools/{bootstrap.sh,bootstrap-handoff.sh,store-key.sh} "$fixture/tools/"
 printf 'fixture key' > "$fixture/key"
-gzip -c > "$fixture/seed/velvalia.gz" <<'SEED'
+gzip -c > "$fixture/seed/valvalia.gz" <<'SEED'
 #!/bin/sh
 set -eu
 case "$1" in
@@ -129,7 +129,7 @@ case "$1" in
     *) exit 1 ;;
 esac
 SEED
-if (cd "$fixture" && VELVALIA_STORE=target/store VELVALIA_STORE_KEY="$fixture/key" sh tools/bootstrap.sh --handoff true) >"$directory/refusal.log" 2>&1; then
+if (cd "$fixture" && VALVALIA_STORE=target/store VALVALIA_STORE_KEY="$fixture/key" sh tools/bootstrap.sh --handoff true) >"$directory/refusal.log" 2>&1; then
     echo 'FAIL accepted unconsumed receipt' >&2
     exit 1
 fi
@@ -141,9 +141,9 @@ if compgen -G "$fixture/target/bootstrap.*" > /dev/null; then
 fi
 printf 'ok refusal: unconsumed receipt and scratch cleanup\n'
 
-preamble=$(awk '{ print } /^check_binary=target\/velvalia$/ { found=1; exit } END { if (!found) exit 1 }' tools/check.sh)
+preamble=$(awk '{ print } /^check_binary=target\/valvalia$/ { found=1; exit } END { if (!found) exit 1 }' tools/check.sh)
 bash -c "$preamble" tools/check.sh
-if bash tools/bootstrap-handoff.sh verify "$receipt" "$VELVALIA_STORE_KEY" "$VELVALIA_STORE"; then
+if bash tools/bootstrap-handoff.sh verify "$receipt" "$VALVALIA_STORE_KEY" "$VALVALIA_STORE"; then
     echo 'FAIL receipt replay accepted' >&2
     exit 1
 fi

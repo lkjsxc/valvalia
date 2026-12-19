@@ -2,7 +2,7 @@
 # Real source macro scope, exact nom producers, and cold/warm source-unit admission.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 shift $(( $# > 0 ? 1 : 0 ))
 witness=
 if (($#)); then
@@ -18,7 +18,7 @@ cleanup() {
     if ((code)); then
         for log in "$work/error" "$work/rust-error"; do [[ ! -f $log ]] || cat "$log" >&2; done
     fi
-    if [[ ${VELVALIA_MACRO_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
+    if [[ ${VALVALIA_MACRO_KEEP:-0} == 1 ]]; then printf 'retained_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$code"
 }

@@ -14,7 +14,7 @@ joins; any other file is `irRefused`. Every structured `if` join of a
 supported file is a *supported site*, and the capture must cover all of them.
 The fragment:
 
-* rows: the `velvalia-ir 1` header, `source` metadata rows before all types
+* rows: the `valvalia-ir 1` header, `source` metadata rows before all types
   and functions, `type`, `fn`, `local`, instruction rows and `endfn`, plus
   blank and full-line `#` comment rows (the production reader skips both);
 * types: `unit`, `bool`, `char`, `f32`, `f64`, `int 8|16|32|64|128
@@ -642,7 +642,7 @@ def irRows (acc : IRAcc) : List String → Option IRAcc
 /-- Read the complete quoted canonical file, keeping numeric function order. -/
 def readIR : List String → Option IRProg
   | header :: rows =>
-      if header == "velvalia-ir 1" then do
+      if header == "valvalia-ir 1" then do
         let acc ← irRows { sources := 0, started := false, types := [], funs := [],
                            current := none } rows
         if acc.current.isSome then none

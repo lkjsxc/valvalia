@@ -29,7 +29,7 @@ All six outputs were byte-identical to the original **16,228,028-byte** image.
 Run one sequential worker:
 
 ```sh
-bash bench/compiler_native_inline.sh --compiler target/velvalia \
+bash bench/compiler_native_inline.sh --compiler target/valvalia \
   --results target/compiler-native-inline.tsv
 ```
 

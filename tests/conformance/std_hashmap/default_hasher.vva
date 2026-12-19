@@ -1,5 +1,5 @@
 // expect: value 42
-// The deterministic FNV-1a/fmix64 byte contract is an velvalia extension.
+// The deterministic FNV-1a/fmix64 byte contract is an valvalia extension.
 use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 pub fn probe() -> i64 {
     let mut state = DefaultHasher::new();

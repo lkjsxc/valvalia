@@ -15,7 +15,7 @@ impl SealedImage {
     /// Its seal forbids write, truncate, growth and shared writable mappings.
     pub fn executable(&self) -> &File { &self.file }
     /// Descriptor transfer may retain an owned alias of the identical object.
-    pub fn executable_alias(&mut self) -> Result<File, i64> { self.file.__velvalia_duplicate() }
+    pub fn executable_alias(&mut self) -> Result<File, i64> { self.file.__valvalia_duplicate() }
 }
 fn host(operation: &str, errno: i64) -> String {
     format!("E_CHILD_IMAGE {operation} failed errno={errno}")

@@ -1,21 +1,21 @@
-# velvalia
+# valvalia
 
 Read [status](docs/status.md) first, then inspect Git and running jobs.
 Read the matching section of [compiler rules](docs/compiler-rules.md) before changing a subsystem.
 
-velvalia is an AI-native general-purpose language. Agents directly understand,
+valvalia is an AI-native general-purpose language. Agents directly understand,
 query and change semantic structure at Chromium scale. One self-reproducing
 binary, checked IR and capabilities for every effect make that independently
 verifiable. Applications are test specimens.
 
-The checked velvalia IR is the single trust boundary. Producers are untrusted.
+The checked valvalia IR is the single trust boundary. Producers are untrusted.
 Keep the checker independent of elaboration and the interpreter independent of
 the checker and backend. Recheck optimizer output and discard it on rejection.
 Native emission assumes only checked IR and the sealed runtime interface.
 The current IR represents views in locals, parameters, results and view aggregates.
-Name the ecosystem velvalia, its representation velvalia IR, and its files .vva
-and .vvair. Use ir/interpreter/backend in code, velvalia for commands, and
-VELVALIA_* variables. IR text starts with `velvalia-ir 1`.
+Name the ecosystem valvalia, its representation valvalia IR, and its files .vva
+and .vvair. Use ir/interpreter/backend in code, valvalia for commands, and
+VALVALIA_* variables. IR text starts with `valvalia-ir 1`.
 
 Keep representation limits explicit and adapt to allocation refusal. Report located
 allocation and stack traps. Explain tool, cache, test and host limits at the layer
@@ -43,7 +43,7 @@ For compiler changes, run `tools/handoff-check.sh COMPILER [BASELINE]` as applic
 check harness closure when its inputs change, and verify the stored-seed fixed
 point for bootstrap-affecting landings. Run a local full gate when qualification
 or diagnosis calls for it. Watch the hosted check for the exact landing commit.
-During bootstrap, keep `target/velvalia` idle so the seed bridge can replace the
+During bootstrap, keep `target/valvalia` idle so the seed bridge can replace the
 ELF without ETXTBSY.
 Compiler source may use only the stored seed's embedded library surface.
 

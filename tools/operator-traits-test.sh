@@ -2,11 +2,11 @@
 # Source operator calls retain unit admission, privacy and semantic dependencies.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixture=$PWD/tests/fixtures/operator_traits
 mkdir -p target
 work=$(mktemp -d "$PWD/target/operator-traits.XXXXXX")
-trap 'if [[ ${VELVALIA_OPERATOR_TRAITS_KEEP:-0} == 1 ]]; then printf "retained_fixture=%s\n" "$work" >&2; else rm -rf -- "$work"; fi' EXIT
+trap 'if [[ ${VALVALIA_OPERATOR_TRAITS_KEEP:-0} == 1 ]]; then printf "retained_fixture=%s\n" "$work" >&2; else rm -rf -- "$work"; fi' EXIT
 mkdir "$work/source" "$work/store"
 umask 077
 head -c 32 /dev/urandom > "$work/key"
@@ -32,7 +32,7 @@ grep -q 'E_PRIVACY' "$work/private-method.log"
 # Authored and macro-generated unary punctuation names the selected contract.
 cp "$fixture/query.vva" "$work/source/query.vva"
 "$compiler" build query.vva "${common[@]}" --index -o "$work/query-image" > "$work/index"
-snapshot=$(awk '$1=="VELVALIA_SNAPSHOT" { print $2 }' "$work/index")
+snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$work/index")
 [[ ${#snapshot} == 64 ]]
 for engine in native interpreter; do
     [[ $("$compiler" run query.vva "${common[@]}" --engine "$engine") == 42 ]]

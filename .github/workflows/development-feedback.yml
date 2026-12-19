@@ -47,23 +47,23 @@ jobs:
         if: steps.select.outputs.scope == 'interpreter' || steps.select.outputs.scope == 'world'
         run: |
           sh tools/bootstrap.sh
-          sha256sum target/velvalia seed/velvalia.gz
+          sha256sum target/valvalia seed/valvalia.gz
       - name: Check traps and linear loans on both engines
         id: interpreter
         if: steps.select.outputs.scope == 'interpreter'
         run: |
-          target/velvalia test tests/conformance/trap --jobs 4
-          target/velvalia test tests/conformance/linear_loans --jobs 4
+          target/valvalia test tests/conformance/trap --jobs 4
+          target/valvalia test tests/conformance/linear_loans --jobs 4
       - name: Check the World test program
         id: world
         if: steps.select.outputs.scope == 'world'
         shell: bash
         run: |
           mkdir -p target/gate
-          target/velvalia build tools/world-test.vva -o target/gate/world-test
+          target/valvalia build tools/world-test.vva -o target/gate/world-test
           directory=$(mktemp -d target/gate/world.XXXXXX)
           trap 'rm -rf "$directory"' EXIT
-          timeout --kill-after=10s 600s target/gate/world-test target/velvalia "$directory"
+          timeout --kill-after=10s 600s target/gate/world-test target/valvalia "$directory"
       - name: Report actual advisory outcomes
         if: always()
         env:

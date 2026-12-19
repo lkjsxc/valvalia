@@ -2,10 +2,10 @@
 # Real source units exercise borrowed results, imported cleanup, and narrow effects.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-unit_compiler=$(realpath "${VELVALIA_BINARY:-target/velvalia}")
+unit_compiler=$(realpath "${VALVALIA_BINARY:-target/valvalia}")
 mkdir -p target
 unit_fixture=$(mktemp -d target/unit-boundaries.XXXXXX)
-unit_key_root=$(mktemp -d /tmp/velvalia-unit-boundary-key.XXXXXX)
+unit_key_root=$(mktemp -d /tmp/valvalia-unit-boundary-key.XXXXXX)
 unit_cleanup() {
     local result=$?
     if (( result != 0 )); then

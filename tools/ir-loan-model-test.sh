@@ -20,8 +20,8 @@ check_model() {
             return 1
         }
     done
-    VELVALIA_LOAN_TABLE=tools/ir-effects.table VELVALIA_LOAN_COMPILER="$compiler" \
-        VELVALIA_LOAN_WORK="$work" awk -v ablations="$controls" -f tools/ir-loan-model.awk "$work/$fixture.vvair"
+    VALVALIA_LOAN_TABLE=tools/ir-effects.table VALVALIA_LOAN_COMPILER="$compiler" \
+        VALVALIA_LOAN_WORK="$work" awk -v ablations="$controls" -f tools/ir-loan-model.awk "$work/$fixture.vvair"
 }
 
 source_mutant() {

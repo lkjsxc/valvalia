@@ -1,4 +1,4 @@
-//! SIGKILL journal campaign. The supervisor and all HTTP traffic are velvalia.
+//! SIGKILL journal campaign. The supervisor and all HTTP traffic are valvalia.
 //! Each round kills a writer with requests in flight, kills its next recovery
 //! after an observed replay checkpoint, then verifies every acknowledgement.
 mod http_client;

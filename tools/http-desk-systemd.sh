@@ -2,9 +2,9 @@
 # Exact repository service settings, fresh roots/ports, and a stand-in relay.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 work=$(mktemp -d "$PWD/target/programs-desk-systemd.XXXXXX")
-unit=velvalia-programs-desk-$(basename "$work" | tr . -)
+unit=valvalia-programs-desk-$(basename "$work" | tr . -)
 wake_unit=$unit-wake
 active=0
 wake_active=0

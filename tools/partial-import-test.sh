@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -le 3 ]] || { printf 'usage: %s [compiler [rustc [baseline-compiler]]]\n' "$0" >&2; exit 2; }
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 baseline=${3:-}
 if [[ -n $witness ]]; then witness=$(command -v "$witness"); fi
@@ -19,7 +19,7 @@ cleanup() {
             if [[ -s $work/$name ]]; then tail -n 35 "$work/$name" >&2; fi
         done
     fi
-    if [[ ${VELVALIA_PARTIAL_KEEP:-0} == 1 ]]; then printf 'retained_import_fixture=%s\n' "$work" >&2
+    if [[ ${VALVALIA_PARTIAL_KEEP:-0} == 1 ]]; then printf 'retained_import_fixture=%s\n' "$work" >&2
     else rm -rf -- "$work"; fi
     exit "$status"
 }
@@ -80,7 +80,7 @@ refusals=0
 for mode in off on; do
     # Explicit binding modes in ambiguous globs are shared positive controls.
     # The bare twin must remain blocked in the diagnostic report. Ordinary
-    # velvalia still admits that isolated root, unlike Rust; count those
+    # valvalia still admits that isolated root, unlike Rust; count those
     # routes as a frontend boundary. The changed block projection now agrees
     # with Rust because its newly visible inner import hides the outer local.
     # The changed pattern projection also agrees with Rust: the glob-visible
@@ -147,7 +147,7 @@ for mode in off on; do
             status=0
             "$compiler" run "$source" --entry probe --library-dir "$library" --debug-assertions "$mode" --engine "$engine" --no-store > "$work/output" 2> "$work/refused-error" || status=$?
             [[ $status == 1 && ! -s $work/output ]] || fail "$name $mode/$engine executed a refused root"
-            ! grep -q '^VELVALIA_ITEMS ' "$work/refused-error" || fail 'item report entered execution admission'
+            ! grep -q '^VALVALIA_ITEMS ' "$work/refused-error" || fail 'item report entered execution admission'
             refusals=$((refusals + 1))
         done
         for command in build ir; do
@@ -157,7 +157,7 @@ for mode in off on; do
             "$compiler" "$command" "$source" --entry probe --library-dir "$library" --debug-assertions "$mode" --no-store -o "$work/destination" > "$work/output" 2> "$work/refused-error" || status=$?
             [[ $status == 1 && ! -s $work/output ]] || fail "$name $mode published a refused root"
             cmp "$work/destination-before" "$work/destination" || fail "$name $mode changed refused destination"
-            ! grep -q '^VELVALIA_ITEMS ' "$work/refused-error" || fail 'item report entered artifact admission'
+            ! grep -q '^VALVALIA_ITEMS ' "$work/refused-error" || fail 'item report entered artifact admission'
             refusals=$((refusals + 1))
         done
         cp "$source" "$work/edit/main.vva"
@@ -173,7 +173,7 @@ for mode in off on; do
             if [[ $name == import_poison || $name == import_inner_poison ]]; then code=E_UNSUPPORTED; fi
             grep -q ": $code " "$work/refused-error" || fail "$name $mode edit lost original refusal"
             cmp "$source" "$work/edit/main.vva" || fail "$name $mode edit changed refused source"
-            [[ ! -e $work/edit/.velvalia-edit.pending ]] || fail "$name $mode edit left a pending transaction"
+            [[ ! -e $work/edit/.valvalia-edit.pending ]] || fail "$name $mode edit left a pending transaction"
             refusals=$((refusals + 1))
         done
     done

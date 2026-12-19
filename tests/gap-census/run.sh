@@ -3,10 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=tests/gap-census
-compiler=${VELVALIA_CENSUS_COMPILER:-target/velvalia}
-jobs=${VELVALIA_GATE_JOBS:-4}
-limit=${VELVALIA_CENSUS_TIMEOUT:-120}
-out=${VELVALIA_CENSUS_OUT:-target/gap-census}
+compiler=${VALVALIA_CENSUS_COMPILER:-target/valvalia}
+jobs=${VALVALIA_GATE_JOBS:-4}
+limit=${VALVALIA_CENSUS_TIMEOUT:-120}
+out=${VALVALIA_CENSUS_OUT:-target/gap-census}
 mode=${1:-corpus}
 [[ $jobs =~ ^[1-4]$ ]] || { echo "jobs must be 1..4" >&2; exit 2; }
 [[ $mode == corpus || $mode == minimal || $mode == check ]] || exit 2

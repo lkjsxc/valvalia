@@ -3,7 +3,7 @@
 # the history program runs the dry run and candidate tests, under confinement.
 set -eu
 cd "$(dirname "$0")/.."
-compiler=target/velvalia
+compiler=target/valvalia
 case "$#:${1-}" in
     0:) ;;
     2:--compiler) compiler=$2 ;;
@@ -29,7 +29,7 @@ publish() {
     cp -R "$1" "$2"
     "$compiler" edit main.vva --source-dir "$2" --no-store --recover --store-key "$work/key" >"$work/recovery"
     "$compiler" edit main.vva --source-dir "$2" --no-store --request "$3" --store-key "$work/key" >"$work/publication"
-    rm "$2/.velvalia-edit.lock" "$2/.velvalia-edit.generation"
+    rm "$2/.valvalia-edit.lock" "$2/.valvalia-edit.generation"
 }
 publish "$fixture/base" "$work/rename" "$requests/rename/1.json"
 publish "$work/rename" "$work/r2" "$requests/body/1.json"
@@ -51,15 +51,15 @@ entry() {
     executable=$1
     unit=$source
     name=$1
-    set -- --grant output --grant errors --grant status --grant root=env:VELVALIA_HISTORY_STATE
+    set -- --grant output --grant errors --grant status --grant root=env:VALVALIA_HISTORY_STATE
     if [ "$name" != verify ]; then set -- "$@" --grant input; fi
     case "$name" in
         main) unit=examples/history/main.vva ;;
-        put) set -- "$@" --grant tree=env:VELVALIA_HISTORY_TREE --grant requests=env:VELVALIA_HISTORY_REQUESTS ;;
+        put) set -- "$@" --grant tree=env:VALVALIA_HISTORY_TREE --grant requests=env:VALVALIA_HISTORY_REQUESTS ;;
         submit|join|join_guarded_v1|retry)
             tool=$compiler
             if [ "$name" = retry ]; then name=submit; tool=$work/fail; fi
-            set -- "$@" --grant scratch=env:VELVALIA_HISTORY_SCRATCH --grant view=env:VELVALIA_HISTORY_SCRATCH \
+            set -- "$@" --grant scratch=env:VALVALIA_HISTORY_SCRATCH --grant view=env:VALVALIA_HISTORY_SCRATCH \
                 --grant sink --grant entropy --grant "compiler=$tool" ;;
     esac
     set -- "$unit" --library-dir library --entry "$name" "$@"
@@ -81,7 +81,7 @@ call() {
     [ -z "$(ls -A "$base/scratch")" ] || fail "$1 left a checkout"
 }
 put() {
-    export VELVALIA_HISTORY_TREE=$1 VELVALIA_HISTORY_REQUESTS=$2
+    export VALVALIA_HISTORY_TREE=$1 VALVALIA_HISTORY_REQUESTS=$2
     call put "$3"
     id=${reply#revision }
     [ "$reply" = "revision $id" ] && [ "${#id}" -eq 64 ] || fail "put $1: '$reply'"
@@ -106,7 +106,7 @@ unchanged() {
 scenario() {
     base=$work/$engine
     mkdir "$base" "$base/state" "$base/scratch"
-    export VELVALIA_HISTORY_STATE=$base/state VELVALIA_HISTORY_SCRATCH=$base/scratch
+    export VALVALIA_HISTORY_STATE=$base/state VALVALIA_HISTORY_SCRATCH=$base/scratch
     put "$fixture/base" "$work/none" none
     r0=$id
     call main "init demo $r0"
@@ -208,7 +208,7 @@ orders() {
 start_history() {
     base=$work/$engine-$1
     mkdir "$base" "$base/state" "$base/scratch"
-    export VELVALIA_HISTORY_STATE=$base/state VELVALIA_HISTORY_SCRATCH=$base/scratch
+    export VALVALIA_HISTORY_STATE=$base/state VALVALIA_HISTORY_SCRATCH=$base/scratch
     put "$fixture/base" "$work/none" none
     root=$id
     call main "init demo $root"

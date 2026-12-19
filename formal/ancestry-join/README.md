@@ -101,7 +101,7 @@ fragment, checked in every function, including functions without joins.
 Every structured `if` join of a supported file is a *supported site*, and a
 capture must cover all of them. The fragment:
 
-- rows: the `velvalia-ir 1` header; `source` rows (exactly one canonical
+- rows: the `valvalia-ir 1` header; `source` rows (exactly one canonical
   quoted string each, before every type and function); `type`; `fn` with no
   flag or `file N` naming a nonzero source row; `local "name" T mut|let`
   before the first instruction; instruction rows; `endfn`; and blank or

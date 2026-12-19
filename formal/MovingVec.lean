@@ -4,7 +4,7 @@ import Std
 Council D4 / slice 5. Extends P9's never-reused block identities to sized
 payloads. A cell is the eight-byte representation of a non-Copy resource
 identity. Physical copying copies representations, NOT the ownership token.
-The model is not a parser or an implementation of velvalia IR.
+The model is not a parser or an implementation of valvalia IR.
 -/
 namespace MovingVec
 

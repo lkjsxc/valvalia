@@ -154,9 +154,9 @@ fn optional_command_library_is_closed_and_fully_checked() {
     for explicit in vec![false, true] {
         for valid in vec![false, true] {
             let helper = if valid {
-                "pub fn args(value:&mut Arguments)->usize { value.__velvalia_arg_count() } pub fn env(value:&mut Environment)->i64 { value.__velvalia_len() }"
+                "pub fn args(value:&mut Arguments)->usize { value.__valvalia_arg_count() } pub fn env(value:&mut Environment)->i64 { value.__valvalia_len() }"
             } else {
-                "pub fn wrong(value:&mut Environment)->usize { value.__velvalia_arg_count() }"
+                "pub fn wrong(value:&mut Environment)->usize { value.__valvalia_arg_count() }"
             };
             let bundle = source::SourceBundle {
                 configuration: crate::ast::BuildConfiguration::default(),

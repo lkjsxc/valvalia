@@ -319,7 +319,7 @@ fn frozen_record_word(bytes: &mut Vec<u8>, value: usize) {
 // Frozen pre-change encoder from 91ac8a13. Keep its prefix assembly and
 // word encoder independent of record_digest and the production word helper.
 fn frozen_record_digest(offset: usize, bytes: &[u8]) -> [u8; 32] {
-    let mut context = b"velvalia-command-record-location-1\0"[..].to_vec();
+    let mut context = b"valvalia-command-record-location-1\0"[..].to_vec();
     frozen_record_word(&mut context, offset); frozen_record_word(&mut context, bytes.len());
     let mut hash = Sha256::new(); hash.update(&context); hash.update(bytes); hash.finish()
 }

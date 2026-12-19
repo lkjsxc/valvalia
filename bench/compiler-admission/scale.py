@@ -47,8 +47,8 @@ def main():
             image = args.output / f'{policy}-{limit}'
             run = subprocess.run(command + ['--inline-limit', str(limit), '-o', image],
                                  capture_output=True, text=True, check=True)
-            stats, = [json.loads(s.removeprefix('VELVALIA_STATS ')) for s in run.stderr.splitlines()
-                      if s.startswith('VELVALIA_STATS ')]
+            stats, = [json.loads(s.removeprefix('VALVALIA_STATS ')) for s in run.stderr.splitlines()
+                      if s.startswith('VALVALIA_STATS ')]
             rejected = int(limit > 0 and policy == 'fallback')
             expected = dict(check_attempts=1 + int(limit > 0), inline_rejected=rejected,
                             inline_accepted=int(limit > 0) - rejected,

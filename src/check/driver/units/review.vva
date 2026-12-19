@@ -30,7 +30,7 @@ impl Evidence {
         }
         let mut roles = vec![String::new(); program.functions.len()];
         let mut order: Vec<usize> = Vec::new();
-        let mut graph = b"velvalia-unit-private-role-1\0"[..].to_vec();
+        let mut graph = b"valvalia-unit-private-role-1\0"[..].to_vec();
         store::push_word(&mut graph, source.references.len());
         for (owner, name) in &source.references {
             let index = *by_name.get(name).ok_or_else(|| problem("retained template helper is absent from admitted unit"))?;

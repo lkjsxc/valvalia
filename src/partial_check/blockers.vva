@@ -742,7 +742,7 @@ pub(super) fn measure(inspector: &Inspector<'_>, records: &[Record]) -> String {
         for dependency in &observed.dependencies { pending.push(*dependency); }
         facts[index] = Some(observed);
     }
-    let mut out = "VELVALIA_BLOCKER_SETS {\"schema\":1,\"authorizing\":false,\"items\":[".as_bytes().to_vec();
+    let mut out = "VALVALIA_BLOCKER_SETS {\"schema\":1,\"authorizing\":false,\"items\":[".as_bytes().to_vec();
     for (offset, record) in records.iter().enumerate() {
         if offset != 0usize { out.push(b','); }
         let mut combined = Facts::default();
@@ -794,7 +794,7 @@ pub(super) fn measure(inspector: &Inspector<'_>, records: &[Record]) -> String {
 // Resolver failure can prevent even constructing an Inspector. Keep each
 // ordinary row and make the uninspectable declaration environment explicit.
 pub(super) fn unavailable(program: &a::Program, records: &[Record]) -> String {
-    let mut out = "VELVALIA_BLOCKER_SETS {\"schema\":1,\"authorizing\":false,\"items\":[".as_bytes().to_vec();
+    let mut out = "VALVALIA_BLOCKER_SETS {\"schema\":1,\"authorizing\":false,\"items\":[".as_bytes().to_vec();
     for (at, record) in records.iter().enumerate() {
         if at != 0usize { out.push(b','); }
         out.extend_from_slice(b"{\"id\":"); string(&mut out, &id(program, record.function));

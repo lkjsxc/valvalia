@@ -2,7 +2,7 @@
 # Source positions stay attached to authored invocation spans through expansion and edits.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 witness=${2:-}
 library=$PWD/library
 mkdir -p target

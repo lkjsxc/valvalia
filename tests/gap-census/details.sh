@@ -3,7 +3,7 @@
 # native and interpreter command, exit, streams as well.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-out=${VELVALIA_CENSUS_OUT:-target/gap-census}/minimal
+out=${VALVALIA_CENSUS_OUT:-target/gap-census}/minimal
 while IFS=$'\t' read -r name _; do
     p="$out/$name/minimal"
     printf '\n=== %s ===\n' "$name"

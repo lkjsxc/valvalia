@@ -5,17 +5,17 @@
 # part of each closed execution identity.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 action=${2:-run}
 closed_directory=${3:-target/gate/closed}
 reuse=()
-if [[ -n "${VELVALIA_STORE_KEY:-}" ]]; then
-    reuse=(--store "${VELVALIA_STORE:-target/store}" --store-key "$VELVALIA_STORE_KEY")
+if [[ -n "${VALVALIA_STORE_KEY:-}" ]]; then
+    reuse=(--store "${VALVALIA_STORE:-target/store}" --store-key "$VALVALIA_STORE_KEY")
 fi
 run_closed() {
     local name=$1 count=$2 entry=$3
     "$closed_directory/runner" "$closed_directory/$name" "$closed_directory/$name.authority" \
-        tools/closed-semantics.sh "$count" "${VELVALIA_STORE:-target/store}" "${VELVALIA_STORE_KEY:-}" "$entry"
+        tools/closed-semantics.sh "$count" "${VALVALIA_STORE:-target/store}" "${VALVALIA_STORE_KEY:-}" "$entry"
 }
 if [[ "$action" == build ]]; then
     mkdir -p "$closed_directory"
@@ -34,7 +34,7 @@ elif [[ "$action" == run ]]; then
         exit 1
     fi
 elif [[ "$action" == structure ]]; then
-    closed_jobs=${VELVALIA_GATE_JOBS:-4}
+    closed_jobs=${VALVALIA_GATE_JOBS:-4}
     [[ "$closed_jobs" =~ ^[1-4]$ ]] || { echo 'closed semantics: expected one to four workers' >&2; exit 1; }
     declare -A closed_active=()
     closed_failed=0

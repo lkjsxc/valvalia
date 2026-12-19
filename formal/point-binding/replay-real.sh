@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 out=$(realpath "${1:-target/point-binding}")
 stack=$root/target/stack
-compiler=$stack/target/velvalia
+compiler=$stack/target/valvalia
 lean=${LEAN:-lean}
 export LEAN_PATH="$out/lean"
 test -f "$out/verified"
@@ -52,9 +52,9 @@ first_site() {
 }
 for case in ascii equal casefold; do
     case "$case" in
-      ascii) fn='$std::str::__velvalia_is_ascii';;
+      ascii) fn='$std::str::__valvalia_is_ascii';;
       equal) fn='$std::hmac::constant_time_eq';;
-      casefold) fn='$std::str::__velvalia_eq_ignore_ascii_case';;
+      casefold) fn='$std::str::__valvalia_eq_ignore_ascii_case';;
     esac
     for variant in base edited; do
         label="$case-$variant"

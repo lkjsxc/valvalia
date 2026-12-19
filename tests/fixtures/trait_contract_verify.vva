@@ -27,9 +27,9 @@ fn main(mut world: World) {
     let mut report = None;
     let mut count = 0usize;
     for line in lines {
-        if line.starts_with("VELVALIA_ITEMS ") {
+        if line.starts_with("VALVALIA_ITEMS ") {
             count += 1usize;
-            report = Some(json::parse(line["VELVALIA_ITEMS ".len()..].as_bytes()).unwrap());
+            report = Some(json::parse(line["VALVALIA_ITEMS ".len()..].as_bytes()).unwrap());
         }
     }
     assert_eq!(count, 1usize);

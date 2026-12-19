@@ -244,7 +244,7 @@ impl Builder<'_, '_> {
                 if !self.infer_type_matches(implementation.target, owner, &mut substitutions)? { continue; }
                 substitutions.insert("Self".to_string(), owner);
                 if self.compiler.resolve(implementation.target, &substitutions).ok() != Some(owner) { continue; }
-                // Authored primitive inherent impls are an existing velvalia extension.
+                // Authored primitive inherent impls are an existing valvalia extension.
                 // Rust refuses their definitions; preserve their ordinary source lookup.
                 if !owned_dyn && owner == scalar && implementation.trait_ty.is_none() { return Ok(None); }
                 let declaration = implementation.trait_ty.and_then(|ty| match &self.compiler.source.types[ty].kind {

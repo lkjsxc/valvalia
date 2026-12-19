@@ -19,14 +19,14 @@ After the ordinary stored-seed bootstrap:
 
 ```sh
 export LEAN=/absolute/path/to/lean-4.19.0-linux/bin/lean
-export VELVALIA_GATE_JOBS=4
+export VALVALIA_GATE_JOBS=4
 sh tools/bootstrap.sh
 bash formal/lower-refine/check.sh
 # Optional empirical observation of these same saved ELF files; requires GDB:
-VELVALIA_OBSERVE_ELF=1 bash formal/lower-refine/check.sh
+VALVALIA_OBSERVE_ELF=1 bash formal/lower-refine/check.sh
 ```
 
-The compiler can be selected with `VELVALIA_COMPILER`. The script recompiles its
+The compiler can be selected with `VALVALIA_COMPILER`. The script recompiles its
 Lean dependencies into a fresh private directory, builds actual ELFs from the
 same checked canonical IR with optimization disabled, quotes the actual region
 bytes and numeric selected function, checks every certificate in Lean's kernel,
@@ -36,7 +36,7 @@ are quoted. It is a same-IR empirical cross-check. The theorem concerns the quot
 region under the stated entry, mapping, immutable-image and runtime contracts.
 Outputs, complete Lean logs and timings stay
 under `target/lower-refine/check/`. Nothing consumes a cached positive proof.
-The optional `VELVALIA_OBSERVE_ELF=1` stage uses GDB to observe RAX at the exact
+The optional `VALVALIA_OBSERVE_ELF=1` stage uses GDB to observe RAX at the exact
 saved image's return/trap cutpoint, checks the subsequent inferior exit and
 checks that the on-disk image remains unchanged. Software breakpoints alter
 in-memory instruction bytes while debugging. This is debugger-observed empirical
@@ -48,8 +48,8 @@ The predecessor point/vector/loan-refresh checks remain separate:
 
 ```sh
 git worktree add --detach target/stack be4fe3917
-(cd target/stack && VELVALIA_GATE_JOBS=4 sh tools/bootstrap.sh)
-export VELVALIA_P7_RUNTIME=/absolute/path/to/runtime-mut1.vva
+(cd target/stack && VALVALIA_GATE_JOBS=4 sh tools/bootstrap.sh)
+export VALVALIA_P7_RUNTIME=/absolute/path/to/runtime-mut1.vva
 bash formal/ir-step/replay.sh
 bash formal/ir-step/check-refine.sh
 ```

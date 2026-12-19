@@ -15,7 +15,7 @@ A single pinned candidate emitter constructs two executables from the identical 
 | Expected output SHA-256 | `8ca3225bebb5738376479d7556cd6d88b666805391fd2477331523ee6c666132` |
 | Expected output bytes | 16,228,028 |
 
-The source argument is `src/main.vva`, with the same explicit absolute source root, physical library root and physical `library/runtime.vva` selector for every construction and execution. The archive includes only `src`, `library` and the frozen `seed/velvalia.gz`; the seed is decompressed as the exact output oracle. Source/runtime/expected/emitter hashes are checked before the two constructions, and source plus emitter identity is checked again after all six executions. The retained paths and trees identify this cohort. Paths can affect diagnostics and image footprint, so old construction-image identities are not substituted for these artifacts.
+The source argument is `src/main.vva`, with the same explicit absolute source root, physical library root and physical `library/runtime.vva` selector for every construction and execution. The archive includes only `src`, `library` and the frozen `seed/valvalia.gz`; the seed is decompressed as the exact output oracle. Source/runtime/expected/emitter hashes are checked before the two constructions, and source plus emitter identity is checked again after all six executions. The retained paths and trees identify this cohort. Paths can affect diagnostics and image footprint, so old construction-image identities are not substituted for these artifacts.
 
 ## Admission before measurement
 

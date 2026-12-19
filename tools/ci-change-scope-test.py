@@ -17,10 +17,10 @@ world = "tools/world-test.vva"
 outside = [
     "bench/README.md", "bench/compiler-cache-io.protocol.md", "bench/compiler-index-pages-plan.md",
     "bench/compiler-strict-derived.producer.md", "README.md", "formal/TransferTable.lean",
-    "bench/data/note.md", "bench/not\nplain.md", "docs/language.md", "seed/velvalia.gz",
+    "bench/data/note.md", "bench/not\nplain.md", "docs/language.md", "seed/valvalia.gz",
     "library/runtime.vva", ".github/workflows/check.yml", "tools/ir-effects.table",
     "src/interpreter/future.vva", "src/main.vva", "tests/fixtures/site/note.md",
-    "examples/velvalia_com/content/search.txt",
+    "examples/valvalia_com/content/search.txt",
 ]
 with tempfile.TemporaryDirectory(prefix="ci-change-scope.") as directory:
     root = Path(directory) / "repo"

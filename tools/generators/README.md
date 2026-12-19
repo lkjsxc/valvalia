@@ -8,14 +8,14 @@ and emitter run in the mutation worker, with one cached runtime per worker.
 Commands run from the repository root:
 
 ```sh
-target/velvalia generate values 601 100 -o target/generated
-target/velvalia generate ownership 601 100 -o target/generated
-target/velvalia generate sugar 1301 216 -o target/generated
-target/velvalia generate closures 1501 44 -o target/generated
-target/velvalia generate integers 0 0 -o target/generated
-target/velvalia test target/generated --jobs 8
-target/velvalia mutate 1701 32768 --jobs 8 -o target/mutation
-target/velvalia reduce target/mutation/finding-17.vvair --entry probe -o target/reduced.vvair
+target/valvalia generate values 601 100 -o target/generated
+target/valvalia generate ownership 601 100 -o target/generated
+target/valvalia generate sugar 1301 216 -o target/generated
+target/valvalia generate closures 1501 44 -o target/generated
+target/valvalia generate integers 0 0 -o target/generated
+target/valvalia test target/generated --jobs 8
+target/valvalia mutate 1701 32768 --jobs 8 -o target/mutation
+target/valvalia reduce target/mutation/finding-17.vvair --entry probe -o target/reduced.vvair
 ```
 
 Source families are values, ownership, output, drops, sugar and closures; all

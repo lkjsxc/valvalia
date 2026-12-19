@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 out=$(realpath "${1:-target/point-binding}")
-stock=$root/target/stack/target/velvalia
+stock=$root/target/stack/target/valvalia
 experiment=$root/target/stack/target/point-binding-experiment
 cd "$out/cases"
 run_case() {

@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 # The caller reuses consumed argument storage for the aggregate result.
 type "()" unit

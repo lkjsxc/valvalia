@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 test_directory=$(mktemp -d target/store-test.XXXXXX)
 children=()
 cleanup() {
@@ -35,7 +35,7 @@ pub fn probe() -> i64 { add(dependency::answer()) }
 SOURCE
 printf 'pub fn answer() -> i64 { 40 }\n' > "$source_directory/dependency.vva"
 cat > "$test_directory/invalid.vvair" <<'IR'
-velvalia-ir 1
+valvalia-ir 1
 type "()" unit
 type "i64" int 64 signed
 fn "probe" 0 1
@@ -356,7 +356,7 @@ cmp "$test_directory/ambiguous-before" "$test_directory/result" || fail "uncache
 if cached_build absent-alternative; then fail "cached source plan ignored a newly present module"; fi
 [[ ! -s $test_directory/absent-alternative.out ]] || fail "cached ambiguous module build wrote ordinary output"
 cmp "$test_directory/ambiguous-before" "$test_directory/result" || fail "cached ambiguous module build replaced its destination"
-sed '/^VELVALIA_STATS /d; /^VELVALIA_STORE_IO /d' "$test_directory/absent-alternative.log" > "$test_directory/ambiguous.actual"
+sed '/^VALVALIA_STATS /d; /^VALVALIA_STORE_IO /d' "$test_directory/absent-alternative.log" > "$test_directory/ambiguous.actual"
 cmp "$test_directory/ambiguous.expected" "$test_directory/ambiguous.actual"
 rm "$source_directory/dependency/mod.vva"
 rmdir "$source_directory/dependency"

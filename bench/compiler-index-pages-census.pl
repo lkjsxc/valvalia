@@ -16,7 +16,7 @@ for my $name(@names){
  my $header=''; my $read=read($file,$header,90); die "read $path: $!" unless defined $read;
  close $file or die "$path: $!";
  $files++;$bytes+=$size;$headers+=$read;$g->{files}++;$g->{stored_bytes}+=$size;$g->{header_bytes_read}+=$read;
- if(length($header)==90 && substr($header,0,18) eq "velvalia-store-v2\n"){
+ if(length($header)==90 && substr($header,0,18) eq "valvalia-store-v2\n"){
   my $length=unpack('Q<',substr($header,18,8));
   die "inconsistent envelope size $path\n" unless $size==90+$length;
   $g->{framed_envelopes}++;$g->{declared_payload_bytes}+=$length;

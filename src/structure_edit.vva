@@ -65,7 +65,7 @@ pub struct Draft {
 pub(crate) fn error(identity: &str, rule: &str, detail: &str) -> String {
     let mut message = format!("{} E_EDIT_{} {}", semantic::quote(identity), rule, detail);
     if rule == "REQUEST" || rule == "VERSION" || rule == "OPERATION" {
-        message.push_str("\nSee velvalia edit --help for the JSON request schema and examples.");
+        message.push_str("\nSee valvalia edit --help for the JSON request schema and examples.");
     }
     message
 }
@@ -377,8 +377,8 @@ fn finish(inputs: &[(String, Vec<u8>)], patches: Vec<Patch>) -> Result<Draft, St
     Ok(Draft { changes, projections: Vec::new(), identities: names, patches: all })
 }
 pub(crate) fn one_item(identity: &str, source: &str, body: bool, configuration: crate::ast::BuildConfiguration) -> Result<(), String> {
-    let wrapped = if body { format!("fn __velvalia_transaction_body() {source}") }
-        else { format!("mod __velvalia_transaction_scope {{ {source} }}") };
+    let wrapped = if body { format!("fn __valvalia_transaction_body() {source}") }
+        else { format!("mod __valvalia_transaction_scope {{ {source} }}") };
     // Shape validation retains invocations; the complete candidate expands them
     // in their real source scope and must pass the ordinary semantic checks.
     let parsed = syntax::parse_unexpanded_configured(&wrapped, configuration).map_err(|problem| error(identity, "SYNTAX", &problem.message))?;
@@ -395,7 +395,7 @@ pub(crate) fn one_item(identity: &str, source: &str, body: bool, configuration: 
 }
 
 pub(crate) fn external_module_name(identity: &str, source: &str, configuration: crate::ast::BuildConfiguration) -> Result<String, String> {
-    let prefix = "mod __velvalia_transaction_scope { ";
+    let prefix = "mod __valvalia_transaction_scope { ";
     let parsed = syntax::parse_configured(&format!("{prefix}{source} }}"), configuration)
         .map_err(|problem| error(identity, "SYNTAX", &problem.message))?;
     if parsed.items.len() != 1usize {

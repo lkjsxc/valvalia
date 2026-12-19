@@ -20,20 +20,20 @@ impl crate::fmt::Debug for NonZeroUsize {
     }
 }
 
-#[doc(hidden)] pub const __velvalia_f32_min: f32 = -3.4028234663852886e38f32;
-#[doc(hidden)] pub const __velvalia_f32_max: f32 = 3.4028234663852886e38f32;
-#[doc(hidden)] pub const __velvalia_f32_min_positive: f32 = 1.1754943508222875e-38f32;
-#[doc(hidden)] pub const __velvalia_f32_epsilon: f32 = 1.1920928955078125e-7f32;
-#[doc(hidden)] pub const __velvalia_f32_infinity: f32 = 1.0f32 / 0.0f32;
-#[doc(hidden)] pub const __velvalia_f32_neg_infinity: f32 = -1.0f32 / 0.0f32;
-#[doc(hidden)] pub const __velvalia_f32_nan: f32 = 0.0f32 / 0.0f32;
-#[doc(hidden)] pub const __velvalia_f32_radix: u32 = 2;
-#[doc(hidden)] pub const __velvalia_f32_mantissa_digits: u32 = 24;
-#[doc(hidden)] pub const __velvalia_f32_digits: u32 = 6;
-#[doc(hidden)] pub const __velvalia_f32_min_exp: i32 = -125;
-#[doc(hidden)] pub const __velvalia_f32_max_exp: i32 = 128;
-#[doc(hidden)] pub const __velvalia_f32_min_10_exp: i32 = -37;
-#[doc(hidden)] pub const __velvalia_f32_max_10_exp: i32 = 38;
+#[doc(hidden)] pub const __valvalia_f32_min: f32 = -3.4028234663852886e38f32;
+#[doc(hidden)] pub const __valvalia_f32_max: f32 = 3.4028234663852886e38f32;
+#[doc(hidden)] pub const __valvalia_f32_min_positive: f32 = 1.1754943508222875e-38f32;
+#[doc(hidden)] pub const __valvalia_f32_epsilon: f32 = 1.1920928955078125e-7f32;
+#[doc(hidden)] pub const __valvalia_f32_infinity: f32 = 1.0f32 / 0.0f32;
+#[doc(hidden)] pub const __valvalia_f32_neg_infinity: f32 = -1.0f32 / 0.0f32;
+#[doc(hidden)] pub const __valvalia_f32_nan: f32 = 0.0f32 / 0.0f32;
+#[doc(hidden)] pub const __valvalia_f32_radix: u32 = 2;
+#[doc(hidden)] pub const __valvalia_f32_mantissa_digits: u32 = 24;
+#[doc(hidden)] pub const __valvalia_f32_digits: u32 = 6;
+#[doc(hidden)] pub const __valvalia_f32_min_exp: i32 = -125;
+#[doc(hidden)] pub const __valvalia_f32_max_exp: i32 = 128;
+#[doc(hidden)] pub const __valvalia_f32_min_10_exp: i32 = -37;
+#[doc(hidden)] pub const __valvalia_f32_max_10_exp: i32 = 38;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FpCategory { Nan, Infinite, Zero, Subnormal, Normal }
@@ -142,7 +142,7 @@ impl SinglePrecision for f32 {
     }
     fn abs(self) -> Self { f32::from_bits(self.to_bits() & 0x7fff_ffff) }
     fn signum(self) -> Self {
-        if self.is_nan() { __velvalia_f32_nan } else { 1.0f32.copysign(self) }
+        if self.is_nan() { __valvalia_f32_nan } else { 1.0f32.copysign(self) }
     }
     fn copysign(self, sign: Self) -> Self {
         f32::from_bits((self.to_bits() & 0x7fff_ffff) | (sign.to_bits() & 0x8000_0000))
@@ -176,7 +176,7 @@ impl SinglePrecision for f32 {
         if remainder < 0.0f32 { remainder + rhs.abs() } else { remainder }
     }
     fn sqrt(self) -> Self {
-        if self < 0.0f32 || self.is_nan() { return __velvalia_f32_nan; }
+        if self < 0.0f32 || self.is_nan() { return __valvalia_f32_nan; }
         if self == 0.0f32 || self.is_infinite() { return self; }
         // Binary32 candidate squares and squared midpoints are exact in f64.
         let value = self as f64;
@@ -255,20 +255,20 @@ fn round_f32(value: f32, ties_even: bool) -> f32 {
     } else { integral }
 }
 
-#[doc(hidden)] pub const __velvalia_f64_min: f64 = -1.7976931348623157e308f64;
-#[doc(hidden)] pub const __velvalia_f64_max: f64 = 1.7976931348623157e308f64;
-#[doc(hidden)] pub const __velvalia_f64_min_positive: f64 = 2.2250738585072014e-308f64;
-#[doc(hidden)] pub const __velvalia_f64_epsilon: f64 = 2.220446049250313e-16f64;
-#[doc(hidden)] pub const __velvalia_f64_infinity: f64 = 1.0f64 / 0.0f64;
-#[doc(hidden)] pub const __velvalia_f64_neg_infinity: f64 = -1.0f64 / 0.0f64;
-#[doc(hidden)] pub const __velvalia_f64_nan: f64 = 0.0f64 / 0.0f64;
-#[doc(hidden)] pub const __velvalia_f64_radix: u32 = 2;
-#[doc(hidden)] pub const __velvalia_f64_mantissa_digits: u32 = 53;
-#[doc(hidden)] pub const __velvalia_f64_digits: u32 = 15;
-#[doc(hidden)] pub const __velvalia_f64_min_exp: i32 = -1021;
-#[doc(hidden)] pub const __velvalia_f64_max_exp: i32 = 1024;
-#[doc(hidden)] pub const __velvalia_f64_min_10_exp: i32 = -307;
-#[doc(hidden)] pub const __velvalia_f64_max_10_exp: i32 = 308;
+#[doc(hidden)] pub const __valvalia_f64_min: f64 = -1.7976931348623157e308f64;
+#[doc(hidden)] pub const __valvalia_f64_max: f64 = 1.7976931348623157e308f64;
+#[doc(hidden)] pub const __valvalia_f64_min_positive: f64 = 2.2250738585072014e-308f64;
+#[doc(hidden)] pub const __valvalia_f64_epsilon: f64 = 2.220446049250313e-16f64;
+#[doc(hidden)] pub const __valvalia_f64_infinity: f64 = 1.0f64 / 0.0f64;
+#[doc(hidden)] pub const __valvalia_f64_neg_infinity: f64 = -1.0f64 / 0.0f64;
+#[doc(hidden)] pub const __valvalia_f64_nan: f64 = 0.0f64 / 0.0f64;
+#[doc(hidden)] pub const __valvalia_f64_radix: u32 = 2;
+#[doc(hidden)] pub const __valvalia_f64_mantissa_digits: u32 = 53;
+#[doc(hidden)] pub const __valvalia_f64_digits: u32 = 15;
+#[doc(hidden)] pub const __valvalia_f64_min_exp: i32 = -1021;
+#[doc(hidden)] pub const __valvalia_f64_max_exp: i32 = 1024;
+#[doc(hidden)] pub const __valvalia_f64_min_10_exp: i32 = -307;
+#[doc(hidden)] pub const __valvalia_f64_max_10_exp: i32 = 308;
 
 /// Ordinary checked source providers for primitive binary64 receivers.
 /// Results match Rust's correctly rounded operations bit for bit, except
@@ -388,7 +388,7 @@ impl DoublePrecision for f64 {
     }
     fn abs(self) -> Self { f64::from_bits(self.to_bits() & 0x7fff_ffff_ffff_ffff) }
     fn signum(self) -> Self {
-        if self.is_nan() { __velvalia_f64_nan } else { 1.0f64.copysign(self) }
+        if self.is_nan() { __valvalia_f64_nan } else { 1.0f64.copysign(self) }
     }
     fn copysign(self, sign: Self) -> Self {
         f64::from_bits((self.to_bits() & 0x7fff_ffff_ffff_ffff) | (sign.to_bits() & 0x8000_0000_0000_0000))
@@ -422,7 +422,7 @@ impl DoublePrecision for f64 {
         if remainder < 0.0f64 { remainder + rhs.abs() } else { remainder }
     }
     fn sqrt(self) -> Self {
-        if self < 0.0f64 || self.is_nan() { return __velvalia_f64_nan; }
+        if self < 0.0f64 || self.is_nan() { return __valvalia_f64_nan; }
         if self == 0.0f64 || self.is_infinite() { return self; }
         let (_, mut significand, mut power) = f64_parts(self);
         while significand >> 52 == 0 {
@@ -479,8 +479,8 @@ impl DoublePrecision for f64 {
     fn to_degrees(self) -> Self { self * 57.2957795130823208767981548141051703f64 }
     fn to_radians(self) -> Self { self * 0.017453292519943295f64 }
     fn midpoint(self, other: Self) -> Self {
-        let low = 2.0f64 * __velvalia_f64_min_positive;
-        let high = __velvalia_f64_max / 2.0f64;
+        let low = 2.0f64 * __valvalia_f64_min_positive;
+        let high = __valvalia_f64_max / 2.0f64;
         let left = self.abs();
         let right = other.abs();
         if left <= high && right <= high { (self + other) / 2.0f64 }
@@ -517,7 +517,7 @@ fn f64_parts(value: f64) -> (bool, u64, i32) {
 // the exact remainder is always representable, so shift-and-subtract on the
 // significands computes it without rounding.
 fn f64_remainder(dividend: f64, divisor: f64) -> f64 {
-    if !dividend.is_finite() || divisor.is_nan() || divisor == 0.0f64 { return __velvalia_f64_nan; }
+    if !dividend.is_finite() || divisor.is_nan() || divisor == 0.0f64 { return __valvalia_f64_nan; }
     if dividend.abs() < divisor.abs() { return dividend; }
     let (negative, mut remainder, mut power) = f64_parts(dividend);
     let (_, mut divisor_significand, mut divisor_power) = f64_parts(divisor);
@@ -601,7 +601,7 @@ fn f64_ln(x: f64) -> f64 {
     let mut k = 0i32;
     if hx < 0x0010_0000 {
         if (hx & 0x7fff_ffff) == 0 && lx == 0 { return -1.0f64 / 0.0f64; }
-        if hx < 0 { return __velvalia_f64_nan; }
+        if hx < 0 { return __valvalia_f64_nan; }
         k -= 54;
         x *= two54;
         hx = f64_high(x);

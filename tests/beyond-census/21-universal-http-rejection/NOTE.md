@@ -156,7 +156,7 @@ Ten static controls exercise wrong destinations, an incorrect payload
 reload, cleanup bypasses and changes to the drop or copy instructions.
 
 To reproduce the linked image, set `compiler` to the absolute path of the
-bootstrapped velvalia compiler with guarded native frames, SHA-256
+bootstrapped valvalia compiler with guarded native frames, SHA-256
 `d88f6d0a3247787b3e78d1072ef5a1ba99a73b292768e94f6f0419e64bc2d775`.
 Put Lean 4.19.0, Python 3, GNU `objdump` and `patch` on PATH and start in the proof
 checkout.

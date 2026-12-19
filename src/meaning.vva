@@ -70,12 +70,12 @@ pub fn projection(program: &ir::Program) -> ir::Program {
 }
 pub fn identity(checked: &crate::check::CheckedProgram) -> String {
     let projected = projection(checked.program());
-    let mut bytes = b"velvalia-checked-meaning-1\0"[..].to_vec();
+    let mut bytes = b"valvalia-checked-meaning-1\0"[..].to_vec();
     bytes.extend_from_slice(&ir_binary::write(&projected));
     sha256::hex_digest(&bytes)
 }
 pub fn exact_identity(checked: &crate::check::CheckedProgram) -> String {
-    let mut bytes = b"velvalia-checked-exact-1\0"[..].to_vec();
+    let mut bytes = b"valvalia-checked-exact-1\0"[..].to_vec();
     bytes.extend_from_slice(&ir_binary::write(checked.program()));
     sha256::hex_digest(&bytes)
 }
@@ -256,8 +256,8 @@ pub(crate) mod verified {
             }
             let mut projected = ir::Program { sources: Vec::new(), types: Vec::new(),
                 functions: Vec::new(), destructors: Vec::new(), dyn_witnesses: Vec::new() };
-            let mut bytes = if labels { b"velvalia-ir-type-identity-linux-x86_64-1\0"[..].to_vec() }
-                else { b"velvalia-ir-type-shape-linux-x86_64-1\0"[..].to_vec() };
+            let mut bytes = if labels { b"valvalia-ir-type-identity-linux-x86_64-1\0"[..].to_vec() }
+                else { b"valvalia-ir-type-shape-linux-x86_64-1\0"[..].to_vec() };
             word(&mut bytes, ordered.len() as u64);
             for (_, original) in &ordered {
                 let mut ty = program.types[*original].clone();
@@ -271,7 +271,7 @@ pub(crate) mod verified {
             bytes.extend_from_slice(&ir_binary::write(&projected));
             let component = sha256::hex_digest(&bytes);
             for at in 0usize..ordered.len() {
-                let mut root = b"velvalia-ir-type-component-root-1\0"[..].to_vec();
+                let mut root = b"valvalia-ir-type-component-root-1\0"[..].to_vec();
                 text(&mut root, &component); word(&mut root, at as u64);
                 hashes[ordered[at].1] = sha256::hex_digest(&root);
             }
@@ -288,7 +288,7 @@ pub(crate) mod verified {
     }
     fn witness_identity(program: &ir::Program, ids: &[String], shapes: &[String], index: usize) -> String {
         let witness = &program.dyn_witnesses[index];
-        let mut bytes = b"velvalia-ir-dynamic-witness-2\0"[..].to_vec();
+        let mut bytes = b"valvalia-ir-dynamic-witness-2\0"[..].to_vec();
         word(&mut bytes, if witness.owned { 1u64 } else { 0u64 });
         text(&mut bytes, &shapes[witness.interface]);
         text(&mut bytes, &shapes[witness.payload]);
@@ -325,7 +325,7 @@ pub(crate) mod verified {
         }
         let mut type_ids: BTreeMap<String, usize> = BTreeMap::new();
         let mut call_ids: BTreeMap<String, usize> = BTreeMap::new();
-        let mut bytes = b"velvalia-ir-instance-body-1\0"[..].to_vec();
+        let mut bytes = b"valvalia-ir-instance-body-1\0"[..].to_vec();
         word(&mut bytes, type_names.len() as u64);
         for name in type_names { text(&mut bytes, &name); let at = type_ids.len(); type_ids.insert(name, at); }
         word(&mut bytes, callees.len() as u64);
@@ -584,7 +584,7 @@ pub(crate) mod verified {
         let mut value = function.clone();
         value.name = String::new(); value.file = 0usize; value.test = false;
         value.authority = None; value.requires.clear(); value.ensures.clear(); value.body.clear();
-        let mut bytes = b"velvalia-certificate-signature-1\0"[..].to_vec();
+        let mut bytes = b"valvalia-certificate-signature-1\0"[..].to_vec();
         text(&mut bytes, &types[value.result]);
         value.result = 0usize;
         let mut params: Vec<ir::Local> = Vec::new();
@@ -603,7 +603,7 @@ pub(crate) mod verified {
             authority: None, file: 0usize, name: String::new(), params: 0usize, result: 0usize,
             return_source: None, locals: Vec::new(), body: Vec::new(), test: false };
         super::erase_spec_locations(&mut value);
-        let mut bytes = b"velvalia-certificate-graph-1\0"[..].to_vec();
+        let mut bytes = b"valvalia-certificate-graph-1\0"[..].to_vec();
         bytes.extend_from_slice(&ir_binary::write_function(&value));
         format!("clauses={} sha256={}", clauses.len(), sha256::hex_digest(&bytes))
     }
@@ -1299,7 +1299,7 @@ pub fn compare(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
     let new_meaning = identity(new);
     let old_exact = exact_identity(old);
     let new_exact = exact_identity(new);
-    let mut out = format!("program level=checked-ir identity-domain=velvalia-checked-meaning-1 before={} after={} exact-before={} exact-after={}\n",
+    let mut out = format!("program level=checked-ir identity-domain=valvalia-checked-meaning-1 before={} after={} exact-before={} exact-after={}\n",
         old_meaning, new_meaning, old_exact, new_exact);
     let verdict = if old_meaning == new_meaning {
         if text_identical { "text identical, checked IR identical" }
@@ -1590,8 +1590,8 @@ pub fn closure_identity(checked: &crate::check::CheckedProgram, entry: usize, di
         witness.drop = witness.drop.map(|index| functions[index].unwrap());
         projected.dyn_witnesses.push(witness);
     }
-    let mut bytes = if diagnostic_metadata { b"velvalia-checked-closure-diagnostics-1\0"[..].to_vec() }
-        else { b"velvalia-checked-closure-1\0"[..].to_vec() };
+    let mut bytes = if diagnostic_metadata { b"valvalia-checked-closure-diagnostics-1\0"[..].to_vec() }
+        else { b"valvalia-checked-closure-1\0"[..].to_vec() };
     bytes.extend_from_slice(&ir_binary::write(&projected));
     Ok(ClosureIdentity { digest: sha256::hex_digest(&bytes), functions: function_order, types: type_order })
 }

@@ -10,7 +10,7 @@ def missingFree : Program := {omitRelease := true}
 def earlyHeader : Program := {earlyHeader := true}
 
 /-- A closed recognizer of the complete reallocate function, not a general
-    velvalia parser. Every statement/branch in this grammar is recognized
+    valvalia parser. Every statement/branch in this grammar is recognized
     in order. The caller supplies the extracted, left-trimmed source lines.
     Unknown statements, missing statements and combinations are refused.
     The null branch is recognized but not in the refinement domain. -/

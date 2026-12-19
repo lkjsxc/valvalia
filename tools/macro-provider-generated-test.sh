@@ -8,10 +8,10 @@ compiler=
 witness=
 if [[ ${1:-} == --rust-only ]]; then witness=$(command -v "$2")
 else
-    compiler=$(realpath "${1:-target/velvalia}")
+    compiler=$(realpath "${1:-target/valvalia}")
     if [[ -n ${2:-} ]]; then witness=$(command -v "$2"); fi
 fi
-parent=${VELVALIA_MACRO_GENERATED_OUTPUT:-$root/target}
+parent=${VALVALIA_MACRO_GENERATED_OUTPUT:-$root/target}
 mkdir -p "$parent"
 work=$(mktemp -d "$parent/macro-generated.XXXXXX")
 cleanup() {
@@ -20,7 +20,7 @@ cleanup() {
     if ((status)); then
         for file in compiler.error rust.error; do [[ ! -s $work/$file ]] || tail -n 30 "$work/$file" >&2; done
     fi
-    if [[ -n ${VELVALIA_MACRO_GENERATED_OUTPUT:-} ]]; then printf 'macro_generated_results=%s\n' "$work"
+    if [[ -n ${VALVALIA_MACRO_GENERATED_OUTPUT:-} ]]; then printf 'macro_generated_results=%s\n' "$work"
     else rm -rf -- "$work"; fi
     exit "$status"
 }
@@ -195,7 +195,7 @@ fn probe() -> i32 { facade::answer!() }
 VVA
 
 # Rust accepts these sources when passed ordinary source/environment inputs;
-# velvalia additionally requires the explicit per-owner selection policy.
+# valvalia additionally requires the explicit per-owner selection policy.
 specimen missing_selection E_INCLUDE_SELECTION boundary missing_selection <<'VVA'
 include!("out/generated.rs");
 VVA

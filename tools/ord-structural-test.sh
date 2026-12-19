@@ -2,7 +2,7 @@
 # Standalone, non-admitting controls for the Phase A judgments.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=$(realpath "${1:-target/velvalia}")
+compiler=$(realpath "${1:-target/valvalia}")
 fixture=tests/fixtures/package-rule/structural
 mkdir -p target
 work=$(mktemp -d "$PWD/target/ord-structural.XXXXXXXX")
@@ -32,14 +32,14 @@ def digest(domain, content):
 
 subject = word(3) + word(64) + word(1)
 ordering = word(4) + text(b"$std") + text(b"cmp::Ordering") + 2 * word(0)
-signature = digest(b"velvalia-law-signature-1", word(2) + 2 * (word(1) + subject) + ordering)
-model = digest(b"velvalia-order-model-1", 2 * word(1) + subject + 2 * word(1) + word(0))
+signature = digest(b"valvalia-law-signature-1", word(2) + 2 * (word(1) + subject) + ordering)
+model = digest(b"valvalia-order-model-1", 2 * word(1) + subject + 2 * word(1) + word(0))
 comparator = text(b"fixture") + text(b"selected_compare") + 2 * word(0)
 key = 2 * word(1) + text(b"fixture") + subject + comparator
 head = key + signature + ordering + 2 * word(1) + model + 6 * word(1) + model + word(0)
 trust = word(2) + 2 * word(1) + bytes([7]) * 32 + word(2) + word(1) + bytes([2]) * 32
-empty = digest(b"velvalia-law-fact-1", head + word(0)).hex()
-changed = digest(b"velvalia-law-fact-1", head + trust).hex()
+empty = digest(b"valvalia-law-fact-1", head + word(0)).hex()
+changed = digest(b"valvalia-law-fact-1", head + trust).hex()
 expected = f"ok A10 data only empty={empty} residual={changed}"
 if expected not in Path(sys.argv[1]).read_text().splitlines():
     raise SystemExit("incorrect canonical law statement or trust commitment")

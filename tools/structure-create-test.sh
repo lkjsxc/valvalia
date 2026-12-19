@@ -2,7 +2,7 @@
 # Checked external-module publication: absence, pinned leaves and authenticated recovery.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compiler=${1:-target/velvalia}
+compiler=${1:-target/valvalia}
 case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 fixture=$(mktemp -d "$PWD/target/compiler-structure-create.XXXXXX")
 cleanup() {
@@ -45,14 +45,14 @@ refuse() {
     [[ -z "$expected" ]] || grep -Fq "$expected" "$fixture/error"
     snapshot "$fixture/after"
     cmp "$fixture/before" "$fixture/after"
-    [[ ! -e "$project/.velvalia-edit.pending" ]]
+    [[ ! -e "$project/.valvalia-edit.pending" ]]
 }
 apply() {
     "$compiler" edit "${common[@]}" --store-key "$fixture/key" \
         --request "$fixture/request.json" > "$fixture/plan" 2> "$fixture/error"
     grep -q 'mode=apply' "$fixture/plan"
-    [[ ! -e "$project/.velvalia-edit.pending" ]]
-    [[ -z "$(find "$project" -name '*.velvalia-next' -print)" ]]
+    [[ ! -e "$project/.valvalia-edit.pending" ]]
+    [[ -z "$(find "$project" -name '*.valvalia-next' -print)" ]]
 }
 projection='{"op":"add-item","id":"crate","source":"pub mod added;","projection":{"path":"added.vva","source":"pub fn value() -> i64 { 42i64 }"}}'
 reset
@@ -62,9 +62,9 @@ snapshot "$fixture/before"
 grep -q 'before=absent' "$fixture/plan"
 snapshot "$fixture/after"
 cmp "$fixture/before" "$fixture/after"
-[[ ! -e "$project/added.vva" && ! -e "$project/.velvalia-edit.lock" ]]
-[[ -z "$(find "$project" \( -name '.velvalia-edit*' -o -name '*.velvalia-next' \) -print)" ]]
-[[ ! -e "$project/.velvalia-edit.pending" && ! -e "$project/.velvalia-edit.generation" ]]
+[[ ! -e "$project/added.vva" && ! -e "$project/.valvalia-edit.lock" ]]
+[[ -z "$(find "$project" \( -name '.valvalia-edit*' -o -name '*.valvalia-next' \) -print)" ]]
+[[ ! -e "$project/.valvalia-edit.pending" && ! -e "$project/.valvalia-edit.generation" ]]
 apply
 printf '%s' 'pub fn value() -> i64 { 42i64 }' > "$fixture/expected"
 cmp "$fixture/expected" "$project/added.vva"
@@ -133,7 +133,7 @@ done
 # Candidate inputs cannot include bytes that this same publication will replace
 # as private writer metadata or use as a source staging slot. Exact spellings
 # are refused too, rather than being mistaken for projected source overlays.
-for reserved in .velvalia-edit.generation .main.vva.velvalia-next; do
+for reserved in .valvalia-edit.generation .main.vva.valvalia-next; do
     reset
     printf '%064d' 0 > "$project/$reserved"
     printf 'pub fn main() -> i64 { let _ = include_bytes!("%s"); 0i64 }\n' "$reserved" > "$project/main.vva"
@@ -147,7 +147,7 @@ done
 
 # Metadata observation itself is a regular, read-only open. A planted special
 # leaf must refuse a key-free dry run without creating a lock or touching it.
-for metadata in .velvalia-edit.pending .velvalia-edit.generation; do
+for metadata in .valvalia-edit.pending .valvalia-edit.generation; do
     for occupied in dangling fifo directory; do
         reset
         case "$occupied" in
@@ -165,26 +165,26 @@ for metadata in .velvalia-edit.pending .velvalia-edit.generation; do
         snapshot "$fixture/after"
         cmp "$fixture/before" "$fixture/after"
         [[ "$(stat -c %i "$project/$metadata")" == "$metadata_inode" ]]
-        [[ ! -e "$project/.velvalia-edit.lock" ]]
-        [[ -z "$(find "$project" -name '*.velvalia-next' -print)" ]]
+        [[ ! -e "$project/.valvalia-edit.lock" ]]
+        [[ -z "$(find "$project" -name '*.valvalia-next' -print)" ]]
     done
 done
 
 # Without a committed intent, recovery knows only the two root metadata slots.
 # It must not sweep unlisted per-source stages or alter source bytes.
 reset
-printf '%s' 'partial intent' > "$project/..velvalia-edit.pending.velvalia-next"
-printf '%s' 'partial generation' > "$project/..velvalia-edit.generation.velvalia-next"
-printf '%s' 'unlisted stage sentinel' > "$project/.main.vva.velvalia-next"
-cp "$project/.main.vva.velvalia-next" "$fixture/unlisted-before"
+printf '%s' 'partial intent' > "$project/..valvalia-edit.pending.valvalia-next"
+printf '%s' 'partial generation' > "$project/..valvalia-edit.generation.valvalia-next"
+printf '%s' 'unlisted stage sentinel' > "$project/.main.vva.valvalia-next"
+cp "$project/.main.vva.valvalia-next" "$fixture/unlisted-before"
 snapshot "$fixture/before"
 "$compiler" edit "${common[@]}" --store-key "$fixture/key" --recover > "$fixture/plan"
 snapshot "$fixture/after"
 cmp "$fixture/before" "$fixture/after"
-cmp "$fixture/unlisted-before" "$project/.main.vva.velvalia-next"
-[[ ! -e "$project/..velvalia-edit.pending.velvalia-next" ]]
-[[ ! -e "$project/..velvalia-edit.generation.velvalia-next" ]]
-[[ ! -e "$project/.velvalia-edit.pending" && ! -e "$project/.velvalia-edit.generation" ]]
+cmp "$fixture/unlisted-before" "$project/.main.vva.valvalia-next"
+[[ ! -e "$project/..valvalia-edit.pending.valvalia-next" ]]
+[[ ! -e "$project/..valvalia-edit.generation.valvalia-next" ]]
+[[ ! -e "$project/.valvalia-edit.pending" && ! -e "$project/.valvalia-edit.generation" ]]
 
 # Construct an independently encoded, correctly authenticated journal. This
 # helper never claims IR admission: it exercises the text writer's wire contract.
@@ -217,13 +217,13 @@ my $payload=JSON::PP->new->utf8->canonical->encode({
 });
 my $digest=sha256($payload);
 sub field { return pack('Q<',length($_[0])).$_[0]; }
-my $mac_input=field('velvalia-authenticated-store-root-2').
-    field(sha256('velvalia-source-transaction-writer-1')).
+my $mac_input=field('valvalia-authenticated-store-root-2').
+    field(sha256('valvalia-source-transaction-writer-1')).
     field('linux-x86_64').field('source-transaction').field(sha256_hex($root)).
     pack('Q<',length($payload)).field($digest);
-my $envelope="velvalia-store-v2\n".pack('Q<',length($payload)).$digest.
+my $envelope="valvalia-store-v2\n".pack('Q<',length($payload)).$digest.
     hmac_sha256($mac_input,$secret).$payload;
-open my $out,'>:raw',"$root/.velvalia-edit.pending" or die $!;
+open my $out,'>:raw',"$root/.valvalia-edit.pending" or die $!;
 print {$out} $envelope; close $out or die $!;
 PERL
 }
@@ -236,8 +236,8 @@ recover_refusal() {
     grep -Fq "$expected" "$fixture/error"
     snapshot "$fixture/after"
     cmp "$fixture/before" "$fixture/after"
-    [[ -f "$project/.velvalia-edit.pending" && ! -e "$project/.velvalia-edit.generation" ]]
-    [[ -z "$(find "$project" -name '*.velvalia-next' -print)" ]]
+    [[ -f "$project/.valvalia-edit.pending" && ! -e "$project/.valvalia-edit.generation" ]]
+    [[ -z "$(find "$project" -name '*.valvalia-next' -print)" ]]
 }
 for malformed in v1 missing present-empty bad-path; do
     reset
@@ -270,8 +270,8 @@ for current in absent new; do
         inode=$(stat -c %i "$project/created.vva")
     fi
     "$compiler" edit "${common[@]}" --store-key "$fixture/key" --recover > "$fixture/plan"
-    [[ ! -e "$project/.velvalia-edit.pending" ]]
-    [[ -z "$(find "$project" -name '*.velvalia-next' -print)" ]]
+    [[ ! -e "$project/.valvalia-edit.pending" ]]
+    [[ -z "$(find "$project" -name '*.valvalia-next' -print)" ]]
     if [[ "$current" == new ]]; then [[ "$(stat -c %i "$project/created.vva")" == "$inode" ]]; fi
     [[ "$("$compiler" run "${common[@]}")" == 42 ]]
 done

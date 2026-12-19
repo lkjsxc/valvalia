@@ -1,4 +1,4 @@
-velvalia-ir 1
+valvalia-ir 1
 # expect: value 42
 # Passing twin of forged_guard_origin: the acquisition result's guard leaf has
 # exactly the origin its function declares.

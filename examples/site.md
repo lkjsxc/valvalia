@@ -1,13 +1,13 @@
 # Documentation-origin candidate
 
-`site.vva` is the velvalia replacement candidate for the loopback documentation
+`site.vva` is the valvalia replacement candidate for the loopback documentation
 origin. It seals the exact published snapshot into the executable at build time
 and uses the shared readiness-based HTTP engine. Its entry grants are output,
 listener, clock, readiness and Stop. It has no runtime Directory, World,
 outbound connection, process or entropy authority.
 
-The live origin is `velvalia-site` on `127.0.0.1:8798`. Its unit starts
-`/opt/velvalia-site/current/velvalia-site --listen 127.0.0.1:8798`.
+The live origin is `valvalia-site` on `127.0.0.1:8798`. Its unit starts
+`/opt/valvalia-site/current/valvalia-site --listen 127.0.0.1:8798`.
 The release is a Rust executable with embedded content. Its pages identify
 snapshot `2e72b47897452627e41c48e6311373927110e9c7`, rather than the current
 language documentation. The candidate deliberately preserves those page bytes,
@@ -21,7 +21,7 @@ Git object database; the .generation-one tree was not accessed.
 
 ## Published content and provenance
 
-The velvalia crawler follows same-origin href, src and form-action attributes,
+The valvalia crawler follows same-origin href, src and form-action attributes,
 resolves relative links and removes fragments. Its one capture found twelve
 published paths. External GitHub links are retained in HTML but never followed
 by the numeric-address Connector.
@@ -157,14 +157,14 @@ seconds, one-minute load 2.93 -> 7.22.
 
 SIGTERM produced the graceful stopped marker and successful exit. Launcher
 1355335, candidate 1355339 and port 55087 were gone; transient unit
-velvalia-programs-http-site-systemd-Y7ntx6 was collected, and its /run stage
+valvalia-programs-http-site-systemd-Y7ntx6 was collected, and its /run stage
 and private work directory were removed. The live origin remained active at
 PID 256. All ignored proof binaries, logs and generated case directories were
 removed after the final gate.
 
 ## Hardening and activation
 
-`velvalia-site.service` preserves the live unit's sandbox and resource
+`valvalia-site.service` preserves the live unit's sandbox and resource
 directives, including DynamicUser, ProtectSystem=strict, ProtectHome,
 NoNewPrivileges, MemoryDenyWriteExecute, an empty capability bounding set,
 128 MiB memory, 32 tasks and 512 descriptors. The listener is a checked build

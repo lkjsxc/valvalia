@@ -50,7 +50,7 @@ sub inventory {
         $body =~ s/\bpub(?:\(\w+\))?\s*$//;
         $part =~ s/\s+//g;
         my @sites;
-        while ($part =~ /(?:$effect)$args|(?:VVACODE\d+|velvalia-native-functions-\d+)|\.bytes\[[^;]+?\][-+^|&]?=(?!=)[^;]+;|\b(?:a|self|assembler)\.bytes=(?!=)[^;]+;|&mut\w+\.bytes\b/g) {
+        while ($part =~ /(?:$effect)$args|(?:VVACODE\d+|valvalia-native-functions-\d+)|\.bytes\[[^;]+?\][-+^|&]?=(?!=)[^;]+;|\b(?:a|self|assembler)\.bytes=(?!=)[^;]+;|&mut\w+\.bytes\b/g) {
             push @sites, $&;
         }
         # Also bind the geometry arguments, branch predicates and order of
