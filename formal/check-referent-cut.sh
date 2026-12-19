@@ -28,7 +28,7 @@ trap 'exit 1' HUP INT TERM
 cd "$out"
 mkdir src deps
 modules='ReferentCut ReferentCutGhost ReferentCutSound ReferentCutLinks ReferentCutJoins
-    ReferentCutRecorded ReferentCutIndex ReferentCutValues ReferentCutControls'
+    ReferentCutRecorded ReferentCutIndex ReferentCutSelection ReferentCutValues ReferentCutControls'
 for module in $modules; do cp "$here/$module.lean" src/; done
 
 # The kernel functions the model transcribes, as text. A
@@ -101,7 +101,7 @@ for name in $bits; do
     facts_text "$name" || refuse "expected one Facts::$name"
 done >facts.vva
 # Four methods of Parent and ten of Loans. Pin both directions of
-# root maintenance and the value lookup used by the candidate scan.
+# index maintenance, the two snapshots and the value lookup.
 for name in $methods; do method_text "$kernel" "$name"; done >methods.vva
 [ "$(grep -c '^    }' methods.vva)" -eq 14 ] || refuse 'a modeled method is missing'
 [ "$(grep -c '^    fn ' methods.vva)" -eq 14 ] || refuse 'a modeled method is not alone'
@@ -198,7 +198,8 @@ bound function_text access 'if !state.live.at(place.local) && !optional_root {'
 grep -Fq 'if ak != bk || av != bv {' "$root/library/ordered_map.vva" ||
     refuse 'the equality of ordered maps changed'
 # The loans are a map by holder: one loan for a holder. The root index is two
-# maps from a root to a set of holders.
+# maps from a root to a set of holders. The other two sets enumerate
+# holders and children by local.
 awk '
     $0 == "struct Loans {" { on = 1 }
     on && $0 == "    values: BTreeMap<Place, Loan>," { found = 1 }
@@ -207,11 +208,13 @@ awk '
 ' "$kernel" || refuse 'the loans are no longer a map by holder'
 awk '
     $0 == "struct Loans {" { on = 1 }
+    on && $0 == "    holders: BTreeMap<usize, BTreeSet<Place>>," { holders = 1 }
+    on && $0 == "    parents: BTreeMap<usize, BTreeSet<Place>>," { parents = 1 }
     on && $0 == "    targets: BTreeMap<Root, BTreeSet<Place>>," { targets = 1 }
     on && $0 == "    mutable_targets: BTreeMap<Root, BTreeSet<Place>>," { mutable = 1 }
     on && /^}/ { exit }
-    END { if (!targets || !mutable) exit 1 }
-' "$kernel" || refuse 'the root index is no longer a set of holders for a root'
+    END { if (!targets || !mutable || !holders || !parents) exit 1 }
+' "$kernel" || refuse 'expected four loan indexes with sets of holders'
 
 # Every kernel function the model or its README names in backticks is on one
 # of these lists: pinned whole above, bound in part (a block or a line),
@@ -244,7 +247,8 @@ done <named
     printf '%s %s\n' "$out/src/ReferentCutJoins.lean" ReferentCutLinks
     printf '%s %s\n' "$out/src/ReferentCutRecorded.lean" ReferentCutJoins
     printf '%s %s\n' "$out/src/ReferentCutIndex.lean" ReferentCutRecorded
-    printf '%s %s\n' "$out/src/ReferentCutValues.lean" ReferentCutIndex
+    printf '%s %s\n' "$out/src/ReferentCutSelection.lean" ReferentCutIndex
+    printf '%s %s\n' "$out/src/ReferentCutValues.lean" ReferentCutSelection
     printf '%s %s\n' "$out/src/ReferentCutControls.lean" ReferentCutValues
 } >manifest
 "$LEAN" -j1 -DwarningAsError=true --run "$here/ProofSourcePolicy.lean" "$out/manifest"
@@ -434,7 +438,7 @@ Vva.ReferentCut.root_filter
 Vva.ReferentCut.root_filter_candidate
 Vva.ReferentCut.candidates_admit
 Vva.ReferentCut.bucket_remove
-Vva.ReferentCut.bucket_editRoot
+Vva.ReferentCut.bucket_edit
 Vva.ReferentCut.fold_membership
 Vva.ReferentCut.bucket_editSources
 Vva.ReferentCut.forTarget_edit
@@ -447,10 +451,20 @@ Vva.ReferentCut.Indexed.removePlace
 Vva.ReferentCut.Indexed.candidates
 Vva.ReferentCut.Indexed.admits
 Vva.ReferentCut.indexed_ledger_admits
-Vva.ReferentCut.lookup_iff
-Vva.ReferentCut.Agrees.lookup
+Vva.ReferentCut.bucket_distinct
+Vva.ReferentCut.parents_distinct
+Vva.ReferentCut.keys_edit
+Vva.ReferentCut.selected_empty
+Vva.ReferentCut.Selected.distinct_edit
+Vva.ReferentCut.Selected.remove
+Vva.ReferentCut.Selected.push
 Vva.ReferentCut.values_remove_at
 Vva.ReferentCut.values_push
+Vva.ReferentCut.visitKeys_success
+Vva.ReferentCut.Selected.holder
+Vva.ReferentCut.Selected.end_success
+Vva.ReferentCut.lookup_iff
+Vva.ReferentCut.Agrees.lookup
 Vva.ReferentCut.values_loop
 Vva.ReferentCut.Indexed.extend
 Vva.ReferentCut.agrees_entry
@@ -458,17 +472,24 @@ Vva.ReferentCut.Agrees.borrow
 Vva.ReferentCut.Indexed.finish
 Vva.ReferentCut.outlive_loan
 Vva.ReferentCut.mem_finish_iff
+Vva.ReferentCut.Agrees.finish_at
 Vva.ReferentCut.Agrees.finish
+Vva.ReferentCut.merge_preserves
 Vva.ReferentCut.Indexed.merge
+Vva.ReferentCut.Selected.merge
 Vva.ReferentCut.merge_lookup
 Vva.ReferentCut.Agrees.merge
 Vva.ReferentCut.snapshot_agrees
 Vva.ReferentCut.snapshot_indexed
+Vva.ReferentCut.snapshot_selected
 Vva.ReferentCut.Agrees.enumerate
-Vva.ReferentCut.recorded_along
+Vva.ReferentCut.Agreement.endIndexed
+Vva.ReferentCut.Agreement.finish
 Vva.ReferentCut.Along.sound
+Vva.ReferentCut.recorded_along
 Vva.ReferentCut.Along.admits
 Vva.ReferentCut.vacant_agreement
+Vva.ReferentCut.child_snapshot
 Vva.ReferentCut.static_snapshot
 Vva.ReferentCut.unique_of_no_exclusive
 Vva.ReferentCut.lentMem_lent
@@ -561,7 +582,7 @@ Vva.ReferentCut.static_join_recorded
 Vva.ReferentCut.static_join_untouched
 Vva.ReferentCut.unstatic_join_countermodel
 NAMES
-[ "$(wc -l <audit.names)" -eq 297 ] || refuse 'expected 297 named results'
+[ "$(wc -l <audit.names)" -eq 314 ] || refuse 'expected 314 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -668,6 +689,15 @@ wrong OverwriteClears '5 ∉ staleTable.candidates (wholeW.place readR) false'
 # the child leaves it live. Push prunes and extend visits both loans.
 wrong MergeCopiesRight 'vacantTable.values 5 = some (directX.loan true)'
 wrong EndSkipsChild 'endedTable.values 5 = some (earlierX.loan true)'
+# Omit only child 5 from parent 1, then run the indexed loop. A scan
+# of values would wrongly make this corrupted table pass as well.
+wrong OmittedChildRetired 'omittedEnd.values 5 = some (laterX.loan true)'
+wrong RetiredReselected '5 ∈ reusedTable.descendants 1'
+wrong DuplicateChild '(repeatedTable.remove 1).descendants 1 = [5, 5]'
+wrong EarlySnapshot '(repeatedTable.endIndexed 1 7).isNone = true'
+# A stale key at either unwrap must be observable as failure.
+wrong MissingHolderSkipped '({ Loans.empty with holders := fun _ => some [1] }.endIndexed 1 7).isSome = true'
+wrong MissingChildSkipped '({ vacantTable with parents := editBucket true 9 vacantTable.parents 1 }.endIndexed 1 7).isSome = true'
 wrong PushUnpruned '(Loans.empty.push loopCarrier).values 7 = some loopCarrier'
 wrong ExtendDropsLoan '(Loans.empty.extend [heldW.loan, heldE.loan]).values 0 = none'
 wrong StaticReplayed '(Loans.empty.extend loopSnapshot.loans).values 7 = some loopCarrier'
@@ -680,4 +710,4 @@ wrong SkipDropsArm 'skipLedger.vacant = []'
 wrong SkipLive '12 ∈ skipLedger.live'
 wrong SkipWriteRefused 'skipTLedger.loans.any (fun g => refuses g (wholeW.place [Proj.field 2]) true) = true'
 for module in $modules; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Referent cut passed: 62 kernel functions and 15 blocks bound, 297 results audited, 60 weakened readings refuted'
+echo 'Referent cut passed: 62 kernel functions and 15 blocks bound, 314 results audited, 66 weakened readings refuted'

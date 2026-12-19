@@ -1,4 +1,4 @@
-import ReferentCutIndex
+import ReferentCutSelection
 
 /-!
 # Loans by holder along a recorded run
@@ -27,20 +27,6 @@ theorem Agrees.lookup {t : Loans} {l : Ledger} (ok : Agrees t l) (k : Nat) :
     cases value : t.values k with
     | none => rfl
     | some g => exact (loanOf_none found (mem_active.mpr ⟨g, (ok k g).mp value⟩)).elim
-
-theorem values_remove_at (t : Loans) (h k : Nat) :
-    (t.remove h).values k = if h = k then none else t.values k := by
-  by_cases same : h = k
-  · subst k
-    simp [values_remove]
-  · unfold Loans.remove
-    cases t.values h <;> simp [Loans.edit, same]
-
-theorem values_push (t : Loans) (x : Loan) (k : Nat) :
-    (t.push x).values k = if x.holder = k then some (pruneCovered x) else t.values k := by
-  change (if x.holder = k then some (pruneCovered x) else (t.remove x.holder).values k) = _
-  rw [values_remove_at]
-  split <;> rfl
 
 /-- In each loop the current lookup for a still unvisited holder equals
     the original lookup. Thus even a step reading the evolving table
@@ -132,11 +118,7 @@ def Loans.visitChild (old : Loan) (i : Nat) (t : Loans) (x : Loan) : Loans :=
   | none => t
   | some child =>
     if child.parents.any (fun p => p.live old.holder) then
-      (t.remove x.holder).push
-        { child with parents :=
-            if old.mutable || overlapsSources old.sources child.sources then
-              retireParent child.parents old i
-            else dropParent child.parents old.holder }
+      (t.remove x.holder).push (rewriteChild old i child)
     else t
 
 def Loans.finish (t : Loans) (xs : List Loan) (old : Loan) (i : Nat) :=
@@ -178,9 +160,9 @@ theorem mem_finish_iff {l : Ledger} {old g : Loan} {i : Nat} :
 def afterEnd (old : Loan) (i : Nat) (x : Loan) : Option Loan :=
   if old.holder = x.holder then none else some (endChild old i x)
 
-theorem Agrees.finish {t : Loans} {l : Ledger} (ok : Agrees t l) (distinct : l.active.Nodup)
-    (old : Loan) (i : Nat) : Agrees (t.finish l.loans old i) (l.finish old i) := by
-  intro k g
+theorem Agrees.finish_at {t : Loans} {l : Ledger} (ok : Agrees t l) (distinct : l.active.Nodup)
+    (old : Loan) (i k : Nat) :
+    (t.finish l.loans old i).values k = ((t.remove old.holder).values k).map (endChild old i) := by
   have one : ∀ x ∈ l.loans, ∀ u : Loans,
       u.values x.holder = (t.remove old.holder).values x.holder →
       ∀ j, (Loans.visitChild old i u x).values j =
@@ -207,23 +189,33 @@ theorem Agrees.finish {t : Loans} {l : Ledger} (ok : Agrees t l) (distinct : l.a
         · simp [same]
   unfold Loans.finish
   rw [values_loop _ _ _ _ _ distinct (fun _ _ => rfl) one k, values_remove_at, ok.lookup]
-  change (l.loanOf k).elim _ _ = some g ↔ _
-  rw [mem_finish_iff]
+  change (l.loanOf k).elim _ _ = _
+  cases found : l.loanOf k with
+  | none => split <;> rfl
+  | some x =>
+    rw [← (loanOf_some found).2]
+    simp only [Option.elim, afterEnd]
+    split <;> rfl
+
+theorem Agrees.finish {t : Loans} {l : Ledger} (ok : Agrees t l) (distinct : l.active.Nodup)
+    (old : Loan) (i : Nat) : Agrees (t.finish l.loans old i) (l.finish old i) := by
+  intro k g
+  rw [ok.finish_at distinct, values_remove_at, mem_finish_iff]
   constructor
-  · cases found : l.loanOf k with
-    | none => simp
-    | some x =>
-      obtain ⟨member, key⟩ := loanOf_some found
-      simp only [Option.elim, afterEnd]
-      split
-      · intro h; cases h
-      · rename_i ne
-        rintro h
-        cases h
-        exact ⟨⟨x, member, Ne.symm ne, rfl⟩, (endChild_same _ _ _).1.trans key⟩
+  · split
+    · intro h; cases h
+    · rename_i ne
+      intro hit
+      cases read : t.values k with
+      | none => rw [read] at hit; cases hit
+      | some x =>
+        rw [read] at hit
+        cases hit
+        obtain ⟨member, rfl⟩ := (ok _ _).mp read
+        exact ⟨⟨x, member, Ne.symm ne, rfl⟩, (endChild_same _ _ _).1⟩
   · rintro ⟨⟨x, member, ne, rfl⟩, rfl⟩
-    rw [(endChild_same _ _ _).1, loanOf_unique distinct member]
-    simp [afterEnd, Ne.symm ne]
+    rw [(endChild_same _ _ _).1, if_neg (Ne.symm ne), (ok _ x).mpr ⟨member, rfl⟩]
+    rfl
 
 /-- The loan just before the push in merge, projected to the fields
     of the fragment. Without a prior loan the sources are appended to
@@ -252,16 +244,28 @@ def Loans.merge (t : Loans) (a b : List Loan) (activeA activeB : Loan → Bool) 
   let right := (b.filter activeB).map Loan.holder
   b.foldl (Loans.mergeStep left right activeB) kept
 
-theorem Indexed.merge {t : Loans} (ok : Indexed t) (a b : List Loan) (activeA activeB : Loan → Bool) :
-    Indexed (t.merge a b activeA activeB) := by
+theorem merge_preserves {P : Loans → Prop}
+    (remove : ∀ {u}, P u → ∀ k, P (Loans.remove u k))
+    (push : ∀ {u}, P u → ∀ g, P (Loans.push u g))
+    {t : Loans} (ok : P t) (a b : List Loan) (activeA activeB : Loan → Bool) :
+    P (t.merge a b activeA activeB) := by
   simp only [Loans.merge]
   apply indexed_fold
   · intro u inv x
     simp only [Loans.mergeStep]
     split
     · exact inv
-    · exact inv.push _
-  · exact indexed_fold _ (fun _ inv x => inv.remove x.holder) _ _ ok
+    · exact push inv _
+  · apply indexed_fold _ _ _ _ ok
+    exact fun _ inv x => remove inv x.holder
+
+theorem Indexed.merge {t : Loans} (ok : Indexed t) (a b : List Loan) (activeA activeB : Loan → Bool) :
+    Indexed (t.merge a b activeA activeB) :=
+  merge_preserves Indexed.remove Indexed.push ok a b activeA activeB
+
+theorem Selected.merge {t : Loans} (ok : Selected t) (a b : List Loan) (activeA activeB : Loan → Bool) :
+    Selected (t.merge a b activeA activeB) :=
+  merge_preserves Selected.remove Selected.push ok a b activeA activeB
 
 /-- One lookup characterizes membership in the ledger's two-list join. -/
 theorem merge_lookup {a b : Ledger} (da : a.active.Nodup) (db : b.active.Nodup)
@@ -344,14 +348,17 @@ theorem Agrees.merge {t : Loans} {a b : Ledger} (ok : Agrees t a)
     obtain ⟨_, rfl⟩ := loanOf_some right
     rfl
 
-/-- A snapshot of the untaken map, including its two root indexes. Static
+/-- A snapshot of the untaken map, including all four indexes. Static
     says nothing about how it was built. In particular it does not imply
     that pushing its loans again leaves them unchanged. -/
 def Ledger.snapshot (l : Ledger) : Loans :=
   let roots := fun only r =>
     let hs := (l.loans.filter (fun x => x.indexed r only)).map Loan.holder
     if hs.isEmpty then none else some hs
-  ⟨l.loanOf, roots false, roots true⟩
+  let keys := fun children r =>
+    let hs := (l.loans.filter (fun x => x.selects children x.holder r)).map Loan.holder
+    if hs.isEmpty then none else some hs
+  ⟨l.loanOf, roots false, roots true, keys false, keys true⟩
 
 theorem snapshot_agrees {l : Ledger} (d : l.active.Nodup) : Agrees l.snapshot l :=
   lookup_iff d
@@ -374,6 +381,23 @@ theorem snapshot_indexed {l : Ledger} (d : l.active.Nodup) : Indexed l.snapshot 
     exact ⟨x, ⟨hx, key⟩, hit⟩
   · rintro ⟨x, ⟨hx, key⟩, hit⟩
     exact ⟨x, ⟨hx, hit⟩, key⟩
+
+theorem snapshot_selected {l : Ledger} (d : l.active.Nodup) : Selected l.snapshot := by
+  intro children r
+  let hs := (l.loans.filter (fun x => x.selects children x.holder r)).map Loan.holder
+  have read : l.snapshot.keys children r = hs := by
+    have eq : l.snapshot.keys children r =
+        (if hs.isEmpty then none else some hs).getD [] := by cases children <;> rfl
+    rw [eq]
+    cases hs <;> rfl
+  rw [read]
+  refine ⟨d.sublist (List.filter_sublist.map Loan.holder), fun k => ?_⟩
+  simp only [hs, List.mem_map, List.mem_filter, snapshot_agrees (l := l) d k]
+  constructor
+  · rintro ⟨x, ⟨hx, hit⟩, rfl⟩
+    exact ⟨x, ⟨hx, rfl⟩, hit⟩
+  · rintro ⟨x, ⟨hx, rfl⟩, hit⟩
+    exact ⟨x, ⟨hx, hit⟩, rfl⟩
 
 /-- Enumerate values in the order of the ledger's keys. Agreement
     guarantees each lookup succeeds, including for vacant holders. -/
@@ -403,6 +427,40 @@ def Loans.endLocal (t : Loans) (keys : List Nat) (h i : Nat) : Loans :=
 def Loans.meet (t u : Loans) (left right : List Nat) : Loans :=
   t.merge (left.filterMap t.values) (right.filterMap u.values) (fun _ => true) (fun _ => true)
 
+/-- All four indexes and the whole stored loan at each key. -/
+structure Agreement (t : Loans) (l : Ledger) : Prop where
+  roots : Indexed t
+  selection : Selected t
+  values : Agrees t l
+
+/-- The indexed loop succeeds and has the same value at every key as
+    the independent ledger-order scan, even for an absent holder. -/
+theorem Agreement.endIndexed {t : Loans} {l : Ledger} (ok : Agreement t l)
+    (distinct : l.active.Nodup) (h i : Nat) (order : List Nat → List Nat)
+    (perm : ∀ xs : List Nat, xs.Perm (order xs)) :
+    ∃ u, t.endIndexed h i order = some u ∧ Indexed u ∧ Selected u ∧
+      ∀ k, u.values k = (t.endLocal l.active h i).values k := by
+  obtain ⟨u, done, indexed, selected, atKey⟩ :=
+    ok.selection.end_success ok.roots (fun k x read => ((ok.values k x).mp read).2)
+      h i order perm
+  refine ⟨u, done, indexed, selected, fun k => ?_⟩
+  rw [atKey, Loans.endLocal, ok.values.enumerate]
+  cases read : t.values h with
+  | none => rfl
+  | some old =>
+    obtain ⟨_, rfl⟩ := (ok.values _ _).mp read
+    exact (ok.values.finish_at distinct old i k).symm
+
+theorem Agreement.finish {t : Loans} {l : Ledger} (ok : Agreement t l)
+    (distinct : l.active.Nodup) (old : Loan) (i : Nat) (member : old ∈ l.loans)
+    (order : List Nat → List Nat) (perm : ∀ xs : List Nat, xs.Perm (order xs)) :
+    ∃ u, t.endIndexed old.holder i order = some u ∧ Agreement u (l.finish old i) := by
+  obtain ⟨u, done, indexed, selected, atKey⟩ :=
+    ok.endIndexed distinct old.holder i order perm
+  refine ⟨u, done, indexed, selected, fun k g => ?_⟩
+  rw [atKey, Loans.endLocal, (ok.values _ old).mpr ⟨member, rfl⟩, ok.values.enumerate]
+  exact ok.values.finish distinct old i k g
+
 /-- The table steps alongside the ledger. Retain just the premises about
     keys that these steps need. The recorded run supplies them below. -/
 inductive Along : Ledger → Loans → Prop
@@ -411,15 +469,45 @@ inductive Along : Ledger → Loans → Prop
   | borrow {l : Ledger} {t : Loans} (h : Held) (rest : Path) (dst : Nat) (mutable : Bool)
       (cell : Cell) : Along l t → h.loan ∈ l.loans → dst ∉ l.active →
       Along (l.borrow h rest dst mutable cell) (t.borrow h.holder.id rest dst mutable)
-  | finish {l : Ledger} {t : Loans} (old : Loan) (i : Nat) :
+  | finish {l : Ledger} {t u : Loans} (old : Loan) (i : Nat) (order : List Nat → List Nat) :
       Along l t → l.active.Nodup → old ∈ l.loans →
-      Along (l.finish old i) (t.endLocal l.active old.holder i)
+      (∀ xs : List Nat, xs.Perm (order xs)) → t.endIndexed old.holder i order = some u →
+      Along (l.finish old i) u
   | joinLeft {a b : Ledger} {t : Loans} :
       Along a t → a.active.Nodup → Static b.loans b.maybeLive →
       Along (a.joinLeft b) (t.meet b.snapshot a.active b.active)
   | joinRight {a b : Ledger} {u : Loans} :
       Static a.loans a.maybeLive → Along b u → b.active.Nodup →
       Along (a.joinRight b) (a.snapshot.meet u a.active b.active)
+
+theorem Along.sound {l : Ledger} {t : Loans} (steps : Along l t) : Agreement t l := by
+  induction steps with
+  | entry distinct empty =>
+    exact ⟨indexed_empty.extend _, indexed_fold _ (fun _ inv x => inv.push x) _ _ selected_empty,
+      agrees_entry distinct empty⟩
+  | borrow h rest dst mutable cell _ member fresh ih =>
+    have read := (ih.values h.holder.id h.loan).mpr ⟨member, rfl⟩
+    simp only [Loans.borrow, read]
+    exact ⟨ih.roots.push _, ih.selection.push _, ih.values.borrow h rest dst mutable cell fresh⟩
+  | finish old i order _ distinct member perm success ih =>
+    obtain ⟨_, done, ok⟩ := ih.finish distinct old i member order perm
+    rw [success] at done
+    cases done
+    exact ok
+  | @joinLeft a b t _ da other ih =>
+    rw [Loans.meet, ih.values.enumerate, (snapshot_agrees (l := b) other.distinct).enumerate]
+    refine ⟨ih.roots.merge _ _ _ _, ih.selection.merge _ _ _ _, ?_⟩
+    intro k g
+    rw [joinLeft_loans]
+    exact ih.values.merge da other.distinct (fun _ _ => rfl) (fun _ _ => rfl) k g
+  | @joinRight a b u other _ db ih =>
+    have left := snapshot_agrees (l := a) other.distinct
+    rw [Loans.meet, left.enumerate, ih.values.enumerate]
+    refine ⟨(snapshot_indexed (l := a) other.distinct).merge _ _ _ _,
+      (snapshot_selected (l := a) other.distinct).merge _ _ _ _, ?_⟩
+    intro k g
+    rw [joinRight_loans_distinct other.distinct db]
+    exact left.merge other.distinct db (fun _ _ => rfl) (fun _ _ => rfl) k g
 
 theorem recorded_along {w : World} {m : Mem} {l : Ledger} (run : Recorded w m l) :
     ∃ t, Along l t := by
@@ -436,7 +524,9 @@ theorem recorded_along {w : World} {m : Mem} {l : Ledger} (run : Recorded w m l)
       (recorded_put_fresh run fresh)⟩
   | finish old i run member ih =>
     obtain ⟨_, prev⟩ := ih
-    exact ⟨_, .finish old i prev (recorded_distinct run) member⟩
+    obtain ⟨u, done, _⟩ :=
+      prev.sound.finish (recorded_distinct run) old i member id (fun xs => .refl xs)
+    exact ⟨u, .finish old i id prev (recorded_distinct run) member (fun xs => .refl xs) done⟩
   | joinLeft run other ih =>
     obtain ⟨_, prev⟩ := ih
     exact ⟨_, .joinLeft prev (recorded_distinct run) other⟩
@@ -444,36 +534,11 @@ theorem recorded_along {w : World} {m : Mem} {l : Ledger} (run : Recorded w m l)
     obtain ⟨_, prev⟩ := ih
     exact ⟨_, .joinRight other prev (recorded_distinct run)⟩
 
-theorem Along.sound {l : Ledger} {t : Loans} (steps : Along l t) : Indexed t ∧ Agrees t l := by
-  induction steps with
-  | entry distinct empty => exact ⟨indexed_empty.extend _, agrees_entry distinct empty⟩
-  | borrow h rest dst mutable cell _ member fresh ih =>
-    have read := (ih.2 h.holder.id h.loan).mpr ⟨member, rfl⟩
-    simp only [Loans.borrow, read]
-    exact ⟨ih.1.push _, ih.2.borrow h rest dst mutable cell fresh⟩
-  | finish old i _ distinct member ih =>
-    have read := (ih.2 old.holder old).mpr ⟨member, rfl⟩
-    simp only [Loans.endLocal, read, ih.2.enumerate]
-    exact ⟨ih.1.finish _ _ _, ih.2.finish distinct old i⟩
-  | @joinLeft a b t _ da other ih =>
-    rw [Loans.meet, ih.2.enumerate, (snapshot_agrees (l := b) other.distinct).enumerate]
-    refine ⟨ih.1.merge _ _ _ _, ?_⟩
-    intro k g
-    rw [joinLeft_loans]
-    exact ih.2.merge da other.distinct (fun _ _ => rfl) (fun _ _ => rfl) k g
-  | @joinRight a b u other _ db ih =>
-    have left := snapshot_agrees (l := a) other.distinct
-    rw [Loans.meet, left.enumerate, ih.2.enumerate]
-    refine ⟨(snapshot_indexed (l := a) other.distinct).merge _ _ _ _, ?_⟩
-    intro k g
-    rw [joinRight_loans_distinct other.distinct db]
-    exact left.merge other.distinct db (fun _ _ => rfl) (fun _ _ => rfl) k g
-
 theorem Along.admits {l : Ledger} {t : Loans} (steps : Along l t)
     (h : Holder) (rest : Path) (write : Bool)
     (scan : ∀ k ∈ t.candidates (h.place rest) write, ∀ g, t.values k = some g →
       refuses g (h.place rest) write = false) :
     ∀ g ∈ l.loans, refuses g (h.place rest) write = false :=
-  indexed_ledger_admits steps.sound.1 l steps.sound.2 h rest write scan
+  indexed_ledger_admits steps.sound.roots l steps.sound.values h rest write scan
 
 end Vva.ReferentCut
