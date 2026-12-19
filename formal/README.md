@@ -4,6 +4,8 @@ The optional Lean suite checks scalar initialization, one native register-only r
 
 Production admission, build and gate decisions run independently of these proofs. The optional development command `sh formal/check.sh` adds no production dependency or gate.
 
+See the standalone [u64 interval proof experiment](interval/README.md) for checked arithmetic and both-engine corner tests.
+
 ## Reproduce on Linux x86-64
 
 Use the compiler made by `sh tools/bootstrap.sh`. All proof modules use Lean 4.19.0 and its bundled library. To install the exact tool under the ignored worktree target directory:

@@ -1,0 +1,113 @@
+// Standalone experiment. Input is a sequence of proof + checked IR body
+// pairs separated by a blank line. The harness verifies the type table.
+#[derive(Clone, Copy)]
+struct Bound { lo: u64, hi: u64 }
+
+fn covers(claim: Bound, computed: Bound) -> bool {
+    claim.lo <= computed.lo && computed.hi <= claim.hi
+}
+
+fn arithmetic(op: &str, x: Bound, y: Bound) -> Option<Bound> {
+    // Guard before evaluation so that a false claim cannot trap the checker.
+    let max = 18446744073709551615u64;
+    if op == "\"+\"" && x.hi <= max - y.hi {
+        return Some(Bound { lo: x.lo + y.lo, hi: x.hi + y.hi });
+    }
+    if op == "\"-\"" && y.hi <= x.lo {
+        return Some(Bound { lo: x.lo - y.hi, hi: x.hi - y.lo });
+    }
+    if op == "\"*\"" && (y.hi == 0 || x.hi <= max / y.hi) {
+        return Some(Bound { lo: x.lo * y.lo, hi: x.hi * y.hi });
+    }
+    None
+}
+
+fn index(text: &String) -> Option<usize> {
+    text.as_str().parse::<usize>().ok()
+}
+
+fn read_slot(live: &mut Vec<bool>, id: usize, consume: bool) -> Option<usize> {
+    if id >= live.len() || !live[id] { return None; }
+    if consume { live[id] = false; }
+    Some(id)
+}
+
+fn check(text: &str) -> Option<bool> {
+    let mut proof: Vec<Bound> = Vec::new();
+    let mut live: Vec<bool> = Vec::new();
+    let mut params = None;
+    let mut declared = 0usize;
+    let mut started = false;
+    let mut returned = false;
+    let mut ended = false;
+    for row in text.lines() {
+        let mut f: Vec<String> = Vec::new();
+        for field in row.split(' ') { f.push(field.to_string()); }
+        if ended { return None; }
+        if returned {
+            if row != "endfn" { return None; }
+            ended = true;
+            continue;
+        }
+        if params.is_none() {
+            if f.len() == 3 && f[0] == "bound" {
+                let lo = f[1].as_str().parse::<u64>().ok()?;
+                let hi = f[2].as_str().parse::<u64>().ok()?;
+                if lo > hi { return None; }
+                proof.push(Bound { lo, hi });
+                continue;
+            }
+            if f.len() != 4 || f[0] != "fn" || f[3] != "7" { return None; }
+            params = Some(index(&f[2])?);
+            continue;
+        }
+        if !started && f.len() == 4 && f[0] == "local" && f[2] == "7"
+            && (f[3] == "let" || f[3] == "mut") {
+            if declared < params? { live.push(true); }
+            declared += 1usize;
+            continue;
+        }
+        started = true;
+        if declared != proof.len() || declared < params? || f.len() < 3
+            || !f[0].as_str().starts_with("@") { return None; }
+        let id = index(&f[2])?;
+        if f[1] == "drop" && f.len() == 3 {
+            read_slot(&mut live, id, true)?;
+            continue;
+        }
+        if f[1] == "return" && f.len() == 3 {
+            read_slot(&mut live, id, true)?;
+            if live.len() != declared { return None; }
+            for i in 0usize..live.len() { if live[i] { return None; } }
+            returned = true;
+            continue;
+        }
+        // Each definition initializes the next fresh slot. Transfer and
+        // arithmetic consume operands. Only a copy preserves its source.
+        let mut dst = id;
+        let value = if f[1] == "int" && f.len() == 4 {
+            let word = f[3].as_str().parse::<i64>().ok()? as u64;
+            Bound { lo: word, hi: word }
+        } else if f[1] == "assign" && f.len() == 4 {
+            dst = index(&f[3])?;
+            proof[read_slot(&mut live, id, true)?]
+        } else if f[1] == "read" && f.len() == 5 && (f[3] == "copy" || f[3] == "move") {
+            proof[read_slot(&mut live, index(&f[4])?, f[3] == "move")?]
+        } else if f[1] == "binary" && f.len() == 6 {
+            let left = read_slot(&mut live, index(&f[4])?, true)?;
+            let right = read_slot(&mut live, index(&f[5])?, true)?;
+            arithmetic(f[3].as_str(), proof[left], proof[right])?
+        } else { return None; };
+        if dst != live.len() || dst >= declared || !covers(proof[dst], value) { return None; }
+        live.push(true);
+    }
+    Some(ended)
+}
+
+fn main(mut input: Stdin, mut output: Stdout) {
+    let text = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    for term in text.as_str().split("\n\n") {
+        if check(term) == Some(true) { output.write(b"1\n"); }
+        else { output.write(b"0\n"); }
+    }
+}

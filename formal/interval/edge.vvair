@@ -1,0 +1,24 @@
+valvalia-ir 1
+source "edge.vva"
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "u64" int 64 unsigned
+fn "edge" 1 7
+local "x" 7 let
+local "$" 7 let
+local "$" 7 let
+local "$" 7 let
+local "$" 7 let
+local "$" 7 let
+@1:26 read 1 move 0
+@1:30 int 2 0
+@1:26 binary 3 "*" 1 2
+@1:34 int 4 -1
+@1:26 binary 5 "+" 3 4
+@1:1 return 5
+endfn
