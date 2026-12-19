@@ -1,7 +1,7 @@
 import ReferentCutRecorded
 
 /-!
-# Maintaining the two root maps of Loans
+# Maintaining the indexes of Loans
 
 A map is its lookup, a set of holders is a list read by membership. A
 missing bucket reads as the empty set. As in the rest of the fragment,
@@ -16,8 +16,11 @@ structure Loans where
   values : Nat → Option Loan
   targets : RootMap
   mutableTargets : RootMap
+  holders : RootMap
+  parents : RootMap
 
-def Loans.empty : Loans := ⟨fun _ => none, fun _ => none, fun _ => none⟩
+def Loans.empty : Loans :=
+  ⟨fun _ => none, fun _ => none, fun _ => none, fun _ => none, fun _ => none⟩
 
 def Loans.index (t : Loans) (only : Bool) : RootMap :=
   if only then t.mutableTargets else t.targets
@@ -36,10 +39,20 @@ def removeIndex (entries : Option (List Nat)) (h : Nat) : Option (List Nat) :=
     let rest := hs.filter (fun k => decide (k ≠ h))
     if rest.isEmpty then none else some rest
 
-def editRoot (add : Bool) (h : Nat) (m : RootMap) (s : SourceBound) : RootMap :=
-  fun r => if s.root = r then
+def editBucket (add : Bool) (h : Nat) (m : RootMap) (key : Nat) : RootMap :=
+  fun r => if key = r then
     if add then some ((bucket m r).insert h) else removeIndex (m r) h
   else m r
+
+def editRoot (add : Bool) (h : Nat) (m : RootMap) (s : SourceBound) : RootMap :=
+  editBucket add h m s.root
+
+def editParent (add : Bool) (h : Nat) (m : RootMap) (p : Parent) : RootMap :=
+  if p.retired.isNone then editBucket add h m p.holder else m
+
+def Loans.forHolder (t : Loans) := bucket t.holders
+
+def Loans.descendants (t : Loans) := bucket t.parents
 
 /-- `index_sources` and `unindex_sources` on one of the two maps. Only
     the mutable map skips a shared footprint. The maps are independent,
@@ -53,7 +66,9 @@ def editSources (add : Bool) (h : Nat) (only : Bool) (m : RootMap)
 def Loans.edit (t : Loans) (add : Bool) (h : Nat) (g : Loan) : Loans :=
   { values := fun k => if h = k then (if add then some g else none) else t.values k
     targets := g.footprints.foldl (editSources add h false) t.targets
-    mutableTargets := g.footprints.foldl (editSources add h true) t.mutableTargets }
+    mutableTargets := g.footprints.foldl (editSources add h true) t.mutableTargets
+    holders := editBucket add h t.holders h
+    parents := g.parents.foldl (editParent add h) t.parents }
 
 def Loans.remove (t : Loans) (h : Nat) : Loans :=
   match t.values h with
@@ -87,13 +102,13 @@ theorem bucket_remove (entries : Option (List Nat)) (h k : Nat) :
     rw [eq]
     simp
 
-theorem bucket_editRoot (add : Bool) (h k r : Nat) (m : RootMap) (s : SourceBound) :
-    k ∈ bucket (editRoot add h m s) r ↔
-      if h = k ∧ s.root = r then add = true else k ∈ bucket m r := by
-  by_cases root : s.root = r
+theorem bucket_edit (add : Bool) (h k r : Nat) (m : RootMap) (key : Nat) :
+    k ∈ bucket (editBucket add h m key) r ↔
+      if h = k ∧ key = r then add = true else k ∈ bucket m r := by
+  by_cases root : key = r
   · cases add <;> by_cases same : h = k <;>
-      simp [bucket, editRoot, root, bucket_remove, same, eq_comm]
-  · simp [bucket, editRoot, root]
+      simp [bucket, editBucket, root, bucket_remove, same, eq_comm]
+  · simp [bucket, editBucket, root]
 
 /-- Repeated writes to a membership bit agree, including repeated erasures. -/
 theorem fold_membership {α : Type} (step : RootMap → α → RootMap)
@@ -121,7 +136,7 @@ theorem bucket_editSources (add only : Bool) (h k r : Nat)
     simp only [kind, Bool.true_and]
     apply fold_membership
     intro u s
-    simpa using bucket_editRoot add h k r u s
+    simpa [editRoot] using bucket_edit add h k r u s.root
   · rename_i kind
     simp [kind]
 
@@ -161,9 +176,9 @@ theorem Indexed.push {t : Loans} (ok : Indexed t) (loan : Loan) : Indexed (t.pus
     simp [values_remove, Loans.edit]
   · simp [Loans.edit, same]
 
-theorem indexed_fold {α : Type} (step : Loans → α → Loans)
-    (preserves : ∀ t, Indexed t → ∀ a, Indexed (step t a))
-    (xs : List α) (t : Loans) (ok : Indexed t) : Indexed (xs.foldl step t) := by
+theorem indexed_fold {α : Type} {P : Loans → Prop} (step : Loans → α → Loans)
+    (preserves : ∀ t, P t → ∀ a, P (step t a))
+    (xs : List α) (t : Loans) (ok : P t) : P (xs.foldl step t) := by
   induction xs generalizing t with
   | nil => exact ok
   | cons x xs ih => exact ih _ (preserves t ok x)

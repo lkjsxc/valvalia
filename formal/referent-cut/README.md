@@ -4,7 +4,7 @@
 LEAN=/absolute/path/to/lean-4.19.0/bin/lean sh formal/check-referent-cut.sh
 ```
 
-Lean 4.19.0 only; no compiler is needed. The runner takes a few seconds.
+The runner needs Lean 4.19.0 only.
 
 The referent of a `&T` stored in parameter storage has a root of its own
 ([docs/ir.md](../../docs/ir.md), "A `&T` stored behind a parameter"). A loan
@@ -62,15 +62,16 @@ kernel excuses an access, and a proof from those facts.
   `for_target` finds of it (`Loan.indexed`), and the candidates `access`
   takes for the roots of the place (`source_origins`, `Loan.candidate`).
 
-[`ReferentCutIndex.lean`](../ReferentCutIndex.lean) transcribes the two
-root maps and the map of loans by holder at c130e711. It follows the calls
-of `push` and `remove` inside `remove_place`, including `unindex_sources`
-and `remove_index`. The candidate scan reads the value through `Loans::get`.
+[`ReferentCutIndex.lean`](../ReferentCutIndex.lean) transcribes the loan
+table at a906e6b7, including both root maps and the holder and parent
+maps. It follows `push` and `remove`, including `unindex_sources` and
+`remove_index`.
+The candidate scan reads the value through `Loans::get`.
 
-[`ReferentCutValues.lean`](../ReferentCutValues.lean) follows the values
-through the parameter pushes, borrow, end and join at 6b8dee9f. It uses
-`within` on whole locals and the selections of `for_holder` and
-`descendants` by their intended membership.
+[`ReferentCutSelection.lean`](../ReferentCutSelection.lean) follows
+`remove_place` through `for_holder`, `within` on whole locals and
+`descendants`. [`ReferentCutValues.lean`](../ReferentCutValues.lean)
+follows the table through parameter pushes, borrow, end and join.
 
 The runner pins the text of 62 functions and 15 blocks. Five are
 inside `walk_origin` (a step through a holder, the end of a path, the
@@ -86,7 +87,7 @@ the methods of `Facts` that the liveness lines call, in `src/facts.vva`.
 It checks nine lines including the empty loan table at entry, each inside
 its function. It also checks the comparison of two map values in
 `library/ordered_map.vva`, the map by
-holder that `Loans` keeps and the two maps by root of its index, and the
+holder that `Loans` keeps and the four maps to sets of holders, and the
 line that makes `Origin` a name of `Storage`. `get_or_default` and
 `dedup_adjacent` are pinned as the calls through which `index_sources` and
 `source_origins` do what the model reads. `overlaps` is pinned with the
@@ -614,12 +615,32 @@ The two independent maps can process the sources separately.
 - `indexed_ledger_admits` transfers that conclusion to a ledger given
   agreement by holder. `Along.admits` supplies both invariants.
 
+### Selecting holders and children
+
+`Selected` gives exact membership and no repeated keys in each snapshot.
+`for_holder` lists the whole local once if it has a value and otherwise
+returns an empty list. `descendants` lists a child exactly when a live
+parent link names that local. A repeated live link still gives one key.
+A retired link contributes only to the root indexes. `selected_empty`,
+`Selected.remove` and `Selected.push` prove these properties through
+removal and replacement. `snapshot_selected` indexes the untaken loans
+as given, without pruning.
+
+`Loans.endIndexed` snapshots holders, removes the matching holder and
+**then** snapshots its children. Both removals use `Loans.takeLoan`.
+A missing key would return `none` for the whole operation. With a
+well-keyed table, `Selected.end_success` proves success in any set order.
+Each child update changes only its own key, so each unread key still
+yields the original child (`visitKeys_success`). Even when a child itself
+has several links into the local, all are retired or dropped together.
+
 ### Following values by holder
 
 `Agrees` compares the entire modeled loan by equality, including the
 order of links and sources, for held and vacant loans. `recorded_along`
 constructs a table alongside every `Recorded` ledger. `Along.sound`
-proves both `Indexed` and `Agrees` for any such sequence of table steps.
+proves `Agreement` for every such sequence, combining `Indexed`,
+`Selected` and `Agrees`.
 
 - The parameter loop in `check_function_body` pushes loans with no
   parents into an empty table. `Loans.extend` models that sequence of
@@ -630,10 +651,13 @@ proves both `Indexed` and `Agrees` for any such sequence of table steps.
   rules out overwriting an existing loan. The ledger's `borrowLoan`
   already includes the pruning that `push` applies to `borrowInput`.
 - For whole locals only the equal holder is within the ended place.
-  `Loans.endLocal` removes it. `Loans.visitChild` visits just the
-  remaining loans with a live link to it, removes each, applies
-  `retire_parent` or `drop_parent` and pushes it again. The result
-  after pruning equals `endChild`, also for a vacant child.
+  The recorded step runs `Loans.endIndexed`. `Agreement.endIndexed`
+  proves that each value agrees with the ledger-order scan
+  (`Loans.endLocal`), including when the holder is absent.
+  `Agreement.finish` transfers the scan result to the ledger. Each
+  selected child, held or vacant, is removed, rewritten by
+  `retire_parent` or `drop_parent` and pushed again. After pruning
+  the result equals `endChild`.
 - At a reachable join `Agrees.merge` assumes both incoming sets of
   loans are active. In this fragment `loan_active` returns true because
   no holder has a variant projection. The absence pass removes nothing
@@ -645,12 +669,12 @@ proves both `Indexed` and `Agrees` for any such sequence of table steps.
   it with pushes could prune a covered link in a left-only loan that
   the join leaves untouched. `Static` makes no promise about pruning.
 
-The model enumerates the map in ledger key order (`Agrees.enumerate`).
-It assumes ordinary maps and sets, completed operations and correct
-selection by the holder and parent indexes. It computes that selection
-by scanning the values. Maintenance of those indexes and the effect
-map, success of kernel unwraps, and the correspondence of checked bodies
-and control flow with these steps remain outside the proof.
+Joins still enumerate the map in ledger key order (`Agrees.enumerate`).
+The proof assumes the `Recorded` premises, ordinary completed map and
+set operations and faithful transcription. The two successful removals
+are proved in the model. Projected holders, effect indexes and the
+correspondence of checked bodies, control flow and executable code
+with these steps remain outside the proof.
 
 ## What is proved
 
@@ -873,12 +897,19 @@ The positives show the theorems are not vacuous.
   despite storing the same new value.
 - `vacant_agreement` follows the direct borrow through a join with
   the path that borrowed through `k`. Its vacant loan survives. Ending
-  `k` must rewrite the joined child. Removing `k` alone breaks agreement.
+  `k` (holder 1) at instruction 7 rewrites child 5 to `laterX`. Omitting
+  only 5 from its parent bucket preserves every input value but leaves
+  `earlierX` live. With the correct bucket, reusing and ending 1 again
+  leaves 5 unchanged because its link to 1 has retired.
+- `child_snapshot` puts a self-link on 1 and two links to 1 on child 5.
+  Removing 1 first leaves just one child key. Both of its links retire.
 - `static_snapshot` exhibits a left-only loan with a covered link.
   The untaken map passes `Static`. The join preserves that loan, while
   pushing it into a fresh table would change it.
 
-The runner also has Lean refute 60 weakened readings.
+The runner has Lean refute 66 weakened readings. Two insert a nonexistent
+key into the holder or child snapshot. Each makes the corresponding
+removal fail, so silently skipping a missing key would fail the test.
 
 ## What the model does not cover
 

@@ -1945,13 +1945,26 @@ def vacantTable : Loans :=
   throughLedger.snapshot.meet ((Loans.empty.extend entryLedger.loans).borrow 0
     [Proj.field 1] 5 true) throughLedger.active directLedger.active
 
-def endedTable : Loans := vacantTable.endLocal vacantLedger.active 1 7
+def endedTable : Loans := (vacantTable.endIndexed 1 7).get (by decide)
+
+/-- Corrupt only one parent bucket, leaving all values intact. -/
+def omittedTable : Loans :=
+  { vacantTable with parents := editBucket false 5 vacantTable.parents 1 }
+
+def omittedEnd : Loans := (omittedTable.endIndexed 1 7).get (by decide)
+
+def reusedTable : Loans := endedTable.borrow 0 [] 1 true
 
 theorem vacant_agreement :
-    Agrees vacantTable vacantLedger ∧ Agrees endedTable (vacantLedger.finish heldE.loan 7) ∧
-    ¬ Agrees (vacantTable.remove 1) (vacantLedger.finish heldE.loan 7) ∧
+    Agreement vacantTable vacantLedger ∧ Agreement endedTable (vacantLedger.finish heldE.loan 7) ∧
+    omittedTable.values = vacantTable.values ∧
+    ¬ Agrees omittedEnd (vacantLedger.finish heldE.loan 7) ∧
     vacantTable.values 1 = some heldE.loan ∧ vacantTable.values 5 = some (earlierX.loan true) ∧
+    (vacantTable.remove 1).descendants 1 = [5] ∧ (omittedTable.remove 1).descendants 1 = [] ∧
+    omittedEnd.values 5 = some (earlierX.loan true) ∧
     endedTable.values 5 = some (laterX.loan true) ∧
+    reusedTable.forHolder 1 = [1] ∧ reusedTable.descendants 1 = [] ∧
+    (reusedTable.endIndexed 1 8).bind (fun t => t.values 5) = some (laterX.loan true) ∧
     (Loans.empty.push loopCarrier).values 7 = some { loopCarrier with parents := [] } := by
   have start : Along entryLedger (Loans.empty.extend entryLedger.loans) := by
     apply Along.entry (recorded_distinct entry_recorded)
@@ -1964,11 +1977,26 @@ theorem vacant_agreement :
     Along.joinRight (recorded_static through_recorded.1) direct
       (recorded_distinct direct_recorded.1)
   have ended : Along (vacantLedger.finish heldE.loan 7) endedTable :=
-    Along.finish heldE.loan 7 joined (recorded_distinct join_recorded.1) (by decide)
-  refine ⟨joined.sound.2, ended.sound.2, ?_, by decide, by decide, by decide, by decide⟩
+    Along.finish heldE.loan 7 id joined (recorded_distinct join_recorded.1) (by decide)
+      (fun xs => .refl xs) rfl
+  refine ⟨joined.sound, ended.sound, rfl, ?_, by decide⟩
   intro stale
   have wrong := (stale 5 (laterX.loan true)).mpr ⟨by decide, rfl⟩
   exact absurd wrong (by decide)
+
+/-- Repeated links give one key. A self-link disappears before the
+    child snapshot, so the second unwrap cannot ask for holder 1. -/
+def repeatedTable : Loans :=
+  (Loans.empty.push { heldE.loan with parents := [linkE] }).push
+    { earlierX.loan true with parents := [linkE, linkE, linkW] }
+
+theorem child_snapshot :
+    1 ∈ repeatedTable.descendants 1 ∧
+    (repeatedTable.remove 1).descendants 1 = [5] ∧
+    (repeatedTable.endIndexed 1 7).bind (fun t => t.values 5) =
+      some { laterX.loan true with parents := [retiredK, retiredK, linkW] } ∧
+    (repeatedTable.push (directX.loan true)).descendants 1 = [1] := by
+  decide
 
 /-- Static checks the loans as given. Replaying the untaken table
     through push would change even a left-only loan of the join. -/
