@@ -15,6 +15,8 @@ impl<T> From<T> for T {
 impl<T, U: From<T>> Into<U> for T {
     fn into(self) -> U { U::from(self) }
 }
+// The Result question mark converts a differing error through this helper.
+pub fn __valvalia_try_from<E, F: From<E>>(error: E) -> F { F::from(error) }
 
 // The lossless byte conversions used by source bit parsers.
 impl From<u8> for i16 {

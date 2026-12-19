@@ -1,0 +1,37 @@
+// expect: value 643
+// witness: {}
+// `?` converts a differing error through the From implementation; Ok
+// values pass through untouched and equal errors still pass unchanged.
+enum ParseError { Empty, Digit(u8) }
+enum RuleError { Parse(i64), Range }
+impl From<ParseError> for RuleError {
+    fn from(error: ParseError) -> RuleError {
+        match error {
+            ParseError::Empty => RuleError::Parse(0),
+            ParseError::Digit(byte) => RuleError::Parse(byte as i64),
+        }
+    }
+}
+fn digit(text: &[u8]) -> Result<i64, ParseError> {
+    if text.len() == 0usize { return Err(ParseError::Empty); }
+    let byte = text[0usize];
+    if byte < 48u8 || byte > 57u8 { return Err(ParseError::Digit(byte)); }
+    Ok((byte - 48u8) as i64)
+}
+fn rule(text: &[u8]) -> Result<i64, RuleError> {
+    let value = digit(text)?;
+    if value > 7 { return Err(RuleError::Range); }
+    Ok(value)
+}
+fn same(text: &[u8]) -> Result<i64, ParseError> { Ok(digit(text)? + 10) }
+fn narrow(value: Result<i64, u8>) -> Result<i64, i16> { Ok(value? + 1) }
+fn code(result: Result<i64, RuleError>) -> i64 {
+    match result { Ok(value) => value, Err(RuleError::Parse(byte)) => 100 + byte, Err(RuleError::Range) => 99 }
+}
+pub fn probe() -> i64 {
+    let widened = match narrow(Err(200u8)) { Ok(_) => 0, Err(error) => error as i64 };
+    let ok = match narrow(Ok(1)) { Ok(value) => value, Err(_) => 0 };
+    let same = match same(b"5") { Ok(value) => value, Err(_) => 0 };
+    // rule: 7, Parse(0) -> 100, Parse('x' = 120) -> 220, Range -> 99; same 15; widened 200; ok 2.
+    code(rule(b"7")) + code(rule(b"")) + code(rule(b"x")) + code(rule(b"9")) + same + widened + ok
+}

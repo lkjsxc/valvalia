@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+// A library error type known only through `<u8 as FromStr>::Err` still needs
+// From evidence for the function's error type at the `?`.
+enum AppError { Number }
+fn byte(text: &str) -> Result<u8, AppError> { Ok(text.parse::<u8>()?) }
+pub fn probe() -> i64 { match byte("7") { Ok(value) => value as i64, Err(AppError::Number) => 0 } }

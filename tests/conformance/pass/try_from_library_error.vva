@@ -1,0 +1,32 @@
+// expect: value 4321
+// witness: {}
+// `?` converts the library's fallible-conversion errors (integer parsing and
+// Duration::try_from_secs_f64) into an application error through From.
+use std::num::{IntErrorKind, ParseIntError};
+use std::time::{Duration, TryFromFloatSecsError};
+enum AppError { Number(i64), Seconds }
+impl From<ParseIntError> for AppError {
+    fn from(error: ParseIntError) -> AppError {
+        match error.kind() {
+            IntErrorKind::Empty => AppError::Number(1),
+            IntErrorKind::InvalidDigit => AppError::Number(2),
+            IntErrorKind::PosOverflow => AppError::Number(3),
+            _ => AppError::Number(4),
+        }
+    }
+}
+impl From<TryFromFloatSecsError> for AppError {
+    fn from(_error: TryFromFloatSecsError) -> AppError { AppError::Seconds }
+}
+fn byte(text: &str) -> Result<i64, AppError> { Ok(text.parse::<u8>()? as i64) }
+fn millis(seconds: f64) -> Result<i64, AppError> {
+    Ok(Duration::try_from_secs_f64(seconds)?.as_millis() as i64)
+}
+fn code(result: Result<i64, AppError>) -> i64 {
+    match result { Ok(value) => value, Err(AppError::Number(kind)) => kind, Err(AppError::Seconds) => 1000 }
+}
+pub fn probe() -> i64 {
+    // 200 + empty 1 + digit 2 + overflow 3 = 206; 1.5 s -> 1500; negative -> 1000; 1.615 s -> 1615.
+    code(byte("200")) + code(byte("")) + code(byte("2x")) + code(byte("300"))
+        + code(millis(1.5f64)) + code(millis(-1.0f64)) + code(millis(1.615f64))
+}

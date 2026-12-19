@@ -592,6 +592,9 @@ struct Infer<'a, 'b> {
     obligations: Vec<Option<Obligation>>,
     queue: Vec<usize>,
     fallback: Vec<usize>,
+    // Question marks whose error types stayed unknown through the first
+    // solve; they fall back to equal errors (no From conversion).
+    settled_tries: BTreeSet<usize>,
     ambiguous_operators: BTreeMap<usize, a::Span>,
     queued: Vec<bool>,
     field_types: BTreeMap<a::DeclarationId, BTreeMap<String, a::TypeId>>,
@@ -2585,9 +2588,7 @@ impl Infer<'_, '_> {
                 self.unify(result, arguments[0], span)?;
                 if arity == 2 {
                     // Rust's Result question mark converts its error through
-                    // From. The source String conversion is the concrete case
-                    // used by the backend; other differing errors still need
-                    // explicit map_err until general From evidence is supported.
+                    // From. &str into String uses the canonical constructor.
                     let text_output = matches!(
                         self.shape(output_arguments[1]),
                         Some(Shape::Nominal(declaration, _))
@@ -2612,7 +2613,29 @@ impl Infer<'_, '_> {
                         }
                         _ => false,
                     };
-                    if !(text_input && text_output) {
+                    // An error type still unknown or an unnormalized projection
+                    // (`<u8 as FromStr>::Err`) may yet prove to differ: wait for
+                    // it. finish() settles any that stay unknown as equal.
+                    if !self.settled_tries.contains(&id) {
+                        let mut pending = false;
+                        for side in [arguments[1], output_arguments[1]] {
+                            if matches!(self.shape(side), None | Some(Shape::Projected(_, _)) | Some(Shape::Projection(_, _, _, _))) {
+                                self.watch(side, id);
+                                pending = true;
+                            }
+                        }
+                        if pending { return Ok(false); }
+                    }
+                    // Known errors with different heads convert through From;
+                    // the elaborator requires the From evidence at the `?`.
+                    let heads_differ = match (self.shape(arguments[1]), self.shape(output_arguments[1])) {
+                        (Some(Shape::Nominal(input, _)), Some(Shape::Nominal(output, _))) => input != output,
+                        (Some(Shape::Atom(input)), Some(Shape::Atom(output))) => input != output,
+                        (Some(Shape::Nominal(_, _)), Some(Shape::Atom(_)))
+                            | (Some(Shape::Atom(_)), Some(Shape::Nominal(_, _))) => true,
+                        _ => false,
+                    };
+                    if !(text_input && text_output) && !heads_differ {
                         self.unify(arguments[1], output_arguments[1], span)?;
                     }
                 }
@@ -3067,6 +3090,15 @@ impl Infer<'_, '_> {
 
     fn finish(mut self) -> Result<DefinitionTypes> {
         self.solve()?;
+        // Question marks whose errors never became known keep the old rule:
+        // the error types are equal.
+        for id in 0..self.obligations.len() {
+            if matches!(self.obligations[id], Some(Obligation::Try { .. })) {
+                self.settled_tries.insert(id);
+                self.enqueue(id);
+            }
+        }
+        self.solve()?;
         // If no surrounding constraint selects a reference coercion, infer the
         // intact referent. Each choice can wake ordinary constraints and another
         // coercion; process those before choosing the next unresolved fallback.
@@ -3191,6 +3223,7 @@ pub(super) fn infer(
         obligations: Vec::new(),
         queue: Vec::new(),
         fallback: Vec::new(),
+        settled_tries: BTreeSet::new(),
         ambiguous_operators: BTreeMap::new(),
         queued: Vec::new(),
         field_types: BTreeMap::new(),
@@ -3355,6 +3388,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             obligations: Vec::new(),
             queue: Vec::new(),
             fallback: Vec::new(),
+            settled_tries: BTreeSet::new(),
             ambiguous_operators: BTreeMap::new(),
             queued: Vec::new(),
             field_types: BTreeMap::new(),
