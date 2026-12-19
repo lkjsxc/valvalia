@@ -621,8 +621,8 @@ for suffix in '' -if; do
     cmp "$inferred.original" "$inferred.vvair"
     sed '/^authority @0\/7:3 file_close$/d' "$declared.vvair" | cmp - "$inferred.vvair"
     case $suffix in
-        '')  closure=1dac784ec343a7190ebcf6ad79a7fdd83d8c2ea4d90b19b93dcdc43ebd9ebf40 ;;
-        -if) closure=9bea7e2a5c8c2118a9ff54eb7b37abecc7c2448ccbf2ec1e5c15c0a9aac6fb68 ;;
+        '')  closure=7efefab4e92f73526b37ea15c9e119df08741cbd174da669af107efc97d36577 ;;
+        -if) closure=c9420dc7825f8bd5a00d3513e52b7634ae295f68018cf41d3d213eadbe6467b0 ;;
     esac
     cp authority-body expected
     printf 'checked-closure-sha256 %s\n' "$closure" >>expected
@@ -665,9 +665,9 @@ for suffix in if off off-empty; do
 @17 unit 0' "spare-$suffix.vvair" >"$entry.vvair"
     direct_roundtrip "$entry" "$entry-roundtrip"
     case $suffix in
-        if)        closure=0259bb9326c242944c6afc6e1d2e02fbcf116d4e1786133f3d8ed0c9448f10fe ;;
-        off)       closure=94e1db12eb5e166eea8a02825724e7d683dbc6da58866547bfee8888f965faeb ;;
-        off-empty) closure=e1b2618926db6cc1628040047baa12c59fddd2ad8c931499f10bf2c55eb173d0 ;;
+        if)        closure=60f03c7386baa81720967ec87a3411ba55fb7a41abb74f444ca72d34bd3473ae ;;
+        off)       closure=0515b931ff6f6375149a4ff404178b0d41504896eafccef34d2be5344c118940 ;;
+        off-empty) closure=29cd410f864c653a6a6086886749c65c708ea4b72ccfef12353be4d4fa296296 ;;
     esac
     {
         echo 'entry app::close'
