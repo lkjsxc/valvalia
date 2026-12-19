@@ -47,14 +47,9 @@ with calls. These counts do not predict admissions after relaxing one rule.
 Both example instances are `word(bytes: &[u8], at: usize)` in
 [history](../../examples/history/history_store.vva) and
 [journal](../../examples/journal/journal_store.vva). They also need a loop,
-indexed loads, casts, shifts and bitwise OR. A focused next experiment
-within all-u64 bodies could test shift counts and OR on the
-[four rotation functions](../../tests/conformance/pass/native_u32_selection.vva).
-In particular, `reference64` needs a count in 1 through 63 for both the
-count and `64 - count` to be valid shifts. A separate manual check used
-the same single-callee IR driver with `value = 1`. On both engines, counts
-1 and 63 returned 9223372036854775808 and 2. Counts 0 and 64 trapped with
-R0001 at lines 74 and 73 respectively. These probes are outside the proof.
+indexed loads, casts, shifts and bitwise OR. [Shift and OR coverage](#shift-and-or-coverage)
+tests the [four rotation functions](../../tests/conformance/pass/native_u32_selection.vva),
+which are the census's four shift exclusions.
 
 ## Experiment
 
@@ -118,6 +113,47 @@ Lean reads the same rows as check.vva. The first four structural controls are
 copy-to-move, repeated binary operand, empty bound and dead return.
 The move makes the final `drop 0` a second use. The local type and trailing
 row controls edit text outside the Lean rows.
+
+## Shift and OR coverage
+
+[bits.py](bits.py) tests whether check.vva covers u64 `<<`, `>>` and `|`.
+It uses the same compiler and needs no Lean.
+
+```sh
+python3 formal/interval/bits.py
+```
+
+check.vva models only `+`, `-` and `*`. The harness checks 4 corpus
+functions and 15 generated ones. Each has a candidate proof from a
+Python rule: `>>` maps the box endpoints, `<<` widens to all of u64 when a
+bit can be lost, and `|` keeps the larger lower bound. Its upper bound is
+the smaller of the sum and the operand bit-width mask. The harness
+checks the rule exhaustively in 900 small boxes near 0, 2^32, 2^63 and
+u64::MAX. Neither Lean nor the compiler uses these rules.
+
+| Cases | Observed outcome on both engines |
+| --- | --- |
+| 19 functions with a shift or OR | 19 checker refusals, recorded as unsupported with each operator's location |
+| 5 constant-count twins using `*` and `+` | 5 checker acceptances with the same interval and equal values |
+| 48 claims tightened at one endpoint, or derived from unsound rules | 48 checker refusals, each refuted by a value the engines returned |
+| 100 box corners and interior points | Exact Python value, inside the candidate interval |
+| 7 counts of 64 or more and one overflowing addition | Located R0001 traps at the expected line |
+
+The unsound rules are endpoint images for `<<` and `>>`, and
+`[x.lo | y.lo, x.hi | y.hi]` for `|`. Returned values refute them in
+`reference64`, `shl1_cross`, `shr_var` and `or_carry`. A shifted-out bit
+does not trap: `u64::MAX << 1` returns 18446744073709551614.
+`reference64(1, 0)` traps at line 74, where `64 - count` is 64, and
+`reference64(1, 64)` traps at line 73. The residual report keeps every
+shift as a `shift` site, even with a literal count. OR has no trap site.
+
+The harness checks its inventory and fails on any changed checker verdict.
+To exercise this, pass a mutant through `VALVALIA_INTERVAL_CHECKER=PATH`.
+With the sound rules added to check.vva (OR upper bound from the sum only),
+18 unsupported rows flip to acceptance. `or_carry` stays refused because of
+the looser bound, and no control flips. With the unsound rules, 7 controls
+also flip, including all 4 refuted naive claims. Replacing the `<<` oracle
+with endpoint images fails the exhaustive check.
 
 ## Soundness boundary
 
