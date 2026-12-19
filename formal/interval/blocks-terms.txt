@@ -1,0 +1,69 @@
+bound 0 159999999
+bound 1 1
+bound 0 159999999
+bound 1 160000000
+fn "work_block2" 1 7
+local "index" 7 mut
+local "$" 7 let
+local "$" 7 let
+local "$" 7 let
+@5:18 int 1 1
+@5:9 read 2 copy 0
+@5:9 binary 3 "+" 2 1
+@1:1 drop 0
+@1:1 return 3
+endfn
+
+bound 0 18446744073709551614
+bound 1 1
+bound 0 18446744073709551614
+bound 1 18446744073709551615
+fn "work_block2" 1 7
+local "index" 7 mut
+local "$" 7 let
+local "$" 7 let
+local "$" 7 let
+@5:18 int 1 1
+@5:9 read 2 copy 0
+@5:9 binary 3 "+" 2 1
+@1:1 drop 0
+@1:1 return 3
+endfn
+
+bound 0 18446744073709551615
+bound 1 1
+bound 0 18446744073709551615
+bound 1 18446744073709551615
+fn "work_block2" 1 7
+local "index" 7 mut
+local "$" 7 let
+local "$" 7 let
+local "$" 7 let
+@5:18 int 1 1
+@5:9 read 2 copy 0
+@5:9 binary 3 "+" 2 1
+@1:1 drop 0
+@1:1 return 3
+endfn
+
+bound 0 4294967295
+bound 0 4294967295
+bound 0 18446744065119617025
+fn "mul_add_small_block2" 2 7
+local "$" 7 let
+local "$" 7 let
+local "$" 7 let
+@37:27 binary 2 "*" 0 1
+@37:27 return 2
+endfn
+
+bound 0 18446744073709551615
+bound 0 4294967295
+bound 0 18446744073709551615
+fn "mul_add_small_block2" 2 7
+local "$" 7 let
+local "$" 7 let
+local "$" 7 let
+@37:27 binary 2 "*" 0 1
+@37:27 return 2
+endfn

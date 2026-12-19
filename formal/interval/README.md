@@ -192,7 +192,90 @@ rule transcription, Lean's kernel and agreement of the modeled slot
 semantics with checked execution. The corner tests sample that agreement.
 Heap, stack, I/O, ELF and hardware failures are outside the model.
 
-For corpus coverage, first measure checked arithmetic inside basic blocks
-of larger functions. Each block would need justified bounds on every
-incoming edge. The model also needs a theorem that check.vva and
-`acceptRows` decide the same terms. Today that agreement is only sampled.
+The model also needs a theorem that check.vva and `acceptRows` decide the
+same terms. Today that agreement is only sampled. The
+[block census](#basic-blocks-in-larger-functions) measures what real
+functions would need beyond straight-line bodies.
+
+## Basic blocks in larger functions
+
+[blocks.py](blocks.py) reuses the census screen and emitted roots, then
+splits every function at its control rows (`if`, `else`, `end`, `loop`,
+transfers, `return` and `trap`). It uses the same compiler and needs no Lean.
+
+```sh
+VALVALIA_INTERVAL_JOBS=4 python3 formal/interval/blocks.py
+```
+
+Each checked `+`, `-`, `*` or integer negation is sliced backward through
+literals, whole-local copies, assignments and checked arithmetic in its own
+block. Other definitions, locals live at block entry and locals with an
+exclusive loan become leaves. Leaves start with their type's whole range.
+A checked operation's result keeps only its normal-edge range. The harness
+then tries three sources of a tighter leaf, one at a time:
+
+- an edge fact from the comparison on the block's only incoming edge,
+  through `!` and the loop-guard `break`, when the guard copied the leaf in
+  the branch's own block and nothing writes it afterwards;
+- one leaf rule, none of them in check.vva: an unsigned cast from a narrower
+  unsigned type, `& c`, `% c`, `>> c` or a single-literal `let`;
+- for one remaining unsigned leaf, the widest single bound that suffices.
+
+For every function, the site inventory must equal the compiler's
+`residual --entry` rows for checked arithmetic, division and shifts.
+Disposition comes from that report. The result does not depend on the job
+count. `target/interval-blocks/sites.tsv` lists every site in a function
+with two or more blocks.
+
+| Population | Functions | With control flow | Blocks with sites | Sites there | Discharged | Residual |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| U: plain u64 results, per root, as in the census | 89 | 19 | 14 | 39 | 4 | 35 |
+| C: other functions outside `library/`, distinct bodies | 234 | 73 | 82 | 120 | 16 | 104 |
+| L: library functions, first body per name | 452 | 190 | 272 | 384 | 103 | 281 |
+
+U is the census's 87 test and 2 example instances; C contains U's corpus
+functions. Residual sites in C's larger functions:
+
+| Slice types | Trivial | Edge fact | One leaf rule | One other bound | Unresolved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| all u64 | 0 | 5 | 0 | 9 | 17 |
+| other unsigned | 0 | 6 | 1 `&` | 3 | 11 |
+| signed | 1 | 2 | 0 | 0 | 49 |
+
+Only the five all-u64 edge-fact sites fit check.vva's types. They are
+`index += 1` under `while index < N` in [profile](../../tests/fixtures/profile.vva)
+lines 5 and 27 and [process/common](../../tests/fixtures/process/common.vva)
+line 3, and `depth - 1` after `depth == 0` in profile line 10 and
+[abi-recursive](../../tests/conformance/regalloc/abi-recursive.vva) line 9.
+Reading the source of the 12 one-bound C sites found no local justification.
+They need caller preconditions, state behind `&mut`, a callee
+postcondition or a loop invariant.
+Of the 82 C blocks, 13 are proved entirely by block-local intervals, 3 with
+only u64 slices; 8 of the 13 hold a residual site.
+
+The smallest real case needs no new checker rule, only one input bound. In
+`work` at profile line 5, the third block's only incoming edge is the false
+edge of `if !(index < 160000000) break`. Slot 2 has no writer between that
+guard and site 22, `binary 16 "+" 15 14`, whose slice is `int 14 1` and
+`read 15 copy 2`. check.vva accepts the transcribed slice with
+`index` bounded by `0 159999999` or `0 18446744073709551614`, and refuses
+it with the whole u64 range, on both engines. The smallest leaf rule
+covers [float_text](../../library/float_text.vva) line 37:
+`limbs[index] as u64 * factor as u64` multiplies two casts from u32, and
+check.vva accepts that product with both inputs bounded by `0 4294967295`.
+[blocks-terms.txt](blocks-terms.txt) holds these five terms:
+
+```sh
+target/valvalia run formal/interval/check.vva --no-store --grant input --grant output <formal/interval/blocks-terms.txt
+```
+
+Expect `1 1 0 1 0`, one per line, with `--engine interpreter` and
+`--engine native`.
+
+The compiler's residual report leaves all five u64 edge-fact sites
+residual. Its operand guards use `ir::U64`, which is type index 4,
+source `usize` ([ir.vva](../../src/ir.vva) line 1183). Twins of
+`x + 1` under `x < 160000000`, `depth - 1` after `depth == 0` and
+`i += 1` under `while i < n` or `if i >= n { break; }` are discharged for
+`usize` and residual for `u64`. check.vva models only type index 7, so
+the two tools cover disjoint 64-bit unsigned types.
