@@ -1,5 +1,5 @@
-// expect: reject E_UNSUPPORTED
-// witness: {"rustAccept":true}
+// expect: value 42
+// witness: {}
 trait Shadow: Sized {
     fn rotate_left(self, count: u32) -> Self;
 }

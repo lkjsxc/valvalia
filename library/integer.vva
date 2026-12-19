@@ -482,15 +482,29 @@ impl ByteAscii for u8 {
     }
 }
 
-/// Saturating addition is ordinary source over checked integer addition.
+/// Saturating arithmetic is ordinary source over checked integer operations.
 pub trait SaturatingArithmetic: Sized {
     fn saturating_add(self, other: Self) -> Self;
+    fn saturating_sub(self, other: Self) -> Self;
+    fn saturating_mul(self, other: Self) -> Self;
 }
 impl SaturatingArithmetic for u8 {
     fn saturating_add(self, other: u8) -> u8 {
         match self.checked_add(other) {
             Some(value) => value,
             None => 255u8,
+        }
+    }
+    fn saturating_sub(self, other: u8) -> u8 {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => 0,
+        }
+    }
+    fn saturating_mul(self, other: u8) -> u8 {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => __valvalia_u8_max,
         }
     }
 }
@@ -501,12 +515,36 @@ impl SaturatingArithmetic for u16 {
             None => 65535u16,
         }
     }
+    fn saturating_sub(self, other: u16) -> u16 {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => 0,
+        }
+    }
+    fn saturating_mul(self, other: u16) -> u16 {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => __valvalia_u16_max,
+        }
+    }
 }
 impl SaturatingArithmetic for u32 {
     fn saturating_add(self, other: u32) -> u32 {
         match self.checked_add(other) {
             Some(value) => value,
             None => 4294967295u32,
+        }
+    }
+    fn saturating_sub(self, other: u32) -> u32 {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => 0,
+        }
+    }
+    fn saturating_mul(self, other: u32) -> u32 {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => __valvalia_u32_max,
         }
     }
 }
@@ -517,12 +555,36 @@ impl SaturatingArithmetic for u64 {
             None => 18446744073709551615u64,
         }
     }
+    fn saturating_sub(self, other: u64) -> u64 {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => 0,
+        }
+    }
+    fn saturating_mul(self, other: u64) -> u64 {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => __valvalia_u64_max,
+        }
+    }
 }
 impl SaturatingArithmetic for usize {
     fn saturating_add(self, other: usize) -> usize {
         match self.checked_add(other) {
             Some(value) => value,
             None => 18446744073709551615usize,
+        }
+    }
+    fn saturating_sub(self, other: usize) -> usize {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => 0,
+        }
+    }
+    fn saturating_mul(self, other: usize) -> usize {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => __valvalia_usize_max,
         }
     }
 }
@@ -533,12 +595,36 @@ impl SaturatingArithmetic for i8 {
             None => if other < 0i8 { -128i8 } else { 127i8 },
         }
     }
+    fn saturating_sub(self, other: i8) -> i8 {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => if other > 0 { __valvalia_i8_min } else { __valvalia_i8_max },
+        }
+    }
+    fn saturating_mul(self, other: i8) -> i8 {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => if (self < 0) != (other < 0) { __valvalia_i8_min } else { __valvalia_i8_max },
+        }
+    }
 }
 impl SaturatingArithmetic for i16 {
     fn saturating_add(self, other: i16) -> i16 {
         match self.checked_add(other) {
             Some(value) => value,
             None => if other < 0i16 { -32768i16 } else { 32767i16 },
+        }
+    }
+    fn saturating_sub(self, other: i16) -> i16 {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => if other > 0 { __valvalia_i16_min } else { __valvalia_i16_max },
+        }
+    }
+    fn saturating_mul(self, other: i16) -> i16 {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => if (self < 0) != (other < 0) { __valvalia_i16_min } else { __valvalia_i16_max },
         }
     }
 }
@@ -549,12 +635,36 @@ impl SaturatingArithmetic for i32 {
             None => if other < 0i32 { -2147483648i32 } else { 2147483647i32 },
         }
     }
+    fn saturating_sub(self, other: i32) -> i32 {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => if other > 0 { __valvalia_i32_min } else { __valvalia_i32_max },
+        }
+    }
+    fn saturating_mul(self, other: i32) -> i32 {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => if (self < 0) != (other < 0) { __valvalia_i32_min } else { __valvalia_i32_max },
+        }
+    }
 }
 impl SaturatingArithmetic for i64 {
     fn saturating_add(self, other: i64) -> i64 {
         match self.checked_add(other) {
             Some(value) => value,
             None => if other < 0i64 { -9223372036854775808i64 } else { 9223372036854775807i64 },
+        }
+    }
+    fn saturating_sub(self, other: i64) -> i64 {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => if other > 0 { __valvalia_i64_min } else { __valvalia_i64_max },
+        }
+    }
+    fn saturating_mul(self, other: i64) -> i64 {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => if (self < 0) != (other < 0) { __valvalia_i64_min } else { __valvalia_i64_max },
         }
     }
 }
@@ -565,11 +675,35 @@ impl SaturatingArithmetic for isize {
             None => if other < 0isize { -9223372036854775808isize } else { 9223372036854775807isize },
         }
     }
+    fn saturating_sub(self, other: isize) -> isize {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => if other > 0 { __valvalia_isize_min } else { __valvalia_isize_max },
+        }
+    }
+    fn saturating_mul(self, other: isize) -> isize {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => if (self < 0) != (other < 0) { __valvalia_isize_min } else { __valvalia_isize_max },
+        }
+    }
 }
 
 impl SaturatingArithmetic for u128 {
     fn saturating_add(self, other: u128) -> u128 {
         match self.checked_add(other) { Some(value) => value, None => 340282366920938463463374607431768211455u128 }
+    }
+    fn saturating_sub(self, other: u128) -> u128 {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => 0,
+        }
+    }
+    fn saturating_mul(self, other: u128) -> u128 {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => __valvalia_u128_max,
+        }
     }
 }
 impl SaturatingArithmetic for i128 {
@@ -577,6 +711,18 @@ impl SaturatingArithmetic for i128 {
         match self.checked_add(other) {
             Some(value) => value,
             None => if other < 0i128 { -170141183460469231731687303715884105728i128 } else { 170141183460469231731687303715884105727i128 },
+        }
+    }
+    fn saturating_sub(self, other: i128) -> i128 {
+        match self.checked_sub(other) {
+            Some(value) => value,
+            None => if other > 0 { __valvalia_i128_min } else { __valvalia_i128_max },
+        }
+    }
+    fn saturating_mul(self, other: i128) -> i128 {
+        match self.checked_mul(other) {
+            Some(value) => value,
+            None => if (self < 0) != (other < 0) { __valvalia_i128_min } else { __valvalia_i128_max },
         }
     }
 }
@@ -884,5 +1030,748 @@ impl EuclidArithmetic for i128 {
     }
     fn checked_rem_euclid(self, rhs: i128) -> Option<i128> {
         if rhs == 0 || (self == -170141183460469231731687303715884105728i128 && rhs == -1) { None } else { Some(<i128 as EuclidArithmetic>::rem_euclid(self, rhs)) }
+    }
+}
+// Source providers operate on zero-extended bit patterns, including for signed
+// receivers. The width is the primitive storage width, not the widened width.
+pub trait IntegerBits: Copy {
+    fn count_ones(self) -> u32;
+    fn count_zeros(self) -> u32;
+    fn leading_zeros(self) -> u32;
+    fn trailing_zeros(self) -> u32;
+    fn leading_ones(self) -> u32;
+    fn trailing_ones(self) -> u32;
+    fn reverse_bits(self) -> Self;
+    fn swap_bytes(self) -> Self;
+    fn rotate_left(self, count: u32) -> Self;
+    fn rotate_right(self, count: u32) -> Self;
+}
+
+fn bit_count_ones(mut value: u128) -> u32 {
+    let mut count = 0u32;
+    while value != 0 {
+        value = value & (value - 1);
+        count += 1;
+    }
+    count
+}
+
+fn bit_leading_zeros(mut value: u128, mut width: u32) -> u32 {
+    if value == 0 { return width; }
+    let mut count = 0u32;
+    while width > 1 {
+        width /= 2;
+        let upper = value >> width;
+        if upper == 0 { count += width; } else { value = upper; }
+    }
+    count
+}
+
+fn bit_trailing_zeros(value: u128, width: u32) -> u32 {
+    if value == 0 { return width; }
+    let lowest = value & (!value + 1);
+    width - 1 - bit_leading_zeros(lowest, width)
+}
+
+fn bit_reverse(mut value: u128, width: u32) -> u128 {
+    let mut result = 0u128;
+    for _ in 0u32..width {
+        result = (result << 1u32) | (value & 1);
+        value >>= 1u32;
+    }
+    result
+}
+
+fn bit_swap_bytes(mut value: u128, width: u32) -> u128 {
+    let mut result = 0u128;
+    for _ in 0u32..width / 8 {
+        result = (result << 8u32) | (value & 255);
+        value >>= 8u32;
+    }
+    result
+}
+
+fn bit_rotate_left(value: u128, width: u32, count: u32) -> u128 {
+    let count = count % width;
+    if count == 0 { return value; }
+    (value << count) | (value >> (width - count))
+}
+
+fn bit_rotate_right(value: u128, width: u32, count: u32) -> u128 {
+    let count = count % width;
+    if count == 0 { return value; }
+    (value >> count) | (value << (width - count))
+}
+
+impl IntegerBits for u8 {
+    fn count_ones(self) -> u32 { bit_count_ones(self as u128) }
+    fn count_zeros(self) -> u32 { 8u32 - bit_count_ones(self as u128) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u128, 8u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u128, 8u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self) as u128, 8u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self) as u128, 8u32) }
+    fn reverse_bits(self) -> u8 { bit_reverse(self as u128, 8u32) as u8 }
+    fn swap_bytes(self) -> u8 { bit_swap_bytes(self as u128, 8u32) as u8 }
+    fn rotate_left(self, count: u32) -> u8 { bit_rotate_left(self as u128, 8u32, count) as u8 }
+    fn rotate_right(self, count: u32) -> u8 { bit_rotate_right(self as u128, 8u32, count) as u8 }
+}
+
+impl IntegerBits for u16 {
+    fn count_ones(self) -> u32 { bit_count_ones(self as u128) }
+    fn count_zeros(self) -> u32 { 16u32 - bit_count_ones(self as u128) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u128, 16u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u128, 16u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self) as u128, 16u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self) as u128, 16u32) }
+    fn reverse_bits(self) -> u16 { bit_reverse(self as u128, 16u32) as u16 }
+    fn swap_bytes(self) -> u16 { bit_swap_bytes(self as u128, 16u32) as u16 }
+    fn rotate_left(self, count: u32) -> u16 { bit_rotate_left(self as u128, 16u32, count) as u16 }
+    fn rotate_right(self, count: u32) -> u16 { bit_rotate_right(self as u128, 16u32, count) as u16 }
+}
+
+impl IntegerBits for u32 {
+    fn count_ones(self) -> u32 { bit_count_ones(self as u128) }
+    fn count_zeros(self) -> u32 { 32u32 - bit_count_ones(self as u128) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u128, 32u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u128, 32u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self) as u128, 32u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self) as u128, 32u32) }
+    fn reverse_bits(self) -> u32 { bit_reverse(self as u128, 32u32) as u32 }
+    fn swap_bytes(self) -> u32 { bit_swap_bytes(self as u128, 32u32) as u32 }
+    fn rotate_left(self, count: u32) -> u32 { bit_rotate_left(self as u128, 32u32, count) as u32 }
+    fn rotate_right(self, count: u32) -> u32 { bit_rotate_right(self as u128, 32u32, count) as u32 }
+}
+
+impl IntegerBits for u64 {
+    fn count_ones(self) -> u32 { bit_count_ones(self as u128) }
+    fn count_zeros(self) -> u32 { 64u32 - bit_count_ones(self as u128) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u128, 64u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u128, 64u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self) as u128, 64u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self) as u128, 64u32) }
+    fn reverse_bits(self) -> u64 { bit_reverse(self as u128, 64u32) as u64 }
+    fn swap_bytes(self) -> u64 { bit_swap_bytes(self as u128, 64u32) as u64 }
+    fn rotate_left(self, count: u32) -> u64 { bit_rotate_left(self as u128, 64u32, count) as u64 }
+    fn rotate_right(self, count: u32) -> u64 { bit_rotate_right(self as u128, 64u32, count) as u64 }
+}
+
+impl IntegerBits for u128 {
+    fn count_ones(self) -> u32 { bit_count_ones(self) }
+    fn count_zeros(self) -> u32 { 128u32 - bit_count_ones(self) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self, 128u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self, 128u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self), 128u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self), 128u32) }
+    fn reverse_bits(self) -> u128 { bit_reverse(self, 128u32) }
+    fn swap_bytes(self) -> u128 { bit_swap_bytes(self, 128u32) }
+    fn rotate_left(self, count: u32) -> u128 { bit_rotate_left(self, 128u32, count) }
+    fn rotate_right(self, count: u32) -> u128 { bit_rotate_right(self, 128u32, count) }
+}
+
+impl IntegerBits for usize {
+    fn count_ones(self) -> u32 { bit_count_ones(self as u128) }
+    fn count_zeros(self) -> u32 { 64u32 - bit_count_ones(self as u128) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u128, 64u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u128, 64u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self) as u128, 64u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self) as u128, 64u32) }
+    fn reverse_bits(self) -> usize { bit_reverse(self as u128, 64u32) as usize }
+    fn swap_bytes(self) -> usize { bit_swap_bytes(self as u128, 64u32) as usize }
+    fn rotate_left(self, count: u32) -> usize { bit_rotate_left(self as u128, 64u32, count) as usize }
+    fn rotate_right(self, count: u32) -> usize { bit_rotate_right(self as u128, 64u32, count) as usize }
+}
+
+impl IntegerBits for i8 {
+    fn count_ones(self) -> u32 { bit_count_ones(self as u8 as u128) }
+    fn count_zeros(self) -> u32 { 8u32 - bit_count_ones(self as u8 as u128) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u8 as u128, 8u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u8 as u128, 8u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self) as u8 as u128, 8u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self) as u8 as u128, 8u32) }
+    fn reverse_bits(self) -> i8 { bit_reverse(self as u8 as u128, 8u32) as i8 }
+    fn swap_bytes(self) -> i8 { bit_swap_bytes(self as u8 as u128, 8u32) as i8 }
+    fn rotate_left(self, count: u32) -> i8 { bit_rotate_left(self as u8 as u128, 8u32, count) as i8 }
+    fn rotate_right(self, count: u32) -> i8 { bit_rotate_right(self as u8 as u128, 8u32, count) as i8 }
+}
+
+impl IntegerBits for i16 {
+    fn count_ones(self) -> u32 { bit_count_ones(self as u16 as u128) }
+    fn count_zeros(self) -> u32 { 16u32 - bit_count_ones(self as u16 as u128) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u16 as u128, 16u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u16 as u128, 16u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self) as u16 as u128, 16u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self) as u16 as u128, 16u32) }
+    fn reverse_bits(self) -> i16 { bit_reverse(self as u16 as u128, 16u32) as i16 }
+    fn swap_bytes(self) -> i16 { bit_swap_bytes(self as u16 as u128, 16u32) as i16 }
+    fn rotate_left(self, count: u32) -> i16 { bit_rotate_left(self as u16 as u128, 16u32, count) as i16 }
+    fn rotate_right(self, count: u32) -> i16 { bit_rotate_right(self as u16 as u128, 16u32, count) as i16 }
+}
+
+impl IntegerBits for i32 {
+    fn count_ones(self) -> u32 { bit_count_ones(self as u32 as u128) }
+    fn count_zeros(self) -> u32 { 32u32 - bit_count_ones(self as u32 as u128) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u32 as u128, 32u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u32 as u128, 32u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self) as u32 as u128, 32u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self) as u32 as u128, 32u32) }
+    fn reverse_bits(self) -> i32 { bit_reverse(self as u32 as u128, 32u32) as i32 }
+    fn swap_bytes(self) -> i32 { bit_swap_bytes(self as u32 as u128, 32u32) as i32 }
+    fn rotate_left(self, count: u32) -> i32 { bit_rotate_left(self as u32 as u128, 32u32, count) as i32 }
+    fn rotate_right(self, count: u32) -> i32 { bit_rotate_right(self as u32 as u128, 32u32, count) as i32 }
+}
+
+impl IntegerBits for i64 {
+    fn count_ones(self) -> u32 { bit_count_ones(self as u64 as u128) }
+    fn count_zeros(self) -> u32 { 64u32 - bit_count_ones(self as u64 as u128) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u64 as u128, 64u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u64 as u128, 64u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self) as u64 as u128, 64u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self) as u64 as u128, 64u32) }
+    fn reverse_bits(self) -> i64 { bit_reverse(self as u64 as u128, 64u32) as i64 }
+    fn swap_bytes(self) -> i64 { bit_swap_bytes(self as u64 as u128, 64u32) as i64 }
+    fn rotate_left(self, count: u32) -> i64 { bit_rotate_left(self as u64 as u128, 64u32, count) as i64 }
+    fn rotate_right(self, count: u32) -> i64 { bit_rotate_right(self as u64 as u128, 64u32, count) as i64 }
+}
+
+impl IntegerBits for i128 {
+    fn count_ones(self) -> u32 { bit_count_ones(self as u128 as u128) }
+    fn count_zeros(self) -> u32 { 128u32 - bit_count_ones(self as u128 as u128) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u128 as u128, 128u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u128 as u128, 128u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self) as u128 as u128, 128u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self) as u128 as u128, 128u32) }
+    fn reverse_bits(self) -> i128 { bit_reverse(self as u128 as u128, 128u32) as i128 }
+    fn swap_bytes(self) -> i128 { bit_swap_bytes(self as u128 as u128, 128u32) as i128 }
+    fn rotate_left(self, count: u32) -> i128 { bit_rotate_left(self as u128 as u128, 128u32, count) as i128 }
+    fn rotate_right(self, count: u32) -> i128 { bit_rotate_right(self as u128 as u128, 128u32, count) as i128 }
+}
+
+impl IntegerBits for isize {
+    fn count_ones(self) -> u32 { bit_count_ones(self as usize as u128) }
+    fn count_zeros(self) -> u32 { 64u32 - bit_count_ones(self as usize as u128) }
+    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as usize as u128, 64u32) }
+    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as usize as u128, 64u32) }
+    fn leading_ones(self) -> u32 { bit_leading_zeros((!self) as usize as u128, 64u32) }
+    fn trailing_ones(self) -> u32 { bit_trailing_zeros((!self) as usize as u128, 64u32) }
+    fn reverse_bits(self) -> isize { bit_reverse(self as usize as u128, 64u32) as isize }
+    fn swap_bytes(self) -> isize { bit_swap_bytes(self as usize as u128, 64u32) as isize }
+    fn rotate_left(self, count: u32) -> isize { bit_rotate_left(self as usize as u128, 64u32, count) as isize }
+    fn rotate_right(self, count: u32) -> isize { bit_rotate_right(self as usize as u128, 64u32, count) as isize }
+}
+
+pub const __valvalia_u8_bits: u32 = 8u32;
+pub const __valvalia_u16_bits: u32 = 16u32;
+pub const __valvalia_u32_bits: u32 = 32u32;
+pub const __valvalia_u64_bits: u32 = 64u32;
+pub const __valvalia_u128_bits: u32 = 128u32;
+pub const __valvalia_usize_bits: u32 = 64u32;
+pub const __valvalia_i8_bits: u32 = 8u32;
+pub const __valvalia_i16_bits: u32 = 16u32;
+pub const __valvalia_i32_bits: u32 = 32u32;
+pub const __valvalia_i64_bits: u32 = 64u32;
+pub const __valvalia_i128_bits: u32 = 128u32;
+pub const __valvalia_isize_bits: u32 = 64u32;
+// Shared positive-magnitude algorithms; the caller validates the method domain.
+fn integer_log(mut value: u128, radix: u128) -> u32 {
+    let mut exponent = 0u32;
+    while value >= radix {
+        value /= radix;
+        exponent += 1u32;
+    }
+    exponent
+}
+
+fn integer_sqrt(value: u128) -> u128 {
+    let mut low = 0u128;
+    let mut high = 18446744073709551616u128;
+    // high is exclusive: its square would exceed u128::MAX.
+    while high - low > 1u128 {
+        let middle = low + (high - low) / 2u128;
+        if middle <= value / middle { low = middle; } else { high = middle; }
+    }
+    low
+}
+
+/// Ordinary integer methods without new checked-IR operations.
+pub trait IntegerArithmetic: Sized {
+    fn overflowing_add(self, other: Self) -> (Self, bool);
+    fn overflowing_sub(self, other: Self) -> (Self, bool);
+    fn checked_shl(self, count: u32) -> Option<Self>;
+    fn checked_shr(self, count: u32) -> Option<Self>;
+    fn ilog2(self) -> u32;
+    fn ilog10(self) -> u32;
+}
+
+impl IntegerArithmetic for u8 {
+    fn overflowing_add(self, other: u8) -> (u8, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: u8) -> (u8, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<u8> {
+        if count >= 8u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<u8> {
+        if count >= 8u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+impl IntegerArithmetic for u16 {
+    fn overflowing_add(self, other: u16) -> (u16, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: u16) -> (u16, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<u16> {
+        if count >= 16u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<u16> {
+        if count >= 16u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+impl IntegerArithmetic for u32 {
+    fn overflowing_add(self, other: u32) -> (u32, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: u32) -> (u32, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<u32> {
+        if count >= 32u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<u32> {
+        if count >= 32u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+impl IntegerArithmetic for u64 {
+    fn overflowing_add(self, other: u64) -> (u64, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: u64) -> (u64, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<u64> {
+        if count >= 64u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<u64> {
+        if count >= 64u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+impl IntegerArithmetic for u128 {
+    fn overflowing_add(self, other: u128) -> (u128, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: u128) -> (u128, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<u128> {
+        if count >= 128u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<u128> {
+        if count >= 128u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+impl IntegerArithmetic for usize {
+    fn overflowing_add(self, other: usize) -> (usize, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: usize) -> (usize, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<usize> {
+        if count >= 64u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<usize> {
+        if count >= 64u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+impl IntegerArithmetic for i8 {
+    fn overflowing_add(self, other: i8) -> (i8, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: i8) -> (i8, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<i8> {
+        if count >= 8u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<i8> {
+        if count >= 8u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+impl IntegerArithmetic for i16 {
+    fn overflowing_add(self, other: i16) -> (i16, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: i16) -> (i16, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<i16> {
+        if count >= 16u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<i16> {
+        if count >= 16u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+impl IntegerArithmetic for i32 {
+    fn overflowing_add(self, other: i32) -> (i32, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: i32) -> (i32, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<i32> {
+        if count >= 32u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<i32> {
+        if count >= 32u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+impl IntegerArithmetic for i64 {
+    fn overflowing_add(self, other: i64) -> (i64, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: i64) -> (i64, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<i64> {
+        if count >= 64u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<i64> {
+        if count >= 64u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+impl IntegerArithmetic for i128 {
+    fn overflowing_add(self, other: i128) -> (i128, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: i128) -> (i128, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<i128> {
+        if count >= 128u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<i128> {
+        if count >= 128u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+impl IntegerArithmetic for isize {
+    fn overflowing_add(self, other: isize) -> (isize, bool) {
+        let overflow = self.checked_add(other).is_none();
+        (self.wrapping_add(other), overflow)
+    }
+    fn overflowing_sub(self, other: isize) -> (isize, bool) {
+        let overflow = self.checked_sub(other).is_none();
+        (self.wrapping_sub(other), overflow)
+    }
+    fn checked_shl(self, count: u32) -> Option<isize> {
+        if count >= 64u32 { None } else { Some(self << count) }
+    }
+    fn checked_shr(self, count: u32) -> Option<isize> {
+        if count >= 64u32 { None } else { Some(self >> count) }
+    }
+    fn ilog2(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 2u128)
+    }
+    fn ilog10(self) -> u32 {
+        assert!(self > 0);
+        integer_log(self as u128, 10u128)
+    }
+}
+
+/// Ordinary integer methods without new checked-IR operations.
+pub trait SignedIntegerArithmetic: Sized {
+    fn abs(self) -> Self;
+}
+
+impl SignedIntegerArithmetic for i8 {
+    fn abs(self) -> i8 {
+        if self < 0 {
+            if cfg!(debug_assertions) { assert!(self != __valvalia_i8_min); }
+            (0i8).wrapping_sub(self)
+        } else { self }
+    }
+}
+
+impl SignedIntegerArithmetic for i16 {
+    fn abs(self) -> i16 {
+        if self < 0 {
+            if cfg!(debug_assertions) { assert!(self != __valvalia_i16_min); }
+            (0i16).wrapping_sub(self)
+        } else { self }
+    }
+}
+
+impl SignedIntegerArithmetic for i32 {
+    fn abs(self) -> i32 {
+        if self < 0 {
+            if cfg!(debug_assertions) { assert!(self != __valvalia_i32_min); }
+            (0i32).wrapping_sub(self)
+        } else { self }
+    }
+}
+
+impl SignedIntegerArithmetic for i64 {
+    fn abs(self) -> i64 {
+        if self < 0 {
+            if cfg!(debug_assertions) { assert!(self != __valvalia_i64_min); }
+            (0i64).wrapping_sub(self)
+        } else { self }
+    }
+}
+
+impl SignedIntegerArithmetic for i128 {
+    fn abs(self) -> i128 {
+        if self < 0 {
+            if cfg!(debug_assertions) { assert!(self != __valvalia_i128_min); }
+            (0i128).wrapping_sub(self)
+        } else { self }
+    }
+}
+
+impl SignedIntegerArithmetic for isize {
+    fn abs(self) -> isize {
+        if self < 0 {
+            if cfg!(debug_assertions) { assert!(self != __valvalia_isize_min); }
+            (0isize).wrapping_sub(self)
+        } else { self }
+    }
+}
+
+/// Ordinary integer methods without new checked-IR operations.
+pub trait UnsignedIntegerArithmetic: Sized {
+    fn isqrt(self) -> Self;
+    fn is_power_of_two(self) -> bool;
+    fn next_power_of_two(self) -> Self;
+}
+
+impl UnsignedIntegerArithmetic for u8 {
+    fn isqrt(self) -> u8 {
+        integer_sqrt(self as u128) as u8
+    }
+    fn is_power_of_two(self) -> bool {
+        self != 0 && (self & (self - 1)) == 0
+    }
+    fn next_power_of_two(self) -> u8 {
+        if self > (__valvalia_u8_max >> 1u32) + 1 {
+            if cfg!(debug_assertions) { assert!(false); }
+            return 0;
+        }
+        let mut power = 1u8;
+        while power < self { power <<= 1u32; }
+        power
+    }
+}
+
+impl UnsignedIntegerArithmetic for u16 {
+    fn isqrt(self) -> u16 {
+        integer_sqrt(self as u128) as u16
+    }
+    fn is_power_of_two(self) -> bool {
+        self != 0 && (self & (self - 1)) == 0
+    }
+    fn next_power_of_two(self) -> u16 {
+        if self > (__valvalia_u16_max >> 1u32) + 1 {
+            if cfg!(debug_assertions) { assert!(false); }
+            return 0;
+        }
+        let mut power = 1u16;
+        while power < self { power <<= 1u32; }
+        power
+    }
+}
+
+impl UnsignedIntegerArithmetic for u32 {
+    fn isqrt(self) -> u32 {
+        integer_sqrt(self as u128) as u32
+    }
+    fn is_power_of_two(self) -> bool {
+        self != 0 && (self & (self - 1)) == 0
+    }
+    fn next_power_of_two(self) -> u32 {
+        if self > (__valvalia_u32_max >> 1u32) + 1 {
+            if cfg!(debug_assertions) { assert!(false); }
+            return 0;
+        }
+        let mut power = 1u32;
+        while power < self { power <<= 1u32; }
+        power
+    }
+}
+
+impl UnsignedIntegerArithmetic for u64 {
+    fn isqrt(self) -> u64 {
+        integer_sqrt(self as u128) as u64
+    }
+    fn is_power_of_two(self) -> bool {
+        self != 0 && (self & (self - 1)) == 0
+    }
+    fn next_power_of_two(self) -> u64 {
+        if self > (__valvalia_u64_max >> 1u32) + 1 {
+            if cfg!(debug_assertions) { assert!(false); }
+            return 0;
+        }
+        let mut power = 1u64;
+        while power < self { power <<= 1u32; }
+        power
+    }
+}
+
+impl UnsignedIntegerArithmetic for u128 {
+    fn isqrt(self) -> u128 {
+        integer_sqrt(self as u128) as u128
+    }
+    fn is_power_of_two(self) -> bool {
+        self != 0 && (self & (self - 1)) == 0
+    }
+    fn next_power_of_two(self) -> u128 {
+        if self > (__valvalia_u128_max >> 1u32) + 1 {
+            if cfg!(debug_assertions) { assert!(false); }
+            return 0;
+        }
+        let mut power = 1u128;
+        while power < self { power <<= 1u32; }
+        power
+    }
+}
+
+impl UnsignedIntegerArithmetic for usize {
+    fn isqrt(self) -> usize {
+        integer_sqrt(self as u128) as usize
+    }
+    fn is_power_of_two(self) -> bool {
+        self != 0 && (self & (self - 1)) == 0
+    }
+    fn next_power_of_two(self) -> usize {
+        if self > (__valvalia_usize_max >> 1u32) + 1 {
+            if cfg!(debug_assertions) { assert!(false); }
+            return 0;
+        }
+        let mut power = 1usize;
+        while power < self { power <<= 1u32; }
+        power
     }
 }

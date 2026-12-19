@@ -105,7 +105,12 @@ pub(super) fn method(primitive: &str, name: &str) -> Option<Receiver> {
 pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'static str)> {
     if integer(primitive) && matches!(name, "checked_add" | "checked_sub" | "checked_mul" | "checked_div" | "checked_rem")
     { return Some(("integer", "CheckedArithmetic")); }
-    if integer(primitive) && name == "saturating_add" { return Some(("integer", "SaturatingArithmetic")); }
+    if integer(primitive) && matches!(name,
+        "count_ones" | "count_zeros" | "leading_zeros" | "trailing_zeros" | "leading_ones" | "trailing_ones"
+        | "reverse_bits" | "swap_bytes" | "rotate_left" | "rotate_right")
+    { return Some(("integer", "IntegerBits")); }
+    if integer(primitive) && matches!(name, "saturating_add" | "saturating_sub" | "saturating_mul")
+    { return Some(("integer", "SaturatingArithmetic")); }
     if integer(primitive) && matches!(name, "div_euclid" | "rem_euclid" | "checked_div_euclid" | "checked_rem_euclid")
     { return Some(("integer", "EuclidArithmetic")); }
     if integer(primitive) && matches!(name, "to_le_bytes" | "to_be_bytes" | "to_ne_bytes"
@@ -118,6 +123,13 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
             _ => "IntegerBytes8",
         }));
     }
+    if integer(primitive) && matches!(name, "overflowing_add" | "overflowing_sub"
+        | "checked_shl" | "checked_shr" | "ilog2" | "ilog10")
+    { return Some(("integer", "IntegerArithmetic")); }
+    if integer(primitive) && primitive.starts_with("i") && name == "abs"
+    { return Some(("integer", "SignedIntegerArithmetic")); }
+    if integer(primitive) && primitive.starts_with("u") && matches!(name, "isqrt" | "is_power_of_two" | "next_power_of_two")
+    { return Some(("integer", "UnsignedIntegerArithmetic")); }
     if primitive == "u8" && member(primitive, name) == Some(Receiver::Shared) { return Some(("integer", "ByteAscii")); }
     if (primitive == "f32" || primitive == "f64") && matches!(name,
         "from_be_bytes" | "from_le_bytes" | "from_ne_bytes" | "total_cmp"

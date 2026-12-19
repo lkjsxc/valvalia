@@ -75,6 +75,13 @@
   agrees on all 11 cases (tools/rust-value-parity.sh).
   [Cases](../tests/conformance/library_slice2/) · `split_at_mut`,
   `chunks_exact_mut` and `mem::swap` await checked range separation and slot exchange.
+- Primitive integers gain the bit family (`count_ones`, `leading_zeros`,
+  `rotate_left`, `reverse_bits`, `BITS`, ...) and the arithmetic family (`abs`,
+  `saturating_sub`/`_mul`, `overflowing_add`/`_sub`, `checked_shl`/`_shr`,
+  `ilog2`/`ilog10`, `isqrt`, `next_power_of_two`) on every width as checked source
+  providers; Rust 1.97 agrees with debug assertions on and off.
+  [Bits](../tests/conformance/pass/integer_bits.vva) ·
+  [arithmetic](../tests/conformance/pass/integer_extended_signed.vva).
 
 ## Next
 

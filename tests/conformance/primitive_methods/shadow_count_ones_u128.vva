@@ -1,0 +1,7 @@
+// expect: value 42
+// witness: {}
+trait Shadow { fn count_ones(self) -> u32; }
+impl Shadow for u128 { fn count_ones(self) -> u32 { 1u32 } }
+pub fn probe() -> i64 {
+    u128::MAX.count_ones() as i64 - 86
+}
