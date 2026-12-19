@@ -327,8 +327,14 @@ value with normal cleanup. Unreachable statements, tails and definitions still c
 
 if let/while let lower to match/loop. let else requires a diverging failure branch
 and retains borrowed initializer temporaries through the binding scope. Option/Result
-? lowers to early return; Result errors keep their type or convert &str through
-the canonical String constructor. General From evidence is unsupported.
+? lowers to early return; Result errors keep their type, convert &str through
+the canonical String constructor, or convert through `From<source error>` for the
+function's error type. The conversion applies only when both error types are known
+with different heads (two nominal types or scalars) and the From implementation is
+proved at the `?`; otherwise the types must be equal. An associated error type such
+as `<u8 as FromStr>::Err` is normalized first; an error type still unknown when
+inference settles is taken as equal. Generic applications of one
+nominal type (`W<A>` into `W<B>`) are still unified, not converted.
 Loop break values unify across exits. continue advances a for iterator; an inclusive
 maximum endpoint does not overflow. Struct update evaluates explicit fields in
 written order, then its base once, transferring only the remaining fields.

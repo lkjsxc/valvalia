@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+// Without From<Low> for High the question mark must not convert the error.
+enum Low { Bad }
+enum High { Bad }
+fn low() -> Result<i64, Low> { Err(Low::Bad) }
+pub fn probe() -> Result<i64, High> { let value = low()?; Ok(value) }
