@@ -36,9 +36,7 @@ fn main() -> i64 {
     hold(&marker, 40i64)() + maker.keep(&marker, 2i64)()
 }
 SOURCE
-# Rollback must reuse a build from several indexed generations back (~93 MB each);
-# the default 256 MiB bound evicts it oldest-first.
-common=(main.vva --source-dir "$fixture/source" --library-dir "$PWD/library" --store "$fixture/store" --store-key "$fixture/key" --store-bytes 1073741824)
+common=(main.vva --source-dir "$fixture/source" --library-dir "$PWD/library" --store "$fixture/store" --store-key "$fixture/key")
 publish() {
     "$compiler" build "${common[@]}" --index --stats -o "$fixture/program" > "$fixture/$1.log" 2>&1
     snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" { print $2 }' "$fixture/$1.log")
