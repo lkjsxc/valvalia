@@ -494,7 +494,9 @@ admission and execution, and retain refusal controls for diagnostic changes.
  one direct edge without expanding neighbor bodies. Count changed first proposals
  and first checker passes; a successful query reply alone is not agent progress.
 - Default to 256 MiB of published compiler-owned bytes per Directory. Evict oldest producer
- generations. Each worker gets one quarter of the base budget (512 MiB with four workers and
+ generations. Within the running compiler's own generation, entries the current command has
+ not read or written go first, as one unit; its touched entries are never evicted, and a
+ write refuses only when nothing outside them is left. Each worker gets one quarter of the base budget (512 MiB with four workers and
  768 MiB with eight, including the base).
 - Keep valid reads lock-free. Use nonblocking writer locks for cap enforcement and commit
  accounting at invocation end. Release miss cleanup locks before execution and reopen only on

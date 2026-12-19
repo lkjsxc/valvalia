@@ -29,13 +29,19 @@ fn main(mut world: World) {
         cache.put("capacity", &key, &payload);
         assert!(cache.retained_bytes <= capacity);
     }
-    let last = sha256::hex_digest(format!("capacity entry {}", offset + count - 1usize).as_bytes());
-    let expected = vec![(offset + count - 1usize) as u8; length];
-    assert!(cache.get("capacity", &last).unwrap() == expected);
+    // This command's own entries are never eviction victims: its first write
+    // survives, and past the cap its later writes are skipped instead.
+    let first = sha256::hex_digest(format!("capacity entry {offset}").as_bytes());
+    assert!(cache.get("capacity", &first).unwrap() == vec![offset as u8; length]);
+    if cache.writes == count {
+        let last = sha256::hex_digest(format!("capacity entry {}", offset + count - 1usize).as_bytes());
+        let expected = vec![(offset + count - 1usize) as u8; length];
+        assert!(cache.get("capacity", &last).unwrap() == expected);
+    }
     assert!(cache.writes != 0usize);
     // A trap has no unwinding: this models a process lost before policy publication.
     if arguments.len() >= 6usize { panic!("interrupted before store index checkpoint"); }
     cache.finish();
     assert!(cache.retained_bytes <= capacity);
-    world.stdout().write(format!("ok bounded store bytes={} evicted={}\n", cache.retained_bytes, cache.evicted).as_bytes());
+    world.stdout().write(format!("ok bounded store bytes={} evicted={} writes={}\n", cache.retained_bytes, cache.evicted, cache.writes).as_bytes());
 }

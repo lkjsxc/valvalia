@@ -850,6 +850,9 @@ for entry in "${generation_a[@]}"; do
 done
 "$test_directory/capacity-b" "$bounded" "$key" 4096 200 32 > "$test_directory/capacity-many.log"
 grep -Eq 'evicted=[1-9][0-9]*' "$test_directory/capacity-many.log" || fail "capacity fixture did not cross its bound"
+# Only the earlier command's entries are victims; this command's later writes are skipped.
+many_writes=$(sed -n 's/.* writes=\([0-9]*\)$/\1/p' "$test_directory/capacity-many.log")
+[[ -n $many_writes ]] && (( many_writes < 32 )) || fail "capacity fixture evicted its own command's entries"
 bounded_bytes=$(find "$bounded" -maxdepth 1 -type f -printf '%s\n' | awk '{ sum += $1 } END { print sum+0 }')
 (( bounded_bytes <= 4096 )) || fail "authenticated bytes plus index exceed the store bound"
 printf 'forged size index\n' > "$bounded/.budget-index"
