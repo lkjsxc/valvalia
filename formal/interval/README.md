@@ -106,35 +106,57 @@ by zero and adds the bit pattern for u64::MAX.
 | 4 corpus instances, 20 generated functions with 40 sites, 1 IR control | 25 acceptances and 87 exact corner results per engine |
 | 2 endpoint edits at each of 5 definitions per generated function | 200 refusals |
 | 1 wider input box per generated function, with descendant bounds recomputed | 20 refusals and 20 located R0001 traps per engine |
-| 6 structural or malformed proof controls | 6 additional valvalia refusals |
+| 6 structural or malformed proof controls | 6 additional valvalia refusals, 4 of them also Lean refusals |
 
 The harness runs each callee with its original instruction rows in a
 checked IR driver. This lets the engines reach the overflow corner even
 when source elaboration would diagnose a constant call. The driver calls
 function zero. Both engines agreed with Python integer evaluation and
-the returned interval at every accepted corner. All 245 modeled verdicts
+the returned interval at every accepted corner. All 249 modeled verdicts
 matched Lean. Both engines gave all 251 expected valvalia verdicts.
+Lean reads the same rows as check.vva. The first four structural controls are
+copy-to-move, repeated binary operand, empty bound and dead return.
+The move makes the final `drop 0` a second use. The local type and trailing
+row controls edit text outside the Lean rows.
 
 ## Soundness boundary
 
-[Interval.accept_sound](Interval.lean) proves that for every initial store
-inside the parameter intervals, Lean acceptance implies a successful
-evaluation and a result in the stated interval. Its axiom audit permits
-`propext` and `Quot.sound`. The proof uses natural numbers and explicit
-u64 trap conditions. The induction extends the store invariant by one fresh
-definition at a time.
+[Slots.lean](Slots.lean) models the rows after the local table. In its slot
+semantics `exec`, copy keeps its source. Move, assign, both binary operands,
+drop and return consume. Reading an empty slot, writing a live one or
+reaching the end without a return is a fault, distinct from an arithmetic
+trap. `decode` is the value-free liveness checker. Each definition must
+initialize the next fresh slot. Return must be the last row, with only its
+slot live after all declared locals. It yields the `Rhs` list for
+[Interval.lean](Interval.lean).
 
-The theorem begins after decoding. Python checks operand lifetimes and
-projects copies, moves and assignments to reads, erases drops and preserves
-every computation in order. The valvalia checker reads the IR rows itself.
-Applying the result to actual execution assumes the type table, both
-decoders, the projection, the rule transcription, Lean's kernel and the
-agreement of modeled arithmetic with checked execution. The corner tests
-sample that agreement. Heap, stack, I/O, ELF and hardware failures are
-outside the model.
+- `exec_project` shows that execution of decoded rows equals the value
+  projection's `run`. It never faults and traps exactly where `run` does.
+- `acceptRows_sound` combines this with `accept_sound`. Each accepted term
+  returns a value in the result interval for every parameter store inside
+  its bounds.
+- `second_use_refused` shows that `decode` refuses any row list in which a
+  row reads a slot an earlier row consumed. This holds wherever both rows
+  occur. A dead slot below the next fresh index can never be redefined.
+  `acceptRows_second_use` lifts this to the combined check.
+- Kernel-reduced controls on the emitted `case0` rows check the projection,
+  an accepted proof and the slot semantics. The copy-to-move twin is refused
+  as an instance of `acceptRows_second_use` and faults when executed. The
+  repeated-operand and dead-return twins are also refused.
 
-The next proof obligation is to relate the live-slot transitions to the
-value projection, including refusal of a second use after consumption.
+The audit covers these 12 theorems with `accept_sound`. It permits
+`propext` and `Quot.sound`. The proofs use natural numbers and explicit
+u64 trap conditions.
+
+The theorems begin after text decoding. Python transcribes each IR row into
+a Lean constructor and masks literals to u64 without checking lifetimes.
+The valvalia checker reads the IR rows itself. Applying the result to actual
+execution assumes the type table, the local table, both text decoders, the
+rule transcription, Lean's kernel and agreement of the modeled slot
+semantics with checked execution. The corner tests sample that agreement.
+Heap, stack, I/O, ELF and hardware failures are outside the model.
+
 For corpus coverage, first measure checked arithmetic inside basic blocks
 of larger functions. Each block would need justified bounds on every
-incoming edge.
+incoming edge. The model also needs a theorem that check.vva and
+`acceptRows` decide the same terms. Today that agreement is only sampled.

@@ -43,7 +43,8 @@ class Body:
 
 
 def decode(source, raw, arity):
-    """Validate the one-definition order and erase consumption for Lean."""
+    """Select one-definition bodies for the census and the untrusted producer.
+    Lean rechecks liveness from the row text; this projection is not its input."""
     live = set(range(arity))
     code = []
     rows = raw.splitlines()[1:-1]
@@ -199,21 +200,53 @@ def term(b, proof):
     return "\n".join([*(f"bound {l} {h}" for l, h in proof), b.raw])
 
 
-def lean_call(b, proof):
+def lean_call(text):
+    """Transcribe the exact term text sent to check.vva, row by row, without
+    checking liveness. Slots.decode in Lean decides lifetimes and projection."""
+    lines = text.splitlines()
+    bounds = [tuple(int(x) for x in line.split()[1:]) for line in lines if line.startswith("bound ")]
+    arity = int(next(line for line in lines if line.startswith("fn ")).split()[2])
+    declared = sum(line.startswith("local ") for line in lines)
     rows = []
-    for op, a, *rest in b.code:
-        rows.append(f".bin .{OPS[op][0]} {a} {rest[0]}" if op in OPS else f".{op} {a}")
-    return f"accept {b.arity} {b.result} [{', '.join(rows)}] {proof}"
+    for line in lines:
+        if not line.startswith("@"):
+            continue
+        match line.split()[1:]:
+            case ["int", d, n]:
+                rows.append(f".int {d} {int(n) & MAX}")
+            case ["read", d, "copy", a]:
+                rows.append(f".copy {d} {a}")
+            case ["read", d, "move", a]:
+                rows.append(f".move {d} {a}")
+            case ["assign", a, d]:
+                rows.append(f".assign {a} {d}")
+            case ["binary", d, op, a, b] if op in OPS:
+                rows.append(f".bin {d} .{OPS[op][0]} {a} {b}")
+            case ["drop", a]:
+                rows.append(f".drop {a}")
+            case ["return", a]:
+                rows.append(f".ret {a}")
+            case _:
+                raise ValueError(line)
+    proof = ", ".join(f"({lo}, {hi})" for lo, hi in bounds)
+    return f"acceptRows {arity} {declared} [{', '.join(rows)}] [{proof}]"
+
+
+THEOREMS = ["accept_sound", "exec_project", "acceptRows_sound", "second_use_refused",
+            "acceptRows_second_use", "case0_projection", "case0_accepted",
+            "case0_move_then_drop_refused", "case0_same_operand_refused",
+            "case0_dead_return_refused", "case0_move_then_drop_faults", "case0_exec"]
 
 
 def audit(tmp, terms, expected):
     os.environ.update(LEAN_PATH=str(tmp), LEAN=LEAN)
-    invoke(LEAN, "-DwarningAsError=true", "-o", tmp / "Interval.olean", HERE / "Interval.lean")
-    (tmp / "imports").write_text("Interval\n")
-    (tmp / "names").write_text("Interval.accept_sound\n")
+    for module in ("Interval", "Slots"):
+        invoke(LEAN, "-DwarningAsError=true", "-o", tmp / f"{module}.olean", HERE / f"{module}.lean")
+    (tmp / "imports").write_text("Interval\nSlots\n")
+    (tmp / "names").write_text("".join(f"Interval.{name}\n" for name in THEOREMS))
     print(invoke("sh", "formal/check-axioms.sh", tmp / "imports", tmp / "names", tmp / "audit").decode().strip())
     src = tmp / "Verdicts.lean"
-    src.write_text("import Interval\nopen Interval\n" + "".join(f"#eval if {call} then 1 else 0\n" for call in terms))
+    src.write_text("import Slots\nopen Interval\n" + "".join(f"#eval if {call} then 1 else 0\n" for call in terms))
     if invoke(LEAN, "-DwarningAsError=true", src) != expected:
         raise ValueError("Lean verdict mismatch")
 
@@ -250,18 +283,20 @@ def verdicts(tmp, terms, expected):
 
 def replay(tmp, found):
     header, cases = fixtures(tmp)
-    terms, calls, expected = [], [], bytearray()
+    terms, calls, expected, modeled = [], [], bytearray(), bytearray()
 
-    def add(b, proof, ok):
-        terms.append(term(b, proof))
-        calls.append(lean_call(b, proof))
+    def add(text, ok, lean=True):
+        terms.append(text)
         expected.extend(b"1\n" if ok else b"0\n")
+        if lean:
+            calls.append(lean_call(text))
+            modeled.extend(b"1\n" if ok else b"0\n")
 
     edge, = bodies((HERE / "edge.vvair").read_text(), Counter())
     corners = 0
     for b, box in cases + [(b, [(0, MAX)] * b.arity) for b in [*found, edge]]:
         proof = derive(b, box)
-        add(b, proof, True)
+        add(term(b, proof), True)
         for values in itertools.product(*box):
             point = derive(b, [(v, v) for v in values])[b.result]
             lo, hi = proof[b.result]
@@ -282,33 +317,36 @@ def replay(tmp, found):
             for bad in [(lo + 1, hi), (lo, hi - 1)]:
                 changed = proof.copy()
                 changed[slot] = bad
-                add(b, changed, False)
+                add(term(b, changed), False)
 
         # Move one input endpoint past the exact arithmetic threshold.
         # Recompute descendants, giving any overflowing step the full u64
         # interval so an earlier stale copy cannot explain the rejection.
         (lo, hi), y = box
         x = (lo - 1, hi) if 4 <= i < 8 else (lo, hi + 1)
-        add(b, derive(b, [x, y], allow_trap=True), False)
+        add(term(b, derive(b, [x, y], allow_trap=True)), False)
         corner = (x[0] if 4 <= i < 8 else x[1], y[0] if i >= 16 else y[1])
         line = 4 * i + (2 if 8 <= i < 12 else 3)
         exercise(tmp, header, b, corner, trap=f"{tmp}/cases.vva:{line}")
     if len(set(terms)) != len(terms) or len(terms) != 241 + len(found) or corners != 87:
         raise ValueError("incomplete or duplicate proof inventory")
     print(corners, "accepted corners and 20 located trap corners per engine", flush=True)
-    audit(tmp, calls, expected)
 
-    # Structural controls for the valvalia decoder, outside the Lean projection.
+    # Structural controls. The move makes the final `drop 0` a second use after
+    # consumption. The last two edit the local table and framing, which the
+    # Lean rows do not model, so only valvalia decides them.
     b, box = cases[0]
     good = term(b, derive(b, box))
-    for old, new in [('read 2 copy 0', 'read 2 move 0'), ('binary 4 "+" 2 3', 'binary 4 "+" 2 2'),
-                     ('bound 2 9', 'bound 10 9'), ('return 8', 'return 5'),
-                     ('local "x" 7 let', 'local "x" 4 let'), ('endfn', 'endfn\n@1:1 return 8')]:
+    for old, new, lean in [('read 2 copy 0', 'read 2 move 0', True), ('binary 4 "+" 2 3', 'binary 4 "+" 2 2', True),
+                           ('bound 2 9', 'bound 10 9', True), ('return 8', 'return 5', True),
+                           ('local "x" 7 let', 'local "x" 4 let', False), ('endfn', 'endfn\n@1:1 return 8', False)]:
         if old not in good:
             raise ValueError(old)
-        terms.append(good.replace(old, new, 1))
-        expected.extend(b"0\n")
-    verdicts(tmp, terms, expected)
+        add(good.replace(old, new, 1), False, lean)
+    if len(calls) != 249:
+        raise ValueError("incomplete Lean inventory")
+    audit(tmp, calls, bytes(modeled))
+    verdicts(tmp, terms, bytes(expected))
     return len(terms)
 
 
@@ -321,7 +359,7 @@ def main():
         if len(found) != 4 or sum(b.sites() for b in found):
             raise ValueError("review changed census")
         count = replay(tmp, found)
-    print(f"complete: {count}/251 verdicts per engine, 245 Lean comparisons, 20 generated functions, 40 sites")
+    print(f"complete: {count}/251 verdicts per engine, 249 Lean comparisons, 20 generated functions, 40 sites")
 
 
 if __name__ == "__main__":
