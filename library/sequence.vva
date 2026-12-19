@@ -734,7 +734,7 @@ impl<T> VecSortBy<T> for Vec<T> {
         stable_sort(self, |left: &T, right: &T| compare(left, right) != crate::cmp::Ordering::Greater);
     }
     fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
-        stable_sort(self, |left: &T, right: &T| key(left) <= key(right));
+        stable_sort(self, |left: &T, right: &T| key(right) >= key(left));
     }
 }
 pub trait VecSortUnstable<T: Ord> {
@@ -803,13 +803,13 @@ impl<T: Clone> SlicePermute<T> for [T] {
         sort_slice(self, |left: &T, right: &T| compare(left, right) != crate::cmp::Ordering::Greater);
     }
     fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
-        sort_slice(self, |left: &T, right: &T| key(left) <= key(right));
+        sort_slice(self, |left: &T, right: &T| key(right) >= key(left));
     }
     fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, mut compare: F) {
         sort_slice(self, |left: &T, right: &T| compare(left, right) != crate::cmp::Ordering::Greater);
     }
     fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
-        sort_slice(self, |left: &T, right: &T| key(left) <= key(right));
+        sort_slice(self, |left: &T, right: &T| key(right) >= key(left));
     }
 }
 pub trait SliceSort<T: Clone + Ord> {
