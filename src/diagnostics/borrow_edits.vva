@@ -189,79 +189,8 @@ fn simple_bound(program: &a::Program, bound: Option<usize>) -> bool {
     }
 }
 
-fn simple_view(program: &a::Program, expression: usize) -> bool {
-    let Expr::Borrow { mutable: false, value } = &program.exprs[expression].kind else { return false; };
-    if pure_place(program, *value) { return true; }
-    let Expr::Index { value: base, index } = &program.exprs[*value].kind else { return false; };
-    pure_place(program, *base) && pure_range(program, *index)
-}
-
 pub(super) fn qualified(module: &str, name: &str) -> String {
     if module.is_empty() { name.to_string() } else { format!("{module}::{name}") }
-}
-
-// A scope cannot shorten a loan carried by the result itself. Resolve source
-// names and inspect fields; only known owned results qualify for this rewrite.
-fn owned_result(program: &a::Program, callee: usize) -> bool {
-    let Expr::Path(path) = &program.exprs[callee].kind else { return false; };
-    let Ok(names) = crate::resolve::Resolver::new(program) else { return false; };
-    let node = &program.exprs[callee];
-    let Ok(resolved) = names.value_path(node.scope, path, node.span) else { return false; };
-    let mut result: Option<usize> = None;
-    for (index, function) in program.functions.iter().enumerate() {
-        if qualified(&function.module, &function.name) != resolved.name { continue; }
-        if !function.generics.is_empty() { return false; }
-        for implementation in &program.impls {
-            if implementation.methods.contains(&index) { return false; }
-        }
-        result = Some(function.result);
-    }
-    let Some(result) = result else { return false; };
-    let mut pending = vec![(result, false)];
-    let mut seen: std::collections::BTreeSet<(usize, bool)> = std::collections::BTreeSet::new();
-    while let Some((ty, parameters_owned)) = pending.pop() {
-        if !seen.insert((ty, parameters_owned)) { continue; }
-        let node = &program.types[ty];
-        match &node.kind {
-            Type::Tuple(items) => {
-                for item in items { pending.push((*item, parameters_owned)); }
-            }
-            Type::Array { inner, .. } => pending.push((*inner, parameters_owned)),
-            Type::Never => {}
-            Type::Path(path) => {
-                if names.is_type_parameter(path, node.span) {
-                    if !parameters_owned { return false; }
-                    continue;
-                }
-                let Ok(name) = names.type_name(node.scope, &path.name, node.span) else { return false; };
-                for argument in &path.args { pending.push((*argument, parameters_owned)); }
-                let mut found = false;
-                for item in &program.structs {
-                    if qualified(&item.module, &item.name) != name { continue; }
-                    found = true;
-                    for field in &item.fields { pending.push((field.ty, true)); }
-                }
-                for item in &program.enums {
-                    if qualified(&item.module, &item.name) != name { continue; }
-                    found = true;
-                    for variant in &item.variants {
-                        for field in &variant.fields { pending.push((field.ty, true)); }
-                    }
-                }
-                for item in &program.aliases {
-                    if qualified(&item.module, &item.name) != name { continue; }
-                    found = true;
-                    pending.push((item.ty, true));
-                }
-                if !found && !matches!(name.as_str(), "bool" | "char" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
-                    | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "f32" | "f64" | "String" | "Vec" | "Box"
-                    | "World" | "Stdout" | "Stdin" | "Stderr" | "Directory" | "File" | "Process"
-                    | "Clock" | "Child" | "Listener" | "Connector" | "TcpPort" | "TemporaryFiles" | "Readiness") { return false; }
-            }
-            _ => return false,
-        }
-    }
-    true
 }
 
 fn scoped_value(program: &a::Program, span: Span) -> Vec<Edit> {
@@ -367,30 +296,6 @@ fn advice(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edi
             { scoped_value(program, result_span) } else { Vec::new() };
             return Some((
                 "self-slice assignment keeps the source view alive while replacing its owner; help: create the owned to_vec copy in a separate lexical block before the assignment (docs/language.md, Ownership, storage and views)".to_string(),
-                edits,
-            ));
-        }
-        if let Expr::Match { value, arms } = &node.kind {
-            let Expr::Call { callee, args } = &program.exprs[*value].kind else { continue; };
-            if !matches!(program.exprs[*callee].kind, Expr::Path(_)) { continue; };
-            if args.len() != 1usize || !simple_view(program, args[0])
-                || !origin(problem, program.exprs[args[0]].span) { continue; }
-            let mut in_arm = false;
-            for candidate in &program.exprs {
-                if !primary(problem, candidate.span) { continue; }
-                for arm in arms {
-                    if encloses(arm.span, candidate.span) { in_arm = true; }
-                }
-            }
-            if !in_arm || !owned_result(program, *callee) { continue; }
-            let call_span = program.exprs[*value].span;
-            let argument_span = program.exprs[args[0]].span;
-            let edits = if tight_place(program, *callee)
-                && argument_span.start == program.exprs[*callee].span.end + 1usize
-                && call_span.end == argument_span.end + 1usize
-            { scoped_value(program, call_span) } else { Vec::new() };
-            return Some((
-                "match scrutinee retains its temporary source view through the arms; help: evaluate the owned scrutinee result in a separate lexical block before matching it (docs/language.md, Ownership, storage and views)".to_string(),
                 edits,
             ));
         }

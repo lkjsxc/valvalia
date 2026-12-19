@@ -1,0 +1,17 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// Ending the slice argument before the arms leaves the view-bearing Near
+// payload holding its loan; the push in that arm must still conflict.
+enum Probe<'a> { Hit(&'a i64), Near(&'a i64), Miss }
+fn probe_of<'a>(t: &'a [i64], n: i64) -> Probe<'a> {
+    if t.len() == 0 { return Probe::Miss; }
+    if t[0] == n { Probe::Hit(&t[0]) } else { Probe::Near(&t[0]) }
+}
+fn test(t: &mut Vec<i64>, n: i64) -> i64 {
+    match probe_of(&t[..], n) {
+        Probe::Hit(v) => *v,
+        Probe::Miss => { t.push(n); n }
+        Probe::Near(w) => { t.push(n); *w }
+    }
+}
+pub fn probe() -> i64 { let mut t = vec![1i64]; test(&mut t, 2) }

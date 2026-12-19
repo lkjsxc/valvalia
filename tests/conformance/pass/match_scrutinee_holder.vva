@@ -1,0 +1,87 @@
+// expect: value 606069
+// witness: {}
+// A match scrutinee's destructor-free loan holders (a slice argument, an
+// iterator) end before the arms when the scrutinee does not depend on them, so
+// an arm may mutate their source. A scrutinee that points into a temporary's
+// own storage, or an owning temporary, keeps it through the arms.
+mod owned_result {
+    fn find(xs: &[u8]) -> Option<usize> {
+        if xs.len() == 0 { None } else { Some(0) }
+    }
+    pub fn probe() -> i64 {
+        let mut xs: Vec<u8> = Vec::new();
+        match find(&xs[..]) {
+            Some(_) => {},
+            None => xs.push(1u8),
+        }
+        match find(&xs[..]) {
+            Some(i) => xs[i] = 7u8,
+            None => xs.push(9u8),
+        }
+        (xs.len() as i64) * 10 + (xs[0] as i64)
+    }
+}
+mod iterator_position {
+    fn test(x: &mut Vec<i64>) -> i64 {
+        match x.iter().position(|v: &i64| -> bool { *v == 2 }) {
+            Some(j) => { x[j] = 3; 0 }
+            None => { x.push(2); 1 }
+        }
+    }
+    pub fn probe() -> i64 {
+        let mut x = vec![1i64];
+        let a = test(&mut x);
+        let b = test(&mut x);
+        a * 100 + b * 10 + x[1]
+    }
+}
+mod payload_free_miss {
+    enum Probe<'a> { Hit(&'a i64), Near(&'a i64), Miss }
+    fn probe_of<'a>(t: &'a [i64], n: i64) -> Probe<'a> {
+        if t.len() == 0 { return Probe::Miss; }
+        if t[0] == n { Probe::Hit(&t[0]) } else { Probe::Near(&t[0]) }
+    }
+    fn test(t: &mut Vec<i64>, n: i64) -> i64 {
+        match probe_of(&t[..], n) {
+            Probe::Hit(v) => *v,
+            Probe::Near(w) => *w + 10,
+            Probe::Miss => { t.push(n); n }
+        }
+    }
+    pub fn probe() -> i64 {
+        let mut t: Vec<i64> = Vec::new();
+        let a = test(&mut t, 2);
+        a * 100 + test(&mut t, 3)
+    }
+}
+mod self_storage {
+    struct W<'a> { s: &'a [i64], k: i64 }
+    impl<'a> W<'a> {
+        fn key(&self) -> Option<&i64> { if self.s.len() == 0 { None } else { Some(&self.k) } }
+    }
+    pub fn probe() -> i64 {
+        let t = vec![1i64];
+        match (W { s: &t[..], k: 5 }).key() { Some(v) => *v, None => 0 }
+    }
+}
+mod if_let_owned {
+    fn find(xs: &[u8]) -> Option<usize> { if xs.len() == 0 { None } else { Some(0) } }
+    pub fn probe() -> i64 {
+        let mut xs: Vec<u8> = Vec::new();
+        if let Some(i) = find(&xs[..]) { xs[i] = 2u8; } else { xs.push(1u8); }
+        if let Some(i) = find(&xs[..]) { xs[i] = 2u8; } else { xs.push(1u8); }
+        xs.len() as i64 * 10 + xs[0] as i64
+    }
+}
+mod owner_scrutinee {
+    pub fn probe() -> i64 {
+        match vec![1i64, 2].iter().find(|v: &&i64| -> bool { **v == 2 }) { Some(v) => *v, None => 0 }
+    }
+}
+pub fn probe() -> i64 {
+    let parts = [owned_result::probe(), iterator_position::probe(),
+        payload_free_miss::probe(), self_storage::probe(), if_let_owned::probe(), owner_scrutinee::probe()];
+    let mut total = 0i64;
+    for part in parts { total = total * 7 + part; }
+    total
+}

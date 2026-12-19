@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The found element borrows the vector, so pushing before its use in the Some
+// arm must conflict however long the iterator temporary lasts.
+fn test(t: &mut Vec<i64>, n: i64) -> i64 {
+    match t.iter().find(|v: &&i64| -> bool { **v == n }) {
+        Some(v) => { t.push(n); *v }
+        None => n,
+    }
+}
+pub fn probe() -> i64 { let mut t = vec![1i64]; test(&mut t, 1) }

@@ -281,6 +281,32 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Ends scrutinee temporaries that only hold loans, such as a slice argument
+    /// or an iterator, before the match arms. Rust keeps them through the arms, but
+    /// their trivial destruction uses no loan. A temporary that the scrutinee may
+    /// still depend on under the callee's contract keeps its lexical end; this
+    /// schedule uses the same conservative carrier map as other early cleanup.
+    /// IR checks every loan independently, so a wrong schedule can only refuse.
+    pub(super) fn end_scrutinee_holders(&mut self, start: usize, scrutinee: usize, line: usize) {
+        let mut candidates = BTreeSet::new();
+        for local in super::live_indices(&self.live, start) {
+            let temporary = {
+                let name = &self.function.locals[local].name;
+                name.starts_with('$') && self.binding(name) != Some(local)
+            };
+            if local == scrutinee || !temporary || !self.definite_live.at(local)
+                || self.capture_locals.contains(&local)
+            {
+                continue;
+            }
+            let ty = self.ty(local);
+            if self.carries_references(ty) && self.compiler.const_drop_trivial(ty) {
+                candidates.insert(local);
+            }
+        }
+        self.drop_unused_references(candidates, line);
+    }
+
     pub(super) fn drop_unused_references(&mut self, mut candidates: BTreeSet<usize>, line: usize) {
         if candidates.is_empty() {
             return;

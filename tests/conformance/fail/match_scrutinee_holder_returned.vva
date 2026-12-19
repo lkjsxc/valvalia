@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// A returned element view keeps the source loan in the Some arm after the
+// slice argument has ended.
+fn first(xs: &[u8]) -> Option<&u8> {
+    if xs.len() == 0 { None } else { Some(&xs[0]) }
+}
+pub fn probe() -> i64 {
+    let mut xs: Vec<u8> = vec![3u8];
+    match first(&xs[..]) {
+        Some(r) => { xs.push(1u8); *r as i64 }
+        None => 0,
+    }
+}

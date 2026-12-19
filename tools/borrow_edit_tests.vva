@@ -24,7 +24,6 @@ pub fn run(
     let cases = vec![
         case("mutable-vec-edit.vva", include_str!("../tests/diagnostics/mutable_vec_iteration.vva"), "probe", "2\n", "mutable Vec iteration requires IntoIterator"),
         case("mutable-receiver-edit.vva", include_str!("../tests/diagnostics/mutable_receiver_argument.vva"), "probe", "", "mutable method receiver is borrowed before its arguments"),
-        case("match-view-edit.vva", include_str!("../tests/diagnostics/match_scrutinee_borrow.vva"), "probe", "", "match scrutinee retains its temporary source view"),
         case("self-slice-edit.vva", include_str!("../tests/diagnostics/self_slice_assignment.vva"), "probe", "", "self-slice assignment keeps the source view alive"),
         case("mutable-vec-once.vva", r#"// π: fresh names and offsets also preserve UTF-8 comments.
 pub fn probe() -> u64 {
@@ -52,30 +51,6 @@ impl State {
 }
 pub fn probe() -> u64 { let mut state = State { started: 34u64 }; state.update() }
 "#, "probe", "42\n", "mutable method receiver is borrowed before its arguments"),
-        case("match-view-branches.vva", r#"struct Request { value: usize }
-fn parsed(bytes: &[u8]) -> Result<Request, u8> {
-    if bytes.is_empty() { Err(0u8) } else { Ok(Request { value: bytes[0] as usize }) }
-}
-struct State { bytes: Vec<u8>, total: usize }
-impl State {
-    fn clear(&mut self) { self.total += 1usize; self.bytes.clear(); }
-    fn update(&mut self) {
-        let __valvalia_owned_0 = 0usize;
-        let request = match parsed(&self.bytes[..]) {
-            Ok(request) => request,
-            Err(_) => return self.clear(),
-        };
-        self.total += request.value + __valvalia_owned_0;
-    }
-}
-pub fn probe() -> usize {
-    let mut empty = State { bytes: Vec::new(), total: 0usize };
-    empty.update();
-    let mut full = State { bytes: vec![40u8], total: 0usize };
-    full.update();
-    empty.total + full.total + 1usize
-}
-"#, "probe", "42\n", "match scrutinee retains its temporary source view"),
         case("self-slice-values.vva", r#"struct State { bytes: Vec<u8> }
 impl State {
     fn update(&mut self) {
@@ -153,21 +128,6 @@ pub fn probe() { let mut state = State { started: 1usize }; state.update(); }
 impl State { fn update(&mut self) { self.bytes = (self.bytes[1usize..]).to_vec(); } }
 pub fn probe() { let mut state = State { bytes: vec![1u8, 2u8] }; state.update(); }
 "#.to_string()),
-        ("match-view-group.vva".to_string(), r#"fn parsed(bytes: &[u8]) -> Result<usize, u8> {
-    if bytes.is_empty() { Err(0u8) } else { Ok(bytes.len()) }
-}
-struct State { bytes: Vec<u8> }
-impl State {
-    fn clear(&mut self) { self.bytes.clear(); }
-    fn update(&mut self) {
-        let _length = match (parsed)(&self.bytes[..]) {
-            Ok(length) => length,
-            Err(_) => return self.clear(),
-        };
-    }
-}
-pub fn probe() { let mut state = State { bytes: Vec::new() }; state.update(); }
-"#.to_string()),
         ("mutable-vec-tuple-shadow.vva".to_string(), r#"struct Other;
 pub fn probe() {
     let mut values = vec![1u64];
@@ -191,22 +151,6 @@ pub fn probe() { let mut state = State { started: 1usize }; state.update(); }
 struct State { bytes: Vec<u8> }
 impl State { fn update(&mut self) { self.bytes = self.bytes[start()..].to_vec(); } }
 pub fn probe() { let mut state = State { bytes: vec![1u8, 2u8] }; state.update(); }
-"#.to_string()),
-        ("match-view-computed-bound.vva".to_string(), r#"fn start() -> usize { 0usize }
-fn parsed(bytes: &[u8]) -> Result<usize, u8> {
-    if bytes.is_empty() { Err(0u8) } else { Ok(bytes.len()) }
-}
-struct State { bytes: Vec<u8> }
-impl State {
-    fn clear(&mut self) { self.bytes.clear(); }
-    fn update(&mut self) {
-        let _length = match parsed(&self.bytes[start()..]) {
-            Ok(length) => length,
-            Err(_) => return self.clear(),
-        };
-    }
-}
-pub fn probe() { let mut state = State { bytes: Vec::new() }; state.update(); }
 "#.to_string()),
         ("mutable-vec-pattern.vva".to_string(), r#"pub fn probe() {
     let mut values = vec![(1u64, 2u64)];

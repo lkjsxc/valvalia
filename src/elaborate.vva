@@ -5822,8 +5822,10 @@ impl Builder<'_, '_> {
         let original = if existing {
             self.place(value)?
         } else {
+            let before = self.live.len();
             let (local, _) = self.expr(value, hint)?;
             self.function.locals[local].mutable = true;
+            self.end_scrutinee_holders(before, local, span.line);
             ir::Place::local(local)
         };
         let ty = place_type(&self.compiler.types, self.function, &original)
