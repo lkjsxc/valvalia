@@ -5,6 +5,17 @@ use crate::ir::{self, BinaryOp, Function, IntrinsicOp, Op, Place, Program, Proje
 use std::collections::BTreeMap;
 use super::spec_flow::{self, Edge, follow_lower_bound, forward, invalidate, live_guard, unsigned_value, writer};
 
+// ir::U64 identifies usize. For report arithmetic, use the representation
+// of the checked operands. Index and range queries still require usize.
+fn unsigned_word(program: &Program, function: &Function, slot: usize) -> bool {
+    matches!(program.types[function.locals[slot].ty].kind, TypeKind::Int { bits: 64, signed: false })
+}
+
+fn word_value(state: &State, program: &Program, function: &Function, eligible: &[bool], slot: usize) -> Option<Value> {
+    if !unsigned_word(program, function, slot) { return None; }
+    spec_flow::current_value(state, eligible, slot)
+}
+
 fn slice(program: &Program, function: &Function, slot: usize) -> bool {
     match program.types[function.locals[slot].ty].kind {
         TypeKind::Ref { inner, mutable: false } =>
@@ -106,8 +117,8 @@ fn eligible_slots(program: &Program, function: &Function, report: bool) -> Vec<b
     // Each direct write kills its old relations, including mutable loop
     // counters. This relaxation does not apply to the slice descriptors.
     if report {
-        for (slot, local) in function.locals.iter().enumerate() {
-            if local.ty == ir::U64 { eligible[slot] = !addressed[slot]; }
+        for slot in 0..function.locals.len() {
+            if unsigned_word(program, function, slot) { eligible[slot] = !addressed[slot]; }
         }
     }
     let mut bad = Vec::new();
@@ -167,12 +178,12 @@ fn read_value(state: &State, program: &Program, function: &Function, eligible: &
     if !eligible[place.local] || !place.projections.is_empty() { return None; }
     if slice(program, function, dst) { return Some(Value::Descriptor(Storage::local(place.local))); }
     if report {
-        if let Some(value) = unsigned_value(state, function, eligible, place.local) { return Some(value); }
+        if let Some(value) = word_value(state, program, function, eligible, place.local) { return Some(value); }
     }
     state.value(place).cloned()
 }
 
-fn compare(state: &State, function: &Function, eligible: &[bool],
+fn compare(state: &State, program: &Program, function: &Function, eligible: &[bool],
     op: BinaryOp, left: usize, right: usize, dst: usize, report: bool) -> Option<Value> {
     if !report {
         let lhs = state.value(&Place::local(left))?;
@@ -180,8 +191,8 @@ fn compare(state: &State, function: &Function, eligible: &[bool],
         return live_guard(op, lhs, rhs, left, right, dst);
     }
     if !crate::facts::scalar::comparison(op) { return None; }
-    let lhs = unsigned_value(state, function, eligible, left)?;
-    let rhs = unsigned_value(state, function, eligible, right)?;
+    let lhs = word_value(state, program, function, eligible, left)?;
+    let rhs = word_value(state, program, function, eligible, right)?;
     let value = Value::Test(Box::new(Test { op, left: lhs, right: rhs, bounds: WORD }));
     for slot in [left, right, dst] {
         if value.depends_on(&Storage::local(slot)) { return None; }
@@ -198,7 +209,7 @@ fn negated_test(state: &State, src: usize) -> Option<Value> {
 fn transfer(state: &mut State, program: &Program, function: &Function, eligible: &[bool], op: &Op, report: bool) {
     let mut snapshot = None;
     let binding = match op {
-        Op::Int { dst, value } if function.locals[*dst].ty == ir::U64 && (report || *value >= 0i64) =>
+        Op::Int { dst, value } if unsigned_word(program, function, *dst) && (report || *value >= 0i64) =>
             Some((*dst, Some(Value::Number(Interval::literal(*value as u64 as i128))))),
         Op::Read { dst, place, moving: false } =>
             Some((*dst, read_value(state, program, function, eligible, *dst, place, report))),
@@ -221,10 +232,10 @@ fn transfer(state: &mut State, program: &Program, function: &Function, eligible:
             Some((*dst, value))
         }
         Op::Binary { dst, op, left, right } if function.locals[*dst].ty == ir::BOOL =>
-            Some((*dst, compare(state, function, eligible, *op, *left, *right, *dst, report))),
-        Op::Binary { dst, op, left, right } if report && function.locals[*dst].ty == ir::U64 => {
-            if let (Some(lhs), Some(rhs)) = (unsigned_value(state, function, eligible, *left),
-                unsigned_value(state, function, eligible, *right)) {
+            Some((*dst, compare(state, program, function, eligible, *op, *left, *right, *dst, report))),
+        Op::Binary { dst, op, left, right } if report && unsigned_word(program, function, *dst) => {
+            if let (Some(lhs), Some(rhs)) = (word_value(state, program, function, eligible, *left),
+                word_value(state, program, function, eligible, *right)) {
                 snapshot = arithmetic_interval(state, *op, &lhs, &rhs);
             }
             Some((*dst, None))
@@ -233,7 +244,7 @@ fn transfer(state: &mut State, program: &Program, function: &Function, eligible:
             // An assignment starts a fresh scalar or descriptor identity.
             // A proved numeric interval survives as a snapshot of the source.
             if report {
-                snapshot = unsigned_value(state, function, eligible, *src)
+                snapshot = word_value(state, program, function, eligible, *src)
                     .and_then(|value| state.materialize(&value));
             }
             let value = match state.value(&Place::local(*src)) {
@@ -254,8 +265,8 @@ fn transfer(state: &mut State, program: &Program, function: &Function, eligible:
     }
 }
 
-// A strict upper bound representable as usize gives one representable
-// successor. A bound on another scalar does not prove a slice index.
+// A strict unsigned word bound permits one successor.
+// A bound on another scalar does not prove a slice index.
 fn bounded_successor(state: &State, left: &Value, right: &Value) -> bool {
     let origin = if left.constant() == Some(1i128) { right }
         else if right.constant() == Some(1i128) { left }
@@ -337,7 +348,7 @@ pub(super) fn proofs(checked: &crate::check::CheckedProgram, index: usize, inclu
         matches!(instruction.op, Op::Binary {
             op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div |
                 BinaryOp::Rem | BinaryOp::Shl | BinaryOp::Shr, left, ..
-        } if function.locals[left].ty == ir::U64)
+        } if unsigned_word(program, function, left))
     });
     if !has_length && !has_word_site { return proved; }
     let eligible = eligible_slots(program, function, include_report_sites);
@@ -376,9 +387,9 @@ pub(super) fn proofs(checked: &crate::check::CheckedProgram, index: usize, inclu
         }
         if include_report_sites {
             match &instruction.op {
-                Op::Binary { op, left, right, .. } if function.locals[*left].ty == ir::U64 => {
-                    let left_value = unsigned_value(&state, function, &eligible, *left);
-                    let right_value = unsigned_value(&state, function, &eligible, *right);
+                Op::Binary { op, left, right, .. } if unsigned_word(program, function, *left) => {
+                    let left_value = word_value(&state, program, function, &eligible, *left);
+                    let right_value = word_value(&state, program, function, &eligible, *right);
                     if let Some(rhs) = right_value {
                         record_right_operand(&state, &mut proved, site, *op, &rhs);
                         if let Some(lhs) = left_value {

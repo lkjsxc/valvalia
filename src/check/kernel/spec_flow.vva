@@ -74,7 +74,12 @@ fn eligible_slots(function: &Function) -> Slots {
 }
 
 pub(super) fn unsigned_value(state: &State, function: &Function, eligible: &[bool], slot: usize) -> Option<Value> {
-    if !eligible[slot] || function.locals[slot].ty != ir::U64 { return None; }
+    if function.locals[slot].ty != ir::U64 { return None; }
+    current_value(state, eligible, slot)
+}
+
+pub(super) fn current_value(state: &State, eligible: &[bool], slot: usize) -> Option<Value> {
+    if !eligible[slot] { return None; }
     let place = Place::local(slot);
     match state.value(&place) {
         Some(value) => Some(value.clone()),

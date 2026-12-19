@@ -1960,15 +1960,17 @@ parameter extents whose descriptors can never be overwritten or addressed.
 Equality of observed lengths supplies both weak orders. An index below one
 extent is also below a second extent at least as long as the first.
 A projected copy of an immutable slice descriptor starts with its own extent.
-A strict bound below a checked `usize` proves an exact checked addition
-of one to the current value. The proof can use either a live immutable slice
-length or another current `usize` value. Slice access still requires the
-extent of its own descriptor.
-A checked unsigned 64-bit guard can establish ordering or a literal bound
-on the current operand. Subtraction needs an ordered pair. Addition and
-multiplication need representable results at both operand maxima. Division
-and remainder need a positive divisor. A shift needs an amount below the
-operand width. These facts apply to one instruction in the original checked
+The report uses the same arithmetic bounds for `usize` and `u64` because
+both are unsigned 64-bit integers. Binary operands still require identical
+checked types. A strict upper bound from another value of the same type
+proves a checked increment by one. A `usize` bound can also come from a live
+immutable slice length. Slice indexing still requires a `usize` index and
+the extent of its own descriptor.
+A guard can establish ordering or a literal bound on the current operand.
+Subtraction needs an ordered pair. Addition and multiplication need
+representable results at both operand maxima. Division and remainder need
+a positive divisor. A shift needs an amount below the operand width.
+These facts apply to one instruction in the original checked
 body and follow the same write, transfer and join rules as the slice facts.
 The normal edge of checked unsigned addition, subtraction or multiplication
 can supply a result interval for the destination. A direct assignment carries

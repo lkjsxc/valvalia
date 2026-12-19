@@ -303,6 +303,55 @@ for check in count_until:checked-arithmetic:1 reversed:checked-arithmetic:1 \
     ' "$test_directory/word-$entry.report" || fail "$entry has the wrong scalar-bound disposition"
 done
 
+# Both unsigned word types use the same checked arithmetic. The last two
+# successors can overflow after replacement or at the full-width limit.
+cat > "$source_directory/guards.vva" <<'SOURCE'
+pub fn probe(mut i: usize, n: usize, replacement: usize) -> usize {
+    while i < n { i += 1; }
+    if n == 0 { return 0; }
+    let previous = n - 1;
+    if previous < 32 {
+        let product = previous * 2;
+        return (product + 1) / n;
+    }
+    if i < 64 { return n >> i; }
+    if i < 18446744073709551615usize {
+        if n == 64 { return i + 1; }
+        i = replacement;
+        return i + 1;
+    }
+    i + 1
+}
+SOURCE
+for word in usize u64; do
+    sed "s/usize/$word/g" "$source_directory/guards.vva" > "$test_directory/$word.vva"
+    "$compiler" ir "$test_directory/$word.vva" --entry probe --no-library --no-store -o "$test_directory/$word.vvair"
+    "$compiler" residual "$test_directory/$word.vvair" --entry probe --no-store -o "$test_directory/$word.report"
+    awk -F '\t' '
+        $1=="site" { print $3, $4, $5 }
+    ' "$test_directory/$word.report" > "$test_directory/$word.sites"
+    cmp - "$test_directory/$word.sites" <<'SITES' || fail "$word guard dispositions"
+10 checked-arithmetic discharged
+39 checked-arithmetic discharged
+49 checked-arithmetic discharged
+53 checked-arithmetic discharged
+55 division-remainder discharged
+76 shift discharged
+102 checked-arithmetic discharged
+120 checked-arithmetic residual
+134 checked-arithmetic residual
+SITES
+done
+
+# The same slot number and name cannot grant word bounds to signed values.
+sed 's/type "u64" int 64 unsigned/type "u64" int 64 signed/' \
+    "$test_directory/u64.vvair" > "$test_directory/signed.vvair"
+"$compiler" residual "$test_directory/signed.vvair" --entry probe --no-store -o "$test_directory/signed.report"
+awk -F '\t' '
+    $1=="site" { sites++; residual+=($5=="residual") }
+    END {exit !(sites==9 && residual==9)}
+' "$test_directory/signed.report" || fail "unsigned evidence applied to signed operands"
+
 # A copied field has its own extent, independent of other fields.
 projected_slice=tests/fixtures/residual_projected_slice.vva
 for entry in copied different_field; do
