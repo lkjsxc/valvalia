@@ -211,8 +211,6 @@ fn site_advice(world: &mut World, executable: &File, directory: &mut Directory,
         advice_case("site-scalar-invalid-advice.vva", &scalar.as_str().replace("0x10428u32", "0xd800u32"),
             "code as char", "match char::from_u32(code) { Some(character) => character, None => '\\0' }",
             "observed", "0\n", "integer-to-char casts are unavailable"),
-        advice_case("site-chars-advice.vva", include_str!("../tests/diagnostics/string_chars.vva"),
-            "value.chars()", "value.as_str().chars()", "probe", "4\n", "chars() is provided on a str view"),
     ];
     for (item, rewritten) in cases {
         write(directory, &item.name, item.source.as_bytes())?;
@@ -237,6 +235,18 @@ fn site_advice(world: &mut World, executable: &File, directory: &mut Directory,
         report.require(admitted.status == 0 && !contains(&admitted.errors, b"VELVALIA_EDITS "),
             format!("owned Vec loop inference refused {name}: {}", display_bytes(&admitted.errors)));
         values.push(ValueRequest { name, entry: "observed".to_string(), expected: "1\n".to_string() });
+    }
+    // String offers chars() directly, with the same borrow as value.as_str().chars().
+    let chars = include_str!("../tests/diagnostics/string_chars.vva");
+    for (name, source) in vec![
+        ("site-chars-direct.vva".to_string(), chars.to_string()),
+        ("site-chars-view.vva".to_string(), chars.replace("value.chars()", "value.as_str().chars()")),
+    ] {
+        write(directory, &name, source.as_bytes())?;
+        let admitted = invoke(world, executable, &command(config, "check", &name), b"")?;
+        report.require(admitted.status == 0 && !contains(&admitted.errors, b"VELVALIA_EDITS "),
+            format!("String chars refused {name}: {}", display_bytes(&admitted.errors)));
+        values.push(ValueRequest { name, entry: "probe".to_string(), expected: "4\n".to_string() });
     }
     let unrelated = "mod hidden { #[cfg(test)] fn fixture() {} }\npub fn probe() { fixture(); }\n";
     write(directory, "site-cfg-unrelated.vva", unrelated.as_bytes())?;

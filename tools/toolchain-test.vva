@@ -479,14 +479,29 @@ pub fn main(mut world: World) { scenario(&mut world, false); scenario(&mut world
     ];
     for (name, source, entry, expected) in cases {
         write(directory, &name, source.as_bytes())?;
+        // String now offers its str views, so these former rewrite specimens
+        // run directly; they keep their single-evaluation and value checks.
+        if matches!(name.as_str(), "split-edit.vva" | "split-custom-count-explicit.vva" | "split-once.vva"
+            | "parse-π.vva" | "string-edit.vva" | "string-once.vva") {
+            run_value(world, executable, config, report, &name, &entry, &expected)?;
+            continue;
+        }
         let checked = invoke(world, executable, &command(config, "check", &name), b"")?;
+        if name == "split-custom-count.vva" {
+            // Both the user's Count and Iterator::count apply, as in Rust; no rewrite is offered.
+            report.require(
+                checked.status == 1
+                    && contains(&checked.errors, b"E_TRAIT method count on str::Split<char> has 2 applicable implementations")
+                    && !contains(&checked.errors, b"VELVALIA_EDITS "),
+                format!("custom count ambiguity: {}", display_bytes(&checked.errors)),
+            );
+            continue;
+        }
         if checked.status != 1 {
             return Err(format!("diagnostic edit fixture {name} did not reject before its rewrite"));
         }
         let required = match name.as_str() {
-            "split-edit.vva" => "String.split requires a str receiver",
             "empty-edit.vva" => "empty array literal [] needs an element type",
-            "parse-π.vva" => "String.parse requires a str receiver",
             _ => "",
         };
         report.require(
@@ -494,35 +509,8 @@ pub fn main(mut world: World) { scenario(&mut world, false); scenario(&mut world
             format!("diagnostic edit fixture {name} omitted its construct, rule or language reference"),
         );
         let rewritten = diagnostic_edits::apply(&source, &checked.errors, &path(config, &name))?;
-        if name == "parse-π.vva" {
-            report.require(
-                rewritten.starts_with("// π: edits count bytes and preserve the public function and its attributes.\n#[allow(dead_code)]\npub fn probe() -> i64 {"),
-                "UTF-8 diagnostic rewrite changed the public function prefix".to_string(),
-            );
-        }
         write(directory, &name, rewritten.as_bytes())?;
-        if name == "split-custom-count.vva" {
-            // Repair the String receiver without choosing between two count traits.
-            report.require(
-                contains(rewritten.as_bytes(), b".count()"),
-                "String split repair replaced the user's count call".to_string(),
-            );
-            for engine in pair("native", "interpreter") {
-                let mut arguments = command(config, "run", &name);
-                option(&mut arguments, "--entry", &entry);
-                option(&mut arguments, "--engine", &engine);
-                let ambiguous = invoke(world, executable, &arguments, b"")?;
-                report.require(
-                    ambiguous.status == 1
-                        && ambiguous.output.is_empty() && ambiguous.result.is_empty()
-                        && contains(&ambiguous.errors, b"E_TRAIT method count on str::Split<char> has 2 applicable implementations")
-                        && !contains(&ambiguous.errors, b"VELVALIA_EDITS "),
-                    format!("custom count ambiguity {engine}: {}", display_bytes(&ambiguous.errors)),
-                );
-            }
-        } else {
-            run_value(world, executable, config, report, &name, &entry, &expected)?;
-        }
+        run_value(world, executable, config, report, &name, &entry, &expected)?;
     }
     write(directory, "nested-const.vva", r#"mod nested {
     pub fn value() -> i64 { const VALUE: i64 = 7; VALUE }

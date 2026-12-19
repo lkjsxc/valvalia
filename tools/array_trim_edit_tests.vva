@@ -1,4 +1,4 @@
-//! Apply array-view and proved-ASCII trim edits before either execution route.
+//! Apply array-view edits before either execution route; str.trim (Unicode White_Space) runs directly.
 use super::{command, contains, diagnostic_edits, display_bytes, invoke, path, run_values, write, Config, Report, ValueRequest};
 
 struct Case { name: String, source: String, entry: String, expected: String, rule: String }
@@ -53,13 +53,6 @@ pub fn main(mut world: World) {
     world.stdout().write(b"\n");
 }
 "#, "main", "12R12\n", "borrowed-array iteration has no applicable IntoIterator implementation"),
-        case("trim-literal-edit.vva", trim, "probe", "4\n", "str.trim is unavailable"),
-        case("trim-ascii-whitespace.vva", r#"pub fn probe() -> usize { "\t\r\n\u{b}\u{c} x \t\r\n".trim().len() }
-"#, "probe", "1\n", "str.trim is unavailable"),
-        case("trim-empty-edit.vva", r#"pub fn probe() -> usize { "".trim().len() }
-"#, "probe", "0\n", "str.trim is unavailable"),
-        case("trim-null-edit.vva", r#"pub fn probe() -> usize { " \0x\0 ".trim().len() }
-"#, "probe", "3\n", "str.trim is unavailable"),
     ];
     for item in cases {
         write(directory, &item.name, item.source.as_bytes())?;
@@ -72,6 +65,32 @@ pub fn main(mut world: World) {
         write(directory, &item.name, rewritten.as_bytes())?;
         values.push(ValueRequest { name: item.name.clone(), entry: item.entry.clone(), expected: item.expected.clone() });
     }
+    // trim follows Rust's char::is_whitespace: ASCII controls 9..13, NBSP and EM SPACE are trimmed.
+    let trims: Vec<(String, String, String)> = vec![
+        ("trim-literal.vva".to_string(), trim.to_string(), "4\n".to_string()),
+        ("trim-ascii-whitespace.vva".to_string(), r#"pub fn probe() -> usize { "\t\r\n\u{b}\u{c} x \t\r\n".trim().len() }
+"#.to_string(), "1\n".to_string()),
+        ("trim-empty.vva".to_string(), r#"pub fn probe() -> usize { "".trim().len() }
+"#.to_string(), "0\n".to_string()),
+        ("trim-null.vva".to_string(), r#"pub fn probe() -> usize { " \0x\0 ".trim().len() }
+"#.to_string(), "3\n".to_string()),
+        ("trim-dynamic.vva".to_string(), r#"fn measure(value: &str) -> usize { value.trim().len() }
+pub fn probe() -> usize { measure(" ab ") }
+"#.to_string(), "2\n".to_string()),
+        ("trim-nonbreaking.vva".to_string(), r#"pub fn probe() -> usize { "\u{a0} x \u{a0}".trim().len() }
+"#.to_string(), "1\n".to_string()),
+        ("trim-unicode.vva".to_string(), r#"pub fn probe() -> usize { "\u{2003}x\u{2003}".trim().len() }
+"#.to_string(), "1\n".to_string()),
+        ("trim-grouped.vva".to_string(), r#"pub fn probe() -> usize { (" x ").trim().len() }
+"#.to_string(), "1\n".to_string()),
+        ("trim-shadowed-path.vva".to_string(), r#"mod std { pub mod str { pub fn trim_ascii(value: &str) -> &str { &value[..0usize] } } }
+pub fn probe() -> usize { " x ".trim().len() }
+"#.to_string(), "1\n".to_string()),
+    ];
+    for (name, source, expected) in trims {
+        write(directory, &name, source.as_bytes())?;
+        values.push(ValueRequest { name, entry: "probe".to_string(), expected });
+    }
     let negatives: Vec<(String, String, String)> = vec![
         ("array-custom-protocol.vva".to_string(),
             format!("{array}\nstruct Other;\nimpl Iterator for Other {{ type Item = u8; fn next(&mut self) -> Option<u8> {{ None }} }}\nimpl IntoIterator for Other {{ type IntoIter = Other; fn into_iter(self) -> Other {{ self }} }}\n"),
@@ -79,17 +98,6 @@ pub fn main(mut world: World) {
         ("array-custom-index.vva".to_string(),
             format!("{array}\ntrait Index {{ fn index(&self) -> &u8; }}\nstruct Other {{ value: u8 }}\nimpl Index for Other {{ fn index(&self) -> &u8 {{ &self.value }} }}\n"),
             "borrowed-array iteration".to_string()),
-        ("trim-dynamic.vva".to_string(), r#"pub fn probe(value: &str) -> usize { value.trim().len() }
-"#.to_string(), "str.trim is unavailable".to_string()),
-        ("trim-nonbreaking.vva".to_string(), r#"pub fn probe() -> usize { "\u{a0} x \u{a0}".trim().len() }
-"#.to_string(), "str.trim is unavailable".to_string()),
-        ("trim-unicode.vva".to_string(), r#"pub fn probe() -> usize { "\u{2003}x\u{2003}".trim().len() }
-"#.to_string(), "str.trim is unavailable".to_string()),
-        ("trim-grouped.vva".to_string(), r#"pub fn probe() -> usize { (" x ").trim().len() }
-"#.to_string(), "str.trim is unavailable".to_string()),
-        ("trim-shadowed-path.vva".to_string(), r#"mod std { pub mod str { pub fn trim_ascii(value: &str) -> &str { &value[..0usize] } } }
-pub fn probe() -> usize { " x ".trim().len() }
-"#.to_string(), "str.trim is unavailable".to_string()),
     ];
     for (name, source, reason) in negatives {
         write(directory, &name, source.as_bytes())?;
@@ -97,12 +105,8 @@ pub fn probe() -> usize { " x ".trim().len() }
         report.require(rejected.status == 1 && contains(&rejected.errors, reason.as_bytes())
             && !contains(&rejected.errors, b"VELVALIA_EDITS "),
             format!("unsafe array/trim rewrite or unrelated rejection for {name}: {}", display_bytes(&rejected.errors)));
-        if name.starts_with("trim-") {
-            report.require(contains(&rejected.errors, b"bytes 9..13 and 32") && contains(&rejected.errors, b"Unicode spaces are preserved"),
-                format!("ASCII-only trim distinction missing for {name}"));
-        }
     }
-    // Observe the deliberately different Unicode behavior of the proposed API.
+    // std::str::trim_ascii stays ASCII-only and preserves Unicode spaces.
     let explicit = r#"pub fn probe() -> usize {
     assert!(std::str::trim_ascii("\u{a0} x \u{a0}") == "\u{a0} x \u{a0}");
     assert!(std::str::trim_ascii("\u{2003}x\u{2003}") == "\u{2003}x\u{2003}");
