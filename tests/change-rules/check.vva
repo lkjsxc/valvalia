@@ -1,0 +1,55 @@
+mod rules;
+use rules::{Sample, Verdict};
+
+// Two gains, then triples (corner, input, workdays). A workday count is
+// positive in this client, leaving zero for an observed division trap.
+pub fn main(mut input: Stdin, mut output: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    assert!(bytes.len() >= 2usize && (bytes.len() - 2usize) % 3usize == 0usize);
+    let mut streams = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    let mut pos = 2usize;
+    while pos < bytes.len() {
+        let corner = bytes[pos] as usize;
+        let key = bytes[pos + 1usize] as usize;
+        let days = bytes[pos + 2usize] as usize;
+        let value = if days == 0usize { None } else { Some(days) };
+        streams[corner].push(Sample { input: key, value });
+        pos += 3usize;
+    }
+    match rules::check(256usize, bytes[0usize] as usize, bytes[1usize] as usize,
+                       &streams[0usize], &streams[1usize], &streams[2usize], &streams[3usize]) {
+        Verdict::Accepted => output.write(b"accept\n"),
+        Verdict::Held => output.write(b"hold\n"),
+        Verdict::Refused(failures) => {
+            for failure in &failures {
+                output.write(format!("refuse {} {:?}\n", failure.input, failure.edge).as_bytes());
+            }
+        }
+    }
+}
+
+#[test]
+fn duplicate_does_not_replace_a_missing_input() {
+    let full = [Sample { input: 0usize, value: Some(1usize) },
+                Sample { input: 1usize, value: Some(1usize) }];
+    let duplicate = [Sample { input: 0usize, value: Some(1usize) },
+                     Sample { input: 0usize, value: Some(1usize) }];
+    let result = rules::check(2usize, 0usize, 0usize, &full, &full, &duplicate, &full);
+    assert!(matches!(result, Verdict::Held));
+}
+
+#[test]
+fn a_wrong_base_breaks_both_outgoing_edges() {
+    let o = [Sample { input: 0usize, value: Some(2usize) }];
+    let a = [Sample { input: 0usize, value: Some(2usize) }];
+    let b = [Sample { input: 0usize, value: Some(3usize) }];
+    let j = [Sample { input: 0usize, value: Some(4usize) }];
+    match rules::check(1usize, 1usize, 2usize, &o, &a, &b, &j) {
+        Verdict::Refused(failures) => {
+            assert!(failures.len() == 2usize);
+            assert!(matches!(failures[0usize].edge, rules::Edge::OA));
+            assert!(matches!(failures[1usize].edge, rules::Edge::OB));
+        }
+        _ => assert!(false),
+    }
+}

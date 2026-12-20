@@ -1,0 +1,56 @@
+mod core;
+mod model;
+mod validate;
+mod planner;
+
+pub fn review(d: i64) -> i64 { d }
+pub fn training(d: i64) -> i64 { d }
+
+pub fn adjusted(days: usize) -> usize {
+    assert!(days <= 9223372036854775807usize);
+    let total = training(review(days as i64));
+    assert!(total > 0i64);
+    assert!((total as usize) as i64 == total);
+    total as usize
+}
+
+fn observe(effort: usize, capacity: usize) -> usize {
+    let mut project = model::new_project();
+    project.horizon = 100usize;
+    project.people.push(model::Person { name: "ada".to_string(), capacity });
+    project.tasks.push(model::Task {
+        name: "reviewed".to_string(), person: "ada".to_string(), duration: effort,
+        earliest: 5usize, deadline: 100usize, tags: Vec::new(),
+        prerequisites: Vec::new(), line: 1usize,
+    });
+    let graph = validate::validate(&project);
+    assert!(graph.errors.is_empty());
+    let plan = planner::schedule(&project, &graph);
+    assert!(planner::verify(&project, &graph, &plan).is_empty());
+    assert!(plan.slots.len() == 1usize);
+    plan.slots[0usize].workdays
+}
+
+#[test]
+fn rounds_up() {
+    assert!(planner::effort_days(5usize, 4usize) == 2usize);
+    assert!(planner::effort_days(6usize, 3usize) == 2usize);
+}
+
+#[test]
+fn schedules_from_friday() {
+    assert!(observe(5usize, 4usize) == training(review(2i64)) as usize);
+    assert!(observe(1usize, 1usize) == training(review(1i64)) as usize);
+}
+
+pub fn main(mut input: Stdin, mut output: Stdout) {
+    let mut byte = [0u8; 1];
+    while input.read(&mut byte).unwrap() == 1usize {
+        let i = byte[0usize] as usize;
+        let effort = i / 8usize + 1usize;
+        let capacity = i % 8usize + 1usize;
+        output.write(format!("begin {effort} {capacity}\n").as_bytes());
+        let days = observe(effort, capacity);
+        output.write(format!("days {days}\n").as_bytes());
+    }
+}

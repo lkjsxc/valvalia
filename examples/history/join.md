@@ -112,6 +112,10 @@ Offsets of unrelated declarations can shift. The guard does not protect
 untouched callers, transitive behavior or effects, or establish persistent
 declaration identity.
 
+The [planner join pilot](../../tests/change-rules/README.md) tests the
+caller's result separately. It checks each promised increment before and
+after the other edit and holds the comparison on missing inputs.
+
 A binding conflict returns `join-held` and one JSON witness on stderr.
 The witness identifies the four revisions, two requests, author side,
 owner and site, with expected and observed descriptor hashes when available.

@@ -1,0 +1,56 @@
+//! Finite change rules for two independent increments on an unsigned result.
+//! Each stream is in domain order. None records a trap, never a missing input.
+pub struct Sample {
+    pub input: usize,
+    pub value: Option<usize>,
+}
+
+#[derive(Debug)]
+pub enum Edge { OA, OB, BJ, AJ }
+
+pub struct Failure {
+    pub input: usize,
+    pub edge: Edge,
+}
+
+pub enum Verdict {
+    Held,
+    Accepted,
+    Refused(Vec<Failure>),
+}
+
+fn complete(stream: &[Sample], size: usize) -> bool {
+    if stream.len() != size { return false; }
+    for i in 0usize..size {
+        if stream[i].input != i { return false; }
+    }
+    true
+}
+
+fn require_gain(failures: &mut Vec<Failure>, edge: Edge,
+                before: &Sample, after: &Sample, gain: usize) {
+    if let Some(start) = before.value {
+        if let Some(end) = after.value {
+            if end >= start && end - start == gain { return; }
+        }
+    }
+    failures.push(Failure { input: before.input, edge });
+}
+
+// A must still work on B's result, and B on A's. Check coverage first so
+// neither matching prefixes nor duplicate samples can authorize a join.
+pub fn check(size: usize, gain_a: usize, gain_b: usize,
+             base: &[Sample], a: &[Sample], b: &[Sample], joined: &[Sample]) -> Verdict {
+    if size == 0usize || !complete(base, size) || !complete(a, size)
+        || !complete(b, size) || !complete(joined, size) {
+        return Verdict::Held;
+    }
+    let mut failures = Vec::new();
+    for i in 0usize..size {
+        require_gain(&mut failures, Edge::OA, &base[i], &a[i], gain_a);
+        require_gain(&mut failures, Edge::OB, &base[i], &b[i], gain_b);
+        require_gain(&mut failures, Edge::BJ, &b[i], &joined[i], gain_a);
+        require_gain(&mut failures, Edge::AJ, &a[i], &joined[i], gain_b);
+    }
+    if failures.is_empty() { Verdict::Accepted } else { Verdict::Refused(failures) }
+}
