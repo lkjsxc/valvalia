@@ -439,6 +439,77 @@ def authority(compiler):
     require("file_read" in operations and operations <= allowed, ("unexpected effects", operations - allowed))
 
 
+def writer_cases(work, binary):
+    cases = Cases(work / "writer", [binary])
+    first = cases.setup()
+    log = cases.root / "log"
+    mapping = cases.evidence / "mapping.json"
+    mapping.write_bytes(GOLDEN)
+    steps = 0
+
+    def request(action, m, expected, error=b""):
+        nonlocal steps
+        line = f"{action} {m['expected_legacy_tip']} {m['child_legacy']} {m['candidate_archive_sha256']}\n"
+        before = log.read_bytes()
+        result = subprocess.run([binary], input=line.encode(), capture_output=True, env=cases.env)
+        require(result.returncode == 0 and result.stdout == (expected + "\n").encode()
+                and result.stderr == error, (line, expected, result))
+        if not expected.startswith("written "):
+            require(log.read_bytes() == before, "unexpected append")
+        steps += 1
+
+    def publish(index, action, m):
+        before = log.read_bytes()
+        event = b"birth-v1\n" + m["candidate_archive_sha256"].encode()
+        record = (b"VVAHIS01" + le(index) + bytes.fromhex(m["expected_legacy_tip"])
+                  + bytes.fromhex(m["child_legacy"]) + le(len(action)) + le(len(event))
+                  + action.encode() + event)
+        tip = sha(record)
+        request(action, m, f"written {index} {tip}")
+        require(log.read_bytes() == before + record + bytes.fromhex(tip), "record bytes")
+        require(sha((cases.objects / m["candidate_archive_sha256"]).read_bytes())
+                == m["candidate_archive_sha256"], "archive bytes")
+        return tip
+
+    request("A", dict(first, child_legacy=first["parent_legacy"]), "not-a-child")
+    candidate = cases.evidence / "candidate.archive"
+    candidate.write_bytes(archive("alternate"))
+    request("A", first, "incomplete", b"incomplete: ARCHIVE_DIGEST_MAPPING\n")
+    require(not (cases.objects / sha(archive("alternate"))).exists(), "staged unverified bytes")
+    candidate.write_bytes(archive("candidate"))
+    staged = cases.objects / first["candidate_archive_sha256"]
+    staged.write_bytes(b"damaged")
+    request("A", first, "incomplete", f"incomplete: object {staged.name} has changed\n".encode())
+    require(staged.read_bytes() == b"damaged", "replaced damaged object")
+    staged.unlink()
+    tip = publish(1, "A", first)
+
+    # A second application must extend the exact archived lineage at record 1.
+    raw = archive("noop")
+    value = decode(raw)
+    intent, binding = value["applications"][-1]
+    child = cases.record(files(raw), (bytes.fromhex(first["child_legacy"]),), ())
+    second = dict(first, expected_legacy_tip=tip, parent_legacy=first["child_legacy"],
+                  child_legacy=child.hex(), parent_roots=first["candidate_roots"],
+                  candidate_roots=value["roots"], intent=intent, binding=binding,
+                  parent_archive_sha256=first["candidate_archive_sha256"],
+                  candidate_archive_sha256=sha(raw))
+    candidate.write_bytes(raw)
+    (cases.evidence / "parent.archive").write_bytes(archive("alternate"))
+    mapping.write_text(json.dumps(dict(second, parent_archive_sha256=sha(archive("alternate")))))
+    request("B", second, "incomplete", b"incomplete: PARENT_ARCHIVE\n")
+    (cases.evidence / "parent.archive").write_bytes(archive("candidate"))
+    mapping.write_text(json.dumps(second))
+    publish(2, "B", second)
+    request("A", first, f"recorded 1 {tip}")
+    bad = bytearray(log.read_bytes())
+    bad[97] ^= 1
+    log.write_bytes(bad)
+    request("A", first, "damaged", b"damaged: record checksum mismatch\n")
+    require(steps == 8, steps)
+    print(f"ok history birth writer native: {steps}/8 complete, two linked publications")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", default="target/valvalia")
@@ -460,6 +531,10 @@ def main():
         require((cases.passed, cases.refused) == (51, 88), "incomplete native replay")
         print(f"ok history birth native: 139/139 complete, {cases.passed} offline matches including repeats, "
               f"{cases.refused} refusals, all inputs unchanged")
+        writer = work / "publish"
+        subprocess.run([compiler, "build", SOURCE, "--no-store", "--library-dir", "library",
+                        "--entry", "publish_birth_v1", *GRANTS[2:], "-o", writer], check=True)
+        writer_cases(work, writer)
 
 
 if __name__ == "__main__":

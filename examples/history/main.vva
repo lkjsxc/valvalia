@@ -9,24 +9,18 @@
 //! `no-history`, `damaged` and `invalid` answer any request they apply to. A failed
 //! write or sync prints `uncertain` on stderr, exits 1 and sends no reply.
 mod history_store;
+mod history_write;
 use history_store::{Fault, Store, NAME_LIMIT, EVENT_LIMIT};
 
 const INIT: &[u8] = b"init";
 const ADVANCE: &[u8] = b"advance";
 const SHOW: &[u8] = b"show";
-const CUT_RECORD: &[u8] = b"record";
-const CUT_SYNC: &[u8] = b"sync";
-const CUT_HEAD: &[u8] = b"head";
-
 enum Request {
     Init(Vec<u8>, [u8; 32]),
     Advance(Vec<u8>, [u8; 32], [u8; 32], Vec<u8>),
     Show,
 }
 enum Plan { Reply(String), Write([u8; 32], Vec<u8>, Vec<u8>) }
-#[derive(Clone, Copy, PartialEq)]
-enum Cut { Nothing, Record, Sync, Head }
-
 fn name(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.is_empty() || bytes.len() > NAME_LIMIT { return None; }
     for byte in bytes {
@@ -106,18 +100,10 @@ fn plan(store: &Store, request: Request) -> Plan {
                 hex(&records[last].tip), hex(&records[last].reference)))
         }
         Request::Advance(action, tip, reference, event) => {
-            if records.is_empty() { return Plan::Reply("no-history".to_string()); }
-            // A known action answers from its own record, however far the tip has moved.
-            if let Some(index) = store.find(&action) {
-                let record = &records[index];
-                if record.prev == tip && record.reference == reference && record.event == event {
-                    return Plan::Reply(format!("recorded {} {}", index, hex(&record.tip)));
-                }
-                return Plan::Reply("action-conflict".to_string());
+            match history_write::settle(store, &action, &tip, &reference, &event) {
+                Some(answer) => Plan::Reply(answer),
+                None => Plan::Write(reference, action, event),
             }
-            let last = records.len() - 1usize;
-            if records[last].tip == tip { return Plan::Write(reference, action, event); }
-            Plan::Reply(format!("stale {} {} {}", last, hex(&records[last].tip), hex(&records[last].reference)))
         }
     }
 }
@@ -157,21 +143,13 @@ fn serve(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: E
             return;
         }
     };
-    // The test entry prefixes the request with the step at which it stops.
-    let mut cut = Cut::Nothing;
-    let mut start = 0usize;
-    if test {
-        let mut space = 0usize;
-        while space < line.len() && line[space] != b' ' { space += 1usize; }
-        let word = &line[..space];
-        cut = if word == CUT_RECORD { Cut::Record } else if word == CUT_SYNC { Cut::Sync }
-            else if word == CUT_HEAD { Cut::Head } else { Cut::Nothing };
-        if cut == Cut::Nothing || space == line.len() {
+    let (cut, start) = match history_write::prefix(&line, test) {
+        Some(parts) => parts,
+        None => {
             output.write(b"invalid\n");
             return;
         }
-        start = space + 1usize;
-    }
+    };
     let request = match parse(&line[start..]) {
         Some(request) => request,
         None => {
@@ -198,37 +176,7 @@ fn serve(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: E
         }
         Plan::Write(reference, action, event) => (reference, action, event),
     };
-    if cut == Cut::Record {
-        // Leave the first half of the record unsynced, as a crash mid-write would.
-        let (bytes, _) = store.draft(&reference, &action, &event);
-        let mut log = match store.directory().open_append("log") {
-            Ok(log) => log,
-            Err(errno) => panic!("cut open log: errno {errno}"),
-        };
-        if log.write_all(&bytes[..bytes.len() / 2usize]).is_err() { panic!("cut write"); }
-        errors.write(b"cut record\n");
-        status.set_status(1u8);
-        return;
-    }
-    if cut == Cut::Sync {
-        // Occupy the head staging name, so publication fails after the record sync.
-        if store.directory().create_new(".head-next").is_err() { panic!("cut stage"); }
-    }
-    match store.append(reference, action, event) {
-        Ok(()) => {}
-        Err(Fault::Damaged(reason)) | Err(Fault::Uncertain(reason)) => {
-            uncertain(&mut errors, &mut status, &reason);
-            return;
-        }
-    }
-    if cut == Cut::Head {
-        errors.write(b"cut head\n");
-        status.set_status(1u8);
-        return;
-    }
-    let records = store.records();
-    let last = records.len() - 1usize;
-    output.write(format!("written {} {}\n", last, hex(&records[last].tip)).as_bytes());
+    history_write::finish(&mut store, reference, action, event, cut, &mut output, &mut errors, &mut status);
 }
 
 pub fn main(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus, root: Directory) {

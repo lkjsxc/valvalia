@@ -12,6 +12,7 @@
 //!   join     ACTION TIP REF STALE EVENT -> as submit, also not-siblings | join-held
 //!   join_guarded_v1   same input as join, with a direct binding check before tests
 //!   inspect_birth_v1  one JSON mapping, read-only snapshot and evidence (birth.md)
+//!   publish_birth_v1  ACTION TIP REF ARCHIVE_SHA256 (storage only, birth.md)
 //!   verify   (no input)               -> verified N | incomplete N | not-a-child N
 //!
 //! `no-history`, `damaged` and `invalid` answer any request they apply to. A failed
@@ -28,6 +29,8 @@
 //! profile denies fchmod and descendants. The compiler's output goes to stderr
 //! only. A pass retakes the lock, repeats steps 1-2 and appends through the store.
 mod history_store;
+mod history_write;
+use history_write::settle;
 mod objects;
 mod join_guard;
 mod birth;
@@ -94,6 +97,72 @@ pub fn inspect_birth_v1(mut input: Stdin, mut output: Stdout, mut errors: Stderr
             reply(&mut output, &format!("refused {reason} compiler_admission=not_evaluated")),
         Err(objects::Fault::Uncertain(problem)) => uncertain(&mut errors, &mut status, &problem),
     }
+}
+
+/// Storage only. This entry has no compiler grant and makes no admission claim.
+pub fn publish_birth_v1(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus,
+    root: Directory, evidence: ReadDirectory) {
+    publish_birth(input, output, errors, status, root, evidence, false);
+}
+pub fn cut_birth_v1(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus,
+    root: Directory, evidence: ReadDirectory) {
+    publish_birth(input, output, errors, status, root, evidence, true);
+}
+fn publish_birth(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: ExitStatus,
+    mut root: Directory, mut evidence: ReadDirectory, test: bool) {
+    let line = match read_line(&mut input, 7 + NAME_LIMIT + 3 * 65) {
+        Ok(Some(line)) => line,
+        Ok(None) => return reply(&mut output, "invalid"),
+        Err(errno) => return uncertain(&mut errors, &mut status, &format!("read request: errno {errno}")),
+    };
+    let (cut, start) = match history_write::prefix(&line, test) {
+        Some(parts) => parts,
+        None => return reply(&mut output, "invalid"),
+    };
+    let (action, tip, child, digest) = match parse_submit(&line[start..]) {
+        Some(request) => request,
+        None => return reply(&mut output, "invalid"),
+    };
+    let id = match parse_id(&digest) {
+        Some(id) => id,
+        None => return reply(&mut output, "invalid"),
+    };
+    let event = birth::event(&id);
+    let first = match root.open_directory(".") {
+        Ok(first) => first,
+        Err(errno) => return uncertain(&mut errors, &mut status, &format!("open history root: errno {errno}")),
+    };
+    let store = match open_store(first, &mut output, &mut errors, &mut status) {
+        Some(store) => store,
+        None => return,
+    };
+    if let Some(answer) = settle(&store, &action, &tip, &child, &event) {
+        return reply(&mut output, &answer);
+    }
+    let (parent, previous) = {
+        let records = store.records();
+        let last = &records[records.len() - 1];
+        (last.reference, last.event.clone())
+    };
+    drop(store);
+    match birth::put(&mut root, &mut evidence, &tip, &parent, &child, &id, &previous) {
+        Ok(birth::Put::Staged) => {}
+        Ok(birth::Put::NotChild) => return reply(&mut output, "not-a-child"),
+        Err(objects::Fault::Incomplete(reason)) => {
+            errors.write(format!("incomplete: {reason}\n").as_bytes());
+            return reply(&mut output, "incomplete");
+        }
+        Err(objects::Fault::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
+    }
+    // No nested locks. Recheck after staging, exactly as submit does after the gate.
+    let mut store = match open_store(root, &mut output, &mut errors, &mut status) {
+        Some(store) => store,
+        None => return,
+    };
+    if let Some(answer) = settle(&store, &action, &tip, &child, &event) {
+        return reply(&mut output, &answer);
+    }
+    history_write::finish(&mut store, child, action, event, cut, &mut output, &mut errors, &mut status);
 }
 
 // ---- put ----
@@ -367,24 +436,6 @@ pub fn get(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status:
 
 // ---- submit ----
 
-/// Steps 1 and 2: a known action or a moved tip answers without the gate.
-fn settle(store: &Store, action: &[u8], tip: &[u8; 32], reference: &[u8; 32], event: &[u8]) -> Option<String> {
-    let records = store.records();
-    if records.is_empty() { return Some("no-history".to_string()); }
-    // A known action answers from its own record, however far the tip has moved.
-    if let Some(index) = store.find(action) {
-        let record = &records[index];
-        if record.prev == *tip && record.reference == *reference && record.event == event.to_vec() {
-            return Some(format!("recorded {} {}", index, hex(&record.tip)));
-        }
-        return Some("action-conflict".to_string());
-    }
-    let last = records.len() - 1usize;
-    if records[last].tip != *tip {
-        return Some(format!("stale {} {} {}", last, hex(&records[last].tip), hex(&records[last].reference)));
-    }
-    None
-}
 fn open_store(root: Directory, output: &mut Stdout, errors: &mut Stderr, status: &mut ExitStatus) -> Option<Store> {
     match Store::open(root) {
         Ok(store) => Some(store),

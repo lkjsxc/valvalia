@@ -323,6 +323,15 @@ impl Objects {
         }
         Ok(Loaded { revision, contents, requests })
     }
+    /// Finish a standalone put before a history record can refer to it.
+    /// On reuse another writer could have died between rename and directory sync.
+    pub fn put_archive(&mut self, bytes: &[u8]) -> Result<(), Fault> {
+        let lock = self.lock()?;
+        let (_, written) = self.store(bytes, TREE_LIMIT)?;
+        if !written { uncertain(self.writable()?.sync(), "sync existing archive name")?; }
+        drop(lock);
+        Ok(())
+    }
     /// Store `bytes` under their SHA-256 unless already present. Returns the ID
     /// and whether anything was written. The caller holds `lock()`. A present
     /// object that does not rehash is incomplete; it is not replaced.
@@ -333,7 +342,7 @@ impl Objects {
             Ok(Opened::Missing) => {}
             Ok(Opened::Oversized) => return Err(Fault::Incomplete(format!("object {name} exceeds its limit"))),
             Ok(Opened::Bytes(present)) => {
-                if present == bytes.to_vec() { return Ok((id, false)); }
+                if present.as_slice() == bytes { return Ok((id, false)); }
                 return Err(Fault::Incomplete(format!("object {name} has changed")));
             }
             Err(errno) => return Err(Fault::Uncertain(format!("read object {name}: errno {errno}"))),

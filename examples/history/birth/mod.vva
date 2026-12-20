@@ -1,5 +1,5 @@
-//! A read-only mapping between an independently named legacy snapshot and
-//! one supplied V1 application. No lock, recovery, admission or publication.
+//! Validate one supplied V1 application against legacy objects. Only the
+//! offline entry reads the raw log. The writer supplies a locked snapshot.
 mod codec;
 mod journal;
 mod archive;
@@ -148,8 +148,47 @@ pub fn run(input: &mut Stdin, root: &mut ReadDirectory, evidence: &mut ReadDirec
     let candidate = objects.load(&child)?;
     checked(need(candidate.revision.parents.len() == 1
         && candidate.revision.parents[0] == reference, "LEGACY_BINDING"))?;
+    let (outcome, _) = validate(evidence, &v, &parent, &candidate)?;
+    Ok(outcome)
+}
+
+fn validate(evidence: &mut ReadDirectory, v: &Value, parent: &Loaded, candidate: &Loaded)
+    -> Result<(String, Vec<u8>), Fault> {
     checked(need(parent.requests.is_empty() && candidate.requests.is_empty(), "UNSUPPORTED_REQUESTS"))?;
     let parent_raw = read(evidence, "parent.archive", objects::TREE_LIMIT)?;
     let candidate_raw = read(evidence, "candidate.archive", objects::TREE_LIMIT)?;
-    checked(inspect(&v, &parent, &candidate, &parent_raw, &candidate_raw))
+    let outcome = checked(inspect(v, parent, candidate, &parent_raw, &candidate_raw))?;
+    Ok((outcome, candidate_raw))
+}
+
+pub enum Put { Staged, NotChild }
+
+/// Validate before taking the object lock. Publish the bytes we checked,
+/// even if the evidence directory changes before the append.
+pub fn put(root: &mut Directory, evidence: &mut ReadDirectory, tip: &[u8; 32],
+    reference: &[u8; 32], child: &[u8; 32], id: &[u8; 32], previous: &[u8]) -> Result<Put, Fault> {
+    let mut objects = Objects::find(root)?.ok_or(Fault::Incomplete("missing objects".to_string()))?;
+    let parent = objects.load(reference)?;
+    let candidate = objects.load(child)?;
+    if candidate.revision.parents.len() != 1 || candidate.revision.parents[0] != *reference {
+        return Ok(Put::NotChild);
+    }
+    let v = checked(mapping(&read(evidence, "mapping.json", MAPPING_LIMIT)?))?;
+    let matches = checked(raw_id(&v, "expected_legacy_tip"))? == *tip
+        && checked(raw_id(&v, "parent_legacy"))? == *reference
+        && checked(raw_id(&v, "child_legacy"))? == *child
+        && checked(raw_id(&v, "candidate_archive_sha256"))? == *id;
+    checked(need(matches, "MAPPING_REQUEST"))?;
+    if previous.starts_with(b"birth-v1\n") {
+        let parent_id = checked(raw_id(&v, "parent_archive_sha256"))?;
+        checked(need(previous == event(&parent_id).as_slice(), "PARENT_ARCHIVE"))?;
+    }
+    let (_, bytes) = validate(evidence, &v, &parent, &candidate)?;
+    objects.put_archive(&bytes)?;
+    Ok(Put::Staged)
+}
+
+/// LF separates the birth namespace from single-line advance and submit events.
+pub fn event(id: &[u8; 32]) -> Vec<u8> {
+    format!("birth-v1\n{}", objects::hex(id)).as_bytes().to_vec()
 }

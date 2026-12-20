@@ -12,7 +12,12 @@ while [ "$#" -gt 0 ]; do
 done
 mkdir -p target
 work=$(mktemp -d target/history-test.XXXXXX)
-trap 'rm -rf "$work"' EXIT
+writers=
+cleanup() {
+    for pid in $writers; do kill -KILL "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; done
+    rm -rf "$work"
+}
+trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -45,8 +50,10 @@ call() {
     reply=$(cat "$work/out")
     printf '%s %s -> %s [%s]\n' "$entry" "$request" "$reply" "$code" >>"$base/transcript"
 }
-expect() {
-    call main "$1" "$2"
+expect() { check_reply main "$@"; }
+check_reply() {
+    call "$1" "$2" "$3"
+    shift
     [ "$code" -eq 0 ] && [ "$reply" = "$3" ] || fail "$2: expected '$3', got '$reply' (exit $code) $(cat "$work/err")"
 }
 # A crashed or failed writer: no reply line and a nonzero exit.
@@ -75,6 +82,38 @@ refuse() {
         grep -Fqx "damaged: $2" "$work/err" || fail "$1: expected reason '$2', got '$(cat "$work/err")'"
     done
     unchanged "$1" damaged
+}
+# Run both protocols through the same append cuts. Keep the uncut tip and
+# lengths for the framing and recovery checks below.
+three_cuts() {
+    writer=$1 cutter=$2 index=$3
+    cp -a "$s" "$base/uncut"
+    call "$writer" "$base/uncut" "$c"
+    t2=${reply#written $index }
+    [ "$code" -eq 0 ] && [ "$reply" = "written $index $t2" ] && [ "${#t2}" -eq 64 ] || fail "$c: '$reply'"
+    full=$(stat -c %s "$base/uncut/log")
+    before=$(stat -c %s "$s/log")
+    cp -a "$s" "$base/cut-record"
+    silent "$cutter" "$base/cut-record" "record $c"
+    size=$(stat -c %s "$base/cut-record/log")
+    [ "$size" -gt "$before" ] && [ "$size" -lt "$full" ] || fail "mid-record cut left $size bytes"
+    check_reply "$writer" "$base/cut-record" "$c" "written $index $t2"
+    cp -a "$s" "$base/cut-sync"
+    silent "$cutter" "$base/cut-sync" "sync $c"
+    grep -q '^uncertain ' "$work/err" || fail 'failed head publication did not print uncertain'
+    [ "$(stat -c %s "$base/cut-sync/log")" -eq "$full" ] || fail 'record was not synced before head publication'
+    cmp -s "$s/head" "$base/cut-sync/head" || fail 'head moved before publication'
+    check_reply "$writer" "$base/cut-sync" "$c" "recorded $index $t2"
+    cp -a "$s" "$base/cut-head"
+    silent "$cutter" "$base/cut-head" "head $c"
+    snapshot "$base/cut-head"
+    check_reply "$writer" "$base/cut-head" "$c" "recorded $index $t2"
+    unchanged "$base/cut-head" recorded
+    for cut in record sync head; do
+        cmp -s "$base/uncut/log" "$base/cut-$cut/log" || fail "cut $cut log differs from one uncut write"
+        cmp -s "$base/uncut/head" "$base/cut-$cut/head" || fail "cut $cut head differs from one uncut write"
+        [ ! -e "$base/cut-$cut/.head-next" ] || fail "cut $cut left a staged head"
+    done
 }
 scenario() {
     base=$work/$engine
@@ -105,35 +144,8 @@ scenario() {
     expect "$s" show "demo 1 $t1 $r1"
     unchanged "$s" show
 
-    # C cut at three steps. Each retry settles C exactly once.
-    cp -a "$s" "$base/uncut"
     c="advance C $t1 $r3 gamma event with spaces"
-    call main "$base/uncut" "$c"
-    t2=${reply#written 2 }
-    [ "$code" -eq 0 ] && [ "$reply" = "written 2 $t2" ] && [ "${#t2}" -eq 64 ] || fail "C: '$reply'"
-    full=$(stat -c %s "$base/uncut/log")
-    before=$(stat -c %s "$s/log")
-    cp -a "$s" "$base/cut-record"
-    silent cut "$base/cut-record" "record $c"
-    size=$(stat -c %s "$base/cut-record/log")
-    [ "$size" -gt "$before" ] && [ "$size" -lt "$full" ] || fail "mid-record cut left $size bytes"
-    expect "$base/cut-record" "$c" "written 2 $t2"
-    cp -a "$s" "$base/cut-sync"
-    silent cut "$base/cut-sync" "sync $c"
-    grep -q '^uncertain ' "$work/err" || fail 'failed head publication did not print uncertain'
-    [ "$(stat -c %s "$base/cut-sync/log")" -eq "$full" ] || fail 'record was not synced before head publication'
-    cmp -s "$s/head" "$base/cut-sync/head" || fail 'head moved before publication'
-    expect "$base/cut-sync" "$c" "recorded 2 $t2"
-    cp -a "$s" "$base/cut-head"
-    silent cut "$base/cut-head" "head $c"
-    snapshot "$base/cut-head"
-    expect "$base/cut-head" "$c" "recorded 2 $t2"
-    unchanged "$base/cut-head" recorded
-    for cut in record sync head; do
-        cmp -s "$base/uncut/log" "$base/cut-$cut/log" || fail "cut $cut log differs from one uncut write"
-        cmp -s "$base/uncut/head" "$base/cut-$cut/head" || fail "cut $cut head differs from one uncut write"
-        [ ! -e "$base/cut-$cut/.head-next" ] || fail "cut $cut left a staged head"
-    done
+    three_cuts main cut 2
     # Past head nothing was acknowledged. A crash or failed sync can leave zeros or
     # stale bytes there; opening truncates them instead of answering damaged.
     mkdir "$base/tail-zeros" "$base/tail-flip"
@@ -190,3 +202,106 @@ for log in "$work"/native/*/log; do
     logs=$((logs + 1))
 done
 printf 'ok history: identical replies and %s logs on native and interpreter\n' "$logs"
+
+# Stage the frozen legacy revisions through put. The birth writer checks both
+# projections and stages candidate.archive itself before taking the append lock.
+engine=native
+base=$work/birth
+s=$base/start
+fixture=tools/fixtures/history-birth
+mkdir -p "$s" "$base/empty" "$base/child/notes"
+cp -a "$fixture/r0/." "$base/child/"
+cp "$fixture/request/001-refund.json" "$base/child/notes/refund-request.json"
+export VALVALIA_HISTORY_EVIDENCE=$fixture VALVALIA_HISTORY_REQUESTS=$base/empty
+revision=examples/history/revision.vva
+# shellcheck disable=SC2086
+"$compiler" build "$revision" --library-dir library --entry put $grants \
+    --grant tree=env:VALVALIA_HISTORY_TREE --grant requests=env:VALVALIA_HISTORY_REQUESTS -o "$work/put"
+for name in publish_birth_v1 cut_birth_v1; do
+    # shellcheck disable=SC2086
+    "$compiler" build "$revision" --library-dir library --entry "$name" $grants \
+        --grant evidence=env:VALVALIA_HISTORY_EVIDENCE -o "$work/$name"
+done
+parent=c64c8a88cf0269763c57f3c484f50d427db4cf7cd24968d45969000f7f32c9cb
+child=b2113c861b62e1afbeadce9c1c3b2440693c327f014f9f9f7ae6512a9d3a8a77
+tip=5b7f1e9fb7e82003193d59be10b5d20ea2be62b056e29d61c6bf663128128d88
+digest=$(sha256sum "$fixture/candidate.archive" | cut -c1-64)
+other=$(sha256sum "$fixture/alternate.archive" | cut -c1-64)
+export VALVALIA_HISTORY_TREE=$fixture/r0
+check_reply put "$s" none "revision $parent"
+VALVALIA_HISTORY_TREE=$base/child
+check_reply put "$s" "$parent" "revision $child"
+expect "$s" "init demo $parent" "written 0 $tip"
+c="A $tip $child $digest"
+[ ! -e "$s/objects/$digest" ] || fail 'archive already staged'
+three_cuts publish_birth_v1 cut_birth_v1 1
+printf 'birth-v1\n%s' "$digest" >"$work/event"
+tail -c 105 "$base/uncut/log" | head -c 73 | cmp - "$work/event" || fail 'birth event bytes'
+for cut in record sync head; do
+    state=$base/cut-$cut
+    cmp "$fixture/candidate.archive" "$state/objects/$digest" || fail "$cut object"
+    snapshot "$state"
+    check_reply "$writer" "$state" "A $tip $child $other" action-conflict
+    check_reply "$writer" "$state" "B $tip $child $digest" "stale 1 $t2 $child"
+    unchanged "$state" conflict
+    call main "$state" "advance later $t2 $r3 later"
+    [ "$code" -eq 0 ] && [ "$reply" = "written 2 ${reply#written 2 }" ] || fail "later: $reply"
+    snapshot "$state"
+    check_reply "$writer" "$state" "$c" "recorded 1 $t2"
+    unchanged "$state" recorded
+done
+
+# Wait for the writer to open the lock we hold. Both descriptors are closed
+# in each child, so releasing either parent lock admits the queued writers.
+at_lock() {
+    tries=0
+    while [ "$tries" -lt 1000 ]; do
+        for fd in /proc/"$1"/fd/*; do
+            [ "$fd" -ef "$2" ] && return 0
+        done
+        kill -0 "$1" 2>/dev/null || fail "writer exited before $2"
+        sleep 0.01
+        tries=$((tries + 1))
+    done
+    fail "writer did not reach $2"
+}
+printf '%s\n' "$c" >"$work/request"
+for trial in kill race; do
+    state=$base/$trial
+    cp -a "$s" "$state"
+    snapshot "$state"
+    exec 8>>"$state/objects/.lock" 9>>"$state/lock"
+    flock -x 8
+    for n in 1 2; do
+        VALVALIA_HISTORY_STATE=$state "$work/$writer" <"$work/request" >"$work/out$n" 8>&- 9>&- &
+        pid=$!
+        writers="$writers $pid"
+        at_lock "$pid" "$state/objects/.lock"
+        if [ "$trial" = kill ]; then break; fi
+    done
+    flock -x -w 10 9 || fail 'history lock held across put'
+    flock -u 8
+    for pid in $writers; do at_lock "$pid" "$state/lock"; done
+    cmp "$fixture/candidate.archive" "$state/objects/$digest" || fail "$trial staged bytes"
+    unchanged "$state" staged
+    if [ "$trial" = kill ]; then
+        kill -KILL "$pid"
+        rc=0
+        wait "$pid" 2>/dev/null || rc=$?
+        writers=
+        [ "$rc" -eq 137 ] && [ ! -s "$work/out1" ] || fail "put cut: $rc"
+        exec 8>&- 9>&-
+        check_reply "$writer" "$state" "$c" "written 1 $t2"
+    else
+        exec 8>&- 9>&-
+        for pid in $writers; do wait "$pid" || fail 'concurrent writer failed'; done
+        writers=
+        printf 'recorded 1 %s\nwritten 1 %s\n' "$t2" "$t2" >"$work/expected"
+        LC_ALL=C sort "$work/out1" "$work/out2" | cmp - "$work/expected" || fail 'concurrent replies'
+    fi
+    check_reply "$writer" "$state" "$c" "recorded 1 $t2"
+    check_reply "$writer" "$state" "A $tip $child $other" action-conflict
+    check_reply "$writer" "$state" "B $tip $child $digest" "stale 1 $t2 $child"
+    for file in log head; do cmp "$state/$file" "$base/uncut/$file" || fail "$trial $file"; done
+done
+printf 'ok history birth native: 4/4 cuts and 2/2 concurrent writers complete, one publication each\n'

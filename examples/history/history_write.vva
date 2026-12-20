@@ -1,0 +1,82 @@
+//! Shared action settlement and publication for the reference and birth writers.
+use crate::history_store::{Fault, Store};
+use crate::{hex, uncertain};
+
+const CUT_RECORD: &[u8] = b"record";
+const CUT_SYNC: &[u8] = b"sync";
+const CUT_HEAD: &[u8] = b"head";
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Cut { Nothing, Record, Sync, Head }
+
+/// Steps 1 and 2: a known action or a moved tip answers before staging or admission.
+pub fn settle(store: &Store, action: &[u8], tip: &[u8; 32], reference: &[u8; 32], event: &[u8]) -> Option<String> {
+    let records = store.records();
+    if records.is_empty() { return Some("no-history".to_string()); }
+    // A known action answers from its own record, however far the tip has moved.
+    if let Some(index) = store.find(action) {
+        let record = &records[index];
+        if record.prev == *tip && record.reference == *reference && record.event == event.to_vec() {
+            return Some(format!("recorded {} {}", index, hex(&record.tip)));
+        }
+        return Some("action-conflict".to_string());
+    }
+    let last = records.len() - 1usize;
+    if records[last].tip != *tip {
+        return Some(format!("stale {} {} {}", last, hex(&records[last].tip), hex(&records[last].reference)));
+    }
+    None
+}
+
+pub fn prefix(line: &[u8], test: bool) -> Option<(Cut, usize)> {
+    // The test entry prefixes the request with the step at which it stops.
+    let mut cut = Cut::Nothing;
+    let mut start = 0usize;
+    if test {
+        let mut space = 0usize;
+        while space < line.len() && line[space] != b' ' { space += 1usize; }
+        let word = &line[..space];
+        cut = if word == CUT_RECORD { Cut::Record } else if word == CUT_SYNC { Cut::Sync }
+            else if word == CUT_HEAD { Cut::Head } else { Cut::Nothing };
+        if cut == Cut::Nothing || space == line.len() {
+            return None;
+        }
+        start = space + 1usize;
+    }
+    Some((cut, start))
+}
+
+pub fn finish(store: &mut Store, reference: [u8; 32], action: Vec<u8>, event: Vec<u8>,
+    cut: Cut, output: &mut Stdout, errors: &mut Stderr, status: &mut ExitStatus) {
+    if cut == Cut::Record {
+        // Leave the first half of the record unsynced, as a crash mid-write would.
+        let (bytes, _) = store.draft(&reference, &action, &event);
+        let mut log = match store.directory().open_append("log") {
+            Ok(log) => log,
+            Err(errno) => panic!("cut open log: errno {errno}"),
+        };
+        if log.write_all(&bytes[..bytes.len() / 2usize]).is_err() { panic!("cut write"); }
+        errors.write(b"cut record\n");
+        status.set_status(1u8);
+        return;
+    }
+    if cut == Cut::Sync {
+        // Occupy the head staging name, so publication fails after the record sync.
+        if store.directory().create_new(".head-next").is_err() { panic!("cut stage"); }
+    }
+    match store.append(reference, action, event) {
+        Ok(()) => {}
+        Err(Fault::Damaged(reason)) | Err(Fault::Uncertain(reason)) => {
+            uncertain(errors, status, &reason);
+            return;
+        }
+    }
+    if cut == Cut::Head {
+        errors.write(b"cut head\n");
+        status.set_status(1u8);
+        return;
+    }
+    let records = store.records();
+    let last = records.len() - 1usize;
+    output.write(format!("written {} {}\n", last, hex(&records[last].tip)).as_bytes());
+}
