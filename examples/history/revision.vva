@@ -1,5 +1,5 @@
 //! Revisions over the guarded history reference. Each process reads one request
-//! line on stdin and writes at most one reply line:
+//! on stdin and writes at most one reply line:
 //!
 //!   put      PARENT | none            -> revision ID | incomplete | too-large LIMIT
 //!                                        | invalid-path | unsupported-entry
@@ -11,6 +11,7 @@
 //!                                        | written N NEW_TIP
 //!   join     ACTION TIP REF STALE EVENT -> as submit, also not-siblings | join-held
 //!   join_guarded_v1   same input as join, with a direct binding check before tests
+//!   inspect_birth_v1  one JSON mapping, read-only snapshot and evidence (birth.md)
 //!   verify   (no input)               -> verified N | incomplete N | not-a-child N
 //!
 //! `no-history`, `damaged` and `invalid` answer any request they apply to. A failed
@@ -29,6 +30,7 @@
 mod history_store;
 mod objects;
 mod join_guard;
+mod birth;
 use history_store::{Fault, Store, NAME_LIMIT, EVENT_LIMIT};
 use objects::{Objects, Loaded, Revision, hex, parse_id, segment_ok, read_bounded,
     BLOB_LIMIT, TREE_LIMIT, FILE_LIMIT, REQUEST_LIMIT, PATH_LIMIT, DEPTH_LIMIT, RECORD_LIMIT};
@@ -80,6 +82,18 @@ fn text(bytes: &[u8]) -> String {
     let mut text = String::new();
     for byte in bytes { text.push(*byte as char); }
     text
+}
+
+/// Inspection has no writable Directory or compiler capability. The outcome
+/// describes the supplied archive, never a transition of the guarded history.
+pub fn inspect_birth_v1(mut input: Stdin, mut output: Stdout, mut errors: Stderr,
+    mut status: ExitStatus, mut root: ReadDirectory, mut evidence: ReadDirectory) {
+    match birth::run(&mut input, &mut root, &mut evidence) {
+        Ok(outcome) => reply(&mut output, &format!("{outcome} compiler_admission=not_evaluated")),
+        Err(objects::Fault::Incomplete(reason)) =>
+            reply(&mut output, &format!("refused {reason} compiler_admission=not_evaluated")),
+        Err(objects::Fault::Uncertain(problem)) => uncertain(&mut errors, &mut status, &problem),
+    }
 }
 
 // ---- put ----

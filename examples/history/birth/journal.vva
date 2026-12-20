@@ -1,0 +1,332 @@
+//! Replay the supplied V1 journal independently of the declaration table.
+//! This profile has a lineage-free anchor followed by single whole-file
+//! births, exact moves and no-ops. A duplicate birth ends resolved replay.
+use super::codec::{Reader, Writer, Roots, V1, need, framed_id};
+use crate::objects::{path_ok, FILE_LIMIT, DEPTH_LIMIT, PATH_LIMIT, BLOB_LIMIT};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub struct Journal {
+    pub origin: Vec<u8>, pub events: Vec<Vec<u8>>, genesis: String,
+}
+pub fn journal(raw: &[u8]) -> Result<Journal, String> {
+    let mut r = Reader::new(raw);
+    r.map(4)?;
+    r.key("events")?;
+    let mut events = Vec::new();
+    for _ in 0..r.list()? { events.push(r.bytes()?); }
+    r.key("origin")?; let origin = r.bytes()?;
+    need(origin.len() == 16, "origin must be 16 bytes")?;
+    r.key("schema")?; need(r.text()? == V1, "unsupported journal schema")?;
+    r.key("genesis")?; let genesis = r.reference()?;
+    r.end()?;
+    Ok(Journal { origin, events, genesis })
+}
+impl Journal {
+    pub fn extends(&self, base: &Journal) -> bool {
+        if self.origin != base.origin || self.genesis != base.genesis
+            || self.events.len() < base.events.len() { return false; }
+        for i in 0..base.events.len() {
+            if self.events[i] != base.events[i] { return false; }
+        }
+        true
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Item { pub kind: String, pub data: Vec<u8> }
+pub struct FileEntry { pub name: Vec<u8>, pub item: Item }
+pub struct Entity { pub version: String, pub birth: String, pub path: Vec<u8> }
+#[derive(PartialEq)]
+pub struct Source { pub path: Vec<u8>, pub previous: String }
+#[derive(PartialEq)]
+pub struct Change {
+    pub eid: Vec<u8>, pub destination: Vec<u8>, pub item: Item, pub source: Option<Source>,
+}
+pub struct State {
+    pub roots: Roots,
+    pub files: BTreeMap<Vec<u8>, FileEntry>,
+    pub entities: BTreeMap<Vec<u8>, Entity>,
+    pub unresolved: bool,
+    pub regular: bool,
+}
+pub struct Step {
+    pub before: Roots, pub after: Roots, pub application: String,
+    pub actor: String, pub message: String, pub change: Option<Change>,
+}
+pub struct Replay { pub state: State, pub steps: Vec<Step>, pub witnesses: BTreeSet<String> }
+
+// Retain the encoded component tuple for V1 ordering, and the joined name
+// for VVAREV01. Neither ordering may be used in place of the other.
+pub fn path(r: &mut Reader<'_>) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let n = r.list()?;
+    need(n > 0 && n <= DEPTH_LIMIT, "unsupported path form")?;
+    let mut key = Writer::new();
+    key.list(n);
+    let mut name: Vec<u8> = Vec::new();
+    for i in 0..n {
+        let part = r.text()?;
+        need(!part.as_bytes().contains(&b'/') && !part.as_bytes().contains(&b'\\')
+            && !part.as_bytes().contains(&b':'), "unsupported path form")?;
+        if i != 0 { name.push(b'/'); }
+        need(name.len() + part.len() <= PATH_LIMIT, "unsupported path form")?;
+        name.extend_from_slice(part.as_bytes());
+        key.text(&part);
+    }
+    need(path_ok(&name), "unsupported path form")?;
+    Ok((key.raw, name))
+}
+pub fn item(r: &mut Reader<'_>) -> Result<Item, String> {
+    let kind = r.text()?;
+    need(kind == "file" || kind == "executable", "unsupported file kind")?;
+    let data = r.bytes()?;
+    need(data.len() <= BLOB_LIMIT, "file exceeds the blob limit")?;
+    Ok(Item { kind, data })
+}
+pub fn entity(r: &mut Reader<'_>, origin: &[u8]) -> Result<Vec<u8>, String> {
+    let eid = r.bytes()?;
+    need(eid.len() == 36, "INVALID_EID")?;
+    need(&eid[..16] == origin, "FOREIGN_EID")?;
+    Ok(eid)
+}
+fn files(r: &mut Reader<'_>) -> Result<BTreeMap<Vec<u8>, FileEntry>, String> {
+    let count = r.list()?;
+    need(count <= FILE_LIMIT, "file count exceeds its limit")?;
+    let mut result = BTreeMap::new();
+    let mut names = BTreeSet::new();
+    let mut last: Vec<u8> = Vec::new();
+    for _ in 0..count {
+        need(r.list()? == 3, "invalid file entry")?;
+        let (key, name) = path(r)?;
+        need(key > last, "noncanonical file order")?;
+        last = key.clone();
+        // All shorter component tuples precede this one.
+        for at in 0..name.len() {
+            if name[at] == b'/' {
+                need(!names.contains(&name[..at].to_vec()), "file/directory alias")?;
+            }
+        }
+        names.insert(name.clone());
+        result.insert(key, FileEntry { name, item: item(r)? });
+    }
+    Ok(result)
+}
+
+fn text_root(files: &BTreeMap<Vec<u8>, FileEntry>) -> String {
+    let mut w = Writer::new();
+    w.list(files.len());
+    for (key, entry) in files {
+        let mut blob = Writer::new();
+        blob.bytes(&entry.item.data);
+        w.list(3);
+        w.raw.extend_from_slice(key);
+        w.text(&entry.item.kind);
+        w.text(&blob.id("blob"));
+    }
+    w.id("text-tree")
+}
+fn lineage_root(entities: &BTreeMap<Vec<u8>, Entity>) -> String {
+    let mut w = Writer::new();
+    w.list(entities.len());
+    for (eid, version) in entities {
+        w.list(2); w.bytes(eid); w.text(&version.version);
+    }
+    w.id("lineage-map")
+}
+fn revision(origin: &[u8], text: String, lineage: String, conflicts: String,
+    parent: &str, application: &str, actor: &str, message: &str) -> Roots {
+    let mut s = Writer::new();
+    s.map(4);
+    s.text("text"); s.text(&text);
+    s.text("schema"); s.text(V1);
+    s.text("lineage"); s.text(&lineage);
+    s.text("conflicts"); s.text(&conflicts);
+    let source = s.id("source-state");
+    let mut w = Writer::new();
+    w.map(6);
+    w.text("intent");
+    if parent.is_empty() { w.null(); } else { w.text(application); }
+    w.text("origin"); w.bytes(origin);
+    w.text("schema"); w.text(V1);
+    w.text("source"); w.text(&source);
+    w.text("parents");
+    if parent.is_empty() { w.list(0); } else { w.list(1); w.text(parent); }
+    w.text("authored"); w.map(2);
+    w.text("actor"); w.text(actor);
+    w.text("message"); w.text(message);
+    Roots { text, lineage, conflicts, source, revision: w.id("revision") }
+}
+fn genesis(origin: &[u8]) -> State {
+    let mut empty = Writer::new();
+    empty.list(0);
+    let roots = revision(origin, empty.id("text-tree"), empty.id("lineage-map"),
+        empty.id("conflict-set"), "", "", "genesis", "");
+    State { roots, files: BTreeMap::new(), entities: BTreeMap::new(), unresolved: false, regular: true }
+}
+
+fn occurrence(w: &mut Writer, change: &Change) {
+    w.map(4);
+    w.text("end"); w.uint(change.item.data.len());
+    w.text("path"); w.raw.extend_from_slice(&change.destination);
+    w.text("bytes"); w.bytes(&change.item.data);
+    w.text("start"); w.uint(0);
+}
+pub fn witness(change: &Change, application: &str) -> String {
+    let mut w = Writer::new();
+    w.map(5);
+    w.text("at"); occurrence(&mut w, change);
+    w.text("eid"); w.bytes(&change.eid);
+    w.text("intent"); w.text(application);
+    w.text("parents"); w.list(0);
+    w.text("relation"); w.text("birth");
+    w.id("birth")
+}
+fn version(change: &Change, application: &str, birth: &str, previous: &str, relation: &str) -> String {
+    let unresolved = relation == "duplicate-birth";
+    let mut w = Writer::new();
+    w.map(7);
+    w.text("at");
+    if unresolved { w.null(); } else { occurrence(&mut w, change); }
+    w.text("eid"); w.bytes(&change.eid);
+    w.text("birth"); w.text(birth);
+    w.text("intent"); w.text(application);
+    w.text("status"); w.text(if unresolved { "unresolved" } else { "live" });
+    w.text("previous");
+    if previous.is_empty() { w.null(); } else { w.text(previous); }
+    w.text("relation"); w.text(relation);
+    w.id("entity-version")
+}
+fn duplicate(change: &Change, application: &str, text: &str, old: &Entity, new_birth: &str) -> String {
+    let mut w = Writer::new();
+    w.map(6);
+    w.text("kind"); w.text("duplicate-birth");
+    w.text("text"); w.text(text);
+    w.text("intent"); w.text(application);
+    w.text("targets"); w.list(1); occurrence(&mut w, change);
+    w.text("candidates"); w.list(1); w.list(2); w.bytes(&change.eid); w.text(&old.version);
+    w.text("alternatives"); w.list(2);
+    if old.birth.as_str() < new_birth { w.text(&old.birth); w.text(new_birth); }
+    else { w.text(new_birth); w.text(&old.birth); }
+    w.id("lineage-conflict")
+}
+
+fn action(r: &mut Reader<'_>, origin: &[u8], state: &State,
+    next: &BTreeMap<Vec<u8>, FileEntry>) -> Result<Option<Change>, String> {
+    let n = r.list()?;
+    if n == 0 { return Ok(None); }
+    need(n == 1, "unsupported lineage action")?;
+    let fields = r.fields()?;
+    r.key("at")?; r.map(4)?;
+    r.key("end")?; let end = r.uint()?;
+    r.key("path")?; let (destination, _) = path(r)?;
+    r.key("bytes")?; let data = r.bytes()?;
+    r.key("start")?; let start = r.uint()?;
+    let entry = next.get(&destination).ok_or("occurrence path unavailable".to_string())?;
+    need(start == 0 && end == data.len() && end > 0 && data == entry.item.data,
+        "occurrence byte mismatch")?;
+    r.key("eid")?; let eid = entity(r, origin)?;
+    r.key("kind")?; let kind = r.text()?;
+    let source = if kind == "move" {
+        need(fields == 4, "unknown or missing fields")?;
+        r.key("previous")?; let previous = r.reference()?;
+        let old = state.entities.get(&eid).ok_or("stale entity version".to_string())?;
+        need(old.version == previous, "stale entity version")?;
+        let original = state.files.get(&old.path).ok_or("SOURCE_PRECONDITION".to_string())?;
+        need(original.item == entry.item && !next.contains_key(&old.path), "SOURCE_PRECONDITION")?;
+        Some(Source { path: old.path.clone(), previous })
+    } else {
+        need(fields == 3 && kind == "birth", "unsupported lineage action")?;
+        None
+    };
+    need(!state.files.contains_key(&destination), "DESTINATION_EXISTS")?;
+    Ok(Some(Change { eid, destination, item: entry.item.clone(), source }))
+}
+
+// The exact file delta makes correspondence explicit. Equal substrings,
+// unrelated file changes, silent copies and a missed move deletion all fail.
+fn projection(state: &State, next: &BTreeMap<Vec<u8>, FileEntry>, change: &Option<Change>) -> Result<(), String> {
+    let mut count = state.files.len();
+    if let Some(c) = change {
+        if c.source.is_none() { count += 1; }
+    }
+    need(next.len() == count, "ADAPTER_JOURNAL_MISMATCH")?;
+    for (path, file) in &state.files {
+        if let Some(c) = change {
+            if let Some(source) = &c.source {
+                if source.path == *path { continue; }
+            }
+        }
+        let entry = next.get(path).ok_or("ADAPTER_JOURNAL_MISMATCH".to_string())?;
+        need(entry.item == file.item, "ADAPTER_JOURNAL_MISMATCH")?;
+    }
+    Ok(())
+}
+
+fn update(state: &mut State, c: &Change, application: &str, text: &str,
+    witnesses: &mut BTreeSet<String>) -> Result<String, String> {
+    let mut conflicts = Writer::new();
+    let (birth, previous, relation) = if let Some(source) = &c.source {
+        let old = state.entities.get(&c.eid).ok_or("stale entity version".to_string())?;
+        conflicts.list(0);
+        (old.birth.clone(), source.previous.clone(), "move")
+    } else {
+        let w = witness(c, application);
+        witnesses.insert(w.clone());
+        if let Some(old) = state.entities.get(&c.eid) {
+            conflicts.list(1);
+            conflicts.text(&duplicate(c, application, text, old, &w));
+            (old.birth.clone(), old.version.clone(), "duplicate-birth")
+        } else {
+            conflicts.list(0);
+            (w, String::new(), "birth")
+        }
+    };
+    let id = version(c, application, &birth, &previous, relation);
+    state.unresolved = relation == "duplicate-birth";
+    let path = if state.unresolved { Vec::new() } else { c.destination.clone() };
+    state.entities.insert(c.eid.clone(), Entity { version: id, birth, path });
+    Ok(conflicts.id("conflict-set"))
+}
+
+pub fn replay(journal: &Journal, anchor_events: usize) -> Result<Replay, String> {
+    let mut state = genesis(&journal.origin);
+    need(journal.genesis == state.roots.revision, "journal genesis mismatch")?;
+    let mut steps = Vec::new();
+    let mut witnesses = BTreeSet::new();
+    for index in 0..journal.events.len() {
+        need(!state.unresolved, "unresolved lineage conflicts")?;
+        let raw = &journal.events[index];
+        let mut r = Reader::new(raw);
+        r.map(7)?;
+        r.key("base")?; need(r.reference()? == state.roots.revision, "stale revision base")?;
+        r.key("actor")?; let actor = r.text()?;
+        need(!actor.is_empty(), "invalid authored metadata")?;
+        r.key("files")?; let next = files(&mut r)?;
+        r.key("origin")?; need(r.bytes()? == journal.origin, "wrong event schema/origin")?;
+        r.key("schema")?; need(r.text()? == V1, "wrong event schema/origin")?;
+        r.key("actions")?; let change = action(&mut r, &journal.origin, &state, &next)?;
+        r.key("message")?; let message = r.text()?;
+        r.end()?;
+        if index < anchor_events {
+            need(change.is_none(), "ANCHOR_LINEAGE_UNSUPPORTED")?;
+        } else {
+            projection(&state, &next, &change)?;
+        }
+        for (_, entry) in &next {
+            if entry.item.kind != "file" { state.regular = false; }
+        }
+        let before = state.roots.clone();
+        let application = framed_id("intent", raw);
+        let text = text_root(&next);
+        let conflicts = match &change {
+            Some(c) => update(&mut state, c, &application, &text, &mut witnesses)?,
+            None => before.conflicts.clone(),
+        };
+        state.files = next;
+        state.roots = revision(&journal.origin, text, lineage_root(&state.entities), conflicts,
+            &before.revision, &application, &actor, &message);
+        if index >= anchor_events {
+            steps.push(Step { before, after: state.roots.clone(), application, actor, message, change });
+        }
+    }
+    Ok(Replay { state, steps, witnesses })
+}

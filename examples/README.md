@@ -634,7 +634,9 @@ the case logic. It does not show device behaviour.
 [`history/revision.vva`](history/revision.vva) turns a REF in that log into a
 revision ID, and admits a revision to the log only after a fresh test of its own
 tree passes. The log, `head` and the `init`, `advance` and `show` protocol are
-unchanged. Each entry reads one request line and writes at most one reply line:
+unchanged. The entries below read at most one request line and write at most
+one reply line. A separate [read-only birth inspection](history/birth.md)
+compares a JSON mapping and supplied archives with an offline snapshot.
 
 | Entry | Request | Replies |
 | --- | --- | --- |

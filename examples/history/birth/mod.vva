@@ -1,0 +1,155 @@
+//! A read-only mapping between an independently named legacy snapshot and
+//! one supplied V1 application. No lock, recovery, admission or publication.
+mod codec;
+mod journal;
+mod archive;
+
+use crate::objects::{self, Fault, Loaded, Objects, parse_id, read_bounded};
+use crate::history_store;
+use self::codec::{need, Roots};
+use std::collections::BTreeMap;
+use std::json::{self, Value};
+use std::sha256::digest;
+
+const PIN: &str = "a403658e3d267401d8ad884d25bdbb605fdd10f1";
+const MAPPING_LIMIT: usize = 8192usize;
+
+fn checked<T>(value: Result<T, String>) -> Result<T, Fault> {
+    match value { Ok(v) => Ok(v), Err(reason) => Err(Fault::Incomplete(reason)) }
+}
+fn read(root: &mut ReadDirectory, path: &str, limit: usize) -> Result<Vec<u8>, Fault> {
+    let mut file = match root.open(path) {
+        Ok(file) => file,
+        Err(2i64) => return Err(Fault::Incomplete(format!("missing {path}"))),
+        Err(errno) => return Err(Fault::Uncertain(format!("open {path}: errno {errno}"))),
+    };
+    match read_bounded(&mut file, limit) {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) => Err(Fault::Incomplete(format!("{path} exceeds its limit"))),
+        Err(errno) => Err(Fault::Uncertain(format!("read {path}: errno {errno}"))),
+    }
+}
+
+fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
+    let value = v.get(key).ok_or("MAPPING_SHAPE".to_string())?;
+    value.as_str().ok_or("MAPPING_SHAPE".to_string())
+}
+fn raw_id(v: &Value, key: &str) -> Result<[u8; 32], String> {
+    parse_id(field(v, key)?.as_bytes()).ok_or("MAPPING_SHAPE".to_string())
+}
+fn mapping(raw: &[u8]) -> Result<Value, String> {
+    // Only the envelope and two root maps are objects. Its string values
+    // are fixed names or hex references. Bound nesting before JSON parsing.
+    let mut maps = 0usize;
+    for byte in raw {
+        if *byte == b'{' { maps += 1; }
+        need(*byte != b'[' && maps <= 3, "MAPPING_SHAPE")?;
+    }
+    let v = json::parse(raw).ok().ok_or("MAPPING_SHAPE".to_string())?;
+    need(v.as_object().ok_or("MAPPING_SHAPE".to_string())?.len() == 12, "MAPPING_SHAPE")?;
+    need(field(&v, "schema")? == "fixture-vvarev-birth-map/1" && field(&v, "pin")? == PIN
+        && field(&v, "compiler_admission")? == "not_evaluated", "MAPPING_PROFILE")?;
+    Ok(v)
+}
+fn compare(v: &Value, side: &str, key: &str, actual: &str) -> Result<(), String> {
+    if field(v, key)? != actual { return Err(format!("ROOT_MAPPING:{side}:{key}")); }
+    Ok(())
+}
+fn context(v: &Value, side: &str, roots: &Roots) -> Result<(), String> {
+    let claim = v.get(side).ok_or("MAPPING_SHAPE".to_string())?;
+    let fields = claim.as_object().ok_or(format!("ROOT_SHAPE:{side}"))?;
+    need(fields.len() == 5, &format!("ROOT_SHAPE:{side}"))?;
+    compare(claim, side, "text", &roots.text)?;
+    compare(claim, side, "lineage", &roots.lineage)?;
+    compare(claim, side, "conflicts", &roots.conflicts)?;
+    compare(claim, side, "source", &roots.source)?;
+    compare(claim, side, "revision", &roots.revision)
+}
+
+// The snapshot is exactly record zero, including its checksum and no tail.
+// The expected TIP and REF come from stdin, independently of both archives.
+fn log_binding(bytes: &[u8], tip: &[u8; 32], reference: &[u8; 32]) -> Result<(), String> {
+    need(bytes.len() > 128, "LEGACY_RECORD_BYTES")?;
+    let name = &bytes[96..bytes.len() - 32];
+    need(crate::name(name).is_some(), "LEGACY_RECORD_BYTES")?;
+    let (expected, actual) = history_store::encode(0, &[0u8; 32], reference, name, b"");
+    need(expected.as_slice() == bytes && actual == *tip, "LEGACY_BINDING")
+}
+
+// A missing cache is allowed. A present one must describe this exact log,
+// including the checksum. Never open the writable Store to repair it.
+fn check_head(root: &mut ReadDirectory, end: usize, tip: &[u8; 32]) -> Result<(), Fault> {
+    let mut file = match root.open("head") {
+        Ok(file) => file,
+        Err(2i64) => return Ok(()),
+        Err(errno) => return Err(Fault::Uncertain(format!("open head: errno {errno}"))),
+    };
+    let expected = history_store::head_bytes(0, end, tip);
+    match read_bounded(&mut file, expected.len()) {
+        Ok(Some(bytes)) => checked(need(bytes.as_slice() == &expected[..], "LEGACY_HEAD")),
+        Ok(None) => Err(Fault::Incomplete("LEGACY_HEAD".to_string())),
+        Err(errno) => Err(Fault::Uncertain(format!("read head: errno {errno}"))),
+    }
+}
+
+fn projection(state: &journal::State, loaded: &Loaded) -> Result<(), String> {
+    need(state.regular, "LEGACY_KIND_NOT_REPRESENTABLE")?;
+    need(state.files.len() == loaded.revision.files.len(), "COMPLETE_FILES_AND_KINDS")?;
+    let mut positions: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+    for i in 0..loaded.revision.files.len() {
+        positions.insert(loaded.revision.files[i].0.clone(), i);
+    }
+    for (_, file) in &state.files {
+        let i = positions.get(&file.name).ok_or("COMPLETE_FILES_AND_KINDS".to_string())?;
+        need(loaded.contents[*i] == file.item.data, "COMPLETE_FILES_AND_KINDS")?;
+    }
+    Ok(())
+}
+
+fn inspect(v: &Value, parent: &Loaded, candidate: &Loaded,
+    parent_raw: &[u8], candidate_raw: &[u8]) -> Result<String, String> {
+    need(raw_id(v, "parent_archive_sha256")? == digest(parent_raw)
+        && raw_id(v, "candidate_archive_sha256")? == digest(candidate_raw), "ARCHIVE_DIGEST_MAPPING")?;
+    let before = archive::validate(parent_raw)?;
+    let after = archive::validate(candidate_raw)?;
+    after.descendant_of(&before)?;
+    need(after.applications.len() == before.applications.len() + 1, "APPLICATION_COUNT")?;
+    let (intent, binding) = &after.applications[before.applications.len()];
+    need(intent.as_str() == field(v, "intent")? && binding.as_str() == field(v, "binding")?, "APPLICATION_BINDING")?;
+    context(v, "parent_roots", &before.state.roots)?;
+    context(v, "candidate_roots", &after.state.roots)?;
+    projection(&before.state, parent)?;
+    projection(&after.state, candidate)?;
+    if after.state.unresolved { Ok("offline_match_unresolved".to_string()) }
+    else { Ok("offline_match_resolved".to_string()) }
+}
+
+pub fn run(input: &mut Stdin, root: &mut ReadDirectory, evidence: &mut ReadDirectory) -> Result<String, Fault> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = match input.read(&mut chunk) {
+            Ok(n) => n,
+            Err(errno) => return Err(Fault::Uncertain(format!("read mapping: errno {errno}"))),
+        };
+        if n == 0 { break; }
+        if bytes.len() + n > MAPPING_LIMIT { return Err(Fault::Incomplete("MAPPING_SHAPE".to_string())); }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    let v = checked(mapping(&bytes))?;
+    let tip = checked(raw_id(&v, "expected_legacy_tip"))?;
+    let reference = checked(raw_id(&v, "parent_legacy"))?;
+    let child = checked(raw_id(&v, "child_legacy"))?;
+    let log = read(root, "log", 128 + history_store::NAME_LIMIT)?;
+    checked(log_binding(&log, &tip, &reference))?;
+    check_head(root, log.len(), &tip)?;
+    let mut objects = Objects::find_readable(root)?.ok_or(Fault::Incomplete("missing objects".to_string()))?;
+    let parent = objects.load(&reference)?;
+    let candidate = objects.load(&child)?;
+    checked(need(candidate.revision.parents.len() == 1
+        && candidate.revision.parents[0] == reference, "LEGACY_BINDING"))?;
+    checked(need(parent.requests.is_empty() && candidate.requests.is_empty(), "UNSUPPORTED_REQUESTS"))?;
+    let parent_raw = read(evidence, "parent.archive", objects::TREE_LIMIT)?;
+    let candidate_raw = read(evidence, "candidate.archive", objects::TREE_LIMIT)?;
+    checked(inspect(&v, &parent, &candidate, &parent_raw, &candidate_raw))
+}

@@ -1,0 +1,262 @@
+//! Validate the exact supplied object and authored-base closure. The V1
+//! journal already determines every contextual event, version and witness.
+//! No declaration is synthesized to fill a hole in the supplied evidence.
+use super::codec::{self, Object, Reader, Roots, INTENT, need};
+use super::journal::{self, Change, Journal, Source, State, Step};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub struct Archive {
+    pub state: State,
+    pub applications: Vec<(String, String)>,
+    anchor: Vec<u8>,
+    history: Journal,
+}
+impl Archive {
+    pub fn descendant_of(&self, parent: &Archive) -> Result<(), String> {
+        need(self.anchor == parent.anchor, "ANCHOR_MISMATCH")?;
+        need(self.history.extends(&parent.history)
+            && self.applications.len() >= parent.applications.len(), "NOT_A_DESCENDANT")?;
+        for i in 0..parent.applications.len() {
+            need(self.applications[i] == parent.applications[i], "NOT_A_DESCENDANT")?;
+        }
+        Ok(())
+    }
+}
+
+struct Book {
+    objects: BTreeMap<String, Object>,
+    bases: BTreeMap<String, State>,
+    used_objects: BTreeSet<String>,
+    used_bases: BTreeSet<String>,
+}
+// Read one row at a time. Keep the key for ordering and borrow the frame
+// or journal directly from the archive while validating it.
+fn row<'a>(r: &mut Reader<'a>, previous: &mut String, ordered: &str) -> Result<&'a [u8], String> {
+    need(r.list()? == 2, ordered)?;
+    let key = r.reference()?;
+    need(*previous < key, ordered)?;
+    *previous = key;
+    r.byte_slice()
+}
+impl Book {
+    fn payload(&mut self, id: &String, domain: &str) -> Result<&[u8], String> {
+        let obj = self.objects.get(id).ok_or(format!("OBJECT_UNAVAILABLE:{domain}"))?;
+        need(obj.domain == domain, "object domain mismatch")?;
+        self.used_objects.insert(id.clone());
+        Ok(&obj.payload)
+    }
+}
+
+struct Intent {
+    actor: String, base: String, source: String, change: Option<Change>, expected_text: String,
+}
+fn intent(raw: &[u8], origin: &[u8]) -> Result<Intent, String> {
+    let mut r = Reader::new(raw);
+    r.map(8)?;
+    r.key("actor")?; let actor = r.text()?;
+    need(!actor.is_empty(), "INTENT_ACTOR")?;
+    r.key("origin")?; need(r.byte_slice()? == origin, "AUTHORED_ORIGIN_MISMATCH")?;
+    r.key("policy")?; need(r.text()? == "whole-file-absence-and-exact-version/1", "INTENT_SCHEMA")?;
+    r.key("schema")?; need(r.text()? == INTENT, "INTENT_SCHEMA")?;
+    r.key("operation")?;
+    let n = r.fields()?;
+    let mut expected_text = String::new();
+    let change = if n == 2 {
+        r.key("kind")?; need(r.text()? == "noop", "UNSUPPORTED_OPERATION")?;
+        r.key("expected_text")?; expected_text = r.reference()?;
+        None
+    } else {
+        r.key("eid")?; let eid = journal::entity(&mut r, origin)?;
+        r.key("item")?; need(r.list()? == 2, "expected file kind and bytes")?;
+        let item = journal::item(&mut r)?;
+        need(!item.data.is_empty(), "EMPTY_DECLARATION")?;
+        r.key("kind")?; let kind = r.text()?;
+        let source = if kind == "move" {
+            need(n == 6, "unknown or missing fields")?;
+            r.key("source")?; let (path, _) = journal::path(&mut r)?;
+            r.key("previous")?; let previous = r.reference()?;
+            Some(Source { path, previous })
+        } else {
+            need(n == 4 && kind == "birth", "UNSUPPORTED_OPERATION")?;
+            None
+        };
+        r.key("destination")?; let (destination, _) = journal::path(&mut r)?;
+        Some(Change { eid, destination, item, source })
+    };
+    r.key("intent_token")?; need(r.byte_slice()?.len() == 16, "INTENT_TOKEN")?;
+    r.key("authored_base")?; let base = r.reference()?;
+    r.key("authored_source")?; let source = r.reference()?;
+    r.end()?;
+    Ok(Intent { actor, base, source, change, expected_text })
+}
+
+// An authored journal shares the exact anchor. It need not be an ancestor
+// of this application. Never refresh an original move from the current EID.
+fn authored(value: &Intent, base: &State) -> Result<(), String> {
+    need(base.roots.source == value.source, "AUTHORED_BASE_MISMATCH")?;
+    need(!base.unresolved, "unresolved lineage conflicts")?;
+    if let Some(c) = &value.change {
+        if let Some(source) = &c.source {
+            let entity = base.entities.get(&c.eid).ok_or("AUTHORED_VERSION_MISMATCH".to_string())?;
+            need(entity.version == source.previous, "AUTHORED_VERSION_MISMATCH")?;
+            need(entity.path == source.path, "AUTHORED_OCCURRENCE_MISMATCH")?;
+            let file = base.files.get(&source.path).ok_or("AUTHORED_SOURCE_MISMATCH".to_string())?;
+            need(file.item == c.item, "AUTHORED_SOURCE_MISMATCH")?;
+            need(source.path != c.destination, "MOVE_SAME_PATH")?;
+        } else {
+            need(!base.entities.contains_key(&c.eid), "AUTHORED_EID_ALREADY_EXISTS")?;
+        }
+        need(!base.files.contains_key(&c.destination), "AUTHORED_DESTINATION_EXISTS")?;
+    } else {
+        need(value.expected_text == base.roots.text, "AUTHORED_TEXT_MISMATCH")?;
+    }
+    Ok(())
+}
+
+fn declaration(raw: &[u8], author: &str, change: &Change) -> Result<(), String> {
+    let mut r = Reader::new(raw);
+    r.map(4)?;
+    r.key("eid")?; let eid = r.bytes()?;
+    r.key("schema")?; let schema = r.text()?;
+    r.key("author_intent")?; let original = r.reference()?;
+    r.key("operation_ordinal")?; let ordinal = r.uint()?;
+    r.end()?;
+    need(eid == change.eid && schema == INTENT && original == author && ordinal == 0,
+        "DECLARATION_ASSOCIATION_MISMATCH")
+}
+struct Association { eid: Vec<u8>, original: String, applied: String }
+fn association(r: &mut Reader<'_>) -> Result<Association, String> {
+    need(r.list()? == 3, "BINDING_SEQUENCE_SHAPE")?;
+    let eid = r.bytes()?;
+    need(eid.len() == 36, "INVALID_EID")?;
+    Ok(Association { eid, original: r.reference()?, applied: r.reference()? })
+}
+struct Binding {
+    parent: Roots, candidate: Roots, application: String,
+    birth: Option<Association>, version: Option<Association>,
+}
+fn binding(raw: &[u8], author: &str, is_birth: bool) -> Result<Binding, String> {
+    let mut r = Reader::new(raw);
+    r.map(7)?;
+    r.key("schema")?; need(r.text()? == INTENT, "BINDING_SCHEMA")?;
+    r.key("actual_parent")?; let parent = codec::roots(&mut r)?;
+    r.key("author_intent")?; need(r.reference()? == author, "BINDING_INTENT_MISMATCH")?;
+    r.key("birth_bindings")?;
+    let count = r.list()?;
+    let birth = if is_birth {
+        need(count == 1, "BIRTH_ASSOCIATION_CARDINALITY")?;
+        Some(association(&mut r)?)
+    } else {
+        need(count == 0, "UNEXPECTED_BIRTH_ASSOCIATION")?;
+        None
+    };
+    r.key("v1_application")?; let application = r.reference()?;
+    r.key("actual_candidate")?; let candidate = codec::roots(&mut r)?;
+    r.key("entity_version_mapping")?;
+    let mappings = r.list()?;
+    need(mappings <= 1, "ADAPTER_BINDING_MISMATCH")?;
+    let version = if mappings == 1 { Some(association(&mut r)?) } else { None };
+    r.end()?;
+    Ok(Binding { parent, candidate, application, birth, version })
+}
+
+// The V1 reader checked the whole delta, occurrence, prior version and file
+// kind. The remaining event fields and both complete root tuples must agree
+// with the supplied I and binding. No root or version comes from a file hash.
+fn application(book: &mut Book, author: &String, receipt: &String, origin: &[u8],
+    step: &Step, witnesses: &BTreeSet<String>) -> Result<(), String> {
+    let value = intent(book.payload(author, "author-intent")?, origin)?;
+    let base = book.bases.get(&value.base).ok_or("AUTHORED_BASE_UNAVAILABLE".to_string())?;
+    authored(&value, base)?;
+    book.used_bases.insert(value.base.clone());
+    let is_birth = match &value.change { Some(c) => c.source.is_none(), None => false };
+    let b = binding(book.payload(receipt, "application-binding")?, author, is_birth)?;
+    if let Some(c) = &value.change {
+        if let Some(source) = &c.source {
+            let mapping = b.version.as_ref().ok_or("ADAPTER_BINDING_MISMATCH".to_string())?;
+            need(mapping.eid == c.eid && mapping.original == source.previous
+                && mapping.applied == source.previous, "ADAPTER_BINDING_MISMATCH")?;
+            if let Some(actual) = &step.change {
+                if let Some(from) = &actual.source {
+                    need(from.previous == source.previous, "ENTITY_PRECONDITION")?;
+                }
+            }
+        } else {
+            let birth = b.birth.as_ref().ok_or("BIRTH_ASSOCIATION_CARDINALITY".to_string())?;
+            need(birth.eid == c.eid, "BIRTH_ASSOCIATION_EID")?;
+            declaration(book.payload(&birth.original, "authored-birth")?, author, c)?;
+            need(witnesses.contains(&birth.applied), "required object unavailable")?;
+            need(birth.applied == journal::witness(c, &b.application), "CONTEXTUAL_BIRTH_MISMATCH")?;
+            need(b.version.is_none(), "ADAPTER_BINDING_MISMATCH")?;
+        }
+    } else {
+        need(step.before.text == value.expected_text, "TEXT_PRECONDITION")?;
+        need(b.version.is_none(), "ADAPTER_BINDING_MISMATCH")?;
+    }
+    need(b.parent == step.before && b.candidate == step.after && b.application == step.application,
+        "ADAPTER_BINDING_MISMATCH")?;
+    need(value.actor == step.actor && step.message == format!("author-intent:{author}")
+        && value.change == step.change, "ADAPTER_JOURNAL_MISMATCH")
+}
+
+pub fn validate(raw: &[u8]) -> Result<Archive, String> {
+    let mut r = Reader::new(raw);
+    r.map(8)?;
+    r.key("roots")?; let claimed = codec::roots(&mut r)?;
+    r.key("anchor")?; let anchor = r.bytes()?;
+    let base = journal::journal(&anchor)?;
+    r.key("schema")?; need(r.text()? == "birth-application-archive/1", "ARCHIVE_SCHEMA")?;
+    r.key("objects")?;
+    let mut objects = BTreeMap::new();
+    let mut id = String::new();
+    for _ in 0..r.list()? {
+        let frame = row(&mut r, &mut id, "ARCHIVE_OBJECT_ORDER")?;
+        let obj = codec::unframe(&id, frame)?;
+        objects.insert(id.clone(), obj);
+    }
+    r.key("profile")?;
+    need(r.text()? == "single-parent-whole-file-birth-move-noop/1", "ARCHIVE_SCHEMA")?;
+    r.key("v1_journal")?; let history = journal::journal(r.byte_slice()?)?;
+    need(history.extends(&base), "JOURNAL_OUTSIDE_ANCHOR")?;
+    // Replaying this byte-identical prefix also checks the anchor's genesis,
+    // metadata, trees and absence of lineage.
+    let mut replay = journal::replay(&history, base.events.len())?;
+    r.key("applications")?;
+    let n = r.list()?;
+    need(n == replay.steps.len(), "APPLICATION_COVERAGE")?;
+    let mut applications = Vec::new();
+    let mut intents: BTreeSet<String> = BTreeSet::new();
+    let mut bindings: BTreeSet<String> = BTreeSet::new();
+    for _ in 0..n {
+        need(r.list()? == 2, "APPLICATION_SEQUENCE_SHAPE")?;
+        let author = r.reference()?;
+        let receipt = r.reference()?;
+        need(intents.insert(author.clone()), "DUPLICATE_APPLICATION_INTENT")?;
+        need(bindings.insert(receipt.clone()), "DUPLICATE_APPLICATION_BINDING")?;
+        applications.push((author, receipt));
+    }
+    r.key("authored_bases")?;
+    let mut bases = BTreeMap::new();
+    let mut id = String::new();
+    for _ in 0..r.list()? {
+        let bytes = row(&mut r, &mut id, "AUTHORED_BASE_ORDER")?;
+        let original = journal::journal(bytes)?;
+        need(original.extends(&base), "AUTHOR_BASE_OUTSIDE_ANCHOR")?;
+        let authored = journal::replay(&original, base.events.len())?;
+        need(authored.state.roots.revision == id, "AUTHORED_BASE_KEY_MISMATCH")?;
+        if !authored.state.regular { replay.state.regular = false; }
+        bases.insert(id.clone(), authored.state);
+    }
+    r.end()?;
+    let mut book = Book { objects, bases, used_objects: BTreeSet::new(), used_bases: BTreeSet::new() };
+    for i in 0..n {
+        let (author, receipt) = &applications[i];
+        application(&mut book, author, receipt, &history.origin, &replay.steps[i], &replay.witnesses)?;
+    }
+    // Each used entry came from its table. Strict ordering excludes duplicates,
+    // so equal counts exclude unreferenced objects and journals as well.
+    need(book.used_objects.len() == book.objects.len(), "ARCHIVE_OBJECT_CLOSURE")?;
+    need(book.used_bases.len() == book.bases.len(), "AUTHORED_BASE_CLOSURE")?;
+    need(replay.state.roots == claimed, "ARCHIVE_ROOTS_MISMATCH")?;
+    Ok(Archive { state: replay.state, applications, anchor, history })
+}

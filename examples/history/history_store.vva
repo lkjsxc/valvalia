@@ -125,7 +125,7 @@ fn read_frame(log: &mut File, index: usize) -> Result<Frame, Fault> {
         event: body[name..content].to_vec(), tip };
     Ok(Frame::Complete(record, RECORD_HEADER + size))
 }
-fn head_bytes(index: usize, end: usize, tip: &[u8; 32]) -> [u8; 88] {
+pub fn head_bytes(index: usize, end: usize, tip: &[u8; 32]) -> [u8; 88] {
     let mut bytes = [0u8; 88];
     bytes[..8].copy_from_slice(HEAD_MAGIC);
     put_word(&mut bytes, 8usize, index as u64);

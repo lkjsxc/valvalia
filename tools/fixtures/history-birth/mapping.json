@@ -1,0 +1,26 @@
+{
+  "binding": "sha256:4f62c32c9d4e3c67e410cdac6f5cb46282924c3a349d2226f0e7b259b9b82916",
+  "candidate_archive_sha256": "da920672b87bd88378b970822492a5822c6b55f1aa9cbc1338d4e5f9f82344a0",
+  "candidate_roots": {
+    "conflicts": "sha256:31fe83dc29d15e95e982b239a303ce2537b5a59244ed706d4e9b46f467c37e7f",
+    "lineage": "sha256:13699521b835ad6a51018137afd7d54df25a315b10b3d5535e9d7805c1911b12",
+    "revision": "sha256:7466e1164fcf1684d2a78ac20485b1b9063ae4d539f03a564e523e4c6b68c07f",
+    "source": "sha256:7265b3bc2e7c15753b9351cafd1c795176417e00e35a4ecf0aa156f1be420732",
+    "text": "sha256:9f8e326d7014987345d9db270d49a01c6638184a59633b7fc642a7fa9ddffa59"
+  },
+  "child_legacy": "b2113c861b62e1afbeadce9c1c3b2440693c327f014f9f9f7ae6512a9d3a8a77",
+  "compiler_admission": "not_evaluated",
+  "expected_legacy_tip": "5b7f1e9fb7e82003193d59be10b5d20ea2be62b056e29d61c6bf663128128d88",
+  "intent": "sha256:5d224356c92e8a3654189ea8dcdd5cd38b4c5edc7d1a6a7e517983516380825b",
+  "parent_archive_sha256": "67beeb751c8f93cae345291a7fe294d637ef66691e44a1c877130a0dae9853a5",
+  "parent_legacy": "c64c8a88cf0269763c57f3c484f50d427db4cf7cd24968d45969000f7f32c9cb",
+  "parent_roots": {
+    "conflicts": "sha256:31fe83dc29d15e95e982b239a303ce2537b5a59244ed706d4e9b46f467c37e7f",
+    "lineage": "sha256:0d757e06fc5b8c9fa4e4b4c659c2ae177c826ed9acb342eabe7fee3a2dc46c98",
+    "revision": "sha256:39c966978ee2cf05d42a067f4c3847cf61a3db89c3cdc2f357a037d02c5d6037",
+    "source": "sha256:9bff46c3805cae8bad7dd30c7853bd5256f947e287c5d0cf0b130e02b3d73b5f",
+    "text": "sha256:28451b5dcdf19ec45129e7e134831c2e50b48c9746b56c879a61a2d893b19a70"
+  },
+  "pin": "a403658e3d267401d8ad884d25bdbb605fdd10f1",
+  "schema": "fixture-vvarev-birth-map/1"
+}

@@ -1,0 +1,133 @@
+//! The V1 model uses big-endian words and maps ordered by *encoded* text key
+//! (length, then bytes). Each schema reader consumes the exact count and keys
+//! in that order. No recursive decoder, ignored fields or implicit coercions.
+use crate::objects::{hex, parse_id};
+use std::sha256::digest;
+
+const MAGIC: &[u8] = b"VVA-V1-MODEL\0";
+pub const V1: &str = "vva-v1-model/1";
+pub const INTENT: &str = "birth-intent-experiment/1";
+
+pub fn need(ok: bool, reason: &str) -> Result<(), String> {
+    if ok { Ok(()) } else { Err(reason.to_string()) }
+}
+
+pub fn oid(raw: &[u8]) -> String { format!("sha256:{}", hex(&digest(raw))) }
+
+pub struct Reader<'a> { raw: &'a [u8], at: usize }
+impl<'a> Reader<'a> {
+    pub fn new(raw: &'a [u8]) -> Self { Self { raw, at: 0 } }
+    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+        let at = self.at;
+        need(n <= self.raw.len() - at, "truncated canonical value")?;
+        self.at += n;
+        Ok(&self.raw[at..at + n])
+    }
+    fn number(&mut self, tag: u8) -> Result<usize, String> {
+        need(self.take(1)?[0] == tag, "unexpected canonical tag")?;
+        let mut n = 0usize;
+        for byte in self.take(8)? { n = (n << 8usize) | *byte as usize; }
+        Ok(n)
+    }
+    pub fn uint(&mut self) -> Result<usize, String> { self.number(b'u') }
+    pub fn list(&mut self) -> Result<usize, String> {
+        let n = self.number(b'l')?;
+        // Even null needs a tag. Never reserve storage using an unchecked count.
+        need(n <= self.raw.len() - self.at, "impossible sequence length")?;
+        Ok(n)
+    }
+    pub fn fields(&mut self) -> Result<usize, String> {
+        if self.at == self.raw.len() || self.raw[self.at] != b'm' {
+            return Err("unknown or missing fields".to_string());
+        }
+        self.number(b'm')
+    }
+    pub fn map(&mut self, size: usize) -> Result<(), String> {
+        need(self.fields()? == size, "unknown or missing fields")
+    }
+    fn string_bytes(&mut self) -> Result<&'a [u8], String> {
+        let n = self.number(b's')?;
+        self.take(n)
+    }
+    pub fn key(&mut self, name: &str) -> Result<(), String> {
+        need(self.string_bytes()? == name.as_bytes(), "unknown or missing fields")
+    }
+    pub fn text(&mut self) -> Result<String, String> {
+        String::from_utf8(self.string_bytes()?.to_vec()).ok().ok_or("invalid UTF-8 text".to_string())
+    }
+    pub fn reference(&mut self) -> Result<String, String> {
+        let text = self.text()?;
+        need(text.starts_with("sha256:") && parse_id(&text.as_bytes()[7..]).is_some(), "REFERENCE_SHAPE")?;
+        Ok(text)
+    }
+    pub fn byte_slice(&mut self) -> Result<&'a [u8], String> {
+        let n = self.number(b'b')?;
+        self.take(n)
+    }
+    pub fn bytes(&mut self) -> Result<Vec<u8>, String> { Ok(self.byte_slice()?.to_vec()) }
+    pub fn end(&self) -> Result<(), String> {
+        need(self.at == self.raw.len(), "trailing canonical bytes")
+    }
+}
+
+pub struct Object { pub domain: String, pub payload: Vec<u8> }
+pub fn unframe(id: &str, raw: &[u8]) -> Result<Object, String> {
+    need(oid(raw) == id, "object digest mismatch")?;
+    need(raw.starts_with(MAGIC), "invalid object frame")?;
+    let mut r = Reader::new(&raw[MAGIC.len()..]);
+    need(r.list()? == 4 && r.text()? == "sha256", "invalid object frame")?;
+    let domain = r.text()?;
+    need(domain == "author-intent" || domain == "authored-birth"
+        || domain == "application-binding", "ARCHIVE_OBJECT_DOMAIN")?;
+    need(r.uint()? == 1, "unsupported object algorithm/version")?;
+    let payload = r.bytes()?;
+    r.end()?;
+    Ok(Object { domain, payload })
+}
+
+pub struct Writer { pub raw: Vec<u8> }
+impl Writer {
+    pub fn new() -> Self { Self { raw: Vec::new() } }
+    fn number(&mut self, tag: u8, value: usize) {
+        self.raw.push(tag);
+        for i in 0..8usize { self.raw.push((value >> ((7usize - i) * 8usize)) as u8); }
+    }
+    pub fn null(&mut self) { self.raw.push(b'n'); }
+    pub fn uint(&mut self, n: usize) { self.number(b'u', n); }
+    pub fn list(&mut self, n: usize) { self.number(b'l', n); }
+    pub fn map(&mut self, n: usize) { self.number(b'm', n); }
+    pub fn text(&mut self, text: &str) {
+        self.number(b's', text.len());
+        self.raw.extend_from_slice(text.as_bytes());
+    }
+    pub fn bytes(&mut self, data: &[u8]) {
+        self.number(b'b', data.len());
+        self.raw.extend_from_slice(data);
+    }
+    pub fn id(&self, domain: &str) -> String { framed_id(domain, &self.raw) }
+}
+
+pub fn framed_id(domain: &str, payload: &[u8]) -> String {
+    let mut frame = Writer::new();
+    frame.raw.extend_from_slice(MAGIC);
+    frame.list(4);
+    frame.text("sha256");
+    frame.text(domain);
+    frame.uint(1);
+    frame.bytes(payload);
+    oid(&frame.raw)
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Roots {
+    pub text: String, pub lineage: String, pub conflicts: String, pub source: String, pub revision: String,
+}
+pub fn roots(r: &mut Reader<'_>) -> Result<Roots, String> {
+    need(r.fields()? == 5, "ROOTS_SHAPE")?;
+    r.key("text")?; let text = r.reference()?;
+    r.key("source")?; let source = r.reference()?;
+    r.key("lineage")?; let lineage = r.reference()?;
+    r.key("revision")?; let revision = r.reference()?;
+    r.key("conflicts")?; let conflicts = r.reference()?;
+    Ok(Roots { text, lineage, conflicts, source, revision })
+}
