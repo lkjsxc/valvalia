@@ -135,30 +135,28 @@ archives and file projections. It puts the exact candidate bytes under
 the writer reopens the history, repeats both checks and appends one record.
 A crash or a lost race can leave an unreferenced object. The protocol assumes
 immutable objects, cooperating writers and no concurrent garbage collection.
+During initialization `put` holds the history lock and marks `.objects-init`
+before creating `objects/`. It clears that mark after syncing the root.
+An interrupted initialization can recreate an empty directory. A populated
+one is preserved.
 
 The record holds the child REF and a 73-byte event consisting of `birth-v1`,
 LF and the 64 lowercase hex digits of the candidate digest. The LF keeps
 plain `advance` and `submit` requests from claiming this action. The record
 sync publishes the binding. Recovery can adopt a complete unacknowledged
-record by rewriting and syncing it. The 88-byte `head` remains a cache.
-Nothing is written under the new tip. The mapping and initial parent archive
-remain caller evidence.
+record. The 88-byte `head` remains a cache. Nothing is written under the new
+tip. The mapping and initial parent archive remain caller evidence.
 
 * A successful append replies `written N TIP`. A known action with the same
   prior tip, child and digest replies `recorded N TIP` even after later writes.
-  These replies acknowledge storage only. Replays need no evidence files.
+  These replies acknowledge storage only. `written` checks the transition
+  at this tip. It makes no claim about earlier projections or ancestry.
+  Replays need no evidence files.
 * A different tuple for that action replies `action-conflict`. A new action
   at an old tip replies `stale N TIP REF`. Both precede object validation.
 * A wrong parent replies `not-a-child`. Missing or mismatched evidence and
   incomplete objects give `incomplete` with a reason on stderr. The usual
   `invalid`, `no-history`, `damaged` and uncertain I/O outcomes apply.
-
-Run `sh tools/history-test.sh --compiler target/valvalia` for both engines.
-The [test](../../tools/history-test.sh) compares publication bytes and verifier
-replies, then tests native mid-record, post-sync and post-head retries against
-one uncut append. Linux `flock` and `/proc` hold writers
-between object staging and append for SIGKILL and contention tests. These
-exercise process recovery. Power loss and device ordering remain untested.
 
 ## Store verification
 
@@ -178,30 +176,90 @@ The first archive may already contain several applications. Replaying all but
 the last supplies the parent file map. Each later birth must extend the exact
 previous archive by one application, so its parent map was checked at the
 preceding record. Both endpoints must be request-free and match every file.
-A plain suffix is allowed. A birth beyond that suffix is refused.
+Every plain suffix record must also advance to a single child. Repeating the
+same REF gives `not-a-child N`, even though plain `advance` accepts it. A
+birth beyond a valid plain suffix gives `incomplete N` with `BIRTH_GAP`.
 
-* `verified N` reports the last log index. `no-history` means an absent or
-  empty log. `no-birth` means a complete legacy chain without a birth.
+* `verified N TIP` reports the index and digest of the final checked frame,
+  including any plain suffix. `no-history` means an absent or empty log.
+  `no-birth` means a complete legacy chain without a birth.
 * A malformed log, including an incomplete tail, gives `damaged`. A broken
   revision parent gives `not-a-child N`. An invalid event, object, projection
   or lineage gives `incomplete N` and a reason on stderr. I/O failure gives
   `uncertain` on stderr and exit 1.
 
-The verifier never reads `head`, acquires locks or repairs the snapshot.
-A complete record can be visible before sync. Keep a trusted tip separately
-to detect replacement or truncation at a record boundary. Verification
-establishes internal consistency only and makes no compiler admission claim.
+All verdicts except `uncertain` exit 0. Automation must check stdout.
+Retain the expected `N TIP` independently from a trusted writer's `written`
+or `recorded` reply under the protocol below. Compare the entire success
+line against `verified N TIP` for that snapshot. An older action's `recorded`
+identifies its own prefix. Equal heights can have different tips. Never take
+a trusted tip from `verified` itself. The verifier checks internal consistency
+of the whole chain without reading `head`, locking, repairing or deciding
+admission. A complete record can be visible before sync.
 
-### Two-writer crash model to check next
+Legacy `verify` can recover the store and checks the revision chain, ignoring
+birth events and archives. It still returns `verified N`. The offline
+[`snapshot`](history_store.vva) holds records and the action index in memory
+with no total log bound. Replaying cumulative archives for N adjacent births
+can visit O(N²) applications.
 
-Start from one durable root. Interleave two requests at its tip with identical
-tuples, conflicting tuples for one action, and different actions. Serialize
-each settlement and append under the history lock and each put under the
-object lock. Cut after each step, including partial staging, rename before
-directory sync, partial append and complete append before record sync.
-Allow unsynced names to disappear and unsynced records to survive in whole
-or in part. Recover the log, then retry both requests in both orders.
-Check that every adopted record names a durable archive, each action occurs
-at most once and each adopted tuple retries as `recorded`. Include controls
-that omit the object directory sync or the second settlement. The current
-process tests do not exhaust these schedules.
+## Crash model and proof obligation
+
+Start from a durable history prefix and initialized `objects/`. Assume
+cooperating writers using this protocol, immutable object contents, no
+external aliases or deletion of data, and unambiguous digests. The cache
+`head` may be absent or reverted to an earlier valid boundary. An unresolved
+sync failure from an older writer without pending marks is outside this
+starting condition.
+
+Track visible and durable file bytes and directory entries separately.
+Each write may stop partway. A successful sync persists fresh changes to
+that file or directory. Failed syncs give no reply and may leave clean
+cached changes that later bare syncs skip. Rename exposes a complete staged
+file atomically. Process death drops its locks and retains visible state.
+Power loss drops all processes, selects surviving unsynced names and bytes
+independently, and may tear an unsynced append. A synced prefix survives.
+Private stages are discarded before reuse. Pending marks need only survive
+in the visible state until sync succeeds. After power loss the surviving
+names are durable and a stale mark can cause an extra publication.
+
+1. Under the history lock, recover, then settle the action and expected tip.
+   Return known, conflicting or stale results first. For an eligible request
+   release the lock and validate the child and evidence.
+2. Under the object lock, finish any pending publication before reuse.
+   Sync a private stage, write its 32-byte ID to `objects/.lock`, rename
+   without replacement, sync `objects/`, then clear the mark. If interrupted
+   with the name present, rehash, stage and sync identical bytes, replace
+   that name and sync the directory again. A short mark precedes rename.
+   Reuse also syncs the directory. Release the lock before returning to
+   history. The mark covers a child REF or blob even when reusing an archive.
+3. Recover and settle again under the history lock. Only the still-current
+   tip can advance. Append and sync one frame. Sync a staged head, mark
+   `lock` nonempty, rename the head, sync the root and clear the mark before
+   replying. Republish a marked head even when it matches.
+4. Recovery checks framing, links, actions and any present head boundary.
+   Only an unconfirmed torn tail can be trimmed. For a missing or lagging
+   head, copy all complete frames to `.log-next`, sync, rename over `log`,
+   sync the root and reopen the new inode before publishing the head.
+   Each recovery step can itself be interrupted.
+
+**Acknowledgement survival.** For every `written N TIP` or `recorded N TIP`,
+every continuation through crashes and recoveries retains the exact log
+prefix through N and the durable archive, child REF and blobs of each birth
+in it. An action occurs at most once. Its exact tuple retries as
+`recorded N TIP` even after later appends. A complete frame eligible for
+adoption must already have durable dependencies. At reply the durable head
+matches the current log boundary.
+
+Run `sh tools/history-test.sh --compiler target/valvalia`. The
+[live tests](../../tools/history-test.sh) cut both engines after head rename,
+during recovery and after log replacement, including a deleted head. They
+also compare sibling tips, refuse a lineage gap and exercise pending object
+reuse. Native tests add SIGKILL and writer contention. The
+[breadth-first explorer](../../tools/history-crash.c) runs to closure for
+two requests at one durable tip, one append slot, two archives and a shared
+child REF and blob. It tries identical tuples, conflicting tuples for one
+action and distinct actions, including both retry orders. A client can
+re-put lost child objects before retry. Mutations must yield shortest
+counterexample traces. This finite check leaves arbitrary histories, code
+refinement, kernel failures and device ordering unproved.

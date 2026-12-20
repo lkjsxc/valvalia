@@ -10,15 +10,15 @@
 //! blob ID. The second parent slot is reserved. `put` writes at most one.
 //! Nothing a compiler prints is in a record.
 //!
-//! An object is staged as `.stage`, synced, renamed to its name without
-//! replacing, and the directory is synced. It is never changed. Every read
-//! rehashes, and a missing, changed or oversized object is incomplete. Nothing
-//! here repairs or skips one.
+//! Stage and sync before publishing a name. Only an interrupted publication
+//! may replace a visible object, with byte-identical, rehashed contents.
+//! Missing, changed or oversized objects remain incomplete.
 use std::collections::HashSet;
 
 const REVISION_MAGIC: &[u8] = b"VVAREV01";
 const STAGE: &str = ".stage";
 const LOCK: &str = ".lock";
+const INIT: &str = ".objects-init";
 /// Bytes in one file or one request.
 pub const BLOB_LIMIT: usize = 16777216usize;
 /// Bytes of all files and requests of one revision together.
@@ -235,11 +235,29 @@ impl Objects {
     }
     /// `objects/`, created and made durable on first use.
     pub fn create(root: &mut Directory) -> Result<Objects, Fault> {
-        match root.create_directory("objects") {
-            Ok(()) => uncertain(root.sync(), "sync history root after objects")?,
-            Err(17i64) => {}
-            Err(errno) => return Err(Fault::Uncertain(format!("create objects: errno {errno}"))),
+        // Serialize initialization under the history lock, released before
+        // anyone takes the object lock. After a failed mkdir sync an empty
+        // visible directory needs a fresh name change, just like an object.
+        let mut guard = uncertain(root.open_append("lock"), "open history lock")?;
+        uncertain(guard.lock_wait(), "lock history")?;
+        match root.open(INIT) {
+            Ok(_) => {
+                // A stale marker can survive power loss. Never disturb a
+                // populated directory (ENOTEMPTY), even in that case.
+                match root.remove_directory("objects") {
+                    Ok(()) | Err(2i64) | Err(39i64) => {}
+                    Err(errno) => return Err(Fault::Uncertain(format!("remove empty objects: errno {errno}"))),
+                }
+                uncertain(root.remove(INIT), "clear interrupted objects init")?;
+            }
+            Err(2i64) => {}
+            Err(errno) => return Err(Fault::Uncertain(format!("check objects init: errno {errno}"))),
         }
+        if let Some(objects) = Objects::find(root)? { return Ok(objects); }
+        uncertain(root.create_new(INIT), "mark objects init")?;
+        uncertain(root.create_directory("objects"), "create objects")?;
+        uncertain(root.sync(), "sync history root after objects")?;
+        uncertain(root.remove(INIT), "clear objects init")?;
         let directory = uncertain(root.open_directory("objects"), "open objects")?;
         Ok(Objects { source: Source::Writable(directory) })
     }
@@ -249,11 +267,39 @@ impl Objects {
             Source::Readable(_) => Err(Fault::Uncertain("objects are read-only here".to_string())),
         }
     }
-    /// The writer lock. Writes happen only while the returned File is alive.
+    /// One publication at a time. A complete ID in the lock file marks the
+    /// one name whose rename may be visible after a failed directory sync.
+    /// Finish it before acknowledging a dependency on any object, including
+    /// a child revision's blobs.
     pub fn lock(&mut self) -> Result<File, Fault> {
-        let directory = self.writable()?;
-        let mut lock = uncertain(directory.open_append(LOCK), "open objects lock")?;
+        let mut lock = uncertain(self.writable()?.open_append(LOCK), "open objects lock")?;
         uncertain(lock.lock_wait(), "lock objects")?;
+        if let Some(mark) = uncertain(read_owned(&mut lock, 32usize), "read pending object")? {
+            if mark.is_empty() { return Ok(lock); }
+            if mark.len() == 32usize {
+                let mut id = [0u8; 32];
+                id[..].copy_from_slice(&mark);
+                let name = hex(&id);
+                match uncertain(self.fetch(&name, TREE_LIMIT), "read pending object")? {
+                    Opened::Missing => {} // Stopped before rename, or lost the name on power loss.
+                    Opened::Oversized => return Err(Fault::Incomplete(format!("object {name} exceeds its limit"))),
+                    Opened::Bytes(bytes) => {
+                        if std::sha256::digest(&bytes) != id {
+                            return Err(Fault::Incomplete(format!("object {name} has changed")));
+                        }
+                        // A later sync alone can skip clean cached state. Make
+                        // a fresh change to the exact entry that needs it.
+                        let directory = self.writable()?;
+                        stage(directory, &bytes)?;
+                        uncertain(directory.rename(STAGE, &name), "republish object")?;
+                        uncertain(directory.sync(), "sync republished object")?;
+                    }
+                }
+            }
+        }
+        // A partial mark precedes rename. After a power loss only durable
+        // names remain, so the mark itself never has to be synced.
+        uncertain(lock.truncate(0usize), "clear pending object")?;
         Ok(lock)
     }
     fn fetch(&mut self, name: &str, limit: usize) -> Result<Opened, i64> {
@@ -324,43 +370,46 @@ impl Objects {
         Ok(Loaded { revision, contents, requests })
     }
     /// Finish a standalone put before a history record can refer to it.
-    /// On reuse another writer could have died between rename and directory sync.
     pub fn put_archive(&mut self, bytes: &[u8]) -> Result<(), Fault> {
-        let lock = self.lock()?;
-        let (_, written) = self.store(bytes, TREE_LIMIT)?;
-        if !written { uncertain(self.writable()?.sync(), "sync existing archive name")?; }
+        let mut lock = self.lock()?;
+        self.store(&mut lock, bytes, TREE_LIMIT)?;
         drop(lock);
         Ok(())
     }
-    /// Store `bytes` under their SHA-256 unless already present. Returns the ID
-    /// and whether anything was written. The caller holds `lock()`. A present
-    /// object that does not rehash is incomplete; it is not replaced.
-    pub fn store(&mut self, bytes: &[u8], limit: usize) -> Result<([u8; 32], bool), Fault> {
+    /// Store `bytes` under their SHA-256 unless already present. The caller
+    /// holds `lock()`. Refuse an existing object whose contents differ.
+    pub fn store(&mut self, lock: &mut File, bytes: &[u8], limit: usize) -> Result<[u8; 32], Fault> {
         let id = std::sha256::digest(bytes);
         let name = hex(&id);
         match self.fetch(&name, limit) {
             Ok(Opened::Missing) => {}
             Ok(Opened::Oversized) => return Err(Fault::Incomplete(format!("object {name} exceeds its limit"))),
             Ok(Opened::Bytes(present)) => {
-                if present.as_slice() == bytes { return Ok((id, false)); }
-                return Err(Fault::Incomplete(format!("object {name} has changed")));
+                if present.as_slice() != bytes { return Err(Fault::Incomplete(format!("object {name} has changed"))); }
+                uncertain(self.writable()?.sync(), "sync existing object names")?;
+                return Ok(id);
             }
             Err(errno) => return Err(Fault::Uncertain(format!("read object {name}: errno {errno}"))),
         }
         let directory = self.writable()?;
-        // A crash can leave a stage behind; only the lock holder stages.
-        match directory.remove(STAGE) {
-            Ok(()) | Err(2i64) => {}
-            Err(errno) => return Err(Fault::Uncertain(format!("remove abandoned stage: errno {errno}"))),
-        }
-        let mut file = uncertain(directory.create_new(STAGE), "create object stage")?;
-        uncertain(file.write_all(bytes), "write object stage")?;
-        uncertain(file.sync(), "sync object stage")?;
-        drop(file);
+        stage(directory, bytes)?;
+        uncertain(lock.write_all(&id), "mark pending object")?;
         uncertain(directory.rename_new(STAGE, &name), "publish object")?;
         uncertain(directory.sync(), "sync objects")?;
-        Ok((id, true))
+        uncertain(lock.truncate(0usize), "clear pending object")?;
+        Ok(id)
     }
+}
+
+fn stage(directory: &mut Directory, bytes: &[u8]) -> Result<(), Fault> {
+    // A crash can leave a stage behind. Only the lock holder stages.
+    match directory.remove(STAGE) {
+        Ok(()) | Err(2i64) => {}
+        Err(errno) => return Err(Fault::Uncertain(format!("remove abandoned stage: errno {errno}"))),
+    }
+    let mut file = uncertain(directory.create_new(STAGE), "create object stage")?;
+    uncertain(file.write_all(bytes), "write object stage")?;
+    uncertain(file.sync(), "sync object stage")
 }
 
 #[test]

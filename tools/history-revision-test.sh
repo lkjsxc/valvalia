@@ -100,14 +100,24 @@ scenario() {
     mkdir "$base" "$base/state" "$base/scratch"
     : >"$base/transcript"
     export VALVALIA_HISTORY_STATE=$base/state VALVALIA_HISTORY_SCRATCH=$base/scratch
+    # A failed root sync can leave an empty objects directory visible. Hold
+    # its inode open so immediate inode reuse cannot mask a missing repair.
+    mkdir "$base/state/objects"
+    : >"$base/state/.objects-init"
+    exec 7<"$base/state/objects"
     put "$fixture/r0" "$work/none" none
+    [ ! "$base/state/objects" -ef /proc/self/fd/7 ] && [ ! -e "$base/state/.objects-init" ] ||
+        fail 'did not finish interrupted objects init'
+    exec 7<&-
     r0=$id
     call main "init demo $r0"
     t0=${reply#written 0 }
     [ "$code" -eq 0 ] && [ "$reply" = "written 0 $t0" ] || fail "init: '$reply'"
 
     # One revision, one ID; a repeat writes nothing. Its request changes the ID.
+    : >"$base/state/.objects-init" # A surviving mark must preserve the populated directory.
     put "$fixture/r1" "$work/none" "$r0"
+    [ ! -e "$base/state/.objects-init" ] || fail 'stale objects init mark'
     r1=$id
     objects >"$work/objects.before"
     put "$fixture/r1" "$work/none" "$r0"
@@ -146,9 +156,16 @@ scenario() {
 }
 admit() {
     # The gate admits R1 and Rok and refuses Rbad.
+    # Rbad's only parent is R1. Use its raw ID to mark an interrupted
+    # publication of R1, which submit must finish before appending.
+    dir=$base/state/objects
+    dd if="$dir/$bad" of="$dir/.lock" bs=1 skip=16 count=32 status=none
+    before=$(stat -c %i "$dir/$r1")
     call submit "A $t0 $r1 alpha"
     t1=${reply#written 1 }
     [ "$code" -eq 0 ] && [ "$reply" = "written 1 $t1" ] || fail "A: '$reply' $(cat "$work/err")"
+    [ ! -s "$dir/.lock" ] && [ "$(stat -c %i "$dir/$r1")" != "$before" ] &&
+        [ "$(blob "$dir/$r1")" = "$r1" ] || fail 'submit did not repair the pending REF'
     snapshot
     expect submit "B $t1 $bad beta" gate-failed
     unchanged gate-failed

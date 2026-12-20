@@ -13,7 +13,7 @@
 //!   join_guarded_v1   same input as join, with a direct binding check before tests
 //!   inspect_birth_v1  one JSON mapping, read-only snapshot and evidence (birth.md)
 //!   publish_birth_v1  ACTION TIP REF ARCHIVE_SHA256 (storage only, birth.md)
-//!   verify_birth_v1   read-only log and archive verification (birth.md)
+//!   verify_birth_v1   read-only log and archive verification -> verified N TIP (birth.md)
 //!   verify   (no input)               -> verified N | incomplete N | not-a-child N
 //!
 //! `no-history`, `damaged` and `invalid` answer any request they apply to. A failed
@@ -35,7 +35,7 @@ use history_write::settle;
 mod objects;
 mod join_guard;
 mod birth;
-use history_store::{Fault, Store, NAME_LIMIT, EVENT_LIMIT};
+use history_store::{Cut, Fault, Store, NAME_LIMIT, EVENT_LIMIT};
 use objects::{Objects, Loaded, Revision, hex, parse_id, segment_ok, read_bounded,
     BLOB_LIMIT, TREE_LIMIT, FILE_LIMIT, REQUEST_LIMIT, PATH_LIMIT, DEPTH_LIMIT, RECORD_LIMIT};
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,7 +111,7 @@ pub fn cut_birth_v1(input: Stdin, output: Stdout, errors: Stderr, status: ExitSt
 }
 fn publish_birth(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: ExitStatus,
     mut root: Directory, mut evidence: ReadDirectory, test: bool) {
-    let line = match read_line(&mut input, 7 + NAME_LIMIT + 3 * 65) {
+    let line = match read_line(&mut input, 8 + NAME_LIMIT + 3 * 65) {
         Ok(Some(line)) => line,
         Ok(None) => return reply(&mut output, "invalid"),
         Err(errno) => return uncertain(&mut errors, &mut status, &format!("read request: errno {errno}")),
@@ -133,7 +133,7 @@ fn publish_birth(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut s
         Ok(first) => first,
         Err(errno) => return uncertain(&mut errors, &mut status, &format!("open history root: errno {errno}")),
     };
-    let store = match open_store(first, &mut output, &mut errors, &mut status) {
+    let store = match open_store(first, cut, &mut output, &mut errors, &mut status) {
         Some(store) => store,
         None => return,
     };
@@ -160,7 +160,7 @@ fn publish_birth(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut s
         Err(objects::Fault::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
     }
     // No nested locks. Recheck after staging, exactly as submit does after the gate.
-    let mut store = match open_store(root, &mut output, &mut errors, &mut status) {
+    let mut store = match open_store(root, cut, &mut output, &mut errors, &mut status) {
         Some(store) => store,
         None => return,
     };
@@ -305,10 +305,9 @@ pub fn put(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status:
         Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
             return uncertain(&mut errors, &mut status, &reason),
     };
-    let lock = match store.lock() {
-        Ok(lock) => lock,
-        Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
-            return uncertain(&mut errors, &mut status, &reason),
+    let mut lock = match lock_objects(&mut store, &mut output, &mut errors, &mut status) {
+        Some(lock) => lock,
+        None => return,
     };
     let mut revision = Revision { parents: Vec::new(), files: Vec::new(), requests: Vec::new() };
     if let Some(id) = parent { revision.parents.push(id); }
@@ -326,8 +325,8 @@ pub fn put(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status:
     let mut id = [0u8; 32];
     for index in 0usize..blobs.len() {
         let limit = if index + 1usize == blobs.len() { RECORD_LIMIT } else { BLOB_LIMIT };
-        match store.store(&blobs[index], limit) {
-            Ok((stored, _)) => id = stored,
+        match store.store(&mut lock, &blobs[index], limit) {
+            Ok(stored) => id = stored,
             Err(objects::Fault::Incomplete(reason)) => {
                 errors.write(format!("incomplete: {reason}\n").as_bytes());
                 return reply(&mut output, "incomplete");
@@ -441,8 +440,22 @@ pub fn get(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status:
 
 // ---- submit ----
 
-fn open_store(root: Directory, output: &mut Stdout, errors: &mut Stderr, status: &mut ExitStatus) -> Option<Store> {
-    match Store::open(root) {
+fn lock_objects(objects: &mut Objects, output: &mut Stdout, errors: &mut Stderr, status: &mut ExitStatus) -> Option<File> {
+    match objects.lock() {
+        Ok(lock) => Some(lock),
+        Err(objects::Fault::Incomplete(reason)) => {
+            errors.write(format!("incomplete: {reason}\n").as_bytes());
+            reply(output, "incomplete");
+            None
+        }
+        Err(objects::Fault::Uncertain(reason)) => {
+            uncertain(errors, status, &reason);
+            None
+        }
+    }
+}
+fn open_store(root: Directory, cut: Cut, output: &mut Stdout, errors: &mut Stderr, status: &mut ExitStatus) -> Option<Store> {
+    match Store::open(root, cut) {
         Ok(store) => Some(store),
         Err(Fault::Damaged(reason)) => {
             errors.write(format!("damaged: {reason}\n").as_bytes());
@@ -777,7 +790,7 @@ fn admit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: E
         Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
             return uncertain(&mut errors, &mut status, &reason),
     };
-    let store = match open_store(root, &mut output, &mut errors, &mut status) {
+    let store = match open_store(root, Cut::Nothing, &mut output, &mut errors, &mut status) {
         Some(store) => store,
         None => return,
     };
@@ -819,15 +832,22 @@ fn admit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: E
         Err(Failure::Refused(answer)) => return reply(&mut output, &answer),
         Err(Failure::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
     }
+    // A visible REF or blob can belong to a put whose directory sync failed.
+    // Finish such a put before taking the history lock again.
+    match lock_objects(&mut present, &mut output, &mut errors, &mut status) {
+        Some(lock) => drop(lock),
+        None => return,
+    }
     // Step 6: under the lock again, steps 1 and 2 decide whether to append.
-    let mut store = match open_store(again, &mut output, &mut errors, &mut status) {
+    let mut store = match open_store(again, Cut::Nothing, &mut output, &mut errors, &mut status) {
         Some(store) => store,
         None => return,
     };
     if let Some(answer) = settle(&store, &action, &tip, &reference, &event) {
         return reply(&mut output, &answer);
     }
-    if let Err(Fault::Damaged(problem)) | Err(Fault::Uncertain(problem)) = store.append(reference, action, event) {
+    if let Err(Fault::Damaged(problem)) | Err(Fault::Uncertain(problem)) =
+        store.append(reference, action, event, Cut::Nothing) {
         return uncertain(&mut errors, &mut status, &problem);
     }
     let records = store.records();
@@ -845,7 +865,7 @@ pub fn verify(mut output: Stdout, mut errors: Stderr, mut status: ExitStatus, mu
         Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
             return uncertain(&mut errors, &mut status, &reason),
     };
-    let store = match open_store(root, &mut output, &mut errors, &mut status) {
+    let store = match open_store(root, Cut::Nothing, &mut output, &mut errors, &mut status) {
         Some(store) => store,
         None => return,
     };
@@ -907,8 +927,10 @@ fn verify_records(records: &[history_store::Record], found: Option<Objects>, bir
             }
         }
     }
-    if births && lineage.empty() { return reply(output, "no-birth"); }
-    reply(output, &format!("verified {}", records.len() - 1usize));
+    let last = records.len() - 1usize;
+    if !births { return reply(output, &format!("verified {last}")); }
+    if lineage.empty() { return reply(output, "no-birth"); }
+    reply(output, &format!("verified {last} {}", hex(&records[last].tip)));
 }
 
 #[test]

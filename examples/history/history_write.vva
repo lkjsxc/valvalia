@@ -1,15 +1,9 @@
 //! Shared action settlement and publication for the reference and birth writers.
-use crate::history_store::{Fault, Store};
+use crate::history_store::{Cut, Fault, Store};
 use crate::{hex, uncertain};
 
-const CUT_RECORD: &[u8] = b"record";
-const CUT_SYNC: &[u8] = b"sync";
-const CUT_HEAD: &[u8] = b"head";
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Cut { Nothing, Record, Sync, Head }
-
 /// Steps 1 and 2: a known action or a moved tip answers before staging or admission.
+/// Store opening has already finished any interrupted publication under the lock.
 pub fn settle(store: &Store, action: &[u8], tip: &[u8; 32], reference: &[u8; 32], event: &[u8]) -> Option<String> {
     let records = store.records();
     if records.is_empty() { return Some("no-history".to_string()); }
@@ -36,8 +30,10 @@ pub fn prefix(line: &[u8], test: bool) -> Option<(Cut, usize)> {
         let mut space = 0usize;
         while space < line.len() && line[space] != b' ' { space += 1usize; }
         let word = &line[..space];
-        cut = if word == CUT_RECORD { Cut::Record } else if word == CUT_SYNC { Cut::Sync }
-            else if word == CUT_HEAD { Cut::Head } else { Cut::Nothing };
+        cut = if word == b"record" { Cut::Record } else if word == b"sync" { Cut::Sync }
+            else if word == b"rename" { Cut::Rename } else if word == b"head" { Cut::Head }
+            else if word == b"recover" { Cut::Recover } else if word == b"install" { Cut::Install }
+            else { Cut::Nothing };
         if cut == Cut::Nothing || space == line.len() {
             return None;
         }
@@ -64,7 +60,7 @@ pub fn finish(store: &mut Store, reference: [u8; 32], action: Vec<u8>, event: Ve
         // Occupy the head staging name, so publication fails after the record sync.
         if store.directory().create_new(".head-next").is_err() { panic!("cut stage"); }
     }
-    match store.append(reference, action, event) {
+    match store.append(reference, action, event, cut) {
         Ok(()) => {}
         Err(Fault::Damaged(reason)) | Err(Fault::Uncertain(reason)) => {
             uncertain(errors, status, &reason);

@@ -564,7 +564,7 @@ def verify_cases(cases, verifier, child):
     def incomplete(index, reason):
         check(f"incomplete {index}", f"incomplete: record {index}: {reason}\n")
 
-    check("verified 2")
+    check(f"verified 2 {published[-32:].hex()}")
     for index, name in enumerate(("candidate", "noop"), 1):
         raw = archive(name)
         path = cases.objects / sha(raw)
@@ -594,11 +594,15 @@ def verify_cases(cases, verifier, child):
     first = append(root, 1, ref, archive("candidate"))
     noop = archive("noop")
     require(append(first, 2, child, noop, b"B") == published, "reconstructed log")
+    siblings = set()
     for name in ("moved", "duplicate"):
         raw = archive(name)
         target = cases.record(files(raw), (ref,), ())
-        log.write_bytes(append(first, 2, target, raw, b"B"))
-        check("verified 2")
+        sibling = append(first, 2, target, raw, b"B")
+        log.write_bytes(sibling)
+        check(f"verified 2 {sibling[-32:].hex()}")
+        siblings.add(sibling[-32:])
+    require(len(siblings) == 2, "equal-height siblings must bind distinct tips")
     alternate = append(root, 1, ref, archive("alternate"))
     log.write_bytes(append(alternate, 2, child, noop, b"B"))
     incomplete(2, "NOT_A_DESCENDANT")
@@ -608,7 +612,9 @@ def verify_cases(cases, verifier, child):
     check("damaged", "damaged: action is recorded twice\n")
     gap = first + frame(2, first[-32:], child, b"N", b"note")
     log.write_bytes(gap)
-    check("verified 2")
+    check(f"verified 2 {gap[-32:].hex()}")
+    log.write_bytes(first + frame(2, first[-32:], ref, b"N", b"note"))
+    check("not-a-child 2")
     third = cases.record(files(noop), (child,), ())
     log.write_bytes(append(gap, 3, third, noop, b"B"))
     incomplete(3, "BIRTH_GAP")
@@ -623,15 +629,16 @@ def verify_cases(cases, verifier, child):
     log.write_bytes(append(root, 1, wrong, archive("candidate")))
     incomplete(1, "COMPLETE_FILES_AND_KINDS")
     # A first stored birth can have a nonempty archive prefix.
-    log.write_bytes(append(frame(0, bytes(32), ref, b"demo", b""), 1, child, noop))
-    check("verified 1")
+    prefixed = append(frame(0, bytes(32), ref, b"demo", b""), 1, child, noop)
+    log.write_bytes(prefixed)
+    check(f"verified 1 {prefixed[-32:].hex()}")
     log.write_bytes(append(root, 1, ref, noop))
     incomplete(1, "COMPLETE_FILES_AND_KINDS")
     requested = cases.record(files(noop), (ref,), (b"request",))
     log.write_bytes(append(first, 2, requested, noop, b"B"))
     incomplete(2, "UNSUPPORTED_REQUESTS")
-    require(count == 23, count)
-    print(f"ok history birth verifier native: {count}/23 complete, log and objects unchanged")
+    require(count == 24, count)
+    print(f"ok history birth verifier native: {count}/24 complete, log and objects unchanged")
 
 
 def main():

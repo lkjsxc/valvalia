@@ -157,7 +157,7 @@ fn serve(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: E
             return;
         }
     };
-    let mut store = match Store::open(root) {
+    let mut store = match Store::open(root, cut) {
         Ok(store) => store,
         Err(Fault::Damaged(reason)) => {
             errors.write(format!("damaged: {reason}\n").as_bytes());
@@ -182,8 +182,8 @@ fn serve(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: E
 pub fn main(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus, root: Directory) {
     serve(input, output, errors, status, root, false);
 }
-/// Test entry: `record|sync|head REQUEST` stops a write mid-record, after the
-/// record sync (by failing head publication) or after `head`, with no reply.
+/// Test entry: stop during append (record, sync), head publication (rename,
+/// head) or log recovery (recover, install), with no reply.
 pub fn cut(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus, root: Directory) {
     serve(input, output, errors, status, root, true);
 }

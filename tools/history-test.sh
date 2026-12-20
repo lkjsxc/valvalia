@@ -21,6 +21,8 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+cc -std=c11 -O2 -Wall -Wextra -Werror tools/history-crash.c -o "$work/history-crash"
+"$work/history-crash"
 source=examples/history/main.vva
 grants="--grant input --grant output --grant errors --grant status --grant root=env:VALVALIA_HISTORY_STATE"
 # The manifest build route and the record/head encoding cases, on both routes.
@@ -73,7 +75,7 @@ unchanged() {
         [ "$(stat -c '%i %s' "$1/$file")" = "$(cat "$work/stat.$file")" ] || fail "$2 changed the $file inode or size"
         cmp -s "$1/$file" "$work/bytes.$file" || fail "$2 changed the $file bytes"
     done
-    [ ! -e "$1/.head-next" ] || fail "$2 left a staged head"
+    [ ! -e "$1/.head-next" ] && [ ! -e "$1/.log-next" ] || fail "$2 left a staged head or log"
 }
 refuse() {
     snapshot "$1"
@@ -82,6 +84,49 @@ refuse() {
         grep -Fqx "damaged: $2" "$work/err" || fail "$1: expected reason '$2', got '$(cat "$work/err")'"
     done
     unchanged "$1" damaged
+}
+# A visible but unsynced head, then a cache rollback or deletion, then
+# another interruption while adopting the record. Compare with uncut A.
+recovery_cuts() {
+    a="advance A $t0 $r1 alpha"
+    d=$base/recovery-cut
+    silent cut "$d" "rename $a"
+    grep -Fxq 'uncertain cut rename' "$work/err" || fail 'missed head rename'
+    [ -s "$d/lock" ] || fail 'missing pending head mark'
+    cmp "$d/head" "$s/head" || fail 'renamed head not visible'
+    cmp "$d/log" "$s/log" || fail 'record missing at head rename'
+    # A second cut here must suppress the retry reply even on a matching head.
+    cp -a "$d" "$base/rename-again"
+    silent cut "$base/rename-again" "rename $a"
+    grep -Fxq 'uncertain cut rename' "$work/err" || fail 'matched head skipped publication'
+    expect "$base/rename-again" "$a" "recorded 1 $t1"
+    expect "$d" "$a" "recorded 1 $t1"
+    [ ! -s "$d/lock" ] || fail 'pending head mark after retry'
+    # Force loss of the cache even though the repaired retry now syncs it.
+    cp "$base/head-0" "$d/head"
+    cp -a "$s" "$base/headless"
+    rm "$base/headless/head"
+    for d in "$base/recovery-cut" "$base/headless"; do
+        silent cut "$d" 'recover show'
+        grep -Fxq 'uncertain cut recovery' "$work/err" || fail 'missed recovery cut'
+        cmp "$s/log" "$d/log" || fail 'recovery shortened complete log'
+        [ "$(stat -c %s "$d/.log-next")" -eq "$root" ] || fail 'not cut during copy'
+        silent cut "$d" 'install show'
+        grep -Fxq 'uncertain cut install' "$work/err" || fail 'missed log install'
+        cmp "$s/log" "$d/log" || fail 'recovery installed a short log'
+        expect "$d" show "demo 1 $t1 $r1"
+        expect "$d" "advance B $t0 $r2 beta" "stale 1 $t1 $r1"
+        expect "$d" "$a" "recorded 1 $t1"
+        cmp "$s/head" "$d/head" || fail 'recovery published the wrong head'
+    done
+    # A new write in the same opening must append to the installed inode.
+    cp -a "$s" "$base/after-recovery"
+    rm "$base/after-recovery/head"
+    call main "$base/after-recovery" "advance B $t1 $r2 beta"
+    recovered=${reply#written 2 }
+    [ "$code" -eq 0 ] && [ "$reply" = "written 2 $recovered" ] || fail 'append after recovery'
+    expect "$base/after-recovery" show "demo 2 $recovered $r2"
+    printf 'ok history %s: recovery-cut and headless, both recovery cuts, matching-head retry\n' "$engine"
 }
 # Run both protocols through the same append cuts. Keep the uncut tip and
 # lengths for the framing and recovery checks below.
@@ -133,6 +178,8 @@ scenario() {
     expect "$s" "init again $r1" exists
     unchanged "$s" exists
     expect "$s" show "demo 0 $t0 $r0"
+    cp -a "$s" "$base/recovery-cut"
+    cp "$s/head" "$base/head-0"
 
     # A and B both name tip 0. A writes; B is stale and writes nothing.
     call main "$s" "advance A $t0 $r1 alpha"
@@ -143,11 +190,12 @@ scenario() {
     unchanged "$s" stale
     expect "$s" show "demo 1 $t1 $r1"
     unchanged "$s" show
+    recovery_cuts
 
     c="advance C $t1 $r3 gamma event with spaces"
     three_cuts main cut 2
-    # Past head nothing was acknowledged. A crash or failed sync can leave zeros or
-    # stale bytes there; opening truncates them instead of answering damaged.
+    # A crash or failed sync can leave zeros or stale bytes past the last
+    # complete frame. Opening discards just that tail.
     mkdir "$base/tail-zeros" "$base/tail-flip"
     cp "$s/log" "$s/head" "$base/tail-zeros/"
     head -c $((full - before)) /dev/zero >>"$base/tail-zeros/log"
@@ -253,19 +301,105 @@ rm "$base/interpreted/head"
 verify_grants="--grant output --grant errors --grant status --grant root=env:VALVALIA_HISTORY_STATE"
 # shellcheck disable=SC2086
 "$compiler" build "$revision" --library-dir library --entry verify_birth_v1 $verify_grants -o "$work/verify"
-"$work/verify" >"$work/out"
-printf 'verified 1\n' | cmp - "$work/out" || fail 'native verification'
-# shellcheck disable=SC2086
-"$compiler" run "$revision" --library-dir library --engine interpreter \
-    --entry verify_birth_v1 $verify_grants >"$work/out"
-printf 'verified 1\n' | cmp - "$work/out" || fail 'interpreted verification'
+verify_snapshot() {
+    printf '%s\n' "$1" >"$work/want"
+    : >"$work/reason"
+    if [ "$#" -eq 2 ]; then printf '%s\n' "$2" >"$work/reason"; fi
+    for mode in native interpreter; do
+        if [ "$mode" = native ]; then
+            "$work/verify" >"$work/out" 2>"$work/err"
+        else
+            # shellcheck disable=SC2086
+            "$compiler" run "$revision" --library-dir library --engine interpreter \
+                --entry verify_birth_v1 $verify_grants >"$work/out" 2>"$work/err"
+        fi
+        cmp "$work/want" "$work/out" && cmp "$work/reason" "$work/err" ||
+            fail "$mode verifier: expected $1, got $(cat "$work/out") $(cat "$work/err")"
+    done
+}
+verify_snapshot "verified 1 $t2"
 rm "$base/interpreted/objects/$digest"
-"$work/verify" >"$work/out" 2>"$work/err"
-printf 'incomplete 1\n' | cmp - "$work/out" || fail 'missing archive'
-grep -Fqx "incomplete: record 1: object $digest is missing" "$work/err" || fail 'missing archive reason'
+verify_snapshot 'incomplete 1' "incomplete: record 1: object $digest is missing"
 [ ! -e "$base/interpreted/head" ] || fail 'verification rewrote head'
+
+# Two valid plain suffixes at the same height. Bind each verdict to the
+# corresponding writer reply, including the suffix rather than the last birth.
+lineage=$base/lineage
+cp -a "$base/uncut" "$lineage"
+VALVALIA_HISTORY_STATE=$lineage
+put_child() {
+    call put "$lineage" "$1"
+    id=${reply#revision }
+    [ "$code" -eq 0 ] && [ "$reply" = "revision $id" ] && [ "${#id}" -eq 64 ] || fail "put: $reply"
+}
+put_child "$child"
+second=$id
+put_child "$second"
+third=$id
+call main "$lineage" "advance N $t2 $child same"
+[ "$code" -eq 0 ] && [ "$reply" = "written 2 ${reply#written 2 }" ] || fail "same REF: $reply"
+verify_snapshot 'not-a-child 2'
+first_tip=
+for note in one two; do
+    cp "$base/uncut/log" "$base/uncut/head" "$lineage/"
+    call main "$lineage" "advance N $t2 $second $note"
+    suffix=${reply#written 2 }
+    [ "$code" -eq 0 ] && [ "$reply" = "written 2 $suffix" ] && [ "${#suffix}" -eq 64 ] || fail "suffix: $reply"
+    verify_snapshot "verified 2 $suffix"
+    [ "$suffix" != "$first_tip" ] || fail 'equal-height sibling matched the trusted tip'
+    first_tip=$suffix
+done
+
+# Hand-frame an otherwise valid birth after the plain suffix. The writer
+# refuses this log, so generate the checksummed frame independently.
+emit_id() {
+    for byte in $(printf '%s' "$1" | sed 's/../& /g'); do
+        printf '%b' "\\$(printf '%03o' "$((0x$byte))")"
+    done
+}
+noop=$(sha256sum "$fixture/noop.archive" | cut -c1-64)
+cp "$fixture/noop.archive" "$lineage/objects/$noop"
+{
+    printf 'VVAHIS01\003\000\000\000\000\000\000\000'
+    tail -c 32 "$lineage/log"
+    emit_id "$third"
+    printf '\001\000\000\000\000\000\000\000\111\000\000\000\000\000\000\000'
+    printf 'Bbirth-v1\n%s' "$noop"
+} >"$work/frame"
+cat "$work/frame" >>"$lineage/log"
+emit_id "$(sha256sum "$work/frame" | cut -c1-64)" >>"$lineage/log"
+verify_snapshot 'incomplete 3' 'incomplete: record 3: BIRTH_GAP'
 export VALVALIA_HISTORY_EVIDENCE=$fixture
-printf 'ok history birth: native/interpreter publication and verification agree, missing archive refused\n'
+printf 'ok history birth: 6/6 snapshots on both engines, sibling tips bound, missing archive, same REF and BIRTH_GAP refused\n'
+
+# Seed the state visible after a failed directory sync. Even reusing an
+# existing archive must finish the pending publication of a child blob.
+blob=$(sha256sum "$fixture/request/001-refund.json" | cut -c1-64)
+for mode in native interpreter; do
+    for pending in "$digest" "$child" "$blob"; do
+        reuse=$base/reuse-$mode-$pending
+        cp -a "$s" "$reuse"
+        cp "$fixture/candidate.archive" "$reuse/objects/$digest"
+        emit_id "$pending" >"$reuse/objects/.lock"
+        object=$reuse/objects/$pending
+        inode=$(stat -c %i "$object")
+        if [ "$mode" = native ]; then
+            check_reply "$writer" "$reuse" "$c" "written 1 $t2"
+        else
+            # shellcheck disable=SC2086
+            printf '%s\n' "$c" | VALVALIA_HISTORY_STATE=$reuse "$compiler" run "$revision" \
+                --library-dir library --engine interpreter --entry "$writer" $grants \
+                --grant evidence=env:VALVALIA_HISTORY_EVIDENCE >"$work/out"
+            printf 'written 1 %s\n' "$t2" | cmp - "$work/out" || fail 'interpreted reuse'
+        fi
+        [ "$(stat -c %i "$object")" != "$inode" ] || fail "$mode skipped pending object"
+        [ ! -s "$reuse/objects/.lock" ] && [ ! -e "$reuse/objects/.stage" ] || fail 'unfinished repair'
+        for file in "objects/$pending" log head; do
+            cmp "$reuse/$file" "$base/uncut/$file" || fail "$mode reused $file"
+        done
+    done
+    printf 'ok history birth %s: pending archive, REF and blob republished on reuse\n' "$mode"
+done
 for cut in record sync head; do
     state=$base/cut-$cut
     cmp "$fixture/candidate.archive" "$state/objects/$digest" || fail "$cut object"

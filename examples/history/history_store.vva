@@ -7,11 +7,9 @@
 //! the history and carries the first REF; later records name an action.
 //!
 //! `head` caches the last record's index, the log's committed length and its tip.
-//! The log is the authority up to `head`, and opening refuses anything there it
-//! cannot explain. Nothing past `head` was acknowledged. A crash or failed sync can
-//! leave zeros, stale blocks or bytes held only in the page cache there, so opening
-//! truncates what does not frame a record and writes the rest again before
-//! adopting it.
+//! A present head must match a checked boundary. It can lag, even behind an
+//! acknowledged record if the cache was removed. Preserve every complete frame
+//! while recovering. Bytes past the last complete frame can be a torn append.
 //! Writes follow examples/journal/journal_store.vva: append and sync the record,
 //! then stage `.head-next`, sync it, rename it over `head` and sync the directory.
 use std::collections::HashMap;
@@ -33,6 +31,9 @@ pub struct Record {
 /// Damaged state is answered without any write. Uncertain means an I/O step
 /// failed, so the caller must not reply; the next opening settles the log.
 pub enum Fault { Damaged(String), Uncertain(String) }
+/// Only the test entries select a cut.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Cut { Nothing, Record, Sync, Rename, Head, Recover, Install }
 enum Frame { End, Incomplete, Complete(Record, usize) }
 struct Head { index: usize, end: usize, tip: [u8; 32] }
 pub struct Store {
@@ -201,12 +202,19 @@ fn read_head(root: &mut Directory) -> Result<Option<Head>, Fault> {
     let count = read_part(&mut file, &mut bytes)?;
     Ok(Some(parse_head(&bytes[..count])?))
 }
+fn discard(root: &mut Directory, stage: &str) -> Result<(), Fault> {
+    match root.remove(stage) {
+        Ok(()) | Err(2i64) => Ok(()),
+        Err(errno) => Err(Fault::Uncertain(format!("remove {stage}: errno {errno}"))),
+    }
+}
 impl Store {
-    /// Take the writer lock, check the whole log against `head`, then repair only
-    /// what a crash or failed sync can leave past `head`.
-    pub fn open(mut root: Directory) -> Result<Store, Fault> {
+    /// Take the writer lock and check the whole log before any repair.
+    pub fn open(mut root: Directory, cut: Cut) -> Result<Store, Fault> {
         let mut lock = uncertain(root.open_append("lock"), "open history lock")?;
         uncertain(lock.lock_wait(), "lock history")?;
+        let mut mark = [0u8; 1];
+        let pending = uncertain(lock.read(&mut mark), "read history lock")? != 0usize;
         let head = read_head(&mut root)?;
         // Only a write creates the log; a read of an empty root adds just the lock.
         let mut log = match root.open("log") {
@@ -217,7 +225,6 @@ impl Store {
         let mut store = Store { root, lock, log: None, records: Vec::new(),
             actions: HashMap::new(), end: 0usize };
         let mut matched = head.is_none();
-        let mut confirmed = 0usize;
         let mut incomplete = false;
         if let Some(file) = &mut log {
             loop {
@@ -247,7 +254,6 @@ impl Store {
                                     return damaged("head does not match its log boundary");
                                 }
                                 matched = true;
-                                confirmed = index + 1usize;
                             }
                         }
                     }
@@ -260,40 +266,51 @@ impl Store {
             None => 0usize,
         };
         let behind = store.end != start;
-        if let Some(file) = &mut log {
-            if behind {
-                // After a failed sync these bytes may exist only in clean cached pages,
-                // which a later sync does not write. Write them again before adopting.
-                let mut bytes: Vec<u8> = Vec::new();
-                for index in confirmed..store.records.len() {
-                    let record = &store.records[index];
-                    let (encoded, _) = encode(index, &record.prev, &record.reference, &record.name, &record.event);
-                    bytes.extend_from_slice(&encoded);
-                }
-                uncertain(file.truncate(start), "truncate unconfirmed history")?;
-                uncertain(file.write_all(&bytes), "rewrite unconfirmed history")?;
-            } else if incomplete {
-                uncertain(file.truncate(store.end), "truncate incomplete history tail")?;
+        discard(&mut store.root, ".log-next")?;
+        discard(&mut store.root, ".head-next")?;
+        if behind {
+            // A failed log sync can leave clean cached bytes that a second sync
+            // skips. Rewrite into a new inode without shortening the live log.
+            // Make its name durable before a matching head can become visible.
+            let mut next = uncertain(store.root.create_new(".log-next"), "create recovery log")?;
+            for index in 0usize..store.records.len() {
+                let record = &store.records[index];
+                let (bytes, _) = encode(index, &record.prev, &record.reference, &record.name, &record.event);
+                uncertain(next.write_all(&bytes), "write recovery log")?;
+                if cut == Cut::Recover { return Err(Fault::Uncertain("cut recovery".to_string())); }
             }
-            if incomplete || behind { uncertain(file.sync(), "sync recovered history log")?; }
+            uncertain(next.sync(), "sync recovery log")?;
+            drop(next);
+            uncertain(store.root.rename(".log-next", "log"), "install recovery log")?;
+            if cut == Cut::Install { return Err(Fault::Uncertain("cut install".to_string())); }
+            uncertain(store.root.sync(), "sync recovery directory")?;
+            log = Some(uncertain(store.root.open_append("log"), "reopen recovered log")?);
+        } else if incomplete {
+            if let Some(file) = &mut log {
+                uncertain(file.truncate(store.end), "truncate incomplete history tail")?;
+                uncertain(file.sync(), "sync recovered history log")?;
+            }
         }
         store.log = log;
-        match store.root.remove(".head-next") {
-            Ok(()) | Err(2i64) => {},
-            Err(errno) => return Err(Fault::Uncertain(format!("remove abandoned history head: errno {errno}"))),
-        }
-        if behind { store.publish_head()?; }
+        if behind || (pending && !store.records.is_empty()) { store.publish_head(cut)?; }
         Ok(store)
     }
-    fn publish_head(&mut self) -> Result<(), Fault> {
+    fn publish_head(&mut self, cut: Cut) -> Result<(), Fault> {
         let index = self.records.len() - 1usize;
         let bytes = head_bytes(index, self.end, &self.records[index].tip);
         let mut file = uncertain(self.root.create_new(".head-next"), "create history head")?;
         uncertain(file.write_all(&bytes), "write history head")?;
         uncertain(file.sync(), "sync history head")?;
         drop(file);
+        // Mark the lock before exposing the new name. A process death or failed
+        // directory sync leaves the mark visible, so even a matching head gets
+        // a fresh rename on retry. After power loss all surviving names are
+        // durable and a surviving mark merely causes an extra publication.
+        uncertain(self.lock.truncate(1usize), "mark pending history head")?;
         uncertain(self.root.rename(".head-next", "head"), "replace history head")?;
-        uncertain(self.root.sync(), "sync history directory")
+        if cut == Cut::Rename { return Err(Fault::Uncertain("cut rename".to_string())); }
+        uncertain(self.root.sync(), "sync history directory")?;
+        uncertain(self.lock.truncate(0usize), "clear pending history head")
     }
     /// Borrow the granted directory while this Store still owns its writer lock.
     pub fn directory(&mut self) -> &mut Directory { &mut self.root }
@@ -312,11 +329,15 @@ impl Store {
         encode(index, &prev, reference, name, event)
     }
     /// Append the next record. Record 0 creates the history; later records advance it.
-    pub fn append(&mut self, reference: [u8; 32], name: Vec<u8>, event: Vec<u8>) -> Result<(), Fault> {
+    pub fn append(&mut self, reference: [u8; 32], name: Vec<u8>, event: Vec<u8>, cut: Cut) -> Result<(), Fault> {
         let index = self.records.len();
         let prev = if index == 0usize { [0u8; 32] } else { self.records[index - 1usize].tip };
         let (bytes, tip) = encode(index, &prev, &reference, &name, &event);
-        if self.log.is_none() {
+        if index == 0usize {
+            // A failed first directory sync may have left a visible empty name.
+            if self.log.is_some() {
+                uncertain(self.root.remove("log"), "remove empty history log")?;
+            }
             let file = uncertain(self.root.open_append("log"), "create history log")?;
             uncertain(self.root.sync(), "sync new history log")?;
             self.log = Some(file);
@@ -331,7 +352,7 @@ impl Store {
         if index != 0usize { self.actions.insert(name.clone(), index); }
         self.end += bytes.len();
         self.records.push(Record { prev, reference, name, event, tip });
-        self.publish_head()
+        self.publish_head(cut)
     }
 }
 
