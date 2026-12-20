@@ -94,7 +94,9 @@ constants from 2 through 5. The expressions compute `(x + y) + k`,
 For each, the harness matches both arithmetic sites to the function index,
 instruction ordinal and source coordinates in the residual report.
 A separate [handwritten IR control](edge.vvair) moves its input, multiplies
-by zero and adds the bit pattern for u64::MAX.
+by zero and adds the bit pattern for u64::MAX. The residual report bounds
+checked u64 operands, so it discharges both control sites and leaves every
+corpus and generated site residual.
 
 | Cases | Observed outcome |
 | --- | --- |

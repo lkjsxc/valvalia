@@ -251,14 +251,14 @@ def audit(tmp, terms, expected):
         raise ValueError("Lean verdict mismatch")
 
 
-def verify_sites(ir, body):
+def verify_sites(ir, body, status="residual"):
     report = invoke(COMPILER, "residual", ir, "--entry", "driver", "--no-store").decode()
     rows = [line for line in body.raw.splitlines() if line.startswith("@")]
     expected = []
     for i, line in enumerate(rows):
         if " binary " in line:
             loc = line.split()[0][1:].replace(":", "\t")
-            expected.append(f'site\t0\t{i}\tchecked-arithmetic\tresidual\t0\t{loc}\t{body.source[7:]}')
+            expected.append(f'site\t0\t{i}\tchecked-arithmetic\t{status}\t0\t{loc}\t{body.source[7:]}')
     if [r for r in report.splitlines() if r.startswith("site\t")] != expected:
         raise ValueError(report)
 
@@ -304,7 +304,9 @@ def replay(tmp, found):
                 raise ValueError((b, proof, point))
             ir = exercise(tmp, header, b, values, expected=point[0])
             corners += 1
-        verify_sites(ir, b)
+        # The residual report bounds checked u64 operands: x * 0 is [0, 0] and
+        # 0 + u64::MAX cannot overflow, so only the edge control is discharged.
+        verify_sites(ir, b, "discharged" if b is edge else "residual")
 
     for i, (b, box) in enumerate(cases):
         proof = derive(b, box)
