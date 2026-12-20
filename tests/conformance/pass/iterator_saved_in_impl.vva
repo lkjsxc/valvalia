@@ -1,0 +1,23 @@
+// expect: value 2
+// witness: {}
+struct Search { values: Vec<i64> }
+
+impl Search {
+    fn lookup(values: &mut Vec<i64>, key: i64) -> i64 {
+        let found = {
+            let saved = values.iter().find(|item: &&i64| -> bool { **item == key });
+            saved
+        };
+        match found {
+            Some(item) => *item,
+            None => { values.push(key); key }
+        }
+    }
+}
+
+pub fn probe() -> i64 {
+    let mut search = Search { values: vec![1i64] };
+    assert_eq!(Search::lookup(&mut search.values, 1), 1);
+    assert_eq!(Search::lookup(&mut search.values, 2), 2);
+    search.values.len() as i64
+}

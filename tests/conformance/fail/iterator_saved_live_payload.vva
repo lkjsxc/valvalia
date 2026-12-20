@@ -1,0 +1,19 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+struct Search { values: Vec<i64> }
+
+// Uncalled so that the definition check alone must protect the payload.
+impl Search {
+    fn lookup(values: &mut Vec<i64>, key: i64) -> i64 {
+        let found = {
+            let saved = values.iter().find(|item: &&i64| -> bool { **item == key });
+            saved
+        };
+        match found {
+            Some(item) => { values.push(key); *item }
+            None => key,
+        }
+    }
+}
+
+pub fn probe() -> i64 { 0 }

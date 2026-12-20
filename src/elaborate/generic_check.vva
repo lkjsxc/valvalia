@@ -192,6 +192,38 @@ fn validate_selected(
             roots.push(index);
         }
     }
+    let (mut evidence, problems) = verify_batch(source, compiler, definitions, validate_derives,
+        unit_prefix, &roots, false)?;
+    if problems.is_empty() || compiler.return_inference.is_empty()
+        || problems.iter().any(|problem| problem.code != "E_BORROW") {
+        return Ok((evidence, problems));
+    }
+
+    // A declaration stub has no returns to observe. Retry the same roots once
+    // with concrete return dependencies present before refinement. Retain the
+    // original diagnostics if a dependency cannot be elaborated.
+    let types = std::mem::replace(&mut evidence.types, BTreeMap::new());
+    match verify_batch(source, compiler, types, validate_derives, unit_prefix, &roots, true) {
+        Ok((retry, diagnostics)) => {
+            if !diagnostics.iter().any(|problem| problem.code != "E_BORROW") {
+                return Ok((retry, diagnostics));
+            }
+            evidence.types = retry.types;
+        }
+        Err(_) => evidence.types = std::mem::replace(&mut compiler.definition_types, BTreeMap::new()),
+    }
+    Ok((evidence, problems))
+}
+
+fn verify_batch(
+    source: &a::Program,
+    compiler: &mut Compiler<'_>,
+    definitions: BTreeMap<usize, super::definition_types::DefinitionTypes>,
+    validate_derives: bool,
+    unit_prefix: Option<&str>,
+    roots: &[usize],
+    observe_returns: bool,
+) -> Result<(DefinitionEvidence, Vec<a::Diagnostic>)> {
     if roots.is_empty() && !validate_derives {
         return Ok((
             DefinitionEvidence {
@@ -227,7 +259,9 @@ fn validate_selected(
     let mut checked_roots = BTreeSet::<usize>::new();
     let mut templates = Vec::new();
     let mut problems: Vec<a::Diagnostic> = Vec::new();
+    let mut return_targets = ReturnTargets::default();
     for index in roots {
+        let index = *index;
         let substitutions = compiler.definition_parameters(index)?;
         let declaration = compiler.instantiate(index, substitutions.clone())?;
         let function = compiler.opaque_definition(declaration, index, &substitutions)?;
@@ -240,6 +274,11 @@ fn validate_selected(
         } else { compiler.compile_function(function, &instance) };
         match checked {
             Ok(body) => {
+                if observe_returns {
+                    let rigid = instance.substitutions.values()
+                        .any(|ty: &usize| -> bool { compiler.depends_on_rigid(*ty) });
+                    return_targets.collect(&body, &compiler.return_inference, rigid);
+                }
                 compiler.functions[function] = body;
                 if let Some(prefix) = unit_prefix {
                     let item = &source.functions[index];
@@ -298,7 +337,7 @@ fn validate_selected(
     // helpers. Abstract dispatch remains a declaration obligation, never proof
     // that its trap placeholder is pure. A named lending item's definition
     // also supplies evidence for its forwarding entry's concrete origins.
-    expand_verification_dependencies(compiler, &mut checked_roots, &mut next_type, &mut problems)?;
+    expand_verification_dependencies(compiler, &mut checked_roots, &mut next_type, &mut problems, return_targets)?;
 
     // Calls through declared bounds use those promises; other source calls are
     // independently checked concrete instances in the production pipeline.
@@ -482,9 +521,31 @@ fn validate_selected(
     ))
 }
 
+// One callee ID has one contract throughout the batch. A generic root
+// calling a concrete helper must keep its bound even when another root
+// requests the same instance. Collect both sets before expanding either.
+#[derive(Default)]
+struct ReturnTargets {
+    pending: BTreeSet<usize>,
+    declared: BTreeSet<usize>,
+}
+
+impl ReturnTargets {
+    fn collect(&mut self, body: &ir::Function, inferred: &BTreeSet<usize>, rigid: bool) {
+        // Dynamic slots keep their advertised contracts. The kernel handles cycles.
+        for instruction in &body.body {
+            if let ir::Op::Call { function, .. } = &instruction.op {
+                if !inferred.contains(function) { continue; }
+                if rigid { self.declared.insert(*function); }
+                else { self.pending.insert(*function); }
+            }
+        }
+    }
+}
+
 fn expand_verification_dependencies(
     compiler: &mut Compiler<'_>, checked: &mut BTreeSet<usize>, next_type: &mut usize,
-    problems: &mut Vec<a::Diagnostic>,
+    problems: &mut Vec<a::Diagnostic>, mut return_targets: ReturnTargets,
 ) -> Result<()> {
     // These bodies contribute temporary effect evidence. A use-specific
     // specialization must not replace the source definition's dispatch/capture
@@ -510,11 +571,22 @@ fn expand_verification_dependencies(
         // for return-origin refinement. A declaration stub has no returns
         // to observe. These targets imply no transitive authority demand.
         let observe_item = next == pending.len();
+        let mut follow_returns = false;
         if observe_item {
             while let Some(target) = compiler.closures.fresh_input_targets.pop_first() {
                 if compiler.return_inference.contains(&target) && !checked.contains(&target) && queued.insert(target) {
                     pending.push(target);
                     break;
+                }
+            }
+            if next == pending.len() {
+                while let Some(target) = return_targets.pending.pop_first() {
+                    if return_targets.declared.contains(&target) { continue; }
+                    if !checked.contains(&target) && queued.insert(target) {
+                        pending.push(target);
+                        follow_returns = true;
+                        break;
+                    }
                 }
             }
             if next == pending.len() { break; }
@@ -544,7 +616,7 @@ fn expand_verification_dependencies(
                     // Generic storage and unbounded helper effects remain actual
                     // instance obligations. Their empty verifier layouts cannot
                     // establish a universal effect-polymorphic proof.
-                    if generic && abstract_arguments { continue; }
+                    if (generic || follow_returns) && abstract_arguments { continue; }
                     if generic {
                         // Fully concrete helper instances use the same recorded
                         // source dispatch choices as production elaboration.
@@ -572,6 +644,9 @@ fn expand_verification_dependencies(
         while *next_type < compiler.types.len() {
             compiler.register_drop(*next_type)?;
             *next_type += 1usize;
+        }
+        if follow_returns {
+            return_targets.collect(&compiler.functions[function], &compiler.return_inference, false);
         }
         if observe_item && compiler.functions[function].authority.is_none() { continue; }
         for called in super::authority_contracts::verification_calls(compiler, function) {
