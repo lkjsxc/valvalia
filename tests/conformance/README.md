@@ -57,9 +57,12 @@ native test coordinator keeps program stderr and Rust trap/status records separa
 
 Use `// witness: {"root":true}` for a self-contained source case that needs
 Rust crate-root resolution, such as a macro using `$crate`. Rust compiles the
-case at crate root with a witness adapter appended. A value case defaults to
-`probe`. An output or trap case uses a named `World` entry selected with
-`// entry: NAME`. Reserve `main` for the adapter in runnable root cases. A reject
+case at crate root with a witness adapter appended. Without `// entry: NAME`, a
+marked value case calls `probe` and a marked output or trap case calls `main`.
+The native gate runs a marked value case through that same entry, so a value
+fixture Rust cannot call fails there.
+A root output or trap case names its `World` entry. Reserve `main` for the
+adapter in runnable root cases. A reject
 case uses the same `rustAccept`, `rustCode` and `world` metadata as other rejects.
 
 `tools/world-test.vva` checks binary arguments and streams, directory confinement,

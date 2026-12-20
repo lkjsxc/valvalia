@@ -217,7 +217,7 @@ fn usize_cases() {
     assert_eq!(if cfg!(debug_assertions) { 0usize } else { 18446744073709551615usize.next_power_of_two() }, 0usize);
 }
 
-fn main() -> i64 {
+pub fn probe() -> i64 {
     u8_cases();
     u16_cases();
     u32_cases();

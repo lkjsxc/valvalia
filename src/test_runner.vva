@@ -652,7 +652,13 @@ fn workers(
         while index < cases.len() {
             let case = &cases[index];
             let mode = if case.kind == "reject" || case.kind == "check" { "check" } else { "run" };
-            requests.push_str(&format!("{mode}\t{}\t{}\n", case.entry, case.path));
+            // A witness-marked value case runs the entry Rust will call, so a value
+            // fixture whose entry Rust cannot resolve fails in the native gate too.
+            // Marked output and trap specimens may be adapted before Rust sees them
+            // (tools/wide-scalars-test.sh appends main(World) to a probe), so they
+            // keep the native main-then-probe selection.
+            let entry = if case.kind == "value" && !case.witness.is_empty() { witness_entry(case) } else { case.entry.as_str() };
+            requests.push_str(&format!("{mode}\t{entry}\t{}\n", case.path));
             indices.push(index);
             if also_default { indices.push(index); }
             if !case.reference.is_empty() {
@@ -1047,6 +1053,12 @@ fn witness_invoke(
     invoke(world, shell, &command, 0)
 }
 
+// Rust has no main-then-probe fallback: an unnamed value case calls probe and
+// an unnamed output or trap case calls main.
+fn witness_entry(case: &Case) -> &str {
+    if !case.entry.is_empty() { case.entry.as_str() } else if case.kind == "value" { "probe" } else { "main" }
+}
+
 fn witness_is_root(case: &Case) -> bool {
     case.witness.contains("\"root\":true")
 }
@@ -1120,8 +1132,8 @@ fn witness_run_root(
     host: &str,
     configuration: crate::ast::BuildConfiguration,
 ) -> Result<Capture, String> {
-    let entry = if case.kind == "value" && case.entry.is_empty() { "probe" } else { case.entry.as_str() };
-    if entry.is_empty() || entry == "main" {
+    let entry = witness_entry(case);
+    if entry == "main" {
         return Err(format!("E_TEST Rust root witness {} needs an entry other than main", case.path));
     }
     let specimen = read(world, &case.path)?;
@@ -1176,11 +1188,11 @@ fn witness_inner(
     harness.push_str("fn main(){let name=std::env::var(\"VALVALIA_ORACLE_CASE\").unwrap();match name.as_str(){\n");
     for (index, case) in cases.iter().enumerate() {
         if case.kind == "reject" || witness_is_root(case) { continue; }
+        let entry = witness_entry(case);
         if case.kind == "value" {
-            let entry = if case.entry.is_empty() { "probe" } else { case.entry.as_str() };
             harness.push_str(&format!("\"{index}\"=>host::observe(||{{println!(\"{{}}\",case_{index}::{entry}());0}}),\n"));
         } else {
-            harness.push_str(&format!("\"{index}\"=>host::enter(case_{index}::main),\n"));
+            harness.push_str(&format!("\"{index}\"=>host::enter(case_{index}::{entry}),\n"));
         }
     }
     harness.push_str("_=>std::process::exit(2)}}\n");
