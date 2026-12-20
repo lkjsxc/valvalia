@@ -1,0 +1,6 @@
+// expect-on: trap R0001
+// expect-off: value -170141183460469231731687303715884105728
+// witness: {}
+pub fn probe() -> i128 {
+    [i128::MIN, -1].into_iter().product::<i128>()
+}

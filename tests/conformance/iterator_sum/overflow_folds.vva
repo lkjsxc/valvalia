@@ -1,0 +1,34 @@
+// expect: value 0
+// witness: {}
+// Pair the four trap_*_overflow cases with in-range reductions and explicit folds.
+pub fn probe() -> i64 {
+    let bytes: Vec<u8> = vec![200, 55, 1];
+    assert_eq!(bytes.iter().take(2).sum::<u8>(), u8::MAX);
+    let wrapped = bytes.iter().fold(0u8, |a, x| a.wrapping_add(*x));
+    let checked = bytes.iter().fold(Some(0u8), |a, x| a?.checked_add(*x));
+    assert_eq!(wrapped, 0);
+    assert!(checked.is_none());
+
+    // Cancellation only helps if it precedes the overflowing addition.
+    assert_eq!(vec![100i8, -100, 100].into_iter().sum::<i8>(), 100);
+    let signed = [100i8, 100, -100];
+    let wrapped = signed.into_iter().fold(0i8, |a, x| a.wrapping_add(x));
+    let checked = signed.into_iter().fold(Some(0i8), |a, x| a?.checked_add(x));
+    assert_eq!(wrapped, 100);
+    assert!(checked.is_none());
+
+    // Each mapped value fits. Adding the second one overflows.
+    let values: Vec<u32> = vec![65536, 65536];
+    assert_eq!(values.iter().map(|x| x * 65535).take(1).sum::<u32>(), 4_294_901_760);
+    let wrapped = values.iter().map(|x| x * 65535).fold(0u32, |a, x| a.wrapping_add(x));
+    let checked = values.iter().map(|x| x * 65535).fold(Some(0u32), |a, x| a?.checked_add(x));
+    assert_eq!(wrapped, 4_294_836_224);
+    assert!(checked.is_none());
+
+    assert_eq!((1..=20i64).product::<i64>(), 2_432_902_008_176_640_000);
+    let wrapped = (1..=21i64).fold(1i64, |a, x| a.wrapping_mul(x));
+    let checked = (1..=21i64).fold(Some(1i64), |a, x| a?.checked_mul(x));
+    assert_eq!(wrapped, -4_249_290_049_419_214_848);
+    assert!(checked.is_none());
+    0
+}

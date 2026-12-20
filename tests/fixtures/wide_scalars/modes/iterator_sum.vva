@@ -1,0 +1,6 @@
+// expect-on: trap R0001
+// expect-off: value 0
+// witness: {}
+pub fn probe() -> u128 {
+    [u128::MAX, 1].iter().sum::<u128>()
+}

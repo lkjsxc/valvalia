@@ -2047,17 +2047,26 @@ iterator types to prove Item equality. map/filter/filter_map/inspect store the
 iterator/callable. filter/inspect borrow fresh items; map/filter_map transfer them.
 Adapters follow next even after a previous None and do not silently fuse.
 fold/for_each/count stop at first None and consume in order; fold owns its accumulator. collect returns Vec<I::Item>, preserving ownership and order; use HashMap::from_iter or HashSet::from_iter for the new ordinary FromIterator implementations. Range values call ordinary source constructors in std::range, with each written endpoint evaluated once. Range, RangeFrom and RangeInclusive implement source Iterator/IntoIterator for all twelve integer types; advancing uses the selected scalar arithmetic policy, and an inclusive maximum is returned once before exhaustion without incrementing past it. Range indexing keeps its existing borrowed-view rules, and directly bounded numeric for ranges keep their endpoint semantics. [Consumer cases](../tests/reference/iterator_consumers.vva).
-`sum` and `product` consume in order and combine items left to right with the
-ordinary checked operator, so integer overflow traps at the first overflowing
-partial result, as Rust does with overflow checks. The result type is selected by
-turbofish or by an expected type. `std::iter::Sum` and `Product` are implemented
-for all twelve integer types, f32 and f64, over owned and borrowed items. Empty
-input gives 0 and 1, and float sums start from -0.0 as in Rust 1.97. User types
-implement `Sum` and `Product` for their own item type; a `Sum<A>` for a different
+
+Primitive `sum` and `product` combine items left to right with ordinary `+` and
+`*`. For integers up to 64 bits, the first overflowing partial result traps
+with `R0001` in both `--debug-assertions` modes, as in Rust with
+`-C overflow-checks=yes`. [Wide integers](#wide-integers) trap with assertions
+on and wrap with them off. For modular arithmetic, use `fold` with
+`wrapping_add` or `wrapping_mul`. To return `None` on overflow,
+[fold an `Option`](../tests/conformance/iterator_sum/overflow_folds.vva) with
+`checked_add` or `checked_mul`.
+
+The result type is selected by turbofish or by an expected type.
+`std::iter::Sum` and `Product` are implemented for all twelve integer types,
+f32 and f64, over owned and borrowed items. Empty input gives 0 and 1, and
+float sums start from -0.0 as in Rust 1.97. User types implement `Sum` and
+`Product` for their own item type. A `Sum<A>` for a different
 item type is called as `S::sum(values)`. Borrowed implementations such as
 `impl<'a> Sum<&'a M> for M` refuse under the regional trait argument rule, and an
 unsuffixed integer range such as `(1..6).sum::<i64>()` still defaults its item to
 i32 before the bound is solved; write `1i64..6`. [Sum cases](../tests/conformance/iterator_sum/).
+
 any/all borrow the iterator mutably, pass items by value to FnMut and stop at a
 decisive result/None; empty answers are false/true. Iteration resumes after that
 consumed item; callbacks/captures drop on return and remaining items stay owned.
