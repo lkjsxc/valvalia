@@ -84,16 +84,25 @@ pub fn encode(index: usize, prev: &[u8; 32], reference: &[u8; 32], name: &[u8], 
     bytes.extend_from_slice(&tip);
     (bytes, tip)
 }
-fn read_part(file: &mut File, bytes: &mut [u8]) -> Result<usize, Fault> {
+trait HistoryInput {
+    fn part(&mut self, bytes: &mut [u8]) -> Result<usize, i64>;
+}
+impl HistoryInput for File {
+    fn part(&mut self, bytes: &mut [u8]) -> Result<usize, i64> { self.read(bytes) }
+}
+impl HistoryInput for ReadFile {
+    fn part(&mut self, bytes: &mut [u8]) -> Result<usize, i64> { self.read(bytes) }
+}
+fn read_part<T: HistoryInput>(file: &mut T, bytes: &mut [u8]) -> Result<usize, Fault> {
     let mut at = 0usize;
     while at < bytes.len() {
-        let count = uncertain(file.read(&mut bytes[at..]), "read history")?;
+        let count = uncertain(file.part(&mut bytes[at..]), "read history")?;
         if count == 0usize { break; }
         at += count;
     }
     Ok(at)
 }
-fn read_frame(log: &mut File, index: usize) -> Result<Frame, Fault> {
+fn read_frame<T: HistoryInput>(log: &mut T, index: usize) -> Result<Frame, Fault> {
     let mut fixed = [0u8; 96];
     let count = read_part(log, &mut fixed)?;
     if count == 0usize { return Ok(Frame::End); }
@@ -124,6 +133,43 @@ fn read_frame(log: &mut File, index: usize) -> Result<Frame, Fault> {
     let record = Record { prev, reference, name: body[..name].to_vec(),
         event: body[name..content].to_vec(), tip };
     Ok(Frame::Complete(record, RECORD_HEADER + size))
+}
+fn check_link(records: &[Record], actions: &mut HashMap<Vec<u8>, usize>, record: &Record) -> Result<(), Fault> {
+    let index = records.len();
+    if index == 0usize {
+        if record.prev != [0u8; 32] || !record.event.is_empty() {
+            return damaged("record 0 is not a history root");
+        }
+    } else {
+        if record.prev != records[index - 1usize].tip {
+            return damaged("record link is broken");
+        }
+        if actions.insert(record.name.clone(), index).is_some() {
+            return damaged("action is recorded twice");
+        }
+    }
+    Ok(())
+}
+
+/// Require the entire offline log to frame cleanly. No head, lock or recovery.
+pub fn snapshot(root: &mut ReadDirectory) -> Result<Vec<Record>, Fault> {
+    let mut records = Vec::new();
+    let mut actions = HashMap::new();
+    let mut file = match root.open("log") {
+        Ok(file) => file,
+        Err(2i64) => return Ok(records),
+        Err(errno) => return Err(Fault::Uncertain(format!("open history log: errno {errno}"))),
+    };
+    loop {
+        match read_frame(&mut file, records.len())? {
+            Frame::End => return Ok(records),
+            Frame::Incomplete => return damaged("incomplete history record"),
+            Frame::Complete(record, _) => {
+                check_link(&records, &mut actions, &record)?;
+                records.push(record);
+            }
+        }
+    }
 }
 pub fn head_bytes(index: usize, end: usize, tip: &[u8; 32]) -> [u8; 88] {
     let mut bytes = [0u8; 88];
@@ -192,18 +238,7 @@ impl Store {
                     }
                     Frame::Complete(record, size) => {
                         let index = store.records.len();
-                        if index == 0usize {
-                            if record.prev != [0u8; 32] || !record.event.is_empty() {
-                                return damaged("record 0 is not a history root");
-                            }
-                        } else {
-                            if record.prev != store.records[index - 1usize].tip {
-                                return damaged("record link is broken");
-                            }
-                            if store.actions.insert(record.name.clone(), index).is_some() {
-                                return damaged("action is recorded twice");
-                            }
-                        }
+                        check_link(&store.records, &mut store.actions, &record)?;
                         store.end += size;
                         store.records.push(record);
                         if let Some(head) = &head {

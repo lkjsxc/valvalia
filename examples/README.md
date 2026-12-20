@@ -636,7 +636,8 @@ revision ID, and admits a revision to the log only after a fresh test of its own
 tree passes. The log, `head` and the `init`, `advance` and `show` protocol are
 unchanged. The entries below read at most one request line and write at most
 one reply line. The [birth archive example](history/birth.md) has a read-only
-offline inspector and a [storage-only writer](history/birth.md#publication).
+offline inspector, a [storage-only writer](history/birth.md#publication)
+and a [read-only verifier](history/birth.md#store-verification).
 Use a separate history for it. Its records carry no compiler admission.
 
 | Entry | Request | Replies |

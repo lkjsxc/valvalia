@@ -34,6 +34,8 @@ and after each inspection, including refusals and repeats. The optional
 reviewed external adapter directory and a new output directory. Replay uses
 only the checked-in fixtures. A separate writable copy exercises two
 successive publications, retries, damaged objects and invalid mappings.
+The verifier tests remove the evidence directory and rebuild checksums for
+substituted archives, unrelated lineages and incorrect file projections.
 
 ### Inputs
 
@@ -106,9 +108,16 @@ Use [`put`](../README.md#history-revisions-and-the-candidate-gate) to store
 the parent and child revisions first. Initialize the history at the parent.
 Supply the same evidence files as for inspection plus `mapping.json` in the
 evidence directory. Keep the expected tip, child REF and candidate archive
-digest independently. For the first application the caller must also trust
-the mapping's parent archive digest. A preceding birth record pins that digest
-for subsequent applications.
+digest independently. The candidate digest fixes the parent archive as well.
+The cumulative journal and application sequence determine the prefix before
+the last application, including its exact object and authored-base closure.
+The caller chooses the first anchor. Each adjacent birth pins the parent
+archive digest to the preceding event.
+
+Legacy records may precede the first birth. A plain action after a birth
+ends the run, even if it keeps the same REF. A new birth at that tip replies
+`incomplete` with `BIRTH_GAP` before staging. Known actions and stale tips
+still settle first.
 
 ```sh
 target/valvalia build examples/history/revision.vva --library-dir library \
@@ -144,8 +153,55 @@ remain caller evidence.
   incomplete objects give `incomplete` with a reason on stderr. The usual
   `invalid`, `no-history`, `damaged` and uncertain I/O outcomes apply.
 
-Run `sh tools/history-test.sh --compiler target/valvalia` for the native writer.
-The [test](../../tools/history-test.sh) compares mid-record, post-sync and
-post-head retries with one uncut append. Linux `flock` and `/proc` hold writers
+Run `sh tools/history-test.sh --compiler target/valvalia` for both engines.
+The [test](../../tools/history-test.sh) compares publication bytes and verifier
+replies, then tests native mid-record, post-sync and post-head retries against
+one uncut append. Linux `flock` and `/proc` hold writers
 between object staging and append for SIGKILL and contention tests. These
 exercise process recovery. Power loss and device ordering remain untested.
+
+## Store verification
+
+Point `VALVALIA_HISTORY_STATE` at a stable snapshot of `log` and `objects/`.
+[verify_birth_v1](revision.vva) takes a read-only grant and no input.
+
+```sh
+target/valvalia run examples/history/revision.vva --library-dir library --no-store \
+  --entry verify_birth_v1 --grant output --grant errors --grant status \
+  --grant root=env:VALVALIA_HISTORY_STATE
+```
+
+The verifier checks every frame through EOF, the links and action uniqueness,
+then rehashes each legacy revision and blob and checks the single-parent chain.
+For each birth it rehashes the named archive and validates the full replay.
+The first archive may already contain several applications. Replaying all but
+the last supplies the parent file map. Each later birth must extend the exact
+previous archive by one application, so its parent map was checked at the
+preceding record. Both endpoints must be request-free and match every file.
+A plain suffix is allowed. A birth beyond that suffix is refused.
+
+* `verified N` reports the last log index. `no-history` means an absent or
+  empty log. `no-birth` means a complete legacy chain without a birth.
+* A malformed log, including an incomplete tail, gives `damaged`. A broken
+  revision parent gives `not-a-child N`. An invalid event, object, projection
+  or lineage gives `incomplete N` and a reason on stderr. I/O failure gives
+  `uncertain` on stderr and exit 1.
+
+The verifier never reads `head`, acquires locks or repairs the snapshot.
+A complete record can be visible before sync. Keep a trusted tip separately
+to detect replacement or truncation at a record boundary. Verification
+establishes internal consistency only and makes no compiler admission claim.
+
+### Two-writer crash model to check next
+
+Start from one durable root. Interleave two requests at its tip with identical
+tuples, conflicting tuples for one action, and different actions. Serialize
+each settlement and append under the history lock and each put under the
+object lock. Cut after each step, including partial staging, rename before
+directory sync, partial append and complete append before record sync.
+Allow unsynced names to disappear and unsynced records to survive in whole
+or in part. Recover the log, then retry both requests in both orders.
+Check that every adopted record names a durable archive, each action occurs
+at most once and each adopted tuple retries as `recorded`. Include controls
+that omit the object directory sync or the second settlement. The current
+process tests do not exhaust these schedules.

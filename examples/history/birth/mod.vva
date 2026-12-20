@@ -1,5 +1,5 @@
-//! Validate one supplied V1 application against legacy objects. Only the
-//! offline entry reads the raw log. The writer supplies a locked snapshot.
+//! Validate V1 applications against legacy objects. Offline readers use a
+//! stable snapshot. The writer supplies a locked tip before staging.
 mod codec;
 mod journal;
 mod archive;
@@ -112,8 +112,7 @@ fn inspect(v: &Value, parent: &Loaded, candidate: &Loaded,
         && raw_id(v, "candidate_archive_sha256")? == digest(candidate_raw), "ARCHIVE_DIGEST_MAPPING")?;
     let before = archive::validate(parent_raw)?;
     let after = archive::validate(candidate_raw)?;
-    after.descendant_of(&before)?;
-    need(after.applications.len() == before.applications.len() + 1, "APPLICATION_COUNT")?;
+    after.successor_of(&before)?;
     let (intent, binding) = &after.applications[before.applications.len()];
     need(intent.as_str() == field(v, "intent")? && binding.as_str() == field(v, "binding")?, "APPLICATION_BINDING")?;
     context(v, "parent_roots", &before.state.roots)?;
@@ -179,7 +178,7 @@ pub fn put(root: &mut Directory, evidence: &mut ReadDirectory, tip: &[u8; 32],
         && checked(raw_id(&v, "child_legacy"))? == *child
         && checked(raw_id(&v, "candidate_archive_sha256"))? == *id;
     checked(need(matches, "MAPPING_REQUEST"))?;
-    if previous.starts_with(b"birth-v1\n") {
+    if previous.starts_with(PREFIX) {
         let parent_id = checked(raw_id(&v, "parent_archive_sha256"))?;
         checked(need(previous == event(&parent_id).as_slice(), "PARENT_ARCHIVE"))?;
     }
@@ -191,4 +190,46 @@ pub fn put(root: &mut Directory, evidence: &mut ReadDirectory, tip: &[u8; 32],
 /// LF separates the birth namespace from single-line advance and submit events.
 pub fn event(id: &[u8; 32]) -> Vec<u8> {
     format!("birth-v1\n{}", objects::hex(id)).as_bytes().to_vec()
+}
+
+const PREFIX: &[u8] = b"birth-v1\n";
+
+/// A plain action ends the run. It cannot authorize a new anchor, even
+/// when it keeps the same REF. Check the whole prefix before staging.
+pub fn can_append(records: &[history_store::Record]) -> bool {
+    let mut seen = false;
+    for record in records {
+        if record.event.starts_with(PREFIX) { seen = true; }
+        else if seen { return false; }
+    }
+    true
+}
+
+pub struct Lineage { last: Option<archive::Archive> }
+impl Lineage {
+    pub fn new() -> Lineage { Lineage { last: None } }
+    pub fn empty(&self) -> bool { self.last.is_none() }
+
+    /// The legacy walk checks every child link. For adjacent births the
+    /// preceding projection was checked at the preceding record.
+    pub fn check(&mut self, objects: &mut Objects, previous: &history_store::Record,
+        event: &[u8], child: &Loaded) -> Result<(), Fault> {
+        if !event.starts_with(PREFIX) { return Ok(()); }
+        let id = parse_id(&event[PREFIX.len()..]).ok_or(Fault::Incomplete("BIRTH_EVENT".to_string()))?;
+        checked(need(self.empty() || previous.event.starts_with(PREFIX), "BIRTH_GAP"))?;
+        checked(need(child.requests.is_empty(), "UNSUPPORTED_REQUESTS"))?;
+        let raw = objects.read(&id, objects::TREE_LIMIT)?;
+        let current = checked(archive::validate(&raw))?;
+        if let Some(last) = &self.last {
+            checked(current.successor_of(last))?;
+        } else {
+            let parent = objects.load(&previous.reference)?;
+            checked(need(parent.requests.is_empty(), "UNSUPPORTED_REQUESTS"))?;
+            let before = checked(current.parent_state())?;
+            checked(projection(&before, &parent))?;
+        }
+        checked(projection(&current.state, child))?;
+        self.last = Some(current);
+        Ok(())
+    }
 }

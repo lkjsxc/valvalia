@@ -237,6 +237,35 @@ c="A $tip $child $digest"
 three_cuts publish_birth_v1 cut_birth_v1 1
 printf 'birth-v1\n%s' "$digest" >"$work/event"
 tail -c 105 "$base/uncut/log" | head -c 73 | cmp - "$work/event" || fail 'birth event bytes'
+# The interpreter must publish the same object and exact log and head bytes.
+cp -a "$s" "$base/interpreted"
+export VALVALIA_HISTORY_STATE=$base/interpreted
+# shellcheck disable=SC2086
+printf '%s\n' "$c" | "$compiler" run "$revision" --library-dir library --engine interpreter \
+    --entry publish_birth_v1 $grants --grant evidence=env:VALVALIA_HISTORY_EVIDENCE >"$work/out"
+printf 'written 1 %s\n' "$t2" | cmp - "$work/out" || fail 'interpreted publication'
+for file in log head "objects/$digest"; do
+    cmp "$base/uncut/$file" "$base/interpreted/$file" || fail "interpreted $file"
+done
+# The read-only entry sees a snapshot without a head or any evidence grant.
+unset VALVALIA_HISTORY_EVIDENCE
+rm "$base/interpreted/head"
+verify_grants="--grant output --grant errors --grant status --grant root=env:VALVALIA_HISTORY_STATE"
+# shellcheck disable=SC2086
+"$compiler" build "$revision" --library-dir library --entry verify_birth_v1 $verify_grants -o "$work/verify"
+"$work/verify" >"$work/out"
+printf 'verified 1\n' | cmp - "$work/out" || fail 'native verification'
+# shellcheck disable=SC2086
+"$compiler" run "$revision" --library-dir library --engine interpreter \
+    --entry verify_birth_v1 $verify_grants >"$work/out"
+printf 'verified 1\n' | cmp - "$work/out" || fail 'interpreted verification'
+rm "$base/interpreted/objects/$digest"
+"$work/verify" >"$work/out" 2>"$work/err"
+printf 'incomplete 1\n' | cmp - "$work/out" || fail 'missing archive'
+grep -Fqx "incomplete: record 1: object $digest is missing" "$work/err" || fail 'missing archive reason'
+[ ! -e "$base/interpreted/head" ] || fail 'verification rewrote head'
+export VALVALIA_HISTORY_EVIDENCE=$fixture
+printf 'ok history birth: native/interpreter publication and verification agree, missing archive refused\n'
 for cut in record sync head; do
     state=$base/cut-$cut
     cmp "$fixture/candidate.archive" "$state/objects/$digest" || fail "$cut object"
@@ -246,7 +275,10 @@ for cut in record sync head; do
     unchanged "$state" conflict
     call main "$state" "advance later $t2 $r3 later"
     [ "$code" -eq 0 ] && [ "$reply" = "written 2 ${reply#written 2 }" ] || fail "later: $reply"
+    later_tip=${reply#written 2 }
     snapshot "$state"
+    check_reply "$writer" "$state" "B $later_tip $child $digest" incomplete
+    grep -Fqx 'incomplete: BIRTH_GAP' "$work/err" || fail 'birth after plain action'
     check_reply "$writer" "$state" "$c" "recorded 1 $t2"
     unchanged "$state" recorded
 done

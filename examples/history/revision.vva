@@ -13,6 +13,7 @@
 //!   join_guarded_v1   same input as join, with a direct binding check before tests
 //!   inspect_birth_v1  one JSON mapping, read-only snapshot and evidence (birth.md)
 //!   publish_birth_v1  ACTION TIP REF ARCHIVE_SHA256 (storage only, birth.md)
+//!   verify_birth_v1   read-only log and archive verification (birth.md)
 //!   verify   (no input)               -> verified N | incomplete N | not-a-child N
 //!
 //! `no-history`, `damaged` and `invalid` answer any request they apply to. A failed
@@ -138,6 +139,10 @@ fn publish_birth(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut s
     };
     if let Some(answer) = settle(&store, &action, &tip, &child, &event) {
         return reply(&mut output, &answer);
+    }
+    if !birth::can_append(store.records()) {
+        errors.write(b"incomplete: BIRTH_GAP\n");
+        return reply(&mut output, "incomplete");
     }
     let (parent, previous) = {
         let records = store.records();
@@ -844,13 +849,36 @@ pub fn verify(mut output: Stdout, mut errors: Stderr, mut status: ExitStatus, mu
         Some(store) => store,
         None => return,
     };
-    let records = store.records();
-    if records.is_empty() { return reply(&mut output, "no-history"); }
+    verify_records(store.records(), found, false, &mut output, &mut errors, &mut status);
+}
+
+/// An offline snapshot has no recovery boundary. Check every byte through EOF.
+pub fn verify_birth_v1(mut output: Stdout, mut errors: Stderr, mut status: ExitStatus, mut root: ReadDirectory) {
+    let records = match history_store::snapshot(&mut root) {
+        Ok(records) => records,
+        Err(Fault::Damaged(reason)) => {
+            errors.write(format!("damaged: {reason}\n").as_bytes());
+            return reply(&mut output, "damaged");
+        }
+        Err(Fault::Uncertain(reason)) => return uncertain(&mut errors, &mut status, &reason),
+    };
+    let found = match Objects::find_readable(&mut root) {
+        Ok(found) => found,
+        Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
+            return uncertain(&mut errors, &mut status, &reason),
+    };
+    verify_records(&records, found, true, &mut output, &mut errors, &mut status);
+}
+
+fn verify_records(records: &[history_store::Record], found: Option<Objects>, births: bool,
+    output: &mut Stdout, errors: &mut Stderr, status: &mut ExitStatus) {
+    if records.is_empty() { return reply(output, "no-history"); }
+    let mut lineage = birth::Lineage::new();
     let mut present = match found {
         Some(present) => present,
         None => {
             errors.write(b"incomplete: no objects\n");
-            return reply(&mut output, "incomplete 0");
+            return reply(output, "incomplete 0");
         }
     };
     for index in 0usize..records.len() {
@@ -858,18 +886,29 @@ pub fn verify(mut output: Stdout, mut errors: Stderr, mut status: ExitStatus, mu
             Ok(loaded) => loaded,
             Err(objects::Fault::Incomplete(reason)) => {
                 errors.write(format!("incomplete: record {index}: {reason}\n").as_bytes());
-                return reply(&mut output, &format!("incomplete {index}"));
+                return reply(output, &format!("incomplete {index}"));
             }
-            Err(objects::Fault::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),
+            Err(objects::Fault::Uncertain(problem)) => return uncertain(errors, status, &problem),
         };
         if index != 0usize {
             let parents = &loaded.revision.parents;
             if parents.len() != 1usize || parents[0] != records[index - 1usize].reference {
-                return reply(&mut output, &format!("not-a-child {index}"));
+                return reply(output, &format!("not-a-child {index}"));
+            }
+            if births {
+                match lineage.check(&mut present, &records[index - 1], &records[index].event, &loaded) {
+                    Ok(()) => {}
+                    Err(objects::Fault::Incomplete(reason)) => {
+                        errors.write(format!("incomplete: record {index}: {reason}\n").as_bytes());
+                        return reply(output, &format!("incomplete {index}"));
+                    }
+                    Err(objects::Fault::Uncertain(problem)) => return uncertain(errors, status, &problem),
+                }
             }
         }
     }
-    reply(&mut output, &format!("verified {}", records.len() - 1usize));
+    if births && lineage.empty() { return reply(output, "no-birth"); }
+    reply(output, &format!("verified {}", records.len() - 1usize));
 }
 
 #[test]

@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -20,6 +21,7 @@ SOURCE = "examples/history/revision.vva"
 GRANTS = ["--entry", "inspect_birth_v1", "--grant", "input", "--grant", "output",
           "--grant", "errors", "--grant", "status", "--grant", "root=env:VALVALIA_HISTORY_STATE",
           "--grant", "evidence=env:VALVALIA_HISTORY_EVIDENCE"]
+VERIFY = ["--entry", "verify_birth_v1", *GRANTS[4:-2]]
 MAGIC = b"VVA-V1-MODEL\0"
 
 
@@ -427,19 +429,27 @@ class Cases:
         self.altered(mapping, encode(value), "ENTITY_PRECONDITION")
 
 
-def authority(compiler):
+def authority(compiler, grants):
     report = subprocess.check_output([compiler, "authority", SOURCE, "--library-dir", "library",
-                                      "--no-store", *GRANTS], text=True)
-    require("root: ReadDirectory " in report and "evidence: ReadDirectory " in report, "read grants")
+                                      "--no-store", *grants], text=True)
+    require("root: ReadDirectory " in report, "read grant")
+    require(("evidence: ReadDirectory " in report) == (grants == GRANTS), "evidence grant")
     reachable = report.split("reachable operations", 1)[1].split("reachable functions", 1)[0]
     operations = set(re.findall(r"^    (\w+)", reachable, re.M))
     # Objects::fetch also has a conservative branch for Directory::open.
     allowed = {"directory_open", "directory_close", "file_read", "file_close", "read_directory_open",
                "read_directory_open_directory", "stdin_read", "stdout_write", "stderr_write", "world_exit_status"}
+    if grants == VERIFY:
+        allowed.remove("stdin_read")
     require("file_read" in operations and operations <= allowed, ("unexpected effects", operations - allowed))
 
 
-def writer_cases(work, binary):
+def frame(index, previous, ref, name, event):
+    body = b"VVAHIS01" + le(index) + previous + ref + le(len(name)) + le(len(event)) + name + event
+    return body + hashlib.sha256(body).digest()
+
+
+def writer_cases(work, binary, plain, verifier):
     cases = Cases(work / "writer", [binary])
     first = cases.setup()
     log = cases.root / "log"
@@ -461,12 +471,10 @@ def writer_cases(work, binary):
     def publish(index, action, m):
         before = log.read_bytes()
         event = b"birth-v1\n" + m["candidate_archive_sha256"].encode()
-        record = (b"VVAHIS01" + le(index) + bytes.fromhex(m["expected_legacy_tip"])
-                  + bytes.fromhex(m["child_legacy"]) + le(len(action)) + le(len(event))
-                  + action.encode() + event)
-        tip = sha(record)
+        record = frame(index, before[-32:], bytes.fromhex(m["child_legacy"]), action.encode(), event)
+        tip = record[-32:].hex()
         request(action, m, f"written {index} {tip}")
-        require(log.read_bytes() == before + record + bytes.fromhex(tip), "record bytes")
+        require(log.read_bytes() == before + record, "record bytes")
         require(sha((cases.objects / m["candidate_archive_sha256"]).read_bytes())
                 == m["candidate_archive_sha256"], "archive bytes")
         return tip
@@ -502,12 +510,128 @@ def writer_cases(work, binary):
     mapping.write_text(json.dumps(second))
     publish(2, "B", second)
     request("A", first, f"recorded 1 {tip}")
-    bad = bytearray(log.read_bytes())
+    published = log.read_bytes()
+    bad = bytearray(published)
     bad[97] ^= 1
     log.write_bytes(bad)
     request("A", first, "damaged", b"damaged: record checksum mismatch\n")
-    require(steps == 8, steps)
-    print(f"ok history birth writer native: {steps}/8 complete, two linked publications")
+    # Same REF and file map, different lineage. A plain advance keeping
+    # that REF used to remove the pin and let the unrelated noop through.
+    (cases.root / "head").unlink()
+    alternate = cases.setup(second="alternate")
+    mapping.write_text(json.dumps(alternate))
+    other = publish(1, "X", alternate)
+    candidate.write_bytes(raw)
+    (cases.evidence / "parent.archive").write_bytes(archive("candidate"))
+    second.update(expected_legacy_tip=other)
+    mapping.write_text(json.dumps(second))
+    request("B", second, "incomplete", b"incomplete: PARENT_ARCHIVE\n")
+    advance = f"advance N {other} {first['child_legacy']} note\n"
+    reply = subprocess.run([plain], input=advance.encode(), capture_output=True, env=cases.env, check=True)
+    new_tip = log.read_bytes()[-32:].hex()
+    require(reply.stdout == f"written 2 {new_tip}\n".encode(), reply)
+    second.update(expected_legacy_tip=new_tip)
+    mapping.write_text(json.dumps(second))
+    staged_noop = cases.objects / sha(raw)
+    staged_noop.unlink()
+    before = snapshot(cases.root)
+    request("B", second, "incomplete", b"incomplete: BIRTH_GAP\n")
+    require(snapshot(cases.root) == before, "gap staged or changed the store")
+    request("X", alternate, f"recorded 1 {other}")
+    require(steps == 12, steps)
+    print(f"ok history birth writer native: {steps}/12 complete, linked pair and interrupted lineage")
+    shutil.rmtree(cases.evidence)
+    (cases.root / "head").unlink()
+    staged_noop.write_bytes(raw)
+    log.write_bytes(published)
+    verify_cases(cases, verifier, child)
+
+
+def verify_cases(cases, verifier, child):
+    log = cases.root / "log"
+    published = log.read_bytes()
+    count = 0
+
+    def check(reply, error=""):
+        nonlocal count
+        before = snapshot(cases.root)
+        result = subprocess.run([verifier], capture_output=True, env=cases.env, check=True)
+        require(result.stdout == (reply + "\n").encode() and result.stderr == error.encode(),
+                (reply, error, result))
+        require(snapshot(cases.root) == before, "verification modified the store")
+        count += 1
+
+    def incomplete(index, reason):
+        check(f"incomplete {index}", f"incomplete: record {index}: {reason}\n")
+
+    check("verified 2")
+    for index, name in enumerate(("candidate", "noop"), 1):
+        raw = archive(name)
+        path = cases.objects / sha(raw)
+        path.unlink()
+        incomplete(index, f"object {path.name} is missing")
+        path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+        incomplete(index, f"object {path.name} has changed")
+        path.write_bytes(raw)
+    log.write_bytes(published[:-1])
+    check("damaged", "damaged: incomplete history record\n")
+    log.write_bytes(published[:-1] + bytes([published[-1] ^ 1]))
+    check("damaged", "damaged: record checksum mismatch\n")
+
+    # Rehash the whole chain so that the intended inner check is reached.
+    parent = bytes.fromhex(PROFILE["parent_legacy"])
+    ref = bytes.fromhex(PROFILE["child_legacy"])
+    root = frame(0, bytes(32), parent, b"demo", b"")
+    log.unlink()
+    check("no-history")
+    log.write_bytes(root)
+    check("no-birth")
+
+    def append(prefix, index, target, raw, name=b"A"):
+        event = b"birth-v1\n" + cases.put(raw).hex().encode()
+        return prefix + frame(index, prefix[-32:], target, name, event)
+
+    first = append(root, 1, ref, archive("candidate"))
+    noop = archive("noop")
+    require(append(first, 2, child, noop, b"B") == published, "reconstructed log")
+    for name in ("moved", "duplicate"):
+        raw = archive(name)
+        target = cases.record(files(raw), (ref,), ())
+        log.write_bytes(append(first, 2, target, raw, b"B"))
+        check("verified 2")
+    alternate = append(root, 1, ref, archive("alternate"))
+    log.write_bytes(append(alternate, 2, child, noop, b"B"))
+    incomplete(2, "NOT_A_DESCENDANT")
+    log.write_bytes(append(first, 2, child, archive("candidate"), b"B"))
+    incomplete(2, "APPLICATION_COUNT")
+    log.write_bytes(append(first, 2, child, noop, b"A"))
+    check("damaged", "damaged: action is recorded twice\n")
+    gap = first + frame(2, first[-32:], child, b"N", b"note")
+    log.write_bytes(gap)
+    check("verified 2")
+    third = cases.record(files(noop), (child,), ())
+    log.write_bytes(append(gap, 3, third, noop, b"B"))
+    incomplete(3, "BIRTH_GAP")
+    log.write_bytes(root + frame(1, root[-32:], ref, b"A", b"birth-v1\n" + b"F" * 64))
+    incomplete(1, "BIRTH_EVENT")
+    log.write_bytes(append(root, 1, ref, archive("parent")))
+    incomplete(1, "APPLICATION_COUNT")
+    broken = encode(dict(decode(archive("candidate")), schema="other"))
+    log.write_bytes(append(root, 1, ref, broken))
+    incomplete(1, "ARCHIVE_SCHEMA")
+    wrong = cases.record(files(archive("parent")), (parent,), ())
+    log.write_bytes(append(root, 1, wrong, archive("candidate")))
+    incomplete(1, "COMPLETE_FILES_AND_KINDS")
+    # A first stored birth can have a nonempty archive prefix.
+    log.write_bytes(append(frame(0, bytes(32), ref, b"demo", b""), 1, child, noop))
+    check("verified 1")
+    log.write_bytes(append(root, 1, ref, noop))
+    incomplete(1, "COMPLETE_FILES_AND_KINDS")
+    requested = cases.record(files(noop), (ref,), (b"request",))
+    log.write_bytes(append(first, 2, requested, noop, b"B"))
+    incomplete(2, "UNSUPPORTED_REQUESTS")
+    require(count == 23, count)
+    print(f"ok history birth verifier native: {count}/23 complete, log and objects unchanged")
 
 
 def main():
@@ -522,7 +646,8 @@ def main():
         binary = work / "inspect"
         subprocess.run([compiler, "build", SOURCE, "--no-store", "--library-dir", "library",
                         *GRANTS, "-o", binary], check=True)
-        authority(compiler)
+        authority(compiler, GRANTS)
+        authority(compiler, VERIFY)
         cases = Cases(work / "inputs", [binary])
         cases.mapped()
         cases.legacy()
@@ -534,7 +659,12 @@ def main():
         writer = work / "publish"
         subprocess.run([compiler, "build", SOURCE, "--no-store", "--library-dir", "library",
                         "--entry", "publish_birth_v1", *GRANTS[2:], "-o", writer], check=True)
-        writer_cases(work, writer)
+        plain, verifier = work / "main", work / "verify"
+        subprocess.run([compiler, "build", "examples/history/main.vva", "--no-store", "--library-dir", "library",
+                        "--entry", "main", *GRANTS[2:-2], "-o", plain], check=True)
+        subprocess.run([compiler, "build", SOURCE, "--no-store", "--library-dir", "library",
+                        *VERIFY, "-o", verifier], check=True)
+        writer_cases(work, writer, plain, verifier)
 
 
 if __name__ == "__main__":

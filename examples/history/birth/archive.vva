@@ -12,14 +12,22 @@ pub struct Archive {
     history: Journal,
 }
 impl Archive {
-    pub fn descendant_of(&self, parent: &Archive) -> Result<(), String> {
+    // The first stored archive can already include earlier applications.
+    // Recover the state immediately before its final event, even for a no-op.
+    pub fn parent_state(&self) -> Result<State, String> {
+        need(!self.applications.is_empty(), "APPLICATION_COUNT")?;
+        let n = self.history.events.len();
+        let prefix = journal::replay_prefix(&self.history, n - self.applications.len(), n - 1)?;
+        Ok(prefix.state)
+    }
+    pub fn successor_of(&self, parent: &Archive) -> Result<(), String> {
         need(self.anchor == parent.anchor, "ANCHOR_MISMATCH")?;
         need(self.history.extends(&parent.history)
             && self.applications.len() >= parent.applications.len(), "NOT_A_DESCENDANT")?;
         for i in 0..parent.applications.len() {
             need(self.applications[i] == parent.applications[i], "NOT_A_DESCENDANT")?;
         }
-        Ok(())
+        need(self.applications.len() == parent.applications.len() + 1, "APPLICATION_COUNT")
     }
 }
 

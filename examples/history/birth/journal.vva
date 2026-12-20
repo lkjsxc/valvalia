@@ -288,11 +288,15 @@ fn update(state: &mut State, c: &Change, application: &str, text: &str,
 }
 
 pub fn replay(journal: &Journal, anchor_events: usize) -> Result<Replay, String> {
+    replay_prefix(journal, anchor_events, journal.events.len())
+}
+
+pub fn replay_prefix(journal: &Journal, anchor_events: usize, end: usize) -> Result<Replay, String> {
     let mut state = genesis(&journal.origin);
     need(journal.genesis == state.roots.revision, "journal genesis mismatch")?;
     let mut steps = Vec::new();
     let mut witnesses = BTreeSet::new();
-    for index in 0..journal.events.len() {
+    for index in 0..end {
         need(!state.unresolved, "unresolved lineage conflicts")?;
         let raw = &journal.events[index];
         let mut r = Reader::new(raw);
