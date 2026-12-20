@@ -198,15 +198,19 @@ def run_corner(tmp, header, b, values):
 
 
 def verify_sites(ir, b):
-    # Shifts and checked arithmetic stay residual sites; OR has no trap site.
+    # The residual report discharges a u64 shift whose count is a literal below 64.
+    # Other shifts and checked arithmetic stay residual sites; OR has no trap site.
     report = invoke(COMPILER, "residual", ir, "--entry", "driver", "--no-store").decode()
+    literal = {f[2]: int(f[3]) for f in (r.split() for r in b.rows) if f[1] == "int"}
     expected = []
     for i, r in enumerate(b.rows):
         f = r.split()
         if f[1] == "binary" and f[3] != '"|"':
-            kind = "shift" if f[3] in ('"<<"', '">>"') else "checked-arithmetic"
+            shift = f[3] in ('"<<"', '">>"')
+            kind = "shift" if shift else "checked-arithmetic"
+            status = "discharged" if shift and literal.get(f[5], 64) < 64 else "residual"
             line, col = f[0][1:].split(":")
-            expected.append(f'site\t0\t{i}\t{kind}\tresidual\t0\t{line}\t{col}\t"{b.source}"')
+            expected.append(f'site\t0\t{i}\t{kind}\t{status}\t0\t{line}\t{col}\t"{b.source}"')
     if [r for r in report.splitlines() if r.startswith("site\t")] != expected:
         raise ValueError((b.name, report))
 

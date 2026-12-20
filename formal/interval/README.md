@@ -145,7 +145,8 @@ The unsound rules are endpoint images for `<<` and `>>`, and
 does not trap: `u64::MAX << 1` returns 18446744073709551614.
 `reference64(1, 0)` traps at line 74, where `64 - count` is 64, and
 `reference64(1, 64)` traps at line 73. The residual report keeps every
-shift as a `shift` site, even with a literal count. OR has no trap site.
+shift as a `shift` site. It discharges a u64 shift whose count is a literal
+below 64 and leaves other shifts residual. OR has no trap site.
 
 The harness checks its inventory and fails on any changed checker verdict.
 To exercise this, pass a mutant through `VALVALIA_INTERVAL_CHECKER=PATH`.
@@ -272,10 +273,11 @@ target/valvalia run formal/interval/check.vva --no-store --grant input --grant o
 Expect `1 1 0 1 0`, one per line, with `--engine interpreter` and
 `--engine native`.
 
-The compiler's residual report leaves all five u64 edge-fact sites
-residual. Its operand guards use `ir::U64`, which is type index 4,
-source `usize` ([ir.vva](../../src/ir.vva) line 1183). Twins of
-`x + 1` under `x < 160000000`, `depth - 1` after `depth == 0` and
-`i += 1` under `while i < n` or `if i >= n { break; }` are discharged for
-`usize` and residual for `u64`. check.vva models only type index 7, so
-the two tools cover disjoint 64-bit unsigned types.
+The tables above are the record at `ab4db743`. There the compiler's
+residual report left all five u64 edge-fact sites residual, because its
+operand guards used `ir::U64`, which is type index 4, source `usize`.
+The report now bounds residual arithmetic with the checked unsigned
+64-bit representation, so both word types get the same guard evidence. Rerunning blocks.py with that compiler on its parent discharges
+exactly these five sites. C's larger-function residual sites drop from 104
+to 99 and U's from 35 to 30. One library site, float_text line 139, is
+also discharged. check.vva still models only type index 7.
