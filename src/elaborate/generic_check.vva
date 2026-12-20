@@ -259,7 +259,6 @@ fn verify_batch(
     let mut checked_roots = BTreeSet::<usize>::new();
     let mut templates = Vec::new();
     let mut problems: Vec<a::Diagnostic> = Vec::new();
-    let mut return_targets = ReturnTargets::default();
     for index in roots {
         let index = *index;
         let substitutions = compiler.definition_parameters(index)?;
@@ -274,11 +273,6 @@ fn verify_batch(
         } else { compiler.compile_function(function, &instance) };
         match checked {
             Ok(body) => {
-                if observe_returns {
-                    let rigid = instance.substitutions.values()
-                        .any(|ty: &usize| -> bool { compiler.depends_on_rigid(*ty) });
-                    return_targets.collect(&body, &compiler.return_inference, rigid);
-                }
                 compiler.functions[function] = body;
                 if let Some(prefix) = unit_prefix {
                     let item = &source.functions[index];
@@ -337,7 +331,7 @@ fn verify_batch(
     // helpers. Abstract dispatch remains a declaration obligation, never proof
     // that its trap placeholder is pure. A named lending item's definition
     // also supplies evidence for its forwarding entry's concrete origins.
-    expand_verification_dependencies(compiler, &mut checked_roots, &mut next_type, &mut problems, return_targets)?;
+    expand_verification_dependencies(compiler, &mut checked_roots, &mut next_type, &mut problems, observe_returns)?;
 
     // Calls through declared bounds use those promises; other source calls are
     // independently checked concrete instances in the production pipeline.
@@ -521,31 +515,20 @@ fn verify_batch(
     ))
 }
 
-// One callee ID has one contract throughout the batch. A generic root
-// calling a concrete helper must keep its bound even when another root
-// requests the same instance. Collect both sets before expanding either.
-#[derive(Default)]
-struct ReturnTargets {
-    pending: BTreeSet<usize>,
-    declared: BTreeSet<usize>,
-}
-
-impl ReturnTargets {
-    fn collect(&mut self, body: &ir::Function, inferred: &BTreeSet<usize>, rigid: bool) {
-        // Dynamic slots keep their advertised contracts. The kernel handles cycles.
-        for instruction in &body.body {
-            if let ir::Op::Call { function, .. } = &instruction.op {
-                if !inferred.contains(function) { continue; }
-                if rigid { self.declared.insert(*function); }
-                else { self.pending.insert(*function); }
-            }
+// A generic definition can call a fully concrete instance. Decide whether
+// to elaborate it from the callee's substitutions, regardless of who calls
+// it. Dynamic dispatch keeps its declared contract.
+fn direct_return_targets(body: &ir::Function, inferred: &BTreeSet<usize>, targets: &mut BTreeSet<usize>) {
+    for instruction in &body.body {
+        if let ir::Op::Call { function, .. } = &instruction.op {
+            if inferred.contains(function) { targets.insert(*function); }
         }
     }
 }
 
 fn expand_verification_dependencies(
     compiler: &mut Compiler<'_>, checked: &mut BTreeSet<usize>, next_type: &mut usize,
-    problems: &mut Vec<a::Diagnostic>, mut return_targets: ReturnTargets,
+    problems: &mut Vec<a::Diagnostic>, observe_returns: bool,
 ) -> Result<()> {
     // These bodies contribute temporary effect evidence. A use-specific
     // specialization must not replace the source definition's dispatch/capture
@@ -554,6 +537,7 @@ fn expand_verification_dependencies(
     let source_closures = compiler.closures.evidence.clone();
     let mut pending = Vec::new();
     let mut queued = BTreeSet::<usize>::new();
+    let mut return_targets = BTreeSet::<usize>::new();
     let mut scanned = 0usize;
     let mut next = 0usize;
     loop {
@@ -561,6 +545,10 @@ fn expand_verification_dependencies(
         // implementation with no written bound still has its trait obligation.
         while scanned < compiler.functions.len() {
             let function = &compiler.functions[scanned];
+            // Closures have their own bodies, even inside an uncalled root.
+            if observe_returns {
+                direct_return_targets(function, &compiler.return_inference, &mut return_targets);
+            }
             if super::authority_contracts::adapter(function) { checked.insert(scanned); }
             if checked.contains(&scanned) && function.authority.is_some() && queued.insert(scanned) {
                 pending.push(scanned);
@@ -580,8 +568,7 @@ fn expand_verification_dependencies(
                 }
             }
             if next == pending.len() {
-                while let Some(target) = return_targets.pending.pop_first() {
-                    if return_targets.declared.contains(&target) { continue; }
+                while let Some(target) = return_targets.pop_first() {
                     if !checked.contains(&target) && queued.insert(target) {
                         pending.push(target);
                         follow_returns = true;
@@ -636,7 +623,15 @@ fn expand_verification_dependencies(
                 super::PendingFunction::Derived(instance) => compiler.compile_derived(function, &instance),
             };
             match body {
-                Ok(body) => { compiler.functions[function] = body; checked.insert(function); }
+                Ok(body) => {
+                    // The scan above already passed this declaration before
+                    // its body was available, whichever queue requested it.
+                    if observe_returns {
+                        direct_return_targets(&body, &compiler.return_inference, &mut return_targets);
+                    }
+                    compiler.functions[function] = body;
+                    checked.insert(function);
+                }
                 Err(problem) => { problems.push(problem); continue; }
             }
         }
@@ -644,9 +639,6 @@ fn expand_verification_dependencies(
         while *next_type < compiler.types.len() {
             compiler.register_drop(*next_type)?;
             *next_type += 1usize;
-        }
-        if follow_returns {
-            return_targets.collect(&compiler.functions[function], &compiler.return_inference, false);
         }
         if observe_item && compiler.functions[function].authority.is_none() { continue; }
         for called in super::authority_contracts::verification_calls(compiler, function) {

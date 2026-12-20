@@ -1,0 +1,25 @@
+// expect: value 2
+// witness: {}
+fn pick<I: Iterator>(it: &mut I) -> Option<I::Item> {
+    it.next()
+}
+
+// Only the closure calls pick. No other definition can request its body.
+fn lookup<T>(values: &mut Vec<i64>, _tag: T) -> i64 {
+    let run = |items: &mut Vec<i64>| -> i64 {
+        let found = {
+            let saved = pick(&mut items.iter());
+            saved
+        };
+        match found {
+            Some(item) => *item,
+            None => { items.push(2); 2 }
+        }
+    };
+    run(values)
+}
+
+pub fn probe() -> i64 {
+    let mut values = Vec::<i64>::new();
+    lookup(&mut values, true)
+}

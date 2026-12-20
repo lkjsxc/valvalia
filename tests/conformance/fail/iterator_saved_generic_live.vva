@@ -1,0 +1,19 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+fn pick<I: Iterator>(it: &mut I) -> Option<I::Item> {
+    it.next()
+}
+
+// The uncalled definition must still reject the push while item is live.
+fn lookup<T>(values: &mut Vec<i64>, _tag: T) -> i64 {
+    let found = {
+        let saved = pick(&mut values.iter());
+        saved
+    };
+    match found {
+        Some(item) => { values.push(2); *item }
+        None => 2,
+    }
+}
+
+pub fn probe() -> i64 { 0 }

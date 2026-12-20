@@ -1,0 +1,20 @@
+// expect: value 2
+// witness: {}
+// The iterator and predicate are concrete even though the caller is generic.
+fn lookup<T>(values: &mut Vec<i64>, key: i64, _tag: T) -> i64 {
+    let found = {
+        let saved = values.iter().find(|item: &&i64| -> bool { **item == key });
+        saved
+    };
+    match found {
+        Some(item) => *item,
+        None => { values.push(key); key }
+    }
+}
+
+pub fn probe() -> i64 {
+    let mut values = vec![1i64];
+    assert_eq!(lookup(&mut values, 1, false), 1);
+    assert_eq!(lookup(&mut values, 2, true), 2);
+    values.len() as i64
+}

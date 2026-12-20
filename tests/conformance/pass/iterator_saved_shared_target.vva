@@ -1,0 +1,35 @@
+// expect: value 2
+// witness: {}
+fn pick<I: Iterator>(it: &mut I) -> Option<I::Item> {
+    it.next()
+}
+
+// This uncalled generic uses the same concrete pick instance as lookup.
+fn first_or<T>(values: &Vec<i64>, fallback: T) -> Result<i64, T> {
+    match pick(&mut values.iter()) {
+        Some(item) => Ok(*item),
+        None => Err(fallback),
+    }
+}
+
+struct Search { values: Vec<i64> }
+
+impl Search {
+    fn lookup(values: &mut Vec<i64>) -> i64 {
+        let found = {
+            let saved = pick(&mut values.iter());
+            saved
+        };
+        match found {
+            Some(item) => *item,
+            None => { values.push(2); 2 }
+        }
+    }
+}
+
+pub fn probe() -> i64 {
+    let mut search = Search { values: Vec::<i64>::new() };
+    assert_eq!(Search::lookup(&mut search.values), 2);
+    assert_eq!(Search::lookup(&mut search.values), 2);
+    search.values[0]
+}
