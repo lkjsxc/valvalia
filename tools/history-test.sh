@@ -283,14 +283,17 @@ for cut in record sync head; do
     unchanged "$state" recorded
 done
 
-# Wait for the writer to open the lock we hold. Both descriptors are closed
-# in each child, so releasing either parent lock admits the queued writers.
+# Between fork and exec the shell child can still hold our descriptors 8 and 9.
+# Only scan after exec, when redirection has closed both and the writer must
+# open each lock itself. Its first history check precedes the object lock.
 at_lock() {
     tries=0
     while [ "$tries" -lt 1000 ]; do
-        for fd in /proc/"$1"/fd/*; do
-            [ "$fd" -ef "$2" ] && return 0
-        done
+        if [ /proc/"$1"/exe -ef "$work/$writer" ]; then
+            for fd in /proc/"$1"/fd/*; do
+                [ "$fd" -ef "$2" ] && return 0
+            done
+        fi
         kill -0 "$1" 2>/dev/null || fail "writer exited before $2"
         sleep 0.01
         tries=$((tries + 1))
