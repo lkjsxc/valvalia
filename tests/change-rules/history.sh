@@ -177,22 +177,24 @@ observe() {
         printf 'verified 2 %s\n' "${birth#written 1 }" | cmp - "$data/silent-suffix"
     fi
     call "$data/legacy" "$writer-revision" verify </dev/null
-    # Roll back the head by one record and retry. Hold the original inode
-    # open by name so its number cannot be recycled under the new log.
+    # Roll back the head by one record and retry. Keep the old inode live
+    # without creating a second name for the log.
     cp "$state/head" "$data/final"
     cp "$state/log" "$data/log"
     cp "$data/first" "$state/head"
-    ln "$state/log" "$data/original"
-    call "$data/retry" "$writer-main" main --grant input <<< "$advance"
-    cmp "$data/log" "$data/original"
+    local original inode="new inode"
+    exec {original}< "$state/log"
+    [[ /dev/fd/$original -ef $state/log ]]
+    call "$data/retry" "$writer-main" main --grant input <<< "$advance" {original}<&-
+    cmp "$data/log" - <&"$original"
+    if [[ /dev/fd/$original -ef $state/log ]]; then inode="same inode"; fi
+    exec {original}<&-
     cmp "$data/log" "$state/log"
     cmp "$data/final" "$state/head"
     [[ ! -e $state/.head-next && ! -e $state/.log-next ]]
     for file in log head "objects/$digest"; do
         cmp "$work/native-before/root/$file" "$state/$file"
     done
-    local inode="new inode"
-    if [[ $data/original -ef $state/log ]]; then inode="same inode"; fi
     for v in "${versions[@]}"; do
         jq -nc --rawfile write1 "$data/write1" --rawfile write2 "$data/write2" --rawfile birth "$data/$v-birth" \
             --rawfile suffix "$data/$v-suffix" --rawfile legacy "$data/legacy" --rawfile retry "$data/retry" \

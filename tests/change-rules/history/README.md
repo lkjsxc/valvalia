@@ -57,8 +57,9 @@ root leaves `inspect_birth_v1` unaffected under the checked traversal.
 The repair adds no declared ceiling, requires or ensures clauses. The JSON
 includes presence changes for five and nine added or removed definitions
 respectively. `Store::open` loses one truncate and gains one sync. The two
-truncates in `publish_head` have the same displayed arguments. Counts retain
-both occurrences and say nothing about execution order or durability.
+truncates in `publish_head` have the same displayed arguments. The second
+`reply` in `verify_records` also looks like the first. Counts retain those
+occurrences and say nothing about execution order or durability.
 
 ## Ordinary rules
 
@@ -74,7 +75,8 @@ suffix. Both writer tips are pinned independently of the verifier. The
 birth verifier must extend `verified N` with the corresponding writer tip.
 The older `verify` keeps its reply. Rolling the head back one record and
 retrying must return `recorded` and recover identical bytes. The repair
-installs a fresh log inode. An extra hard link keeps the original observable.
+installs a fresh log inode. A read-only descriptor keeps the original inode
+observable without creating another name for it.
 
 The four controls share the repaired writer observations and run their own
 read-only verifiers on those snapshots.
