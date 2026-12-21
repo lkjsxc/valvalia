@@ -233,15 +233,38 @@ the same text. valvalia emits scalar code with per-element checks.
 
 ## Dense slice operations (2026-12-22)
 
-The [dot benchmark](../bench/simd.vva) uses two resident 16,384-element
-binary32 arrays, 2,048 calls per sample and seven alternating pairs in one
-process. Integer products keep both reduction orders exact. Each sum must
-be 335,544,320. The clock excludes setup and output but includes dispatch.
-On an AMD Ryzen 9 9955HX with AVX2, FMA and F16C, the first compiler built
-from the SIMD changes on 699815fa measured median 128.11 ms for an ordinary
-checked loop and 2.14 ms for `f32_dot` (60.0× by ratio of medians). The host
-was shared. This measures a 128 KiB working set and does not predict streaming
-or application throughput. Short calls can pay more for CPUID than they save.
+Move the three CPUID reads and XGETBV from each full-block call to Linux
+startup for images that use dense operations. The [dot benchmark](../bench/simd.vva)
+compares the ordinary checked loop with `f32_dot` over two resident binary32
+rows. Each sample processes 8,388,608 elements in repeated calls. Integer
+products keep both orders exact and each checksum must be 83,886,080.
+The clock includes the call and dispatch but excludes process startup,
+array setup and output.
+
+Median nanoseconds per call on one shared Ryzen 9 9955HX logical CPU
+with AVX2, FMA and F16C, pinned with `taskset -c 7`. Each binary alternates
+the loop and dot seven times per length. Run the per-call binary, startup
+binary, startup binary and per-call binary in that order. Each dot column
+has 14 samples per length and the loop pools all 28.
+
+| Elements | Plain loop | Per-call probe | Startup probe |
+| ---: | ---: | ---: | ---: |
+| 64 | 352.51 | 164.04 | 16.38 |
+| 128 | 683.21 | 171.64 | 24.23 |
+| 256 | 1,359.75 | 187.13 | 39.28 |
+| 512 | 2,674.68 | 216.16 | 69.43 |
+| 1,024 | 5,260.13 | 269.27 | 129.28 |
+| 2,048 | 10,393.96 | 388.26 | 241.14 |
+| 4,096 | 21,197.78 | 634.96 | 484.91 |
+
+Keep the startup probe. It saves 140–150 ns per call across these lengths.
+The Linux entry grows by 95 bytes and the process context by eight bytes
+for dense images. Each call site shrinks from 107 to 16 bytes of feature
+checks. The non-SIMD hello executable stayed byte-identical. These timings
+cover repeated cache-resident calls on hardware. No KVM guest was available.
+
+Build this same benchmark with the parent and current compiler. Divide
+each reported time by 8,388,608 / n to obtain nanoseconds per call.
 
 ```sh
 target/valvalia build bench/simd.vva --no-store --grant clock --grant out -o target/simd-bench
@@ -250,6 +273,9 @@ bash tools/f32-test.sh target/valvalia
 python3 tools/simd-witness.py target/valvalia --expect-vector
 ```
 
+The [ordinary gate](../tools/f32-test.sh) compares the interpreter, original
+ELF and scalar-forced ELF with a pinned digest. It traps any vector entry in
+the forced copies and tests all eight fallbacks plus a cached unit link.
 The optional [Linux x86-64 witness](../tools/simd-witness.py) checks all
 eight vector entries in temporary copies of the conformance executable.
 It masks each feature read in turn, preserving the original conditional

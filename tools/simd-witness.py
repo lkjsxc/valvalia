@@ -12,37 +12,39 @@ import struct
 import subprocess
 import tempfile
 
-# Match through the guard, leaving only the relative branch offsets variable.
-# Each CPUID restores RBX from R11 before any branch to the scalar path.
-GUARD = rb"".join(
+# Linux entry probes once, before it stores the AVX2 bit at [r12+232].
+PROBE = rb"".join(
     re.escape(bytes.fromhex(part)) + rb"(.{4})" for part in (
-        "4989db b800000000 0fa2 4c89db ba07000000 4839d0 0f82",
-        "b801000000 0fa2 4c89db ba0010003c 21d1 4839d1 0f85",
+        "b800000000 0fa2 ba07000000 4839d0 0f82",
+        "b801000000 0fa2 ba0010003c 21d1 4839d1 0f85",
         "b900000000 0f01d0 ba06000000 21d0 4839d0 0f85",
-        "b807000000 b900000000 0fa2 ba20000000 21da 4c89db 85d2 0f84",
     )
-)
+) + re.escape(bytes.fromhex("b807000000 b900000000 0fa2 ba20000000 21da 49899424e8000000"))
+GUARD = re.escape(bytes.fromhex("498b8424e8000000 85c0 0f84")) + rb"(.{4})"
 # Exit with a distinctive status on entry, before any vector instruction.
 MARK = bytes.fromhex("b83c000000 bf49000000 0f05")
 
 
 def guards(image, count):
+    probes = list(re.finditer(PROBE, image, re.DOTALL))
+    if len(probes) != 1:
+        raise SystemExit(f"expected a single startup probe, found {len(probes)}")
+    probe = probes[0]
+    if any(probe.end(i) + struct.unpack("<i", probe[i])[0] != probe.end() for i in range(1, 4)):
+        raise SystemExit("probe failure must skip the feature store")
     sites = list(re.finditer(GUARD, image, re.DOTALL))
     if len(sites) != count:
         raise SystemExit(f"expected {count} guards, found {len(sites)}")
     for site in sites:
-        targets = {site.end(i) + struct.unpack("<i", site[i])[0] for i in range(1, 5)}
-        if len(targets) != 1:
-            raise SystemExit("guard branches disagree")
-        fallback = targets.pop()
+        fallback = site.end() + struct.unpack("<i", site[1])[0]
         if fallback <= site.end() + len(MARK) or image[fallback - 8:fallback - 4] != bytes.fromhex("c5f877e9"):
             raise SystemExit("expected fallback after vector loop, vzeroupper and jump")
 
-    return sites
+    return probe, sites
 
 
 def dispatch(image, expect_vector, directory):
-    sites = guards(image, 8)
+    startup, sites = guards(image, 8)
 
     def run(data):
         program = directory / "probe"
@@ -73,10 +75,10 @@ def dispatch(image, expect_vector, directory):
         ("leaf 7", "b807000000 b900000000 0fa2", "b807000000 b900000000 31db"),
     ):
         probe = bytearray(image)
+        start = image.index(bytes.fromhex(opcode), startup.start(), startup.end())
+        new = bytes.fromhex(replacement)
+        probe[start:start + len(new)] = new
         for site in sites:
-            start = image.index(bytes.fromhex(opcode), site.start(), site.end())
-            new = bytes.fromhex(replacement)
-            probe[start:start + len(new)] = new
             probe[site.end():site.end() + len(MARK)] = MARK
         if run(probe) != 0:
             raise SystemExit(f"{name} fallback failed")
@@ -119,9 +121,9 @@ def arithmetic(compiler, work):
     if subprocess.check_output([binary]) != expected:
         raise SystemExit("native arithmetic mismatch")
     image = bytearray(binary.read_bytes())
-    for site in guards(image, 3):
-        # CPUID leaf zero reports no further leaves.
-        image[site.start() + 8:site.start() + 10] = bytes.fromhex("31c0")
+    startup, _ = guards(image, 3)
+    # CPUID leaf zero reports no further leaves.
+    image[startup.start() + 5:startup.start() + 7] = bytes.fromhex("31c0")
     binary.write_bytes(image)
     if subprocess.check_output([binary]) != expected:
         raise SystemExit("scalar arithmetic mismatch")

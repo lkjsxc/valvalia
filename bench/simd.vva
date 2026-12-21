@@ -1,4 +1,4 @@
-// A 128 KiB working set. Exact integer products make both orders comparable.
+// Use exact products to compare the two reduction orders over 2^23 elements per sample.
 fn scalar(a: &[f32], b: &[f32]) -> f32 {
     let mut sum = 0.0f32;
     for i in 0usize..a.len().min(b.len()) { sum += a[i] * b[i]; }
@@ -8,7 +8,7 @@ fn scalar(a: &[f32], b: &[f32]) -> f32 {
 fn measure(clock: &mut Clock, a: &[f32], b: &[f32], packed: bool) -> (usize, f32) {
     let start = clock.nanoseconds().unwrap();
     let mut sum = 0.0f32;
-    for i in 0usize..2048 {
+    for i in 0usize..(8388608 / a.len()) {
         if packed {
             sum += std::simd::f32_dot(a, b);
         } else {
@@ -19,19 +19,21 @@ fn measure(clock: &mut Clock, a: &[f32], b: &[f32], packed: bool) -> (usize, f32
 }
 
 fn main(mut clock: Clock, mut out: Stdout) {
-    let mut a = vec![0.0f32; 16384];
-    let mut b = vec![0.0f32; 16384];
+    let mut a = vec![0.0f32; 4096];
+    let mut b = vec![0.0f32; 4096];
     for i in 0usize..a.len() {
         a[i] = (i % 8) as f32;
         b[i] = (1 + i % 4) as f32;
     }
-    for trial in 0usize..7 {
-        let first = trial % 2 == 0;
-        let (t, x) = measure(&mut clock, &a[..], &b[..], first);
-        let (u, y) = measure(&mut clock, &a[..], &b[..], !first);
-        assert!(x == y && x == 335544320.0);
-        let scalar_ns = if first { u } else { t };
-        let simd_ns = if first { t } else { u };
-        out.write(format!("scalar_ns={scalar_ns} simd_ns={simd_ns} sum={x}\n").as_bytes());
+    for n in [64usize, 128, 256, 512, 1024, 2048, 4096] {
+        for trial in 0usize..7 {
+            let first = trial % 2 == 0;
+            let (t, x) = measure(&mut clock, &a[..n], &b[..n], first);
+            let (u, y) = measure(&mut clock, &a[..n], &b[..n], !first);
+            assert!(x == y && x == 83886080.0);
+            let scalar_ns = if first { u } else { t };
+            let simd_ns = if first { t } else { u };
+            out.write(format!("n={n} scalar_ns={scalar_ns} simd_ns={simd_ns} sum={x}\n").as_bytes());
+        }
     }
 }

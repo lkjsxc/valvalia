@@ -1,4 +1,4 @@
-owner src/native.vva shared de5a3939d4984e11df20dc509f44c4d4085bfcf058afdf8f91ab7a5a3402d47f
+owner src/native.vva shared d7b1e302d73c756921049662814fea0e558c01bd2ba8b09130aa299ebf921ed4
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -426,7 +426,7 @@ src/native/network.vva emit_accept_nodelay
   prologue(a,p,32,Span::default())
   .call(p.listener_accept)
 owner src/native/ownership.vva shared 79072b9fa29972d45f3099b2a88f089af0ede246a5ccd0d67970e56178dc2833
-owner src/native/platform.vva linux 6e53b22f460923ba1ff7a02ee316f7b7bf640fe7b9c5ec785a96b4657d2ad184
+owner src/native/platform.vva linux 537663410b19a4d964a233f8e24e852681f86176c2c5328c361be4d224e5b03d
 src/native/platform.vva new
   .manage_stack()
 src/native/platform.vva emit
@@ -435,6 +435,7 @@ src/native/platform.vva emit
   for wide in wide_arguments { wide_values.push(if *wide { Some(a.label()) } else { None }); }
   a.address(CONTEXT, p.context);
   a.store(CONTEXT, INITIAL_STACK, SP);
+  if p.simd { super::simd::probe(a); }
   a.immediate(A, 13);
   a.immediate(DI, 13);
   a.address(SI, p.signal_action);
@@ -537,7 +538,7 @@ src/native/platform.vva io
   .bind(p.file_open)
   stack_check(a,p,8,None)
   .call(p.open_beneath)
-owner src/native/preparation.vva shared 317f5cdd5afe66a7d7162915dc41e1e930be85458544a6ff78cc41fdfe0ba4ce
+owner src/native/preparation.vva shared 1314f87ae9f4571e2d60c3bd37dc1106b81b1139763bd91b62d141a7270ee429
 owner src/native/process.vva linux 305cf13930bc1fd3ab0830d0f1ea36094ac6a188114b84c5c7327b69380f20fc
 src/native/process.vva files
   prologue(a,p,160,Span::default())
@@ -611,7 +612,7 @@ owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02
 owner src/native/registers.vva shared 70c8fba2dd8bd57db3424842746619b006049efed3cc18765596c11b13ebbec1
 owner src/native/scalar.vva shared eba980b499bd286fa3fff70fc66a1af327f93b6358d52cdf8ba0bd8a6630fd05
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
-owner src/native/simd.vva shared 4f124ecba9a62169a396e8b25c993ae91adcd8b96a5f77cf1e22e3cca123e1c1
+owner src/native/simd.vva shared b6d7269c1ba2a6c16d8660c6fd742898b0d21ce961a55e51e8dd920b2783af41
 owner src/native/spec_contracts.vva shared efcdac7400189a382fc27c4c56291145336553aa0823c342443a636100148c8c
 owner src/native/storage.vva linux c95e12daf8773a9fd3c23888c160412726b5bc26c6e0b0794225c0f053d40292
 src/native/storage.vva emit
@@ -820,7 +821,7 @@ src/native/uefi/user.vva emit_entry
   .raw(&[0xcd,EXIT,0x0f,0x0b])
   .raw(&[0xf3,0x90])
   .raw(&[0xcd,TRAP,0x0f,0x0b])
-owner src/native/units.vva fragment/link e6d8e46b1e867bc2ad1a8448d437213bdadef5664a4fafa60ca0b5197702eb51
+owner src/native/units.vva fragment/link f71b96b3ab40b881e4dd1bbdf0c73042bc41b84d7204a8d82462baa6f3bb931f
 src/native/units.vva emit
   .raw(bytes)
 src/native/units.vva finish_input

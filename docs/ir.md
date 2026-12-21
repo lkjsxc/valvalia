@@ -752,12 +752,16 @@ fixes rounding, NaNs, reduction order and empty inputs on every engine.
 | `f32_fma` | `(&mut [f32], &[f32], &[f32]) -> ()` |
 
 The x86-64 selector assumes the ordinary scalar floating-point environment
-(round to nearest, masked exceptions, gradual underflow). It checks the
-maximum CPUID leaf, XSAVE, OSXSAVE, AVX, FMA and F16C, then XCR0 bits 1
-and 2 and leaf 7 subleaf 0 AVX2. Only then can it enter the unaligned
-eight-element loop. Short inputs, tails and unsupported CPUs use scalar
-SSE2 and integer instructions. No extra stack space or host authority is
-required.
+(round to nearest, masked exceptions, gradual underflow). Linux images
+whose checked input contains dense operations probe once at process entry.
+This includes linked units. The probe checks the maximum CPUID leaf, XSAVE,
+OSXSAVE, AVX, FMA and F16C, then XCR0 bits 1 and 2 and leaf 7 subleaf 0
+AVX2. It records the result in a zero-initialized process context word.
+The advertised CPU features and OS state must stay available across CPU
+migration for the life of the process. Only an enabled word permits the
+unaligned eight-element loop. Short inputs, tails and unsupported CPUs use
+scalar SSE2 and integer instructions. No extra stack space or host authority
+is required.
 
 ## Ownership, loans and control
 

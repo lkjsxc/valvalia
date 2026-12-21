@@ -26,6 +26,7 @@ pub(super) const DIAGNOSTIC_LENGTH: i64 = 192;
 const CHILD_ADMITTED: i64 = 200;
 const WIDE_RESULT: i64 = 208;
 const GROW_R10: i64 = 224;
+pub(super) const SIMD_ENABLED: i64 = 232;
 const STACK_RESERVATION: u64 = 1u64 << 46;
 const PAGE_BYTES: u64 = 4096;
 
@@ -102,6 +103,7 @@ pub struct Platform {
     pub diagnostic_stderr: bool,
     pub command_environment: bool,
     pub blocking_lock: bool,
+    pub simd: bool,
 
     pub clock_read: Label,
     pub process_spawn: Label,
@@ -233,6 +235,7 @@ impl Platform {
             diagnostic_stderr: false,
             command_environment: false,
             blocking_lock: false,
+            simd: false,
 
             clock_read: a.label(),
             process_spawn: a.label(),
@@ -296,6 +299,7 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     for wide in wide_arguments { wide_values.push(if *wide { Some(a.label()) } else { None }); }
     a.address(CONTEXT, p.context);
     a.store(CONTEXT, INITIAL_STACK, SP);
+    if p.simd { super::simd::probe(a); }
     // SIGPIPE is reported through the ordinary output trap.
     a.immediate(A, 13);
     a.immediate(DI, 13);
@@ -1070,6 +1074,7 @@ pub fn data(
 pub(super) fn data_prefix(a: &mut Assembler, p: Platform, bytes: &mut Vec<u8>, offset: usize) {
     a.data_label(p.context, offset + bytes.len());
     bytes.extend_from_slice(&[0u8; 232]);
+    if p.simd { bytes.extend_from_slice(&[0u8; 8]); }
     a.data_label(p.signal_action, offset + bytes.len());
     bytes.extend_from_slice(&[1u8, 0, 0, 0, 0, 0, 0, 0]);
     bytes.extend_from_slice(&[0u8; 24]);

@@ -2,8 +2,9 @@
 
 ## Compiler
 
-- [Dense slice operations](language.md#dense-slice-operations) have scalar
-  and runtime-selected vector paths. The [witness](../tools/simd-witness.py)
+- [Dense slice operations](language.md#dense-slice-operations) select a
+  native path at Linux startup. The [gate](../tools/f32-test.sh) forces all
+  eight scalar fallbacks. The [witness](../tools/simd-witness.py)
   matched all 65,536 binary16 dot inputs and 8,704 each of fused operations
   and narrowings on the interpreter and both native paths.
   [Dot benchmark](optimization-ledger.md#dense-slice-operations-2026-12-22)

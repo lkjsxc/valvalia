@@ -17,9 +17,11 @@ force_scalar() {
     perl -0777 -e '
         my $expected = shift;
         my $image = <>;
-        my $prefix = pack("H*", "4989dbb800000000");
-        my $last = pack("H*", "4c89db85d20f84");
-        my $count = $image =~ s/(\Q$prefix\E)\x0f\xa2(.{86}\Q$last\E.{4})../$1\x31\xc0$2\x0f\x0b/gs;
+        my $leaf = pack("H*", "b8000000000fa2ba070000004839d00f82");
+        my $guard = pack("H*", "498b8424e800000085c00f84");
+        my $probes = $image =~ s/\Q$leaf\E/substr($leaf,0,5)."\x31\xc0".substr($leaf,7)/ge;
+        die "expected one SIMD startup probe\n" unless $probes == 1;
+        my $count = $image =~ s/(\Q$guard\E.{4})../$1\x0f\x0b/gs;
         die "unexpected SIMD guard count, wanted $expected\n" unless $count == $expected;
         print $image;
     ' "$2" "$1" > "$1.scalar"
@@ -143,7 +145,11 @@ const ENTRY: &str = "app::main";
 SOURCE
 cat > "$work/src/base.vva" <<'SOURCE'
 pub struct Packet { pub before: u8, pub value: f32, pub after: u8 }
-pub fn filter(input: Packet) -> Packet { input }
+pub fn filter(input: Packet) -> Packet {
+    let ones = [1.0f32; 8];
+    assert!(std::simd::f32_dot(&ones[..], &ones[..]) == 8.0);
+    input
+}
 pub fn replace(value: &mut f32, replacement: f32) { *value = replacement; }
 SOURCE
 cat > "$work/src/app.vva" <<'SOURCE'
@@ -163,6 +169,10 @@ for phase in cold warm; do
     cmp "$work/expected" "$work/$phase.out"
 done
 cmp "$work/cold" "$work/warm"
+# Check the probe also survives the authenticated object and unit linker.
+force_scalar "$work/warm" 1
+"$work/warm.scalar" > "$work/warm.scalar.out"
+cmp "$work/expected" "$work/warm.scalar.out"
 grep -Fq 'checked=2 reused=0' "$work/cold.stats"
 grep -Fq 'checked=0 reused=2' "$work/warm.stats"
 printf 'ok f32 checked IR, scalar store validation and authenticated unit storage\n'

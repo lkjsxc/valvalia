@@ -2,40 +2,37 @@
 //! elements, XMM3 holds the factor. All data accesses permit unaligned views.
 use super::*;
 
-impl Body<'_> {
-    // Leaf 7, AVX + OSXSAVE + XSAVE + FMA + F16C, OS-enabled XMM/YMM,
-    // then AVX2. CPUID overwrites RBX, which can contain a live local.
-    fn simd_guard(&mut self, fallback: Label) {
-        self.a.mov(R11, B);
-        self.a.immediate(A, 0);
-        self.a.cpuid();
-        self.a.mov(B, R11);
-        self.a.immediate(D, 7);
-        self.a.compare(A, D);
-        self.a.condition(2, fallback);
-        self.a.immediate(A, 1);
-        self.a.cpuid();
-        self.a.mov(B, R11);
-        self.a.immediate(D, 0x3c00_1000);
-        self.a.rr(0x21, C, D, false);
-        self.a.compare(C, D);
-        self.a.condition(5, fallback);
-        self.a.immediate(C, 0);
-        self.a.xgetbv();
-        self.a.immediate(D, 6);
-        self.a.rr(0x21, A, D, false);
-        self.a.compare(A, D);
-        self.a.condition(5, fallback);
-        self.a.immediate(A, 7);
-        self.a.immediate(C, 0);
-        self.a.cpuid();
-        self.a.immediate(D, 32);
-        self.a.rr(0x21, D, B, false);
-        self.a.mov(B, R11);
-        self.a.test(D, false);
-        self.a.condition(4, fallback);
-    }
+// Linux entry has no live locals. The context word starts at zero and
+// remains zero on any missing leaf, CPU feature or OS state component.
+pub(super) fn probe(a: &mut Assembler) {
+    let done = a.label();
+    a.immediate(A, 0);
+    a.cpuid();
+    a.immediate(D, 7);
+    a.compare(A, D);
+    a.condition(2, done);
+    a.immediate(A, 1);
+    a.cpuid();
+    a.immediate(D, 0x3c00_1000); // XSAVE, OSXSAVE, AVX, F16C and FMA
+    a.rr(0x21, C, D, false);
+    a.compare(C, D);
+    a.condition(5, done);
+    a.immediate(C, 0);
+    a.xgetbv();
+    a.immediate(D, 6); // XMM and YMM enabled
+    a.rr(0x21, A, D, false);
+    a.compare(A, D);
+    a.condition(5, done);
+    a.immediate(A, 7);
+    a.immediate(C, 0);
+    a.cpuid();
+    a.immediate(D, 32); // AVX2
+    a.rr(0x21, D, B, false);
+    a.store(CONTEXT, platform::SIMD_ENABLED, D);
+    a.bind(done);
+}
 
+impl Body<'_> {
     fn simd_advance(&mut self, name: IntrinsicOp, count: i64) {
         self.a.lea(R8, R8, count * if name == IntrinsicOp::F32DotF16 { 2 } else { 4 });
         if name != IntrinsicOp::F32Scale {
@@ -300,7 +297,9 @@ impl Body<'_> {
         self.a.immediate(A, 8);
         self.a.compare(SI, A);
         self.a.condition(2, tail);
-        self.simd_guard(fallback);
+        self.a.load(A, CONTEXT, platform::SIMD_ENABLED);
+        self.a.test(A, false);
+        self.a.condition(4, fallback);
         self.simd_vector(name, dot, scaled);
         self.a.jump(tail);
         self.a.bind(fallback);

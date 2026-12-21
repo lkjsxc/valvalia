@@ -25,6 +25,7 @@ pub(super) const UNIX: u64 = 1u64 << 18u32;
 pub(super) const IMAGE_DATA: u64 = 1u64 << 19u32;
 pub(super) const PIPE: u64 = 1u64 << 20u32;
 pub(super) const UNIX_LISTEN: u64 = 1u64 << 21u32;
+pub(super) const SIMD: u64 = 1u64 << 22u32;
 
 pub(super) struct Features {
     pub flags: u64,
@@ -57,6 +58,9 @@ pub(super) fn census(program: &Program) -> Features {
             }
             if let Op::Intrinsic { name, .. } = instruction.op {
                 flags |= match name {
+                    IntrinsicOp::F32Dot | IntrinsicOp::F32Axpy | IntrinsicOp::F32Scale
+                    | IntrinsicOp::F32Add | IntrinsicOp::F32Mul | IntrinsicOp::F32Fma
+                    | IntrinsicOp::F32DotF16 | IntrinsicOp::F32ToF16 => SIMD,
                     IntrinsicOp::WorldListen => LISTENER,
                     IntrinsicOp::WorldPipe => PIPE,
                     IntrinsicOp::WorldUnixListen => UNIX_LISTEN,
