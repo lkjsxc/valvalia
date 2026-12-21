@@ -1,0 +1,5 @@
+// expect: value 10
+#[requires(rank < values.len())]
+#[ensures(result < 1024usize)]
+fn selected(values: &[usize], rank: usize) -> usize { values[rank] }
+pub fn main() -> usize { selected(&[12usize, 10usize], 1usize) }

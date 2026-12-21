@@ -34,8 +34,16 @@ impl InvariantTrait {
     }
 }
 
-pub(super) fn insert_guards(program: &mut ir::Program) -> Result<()> {
-    let guards = check::invariant_guards(program)?;
+pub(super) fn insert_guards(program: &mut ir::Program, source: &a::Program) -> Result<()> {
+    let guards = check::invariant_guards(program).map_err(|mut problem| {
+        // Only refine a rejected predicate at the checker's exact source site.
+        if problem.code == "E_CONTRACT" && problem.message.starts_with("Invariant::holds ")
+            && source.exprs.iter().any(|node| matches!(node.kind, a::Expr::Index { .. })
+                && node.span.file == problem.file && node.span.line == problem.line && node.span.column == problem.column) {
+            problem.message = format!("indexing is outside the specification fragment. {}", problem.message);
+        }
+        problem
+    })?;
     let mut additions: BTreeMap<usize, BTreeMap<usize, Vec<ir::Instruction>>> = BTreeMap::new();
     for guard in &guards {
         let rows = guard_rows(program, guard);

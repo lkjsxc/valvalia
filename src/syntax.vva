@@ -1888,6 +1888,14 @@ impl Parser {
                     _ => false,
                 };
                 if !admitted {
+                    // A postfix bracket indexes a value. An array literal starts an operand.
+                    if token.kind == TokenKind::Symbol && token.text == "[" && offset > 0usize {
+                        let previous = &self.tokens[start + offset - 1usize];
+                        if previous.kind == TokenKind::Ident || previous.text == ")" {
+                            return Err(Diagnostic::new(token.span, "E_CONTRACT",
+                                "indexing is outside the specification fragment"));
+                        }
+                    }
                     return Err(Diagnostic::new(token.span, "E_CONTRACT",
                         "expression is outside the specification fragment; literals use decimal i64 or usize"));
                 }
