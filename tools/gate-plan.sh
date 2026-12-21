@@ -46,7 +46,7 @@ gate_plan() {
         read -ra fields <<< "$line"
         if (( ${#fields[@]} == 0 )) || [[ ${fields[0]} == \#* ]]; then continue; fi
         shard=${fields[0]}
-        if [[ ! $shard =~ ^[a-z][a-z0-9-]*$ || -v gate_known_shards[$shard] ]] ||
+        if [[ $shard == focus-* || ! $shard =~ ^[a-z][a-z0-9-]*$ || -v gate_known_shards[$shard] ]] ||
            (( ${#fields[@]} < 2 )); then
             gate_plan_error "invalid, empty or repeated shard: $shard"
             return 1
@@ -74,6 +74,19 @@ gate_plan() {
     gate_same_shard generate generated || return 1
     # Keep the original six-scope / 131-control audit intact.
     gate_same_shard macro-origins-native macro-origins-expression macro-origins-statement macro-origins-type-fragment-lexical || return 1
+}
+# A focused job still runs every shared preflight and the same declaration
+# as the full gate. World consumes the binary from tool-build.
+gate_focus() {
+    local suite=${1#focus-}
+    case $suite in
+        http|history-change-rules|llama|world|f32) ;;
+        *) gate_plan_error "unknown focused suite: $suite"; return 1 ;;
+    esac
+    [[ -v gate_owner[$suite] ]] || { gate_plan_error "missing focused suite: $suite"; return 1; }
+    gate_known_shards[$1]=1
+    gate_owner[$suite]=$1
+    if [[ $suite == world ]]; then gate_owner[tool-build]=$1; fi
 }
 gate_selected() {
     [[ -z $gate_shard || ${gate_owner[$1]} == "$gate_shard" ]]

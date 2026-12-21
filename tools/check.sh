@@ -36,6 +36,7 @@ if [[ $# == 2 && -z $gate_shard ]]; then
     exit 2
 fi
 gate_plan tools/gate-shards.txt
+if [[ $gate_shard == focus-* ]]; then gate_focus "$gate_shard"; fi
 if [[ -n $gate_shard ]] && { [[ ! $gate_shard =~ ^[a-z][a-z0-9-]*$ ]] || [[ ! -v gate_known_shards[$gate_shard] ]]; }; then
     echo "unknown gate shard: $gate_shard" >&2
     exit 2

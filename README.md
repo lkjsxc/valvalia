@@ -234,16 +234,25 @@ IR, and verifies compiler reproduction. Semantic tests, the runner, generators,
 mutator, reducer, and process tests are valvalia programs. The interpreter shares
 no checker or backend implementation.
 
-Pushes to `work/**` and pull requests into `main` also get
-[advisory feedback](.github/workflows/development-feedback.yml). The
-[selector](tools/ci-change-scope.py) checks the tested commit and branch
-history before linting selected benchmark pages or testing a small edit to
-one interpreter file or the World test. Some benchmarks hash their Markdown
-protocols, so only reviewed pages qualify for lint. Every push and PR still
-runs the full gate and host checks. Exercise the routing locally with
-`python3 tools/ci-change-scope-test.py`.
+Pushes to `work/**` and pull requests into `main` get
+[quick feedback](.github/workflows/development-feedback.yml) on driver roots,
+harness imports, generated tables and whitespace. The
+[selector](tools/ci-change-scope.py) checks the tested tree and every commit
+on a short linear branch against main. Reviewed prose needs only planning and
+whitespace checks. Edits to the listed HTTP docs, World test, history change
+rules, llama modules or f32 fixtures run their owning native suite with the
+ordinary preflight and seed bootstrap. These changes have no host-tool or
+Rust comparison inputs. Other changes, including compiler, runtime, proof,
+policy, mixed or uncertain changes, retain full coverage. Main pushes, tags
+and merge groups always run the full native and host gates. Select `full`
+on a manual [check](.github/workflows/check.yml) run to request both gates.
 
-Rust is an optional witness under `witness/`; the repository root is not a Cargo
-package. `bash witness/check.sh` compares compiler bytes and marked source cases
-using Rust, with a native coordinator. Its real-program comparison uses Node,
-and its CI job is advisory.
+Exercise selection and partitioning with `python3 tools/ci-change-scope-test.py`,
+`bash tools/gate-plan-test.sh` and `bash witness/plan-test.sh` (requires jq).
+
+Rust is an optional witness under `witness/`. `bash witness/check.sh` compares
+compiler bytes and marked source cases using Rust, with a native coordinator.
+Its real-program comparison uses Node. The [advisory workflow](.github/workflows/witness.yml)
+shares one digest-verified compiler within the run and divides the comparisons
+among five runners. Only the producer shard builds the Cargo crate. Dispatch
+the workflow manually for all comparisons on a branch.

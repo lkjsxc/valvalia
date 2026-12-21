@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive the advisory selector with actual Git objects and GitHub event files."""
+"""Drive the hosted selector with actual Git objects and GitHub event files."""
 
 import json
 import os
@@ -16,12 +16,21 @@ source = "src/interpreter/cells.vva"
 world = "tools/world-test.vva"
 outside = [
     "bench/README.md", "bench/compiler-cache-io.protocol.md", "bench/compiler-index-pages-plan.md",
-    "bench/compiler-strict-derived.producer.md", "README.md", "formal/TransferTable.lean",
+    "bench/compiler-strict-derived.producer.md", "formal/TransferTable.lean", "proofs/fixture.lean",
+    "src/ir.vva", "src/change.vva", "src/float.vva", "witness/build.rs", "tools/ci-route.sh",
+    "tests/fixtures/f32/witness.vva", "library/vec.vva", "examples/llama/unlisted.vva",
     "bench/data/note.md", "bench/not\nplain.md", "docs/language.md", "seed/valvalia.gz",
     "library/runtime.vva", ".github/workflows/check.yml", "tools/ir-effects.table",
     "src/interpreter/future.vva", "src/main.vva", "tests/fixtures/site/note.md",
     "examples/valvalia_com/content/search.txt",
 ]
+focused = {
+    "README.md": "docs", "docs/status.md": "http",
+    "tests/change-rules/history.vva": "history-change-rules",
+    "tests/change-rules/history/note.jq": "history-change-rules",
+    "examples/llama/math.vva": "llama", "examples/llama/app.vva": "llama",
+    "tests/fixtures/f32/ir/value.vvair": "f32",
+}
 with tempfile.TemporaryDirectory(prefix="ci-change-scope.") as directory:
     root = Path(directory) / "repo"
     root.mkdir()
@@ -50,7 +59,7 @@ with tempfile.TemporaryDirectory(prefix="ci-change-scope.") as directory:
     git("config", "commit.gpgsign", "false")
     git("config", "core.hooksPath", "/dev/null")
     git("config", "core.filemode", "true")
-    for path in [page, "bench/macros.md", source, "src/interpreter/scalar.vva", world, *outside]:
+    for path in [page, "bench/macros.md", source, "src/interpreter/scalar.vva", world, *focused, *outside]:
         append(path)
     policy = "tools/ci-change-scope.py"
     (root / policy).write_bytes(classifier.read_bytes())
@@ -82,7 +91,8 @@ with tempfile.TemporaryDirectory(prefix="ci-change-scope.") as directory:
     check("checkout mismatch", sha=main)
     check("after mismatch", after=main)
     check("forced push", forced=True)
-    check("branch creation", before="0" * 40, created=True)
+    check("branch creation", "docs", before="0" * 40, created=True)
+    check("invalid branch creation", created=True)
     check("branch deletion", deleted=True)
     check("invalid SHA", before=f"{main}\n{docs}")
     check("noncommit", before=git("rev-parse", "HEAD^{tree}"))
@@ -112,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix="ci-change-scope.") as directory:
     reset(main)
     append(source, b"// small compiler edit\n")
     interpreter = commit()
-    check("small compiler edit", "interpreter")
+    check("small compiler edit")
     append(page)
     commit()
     check("compiler then prose", before=interpreter)
@@ -128,6 +138,22 @@ with tempfile.TemporaryDirectory(prefix="ci-change-scope.") as directory:
     commit()
     check("tool and compiler")
 
+    for path, scope in focused.items():
+        reset(main)
+        append(path)
+        commit()
+        check(path, scope)
+        append("library/runtime.vva")
+        commit()
+        check("focused and runtime")
+    reset(main)
+    append("examples/llama/app.vva")
+    append("examples/llama/math.vva")
+    commit()
+    check("two llama modules", "llama")
+    append("tests/change-rules/history.vva")
+    commit()
+    check("two native suites")
     for path in outside:
         reset(main)
         append(path)
@@ -154,14 +180,6 @@ with tempfile.TemporaryDirectory(prefix="ci-change-scope.") as directory:
         (root / page).write_bytes(b"text\n")
         commit()
         check("invalid old blob", anchor=invalid)
-    reset(main)
-    append(source, b"line\n" * 80)
-    limit = commit()
-    check("80 edited lines", "interpreter")
-    append(source)
-    commit()
-    check("cumulative 81 lines", before=limit)
-
     for operation in ("add", "delete", "rename", "symlink", "executable"):
         reset(main)
         file = root / page
@@ -193,7 +211,7 @@ with tempfile.TemporaryDirectory(prefix="ci-change-scope.") as directory:
     pull_request("wrong PR head", interpreter)
     pull_request("stale PR merge", docs, merge_commit_sha=main)
     merge(interpreter, main, interpreter)
-    pull_request("verified compiler merge", interpreter, "interpreter")
+    pull_request("verified compiler merge", interpreter)
     merge(interpreter, interpreter, main)
     pull_request("reversed merge parents", interpreter)
     merge(interpreter, main, docs)

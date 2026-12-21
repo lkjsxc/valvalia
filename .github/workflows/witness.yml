@@ -1,28 +1,82 @@
 name: witness
-# Run the optional Rust comparison independently of release admission.
+# Optional Rust comparison stays independent of native and release admission.
 on:
   push:
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  witness:
+  prepare:
     runs-on: ubuntu-latest
-    # Successful witnesses took 169-358 min. Cap hosted attempts at five hours.
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+      digest: ${{ steps.build.outputs.digest }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select checks from main
+        id: select
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: bash tools/ci-route.sh >> "$GITHUB_OUTPUT"
+      - name: Bootstrap once for the Rust comparisons
+        id: build
+        env:
+          SCOPE: ${{ steps.select.outputs.scope }}
+        run: |
+          case "$SCOPE" in
+            docs|http|history-change-rules|llama|world|f32)
+              echo "No Rust comparison consumes the $SCOPE inputs." >> "$GITHUB_STEP_SUMMARY"
+              exit 0 ;;
+          esac
+          bash witness/plan-test.sh
+          matrix=$(bash witness/check.sh --matrix)
+          sh tools/bootstrap.sh
+          digest=$(sha256sum target/valvalia)
+          echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        if: steps.build.outputs.matrix != ''
+        with:
+          name: witness-compiler-${{ github.run_attempt }}
+          path: target/valvalia
+          if-no-files-found: error
+          retention-days: 1
+  witness:
+    needs: prepare
+    if: needs.prepare.outputs.matrix != ''
+    runs-on: ubuntu-latest
     timeout-minutes: 300
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     env:
       CARGO_BUILD_JOBS: '1'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
-      # Public ubuntu-latest runners have four vCPUs and the witness job runs alone.
       VALVALIA_WITNESS_JOBS: '4'
       VALVALIA_MACRO_IMPORT_JOBS: '2'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: sh tools/bootstrap.sh
-      - run: bash witness/check.sh
-      - name: Record compiler identities
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }}
+          path: target
+          merge-multiple: true
+      - name: Verify and run this partition
+        env:
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          SHARD: ${{ matrix.shard }}
         run: |
+          printf '%s  target/valvalia\n' "$DIGEST" | sha256sum --check -
+          chmod +x target/valvalia
           printf '%s\n' "$GITHUB_SHA"
           sha256sum target/valvalia seed/valvalia.gz
+          bash witness/check.sh --shard "$SHARD"

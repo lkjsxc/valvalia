@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select advisory checks for the exact GitHub push or PR merge under test."""
+"""Select hosted checks for the exact GitHub push or PR merge under test."""
 
 import functools
 import json
@@ -9,23 +9,32 @@ import subprocess
 import sys
 
 
-# Only lint these reviewed pages. Other Markdown includes hashed benchmark
-# protocols, HTTP fixtures and proof inputs. No page waives admission checks.
+# Other Markdown includes hashed benchmark protocols and proof inputs.
+# tools/http-test.sh copies docs/*.md, so those pages still exercise HTTP.
 PROSE = {
+    b"README.md", b"AGENTS.md", b"examples/README.md", b"tests/change-rules/README.md",
+    b"tests/change-rules/history/README.md",
     b"bench/gat.md", b"bench/macros.md", b"bench/numeric-traits.md",
     b"bench/positional-traits.md", b"bench/type-defaults.md", b"bench/type-outlives.md",
 }
-INTERPRETER = {
-    b"src/interpreter.vva", b"src/interpreter/callable.vva", b"src/interpreter/cells.vva",
-    b"src/interpreter/diagnostics.vva", b"src/interpreter/dyn_objects.vva",
-    b"src/interpreter/finite.vva", b"src/interpreter/image_data.vva", b"src/interpreter/io.vva",
-    b"src/interpreter/machine.vva", b"src/interpreter/scalar.vva", b"src/interpreter/spec_contracts.vva",
+# Each set names regular inputs consumed only by the named native suite.
+# Compiler, library, seed, proof, Rust witness and gate code stay on full.
+SUITES = {
+    "world": {b"tools/world-test.vva"},
+    "http": {b"docs/" + name + b".md" for name in (
+        b"direction", b"status", b"compiler-rules", b"handoff-check", b"optimization-ledger",
+    )},
+    "history-change-rules": {b"tests/change-rules/history.vva", b"tests/change-rules/history/note.jq"},
+    "llama": {b"examples/llama/" + name + b".vva" for name in (
+        b"app", b"math", b"program", b"tokenizer", b"transformer", b"units", b"whole",
+    )},
+    "f32": {b"tests/fixtures/f32/ir/" + name + b".vvair" for name in (
+        b"reject-bit-width", b"reject-nan", b"reject-width", b"value",
+    )},
 }
-WORLD = b"tools/world-test.vva"
 # Scheduling limits for a quick response. Larger inputs use the full checks.
 MAX_COMMITS = 32
 MAX_BYTES = 1024 * 1024
-MAX_EDIT_LINES = 80
 MODIFICATION = re.compile(rb":100644 100644 ([0-9a-f]{40}) ([0-9a-f]{40}) M")
 DIFF = ("--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none")
 
@@ -66,7 +75,8 @@ def modifications(raw):
     for header, path in zip(fields[::2], fields[1::2]):
         match = MODIFICATION.fullmatch(header)
         require(match and match[1] != match[2] and path not in paths, "non-regular change")
-        require(path in PROSE or path in INTERPRETER or path == WORLD, "outside feedback scope")
+        require(path in PROSE or any(path in files for files in SUITES.values()),
+                "outside focused scope")
         paths.add(path)
         for oid in match.groups():
             require(oid != b"0" * 40, "invalid blob")
@@ -79,14 +89,11 @@ def delta(base, head):
     paths = modifications(git("diff-tree", "--no-commit-id", "--no-abbrev", "--raw",
                               "-r", "-z", *DIFF, base, head, "--"))
     if paths <= PROSE:
-        return "docs", None
-    require(len(paths) == 1, "mixed changes")
-    path = paths.pop()
-    stats = git("diff", "--numstat", "-z", *DIFF, base, head, "--")
-    match = re.fullmatch(rb"([0-9]+)\t([0-9]+)\t([^\0]+)\0", stats)
-    require(match and match[3] == path, "inconsistent diff statistics")
-    require(int(match[1]) + int(match[2]) <= MAX_EDIT_LINES, "large edit")
-    return ("world" if path == WORLD else "interpreter"), path
+        return "docs"
+    for suite, files in SUITES.items():
+        if paths <= files:
+            return suite
+    raise Full("mixed changes")
 
 
 def select(anchor, name, ref, tested, event):
@@ -97,9 +104,14 @@ def select(anchor, name, ref, tested, event):
         require(ref.startswith("refs/heads/work/") and event["ref"] == ref, "not a work push")
         git("check-ref-format", ref)
         require(event["after"] == tested, "wrong push commit")
-        require(all(event[k] is False for k in ("created", "deleted", "forced")), "ambiguous push")
+        require(event["deleted"] is False and event["forced"] is False, "ambiguous push")
         base, head = anchor, tested
-        before = commit(event["before"])
+        if event["created"] is True:
+            require(event["before"] == "0" * 40, "wrong creation base")
+            before = anchor  # Verify the entire new branch from main below.
+        else:
+            require(event["created"] is False, "ambiguous creation")
+            before = commit(event["before"])
     elif name == "pull_request":
         pr = event["pull_request"]
         require(event["action"] in ("opened", "synchronize", "reopened")
@@ -134,7 +146,7 @@ def select(anchor, name, ref, tested, event):
     require(cursor == base and seen_before, "unrelated history")
     require(delta(before, head) == route, "push and branch differ")
     print(f"policy={anchor} base={base} before={before} head={head} tested={tested}", file=sys.stderr)
-    return route[0]
+    return route
 
 
 if __name__ == "__main__":

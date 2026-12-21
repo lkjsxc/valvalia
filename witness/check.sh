@@ -26,6 +26,98 @@ witness_step() {
     return "$status"
 }
 
+# Contiguous groups preserve the local order. Only producer needs Cargo.
+# Hosted durations in run 50839092711 were about 28–35 minutes per group.
+witness_producer() {
+    witness_step cargo-build cargo build --manifest-path witness/Cargo.toml --release --quiet
+    mkdir -p target/witness
+    # Match the compiler producer policy in tools/bootstrap.sh.
+    witness_step producer-build "$CARGO_TARGET_DIR/release/valvalia" build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit 64 -o target/witness/compiler-output
+    witness_step producer-compare cmp target/valvalia target/witness/compiler-output
+    rm target/witness/compiler-output
+    witness_step packages bash witness/packages.sh target/valvalia "$witness_rustc"
+    witness_step conformance target/valvalia test tests/conformance --witness "$witness_rustc"
+    RUSTC="$witness_rustc" witness_step core-facade-test bash tools/core-facade-test.sh target/valvalia --witness
+    witness_step directory-rename-new-test bash tools/directory-rename-new-test.sh target/valvalia --witness "$witness_rustc"
+    witness_step directory-identity-test bash tools/directory-identity-test.sh target/valvalia --witness "$witness_rustc"
+    witness_step connect-deadline-test bash tools/connect-deadline-test.sh target/valvalia --witness "$witness_rustc"
+    witness_step tcp-port-test bash tools/tcp-port-test.sh target/valvalia --witness "$witness_rustc"
+    witness_step declarative-macro-test bash tools/declarative-macro-test.sh target/valvalia --witness "$witness_rustc"
+    # Full provider and import interpreter replays (including 50 + 23 internal origins)
+    # and Rust matrices supplement the native-only gate.
+    witness_step macro-provider-test bash tools/macro-provider-test.sh target/valvalia "$witness_rustc"
+}
+
+witness_providers() {
+    witness_step macro-provider-dependency-test bash tools/macro-provider-dependency-test.sh target/valvalia "$witness_rustc"
+    # Complete ordinary-provider source/IR interpreter and Rust matrix stays outside the native gate.
+    witness_step provider-path-test bash tools/provider-path-test.sh target/valvalia "$witness_rustc"
+    witness_step macro-provider-generated-test bash tools/macro-provider-generated-test.sh target/valvalia "$witness_rustc"
+    witness_step macro-provider-generated-origin-test bash tools/macro-provider-generated-origin-test.sh target/valvalia
+    witness_step macro-pattern-parity bash tools/macro-pattern-parity.sh --rust-only "$witness_rustc"
+    witness_step qualified-recovery-test bash tools/qualified-recovery-test.sh target/valvalia "$witness_rustc"
+}
+
+witness_fragments() {
+    # Passing rustc requires the complete 120-control internal interpreter replay,
+    # as well as native controls and the opt0/opt3, debug off/on Rust matrix.
+    witness_step fragment-integrity-test bash tools/fragment-integrity-test.sh target/valvalia "$witness_rustc"
+    witness_step match-footprint-test bash tools/match-footprint-test.sh target/valvalia "$witness_rustc"
+    witness_step literal-statics-test bash tools/literal-statics-test.sh target/valvalia "$witness_rustc"
+}
+
+witness_types() {
+    witness_step unsafe-footprint-test bash tools/unsafe-footprint-test.sh target/valvalia "$witness_rustc"
+    witness_step trait-default-test bash tools/trait-default-test.sh target/valvalia "$witness_rustc"
+    witness_step trait-contract-test bash tools/trait-contract-test.sh target/valvalia "$witness_rustc"
+    witness_step trait-regions-test bash tools/trait-regions-test.sh target/valvalia "$witness_rustc"
+    witness_step partial-nominal-test bash tools/partial-nominal-test.sh target/valvalia "$witness_rustc"
+    witness_step nominal-derive-test bash tools/nominal-derive-test.sh target/valvalia "$witness_rustc"
+    witness_step container-closure-test bash tools/container-closure-test.sh target/valvalia "$witness_rustc"
+}
+
+witness_library() {
+    # Ordinary Cow/collection Rust opt0/opt3 values and refusals in both configurations.
+    witness_step std-cow-test bash tools/std-cow-test.sh target/valvalia "$witness_rustc"
+    # HashMap source/IR values and exact refusals, with Rust opt0/opt3 in both modes.
+    witness_step std-hashmap-test bash tools/std-hashmap-test.sh target/valvalia "$witness_rustc"
+    # Inert time/address/error values, with independent Rust opt0/opt3 comparisons.
+    witness_step std-values-test bash tools/std-values-test.sh target/valvalia "$witness_rustc"
+    witness_step wide-scalars-test bash tools/wide-scalars-test.sh target/valvalia "$witness_rustc"
+    witness_step wide-scalars-witness bash tools/wide-scalars-witness.sh target/valvalia "$witness_rustc"
+    witness_step f32-witness bash tools/f32-witness.sh target/valvalia "$witness_rustc"
+    witness_step derive-hash-test bash tools/derive-hash-test.sh target/valvalia "$witness_rustc"
+    witness_step self-item-test bash tools/self-item-test.sh target/valvalia "$witness_rustc"
+    witness_step derive-hash-origins-test bash tools/derive-hash-origins-test.sh target/valvalia --interpreter
+    witness_step module-path-test bash tools/module-path-test.sh target/valvalia "$witness_rustc"
+    witness_step temporary-files-test bash tools/temporary-files-test.sh target/valvalia --witness "$witness_rustc"
+    witness_step type-defaults-origins-test bash tools/type-defaults-origins-test.sh target/valvalia --witness "$witness_rustc"
+    witness_step real-programs-rust bash tools/real-programs-rust.sh "$witness_rustc"
+    witness_step no-std-test bash tools/no-std-test.sh target/valvalia "$witness_rustc"
+}
+
+shards=(producer providers fragments types library)
+case $#:${1:-} in
+    0:) selected=("${shards[@]}") ;;
+    1:--matrix)
+        printf '{"shard":['
+        separator=
+        for shard in "${shards[@]}"; do
+            declare -F "witness_$shard" >/dev/null
+            printf '%s"%s"' "$separator" "$shard"
+            separator=,
+        done
+        printf ']}\n'
+        exit ;;
+    2:--shard)
+        selected=()
+        for shard in "${shards[@]}"; do
+            if [[ $2 == "$shard" ]]; then selected+=("$shard"); fi
+        done
+        if (( ${#selected[@]} != 1 )); then echo "unknown witness shard: $2" >&2; exit 2; fi ;;
+    *) echo 'usage: witness/check.sh [--matrix | --shard NAME]' >&2; exit 2 ;;
+esac
+
 witness_step check-roots sh tools/check-roots.sh --witness
 witness_step harness-closure sh tools/harness-closure.sh
 witness_step harness-closure-test sh tools/harness-closure-test.sh
@@ -50,62 +142,15 @@ if [[ ! "$VALVALIA_WITNESS_JOBS" =~ ^[1-4]$ ]]; then
     exit 1
 fi
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-1}"
-witness_step cargo-build cargo build --manifest-path witness/Cargo.toml --release --quiet
-mkdir -p target/witness
-# Match the compiler producer policy in tools/bootstrap.sh.
-witness_step producer-build "$CARGO_TARGET_DIR/release/valvalia" build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit 64 -o target/witness/compiler-output
-witness_step producer-compare cmp target/valvalia target/witness/compiler-output
-rm target/witness/compiler-output
 if command -v rustup >/dev/null 2>&1; then
     witness_rustc=$(witness_step rustc-resolve rustup which rustc)
 else
     witness_rustc=$(witness_step rustc-resolve command -v rustc)
 fi
-witness_step packages bash witness/packages.sh target/valvalia "$witness_rustc"
-witness_step conformance target/valvalia test tests/conformance --witness "$witness_rustc"
-RUSTC="$witness_rustc" witness_step core-facade-test bash tools/core-facade-test.sh target/valvalia --witness
-witness_step directory-rename-new-test bash tools/directory-rename-new-test.sh target/valvalia --witness "$witness_rustc"
-witness_step directory-identity-test bash tools/directory-identity-test.sh target/valvalia --witness "$witness_rustc"
-witness_step connect-deadline-test bash tools/connect-deadline-test.sh target/valvalia --witness "$witness_rustc"
-witness_step tcp-port-test bash tools/tcp-port-test.sh target/valvalia --witness "$witness_rustc"
-witness_step declarative-macro-test bash tools/declarative-macro-test.sh target/valvalia --witness "$witness_rustc"
-# Full provider and import interpreter replays (including 50 + 23 internal origins)
-# and Rust matrices supplement the native-only gate.
-witness_step macro-provider-test bash tools/macro-provider-test.sh target/valvalia "$witness_rustc"
-witness_step macro-provider-dependency-test bash tools/macro-provider-dependency-test.sh target/valvalia "$witness_rustc"
-# Complete ordinary-provider source/IR interpreter and Rust matrix stays outside the native gate.
-witness_step provider-path-test bash tools/provider-path-test.sh target/valvalia "$witness_rustc"
-witness_step macro-provider-generated-test bash tools/macro-provider-generated-test.sh target/valvalia "$witness_rustc"
-witness_step macro-provider-generated-origin-test bash tools/macro-provider-generated-origin-test.sh target/valvalia
-witness_step macro-pattern-parity bash tools/macro-pattern-parity.sh --rust-only "$witness_rustc"
-witness_step qualified-recovery-test bash tools/qualified-recovery-test.sh target/valvalia "$witness_rustc"
-# Passing rustc requires the complete 120-control internal interpreter replay,
-# as well as native controls and the opt0/opt3, debug off/on Rust matrix.
-witness_step fragment-integrity-test bash tools/fragment-integrity-test.sh target/valvalia "$witness_rustc"
-witness_step match-footprint-test bash tools/match-footprint-test.sh target/valvalia "$witness_rustc"
-witness_step literal-statics-test bash tools/literal-statics-test.sh target/valvalia "$witness_rustc"
-witness_step unsafe-footprint-test bash tools/unsafe-footprint-test.sh target/valvalia "$witness_rustc"
-witness_step trait-default-test bash tools/trait-default-test.sh target/valvalia "$witness_rustc"
-witness_step trait-contract-test bash tools/trait-contract-test.sh target/valvalia "$witness_rustc"
-witness_step trait-regions-test bash tools/trait-regions-test.sh target/valvalia "$witness_rustc"
-witness_step partial-nominal-test bash tools/partial-nominal-test.sh target/valvalia "$witness_rustc"
-witness_step nominal-derive-test bash tools/nominal-derive-test.sh target/valvalia "$witness_rustc"
-witness_step container-closure-test bash tools/container-closure-test.sh target/valvalia "$witness_rustc"
-# Ordinary Cow/collection Rust opt0/opt3 values and refusals in both configurations.
-witness_step std-cow-test bash tools/std-cow-test.sh target/valvalia "$witness_rustc"
-# HashMap source/IR values and exact refusals, with Rust opt0/opt3 in both modes.
-witness_step std-hashmap-test bash tools/std-hashmap-test.sh target/valvalia "$witness_rustc"
-# Inert time/address/error values, with independent Rust opt0/opt3 comparisons.
-witness_step std-values-test bash tools/std-values-test.sh target/valvalia "$witness_rustc"
-witness_step wide-scalars-test bash tools/wide-scalars-test.sh target/valvalia "$witness_rustc"
-witness_step wide-scalars-witness bash tools/wide-scalars-witness.sh target/valvalia "$witness_rustc"
-witness_step f32-witness bash tools/f32-witness.sh target/valvalia "$witness_rustc"
-witness_step derive-hash-test bash tools/derive-hash-test.sh target/valvalia "$witness_rustc"
-witness_step self-item-test bash tools/self-item-test.sh target/valvalia "$witness_rustc"
-witness_step derive-hash-origins-test bash tools/derive-hash-origins-test.sh target/valvalia --interpreter
-witness_step module-path-test bash tools/module-path-test.sh target/valvalia "$witness_rustc"
-witness_step temporary-files-test bash tools/temporary-files-test.sh target/valvalia --witness "$witness_rustc"
-witness_step type-defaults-origins-test bash tools/type-defaults-origins-test.sh target/valvalia --witness "$witness_rustc"
-witness_step real-programs-rust bash tools/real-programs-rust.sh "$witness_rustc"
-witness_step no-std-test bash tools/no-std-test.sh target/valvalia "$witness_rustc"
-printf 'ok optional Rust witness and compiler byte identity\n'
+completed=0
+trap 'result=$?; echo "witness expected=${#selected[@]} completed=$completed status=$result" >&2' EXIT
+for shard in "${selected[@]}"; do
+    "witness_$shard"
+    completed=$((completed + 1))
+done
+printf 'ok optional Rust witness (%s)\n' "${selected[*]}"

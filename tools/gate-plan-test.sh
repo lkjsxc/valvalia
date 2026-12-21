@@ -25,6 +25,15 @@ while read -r shard _; do
     grep '^suite ' shard >> selected
 done < "$manifest"
 diff -u <(grep '^suite ' full | LC_ALL=C sort) <(LC_ALL=C sort selected)
+for suite in http history-change-rules llama world f32; do
+    bash tools/check.sh --list-suites "focus-$suite" > shard
+    diff -u <(grep '^shared ' full) <(grep '^shared ' shard)
+    {
+        if [[ $suite == world ]]; then echo 'suite tool-build'; fi
+        echo "suite $suite"
+    } > expected
+    diff -u expected <(grep '^suite ' shard)
+done
 # Matrix/listing must not create a store or run any suite.
 [[ ! -e target ]]
 expect_failure() {
@@ -37,6 +46,7 @@ expect_failure() {
     grep -F "$message" error
     [[ ! -e target ]]
 }
+expect_failure 'unknown focused suite:' --shard focus-conformance
 expect_failure 'unknown gate shard:' --shard missing-shard
 expect_failure 'gate shard name must not be empty' --shard ''
 # Mutate a real suite assignment, not a separately maintained list.
