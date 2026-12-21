@@ -14,6 +14,7 @@
 //!   inspect_birth_v1  one JSON mapping, read-only snapshot and evidence (birth.md)
 //!   publish_birth_v1  ACTION TIP REF ARCHIVE_SHA256 (storage only, birth.md)
 //!   verify_birth_v1   read-only log and archive verification -> verified N TIP (birth.md)
+//!   verify_birth_receipt_v1   as verify_birth_v1, requiring a retained written or recorded line
 //!   verify   (no input)               -> verified N | incomplete N | not-a-child N
 //!
 //! `no-history`, `damaged` and `invalid` answer any request they apply to. A failed
@@ -872,8 +873,43 @@ pub fn verify(mut output: Stdout, mut errors: Stderr, mut status: ExitStatus, mu
     verify_records(store.records(), found, false, &mut output, &mut errors, &mut status);
 }
 
-/// An offline snapshot has no recovery boundary. Check every byte through EOF.
-pub fn verify_birth_v1(mut output: Stdout, mut errors: Stderr, mut status: ExitStatus, mut root: ReadDirectory) {
+pub fn verify_birth_v1(output: Stdout, errors: Stderr, status: ExitStatus, root: ReadDirectory) {
+    verify_birth_snapshot(None, output, errors, status, root);
+}
+
+/// Accept the writer's canonical spelling. The caller supplies the trust.
+fn parse_receipt(line: &[u8]) -> Option<(usize, [u8; 32])> {
+    let start = if line.starts_with(b"written ") { 8usize }
+        else if line.starts_with(b"recorded ") { 9usize }
+        else { return None; };
+    if line.len() <= start + 65usize { return None; }
+    let end = line.len() - 65usize;
+    if line[end] != b' ' { return None; }
+    let number = &line[start..end];
+    let index = text(number).as_str().parse::<usize>().ok()?;
+    if number != format!("{index}").as_bytes() { return None; }
+    Some((index, parse_id(&line[end + 1usize..])?))
+}
+
+pub fn verify_birth_receipt_v1(mut input: Stdin, mut output: Stdout, mut errors: Stderr,
+    mut status: ExitStatus, root: ReadDirectory) {
+    // "recorded ", up to 20 decimal digits, space and the 64-digit tip.
+    let line = match read_line(&mut input, 9 + 20 + 1 + 64) {
+        Ok(Some(line)) => line,
+        Ok(None) => return reply(&mut output, "invalid"),
+        Err(errno) => return uncertain(&mut errors, &mut status, &format!("read receipt: errno {errno}")),
+    };
+    let receipt = match parse_receipt(&line) {
+        Some(receipt) => receipt,
+        None => return reply(&mut output, "invalid"),
+    };
+    verify_birth_snapshot(Some(receipt), output, errors, status, root);
+}
+
+/// Check the receipt and all dependencies against one scan through EOF.
+/// A matching prefix alone says nothing about the validity of later events.
+fn verify_birth_snapshot(receipt: Option<(usize, [u8; 32])>, mut output: Stdout, mut errors: Stderr,
+    mut status: ExitStatus, mut root: ReadDirectory) {
     let records = match history_store::snapshot(&mut root) {
         Ok(records) => records,
         Err(Fault::Damaged(reason)) => {
@@ -882,6 +918,10 @@ pub fn verify_birth_v1(mut output: Stdout, mut errors: Stderr, mut status: ExitS
         }
         Err(Fault::Uncertain(reason)) => return uncertain(&mut errors, &mut status, &reason),
     };
+    if let Some((index, tip)) = receipt {
+        if index >= records.len() { return reply(&mut output, &format!("missing-index {index}")); }
+        if records[index].tip != tip { return reply(&mut output, &format!("tip-mismatch {index}")); }
+    }
     let found = match Objects::find_readable(&mut root) {
         Ok(found) => found,
         Err(objects::Fault::Incomplete(reason)) | Err(objects::Fault::Uncertain(reason)) =>
