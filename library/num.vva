@@ -317,12 +317,22 @@ pub trait DoublePrecision: Sized {
     fn ln(self) -> Self;
     fn exp(self) -> Self;
     fn atan2(self, other: Self) -> Self;
+    fn sin(self) -> Self;
+    fn cos(self) -> Self;
+    fn asin(self) -> Self;
+    fn acos(self) -> Self;
+    fn log10(self) -> Self;
 }
 
 impl DoublePrecision for f64 {
     fn ln(self) -> Self { f64_ln(self) }
     fn exp(self) -> Self { f64_exp(self) }
     fn atan2(self, other: Self) -> Self { f64_atan2(self, other) }
+    fn sin(self) -> Self { f64_trig(self, false) }
+    fn cos(self) -> Self { f64_trig(self, true) }
+    fn asin(self) -> Self { f64_asin(self) }
+    fn acos(self) -> Self { f64_acos(self) }
+    fn log10(self) -> Self { f64_log10(self) }
     fn from_be_bytes(bytes: [u8; 8]) -> Self {
         f64::from_le_bytes([bytes[7], bytes[6], bytes[5], bytes[4], bytes[3], bytes[2], bytes[1], bytes[0]])
     }
@@ -413,12 +423,12 @@ impl DoublePrecision for f64 {
     fn fract(self) -> Self { self - self.trunc() }
     fn div_euclid(self, rhs: Self) -> Self {
         let quotient = (self / rhs).trunc();
-        if f64_remainder(self, rhs) < 0.0f64 {
+        if self % rhs < 0.0f64 {
             if rhs > 0.0f64 { quotient - 1.0f64 } else { quotient + 1.0f64 }
         } else { quotient }
     }
     fn rem_euclid(self, rhs: Self) -> Self {
-        let remainder = f64_remainder(self, rhs);
+        let remainder = self % rhs;
         if remainder < 0.0f64 { remainder + rhs.abs() } else { remainder }
     }
     fn sqrt(self) -> Self {
@@ -513,38 +523,6 @@ fn f64_parts(value: f64) -> (bool, u64, i32) {
     (bits >> 63 != 0, significand, (if field == 0 { 1 } else { field }) - 1075)
 }
 
-// Rust's `%` for binary64 (C fmod). The IR has no binary64 remainder yet, but
-// the exact remainder is always representable, so shift-and-subtract on the
-// significands computes it without rounding.
-fn f64_remainder(dividend: f64, divisor: f64) -> f64 {
-    if !dividend.is_finite() || divisor.is_nan() || divisor == 0.0f64 { return __valvalia_f64_nan; }
-    if dividend.abs() < divisor.abs() { return dividend; }
-    let (negative, mut remainder, mut power) = f64_parts(dividend);
-    let (_, mut divisor_significand, mut divisor_power) = f64_parts(divisor);
-    while remainder >> 52 == 0 {
-        remainder <<= 1;
-        power -= 1;
-    }
-    while divisor_significand >> 52 == 0 {
-        divisor_significand <<= 1;
-        divisor_power -= 1;
-    }
-    loop {
-        if remainder >= divisor_significand { remainder -= divisor_significand; }
-        if power == divisor_power { break; }
-        remainder <<= 1;
-        power -= 1;
-    }
-    let sign = if negative { 0x8000_0000_0000_0000u64 } else { 0 };
-    if remainder == 0 { return f64::from_bits(sign); }
-    while remainder >> 52 == 0 && power > -1074 {
-        remainder <<= 1;
-        power -= 1;
-    }
-    let field = if remainder >> 52 == 0 { 0 } else { (power + 1075) as u64 };
-    f64::from_bits(sign | field << 52 | (remainder & 0x000f_ffff_ffff_ffff))
-}
-
 fn isqrt_u128(value: u128) -> u128 {
     let mut remainder = value;
     let mut root = 0u128;
@@ -584,10 +562,8 @@ fn f64_scale(value: f64, exponent: i32) -> f64 {
     f64_with_high(value, f64_high(value) + (exponent << 20))
 }
 
-fn f64_ln(x: f64) -> f64 {
-    let ln2_hi = 6.93147180369123816490e-01f64;
-    let ln2_lo = 1.90821492927058770002e-10f64;
-    let two54 = 1.80143985094819840000e+16f64;
+// Shared logarithm correction in s = (m - 1) / (m + 1).
+fn f64_log_series(s: f64) -> f64 {
     let lg1 = 6.666666666666735130e-01f64;
     let lg2 = 3.999999999940941908e-01f64;
     let lg3 = 2.857142874366239149e-01f64;
@@ -595,6 +571,17 @@ fn f64_ln(x: f64) -> f64 {
     let lg5 = 1.818357216161805012e-01f64;
     let lg6 = 1.531383769920937332e-01f64;
     let lg7 = 1.479819860511658591e-01f64;
+    let z = s * s;
+    let w = z * z;
+    let t1 = w * (lg2 + w * (lg4 + w * lg6));
+    let t2 = z * (lg1 + w * (lg3 + w * (lg5 + w * lg7)));
+    t2 + t1
+}
+
+fn f64_ln(x: f64) -> f64 {
+    let ln2_hi = 6.93147180369123816490e-01f64;
+    let ln2_lo = 1.90821492927058770002e-10f64;
+    let two54 = 1.80143985094819840000e+16f64;
     let mut x = x;
     let mut hx = f64_high(x);
     let lx = f64_low(x);
@@ -622,14 +609,8 @@ fn f64_ln(x: f64) -> f64 {
         return if k == 0 { f - r } else { dk * ln2_hi - ((r - dk * ln2_lo) - f) };
     }
     let s = f / (2.0f64 + f);
-    let z = s * s;
-    let mut i = hx - 0x6147a;
-    let w = z * z;
-    let j = 0x6b851 - hx;
-    let t1 = w * (lg2 + w * (lg4 + w * lg6));
-    let t2 = z * (lg1 + w * (lg3 + w * (lg5 + w * lg7)));
-    i |= j;
-    let r = t2 + t1;
+    let r = f64_log_series(s);
+    let i = (hx - 0x6147a) | (0x6b851 - hx);
     if i > 0 {
         let hfsq = 0.5f64 * f * f;
         if k == 0 { f - (hfsq - s * (hfsq + r)) }
@@ -777,4 +758,190 @@ fn f64_atan2(y: f64, x: f64) -> f64 {
     } else if hx < 0 && k < -60 { 0.0f64 }
         else { f64_atan((y / x).abs()) };
     if m == 0 { z } else if m == 1 { -z } else if m == 2 { pi - (z - pi_lo) } else { (z - pi_lo) - pi }
+}
+
+// Binary64 kernels adapted from fdlibm (k_sin, k_cos, e_asin, e_acos,
+// e_log10). The fixed-point reduction below uses the same pi/2 interval.
+//
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+
+// Payne-Hanek reduction for pi/4 < x <= MAX. Multiplying the integer
+// significand by floor((2/pi) * 2^1280) loses less than 2^-256 units
+// of pi/2 even at MAX. Limbs are little-endian. To regenerate, evaluate
+// pi = 16 atan(1/5) - 4 atan(1/239) to 425 decimal digits.
+fn f64_reduce_pio2(x: f64) -> (u64, f64, f64) {
+    let digits = [
+        0xf0cfbc209af4361du64, 0x56033046fc7b6bab, 0x6bfb5fb11f8d5d08, 0x3d0739f78a5292ea,
+        0x7527bac7ebe5f17b, 0x4f463f669e5fea2d, 0x6d367ecf27cb09b7, 0xef2f118b5a0a6d1f,
+        0x1ff897ffde05980f, 0x9c845f8bbdf9283b, 0x3991d639835339f4, 0xe99c7026b45f7e41,
+        0xe88235f52ebb4484, 0xfe1deb1cb129a73e, 0x06492eea09d1921c, 0xb7246e3a424dd2e0,
+        0xfe5163abdebbc561, 0xdb6295993c439041, 0xfc2757d1f534ddc0, 0xa2f9836e4e441529,
+    ];
+    let (_, significand, power) = f64_parts(x);
+    let mut product = [0u64; 21];
+    let mut carry = 0u128;
+    let mut i = 0usize;
+    while i < digits.len() {
+        carry += significand as u128 * digits[i] as u128;
+        product[i] = carry as u64;
+        carry >>= 64;
+        i += 1;
+    }
+    product[i] = carry as u64;
+
+    // Keep the quadrant and 126 fraction bits around the binary point.
+    // The first bit index is 183..1207, so all three reads fit.
+    let start = (1280 - power - 126) as usize;
+    let index = start / 64;
+    let shift = start % 64;
+    let middle = product[index + 1] as u128;
+    let low = (product[index] as u128 | (middle << 64)) >> shift;
+    let high = (middle | ((product[index + 2] as u128) << 64)) >> shift;
+    let window = low | (high << 64);
+    let unit = 1u128 << 126;
+    let fraction = window & (unit - 1);
+    let up = fraction >= (unit >> 1);
+    let quadrant = ((window >> 126) as u64 + up as u64) & 3;
+    let distance = if up { unit - fraction } else { fraction };
+
+    // Split off 20 significant bits so the product with the leading
+    // 33 bits of pi/2 is exact. Keep the rounding residual for the kernel.
+    let cut = 128u32.saturating_sub(distance.leading_zeros() + 20);
+    let head = (distance >> cut) << cut;
+    let scale = f64::from_bits(897u64 << 52); // 2^-126
+    let a = head as f64 * scale;
+    let b = (distance - head) as f64 * scale;
+    let hi = a * 1.57079632673412561417f64;
+    let lo = a * 6.07710050650619224932e-11f64 + b * 1.57079632679489661923f64;
+    let r = hi + lo;
+    let tail = (hi - r) + lo;
+    if up { (quadrant, -r, -tail) } else { (quadrant, r, tail) }
+}
+
+fn f64_sin_kernel(x: f64, tail: f64) -> f64 {
+    let z = x * x;
+    let v = z * x;
+    let s1 = -1.66666666666666324348e-1f64;
+    let r = 8.33333333332248946124e-3f64 + z * (-1.98412698298579493134e-4f64
+        + z * (2.75573137070700676789e-6f64 + z * (-2.50507602534068634195e-8f64
+        + z * 1.58969099521155010221e-10f64)));
+    x - ((z * (0.5f64 * tail - v * r) - tail) - v * s1)
+}
+
+fn f64_cos_kernel(x: f64, tail: f64) -> f64 {
+    let z = x * x;
+    let r = z * (4.16666666666666019037e-2f64 + z * (-1.38888888888741095749e-3f64
+        + z * (2.48015872894767294178e-5f64 + z * (-2.75573143513906633035e-7f64
+        + z * (2.08757232129817482790e-9f64 + z * -1.13596475577881948265e-11f64)))));
+    let half = 0.5f64 * z;
+    let w = 1.0f64 - half;
+    w + (((1.0f64 - w) - half) + (z * r - x * tail))
+}
+
+fn f64_trig(x: f64, cosine: bool) -> f64 {
+    if !x.is_finite() { return __valvalia_f64_nan; }
+    let a = x.abs();
+    if a < 3.7252902984619140625e-9f64 { return if cosine { 1.0f64 } else { x }; }
+    let (q, r, tail) = if a <= 7.8539816339744827900e-1f64 {
+        (0u64, a, 0.0f64)
+    } else { f64_reduce_pio2(a) };
+    let phase = q + cosine as u64;
+    let result = if phase & 1 == 0 { f64_sin_kernel(r, tail) } else { f64_cos_kernel(r, tail) };
+    if (phase & 2 != 0) != (x < 0.0f64 && !cosine) { -result } else { result }
+}
+
+// asin(t) = t + t R(t^2) on [0, 1/2]. Both inverse functions use
+// the half-angle reduction near the endpoints to avoid cancellation.
+fn f64_asin_ratio(z: f64) -> f64 {
+    let p = z * (1.66666666666666657415e-1f64 + z * (-3.25565818622400915405e-1f64
+        + z * (2.01212532134862925881e-1f64 + z * (-4.00555345006794114027e-2f64
+        + z * (7.91534994289814532176e-4f64 + z * 3.47933107596021167570e-5f64)))));
+    let q = 1.0f64 + z * (-2.40339491173441421878f64 + z * (2.02094576023350569471f64
+        + z * (-6.88283971605453293030e-1f64 + z * 7.70381505559019352791e-2f64)));
+    p / q
+}
+
+fn f64_asin(x: f64) -> f64 {
+    let pio2 = 1.57079632679489661923f64;
+    let pio2_lo = 6.12323399573676603587e-17f64;
+    let a = x.abs();
+    if a > 1.0f64 || x.is_nan() { return __valvalia_f64_nan; }
+    if a < 0.5f64 { return x + x * f64_asin_ratio(x * x); }
+    let z = 0.5f64 * (1.0f64 - a);
+    let s = z.sqrt();
+    let r = f64_asin_ratio(z);
+    if a >= 0.975f64 {
+        return (pio2 - (2.0f64 * (s + s * r) - pio2_lo)).copysign(x);
+    }
+    let head = f64::from_bits(s.to_bits() & 0xffff_ffff_0000_0000);
+    let c = (z - head * head) / (s + head);
+    let p = 2.0f64 * s * r - (pio2_lo - 2.0f64 * c);
+    let q = 0.5f64 * pio2 - 2.0f64 * head;
+    (0.5f64 * pio2 - (p - q)).copysign(x)
+}
+
+fn f64_acos(x: f64) -> f64 {
+    let pio2 = 1.57079632679489661923f64;
+    let pio2_lo = 6.12323399573676603587e-17f64;
+    let a = x.abs();
+    if a > 1.0f64 || x.is_nan() { return __valvalia_f64_nan; }
+    if x == 1.0f64 { return 0.0f64; }
+    if a < 0.5f64 { return pio2 - (x - (pio2_lo - x * f64_asin_ratio(x * x))); }
+    let z = 0.5f64 * (1.0f64 - a);
+    let s = z.sqrt();
+    let r = f64_asin_ratio(z);
+    if x < 0.0f64 { return 2.0f64 * (pio2 - (s + (s * r - pio2_lo))); }
+    let head = f64::from_bits(s.to_bits() & 0xffff_ffff_0000_0000);
+    let c = (z - head * head) / (s + head);
+    2.0f64 * (head + (s * r + c))
+}
+
+fn f64_log10(x: f64) -> f64 {
+    if x <= 0.0f64 || !x.is_finite() { return f64_ln(x); }
+    if x == 1.0f64 { return 0.0f64; }
+    let mut x = x;
+    let mut k = 0i32;
+    if x.is_subnormal() {
+        x *= 1.8014398509481984e16f64;
+        k -= 54;
+    }
+    // x = 2^k * (1 + f) with the same reduction as ln. Keep the
+    // logarithm split through the change of base to avoid double rounding.
+    let hx = f64_high(x) + 0x95f64;
+    k += (hx >> 20) - 1023;
+    let f = f64_with_high(x, (hx & 0x000f_ffff) + (0x3ff0_0000 - 0x95f64)) - 1.0f64;
+    let s = f / (2.0f64 + f);
+    // Correct the rounding of s using f - (2+f)*s. Splitting f and s
+    // makes the leading product exact, while f-2*s is exact by Sterbenz.
+    let f_hi = f64::from_bits(f.to_bits() & 0xffff_ffff_0000_0000);
+    let s_hi = f64::from_bits(s.to_bits() & 0xffff_ffff_0000_0000);
+    let residual = ((f - 2.0f64 * s) - f_hi * s_hi) - ((f - f_hi) * s_hi + f * (s - s_hi));
+    let hi = 2.0f64 * s;
+    // The derivative of 2 atanh(s) gives 2/((2+f)(1-s^2)) = 1/(1+s)
+    // as the coefficient of the residual.
+    let lo = s * f64_log_series(s) + residual / (1.0f64 + s);
+
+    // Choose a mantissa on the same side of one as x. The source
+    // logarithm uses a tighter interval, so fold at most one ln(2)
+    // back into its split result before changing bases.
+    let d = if k > 0 && f < 0.0f64 { 1i32 } else if k < 0 && f > 0.0f64 { -1i32 } else { 0i32 };
+    let h = d as f64 * 6.93147180369123816490e-1f64;
+    let m = h + hi;
+    let l = ((h - m) + hi) + (lo + d as f64 * 1.90821492927058770002e-10f64);
+    let head = f64::from_bits(m.to_bits() & 0xffff_ffff_0000_0000);
+    let tail = (m - head) + l;
+    // Split the nearest binary64 1/ln(10) used by fdlibm. The product
+    // of the two heads is exact.
+    let inv_hi = 0.4342944622039794921875f64;
+    let inv_lo = 1.96992723244804324167e-8f64;
+    let y = (k - d) as f64;
+    let a = head * inv_hi;
+    let b = y * 3.69423907715893078616e-13f64 + ((tail + head) * inv_lo + tail * inv_hi);
+    let t = y * 3.01029995663611771306e-1f64;
+    let sum = t + a;
+    sum + (((t - sum) + a) + b)
 }

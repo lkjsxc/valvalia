@@ -658,6 +658,10 @@ impl Rem for f32 {
     type Output = f32;
     fn rem(self, rhs: f32) -> f32 { self % rhs }
 }
+impl Rem for f64 {
+    type Output = f64;
+    fn rem(self, rhs: f64) -> f64 { self % rhs }
+}
 
 impl RemAssign for i8 {
     fn rem_assign(&mut self, rhs: i8) { *self = *self % rhs; }
@@ -697,6 +701,9 @@ impl RemAssign for usize {
 }
 impl RemAssign for f32 {
     fn rem_assign(&mut self, rhs: f32) { *self = *self % rhs; }
+}
+impl RemAssign for f64 {
+    fn rem_assign(&mut self, rhs: f64) { *self = *self % rhs; }
 }
 
 impl BitOr for i8 {

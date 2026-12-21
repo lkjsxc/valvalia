@@ -488,9 +488,12 @@ use `read ... copy` to retain a value. Destinations must be uninitialized.
 
 Unary `-` supports signed integers and both float types. Unary `!` supports integers and bool.
 Integer binary operations are `+ - * / % & | ^ << >>`, comparisons, and
-`wrapping_add wrapping_sub wrapping_mul`. Both float types support `+ - * /`
-and IEEE comparisons. Binary32 also supports `%` with a quotient truncated
-toward zero. Char supports comparisons. Bool supports equality and logical/bit
+`wrapping_add wrapping_sub wrapping_mul`. Both float types support `+ - * / %`
+and IEEE comparisons. Floating `%` uses the exact remainder after truncating
+the mathematical quotient toward zero, preserving the dividend sign even
+on zero. For a finite dividend and infinite divisor it returns the dividend.
+A zero divisor, infinite dividend or NaN operand produces canonical NaN.
+Char supports comparisons. Bool supports equality and logical/bit
 operators. Comparisons produce bool. Floating-point negation flips the sign
 bit, and binary arithmetic rounds to the declared precision with ties to even
 and canonicalizes NaNs. Bit conversions preserve every bit.

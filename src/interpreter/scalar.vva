@@ -91,24 +91,26 @@ fn arithmetic_bits(value: f64, single: bool) -> u64 {
     if single { narrow_float(float(value)) } else { float(value) }
 }
 
-fn single_remainder(a: f64, b: f64) -> u64 {
+fn float_remainder(a: f64, b: f64) -> f64 {
     let sign = a.to_bits() & (1u64 << 63);
     let absolute_a = a.to_bits() ^ sign;
     let absolute_b = b.to_bits() & !(1u64 << 63);
     if absolute_a >= 0x7ff0_0000_0000_0000 || absolute_b > 0x7ff0_0000_0000_0000 || absolute_b == 0 {
-        return 0x7fc0_0000;
+        return f64::from_bits(0x7ff8_0000_0000_0000);
     }
     let mut residue = f64::from_bits(absolute_a);
     let divisor = f64::from_bits(absolute_b);
-    if residue < divisor { return narrow_float(a.to_bits()); }
+    if residue < divisor { return a; }
     let mut scaled = divisor;
     while scaled * 2.0 <= residue { scaled *= 2.0; }
     // Each subtraction uses magnitudes in a ratio below two and is exact.
-    while scaled >= divisor {
+    loop {
         if residue >= scaled { residue -= scaled; }
+        // Stop before halving the divisor itself, which may be subnormal.
+        if scaled == divisor { break; }
         scaled *= 0.5;
     }
-    narrow_float(residue.to_bits() | sign)
+    f64::from_bits(residue.to_bits() | sign)
 }
 
 pub(super) fn unary(kind: &TypeKind, op: UnaryOp, value: u64) -> Result<u64, NumberError> {
@@ -169,7 +171,7 @@ pub(super) fn binary(kind: &TypeKind, op: BinaryOp, a: u64, b: u64) -> Result<u6
             BinaryOp::Sub => arithmetic_bits(a - b, single),
             BinaryOp::Mul => arithmetic_bits(a * b, single),
             BinaryOp::Div => arithmetic_bits(a / b, single),
-            BinaryOp::Rem if single => single_remainder(a, b),
+            BinaryOp::Rem => arithmetic_bits(float_remainder(a, b), single),
             BinaryOp::Eq => (a == b) as u64,
             BinaryOp::Ne => (a != b) as u64,
             BinaryOp::Lt => (a < b) as u64,

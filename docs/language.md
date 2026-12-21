@@ -115,15 +115,24 @@ total ordering, adjacent values, sign operations, rounding, correctly rounded
 square root and fused multiply-add, integer powers, `to_degrees`/`to_radians`,
 `midpoint`, `min`/`max`/`clamp`, and method-call syntax such as `2.0f64.sqrt()`.
 Results match Rust bit for bit, except that NaN results are the canonical quiet
-NaN. f64 `ln`, `exp` and `atan2` port the table-free FreeBSD msun (fdlibm)
-algorithms in source, so both engines give identical bits. They stay within one
-unit in the last place of glibc, which Rust calls on Linux, and most results
-are bit-identical ([accuracy witness](../tools/float-math-witness.sh)); for
-example `1.0f64.exp()` is 2.7182818284590455, one unit above `E`. The
-other platform math methods (`powf`, `sin`, `log10`, ...), these three on f32,
-and `to_int_unchecked` retain the inherent-member refusal. The `%` operator is
-still binary32-only in the IR; binary64 `rem_euclid` and `div_euclid` compute
-the exact remainder in library source.
+NaN. Both widths support `%` and `%=`. The remainder uses a quotient truncated
+toward zero and keeps the dividend's sign, including zero. A finite dividend
+modulo infinity is unchanged. A zero divisor, infinite dividend or NaN input
+gives canonical NaN. [Remainder cases](../tests/conformance/float_text/remainder.vva)
+
+The f64 methods `ln`, `exp`, `atan2`, `sin`, `cos`, `asin`, `acos` and `log10` use
+checked source derived from fdlibm. Both engines give identical bits.
+Sine and cosine share a fixed-point reduction by π/2 through `f64::MAX`.
+Infinite angles and inverse arguments outside [-1, 1] give canonical NaN.
+Sine and arcsine preserve signed zero. Both zeros have `log10` of negative
+infinity, negative values give NaN and `1.0f64.log10()` is positive zero.
+
+The [accuracy witness](../tools/float-math-witness.sh) compares each result
+word on both engines and checks a one-ulp tolerance against the host Rust
+math library. For example, `1.0f64.exp()` is 2.7182818284590455, one unit
+above `E`. Remainder, zero signs and infinities must match exactly. The
+remaining platform math methods (including `powf` and `tan`), these eight
+on f32, and `to_int_unchecked` retain the inherent-member refusal.
 
 Text conversion is exact. `Display` prints the shortest decimal that reads back
 to the same value, in fixed notation; `Debug` keeps `.0` on whole numbers and
@@ -220,8 +229,8 @@ invocation anchor, with the ordinary generated-source edit refusal.
 Primitive implementations cover the existing scalar operations: all twelve
 integer types support arithmetic, bitwise and assignment contracts; shifts use
 `usize` for the existing binary trait and `Self` for assignment. Floating-point
-implementations cover addition, subtraction, multiplication, division, their
-assignments and negation; `f32` also supports remainder and its assignment.
+implementations cover addition, subtraction, multiplication, division,
+remainder, their assignments and negation.
 Boolean implementations cover bitwise operations, their assignments and `Not`.
 Integer `Neg` implementations cover the signed types; `Not` covers all integer types.
 Bare `Div`, `Shl` and `Shr` require a positional RHS argument. Each

@@ -1,0 +1,40 @@
+// expect: value 0
+// Finite reference words come from Rust/glibc except where noted.
+// Check adjacent quadrants and the last binary64 exponent.
+use std::f64::consts::{FRAC_PI_2, PI};
+
+pub fn probe() -> i32 {
+    let tiny = f64::from_bits(1);
+    for x in [0.0f64, -0.0, tiny, -tiny] {
+        assert_eq!(x.sin().to_bits(), x.to_bits());
+        assert_eq!(x.cos(), 1.0);
+        assert_eq!(x.asin().to_bits(), x.to_bits());
+        assert_eq!(x.acos(), FRAC_PI_2);
+    }
+    assert_eq!(FRAC_PI_2.sin(), 1.0);
+    assert_eq!(FRAC_PI_2.next_down().cos().to_bits(), 0x3cb469898cc51702);
+    assert_eq!(FRAC_PI_2.cos().to_bits(), 0x3c91a62633145c07);
+    // Nearest to -1.60812264967663649223e-16, one ulp from glibc.
+    assert_eq!(FRAC_PI_2.next_up().cos().to_bits(), 0xbca72cece675d1fd);
+    assert_eq!(PI.sin().to_bits(), 0x3ca1a62633145c07);
+    assert_eq!((-PI).cos(), -1.0);
+    assert_eq!(1e300f64.sin().to_bits(), 0xbfea2c16b010e385);
+    assert_eq!((-1e300f64).cos().to_bits(), 0xbfe2699022adc4c1);
+    assert_eq!(f64::MAX.sin().to_bits(), 0x3f7452fc98b34e97);
+    assert_eq!(f64::MAX.cos().to_bits(), 0xbfefffe62ecfab75);
+    assert_eq!((-1.0f64).asin(), -FRAC_PI_2);
+    assert_eq!(1.0f64.asin(), FRAC_PI_2);
+    assert_eq!((-1.0f64).acos(), PI);
+    assert_eq!(1.0f64.acos().to_bits(), 0);
+    assert_eq!(1.0f64.next_down().asin().to_bits(), 0x3ff921fb50442d18);
+    assert_eq!(1.0f64.next_down().acos().to_bits(), 0x3e50000000000000);
+    for x in [f64::INFINITY, f64::NEG_INFINITY, f64::from_bits(0xfff0000000000001)] {
+        assert_eq!(x.sin().to_bits(), f64::NAN.to_bits());
+        assert_eq!(x.cos().to_bits(), f64::NAN.to_bits());
+    }
+    for x in [1.0f64.next_up(), (-1.0f64).next_down(), f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert_eq!(x.asin().to_bits(), f64::NAN.to_bits());
+        assert_eq!(x.acos().to_bits(), f64::NAN.to_bits());
+    }
+    0
+}

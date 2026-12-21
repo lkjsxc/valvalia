@@ -1,0 +1,35 @@
+// The Rust witness supplies an operation byte and two little-endian operands.
+// Return every bit, including zero signs and canonical NaNs, to both checks.
+fn operand(bytes: &[u8], start: usize) -> f64 {
+    let mut bits = 0u64;
+    let mut i = 0usize;
+    while i < 8 {
+        bits |= (bytes[start + i] as u64) << (8 * i);
+        i += 1;
+    }
+    f64::from_bits(bits)
+}
+
+fn main(mut world: World) {
+    let inputs = include_bytes!("inputs.bin");
+    let mut stdout = world.stdout();
+    let mut i = 0usize;
+    while i < inputs.len() {
+        let x = operand(inputs, i + 1);
+        let y = operand(inputs, i + 9);
+        let result = match inputs[i] {
+            0 => x.ln(),
+            1 => x.exp(),
+            2 => x.atan2(y),
+            3 => x.sin(),
+            4 => x.cos(),
+            5 => x.asin(),
+            6 => x.acos(),
+            7 => x.log10(),
+            8 => x % y,
+            _ => panic!("unknown operation"),
+        };
+        stdout.write(&result.to_le_bytes());
+        i += 17;
+    }
+}

@@ -609,7 +609,7 @@ src/native/records.vva decode_value
   .word()
 owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02334f258a68bb85b9eacd9db9
 owner src/native/registers.vva shared 70c8fba2dd8bd57db3424842746619b006049efed3cc18765596c11b13ebbec1
-owner src/native/scalar.vva shared ffeff65d6ec31aef5b584ac50cf7ca9e29e338857b692ea35d985a1cbe212fc1
+owner src/native/scalar.vva shared eba980b499bd286fa3fff70fc66a1af327f93b6358d52cdf8ba0bd8a6630fd05
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/spec_contracts.vva shared efcdac7400189a382fc27c4c56291145336553aa0823c342443a636100148c8c
 owner src/native/storage.vva linux c95e12daf8773a9fd3c23888c160412726b5bc26c6e0b0794225c0f053d40292
@@ -908,7 +908,7 @@ src/native/workers.vva emit
   byte_io(a,p,ready,true)
   file_io(a,p,ready,false)
   file_io(a,p,ready,true)
-owner src/x86.vva encoder 31f403a8abf3ca9130e6c4781bc21f2e3017968bb269f502e3cb6206ef0a4ba2
+owner src/x86.vva encoder 0ac67de870932f9ef112a1b95d79a7c84279a4bfae976fdfc974171d98d4d4f0
 src/x86.vva raw_bytes
   .bytes.extend_from_slice(bytes)
 src/x86.vva append_fragment
@@ -1114,11 +1114,11 @@ src/x86.vva float_compare
 src/x86.vva int_to_float
   .bytes.push(ifsingle{0xf3}else{0xf2})
   .raw_bytes(&[0x0f,0x2a,0xc0|((xmm&7)<<3)|(reg&7)])
-src/x86.vva f32_remainder
-  .memory(&[0xd9],0,BP,scratch,false)
-  .memory(&[0xd9],0,BP,scratch,false)
+src/x86.vva float_remainder
+  .memory(&[opcode],0,BP,scratch,false)
+  .memory(&[opcode],0,BP,scratch,false)
   .raw_bytes(&[0xd9,0xf8,0xdf,0xe0])
-  .memory(&[0xd9],3,BP,scratch,false)
+  .memory(&[opcode],3,BP,scratch,false)
   .raw_bytes(&[0xdd,0xd8])
 src/x86.vva f64_to_int
   .output(reg)

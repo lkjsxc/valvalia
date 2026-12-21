@@ -1,12 +1,71 @@
-// Emits a valvalia program measuring ln, exp and atan2 against this host's libm.
-// Usage: math_truth SEED; the program prints count, identical and maximum ulp error.
+// SEED writes 17-byte input records. SEED OUTPUT checks each resulting
+// binary64 word against Rust on this host, independently of both engines.
+use std::io::{self, Write};
+
 fn main() {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
     let mut seed: u64 = std::env::args().nth(1).unwrap().parse().unwrap();
-    let mut next = || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
     let mut unit = || (next() >> 11) as f64 / (1u64 << 53) as f64;
-    let mut ln = vec![1.0f64, 2.0, 0.5, 10.0, f64::MAX, f64::MIN_POSITIVE, 5e-324, 1e-310, 1.0000000001, 0.9999999999, f64::INFINITY, 0.0, -0.0, -1.0, f64::NAN];
-    let mut ex = vec![0.0f64, -0.0, 1.0, -1.0, 0.5, 709.78, 709.79, -745.13, -745.14, -708.5, 1e-300, -1e-20, 100.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN];
-    let mut at = vec![(0.0f64, -0.0f64), (-0.0, -0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, -1.0), (-0.0, -1.0), (1.0, 1.0), (1.0, -1.0), (f64::INFINITY, f64::INFINITY), (f64::INFINITY, -f64::INFINITY), (-f64::INFINITY, -f64::INFINITY), (1.0, f64::INFINITY), (1.0, -f64::INFINITY), (1e300, 1e-300), (-1e-300, -1e300), (3.0, 4.0), (f64::NAN, 1.0)];
+    let mut ln = vec![
+        1.0f64,
+        2.0,
+        0.5,
+        10.0,
+        f64::MAX,
+        f64::MIN_POSITIVE,
+        5e-324,
+        1e-310,
+        1.0000000001,
+        0.9999999999,
+        f64::INFINITY,
+        0.0,
+        -0.0,
+        -1.0,
+        f64::NAN,
+    ];
+    let mut ex = vec![
+        0.0f64,
+        -0.0,
+        1.0,
+        -1.0,
+        0.5,
+        709.78,
+        709.79,
+        -745.13,
+        -745.14,
+        -708.5,
+        1e-300,
+        -1e-20,
+        100.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ];
+    let mut at = vec![
+        (0.0f64, -0.0f64),
+        (-0.0, -0.0),
+        (1.0, 0.0),
+        (-1.0, 0.0),
+        (0.0, -1.0),
+        (-0.0, -1.0),
+        (1.0, 1.0),
+        (1.0, -1.0),
+        (f64::INFINITY, f64::INFINITY),
+        (f64::INFINITY, -f64::INFINITY),
+        (-f64::INFINITY, -f64::INFINITY),
+        (1.0, f64::INFINITY),
+        (1.0, -f64::INFINITY),
+        (1e300, 1e-300),
+        (-1e-300, -1e300),
+        (3.0, 4.0),
+        (f64::NAN, 1.0),
+    ];
     for _ in 0..3000 {
         let e = (unit() * 1400.0 - 700.0) as i32;
         ln.push(unit() * 2f64.powi(e.clamp(-1022, 1023)));
@@ -15,12 +74,147 @@ fn main() {
         ex.push(unit() * 4.0 - 2.0);
         let s = |u: f64| if u < 0.5 { -1.0 } else { 1.0 };
         let (a, b, c, d) = (unit(), unit(), unit(), unit());
-        at.push((s(a) * b * 10f64.powi((c * 20.0 - 10.0) as i32), s(d) * unit() * 10f64.powi((unit() * 20.0 - 10.0) as i32)));
+        at.push((
+            s(a) * b * 10f64.powi((c * 20.0 - 10.0) as i32),
+            s(d) * unit() * 10f64.powi((unit() * 20.0 - 10.0) as i32),
+        ));
     }
-    let mut out = String::from("fn ulps(got: f64, want: u64) -> u64 {\n    let wanted = f64::from_bits(want);\n    if got.is_nan() || wanted.is_nan() { return if got.is_nan() && wanted.is_nan() { 0 } else { 1u64 << 60 }; }\n    let a = got.to_bits() as i64; let b = want as i64;\n    let a = if a < 0 { i64::MIN - a } else { a }; let b = if b < 0 { i64::MIN - b } else { b };\n    if a > b { (a - b) as u64 } else { (b - a) as u64 }\n}\nfn record(stats: &mut [u64; 9], index: usize, error: u64) {\n    stats[index * 3] += 1; if error == 0 { stats[index * 3 + 1] += 1; } if error > stats[index * 3 + 2] { stats[index * 3 + 2] = error; }\n}\nfn main(mut world: World) {\n    let mut stats = [0u64; 9];\n");
-    for x in &ln { out += &format!("    record(&mut stats, 0, ulps(f64::from_bits({:#x}).ln(), {:#x}));\n", x.to_bits(), x.ln().to_bits()); }
-    for x in &ex { out += &format!("    record(&mut stats, 1, ulps(f64::from_bits({:#x}).exp(), {:#x}));\n", x.to_bits(), x.exp().to_bits()); }
-    for (y, x) in &at { out += &format!("    record(&mut stats, 2, ulps(f64::from_bits({:#x}).atan2(f64::from_bits({:#x})), {:#x}));\n", y.to_bits(), x.to_bits(), y.atan2(*x).to_bits()); }
-    out += "    let text = format!(\"ln {} {} {}\\nexp {} {} {}\\natan2 {} {} {}\\n\", stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8]);\n    let mut stdout = world.stdout();\n    stdout.write(text.as_bytes());\n}\n";
-    print!("{}", out);
+    let edges = [
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        f64::MAX,
+        f64::MIN,
+        f64::MIN_POSITIVE,
+        f64::from_bits(1),
+        -f64::from_bits(1),
+        f64::MIN_POSITIVE.next_down(),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        f64::from_bits(0xfff0000000000001),
+    ];
+    let mut trig = edges.to_vec();
+    for x in [
+        FRAC_PI_4,
+        FRAC_PI_2,
+        PI,
+        3.0 * FRAC_PI_2,
+        2.0 * PI,
+        1e20,
+        1e100,
+        1e300,
+    ]
+    .into_iter()
+    .chain((0..=1023).map(|k| FRAC_PI_2 * 2f64.powi(k)))
+    {
+        trig.extend([
+            x.next_down(),
+            x,
+            x.next_up(),
+            -x.next_down(),
+            -x,
+            -x.next_up(),
+        ]);
+    }
+    let mut inverse = edges.to_vec();
+    for x in [0.5f64, 0.975, 1.0] {
+        inverse.extend([
+            x.next_down(),
+            x,
+            x.next_up(),
+            -x.next_down(),
+            -x,
+            -x.next_up(),
+        ]);
+    }
+    let mut logs = edges.to_vec();
+    logs.extend(ln.iter().copied());
+    // Double rounding or a lost reduction residual can cost two ulps.
+    logs.extend([1.6784513207206553, 1.314678603402672, 1.3293901570301176]);
+    for k in -323..=308 {
+        let x: f64 = format!("1e{k}").parse().unwrap();
+        logs.extend([x.next_down(), x, x.next_up()]);
+    }
+    let mut rem = vec![
+        (f64::from_bits(5), f64::from_bits(3)),
+        (5.5, -2.0),
+        (-6.0, 3.0),
+    ];
+    for x in edges {
+        for y in edges {
+            rem.push((x, y));
+        }
+    }
+    for _ in 0..3000 {
+        trig.push(unit() * 64.0 - 32.0);
+        inverse.push(unit() * 2.0 - 1.0);
+    }
+    for _ in 0..3000 {
+        let x = f64::from_bits(next());
+        let y = f64::from_bits(next());
+        trig.push(x);
+        logs.push(x.abs());
+        rem.push((x, y));
+    }
+    let unary = |xs: &[f64]| xs.iter().map(|&x| (x, 0.0)).collect::<Vec<_>>();
+    let trig = unary(&trig);
+    let inverse = unary(&inverse);
+    let ops: [(&str, &[(f64, f64)], fn(f64, f64) -> f64); 9] = [
+        ("ln", &unary(&ln), |x, _| x.ln()),
+        ("exp", &unary(&ex), |x, _| x.exp()),
+        ("atan2", &at, f64::atan2),
+        ("sin", &trig, |x, _| x.sin()),
+        ("cos", &trig, |x, _| x.cos()),
+        ("asin", &inverse, |x, _| x.asin()),
+        ("acos", &inverse, |x, _| x.acos()),
+        ("log10", &unary(&logs), |x, _| x.log10()),
+        ("%", &rem, |x, y| x % y),
+    ];
+    let Some(path) = std::env::args().nth(2) else {
+        let mut out = io::BufWriter::new(io::stdout().lock());
+        for (id, (_, cases, _)) in ops.iter().enumerate() {
+            for &(x, y) in *cases {
+                out.write_all(&[id as u8]).unwrap();
+                out.write_all(&x.to_le_bytes()).unwrap();
+                out.write_all(&y.to_le_bytes()).unwrap();
+            }
+        }
+        out.flush().unwrap();
+        return;
+    };
+    let results = std::fs::read(path).unwrap();
+    let count: usize = ops.iter().map(|(_, cases, _)| cases.len()).sum();
+    assert_eq!(
+        results.len(),
+        8 * count,
+        "incomplete or extra engine output"
+    );
+    let mut words = results.chunks_exact(8);
+    for (name, cases, reference) in ops {
+        assert!(!cases.is_empty());
+        let mut same = 0;
+        let mut maximum = 0;
+        for &(x, y) in cases {
+            let want = reference(x, y);
+            let expected = if want.is_nan() {
+                0x7ff8000000000000
+            } else {
+                want.to_bits()
+            };
+            let bits = u64::from_le_bytes(words.next().unwrap().try_into().unwrap());
+            let got = f64::from_bits(bits);
+            let error = bits.abs_diff(expected);
+            // One ulp must never excuse a sign, zero, infinity or NaN mismatch.
+            let exact =
+                name == "%" || !want.is_finite() || !got.is_finite() || want == 0.0 || got == 0.0;
+            assert!(error == 0 || (!exact && error == 1),
+                "{name}({x:?}, {y:?}): got {bits:#018x}, expected {expected:#018x}, error {error} ulp");
+            same += usize::from(error == 0);
+            maximum = maximum.max(error);
+        }
+        println!("{name} {same}/{} identical, max {maximum} ulp", cases.len());
+    }
+    println!("{count} results checked");
 }

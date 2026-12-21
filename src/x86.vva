@@ -1058,23 +1058,26 @@ impl Assembler {
         self.rex_for(true, xmm, reg, false);
         self.raw_bytes(&[0x0f, 0x2a, 0xc0 | ((xmm & 7) << 3) | (reg & 7)]);
     }
-    pub fn f32_remainder(&mut self, scratch: i64) {
+    pub fn float_remainder(&mut self, single: bool, scratch: i64) {
         if self.profile { self.kind(KIND_ARITHMETIC); }
         // SSE has no scalar remainder. The x87 stack holds the two exact
-        // binary32 values and is balanced before returning to SSE code.
-        self.store_width(BP, scratch, C, 4);
-        self.memory(&[0xd9], 0, BP, scratch, false); // FLD right
-        self.store_width(BP, scratch, A, 4);
-        self.memory(&[0xd9], 0, BP, scratch, false); // FLD left
+        // operands. FPREM truncates the quotient and sets C2 for a partial
+        // reduction. Pop both slots before returning to SSE code.
+        let width = if single { 4u8 } else { 8u8 };
+        let opcode = if single { 0xd9u8 } else { 0xddu8 };
+        self.store_width(BP, scratch, C, width);
+        self.memory(&[opcode], 0, BP, scratch, false); // FLD right
+        self.store_width(BP, scratch, A, width);
+        self.memory(&[opcode], 0, BP, scratch, false); // FLD left
         self.immediate(C, 0x0400);
         let reduce = self.label();
         self.bind(reduce);
         self.raw_bytes(&[0xd9, 0xf8, 0xdf, 0xe0]); // FPREM, FNSTSW AX
         self.rr(0x85, A, C, false);
         self.condition(5, reduce);
-        self.memory(&[0xd9], 3, BP, scratch, false); // FSTP result
+        self.memory(&[opcode], 3, BP, scratch, false); // FSTP result
         self.raw_bytes(&[0xdd, 0xd8]); // FSTP ST(0), discard right
-        self.load_width(A, BP, scratch, 4, false);
+        self.load_width(A, BP, scratch, width, false);
     }
     pub fn float_convert(&mut self, to_single: bool, xmm: u8) {
         self.float_op(!to_single, 0x5a, xmm, xmm);

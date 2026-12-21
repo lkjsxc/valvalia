@@ -141,7 +141,7 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
         | "to_be_bytes" | "to_le_bytes" | "to_ne_bytes" | "clamp" | "abs" | "signum" | "copysign") {
         return Some(("num", if primitive == "f32" { "SinglePrecision" } else { "DoublePrecision" }));
     }
-    if primitive == "f64" && matches!(name, "ln" | "exp" | "atan2") { return Some(("num", "DoublePrecision")); }
+    if primitive == "f64" && matches!(name, "ln" | "exp" | "atan2" | "sin" | "cos" | "asin" | "acos" | "log10") { return Some(("num", "DoublePrecision")); }
     None
 }
 

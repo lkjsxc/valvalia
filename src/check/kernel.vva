@@ -3321,12 +3321,13 @@ fn check_shape(
                         | BinaryOp::WrappingMul
                 ),
                 TypeKind::F32 | TypeKind::F64 => {
-                    (*op == BinaryOp::Rem && matches!(types[t].kind, TypeKind::F32)) || matches!(
+                    matches!(
                         *op,
                         BinaryOp::Add
                             | BinaryOp::Sub
                             | BinaryOp::Mul
                             | BinaryOp::Div
+                            | BinaryOp::Rem
                             | BinaryOp::Eq
                             | BinaryOp::Ne
                             | BinaryOp::Lt

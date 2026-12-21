@@ -81,10 +81,10 @@ impl Body<'_> {
         let single = self.program.types[self.ty(left)].kind == TypeKind::F32;
         self.read(left, A);
         self.read(right, C);
-        if single && op == BinaryOp::Rem {
-            self.a.f32_remainder(self.scratch[0]);
+        if op == BinaryOp::Rem {
+            self.a.float_remainder(single, self.scratch[0]);
             self.a.mov_to_xmm(0, A);
-            self.canonicalize_float(true);
+            self.canonicalize_float(single);
             self.write(dst, A);
             return Ok(());
         }
