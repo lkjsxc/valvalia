@@ -1788,8 +1788,11 @@ still cannot be stored in heap containers, including `Vec<Cow<'a, str>>`;
 these declarations do not certify such a consumer's whole program.
 
 `std::vec::IntoIter` reexports the existing owning iterator. `std::iter::Rev`
-and `DoubleEndedIterator::next_back` reverse owning and shared slice iteration;
-`enumerate().rev()` retains original indices and underlying element origins.
+and `DoubleEndedIterator::next_back` reverse owning and shared slice iteration
+and [bounded integer ranges](../tests/conformance/pass/core_range_iteration.vva).
+Both ends of a range share one remaining interval. An inclusive singleton yields
+once from either end, even at the integer minimum or maximum.
+`enumerate().rev()` on slices retains original indices and element origins.
 `ExactSizeIterator::len` reports remaining elements. Owning iteration uses
 front/back cursors over ordinary optional slots; partially consumed iterators
 drop the remaining payloads in forward order.
@@ -2054,7 +2057,14 @@ usable afterward, and affine arrays transfer their elements to the iterator.
 enumerate/skip/take/zip are source adapters; chain currently needs identical
 iterator types to prove Item equality. map/filter/filter_map/inspect store the
 iterator/callable. filter/inspect borrow fresh items; map/filter_map transfer them.
-Adapters follow next even after a previous None and do not silently fuse.
+[`take_while`](../tests/conformance/pass/iterator_take_while.vva) borrows each
+item for the predicate and yields the original item while it passes. The first
+failure consumes and drops that item and permanently stops polling the source.
+[`scan`](../tests/conformance/pass/iterator_scan.vva) owns its initial state and
+calls the function once per item with a mutable borrow of the state and the item
+by value. It returns the function's `Option` directly. A later `next` can resume
+after a callback returns `None`. Both adapters also allow the source to resume
+after it returns `None`.
 fold/for_each/count stop at first None and consume in order; fold owns its accumulator. collect returns Vec<I::Item>, preserving ownership and order; use HashMap::from_iter or HashSet::from_iter for the new ordinary FromIterator implementations. Range values call ordinary source constructors in std::range, with each written endpoint evaluated once. Range, RangeFrom and RangeInclusive implement source Iterator/IntoIterator for all twelve integer types; advancing uses the selected scalar arithmetic policy, and an inclusive maximum is returned once before exhaustion without incrementing past it. Range indexing keeps its existing borrowed-view rules, and directly bounded numeric for ranges keep their endpoint semantics. [Consumer cases](../tests/reference/iterator_consumers.vva).
 
 Primitive `sum` and `product` combine items left to right with ordinary `+` and

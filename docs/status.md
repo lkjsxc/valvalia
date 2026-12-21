@@ -75,6 +75,10 @@
 - [HTTP header rejection](../tests/beyond-census/21-universal-http-rejection/NOTE.md)
   reaches the status caller under stated frame and allocator premises.
 
+- [`take_while`](../tests/conformance/pass/iterator_take_while.vva) and
+  [`scan`](../tests/conformance/pass/iterator_scan.vva) compose with source iterators.
+  [Bounded integer ranges](../tests/conformance/pass/core_range_iteration.vva)
+  support `next_back` and `rev`.
 - Library slice 2 closes the Dot-probe gaps for Vec reshaping, drain/splice,
   comparator and slice sorts, String's str views, Unicode `trim`, `+`/`+=` on
   String, ParseIntError text, integer byte order and Euclidean division,

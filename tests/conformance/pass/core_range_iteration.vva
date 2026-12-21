@@ -11,6 +11,21 @@ pub fn probe() -> i64 {
     assert!(!inclusive.contains(&usize::MAX));
     let mut descending = 4usize..=2usize;
     assert!(descending.next().is_none());
+    let mut both = (0usize..=2usize).rev();
+    assert_eq!(both.next(), Some(2usize));
+    assert_eq!(both.next_back(), Some(0usize));
+    assert_eq!(both.next(), Some(1usize));
+    assert!(both.next_back().is_none());
+    assert!(both.next().is_none());
+    let mut bounded = -2i32..1i32;
+    assert_eq!(bounded.next_back(), Some(0i32));
+    assert_eq!(bounded.next(), Some(-2i32));
+    assert_eq!(bounded.next_back(), Some(-1i32));
+    assert!(bounded.next().is_none());
+    assert!(bounded.next_back().is_none());
+    assert_eq!((i8::MIN..=i8::MIN).rev().count(), 1usize);
+    assert_eq!((0u8..0u8).rev().count(), 0usize);
+    assert_eq!((3u8..=2u8).rev().count(), 0usize);
     let mut from = (14usize..).take(2usize);
     total + from.next().unwrap() as i64 + from.next().unwrap() as i64 + 1i64
 }

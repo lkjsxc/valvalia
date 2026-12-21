@@ -1,5 +1,5 @@
 //! Ordinary range values. Integer iteration uses checked arithmetic.
-use crate::iter::{IntoIterator, Iterator};
+use crate::iter::{DoubleEndedIterator, IntoIterator, Iterator};
 use crate::Option;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Bound<T> { Included(T), Excluded(T), Unbounded }
@@ -81,54 +81,67 @@ pub fn range_full() -> RangeFull { RangeFull }
 // private prerequisite; callers cannot provide a new stepping implementation.
 trait IntegerRangeStep: Copy + PartialOrd {
     fn __range_advance(self) -> Self;
+    fn __range_retreat(self) -> Self;
 }
 
 impl IntegerRangeStep for u8 {
     fn __range_advance(self) -> u8 { self + 1u8 }
+    fn __range_retreat(self) -> u8 { self - 1u8 }
 }
 
 impl IntegerRangeStep for u16 {
     fn __range_advance(self) -> u16 { self + 1u16 }
+    fn __range_retreat(self) -> u16 { self - 1u16 }
 }
 
 impl IntegerRangeStep for u32 {
     fn __range_advance(self) -> u32 { self + 1u32 }
+    fn __range_retreat(self) -> u32 { self - 1u32 }
 }
 
 impl IntegerRangeStep for u64 {
     fn __range_advance(self) -> u64 { self + 1u64 }
+    fn __range_retreat(self) -> u64 { self - 1u64 }
 }
 
 impl IntegerRangeStep for u128 {
     fn __range_advance(self) -> u128 { self + 1u128 }
+    fn __range_retreat(self) -> u128 { self - 1u128 }
 }
 
 impl IntegerRangeStep for usize {
     fn __range_advance(self) -> usize { self + 1usize }
+    fn __range_retreat(self) -> usize { self - 1usize }
 }
 
 impl IntegerRangeStep for i8 {
     fn __range_advance(self) -> i8 { self + 1i8 }
+    fn __range_retreat(self) -> i8 { self - 1i8 }
 }
 
 impl IntegerRangeStep for i16 {
     fn __range_advance(self) -> i16 { self + 1i16 }
+    fn __range_retreat(self) -> i16 { self - 1i16 }
 }
 
 impl IntegerRangeStep for i32 {
     fn __range_advance(self) -> i32 { self + 1i32 }
+    fn __range_retreat(self) -> i32 { self - 1i32 }
 }
 
 impl IntegerRangeStep for i64 {
     fn __range_advance(self) -> i64 { self + 1i64 }
+    fn __range_retreat(self) -> i64 { self - 1i64 }
 }
 
 impl IntegerRangeStep for i128 {
     fn __range_advance(self) -> i128 { self + 1i128 }
+    fn __range_retreat(self) -> i128 { self - 1i128 }
 }
 
 impl IntegerRangeStep for isize {
     fn __range_advance(self) -> isize { self + 1isize }
+    fn __range_retreat(self) -> isize { self - 1isize }
 }
 
 impl<T: IntegerRangeStep> Iterator for Range<T> {
@@ -138,6 +151,13 @@ impl<T: IntegerRangeStep> Iterator for Range<T> {
         let value = self.start;
         self.start = value.__range_advance();
         Option::Some(value)
+    }
+}
+impl<T: IntegerRangeStep> DoubleEndedIterator for Range<T> {
+    fn next_back(&mut self) -> Option<T> {
+        if self.start >= self.end { return Option::None; }
+        self.end = self.end.__range_retreat();
+        Option::Some(self.end)
     }
 }
 impl<T: IntegerRangeStep> IntoIterator for Range<T> {
@@ -150,6 +170,14 @@ impl<T: IntegerRangeStep> Iterator for RangeInclusive<T> {
         if self.exhausted || self.start > self.end { self.exhausted = true; return Option::None; }
         let value = self.start;
         if self.start == self.end { self.exhausted = true; } else { self.start = value.__range_advance(); }
+        Option::Some(value)
+    }
+}
+impl<T: IntegerRangeStep> DoubleEndedIterator for RangeInclusive<T> {
+    fn next_back(&mut self) -> Option<T> {
+        if self.exhausted || self.start > self.end { self.exhausted = true; return Option::None; }
+        let value = self.end;
+        if self.start == self.end { self.exhausted = true; } else { self.end = value.__range_retreat(); }
         Option::Some(value)
     }
 }
