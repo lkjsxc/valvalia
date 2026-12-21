@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+#[authority()]
+fn main() {
+    let mut a = [1.0f32; 10];
+    std::simd::f32_add(&mut a[1..], &a[..9]);
+}

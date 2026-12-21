@@ -15,6 +15,13 @@ fn widen(h: u16) -> f32 {
     f32::from_bits(sign | (biased << 23) | (mantissa << 13))
 }
 
+// Rust arithmetic may preserve a NaN payload. Normalize only arithmetic
+// results, so input bitcasts and untouched suffixes keep their exact bits.
+fn arithmetic_bits(x: f32) -> u64 {
+    let bits = x.to_bits();
+    if bits & 0x7fff_ffff > 0x7f80_0000 { 0x7fc0_0000 } else { bits as u64 }
+}
+
 fn narrow(x: f32) -> u16 {
     let bits = x.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
@@ -127,15 +134,15 @@ impl<H: Host> Interpreter<'_, H> {
             }
             let value = match name {
                 IntrinsicOp::F32ToF16 => narrow(x) as u64,
-                IntrinsicOp::F32Add => (x + y).to_bits() as u64,
-                IntrinsicOp::F32Mul | IntrinsicOp::F32Scale => (x * y).to_bits() as u64,
-                IntrinsicOp::F32Axpy => (x + scale * y).to_bits() as u64,
-                IntrinsicOp::F32Fma => fused(y, f32::from_bits(self.lane(&views[2], i)?), x).to_bits() as u64,
+                IntrinsicOp::F32Add => arithmetic_bits(x + y),
+                IntrinsicOp::F32Mul | IntrinsicOp::F32Scale => arithmetic_bits(x * y),
+                IntrinsicOp::F32Axpy => arithmetic_bits(x + scale * y),
+                IntrinsicOp::F32Fma => arithmetic_bits(fused(y, f32::from_bits(self.lane(&views[2], i)?), x)),
                 _ => return Err(self.invalid("unknown dense operation")),
             };
             let cell = self.sequence(&views[if encode { 1 } else { 0 }])?[i];
             self.cells[cell.index].value = Some(Value::Bits(value));
         }
-        if dot { Ok(Value::Bits(lanes[0].to_bits() as u64)) } else { Ok(Value::Unit) }
+        if dot { Ok(Value::Bits(arithmetic_bits(lanes[0]))) } else { Ok(Value::Unit) }
     }
 }

@@ -171,25 +171,33 @@ binary64 duration operation to retain finer nanosecond precision.
 
 ### Dense slice operations
 
-[`std::simd`](../library/simd.vva) operates on the common prefix of its
-slices. An empty prefix produces positive zero for a dot product and no
-writes. A longer destination keeps its suffix. Normal slice loans apply.
+[`std::simd`](../library/simd.vva) processes exactly as many elements as
+the shortest slice, including the destination. An empty prefix produces
+positive zero for a dot product and no writes. A longer destination keeps
+its suffix bit for bit. Shared inputs may overlap each other. A destination
+requires an exclusive loan of the whole supplied slice. It must be disjoint
+from every input, even outside the processed prefix. The checker must prove
+this separation under the ordinary [loan rules](ir.md#ownership-loans-and-control).
 
 | Function | Operation at index i |
 | --- | --- |
 | `f32_add(dst, x)`, `f32_mul(dst, x)` | Add or multiply x into dst. |
 | `f32_scale(dst, scale)` | Multiply dst by the scalar. |
-| `f32_axpy(dst, x, scale)` | Add the rounded product of x and scale to dst. |
-| `f32_fma(dst, a, b)` | Round the exact product of a and b plus dst once. |
+| `f32_axpy(dst, x, scale)` | Round x times scale to binary32, then add to dst and round again. |
+| `f32_fma(dst, a, b)` | Round the exact value of a times b plus dst once to binary32. |
 | `f32_to_f16(src, dst)` | Store IEEE binary16 bits in u16, rounding to nearest with ties to even. |
 | `f32_dot(a, b)`, `f32_dot_f16(a, b)` | Sum rounded products. The latter widens binary16 bits in a before multiplying. |
 
-Dot products accumulate complete groups of eight in eight binary32 lanes
-starting at positive zero. Sum adjacent pairs, then adjacent pair sums,
-then the two halves. Add remaining products in order. Each multiply and
-add rounds separately. NaN results have bits `0x7fc00000` or `0x7e00`
-for binary16. The [same cases](../tests/conformance/f32/simd.vva) apply
-to the interpreter and both native paths.
+Both dot products use eight binary32 lanes initialized to positive zero.
+For each complete group of eight, add product `i` to lane `i % 8`
+in input order. Sum adjacent lanes in pairs, then adjacent pair sums,
+then the two halves. Add remaining products to this scalar in input order.
+Every dot multiply and add rounds separately to binary32.
+
+All operations round to nearest with ties to even. Every binary32 NaN
+result has bits `0x7fc00000` and every binary16 NaN result has bits
+`0x7e00`. The [same cases](../tests/conformance/f32/simd.vva) apply to
+the interpreter and both native paths.
 
 Eight lanes fit one AVX2 register. Each block depends on the previous
 packed add. Splitting the work among more accumulators can hide add latency
