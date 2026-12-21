@@ -16,6 +16,14 @@ import threading
 import time
 
 
+NOTE_FIELDS = {
+    "Operations": ("authority", "ceilings", "call-sites"),
+    "Promises": ("requires", "ensures", "signatures"),
+    "Definitions": ("modified", "added", "removed", "layouts", "types", "destructors"),
+    "Checked reachability": ("candidate", "affected", "unaffected", "unknown"),
+}
+
+
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
@@ -35,6 +43,30 @@ def measure(command):
             raise RuntimeError(f"{command} exited {result.returncode}: {error[:1000]}")
         return seconds, code[0], error.splitlines()[0]
     return seconds, None, result.stdout
+
+
+def note_counts(lines, candidate):
+    # The number of operation-site rows before reachability is variable.
+    # Only read named summaries, never counts embedded in quoted arguments.
+    if not lines or not lines[-1].startswith("certificate v1 level=checked-ir "):
+        raise ValueError(f"incomplete note at {candidate}")
+    counts = {}
+    for heading, fields in NOTE_FIELDS.items():
+        rows = [line for line in lines if line.startswith(heading + "  ")]
+        if len(rows) != 1:
+            raise ValueError(f"missing or repeated {heading} at {candidate}")
+        values = {}
+        for pair in rows[0][len(heading):].split():
+            key, _, value = pair.partition("=")
+            if not key or not value.isdecimal() or key in values or key in counts:
+                raise ValueError(f"bad {heading} count at {candidate}: {pair}")
+            values[key] = int(value)
+        if not all(field in values for field in fields):
+            raise ValueError(f"incomplete {heading} at {candidate}")
+        counts.update(values)
+    if counts["candidate"] != sum(counts[k] for k in ("affected", "unaffected", "unknown")):
+        raise ValueError(f"bad partition at {candidate}")
+    return counts
 
 
 def replay(args, work):
@@ -88,12 +120,7 @@ def replay(args, work):
                 row.update(refusal=code, side="certificate", diagnostic=text)
             else:
                 lines = text.decode().splitlines()
-                if len(lines) < 5 or not lines[-1].startswith("certificate v1 level=checked-ir "):
-                    raise ValueError(f"incomplete note at {candidate}")
-                counts = {k: int(v) for k, v in re.findall(r"([a-z-]+)=(\d+)", "\n".join(lines[:4]))}
-                if counts["candidate"] != sum(counts[k] for k in ("affected", "unaffected", "unknown")):
-                    raise ValueError(f"bad partition at {candidate}")
-                row.update(counts, lines=len(lines), bytes=len(text))
+                row.update(note_counts(lines, candidate), lines=len(lines), bytes=len(text))
         row["seconds"] = time.monotonic() - start
         emit(**row)
         return row
@@ -110,9 +137,8 @@ def replay(args, work):
         rows = [first, *pool.map(review, selected[1:])]
     notes = [row for row in rows if "refusal" not in row]
     summary = {}
-    for key in ("lines", "bytes", "seconds", "certificate_seconds", "authority", "ceilings",
-                "requires", "ensures", "signatures", "modified", "added", "removed", "layouts",
-                "types", "destructors", "candidate", "affected", "unaffected", "unknown"):
+    columns = [field for fields in NOTE_FIELDS.values() for field in fields]
+    for key in ("lines", "bytes", "seconds", "certificate_seconds", *columns):
         values = [row[key] for row in notes]
         if values:
             summary[key] = dict(median=median(values), maximum=max(values), total=sum(values))

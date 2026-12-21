@@ -113,8 +113,8 @@ check_note
 jq -e '.counts.modified==0 and .counts.by_kind.destructor==0 and
     (.impact.affected.instances|sort)==["ir:main","ir:switch"] and
     (.impact.unaffected.instances|index("ir:keep")!=null)' "$work/note.json" >/dev/null
-# A new open of a different path keeps the same authority kind, so only the
-# itemized call site shows it. The note must name the immutable path argument.
+# Opening another path keeps the authority kind. Name its immutable path
+# argument and count the second read even though both receivers display as _.
 cat >"$work/old.vva" <<'SOURCE'
 fn load(docs: &mut ReadDirectory) -> usize {
     match docs.open("a.txt") { Ok(mut f) => match f.read_to_end() { Ok(b) => b.len(), Err(_) => 0usize }, Err(_) => 0usize }
@@ -125,9 +125,26 @@ sed 's/Err(_) => 0usize }$/Err(_) => match docs.open("b.txt") { Ok(mut g) => mat
     "$work/old.vva" > "$work/new.vva"
 check_note
 jq -e '.operation_sites==[{"identity":"ir:load","origin":"local","removed":[],
-    "added":["std::read_io::__valvalia_read_open(_, \"b.txt\")"]}] and
+    "added":["std::read_io::__valvalia_read_file_read_to_end(_)","std::read_io::__valvalia_read_open(_, \"b.txt\")"]}] and
     all(.changes[]; .kind!="authority")' "$work/note.json" >/dev/null
-note --format note | grep -q '^operations "load" added=\["std::read_io::__valvalia_read_open(_, \\"b.txt\\")"\]$'
+note --format note | grep -Fxq 'operations "load" added=["std::read_io::__valvalia_read_file_read_to_end(_)","std::read_io::__valvalia_read_open(_, \"b.txt\")"]'
+
+# Repeated sites still count when the set of operations and paths is unchanged.
+cat >"$work/old.vva" <<'SOURCE'
+pub fn main(mut docs: ReadDirectory) {
+    let _a = docs.open("a.txt");
+    let _b = docs.open("b.txt");
+    let _c = docs.open("b.txt");
+}
+SOURCE
+sed '/let _c/c\    let _c = docs.open("a.txt");\n    let _d = docs.open("a.txt");' \
+    "$work/old.vva" > "$work/new.vva"
+check_note
+jq -e '"std::read_io::__valvalia_read_open(_, \"a.txt\")" as $a |
+    "std::read_io::__valvalia_read_open(_, \"b.txt\")" as $b |
+    .operation_sites==[{"identity":"ir:main","origin":"local","removed":[$b],"added":[$a,$a]}]
+    and .counts.by_kind.authority==0' "$work/note.json" >/dev/null
+note --format note | grep -qx 'Operations  authority=0 ceilings=0 call-sites=3'
 
 # A trailing field changes the layout of R. make is edited; get and probe are
 # not, and their instance rows must say they changed only through the layout.
@@ -158,4 +175,4 @@ note --format note > "$work/tests.note"
 grep -q '^added "slash_is_accepted" level=checked-ir origin=test$' "$work/tests.note"
 ! grep -q '^"plain" ' "$work/tests.note"
 grep -q '^Rows  .* folded-test=[1-9]' "$work/tests.note"
-echo 'ok change note expected=10 completed=10 results=10 complete'
+echo 'ok change note expected=11 completed=11 results=11 complete'

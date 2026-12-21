@@ -1,4 +1,9 @@
-# Workdays across a planner join
+# Finite change rules
+
+The [history repair](history/README.md) checks entry effects, writer replies,
+verifier tips and recovery across two real source trees. It runs in the gate.
+
+## Workdays across a planner join
 
 The [test library](rules.vva) asks whether each edit still adds the promised
 workdays after the other edit. The [client](planner/main.vva) schedules one
@@ -20,7 +25,7 @@ and its dependencies and wraps only the call to `effort_days` before
 changes training, and J applies training to A. The helpers take i64 for
 the binding guard. The client checks the conversions to and from usize.
 
-## Four comparisons
+### Four comparisons
 
 1. Native history runs `put`, `submit`, `join_guarded_v1` and `verify`.
    Its interpreter gate runs the candidate tests. Both engines also run the
@@ -44,7 +49,7 @@ ordered domain. The pilot omits (32, 1) in a fresh run of each corner in
 turn for the valid `d + 2` case. The hold belongs to the comparison.
 History runs separately as a baseline and can write the disposable join.
 
-## Results
+### Results
 
 Both `d + 2` and `2 + d` passed on both engines with both review settings.
 The guard, examples and change note passed even on the two faulty bodies.

@@ -410,7 +410,10 @@ pub(crate) mod verified {
         site.push(')');
         site
     }
-    fn operation_sites(checked: &crate::check::CheckedProgram, ids: &[String], display: &[String]) -> BTreeMap<String, BTreeSet<String>> {
+    // Two instructions can have the same callee and displayed arguments. Keep
+    // their multiplicity without treating a move as a removal and an addition.
+    type SiteCounts = BTreeMap<String, usize>;
+    fn operation_sites(checked: &crate::check::CheckedProgram, ids: &[String], display: &[String]) -> BTreeMap<String, SiteCounts> {
         let program = checked.program();
         let summaries = crate::check::authority_summaries(checked);
         let mut out = BTreeMap::new();
@@ -428,35 +431,36 @@ pub(crate) mod verified {
                     }
                 }
             }
-            let mut sites: BTreeSet<String> = BTreeSet::new();
+            let mut sites = BTreeMap::new();
             for instruction in &function.body {
-                match &instruction.op {
-                    ir::Op::Call { function: callee, args, .. } => {
-                        let mut authority = false;
-                        for operation in &summaries[*callee] {
-                            if ir::authority_operation(operation.as_str()) { authority = true; }
-                        }
-                        if authority {
-                            sites.insert(operation_site(&texts, &display[*callee], args));
-                        }
-                    }
-                    ir::Op::Intrinsic { name, args, .. } => {
-                        if ir::authority_operation(name.as_str()) {
-                            sites.insert(operation_site(&texts, name.as_str(), args));
-                        }
-                    }
-                    _ => {}
-                }
+                let site = match &instruction.op {
+                    ir::Op::Call { function: callee, args, .. }
+                        if summaries[*callee].iter().any(|op| ir::authority_operation(op.as_str())) =>
+                            operation_site(&texts, &display[*callee], args),
+                    ir::Op::Intrinsic { name, args, .. } if ir::authority_operation(name.as_str()) =>
+                        operation_site(&texts, name.as_str(), args),
+                    _ => continue,
+                };
+                let count = sites.get(&site).copied().unwrap_or(0usize);
+                sites.insert(site, count + 1usize);
             }
             out.insert(ids[index].clone(), sites);
         }
         out
     }
+    fn excess_sites(left: &SiteCounts, right: &SiteCounts) -> Vec<String> {
+        let mut excess = Vec::new();
+        for (site, count) in left {
+            let matched = right.get(site).copied().unwrap_or(0usize);
+            for _ in matched..*count { excess.push(site.clone()); }
+        }
+        excess
+    }
     fn note_detail(old: &crate::check::CheckedProgram, old_ids: &[String], old_display: &[String], old_types: &[String],
         new: &crate::check::CheckedProgram, new_ids: &[String], new_display: &[String], new_types: &[String], facts: &[Fact]) -> NoteDetail {
         let before = operation_sites(old, old_ids, old_display);
         let after = operation_sites(new, new_ids, new_display);
-        let empty: BTreeSet<String> = BTreeSet::new();
+        let empty = BTreeMap::new();
         let mut names: BTreeSet<String> = BTreeSet::new();
         for (name, _) in &before { names.insert(name.clone()); }
         for (name, _) in &after { names.insert(name.clone()); }
@@ -465,11 +469,7 @@ pub(crate) mod verified {
             let old_sites = before.get(&name).unwrap_or(&empty);
             let new_sites = after.get(&name).unwrap_or(&empty);
             if old_sites == new_sites { continue; }
-            let mut removed = Vec::new();
-            let mut added = Vec::new();
-            for site in old_sites { if !new_sites.contains(site) { removed.push(site.clone()); } }
-            for site in new_sites { if !old_sites.contains(site) { added.push(site.clone()); } }
-            sites.insert(name, (removed, added));
+            sites.insert(name, (excess_sites(old_sites, new_sites), excess_sites(new_sites, old_sites)));
         }
         // A modified instance whose body is identical when types are named
         // rather than laid out changed only through the layout of a type.
@@ -1103,8 +1103,10 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
         if let Some(partition) = &impact {
             let detail = report.detail.as_ref().unwrap();
             let shown = local_affected.len().min(limit - selected.len());
+            let mut call_sites = 0usize;
+            for (_, (removed, added)) in &detail.sites { call_sites += removed.len() + added.len(); }
             out.push_str(&format!("Operations  authority={} ceilings={} call-sites={}\nPromises  requires={} ensures={} signatures={}\nDefinitions  modified={} added={} removed={} layouts={} types={} destructors={}\n",
-                counts[1], counts[2], detail.sites.len(), counts[3], counts[4], counts[5], report.modified, report.added,
+                counts[1], counts[2], call_sites, counts[3], counts[4], counts[5], report.modified, report.added,
                 report.removed, counts[7], counts[8], counts[9]));
             out.push_str(&format!("Rows  direct={} layout-ripple={} folded-test={folded_test} folded-std={folded_std} folded-types={folded_types} (note-json lists every fact)\n",
                 rows - groups[ripple_group].len(), groups[ripple_group].len()));

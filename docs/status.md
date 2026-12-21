@@ -61,6 +61,9 @@
   [Warm replay](../bench/compiler-warm-check.md) rebuilt one definition for each called and unused Counter method edit and reused 8,141/8,142 compiler definitions.
 - `contracts-unchanged` accepts moved guards and atomically refuses graph edits or deletion.
   [Checked editing](structure.md#inspecting-function-specifications)
+- [Change notes](structure.md#change-notes) count repeated operation sites.
+  [History rules](../tests/change-rules/history/README.md) check the repair
+  and reject an extra clock grant and a stale verifier tip on both engines.
 - Checked cells preserve 112 objects and 7,352 item identities.
   [Pinned census](real-programs.md#checked-cells-in-the-pinned-census)
 - [Sealed invariants](ir.md#mutable-sealed-invariants) check owner boundaries and discharge Reader checks.

@@ -1,0 +1,55 @@
+//! Finite history change rules. Pin the two writer replies independently of
+//! the verifier. Only the repair can change entry effects and recovery.
+mod rules;
+use rules::{Comparison, Transition};
+use std::json;
+
+const BIRTH: &str = "d37510beac084b2fefae1efdd5edd34f49d22682dea0601b48685b9a3169e3be";
+const SUFFIX: &str = "af4045d490e22f808cc946c0333954d777a3037a33af676848f9c46b0f904918";
+
+fn row(name: &str, before: &str, after: &str) -> Transition {
+    Transition { name: name.to_string(), before: before.to_string(), after: after.to_string() }
+}
+
+fn same(name: &str, value: &str) -> Transition {
+    row(name, value, value)
+}
+
+fn check(input: &json::Value) -> Option<String> {
+    let repair = input.get("repair")?.as_bool()?;
+    let birth = format!("verified 1 {BIRTH}\n");
+    let suffix = format!("verified 2 {SUFFIX}\n");
+    let expected = [
+        same("main authority", ""),
+        row("revision authority", "", if repair { "ir:put directory_rename,file_truncate" } else { "" }),
+        same("write birth", &format!("written 1 {BIRTH}\n")),
+        same("write suffix", &format!("written 2 {SUFFIX}\n")),
+        row("birth", if repair { "verified 1\n" } else { birth.as_str() }, &birth),
+        row("suffix", if repair { "verified 2\n" } else { suffix.as_str() }, &suffix),
+        same("legacy", "verified 2\n"),
+        same("retry", &format!("recorded 2 {SUFFIX}\n")),
+        row("recovery", if repair { "same inode" } else { "new inode" }, "new inode"),
+    ];
+    let mut observed = Vec::new();
+    for entry in input.get("rows")?.as_array()? {
+        let fields = entry.as_array()?;
+        if fields.len() != 3usize { return None; }
+        observed.push(row(fields[0usize].as_str()?, fields[1usize].as_str()?, fields[2usize].as_str()?));
+    }
+    match rules::compare(&expected, &observed) {
+        Comparison::Accepted => Some("accept\n".to_string()),
+        Comparison::Held => None,
+        Comparison::Refused(i) => Some(format!("refuse {}\n", expected[i].name)),
+    }
+}
+
+pub fn main(mut input: Stdin, mut output: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    if let Ok(value) = json::parse(&bytes) {
+        if let Some(result) = check(&value) {
+            output.write(result.as_bytes());
+            return;
+        }
+    }
+    output.write(b"hold\n");
+}

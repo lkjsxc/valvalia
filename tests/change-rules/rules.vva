@@ -1,5 +1,33 @@
-//! Finite change rules for two independent increments on an unsigned result.
-//! Each stream is in domain order. None records a trap, never a missing input.
+//! Finite change rules for named observations and two independent increments.
+pub struct Transition {
+    pub name: String,
+    pub before: String,
+    pub after: String,
+}
+
+pub enum Comparison { Held, Accepted, Refused(usize) }
+
+// Check the ordered domain before considering values. A matching prefix,
+// ambiguous expectation or duplicated observation cannot authorize a change.
+pub fn compare(expected: &[Transition], observed: &[Transition]) -> Comparison {
+    if expected.is_empty() || expected.len() != observed.len() { return Comparison::Held; }
+    for i in 0usize..expected.len() {
+        if expected[i].name.is_empty() || expected[i].name != observed[i].name {
+            return Comparison::Held;
+        }
+        for j in 0usize..i {
+            if expected[i].name == expected[j].name { return Comparison::Held; }
+        }
+    }
+    for i in 0usize..expected.len() {
+        if expected[i].before != observed[i].before || expected[i].after != observed[i].after {
+            return Comparison::Refused(i);
+        }
+    }
+    Comparison::Accepted
+}
+
+// Each stream is in domain order. None records a trap, never a missing input.
 pub struct Sample {
     pub input: usize,
     pub value: Option<usize>,

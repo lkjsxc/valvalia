@@ -1,0 +1,90 @@
+# Checked history repair
+
+Run the `history-change-rules` gate locally from the repository root with a
+built compiler, Git, tar, jq and the ordinary Linux gate tools.
+
+```sh
+bash tests/change-rules/history.sh target/valvalia
+```
+
+To keep both full text and JSON notes after a successful run, append a new
+output directory such as `target/history-notes` to this command. The runner
+uses relative source names so private paths stay out of the exact IR digests.
+
+## Inputs
+
+The [runner](../history.sh) unpacks two Git trees into a private repository
+under `target`. A shallow checkout needs no network or commit history. The
+trees contain the entire `examples/history` directories, including the
+changes to `main`, `history_store`, `history_write`, `objects`, `revision`
+and the birth protocol document. To reproduce the source pack in a clone
+containing both commits, run
+
+```sh
+git rev-parse \
+  25c5649970074cbd66b5adbb2b6d6e0566572120:examples/history \
+  2e33378c7217f564f4101a3405e1f53e0aafd510:examples/history |
+  git pack-objects --stdout --revs --threads=1 --no-reuse-delta --no-reuse-object \
+  > tests/change-rules/history/trees.pack
+```
+
+The two tree IDs in the runner bind the content independently of compression.
+The commits share the same library and [birth inputs](../../../tools/fixtures/history-birth).
+The gate uses the tested compiler's embedded library and those fixture files.
+It exports checked IR separately for `main.vva` and `revision.vva`. Shared
+functions appear in both roots, so their populations do not add.
+
+## Checked evidence
+
+[The note checks](note.jq) require complete facts and a disjoint, exhaustive
+[reachability partition](../../../docs/structure.md#change-notes). A note
+limited to one row must fail before any rule consumes it.
+
+| Root | Parent → candidate | Local equal | Modified / added / removed | Affected | Unaffected | Unknown |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| main | 161 → 162 | 153 | 6 / 3 / 2 | 11 | 151 | 0 |
+| revision | 788 → 793 | 771 | 15 / 7 / 2 | 29 | 764 | 0 |
+
+Two locally equal bodies in `main` and seven in `revision` still reach
+changes, including `verify_birth_v1` through `verify_records`. The latter
+root leaves `inspect_birth_v1` unaffected under the checked traversal.
+
+| Root | Authority rows shown | Sites added / removed | Signatures | Layouts / types |
+| --- | ---: | ---: | ---: | ---: |
+| main | 4 | 18 / 6 | 10 | 9 / 9 |
+| revision | 12 | 57 / 21 | 16 | 13 / 13 |
+
+The repair adds no declared ceiling, requires or ensures clauses. The JSON
+includes presence changes for five and nine added or removed definitions
+respectively. `Store::open` loses one truncate and gains one sync. The two
+truncates in `publish_head` have the same displayed arguments. Counts retain
+both occurrences and say nothing about execution order or durability.
+
+## Ordinary rules
+
+The [client](../history.vva) uses the [test library](../rules.vva) to check
+nine named transitions on each engine. The generic `--policy` refuses new
+host operations, including the intended repair. The repair rule allows only
+`ir:put` to gain `directory_rename` and `file_truncate` at the entry boundary,
+with no grant changes. The controls compare against the repaired program.
+
+Each engine stages two revisions, publishes a birth and appends a plain
+suffix. Both writer tips are pinned independently of the verifier. The
+birth verifier must extend `verified N` with the corresponding writer tip.
+The older `verify` keeps its reply. Rolling the head back one record and
+retrying must return `recorded` and recover identical bytes. The repair
+installs a fresh log inode. An extra hard link keeps the original observable.
+
+The three controls share the repaired writer observations and run their own
+read-only verifiers on those snapshots.
+
+- Renaming the local `last` passes `--refactor` and the rule.
+- Reading the clock leaves both replies identical. The certificate reports
+  `clock_read` and grant `4:Clock`. The rule refuses `revision authority`.
+- Returning record one's tip at height two passes `--policy`. Compared with
+  the old program, even the affected set and all non-body facts match the
+  repair. The rule refuses `suffix` against either parent.
+
+Missing or duplicated observations hold the comparison. A wrong preimage
+refuses recovery. These finite cases leave other inputs, interleavings,
+failed syncs and persistence after power loss open.

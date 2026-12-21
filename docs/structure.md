@@ -931,9 +931,11 @@ The header counts only rows the human form shows. An `operations` row
 lists added and removed authority call sites per changed instance: each
 call to an authority intrinsic, or to a function whose summary holds one,
 names the callee and quotes immutable text arguments (`_` for any other
-argument). A new open of a different path therefore shows even when the
-authority row is unchanged. Sites are a review aid: a path built at run
-time shows as `_`, and the authority row stays the bound.
+argument). Compare the number of occurrences of each description within
+each instance. Moving a call keeps its count. Adding a second identical
+open adds one site even if the authority row stays the same. The header's
+`call-sites` totals additions plus removals. These are static instructions.
+A path built at run time shows as `_`, and the authority row stays the bound.
 
 The `Rows` line counts direct and layout-ripple rows and the rows folded
 out of the human form: changed test functions, `std::` instances and
@@ -977,6 +979,9 @@ affected names. JSON adds `impact` with `affected`, `unknown` and
 limit, count and omitted count. Check all omissions before using the full
 partition. Unit selectors and `--refactor` require the ordinary formats.
 Run [the controls](../tools/change-note-test.sh) with the built compiler.
+The [history regression](../tests/change-rules/history/README.md) checks
+both roots of a multi-module repair and uses ordinary tests to distinguish
+a verifier returning the wrong tip from one asking for extra authority.
 [Historical replay](../bench/change-note-replay.py) measures one pair
 before choosing all pairs or an even sample above six estimated serial hours.
 
