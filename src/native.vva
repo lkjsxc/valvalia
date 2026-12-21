@@ -46,6 +46,7 @@ pub(crate) mod uefi;
 pub mod profiling;
 mod registers;
 mod scalar;
+mod simd;
 mod spec_contracts;
 mod wide;
 

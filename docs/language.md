@@ -169,6 +169,28 @@ nanosecond with ties to even. Scaling widens the f32 factor and uses the
 binary64 duration operation to retain finer nanosecond precision.
 [Source matrix](../tests/conformance/f32).
 
+### Dense slice operations
+
+[`std::simd`](../library/simd.vva) operates on the common prefix of its
+slices. An empty prefix produces positive zero for a dot product and no
+writes. A longer destination keeps its suffix. Normal slice loans apply.
+
+| Function | Operation at index i |
+| --- | --- |
+| `f32_add(dst, x)`, `f32_mul(dst, x)` | Add or multiply x into dst. |
+| `f32_scale(dst, scale)` | Multiply dst by the scalar. |
+| `f32_axpy(dst, x, scale)` | Add the rounded product of x and scale to dst. |
+| `f32_fma(dst, a, b)` | Round the exact product of a and b plus dst once. |
+| `f32_to_f16(src, dst)` | Store IEEE binary16 bits in u16, rounding to nearest with ties to even. |
+| `f32_dot(a, b)`, `f32_dot_f16(a, b)` | Sum rounded products. The latter widens binary16 bits in a before multiplying. |
+
+Dot products accumulate complete groups of eight in eight binary32 lanes
+starting at positive zero. Sum adjacent pairs, then adjacent pair sums,
+then the two halves. Add remaining products in order. Each multiply and
+add rounds separately. NaN results have bits `0x7fc00000` or `0x7e00`
+for binary16. The [same cases](../tests/conformance/f32/simd.vva) apply
+to the interpreter and both native paths.
+
 ### Scalar conversion and operator traits
 
 `std::convert::{From<T>, Into<T>}` are ordinary source traits. Identity `From<T>`

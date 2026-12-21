@@ -1,0 +1,42 @@
+//! Dense operations on the common prefix of all slices. Elements beyond
+//! that prefix are unchanged. The checker validates each sealed operation.
+
+/// Sum products in eight lanes, reduce adjacent pairs, then add the tail.
+pub fn f32_dot(a: &[f32], b: &[f32]) -> f32 {
+    panic!("unsealed simd primitive")
+}
+
+/// Add scale times x to dst, rounding the product before addition.
+pub fn f32_axpy(dst: &mut [f32], x: &[f32], scale: f32) {
+    panic!("unsealed simd primitive")
+}
+
+/// Multiply each element by scale.
+pub fn f32_scale(dst: &mut [f32], scale: f32) {
+    panic!("unsealed simd primitive")
+}
+
+/// Add src into dst.
+pub fn f32_add(dst: &mut [f32], src: &[f32]) {
+    panic!("unsealed simd primitive")
+}
+
+/// Multiply dst by src.
+pub fn f32_mul(dst: &mut [f32], src: &[f32]) {
+    panic!("unsealed simd primitive")
+}
+
+/// Add a times b to dst with one rounding per element.
+pub fn f32_fma(dst: &mut [f32], a: &[f32], b: &[f32]) {
+    panic!("unsealed simd primitive")
+}
+
+/// Like f32_dot, widening IEEE binary16 bit patterns exactly.
+pub fn f32_dot_f16(a: &[u16], x: &[f32]) -> f32 {
+    panic!("unsealed simd primitive")
+}
+
+/// Convert to IEEE binary16 bits, rounding to nearest with ties to even.
+pub fn f32_to_f16(src: &[f32], dst: &mut [u16]) {
+    panic!("unsealed simd primitive")
+}

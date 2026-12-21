@@ -1040,6 +1040,32 @@ impl Assembler {
         self.rex_for(true, xmm, reg, false);
         self.raw_bytes(&[0x0f, 0x7e, 0xc0 | ((xmm & 7) << 3) | (reg & 7)]);
     }
+    // Fixed operands keep the VEX memory forms confined to [r8..r10].
+    // The selector owns the feature guard, loop bounds and register roles.
+    pub fn cpuid(&mut self) { self.raw_bytes(&[0x0f, 0xa2]); }
+    pub fn xgetbv(&mut self) { self.raw_bytes(&[0x0f, 0x01, 0xd0]); }
+    pub fn vxorps_zero(&mut self) { self.raw_bytes(&[0xc5, 0xfc, 0x57, 0xc0]); }
+    pub fn vmovups_load1(&mut self) { self.raw_bytes(&[0xc4, 0xc1, 0x7c, 0x10, 0x08]); }
+    pub fn vmovups_load2(&mut self) { self.raw_bytes(&[0xc4, 0xc1, 0x7c, 0x10, 0x11]); }
+    pub fn vmovups_store1(&mut self) { self.raw_bytes(&[0xc4, 0xc1, 0x7c, 0x11, 0x08]); }
+    pub fn vbroadcastss3(&mut self) { self.raw_bytes(&[0xc4, 0xe2, 0x7d, 0x18, 0xdb]); }
+    pub fn vbroadcastss4(&mut self) { self.raw_bytes(&[0xc4, 0xe2, 0x7d, 0x18, 0xe4]); }
+    pub fn vcvtph2ps_load1(&mut self) { self.raw_bytes(&[0xc4, 0xc2, 0x7d, 0x13, 0x08]); }
+    pub fn vcvtps2ph_store1(&mut self) { self.raw_bytes(&[0xc4, 0xc3, 0x7d, 0x1d, 0x09, 0]); }
+    pub fn vaddps12(&mut self) { self.raw_bytes(&[0xc5, 0xf4, 0x58, 0xca]); }
+    pub fn vmulps12(&mut self) { self.raw_bytes(&[0xc5, 0xf4, 0x59, 0xca]); }
+    pub fn vmulps23(&mut self) { self.raw_bytes(&[0xc5, 0xec, 0x59, 0xd3]); }
+    pub fn vmulps13(&mut self) { self.raw_bytes(&[0xc5, 0xf4, 0x59, 0xcb]); }
+    pub fn vfmadd231ps12(&mut self) { self.raw_bytes(&[0xc4, 0xc2, 0x6d, 0xb8, 0x0a]); }
+    pub fn vaddps01(&mut self) { self.raw_bytes(&[0xc5, 0xfc, 0x58, 0xc1]); }
+    pub fn vhaddps0(&mut self) { self.raw_bytes(&[0xc5, 0xff, 0x7c, 0xc0]); }
+    pub fn vextract_high1(&mut self) { self.raw_bytes(&[0xc4, 0xe3, 0x7d, 0x19, 0xc1, 1]); }
+    pub fn vaddss01(&mut self) { self.raw_bytes(&[0xc5, 0xfa, 0x58, 0xc1]); }
+    pub fn vcanonicalize1(&mut self) {
+        self.raw_bytes(&[0xc5, 0xf4, 0xc2, 0xe9, 3]); // vcmpunordps ymm5, ymm1, ymm1
+        self.raw_bytes(&[0xc4, 0xe3, 0x75, 0x4a, 0xcc, 0x50]); // vblendvps ymm1, ymm1, ymm4, ymm5
+    }
+    pub fn vzeroupper(&mut self) { self.raw_bytes(&[0xc5, 0xf8, 0x77]); }
     pub fn float_op(&mut self, single: bool, opcode: u8, dst: u8, src: u8) {
         if self.profile { self.kind(KIND_ARITHMETIC); }
         self.bytes.push(if single { 0xf3 } else { 0xf2 });

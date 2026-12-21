@@ -230,3 +230,36 @@ with gcc 13.3 `-O2`, `-O3` and `-O3 -march=native`
 gcc's `-fopt-info-vec` reports the llama2.c matmul loop (run.c:224) vectorized
 at `-O3` and `-O3 -march=native` but not at `-O2`, and all three builds produce
 the same text. valvalia emits scalar code with per-element checks.
+
+## Dense slice operations (2026-12-22)
+
+The [dot benchmark](../bench/simd.vva) uses two resident 16,384-element
+binary32 arrays, 2,048 calls per sample and seven alternating pairs in one
+process. Integer products keep both reduction orders exact. Each sum must
+be 335,544,320. The clock excludes setup and output but includes dispatch.
+On an AMD Ryzen 9 9955HX with AVX2, FMA and F16C, the first compiler built
+from the SIMD changes on 699815fa measured median 128.11 ms for an ordinary
+checked loop and 2.14 ms for `f32_dot` (60.0× by ratio of medians). The host
+was shared. This measures a 128 KiB working set and does not predict streaming
+or application throughput. Short calls can pay more for CPUID than they save.
+
+```sh
+target/valvalia build bench/simd.vva --no-store --grant clock --grant out -o target/simd-bench
+target/simd-bench
+bash tools/f32-test.sh target/valvalia
+python3 tools/simd-witness.py target/valvalia --expect-vector
+```
+
+The optional [Linux x86-64 witness](../tools/simd-witness.py) checks all
+eight vector entries in temporary copies of the conformance executable.
+It masks each feature read in turn, preserving the original conditional
+branches, and checks scalar results. Omit `--expect-vector` on scalar hosts.
+[Arithmetic inputs](../tests/fixtures/f32/simd-oracle.vva) cover all 65,536
+binary16 values in dot products, plus 8,704 fused operations and 8,704
+narrowings. Python binary16 conversion and system libm `fmaf` supply the
+independent expected bytes for the interpreter and both native paths.
+
+The unmodified conformance and arithmetic binaries also passed under
+`qemu-x86_64` 8.2.2 with `-cpu Nehalem`, `SandyBridge`, `Haswell-noTSX`
+and the same Haswell model with each of `,-avx2`, `,-f16c` and `,-fma`
+separately. Each model matched all 314,368 expected bytes.

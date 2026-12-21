@@ -1,4 +1,4 @@
-owner src/native.vva shared 40330cc737cf4498676da05017603ca5bf5affe173e03784eeaf3cc3635f9b96
+owner src/native.vva shared de5a3939d4984e11df20dc509f44c4d4085bfcf058afdf8f91ab7a5a3402d47f
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -313,7 +313,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared 04ae589df06f1c6b4386f78217952b78e5a748710e6d3b1d45b03fe64efbdce9
+owner src/native/intrinsics.vva shared 27ea80b682bb622723be3cb2476e705b59517f36dc716390e37dcbebd4e9740f
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -611,6 +611,7 @@ owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02
 owner src/native/registers.vva shared 70c8fba2dd8bd57db3424842746619b006049efed3cc18765596c11b13ebbec1
 owner src/native/scalar.vva shared eba980b499bd286fa3fff70fc66a1af327f93b6358d52cdf8ba0bd8a6630fd05
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
+owner src/native/simd.vva shared 4f124ecba9a62169a396e8b25c993ae91adcd8b96a5f77cf1e22e3cca123e1c1
 owner src/native/spec_contracts.vva shared efcdac7400189a382fc27c4c56291145336553aa0823c342443a636100148c8c
 owner src/native/storage.vva linux c95e12daf8773a9fd3c23888c160412726b5bc26c6e0b0794225c0f053d40292
 src/native/storage.vva emit
@@ -908,7 +909,7 @@ src/native/workers.vva emit
   byte_io(a,p,ready,true)
   file_io(a,p,ready,false)
   file_io(a,p,ready,true)
-owner src/x86.vva encoder 0ac67de870932f9ef112a1b95d79a7c84279a4bfae976fdfc974171d98d4d4f0
+owner src/x86.vva encoder 3cff9875666b144489c1fa77790fa6e4af7941030208cd9cf5671c0ef6330108
 src/x86.vva raw_bytes
   .bytes.extend_from_slice(bytes)
 src/x86.vva append_fragment
@@ -1105,6 +1106,49 @@ src/x86.vva mov_from_xmm
   .output(reg)
   .bytes.push(0x66)
   .raw_bytes(&[0x0f,0x7e,0xc0|((xmm&7)<<3)|(reg&7)])
+src/x86.vva cpuid
+  .raw_bytes(&[0x0f,0xa2])
+src/x86.vva xgetbv
+  .raw_bytes(&[0x0f,0x01,0xd0])
+src/x86.vva vxorps_zero
+  .raw_bytes(&[0xc5,0xfc,0x57,0xc0])
+src/x86.vva vmovups_load1
+  .raw_bytes(&[0xc4,0xc1,0x7c,0x10,0x08])
+src/x86.vva vmovups_load2
+  .raw_bytes(&[0xc4,0xc1,0x7c,0x10,0x11])
+src/x86.vva vmovups_store1
+  .raw_bytes(&[0xc4,0xc1,0x7c,0x11,0x08])
+src/x86.vva vbroadcastss3
+  .raw_bytes(&[0xc4,0xe2,0x7d,0x18,0xdb])
+src/x86.vva vbroadcastss4
+  .raw_bytes(&[0xc4,0xe2,0x7d,0x18,0xe4])
+src/x86.vva vcvtph2ps_load1
+  .raw_bytes(&[0xc4,0xc2,0x7d,0x13,0x08])
+src/x86.vva vcvtps2ph_store1
+  .raw_bytes(&[0xc4,0xc3,0x7d,0x1d,0x09,0])
+src/x86.vva vaddps12
+  .raw_bytes(&[0xc5,0xf4,0x58,0xca])
+src/x86.vva vmulps12
+  .raw_bytes(&[0xc5,0xf4,0x59,0xca])
+src/x86.vva vmulps23
+  .raw_bytes(&[0xc5,0xec,0x59,0xd3])
+src/x86.vva vmulps13
+  .raw_bytes(&[0xc5,0xf4,0x59,0xcb])
+src/x86.vva vfmadd231ps12
+  .raw_bytes(&[0xc4,0xc2,0x6d,0xb8,0x0a])
+src/x86.vva vaddps01
+  .raw_bytes(&[0xc5,0xfc,0x58,0xc1])
+src/x86.vva vhaddps0
+  .raw_bytes(&[0xc5,0xff,0x7c,0xc0])
+src/x86.vva vextract_high1
+  .raw_bytes(&[0xc4,0xe3,0x7d,0x19,0xc1,1])
+src/x86.vva vaddss01
+  .raw_bytes(&[0xc5,0xfa,0x58,0xc1])
+src/x86.vva vcanonicalize1
+  .raw_bytes(&[0xc5,0xf4,0xc2,0xe9,3])
+  .raw_bytes(&[0xc4,0xe3,0x75,0x4a,0xcc,0x50])
+src/x86.vva vzeroupper
+  .raw_bytes(&[0xc5,0xf8,0x77])
 src/x86.vva float_op
   .bytes.push(ifsingle{0xf3}else{0xf2})
   .raw_bytes(&[0x0f,opcode,0xc0|((dst&7)<<3)|(src&7)])

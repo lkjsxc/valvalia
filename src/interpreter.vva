@@ -6,6 +6,7 @@ mod callable;
 mod dyn_objects;
 mod cells;
 mod scalar;
+mod simd;
 mod spec_contracts;
 mod image_data;
 mod machine;
@@ -2299,6 +2300,10 @@ impl<H: Host> Interpreter<'_, H> {
             values.push(self.take_local(frame, *arg)?);
         }
         let result = match name {
+            ir::IntrinsicOp::F32Dot | ir::IntrinsicOp::F32Axpy | ir::IntrinsicOp::F32Scale
+            | ir::IntrinsicOp::F32Add | ir::IntrinsicOp::F32Mul | ir::IntrinsicOp::F32Fma
+            | ir::IntrinsicOp::F32DotF16 | ir::IntrinsicOp::F32ToF16 =>
+                self.simd(name, &values, destination.ty)?,
             ir::IntrinsicOp::F32FromBits | ir::IntrinsicOp::F32ToBits
             | ir::IntrinsicOp::F64FromBits | ir::IntrinsicOp::F64ToBits if values.len() == 1 => {
                 let (width, kind) = if matches!(name, ir::IntrinsicOp::F32FromBits | ir::IntrinsicOp::F32ToBits) {

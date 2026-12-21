@@ -1,0 +1,141 @@
+//! Scalar definitions for dense slice operations. Validate the actual views
+//! independently and retain only their descriptors, even for large inputs.
+use super::*;
+use crate::ir::IntrinsicOp;
+
+fn widen(h: u16) -> f32 {
+    let sign = ((h as u32) & 0x8000) << 16;
+    let exp = (h >> 10) & 31;
+    let mantissa = (h & 1023) as u32;
+    if exp == 0 {
+        let magnitude = (mantissa as f32) * f32::from_bits(103u32 << 23);
+        return f32::from_bits(sign | magnitude.to_bits());
+    }
+    let biased = if exp == 31 { 255u32 } else { exp as u32 + 112 };
+    f32::from_bits(sign | (biased << 23) | (mantissa << 13))
+}
+
+fn narrow(x: f32) -> u16 {
+    let bits = x.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let magnitude = bits & 0x7fff_ffff;
+    if magnitude > 0x7f80_0000 { return 0x7e00; }
+    let exponent = magnitude >> 23;
+    if exponent > 142 { return sign | 0x7c00; }
+    if exponent < 102 { return sign; }
+    // At exponent -25 the leading bit is the rounding bit.
+    let shift = if exponent < 113 { 126 - exponent } else { 13 };
+    let significand = if exponent < 113 {
+        (magnitude & 0x7f_ffff) | 0x80_0000
+    } else {
+        magnitude - (112u32 << 23)
+    };
+    let mut rounded = significand >> shift;
+    let halfway = 1u32 << (shift - 1);
+    let discarded = significand & (2 * halfway - 1);
+    if discarded > halfway || (discarded == halfway && rounded & 1 != 0) {
+        rounded += 1;
+    }
+    sign | rounded as u16
+}
+
+// A binary32 product fits exactly in binary64. TwoSum recovers the residual
+// of the addition. Round inexact even sums to odd before the final conversion
+// so an apparent binary32 midpoint is approached from the correct side.
+fn fused(a: f32, b: f32, c: f32) -> f32 {
+    let p = (a as f64) * (b as f64);
+    let q = c as f64;
+    let sum = p + q;
+    let z = sum - p;
+    let error = (p - (sum - z)) + (q - z);
+    let bits = sum.to_bits();
+    if bits & 1 == 0 && (error > 0.0 || error < 0.0) {
+        let adjusted = if (error < 0.0) == (sum < 0.0) { bits + 1 } else { bits - 1 };
+        return f64::from_bits(adjusted) as f32;
+    }
+    sum as f32
+}
+
+impl<H: Host> Interpreter<'_, H> {
+    fn lane(&self, view: &Access, index: usize) -> Result<u32, RunError> {
+        let cell = self.sequence(view)?[index];
+        let TypeKind::Slice { inner, .. } = self.kind(view.ty)? else {
+            return Err(self.invalid("expected a slice"));
+        };
+        if self.cell(cell)?.ty != *inner { return Err(self.invalid("wrong slice element type")); }
+        match self.value(cell)? {
+            Value::Bits(bits) if self.valid_bits(*inner, *bits)? => Ok(*bits as u32),
+            _ => Err(self.invalid("invalid scalar element")),
+        }
+    }
+
+    pub(super) fn simd(&mut self, name: IntrinsicOp, values: &[(usize, Value)], result: usize)
+        -> Result<Value, RunError> {
+        let dot = matches!(name, IntrinsicOp::F32Dot | IntrinsicOp::F32DotF16);
+        let encode = name == IntrinsicOp::F32ToF16;
+        let scaled = matches!(name, IntrinsicOp::F32Scale | IntrinsicOp::F32Axpy);
+        let arity = if matches!(name, IntrinsicOp::F32Fma | IntrinsicOp::F32Axpy) { 3 } else { 2 };
+        if values.len() != arity || (dot && *self.kind(result)? != TypeKind::F32)
+            || (!dot && result != ir::UNIT) {
+            return Err(self.invalid("invalid dense operation signature"));
+        }
+        let mut count = !0usize;
+        let mut views = Vec::new();
+        let mut scale = 0.0f32;
+        for i in 0..arity {
+            if scaled && i + 1 == arity {
+                let Value::Bits(bits) = values[i].1 else { return Err(self.invalid("expected scale")); };
+                if *self.kind(values[i].0)? != TypeKind::F32 || bits > 0xffff_ffff {
+                    return Err(self.invalid("expected f32 scale"));
+                }
+                scale = f32::from_bits(bits as u32);
+                continue;
+            }
+            let view = self.intrinsic_reference(values, i)?;
+            let write = !dot && i == (if encode { 1 } else { 0 });
+            let half = (encode && i == 1) || (name == IntrinsicOp::F32DotF16 && i == 0);
+            let expected = if half { TypeKind::Int { bits: 16, signed: false } } else { TypeKind::F32 };
+            if view.writable != write || !matches!(self.kind(values[i].0)?,
+                TypeKind::Ref { inner, mutable } if *inner == view.ty && *mutable == write)
+                || !matches!(self.kind(view.ty)?, TypeKind::Slice { inner, mutable: false }
+                    if *self.kind(*inner)? == expected) {
+                return Err(self.invalid("invalid dense operation view"));
+            }
+            self.access(&view, write, true)?;
+            count = count.min(self.sequence(&view)?.len());
+            views.push(view);
+        }
+        let mut lanes = [0.0f32; 8];
+        let packed = count - count % 8;
+        for i in 0..count {
+            let bits = self.lane(&views[0], i)?;
+            let x = if name == IntrinsicOp::F32DotF16 { widen(bits as u16) } else { f32::from_bits(bits) };
+            let y = if views.len() > 1 { f32::from_bits(self.lane(&views[1], i)?) } else { scale };
+            if dot {
+                let lane = if i < packed { i % 8 } else { 0 };
+                lanes[lane] += x * y;
+                if i + 1 == packed {
+                    for step in [1usize, 2, 4] {
+                        let mut j = 0usize;
+                        while j < 8 {
+                            lanes[j] = lanes[j] + lanes[j + step];
+                            j += 2 * step;
+                        }
+                    }
+                }
+                continue;
+            }
+            let value = match name {
+                IntrinsicOp::F32ToF16 => narrow(x) as u64,
+                IntrinsicOp::F32Add => (x + y).to_bits() as u64,
+                IntrinsicOp::F32Mul | IntrinsicOp::F32Scale => (x * y).to_bits() as u64,
+                IntrinsicOp::F32Axpy => (x + scale * y).to_bits() as u64,
+                IntrinsicOp::F32Fma => fused(y, f32::from_bits(self.lane(&views[2], i)?), x).to_bits() as u64,
+                _ => return Err(self.invalid("unknown dense operation")),
+            };
+            let cell = self.sequence(&views[if encode { 1 } else { 0 }])?[i];
+            self.cells[cell.index].value = Some(Value::Bits(value));
+        }
+        if dot { Ok(Value::Bits(lanes[0].to_bits() as u64)) } else { Ok(Value::Unit) }
+    }
+}

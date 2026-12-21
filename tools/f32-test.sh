@@ -10,6 +10,34 @@ for mode in off on; do
     "$compiler" test tests/conformance/f32 --library-dir library --debug-assertions "$mode" --jobs 1 --no-store
 done
 "$compiler" test tests/fixtures/f32/ir --jobs 1 --no-store
+# Start from working emitted IR. Independently check destination exclusivity,
+# lane width and arity in the checker and raw interpreter.
+"$compiler" ir tests/conformance/f32/simd.vva -o "$work/dense.vvair" --no-store
+while IFS='|' read -r original changed reason; do
+    sed "s/$original/$changed/" "$work/dense.vvair" > "$work/mutant.vvair"
+    ! cmp -s "$work/dense.vvair" "$work/mutant.vvair" || exit 1
+    for engine in checked unchecked; do
+        flags=()
+        expected='E_TYPE invalid intrinsic or signature'
+        if [[ $engine == unchecked ]]; then
+            flags=(--unchecked-ir)
+            expected="M_INVALID_IR invalid dense operation $reason"
+        fi
+        status=0
+        "$compiler" run "$work/mutant.vvair" --engine interpreter "${flags[@]}" --no-store \
+            > "$work/output" 2> "$work/error" || status=$?
+        if [[ $status != 1 || -s $work/output ]] || ! grep -Fq "$expected" "$work/error"; then
+            printf 'unexpected %s verdict for %s\n' "$engine" "$changed" >&2
+            cat "$work/error" >&2
+            exit 1
+        fi
+    done
+done <<'MUTANTS'
+intrinsic 2 "f32_add" 0 1|intrinsic 2 "f32_add" 1 0|view
+intrinsic 2 "f32_dot" 0 1|intrinsic 2 "f32_dot_f16" 0 1|view
+intrinsic 3 "f32_fma" 0 1 2|intrinsic 3 "f32_fma" 0 1|signature
+MUTANTS
+
 for input in tests/fixtures/f32/ir/reject-*.vvair; do
     case "${input##*/}" in
         reject-bit-width.vvair) reason='floating bitcast signature differs' ;;

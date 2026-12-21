@@ -1,0 +1,326 @@
+//! Dense slice selection. R8..R10 are pointers, SI counts remaining
+//! elements, XMM3 holds the factor. All data accesses permit unaligned views.
+use super::*;
+
+impl Body<'_> {
+    // Leaf 7, AVX + OSXSAVE + XSAVE + FMA + F16C, OS-enabled XMM/YMM,
+    // then AVX2. CPUID overwrites RBX, which can contain a live local.
+    fn simd_guard(&mut self, fallback: Label) {
+        self.a.mov(R11, B);
+        self.a.immediate(A, 0);
+        self.a.cpuid();
+        self.a.mov(B, R11);
+        self.a.immediate(D, 7);
+        self.a.compare(A, D);
+        self.a.condition(2, fallback);
+        self.a.immediate(A, 1);
+        self.a.cpuid();
+        self.a.mov(B, R11);
+        self.a.immediate(D, 0x3c00_1000);
+        self.a.rr(0x21, C, D, false);
+        self.a.compare(C, D);
+        self.a.condition(5, fallback);
+        self.a.immediate(C, 0);
+        self.a.xgetbv();
+        self.a.immediate(D, 6);
+        self.a.rr(0x21, A, D, false);
+        self.a.compare(A, D);
+        self.a.condition(5, fallback);
+        self.a.immediate(A, 7);
+        self.a.immediate(C, 0);
+        self.a.cpuid();
+        self.a.immediate(D, 32);
+        self.a.rr(0x21, D, B, false);
+        self.a.mov(B, R11);
+        self.a.test(D, false);
+        self.a.condition(4, fallback);
+    }
+
+    fn simd_advance(&mut self, name: IntrinsicOp, count: i64) {
+        self.a.lea(R8, R8, count * if name == IntrinsicOp::F32DotF16 { 2 } else { 4 });
+        if name != IntrinsicOp::F32Scale {
+            self.a.lea(R9, R9, count * if name == IntrinsicOp::F32ToF16 { 2 } else { 4 });
+        }
+        if name == IntrinsicOp::F32Fma { self.a.lea(R10, R10, count * 4); }
+        self.a.lea(SI, SI, -count);
+    }
+
+    fn simd_vector(&mut self, name: IntrinsicOp, dot: bool, scaled: bool) {
+        if dot {
+            self.a.vxorps_zero();
+        } else {
+            self.a.immediate(A, 0x7fc0_0000);
+            self.a.mov_to_xmm(4, A);
+            self.a.vbroadcastss4();
+        }
+        if scaled { self.a.vbroadcastss3(); }
+        let again = self.a.label();
+        self.a.bind(again);
+        if name == IntrinsicOp::F32DotF16 {
+            self.a.vcvtph2ps_load1();
+        } else {
+            self.a.vmovups_load1();
+        }
+        if !matches!(name, IntrinsicOp::F32Scale | IntrinsicOp::F32ToF16) {
+            self.a.vmovups_load2();
+        }
+        match name {
+            IntrinsicOp::F32Dot | IntrinsicOp::F32DotF16 => {
+                self.a.vmulps12();
+                self.a.vaddps01();
+            }
+            IntrinsicOp::F32Scale => self.a.vmulps13(),
+            IntrinsicOp::F32Mul => self.a.vmulps12(),
+            IntrinsicOp::F32Add => self.a.vaddps12(),
+            IntrinsicOp::F32Axpy => { self.a.vmulps23(); self.a.vaddps12(); }
+            IntrinsicOp::F32Fma => self.a.vfmadd231ps12(),
+            _ => {}
+        }
+        if !dot {
+            self.a.vcanonicalize1();
+            if name == IntrinsicOp::F32ToF16 {
+                self.a.vcvtps2ph_store1();
+            } else {
+                self.a.vmovups_store1();
+            }
+        }
+        self.simd_advance(name, 8);
+        self.a.immediate(A, 8);
+        self.a.compare(SI, A);
+        self.a.condition(3, again);
+        if dot {
+            self.a.vhaddps0();
+            self.a.vhaddps0();
+            self.a.vextract_high1();
+            self.a.vaddss01();
+        }
+        self.a.vzeroupper();
+    }
+
+    // Widen A (binary16) into XMM1. For subnormals scale the integer
+    // significand by 2^-24. The sign is restored even on zero.
+    fn simd_widen(&mut self) {
+        self.a.mov(C, A);
+        self.a.immediate(D, 0x8000);
+        self.a.rr(0x21, C, D, false);
+        self.a.shift(C, 4, 16);
+        self.a.immediate(D, 0x7fff);
+        self.a.rr(0x21, A, D, false);
+        let normal = self.a.label();
+        let sign = self.a.label();
+        self.a.immediate(D, 1024);
+        self.a.compare(A, D);
+        self.a.condition(3, normal);
+        self.a.int_to_float(true, 1, A);
+        self.a.immediate(D, 0x3380_0000);
+        self.a.mov_to_xmm(2, D);
+        self.a.float_op(true, 0x59, 1, 2);
+        self.a.mov_from_xmm(A, 1);
+        self.a.jump(sign);
+        self.a.bind(normal);
+        self.a.immediate(D, 0x7c00);
+        self.a.compare(A, D);
+        self.a.immediate(D, 112u64 << 23);
+        self.a.immediate(DI, 224u64 << 23);
+        self.a.cmov(D, DI, 3);
+        self.a.shift(A, 4, 13);
+        self.a.rr(0x01, A, D, false);
+        self.a.bind(sign);
+        self.a.rr(0x09, A, C, false);
+        self.a.mov_to_xmm(1, A);
+    }
+
+    // Narrow A to binary16. Adding 0.5 places the subnormal rounding
+    // point exactly at the binary32 low bit (spacing 2^-24).
+    fn simd_narrow(&mut self) {
+        let small = self.a.label();
+        let large = self.a.label();
+        let sign = self.a.label();
+        let done = self.a.label();
+        self.a.mov(C, A);
+        self.a.shift(C, 5, 16);
+        self.a.immediate(D, 0x8000);
+        self.a.rr(0x21, C, D, false);
+        self.a.immediate(D, 0x7fff_ffff);
+        self.a.rr(0x21, A, D, false);
+        self.a.immediate(D, 0x3880_0000);
+        self.a.compare(A, D);
+        self.a.condition(2, small);
+        self.a.immediate(D, 0x4780_0000);
+        self.a.compare(A, D);
+        self.a.condition(3, large);
+        self.a.mov(DI, A);
+        self.a.shift(DI, 5, 13);
+        self.a.immediate(D, 1);
+        self.a.rr(0x21, DI, D, false);
+        self.a.lea(A, A, 4095 - (112i64 << 23));
+        self.a.rr(0x01, A, DI, false);
+        self.a.shift(A, 5, 13);
+        self.a.jump(sign);
+        self.a.bind(small);
+        self.a.mov_to_xmm(1, A);
+        self.a.immediate(D, 0x3f00_0000);
+        self.a.mov_to_xmm(2, D);
+        self.a.float_op(true, 0x58, 1, 2);
+        self.a.mov_from_xmm(A, 1);
+        self.a.rr(0x29, A, D, false);
+        self.a.jump(sign);
+        self.a.bind(large);
+        self.a.immediate(D, 0x7f80_0000);
+        self.a.compare(A, D);
+        self.a.immediate(A, 0x7e00);
+        self.a.condition(7, done);
+        self.a.immediate(A, 0x7c00);
+        self.a.bind(sign);
+        self.a.rr(0x09, A, C, false);
+        self.a.bind(done);
+        self.a.store_width(R9, 0, A, 2);
+    }
+
+    // XMM1 = old + XMM2 * [r10], fused. Binary64 holds the exact product.
+    // Recover the addition error with TwoSum, then round inexact results
+    // to odd to prevent double rounding when narrowing to binary32.
+    fn simd_fused(&mut self) {
+        self.a.load_width(A, R10, 0, 4, false);
+        self.a.mov_to_xmm(3, A);
+        for reg in [1u8, 2, 3] { self.a.float_convert(false, reg); }
+        self.a.float_op(false, 0x59, 2, 3);
+        self.a.float_op(false, 0x10, 4, 2);
+        self.a.float_op(false, 0x58, 4, 1); // sum
+        self.a.float_op(false, 0x10, 5, 4);
+        self.a.float_op(false, 0x5c, 5, 2); // z = sum - product
+        self.a.float_op(false, 0x10, 6, 4);
+        self.a.float_op(false, 0x5c, 6, 5);
+        self.a.float_op(false, 0x5c, 2, 6);
+        self.a.float_op(false, 0x5c, 1, 5);
+        self.a.float_op(false, 0x58, 2, 1); // error
+        self.a.mov_from_xmm(A, 4);
+        let exact = self.a.label();
+        self.a.immediate(D, 1);
+        self.a.rr(0x21, D, A, false);
+        self.a.condition(5, exact);
+        self.a.mov_to_xmm(6, D);
+        self.a.float_compare(false, 2, 6);
+        self.a.condition(4, exact); // zero or unordered
+        self.a.mov_from_xmm(C, 2);
+        self.a.rr(0x31, C, A, true);
+        self.a.lea(D, A, -1);
+        self.a.lea(A, A, 1);
+        self.a.cmov(A, D, 8);
+        self.a.bind(exact);
+        self.a.mov_to_xmm(1, A);
+        self.a.float_convert(true, 1);
+    }
+
+    fn simd_product(&mut self, name: IntrinsicOp, lane: u8, accumulator: u8) {
+        let width = if name == IntrinsicOp::F32DotF16 { 2u8 } else { 4u8 };
+        self.a.load_width(A, R8, lane as i64 * width as i64, width, false);
+        if width == 2 { self.simd_widen(); } else { self.a.mov_to_xmm(1, A); }
+        self.a.load_width(A, R9, lane as i64 * 4, 4, false);
+        self.a.mov_to_xmm(2, A);
+        self.a.float_op(true, 0x59, 1, 2);
+        self.a.float_op(true, 0x58, accumulator, 1);
+    }
+
+    fn simd_dot_blocks(&mut self, name: IntrinsicOp) {
+        self.a.immediate(A, 0);
+        for lane in 8u8..16 { self.a.mov_to_xmm(lane, A); }
+        let again = self.a.label();
+        self.a.bind(again);
+        for lane in 0u8..8 { self.simd_product(name, lane, 8 + lane); }
+        self.simd_advance(name, 8);
+        self.a.immediate(A, 8);
+        self.a.compare(SI, A);
+        self.a.condition(3, again);
+        for step in [1u8, 2, 4] {
+            let mut lane = 8u8;
+            while lane < 16 {
+                self.a.float_op(true, 0x58, lane, lane + step);
+                lane += 2 * step;
+            }
+        }
+        self.a.float_op(true, 0x10, 0, 8);
+    }
+
+    fn simd_result(&mut self, reg: u8) {
+        self.a.mov_from_xmm(A, reg);
+        self.a.float_compare(true, reg, reg);
+        self.a.immediate(D, 0x7fc0_0000);
+        self.a.cmov(A, D, 10); // unordered
+    }
+
+    fn simd_element(&mut self, name: IntrinsicOp) {
+        self.a.load_width(A, R8, 0, 4, false);
+        if name == IntrinsicOp::F32ToF16 {
+            self.simd_narrow();
+            return;
+        }
+        self.a.mov_to_xmm(1, A);
+        if name != IntrinsicOp::F32Scale {
+            self.a.load_width(A, R9, 0, 4, false);
+            self.a.mov_to_xmm(2, A);
+        }
+        match name {
+            IntrinsicOp::F32Add => self.a.float_op(true, 0x58, 1, 2),
+            IntrinsicOp::F32Mul => self.a.float_op(true, 0x59, 1, 2),
+            IntrinsicOp::F32Scale => self.a.float_op(true, 0x59, 1, 3),
+            IntrinsicOp::F32Axpy => {
+                self.a.float_op(true, 0x59, 2, 3);
+                self.a.float_op(true, 0x58, 1, 2);
+            }
+            _ => self.simd_fused(),
+        }
+        self.simd_result(1);
+        self.a.store_width(R8, 0, A, 4);
+    }
+
+    pub(super) fn simd(&mut self, dst: usize, name: IntrinsicOp, args: &[usize]) {
+        let dot = matches!(name, IntrinsicOp::F32Dot | IntrinsicOp::F32DotF16);
+        let scaled = matches!(name, IntrinsicOp::F32Scale | IntrinsicOp::F32Axpy);
+        let slices = if scaled { args.len() - 1 } else { args.len() };
+        if scaled {
+            self.read(args[slices], A);
+            self.a.mov_to_xmm(3, A);
+        }
+        self.read_word(args[0], 1, SI);
+        for i in 0..slices {
+            self.read_word(args[i], 0, R8 + i as u8);
+            if i > 0 {
+                self.read_word(args[i], 1, A);
+                self.a.compare(SI, A);
+                self.a.cmov(SI, A, 7);
+            }
+        }
+        if dot {
+            self.a.immediate(A, 0);
+            self.a.mov_to_xmm(0, A);
+        }
+        let tail = self.a.label();
+        let fallback = self.a.label();
+        self.a.immediate(A, 8);
+        self.a.compare(SI, A);
+        self.a.condition(2, tail);
+        self.simd_guard(fallback);
+        self.simd_vector(name, dot, scaled);
+        self.a.jump(tail);
+        self.a.bind(fallback);
+        if dot { self.simd_dot_blocks(name); }
+        self.a.bind(tail);
+        let done = self.a.label();
+        self.a.test(SI, true);
+        self.a.condition(4, done);
+        let again = self.a.label();
+        self.a.bind(again);
+        if dot { self.simd_product(name, 0, 0); } else { self.simd_element(name); }
+        self.simd_advance(name, 1);
+        self.a.test(SI, true);
+        self.a.condition(5, again);
+        self.a.bind(done);
+        if dot {
+            self.simd_result(0);
+            self.write(dst, A);
+        } else {
+            self.mark(dst);
+        }
+    }
+}

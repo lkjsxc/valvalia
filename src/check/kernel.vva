@@ -2603,7 +2603,26 @@ fn check_intrinsic(
         TypeKind::Ref { inner, mutable: false } if matches!(types[inner].kind,
             TypeKind::Slice { inner: byte, mutable: false } if byte == U8))
     };
+    let lane_slice = |ty: usize, exclusive: bool, half: bool| {
+        matches!(types[ty].kind, TypeKind::Ref { inner, mutable } if mutable == exclusive
+            && matches!(types[inner].kind, TypeKind::Slice { inner: elem, mutable: false }
+                if types[elem].kind == (if half { TypeKind::Int { bits: 16, signed: false } } else { TypeKind::F32 })))
+    };
+    let input = |ty: usize| lane_slice(ty, false, false);
+    let output = |ty: usize| lane_slice(ty, true, false);
+    let single = |ty: usize| matches!(types[ty].kind, TypeKind::F32);
     let valid = match name {
+        IntrinsicOp::F32Dot | IntrinsicOp::F32DotF16 => ts.len() == 2 && single(dt)
+            && lane_slice(ts[0], false, name == IntrinsicOp::F32DotF16) && input(ts[1]),
+        IntrinsicOp::F32ToF16 => ts.len() == 2 && dt == UNIT && input(ts[0])
+            && lane_slice(ts[1], true, true),
+        IntrinsicOp::F32Scale => ts.len() == 2 && dt == UNIT && output(ts[0]) && single(ts[1]),
+        IntrinsicOp::F32Add | IntrinsicOp::F32Mul =>
+            ts.len() == 2 && dt == UNIT && output(ts[0]) && input(ts[1]),
+        IntrinsicOp::F32Axpy => ts.len() == 3 && dt == UNIT && output(ts[0])
+            && input(ts[1]) && single(ts[2]),
+        IntrinsicOp::F32Fma => ts.len() == 3 && dt == UNIT && output(ts[0])
+            && input(ts[1]) && input(ts[2]),
         _ if io::signature(types, dt, &ts, name).is_some() => {
             io::signature(types, dt, &ts, name).unwrap()
         }

@@ -442,6 +442,14 @@ pub enum IntrinsicOp {
     WorldUnixListen,
     ArenaIncarnation,
     WorldOpenExecutable,
+    F32Dot,
+    F32Axpy,
+    F32Scale,
+    F32Add,
+    F32Mul,
+    F32Fma,
+    F32DotF16,
+    F32ToF16,
 }
 impl IntrinsicOp {
     /// Capability-free operations, including execution-local allocation/state.
@@ -452,7 +460,9 @@ impl IntrinsicOp {
             | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::DisjointMut
             | Self::Replace | Self::BoxNew | Self::Cast | Self::Clone
             | Self::CellNew | Self::CellIntoInner | Self::CellGet | Self::CellReplace
-            | Self::RefCellTryBorrow | Self::RefCellTryBorrowMut | Self::ArenaIncarnation)
+            | Self::RefCellTryBorrow | Self::RefCellTryBorrowMut | Self::ArenaIncarnation
+            | Self::F32Dot | Self::F32Axpy | Self::F32Scale | Self::F32Add
+            | Self::F32Mul | Self::F32Fma | Self::F32DotF16 | Self::F32ToF16)
     }
 
     pub fn parse(text: &str) -> Option<IntrinsicOp> {
@@ -588,6 +598,14 @@ impl IntrinsicOp {
             "world_unix_listen" => Some(IntrinsicOp::WorldUnixListen),
             "arena_incarnation" => Some(IntrinsicOp::ArenaIncarnation),
             "world_open_executable" => Some(IntrinsicOp::WorldOpenExecutable),
+            "f32_dot" => Some(IntrinsicOp::F32Dot),
+            "f32_axpy" => Some(IntrinsicOp::F32Axpy),
+            "f32_scale" => Some(IntrinsicOp::F32Scale),
+            "f32_add" => Some(IntrinsicOp::F32Add),
+            "f32_mul" => Some(IntrinsicOp::F32Mul),
+            "f32_fma" => Some(IntrinsicOp::F32Fma),
+            "f32_dot_f16" => Some(IntrinsicOp::F32DotF16),
+            "f32_to_f16" => Some(IntrinsicOp::F32ToF16),
 
             _ => None,
         }
@@ -725,6 +743,14 @@ impl IntrinsicOp {
             IntrinsicOp::WorldUnixListen => "world_unix_listen",
             IntrinsicOp::ArenaIncarnation => "arena_incarnation",
             IntrinsicOp::WorldOpenExecutable => "world_open_executable",
+            IntrinsicOp::F32Dot => "f32_dot",
+            IntrinsicOp::F32Axpy => "f32_axpy",
+            IntrinsicOp::F32Scale => "f32_scale",
+            IntrinsicOp::F32Add => "f32_add",
+            IntrinsicOp::F32Mul => "f32_mul",
+            IntrinsicOp::F32Fma => "f32_fma",
+            IntrinsicOp::F32DotF16 => "f32_dot_f16",
+            IntrinsicOp::F32ToF16 => "f32_to_f16",
 
         }
     }

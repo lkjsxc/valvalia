@@ -873,6 +873,10 @@ impl Body<'_> {
                 self.a.store(C, 0, A);
                 self.write(dst, A);
             }
+            IntrinsicOp::F32Dot | IntrinsicOp::F32Axpy | IntrinsicOp::F32Scale
+            | IntrinsicOp::F32Add | IntrinsicOp::F32Mul | IntrinsicOp::F32Fma
+            | IntrinsicOp::F32DotF16 | IntrinsicOp::F32ToF16 =>
+                self.simd(dst, name, args),
             IntrinsicOp::Cast => self.scalar_cast(dst, args[0])?,
             IntrinsicOp::ArrayRepeat => self.intrinsic_array_repeat(dst, args[0])?,
             // A cell's address is its payload's address, so the exchange is

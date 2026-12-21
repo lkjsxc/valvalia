@@ -1,0 +1,104 @@
+// expect: value 42
+use std::simd::*;
+
+fn prefixes() {
+    let mut dst = [11.0f32; 22];
+    let a = [2.0f32; 21];
+    let b = [3.0f32; 22];
+    let mut half = [0xdeadu16; 22];
+    for n in 0usize..20 {
+        f32_scale(&mut dst[1..1+n], 0.0);
+        f32_add(&mut dst[1..], &a[1..1+n]);
+        f32_mul(&mut dst[1..1+n], &b[1..]);
+        f32_axpy(&mut dst[1..], &a[1..1+n], -2.0);
+        f32_fma(&mut dst[1..], &a[1..], &b[1..1+n]);
+        f32_to_f16(&dst[1..], &mut half[1..1+n]);
+        for i in 0usize..22 {
+            if i > 0 && i <= n {
+                assert!(dst[i] == 8.0 && half[i] == 0x4800);
+            } else {
+                assert!(dst[i] == 11.0 && half[i] == 0xdead);
+            }
+        }
+        assert!(f32_dot(&dst[1..], &a[1..1+n]) == (16 * n) as f32);
+        assert!(f32_dot_f16(&half[1..1+n], &b[1..]) == (24 * n) as f32);
+    }
+    assert!(f32_dot(&a[..0], &b[..]).to_bits() == 0);
+    assert!(f32_dot_f16(&half[..], &b[..0]).to_bits() == 0);
+    // Pairwise reduction yields one, a left fold yields zero.
+    let order = [16777216.0f32, 1.0, 1.0, -16777216.0, 0.0, 0.0, 0.0, 0.0, 2.0];
+    let ones = [1.0f32; 9];
+    assert!(f32_dot(&order[..], &ones[..]) == 3.0);
+    let mut h = [0u16; 9];
+    f32_to_f16(&ones[..], &mut h[..]);
+    assert!(f32_dot_f16(&h[..], &order[..]) == 3.0);
+    // Accumulate corresponding lanes before reducing either group.
+    let two = [
+        16777216.0f32, 1.0, -16777216.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        -16777216.0, 1.0, 16777216.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5,
+    ];
+    let unit = [1.0f32; 17];
+    let half_unit = [0x3c00u16; 17];
+    assert!(f32_dot(&two[..], &unit[..]) == 2.5);
+    assert!(f32_dot_f16(&half_unit[..], &two[..]) == 2.5);
+}
+
+fn rounding() {
+    let a = f32::from_bits(0x3f800001);
+    let b = f32::from_bits(0x3f7ffffe);
+    let mut x = [-1.0f32; 9];
+    let y = [a; 9];
+    let z = [b; 9];
+    f32_fma(&mut x[..], &y[..], &z[..]);
+    let mut u = [-1.0f32; 9];
+    f32_axpy(&mut u[..], &y[..], b);
+    let mut v = [-1e-30f32; 9];
+    let factor = [1.5f32; 9];
+    f32_fma(&mut v[..], &y[..], &factor[..]);
+    for i in 0usize..9 {
+        assert!(x[i].to_bits() == 0xa8800000);
+        assert!(u[i].to_bits() == 0);
+        // The tiny negative addend moves an exact midpoint down.
+        assert!(v[i].to_bits() == 0x3fc00001);
+    }
+    let mut nan = [f32::from_bits(0xff800001); 9];
+    f32_mul(&mut nan[..], &y[..]);
+    for i in 0usize..9 { assert!(nan[i].to_bits() == 0x7fc00000); }
+    assert!(f32_dot(&nan[..], &z[..]).to_bits() == 0x7fc00000);
+}
+
+fn halves() {
+    let src = [
+        0u32, 0x80000000, 0x33000000, 0x33000001, 0x33800000, 0xb3800000,
+        0x387fc000, 0x387fe000, 0x38800000, 0x3f801000, 0x3f803000,
+        0x477fe000, 0x477ff000, 0xc7800000, 0x7f800000, 0xff800000,
+        0xff800001, 0x7fc12345, 1, 0x80000001,
+    ];
+    let expected = [
+        0u16, 0x8000, 0, 1, 1, 0x8001, 0x03ff, 0x0400, 0x0400, 0x3c00,
+        0x3c02, 0x7bff, 0x7c00, 0xfc00, 0x7c00, 0xfc00, 0x7e00, 0x7e00, 0, 0x8000,
+    ];
+    let ones = [1.0f32; 9];
+    for i in 0usize..src.len() {
+        let x = [f32::from_bits(src[i]); 9];
+        let mut h = [123u16; 10];
+        f32_to_f16(&x[..], &mut h[..]);
+        for j in 0usize..9 { assert!(h[j] == expected[i]); }
+        assert!(h[9] == 123);
+        let scalar = f32_dot_f16(&h[..1], &ones[..]);
+        let packed = f32_dot_f16(&h[..8], &ones[..]);
+        assert!(packed.to_bits() == (scalar * 8.0).to_bits());
+        if i == 4 || i == 5 || i == 6 || i == 8 || i == 11 || i == 14 || i == 15 {
+            assert!(scalar.to_bits() == src[i]);
+        }
+        if i == 16 || i == 17 { assert!(scalar.to_bits() == 0x7fc00000); }
+    }
+}
+
+#[authority()]
+fn main() -> i32 {
+    prefixes();
+    rounding();
+    halves();
+    42
+}

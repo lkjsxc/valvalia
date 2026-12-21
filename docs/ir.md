@@ -158,7 +158,8 @@ The capability-free intrinsic set is `char_from_u32`, `f32_from_bits`,
 `f32_to_bits`, `f64_from_bits`, `f64_to_bits`, `array_repeat`, `str_len`,
 `str_as_bytes`, `str_from_utf8`, `assert`, `vec_new`, `vec_len`, `vec_push`,
 `vec_pop`, `disjoint_mut`, `replace`, `box_new`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
-`cell_get`, `cell_replace`, `refcell_try_borrow` and `refcell_try_borrow_mut`.
+`cell_get`, `cell_replace`, `refcell_try_borrow`, `refcell_try_borrow_mut`,
+`arena_incarnation` and the [dense slice operations](#dense-slice-intrinsics).
 Their native and interpreter implementations have no user allocator or trap
 hooks; allocation and trapping remain outside host-authority accounting.
 
@@ -731,6 +732,32 @@ Unary, binary and intrinsic names form closed vocabularies. Unknown spellings
 reject with E_IR_TEXT; wrong typed signatures reject at the checker. A type name
 or integer constant cannot forge authority. Raw memory operations are available only through
 the separately checked and sealed runtime interface.
+
+### Dense slice intrinsics
+
+These operations require the exact reference modes and scalar kinds below.
+Each reference targets a shared slice type. Only an exclusive reference
+permits writes. All operations use the shortest extent and preserve any
+suffix. The [arithmetic contract](language.md#dense-slice-operations)
+fixes rounding, NaNs, reduction order and empty inputs on every engine.
+
+| Name | Signature |
+| --- | --- |
+| `f32_dot` | `(&[f32], &[f32]) -> f32` |
+| `f32_dot_f16` | `(&[u16], &[f32]) -> f32` |
+| `f32_to_f16` | `(&[f32], &mut [u16]) -> ()` |
+| `f32_scale` | `(&mut [f32], f32) -> ()` |
+| `f32_add`, `f32_mul` | `(&mut [f32], &[f32]) -> ()` |
+| `f32_axpy` | `(&mut [f32], &[f32], f32) -> ()` |
+| `f32_fma` | `(&mut [f32], &[f32], &[f32]) -> ()` |
+
+The x86-64 selector assumes the ordinary scalar floating-point environment
+(round to nearest, masked exceptions, gradual underflow). It checks the
+maximum CPUID leaf, XSAVE, OSXSAVE, AVX, FMA and F16C, then XCR0 bits 1
+and 2 and leaf 7 subleaf 0 AVX2. Only then can it enter the unaligned
+eight-element loop. Short inputs, tails and unsupported CPUs use scalar
+SSE2 and integer instructions. No extra stack space or host authority is
+required.
 
 ## Ownership, loans and control
 
