@@ -4,6 +4,8 @@ The optional Lean suite checks scalar initialization, one native register-only r
 
 Production admission, build and gate decisions run independently of these proofs. The optional development command `sh formal/check.sh` adds no production dependency or gate.
 
+The same command checks the [history crash protocol](#history-crash-protocol) independently of the IR witnesses.
+
 See the standalone [u64 interval proof experiment](interval/README.md) for checked arithmetic, its live-slot projection and both-engine corner tests.
 
 ## Reproduce on Linux x86-64
@@ -20,7 +22,44 @@ export LEAN="$PWD/target/formal-tools/lean-4.19.0-linux/bin/lean"
 sh formal/check.sh
 ```
 
-`sh formal/check-safety.sh` needs only Lean. The full command also accepts `VALVALIA_COMPILER` for the checked compiler. The install and proof commands run separately from ordinary compiler builds and gates.
+`sh formal/check-safety.sh` and `sh formal/check-history-crash.sh` need only Lean. The full command also accepts `VALVALIA_COMPILER` for the checked compiler. The install and proof commands run separately from ordinary compiler builds and gates.
+
+## History crash protocol
+
+Run [`sh formal/check-history-crash.sh`](check-history-crash.sh) with the
+pinned Lean above. The runner compiles five modules with warnings as errors
+and [audits](check-axioms.sh) every theorem, including the counterexamples.
+
+The [model](HistoryCrash.lean) starts with a durable, valid log prefix and
+initialized `objects/` under the [history assumptions](../examples/history/birth.md#crash-model-and-proof-obligation).
+Every earlier birth already has its dependencies. A lock holder can stop at
+each public change. Death and failed syncs can leave visible effects with no
+reply. The locks have disjoint effects, and any number of requests can be
+between the two settlements. Private work before publication is unobservable.
+
+* [Frames](HistoryLog.lean) retain their exact bytes. `recovery_copy` proves
+  that re-encoding every complete record into `.log-next` preserves the list.
+  The [journal](HistoryJournal.lean) separates visible and durable log names,
+  frames and head bindings. A torn suffix lies beyond the complete frames.
+* [Objects](HistoryObjects.lean) track readable names, durable names and
+  synced contents separately. The pending mark covers any readable name
+  awaiting directory sync. After power loss the surviving names are durable
+  and either lock can have a stale mark.
+* `acknowledgement_survival` preserves the named byte prefix through N and
+  each birth's archive, child REF and blobs across every finite continuation.
+  `action_unique`, `retry_after` and `stale` cover settlement. `head_boundary`
+  allows an absent or earlier cache. `head_at_reply` separately guarantees
+  the current durable boundary even for a reply about an earlier action.
+
+The [controls](HistoryCrashControls.lean) adopt an interrupted append, lose
+the head and retry after a later append. Changing one rule at a time loses
+an acknowledged prefix, blob, archive or request identity. In the last case
+a second writer skips settlement and links to a different predecessor.
+
+The codec and child-to-blob mapping are parameters. Object IDs stand for
+exact contents under the unambiguous digest assumption. Initialization,
+validation of evidence, refinement from the `.vva` implementations and
+kernel or device behavior remain outside the proof.
 
 ## What the kernel checks
 

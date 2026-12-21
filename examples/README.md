@@ -553,13 +553,14 @@ Every record holds the SHA-256 of the record before it, an action ID (the histor
 ID in record 0), the REF and the event. Its last 32 bytes are the SHA-256 of
 everything before them, and that digest is the tip. A record counts once it is
 complete and synced. `head` caches the last index, the log length and the tip,
-using the journal store's write order: sync the record, then stage, sync and
-rename `head` and sync the directory. Under the writer lock, opening checks the
-whole log against `head`. Nothing past `head` was acknowledged. A crash or a
-failed sync can leave zeros, stale blocks or bytes held only in clean cached
-pages there. So opening truncates whatever past `head` does not frame a record,
-and writes complete linked records past `head` again and syncs them before
-adopting them. A bad checksum up to `head`, a broken link or a `head` beyond
+using the journal store's write order. Sync the record, then stage, sync and
+rename `head` and sync the directory. Under the writer lock, opening checks
+the whole log and any present `head`. An absent or reverted cache can hide
+acknowledged records. [Recovery](history/birth.md#crash-model-and-proof-obligation)
+copies **all** complete linked frames to `.log-next` in that case, syncs the
+copy, renames it over `log` and syncs the directory before republishing
+`head`. With a matching cache, only an incomplete tail can be trimmed in
+place. A bad checksum up to `head`, a broken link or a `head` beyond
 the log answers every request with `damaged` and writes nothing, giving the
 reason on stderr. A failed write or sync prints `uncertain` on stderr, exits 1
 and sends no reply; the next opening settles the log. A reply other than

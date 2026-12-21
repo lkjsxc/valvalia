@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 lean=${LEAN:-lean}
 compiler=${VALVALIA_COMPILER:-target/valvalia}
 sh formal/check-safety.sh
+sh formal/check-history-crash.sh
 mkdir -p target
 tmp=$(mktemp -d "$PWD/target/formal-pairs.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT

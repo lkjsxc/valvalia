@@ -233,6 +233,8 @@ names are durable and a stale mark can cause an extra publication.
    that name and sync the directory again. A short mark precedes rename.
    Reuse also syncs the directory. Release the lock before returning to
    history. The mark covers a child REF or blob even when reusing an archive.
+   Outside this protocol, an oversized or wrongly hashed pending object
+   makes `Objects::lock` return `incomplete` until the store is repaired.
 3. Recover and settle again under the history lock. Only the still-current
    tip can advance. Append and sync one frame. Sync a staged head, mark
    `lock` nonempty, rename the head, sync the root and clear the mark before
@@ -248,8 +250,9 @@ every continuation through crashes and recoveries retains the exact log
 prefix through N and the durable archive, child REF and blobs of each birth
 in it. An action occurs at most once. Its exact tuple retries as
 `recorded N TIP` even after later appends. A complete frame eligible for
-adoption must already have durable dependencies. At reply the durable head
-matches the current log boundary.
+adoption must already have durable dependencies. The prefix survives even
+without a head. Any surviving head names a boundary of the durable log.
+At reply the durable head matches the current log boundary.
 
 Run `sh tools/history-test.sh --compiler target/valvalia`. The
 [live tests](../../tools/history-test.sh) cut both engines after head rename,
@@ -261,5 +264,7 @@ two requests at one durable tip, one append slot, two archives and a shared
 child REF and blob. It tries identical tuples, conflicting tuples for one
 action and distinct actions, including both retry orders. A client can
 re-put lost child objects before retry. Mutations must yield shortest
-counterexample traces. This finite check leaves arbitrary histories, code
-refinement, kernel failures and device ordering unproved.
+counterexample traces. The [Lean proof](../../formal/README.md#history-crash-protocol)
+covers arbitrary log lengths and finite continuations under the assumptions
+above. Refinement from the implementation and the behavior of the kernel
+and storage device remain unproved.

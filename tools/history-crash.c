@@ -73,7 +73,10 @@ static void trace(size_t n) {
     const Node *p = &queue[n - 1];
     trace(p->parent);
     if (p->actor < 2) printf(" -> W%d %s", p->actor + 1, p->step);
-    else printf("%s%s", p->parent ? " -> " : "", p->step);
+    else {
+        printf("%s%s", p->parent ? " -> " : "", p->step);
+        if (!p->parent && p->s.head == ABSENT) printf(", no head");
+    }
 }
 
 static void step(State s, int i, const char *label, enum Failure error) {
@@ -119,8 +122,9 @@ static void crash(State s, int i, const char *label) {
 
 /* Unlike process death, power loss selects surviving bytes and names, then
  * forgets both PCs and the clean cache. Unsynced log appends can also tear.
- * A synced replacement inode can only be selected whole. A recovered stale
- * mark can only republish already durable bytes, so we drop it here. */
+ * A synced replacement inode can only be selected whole. A cache can be
+ * deleted or reverted. Both lock marks can survive independently of names,
+ * including a stale ID whose object is missing or already durable. */
 static void power(State s) {
     release(&s, 0, FIRST);
     release(&s, 1, FIRST);
@@ -128,18 +132,23 @@ static void power(State s) {
     /* Even after a recovery rename the old inode may contain a torn append. */
     int nlog = s.disk_log == s.log ? 1 : (!full(s.disk_log) && full(s.log) ? 3 : 2);
     int heads[] = {s.disk_head, s.head, ROOT, ABSENT};
-    int nhead = s.ack ? 4 : (s.head == s.disk_head ? 1 : 2);
+    static const Byte marks[] = {0, A, B, BLOB, REF};
     int optional = s.names & ~s.disk_names;
     for (int names = optional; ; names = (names - 1) & optional) {
-        for (int l = 0; l < nlog; ++l) for (int h = 0; h < nhead; ++h) {
+        for (int l = 0; l < nlog; ++l) for (int h = 0; h < 4; ++h) {
+            if ((h > 0 && heads[h] == heads[0]) || (h > 1 && heads[h] == heads[1])) continue;
             State t = s;
             t.names = t.disk_names = s.disk_names | names;
             t.disk_bytes &= t.names;
             t.head = t.disk_head = heads[h];
             t.log = t.disk_log = logs[l];
-            t.copy = t.clean_log = t.clean_head = t.clean_names = t.pending = t.head_mark = 0;
-            step(t, 2, h == 3 ? "power, delete head" : h == 2 ? "power, restore root head" :
-                 l == 2 ? "power, torn tail" : "power", OK);
+            t.copy = t.clean_log = t.clean_head = t.clean_names = 0;
+            for (t.head_mark = 0; t.head_mark <= 1; ++t.head_mark)
+                for (size_t m = 0; m < sizeof marks / sizeof *marks; ++m) {
+                    t.pending = marks[m];
+                    step(t, 2, h == 3 ? "power, delete head" : h == 2 ? "power, restore root head" :
+                         l == 2 ? "power, torn tail" : "power", OK);
+                }
         }
         if (!names) break;
     }
@@ -355,6 +364,8 @@ static void seed(int archives, int pending, const char *label) {
     s.names = s.disk_bytes = CHILD | archives;
     s.disk_names = s.names & ~pending;
     s.clean_names = s.pending = pending;
+    step(s, 2, label, OK);
+    s.head = s.disk_head = ABSENT;
     step(s, 2, label, OK);
 }
 
