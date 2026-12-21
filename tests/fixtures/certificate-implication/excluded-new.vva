@@ -1,0 +1,31 @@
+#[requires(x <= y && y <= z)]
+pub fn transitive(x: usize, y: usize, z: usize) -> usize { x }
+
+#[requires(n > 0usize)]
+#[ensures(result >= n)]
+pub fn cross(n: usize) -> usize { n }
+
+#[requires(a && b)]
+pub fn equality(a: bool, b: bool) -> bool { a }
+
+#[requires(n <= 4usize)]
+pub fn changed(n: usize, b: bool) -> usize { n }
+
+#[requires(a == b)]
+#[requires(b)]
+pub fn exact(a: bool, b: bool) -> bool { a }
+
+#[requires(a <= 4usize)]
+pub fn position(b: usize, a: usize) -> usize { b }
+
+#[requires(x <= 9usize)]
+#[requires(y == 1usize)]
+pub fn incomplete(x: usize, y: usize) -> usize { x }
+
+#[ensures(result && a)]
+pub fn boolean(a: bool) -> bool { a }
+
+#[requires(true)]
+pub fn constant() {}
+
+pub fn main() {}

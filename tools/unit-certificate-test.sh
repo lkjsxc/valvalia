@@ -232,6 +232,11 @@ for variant in s-guard d-guard; do
     grep -q 'E_CERTIFICATE_POLICY' "$work/$variant.policy.err"
     jq -e '.counts.omitted>0 and (.changes|length)==0' "$work/$variant.policy.json" >/dev/null
 done
+# Requiring candidate => baseline must still catch removed guarantees and
+# removed preconditions. Dyn slots have only the positional preservation rule.
+grep -Fq 'changed=ensures refuted p0:left=1 p1:right=0 result=0' "$work/s-guard.policy.err"
+grep -q 'changed=requires refuted p2:depth=9$' "$work/d-guard.policy.err"
+grep -Fq 'changed=requires unproved dyn slot' "$work/d-guard.policy.err"
 if unit s-body s-parent --refactor --limit 0 >"$work/refactor.out" 2>"$work/refactor.err"; then
     echo 'refactor unexpectedly accepted body edit' >&2; exit 1
 fi
@@ -457,4 +462,5 @@ unit callback callback --format note-json --limit 10000 | jq -e '.changes==[] an
 unit callback callback --format note >"$work/callback.note"
 grep -Fx 'unknown "app::ir:app::main"' "$work/callback.note"
 test "$completed" = 12
+bash tools/certificate-implication-test.sh "$compiler"
 echo "PASS unit certificate changed-set, presence, policy, callbacks and schedule rules expected=12 completed=$completed results=$completed complete"

@@ -1,0 +1,71 @@
+//! Evaluate a validated specification graph on captured scalar and length
+//! words. Runtime guards and certificate counterexamples use this same path.
+//! No guest arithmetic or host effects are involved.
+use crate::ir;
+
+struct SpecNumber { low: u64, high: i64 }
+impl SpecNumber {
+    fn snapshot(ty: &ir::TypeKind, low: u64) -> Self {
+        let signed = matches!(ty, ir::TypeKind::Int { bits: 64, signed: true });
+        Self { low, high: if signed && (low as i64) < 0 { -1 } else { 0 } }
+    }
+    fn boolean(value: bool) -> Self { Self { low: if value { 1 } else { 0 }, high: 0 } }
+    fn before(&self, other: &Self) -> bool {
+        self.high < other.high || (self.high == other.high && self.low < other.low)
+    }
+}
+
+pub(crate) fn evaluate(
+    program: &ir::Program, declaration: &ir::Function, clause: &ir::SpecClause,
+    args: &[Option<u64>], result: Option<u64>,
+) -> Result<bool, String> {
+    let mut values: Vec<SpecNumber> = Vec::new();
+    for node in &clause.nodes {
+        let value = match node {
+            ir::SpecOp::Bool(value) => SpecNumber { low: if *value { 1 } else { 0 }, high: 0 },
+            ir::SpecOp::Int(value) => SpecNumber { low: *value as u64, high: if *value < 0 { -1 } else { 0 } },
+            ir::SpecOp::Usize(value) => SpecNumber { low: *value, high: 0 },
+            ir::SpecOp::Param(index) | ir::SpecOp::ParamLen(index) | ir::SpecOp::ParamOwnedLen(index) => {
+                let word = args.get(*index).copied().flatten()
+                    .ok_or_else(|| -> String { "specification parameter snapshot is missing".to_string() })?;
+                SpecNumber::snapshot(&program.types[declaration.locals[*index].ty].kind, word)
+            }
+            ir::SpecOp::Result | ir::SpecOp::ResultLen | ir::SpecOp::ResultOwnedLen => {
+                let word = result.ok_or_else(|| -> String { "specification return snapshot is missing".to_string() })?;
+                SpecNumber::snapshot(&program.types[declaration.result].kind, word)
+            }
+            ir::SpecOp::Not(source) => {
+                let value = values.get(*source)
+                    .ok_or_else(|| -> String { "specification operand must precede its use".to_string() })?;
+                SpecNumber { low: if value.low == 0 { 1 } else { 0 }, high: 0 }
+            }
+            ir::SpecOp::Binary { op, left, right } => {
+                let left = values.get(*left)
+                    .ok_or_else(|| -> String { "specification operand must precede its use".to_string() })?;
+                let right = values.get(*right)
+                    .ok_or_else(|| -> String { "specification operand must precede its use".to_string() })?;
+                match op {
+                    ir::BinaryOp::Add => {
+                        let low = left.low.wrapping_add(right.low);
+                        SpecNumber { low, high: if low < left.low { 1 } else { 0 } }
+                    }
+                    ir::BinaryOp::Sub => {
+                        let low = left.low.wrapping_sub(right.low);
+                        SpecNumber { low, high: if left.low < right.low { -1 } else { 0 } }
+                    }
+                    ir::BinaryOp::Eq => SpecNumber::boolean(left.high == right.high && left.low == right.low),
+                    ir::BinaryOp::Ne => SpecNumber::boolean(left.high != right.high || left.low != right.low),
+                    ir::BinaryOp::Lt => SpecNumber::boolean(left.before(right)),
+                    ir::BinaryOp::Le => SpecNumber::boolean(!right.before(left)),
+                    ir::BinaryOp::Gt => SpecNumber::boolean(right.before(left)),
+                    ir::BinaryOp::Ge => SpecNumber::boolean(!left.before(right)),
+                    ir::BinaryOp::And => SpecNumber::boolean(left.low != 0 && right.low != 0),
+                    ir::BinaryOp::Or => SpecNumber::boolean(left.low != 0 || right.low != 0),
+                    _ => return Err("operation is outside the specification fragment".to_string()),
+                }
+            }
+        };
+        values.push(value);
+    }
+    Ok(values.last().ok_or_else(|| -> String { "specification clause is empty".to_string() })?.low != 0)
+}

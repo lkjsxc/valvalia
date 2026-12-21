@@ -199,7 +199,9 @@ policy policy-meaning --policy
 policy policy-add --policy
 policy policy-narrow --policy
 policy policy-rename --refactor
-for variant in policy-widen policy-guard policy-ensures policy-stronger policy-new; do
+policy policy-stronger --policy --limit 0 --format json
+test ! -s "$work/policy-stronger.policy.err"
+for variant in policy-widen policy-guard policy-ensures policy-new; do
     status=0
     policy "$variant" --policy --limit 0 --format json || status=$?
     [[ $status == 1 ]]
@@ -207,8 +209,8 @@ for variant in policy-widen policy-guard policy-ensures policy-stronger policy-n
     grep -q '^E_CERTIFICATE_POLICY ' "$work/$variant.policy.err"
 done
 grep -q 'changed=authority new reachable host effects="stderr_write,world_stderr"' "$work/policy-widen.policy.err"
-grep -q 'changed=requires baseline clause removed or changed' "$work/policy-guard.policy.err"
-grep -q 'changed=ensures baseline clause removed or changed' "$work/policy-ensures.policy.err"
+grep -q 'changed=requires refuted p0:n=-1' "$work/policy-guard.policy.err"
+grep -q 'changed=ensures refuted result=-1' "$work/policy-ensures.policy.err"
 grep -q '"ir:newly_effectful" changed=authority' "$work/policy-new.policy.err"
 status=0
 policy policy-meaning --refactor --limit 0 || status=$?

@@ -1,0 +1,223 @@
+//! A sufficient proof of New => Old over admitted, same-signature clauses
+//! of ONE kind. No call-site facts, program paths or sampled inputs.
+use crate::ir::{BinaryOp, Function, Program, SpecClause, SpecOp, TypeKind};
+use std::collections::BTreeMap;
+
+// Admission gives each parameter position exactly one observation (scalar,
+// view length or entry owner length). The next position is the return value.
+// No identity is inferred from a name, an origin or an equal runtime length.
+fn scalar<'a>(program: &'a Program, function: &Function, slot: usize) -> &'a TypeKind {
+    let ty = if slot == function.params { function.result } else { function.locals[slot].ty };
+    &program.types[ty].kind
+}
+
+struct Linear {
+    coefficients: BTreeMap<usize, i128>,
+    constant: i128,
+}
+
+impl Linear {
+    fn leaf(&mut self, program: &Program, function: &Function, node: &SpecOp, sign: i128)
+        -> Result<(), String> {
+        let slot = match node {
+            SpecOp::Int(n) => { self.constant += sign * (*n as i128); return Ok(()); }
+            SpecOp::Usize(n) => { self.constant += sign * (*n as i128); return Ok(()); }
+            SpecOp::Param(i) | SpecOp::ParamLen(i) | SpecOp::ParamOwnedLen(i) => *i,
+            SpecOp::Result | SpecOp::ResultLen | SpecOp::ResultOwnedLen => function.params,
+            SpecOp::Binary { op: BinaryOp::Add | BinaryOp::Sub, .. } => return Err("nested arithmetic".to_string()),
+            _ => return Err("boolean comparison".to_string()),
+        };
+        if matches!(scalar(program, function, slot), TypeKind::Bool) { return Err("boolean comparison".to_string()); }
+        let previous = self.coefficients.get(&slot).copied().unwrap_or(0i128);
+        self.coefficients.insert(slot, previous + sign);
+        Ok(())
+    }
+
+    fn side(&mut self, program: &Program, function: &Function, nodes: &[SpecOp], at: usize, sign: i128)
+        -> Result<(), String> {
+        match &nodes[at] {
+            SpecOp::Binary { op, left, right } if matches!(op, BinaryOp::Add | BinaryOp::Sub) => {
+                self.leaf(program, function, &nodes[*left], sign)?;
+                self.leaf(program, function, &nodes[*right], if *op == BinaryOp::Add { sign } else { -sign })
+            }
+            node => self.leaf(program, function, node, sign),
+        }
+    }
+}
+
+// An integer interval with at most one excluded point. A missing endpoint
+// is trimmed, so != at a type boundary also implies the next strict bound.
+struct Atom {
+    form: Vec<(usize, i128)>,
+    low: i128,
+    high: i128,
+    except: Option<i128>,
+}
+
+impl Atom {
+    fn implies(&self, old: &Atom) -> bool {
+        if self.form != old.form || self.low < old.low || self.high > old.high { return false; }
+        match old.except {
+            Some(n) => n < self.low || n > self.high || self.except == Some(n),
+            None => true,
+        }
+    }
+}
+
+enum Expr {
+    Truth(bool),
+    Flag(usize, bool),
+    Test(Atom),
+    And(usize, usize),
+    Or(usize, usize),
+}
+
+fn comparison(program: &Program, function: &Function, linear: &Linear, op: BinaryOp, negative: bool)
+    -> Result<Expr, String> {
+    // Each side is a leaf or two leaves. Thus all coefficients are in
+    // [-4,4], all terms and offsets have magnitude <= 4*(2^64-1), and
+    // converting strict inequalities needs at most one more unit in i128.
+    let mut form = Vec::new();
+    let mut sign = 1i128;
+    for (slot, coefficient) in &linear.coefficients {
+        if *coefficient == 0i128 { continue; }
+        if form.is_empty() && *coefficient < 0i128 { sign = -1i128; }
+        form.push((*slot, sign * *coefficient));
+    }
+    let bound = -sign * linear.constant;
+    let (min, max) = if form.is_empty() { (0i128, 0i128) }
+        else if form.len() == 1usize {
+            let (slot, factor) = form[0usize];
+            if matches!(scalar(program, function, slot), TypeKind::Int { signed: true, .. }) {
+                (factor * (i64::MIN as i128), factor * (i64::MAX as i128))
+            } else { (0i128, factor * (u64::MAX as i128)) }
+        } else {
+            let extent = 4i128 * (u64::MAX as i128);
+            (-extent, extent)
+        };
+    let mut low = min;
+    let mut high = max;
+    let mut except = None;
+    match op {
+        BinaryOp::Eq | BinaryOp::Ne => {
+            if (op == BinaryOp::Eq) != negative {
+                low = low.max(bound); high = high.min(bound);
+            } else if bound == min { low += 1i128; }
+            else if bound == max { high -= 1i128; }
+            else if min < bound && bound < max { except = Some(bound); }
+        }
+        BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+            let less = matches!(op, BinaryOp::Lt | BinaryOp::Le) != (sign < 0i128);
+            let strict = matches!(op, BinaryOp::Lt | BinaryOp::Gt) != negative;
+            let gap = if strict { 1i128 } else { 0i128 };
+            if less != negative { high = high.min(bound - gap); }
+            else { low = low.max(bound + gap); }
+        }
+        _ => return Err("comparison operator".to_string()),
+    }
+    if low > high { return Ok(Expr::Truth(false)); }
+    if low == min && high == max && except.is_none() { return Ok(Expr::Truth(true)); }
+    Ok(Expr::Test(Atom { form, low, high, except }))
+}
+
+const TABLE_CELLS: usize = 1048576usize;
+
+// Keep both polarities in topological order. A shared IR node can be used
+// under both signs. Never recursively expand the graph into a tree.
+struct Graph { nodes: Vec<Expr>, root: usize }
+fn normalize(program: &Program, function: &Function, clauses: &[SpecClause], max_nodes: usize)
+    -> Result<Graph, String> {
+    let mut nodes = vec![Expr::Truth(true), Expr::Truth(false)];
+    let mut root = 0usize;
+    for clause in clauses {
+        let mut ids: Vec<Option<(usize, usize)>> = Vec::new();
+        for node in &clause.nodes {
+            let at = nodes.len();
+            let pair = match node {
+                SpecOp::Bool(value) => if *value { (0usize, 1usize) } else { (1usize, 0usize) },
+                SpecOp::Param(i) if matches!(scalar(program, function, *i), TypeKind::Bool) => {
+                    nodes.push(Expr::Flag(*i, true)); nodes.push(Expr::Flag(*i, false));
+                    (at, at + 1usize)
+                }
+                SpecOp::Result if matches!(scalar(program, function, function.params), TypeKind::Bool) =>
+                    return Err("boolean result".to_string()),
+                SpecOp::Not(input) => {
+                    let (a, b) = ids[*input].ok_or("negation operand".to_string())?;
+                    (b, a)
+                }
+                SpecOp::Binary { op, left, right } => {
+                    match op {
+                        BinaryOp::And | BinaryOp::Or => {
+                            let (a, na) = ids[*left].ok_or("boolean operand".to_string())?;
+                            let (b, nb) = ids[*right].ok_or("boolean operand".to_string())?;
+                            if *op == BinaryOp::And {
+                                nodes.push(Expr::And(a, b)); nodes.push(Expr::Or(na, nb));
+                            } else {
+                                nodes.push(Expr::Or(a, b)); nodes.push(Expr::And(na, nb));
+                            }
+                        }
+                        BinaryOp::Add | BinaryOp::Sub => { ids.push(None); continue; }
+                        _ => {
+                            let mut linear = Linear { coefficients: BTreeMap::new(), constant: 0i128 };
+                            linear.side(program, function, &clause.nodes, *left, 1i128)?;
+                            linear.side(program, function, &clause.nodes, *right, -1i128)?;
+                            nodes.push(comparison(program, function, &linear, *op, false)?);
+                            nodes.push(comparison(program, function, &linear, *op, true)?);
+                        }
+                    }
+                    (at, at + 1usize)
+                }
+                _ => { ids.push(None); continue; }
+            };
+            // Reserve the clause conjunction before allocating more graph
+            // nodes. Every graph also contains both truth constants.
+            if nodes.len() >= max_nodes { return Err("implication table limit".to_string()); }
+            ids.push(Some(pair));
+        }
+        let (positive, _) = ids.last().copied().flatten().ok_or("clause root".to_string())?;
+        nodes.push(Expr::And(root, positive));
+        root = nodes.len() - 1usize;
+    }
+    Ok(Graph { nodes, root })
+}
+
+// Row n, column o means New[n] entails Old[o]. Each dependency is in an
+// earlier row or column. Splitting a goal conjunction or a premise
+// disjunction needs BOTH children. Projection and injection need either.
+// We never combine numeric bounds from different premises.
+fn entails(new: &Graph, old: &Graph) -> Result<bool, String> {
+    let width = old.nodes.len();
+    if new.nodes.len() > TABLE_CELLS / width { return Err("implication table limit".to_string()); }
+    let mut proof: Vec<bool> = Vec::new();
+    for premise in &new.nodes {
+        let row = proof.len();
+        for (o, goal) in old.nodes.iter().enumerate() {
+            let left = match premise {
+                Expr::Truth(value) => !*value,
+                Expr::And(a, b) => proof[*a * width + o] || proof[*b * width + o],
+                Expr::Or(a, b) => proof[*a * width + o] && proof[*b * width + o],
+                _ => false,
+            };
+            let right = match goal {
+                Expr::Truth(value) => *value,
+                Expr::And(a, b) => proof[row + *a] && proof[row + *b],
+                Expr::Or(a, b) => proof[row + *a] || proof[row + *b],
+                _ => false,
+            };
+            let atom = match (premise, goal) {
+                (Expr::Flag(i, a), Expr::Flag(j, b)) => i == j && a == b,
+                (Expr::Test(a), Expr::Test(b)) => a.implies(b),
+                _ => false,
+            };
+            proof.push(left || right || atom);
+        }
+    }
+    Ok(proof[new.root * width + old.root])
+}
+
+pub(crate) fn prove(program: &Program, function: &Function, new: &[SpecClause], old: &[SpecClause])
+    -> Result<bool, String> {
+    let premise = normalize(program, function, new, TABLE_CELLS / 2usize)?;
+    let goal = normalize(program, function, old, TABLE_CELLS / premise.nodes.len())?;
+    entails(&premise, &goal)
+}
