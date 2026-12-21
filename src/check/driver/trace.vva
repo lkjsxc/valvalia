@@ -1,0 +1,679 @@
+//! A trace is data for one checked interpreter run. Only the recorder has
+//! a live Host. In particular, replay never opens an entry grant or image.
+use super::{Options, Outcome, admitted_grants, interpreted, io, location, prepare_grants, read_path_bounded_as};
+use crate::{authority, check, driver_host, interpreter, ir, sha256};
+use crate::interpreter::Host;
+use crate::store::{Reader, push_bytes, push_word};
+use std::collections::BTreeMap;
+
+const MAGIC: &[u8] = b"valvalia-trace 1\n";
+
+// Each frame carries a method name, exact operands, failure operation,
+// typed result and output buffer. Lengths and integers are little endian.
+trait Wire: Sized {
+    // A successful count describes the initialized prefix of a read buffer.
+    // Never persist an unrelated tail of the program's mutable storage.
+    fn extent(&self, capacity: usize) -> usize { capacity }
+    fn encode(&self, out: &mut Vec<u8>);
+    fn decode(input: &mut Reader<'_>) -> Option<Self>;
+}
+impl Wire for () {
+    fn encode(&self, _out: &mut Vec<u8>) {}
+    fn decode(_input: &mut Reader<'_>) -> Option<Self> { Some(()) }
+}
+macro_rules! integer {
+    ($ty:ty) => {
+        impl Wire for $ty {
+            fn extent(&self, capacity: usize) -> usize {
+                if capacity == 0 { 0 } else { *self as usize }
+            }
+            fn encode(&self, out: &mut Vec<u8>) { push_word(out, *self as usize); }
+            fn decode(input: &mut Reader<'_>) -> Option<Self> {
+                let n = input.word()?;
+                if n as $ty as usize != n { return None; }
+                Some(n as $ty)
+            }
+        }
+    };
+}
+integer!(usize);
+integer!(u8);
+integer!(u32);
+integer!(u64);
+integer!(i64);
+impl Wire for bool {
+    fn encode(&self, out: &mut Vec<u8>) { push_word(out, *self as usize); }
+    fn decode(input: &mut Reader<'_>) -> Option<Self> {
+        match input.word()? { 0 => Some(false), 1 => Some(true), _ => None }
+    }
+}
+impl Wire for Vec<u8> {
+    fn encode(&self, out: &mut Vec<u8>) { push_bytes(out, self); }
+    fn decode(input: &mut Reader<'_>) -> Option<Self> { input.bytes() }
+}
+impl<A: Wire, B: Wire> Wire for (A, B) {
+    fn extent(&self, capacity: usize) -> usize { self.0.extent(capacity) }
+    fn encode(&self, out: &mut Vec<u8>) { self.0.encode(out); self.1.encode(out); }
+    fn decode(input: &mut Reader<'_>) -> Option<Self> { Some((A::decode(input)?, B::decode(input)?)) }
+}
+macro_rules! sequence {
+    ($ty:ty) => {
+        impl Wire for Vec<$ty> {
+            fn encode(&self, out: &mut Vec<u8>) {
+                push_word(out, self.len());
+                for item in self { item.encode(out); }
+            }
+            fn decode(input: &mut Reader<'_>) -> Option<Self> {
+                let mut values = Vec::new();
+                for _ in 0..input.word()? { values.push(<$ty as Wire>::decode(input)?); }
+                Some(values)
+            }
+        }
+    };
+}
+sequence!(u64);
+sequence!((usize, u8));
+impl<T: Wire> Wire for Option<T> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.is_some().encode(out);
+        if let Some(value) = self { value.encode(out); }
+    }
+    fn decode(input: &mut Reader<'_>) -> Option<Self> {
+        if bool::decode(input)? { Some(Some(T::decode(input)?)) } else { Some(None) }
+    }
+}
+impl<T: Wire> Wire for Result<T, i64> {
+    fn extent(&self, capacity: usize) -> usize {
+        match self { Ok(value) => value.extent(capacity), Err(_) => 0 }
+    }
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.is_ok().encode(out);
+        match self { Ok(value) => value.encode(out), Err(errno) => errno.encode(out) }
+    }
+    fn decode(input: &mut Reader<'_>) -> Option<Self> {
+        if bool::decode(input)? { Some(Ok(T::decode(input)?)) } else { Some(Err(i64::decode(input)?)) }
+    }
+}
+
+struct Tape<'a> {
+    input: Reader<'a>,
+    output: Vec<u8>,
+    limit: usize,
+    number: usize,
+    operation: u64,
+    problem: Option<String>,
+}
+impl<'a> Tape<'a> {
+    fn exchange<T: Wire>(&mut self, method: &str, args: &[u8], observed: Option<T>, buffer: &mut [u8]) -> Option<T> {
+        if self.problem.is_some() { return None; }
+        let n = self.number;
+        self.number += 1;
+        if let Some(value) = observed {
+            push_bytes(&mut self.output, method.as_bytes());
+            push_bytes(&mut self.output, args);
+            self.operation.encode(&mut self.output);
+            value.encode(&mut self.output);
+            let length = value.extent(buffer.len());
+            if length > buffer.len() {
+                self.problem = Some(format!("E_TRACE call {n} {method} returned an invalid length"));
+                return None;
+            }
+            push_bytes(&mut self.output, &buffer[..length]);
+            if self.output.len() > self.limit {
+                self.problem = Some(format!("E_TRACE call {n} {method} exceeds --input-bytes including digest"));
+                return None;
+            }
+            return Some(value);
+        }
+        self.problem = Some(format!("E_TRACE malformed or missing call {n} at {method}"));
+        let expected = self.input.text()?;
+        if expected != method {
+            self.problem = Some(format!("E_TRACE call {n} expected {expected}, got {method}"));
+            return None;
+        }
+        let recorded = self.input.bytes()?;
+        if recorded.as_slice() != args {
+            let mut at = 0usize;
+            while at < recorded.len() && at < args.len() && recorded[at] == args[at] { at += 1; }
+            self.problem = Some(format!("E_TRACE call {n} {method} arguments differ at byte {at}"));
+            return None;
+        }
+        self.operation = u64::decode(&mut self.input)?;
+        let value = T::decode(&mut self.input)?;
+        let bytes = self.input.bytes()?;
+        if bytes.len() > buffer.len() || bytes.len() != value.extent(buffer.len()) { return None; }
+        buffer[..bytes.len()].copy_from_slice(&bytes);
+        self.problem = None;
+        Some(value)
+    }
+    fn check(&mut self) -> Result<(), String> {
+        if let Some(problem) = self.problem.take() { return Err(problem); }
+        Ok(())
+    }
+}
+
+struct Traced<'a, 'w, 'p> {
+    tape: Tape<'a>,
+    live: Option<driver_host::Host<'w, 'p>>,
+    streams: BTreeMap<u64, u8>,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    status: u8,
+}
+
+// Keep method selection and operand encoding at the same call site.
+struct Args { bytes: Vec<u8> }
+fn args() -> Args { Args { bytes: Vec::new() } }
+impl Args {
+    fn word(mut self, value: usize) -> Self { push_word(&mut self.bytes, value); self }
+    fn data(mut self, value: &[u8]) -> Self { push_bytes(&mut self.bytes, value); self }
+    fn handles(mut self, value: &Vec<u64>) -> Self { value.encode(&mut self.bytes); self }
+}
+macro_rules! event {
+    ($me:ident, $method:literal, $args:expr, $host:ident, $call:expr) => {
+        event!($me, $method, $args, $host, $call, &mut [0u8; 0])
+    };
+    ($me:ident, $method:literal, $args:expr, $host:ident, $call:expr, $buffer:expr) => {{
+        let operands = $args;
+        let observed = if let Some($host) = $me.live.as_mut() {
+            let result = $call;
+            $me.tape.operation = $host.failure_operation();
+            Some(result)
+        } else { None };
+        $me.tape.exchange($method, &operands.bytes, observed, $buffer)
+    }};
+}
+impl Host for Traced<'_, '_, '_> {
+    fn interrupted(&self) -> bool { self.tape.problem.is_some() }
+    fn failure_operation(&self) -> u64 { self.tape.operation }
+    fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), i64> {
+        let result = event!(self, "write_stdout", args().data(bytes), host, host.write_stdout(bytes)).unwrap_or(Err(5));
+        if self.live.is_none() && result.is_ok() { self.stdout.extend_from_slice(bytes); }
+        result
+    }
+    fn argument_count(&mut self) -> usize {
+        event!(self, "argument_count", args(), host, host.argument_count()).unwrap_or(0)
+    }
+    fn argument(&mut self, index: usize) -> Option<Vec<u8>> {
+        event!(self, "argument", args().word(index), host, host.argument(index)).unwrap_or(None)
+    }
+    fn environment(&mut self, name: &[u8]) -> Result<Option<Vec<u8>>, i64> {
+        event!(self, "environment", args().data(name), host, host.environment(name)).unwrap_or(Err(5))
+    }
+    fn read_stdin(&mut self, bytes: &mut [u8]) -> Result<usize, i64> {
+        event!(self, "read_stdin", args().word(bytes.len()), host, host.read_stdin(bytes), bytes).unwrap_or(Err(5))
+    }
+    fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), i64> {
+        let result = event!(self, "write_stderr", args().data(bytes), host, host.write_stderr(bytes)).unwrap_or(Err(5));
+        if self.live.is_none() && result.is_ok() { self.stderr.extend_from_slice(bytes); }
+        result
+    }
+    fn open_directory(&mut self, path: &[u8]) -> Result<u64, i64> {
+        event!(self, "open_directory", args().data(path), host, host.open_directory(path)).unwrap_or(Err(5))
+    }
+    fn open_directory_grant(&mut self, path: &[u8]) -> Result<u64, i64> {
+        event!(self, "open_directory_grant", args().data(path),
+            host, host.open_directory_grant(path)).unwrap_or(Err(5))
+    }
+    fn open_executable(&mut self, path: &[u8]) -> Result<u64, i64> {
+        event!(self, "open_executable", args().data(path),
+            host, host.open_executable(path)).unwrap_or(Err(5))
+    }
+    fn image_buffer(&mut self, image:u64, bytes:&[u8]) -> Result<u64,i64> {
+        event!(self, "image_buffer", args().word(image as usize).data(bytes),
+            host, host.image_buffer(image, bytes)).unwrap_or(Err(5))
+    }
+    fn map_readonly_file(&mut self, file:u64) -> Result<(u64,Vec<u8>),i64> {
+        event!(self, "map_readonly_file", args().word(file as usize),
+            host, host.map_readonly_file(file)).unwrap_or(Err(5))
+    }
+    fn open_image(&mut self, bytes: &[u8]) -> Result<u64, i64> {
+        event!(self, "open_image", args().data(bytes), host, host.open_image(bytes)).unwrap_or(Err(5))
+    }
+    fn spawn_image(&mut self, image: u64, deadline: usize) -> Result<u64, i64> {
+        event!(self, "spawn_image", args().word(image as usize).word(deadline),
+            host, host.spawn_image(image, deadline)).unwrap_or(Err(5))
+    }
+    fn ipc_send(&mut self, handle: u64, worker: bool, bytes: &[u8], deadline: usize) -> Result<u64,i64> {
+        event!(self, "ipc_send", args().word(handle as usize).word(worker as usize).data(bytes).word(deadline),
+            host, host.ipc_send(handle, worker, bytes, deadline)).unwrap_or(Err(5))
+    }
+    fn ipc_receive(&mut self, handle: u64, worker: bool, bytes: &mut [u8], deadline: usize) -> Result<u64,i64> {
+        event!(self, "ipc_receive", args().word(handle as usize).word(worker as usize).word(bytes.len()).word(deadline),
+            host, host.ipc_receive(handle, worker, bytes, deadline), bytes).unwrap_or(Err(5))
+    }
+    fn ipc_send_file(&mut self, handle: u64, worker: bool, file: u64, deadline: usize) -> Result<(),i64> {
+        event!(self, "ipc_send_file", args().word(handle as usize).word(worker as usize).word(file as usize).word(deadline),
+            host, host.ipc_send_file(handle, worker, file, deadline)).unwrap_or(Err(5))
+    }
+    fn ipc_receive_file(&mut self, handle: u64, worker: bool, deadline: usize) -> Result<u64,i64> {
+        event!(self, "ipc_receive_file", args().word(handle as usize).word(worker as usize).word(deadline),
+            host, host.ipc_receive_file(handle, worker, deadline)).unwrap_or(Err(5))
+    }
+    fn wait_worker(&mut self, handle: u64, deadline: usize) -> Result<u64,i64> {
+        event!(self, "wait_worker", args().word(handle as usize).word(deadline),
+            host, host.wait_worker(handle, deadline)).unwrap_or(Err(5))
+    }
+    fn terminate_worker(&mut self, handle: u64) -> Result<(),i64> {
+        event!(self, "terminate_worker", args().word(handle as usize),
+            host, host.terminate_worker(handle)).unwrap_or(Err(5))
+    }
+    fn result_worker(&mut self, handle: u64) -> Result<u64,i64> {
+        event!(self, "result_worker", args().word(handle as usize),
+            host, host.result_worker(handle)).unwrap_or(Err(5))
+    }
+    fn close_image(&mut self, handle: u64) {
+        event!(self, "close_image", args().word(handle as usize),
+            host, host.close_image(handle)).unwrap_or(())
+    }
+    fn close_worker(&mut self, handle: u64) {
+        event!(self, "close_worker", args().word(handle as usize),
+            host, host.close_worker(handle)).unwrap_or(())
+    }
+    fn open_foreign_command(&mut self, path: &[u8]) -> Result<u64, i64> {
+        event!(self, "open_foreign_command", args().data(path),
+            host, host.open_foreign_command(path)).unwrap_or(Err(5))
+    }
+    fn open_null_device(&mut self) -> Result<u64, i64> {
+        event!(self, "open_null_device", args(), host, host.open_null_device()).unwrap_or(Err(5))
+    }
+    fn foreign_image(&mut self, handle: u64) -> Result<u64, i64> {
+        event!(self, "foreign_image", args().word(handle as usize),
+            host, host.foreign_image(handle)).unwrap_or(Err(5))
+    }
+    fn run_foreign(&mut self, command: u64, root: u64, sink: u64, arguments: &[u8], duration: usize) -> Result<u64, i64> {
+        event!(self, "run_foreign", args().word(command as usize).word(root as usize).word(sink as usize).data(arguments).word(duration),
+            host, host.run_foreign(command, root, sink, arguments, duration)).unwrap_or(Err(5))
+    }
+    fn start_foreign(&mut self, command: u64, root: u64, sink: u64, arguments: &[u8], duration: usize) -> Result<u64, i64> {
+        event!(self, "start_foreign", args().word(command as usize).word(root as usize).word(sink as usize).data(arguments).word(duration),
+            host, host.start_foreign(command, root, sink, arguments, duration)).unwrap_or(Err(5))
+    }
+    fn exchange_foreign(&mut self, session: u64, request: &[u8], response: &mut [u8], duration: usize) -> Result<usize, i64> {
+        event!(self, "exchange_foreign", args().word(session as usize).data(request).word(response.len()).word(duration),
+            host, host.exchange_foreign(session, request, response, duration), response).unwrap_or(Err(5))
+    }
+    fn finish_foreign(&mut self, session: u64, duration: usize) -> Result<u64, i64> {
+        event!(self, "finish_foreign", args().word(session as usize).word(duration),
+            host, host.finish_foreign(session, duration)).unwrap_or(Err(5))
+    }
+    fn open_file(&mut self, directory: u64, path: &[u8], create: bool) -> Result<u64, i64> {
+        event!(self, "open_file", args().word(directory as usize).data(path).word(create as usize),
+            host, host.open_file(directory, path, create)).unwrap_or(Err(5))
+    }
+    fn open_read_file(&mut self, directory: u64, path: &[u8]) -> Result<u64, i64> {
+        event!(self, "open_read_file", args().word(directory as usize).data(path),
+            host, host.open_read_file(directory, path)).unwrap_or(Err(5))
+    }
+    fn seek_file(&mut self, handle: u64, offset: i64, whence: u8) -> Result<usize, i64> {
+        event!(self, "seek_file", args().word(handle as usize).word(offset as usize).word(whence as usize),
+            host, host.seek_file(handle, offset, whence)).unwrap_or(Err(5))
+    }
+    fn modified_file(&mut self, handle: u64) -> Result<usize, i64> {
+        event!(self, "modified_file", args().word(handle as usize),
+            host, host.modified_file(handle)).unwrap_or(Err(5))
+    }
+    fn open_file_storage(&mut self, directory: u64, path: &[u8], append: bool) -> Result<u64, i64> {
+        event!(self, "open_file_storage", args().word(directory as usize).data(path).word(append as usize),
+            host, host.open_file_storage(directory, path, append)).unwrap_or(Err(5))
+    }
+    fn open_file_private(&mut self, directory: u64, path: &[u8]) -> Result<u64, i64> {
+        event!(self, "open_file_private", args().word(directory as usize).data(path),
+            host, host.open_file_private(directory, path)).unwrap_or(Err(5))
+    }
+    fn sync_file(&mut self, handle: u64) -> Result<(), i64> {
+        event!(self, "sync_file", args().word(handle as usize),
+            host, host.sync_file(handle)).unwrap_or(Err(5))
+    }
+    fn sync_directory(&mut self, handle: u64) -> Result<(), i64> {
+        event!(self, "sync_directory", args().word(handle as usize),
+            host, host.sync_directory(handle)).unwrap_or(Err(5))
+    }
+    fn truncate_file(&mut self, handle: u64, length: usize) -> Result<(), i64> {
+        event!(self, "truncate_file", args().word(handle as usize).word(length),
+            host, host.truncate_file(handle, length)).unwrap_or(Err(5))
+    }
+    fn lock_file_exclusive(&mut self, handle: u64) -> Result<(), i64> {
+        event!(self, "lock_file_exclusive", args().word(handle as usize),
+            host, host.lock_file_exclusive(handle)).unwrap_or(Err(5))
+    }
+    fn lock_file_wait(&mut self, handle: u64) -> Result<(), i64> {
+        event!(self, "lock_file_wait", args().word(handle as usize),
+            host, host.lock_file_wait(handle)).unwrap_or(Err(5))
+    }
+    fn read_file(&mut self, handle: u64, bytes: &mut [u8]) -> Result<usize, i64> {
+        event!(self, "read_file", args().word(handle as usize).word(bytes.len()),
+            host, host.read_file(handle, bytes), bytes).unwrap_or(Err(5))
+    }
+    fn write_file(&mut self, handle: u64, bytes: &[u8]) -> Result<usize, i64> {
+        let result = event!(self, "write_file", args().word(handle as usize).data(bytes),
+            host, host.write_file(handle, bytes)).unwrap_or(Err(5));
+        if self.live.is_none() {
+            if let Ok(count) = &result {
+                if *count > bytes.len() { self.tape.problem = Some("E_TRACE invalid write length".to_string()); return Err(5); }
+                match self.streams.get(&handle).copied() {
+                    Some(2) => self.stdout.extend_from_slice(&bytes[..*count]),
+                    Some(3) => self.stderr.extend_from_slice(&bytes[..*count]),
+                    _ => {}
+                }
+            }
+        }
+        result
+    }
+    fn close_handle(&mut self, handle: u64) {
+        self.streams.remove(&handle);
+        event!(self, "close_handle", args().word(handle as usize),
+            host, host.close_handle(handle)).unwrap_or(())
+    }
+    fn set_exit_status(&mut self, status: u8) {
+        self.status = status;
+        event!(self, "set_exit_status", args().word(status as usize),
+            host, host.set_exit_status(status)).unwrap_or(())
+    }
+    fn world_file(&mut self, kind: u8) -> Result<u64, i64> {
+        let result = event!(self, "world_file", args().word(kind as usize), host, host.world_file(kind)).unwrap_or(Err(5));
+        if self.live.is_none() && (kind == 2 || kind == 3) {
+            if let Ok(handle) = &result { self.streams.insert(*handle, kind); }
+        }
+        result
+    }
+    fn open_listener(&mut self, address: &[u8]) -> Result<u64, i64> {
+        event!(self, "open_listener", args().data(address),
+            host, host.open_listener(address)).unwrap_or(Err(5))
+    }
+    fn connect_socket(&mut self, address: &[u8]) -> Result<u64, i64> {
+        event!(self, "connect_socket", args().data(address),
+            host, host.connect_socket(address)).unwrap_or(Err(5))
+    }
+    fn connect_socket_deadline(&mut self, address: &[u8], deadline: usize) -> Result<u64, i64> {
+        event!(self, "connect_socket_deadline", args().data(address).word(deadline),
+            host, host.connect_socket_deadline(address, deadline)).unwrap_or(Err(5))
+    }
+    fn connect_unix(&mut self, path: &[u8]) -> Result<u64, i64> {
+        event!(self, "connect_unix", args().data(path), host, host.connect_unix(path)).unwrap_or(Err(5))
+    }
+    fn listen_unix(&mut self, path: &[u8]) -> Result<u64, i64> {
+        event!(self, "listen_unix", args().data(path), host, host.listen_unix(path)).unwrap_or(Err(5))
+    }
+    fn pipe(&mut self) -> Result<(u64, u64), i64> {
+        event!(self, "pipe", args(), host, host.pipe()).unwrap_or(Err(5))
+    }
+    fn directory_connect_unix(&mut self, directory: u64, path: &[u8]) -> Result<u64, i64> {
+        event!(self, "directory_connect_unix", args().word(directory as usize).data(path),
+            host, host.directory_connect_unix(directory, path)).unwrap_or(Err(5))
+    }
+    fn send_socket_message(&mut self, socket: u64, bytes: &[u8], files: Vec<u64>, deadline: usize) -> Result<usize, i64> {
+        event!(self, "send_socket_message", args().word(socket as usize).data(bytes).handles(&files).word(deadline),
+            host, host.send_socket_message(socket, bytes, files, deadline)).unwrap_or(Err(5))
+    }
+    fn receive_socket_message(&mut self, socket: u64, bytes: &mut [u8], files: usize, deadline: usize) -> Result<(usize, Vec<u64>), i64> {
+        event!(self, "receive_socket_message", args().word(socket as usize).word(bytes.len()).word(files).word(deadline),
+            host, host.receive_socket_message(socket, bytes, files, deadline), bytes).unwrap_or(Err(5))
+    }
+    fn fill_entropy(&mut self, bytes: &mut [u8]) -> Result<(), i64> {
+        event!(self, "fill_entropy", args().word(bytes.len()),
+            host, host.fill_entropy(bytes), bytes).unwrap_or(Err(5))
+    }
+    fn realtime_seconds(&mut self) -> Result<i64, i64> {
+        event!(self, "realtime_seconds", args(), host, host.realtime_seconds()).unwrap_or(Err(5))
+    }
+    fn realtime_nanoseconds(&mut self) -> Result<usize, i64> {
+        event!(self, "realtime_nanoseconds", args(), host, host.realtime_nanoseconds()).unwrap_or(Err(5))
+    }
+    fn private_file(&mut self, handle: u64) -> Result<(), i64> {
+        event!(self, "private_file", args().word(handle as usize),
+            host, host.private_file(handle)).unwrap_or(Err(5))
+    }
+    fn create_stop(&mut self) -> Result<u64, i64> {
+        event!(self, "create_stop", args(), host, host.create_stop()).unwrap_or(Err(5))
+    }
+    fn close_stop(&mut self, handle: u64) {
+        event!(self, "close_stop", args().word(handle as usize), host, host.close_stop(handle)).unwrap_or(())
+    }
+    fn stop_requested(&mut self, handle: u64) -> Result<bool, i64> {
+        event!(self, "stop_requested", args().word(handle as usize),
+            host, host.stop_requested(handle)).unwrap_or(Err(5))
+    }
+    fn stop_target(&mut self, handle: u64) -> Result<u32, i64> {
+        event!(self, "stop_target", args().word(handle as usize),
+            host, host.stop_target(handle)).unwrap_or(Err(5))
+    }
+    fn readiness_watch_stop(&mut self, readiness: u64, handle: u64, token: usize) -> Result<(), i64> {
+        event!(self, "readiness_watch_stop", args().word(readiness as usize).word(handle as usize).word(token),
+            host, host.readiness_watch_stop(readiness, handle, token)).unwrap_or(Err(5))
+    }
+    fn readiness_unwatch_stop(&mut self, readiness: u64, handle: u64) -> Result<(), i64> {
+        event!(self, "readiness_unwatch_stop", args().word(readiness as usize).word(handle as usize),
+            host, host.readiness_unwatch_stop(readiness, handle)).unwrap_or(Err(5))
+    }
+    fn request_stop_process(&mut self, child: u64) -> Result<(), i64> {
+        event!(self, "request_stop_process", args().word(child as usize),
+            host, host.request_stop_process(child)).unwrap_or(Err(5))
+    }
+    fn create_readiness(&mut self) -> Result<u64, i64> {
+        event!(self, "create_readiness", args(), host, host.create_readiness()).unwrap_or(Err(5))
+    }
+    fn close_readiness(&mut self, readiness: u64) {
+        event!(self, "close_readiness", args().word(readiness as usize),
+            host, host.close_readiness(readiness)).unwrap_or(())
+    }
+    fn set_file_nonblocking(&mut self, handle: u64, enabled: bool) -> Result<(), i64> {
+        event!(self, "set_file_nonblocking", args().word(handle as usize).word(enabled as usize),
+            host, host.set_file_nonblocking(handle, enabled)).unwrap_or(Err(5))
+    }
+    fn set_listener_nonblocking(&mut self, handle: u64, enabled: bool) -> Result<(), i64> {
+        event!(self, "set_listener_nonblocking", args().word(handle as usize).word(enabled as usize),
+            host, host.set_listener_nonblocking(handle, enabled)).unwrap_or(Err(5))
+    }
+    fn readiness_watch_file(&mut self, readiness: u64, handle: u64, token: usize, interest: u8) -> Result<(), i64> {
+        event!(self, "readiness_watch_file", args().word(readiness as usize).word(handle as usize).word(token).word(interest as usize),
+            host, host.readiness_watch_file(readiness, handle, token, interest)).unwrap_or(Err(5))
+    }
+    fn readiness_watch_listener(&mut self, readiness: u64, handle: u64, token: usize) -> Result<(), i64> {
+        event!(self, "readiness_watch_listener", args().word(readiness as usize).word(handle as usize).word(token),
+            host, host.readiness_watch_listener(readiness, handle, token)).unwrap_or(Err(5))
+    }
+    fn readiness_unwatch_file(&mut self, readiness: u64, handle: u64) -> Result<(), i64> {
+        event!(self, "readiness_unwatch_file", args().word(readiness as usize).word(handle as usize),
+            host, host.readiness_unwatch_file(readiness, handle)).unwrap_or(Err(5))
+    }
+    fn readiness_unwatch_listener(&mut self, readiness: u64, handle: u64) -> Result<(), i64> {
+        event!(self, "readiness_unwatch_listener", args().word(readiness as usize).word(handle as usize),
+            host, host.readiness_unwatch_listener(readiness, handle)).unwrap_or(Err(5))
+    }
+    fn readiness_wait(&mut self, readiness: u64, deadline_ns: usize) -> Result<Vec<(usize, u8)>, i64> {
+        event!(self, "readiness_wait", args().word(readiness as usize).word(deadline_ns),
+            host, host.readiness_wait(readiness, deadline_ns)).unwrap_or(Err(5))
+    }
+    fn accept_listener(&mut self, listener: u64) -> Result<u64, i64> {
+        event!(self, "accept_listener", args().word(listener as usize),
+            host, host.accept_listener(listener)).unwrap_or(Err(5))
+    }
+    fn accept_listener_nodelay(&mut self, listener: u64) -> Result<u64, i64> {
+        event!(self, "accept_listener_nodelay", args().word(listener as usize),
+            host, host.accept_listener_nodelay(listener)).unwrap_or(Err(5))
+    }
+    fn listener_address(&mut self, listener: u64, bytes: &mut [u8]) -> Result<(), i64> {
+        event!(self, "listener_address", args().word(listener as usize).word(bytes.len()),
+            host, host.listener_address(listener, bytes), bytes).unwrap_or(Err(5))
+    }
+    fn duplicate_file(&mut self, handle: u64) -> Result<u64, i64> {
+        let result = event!(self, "duplicate_file", args().word(handle as usize),
+            host, host.duplicate_file(handle)).unwrap_or(Err(5));
+        let stream = self.streams.get(&handle).copied();
+        if let (Ok(copy), Some(kind)) = (&result, stream) {
+            self.streams.insert(*copy, kind);
+        }
+        result
+    }
+    fn readonly_file(&mut self, handle: u64) -> Result<u64, i64> {
+        event!(self, "readonly_file", args().word(handle as usize),
+            host, host.readonly_file(handle)).unwrap_or(Err(5))
+    }
+    fn open_subdirectory(&mut self, directory: u64, path: &[u8]) -> Result<u64, i64> {
+        event!(self, "open_subdirectory", args().word(directory as usize).data(path),
+            host, host.open_subdirectory(directory, path)).unwrap_or(Err(5))
+    }
+    fn read_directory(&mut self, directory: u64, bytes: &mut [u8]) -> Result<usize, i64> {
+        event!(self, "read_directory", args().word(directory as usize).word(bytes.len()),
+            host, host.read_directory(directory, bytes), bytes).unwrap_or(Err(5))
+    }
+    fn rewind_handle(&mut self, handle: u64) -> Result<(), i64> {
+        event!(self, "rewind_handle", args().word(handle as usize),
+            host, host.rewind_handle(handle)).unwrap_or(Err(5))
+    }
+    fn create_directory(&mut self, directory: u64, name: &[u8]) -> Result<(), i64> {
+        event!(self, "create_directory", args().word(directory as usize).data(name),
+            host, host.create_directory(directory, name)).unwrap_or(Err(5))
+    }
+    fn remove_entry(&mut self, directory: u64, name: &[u8], is_directory: bool) -> Result<(), i64> {
+        event!(self, "remove_entry", args().word(directory as usize).data(name).word(is_directory as usize),
+            host, host.remove_entry(directory, name, is_directory)).unwrap_or(Err(5))
+    }
+    fn rename_entry(&mut self, from: u64, old_name: &[u8], to: u64, new_name: &[u8]) -> Result<(), i64> {
+        event!(self, "rename_entry", args().word(from as usize).data(old_name).word(to as usize).data(new_name),
+            host, host.rename_entry(from, old_name, to, new_name)).unwrap_or(Err(5))
+    }
+    fn directory_identity(&mut self, directory: u64, bytes: &mut [u8]) -> Result<(), i64> {
+        event!(self, "directory_identity", args().word(directory as usize).word(bytes.len()),
+            host, host.directory_identity(directory, bytes), bytes).unwrap_or(Err(5))
+    }
+    fn rename_new_entry(&mut self, directory: u64, old: &[u8], new: &[u8]) -> Result<(), i64> {
+        event!(self, "rename_new_entry", args().word(directory as usize).data(old).data(new),
+            host, host.rename_new_entry(directory, old, new)).unwrap_or(Err(5))
+    }
+    fn open_regular_file(&mut self, directory: u64, name: &[u8]) -> Result<u64, i64> {
+        event!(self, "open_regular_file", args().word(directory as usize).data(name),
+            host, host.open_regular_file(directory, name)).unwrap_or(Err(5))
+    }
+    fn file_executable(&mut self, file: u64) -> Result<(), i64> {
+        event!(self, "file_executable", args().word(file as usize),
+            host, host.file_executable(file)).unwrap_or(Err(5))
+    }
+    fn file_seal(&mut self, file: u64) -> Result<(), i64> {
+        event!(self, "file_seal", args().word(file as usize), host, host.file_seal(file)).unwrap_or(Err(5))
+    }
+    fn monotonic_time(&mut self, bytes: &mut [u8]) -> Result<(), i64> {
+        event!(self, "monotonic_time", args().word(bytes.len()),
+            host, host.monotonic_time(bytes), bytes).unwrap_or(Err(5))
+    }
+    fn spawn_process(&mut self, executable: u64, arguments: &[u8], stdin: u64, stdout: u64, stderr: u64, result: u64) -> Result<u64, i64> {
+        event!(self, "spawn_process", args().word(executable as usize).data(arguments).word(stdin as usize).word(stdout as usize).word(stderr as usize).word(result as usize),
+            host, host.spawn_process(executable, arguments, stdin, stdout, stderr, result)).unwrap_or(Err(5))
+    }
+    fn wait_process(&mut self, child: u64, nonblocking: bool) -> Result<Option<i64>, i64> {
+        event!(self, "wait_process", args().word(child as usize).word(nonblocking as usize),
+            host, host.wait_process(child, nonblocking)).unwrap_or(Err(5))
+    }
+    fn terminate_process(&mut self, child: u64) -> Result<(), i64> {
+        event!(self, "terminate_process", args().word(child as usize),
+            host, host.terminate_process(child)).unwrap_or(Err(5))
+    }
+    fn drop_process(&mut self, child: u64) {
+        event!(self, "drop_process", args().word(child as usize),
+            host, host.drop_process(child)).unwrap_or(())
+    }
+}
+
+// The positional manifest is the first request, even for unused capabilities.
+// Retain the original grant specifications and already admitted image snapshots.
+// Replay can reconstruct interpreter values but has no route to image admission.
+fn signature(program: &ir::Program, entry: usize) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    push_bytes(&mut bytes, program.functions[entry].name.as_bytes());
+    let manifest = authority::manifest_program(program, entry)?;
+    manifest.full_world.encode(&mut bytes);
+    for item in manifest.requirements {
+        push_bytes(&mut bytes, item.name.as_bytes());
+        push_bytes(&mut bytes, item.capability.as_bytes());
+    }
+    Ok(bytes)
+}
+fn provision(world: &mut World, tape: &mut Tape<'_>, options: &Options,
+    program: &ir::Program, entry: usize,
+) -> Result<Vec<ir::EntryGrant>, String> {
+    let request = signature(program, entry)?;
+    if !options.replay {
+        let grants = admitted_grants(world, prepare_grants(program, entry, options)?, options)?;
+        let mut response = Vec::new();
+        push_word(&mut response, options.grants.len());
+        for grant in &options.grants { push_bytes(&mut response, grant.as_bytes()); }
+        for grant in &grants {
+            if let ir::EntryGrant::Image(bytes) = grant { push_bytes(&mut response, bytes); }
+        }
+        tape.exchange("entry", &request, Some(response), &mut [0u8; 0]);
+        tape.check()?;
+        return Ok(grants);
+    }
+    let response: Option<Vec<u8>> = tape.exchange("entry", &request, None, &mut [0u8; 0]);
+    tape.check()?;
+    let bytes = response.ok_or("E_TRACE missing entry")?;
+    let mut reader = Reader::new(&bytes);
+    let mut specs = Vec::new();
+    for _ in 0..reader.word().ok_or("E_TRACE invalid grant count")? {
+        specs.push(reader.text().ok_or("E_TRACE invalid grant")?);
+    }
+    let grants = if options.program.is_some() {
+        if options.grants != specs { return Err("E_TRACE call 0 entry program grants differ".to_string()); }
+        prepare_grants(program, entry, options)?
+    } else { crate::entry_grants::prepare(program, entry, &specs)? };
+    let mut result = Vec::new();
+    for grant in grants {
+        match grant {
+            ir::EntryGrant::ImagePath(_) => result.push(ir::EntryGrant::Image(reader.bytes().ok_or("E_TRACE invalid image")?)),
+            other => result.push(other),
+        }
+    }
+    if !reader.done() { return Err("E_TRACE extra entry data".to_string()); }
+    Ok(result)
+}
+
+pub(super) fn run(world: &mut World, path: &str, options: &Options, program: &ir::Program,
+    entry: usize, checked: &check::CheckedProgram,
+) -> Result<Outcome, String> {
+    let mut input = Vec::new();
+    let mut destination = None;
+    if options.replay {
+        input = read_path_bounded_as(world, path, options.input_bytes, true)?;
+        if input.len() < MAGIC.len() + 32 || !input.starts_with(MAGIC) {
+            return Err("E_TRACE invalid trace header or length".to_string());
+        }
+        let end = input.len() - 32;
+        if sha256::digest(&input[..end])[..] != input[end..] {
+            return Err("E_TRACE integrity check failed".to_string());
+        }
+        input.truncate(end);
+    } else {
+        let (parent, name) = location(path);
+        let mut directory = world.directory(&parent).map_err(|errno: i64| io(path, "open trace directory", errno))?;
+        destination = Some(directory.create_private(&name).map_err(|errno: i64| io(path, "create new trace", errno))?);
+    }
+    let start = if options.replay { MAGIC.len() } else { 0usize };
+    let limit = if options.input_bytes > 32 { options.input_bytes - 32 } else { 0usize };
+    let mut tape = Tape { input: Reader::new(&input[start..]), output: MAGIC.to_vec(), limit,
+        number: 0, operation: 1999, problem: None };
+    let grants = provision(world, &mut tape, options, program, entry)?;
+    let live = if options.replay { None } else {
+        Some(driver_host::Host::new(world, options.arguments.clone(), false, Some(checked), entry,
+            options.runtime_source.clone(), options.configuration)?)
+    };
+    let mut host = Traced { tape, live, streams: BTreeMap::new(), stdout: Vec::new(), stderr: Vec::new(), status: 0 };
+    let result = interpreter::run_granted(program, entry, &grants, &mut host);
+    if let Some(real) = host.live.as_mut() { real.finish()?; }
+    host.tape.check()?;
+    let mut outcome = interpreted(program, options, result, host.status, Vec::new(), Vec::new());
+    let finish = args().word(outcome.status as usize).data(&outcome.stdout).data(outcome.diagnostic.as_bytes());
+    let observed = if options.replay { None } else { Some(()) };
+    host.tape.exchange("finish", &finish.bytes, observed, &mut [0u8; 0]);
+    host.tape.check()?;
+    if !host.tape.input.done() { return Err("E_TRACE unconsumed data after finish".to_string()); }
+    if let Some(mut file) = destination {
+        let digest = sha256::digest(&host.tape.output);
+        host.tape.output.extend_from_slice(&digest);
+        file.write_all(&host.tape.output).map_err(|errno: i64| io(path, "write trace", errno))?;
+    }
+    host.stdout.extend_from_slice(&outcome.stdout);
+    outcome.stdout = host.stdout;
+    outcome.stderr = host.stderr;
+    Ok(outcome)
+}

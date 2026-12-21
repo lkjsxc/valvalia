@@ -394,11 +394,11 @@ impl interpreter::Host for Host<'_, '_> {
         environment_value(self.world, name)
     }
 
-    fn argument_count(&self) -> usize {
+    fn argument_count(&mut self) -> usize {
         self.arguments.len()
     }
 
-    fn argument(&self, index: usize) -> Option<Vec<u8>> {
+    fn argument(&mut self, index: usize) -> Option<Vec<u8>> {
         match self.arguments.get(index) {
             Some(argument) => Some(argument.clone()),
             None => None,

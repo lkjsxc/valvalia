@@ -2563,6 +2563,39 @@ for dependent checks, never executable authority. Shared resolution/signature er
 block dependent work; no fabricated types or ownership facts continue analysis.
 Single-error APIs select the first diagnostic from these same production paths. When a rewrite is available, stderr adds VALVALIA_EDITS followed by one JSON object {version:1,path,code,edits:[{start,end,replacement}]}; edits use half-open UTF-8 byte offsets in the unchanged input named by path. Apply each nonoverlapping set atomically, then check the rewritten source again; display line/column values are not edit offsets.
 
+### Interpreter capability traces
+
+`run PATH --engine interpreter --record TRACE` executes with the supplied
+grants and arguments. It creates a new private file (0600 subject to umask).
+Keep the trace outside program directories. It can contain file contents,
+environment values, arguments, image bytes and entropy. Only replay traces
+you trust. SHA-256 detects damage, and anyone who can replace the file can
+also replace the digest. A failed recording may leave an incomplete file.
+`--input-bytes` also bounds each trace including its digest.
+
+`run PATH --engine interpreter --replay TRACE` takes no command-line grants,
+image key or program arguments. Source loading and checking still run.
+The interpreter gets recorded results and logical handle numbers. No live
+program host is constructed. The driver delivers the matching stdout, stderr
+and exit status after successful replay. These options apply to checked Linux
+runs with a single program image, without `--stats` or `--unit-provider`.
+
+Call zero compares the entry name and ordered capability names and kinds,
+including unused grants. This matters for changes that add authority without
+changing any executed operation. Each subsequent request must match in order,
+including write bytes, handle identities and read capacities. A final event
+compares status, scalar output and diagnostics and must end the trace.
+`E_TRACE` reports the first differing call. A different checked program can
+pass for this particular input. The [history cases](../tests/change-rules/history/README.md)
+exercise both preserved behavior and an intentional reply change.
+
+The binary format starts with `valvalia-trace 1` and a newline, followed by
+frames and a 32-byte SHA-256 digest of all preceding bytes. A frame contains
+the method name, operands, failure operation, typed response and output buffer.
+Numbers and lengths use eight little-endian bytes. This records one interpreter
+host boundary. It gives no evidence for native runs, other schedules, child
+output written independently of that boundary, or crash recovery.
+
 ### Item diagnostics after a source refusal
 
 A source refusal remains authoritative: the command fails and publishes no

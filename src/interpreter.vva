@@ -60,11 +60,13 @@ fn valid_connector(address: &[u8]) -> bool {
 }
 
 pub trait Host {
+    /// Stop even if the program ignores the error from an interrupted call.
+    fn interrupted(&self) -> bool { false }
     fn failure_operation(&self) -> u64;
     /// Consume bytes before returning. The borrowed buffer cannot be retained.
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), i64>;
-    fn argument_count(&self) -> usize;
-    fn argument(&self, index: usize) -> Option<Vec<u8>>;
+    fn argument_count(&mut self) -> usize;
+    fn argument(&mut self, index: usize) -> Option<Vec<u8>>;
     fn environment(&mut self, name: &[u8]) -> Result<Option<Vec<u8>>, i64>;
     fn read_stdin(&mut self, bytes: &mut [u8]) -> Result<usize, i64>;
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), i64>;
@@ -207,10 +209,10 @@ impl Host for Vec<u8> {
         self.extend_from_slice(bytes);
         Ok(())
     }
-    fn argument_count(&self) -> usize {
+    fn argument_count(&mut self) -> usize {
         0
     }
-    fn argument(&self, _index: usize) -> Option<Vec<u8>> {
+    fn argument(&mut self, _index: usize) -> Option<Vec<u8>> {
         None
     }
     fn environment(&mut self, _name: &[u8]) -> Result<Option<Vec<u8>>, i64> { Ok(None) }
@@ -3578,6 +3580,7 @@ fn run_inner<'a, H: Host>(
     }
     interpreter.push_frame(entry, values, ReturnTo::Entry)?;
     while let Some(work) = interpreter.work.pop() {
+        if interpreter.host.interrupted() { return Err(interpreter.invalid("host interrupted")); }
         match work {
             Work::Frame(frame) => interpreter.step(frame, &mut machine)?,
             Work::Drop(work) => interpreter.drop_work(work)?,

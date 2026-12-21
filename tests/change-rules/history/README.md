@@ -104,6 +104,23 @@ identical observations. A wrong preimage
 refuses recovery. These finite cases leave other inputs, interleavings,
 failed syncs and persistence after power loss open.
 
+## Interpreter trace checks
+
+The same runner records calls on the pinned trees. The repair replays the
+original verifier on the invalid fork through `not-a-child 2`. On a valid
+suffix the repair intentionally extends the old reply, so that trace must
+diverge at the output write. The repaired tree then serves as the parent
+of the refactor and each negative control. The refactor replays the suffix,
+invalid fork and legacy traces to completion.
+
+Both clock controls and the extra main grant differ at entry, even if they
+never use the extra capability. The wrong tip, stale legacy reply and
+missing parent check differ at their first changed stdout write.
+The [stream fixture](streams.vva) replays a nonzero status, scalar return,
+binary input, clock and argument bytes after the granted directory moves.
+An altered record must fail integrity checking before any output.
+See [interpreter traces](../../../docs/language.md#interpreter-capability-traces).
+
 ## Rechecking the pins
 
 A library change can change the checked instances in either historical root.

@@ -1,0 +1,15 @@
+// Trace bytes can contain NULs. Replaying must not recreate the file.
+pub fn main(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: ExitStatus,
+    mut root: Directory, mut args: Arguments, mut clock: Clock) -> u8 {
+    let mut bytes = [0u8; 4];
+    let count = input.read(&mut bytes).unwrap();
+    let mut file = root.create_private("once").unwrap();
+    file.write_all(&bytes[..count]).unwrap();
+    drop(file);
+    output.write(&bytes[..count]);
+    errors.write(&args.args()[0]);
+    let now = clock.nanoseconds().unwrap();
+    output.write(format!("{now}\n").as_bytes());
+    status.set_status(23u8);
+    17u8
+}
