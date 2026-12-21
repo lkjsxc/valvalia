@@ -1,0 +1,11 @@
+// expect: reject E_CONTRACT
+use std::marker::Invariant;
+
+sealed struct Cursor<'a> { data: &'a [usize] }
+impl<'a> Invariant for Cursor<'a> {
+    fn holds(&self) -> bool { self.data[0usize] == 1usize }
+}
+impl<'a> Cursor<'a> {
+    fn new(data: &'a [usize]) -> Self { Self { data } }
+}
+pub fn probe() -> bool { Cursor::new(&[1usize]).holds() }

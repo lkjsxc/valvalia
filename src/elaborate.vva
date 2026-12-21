@@ -923,7 +923,7 @@ fn elaborate_definitions(
     }
     if problems.is_empty() {
         check_source_calls(&program, &inherited, &c.file_paths)?;
-        invariants::insert_guards(&mut program)?;
+        invariants::insert_guards(&mut program, source)?;
     }
     Ok(program)
 }

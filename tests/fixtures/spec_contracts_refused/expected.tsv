@@ -27,7 +27,10 @@ boolean_order.vva|1:1|ordering requires matching i64 or widened usize operands|E
 mixed_equality.vva|1:1|equality requires matching scalar or widened usize operands|E_CONTRACT
 nonboolean_clause.vva|1:1|clause must have type bool|E_CONTRACT
 dereference.vva|1:12|outside the specification fragment|E_CONTRACT
-index.vva|1:18|outside the specification fragment|E_CONTRACT
+index.vva|1:18|indexing is outside the specification fragment|E_CONTRACT
+index_result.vva|3:27|indexing is outside the specification fragment|E_CONTRACT
+index_invariant.vva|6:31|indexing is outside the specification fragment|E_CONTRACT
+array_literal.vva|1:17|expression is outside the specification fragment|E_CONTRACT
 field.vva|1:17|outside the specification fragment|E_CONTRACT
 cast.vva|1:14|outside the specification fragment|E_CONTRACT
 mutation.vva|1:14|outside the specification fragment|E_CONTRACT

@@ -1,0 +1,5 @@
+// expect: reject E_CONTRACT
+#[requires(rank < values.len())]
+#[ensures(result == values[rank])]
+fn selected(values: &[usize], rank: usize) -> usize { values[rank] }
+pub fn main() -> usize { selected(&[12usize, 10usize], 1usize) }
