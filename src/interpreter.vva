@@ -8,6 +8,7 @@ mod cells;
 mod scalar;
 mod simd;
 mod spec_contracts;
+pub(crate) mod spec_value;
 mod image_data;
 mod machine;
 pub(crate) use machine::MachineChild;

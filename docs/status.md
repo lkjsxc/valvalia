@@ -69,6 +69,10 @@
   [Warm replay](../bench/compiler-warm-check.md) rebuilt one definition for each called and unused Counter method edit and reused 8,141/8,142 compiler definitions.
 - `contracts-unchanged` accepts moved guards and atomically refuses graph edits or deletion.
   [Checked editing](structure.md#inspecting-function-specifications)
+- [Certificate policy](structure.md#certificate-output-and-policy) checks
+  candidate ⇒ baseline separately for `requires` and `ensures` in whole programs
+  and units. The [paired controls](../tools/certificate-implication-test.sh)
+  replay 17 clause pairs over 1,068 snapshots on both engines.
 - [Change notes](structure.md#change-notes) count repeated operation sites.
   [Unit notes](../tools/unit-certificate-test.sh) track callers across
   authenticated imports, including reused schedule units.
@@ -101,6 +105,9 @@
   [arithmetic](../tests/conformance/pass/integer_extended_signed.vva).
 
 ## Next
+
+Measure refusals that need multiple arithmetic premises before extending
+certificate proofs beyond single comparisons.
 
 Try a library-scale package with a separate Rust client.
 

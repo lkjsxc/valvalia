@@ -5,6 +5,8 @@ use crate::{ir, ir_binary, semantic, sha256};
 use std::collections::BTreeSet;
 pub(crate) mod certificate_names;
 pub(crate) mod impact;
+mod implication;
+mod counterexample;
 
 fn erase_spec_locations(function: &mut ir::Function) {
     for index in 0usize..function.requires.len() { function.requires[index].erase_location(); }
@@ -612,13 +614,17 @@ pub(crate) mod verified {
         bytes.extend_from_slice(&ir_binary::write_function(&value));
         format!("clauses={} sha256={}", clauses.len(), sha256::hex_digest(&bytes))
     }
+    struct Guards {
+        function: Option<usize>,
+        clauses: Vec<ir::SpecClause>,
+    }
     struct CertificateFacts {
         instances: BTreeMap<String, String>,
         authority: BTreeMap<String, String>,
         ceilings: BTreeMap<String, String>,
         requires: BTreeMap<String, String>,
         ensures: BTreeMap<String, String>,
-        guard_clauses: BTreeMap<(String, String), Vec<ir::SpecClause>>,
+        guard_clauses: BTreeMap<(String, String), Guards>,
         signatures: BTreeMap<String, String>,
         layouts: BTreeMap<String, String>,
         types: BTreeMap<String, String>,
@@ -671,8 +677,10 @@ pub(crate) mod verified {
             out.ensures.insert(name.clone(), graph(&function.ensures));
             out.signatures.insert(name.clone(), signature(function, &nominal));
             if policy {
-                out.guard_clauses.insert((name.clone(), "requires".to_string()), function.requires.clone());
-                out.guard_clauses.insert((name.clone(), "ensures".to_string()), function.ensures.clone());
+                out.guard_clauses.insert((name.clone(), "requires".to_string()),
+                    Guards { function: Some(index), clauses: function.requires.clone() });
+                out.guard_clauses.insert((name.clone(), "ensures".to_string()),
+                    Guards { function: Some(index), clauses: function.ensures.clone() });
             }
         }
         for index in 0usize..program.types.len() {
@@ -689,8 +697,10 @@ pub(crate) mod verified {
                         out.requires.insert(name.clone(), graph(&slot.requires));
                         out.ensures.insert(name.clone(), graph(&slot.ensures));
                         if policy {
-                            out.guard_clauses.insert((name.clone(), "requires".to_string()), slot.requires.clone());
-                            out.guard_clauses.insert((name, "ensures".to_string()), slot.ensures.clone());
+                            out.guard_clauses.insert((name.clone(), "requires".to_string()),
+                                Guards { function: None, clauses: slot.requires.clone() });
+                            out.guard_clauses.insert((name, "ensures".to_string()),
+                                Guards { function: None, clauses: slot.ensures.clone() });
                         }
                     }
                 }
@@ -699,8 +709,8 @@ pub(crate) mod verified {
         }
         out
     }
-    // Each original positional graph must survive, including repeated clauses.
-    // Exact graph preservation is deliberately not a logical implication solver.
+    // Fast path, including repeated clauses, dyn slots and signatures
+    // outside the implication fragment.
     fn preserved_clauses(old: &[ir::SpecClause], new: &[ir::SpecClause]) -> bool {
         let mut used = vec![false; new.len()];
         for clause in old {
@@ -716,6 +726,37 @@ pub(crate) mod verified {
         }
         true
     }
+    fn guard_refusal(fact: &Fact, before: &CertificateFacts, after: &CertificateFacts,
+        original: Option<&ir::Program>) -> String {
+        let key = (fact.identity.clone(), fact.kind.clone());
+        let Some(old) = before.guard_clauses.get(&key) else { return String::new(); };
+        if old.clauses.is_empty() { return String::new(); }
+        let Some(new) = after.guard_clauses.get(&key) else {
+            return if old.function.is_some() { "unproved removed function".to_string() }
+                else { "unproved removed dyn slot".to_string() };
+        };
+        if preserved_clauses(&old.clauses, &new.clauses) { return String::new(); }
+        let (Some(index), Some(_)) = (old.function, new.function) else {
+            return "unproved dyn slot".to_string();
+        };
+        // The same positional signature commits to the types of all slots.
+        // Use the original arena for both graphs, even if type IDs moved.
+        if before.signatures.get(&fact.identity) != after.signatures.get(&fact.identity) {
+            return "unproved signature change".to_string();
+        }
+        let Some(program) = original else { return "unproved missing baseline".to_string(); };
+        let function = &program.functions[index];
+        // Both requires and ensures must imply their own baseline. Never
+        // assume requires when comparing ensures, even for the same input.
+        match super::implication::prove(program, function, &new.clauses, &old.clauses) {
+            Ok(true) => String::new(),
+            Err(construct) => format!("unproved {construct}"),
+            Ok(false) => match super::counterexample::witness(program, function, &new.clauses, &old.clauses) {
+                Some(reason) => reason,
+                None => "unproved no single-atom or Boolean implication".to_string(),
+            },
+        }
+    }
     fn gained_effects(fact: &Fact) -> String {
         let before = fact.before.as_str().split(';').next().unwrap();
         let after = fact.after.as_str().split(';').next().unwrap();
@@ -727,7 +768,8 @@ pub(crate) mod verified {
         }
         join(&gained)
     }
-    fn refusals(facts: &[Fact], before: &CertificateFacts, after: &CertificateFacts, refactor: bool, witnesses: &crate::check::refactor_equivalence::Witnesses) -> String {
+    fn refusals(facts: &[Fact], before: &CertificateFacts, after: &CertificateFacts,
+        original: Option<&ir::Program>, refactor: bool, witnesses: &crate::check::refactor_equivalence::Witnesses) -> String {
         let mut out = String::new();
         for fact in facts {
             let mut reason = String::new();
@@ -735,14 +777,7 @@ pub(crate) mod verified {
                 let gained = gained_effects(fact);
                 if !gained.is_empty() { reason = format!("new reachable host effects={}", semantic::quote(&gained)); }
             } else if fact.kind == "requires" || fact.kind == "ensures" {
-                let key = (fact.identity.clone(), fact.kind.clone());
-                if let Some(old) = before.guard_clauses.get(&key) {
-                    let preserved = match after.guard_clauses.get(&key) {
-                        Some(clauses) => preserved_clauses(old, clauses),
-                        None => old.is_empty(),
-                    };
-                    if !preserved { reason = "baseline clause removed or changed".to_string(); }
-                }
+                reason = guard_refusal(fact, before, after, original);
             }
             if reason.is_empty() && refactor {
                 let explained = (fact.kind == "instance" && witnesses.functions.contains_key(&fact.identity))
@@ -821,7 +856,7 @@ pub(crate) mod verified {
             }
         }
         let witnesses = crate::check::refactor_equivalence::prove(old, new, &old_ids, &new_ids, &changed);
-        let refused = if policy { refusals(&facts, &before, &after, refactor, &witnesses) } else { String::new() };
+        let refused = if policy { refusals(&facts, &before, &after, Some(old.program()), refactor, &witnesses) } else { String::new() };
         let impact = if note {
             Some(super::impact::partition(old.program(), &old_ids, &old_names.types,
                 new.program(), &new_ids, &new_names.types, &facts))
@@ -867,7 +902,8 @@ pub(crate) mod verified {
         // Unit-local evidence contains imported placeholders, not complete
         // checked roots. Until a unit-specific witness exists, fail closed.
         let witnesses = crate::check::refactor_equivalence::Witnesses { functions: BTreeMap::new(), helpers: BTreeSet::new() };
-        let refused = if policy { refusals(&facts, &before, &after, refactor, &witnesses) } else { String::new() };
+        let original = match old { Some((program, _, _, _)) => Some(program), None => None };
+        let refused = if policy { refusals(&facts, &before, &after, original, refactor, &witnesses) } else { String::new() };
         Ok((Certificate { refused, witnesses, facts, parent, candidate, identical: parent - modified - removed,
             modified, added, removed, correspondence: "checked-canonical-instance".to_string(), display, detail: None }, renamed))
     }

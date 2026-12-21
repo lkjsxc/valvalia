@@ -1098,11 +1098,42 @@ function, a gained host operation in the checked conservative authority
 closure refuses, including in functions with no declared ceiling. A new
 function is compared against an empty host set. Grant metadata alone is not a
 host operation; dynamic and callable dispatch charge their checked promises.
-Every old requires/ensures clause must retain its exact checked positional
-graph (ignoring diagnostic coordinates), including multiplicity. Added clauses
-can pass; replaced clauses refuse even if logically stronger or equivalent.
-Removed functions or dyn slots with baseline clauses refuse as well. This
-rule does not prove logical implication or runtime reachability.
+
+Whole-program and unit policy compare `requires` and `ensures` separately.
+For each kind the **candidate must imply the baseline**. Each side is the
+conjunction of its checked clauses, with an empty set meaning true.
+Replacing `depth <= 8` by `depth <= 4` passes. Replacing it by `depth <= 9`
+or removing it admits a new input and refuses. A postcondition proof cannot
+assume a precondition.
+
+Retaining every old positional graph, including multiplicity and ignoring
+diagnostic coordinates, still passes immediately. If this fails, only a
+corresponding function with no signature change can use the implication
+proof. Removed functions and dyn slots with lost clauses still refuse.
+
+The proof pushes negation through `&&` and `||`. It checks both branches of a
+candidate disjunction or baseline conjunction. Either conjunct can prove a
+goal and either disjunct can satisfy it. Boolean parameters are atoms.
+Integer comparisons normalize to a signed sum of positional observations
+against a constant. The proof compares bounds or an excluded point on the
+same sum and uses single-variable type ranges. It treats scalar parameters,
+`result`, view lengths, `old(v.len())` and result lengths as independent
+values. Each side of a comparison admits an `i64` or `usize` operand or one
+widened `usize` addition or subtraction. Four operands and a one-unit strict
+bound adjustment fit in `i128`.
+
+An `unproved` refusal names the unsupported construct or proof limit. The
+proof never combines arithmetic premises, even for transitivity. It checks
+at most 1,048,576 pairs of normalized nodes, independent of `--limit`.
+A `refuted` refusal gives a positional snapshot on which the interpreter's
+clause evaluator found the candidate true and the baseline false. Labels
+such as `p0:depth` give the position and, when available, the baseline name.
+The diagnostic tries zero and up to 128 single-coordinate changes near
+literals and type boundaries. It can miss a witness and cannot admit a
+change. A snapshot need not be a reachable call or return.
+The [policy controls](../tools/certificate-implication-test.sh) replay both
+directions on the interpreter and native ELF and delete a bound check to
+verify that the off-by-one case detects it.
 
 `--refactor` implies `--policy` and refuses changed review rows unless the
 independent checked-IR equivalence checker establishes one of two narrow

@@ -4,14 +4,6 @@ use super::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind { Bool, Int, Usize, Delta }
 
-struct SpecNumber { low: u64, high: i64 }
-impl SpecNumber {
-    fn boolean(value: bool) -> Self { Self { low: if value { 1 } else { 0 }, high: 0 } }
-    fn before(&self, other: &Self) -> bool {
-        self.high < other.high || (self.high == other.high && self.low < other.low)
-    }
-}
-
 impl<H: Host> Interpreter<'_, H> {
     fn spec_kind(&self, ty: usize) -> Result<Kind, RunError> {
         match self.kind(ty)? {
@@ -225,73 +217,6 @@ impl<H: Host> Interpreter<'_, H> {
         for (ty, value) in args { values.push(self.spec_snapshot(*ty, value, true)?); }
         Ok(values)
     }
-    // The independent evaluator keeps a signed high word and an unsigned low
-    // word. It never invokes ordinary trapping arithmetic on guest operands.
-    fn spec_value(
-        &self, function: usize, clause: &ir::SpecClause, args: &[Option<u64>], result: Option<u64>,
-    ) -> Result<bool, RunError> {
-        let declaration = &self.program.functions[function];
-        let mut values: Vec<SpecNumber> = Vec::new();
-        let mut kinds: Vec<Kind> = Vec::new();
-        for node in &clause.nodes {
-            let kind = match node {
-                ir::SpecOp::Usize(_) | ir::SpecOp::ParamLen(_) | ir::SpecOp::ResultLen
-                | ir::SpecOp::ParamOwnedLen(_) | ir::SpecOp::ResultOwnedLen => Kind::Usize,
-                ir::SpecOp::Int(_) => Kind::Int,
-                ir::SpecOp::Binary { op: ir::BinaryOp::Add | ir::BinaryOp::Sub, .. } => Kind::Delta,
-                ir::SpecOp::Param(index) => self.spec_kind(declaration.locals[*index].ty)?,
-                ir::SpecOp::Result => self.spec_kind(declaration.result)?,
-                _ => Kind::Bool,
-            };
-            let value = match node {
-                ir::SpecOp::Bool(value) => SpecNumber { low: if *value { 1 } else { 0 }, high: 0 },
-                ir::SpecOp::Int(value) => SpecNumber { low: *value as u64, high: if *value < 0 { -1 } else { 0 } },
-                ir::SpecOp::Usize(value) => SpecNumber { low: *value, high: 0 },
-                ir::SpecOp::Param(index) | ir::SpecOp::ParamLen(index) | ir::SpecOp::ParamOwnedLen(index) => {
-                    let word = args.get(*index).copied().flatten()
-                        .ok_or_else(|| self.invalid("specification parameter snapshot is missing"))?;
-                    SpecNumber { low: word, high: if kind == Kind::Int && (word as i64) < 0 { -1 } else { 0 } }
-                }
-                ir::SpecOp::Result | ir::SpecOp::ResultLen | ir::SpecOp::ResultOwnedLen => {
-                    let word = result.ok_or_else(|| self.invalid("specification return snapshot is missing"))?;
-                    SpecNumber { low: word, high: if kind == Kind::Int && (word as i64) < 0 { -1 } else { 0 } }
-                }
-                ir::SpecOp::Not(source) => {
-                    let value = values.get(*source)
-                        .ok_or_else(|| self.invalid("specification operand must precede its use"))?;
-                    SpecNumber { low: if value.low == 0 { 1 } else { 0 }, high: 0 }
-                }
-                ir::SpecOp::Binary { op, left, right } => {
-                    let left = values.get(*left)
-                        .ok_or_else(|| self.invalid("specification operand must precede its use"))?;
-                    let right = values.get(*right)
-                        .ok_or_else(|| self.invalid("specification operand must precede its use"))?;
-                    match op {
-                        ir::BinaryOp::Add => {
-                            let low = left.low.wrapping_add(right.low);
-                            SpecNumber { low, high: if low < left.low { 1 } else { 0 } }
-                        }
-                        ir::BinaryOp::Sub => {
-                            let low = left.low.wrapping_sub(right.low);
-                            SpecNumber { low, high: if left.low < right.low { -1 } else { 0 } }
-                        }
-                        ir::BinaryOp::Eq => SpecNumber::boolean(left.high == right.high && left.low == right.low),
-                        ir::BinaryOp::Ne => SpecNumber::boolean(left.high != right.high || left.low != right.low),
-                        ir::BinaryOp::Lt => SpecNumber::boolean(left.before(right)),
-                        ir::BinaryOp::Le => SpecNumber::boolean(!right.before(left)),
-                        ir::BinaryOp::Gt => SpecNumber::boolean(right.before(left)),
-                        ir::BinaryOp::Ge => SpecNumber::boolean(!left.before(right)),
-                        ir::BinaryOp::And => SpecNumber::boolean(left.low != 0 && right.low != 0),
-                        ir::BinaryOp::Or => SpecNumber::boolean(left.low != 0 || right.low != 0),
-                        _ => return Err(self.invalid("operation is outside the specification fragment")),
-                    }
-                }
-            };
-            values.push(value);
-            kinds.push(kind);
-        }
-        Ok(values.last().ok_or_else(|| self.invalid("specification clause is empty"))?.low != 0)
-    }
     pub(super) fn specifications(
         &mut self, function: usize, clauses: &[ir::SpecClause],
         args: &[Option<u64>], result: Option<u64>, post: bool,
@@ -299,7 +224,8 @@ impl<H: Host> Interpreter<'_, H> {
         let previous = self.site;
         for clause in clauses {
             self.site = Site { function, file: clause.file, line: clause.line };
-            if !self.spec_value(function, clause, args, result)? {
+            if !spec_value::evaluate(self.program, &self.program.functions[function], clause, args, result)
+                .map_err(|message: String| -> RunError { self.invalid(&message) })? {
                 return Err(if post { self.trap(10, "postcondition failed") }
                     else { self.trap(9, "precondition failed") });
             }

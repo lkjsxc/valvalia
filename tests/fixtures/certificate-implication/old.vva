@@ -1,0 +1,53 @@
+#[requires(depth <= 8usize)]
+pub fn depth(depth: usize) -> usize { depth }
+
+#[ensures(result >= left)]
+pub fn offset(left: usize) -> usize { left + 1usize }
+
+#[ensures(result >= left)]
+pub fn both(left: usize, right: usize) -> usize { if left > right { left } else { right } }
+
+#[requires(a)]
+pub fn flags(a: bool, b: bool) -> bool { a && b }
+
+#[requires(a || b)]
+pub fn either(a: bool, b: bool) -> bool { a || b }
+
+#[requires(!(a && b))]
+pub fn negated(a: bool, b: bool) -> bool { a || b }
+
+#[requires(n >= -1)]
+pub fn signed(n: i64) -> i64 { n }
+
+#[requires(n != 18446744073709551615usize)]
+pub fn hole(n: usize) -> usize { n }
+
+#[requires(x + y >= limit + 1usize)]
+pub fn sum(x: usize, y: usize, limit: usize) -> usize { x }
+
+#[requires(x + x <= 8usize)]
+pub fn twice(x: usize) -> usize { x }
+
+#[requires(x - 1usize < 0usize)]
+pub fn underflow(x: usize) -> usize { x }
+
+#[requires(x + 1usize > 18446744073709551615usize)]
+pub fn carry(x: usize) -> usize { x }
+
+#[requires(x >= -9223372036854775808)]
+pub fn minimum(x: i64) -> i64 { x }
+
+#[requires(x <= 18446744073709551615usize)]
+pub fn maximum(x: usize) -> usize { x }
+
+#[ensures(result.len() >= old(v.len()))]
+pub fn append(mut v: Vec<u8>) -> Vec<u8> { v.push(1u8); v }
+
+#[ensures(result.len() <= x.len())]
+pub fn view(x: &[u8]) -> &[u8] { &x[..0usize] }
+
+#[requires(x >= 0)]
+#[requires(x < 9)]
+pub fn separate(x: i64) -> i64 { x }
+
+pub fn main() {}

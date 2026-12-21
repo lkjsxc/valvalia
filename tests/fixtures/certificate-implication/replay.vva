@@ -1,0 +1,123 @@
+// Run the production proof and independent guard evaluator over the same
+// admitted IR as certificate --policy, once per engine.
+mod ir;
+mod ir_text;
+mod diagnostic;
+mod implication;
+mod counterexample;
+mod interpreter { pub mod spec_value; }
+
+fn holds(program: &ir::Program, function: &ir::Function, clauses: &[ir::SpecClause],
+    values: &[Option<u64>], post: bool) -> bool {
+    let result = if post { values[function.params] } else { None };
+    for clause in clauses {
+        if !interpreter::spec_value::evaluate(program, function, clause, values, result).unwrap() {
+            return false;
+        }
+    }
+    true
+}
+
+// Include the neighbours of every literal used in the fixtures, extrema,
+// and the interior value 4 for the repeated-variable comparison.
+fn domain(program: &ir::Program, function: &ir::Function, width: usize, slot: usize) -> Vec<u64> {
+    if slot >= width { return vec![0u64]; }
+    let ty = if slot == function.params { function.result } else { function.locals[slot].ty };
+    match &program.types[ty].kind {
+        ir::TypeKind::Bool => vec![0u64, 1u64],
+        ir::TypeKind::Int { signed: true, .. } =>
+            vec![i64::MIN as u64, (i64::MIN + 1i64) as u64, (-2i64) as u64, (-1i64) as u64,
+                0u64, 1u64, 2u64, 6u64, 7u64, 8u64, 9u64, 10u64, i64::MAX as u64],
+        _ if width == 3usize => vec![0u64, 1u64, 2u64, 3u64, u64::MAX - 1u64, u64::MAX],
+        _ => vec![0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64,
+            u64::MAX - 1u64, u64::MAX],
+    }
+}
+
+fn pair(program: &ir::Program, function: &ir::Function, old: &[ir::SpecClause],
+    new: &[ir::SpecClause], post: bool) -> (usize, bool) {
+    assert!(implication::prove(program, function, new, old).unwrap());
+    let reverse = implication::prove(program, function, old, new).unwrap();
+    let width = function.params + if post { 1usize } else { 0usize };
+    assert!(width <= 3usize);
+    let first = domain(program, function, width, 0usize);
+    let second = domain(program, function, width, 1usize);
+    let third = domain(program, function, width, 2usize);
+    let mut count = 0usize;
+    let mut weaker = false;
+    for x in &first {
+        for y in &second {
+            for z in &third {
+                let values = [Some(*x), Some(*y), Some(*z)];
+                let before = holds(program, function, old, &values, post);
+                let after = holds(program, function, new, &values, post);
+                assert!(!after || before);
+                if before && !after { weaker = true; }
+                count += 1usize;
+            }
+        }
+    }
+    assert_eq!(reverse, !weaker);
+    if weaker {
+        let witness = counterexample::witness(program, function, old, new).unwrap();
+        if function.name == "offset" { assert_eq!(witness, "refuted p0:left=0 result=0"); }
+        if function.name == "both" { assert_eq!(witness, "refuted p0:left=0 p1:right=1 result=0"); }
+        if function.name == "flags" { assert_eq!(witness, "refuted p0:a=true p1:b=false"); }
+    }
+    (count, weaker)
+}
+
+// The script deletes the upper endpoint check in a private copy of the
+// proof. Only the verdict should flip. The evaluated witness stays valid.
+pub fn off_by_one() -> bool {
+    let old = ir_text::read(include_str!("old.vvair")).unwrap();
+    let nine = ir_text::read(include_str!("nine.vvair")).unwrap();
+    let depth = &old.functions[0usize];
+    let candidate = &nine.functions[0usize];
+    assert_eq!(depth.name, "depth");
+    assert_eq!(candidate.name, "depth");
+    let values = [Some(9u64)];
+    assert!(holds(&nine, candidate, &candidate.requires, &values, false));
+    assert!(!holds(&old, depth, &depth.requires, &values, false));
+    assert_eq!(counterexample::witness(&old, depth, &candidate.requires, &depth.requires).unwrap(),
+        "refuted p0:depth=9");
+    let removed: Vec<ir::SpecClause> = Vec::new();
+    assert_eq!(counterexample::witness(&old, depth, &removed, &depth.requires).unwrap(),
+        "refuted p0:depth=9");
+    implication::prove(&old, depth, &candidate.requires, &depth.requires).unwrap()
+}
+
+fn main() -> usize {
+    let old = ir_text::read(include_str!("old.vvair")).unwrap();
+    let new = ir_text::read(include_str!("new.vvair")).unwrap();
+    assert_eq!(old.functions.len(), new.functions.len());
+    let mut pairs = 0usize;
+    let mut strict = 0usize;
+    let mut count = 0usize;
+    for index in 0usize..old.functions.len() {
+        let a = &old.functions[index];
+        let b = &new.functions[index];
+        assert_eq!(a.name, b.name);
+        if a.requires.is_empty() && a.ensures.is_empty() { continue; }
+        let (checked, weaker) = if a.requires.is_empty() {
+            pair(&old, a, &a.ensures, &b.ensures, true)
+        } else { pair(&old, a, &a.requires, &b.requires, false) };
+        count += checked;
+        pairs += 1usize;
+        if weaker { strict += 1usize; }
+    }
+    assert_eq!(pairs, 17usize);
+    assert_eq!(strict, 13usize);
+    assert!(!off_by_one());
+    // A compact shared graph has 1,025 normalized nodes per side.
+    // It exceeds the proof budget even though it only repeats one atom.
+    let depth = &old.functions[0usize];
+    let mut repeated = depth.requires[0usize].clone();
+    for _ in 0usize..510usize {
+        let top = repeated.nodes.len() - 1usize;
+        repeated.nodes.push(ir::SpecOp::Binary { op: ir::BinaryOp::And, left: top, right: top });
+    }
+    let large = vec![repeated];
+    assert_eq!(implication::prove(&old, depth, &large, &large).unwrap_err(), "implication table limit");
+    count
+}

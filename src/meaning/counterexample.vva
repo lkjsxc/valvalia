@@ -1,0 +1,96 @@
+//! Diagnostic only. A missed witness means "unproved", never acceptance.
+//! Replay the complete clause sets on positional snapshots, independently
+//! of the normalizer's choice of variables, signs and bounds.
+use crate::interpreter::spec_value;
+use crate::ir::{Function, Program, SpecClause, SpecOp, TypeKind};
+
+fn holds(program: &Program, function: &Function, clauses: &[SpecClause], values: &[Option<u64>])
+    -> Option<bool> {
+    for clause in clauses {
+        if !spec_value::evaluate(program, function, clause, values, values[function.params]).ok()? {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+fn describe(program: &Program, function: &Function, values: &[Option<u64>]) -> String {
+    let mut text = "refuted".to_string();
+    for (slot, word) in values.iter().enumerate() {
+        let Some(value) = *word else { continue; };
+        let ty = if slot == function.params {
+            text.push_str(" result");
+            function.result
+        } else {
+            text.push_str(&format!(" p{slot}"));
+            let local = &function.locals[slot];
+            if !local.name.is_empty() && local.name.len() <= 64usize
+                && local.name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                text.push(':'); text.push_str(&local.name);
+            }
+            local.ty
+        };
+        match &program.types[ty].kind {
+            TypeKind::Bool => text.push_str(if value == 0u64 { "=false" } else { "=true" }),
+            TypeKind::Int { signed: true, .. } => text.push_str(&format!("={}", value as i64)),
+            TypeKind::Int { .. } => text.push_str(&format!("={value}")),
+            _ => text.push_str(&format!(".len()={value}")),
+        }
+    }
+    if text == "refuted" { text.push_str(" {}"); }
+    text
+}
+
+pub(crate) fn witness(program: &Program, function: &Function, new: &[SpecClause], old: &[SpecClause])
+    -> Option<String> {
+    let mut values: Vec<Option<u64>> = vec![None; function.params + 1usize];
+    // Prefer a literal or its neighbour to an extreme word. Reserve
+    // three of the 64 distinct samples for the remaining type boundaries.
+    let mut samples = vec![1u64];
+    for side in 0usize..2usize {
+        let clauses = if side == 0usize { new } else { old };
+        for clause in clauses {
+            for node in &clause.nodes {
+                let point = match node {
+                    SpecOp::Param(i) | SpecOp::ParamLen(i) | SpecOp::ParamOwnedLen(i) => {
+                        values[*i] = Some(0u64); continue;
+                    }
+                    SpecOp::Result | SpecOp::ResultLen | SpecOp::ResultOwnedLen => {
+                        values[function.params] = Some(0u64); continue;
+                    }
+                    SpecOp::Usize(n) => *n,
+                    SpecOp::Int(n) => *n as u64,
+                    _ => continue,
+                };
+                for value in [point, point.wrapping_add(1u64), point.wrapping_sub(1u64), point / 2u64] {
+                    if samples.len() == 61usize { break; }
+                    if value != 0u64 && !samples.contains(&value) { samples.push(value); }
+                }
+            }
+        }
+    }
+    for value in [u64::MAX, i64::MAX as u64, i64::MIN as u64] {
+        if !samples.contains(&value) { samples.push(value); }
+    }
+    // Try zero, then vary one observed word at a time. Raw bit patterns
+    // are valid i64/usize inputs. Booleans must be zero or one.
+    if holds(program, function, new, &values)? && !holds(program, function, old, &values)? {
+        return Some(describe(program, function, &values));
+    }
+    let mut remaining = 128usize;
+    for slot in 0usize..values.len() {
+        if values[slot].is_none() { continue; }
+        let ty = if slot == function.params { function.result } else { function.locals[slot].ty };
+        for point in &samples {
+            if *point > 1u64 && matches!(program.types[ty].kind, TypeKind::Bool) { continue; }
+            if remaining == 0usize { return None; }
+            remaining -= 1usize;
+            values[slot] = Some(*point);
+            if holds(program, function, new, &values)? && !holds(program, function, old, &values)? {
+                return Some(describe(program, function, &values));
+            }
+        }
+        values[slot] = Some(0u64);
+    }
+    None
+}
