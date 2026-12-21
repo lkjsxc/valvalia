@@ -300,26 +300,53 @@ unset VALVALIA_HISTORY_EVIDENCE
 rm "$base/interpreted/head"
 verify_grants="--grant output --grant errors --grant status --grant root=env:VALVALIA_HISTORY_STATE"
 # shellcheck disable=SC2086
-"$compiler" build "$revision" --library-dir library --entry verify_birth_v1 $verify_grants -o "$work/verify"
+"$compiler" build "$revision" --library-dir library --entry verify_birth_v1 $verify_grants -o "$work/verify_birth_v1"
+# shellcheck disable=SC2086
+"$compiler" build "$revision" --library-dir library --entry verify_birth_receipt_v1 $grants -o "$work/verify_birth_receipt_v1"
+receipts=0
 verify_snapshot() {
     printf '%s\n' "$1" >"$work/want"
     : >"$work/reason"
-    if [ "$#" -eq 2 ]; then printf '%s\n' "$2" >"$work/reason"; fi
+    if [ -n "${2:-}" ]; then printf '%s\n' "$2" >"$work/reason"; fi
+    verifier=verify_birth_v1
+    flags=$verify_grants
+    : >"$work/input"
+    if [ "$#" -eq 3 ]; then
+        verifier=verify_birth_receipt_v1
+        flags=$grants
+        printf '%s\n' "$3" >"$work/input"
+        cp -a "$VALVALIA_HISTORY_STATE" "$work/before"
+    fi
     for mode in native interpreter; do
         if [ "$mode" = native ]; then
-            "$work/verify" >"$work/out" 2>"$work/err"
+            "$work/$verifier" <"$work/input" >"$work/out" 2>"$work/err"
         else
             # shellcheck disable=SC2086
             "$compiler" run "$revision" --library-dir library --engine interpreter \
-                --entry verify_birth_v1 $verify_grants >"$work/out" 2>"$work/err"
+                --entry "$verifier" $flags <"$work/input" >"$work/out" 2>"$work/err"
         fi
         cmp "$work/want" "$work/out" && cmp "$work/reason" "$work/err" ||
-            fail "$mode verifier: expected $1, got $(cat "$work/out") $(cat "$work/err")"
+            fail "$mode $verifier ${3:-}: expected $1, got $(cat "$work/out") $(cat "$work/err")"
+        if [ "$#" -eq 3 ]; then
+            diff -r "$work/before" "$VALVALIA_HISTORY_STATE" || fail "$mode changed the snapshot"
+            receipts=$((receipts + 1))
+        fi
     done
+    rm -rf "$work/before"
 }
 verify_snapshot "verified 1 $t2"
+verify_snapshot "verified 1 $t2" '' "written 1 $t2"
+verify_snapshot "verified 1 $t2" '' "written 0 $tip"
+verify_snapshot "tip-mismatch 0" '' "written 0 $t2"
+verify_snapshot "missing-index 18446744073709551615" '' "recorded 18446744073709551615 $t2"
+for bad in "" "verified 1 $t2" "written 01 $t2" "recorded 18446744073709551616 $t2" \
+    "written 1 A${t2#?}" "written 1 $t2
+written 1 $t2"; do
+    verify_snapshot invalid '' "$bad"
+done
 rm "$base/interpreted/objects/$digest"
 verify_snapshot 'incomplete 1' "incomplete: record 1: object $digest is missing"
+verify_snapshot 'incomplete 1' "incomplete: record 1: object $digest is missing" "written 1 $t2"
 [ ! -e "$base/interpreted/head" ] || fail 'verification rewrote head'
 
 # Two valid plain suffixes at the same height. Bind each verdict to the
@@ -339,14 +366,34 @@ third=$id
 call main "$lineage" "advance N $t2 $child same"
 [ "$code" -eq 0 ] && [ "$reply" = "written 2 ${reply#written 2 }" ] || fail "same REF: $reply"
 verify_snapshot 'not-a-child 2'
+verify_snapshot 'not-a-child 2' '' "written 1 $t2"
 first_tip=
 for note in one two; do
     cp "$base/uncut/log" "$base/uncut/head" "$lineage/"
+    if [ -n "$first_tip" ]; then
+        # Roll back a complete frame. The remaining chain is still valid.
+        verify_snapshot 'missing-index 2' '' "written 2 $first_tip"
+    fi
     call main "$lineage" "advance N $t2 $second $note"
     suffix=${reply#written 2 }
     [ "$code" -eq 0 ] && [ "$reply" = "written 2 $suffix" ] && [ "${#suffix}" -eq 64 ] || fail "suffix: $reply"
     verify_snapshot "verified 2 $suffix"
     [ "$suffix" != "$first_tip" ] || fail 'equal-height sibling matched the trusted tip'
+    if [ -n "$first_tip" ]; then
+        verify_snapshot 'tip-mismatch 2' '' "written 2 $first_tip"
+        verify_snapshot "verified 2 $suffix" '' "recorded 1 $t2"
+        # The longer fork shares all revision IDs through 2 with the first branch.
+        cp -a "$lineage" "$base/longer"
+        VALVALIA_HISTORY_STATE=$base/longer
+        call main "$base/longer" "advance T $suffix $third three"
+        latest=${reply#written 3 }
+        [ "$code" -eq 0 ] && [ "$reply" = "written 3 $latest" ] && [ "${#latest}" -eq 64 ] || fail "extension: $reply"
+        verify_snapshot "verified 3 $latest" '' "written 2 $suffix"
+        verify_snapshot 'tip-mismatch 2' '' "written 2 $first_tip"
+        truncate -s -1 "$base/longer/log"
+        verify_snapshot damaged 'damaged: incomplete history record' "written 2 $suffix"
+        VALVALIA_HISTORY_STATE=$lineage
+    fi
     first_tip=$suffix
 done
 
@@ -369,6 +416,9 @@ cp "$fixture/noop.archive" "$lineage/objects/$noop"
 cat "$work/frame" >>"$lineage/log"
 emit_id "$(sha256sum "$work/frame" | cut -c1-64)" >>"$lineage/log"
 verify_snapshot 'incomplete 3' 'incomplete: record 3: BIRTH_GAP'
+verify_snapshot 'incomplete 3' 'incomplete: record 3: BIRTH_GAP' "recorded 1 $t2"
+[ "$receipts" -eq 38 ] || fail "expected 38 receipt checks, got $receipts"
+printf 'ok history receipts: 19 cases per engine, expected=38 completed=%s results=%s complete\n' "$receipts" "$receipts"
 export VALVALIA_HISTORY_EVIDENCE=$fixture
 printf 'ok history birth: 6/6 snapshots on both engines, sibling tips bound, missing archive, same REF and BIRTH_GAP refused\n'
 

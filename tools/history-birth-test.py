@@ -22,6 +22,7 @@ GRANTS = ["--entry", "inspect_birth_v1", "--grant", "input", "--grant", "output"
           "--grant", "errors", "--grant", "status", "--grant", "root=env:VALVALIA_HISTORY_STATE",
           "--grant", "evidence=env:VALVALIA_HISTORY_EVIDENCE"]
 VERIFY = ["--entry", "verify_birth_v1", *GRANTS[4:-2]]
+RECEIPT = ["--entry", "verify_birth_receipt_v1", *GRANTS[2:-2]]
 MAGIC = b"VVA-V1-MODEL\0"
 
 
@@ -449,7 +450,7 @@ def frame(index, previous, ref, name, event):
     return body + hashlib.sha256(body).digest()
 
 
-def writer_cases(work, binary, plain, verifier):
+def writer_cases(work, binary, plain, verifier, receipt_verifier):
     cases = Cases(work / "writer", [binary])
     first = cases.setup()
     log = cases.root / "log"
@@ -467,6 +468,7 @@ def writer_cases(work, binary, plain, verifier):
         if not expected.startswith("written "):
             require(log.read_bytes() == before, "unexpected append")
         steps += 1
+        return result.stdout
 
     def publish(index, action, m):
         before = log.read_bytes()
@@ -508,8 +510,8 @@ def writer_cases(work, binary, plain, verifier):
     request("B", second, "incomplete", b"incomplete: PARENT_ARCHIVE\n")
     (cases.evidence / "parent.archive").write_bytes(archive("candidate"))
     mapping.write_text(json.dumps(second))
-    publish(2, "B", second)
-    request("A", first, f"recorded 1 {tip}")
+    final = publish(2, "B", second)
+    retry = request("A", first, f"recorded 1 {tip}")
     published = log.read_bytes()
     bad = bytearray(published)
     bad[97] ^= 1
@@ -537,13 +539,20 @@ def writer_cases(work, binary, plain, verifier):
     before = snapshot(cases.root)
     request("B", second, "incomplete", b"incomplete: BIRTH_GAP\n")
     require(snapshot(cases.root) == before, "gap staged or changed the store")
-    request("X", alternate, f"recorded 1 {other}")
+    rival = request("X", alternate, f"recorded 1 {other}")
     require(steps == 12, steps)
     print(f"ok history birth writer native: {steps}/12 complete, linked pair and interrupted lineage")
     shutil.rmtree(cases.evidence)
     (cases.root / "head").unlink()
     staged_noop.write_bytes(raw)
     log.write_bytes(published)
+    # Feed the actual retries back without the writer's evidence or cached head.
+    before = snapshot(cases.root)
+    for receipt, expected in [(retry, f"verified 2 {final}"), (rival, "tip-mismatch 1")]:
+        result = subprocess.run([receipt_verifier], input=receipt, capture_output=True, env=cases.env, check=True)
+        require(result.stdout == (expected + "\n").encode() and not result.stderr, (receipt, result))
+        require(snapshot(cases.root) == before, "receipt verification modified the store")
+    print("ok history birth receipts native: 2/2 complete, original and rival retries")
     verify_cases(cases, verifier, child)
 
 
@@ -655,6 +664,7 @@ def main():
                         *GRANTS, "-o", binary], check=True)
         authority(compiler, GRANTS)
         authority(compiler, VERIFY)
+        authority(compiler, RECEIPT)
         cases = Cases(work / "inputs", [binary])
         cases.mapped()
         cases.legacy()
@@ -671,7 +681,10 @@ def main():
                         "--entry", "main", *GRANTS[2:-2], "-o", plain], check=True)
         subprocess.run([compiler, "build", SOURCE, "--no-store", "--library-dir", "library",
                         *VERIFY, "-o", verifier], check=True)
-        writer_cases(work, writer, plain, verifier)
+        receipt_verifier = work / "verify-receipt"
+        subprocess.run([compiler, "build", SOURCE, "--no-store", "--library-dir", "library",
+                        *RECEIPT, "-o", receipt_verifier], check=True)
+        writer_cases(work, writer, plain, verifier, receipt_verifier)
 
 
 if __name__ == "__main__":

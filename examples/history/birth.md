@@ -197,6 +197,37 @@ a trusted tip from `verified` itself. The verifier checks internal consistency
 of the whole chain without reading `head`, locking, repairing or deciding
 admission. A complete record can be visible before sync.
 
+### Checking a saved receipt after later writes
+
+Keep the original writer reply outside the store. To accept a newer snapshot
+only if it contains that acknowledged prefix, feed the saved line to
+[`verify_birth_receipt_v1`](revision.vva) on the same stable read-only snapshot.
+
+```sh
+target/valvalia run examples/history/revision.vva --library-dir library --no-store \
+  --entry verify_birth_receipt_v1 --grant input --grant output --grant errors --grant status \
+  --grant root=env:VALVALIA_HISTORY_STATE < receipt.txt
+```
+
+Supply one `written N TIP` or `recorded N TIP` line through EOF, with an
+optional final LF. Use single spaces, a canonical unsigned decimal index
+(0 through 18446744073709551615) and 64 lowercase hex digits. Other
+inputs, including a verifier reply, give `invalid`.
+
+After checking the log through EOF, the verifier compares frame N with the
+receipt. A missing or short log gives `missing-index N`. A different tip at
+that index gives `tip-mismatch N`, even if both branches have the same
+revision IDs. These refusals precede object checks. A match still requires
+the full verification above, including at least one birth and all later
+records. Only `verified M FINAL_TIP` succeeds, where M is the last index
+in this snapshot and may exceed N.
+
+The caller must trust the receipt's origin. A match binds the prefix through
+N under the digest assumptions below. It cannot distinguish two valid
+extensions of that prefix or establish the latest durable tip.
+
+### Verification costs
+
 Legacy `verify` can recover the store and checks the revision chain, ignoring
 birth events and archives. It still returns `verified N`. The offline
 [`snapshot`](history_store.vva) holds records and the action index in memory
