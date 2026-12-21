@@ -46,8 +46,6 @@ pub(crate) fn graph(program: &ir::Program, ids: &[String], types: &[String], cha
                 // An Invoke can consume a descriptor supplied by the caller.
                 // A Bind in this body does not identify that descriptor.
                 ir::Op::Invoke { .. } => unresolved.push(index),
-                // Other units can supply witnesses absent from this receipt.
-                ir::Op::DynCall { .. } if unit => unresolved.push(index),
                 _ => {}
             }
         }
@@ -55,8 +53,9 @@ pub(crate) fn graph(program: &ir::Program, ids: &[String], types: &[String], cha
     for (index, ty) in program.types.iter().enumerate() {
         if changed.contains(&format!("ir:type:{}", types[index])) { roots.push(base + index); }
         for child in super::children(&ty.kind) { users[base + child].push(base + index); }
+        // A local witness cannot exclude other units' targets for calls or owned drops.
         if matches!(ty.kind, ir::TypeKind::Dyn { .. })
-            && !program.dyn_witnesses.iter().any(|witness| witness.interface == index) {
+            && (unit || !program.dyn_witnesses.iter().any(|witness| witness.interface == index)) {
             unresolved.push(base + index);
         }
     }

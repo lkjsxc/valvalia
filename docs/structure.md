@@ -1057,16 +1057,19 @@ claims. They reopen authenticated bodies, including reused callers, to build
 one dependency graph per revision. Only one unit pair's IR is needed at a
 time. The graphs and correspondence tables span the package. An imported
 slot links to its defining unit, exact interface identity and linkage name
-from admission. Missing definitions refuse the note. A changed target can
-affect a caller even when its local projection is equal. Host operations
+from admission. The review body's import index sits outside the `exact`
+digest and the store seal authenticates it with the body. Missing definitions
+refuse the note. A changed target can affect a caller even when its local
+projection is equal. Host operations
 follow checked summaries, including advertised ceilings at imports. Grant
 rows describe checked entry signatures, not live capabilities.
 
 The [partition](#change-notes) covers local occurrences only. Imported
 placeholders carry edges. For a change row with `unit` and `identity`, look
 up `UNIT::IDENTITY` in impact lists and operation sites. This distinguishes
-instances of the same template in different units. An indirect call or dyn
-dispatch can receive a target from another unit, so the call and its callers
+instances of the same template in different units. Other units can supply
+indirect call targets and dyn witnesses, even when a local witness exists.
+Indirect calls, all dyn uses (including implicit drops) and their callers
 remain unknown unless already affected. Each impact list and the change
 list have independent limits. The unit text note shows affected and unknown
 names and keeps the usual unit summary. Whole-program folding and layout

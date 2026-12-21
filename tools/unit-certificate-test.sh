@@ -366,6 +366,75 @@ for variant in s-guard s-clock; do
     grep -q E_CERTIFICATE_POLICY "$work/refusal"
     jq -e '.counts.omitted>0 and .changes==[]' "$work/truncated" >/dev/null
 done
+# The local Square witness cannot resolve the drop of an app-owned Loud.
+# Compare the same destructor edit with and without all witnesses in scope.
+mkdir "$work/dyn-parent"
+cat >"$work/dyn-parent/units.vva" <<'VVA'
+const UNITS: &[&str] = &["core=core.vva", "app=app.vva"];
+const DEPENDS: &[&str] = &["app=core"];
+const ENTRY: &str = "app::main";
+VVA
+cat >"$work/dyn-parent/core.vva" <<'VVA'
+pub trait Shape {
+    #[authority()]
+    fn area(&self) -> u64;
+}
+pub struct Square { pub side: u64 }
+impl Shape for Square {
+    fn area(&self) -> u64 { self.side * self.side }
+}
+pub fn unit_square() -> Box<dyn Shape> { Box::new(Square { side: 1u64 }) }
+pub fn discard(shape: Box<dyn Shape>) -> u64 { 7u64 }
+VVA
+cat >"$work/dyn-parent/app.vva" <<'VVA'
+use crate::core::{Shape, discard, unit_square};
+struct Loud { size: u64 }
+impl Drop for Loud {
+    fn drop(&mut self) { let _seen = self.size + 1u64; }
+}
+impl Shape for Loud {
+    fn area(&self) -> u64 { self.size }
+}
+pub fn main() -> u64 {
+    let first = unit_square();
+    let shape: Box<dyn Shape> = Box::new(Loud { size: 3u64 });
+    discard(first) + discard(shape)
+}
+VVA
+cat >"$work/dyn-parent/whole.vva" <<'VVA'
+mod core;
+mod app;
+pub fn main() -> u64 { app::main() }
+VVA
+cp -r "$work/dyn-parent" "$work/dyn-edit"
+sed -i 's/self.size + 1u64/self.size + 2u64/' "$work/dyn-edit/app.vva"
+whole dyn-edit dyn-parent --format note-json --limit 10000 | jq -e '
+    .counts.modified==1 and (.changes[0].identity|startswith("ir:<app::Loud as Drop>::drop")) and
+    (.impact.affected.instances|index("ir:core::discard")!=null)' >/dev/null
+unit dyn-edit dyn-parent --format note-json --limit 10000 | jq -e '
+    .counts.modified==1 and (.changes[0].identity|startswith("ir:<app::Loud as Drop>::drop")) and
+    (.impact.unknown.instances + .impact.affected.instances|index("core::ir:core::discard")!=null) and
+    (.impact.unaffected.instances|index("core::ir:core::discard")==null)' >/dev/null
+
+# Both providers stay in the package. Only the defining target behind the
+# facade changes, so no local body change can account for the caller's impact.
+mkdir "$work/export-one"
+cat >"$work/export-one/units.vva" <<'VVA'
+const UNITS: &[&str] = &["one=one.vva", "two=two.vva", "facade=facade.vva", "app=app.vva"];
+const DEPENDS: &[&str] = &["facade=one", "app=facade"];
+const ENTRY: &str = "app::main";
+VVA
+echo 'pub fn value() -> u64 { 1u64 }' >"$work/export-one/one.vva"
+echo 'pub fn value() -> u64 { 2u64 }' >"$work/export-one/two.vva"
+echo 'pub use crate::one::value;' >"$work/export-one/facade.vva"
+echo 'pub fn main() -> u64 { crate::facade::value() }' >"$work/export-one/app.vva"
+cp -r "$work/export-one" "$work/export-two"
+sed -i 's/one::value/two::value/' "$work/export-two/facade.vva"
+sed -i 's/facade=one/facade=two/' "$work/export-two/units.vva"
+unit export-two export-one --format note-json --limit 10000 | jq -e '
+    .changes==[] and .counts.identical==3 and .impact.affected.instances==["app::ir:app::main"] and
+    .impact.unaffected.instances==["one::ir:one::value","two::ir:two::value"]' >/dev/null
+
 # An unchanged descriptor consumer and its caller in another unit remain
 # unknown. A local Bind cannot resolve an arbitrary Invoke in the consumer.
 mkdir "$work/callback"
