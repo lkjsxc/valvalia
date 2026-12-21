@@ -61,7 +61,7 @@ private def locate (image : ByteArray) : Except String Region := do
   let some (start, limit) := found | throw "entry outside an RX segment"
   -- Current no-grant startup: restore stack, clear EBP, call the selected entry,
   -- save RAX in the runtime result slot. Anchor to e_entry, never search for values.
-  let site := start + 0x168
+  let site := start + 0x183
   ensure (bytesAt image site [0x49,0x8b,0x64,0x24,0x30,0xbd,0,0,0,0,0xe8] &&
           bytesAt image (site+15) [0x49,0x89,0x44,0x24,0x18]) "unrecognized entry dispatch"
   let rel ← number image (site+11) 4
