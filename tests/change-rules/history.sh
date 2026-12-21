@@ -10,7 +10,7 @@ suite=tests/change-rules/history
 mkdir -p target
 work=$(mktemp -d "$PWD/target/history-rules.XXXXXX")
 completed=0
-expected=24
+expected=38
 cleanup() {
     local code=$?
     if ((code == 0 && completed == expected)); then
@@ -36,24 +36,28 @@ extract() {
 }
 extract before a1fdd0e22edb58bef8bb3b6e31b58c1631ca73c5
 extract repair 1df9d6366c08254db257f0dd0478056c5ce35605
-controls=(refactor clock unused silent)
+controls=(refactor clock unused silent stale blind main_grant)
 for v in "${controls[@]}"; do cp -R "$work/repair" "$work/$v"; done
 sed -i '/^fn verify_records(/,/^}/ s/\blast\b/endpoint/g' "$work/refactor/revision.vva"
 sed -i '/^pub fn verify_birth_v1(/ { s/root: ReadDirectory)/root: ReadDirectory, mut clock: Clock)/; a\    let _now = clock.nanoseconds();
 }' "$work/clock/revision.vva"
 sed -i '/^pub fn verify_birth_v1(/ s/root: ReadDirectory)/root: ReadDirectory, clock: Clock)/' "$work/unused/revision.vva"
 sed -i '/verified {last} {}/ s/records\[last\]/records[1usize]/' "$work/silent/revision.vva"
+sed -i '/if !births { return reply/ s/&format!("verified {last}")/"verified 1"/' "$work/stale/revision.vva"
+sed -i 's/if parents.len() != 1usize || parents\[0\] != records\[index - 1usize\].reference {/if false {/' "$work/blind/revision.vva"
+sed -i '/^pub fn main(/ s/root: Directory)/root: Directory, clock: Clock)/' "$work/main_grant/main.vva"
 # Identical relative source names keep even the exact IR digests independent
 # of the checkout and temporary directory names.
 for v in before repair "${controls[@]}"; do
     (
         cd "$work/$v"
         "$compiler" ir revision.vva --no-store -o "$work/$v-revision.vvair"
-        if [[ $v == before || $v == repair ]]; then
+        if [[ $v == before || $v == repair || $v == main_grant ]]; then
             "$compiler" ir main.vva --no-store -o "$work/$v-main.vvair"
         fi
     )
 done
+"$compiler" test tests/change-rules/rules.vva --no-store --jobs 1
 "$compiler" ir tests/change-rules/history.vva --no-store -o "$work/rule.vvair"
 
 project() {
@@ -96,6 +100,10 @@ fi
 grep -q 'incomplete checked note' "$work/short.err"
 [[ ! -s $work/short.entry ]]
 note repair repair main
+note before main_grant main
+note repair main_grant main
+jq -e 'any(.changes[]; .kind=="authority" and .identity=="ir:main" and .after==(.before+"5:Clock,"))' \
+    "$work/repair-main_grant-main.json" >/dev/null
 for v in "${controls[@]}"; do
     note repair "$v" revision
     note before "$v" revision
@@ -160,6 +168,20 @@ observe() {
         <<< "A $tip $child $digest"
     cp "$state/head" "$data/first"
     probe birth
+    # Append a record pointing back at the original revision on a fork.
+    # The log and objects are valid, but this revision is no child of the birth.
+    (
+        cp -R "$state" "$data/fork"
+        state=$data/fork
+        local first
+        first=$(cat "$data/write1")
+        call "$data/bad-write" "$writer-main" main --grant input <<< "advance M ${first#written 1 } $parent suffix"
+        grep -Eq '^written 2 [0-9a-f]{64}$' "$data/bad-write"
+        probe invalid
+        if [[ $writer == repair ]]; then
+            grep -Eq '^verified 2 [0-9a-f]{64}$' "$data/blind-invalid"
+        fi
+    )
     put_tree "$child" "$work/child" "$second"
     local birth advance
     birth=$(cat "$data/write1")
@@ -176,7 +198,9 @@ observe() {
         cmp "$data/repair-birth" "$data/silent-birth"
         printf 'verified 2 %s\n' "${birth#written 1 }" | cmp - "$data/silent-suffix"
     fi
-    call "$data/legacy" "$writer-revision" verify </dev/null
+    for v in "${versions[@]}"; do
+        call "$data/$v-legacy" "$v-revision" verify </dev/null
+    done
     # Roll back the head by one record and retry. Keep the old inode live
     # without creating a second name for the log.
     cp "$state/head" "$data/final"
@@ -197,9 +221,9 @@ observe() {
     done
     for v in "${versions[@]}"; do
         jq -nc --rawfile write1 "$data/write1" --rawfile write2 "$data/write2" --rawfile birth "$data/$v-birth" \
-            --rawfile suffix "$data/$v-suffix" --rawfile legacy "$data/legacy" --rawfile retry "$data/retry" \
+            --rawfile suffix "$data/$v-suffix" --rawfile legacy "$data/$v-legacy" --rawfile invalid "$data/$v-invalid" --rawfile retry "$data/retry" \
             --arg inode "$inode" '["write birth",$write1],["write suffix",$write2],["birth",$birth],
-            ["suffix",$suffix],["legacy",$legacy],["retry",$retry],["recovery",$inode]' > "$work/$engine-$v.rows"
+            ["suffix",$suffix],["legacy",$legacy],["invalid",$invalid],["retry",$retry],["recovery",$inode]' > "$work/$engine-$v.rows"
     done
 }
 
@@ -210,10 +234,11 @@ verdict() {
     completed=$((completed+1))
 }
 check() {
-    local input=$work/$engine-$1-$2.json repair=false
+    local input=$work/$engine-$1-$2.json repair=false main=repair
+    if [[ $2 == main_grant ]]; then main=main_grant; fi
     if [[ $1 == before ]]; then repair=true; fi
     jq -ns --argjson repair "$repair" --slurpfile left "$work/$engine-$1.rows" --slurpfile right "$work/$engine-$2.rows" \
-        --slurpfile main "$work/$1-repair-main.entry" --slurpfile revision "$work/$1-$2-revision.entry" \
+        --slurpfile main "$work/$1-$main-main.entry" --slurpfile revision "$work/$1-$2-revision.entry" \
         '{repair:$repair, rows:[$main[], $revision[], ([$left,$right]|transpose[] |
             if .[0][0]!=.[1][0] then error("unpaired observations") else [.[0][0],.[0][1],.[1][1]] end)]}' > "$input"
     verdict "$1 to $2" "$3" < "$input"
@@ -227,10 +252,15 @@ for engine in native interpreter; do
         check "$from" clock "refuse revision authority"
         check "$from" unused "refuse revision authority"
         check "$from" silent "refuse suffix"
+        check "$from" stale "refuse legacy"
+        check "$from" blind "refuse invalid"
+        check "$from" main_grant "refuse main authority"
     done
     valid=$work/$engine-before-repair.json
     jq 'del(.rows[-1])' "$valid" > "$work/control"
     verdict missing hold < "$work/control"
+    jq '.rows[0]+= ["extra"]' "$valid" > "$work/control"
+    verdict arity hold < "$work/control"
     jq '.rows[-1]=.rows[-2]' "$valid" > "$work/control"
     verdict duplicate hold < "$work/control"
     jq '.rows[-1][1]="new inode"' "$valid" > "$work/control"

@@ -4,7 +4,7 @@
 use crate::{ir, ir_binary, semantic, sha256};
 use std::collections::BTreeSet;
 pub(crate) mod certificate_names;
-mod impact;
+pub(crate) mod impact;
 
 fn erase_spec_locations(function: &mut ir::Function) {
     for index in 0usize..function.requires.len() { function.requires[index].erase_location(); }
@@ -412,13 +412,13 @@ pub(crate) mod verified {
     }
     // Two instructions can have the same callee and displayed arguments. Keep
     // their multiplicity without treating a move as a removal and an addition.
-    type SiteCounts = BTreeMap<String, usize>;
-    fn operation_sites(checked: &crate::check::CheckedProgram, ids: &[String], display: &[String]) -> BTreeMap<String, SiteCounts> {
-        let program = checked.program();
-        let summaries = crate::check::authority_summaries(checked);
+    pub(crate) type SiteCounts = BTreeMap<String, usize>;
+    pub(crate) fn operation_sites(program: &ir::Program, summaries: &[Vec<String>], ids: &[String],
+        display: &[String], local: Option<&[bool]>) -> BTreeMap<String, SiteCounts> {
         let mut out = BTreeMap::new();
         for index in 0usize..program.functions.len() {
             let function = &program.functions[index];
+            if let Some(mask) = local { if !mask[index] { continue; } }
             let mut texts: BTreeMap<usize, String> = BTreeMap::new();
             for instruction in &function.body {
                 if let ir::Op::Text { dst, bytes } = &instruction.op {
@@ -456,14 +456,12 @@ pub(crate) mod verified {
         }
         excess
     }
-    fn note_detail(old: &crate::check::CheckedProgram, old_ids: &[String], old_display: &[String], old_types: &[String],
-        new: &crate::check::CheckedProgram, new_ids: &[String], new_display: &[String], new_types: &[String], facts: &[Fact]) -> NoteDetail {
-        let before = operation_sites(old, old_ids, old_display);
-        let after = operation_sites(new, new_ids, new_display);
+    pub(crate) fn site_changes(before: &BTreeMap<String, SiteCounts>, after: &BTreeMap<String, SiteCounts>)
+        -> BTreeMap<String, (Vec<String>, Vec<String>)> {
         let empty = BTreeMap::new();
         let mut names: BTreeSet<String> = BTreeSet::new();
-        for (name, _) in &before { names.insert(name.clone()); }
-        for (name, _) in &after { names.insert(name.clone()); }
+        for (name, _) in before { names.insert(name.clone()); }
+        for (name, _) in after { names.insert(name.clone()); }
         let mut sites = BTreeMap::new();
         for name in names {
             let old_sites = before.get(&name).unwrap_or(&empty);
@@ -471,6 +469,13 @@ pub(crate) mod verified {
             if old_sites == new_sites { continue; }
             sites.insert(name, (excess_sites(old_sites, new_sites), excess_sites(new_sites, old_sites)));
         }
+        sites
+    }
+    fn note_detail(old: &crate::check::CheckedProgram, old_ids: &[String], old_display: &[String], old_types: &[String],
+        new: &crate::check::CheckedProgram, new_ids: &[String], new_display: &[String], new_types: &[String], facts: &[Fact]) -> NoteDetail {
+        let before = operation_sites(old.program(), &crate::check::authority_summaries(old), old_ids, old_display, None);
+        let after = operation_sites(new.program(), &crate::check::authority_summaries(new), new_ids, new_display, None);
+        let sites = site_changes(&before, &after);
         // A modified instance whose body is identical when types are named
         // rather than laid out changed only through the layout of a type.
         let mut old_nominal = BTreeMap::new();
@@ -830,7 +835,7 @@ pub(crate) mod verified {
     // instances. Their authenticated signatures and effects still enter the
     // local type, call and authority facts.
     pub(crate) fn unit_certificate(old: Option<(&ir::Program, &[bool], &[Vec<String>], &super::certificate_names::Names)>,
-        new: Option<(&ir::Program, &[bool], &[Vec<String>], &super::certificate_names::Names)>, policy: bool, refactor: bool) -> Result<Certificate, String> {
+        new: Option<(&ir::Program, &[bool], &[Vec<String>], &super::certificate_names::Names)>, policy: bool, refactor: bool) -> Result<(Certificate, Vec<String>), String> {
         let mut display = BTreeMap::new();
         let mut renamed = Vec::new();
         if let (Some((a, a_local, _, a_names)), Some((b, b_local, _, _))) = (old, new) {
@@ -863,8 +868,8 @@ pub(crate) mod verified {
         // checked roots. Until a unit-specific witness exists, fail closed.
         let witnesses = crate::check::refactor_equivalence::Witnesses { functions: BTreeMap::new(), helpers: BTreeSet::new() };
         let refused = if policy { refusals(&facts, &before, &after, refactor, &witnesses) } else { String::new() };
-        Ok(Certificate { refused, witnesses, facts, parent, candidate, identical: parent - modified - removed,
-            modified, added, removed, correspondence: "checked-canonical-instance".to_string(), display, detail: None })
+        Ok((Certificate { refused, witnesses, facts, parent, candidate, identical: parent - modified - removed,
+            modified, added, removed, correspondence: "checked-canonical-instance".to_string(), display, detail: None }, renamed))
     }
     fn unit_facts(input: Option<(&ir::Program, &[bool], &[Vec<String>], &super::certificate_names::Names)>, renamed: &[String], policy: bool,
         display: &mut BTreeMap<String, String>) -> Result<CertificateFacts, String> {
@@ -936,7 +941,7 @@ fn binding_changes(name: &str, old: &std::collections::BTreeMap<String, crate::c
     }
     (removed, added)
 }
-fn binding_list(values: &[String]) -> String {
+pub(crate) fn binding_list(values: &[String]) -> String {
     let mut out = String::from("[");
     for (index, value) in values.iter().enumerate() {
         if index != 0usize { out.push(','); }
@@ -945,7 +950,7 @@ fn binding_list(values: &[String]) -> String {
     out.push(']');
     out
 }
-fn impact_list(out: &mut String, key: &str, ids: &[String], limit: usize) {
+pub(crate) fn impact_list(out: &mut String, key: &str, ids: &[String], limit: usize) {
     let shown = ids.len().min(limit);
     out.push_str(&format!(",\"{key}\":{{\"count\":{},\"omitted\":{},\"instances\":{}}}",
         ids.len(), ids.len() - shown, binding_list(&ids[..shown])));

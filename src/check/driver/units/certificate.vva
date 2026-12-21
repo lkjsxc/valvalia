@@ -2,6 +2,7 @@
 //! body receipts never become CheckedProgram or native emission authority.
 use super::*;
 use crate::semantic;
+use crate::meaning::{impact, binding_list, impact_list};
 use crate::meaning::verified::{self, Fact};
 
 struct Selection {
@@ -41,6 +42,91 @@ fn dependency_changed(old: &Selection, new: &Selection, left: &review::Claim, ri
     }
     false
 }
+// Never join on a display or a canonical review name. The checker resolves
+// reexports to the defining binding, even when reached through several imports.
+type Link = (String, String, String);
+struct Package {
+    graph: impact::Graph,
+    definitions: BTreeMap<Link, (usize, String)>,
+    imports: Vec<(Link, usize, String)>,
+    local: BTreeMap<String, usize>,
+}
+impl Package {
+    fn new() -> Self {
+        Self { graph: impact::Graph { users: Vec::new(), roots: Vec::new(), unresolved: Vec::new() },
+            definitions: BTreeMap::new(), imports: Vec::new(), local: BTreeMap::new() }
+    }
+    fn append(&mut self, name: &str, interface: &str, body: &review::Body, changed: &BTreeSet<String>) -> Result<(), String> {
+        let base = self.graph.users.len();
+        let ids = &body.origins.functions;
+        let graph = impact::graph(&body.program, ids, &body.origins.types, changed, true);
+        for mut edges in graph.users {
+            for at in 0usize..edges.len() { edges[at] += base; }
+            self.graph.users.push(edges);
+        }
+        for root in graph.roots { self.graph.roots.push(base + root); }
+        for root in graph.unresolved { self.graph.unresolved.push(base + root); }
+        let mut imported = 0usize;
+        for (index, id) in ids.iter().enumerate() {
+            if body.local[index] {
+                let key = (name.to_string(), interface.to_string(), body.program.functions[index].name.clone());
+                if self.definitions.insert(key, (base + index, format!("{name}::{id}"))).is_some()
+                    || self.local.insert(format!("{name}::{id}"), base + index).is_some() {
+                    return Err(problem("duplicate unit note definition"));
+                }
+            } else {
+                let link = &body.imports[imported];
+                self.imports.push(((link.unit.clone(), link.interface_identity.clone(), link.name.clone()), base + index, format!("{name}::{id}")));
+                imported += 1usize;
+            }
+        }
+        Ok(())
+    }
+    fn link(&mut self) -> Result<BTreeMap<String, (usize, String)>, String> {
+        let mut targets = BTreeMap::new();
+        for (key, slot, id) in &self.imports {
+            let target = self.definitions.get(key).ok_or_else(|| problem("unit note import has no selected definition"))?;
+            self.graph.users[target.0].push(*slot);
+            targets.insert(id.clone(), (*slot, target.1.clone()));
+        }
+        Ok(targets)
+    }
+}
+struct Note {
+    impact: impact::Partition,
+    sites: BTreeMap<String, (Vec<String>, Vec<String>)>,
+}
+fn partition(mut old: Package, mut new: Package) -> Result<impact::Partition, String> {
+    let prior = old.link()?;
+    let current = new.link()?;
+    // Ordinal equality of two local projections can erase a change of
+    // import target. Compare the resolved definitions in that correspondence.
+    for (id, (slot, target)) in &prior {
+        if let Some(after) = current.get(id) {
+            if target == &after.1 { continue; }
+            new.graph.roots.push(after.0);
+        }
+        old.graph.roots.push(*slot);
+    }
+    for (id, (slot, _)) in &current {
+        if !prior.contains_key(id) { new.graph.roots.push(*slot); }
+    }
+    let (removed, old_unknown) = old.graph.reach();
+    let (affected, unknown) = new.graph.reach();
+    let mut out = impact::Partition { affected: Vec::new(), unknown: Vec::new(), unaffected: Vec::new() };
+    for (id, index) in new.local {
+        let Some(before) = old.local.get(&id) else { out.affected.push(id); continue; };
+        if affected[index] || removed[*before] { out.affected.push(id); }
+        else if unknown[index] || old_unknown[*before] { out.unknown.push(id); }
+        else { out.unaffected.push(id); }
+    }
+    Ok(out)
+}
+fn sites(body: Option<&review::Body>) -> BTreeMap<String, verified::SiteCounts> {
+    let Some(body) = body else { return BTreeMap::new(); };
+    verified::operation_sites(&body.program, &body.operations, &body.origins.functions, &body.origins.display, Some(&body.local))
+}
+
 struct Row {
     unit: String,
     fact: Fact,
@@ -53,6 +139,7 @@ struct UnitClaim {
     projection_changed: bool,
 }
 struct Report {
+    note: Option<Note>,
     rows: Vec<Row>,
     units: Vec<UnitClaim>,
     parent: usize,
@@ -66,11 +153,14 @@ struct Report {
 fn open(store: &mut store::Store, claim: &review::Claim) -> Result<review::Body, String> {
     review::Body::open(store, claim).ok_or_else(|| problem("authenticated unit body receipt unavailable; retry with adequate store space"))
 }
-fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: bool, refactor: bool) -> Result<Report, String> {
+fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: bool, refactor: bool, note: bool) -> Result<Report, String> {
     let mut names = BTreeSet::new();
     for (name, _) in &old.bodies { names.insert(name.clone()); }
     for (name, _) in &new.bodies { names.insert(name.clone()); }
-    let mut report = Report { rows: Vec::new(), units: Vec::new(), parent: 0usize, candidate: 0usize,
+    let mut parent = Package::new();
+    let mut candidate = Package::new();
+    let mut operations = BTreeMap::new();
+    let mut report = Report { note: None, rows: Vec::new(), units: Vec::new(), parent: 0usize, candidate: 0usize,
         identical: 0usize, modified: 0usize, added: 0usize, removed: 0usize, refused: String::new() };
     for name in names {
         let left = old.bodies.get(&name);
@@ -88,6 +178,19 @@ fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: b
         let before = review_digest(old, &name);
         let after = review_digest(new, &name);
         if (exact || local_exact) && !affected {
+            // Equality skips checking and fact comparison, but the caller
+            // edges in a reused body can still reach a changed dependency.
+            if note {
+                let changed = BTreeSet::new();
+                let a = open(store, left.unwrap())?;
+                parent.append(&name, &left.unwrap().interface, &a, &changed)?;
+                if exact && left.unwrap().key == right.unwrap().key {
+                    candidate.append(&name, &right.unwrap().interface, &a, &changed)?;
+                } else {
+                    let b = open(store, right.unwrap())?;
+                    candidate.append(&name, &right.unwrap().interface, &b, &changed)?;
+                }
+            }
             let count = left.unwrap().count;
             report.parent += count;
             report.candidate += count;
@@ -101,11 +204,29 @@ fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: b
             // differing dependency interface forces comparison even if the
             // dependent's local exact receipt happens to be equal.
             let a = match left { Some(claim) => Some(open(store, claim)?), None => None };
-            let b = match right { Some(claim) => Some(open(store, claim)?), None => None };
-            let pair = verified::unit_certificate(
+            let mut b = match right { Some(claim) => Some(open(store, claim)?), None => None };
+            let (pair, renamed) = verified::unit_certificate(
                 a.as_ref().map(|body| (&body.program, body.local.as_slice(), body.operations.as_slice(), &body.origins)),
                 b.as_ref().map(|body| (&body.program, body.local.as_slice(), body.operations.as_slice(), &body.origins)),
                 policy, refactor)?;
+            if note {
+                // Follow exactly the ordinal correspondence used for facts.
+                if !renamed.is_empty() { b.as_mut().unwrap().origins.functions = renamed; }
+                let changed = match (&a, &b) {
+                    (Some(old), Some(new)) => impact::dependencies(&old.program, &old.origins.functions, &old.origins.types,
+                        &new.program, &new.origins.functions, &new.origins.types, &pair.facts).1,
+                    _ => {
+                        let mut ids = BTreeSet::new();
+                        for fact in &pair.facts { ids.insert(fact.identity.clone()); }
+                        ids
+                    }
+                };
+                if let Some(body) = &a { parent.append(&name, &left.unwrap().interface, body, &changed)?; }
+                if let Some(body) = &b { candidate.append(&name, &right.unwrap().interface, body, &changed)?; }
+                for (id, changes) in verified::site_changes(&sites(a.as_ref()), &sites(b.as_ref())) {
+                    operations.insert(format!("{name}::{id}"), changes);
+                }
+            }
             report.parent += pair.parent; report.candidate += pair.candidate;
             report.identical += pair.identical; report.modified += pair.modified;
             report.added += pair.added; report.removed += pair.removed;
@@ -134,6 +255,7 @@ fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: b
                 fact: Fact { identity: name, kind: "unit-interface".to_string(), before, after } });
         }
     }
+    if note { report.note = Some(Note { impact: partition(parent, candidate)?, sites: operations }); }
     Ok(report)
 }
 
@@ -144,7 +266,7 @@ fn render(report: &Report, old: &Selection, new: &Selection, limit: usize, forma
     let mut counts = vec![0usize; kinds.len()];
     let mut groups: Vec<Vec<usize>> = vec![Vec::new(); kinds.len()];
     let mut presence: BTreeSet<(String, String)> = BTreeSet::new();
-    if format == "human" {
+    if matches!(format, "human" | "note") {
         for row in &report.rows {
             if row.fact.kind == "instance" && (row.fact.before == "absent" || row.fact.after == "absent") {
                 presence.insert((row.unit.clone(), row.fact.identity.clone()));
@@ -170,7 +292,7 @@ fn render(report: &Report, old: &Selection, new: &Selection, limit: usize, forma
     }
     let omitted = total - selected.len();
     let mut out = String::new();
-    if format == "json" {
+    if matches!(format, "json" | "note-json") {
         let parent = digest(old);
         let candidate = digest(new);
         out.push_str(&format!("{{\"version\":1,\"level\":\"checked-ir\",\"scope\":\"unit-local-instance-occurrences; imported bodies compared in defining units\",\"correspondence\":\"checked-canonical-instance\",\"digest_scope\":\"authenticated-unit-receipt-set\",\"parent\":{},\"candidate\":{},\"exact_parent\":{},\"exact_candidate\":{},\"unit_interfaces\":\"checked-or-authenticated-current-producer\",\"counts\":{{\"parent_instances\":{},\"candidate_instances\":{},\"identical\":{},\"modified\":{},\"added\":{},\"removed\":{},\"omitted\":{omitted},\"by_kind\":{{",
@@ -196,8 +318,40 @@ fn render(report: &Report, old: &Selection, new: &Selection, limit: usize, forma
             out.push_str(&format!("{{\"unit\":{},\"claim\":{},\"dependency_changed\":{},\"template_projection_changed\":{}}}",
                 semantic::quote(&unit.name), semantic::quote(&unit.reason), unit.dependency_changed, unit.projection_changed));
         }
-        out.push_str("],\"all_other_instances_identical\":true}\n");
+        out.push_str("],\"all_other_instances_identical\":true");
+        if let Some(note) = &report.note {
+            out.push_str(",\"operation_sites\":[");
+            let mut first = true;
+            for (id, (removed, added)) in &note.sites {
+                if !first { out.push(','); } first = false;
+                out.push_str(&format!("{{\"identity\":{},\"removed\":{},\"added\":{}}}",
+                    semantic::quote(id), binding_list(removed), binding_list(added)));
+            }
+            out.push_str("],\"impact\":{\"scope\":\"checked unit reachability in either revision\"");
+            impact_list(&mut out, "affected", &note.impact.affected, limit);
+            impact_list(&mut out, "unknown", &note.impact.unknown, limit);
+            impact_list(&mut out, "unaffected", &note.impact.unaffected, limit);
+            out.push('}');
+        }
+        out.push_str("}\n");
     } else {
+        if let Some(note) = &report.note {
+            let mut calls = 0usize;
+            for (_, (removed, added)) in &note.sites { calls += removed.len() + added.len(); }
+            out.push_str(&format!("Operations  authority={} ceilings={} call-sites={calls}\nPromises  requires={} ensures={} signatures={}\n",
+                counts[1], counts[2], counts[3], counts[4], counts[5]));
+            for (id, (removed, added)) in &note.sites {
+                out.push_str(&format!("operations {} removed={} added={}\n", semantic::quote(id), binding_list(removed), binding_list(added)));
+            }
+            let impact = &note.impact;
+            let shown = limit.min(impact.affected.len());
+            let uncertain = limit.min(impact.unknown.len());
+            out.push_str(&format!("Checked reachability  candidate={} affected={} unaffected={} unknown={} omitted-changes={omitted} omitted-affected={} omitted-unknown={}\n",
+                report.candidate, impact.affected.len(), impact.unaffected.len(), impact.unknown.len(),
+                impact.affected.len() - shown, impact.unknown.len() - uncertain));
+            for id in &impact.affected[..shown] { out.push_str(&format!("affected {}\n", semantic::quote(id))); }
+            for id in &impact.unknown[..uncertain] { out.push_str(&format!("unknown {}\n", semantic::quote(id))); }
+        }
         out.push_str(&crate::meaning::review_summary(&counts, report.modified, report.added, report.removed, omitted));
         out.push('\n');
         out.push_str(&format!("All other {} checked unit-local instance occurrences are identical (parent={} candidate={} modified={} added={} removed={}; imported bodies compared in defining units).\n",
@@ -238,7 +392,7 @@ pub(crate) fn run(world: &mut World, before: &Options, after: &Options, stats: &
     drop(memo);
     let mut memo = Memo::new(world, &after);
     let new = select(world, &after, stats, &mut memo)?;
-    let report = compare(memo.store.as_mut().unwrap(), &old, &new, policy, refactor)?;
+    let report = compare(memo.store.as_mut().unwrap(), &old, &new, policy, refactor, matches!(format, "note" | "note-json"))?;
     memo.store.as_mut().unwrap().finish();
     world.stdout().write(render(&report, &old, &new, limit, format).as_bytes());
     if !report.refused.is_empty() { return Err(report.refused); }

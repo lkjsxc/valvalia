@@ -64,8 +64,10 @@
 - `contracts-unchanged` accepts moved guards and atomically refuses graph edits or deletion.
   [Checked editing](structure.md#inspecting-function-specifications)
 - [Change notes](structure.md#change-notes) count repeated operation sites.
+  [Unit notes](../tools/unit-certificate-test.sh) track callers across
+  authenticated imports, including reused schedule units.
   [History rules](../tests/change-rules/history/README.md) check the repair
-  and reject an extra clock grant and a stale verifier tip on both engines.
+  and reject extra grants, stale replies and a missing parent check on both engines.
 - Checked cells preserve 112 objects and 7,352 item identities.
   [Pinned census](real-programs.md#checked-cells-in-the-pinned-census)
 - [Sealed invariants](ir.md#mutable-sealed-invariants) check owner boundaries and discharge Reader checks.

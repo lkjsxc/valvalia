@@ -1,0 +1,44 @@
+//! A refactor of the workshop schedule keeps authority, promises and the
+//! complete printed report. The runner verifies the partition separately.
+mod rules;
+use rules::{Comparison, row, same};
+use std::json;
+
+fn check(input: &json::Value) -> Option<String> {
+    let expected = [
+        same("authority", ""),
+        same("contract", ""),
+        same("output", include_str!("../../examples/schedule_units/expected.txt")),
+    ];
+    let mut authority = String::new();
+    let mut contract = String::new();
+    let note = input.get("note")?;
+    if note.get("counts")?.get("omitted")?.as_usize()? != 0usize { return None; }
+    for change in note.get("changes")?.as_array()? {
+        let kind = change.get("kind")?.as_str()?;
+        let name = change.get("identity")?.as_str()?;
+        if kind == "authority" || kind == "ceiling" { authority.push_str(name); }
+        if kind == "requires" || kind == "ensures" { contract.push_str(name); }
+    }
+    let observed = [
+        row("authority", "", &authority),
+        row("contract", "", &contract),
+        row("output", input.get("parent")?.as_str()?, input.get("candidate")?.as_str()?),
+    ];
+    match rules::compare(&expected, &observed) {
+        Comparison::Accepted => Some("accept\n".to_string()),
+        Comparison::Held => None,
+        Comparison::Refused(i) => Some(format!("refuse {}\n", expected[i].name)),
+    }
+}
+
+pub fn main(mut input: Stdin, mut output: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    if let Ok(value) = json::parse(&bytes) {
+        if let Some(result) = check(&value) {
+            output.write(result.as_bytes());
+            return;
+        }
+    }
+    output.write(b"hold\n");
+}

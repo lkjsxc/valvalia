@@ -56,7 +56,8 @@ root leaves `inspect_birth_v1` unaffected under the checked traversal.
 
 The repair adds no declared ceiling, requires or ensures clauses. The JSON
 includes presence changes for five and nine added or removed definitions
-respectively. `Store::open` loses one truncate and gains one sync. The two
+respectively. `Store::open` loses one truncate and gains one file sync
+and one `directory_open_append` site. The two
 truncates in `publish_head` have the same displayed arguments. The second
 `reply` in `verify_records` also looks like the first. Counts retain those
 occurrences and say nothing about execution order or durability.
@@ -64,7 +65,7 @@ occurrences and say nothing about execution order or durability.
 ## Ordinary rules
 
 The [client](../history.vva) uses the [test library](../rules.vva) to check
-nine named transitions on each engine. The generic `--policy` refuses new
+ten named transitions on each engine. The generic `--policy` refuses new
 host operations, including the intended repair. The repair rule allows only
 `ir:put` to gain `directory_rename` and `file_truncate` at the entry boundary,
 with no grant changes. Each control is checked both as part of the original
@@ -78,8 +79,10 @@ retrying must return `recorded` and recover identical bytes. The repair
 installs a fresh log inode. A read-only descriptor keeps the original inode
 observable without creating another name for it.
 
-The four controls share the repaired writer observations and run their own
-read-only verifiers on those snapshots.
+The seven controls share the repair's write, retry and recovery rows.
+Each runs its own legacy and birth verifiers. On a fork of the birth snapshot
+the writer appends the original parent as the suffix revision. Every verifier
+must report `not-a-child 2` there through `verify_birth_v1`.
 
 - Renaming the local `last` passes `--refactor` against the repair and the rule
   against both parents.
@@ -91,7 +94,43 @@ read-only verifiers on those snapshots.
 - Returning record one's tip at height two passes `--policy`. Compared with
   the old program, even the affected set and all non-body facts match the
   repair. The rule refuses `suffix` against either parent.
+- Returning `verified 1` from the legacy verifier refuses `legacy`.
+- Dropping the parent check accepts the invalid fork and refuses `invalid`.
+- Adding an unused clock grant to `main` refuses `main authority`.
 
-Missing or duplicated observations hold the comparison. A wrong preimage
+Missing, malformed or duplicated observations hold the comparison. The
+library test also checks empty, unnamed and duplicate expectations against
+identical observations. A wrong preimage
 refuses recovery. These finite cases leave other inputs, interleavings,
 failed syncs and persistence after power loss open.
+
+## Rechecking the pins
+
+A library change can change the checked instances in either historical root.
+Use the retained JSON from the runner, or its printed work directory on a
+failed pin. To regenerate a missing note there, set `dir` to the work directory
+and run the following from the repository root for each root.
+
+```sh
+for root in main revision; do
+  target/valvalia certificate "$dir/repair-$root.vvair" --against "$dir/before-$root.vvair" \
+    --no-store --format note-json --limit 10000 > "$dir/before-repair-$root.json"
+  grep -c '^fn ' "$dir/before-$root.vvair" "$dir/repair-$root.vvair"
+done
+```
+
+Recompute the arrays in `repair` in [note.jq](note.jq) and inspect the
+actual sites before updating a pin. Reconcile any change with the checked IR,
+including repeated calls, and rerun the full script.
+
+```sh
+jq '.counts as $n | $n.by_kind as $k |
+  [.changes[] | select(.kind=="instance") | .identity] as $local |
+  {definitions: ($n|[.identical,.modified,.added,.removed]),
+   contracts: ($k|[.authority,.ceiling,.requires,.ensures,.signature]),
+   types: ($k|[.layout,."type-identity",.destructor]),
+   partition: (.impact|[.affected.count,.unaffected.count,.unknown.count]),
+   sites: (.operation_sites|[(map(.added|length)|add), (map(.removed|length)|add)]),
+   callers: ((.impact.affected.instances - $local)|sort),
+   operations: .operation_sites}' "$dir"/before-repair-*.json
+```

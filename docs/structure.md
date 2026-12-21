@@ -919,8 +919,8 @@ tools/review-commit.sh --note PARENT CANDIDATE
 ```
 
 The Git command defaults to HEAD as candidate and accepts a compiler and
-row limit after the candidate. Both formats use the whole-program
-certificate above. The note counts changed authority and ceiling rows,
+row limit after the candidate. For source or IR inputs both formats use
+the whole-program certificate above. The note counts changed authority and ceiling rows,
 promises (requires, ensures and signatures) and definitions (instances,
 layouts, type identities and destructor bindings). Authority rows show
 conservative operation names and positional entry or child grants before
@@ -977,7 +977,8 @@ The human form shares `--limit` (default 27) between change rows and
 affected names. JSON adds `impact` with `affected`, `unknown` and
 `unaffected` lists of canonical instance keys. Each list has its own
 limit, count and omitted count. Check all omissions before using the full
-partition. Unit selectors and `--refactor` require the ordinary formats.
+partition. The optional `--units` and `--against-units` selectors and
+`--refactor` require the ordinary formats.
 Run [the controls](../tools/change-note-test.sh) with the built compiler.
 The [history regression](../tests/change-rules/history/README.md) checks
 both roots of a multi-module repair and uses ordinary tests to distinguish
@@ -1042,6 +1043,40 @@ the checked type, layout, guard and authority facts. Missing proof requires
 independent admission; receipt eviction can refuse a review, never establish
 equality. Receipts do not establish checker or linker admission. Per-unit
 claims state which evidence justified equality or comparison.
+
+For a package change note, supply both manifests and their source roots.
+
+```sh
+target/valvalia certificate units.vva --against units.vva --unit-builds \
+  --source-dir candidate --against-source-dir parent --store DIR --store-key KEY \
+  --format note-json --limit 10000
+```
+
+Both `note` and `note-json` keep the unit certificate's change rows and
+claims. They reopen authenticated bodies, including reused callers, to build
+one dependency graph per revision. Only one unit pair's IR is needed at a
+time. The graphs and correspondence tables span the package. An imported
+slot links to its defining unit, exact interface identity and linkage name
+from admission. Missing definitions refuse the note. A changed target can
+affect a caller even when its local projection is equal. Host operations
+follow checked summaries, including advertised ceilings at imports. Grant
+rows describe checked entry signatures, not live capabilities.
+
+The [partition](#change-notes) covers local occurrences only. Imported
+placeholders carry edges. For a change row with `unit` and `identity`, look
+up `UNIT::IDENTITY` in impact lists and operation sites. This distinguishes
+instances of the same template in different units. An indirect call or dyn
+dispatch can receive a target from another unit, so the call and its callers
+remain unknown unless already affected. Each impact list and the change
+list have independent limits. The unit text note shows affected and unknown
+names and keeps the usual unit summary. Whole-program folding and layout
+ripple annotations apply only to whole programs.
+
+The [unit gate](../tools/unit-certificate-test.sh) checks that a formatting
+edit reaches the schedule entry across reused units. Its
+[finite rule](../tests/change-rules/schedule.vva) compares declared promises,
+authority and the workshop report on both engines. The fixture does not
+establish equivalence on other schedules.
 
 #### Certificate output and policy
 

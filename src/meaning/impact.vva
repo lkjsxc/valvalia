@@ -1,4 +1,4 @@
-//! A review over two admitted whole programs. The graph includes types so
+//! A review over two admitted revisions. The graph includes types so
 //! nested representation and implicit cleanup edges share the same worklist.
 use super::verified::Fact;
 use crate::ir;
@@ -20,8 +20,18 @@ fn propagate(users: &[Vec<usize>], mut pending: Vec<usize>) -> Vec<bool> {
     marked
 }
 
-fn reach(program: &ir::Program, ids: &[String], types: &[String], changed: &BTreeSet<String>)
-    -> (Vec<bool>, Vec<bool>) {
+pub(crate) struct Graph {
+    pub users: Vec<Vec<usize>>,
+    pub roots: Vec<usize>,
+    pub unresolved: Vec<usize>,
+}
+impl Graph {
+    pub fn reach(self) -> (Vec<bool>, Vec<bool>) {
+        (propagate(&self.users, self.roots), propagate(&self.users, self.unresolved))
+    }
+}
+pub(crate) fn graph(program: &ir::Program, ids: &[String], types: &[String], changed: &BTreeSet<String>, unit: bool)
+    -> Graph {
     let base = ids.len();
     let mut users: Vec<Vec<usize>> = vec![Vec::new(); base + types.len()];
     let mut roots = Vec::new();
@@ -36,6 +46,8 @@ fn reach(program: &ir::Program, ids: &[String], types: &[String], changed: &BTre
                 // An Invoke can consume a descriptor supplied by the caller.
                 // A Bind in this body does not identify that descriptor.
                 ir::Op::Invoke { .. } => unresolved.push(index),
+                // Other units can supply witnesses absent from this receipt.
+                ir::Op::DynCall { .. } if unit => unresolved.push(index),
                 _ => {}
             }
         }
@@ -56,11 +68,11 @@ fn reach(program: &ir::Program, ids: &[String], types: &[String], changed: &BTre
         users[base + witness.payload].push(owner);
         for method in &witness.methods { users[*method].push(owner); }
     }
-    (propagate(&users, roots), propagate(&users, unresolved))
+    Graph { users, roots, unresolved }
 }
 
-pub(super) fn partition(old: &ir::Program, old_ids: &[String], old_types: &[String],
-    new: &ir::Program, new_ids: &[String], new_types: &[String], facts: &[Fact]) -> Partition {
+pub(crate) fn dependencies(old: &ir::Program, old_ids: &[String], old_types: &[String],
+    new: &ir::Program, new_ids: &[String], new_types: &[String], facts: &[Fact]) -> (BTreeMap<String, usize>, BTreeSet<String>) {
     let mut changed = BTreeSet::new();
     for fact in facts { changed.insert(fact.identity.clone()); }
     let mut prior = BTreeMap::new();
@@ -76,8 +88,14 @@ pub(super) fn partition(old: &ir::Program, old_ids: &[String], old_types: &[Stri
             changed.insert(id.clone());
         }
     }
-    let (removed, old_unknown) = reach(old, old_ids, old_types, &changed);
-    let (affected, unknown) = reach(new, new_ids, new_types, &changed);
+    (prior, changed)
+}
+
+pub(super) fn partition(old: &ir::Program, old_ids: &[String], old_types: &[String],
+    new: &ir::Program, new_ids: &[String], new_types: &[String], facts: &[Fact]) -> Partition {
+    let (prior, changed) = dependencies(old, old_ids, old_types, new, new_ids, new_types, facts);
+    let (removed, old_unknown) = graph(old, old_ids, old_types, &changed, false).reach();
+    let (affected, unknown) = graph(new, new_ids, new_types, &changed, false).reach();
     let mut out = Partition { affected: Vec::new(), unknown: Vec::new(), unaffected: Vec::new() };
     for (index, id) in new_ids.iter().enumerate() {
         let Some(before) = prior.get(id) else { out.affected.push(id.clone()); continue; };

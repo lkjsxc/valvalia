@@ -113,13 +113,14 @@ impl Evidence {
 // Independently checked local bodies and the actual conservative authority
 // rows. The receipt is separate from the interface and never grants admission
 // or native emission. The store authenticates producer, unit key and payload.
-pub(super) const BODY_NAMESPACE: &str = "unit-review-bodies-3";
+pub(super) const BODY_NAMESPACE: &str = "unit-review-bodies-4";
 
 pub(super) struct Body {
     pub program: ir::Program,
     pub local: Vec<bool>,
     pub operations: Vec<Vec<String>>,
     pub origins: Names,
+    pub imports: Vec<crate::check::units::Binding>,
 }
 pub(super) struct Claim {
     pub key: String,
@@ -171,12 +172,24 @@ pub(super) fn publish_body(store: &mut store::Store, record: &Record, unit: &Che
     }
     store::push_bytes(&mut bytes, &ir_binary::write(unit.program()));
     let result = claim(record, interface, count, sha256::hex_digest(&bytes), local_meaning);
-    store.put(BODY_NAMESPACE, &result.key, &bytes);
+    // Authenticate the import map together with the body. Keep the original
+    // receipt digest independent of this extra index for note traversal.
+    let mut payload = Vec::new();
+    store::push_bytes(&mut payload, &bytes);
+    for index in 0usize..unit.program().functions.len() {
+        if !unit.imported(index) { continue; }
+        let binding = unit.binding(index);
+        store::push_bytes(&mut payload, binding.unit.as_bytes());
+        store::push_bytes(&mut payload, binding.interface_identity.as_bytes());
+        store::push_bytes(&mut payload, binding.name.as_bytes());
+    }
+    store.put(BODY_NAMESPACE, &result.key, &payload);
     result
 }
 pub(super) fn selected_body(store: &mut store::Store, record: &Record, interface: &Interface) -> Option<Claim> {
     let key = Interface::store_key(&record.name, &record.input, &record.dependencies);
-    let bytes = store.get(BODY_NAMESPACE, &key)?;
+    let payload = store.get(BODY_NAMESPACE, &key)?;
+    let bytes = store::Reader::new(&payload).bytes()?;
     let mut reader = store::Reader::new(&bytes);
     if reader.text()?.as_str() != interface.identity() || reader.text()?.as_str() != interface.body_identity() { return None; }
     let count = reader.word()?;
@@ -186,24 +199,32 @@ pub(super) fn selected_body(store: &mut store::Store, record: &Record, interface
 }
 impl Body {
     pub fn open(store: &mut store::Store, claim: &Claim) -> Option<Self> {
-        let bytes = store.get(BODY_NAMESPACE, &claim.key)?;
+        let payload = store.get(BODY_NAMESPACE, &claim.key)?;
+        let mut links = store::Reader::new(&payload);
+        let bytes = links.bytes()?;
         if sha256::hex_digest(&bytes) != claim.exact { return None; }
         let mut reader = store::Reader::new(&bytes);
         if reader.text()? != claim.interface || reader.text()? != claim.body { return None; }
         if reader.word()? != claim.count || reader.text()? != claim.local_meaning || reader.word()? != 1usize { return None; }
         let count = reader.word()?;
         if count > bytes.len() / 16usize { return None; }
+        let mut imports = Vec::new();
         let mut local = Vec::new();
         let mut operations = Vec::new();
         let mut defined = 0usize;
         for _ in 0usize..count {
             let flag = reader.word()?;
             if flag > 1usize { return None; }
+            if flag == 0usize {
+                imports.push(crate::check::units::Binding {
+                    unit: links.text()?, interface_identity: links.text()?, name: links.text()?,
+                });
+            }
             defined += flag;
             local.push(flag == 1usize);
             operations.push(read_strings(&mut reader, bytes.len())?);
         }
-        if defined != claim.count { return None; }
+        if !links.done() || defined != claim.count { return None; }
         let functions = read_strings(&mut reader, bytes.len())?;
         let types = read_strings(&mut reader, bytes.len())?;
         let display = read_strings(&mut reader, bytes.len())?;
@@ -211,6 +232,6 @@ impl Body {
         if !reader.done() || sha256::hex_digest(&encoded) != claim.body { return None; }
         let program = ir_binary::read(&encoded)?;
         if program.functions.len() != count || functions.len() != count || display.len() != count || types.len() != program.types.len() { return None; }
-        Some(Self { program, local, operations, origins: Names { functions, types, display } })
+        Some(Self { program, local, operations, imports, origins: Names { functions, types, display } })
     }
 }

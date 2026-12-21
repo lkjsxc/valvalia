@@ -273,4 +273,119 @@ if unit p-effect p-parent --policy --limit 0 --format json >"$work/p-effect.poli
 fi
 grep -q 'new reachable host effects=' "$work/p-effect.policy.err"
 jq -e '.counts.omitted>0 and (.changes|length)==0' "$work/p-effect.policy.json" >/dev/null
-echo 'PASS unit certificate changed-set, presence and policy controls'
+# A checked package note follows calls through reused units, even with no
+# interface delta. Compare actual linked output with the whole interpreter.
+for variant in s-clean s-later s-offset s-clock; do
+    mkdir "$work/$variant"
+    cp examples/schedule_units/*.vva "$work/$variant/"
+done
+sed -i 's/if left > right { left } else { right }/if left < right { right } else { left }/' "$work/s-later/core.vva"
+sed -i 's/format!("{} days", value)/let count = value; format!("{} days", count)/' "$work/s-clean/core.vva"
+sed -i 's/format!("{} days", value)/let count = value + 1usize; format!("{} days", count)/' "$work/s-offset/core.vva"
+cat >> "$work/s-clock/core.vva" <<'VVA'
+pub fn sample(mut clock: Clock) { let _now = clock.nanoseconds(); }
+VVA
+cat >> "$work/s-clock/report.vva" <<'VVA'
+pub fn observe(clock: Clock) { crate::core::sample(clock); }
+VVA
+sed -i 's/authority(stdout_write)/authority(stdout_write, clock_read)/; s/main(mut output: Stdout) {/main(mut output: Stdout, clock: Clock) {\n    crate::report::observe(clock);/' "$work/s-clock/app.vva"
+sed -i 's/authority(stdout_write)/authority(stdout_write, clock_read)/; s/main(output: Stdout)/main(output: Stdout, clock: Clock)/; s/app::main(output)/app::main(output, clock)/' "$work/s-clock/whole.vva"
+"$compiler" ir tests/change-rules/schedule.vva --no-store -o "$work/schedule-rule.vvair"
+observe_schedule() {
+    local v=$1 grants=(--grant output)
+    if [[ $v == s-clock ]]; then grants+=(--grant clock); fi
+    "$compiler" build-units units.vva --source-dir "$work/$v" --library-dir "$library" "${store[@]}" \
+        "${grants[@]}" -o "$work/$v.elf" >"$work/$v.build"
+    "$work/$v.elf" >"$work/$v.native"
+    "$compiler" run whole.vva --source-dir "$work/$v" --library-dir "$library" --no-store \
+        --engine interpreter "${grants[@]}" >"$work/$v.interpreter"
+    cmp "$work/$v.native" "$work/$v.interpreter"
+}
+observe_schedule s-parent
+cmp examples/schedule_units/expected.txt "$work/s-parent.native"
+completed=0
+for variant in s-clean s-body s-offset s-later s-guard s-clock; do
+    observe_schedule "$variant"
+    note=$work/$variant.note.json
+    unit "$variant" s-parent --format note-json --limit 10000 --stats >"$note" 2>"$work/$variant.note.stats"
+    test "$(grep -c '^VALVALIA_UNIT_DETAIL .* disposition=reused checked_bodies=0 ' "$work/$variant.note.stats")" = 16
+    jq -e '.counts as $n | [.impact.affected,.impact.unaffected,.impact.unknown] as $classes |
+        $n.omitted==0 and ($n.by_kind|[.[]]|add)==(.changes|length) and
+        all($classes[]; .omitted==0 and .count==(.instances|length)) and
+        ([$classes[].instances[]]|length)==$n.candidate_instances and
+        ([$classes[].instances[]]|unique|length)==$n.candidate_instances and
+        (.impact.affected.instances|index("app::ir:app::main")!=null) and
+        (.impact.unaffected.instances|index("core::ir:core::identifier")!=null)' "$note" >/dev/null
+    case $variant in
+        s-clean|s-offset|s-body)
+            jq -e '.counts.modified==1 and .counts.by_kind["unit-interface"]==0 and
+                ([.unit_claims[]|select(.unit!="core" and (.claim|startswith("identical-authenticated")))]|length)==7 and
+                .impact.affected.instances==["app::ir:app::analyze","app::ir:app::main","core::ir:core::days",
+                    "report::ir:report::deadline_table","report::ir:report::overview","report::ir:report::render"]' "$note" >/dev/null
+            expected="refuse output"
+            if [[ $variant == s-clean ]]; then expected=accept; fi ;;
+        s-later)
+            jq -e '.counts.modified==1 and .counts.by_kind.ensures==0 and
+                (.impact.affected.instances|contains(["core::ir:core::later","planner::ir:planner::schedule","metrics::ir:metrics::summarize"]))' "$note" >/dev/null
+            expected=accept ;;
+        s-guard)
+            jq -e 'any(.changes[]; .identity=="ir:core::later" and .kind=="ensures" and
+                (.before|startswith("clauses=2 ")) and (.after|startswith("clauses=1 "))) and
+                (.impact.affected.instances|contains(["planner::ir:planner::schedule","metrics::ir:metrics::summarize"]))' "$note" >/dev/null
+            expected="refuse contract" ;;
+        s-clock)
+            jq -e '([.changes[] | select(.kind=="authority" and (.after|contains("clock_read")))|.identity] |
+                contains(["ir:core::sample","ir:report::observe","ir:app::main"])) and
+                any(.changes[]; .identity=="ir:app::main" and .kind=="authority" and
+                    .before=="stdout_write;grants=0:Stdout," and .after=="clock_read,stdout_write;grants=0:Stdout,1:Clock,") and
+                any(.operation_sites[]; .identity=="report::ir:report::observe" and (.added|length)==1)' "$note" >/dev/null
+            expected="refuse authority" ;;
+    esac
+    if [[ $expected != "refuse output" ]]; then cmp "$work/s-parent.native" "$work/$variant.native"; fi
+    for engine in native interpreter; do
+        jq -c --rawfile parent "$work/s-parent.$engine" --rawfile candidate "$work/$variant.$engine" \
+            '{parent:$parent,candidate:$candidate,note:{counts:.counts,changes:.changes}}' "$note" |
+            "$compiler" run "$work/schedule-rule.vvair" --engine "$engine" --no-store --grant input --grant output >"$work/result"
+        printf '%s\n' "$expected" | cmp - "$work/result"
+        echo "$engine $variant $expected"
+        completed=$((completed+1))
+    done
+done
+for variant in s-body s-guard; do
+    jq -es '(.[0]|del(.operation_sites,.impact))==.[1]' "$work/$variant.note.json" "$work/$variant.unit.json" >/dev/null
+done
+unit s-body s-parent --format note >"$work/s-body.note"
+grep -Fx 'affected "app::ir:app::main"' "$work/s-body.note"
+tail -n "$(wc -l <"$work/s-body.human")" "$work/s-body.note" | cmp - "$work/s-body.human"
+unit s-body s-parent --format note-json --limit 0 |
+    jq -e '.counts.omitted==1 and .changes==[] and .impact.affected.omitted>1 and .impact.unaffected.omitted>0' >/dev/null
+for variant in s-guard s-clock; do
+    if unit "$variant" s-parent --format note-json --limit 0 --policy >"$work/truncated" 2>"$work/refusal"; then
+        echo "unit note policy accepted $variant" >&2; exit 1
+    fi
+    grep -q E_CERTIFICATE_POLICY "$work/refusal"
+    jq -e '.counts.omitted>0 and .changes==[]' "$work/truncated" >/dev/null
+done
+# An unchanged descriptor consumer and its caller in another unit remain
+# unknown. A local Bind cannot resolve an arbitrary Invoke in the consumer.
+mkdir "$work/callback"
+cat >"$work/callback/units.vva" <<'VVA'
+const UNITS: &[&str] = &["provider=provider.vva", "app=app.vva"];
+const DEPENDS: &[&str] = &["app=provider"];
+const ENTRY: &str = "app::main";
+VVA
+cat >"$work/callback/provider.vva" <<'VVA'
+pub fn consume(callback: &fn(i64) -> i64) -> i64 { callback(41i64) }
+VVA
+cat >"$work/callback/app.vva" <<'VVA'
+pub fn main() -> i64 {
+    let action = |value| value + 1i64;
+    crate::provider::consume(&action)
+}
+VVA
+unit callback callback --format note-json --limit 10000 | jq -e '.changes==[] and
+    (.impact.unknown.instances|contains(["provider::ir:provider::consume","app::ir:app::main"]))' >/dev/null
+unit callback callback --format note >"$work/callback.note"
+grep -Fx 'unknown "app::ir:app::main"' "$work/callback.note"
+test "$completed" = 12
+echo "PASS unit certificate changed-set, presence, policy, callbacks and schedule rules expected=12 completed=$completed results=$completed complete"

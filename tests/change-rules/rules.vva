@@ -5,6 +5,14 @@ pub struct Transition {
     pub after: String,
 }
 
+pub fn row(name: &str, before: &str, after: &str) -> Transition {
+    Transition { name: name.to_string(), before: before.to_string(), after: after.to_string() }
+}
+
+pub fn same(name: &str, value: &str) -> Transition {
+    row(name, value, value)
+}
+
 pub enum Comparison { Held, Accepted, Refused(usize) }
 
 // Check the ordered domain before considering values. A matching prefix,
@@ -25,6 +33,16 @@ pub fn compare(expected: &[Transition], observed: &[Transition]) -> Comparison {
         }
     }
     Comparison::Accepted
+}
+
+#[test]
+fn invalid_expectations_hold_even_when_observed_verbatim() {
+    let empty: Vec<Transition> = Vec::new();
+    let unnamed = [same("", "unchanged")];
+    let duplicate = [same("tip", "first"), same("tip", "second")];
+    assert!(matches!(compare(&empty, &empty), Comparison::Held));
+    assert!(matches!(compare(&unnamed, &unnamed), Comparison::Held));
+    assert!(matches!(compare(&duplicate, &duplicate), Comparison::Held));
 }
 
 // Each stream is in domain order. None records a trap, never a missing input.

@@ -1,19 +1,11 @@
 //! Finite history change rules. Pin the two writer replies independently of
 //! the verifier. Only the repair can change entry effects and recovery.
 mod rules;
-use rules::{Comparison, Transition};
+use rules::{Comparison, row, same};
 use std::json;
 
 const BIRTH: &str = "d37510beac084b2fefae1efdd5edd34f49d22682dea0601b48685b9a3169e3be";
 const SUFFIX: &str = "af4045d490e22f808cc946c0333954d777a3037a33af676848f9c46b0f904918";
-
-fn row(name: &str, before: &str, after: &str) -> Transition {
-    Transition { name: name.to_string(), before: before.to_string(), after: after.to_string() }
-}
-
-fn same(name: &str, value: &str) -> Transition {
-    row(name, value, value)
-}
 
 fn check(input: &json::Value) -> Option<String> {
     let repair = input.get("repair")?.as_bool()?;
@@ -27,6 +19,7 @@ fn check(input: &json::Value) -> Option<String> {
         row("birth", if repair { "verified 1\n" } else { birth.as_str() }, &birth),
         row("suffix", if repair { "verified 2\n" } else { suffix.as_str() }, &suffix),
         same("legacy", "verified 2\n"),
+        same("invalid", "not-a-child 2\n"),
         same("retry", &format!("recorded 2 {SUFFIX}\n")),
         row("recovery", if repair { "same inode" } else { "new inode" }, "new inode"),
     ];
