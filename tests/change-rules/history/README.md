@@ -66,7 +66,8 @@ The [client](../history.vva) uses the [test library](../rules.vva) to check
 nine named transitions on each engine. The generic `--policy` refuses new
 host operations, including the intended repair. The repair rule allows only
 `ir:put` to gain `directory_rename` and `file_truncate` at the entry boundary,
-with no grant changes. The controls compare against the repaired program.
+with no grant changes. Each control is checked both as part of the original
+repair and as a subsequent edit to the repaired program.
 
 Each engine stages two revisions, publishes a birth and appends a plain
 suffix. Both writer tips are pinned independently of the verifier. The
@@ -75,12 +76,16 @@ The older `verify` keeps its reply. Rolling the head back one record and
 retrying must return `recorded` and recover identical bytes. The repair
 installs a fresh log inode. An extra hard link keeps the original observable.
 
-The three controls share the repaired writer observations and run their own
+The four controls share the repaired writer observations and run their own
 read-only verifiers on those snapshots.
 
-- Renaming the local `last` passes `--refactor` and the rule.
+- Renaming the local `last` passes `--refactor` against the repair and the rule
+  against both parents.
 - Reading the clock leaves both replies identical. The certificate reports
   `clock_read` and grant `4:Clock`. The rule refuses `revision authority`.
+- Adding the grant without reading the clock leaves both replies and all
+  reachable operations identical. This passes `--policy` against the repair.
+  The rule still refuses `revision authority`.
 - Returning record one's tip at height two passes `--policy`. Compared with
   the old program, even the affected set and all non-body facts match the
   repair. The rule refuses `suffix` against either parent.

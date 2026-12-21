@@ -10,7 +10,7 @@ suite=tests/change-rules/history
 mkdir -p target
 work=$(mktemp -d "$PWD/target/history-rules.XXXXXX")
 completed=0
-expected=16
+expected=24
 cleanup() {
     local code=$?
     if ((code == 0 && completed == expected)); then
@@ -36,14 +36,16 @@ extract() {
 }
 extract before a1fdd0e22edb58bef8bb3b6e31b58c1631ca73c5
 extract repair 1df9d6366c08254db257f0dd0478056c5ce35605
-for v in refactor clock silent; do cp -R "$work/repair" "$work/$v"; done
+controls=(refactor clock unused silent)
+for v in "${controls[@]}"; do cp -R "$work/repair" "$work/$v"; done
 sed -i '/^fn verify_records(/,/^}/ s/\blast\b/endpoint/g' "$work/refactor/revision.vva"
 sed -i '/^pub fn verify_birth_v1(/ { s/root: ReadDirectory)/root: ReadDirectory, mut clock: Clock)/; a\    let _now = clock.nanoseconds();
 }' "$work/clock/revision.vva"
+sed -i '/^pub fn verify_birth_v1(/ s/root: ReadDirectory)/root: ReadDirectory, clock: Clock)/' "$work/unused/revision.vva"
 sed -i '/verified {last} {}/ s/records\[last\]/records[1usize]/' "$work/silent/revision.vva"
 # Identical relative source names keep even the exact IR digests independent
 # of the checkout and temporary directory names.
-for v in before repair refactor clock silent; do
+for v in before repair "${controls[@]}"; do
     (
         cd "$work/$v"
         "$compiler" ir revision.vva --no-store -o "$work/$v-revision.vvair"
@@ -66,7 +68,7 @@ note() {
     if [[ $from == repair ]]; then flags+=(--policy); elif [[ $to == repair ]]; then historical=true; fi
     "$compiler" certificate "$new" --against "$old" --no-store --format note-json --limit 10000 \
         "${flags[@]}" > "$dest.json" 2> "$dest.err" || rc=$?
-    if [[ $to == clock ]]; then
+    if [[ $from == repair && $to == clock ]]; then
         [[ $rc == 1 ]]
         grep -Fx 'E_CERTIFICATE_POLICY "ir:verify_birth_v1" changed=authority new reachable host effects="clock_read"' "$dest.err"
     else
@@ -94,19 +96,25 @@ fi
 grep -q 'incomplete checked note' "$work/short.err"
 [[ ! -s $work/short.entry ]]
 note repair repair main
-for v in refactor clock silent; do note repair "$v" revision; done
+for v in "${controls[@]}"; do
+    note repair "$v" revision
+    note before "$v" revision
+done
 "$compiler" certificate "$work/refactor-revision.vvair" --against "$work/repair-revision.vvair" \
     --format json --refactor --no-store | jq -e '.exact_parent!=.exact_candidate and
     .counts.identical==.counts.candidate_instances and .counts.omitted==0 and .changes==[]' >/dev/null
 jq -e 'any(.changes[]; .identity=="ir:verify_birth_v1" and .kind=="authority" and
     (.before|contains("clock_read")|not) and (.after|contains("clock_read") and contains("4:Clock,")))' \
     "$work/repair-clock-revision.json" >/dev/null
+# Granting the clock without using it changes no reachable operation.
+jq -e '.impact.affected.instances==["ir:verify_birth_v1"] and
+    any(.changes[]; .identity=="ir:verify_birth_v1" and .kind=="authority" and .after==(.before+"4:Clock,"))' \
+    "$work/repair-unused-revision.json" >/dev/null
 jq -e '([.changes[] | [.kind,.identity]] == [["instance","ir:verify_records"]]) and
     (.impact.affected.instances|sort)==["ir:verify","ir:verify_birth_v1","ir:verify_records"]' \
     "$work/repair-silent-revision.json" >/dev/null
 # The faulty verifier hides within the same edit and caller set as the real
 # repair. Only its body digest and the two top-level candidate digests differ.
-note before silent revision
 jq -es 'def shape: del(.candidate,.exact_candidate) |
     .changes |= map(if .identity=="ir:verify_records" and .kind=="instance" then del(.after) else . end);
     (.[0]|shape)==(.[1]|shape)' "$work/before-"{repair,silent}"-revision.json" >/dev/null
@@ -135,14 +143,14 @@ probe() {
     local v
     for v in "${versions[@]}"; do
         local flags=()
-        if [[ $v == clock ]]; then flags+=(--grant clock); fi
+        if [[ $v == clock || $v == unused ]]; then flags+=(--grant clock); fi
         call "$data/$v-$1" "$v-revision" verify_birth_v1 "${flags[@]}" </dev/null
     done
 }
 observe() {
-    local writer=$1 data=$work/$engine-$1 state=$work/$engine-$1/root
+    local writer=$1 data=$work/$engine-$1 state=$work/$engine-$1/root v
     local versions=(before)
-    if [[ $writer == repair ]]; then versions=(repair refactor clock silent); fi
+    if [[ $writer == repair ]]; then versions=(repair "${controls[@]}"); fi
     mkdir -p "$state"
     put_tree none "$fixture/r0" "$parent"
     put_tree "$parent" "$work/child" "$child"
@@ -159,10 +167,12 @@ observe() {
     call "$data/write2" "$writer-main" main --grant input <<< "$advance"
     probe suffix
     if [[ $writer == repair ]]; then
-        # The clock control fools both byte probes. The stale tip first
+        # Both clock controls fool both byte probes. The stale tip first
         # diverges on the suffix, at the correct height with status zero.
-        cmp "$data/repair-birth" "$data/clock-birth"
-        cmp "$data/repair-suffix" "$data/clock-suffix"
+        for v in clock unused; do
+            cmp "$data/repair-birth" "$data/$v-birth"
+            cmp "$data/repair-suffix" "$data/$v-suffix"
+        done
         cmp "$data/repair-birth" "$data/silent-birth"
         printf 'verified 2 %s\n' "${birth#written 1 }" | cmp - "$data/silent-suffix"
     fi
@@ -181,7 +191,7 @@ observe() {
     for file in log head "objects/$digest"; do
         cmp "$work/native-before/root/$file" "$state/$file"
     done
-    local inode="new inode" v
+    local inode="new inode"
     if [[ $data/original -ef $state/log ]]; then inode="same inode"; fi
     for v in "${versions[@]}"; do
         jq -nc --rawfile write1 "$data/write1" --rawfile write2 "$data/write2" --rawfile birth "$data/$v-birth" \
@@ -210,10 +220,12 @@ for engine in native interpreter; do
     observe before
     observe repair
     check before repair accept
-    check repair refactor accept
-    check repair clock "refuse revision authority"
-    check repair silent "refuse suffix"
-    check before silent "refuse suffix"
+    for from in before repair; do
+        check "$from" refactor accept
+        check "$from" clock "refuse revision authority"
+        check "$from" unused "refuse revision authority"
+        check "$from" silent "refuse suffix"
+    done
     valid=$work/$engine-before-repair.json
     jq 'del(.rows[-1])' "$valid" > "$work/control"
     verdict missing hold < "$work/control"
