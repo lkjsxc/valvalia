@@ -10,6 +10,41 @@ for mode in off on; do
     "$compiler" test tests/conformance/f32 --library-dir library --debug-assertions "$mode" --jobs 1 --no-store
 done
 "$compiler" test tests/fixtures/f32/ir --jobs 1 --no-store
+
+# Report no CPUID leaves in temporary ELF copies. Preserve each conditional
+# branch and put UD2 at vector entry so a missed fallback cannot pass by parity.
+force_scalar() {
+    perl -0777 -e '
+        my $expected = shift;
+        my $image = <>;
+        my $prefix = pack("H*", "4989dbb800000000");
+        my $last = pack("H*", "4c89db85d20f84");
+        my $count = $image =~ s/(\Q$prefix\E)\x0f\xa2(.{86}\Q$last\E.{4})../$1\x31\xc0$2\x0f\x0b/gs;
+        die "unexpected SIMD guard count, wanted $expected\n" unless $count == $expected;
+        print $image;
+    ' "$2" "$1" > "$1.scalar"
+    chmod +x "$1.scalar"
+}
+
+oracle=(tests/fixtures/f32/simd-oracle.vva --grant output --no-store)
+"$compiler" build "${oracle[@]}" -o "$work/oracle"
+force_scalar "$work/oracle" 3
+"$work/oracle" > "$work/native.bits"
+"$work/oracle.scalar" > "$work/scalar.bits"
+"$compiler" run "${oracle[@]}" --engine interpreter > "$work/interpreter.bits"
+[[ $(wc -c < "$work/interpreter.bits") == $((65536 * 4 + 8704 * 6)) ]]
+cmp "$work/interpreter.bits" "$work/native.bits"
+cmp "$work/interpreter.bits" "$work/scalar.bits"
+# Independent binary16 and libm fmaf results from tools/simd-witness.py.
+printf "%s  %s\n" 86632139ceb7670b3d4cfc28d849ffacfec13ee0f08dee4cce79c4fae8ce4092 "$work/interpreter.bits" | sha256sum -c --status
+
+# The byte oracle covers half dot, FMA and narrowing. Exercise all eight
+# fallbacks, including full f32 dot and the unequal-prefix cases, as well.
+"$compiler" build tests/conformance/f32/simd.vva --no-store -o "$work/prefixes"
+force_scalar "$work/prefixes" 8
+"$work/prefixes.scalar"
+printf 'ok SIMD 314368 bytes on interpreter, native and forced scalar, 8 scalar selectors\n'
+
 # Start from working emitted IR. Independently check destination exclusivity,
 # lane width and arity in the checker and raw interpreter.
 "$compiler" ir tests/conformance/f32/simd.vva -o "$work/dense.vvair" --no-store

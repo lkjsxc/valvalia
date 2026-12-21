@@ -58,6 +58,8 @@ optimization results in docs/optimization-ledger.md and link detailed evidence
 from its owning topic.
 
 Bind witnesses to emitted IR, numeric sites and native bytes. Resolve aliased origins.
+For runtime-selected native code, exercise every selector in the ordinary gate
+on one capable host. Force fallbacks without enabling unsupported instructions.
 Audit decoder effects on incoming edges. State file, lifetime, entry and ISA assumptions.
 Bind body reuse to projections and native reuse to layouts and relocations.
 Prove owner exits and trap state.

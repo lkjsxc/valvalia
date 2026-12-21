@@ -191,6 +191,10 @@ add rounds separately. NaN results have bits `0x7fc00000` or `0x7e00`
 for binary16. The [same cases](../tests/conformance/f32/simd.vva) apply
 to the interpreter and both native paths.
 
+Eight lanes fit one AVX2 register. Each block depends on the previous
+packed add. Splitting the work among more accumulators can hide add latency
+but changes rounding, so a wider implementation must preserve this order.
+
 ### Scalar conversion and operator traits
 
 `std::convert::{From<T>, Into<T>}` are ordinary source traits. Identity `From<T>`

@@ -1,4 +1,4 @@
-// Paired with tools/simd-witness.py. Emit each result, including signed zeros.
+// tools/f32-test.sh and tools/simd-witness.py compare every bit, including signed zeros.
 use std::simd::*;
 fn main(mut output: Stdout) {
     let mut raw = Vec::<u8>::new();
