@@ -1,0 +1,9 @@
+// expect: value 5
+// witness: {}
+// format! has a known String type, so its borrow selects the right operand.
+pub fn probe() -> usize {
+    let mut s = String::from("a");
+    s += &format!("{}", 12);
+    let joined = s + &format!("{}", 34);
+    joined.len()
+}

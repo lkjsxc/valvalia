@@ -2514,6 +2514,12 @@ impl Infer<'_, '_> {
                     }
                     if name == "panic" || name == "unreachable" {
                         self.shaped(Shape::Never)
+                    } else if name == "format" {
+                        let string = self.names.library_type("string", "String", span)?;
+                        let Some(declaration) = string.declaration else {
+                            return Err(err(span, "E_TYPE", "format! requires the source-library String"));
+                        };
+                        self.shaped(Shape::Nominal(declaration, Vec::new()))
                     } else {
                         self.blocked()
                     }
