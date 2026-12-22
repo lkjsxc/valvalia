@@ -1237,6 +1237,10 @@ The ordinary trait proof still checks every prerequisite.
 [unknown receiver](../tests/conformance/trait_resolution/reject_unknown_self.vva).
 Explicit arguments on an [owner or method](../tests/conformance/trait_resolution/owner_method_arguments.vva)
 constrain that declaration's parameters in source order.
+A call can use [`_` for a type argument](../tests/conformance/pass/type_argument_inference.vva)
+when the arguments or result determine the type. An explicit
+[const argument](../tests/conformance/fail/const_generic_argument_infer_boundary.vva)
+still requires a value. Omit the argument list to infer a dimension from an array.
 Associated callable inputs can use declared trait evidence regardless of generic parameter order. Missing/ambiguous/incompatible bounds reject.
 Projections require checked child witnesses, and pending/cyclic nonstructural goals are not proofs.
 Conflicting, unknown, ambiguous or incompatible member bindings reject at the binding. Equalities on ordinary types or implementation trait headers reject.
