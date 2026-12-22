@@ -313,7 +313,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared d76dc95384c0c1f61fb2078296b732ad1685fee3495472911b12f9cd4360f3ff
+owner src/native/intrinsics.vva shared 64b0a250779b7910d74ec4cd2a88f5b99eb6b224d14f66ee48ed1a6cf34a3b7a
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
