@@ -2532,10 +2532,9 @@ impl<H: Host> Interpreter<'_, H> {
                 self.access(&access, true, true)?;
                 let left = match values[1].1 { Value::Bits(value) => value as usize,
                     _ => return Err(self.invalid("partition index is not an integer")) };
-                let elements = self.sequence(&access)?;
                 let mut fields = Vec::new();
                 if ranges {
-                    let count = elements.len();
+                    let count = self.sequence(&access)?.len();
                     if left > count {
                         return Err(self.trap(3, "split index out of bounds"));
                     }
@@ -2552,10 +2551,13 @@ impl<H: Host> Interpreter<'_, H> {
                 } else {
                     let right = match values[2].1 { Value::Bits(value) => value as usize,
                         _ => return Err(self.invalid("disjoint_mut index is not an integer")) };
-                    if left == right || left >= elements.len() || right >= elements.len() {
-                        return Err(self.trap(3, "disjoint indices must differ and be in bounds"));
-                    }
-                    let selected = [elements[left], elements[right]];
+                    let selected = {
+                        let elements = self.sequence(&access)?;
+                        if left == right || left >= elements.len() || right >= elements.len() {
+                            return Err(self.trap(3, "disjoint indices must differ and be in bounds"));
+                        }
+                        [elements[left], elements[right]]
+                    };
                     for child in selected.as_slice() {
                         let place = Access { callable: Slot::none(), witness: Slot::none(), extent: Span::none(),
                             cell: *child, ty: element, permissions: access.permissions.clone(), writable: true };
