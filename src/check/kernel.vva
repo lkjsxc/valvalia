@@ -3643,12 +3643,14 @@ fn use_reachable(
     mut pending: Vec<(Origin, bool, Vec<Parent>)>, line: usize,
 ) -> Result<(), Diagnostic> {
     let mut changed = Vec::new();
-    let mut seen: BTreeSet<(Place, bool, BTreeSet<Place>)> = BTreeSet::new();
+    let mut seen: BTreeSet<(Place, bool, Vec<Place>)> = BTreeSet::new();
     while let Some((target, writable, links)) = pending.pop() {
         if let Root::Local(local) = target.root {
             let storage = Place { local, projections: target.projections.clone() };
-            let mut route: BTreeSet<Place> = BTreeSet::new();
-            for link in &links { if link.retired.is_none() { route.insert(link.holder.clone()); } }
+            let mut holders: BTreeSet<Place> = BTreeSet::new();
+            for link in &links { if link.retired.is_none() { holders.insert(link.holder.clone()); } }
+            // Ordered, unique holders give each set of live links one key.
+            let route: Vec<Place> = holders.into_iter().collect();
             for holder in state.loans.for_holder(local) {
                 if !path_overlaps(&storage.projections, &holder.projections) || exclusive_variants(&storage, &holder) { continue; }
                 let loan = state.loans.get(&holder).unwrap();
@@ -4270,13 +4272,14 @@ fn check_function_body(
                     }
                 }
                 if !facts.release_shells[pt] {
+                    let links: Vec<Parent> = Vec::new();
                     let mut pending = Vec::new();
                     for holder in state.loans.for_holder(place.local) {
                         if !within(&holder, place)
                             || !destructor_reads(types, function, facts, pt, &holder.projections[place.projections.len()..]) { continue; }
                         let loan = state.loans.get(&holder).unwrap();
                         if !loan_active(&state, loan) { continue; }
-                        follow(&state, types, function, loan, loan.mutable, &[], &mut pending, line)?;
+                        follow(&state, types, function, loan, loan.mutable, &links, &mut pending, line)?;
                     }
                     use_reachable(&mut state, types, function, pending, line)?;
                 }
