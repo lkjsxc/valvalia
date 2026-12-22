@@ -140,6 +140,30 @@ check_note
 jq -e '.counts.modified==0 and .counts.by_kind.destructor==0 and
     (.impact.affected.instances|sort)==["ir:main","ir:switch"] and
     (.impact.unaffected.instances|index("ir:keep")!=null)' "$work/note.json" >/dev/null
+# The local type selects a trapping destructor. No instance body or
+# destructor definition changes. A moved trap also changes finish bytes
+# without changing a body. Both need replay despite an empty intersection.
+refuse_finish() {
+    local rc=0
+    "$compiler" run "$work/new.vva" --engine interpreter --replay "$work/$1" --no-store \
+        > "$work/output" 2> "$work/strict" || rc=$?
+    [[ $rc == 1 && ! -s $work/output ]]
+    grep -q '^E_TRACE call 1 finish arguments differ at byte ' "$work/strict"
+    rc=0
+    note --replay "$work/$1" --format json > "$work/replay" 2> "$work/problem" || rc=$?
+    [[ $rc == 1 ]]
+    cmp "$work/strict" "$work/problem"
+    jq -e '.replay.intersection.count==0 and .replay.verdict=="refused"' "$work/replay" >/dev/null
+}
+sed -i 's/self.value = 2i64;/panic!("switched");/' "$work/old.vva" "$work/new.vva"
+"$compiler" run "$work/old.vva" --engine interpreter --record "$work/cleanup" --no-store
+refuse_finish cleanup
+printf '%s\n' 'pub fn main() { panic!("trap"); }' > "$work/old.vva"
+printf '\n%s\n' 'pub fn main() { panic!("trap"); }' > "$work/new.vva"
+rc=0
+"$compiler" run "$work/old.vva" --engine interpreter --record "$work/trap" --no-store 2> "$work/diagnostic" || rc=$?
+[[ $rc == 1 && -s $work/diagnostic ]]
+refuse_finish trap
 # Opening another path keeps the authority kind. Name its immutable path
 # argument and count the second read even though both receivers display as _.
 cat >"$work/old.vva" <<'SOURCE'
@@ -205,4 +229,4 @@ note --format note > "$work/tests.note"
 grep -q '^added "slash_is_accepted" level=checked-ir origin=test$' "$work/tests.note"
 ! grep -q '^"plain" ' "$work/tests.note"
 grep -q '^Rows  .* folded-test=[1-9]' "$work/tests.note"
-echo 'ok change note expected=15 completed=15 results=15 complete'
+echo 'ok change note expected=17 completed=17 results=17 complete'
