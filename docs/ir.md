@@ -1259,10 +1259,13 @@ Check all arguments in the same incoming state before consuming any. All
 argument and destination locals are distinct. The combined loan set must
 permit every move and every access. Compare the resolved origins of each
 exclusive loan with the other arm, including reborrows and partition evidence.
-Only direct inputs may be views, to plain data, slices of plain data or text.
-Plain data includes scalars, arrays, structs, enums, boxes and vectors of
-plain data. Walk the complete type graph, including unused variants. This
-excludes interior mutation, capabilities, erased interfaces and hidden views.
+An input may be an exclusive view, and may hold shared views at any depth.
+Results hold no views. Walk the complete type graph, including unused variants
+and the referent of every view: it consists of scalars, text, slices, arrays,
+structs, enums, boxes, vectors and shared views. This excludes a stored
+exclusive view, interior mutation, capabilities and erased interfaces.
+Every loan an input reaches joins the simultaneous set: the leaves it holds,
+then the leaves in the storage each of those addresses.
 
 The checker independently verifies the direct call and destructor closure
 against empty host authority and rejects arena incarnation, opaque bodies
@@ -1272,6 +1275,8 @@ interpreter and serial lowering execute both call records in order, stopping
 on a trap. [Control cases](../tests/conformance/par/) include otherwise
 valid serial IR with an owner and its loan, a parent and its reborrow, a
 dependent call, a missing call, a RefCell and a nonempty authority contract.
+Each `view_*` control stores a refused view one level below a direct input
+or in a result.
 
 ## Borrowed calls
 

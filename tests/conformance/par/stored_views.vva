@@ -1,0 +1,46 @@
+// expect: value 42
+// Shared views stored at any depth of an input: fields, slices of views, a
+// recursive tree, map keys and the captures of a visitor.
+use std::collections::BTreeMap;
+use std::slice::par_chunks_mut;
+struct Sky<'a> { at: &'a [i64], name: &'a str }
+struct Frame<'a> { sky: &'a Sky<'a>, scale: i64 }
+enum Expr<'a> { Name(&'a str), Number(i64), Add(Box<Expr<'a>>, Box<Expr<'a>>) }
+fn sum(sky: &Sky) -> i64 { let mut n = 0; for x in sky.at { n += *x; } n + sky.name.len() as i64 }
+fn frame(frame: Frame, words: Vec<&str>) -> i64 { frame.scale * sum(frame.sky) + words.len() as i64 }
+fn eval(e: &Expr, known: &BTreeMap<&str, i64>) -> i64 {
+    match e {
+        Expr::Name(name) => *known.get(name).unwrap(),
+        Expr::Number(n) => *n,
+        Expr::Add(a, b) => {
+            let (x, y) = par { eval(a, known), eval(b, known) };
+            x + y
+        }
+    }
+}
+// An exclusive output can itself hold shared views, including new ones.
+fn pick<'a>(out: &mut &'a str, words: &[&'a str]) { *out = words[words.len() - 1]; }
+fn main(threads: Threads) -> i64 {
+    let at = [1i64, 2, 3];
+    let name = String::from("sky");
+    let sky = Sky { at: &at, name: &name };
+    let (a, b) = par { sum(&sky), frame(Frame { sky: &sky, scale: 2 }, vec!["x", &name]) };
+    // 9 and 2 * 9 + 2
+
+    let mut known: BTreeMap<&str, i64> = BTreeMap::new();
+    known.insert(&name[1..], 4i64);
+    let tree = Expr::Add(Box::new(Expr::Name("ky")), Box::new(Expr::Number(1)));
+    let c = eval(&tree, &known);
+
+    let words = ["a", &name, "bcd"];
+    let mut left = ""; let mut right = "";
+    par { pick(&mut left, &words[..2]), pick(&mut right, &words) };
+
+    let mut out = [0i64; 5];
+    par_chunks_mut(&mut out, 2, |start, chunk| {
+        for i in 0..chunk.len() { chunk[i] = at[(start + i) % at.len()] - sky.name.len() as i64; }
+    });
+    let mut d = 0; for x in out { d += x; }
+    // Five entries 1 2 3 1 2, each less three, give -6.
+    a + b + c + (left.len() + right.len()) as i64 + d + 8
+}
