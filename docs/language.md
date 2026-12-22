@@ -2008,7 +2008,7 @@ comparison bounds; key operations require `Eq + Hash` and a `BuildHasher`.
 | Borrowed lookup | `K: Borrow<Q>` with `Q: ?Sized + Hash + Eq` permits str lookup in a String-keyed map and slice lookup in a Vec-keyed map. |
 | Entry | `entry`, `key`, `or_insert`, `or_insert_with`, `or_default`, `and_modify`, and occupied/vacant access, insertion and removal. Vacant insertion moves the key once; lazy defaults run only for a vacant entry. |
 | Shared and owned iteration | Map `iter`, `keys`, `values`, owned `into_iter`, shared `IntoIterator`, and `drain`; sets provide corresponding key iterators. Shared, owned and drain iterators expose their remaining length through `ExactSizeIterator`. Dropping a drain or owning iterator drops its remaining entries. |
-| Collection traits | `FromIterator`, `Extend`, `Clone`, `PartialEq`, `Eq`, and `Debug`. Equality compares membership and values independently of insertion order. Existing Vec-returning `collect` remains unchanged. |
+| Collection traits | `FromIterator`, `Extend`, `Clone`, `PartialEq`, `Eq`, and `Debug`. Equality compares membership and values independently of insertion order. Both types accept `collect` and `from_iter`. |
 | Set operations | `insert`, `contains`, `get`, `remove`, `take`, `retain`, `union`, `intersection`, `difference`, `symmetric_difference`, `is_disjoint`, `is_subset`, and `is_superset`. |
 
 Iteration follows insertion order, including after growth and compaction.
@@ -2152,7 +2152,20 @@ Slices and Vec provide [`partition_point`](../tests/conformance/pass/slice_parti
 Given a true prefix followed by a false suffix, binary search returns the length
 of the prefix. The elements need no ordering.
 
-fold/for_each/count stop at first None and consume in order; fold owns its accumulator. collect returns Vec<I::Item>, preserving ownership and order; use HashMap::from_iter or HashSet::from_iter for the new ordinary FromIterator implementations. Range values call ordinary source constructors in std::range, with each written endpoint evaluated once. Range, RangeFrom and RangeInclusive implement source Iterator/IntoIterator for all twelve integer types; advancing uses the selected scalar arithmetic policy, and an inclusive maximum is returned once before exhaustion without incrementing past it. Range indexing keeps its existing borrowed-view rules, and directly bounded numeric for ranges keep their endpoint semantics. [Consumer cases](../tests/reference/iterator_consumers.vva).
+`fold`, `for_each` and `count` consume items in order until the first `None`.
+`fold` owns the accumulator.
+
+The result type or an explicit argument such as `collect::<Vec<char>>()`
+selects the destination for `collect`. Write the element type in an explicit
+method argument. [Vec and String](../tests/conformance/pass/iterator_collect_text.vva)
+preserve order. String accepts `char`. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
+discard duplicates. HashMap accepts key-value pairs and keeps the last value
+for a repeated key. Each destination implements `std::iter::CollectItem` with
+the corresponding `Item` and `FromIterator<Item>` for construction. The
+iterator itself only needs `Iterator`. The free function `std::iter::collect`
+returns a Vec.
+
+Range values call ordinary source constructors in std::range, with each written endpoint evaluated once. Range, RangeFrom and RangeInclusive implement source Iterator/IntoIterator for all twelve integer types; advancing uses the selected scalar arithmetic policy, and an inclusive maximum is returned once before exhaustion without incrementing past it. Range indexing keeps its existing borrowed-view rules, and directly bounded numeric for ranges keep their endpoint semantics. [Consumer cases](../tests/reference/iterator_consumers.vva).
 
 Primitive `sum` and `product` combine items left to right with ordinary `+` and
 `*`. For integers up to 64 bits, the first overflowing partial result traps

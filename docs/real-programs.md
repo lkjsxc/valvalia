@@ -31,7 +31,7 @@ Blocked line counts below overlap: each algorithm barrier blocks the same
 | --- | --- | ---: | ---: | --- |
 | 1 | Open-ended range as a value: original E_UNSUPPORTED at library line 32 after iterator support | 1 | 65 | Language; usize value ranges now lower through the ordinary library, and the gate executes the exact original algorithm |
 | 2 | Iterator count: located E_UNSUPPORTED at line 17 in the initial byte-identical check | 2 | 65 | Library; ordinary-source count now implemented |
-| 3 | Vec collection: absent IteratorExt method in the baseline library, inventoried rather than independently exposed as the first refusal | 1 | 65 | Library; Vec-only collect remains; HashMap/HashSet now have explicit source FromIterator implementations |
+| 3 | Vec collection: absent IteratorExt method in the baseline library, inventoried rather than independently exposed as the first refusal | 1 | 65 | The result type selects the Vec collector through ordinary source traits |
 | 4 | Rust-2015 integration-crate header and crate binding | 2 header lines | 60 | Package/test adapter; both original test bodies and attributes stay exact |
 | 5 | Rust source suffix | 2 source paths | 125 | Intentional .vva ecosystem naming; path projection only |
 
