@@ -952,19 +952,26 @@ holder has no loan on that alternative. Any possible
 dependency still restricts changes to reference storage. See the [ancestry cases](../tests/conformance/loan_ancestry/).
 Conditional cleanup occurs where `drop-if` appears.
 A loop backedge must restore its entry initialization and move state. Its
-reference holders join the loop entry as they join after a branch, in three parts:
+reference holders join the loop entry as they join after a branch, in four parts:
 
 - **Presence.** An enum leaf may hold a view on one edge and be proven absent on
   the other. The entry then records both, and an access must be valid with the
   view present. The entry keeps its own loan of any kind; it adopts one from a
-  backedge only as a plain shared loan. A leaf with neither a loan nor evidence
+  backedge only if that is shared. A leaf with neither a loan nor evidence
   of absence on one edge refuses.
-- **Origins.** A plain shared loan has no parents and no partition. Each origin
-  names static storage, or a local or parameter root followed by fields and
-  variant fields, at most one element, and at most one dereference: that of a
-  shared reference stored in the parameter. There are finitely many such paths.
-  The entry takes the union, retaining a bound when both a bound and its exact
-  counterpart occur. A subset on a backedge is covered.
+- **Origins.** The entry takes the union, retaining a bound when both a bound and
+  its exact counterpart occur. A subset on a backedge is covered. An origin is kept
+  as it is if it has no partition and names static storage, or a local or parameter
+  root followed by fields and variant fields, at most one element, and at most one
+  dereference: that of a shared reference stored in the parameter. A longer path
+  could grow on every iteration. It becomes a bound on the storage before its
+  first other step, as in a container class, so a cursor can walk an owned
+  [list](../tests/conformance/loan_ancestry/loop_list_walk.vva) or
+  [tree](../tests/conformance/loan_ancestry/loop_tree_walk.vva). There are finitely
+  many such origins. A path through a guard is not widened.
+- **Links.** Links to live holders, and footprints of copied references, join as
+  after a branch. A link to a loan that ended must already be in the entry loan: its
+  name would mean another loan in the next iteration.
 - **Permissions.** While a generic definition is verified, a call can retain an
   argument for a named region. A permission to use it survives where each edge
   grants it, has no such call, or retains nothing the loan overlaps.

@@ -1,0 +1,9 @@
+// expect: value 3
+// A cursor moves to the next node of an owned list. A text in a node outlives the list.
+struct Node<'a> { word: &'a str, next: Option<Box<Node<'a>>> }
+fn last<'a>(list: &Node<'a>) -> &'a str {
+    let mut at = list;
+    while let Some(next) = &at.next { at = next; }
+    at.word
+}
+pub fn probe() -> usize { let t = String::from("abc"); let w = { let l = Node { word: "x", next: Some(Box::new(Node { word: &t, next: None })) }; last(&l) }; w.len() }

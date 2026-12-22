@@ -606,6 +606,20 @@ fn vacuous_parents(parents: &mut Vec<Parent>, other: &[Parent], active: &BTreeSe
         }
     }
 }
+// The links of `loan` over its own sources, joined with those of `other`.
+fn join_links(loan: &mut Loan, active: &BTreeSet<Place>, other: &Loan, other_active: &BTreeSet<Place>) {
+    let mut right = other.parents.clone();
+    vacuous_parents(&mut right, &loan.parents, other_active);
+    vacuous_parents(&mut loan.parents, &other.parents, active);
+    join_parents(&mut loan.parents, &loan.sources, &right, &other.sources);
+}
+fn active_holders(state: &State) -> BTreeSet<Place> {
+    let mut active: BTreeSet<Place> = BTreeSet::new();
+    for loan in state.loans.values.values() {
+        if loan_active(state, loan) { active.insert(loan.holder.clone()); }
+    }
+    active
+}
 fn rebase_parents(parents: &mut [Parent], from: &Place, to: &Place) {
     for index in 0..parents.len() {
         if parents[index].retired.is_none() {
@@ -737,12 +751,43 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
     entry.loans.extend(widened);
     changed
 }
-// Shared views may carry a union of origins around a loop. Admit only paths
-// that the body cannot lengthen without end: by-value fields around at most one
-// element and at most one stored reference of a parameter, the cut. A backedge
-// cannot mint a new ancestor or split site.
-fn loop_view(loan: &Loan) -> bool {
-    !loan.mutable && loan.parents.is_empty() && loan.sources.iter().all(loop_source)
+// Shared views may carry a union of origins around a loop. The body must not
+// lengthen a path without end, so a source is kept as it is only with by-value
+// fields around at most one element and at most one stored reference of a
+// parameter, the cut. Any other becomes a bound: the storage before its first
+// other step, whole, as in a container class. Reading through a bound stays there.
+//
+// A link follows a live holder or states the footprint of a copied reference.
+// A link to a loan that ended keeps the instruction that ended it, which would
+// name another loan in the next iteration. Only the entry may supply one.
+fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &Loan) -> Option<Loan> {
+    if loan.mutable { return None; }
+    let mut view = loan.clone();
+    let mut finite = loop_bounds(&mut view.sources);
+    view.parents = Vec::new();
+    for parent in &loan.parents {
+        let mut parent: Parent = parent.clone();
+        if parent.retired.as_ref().is_some_and(|old| old.instruction.is_some()) {
+            if !links_to(entry?, &parent) { return None; }
+        } else if let Some(old) = parent.retired.as_mut() {
+            finite &= loop_bounds(&mut old.sources);
+        }
+        inherit_parent(&mut view.parents, &parent);
+    }
+    if !finite && classes::guarded(types, function, loan) { return None; }
+    Some(view)
+}
+fn links_to(loan: &Loan, link: &Parent) -> bool {
+    loan.parents.iter().any(|known| known.same_loan(link))
+}
+// Returns whether every source was kept.
+fn loop_bounds(sources: &mut Vec<SourceBound>) -> bool {
+    if sources.iter().all(loop_source) { return true; }
+    for index in 0..sources.len() {
+        if !loop_source(&sources[index]) { classes::bound(&mut sources[index]); }
+    }
+    normalize_sources(sources);
+    false
 }
 fn loop_source(source: &SourceBound) -> bool {
     let mut elements = 0usize;
@@ -765,7 +810,7 @@ fn loop_source(source: &SourceBound) -> bool {
 // - A permission survives where each edge has it, has no such retained call, or
 //   retains nothing the loan overlaps. Once refused, the sources that refused it
 //   stay in the entry, so it cannot return.
-fn widen_loop(entry: &mut State, back: &mut State) -> bool {
+fn widen_loop(types: &[Type], function: &Function, entry: &mut State, back: &mut State) -> bool {
     if !entry.reachable || !back.reachable { return false; }
     if widen_exact(entry, back) { return true; }
     let mut changed = classes::widen(entry, back);
@@ -777,11 +822,17 @@ fn widen_loop(entry: &mut State, back: &mut State) -> bool {
             if back.absent_references.contains(holder) { covered.push(loan.clone()); }
             continue;
         };
-        if loan == other || !loop_view(loan) || !loop_view(other) { continue; }
+        if loan == other || loan.mutable { continue; }
+        let Some(other) = &loop_view(types, function, Some(loan), other) else { continue; };
         let mut joined = loan.clone();
         joined.effects = scoped::join_permissions(&entry.effects, &back.effects, Some(loan), other);
+        if !joined.parents.is_empty() || !other.parents.is_empty() {
+            join_links(&mut joined, &active_holders(entry), other, &active_holders(back));
+        }
         joined.sources.extend_from_slice(&other.sources);
         normalize_sources(&mut joined.sources);
+        // The store drops these links, so they are no difference here.
+        prune_covered(&mut joined);
         joined.created.extend_from_slice(&other.created);
         joined.created.sort();
         dedup_adjacent(&mut joined.created);
@@ -795,8 +846,8 @@ fn widen_loop(entry: &mut State, back: &mut State) -> bool {
     }
     for (holder, loan) in &back.loans.values {
         if !classes::grouped(&holder.projections) && entry.loans.get(holder).is_none()
-            && entry.absent_references.contains(holder) && loop_view(loan) {
-            widened.push(loan.clone());
+            && entry.absent_references.contains(holder) {
+            if let Some(view) = loop_view(types, function, None, loan) { widened.push(view); }
         }
     }
     changed |= !widened.is_empty();
@@ -3992,7 +4043,7 @@ fn check_function_body(
                     .pop()
                     .ok_or_else(|| error(line, "E_IR", "end outside control"))?;
                 if control.is_loop {
-                    if state.reachable && widen_loop(&mut control.entry, &mut state) {
+                    if state.reachable && widen_loop(types, function, &mut control.entry, &mut state) {
                         state = control.entry.clone();
                         control.breaks.clear();
                         pc = control.start;
@@ -4993,7 +5044,7 @@ fn check_function_body(
                 let restart = {
                     let control = &mut controls[index];
                     if matches!(instruction.op, Op::Continue | Op::ContinueTo { .. }) {
-                        let widened = widen_loop(&mut control.entry, &mut state);
+                        let widened = widen_loop(types, function, &mut control.entry, &mut state);
                         if !widened {
                             validate_merge(&control.entry, &state, types, function, line)?;
                         }

@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// The write conflicts with the view of the previous iteration.
+fn pick(a: &mut [u8]) -> usize {
+    let mut v: &[u8] = b"";
+    let mut i = 0usize; let mut t = 0usize;
+    while i < 2 { t += v.len(); a[0] = 3; v = &a[..]; t += v.len(); i += 1; }
+    t
+}
+pub fn probe() -> usize { let mut a = [1u8]; pick(&mut a) }

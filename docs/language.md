@@ -2788,8 +2788,9 @@ view local or field can retain a choice of origins across iterations, as in
 [selecting the longest word](../tests/conformance/loan_ancestry/header_word.vva).
 Every possible owner stays borrowed. The checker revisits earlier accesses
 when another origin is added, so [a write before the assignment](../tests/conformance/loan_ancestry/header_write.vva)
-can conflict on the next iteration. Loans with parent dependencies, scoped
-permissions or split identities still require stable origins.
+can conflict on the next iteration. A shared cursor may
+[walk an owned list](../tests/conformance/loan_ancestry/loop_list_walk.vva); the
+whole list stays borrowed. An exclusive view needs stable origins.
 Definite initialization intersects
 at branches while possible owners/holes/loans union; reads need definite presence
 and every possible holder participates in borrow checks. Safe descriptor-only

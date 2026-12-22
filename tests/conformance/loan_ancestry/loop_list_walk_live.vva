@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// The tail is freed while the cursor may be in it.
+struct Node { value: usize, next: Option<Box<Node>> }
+fn last(list: &mut Node) -> usize {
+    let mut at: &Node = &*list;
+    while let Some(next) = &at.next { at = next; }
+    list.next = None;
+    at.value
+}
+pub fn probe() -> usize { let mut l = Node { value: 1, next: Some(Box::new(Node { value: 3, next: None })) }; last(&mut l) }

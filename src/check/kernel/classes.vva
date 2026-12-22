@@ -269,41 +269,38 @@ pub(super) fn read(
 }
 
 pub(super) fn normal(loan: &mut Loan, types: &[Type], function: &Function, line: usize) -> Result<(), Diagnostic> {
-    for parent in &loan.parents {
-        let mut ty = function.locals[parent.holder.local].ty;
-        for step in &parent.holder.projections {
-            if matches!(types[ty].kind, TypeKind::Guard { .. }) {
-                return Err(error(line, "E_BORROW", "stored view is linked to a guard"));
-            }
-            let Some(next) = concrete_step(types, ty, step) else { break; };
-            ty = next;
-        }
+    if guarded(types, function, loan) {
+        return Err(error(line, "E_BORROW", "stored view is linked to a guard"));
     }
-    for index in 0..loan.sources.len() {
-        let source = &mut loan.sources[index];
-        if let Some(mut ty) = base(types, function, &source.origin.root) {
-            for p in &source.origin.projections {
-                if matches!(types[ty].kind, TypeKind::Guard { .. }) {
-                    return Err(error(line, "E_BORROW", "stored view is linked to a guard"));
-                }
-                let Some(next) = concrete_step(types, ty, p) else { break; };
-                ty = next;
-            }
-            if matches!(types[ty].kind, TypeKind::Guard { .. }) {
-                return Err(error(line, "E_BORROW", "stored view is linked to a guard"));
-            }
-        }
-        source.exact = false;
-        source.partitions.clear();
-        let mut length = source.cut;
-        while length < source.origin.projections.len() &&
-            matches!(source.origin.projections[length], Projection::Field(_) | Projection::VariantField(_, _)) {
-            length += 1;
-        }
-        source.origin.projections.truncate(length);
-    }
+    for index in 0..loan.sources.len() { bound(&mut loan.sources[index]); }
     normalize_sources(&mut loan.sources);
     Ok(())
+}
+/// Whether a source or a linked holder is a guard or lies inside one.
+pub(super) fn guarded(types: &[Type], function: &Function, loan: &Loan) -> bool {
+    loan.parents.iter().any(|parent|
+        meets_guard(types, function.locals[parent.holder.local].ty, &parent.holder.projections))
+        || loan.sources.iter().any(|source| base(types, function, &source.origin.root)
+            .is_some_and(|root| meets_guard(types, root, &source.origin.projections)))
+}
+fn meets_guard(types: &[Type], mut ty: usize, path: &[Projection]) -> bool {
+    for step in path {
+        if matches!(types[ty].kind, TypeKind::Guard { .. }) { return true; }
+        let Some(next) = concrete_step(types, ty, step) else { return false; };
+        ty = next;
+    }
+    matches!(types[ty].kind, TypeKind::Guard { .. })
+}
+/// The storage up to the first step that is not a field, with all it holds.
+pub(super) fn bound(source: &mut SourceBound) {
+    source.exact = false;
+    source.partitions.clear();
+    let mut length = source.cut;
+    while length < source.origin.projections.len() &&
+        matches!(source.origin.projections[length], Projection::Field(_) | Projection::VariantField(_, _)) {
+        length += 1;
+    }
+    source.origin.projections.truncate(length);
 }
 
 pub(super) fn install(state: &mut State, mut loan: Loan, types: &[Type], function: &Function, line: usize)
