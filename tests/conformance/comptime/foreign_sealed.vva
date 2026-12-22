@@ -1,0 +1,9 @@
+// expect: reject E_STAGE
+mod owner { pub sealed struct Packet { data: u8 } }
+use owner::Packet;
+const fn packed(comptime T: type) -> usize {
+    let mut n = 0usize;
+    comptime for field in T.fields() { n += field.width; }
+    n
+}
+pub fn probe() -> usize { packed(Packet) }

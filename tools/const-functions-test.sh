@@ -163,4 +163,51 @@ printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"index","name":"se
 "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/selector-rename.log"
 grep -Fq 'select(2)' "$fixture/source/main.vva"
 execute 18
-printf 'ok const fn: qualified meaning, call references, checked rename/body edit, rejected nonconst edits, raw-header cache invalidation, warm cache, dimension and type dependencies and both engines\n'
+
+# The packed length in a caller depends on a reflected record, even if the
+# reducer and the caller both keep their source bytes.
+sed -i 's/number: u64/number: u16/' "$fixture/source/main.vva"
+if "$compiler" check "${common[@]}" > "$fixture/stale-layout.log" 2>&1; then
+    echo 'stale nine-byte array accepted after narrowing a reflected field' >&2
+    exit 1
+fi
+grep -Fq 'E_TYPE' "$fixture/stale-layout.log"
+if "$compiler" check main.vva --source-dir "$fixture/source" --no-library --no-store > "$fixture/stale-cold.log" 2>&1; then
+    echo 'cold check accepted a stale layout' >&2
+    exit 1
+fi
+cmp "$fixture/stale-layout.log" "$fixture/stale-cold.log"
+sed -i 's/\[0u8; 9\]/[0u8; 3]/' "$fixture/source/main.vva"
+publish narrower
+execute 6
+for engine in native interpreter; do
+    [[ $("$compiler" run main.vva --source-dir "$fixture/source" --no-library --no-store --engine "$engine") == 6 ]]
+done
+
+# The same wide operation must use the selected overflow mode when the
+# interpreter computes a dimension and when the ordinary program runs.
+cat > "$fixture/source/main.vva" <<'SOURCE'
+const fn width(n: usize) -> usize {
+    let wide = 340282366920938463463374607431768211455u128 + 1u128;
+    if wide == 0u128 { n + 1 } else { n }
+}
+fn main() -> usize { width(20) }
+SOURCE
+for engine in native interpreter; do
+    if "$compiler" run "${common[@]}" --debug-assertions on --engine "$engine" > "$fixture/overflow.log" 2>&1; then
+        echo 'debug runtime accepted wide overflow' >&2
+        exit 1
+    fi
+    grep -Fq ':2: R0001 integer overflow' "$fixture/overflow.log"
+    [[ $("$compiler" run "${common[@]}" --debug-assertions off --engine "$engine") == 21 ]]
+done
+sed -i 's/{ width(20) }/{ [0u8; width(20)].len() + width(20) }/' "$fixture/source/main.vva"
+for engine in native interpreter; do
+    [[ $("$compiler" run "${common[@]}" --debug-assertions off --engine "$engine") == 42 ]]
+done
+if "$compiler" check "${common[@]}" --debug-assertions on > "$fixture/dimension-overflow.log" 2>&1; then
+    echo 'debug dimension accepted wide overflow' >&2
+    exit 1
+fi
+grep -Fq ':5:28: E_CONST_EVAL integer overflow at line 2 in width' "$fixture/dimension-overflow.log"
+printf 'ok const fn: checked edits, references, qualification, warm cache, dimension and type dependencies, reflected layouts and overflow modes on both engines\n'

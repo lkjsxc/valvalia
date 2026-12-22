@@ -103,7 +103,10 @@ The first seven types must match this primitive prefix exactly, including names.
 [Computed dimensions](language.md#computed-dimensions) arrive as concrete
 array lengths. The producer runs a separately checked, capability-free call
 closure in the interpreter. The final program carries no evaluation proof or
-extra operation. The checker independently compares exact array types at each
+extra operation. Compare concrete layouts at linkage. A symbolic call
+or a matching source signature alone cannot establish layout equality.
+Reuse must account for helper bodies, reflected fields, target widths
+and the debug-assertion mode. The checker compares exact array types at each
 call, including an [accepted call](../tests/conformance/comptime/count_pass.vvair)
 and its [forged parameter](../tests/conformance/comptime/count_forged.vvair).
 

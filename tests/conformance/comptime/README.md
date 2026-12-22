@@ -19,3 +19,9 @@ projection loop. Run `valvalia test tests/conformance/pass/worker_packet_layout.
 to compare the generated worker protocol to fixed bytes, then
 `bash tools/programs-publication-test.sh --compiler target/valvalia` to
 exercise real workers after building a compiler containing the new library.
+
+`par_dimensions.vva` sends two computed arrays through parallel calls.
+`foreign_sealed.vva` rejects a width request across a module boundary.
+Run `bash tools/const-functions-test.sh target/valvalia` to check that
+editing a reflected field invalidates the old length and that wide overflow
+uses the selected runtime mode during evaluation.

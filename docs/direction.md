@@ -72,6 +72,15 @@ requirements. Thus `Format` and the signature of `format` require order
 one. A registry storing the type `Format` itself requires order two.
 A registry storing just a `Format` value can remain at order one.
 
+A compile-time function has the maximum order of its domain, result
+and captured environment. In the example, `empty` returns a runtime
+value but needs an order-one input to select its return type. A record
+containing the function `format` needs order one. Storing the type of
+that function in a field requires order two. Classifiers are exact.
+There is no implicit conversion from `U(k)` to `U(k + 1)`. Resolve
+projections such as `f.element` only after substituting a checked
+compile-time value. Reject a runtime-dependent choice of layout.
+
 Solve equalities before strict inequalities. Reject any cycle containing
 a strict increase at the offending field or alias. In particular,
 `U(k) : U(k)` requires k ≥ k + 1. Reject unsolved orders at public

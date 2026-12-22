@@ -403,7 +403,10 @@ applied to the same symbolic arguments gives the same dimension. No inverse
 is inferred. Computed dimensions cannot select an implementation.
 
 Once operands are concrete the compiler checks the demanded IR closure, then
-executes it in the interpreter with no grants or implicit World. Re-entering
+executes it in the interpreter with no grants or implicit World. Both
+stages use the target integer widths and the selected debug-assertion
+mode. A runtime arithmetic trap becomes a located compile-time error
+when the operation is needed for a dimension. Re-entering
 an active scalar call with the same arguments is a cycle. Each evaluation has
 a compiler work limit of 65,536 interpreter steps and 256 active calls.
 Compilation allows 32 nested dimension dependencies and 256 function
@@ -438,7 +441,9 @@ compute a `usize` from a concrete named record. A field loop visits named
 fields in declaration order. Each width counts packed bytes. The supported
 field types are builtin `u8`, `u16`, `u32`, `u64` and `usize`, with eight
 bytes for `usize`. The record must be nongeneric and local to the same file
-and module as the call.
+and module as the call. An import cannot make the fields of a
+[foreign sealed record](../tests/conformance/comptime/foreign_sealed.vva)
+available to a reducer.
 
 ```rust
 struct Header { tag: u8, sequence: u32 }
