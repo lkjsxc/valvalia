@@ -2635,8 +2635,12 @@ read one overlapping input and update separate output rows.
 
 Arguments and results can own ordinary scalar and aggregate data, including
 vectors and boxes. A top-level input may also borrow such data or a slice or
-string. Nested views, borrowed results, interior mutable storage, guards,
-capabilities and erased values cannot cross the boundary. Each arm must have
+string, and an input may [store shared views](../tests/conformance/par/stored_views.vva)
+at any depth: in fields, collections, trees and closure captures. A [result may store them](../tests/conformance/par/result_views.vva) too
+and keeps its inputs borrowed, as after an ordinary call. An exclusive
+view crosses only as a direct input. Interior mutable storage,
+guards, capabilities and erased values cannot cross the boundary, also not
+behind a view. Each arm must have
 empty host authority throughout its calls and cleanup. Calls through erased
 interfaces, opaque imports and operations that obtain a global arena
 incarnation are excluded, even behind a declared empty authority ceiling.
@@ -2663,8 +2667,9 @@ shared inputs directly. The visitor receives `(start, chunk, a, b)`.
 The inputs can be slices or strings. Use `&()` for an unused input.
 [Working example](../tests/conformance/par/chunks.vva). The same
 rules apply to the visitor and its captures as to any other arm,
-even for an empty input. Shared inputs passed directly avoid storing
-borrowed views inside a closure.
+even for an empty input. A visitor can also
+[capture shared views](../tests/conformance/par/capture_chunks.vva), so
+`par_chunks_mut` covers any number of shared inputs.
 
 `std::slice::par_for_each(&mut items, visit)` uses chunks of one element
 and passes the index and `&mut T` to the visitor. It supports

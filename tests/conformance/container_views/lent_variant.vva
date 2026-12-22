@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// Two elements can hold different variants, so a variant path excuses nothing.
+enum Slot { Left(Vec<i64>), Right(Vec<i64>) }
+fn both<'a>(slot: &mut &'a [i64], v: &'a mut [Slot]) {
+    match &v[0] { Slot::Left(x) => { *slot = &x[..]; } Slot::Right(_) => {} }
+    match &mut v[0] { Slot::Right(y) => y.push(1), Slot::Left(y) => y.push(2) }
+}
+fn main() { let mut v = [Slot::Left(vec![1]), Slot::Right(vec![2])]; let none = [0i64; 1]; let mut s: &[i64] = &none; both(&mut s, &mut v); }

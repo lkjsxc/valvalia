@@ -349,7 +349,21 @@ pub(super) fn write(
                 install(state, next, types, function, line)?;
                 validate_stored_view(state, &address, line)?;
             }
-            Root::Parameter(_) => external(state, &address, loan, line)?,
+            Root::Parameter(_) => {
+                external(state, &address, loan, line)?;
+                let own = entry(&address);
+                for source in &loan.sources {
+                    // Restoring the entry referent lends nothing new.
+                    if source.origin == own.origin || source.origin.root == Root::Static { continue; }
+                    let mut kept = loan.clone();
+                    kept.sources = vec![source.clone()];
+                    normal(&mut kept, types, function, line)?;
+                    // The other half of a split stays writable. No holder
+                    // carries this identity, so fresh_site also reads it here.
+                    kept.sources[0].partitions = source.partitions.clone();
+                    extend_bounds(&mut state.lent, &kept.sources);
+                }
+            }
             Root::Static => return Err(error(line, "E_BORROW", "stored view requires writable storage")),
         }
     }

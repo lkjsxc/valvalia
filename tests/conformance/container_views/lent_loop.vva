@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// The store in one round reaches the write at the start of the next.
+fn both<'a>(slot: &mut &'a [i64], v: &'a mut [i64]) {
+    for _ in 0..2usize { v[0] = 1; *slot = &v[..]; }
+}
+fn main() { let mut a = [1i64]; let none = [0i64; 1]; let mut s: &[i64] = &none; both(&mut s, &mut a); }

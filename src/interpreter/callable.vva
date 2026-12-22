@@ -46,26 +46,25 @@ impl<H: Host> Interpreter<'_, H> {
         self.target_authority(index, authority)?;
         Ok(index)
     }
+    // An input may be one exclusive reference. Inputs and results may store
+    // shared ones at any depth. The exclusive access tested at the par meets every live loan of
+    // its storage, including those the other arm holds inside its inputs.
     fn par_type(&self, first: usize, input: bool) -> Result<(), RunError> {
         let mut pending = vec![first];
         if input {
-            if let TypeKind::Ref { inner, .. } = self.kind(first)? {
-                match self.kind(*inner)? {
-                    TypeKind::Str => return Ok(()),
-                    TypeKind::Slice { inner, .. } => pending[0] = *inner,
-                    _ => pending[0] = *inner,
-                }
-            }
+            if let TypeKind::Ref { inner, .. } = self.kind(first)? { pending[0] = *inner; }
         }
         let mut seen = BTreeSet::new();
         while let Some(ty) = pending.pop() {
             if !seen.insert(ty) { continue; }
             match self.kind(ty)? {
                 TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. }
-                | TypeKind::F32 | TypeKind::F64 => {}
+                | TypeKind::F32 | TypeKind::F64 | TypeKind::Str => {}
                 TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
                 TypeKind::Enum { variants, .. } => { for variant in variants { for field in &variant.fields { pending.push(field.ty); } } }
-                TypeKind::Box { inner } | TypeKind::Vec { inner } | TypeKind::Array { inner, .. } => pending.push(*inner),
+                TypeKind::Box { inner } | TypeKind::Vec { inner } | TypeKind::Array { inner, .. }
+                | TypeKind::Slice { inner, .. } => pending.push(*inner),
+                TypeKind::Ref { inner, mutable: false } => pending.push(*inner),
                 _ => return Err(self.invalid("par value is not independently transferable")),
             }
         }

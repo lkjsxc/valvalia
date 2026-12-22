@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// One arm would lend from storage that the other writes.
+fn view<'a>(s: &'a [i32]) -> Vec<&'a i32> { vec![&s[0]] }
+fn fill(items: &mut [i32]) -> i32 { items[0] = 1; 1 }
+fn both(items: &mut [i32]) { par { view(&items[..]), fill(items) }; }
+fn main() { let mut data = [0i32; 2]; both(&mut data); }
