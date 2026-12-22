@@ -2133,8 +2133,9 @@ impl super::Builder<'_, '_> {
         // a graph application. Match its selected result against the caller's
         // type after evaluating operands, so no new reborrow site is created.
         if let Some(result) = result_hint {
-            if definition.generics.iter().any(|parameter|
-                !parameter.lifetime && !substitutions.contains_key(&parameter.name)) {
+            if definition.generics.iter().any(|parameter: &a::GenericParam| -> bool {
+                !parameter.lifetime && !substitutions.contains_key(&parameter.name)
+            }) {
                 self.infer_type_matches(definition.result, result, &mut substitutions)?;
             }
         }
