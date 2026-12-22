@@ -24,3 +24,36 @@ pub(crate) fn factors(text: &str) -> Option<Vec<String>> {
     }
     if operand || depth != 0usize { None } else { Some(result) }
 }
+
+/// A source call has a path, explicit const arguments, then value arguments.
+/// Argument atoms retain their names until the enclosing signature is applied.
+pub(crate) struct Call {
+    pub name: String,
+    pub generics: usize,
+    pub arguments: Vec<String>,
+}
+
+fn atoms(text: &str, arguments: &mut Vec<String>) -> Option<()> {
+    if text.is_empty() { return Some(()); }
+    for atom in text.split(',') {
+        if atom.is_empty() || !atom.as_bytes().iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') { return None; }
+        arguments.push(atom.to_string());
+    }
+    Some(())
+}
+
+pub(crate) fn call(text: &str) -> Option<Call> {
+    if !text.ends_with(')') { return None; }
+    let at = text.find('(')?;
+    let mut name = &text[..at];
+    let mut arguments = Vec::new();
+    if let Some(start) = name.find("::<") {
+        if !name.ends_with('>') || start + 4usize >= name.len() { return None; }
+        atoms(&name[start + 3usize..name.len() - 1usize], &mut arguments)?;
+        name = &name[..start];
+    }
+    if name.is_empty() || !name.as_bytes().iter().all(|c| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b':' | b'$')) { return None; }
+    let generics = arguments.len();
+    atoms(&text[at + 1usize..text.len() - 1usize], &mut arguments)?;
+    Some(Call { name: name.to_string(), generics, arguments })
+}

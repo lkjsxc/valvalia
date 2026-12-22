@@ -91,6 +91,9 @@ impl Compiler<'_> {
     pub(super) fn constant_length(&mut self, text: &str, substitutions: &BTreeMap<String, usize>,
         scope: a::ModuleId, span: a::Span) -> Result<usize> {
         let text = crate::ast::macros::source_name(text);
+        if let Some(call) = crate::dimension_syntax::call(text) {
+            return self.dimension_call(&call, substitutions, scope, span);
+        }
         if text.contains('*') || text.contains('(') {
             let parts = crate::generics::dimensions::factors(text).ok_or_else(|| err(span, "E_TYPE", "invalid dimension product"))?;
             let mut arguments = Vec::new();
@@ -129,5 +132,137 @@ impl Compiler<'_> {
             return Err(err(node.span, "E_TYPE", "a constant argument cannot occupy a type parameter"));
         }
         self.resolve(source, substitutions)
+    }
+}
+
+use crate::dimension_syntax::Call;
+
+pub(super) fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call,
+    scope: a::ModuleId, span: a::Span) -> Result<usize> {
+    let path = a::Path { qualification: None, declaration: None, name: call.name.clone(),
+        args: Vec::new(), bindings: Vec::new() };
+    let path = names.value_path(scope, &path, span)?;
+    let Some(id) = path.declaration else { return Err(err(span, "E_NAME", "unknown dimension function")); };
+    let a::Item::Function(index) = source.declarations[id].item else {
+        return Err(err(span, "E_TYPE", "dimension call requires a const fn"));
+    };
+    let f = &source.functions[index];
+    if !f.const_qualified || source.function_owner(a::FunctionId { index }) != a::FunctionOwner::Free {
+        return Err(err(span, "E_TYPE", "dimension call requires a free const fn"));
+    }
+    if f.generics.len() != call.generics || f.generics.iter().any(|p| !p.constant)
+        || f.params.len() + call.generics != call.arguments.len() {
+        return Err(err(span, "E_TYPE", "dimension call requires exact const and value arguments"));
+    }
+    let mut signature = vec![f.result];
+    for p in &f.params { signature.push(p.ty); }
+    for ty in signature {
+        if !matches!(&source.types[ty].kind, a::Type::Path(p) if p.name == "usize"
+            && p.declaration.is_none() && p.qualification.is_none() && p.args.is_empty()) {
+            return Err(err(span, "E_TYPE", "dimension function must take and return usize"));
+        }
+    }
+    Ok(index)
+}
+
+pub(super) fn repeat_call(source: &a::Program, count: a::ExprId) -> Result<Call> {
+    let node = &source.exprs[count];
+    let fail = || err(node.span, "E_TYPE", "dimension call requires usize literals or const parameters");
+    let a::Expr::Call { callee, args } = &node.kind else { return Err(fail()); };
+    let a::Expr::Path(path) = &source.exprs[*callee].kind else { return Err(fail()); };
+    if path.qualification.is_some() || !path.bindings.is_empty() { return Err(fail()); }
+    let mut arguments = Vec::new();
+    for arg in &path.args {
+        let a::Type::Path(p) = &source.types[*arg].kind else { return Err(fail()); };
+        if !p.args.is_empty() || p.qualification.is_some() || !p.bindings.is_empty() { return Err(fail()); }
+        arguments.push(p.name.clone());
+    }
+    for arg in args {
+        match &source.exprs[*arg].kind {
+            a::Expr::Int(text) => arguments.push(text.clone()),
+            a::Expr::Path(p) if p.qualification.is_none() && p.args.is_empty() => arguments.push(p.name.clone()),
+            _ => return Err(fail()),
+        }
+    }
+    Ok(Call { name: path.name.clone(), generics: path.args.len(), arguments })
+}
+
+impl Compiler<'_> {
+    pub(super) fn dimension_call(&mut self, call: &Call, sub: &BTreeMap<String, usize>,
+        scope: a::ModuleId, span: a::Span) -> Result<usize> {
+        let index = callee(self.source, &self.names, call, scope, span)?;
+        let mut values = Vec::new();
+        for arg in &call.arguments { values.push(self.constant_length(arg, sub, scope, span)?); }
+        self.evaluate_dimension(index, &values, span)
+    }
+
+    pub(super) fn evaluate_dimension(&mut self, index: usize, values: &[usize], span: a::Span) -> Result<usize> {
+        let key = (index, values.to_vec());
+        if let Some(id) = self.dimensions.get(&key) { return Ok(*id); }
+        let mut args = Vec::new();
+        let mut symbolic = false;
+        for id in values {
+            match const_generics::value(&self.types, *id) {
+                Some(Value::Known(n)) => args.push(n),
+                Some(Value::Rigid(_)) => symbolic = true,
+                None => return Err(err(span, "E_TYPE", "dimension call needs const usize arguments")),
+            }
+        }
+        let result = if symbolic {
+            if self.contracts.is_none() { return Err(err(span, "E_GENERIC", "unresolved dimension call")); }
+            self.rigid_constant("call")
+        } else {
+            let n = self.interpret_dimension(index, &args, span)?;
+            self.constant(n)
+        };
+        self.dimensions.insert(key, result);
+        Ok(result)
+    }
+
+    /// Compile the demanded closure in a fresh arena. No incomplete body,
+    /// rigid stand-in or authority from the enclosing program is executable.
+    fn interpret_dimension(&self, index: usize, args: &[usize], span: a::Span) -> Result<usize> {
+        if self.evaluating.contains(&index) {
+            return Err(err(span, "E_CONST_EVAL", "cycle in constant dimension dependencies"));
+        }
+        if self.evaluating.len() >= 32usize {
+            return Err(err(span, "E_CONST_EVAL", "constant evaluation exceeds 32 nested dimension dependencies"));
+        }
+        let mut c = Compiler::new_with_capture(self.source, false)?;
+        c.evaluating = self.evaluating.clone();
+        c.evaluating.push(index);
+        let mut sub = BTreeMap::new();
+        let declaration = &self.source.functions[index];
+        for (i, parameter) in declaration.generics.iter().enumerate() {
+            sub.insert(parameter.name.clone(), c.constant(args[i]));
+        }
+        let entry = c.instantiate(index, sub)?;
+        let f = &c.functions[entry];
+        if f.result != ir::U64 || f.locals[..f.params].iter().any(|local| local.ty != ir::U64) {
+            return Err(err(span, "E_TYPE", "dimension function must take and return usize"));
+        }
+        let mut next = 0usize;
+        while next < c.pending_functions.len() {
+            let (id, pending) = c.pending_functions[next].clone();
+            let super::PendingFunction::Source(instance) = pending else {
+                return Err(err(span, "E_TYPE", "constant evaluation requires a const fn"));
+            };
+            if !self.source.functions[instance.source].const_qualified {
+                return Err(err(span, "E_TYPE", "constant evaluation reached a non-const function"));
+            }
+            c.functions[id] = c.compile_function(id, &instance)?;
+            next += 1usize;
+        }
+        let checked = crate::check::check(ir::Program { sources: super::source_paths(self.source),
+            types: c.types, functions: c.functions, destructors: c.destructors, dyn_witnesses: c.dyns.witnesses })?;
+        let mut words = Vec::new();
+        for value in &args[declaration.generics.len()..] { words.push(*value as u64); }
+        let result = crate::interpreter::run_constant(checked.program(), entry, &words)
+            .map_err(|problem| err(span, "E_CONST_EVAL", &format!("{} at line {} in {}",
+                problem.message, problem.line, checked.program().functions[problem.function].name)))?;
+        let crate::interpreter::Scalar::Int { value, .. } = result.value else {
+            return Err(err(span, "E_TYPE", "constant evaluation must return usize"));
+        };
+        Ok(value as usize)
     }
 }

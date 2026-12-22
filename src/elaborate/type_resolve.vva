@@ -227,7 +227,7 @@ impl Compiler<'_> {
                             work.pending.push(Work::Array {
                                 len: len.clone(),
                                 scope: node.scope,
-                                span: node.span,
+                                span: self.source.array_length_spans.get(&id).copied().unwrap_or(node.span),
                                 environment,
                             });
                             work.pending.push(Work::Source {

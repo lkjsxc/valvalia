@@ -103,7 +103,7 @@ fn type_term(
             if let Some(text) = source.constant_arguments.get(&ty) {
                 let value = match crate::generics::const_arguments::literal(text) {
                     Some(value) => push(terms, Term::Constant(value)),
-                    None => 0usize,
+                    None => push(terms, Term::Named("$const-call".to_string(), Vec::new())),
                 };
                 done.insert(ty, value);
                 continue;

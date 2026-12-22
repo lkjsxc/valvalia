@@ -29,6 +29,7 @@ enum Shape {
     Constant(usize),
     ConstantRigid(String),
     ConstantProduct(Vec<Variable>),
+    ConstantCall(usize, Vec<Variable>, a::Span),
     Projected(a::DeclarationId, String),
     Projection(a::DeclarationId, String, Variable, Vec<Variable>),
     Source(a::TypeId),
@@ -60,7 +61,7 @@ impl Shape {
             Self::Projection(_, _, receiver, arguments) => {
                 let mut children = vec![*receiver]; children.extend_from_slice(arguments); children
             }
-            Self::ConstantProduct(v) | Self::Tuple(v) | Self::Nominal(_, v)
+            Self::ConstantProduct(v) | Self::ConstantCall(_, v, _) | Self::Tuple(v) | Self::Nominal(_, v)
             | Self::Closure(_, v) | Self::FunctionItem(_, v) | Self::Opaque(_, _, v) => v.clone(),
             _ => Vec::new(),
         }
@@ -220,8 +221,8 @@ impl DefinitionTypes {
             let right = self.materialize(*right, compiler, substitutions, &mut known, *span)?;
             match (left, right) {
                 (Some(left), Some(right)) if left == right => {}
-                (Some(_), Some(_)) => return Err(err(*span, "E_TYPE", "dimension products differ")),
-                _ => return Err(err(*span, "E_TYPE", "dimension product factors need explicit const arguments")),
+                (Some(_), Some(_)) => return Err(err(*span, "E_TYPE", "computed dimensions differ")),
+                _ => return Err(err(*span, "E_TYPE", "computed dimensions need explicit const arguments")),
             }
         }
         let mut result = Types::default();
@@ -355,6 +356,7 @@ impl DefinitionTypes {
                 Shape::Rigid(name) | Shape::ConstantRigid(name) => substitutions.get(&name).copied(),
                 Shape::Constant(value) => Some(compiler.constant(value)),
                 Shape::ConstantProduct(_) => Some(compiler.constant_product(&values, span)?),
+                Shape::ConstantCall(index, _, site) => Some(compiler.evaluate_dimension(index, &values, site)?),
                 Shape::Projected(_, name) => {
                     if let Some(value) = substitutions.get(&name) { Some(*value) }
                     else {
@@ -661,7 +663,7 @@ impl Infer<'_, '_> {
                         err(span, "E_CONST_OVERFLOW", "dimension product exceeds usize"))?;
                 }
                 Some(Shape::ConstantProduct(children)) => pending.extend_from_slice(&children),
-                None | Some(Shape::ConstantRigid(_)) => {
+                None | Some(Shape::ConstantRigid(_) | Shape::ConstantCall(..)) => {
                     let value = self.root(value);
                     let count = variables.get(&value).copied().unwrap_or(0usize);
                     variables.insert(value, count + 1usize);
@@ -694,6 +696,8 @@ impl Infer<'_, '_> {
             None => "_".to_string(),
             Some(Shape::Atom(name) | Shape::Rigid(name) | Shape::ConstantRigid(name)) => name,
             Some(Shape::Constant(value)) => format!("{value}"),
+            Some(Shape::ConstantCall(index, values, _)) =>
+                format!("{}({})", self.source.functions[index].name, self.display_variables(&values)),
             Some(Shape::ConstantProduct(values)) => format!("product({})", self.display_variables(&values)),
             Some(Shape::Dyn(owner)) => {
                 let declaration = &self.source.traits[owner];
@@ -818,7 +822,8 @@ impl Infer<'_, '_> {
             let sa = self.shape(a);
             let sb = self.shape(b);
             if sa.is_some() && sb.is_some()
-                && (matches!(sa, Some(Shape::ConstantProduct(_))) || matches!(sb, Some(Shape::ConstantProduct(_)))) {
+                && (matches!(sa, Some(Shape::ConstantProduct(_) | Shape::ConstantCall(..)))
+                    || matches!(sb, Some(Shape::ConstantProduct(_) | Shape::ConstantCall(..)))) {
                 // A product cannot determine its individual factors. Preserve the
                 // equation and discharge it using exact substituted identities.
                 self.definition.dimension_equations.push((a, b, span));
@@ -1938,6 +1943,15 @@ impl Infer<'_, '_> {
             }
             a::Expr::Repeat { value, count } => {
                 let value = self.expr(value)?;
+                if matches!(self.source.exprs[count].kind, a::Expr::Call { .. }) {
+                    let node = &self.source.exprs[count];
+                    let call = super::const_arguments::repeat_call(self.source, count)?;
+                    let env = self.environment.clone();
+                    let length = self.dimension_call(&call, &env, node.scope, node.span)?;
+                    let array = self.shaped(Shape::Array(value, length));
+                    self.definition.expressions.insert(id, array);
+                    return Ok(array);
+                }
                 let count_value = self.expr(count)?;
                 let usize = self.atom("usize");
                 self.unify(count_value, usize, span)?;

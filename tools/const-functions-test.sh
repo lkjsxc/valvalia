@@ -118,4 +118,22 @@ printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"value@readiness::
 grep -Fq 'const ORIGIN: Ready' "$fixture/source/main.vva"
 grep -Fq 'Self::ORIGIN' "$fixture/source/main.vva"
 execute 42
-printf 'ok const fn: qualified meaning, call references, checked rename/body edit, rejected nonconst edits, raw-header cache invalidation, warm cache and both engines\n'
+
+# A helper body now affects other declarations' concrete array layouts. A warm
+# query must retain the callee edge and editing the helper must retype the user.
+cat > "$fixture/source/main.vva" <<'SOURCE'
+const fn width(n: usize) -> usize { n + 1 }
+fn bytes() -> [u8; width(3)] { [0u8; width(3)] }
+fn main() -> i64 { bytes().len() as i64 }
+SOURCE
+publish dimension
+query references bytes > "$fixture/references"
+grep -Fq 'width' "$fixture/references"
+execute 4
+publish dimension-warm
+grep -Eq '"build_reused":1' "$fixture/dimension-warm.log"
+printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"width","source":"{ n + 2 }"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/width-edit.log"
+publish dimension-edited
+execute 5
+printf 'ok const fn: qualified meaning, call references, checked rename/body edit, rejected nonconst edits, raw-header cache invalidation, warm cache, dimension dependencies and both engines\n'

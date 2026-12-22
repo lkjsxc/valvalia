@@ -972,6 +972,39 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         visibility_qualifications(&mut result, &files, &owners);
         // Every declaration-backed type path is a resolved reference, including aliases.
         for (type_index, node) in program.types.iter().enumerate() {
+            let dimension = if let a::Type::Array { len, .. } = &node.kind {
+                crate::dimension_syntax::call(len)
+            } else {
+                match program.constant_arguments.get(&type_index) {
+                    Some(text) => crate::dimension_syntax::call(text),
+                    None => None,
+                }
+            };
+            if let Some(call) = dimension {
+                let span = program.array_length_spans.get(&type_index).copied().unwrap_or(node.span);
+                let path = a::Path { name: call.name, declaration: None, qualification: None, args: Vec::new(), bindings: Vec::new() };
+                if let Ok(path) = resolver.value_path(node.scope, &path, span) {
+                    if let Some(target) = value_identity(program, &path, &result.function_ids) {
+                        if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
+                            path_qualifications(&mut result, &files, program, &resolver, &owner, node.scope, span);
+                            path_reference(&mut result, &files, owner.clone(), target, span, "dimension-call", &resolver, node.scope, false);
+                            let file = &files[span.file];
+                            let mut at = token_at(&file.tokens, span.start);
+                            let mut operands = false;
+                            while at < file.tokens.len() && file.tokens[at].span.end <= span.end {
+                                let token = &file.tokens[at];
+                                if token.text == "(" || token.text == "<" { operands = true; }
+                                let name = syntax::identifier_name(&token.text);
+                                if operands && token.kind == 0u8 && crate::generics::const_arguments::declared(program, span, name) {
+                                    constant_reference(&mut result, &files, &owner, name, a::Span { file: span.file, ..token.span });
+                                }
+                                at += 1usize;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             if program.impl_traits.contains_key(&type_index) || program.constant_arguments.contains_key(&type_index) { continue; }
             if let Some((declaration, _)) = program.array_length_constants.get(&type_index) {
                 if let Some(target) = declaration_identity(program, *declaration, &result.function_ids) {

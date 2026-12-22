@@ -1,0 +1,3 @@
+// expect: reject E_CONST_EVAL
+const fn spin(n: usize) -> usize { while n > 0 {} n }
+pub fn probe() -> usize { [0u8; spin(1)].len() }

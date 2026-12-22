@@ -384,6 +384,34 @@ initializers remain a located compile-time-evaluation limit.
 [Const-function cases](../tests/conformance/pass/const_function_construct.vva),
 [queries and edits](../tools/const-functions-test.sh).
 
+### Computed dimensions
+
+A free `const fn` with `usize` inputs and result can supply an array length,
+a repeat count or a braced const argument. For example,
+
+```rust
+const fn pad<const K: usize>(n: usize) -> usize { n + K }
+fn row<const N: usize>() -> [u8; pad::<1>(N)] { [0u8; pad::<1>(N)] }
+fn count<const N: usize>() -> usize { N }
+fn example() -> usize { row::<20>().len() + count::<{pad::<1>(20)}>() }
+```
+
+Use decimal literals and in-scope const parameters as operands. A call occupies
+the whole dimension. The callee can use ordinary const control flow and call
+other const functions. During definition checking, the same resolved function
+applied to the same symbolic arguments gives the same dimension. No inverse
+is inferred. Computed dimensions cannot select an implementation.
+
+Once operands are concrete the compiler checks the demanded IR closure, then
+executes it in the interpreter with no grants or implicit World. Re-entering
+an active scalar call with the same arguments is a cycle. Each evaluation has
+a compiler work limit of 65,536 interpreter steps and 256 active calls.
+Compilation allows 32 nested dimension dependencies. Cycles, exhausted
+budgets and arithmetic traps report `E_CONST_EVAL` at the application.
+Const bodies participate in the frontend layout fingerprint, so even a
+same-width edit to a transitive helper forces fresh elaboration.
+[Examples and refusals](../tests/conformance/comptime/)
+
 `std::mem::size_of::<T>()` and `core::mem::size_of::<T>()` produce a
 `usize` literal for unit and the builtin integer, bool, char and float types.
 They use the x86-64 target's scalar sizes, including eight bytes for pointer-sized

@@ -100,6 +100,13 @@ The first seven types must match this primitive prefix exactly, including names.
 | `function RESULT PARAM ... [authority OP ...]` | Unsized borrowed-call signature with an advertised host ceiling, empty when omitted. Parameters must be sized values and the result must be owned, sized and contain no views. Only shared references may carry this type. |
 | `world`, `arguments`, `environment`, `exit_status`, `stdout`, `stdin`, `stderr`, `directory`, `read_directory`, `file`, `read_file`, `foreign_command`, `foreign_session`, `image`, `channel`, `worker`, `read_region`, `null_device`, `process`, `clock`, `child`, `listener`, `connector`, `tcp_port`, `temporary_files`, `readiness`, `entropy`, `stop`, `threads` | Affine authority-bearing values. |
 
+[Computed dimensions](language.md#computed-dimensions) arrive as concrete
+array lengths. The producer runs a separately checked, capability-free call
+closure in the interpreter. The final program carries no evaluation proof or
+extra operation. The checker independently compares exact array types at each
+call, including an [accepted call](../tests/conformance/comptime/count_pass.vvair)
+and its [forged parameter](../tests/conformance/comptime/count_forged.vvair).
+
 All type indices must exist. Recursive by-value layouts reject; introduce Box or
 another indirection. Unsized text cannot be stored by value or as a container
 element. Mutable text references reject. Box, Vec and owned arrays cannot

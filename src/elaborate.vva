@@ -141,6 +141,8 @@ struct Compiler<'a> {
     types: Vec<ir::Type>,
     type_names: BTreeMap<String, usize>,
     type_keys: BTreeMap<TypeKey, usize>,
+    dimensions: BTreeMap<(usize, Vec<usize>), usize>,
+    evaluating: Vec<usize>,
     declaration_names: BTreeMap<String, a::DeclarationId>,
     functions: Vec<ir::Function>,
     has_image_storage: bool,
@@ -981,6 +983,8 @@ impl<'a> Compiler<'a> {
             types: ir::primitives(),
             type_names: BTreeMap::new(),
             type_keys: BTreeMap::new(),
+            dimensions: BTreeMap::new(),
+            evaluating: Vec::new(),
             declaration_names,
             functions: Vec::new(),
             has_image_storage: source.constants.iter().any(|constant| constant.image_storage),
@@ -3669,6 +3673,10 @@ impl Builder<'_, '_> {
             a::Expr::Repeat { value, count } => {
                 let count_node = self.compiler.source.exprs[count].clone();
                 let marker = match &count_node.kind {
+                    a::Expr::Call { .. } => {
+                        let call = const_arguments::repeat_call(self.compiler.source, count)?;
+                        self.compiler.dimension_call(&call, &self.sub, count_node.scope, count_node.span)?
+                    }
                     a::Expr::Int(text) => self.compiler.constant_length(text, &self.sub, count_node.scope, count_node.span)?,
                     a::Expr::Path(path) if path.qualification.is_none() && path.declaration.is_none()
                         && path.args.is_empty() => self.compiler.constant_length(&path.name, &self.sub, count_node.scope, count_node.span)?,
