@@ -85,11 +85,9 @@ impl Infer<'_, '_> {
         if self.shape(operand).is_none() || self.numeric_scalar(operand) { return Ok(false); }
         let Ok((_, owner)) = contracts::declaration(self.source, self.names, operation, span) else { return Ok(false); };
         let float = self.definition.nodes[self.definition.root(left)].float;
-        let names = if float { vec!["f64", "f32"] } else {
-            vec!["i32", "i64", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i128", "isize"]
-        };
+        let names = if float { "f64 f32" } else { "i32 i64 u8 u16 u32 u64 u128 usize i8 i16 i128 isize" };
         let mut selected: Option<Variable> = None;
-        for name in names {
+        for name in names.split(' ') {
             let receiver = self.atom(name);
             for index in self.implementations.trait_candidates_by_head(owner, Some(name)) {
                 let projection_equations::Match::Yes(environment) = self.implementation_environment(index, receiver)?

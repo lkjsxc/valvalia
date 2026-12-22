@@ -4349,7 +4349,8 @@ impl Builder<'_, '_> {
     /// Whether a loop iterates `&mut` Vec, slice or array. Inference normally
     /// knows; otherwise only the written place decides.
     fn exclusive_sequence(&mut self, iterable: usize) -> bool {
-        let known = match self.inferred.expressions.get(&iterable).copied() {
+        let inferred = self.inferred.expressions.get(&iterable).copied();
+        let known = match inferred {
             Some(ty) => Some(ty),
             None => self.hint(iterable),
         };
