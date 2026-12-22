@@ -2628,8 +2628,8 @@ then calls `f` followed by `g`. A trap in the first arm takes precedence.
 Scheduling cannot be observed by the program.
 
 The two argument lists borrow simultaneously. Shared views may overlap.
-Exclusive loans must be disjoint, including loans proved separate by
-`disjoint_mut`. An owner can move to only one arm and cannot move alongside
+Exclusive loans must be disjoint. Both `split_at_mut` and `disjoint_mut`
+can prove that separation. An owner can move to only one arm and cannot move alongside
 a loan of its storage. For example, [two blur rows](../tests/conformance/par/blur.vva)
 read one overlapping input and update separate output rows.
 
@@ -2640,6 +2640,15 @@ capabilities and erased values cannot cross the boundary. Each arm must have
 empty host authority throughout its calls and cleanup. Calls through erased
 interfaces, opaque imports and operations that obtain a global arena
 incarnation are excluded, even behind a declared empty authority ceiling.
+
+An arm may reach another `par`, including through recursion. In
+[merge sort and tree sum](../tests/conformance/par/merge_sort.vva), each
+sort borrows its own half until the join, then merges both halves. On
+Linux x86-64 a successful launch divides the remaining width between the
+two subtrees, counting the caller. A subtree with no spare thread runs in
+order. Joining returns its worker budget and allocator state to the caller.
+The first trap in left-to-right depth-first order wins among completed
+arms. A started sibling must finish before the trap propagates.
 
 For indexed work, `std::slice::par_for_each(&mut items, visit)` takes an
 `Fn(usize, &mut T)`. It visits consecutive disjoint pairs in index order and

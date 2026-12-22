@@ -1,0 +1,39 @@
+// expect: value 57
+// Odd runs, repeated keys and scratch storage allocated inside nested arms.
+fn sort(xs: &mut [i32]) {
+    if xs.len() < 2 { return; }
+    let mid = xs.len() / 2;
+    let mut merged = Vec::new();
+    {
+        let (left, right) = xs.split_at_mut(mid);
+        par { sort(left), sort(right) };
+        let mut i = 0usize;
+        let mut j = 0usize;
+        while i < left.len() || j < right.len() {
+            if j == right.len() || (i < left.len() && left[i] <= right[j]) {
+                merged.push(left[i]);
+                i += 1;
+            } else {
+                merged.push(right[j]);
+                j += 1;
+            }
+        }
+    }
+    for k in 0usize..xs.len() { xs[k] = merged[k]; }
+}
+
+fn sum(xs: &[i32]) -> i32 {
+    if xs.is_empty() { return 0; }
+    if xs.len() == 1 { return xs[0]; }
+    let mid = xs.len() / 2;
+    let (a, b) = par { sum(&xs[..mid]), sum(&xs[mid..]) };
+    a + b
+}
+
+fn main(threads: Threads) -> i32 {
+    let mut xs = [9i32, 3, 7, 1, 5, 2, 6, 4, 3, 9, 8];
+    sort(&mut xs);
+    let want = [1i32, 2, 3, 3, 4, 5, 6, 7, 8, 9, 9];
+    for i in 0usize..xs.len() { assert_eq!(xs[i], want[i]); }
+    sum(&xs)
+}
