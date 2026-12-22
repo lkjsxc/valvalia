@@ -967,6 +967,32 @@ impl Body<'_> {
             }
             IntrinsicOp::VecPush => self.intrinsic_vec_push(dst, args),
             IntrinsicOp::VecPop => self.intrinsic_vec_pop(dst, args)?,
+            IntrinsicOp::SplitAtMut => {
+                let slice = match self.program.types[self.ty(args[0])].kind {
+                    TypeKind::Ref { inner, .. } => inner,
+                    _ => return Err(self.problem("split_at_mut input is not a reference")),
+                };
+                let stride = match self.program.types[slice].kind {
+                    TypeKind::Slice { inner, .. } => self.layout.stride(inner),
+                    _ => return Err(self.problem("split_at_mut input is not a slice")),
+                };
+                let left = self.layout.field_offset(self.ty(dst), None, 0) as i64;
+                let right = self.layout.field_offset(self.ty(dst), None, 1) as i64;
+                self.read(args[1], A);
+                self.read_word(args[0], 1, R9);
+                self.check_compare(A, R9, 7, 3); // unsigned k > len
+                self.read_word(args[0], 0, R8);
+                self.local_address(dst, DI);
+                self.a.store(DI, left, R8);
+                self.a.store(DI, left + 8, A);
+                self.a.rr(0x29, R9, A, true);
+                self.a.immediate(C, stride);
+                self.a.imul(A, C);
+                self.a.rr(0x01, A, R8, true);
+                self.a.store(DI, right, A);
+                self.a.store(DI, right + 8, R9);
+                self.mark(dst);
+            }
             IntrinsicOp::DisjointMut => {
                 let slice = match self.program.types[self.ty(args[0])].kind {
                     TypeKind::Ref { inner, .. } => inner,

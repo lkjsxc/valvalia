@@ -190,14 +190,24 @@ pub fn softmax(x: &mut [f32]) {
 /// ascending j, so results match the one-row loop bit for bit.
 #[authority()]
 pub fn matmul(out: &mut [f32], x: &[f32], w: &[f32]) {
+    // Keep complete four-row groups together. Only the second call has a tail.
+    let mid = out.len() / 8 * 4;
+    let (left, right) = out.split_at_mut(mid);
+    matmul_rows(left, x, w, 0);
+    matmul_rows(right, x, w, mid);
+}
+
+#[authority()]
+fn matmul_rows(out: &mut [f32], x: &[f32], w: &[f32], start: usize) {
     let n = x.len();
     let d = out.len();
     let mut i = 0usize;
     while i + 4 <= d {
-        let r0 = &w[i * n..i * n + n];
-        let r1 = &w[i * n + n..i * n + 2 * n];
-        let r2 = &w[i * n + 2 * n..i * n + 3 * n];
-        let r3 = &w[i * n + 3 * n..i * n + 4 * n];
+        let base = (start + i) * n;
+        let r0 = &w[base..base + n];
+        let r1 = &w[base + n..base + 2 * n];
+        let r2 = &w[base + 2 * n..base + 3 * n];
+        let r3 = &w[base + 3 * n..base + 4 * n];
         let mut v0 = 0.0f32;
         let mut v1 = 0.0f32;
         let mut v2 = 0.0f32;
@@ -218,7 +228,8 @@ pub fn matmul(out: &mut [f32], x: &[f32], w: &[f32]) {
         i += 4;
     }
     while i < d {
-        let row = &w[i * n..i * n + n];
+        let base = (start + i) * n;
+        let row = &w[base..base + n];
         let mut value = 0.0f32;
         let mut j = 0usize;
         while j < n {

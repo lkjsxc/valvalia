@@ -440,6 +440,8 @@ owner cells. `reachable_sound` proves separation for every pair of admitted
 paths in a guarded live state; `unique_live_child` and `unique_live_prefix`
 prove uniqueness of a live site/side's child, not of all its descendants.
 The model permits arbitrary in-bounds unequal indices and nested regions.
+`rangeSplit` groups element footprints on either side of a cut, including
+empty halves, under the same per-element separation assumption.
 The checked controls show why prefixes, unrelated sites and live-site reuse
 cannot establish disjointness, including reversed flat indices across two
 incarnations. Retiring all paths allows reuse; retaining a descendant prevents it.

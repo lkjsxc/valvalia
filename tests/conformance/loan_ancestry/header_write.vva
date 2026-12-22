@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+pub fn probe() -> usize {
+    let mut text = String::from("a");
+    let mut best = "";
+    let mut i = 0usize;
+    while i < 2 {
+        text.push('x');
+        if i == 0 { best = &text[..]; }
+        i += 1;
+    }
+    best.len()
+}

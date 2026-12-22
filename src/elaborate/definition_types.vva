@@ -2884,6 +2884,16 @@ impl Infer<'_, '_> {
                         let usize = self.atom("usize");
                         self.unify(result, usize, span)?;
                     }
+                    ("split_at_mut", Shape::Vec(inner) | Shape::Slice(inner) | Shape::Array(inner, _))
+                        if arguments.len() == 1 =>
+                    {
+                        let usize = self.atom("usize");
+                        self.coerce(arguments[0], usize, span)?;
+                        let slice = self.shaped(Shape::Slice(inner));
+                        let reference = self.shaped(Shape::Ref(true, slice));
+                        let pair = self.shaped(Shape::Tuple(vec![reference, reference]));
+                        self.unify(result, pair, span)?;
+                    }
                     ("disjoint_mut", Shape::Vec(inner) | Shape::Slice(inner) | Shape::Array(inner, _))
                         if arguments.len() == 2 =>
                     {

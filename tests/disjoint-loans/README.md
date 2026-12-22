@@ -9,11 +9,11 @@ and serialized IR cannot supply partition identities. Explicit return contracts
 transport body-proved separation through fresh caller-local sites; see
 [transport contracts](../transport/README.md).
 
-The implementation deliberately adds one intrinsic instead of a new public
-witness type or a general arithmetic proof rule. Existing dynamic index/range
-loans conservatively overlap, so an ordinary `i != j` guard cannot justify two
-such loans. A callback interface would still require the same checked separation
-rule. Vec and array source methods lower through an exclusive slice loan.
+`split_at_mut(k)` lends two mutable slices through the same sibling rule.
+For a slice of length `n`, the intervals are `[0,k)` and `[k,n)`. A cut at
+either end is valid. A cut past the end traps R0003 before either loan.
+Vec and array methods lower through an exclusive slice loan. Ordinary dynamic
+index and range loans still conservatively overlap.
 
 ## Reproduction
 
@@ -52,6 +52,8 @@ output, refusal or trap expectations, rather than a generic successful exit.
 
 | Boundary | Controls |
 | --- | --- |
+| Slice partitions | `split_partition` and `split_merge_sort` use both halves. `split_edges` and `split_nested` cover empty, zero-sized, nested and affine data. |
+| Slice boundaries | `split_oob` and `raw_split_max` trap. `split_overlap`, `split_empty_live`, `split_escape` and `raw_split_*` test owner exclusion, reborrow conflicts, lifetime and signature checks. |
 | Dynamic indices and owner identity | `dynamic_pair`, `array_slice_nested`, `loop_and_relocation`, `zero_sized`; indices can change after acquisition without retargeting either reference. |
 | Scoped separation | `fixed_region_sibling` accepts the sibling of a retained region loan; `fixed_region`, `fixed_region_loop`, `branch_alias`, `loop_escape` refuse overlapping or escaped alternatives. |
 | Bounds before exposure | `equal`, `left_oob`, `right_oob`, `maximum_index`, `empty`, `singleton`, `zero_sized_equal`; R0003 on both engines. |
@@ -96,11 +98,7 @@ The checker and interpreter use independent representations: private partition
 paths versus element cells, occupant identities and loan tags. Native code uses
 guarded slice addresses and the existing element layout.
 
-The vector permission/allocator work in formal slices 5 (`7912c0c`) and 6
-(`c88697b56`) motivates owner conservation and relocation controls. Those are
-model/refinement results conditional on stated host primitives; this change adds
-executable controls, not a new Lean proof or a verified machine-code theorem.
-Trap unwinding is not introduced. Newly split pairs cannot cross opaque return
-contracts without a future separation-return rule; ordinary single-input
-lending preserves existing caller separation. No N-way split, fallible result,
-consuming fixed-array iterator, or arithmetic separation inference is claimed.
+The [partition model](../../formal/README.md) covers sibling separation
+and interval bounds. Run `sh formal/check-split-partitions.sh` with Lean 4.19.
+Native machine code and trap unwinding remain outside that proof.
+Opaque contracts without a disjoint return mode remain conservative.

@@ -46,6 +46,25 @@ def indexedSplit {n : Nat} (input : Footprint) (layout : Fin n → Footprint)
     (i j : Fin n) (hne : i ≠ j) : Split :=
   ⟨input, layout i, layout j, inside i, inside j, distinct i j hne⟩
 
+-- A successful cut includes exactly the indices below k on the left
+-- and the remaining indices on the right, including k = 0 and k = n.
+def rangeSplit {n : Nat} (input : Footprint) (layout : Fin n → Footprint)
+    (inside : ∀ i, Within (layout i) input)
+    (distinct : ∀ i j, i ≠ j → Separate (layout i) (layout j))
+    (k : Nat) (_bound : k ≤ n) : Split where
+  input := input
+  left := fun c => ∃ i, i.val < k ∧ layout i c
+  right := fun c => ∃ i, k ≤ i.val ∧ layout i c
+  leftWithin := by
+    rintro c ⟨i, _, hi⟩
+    exact inside i c hi
+  rightWithin := by
+    rintro c ⟨i, _, hi⟩
+    exact inside i c hi
+  separate := by
+    rintro c ⟨i, hlt, hi⟩ ⟨j, hle, hj⟩
+    exact distinct i j (by rintro rfl; exact Nat.not_le_of_lt hlt hle) c hi hj
+
 def bounded (n : Nat) : Footprint := fun c => c < n
 def singleton (i : Nat) : Footprint := fun c => c = i
 

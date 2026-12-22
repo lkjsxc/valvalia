@@ -505,7 +505,7 @@ impl Observation {
                             self.changed(state, &place, line)?;
                         }
                     }
-                } else if *name == IntrinsicOp::DisjointMut {
+                } else if *name == IntrinsicOp::DisjointMut || *name == IntrinsicOp::SplitAtMut {
                     for side in 0..2usize {
                         let to = Place { local: *dst, projections: vec![Projection::Field(side)] };
                         self.edge(state, &Place::local(args[0]), &to, line)?;

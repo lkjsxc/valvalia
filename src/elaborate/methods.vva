@@ -80,6 +80,7 @@ pub(super) enum Direct {
     Push,
     Pop,
     Disjoint,
+    SplitAtMut,
 }
 pub(super) fn receiver(kind: &ir::TypeKind) -> Receiver {
     match kind {
@@ -171,6 +172,7 @@ pub(super) fn direct(receiver: Receiver, name: &str) -> Option<Direct> {
         (Receiver::Vector | Receiver::Array | Receiver::Slice, "len") => Some(Direct::Length),
         (Receiver::Vector, "push") => Some(Direct::Push),
         (Receiver::Vector, "pop") => Some(Direct::Pop),
+        (Receiver::Vector | Receiver::Array | Receiver::Slice, "split_at_mut") => Some(Direct::SplitAtMut),
         (Receiver::Vector | Receiver::Array | Receiver::Slice, "disjoint_mut") => Some(Direct::Disjoint),
         _ => None,
     }

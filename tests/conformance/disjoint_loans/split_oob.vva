@@ -1,0 +1,6 @@
+// expect: trap R0003 4
+pub fn probe() -> usize {
+    let mut data = vec![20i64, 22];
+    let (a, b) = data.split_at_mut(3);
+    a.len() + b.len()
+}

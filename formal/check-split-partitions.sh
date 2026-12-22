@@ -11,13 +11,13 @@ esac
 # This is a correspondence review trigger, not a proof of source translation.
 digest=$(
     {
-        awk '/^fn disjoint_partitions\(/,/^}/; /^fn overlaps_sources\(/,/^}/; /^                if \*name == IntrinsicOp::DisjointMut \{/,/^                } else if /' src/check/kernel.vva
+        awk '/^fn disjoint_partitions\(/,/^}/; /^fn overlaps_sources\(/,/^}/; /^                if \*name == IntrinsicOp::DisjointMut \|\| \*name == IntrinsicOp::SplitAtMut \{/,/^                } else if /' src/check/kernel.vva
         awk '/^    pub\(super\) fn has_partition\(/,/^    }/' src/check/kernel/scoped.vva
         awk '/^pub\(super\) fn fresh_site\(/,/^}/' src/check/kernel/separation.vva
     } | sha256sum
 )
 case "$digest" in
-    "f21e605f78dd528e43a5edd1e44f0906503ea7d40c82e5e829994343a58e4a3d  -") ;;
+    "37452496c7498414111de71751d199dc2c719783e1e53988206382905c26369c  -") ;;
     *) echo "modeled partition rules changed; review correspondence before replay" >&2; exit 1 ;;
 esac
 
@@ -33,6 +33,7 @@ export LEAN_PATH="$tmp"
 theorems='SplitPartitions.child_within
 SplitPartitions.children_separate
 SplitPartitions.indexedSplit
+SplitPartitions.rangeSplit
 SplitPartitions.flatSplit
 SplitPartitions.common_prefix
 SplitPartitions.prefix_refused

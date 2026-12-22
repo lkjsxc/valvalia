@@ -553,6 +553,7 @@ struct Cell {
     value: Option<Value>,
     empty: Empty,
     parent: Option<Location>,
+    parent_index: usize,
     immutable: bool,
 }
 struct Loan {
@@ -985,6 +986,7 @@ impl<H: Host> Interpreter<'_, H> {
                     value,
                     empty: Empty::Never,
                     parent: None,
+                    parent_index: 0,
                     immutable,
                 });
                 index
@@ -1031,6 +1033,7 @@ impl<H: Host> Interpreter<'_, H> {
             };
             self.cell(child)?;
             self.set_parent(child, Some(location));
+            self.cells[child.index].parent_index = index;
             index += 1;
         }
     }
@@ -1092,8 +1095,30 @@ impl<H: Host> Interpreter<'_, H> {
             cell = parent;
         }
     }
-    fn overlaps(&self, a: Location, b: Location) -> bool {
-        self.ancestor(a, b) || self.ancestor(b, a)
+    // Extents use absolute indices in the backing sequence. For a descendant
+    // (including a field inside an element) only the first edge below that
+    // sequence matters. Whole-owner access also conflicts with empty views.
+    fn covers_child(&self, owner: Location, extent: Span, mut child: Location) -> bool {
+        let Some(range) = extent.get() else { return self.ancestor(owner, child); };
+        loop {
+            let Ok(cell) = self.cell(child) else { return false; };
+            let Some(parent) = cell.parent else { return false; };
+            if parent == owner {
+                return range.start <= cell.parent_index && cell.parent_index - range.start < range.count;
+            }
+            child = parent;
+        }
+    }
+    fn overlaps(&self, access: &Access, loan: &Loan) -> bool {
+        if access.cell == loan.target {
+            return match (access.extent.get(), loan.extent.get()) {
+                (Some(a), Some(b)) => a.count != 0 && b.count != 0
+                    && a.start < b.start + b.count && b.start < a.start + a.count,
+                _ => true,
+            };
+        }
+        self.covers_child(access.cell, access.extent, loan.target)
+            || self.covers_child(loan.target, loan.extent, access.cell)
     }
     fn permissions(&self, direct: &[usize]) -> BTreeSet<usize> {
         let mut result = BTreeSet::new();
@@ -1164,7 +1189,7 @@ impl<H: Host> Interpreter<'_, H> {
             index += 1;
             if (write || loan.mutable)
                 && self.same_occupant(loan.target, loan.identity)
-                && self.overlaps(access.cell, loan.target)
+                && self.overlaps(access, loan)
             {
                 if !closed {
                     permitted = self.permissions(&access.permissions);
@@ -2291,7 +2316,7 @@ impl<H: Host> Interpreter<'_, H> {
         }
         let destination = self.local(frame, dst)?;
         match name {
-            ir::IntrinsicOp::VecPop | ir::IntrinsicOp::DisjointMut
+            ir::IntrinsicOp::VecPop | ir::IntrinsicOp::DisjointMut | ir::IntrinsicOp::SplitAtMut
             | ir::IntrinsicOp::RefCellTryBorrow | ir::IntrinsicOp::RefCellTryBorrowMut =>
                 self.require_representation(frame.function, destination.ty)?,
             ir::IntrinsicOp::Replace | ir::IntrinsicOp::Clone | ir::IntrinsicOp::BoxNew
@@ -2448,7 +2473,9 @@ impl<H: Host> Interpreter<'_, H> {
                 }
                 let (ty, value) = values.pop().unwrap();
                 let child = self.allocate(ty, Some(value), false)?;
+                let index = self.sequence(&access)?.len();
                 self.set_parent(child, Some(access.cell));
+                self.cells[child.index].parent_index = index;
                 self.sequence_push(access.cell, child)?;
                 Value::Unit
             }
@@ -2478,45 +2505,67 @@ impl<H: Host> Interpreter<'_, H> {
                     }
                 }
             }
-            ir::IntrinsicOp::DisjointMut if values.len() == 3 => {
-                let access = self.intrinsic_reference(&values, 0)?;
+            ir::IntrinsicOp::DisjointMut | ir::IntrinsicOp::SplitAtMut => {
+                let ranges = name == ir::IntrinsicOp::SplitAtMut;
+                let mut access = self.intrinsic_reference(&values, 0)?;
                 let (slice, exclusive) = self.reference_type(values[0].0)?;
                 if !exclusive || !access.writable || slice != access.ty
-                    || values[1].0 != ir::U64 || values[2].0 != ir::U64 {
-                    return Err(self.invalid("disjoint_mut requires an exclusive slice and two usize indices"));
+                    || values.len() != (if ranges { 2 } else { 3 })
+                    || values[1].0 != ir::U64 || (!ranges && values[2].0 != ir::U64) {
+                    return Err(self.invalid("partition requires an exclusive slice and usize indices"));
                 }
                 let element = match self.kind(slice)? {
                     TypeKind::Slice { inner, .. } => *inner,
-                    _ => return Err(self.invalid("disjoint_mut input is not a slice")),
+                    _ => return Err(self.invalid("partition input is not a slice")),
                 };
                 if matches!(self.kind(element)?, TypeKind::Slice { .. } | TypeKind::Str
                     | TypeKind::Function { .. } | TypeKind::Dyn { .. }) {
-                    return Err(self.invalid("disjoint_mut element must be sized"));
+                    return Err(self.invalid("partition element must be sized"));
                 }
                 let reference = match self.kind(destination.ty)? {
                     TypeKind::Struct { fields, copy: false, .. } if fields.len() == 2
                         && fields[0].ty == fields[1].ty => fields[0].ty,
-                    _ => return Err(self.invalid("disjoint_mut result requires two mutable reference fields")),
+                    _ => return Err(self.invalid("partition result requires two mutable reference fields")),
                 };
-                if self.reference_type(reference)? != (element, true) {
-                    return Err(self.invalid("disjoint_mut result element type differs"));
+                if (ranges && reference != values[0].0)
+                    || (!ranges && self.reference_type(reference)? != (element, true)) {
+                    return Err(self.invalid("partition result reference type differs"));
                 }
                 self.access(&access, true, true)?;
                 let left = match values[1].1 { Value::Bits(value) => value as usize,
-                    _ => return Err(self.invalid("disjoint_mut index is not an integer")) };
-                let right = match values[2].1 { Value::Bits(value) => value as usize,
-                    _ => return Err(self.invalid("disjoint_mut index is not an integer")) };
-                let elements = self.sequence(&access)?;
-                if left == right || left >= elements.len() || right >= elements.len() {
-                    return Err(self.trap(3, "disjoint indices must differ and be in bounds"));
-                }
-                let selected = [elements[left], elements[right]];
+                    _ => return Err(self.invalid("partition index is not an integer")) };
                 let mut fields = Vec::new();
-                for child in selected.as_slice() {
-                    let place = Access { callable: Slot::none(), witness: Slot::none(), extent: Span::none(),
-                        cell: *child, ty: element, permissions: access.permissions.clone(), writable: true };
-                    let value = self.borrow(&place, element, true)?;
-                    fields.push(self.allocate(reference, Some(value), false)?);
+                if ranges {
+                    let count = self.sequence(&access)?.len();
+                    if left > count {
+                        return Err(self.trap(3, "split index out of bounds"));
+                    }
+                    let start = access.extent.start;
+                    for side in 0usize..2 {
+                        access.extent = Span::some(if side == 0 {
+                            SequenceExtent { start, count: left }
+                        } else {
+                            SequenceExtent { start: start + left, count: count - left }
+                        });
+                        let value = self.borrow(&access, slice, true)?;
+                        fields.push(self.allocate(reference, Some(value), false)?);
+                    }
+                } else {
+                    let right = match values[2].1 { Value::Bits(value) => value as usize,
+                        _ => return Err(self.invalid("disjoint_mut index is not an integer")) };
+                    let selected = {
+                        let elements = self.sequence(&access)?;
+                        if left == right || left >= elements.len() || right >= elements.len() {
+                            return Err(self.trap(3, "disjoint indices must differ and be in bounds"));
+                        }
+                        [elements[left], elements[right]]
+                    };
+                    for child in selected.as_slice() {
+                        let place = Access { callable: Slot::none(), witness: Slot::none(), extent: Span::none(),
+                            cell: *child, ty: element, permissions: access.permissions.clone(), writable: true };
+                        let value = self.borrow(&place, element, true)?;
+                        fields.push(self.allocate(reference, Some(value), false)?);
+                    }
                 }
                 Value::Aggregate { variant: None, fields }
             }

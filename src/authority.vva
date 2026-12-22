@@ -151,7 +151,7 @@ fn effect(op: IntrinsicOp) -> bool {
             | IntrinsicOp::VecLen
             | IntrinsicOp::VecPush
             | IntrinsicOp::VecPop
-            | IntrinsicOp::DisjointMut
+            | IntrinsicOp::DisjointMut | IntrinsicOp::SplitAtMut
             | IntrinsicOp::Replace
             | IntrinsicOp::BoxNew
             | IntrinsicOp::Cast

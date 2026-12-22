@@ -329,6 +329,7 @@ pub enum IntrinsicOp {
     VecPush,
     VecPop,
     DisjointMut,
+    SplitAtMut,
     Replace,
     BoxNew,
     Cast,
@@ -462,7 +463,7 @@ impl IntrinsicOp {
     pub fn pure(self) -> bool {
         matches!(self, Self::CharFromU32 | Self::F32FromBits | Self::F32ToBits | Self::F64FromBits | Self::F64ToBits
             | Self::ArrayRepeat | Self::StrLen | Self::StrAsBytes | Self::StrFromUtf8
-            | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::DisjointMut
+            | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::DisjointMut | Self::SplitAtMut
             | Self::Replace | Self::BoxNew | Self::Cast | Self::Clone
             | Self::CellNew | Self::CellIntoInner | Self::CellGet | Self::CellReplace
             | Self::RefCellTryBorrow | Self::RefCellTryBorrowMut | Self::ArenaIncarnation
@@ -487,6 +488,7 @@ impl IntrinsicOp {
             "vec_len" => Some(IntrinsicOp::VecLen),
             "vec_push" => Some(IntrinsicOp::VecPush),
             "vec_pop" => Some(IntrinsicOp::VecPop),
+            "split_at_mut" => Some(IntrinsicOp::SplitAtMut),
             "disjoint_mut" => Some(IntrinsicOp::DisjointMut),
             "replace" => Some(IntrinsicOp::Replace),
             "box_new" => Some(IntrinsicOp::BoxNew),
@@ -634,6 +636,7 @@ impl IntrinsicOp {
             IntrinsicOp::VecLen => "vec_len",
             IntrinsicOp::VecPush => "vec_push",
             IntrinsicOp::VecPop => "vec_pop",
+            IntrinsicOp::SplitAtMut => "split_at_mut",
             IntrinsicOp::DisjointMut => "disjoint_mut",
             IntrinsicOp::Replace => "replace",
             IntrinsicOp::BoxNew => "box_new",

@@ -1,0 +1,23 @@
+// expect: value 42
+struct Item { n: Box<i64> }
+fn item(n: i64) -> Item { Item { n: Box::new(n) } }
+fn cut<T>(items: &mut [T], index: usize) -> (&mut [T], &mut [T]) {
+    items.split_at_mut(index)
+}
+pub fn probe() -> i64 {
+    let mut v = vec![item(1), item(2), item(3), item(4)];
+    {
+        let (first, rest) = cut(v.as_mut_slice(), 1);
+        let (middle, last) = rest.split_at_mut(2);
+        let (a, b) = middle.disjoint_mut(1, 0);
+        *a.n += 10;
+        *b.n += 20;
+        *first[0].n += 1;
+        *last[0].n += 1;
+    }
+    assert_eq!(*v[0].n, 2);
+    assert_eq!(*v[1].n, 22);
+    assert_eq!(*v[2].n, 13);
+    assert_eq!(*v[3].n, 5);
+    *v[0].n + *v[1].n + *v[2].n + *v[3].n
+}

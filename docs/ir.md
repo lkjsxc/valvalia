@@ -157,7 +157,7 @@ operations even though they are not intrinsic instructions.
 The capability-free intrinsic set is `char_from_u32`, `f32_from_bits`,
 `f32_to_bits`, `f64_from_bits`, `f64_to_bits`, `array_repeat`, `str_len`,
 `str_as_bytes`, `str_from_utf8`, `assert`, `vec_new`, `vec_len`, `vec_push`,
-`vec_pop`, `disjoint_mut`, `replace`, `box_new`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
+`vec_pop`, `disjoint_mut`, `split_at_mut`, `replace`, `box_new`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
 `cell_get`, `cell_replace`, `refcell_try_borrow`, `refcell_try_borrow_mut`,
 `arena_incarnation` and the [dense slice operations](#dense-slice-intrinsics).
 Their native and interpreter implementations have no user allocator or trap
@@ -535,6 +535,7 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | --- | --- |
 | `array_repeat` | Copy one element into a declared array of length at least two. |
 | `vec_new vec_len vec_push vec_pop` | Typed array/slice/vector length and vector ownership operations; mutation requires an exclusive vector reference. |
+| `split_at_mut` | Consume `(&mut [T], usize)` for sized T and return a non-Copy two-field struct. Each field has the input slice reference type. Check the cut against the length before lending either half. |
 | `disjoint_mut` | Consume `(&mut [T], usize, usize)` and return a non-Copy two-field struct containing the same `&mut T` type in each field; T must be sized. Both indices must differ and be in bounds, otherwise R0003. The checker mints owner-bound sibling loans; no serialized partition identity is accepted. |
 | `box_new` | Consume one value into Box of that exact type. |
 | `arena_incarnation` | `() -> u64` (unsigned 64-bit scalar): mint the next nonzero execution-local incarnation. One counter shared by all functions and linked units, initially zero; exhaustion traps R0001 before returning or wrapping. No host operation or grant. |
@@ -873,14 +874,23 @@ alternative without the link gets no permission from it, unless the linked
 holder has no loan on that alternative. Any possible
 dependency still restricts changes to reference storage. See the [ancestry cases](../tests/conformance/loan_ancestry/).
 Conditional cleanup occurs where `drop-if` appears.
-A loop backedge must restore its entry initialization and loan state.
+A loop backedge must restore its entry initialization, move state and
+reference holders. A plain shared loan without parents or scoped permissions
+may carry different origins on successive iterations. For this join, each
+origin must name static storage or a local or parameter root followed only by
+fields or variant fields. No partition or stored-reference cut may occur.
+The header takes the union of these sources, retaining a bound when both a
+bound and its exact counterpart occur. A subset on a backedge is covered.
+Whenever the union grows, the checker discards the loop's previous exits and
+rechecks the body, including accesses before the assignment. This applies to
+fallthrough and to every continue edge, including a targeted outer loop.
+The by-value layout has finitely many such paths.
 An ended holder's footprint that the descendant's own sources already cover,
 at the same or stronger mutability, adds no restriction and is not kept, so a
 loop that advances a view restores its entry loan. When a backedge loan
 differs from its entry loan only because exact sources became bounds, the
 entry loan widens to those bounds and the body is checked again. Exactness
-only falls, so this re-check is bounded; there is no other fixed-point
-iteration.
+only falls. Other loan differences still refuse.
 
 Enum payload access requires a tag witness that still identifies the same
 storage. Replacing an enum or its witness invalidates that fact. Moves or writes
@@ -1287,7 +1297,15 @@ type. Slice, str, callable and dyn elements are unsized and refuse this signatur
 Both engines check inequality and both bounds before exposing either reference;
 zero-sized elements are distinguished by logical indices, not pointer bits.
 
-The checker first proves that the consumed slice has exclusive access to its
+`intrinsic DST split_at_mut SLICE_REF MID` consumes an exclusive slice
+reference and one usize local. Both fields of the non-Copy result must have
+the exact input reference type ID. The same element sizing rules apply.
+For input address `p`, element stride `s`, length `n` and cut `k`, both engines
+trap R0003 if `k > n` before issuing either loan. Otherwise the left descriptor
+is `(p, k)` and the right descriptor is `(p + k*s, n - k)`. Neither empty
+half permits an element access. Both still borrow the owner.
+
+For either operation the checker first proves that the consumed slice has exclusive access to its
 actual owner footprint. It gives both result leaves that same conservative
 footprint, parent ancestry and scoped permissions, then appends opposite sides
 of one checker-private partition to their source bounds. Partition identity is
@@ -1300,15 +1318,19 @@ continues to overlap both leaves.
 
 Moves, reborrows, aggregates and parameter-derived lending retain this metadata.
 A static split site cannot execute again while its partition remains in a loan
-or retained source-region effect; loop backedges separately require unchanged
-loan state. Neither result nor any descendant may outlive its owner. Push, pop,
-replacement, movement and destruction of overlapping collection storage refuse
+or retained source-region effect; loop backedges require unchanged
+partitioned loans apart from exactness widening. Neither result nor any
+descendant may outlive its owner. Push, pop, replacement, movement and
+destruction of overlapping collection storage refuse
 while either result remains live. Ending both loans permits relocation, but a
 later operation must check fresh indices against its new exclusive input.
 There is no detached witness that can survive owner replacement.
 
-The independent interpreter instead checks actual element cells, occupant
-identities and parent loan tags. Native lowering uses guarded slice addresses
+The independent interpreter checks actual element cells, occupant identities
+and parent loan tags. It compares half-open intervals in the backing sequence.
+For a descendant, the index of the first child below that sequence determines
+membership. Whole-owner access still overlaps an empty interval.
+Native lowering uses guarded slice addresses
 and the existing element stride. Neither engine consumes checker partition data.
 Ordinary return contracts preserve a caller's existing partition through a
 single-input lending helper. The explicit disjoint return mode below transports
@@ -2126,6 +2148,7 @@ representation exhaustion in the interpreter.
 | Indexed `read`, `borrow`, `slice-borrow`, `view-range`, `assign`, `drop`, `drop-if`, `tag-test-place` | `index-bounds` | Any index projection fails during place resolution. |
 | `view-range` | `range-bounds` | Reversed/out-of-bounds range or unrepresentable inclusive endpoint. |
 | `view-range` on text | `utf8-boundary` | An endpoint is not a UTF-8 character boundary. |
+| Intrinsic `split_at_mut` | `index-bounds` | Cut beyond the slice length (R0003). |
 | Intrinsic `disjoint_mut` | `index-bounds` | Equal or out-of-bounds element indices (R0003). |
 | Intrinsic `assert` | `assert` | False condition. |
 | Intrinsics `world_arg_len`, `world_arg_copy` | `argument-bounds` | Invocation argument index is out of bounds. |

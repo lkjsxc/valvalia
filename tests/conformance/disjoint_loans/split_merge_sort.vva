@@ -1,0 +1,49 @@
+// expect: value 42
+// witness: {"root":true}
+fn halves(values: &mut [i64]) -> (&mut [i64], &mut [i64]) {
+    let mid = values.len() / 2;
+    values.split_at_mut(mid)
+}
+
+// Rotate each smaller right head into the left run without scratch storage.
+fn merge(left: &mut [i64], right: &mut [i64]) {
+    let mut i = 0usize;
+    while i < left.len() {
+        if right[0] < left[i] {
+            let displaced = left[left.len() - 1];
+            let mut j = left.len() - 1;
+            while j > i {
+                left[j] = left[j - 1];
+                j -= 1;
+            }
+            left[i] = right[0];
+            j = 0;
+            while j + 1 < right.len() && right[j + 1] < displaced {
+                right[j] = right[j + 1];
+                j += 1;
+            }
+            right[j] = displaced;
+        }
+        i += 1;
+    }
+}
+
+fn sort(values: &mut [i64]) {
+    if values.len() < 2 { return; }
+    let (left, right) = halves(values);
+    sort(left);
+    sort(right);
+    merge(left, right);
+}
+
+pub fn probe() -> i64 {
+    let mut data = [9i64, 3, 7, 1, 5, 2, 6, 4, 3];
+    sort(&mut data);
+    let expected = [1i64, 2, 3, 3, 4, 5, 6, 7, 9];
+    let mut i = 0usize;
+    while i < data.len() {
+        assert_eq!(data[i], expected[i]);
+        i += 1;
+    }
+    42
+}

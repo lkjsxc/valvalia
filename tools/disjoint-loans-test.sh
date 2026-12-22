@@ -95,6 +95,13 @@ while IFS='|' read -r name kind expected; do
         "tests/conformance/disjoint_loans/$name.vvair" --engine interpreter --unchecked-ir --no-store
 done <<'CASES'
 raw_pair|value|42
+raw_split_pair|value|42
+raw_split_max|trap|R0003
+raw_split_wrong_output|reject|M_INVALID_IR
+raw_split_shared|reject|M_INVALID_IR
+raw_split_drop|reject|M_CONFLICTING_ACCESS
+raw_split_overlap|reject|M_CONFLICTING_ACCESS
+raw_split_child|reject|M_CONFLICTING_ACCESS
 raw_equal|trap|R0003
 raw_left_oob|trap|R0003
 raw_right_oob|trap|R0003

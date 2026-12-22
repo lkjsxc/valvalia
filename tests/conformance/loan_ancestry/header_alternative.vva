@@ -1,0 +1,12 @@
+// expect: value 2
+pub fn probe() -> usize {
+    let s = String::from("abc");
+    let t = String::from("de");
+    let mut best = &s[..];
+    let mut i = 0usize;
+    while i < 2 {
+        if i == 1 { best = &t[..]; }
+        i += 1;
+    }
+    best.len()
+}

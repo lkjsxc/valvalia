@@ -1,0 +1,9 @@
+// expect: value 7
+pub fn probe() -> usize {
+    let text = String::from("a longest b");
+    let mut best = "";
+    for w in text.split(' ') {
+        if w.len() >= best.len() { best = w; }
+    }
+    best.len()
+}
