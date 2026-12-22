@@ -1,0 +1,57 @@
+//! Only the policy caller chooses the graphs and their direction. An input
+//! digest selects bytes to try. The kernel must check the entire certificate.
+use crate::{ir, proof, sha256};
+use std::collections::BTreeMap;
+
+pub(crate) fn read(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let header = "valvalia-proof 1\n";
+    let mut proofs = BTreeMap::new();
+    if !text.starts_with(header) { return Err("E_PROOF invalid header".to_string()); }
+    for entry in text[header.len()..].split("\nvalvalia-proof 1\n") {
+        let end = entry.find('\n').ok_or("E_PROOF missing digest".to_string())?;
+        let digest = &entry[..end];
+        if digest.len() != 64usize || !digest.bytes().all(|b| b.is_ascii_digit() || (b >= b'a' && b <= b'f')) {
+            return Err("E_PROOF invalid digest".to_string());
+        }
+        if proofs.insert(digest.to_string(), format!("{header}{entry}")).is_some() {
+            return Err("E_PROOF duplicate digest".to_string());
+        }
+    }
+    Ok(proofs)
+}
+
+pub(crate) fn implication(program: &ir::Program, function: &ir::Function, premise: &[ir::SpecClause],
+    goal: &[ir::SpecClause], proofs: Option<&BTreeMap<String, String>>) -> Result<(), String> {
+    let reason = match super::implication::prove(program, function, premise, goal) {
+        Ok(true) => return Ok(()),
+        Err(construct) => construct,
+        Ok(false) => {
+            if let Some(witness) = super::counterexample::witness(program, function, premise, goal) {
+                return Err(witness);
+            }
+            "no single-atom or Boolean implication".to_string()
+        }
+    };
+    // Direct import upgrades have different premises and no proof option.
+    let mut detail = String::new();
+    if let Some(entries) = proofs {
+        let mut complete = true;
+        detail.push_str(" proofs=");
+        for (i, clause) in goal.iter().enumerate() {
+            let key = proof::digest(program, function, premise, clause);
+            if i != 0usize { detail.push(','); }
+            detail.push_str(&key);
+            if let Some(bytes) = entries.get(&key) {
+                if let Err(error) = proof::check(program, function, premise, clause, bytes) {
+                    return Err(format!("unproved E_PROOF {error} digest={key}"));
+                }
+            } else {
+                complete = false;
+            }
+        }
+        if complete { return Ok(()); }
+    }
+    let sequent = super::counterexample::sequent(program, function, premise, goal);
+    let digest = sha256::hex_digest(sequent.as_bytes());
+    Err(format!("unproved {reason}{detail} sha256={digest} sequent={sequent}"))
+}

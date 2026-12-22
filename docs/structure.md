@@ -1123,7 +1123,7 @@ widened `usize` addition or subtraction. Four operands and a one-unit strict
 bound adjustment fit in `i128`.
 
 An `unproved` refusal names the unsupported construct or proof limit. The
-proof never combines arithmetic premises, even for transitivity. It checks
+built-in proof never combines arithmetic premises, even for transitivity. It checks
 at most 1,048,576 pairs of normalized nodes, independent of `--limit`.
 A `refuted` refusal gives a positional snapshot on which the interpreter's
 clause evaluator found the candidate true and the baseline false. Labels
@@ -1146,6 +1146,15 @@ order, without source coordinates. Each side denotes a conjunction.
 Grouping identical lines by digest measures demand for proofs. A binding
 or signature mismatch has no same-signature implication to log. A digest
 does not authorize a change.
+
+For `--policy`, the additional `proofs=` field lists the kernel digests
+in baseline clause order. Each binds the full slot types, all candidate
+clauses of this kind and its own goal. Two functions with the same
+`opaque` domains in the diagnostic can have different kernel digests.
+Supply [checked implications](proof.md#guard-policy) with `--proof FILE`
+in whole-program or `--unit-builds` comparisons. This option excludes
+`--refactor` and `--check-imports`. Guard preservation alone gives no
+guarantee that a prior caller still satisfies a stronger precondition.
 
 **Direct import upgrades.** Add `--check-imports` to the
 unit certificate command with `--unit-builds`.

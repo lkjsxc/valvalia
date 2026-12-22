@@ -1,0 +1,39 @@
+// Replay the production fallback with exactly the admitted library graphs
+// and the proof file produced by the external search.
+mod ir;
+mod ir_text;
+mod diagnostic;
+mod proof;
+mod guard_proof;
+mod implication;
+mod counterexample;
+mod interpreter { pub mod spec_value; }
+pub use std::sha256;
+use std::collections::BTreeMap;
+
+fn main() -> usize {
+    let old = ir_text::read(include_str!("old.vvair")).unwrap();
+    let new = ir_text::read(include_str!("new.vvair")).unwrap();
+    let proofs = guard_proof::read(include_str!("library.proof")).unwrap();
+    assert_eq!(proofs.len(), 6usize);
+    assert_eq!(old.functions.len(), new.functions.len());
+    let mut count = 0usize;
+    for i in 0usize..old.functions.len() {
+        let a = &old.functions[i];
+        let b = &new.functions[i];
+        assert_eq!(a.name, b.name);
+        for post in [false, true] {
+            let premise = if post { &b.ensures } else { &b.requires };
+            let goal = if post { &a.ensures } else { &a.requires };
+            if goal.is_empty() || goal[0usize].nodes == premise[0usize].nodes { continue; }
+            assert_eq!(goal.len(), 1usize);
+            assert_eq!(premise.len(), 1usize);
+            let absent = BTreeMap::new();
+            assert!(guard_proof::implication(&old, a, premise, goal, Some(&absent)).is_err());
+            guard_proof::implication(&old, a, premise, goal, Some(&proofs)).unwrap();
+            assert!(guard_proof::implication(&old, a, goal, premise, Some(&proofs)).is_err());
+            count += 1usize;
+        }
+    }
+    count
+}

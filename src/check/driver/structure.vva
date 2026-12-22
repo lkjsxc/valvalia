@@ -21,6 +21,7 @@ struct Request {
     units: String,
     against_units: String,
     policy: bool,
+    proof: Option<String>,
     refactor: bool,
     unit_builds: bool,
     check_imports: bool,
@@ -42,6 +43,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
     let mut units = String::new();
     let mut against_units = String::new();
     let mut policy = false;
+    let mut proof = None;
     let mut refactor = false;
     let mut unit_builds = false;
     let mut check_imports = false;
@@ -56,10 +58,14 @@ fn parse(values: &[String]) -> Result<Request, String> {
         else if name == "--refactor" { policy = true; refactor = true; }
         else if name == "--check-imports" { check_imports = true; }
         else if name == "--unit-builds" { unit_builds = true; }
-        else if matches!(name, "--request" | "--against" | "--against-source-dir" | "--against-library-dir" | "--limit" | "--id" | "--format" | "--units" | "--against-units") {
+        else if matches!(name, "--proof" | "--request" | "--against" | "--against-source-dir" | "--against-library-dir" | "--limit" | "--id" | "--format" | "--units" | "--against-units") {
             at += 1usize;
             if at == values.len() { return Err(format!("E_USAGE {name} needs a value")); }
             match name {
+                "--proof" => {
+                    if proof.is_some() { return Err("E_USAGE duplicate --proof".to_string()); }
+                    proof = Some(values[at].clone());
+                }
                 "--request" => request = values[at].clone(),
                 "--against" => against = values[at].clone(),
                 "--against-source-dir" => against_source = Some(values[at].clone()),
@@ -90,6 +96,9 @@ fn parse(values: &[String]) -> Result<Request, String> {
     if values[0usize] != "certificate" && (format != "human" || !units.is_empty() || !against_units.is_empty()) {
         return Err("E_USAGE --format/--units/--against-units require certificate".to_string());
     }
+    if proof.is_some() && (!policy || refactor) {
+        return Err("E_USAGE --proof requires certificate --policy and excludes --refactor".to_string());
+    }
     if check_imports && (!unit_builds || policy) {
         return Err("E_USAGE --check-imports requires --unit-builds and excludes --policy and --refactor".to_string());
     }
@@ -111,7 +120,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
     options.command = "check".to_string();
     options.index = false;
     options.inline_limit = Some(0usize);
-    Ok(Request { options, request, dry, plan_only, evidence, recover, against, against_source, against_library, limit, detail, format, units, against_units, policy, refactor, unit_builds, check_imports })
+    Ok(Request { options, request, dry, plan_only, evidence, recover, against, against_source, against_library, limit, detail, format, units, against_units, policy, proof, refactor, unit_builds, check_imports })
 }
 fn normal(path: &str) -> String {
     if path.starts_with("./") { path[2usize..].to_string() } else { path.to_string() }
@@ -273,8 +282,12 @@ fn certificate(world: &mut World, request: &Request, stats: &mut Stats) -> Resul
     before_options.path = request.against.clone();
     before_options.source_directory = request.against_source.clone();
     if !request.against_library.is_empty() { before_options.library_directory = Some(request.against_library.clone()); }
+    let proofs = if let Some(path) = &request.proof {
+        let bytes = super::read_path_bounded_as(world, path, request.options.input_bytes, true)?;
+        meaning::guard_proof::read(&super::text(bytes, path)?)?
+    } else { BTreeMap::new() };
     if request.unit_builds {
-        return super::units::certificate::run(world, &before_options, &request.options, stats, request.limit, request.format.as_str(), request.policy, request.refactor, request.check_imports);
+        return super::units::certificate::run(world, &before_options, &request.options, stats, request.limit, request.format.as_str(), request.policy, request.refactor, request.check_imports, &proofs);
     }
     let mut before = Memo::new(world, &before_options);
     let old = super::compile(world, &before_options, stats, &mut before)?;
@@ -287,7 +300,7 @@ fn certificate(world: &mut World, request: &Request, stats: &mut Stats) -> Resul
     let old_units = unit_identities(world, &before_options, &request.against_units, stats)?;
     let new_units = unit_identities(world, &request.options, &request.units, stats)?;
     let (report, refused) = meaning::certificate(old.original().checked(), new.original().checked(), &old_units, &new_units,
-        !request.units.is_empty(), request.limit, request.format.as_str(), request.policy, request.refactor)?;
+        !request.units.is_empty(), request.limit, request.format.as_str(), request.policy, request.refactor, &proofs)?;
     world.stdout().write(report.as_bytes());
     if !refused.is_empty() { return Err(refused); }
     Ok(0u8)

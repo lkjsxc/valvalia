@@ -1,0 +1,9 @@
+// Demand all six changed library guards in one admitted program.
+fn probe() -> usize {
+    let address = "[::ffff:127.0.0.1]:80".parse::<std::net::SocketAddr>().unwrap();
+    assert_eq!(address.port(), 80u16);
+    assert!(std::bytes::starts_with(b"x", b""));
+    assert_eq!("abc".find("bc"), Some(1usize));
+    let mut values = vec![3usize; 4];
+    values.split_off(1).len()
+}

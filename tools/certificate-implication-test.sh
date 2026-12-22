@@ -10,7 +10,7 @@ root=tests/fixtures/certificate-implication
 umask 077
 mkdir -p target
 work=$(mktemp -d "$PWD/target/certificate-implication.XXXXXX")
-expected=21 completed=0 phase=setup
+expected=23 completed=0 phase=setup
 finish() {
     if (($? != 0 || completed != expected)); then
         echo "FAIL certificate implication expected=$expected completed=$completed results=$completed failed during $phase fixture=$work" >&2
@@ -89,7 +89,20 @@ compare() {
             grep -Fq 'boolean" changed=ensures unproved boolean result' "$out.err"
             grep -Fq 'constant" changed=requires refuted {}' "$out.err"
             grep -Fq 'changed" changed=requires unproved signature change' "$out.err"
-            grep -Fq 'removed" changed=requires unproved removed function' "$out.err" ;;
+            grep -Fq 'removed" changed=requires unproved removed function' "$out.err"
+            if [[ $limit == 0 ]]; then
+                # The same positional proof discharges only transitive. All
+                # other refusals survive in both whole and unit comparisons.
+                local key
+                key=$(sed -n 's/.*transitive" .* proofs=\([^ ]*\) .*/\1/p' "$out.err")
+                printf 'valvalia-proof 1\n%s\nsum 3 8 1 9 1 10 1\n' "$key" >"$out.proof"
+                status=0
+                "$compiler" certificate "$@" --policy --format note-json --limit 0 --proof "$out.proof" \
+                    >"$out.proved.json" 2>"$out.proved.err" || status=$?
+                [[ $status == 1 ]]
+                grep -v 'transitive" changed=requires' "$out.err" | cmp - "$out.proved.err"
+                completed=$((completed+1))
+            fi ;;
     esac
     completed=$((completed+1))
 }

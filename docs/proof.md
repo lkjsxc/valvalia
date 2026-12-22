@@ -6,7 +6,8 @@ an admitted signature and [clause graphs](ir.md#function-specifications).
 All parameter and result positions vary independently. In particular, an
 `ensures` that describes the body correctly can fail this stronger test.
 The command makes no claim about an execution, caller compatibility, effects
-or ownership. It leaves guard enforcement and certificate policy unchanged.
+or ownership. It leaves runtime guards unchanged. Guard policy can also invoke the
+same kernel on its own admitted graphs.
 
 For example, the [transitive fixture](../tests/fixtures/proof-kernel/obligations.vva)
 has `x <= y && y <= z` as hypothesis and `x <= z` as goal.
@@ -24,6 +25,48 @@ Both commands accept source or explicit `.vvair` and use original checked IR.
 `--input-bytes` allowance of the same size as the program input budget.
 Success is silent. A malformed, stale, overflowing or insufficient proof
 fails with `E_PROOF`. A refusal alone says nothing about validity.
+
+## Guard policy
+
+For an unproved guard change, the policy driver supplies all candidate
+clauses of the changed kind as hypotheses and one baseline clause at a
+time as the goal. It uses the original positional signature after checking
+correspondence and signature equality. A result remains an independent
+slot. An owned parameter length always denotes its entry value. Admission
+still checks every observation and arithmetic operation.
+
+The following example uses two checked sources to request and replay a
+proof. The first comparison should exit 1 for the transitive implication.
+
+```sh
+tool=target/valvalia
+mkdir -p target
+printf '#[requires(x <= z)]\npub fn f(x: usize, y: usize, z: usize) {}\n' >target/old.vva
+sed 's/x <= z/x <= y \&\& y <= z/' target/old.vva >target/new.vva
+"$tool" certificate target/new.vva --against target/old.vva --policy 2>target/goals.log
+"$tool" run tools/guard-search.vva <target/goals.log >target/guards.proof
+"$tool" certificate target/new.vva --against target/old.vva --policy --proof target/guards.proof
+```
+
+The [search tool](../tools/guard-search.vva) reads diagnostic lines and
+proposes sums of one to three unit-weight rows, optionally below one split.
+It targets small comparisons and disjunctions, with up to 32 slots and
+64 active rows. It can miss proofs. Its output has no authority until
+the compiler checks it against the two inputs.
+
+`--proof` takes one regular UTF-8 file under its own `--input-bytes`
+allowance. Concatenate standalone certificates with LF between them.
+Each digest can occur once. The driver looks up each required digest
+and checks the selected certificate, including its binding, from scratch.
+Unselected trees have no effect. If the built-in proof fails, every
+baseline clause of that kind needs a checked certificate. Missing or
+invalid evidence leaves the change refused. A counterexample, signature
+change or lost function cannot use this path.
+
+The [policy test](../tools/guard-proof-test.sh) checks network byte ranges,
+Vec split length and two Boolean results against the same library bodies.
+Both engines run search and replay the selected graphs. The CLI checks
+both complete programs and refuses the reversed comparisons.
 
 ## Binding
 

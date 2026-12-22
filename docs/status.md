@@ -3,8 +3,10 @@
 ## Compiler
 
 - The [standalone proof kernel](proof.md) checks transitivity and 1,988
-  two-word implications. The [gate](../tools/proof-kernel-test.sh) keeps
-  arithmetic proof checking separate from guard policy.
+  two-word implications. Guard policy can check
+  [supplied proofs](proof.md#guard-policy) for unresolved comparisons.
+  The [library cases](../tools/guard-proof-test.sh) cover three network
+  helpers, Vec split length and two Boolean results.
 
 - [Exact byte dots](ir.md#dense-slice-intrinsics) sum up to 65,536
   unsigned-by-signed or signed-by-signed products into i32. The
@@ -126,8 +128,8 @@
 
 ## Next
 
-Group unproved certificate implications by their printed sequent digest.
-Check which valid changes need more than one arithmetic premise.
+Group remaining unproved implications by sequent digest after bounded
+search. Track caller compatibility separately from guard preservation.
 
 Try a library-scale package with a separate Rust client.
 
