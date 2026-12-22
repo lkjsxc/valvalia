@@ -787,9 +787,11 @@ is required.
 ## Ownership, loans and control
 
 Parameters start initialized; other locals start absent. Reads require definite
-initialization. Moves consume storage. Reinitialization cannot overwrite a live
-owner. A function cannot return while leaking an owned value. Custom destruction
-requires all fields it may inspect to remain initialized.
+initialization. Moves consume storage. All operands of an instruction move
+together. No operand may be the referent of a loan another operand holds.
+Reinitialization cannot overwrite a live owner. A function cannot return while
+leaking an owned value. Custom destruction requires all fields it may inspect
+to remain initialized.
 
 Shared loans prohibit conflicting writes/moves; exclusive loans also prohibit
 conflicting reads and loans. A reborrow keeps each ancestor's original storage

@@ -1,0 +1,10 @@
+// expect: value 6
+struct S<'a> { a: &'a Vec<i64> }
+fn f<'a>(r: &'a i64, s: S<'a>) -> i64 { *r + s.a[0] }
+pub fn probe() -> i64 {
+    let mut v: Vec<i64> = Vec::new();
+    v.push(3);
+    let s = S { a: &v };
+    let t = (&s.a[0], s);
+    f(t.0, t.1)
+}
