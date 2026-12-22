@@ -2603,19 +2603,25 @@ fn check_intrinsic(
         TypeKind::Ref { inner, mutable: false } if matches!(types[inner].kind,
             TypeKind::Slice { inner: byte, mutable: false } if byte == U8))
     };
-    let lane_slice = |ty: usize, exclusive: bool, half: bool| {
+    let lane_slice = |ty: usize, exclusive: bool, expected: TypeKind| {
         matches!(types[ty].kind, TypeKind::Ref { inner, mutable } if mutable == exclusive
             && matches!(types[inner].kind, TypeKind::Slice { inner: elem, mutable: false }
-                if types[elem].kind == (if half { TypeKind::Int { bits: 16, signed: false } } else { TypeKind::F32 })))
+                if types[elem].kind == expected))
     };
-    let input = |ty: usize| lane_slice(ty, false, false);
-    let output = |ty: usize| lane_slice(ty, true, false);
+    let input = |ty: usize| lane_slice(ty, false, TypeKind::F32);
+    let output = |ty: usize| lane_slice(ty, true, TypeKind::F32);
+    let half = TypeKind::Int { bits: 16, signed: false };
     let single = |ty: usize| matches!(types[ty].kind, TypeKind::F32);
     let valid = match name {
-        IntrinsicOp::F32Dot | IntrinsicOp::F32DotF16 => ts.len() == 2 && single(dt)
-            && lane_slice(ts[0], false, name == IntrinsicOp::F32DotF16) && input(ts[1]),
+        IntrinsicOp::I32DotU8I8 | IntrinsicOp::I32DotI8I8 => ts.len() == 2
+            && matches!(types[dt].kind, TypeKind::Int { bits: 32, signed: true })
+            && lane_slice(ts[0], false, TypeKind::Int { bits: 8, signed: name == IntrinsicOp::I32DotI8I8 })
+            && lane_slice(ts[1], false, TypeKind::Int { bits: 8, signed: true }),
+        IntrinsicOp::F32Dot => ts.len() == 2 && single(dt) && input(ts[0]) && input(ts[1]),
+        IntrinsicOp::F32DotF16 => ts.len() == 2 && single(dt)
+            && lane_slice(ts[0], false, half) && input(ts[1]),
         IntrinsicOp::F32ToF16 => ts.len() == 2 && dt == UNIT && input(ts[0])
-            && lane_slice(ts[1], true, true),
+            && lane_slice(ts[1], true, half),
         IntrinsicOp::F32Scale => ts.len() == 2 && dt == UNIT && output(ts[0]) && single(ts[1]),
         IntrinsicOp::F32Add | IntrinsicOp::F32Mul =>
             ts.len() == 2 && dt == UNIT && output(ts[0]) && input(ts[1]),

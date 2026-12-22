@@ -1,0 +1,5 @@
+// expect: trap R0003
+fn main() -> i32 {
+    let x = vec![0i8; 65537];
+    std::simd::i32_dot_i8_i8(&x[..], &x[..])
+}

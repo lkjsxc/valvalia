@@ -746,6 +746,8 @@ fixes rounding, NaNs, reduction order and empty inputs on every engine.
 
 | Name | Signature |
 | --- | --- |
+| `i32_dot_u8_i8` | `(&[u8], &[i8]) -> i32` |
+| `i32_dot_i8_i8` | `(&[i8], &[i8]) -> i32` |
 | `f32_dot` | `(&[f32], &[f32]) -> f32` |
 | `f32_dot_f16` | `(&[u16], &[f32]) -> f32` |
 | `f32_to_f16` | `(&[f32], &mut [u16]) -> ()` |
@@ -754,9 +756,23 @@ fixes rounding, NaNs, reduction order and empty inputs on every engine.
 | `f32_axpy` | `(&mut [f32], &[f32], f32) -> ()` |
 | `f32_fma` | `(&mut [f32], &[f32], &[f32]) -> ()` |
 
-The x86-64 selector assumes the ordinary scalar floating-point environment
-(round to nearest, masked exceptions, gradual underflow). Linux images
-whose checked input contains dense operations probe once at process entry.
+For either integer dot let `n = min(a.len(), b.len())`. If `n > 65536`,
+trap with R0003 before reading any element. Otherwise return the exact
+mathematical sum of `a[i] * b[i]` over `0 <= i < n`, including zero for
+an empty group. Each partial sum over distinct indices has magnitude at
+most `65536 * 255 * 128 = 2139095040`, within signed i32. Reduction order
+is free. Both arguments are shared loans and may overlap.
+
+The x86-64 integer dots need only baseline SSE2. Unaligned loads read eight
+bytes at a time, then four if available. Widen to signed words with zero
+extension for u8 and sign extension for i8. PMADDWD forms signed i32 pair
+sums directly. Saturating i16 pair sums would lose information even for two
+`255 * 127` products. The last zero to three products use scalar instructions.
+Neither a CPU probe nor an extra stack slot is needed.
+
+The x86-64 floating-point selector assumes round to nearest, masked
+exceptions and gradual underflow. Linux images whose checked input contains
+dense floating-point operations probe once at process entry.
 This includes linked units. The probe checks the maximum CPUID leaf, XSAVE,
 OSXSAVE, AVX, FMA and F16C, then XCR0 bits 1 and 2 and leaf 7 subleaf 0
 AVX2. It records the result in a zero-initialized process context word.

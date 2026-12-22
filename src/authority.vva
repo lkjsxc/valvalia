@@ -170,6 +170,8 @@ fn effect(op: IntrinsicOp) -> bool {
             | IntrinsicOp::F32Fma
             | IntrinsicOp::F32DotF16
             | IntrinsicOp::F32ToF16
+            | IntrinsicOp::I32DotI8I8
+            | IntrinsicOp::I32DotU8I8
     )
 }
 fn operation(

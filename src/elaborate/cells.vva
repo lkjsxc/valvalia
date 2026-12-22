@@ -119,6 +119,8 @@ impl Compiler<'_> {
             "$std::simd::f32_fma" => ir::IntrinsicOp::F32Fma,
             "$std::simd::f32_dot_f16" => ir::IntrinsicOp::F32DotF16,
             "$std::simd::f32_to_f16" => ir::IntrinsicOp::F32ToF16,
+            "$std::simd::i32_dot_i8_i8" => ir::IntrinsicOp::I32DotI8I8,
+            "$std::simd::i32_dot_u8_i8" => ir::IntrinsicOp::I32DotU8I8,
             "$std::cell::__valvalia_cell_replace" => ir::IntrinsicOp::CellReplace,
             "$std::cell::__valvalia_refcell_try_borrow" => ir::IntrinsicOp::RefCellTryBorrow,
             "$std::cell::__valvalia_refcell_try_borrow_mut" => {

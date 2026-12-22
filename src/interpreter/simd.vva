@@ -78,11 +78,13 @@ impl<H: Host> Interpreter<'_, H> {
 
     pub(super) fn simd(&mut self, name: IntrinsicOp, values: &[(usize, Value)], result: usize)
         -> Result<Value, RunError> {
-        let dot = matches!(name, IntrinsicOp::F32Dot | IntrinsicOp::F32DotF16);
+        let integer = matches!(name, IntrinsicOp::I32DotU8I8 | IntrinsicOp::I32DotI8I8);
+        let dot = integer || matches!(name, IntrinsicOp::F32Dot | IntrinsicOp::F32DotF16);
         let encode = name == IntrinsicOp::F32ToF16;
         let scaled = matches!(name, IntrinsicOp::F32Scale | IntrinsicOp::F32Axpy);
         let arity = if matches!(name, IntrinsicOp::F32Fma | IntrinsicOp::F32Axpy) { 3 } else { 2 };
-        if values.len() != arity || (dot && *self.kind(result)? != TypeKind::F32)
+        let sum = if integer { TypeKind::Int { bits: 32, signed: true } } else { TypeKind::F32 };
+        if values.len() != arity || (dot && *self.kind(result)? != sum)
             || (!dot && result != ir::UNIT) {
             return Err(self.invalid("invalid dense operation signature"));
         }
@@ -101,7 +103,9 @@ impl<H: Host> Interpreter<'_, H> {
             let view = self.intrinsic_reference(values, i)?;
             let write = !dot && i == (if encode { 1 } else { 0 });
             let half = (encode && i == 1) || (name == IntrinsicOp::F32DotF16 && i == 0);
-            let expected = if half { TypeKind::Int { bits: 16, signed: false } } else { TypeKind::F32 };
+            let expected = if integer {
+                TypeKind::Int { bits: 8, signed: i == 1 || name == IntrinsicOp::I32DotI8I8 }
+            } else if half { TypeKind::Int { bits: 16, signed: false } } else { TypeKind::F32 };
             if view.writable != write || !matches!(self.kind(values[i].0)?,
                 TypeKind::Ref { inner, mutable } if *inner == view.ty && *mutable == write)
                 || !matches!(self.kind(view.ty)?, TypeKind::Slice { inner, mutable: false }
@@ -111,6 +115,16 @@ impl<H: Host> Interpreter<'_, H> {
             self.access(&view, write, true)?;
             count = count.min(self.sequence(&view)?.len());
             views.push(view);
+        }
+        if integer {
+            if count > 65536 { return Err(self.trap(3, "byte dot group exceeds 65536 elements")); }
+            let mut total = 0i64;
+            for i in 0..count {
+                let a = self.lane(&views[0], i)?;
+                let x = if name == IntrinsicOp::I32DotU8I8 { a as i64 } else { a as i8 as i64 };
+                total += x * (self.lane(&views[1], i)? as i8 as i64);
+            }
+            return Ok(Value::Bits(total as u64));
         }
         let mut lanes = [0.0f32; 8];
         let packed = count - count % 8;

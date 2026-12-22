@@ -450,6 +450,8 @@ pub enum IntrinsicOp {
     F32Fma,
     F32DotF16,
     F32ToF16,
+    I32DotU8I8,
+    I32DotI8I8,
 }
 impl IntrinsicOp {
     /// Capability-free operations, including execution-local allocation/state.
@@ -462,7 +464,8 @@ impl IntrinsicOp {
             | Self::CellNew | Self::CellIntoInner | Self::CellGet | Self::CellReplace
             | Self::RefCellTryBorrow | Self::RefCellTryBorrowMut | Self::ArenaIncarnation
             | Self::F32Dot | Self::F32Axpy | Self::F32Scale | Self::F32Add
-            | Self::F32Mul | Self::F32Fma | Self::F32DotF16 | Self::F32ToF16)
+            | Self::F32Mul | Self::F32Fma | Self::F32DotF16 | Self::F32ToF16
+            | Self::I32DotU8I8 | Self::I32DotI8I8)
     }
 
     pub fn parse(text: &str) -> Option<IntrinsicOp> {
@@ -606,6 +609,8 @@ impl IntrinsicOp {
             "f32_fma" => Some(IntrinsicOp::F32Fma),
             "f32_dot_f16" => Some(IntrinsicOp::F32DotF16),
             "f32_to_f16" => Some(IntrinsicOp::F32ToF16),
+            "i32_dot_i8_i8" => Some(IntrinsicOp::I32DotI8I8),
+            "i32_dot_u8_i8" => Some(IntrinsicOp::I32DotU8I8),
 
             _ => None,
         }
@@ -751,6 +756,8 @@ impl IntrinsicOp {
             IntrinsicOp::F32Fma => "f32_fma",
             IntrinsicOp::F32DotF16 => "f32_dot_f16",
             IntrinsicOp::F32ToF16 => "f32_to_f16",
+            IntrinsicOp::I32DotI8I8 => "i32_dot_i8_i8",
+            IntrinsicOp::I32DotU8I8 => "i32_dot_u8_i8",
 
         }
     }

@@ -47,17 +47,55 @@ force_scalar "$work/prefixes" 8
 "$work/prefixes.scalar"
 printf 'ok SIMD 314368 bytes on interpreter, native and forced scalar, 8 scalar selectors\n'
 
+# The same emitted IR feeds the interpreter and Linux ELF. The scalar
+# reference and both per-call block count digests come from simd-witness.py.
+"$compiler" ir tests/fixtures/f32/byte-dots.vva -o "$work/bytes.vvair" --no-store
+dots=("$work/bytes.vvair" --grant output --no-store)
+"$compiler" build "${dots[@]}" -o "$work/dots"
+"$work/dots" > "$work/dots.native"
+"$compiler" run "${dots[@]}" --engine interpreter > "$work/dots.interpreter"
+cmp "$work/dots.native" "$work/dots.interpreter"
+[[ $(wc -c < "$work/dots.native") == 524640 ]]
+printf "%s  %s\n" 00682655352aef60c79dc6a77ff1559fe6179b92bf6151ea2d857b8376f212e4 "$work/dots.native" | sha256sum -c --status
+
+# Replace only PMADDWD, after matching the loads and both widening shifts.
+# PCMPEQD contributes -4 per selected block and PXOR zero for the other
+# width. Keep the horizontal reduction and scalar tail in each result.
+for width in 4 8; do
+    perl -0777 -e '
+        my $width = shift;
+        my $image = <>;
+        for my $size (4, 8) {
+            my $load = $size == 4 ? "66410f6e" : "f3410f7e";
+            my $mark = pack("H*", $size == $width ? "660f76c9" : "660fefc9");
+            for my $shift ("d1", "e1") {
+                my $prefix = pack("H*", $load."08".$load."11"."660f60c9660f60d2660f71".$shift."08660f71e208");
+                my $n = $image =~ s/(\Q$prefix\E)\x66\x0f\xf5\xca(?=\x66\x0f\xfe\xc1)/$1$mark/g;
+                die "expected one $size byte block for shift $shift\n" unless $n == 1;
+            }
+        }
+        print $image;
+    ' "$width" "$work/dots" > "$work/marked"
+    chmod +x "$work/marked"
+    "$work/marked" > "$work/counts"
+    digest=e888b4b485acf44cf53f8b7bcf52ccecb4deeb447611fe1470870fe09276cccd
+    if [[ $width == 8 ]]; then digest=3d618c7bf0a3a34f258a0f101b2bd23d5f880c8643670807864e01dc57df950b; fi
+    printf "%s  %s\n" "$digest" "$work/counts" | sha256sum -c --status
+done
+printf 'ok byte dots 131160 results, 131114 four-byte and 114264 eight-byte blocks\n'
+
 # Start from working emitted IR. Independently check destination exclusivity,
 # lane width and arity in the checker and raw interpreter.
 "$compiler" ir tests/conformance/f32/simd.vva -o "$work/dense.vvair" --no-store
-while IFS='|' read -r original changed reason; do
-    sed "s/$original/$changed/" "$work/dense.vvair" > "$work/mutant.vvair"
-    ! cmp -s "$work/dense.vvair" "$work/mutant.vvair" || exit 1
+while IFS='|' read -r source original changed reason; do
+    sed "s/$original/$changed/" "$work/$source.vvair" > "$work/mutant.vvair"
+    ! cmp -s "$work/$source.vvair" "$work/mutant.vvair" || exit 1
     for engine in checked unchecked; do
         flags=()
+        if [[ $source == bytes ]]; then flags+=(--grant output); fi
         expected='E_TYPE invalid intrinsic or signature'
         if [[ $engine == unchecked ]]; then
-            flags=(--unchecked-ir)
+            flags+=(--unchecked-ir)
             expected="M_INVALID_IR invalid dense operation $reason"
         fi
         status=0
@@ -70,9 +108,14 @@ while IFS='|' read -r original changed reason; do
         fi
     done
 done <<'MUTANTS'
-intrinsic 2 "f32_add" 0 1|intrinsic 2 "f32_add" 1 0|view
-intrinsic 2 "f32_dot" 0 1|intrinsic 2 "f32_dot_f16" 0 1|view
-intrinsic 3 "f32_fma" 0 1 2|intrinsic 3 "f32_fma" 0 1|signature
+dense|intrinsic 2 "f32_add" 0 1|intrinsic 2 "f32_add" 1 0|view
+dense|intrinsic 2 "f32_dot" 0 1|intrinsic 2 "f32_dot_f16" 0 1|view
+dense|intrinsic 3 "f32_fma" 0 1 2|intrinsic 3 "f32_fma" 0 1|signature
+bytes|intrinsic 2 "i32_dot_u8_i8" 0 1|intrinsic 2 "i32_dot_i8_i8" 0 1|view
+bytes|intrinsic 2 "i32_dot_u8_i8" 0 1|intrinsic 2 "i32_dot_i8_i8" 1 0|view
+bytes|intrinsic 2 "i32_dot_i8_i8" 0 1|intrinsic 2 "i32_dot_u8_i8" 0 1|view
+bytes|intrinsic 2 "i32_dot_i8_i8" 0 1|intrinsic 2 "i32_dot_i8_i8" 0|signature
+dense|intrinsic 2 "f32_dot" 0 1|intrinsic 2 "i32_dot_u8_i8" 0 1|signature
 MUTANTS
 
 for input in tests/fixtures/f32/ir/reject-*.vvair; do
@@ -148,6 +191,10 @@ pub struct Packet { pub before: u8, pub value: f32, pub after: u8 }
 pub fn filter(input: Packet) -> Packet {
     let ones = [1.0f32; 8];
     assert!(std::simd::f32_dot(&ones[..], &ones[..]) == 8.0);
+    let bytes = [255u8; 13];
+    let neg = [-128i8; 13];
+    assert!(std::simd::i32_dot_u8_i8(&bytes[..], &neg[..]) == -424320);
+    assert!(std::simd::i32_dot_i8_i8(&neg[..], &neg[..]) == 212992);
     input
 }
 pub fn replace(value: &mut f32, replacement: f32) { *value = replacement; }
