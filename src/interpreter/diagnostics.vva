@@ -59,6 +59,7 @@ pub(super) fn grant_failure(grant: &ir::EntryGrant) -> HostFailure {
         ir::EntryGrant::Stdin => "Stdin 0".to_string(), ir::EntryGrant::Arguments => "Arguments argv".to_string(),
         ir::EntryGrant::ExitStatus => "ExitStatus status".to_string(), ir::EntryGrant::Clock => "Clock kernel".to_string(),
         ir::EntryGrant::Entropy => "Entropy getrandom".to_string(), ir::EntryGrant::Process => "Process children".to_string(),
+        ir::EntryGrant::Threads(_) => "Threads scheduling".to_string(),
         ir::EntryGrant::World => "World host".to_string(),
     };
     HostFailure::new(&identity)

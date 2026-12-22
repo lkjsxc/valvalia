@@ -409,6 +409,7 @@ pub(super) fn put_expr(out: &mut Vec<u8>, value: &Expr) {
         Expr::Char(v0) => { out.push(5u8); put_char(out, v0); }
         Expr::Bytes(v0) => { out.push(6u8); put_vec_u8(out, v0); }
         Expr::Path(v0) => { out.push(7u8); put_path(out, v0); }
+        Expr::Par(v0) => { out.push(38u8); put_vec_usize(out, v0); }
         Expr::Tuple(v0) => { out.push(8u8); put_vec_usize(out, v0); }
         Expr::Array(v0) => { out.push(9u8); put_vec_usize(out, v0); }
         Expr::Repeat { value, count } => { out.push(10u8); put_usize(out, value); put_usize(out, count); }
@@ -451,6 +452,7 @@ pub(super) fn take_expr(input: &mut Reader<'_>) -> Option<Expr> {
         5 => Expr::Char(take_char(input)?),
         6 => Expr::Bytes(take_vec_u8(input)?),
         7 => Expr::Path(take_path(input)?),
+        38 => Expr::Par(take_body_ids(input, BodyArena::Expression)?),
         8 => Expr::Tuple(take_body_ids(input, BodyArena::Expression)?),
         9 => Expr::Array(take_body_ids(input, BodyArena::Expression)?),
         10 => Expr::Repeat { value: take_body_id(input, BodyArena::Expression)?, count: take_body_id(input, BodyArena::Expression)? },

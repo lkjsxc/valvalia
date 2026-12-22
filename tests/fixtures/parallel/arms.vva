@@ -1,0 +1,13 @@
+fn one(iterations: usize) -> usize {
+    let mut n = iterations;
+    while n != 0 {
+        n -= 1;
+    }
+    iterations - n
+}
+
+pub fn main(mut out: Stdout, threads: Threads) {
+    let (left, right) = par { one(41), one(1) };
+    assert_eq!(left + right, 42usize);
+    out.write(b"ok\n");
+}

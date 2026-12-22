@@ -1,0 +1,5 @@
+// expect: reject E_AUTHORITY
+#[authority(stdout_write)]
+fn broad() -> i32 { 4 }
+fn indirect() -> i32 { broad() }
+fn main() { par { indirect(), indirect() }; }

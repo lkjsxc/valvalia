@@ -1,0 +1,31 @@
+// Per-service totals over a log, with independent maps for sibling subtrees.
+use std::collections::BTreeMap;
+
+const GRAIN: usize = 65536;
+
+fn count_lines(text: &str) -> BTreeMap<String, u64> {
+    let mut totals: BTreeMap<String, u64> = BTreeMap::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        let (Some(_), Some(service), Some(raw)) = (words.next(), words.next(), words.next()) else { continue; };
+        let Ok(ms) = raw.parse::<u64>() else { continue; };
+        *totals.entry(service.to_string()).or_insert(0u64) += ms;
+    }
+    totals
+}
+
+fn count(text: &str) -> BTreeMap<String, u64> {
+    let cut = match text[..text.len() / 2].rfind('\n') {
+        Some(at) if text.len() > GRAIN => at + 1,
+        _ => return count_lines(text),
+    };
+    let (mut left, right) = par { count(&text[..cut]), count(&text[cut..]) };
+    for (service, ms) in right { *left.entry(service).or_insert(0u64) += ms; }
+    left
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = input.read_to_end().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    for (service, ms) in threads.run(|| count(text)) { out.write(format!("{service} {ms}\n").as_bytes()); }
+}

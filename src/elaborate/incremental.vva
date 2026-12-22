@@ -315,6 +315,7 @@ fn key(out: &mut Vec<u8>, value: &TypeKey) {
         TypeKey::Child => word(out, 15), TypeKey::Listener => word(out, 16),
         TypeKey::TcpPort => word(out, 36),
         TypeKey::TemporaryFiles => word(out, 37),
+        TypeKey::Threads => word(out, 40),
         TypeKey::Connector => word(out, 17), TypeKey::Readiness => word(out, 18),
         TypeKey::Entropy => word(out, 19), TypeKey::Stop => word(out, 20), TypeKey::Str => word(out, 21),
         TypeKey::Arguments => word(out, 22), TypeKey::Environment => word(out, 23), TypeKey::ExitStatus => word(out, 24),
@@ -338,6 +339,7 @@ fn take_key(input: &mut Reader<'_>) -> Option<TypeKey> {
         11 => TypeKey::Directory, 12 => TypeKey::File, 13 => TypeKey::Process, 14 => TypeKey::Clock,
         36 => TypeKey::TcpPort,
         37 => TypeKey::TemporaryFiles,
+        40 => TypeKey::Threads,
         38 => {
             let params = take_words(input)?; let result = input.word()?;
             let count = input.count()?; let mut authority = Vec::new();

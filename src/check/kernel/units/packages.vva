@@ -303,7 +303,7 @@ fn owned(p: &ir::Program, root: usize, facts: &super::super::TypeFacts, allow_li
             | ir::TypeKind::ReadRegion | ir::TypeKind::NullDevice | ir::TypeKind::File
             | ir::TypeKind::Process | ir::TypeKind::Clock | ir::TypeKind::Child
             | ir::TypeKind::Listener | ir::TypeKind::Connector | ir::TypeKind::TcpPort
-            | ir::TypeKind::TemporaryFiles | ir::TypeKind::Readiness | ir::TypeKind::Entropy
+            | ir::TypeKind::TemporaryFiles | ir::TypeKind::Readiness | ir::TypeKind::Threads | ir::TypeKind::Entropy
             | ir::TypeKind::Stop => {}
             _ => return false,
         }

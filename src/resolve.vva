@@ -203,7 +203,7 @@ pub(crate) fn intrinsic_type_name(name: &str) -> bool {
             | "Worker" | "ReadRegion" | "ForeignCommand" | "ForeignSession"
             | "NullDevice" | "File" | "Process" | "Clock"
             | "Child" | "Listener" | "Connector" | "TcpPort" | "TemporaryFiles" | "Readiness"
-            | "Entropy" | "Stop")
+            | "Threads" | "Entropy" | "Stop")
 }
 fn builtin(name: &str) -> bool {
     intrinsic_type_name(name) || matches!(name, "Copy" | "Clone" | "Ord" | "Eq"

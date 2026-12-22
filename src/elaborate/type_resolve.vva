@@ -628,7 +628,7 @@ impl Compiler<'_> {
                     | "TcpPort"
                     | "TemporaryFiles"
                     | "Readiness"
-                    | "Entropy"
+                    | "Threads" | "Entropy"
                     | "Stop"
             )
         {
@@ -667,6 +667,7 @@ impl Compiler<'_> {
                 "TemporaryFiles" => ir::TypeKind::TemporaryFiles,
                 "Readiness" => ir::TypeKind::Readiness,
                 "Entropy" => ir::TypeKind::Entropy,
+                "Threads" => ir::TypeKind::Threads,
                 "Stop" => ir::TypeKind::Stop,
                 _ => unreachable!(),
             };

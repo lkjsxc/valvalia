@@ -33,3 +33,18 @@ impl<T: Borrow<str>, const N: usize> Join<str> for [T; N] {
         <[T] as Join<str>>::join(self.as_slice(), separator)
     }
 }
+
+fn apply_item<T, F: Fn(usize, &mut T)>(index: usize, item: &mut T, f: &F) {
+    f(index, item);
+}
+
+/// Visit each index once in increasing pairs and handle an odd tail in order.
+/// The same simultaneous-loan, data and authority rules as par apply to F.
+pub fn par_for_each<T, F: Fn(usize, &mut T)>(items: &mut [T], f: F) {
+    let pairs = items.len() / 2;
+    for i in 0usize..pairs {
+        let (a, b) = items.disjoint_mut(2 * i, 2 * i + 1);
+        par { apply_item(2 * i, a, &f), apply_item(2 * i + 1, b, &f) };
+    }
+    if 2 * pairs < items.len() { f(2 * pairs, &mut items[2 * pairs]); }
+}

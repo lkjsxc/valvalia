@@ -1,0 +1,40 @@
+// Both sides consume, grow and return an allocation. The hidden aggregate
+// result and final two arguments cross the register/stack ABI boundary.
+fn grow(mut values: Vec<usize>, a: usize, b: usize, c: usize,
+        d: usize, e: usize, f: usize) -> Vec<usize> {
+    let mut i = 0usize;
+    while i < 100 {
+        values.push(a + b + c + d + e + f + i);
+        i += 1;
+    }
+    values
+}
+
+fn batch(n: usize) {
+    let mut i = 0usize;
+    while i < n {
+        let mut a: Vec<usize> = Vec::new();
+        let mut b: Vec<usize> = Vec::new();
+        a.push(i);
+        b.push(i + 1);
+        let (left, right) = par {
+            grow(a, 1, 2, 3, 4, 5, 6),
+            grow(b, 6, 5, 4, 3, 2, 7)
+        };
+        assert_eq!(left[0], i);
+        assert_eq!(right[0], i + 1);
+        assert_eq!(left[100], 120usize);
+        assert_eq!(right[100], 126usize);
+        i += 1;
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut byte = [0u8; 1];
+    batch(32);
+    out.write(b"ready\n");
+    assert_eq!(input.read(&mut byte).unwrap(), 1usize);
+    batch(512);
+    out.write(b"joined\n");
+    assert_eq!(input.read(&mut byte).unwrap(), 1usize);
+}

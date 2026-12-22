@@ -1,0 +1,9 @@
+// expect: value 42
+fn grow(mut values: Vec<i32>, x: i32) -> Vec<i32> {
+    values.push(x + values[0]);
+    values
+}
+fn main() -> i32 {
+    let (a, b) = par { grow(vec![2i32], 13), grow(vec![4i32], 23) };
+    a[1] + b[1]
+}

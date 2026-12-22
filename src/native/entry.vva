@@ -36,6 +36,7 @@ fn description(grant: &EntryGrant) -> String {
         EntryGrant::ExitStatus => "ExitStatus status".to_string(), EntryGrant::Clock => "Clock kernel".to_string(),
         EntryGrant::Entropy => "Entropy getrandom".to_string(), EntryGrant::Process => "Process children".to_string(),
         EntryGrant::World => "World host".to_string(),
+        EntryGrant::Threads(_) => "Threads scheduling".to_string(),
     }
 }
 
@@ -49,9 +50,15 @@ pub struct Plan {
     child: Option<super::child_entry::Plan>,
 }
 impl Plan {
+    pub(super) fn thread_width(&self) -> usize {
+        for grant in &self.grants {
+            if let EntryGrant::Threads(width) = grant { return *width; }
+        }
+        1
+    }
     pub(super) fn fallible(grant: &EntryGrant) -> bool {
         !matches!(grant, EntryGrant::World | EntryGrant::Stdout | EntryGrant::Stdin
-            | EntryGrant::Stderr | EntryGrant::Clock | EntryGrant::Process | EntryGrant::Entropy | EntryGrant::TemporaryFiles)
+            | EntryGrant::Stderr | EntryGrant::Clock | EntryGrant::Process | EntryGrant::Entropy | EntryGrant::Threads(_) | EntryGrant::TemporaryFiles)
     }
     pub fn new(a: &mut Assembler, grants: &[EntryGrant], site: Span) -> Self {
         let values = a.label();
@@ -146,7 +153,7 @@ impl Plan {
                 }
                 EntryGrant::NullDevice => { a.call(p.null_open); },
                 EntryGrant::TcpPort(port) => { a.immediate(A, *port as u64); },
-                EntryGrant::TemporaryFiles => { a.immediate(A, 1); },
+                EntryGrant::Threads(_) | EntryGrant::TemporaryFiles => { a.immediate(A, 1); },
                 EntryGrant::Connector(address) => {
                     a.address(DI, self.paths[index]);
                     a.immediate(SI, address.len() as u64);

@@ -98,7 +98,7 @@ The first seven types must match this primitive prefix exactly, including names.
 | `str` | Unsized immutable UTF-8 text; values require a shared reference. |
 | `dyn [drop-authority OP ...]` ... `endtype` | Sealed unsized interface with ordered monomorphic slots and an owning cleanup ceiling, carried by shared or exclusive references or an owning Box. Omitted cleanup authority is empty. |
 | `function RESULT PARAM ... [authority OP ...]` | Unsized borrowed-call signature with an advertised host ceiling, empty when omitted. Parameters must be sized values and the result must be owned, sized and contain no views. Only shared references may carry this type. |
-| `world`, `arguments`, `environment`, `exit_status`, `stdout`, `stdin`, `stderr`, `directory`, `read_directory`, `file`, `read_file`, `foreign_command`, `foreign_session`, `image`, `channel`, `worker`, `read_region`, `null_device`, `process`, `clock`, `child`, `listener`, `connector`, `tcp_port`, `temporary_files`, `readiness`, `entropy`, `stop` | Affine authority-bearing values. |
+| `world`, `arguments`, `environment`, `exit_status`, `stdout`, `stdin`, `stderr`, `directory`, `read_directory`, `file`, `read_file`, `foreign_command`, `foreign_session`, `image`, `channel`, `worker`, `read_region`, `null_device`, `process`, `clock`, `child`, `listener`, `connector`, `tcp_port`, `temporary_files`, `readiness`, `entropy`, `stop`, `threads` | Affine authority-bearing values. |
 
 All type indices must exist. Recursive by-value layouts reject; introduce Box or
 another indirection. Unsized text cannot be stored by value or as a container
@@ -474,6 +474,7 @@ use `read ... copy` to retain a value. Destinations must be uninitialized.
 | `drop-if PLACE` | Destroy only if this exact owned storage is initialized; projected ancestors must exist. |
 | `unary DST OP SRC` | Typed scalar negation or complement. |
 | `binary DST OP LEFT RIGHT` | Typed scalar arithmetic, bit operations, comparison or wrapping arithmetic. |
+| `par` | Pair the two immediately following direct call records. Both inputs must already be available. |
 | `call DST FUNCTION ARG ...` | Direct call with exact parameter/result types. |
 | `bind DST FUNCTION ENV` | Consume a thin shared environment reference into a shared function reference. The checked target takes that exact environment type followed by the function signature parameters. |
 | `invoke DST CALLEE ARG ...` | Consume a shared function descriptor and exact explicit arguments; invoke its checked target with the borrowed environment as its first argument. |
@@ -1156,6 +1157,32 @@ storage root and gives each guard a lease on it, so it independently refuses a
 guard released under a live view, a refcell consumed or destroyed while
 borrowed, and a release that disagrees with the word.
 
+## Paired calls
+
+A `par` and its next two `call` records form one instruction for scheduling
+and rewriting. Each call retains its own source site, signature, contract,
+argument consumption, result and cleanup rules. A producer may assemble
+the results with an ordinary `struct`. A malformed pair is invalid even in
+unreachable text. Control cannot enter the second record separately.
+
+Check all arguments in the same incoming state before consuming any. All
+argument and destination locals are distinct. The combined loan set must
+permit every move and every access. Compare the resolved origins of each
+exclusive loan with the other arm, including reborrows and partition evidence.
+Only direct inputs may be views, to plain data, slices of plain data or text.
+Plain data includes scalars, arrays, structs, enums, boxes and vectors of
+plain data. Walk the complete type graph, including unused variants. This
+excludes interior mutation, capabilities, erased interfaces and hidden views.
+
+The checker independently verifies the direct call and destructor closure
+against empty host authority and rejects arena incarnation, opaque bodies
+and erased dispatch or construction within it. A declared empty host ceiling
+cannot conceal arena use. Recheck these properties after body reuse. The
+interpreter and serial lowering execute both call records in order, stopping
+on a trap. [Control cases](../tests/conformance/par/) include otherwise
+valid serial IR with an owner and its loan, a parent and its reborrow, a
+dependent call, a missing call, a RefCell and a nonempty authority contract.
+
 ## Borrowed calls
 
 A shared function reference is a two-word descriptor: the environment address
@@ -1396,8 +1423,12 @@ Unix send/receive leaves use one ordinary socket byte stream, never Channel's pr
 A host entry returns unit or a scalar. It may take no parameters, a sole World,
 or owned Arguments, Environment, ExitStatus, Stdout/Stdin/Stderr, Unix-connected File, Directory,
 ReadDirectory, ForeignCommand, NullDevice, Listener, Connector, Readiness, Process,
-Clock, Entropy and Stop parameters.
-The sole World entry declares implicit full authority. Every other parameter
+Clock, Entropy, Stop and Threads parameters.
+The sole World entry declares implicit full authority. A single `threads`
+parameter permits a positive `usize` scheduling width (`--grant NAME=N`),
+defaulting to one. The guest receives an opaque affine token with no width
+accessor. Both executors check the provisioned kind and nonzero width.
+No other capability implies parallel scheduling. Every other parameter
 requires an explicit invocation grant selected by its distinct, nonempty local
 name. ASCII whitespace, control bytes and equals signs cannot occur in grant names.
 ReadFile, Child, reference and aggregate parameters cannot be provisioned as entries.
@@ -1406,7 +1437,7 @@ Use a Directory entry to acquire other files through ordinary checked operations
 
 Grants are invocation data outside the IR. Directory/ReadDirectory descriptors contain the
 NUL-terminated root path; UnixStream File grants contain an absolute NUL-terminated socket path of at most 108 bytes (including NUL); Listener and Connector descriptors contain the sixteen-byte address
-above. Environment descriptors contain one exact NUL-terminated variable name; names are nonempty and exclude ASCII whitespace/control bytes and equals signs. ForeignCommand supplies an absolute executable path for immutable snapshot acquisition. Other capabilities, including NullDevice, Arguments and ExitStatus, need no payload.
+above. Environment descriptors contain one exact NUL-terminated variable name; names are nonempty and exclude ASCII whitespace/control bytes and equals signs. ForeignCommand supplies an absolute executable path for immutable snapshot acquisition. NullDevice, Arguments and ExitStatus need no payload.
 CLI File grants use NAME=unix:/absolute/path or NAME=unix:env:VARIABLE; the latter resolves only that variable at invocation/startup, with no ambient default. These are connected File owners, never caller-supplied descriptor integers. Both executors reject malformed grant bytes independently.
 CLI Environment grants use NAME=VARIABLE. The bound value preserves arbitrary non-NUL bytes; absence is valid and differs from an empty value.
 Directory/ReadDirectory also accept NAME=env:VARIABLE, resolving only that variable to its root at invocation/startup. Absence or an empty value fails with errno 2; there is no default or implicit creation. This selector supplies the declared directory kind, not an Environment value. Program-directory relative paths resolve against that program directory for both kinds.
@@ -1508,6 +1539,36 @@ Declaration footprints from refused macro transcriptions affect source lookup
 and coherence during replay. They contribute no IR or checked declarations.
 The report gives no authority to publish the resulting IR or use it for an
 executable, interpreter run or checked edit of the refused source root.
+
+## Native paired calls
+
+On Linux x86-64 the emitter pins both direct calls' arguments, destinations
+and separate ownership flags in the caller's frame. Both input moves commit
+before launch. The [guarded stacks](native-stack.md) and runtime contexts
+are private to each thread. The entry width includes the caller and is split
+between the two subtrees. No grant, profiling, a refused heap or stack
+reservation, or a failed `clone` selects execution in order. Other targets
+can execute the calls in order without a sibling.
+
+The sealed runtime publishes the frame, heap split and continuations before
+`clone` using x86-64 store ordering. The sibling shares the address space,
+files, filesystem state, signal dispositions and thread group. Linux writes
+the aligned parent TID word before return and clears the same word on thread
+exit. The caller waits with shared `FUTEX_WAIT` and rechecks after every
+return. Only a zero load acquires the outcome and releases the loans, heap
+range and stack. A trap records code, file and line in the arm's context.
+Nested joins propagate after both outcomes, choosing the left trap first.
+Only the root reports it. No arm unwinds user destructors on a trap.
+
+The allocator owns a contiguous range of 536-byte states. Each state's word
+63 holds the exclusive range end when active, or zero for a solitary static
+state. The two disjoint ranges have private free lists and region cursors.
+Pooled blocks record their source state while live. Releasing a moved input
+whose source is outside the active range recycles it locally, without reading
+another thread's state. After join the parent owns both ranges, so it can
+reuse child free lists and release returned owners. Dedicated mappings still
+move with their unique owners. The [runtime tests](../tools/parallel-test.sh)
+exercise joins, fallback, ownership transfer and trap selection.
 
 ## Native CPU profiles and selected IR
 

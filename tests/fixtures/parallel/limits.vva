@@ -1,0 +1,23 @@
+fn recurse(n: usize) -> i64 {
+    let frame = [n as i64; 1024];
+    if n == 0 { return frame[0]; }
+    recurse(n - 1) + frame[n % 1024]
+}
+
+fn exhaust(heap: bool) -> i64 {
+    if heap {
+        let values = vec![0u8; 4611686018427387904usize];
+        drop(values);
+        return 0;
+    }
+    recurse(100000)
+}
+
+fn nested(heap: bool) -> i64 {
+    let (a, b) = par { recurse(1), exhaust(heap) };
+    a + b
+}
+
+pub fn main(errors: Stderr, threads: Threads) {
+    let _ = par { recurse(1), nested(false) };
+}

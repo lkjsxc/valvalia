@@ -53,7 +53,7 @@ fn nodes(program: &a::Program) -> Result<(BTreeSet<usize>, BTreeSet<usize>, BTre
                 return Err(failure("macro", "expanded expression edge is absent"));
             };
             match &node.kind {
-                a::Expr::Tuple(values) | a::Expr::Array(values) | a::Expr::Macro { args: values, .. } => {
+                a::Expr::Tuple(values) | a::Expr::Par(values) | a::Expr::Array(values) | a::Expr::Macro { args: values, .. } => {
                     for value in values { pending.push((0usize, *value)); }
                 }
                 a::Expr::Repeat { value, count } => { pending.push((0usize, *value)); pending.push((0usize, *count)); }

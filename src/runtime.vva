@@ -5,7 +5,8 @@ use crate::check::CheckedProgram;
 use crate::ir::{self, Op, TypeKind};
 use std::collections::BTreeMap;
 
-/// Free-list heads, followed by the region cursor, remaining bytes and growth hint.
+/// Pooled free-list heads, reserved words and the exclusive heap-range end
+/// at word 63, followed by the region cursor, remaining bytes and growth hint.
 pub const ALLOCATOR_STATE_BYTES: u64 = (64 + 3) * 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

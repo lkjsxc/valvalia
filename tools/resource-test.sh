@@ -21,3 +21,4 @@ done
 printf 'ok kernel memory refusal, stack refusal, reservation reuse and small-limit startup\n'
 sh tools/native-stack-pin.sh
 bash tools/native-stack-test.sh "$compiler"
+bash tools/parallel-test.sh "$compiler"

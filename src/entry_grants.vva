@@ -18,14 +18,19 @@ pub fn validate(program: &Program, entry: usize) -> Result<(), String> {
     }
     if function.params > function.locals.len() { return Err(problem("entry parameters are missing")); }
     let mut names: Vec<String> = Vec::new();
+    let mut scheduling = false;
     for parameter in 0..function.params {
         let local = &function.locals[parameter];
         let ty = program.types.get(local.ty).ok_or_else(|| problem("entry parameter type is missing"))?;
         if matches!(ty.kind, TypeKind::World) && function.params == 1 { continue; }
+        if matches!(ty.kind, TypeKind::Threads) {
+            if scheduling { return Err(problem("only one Threads parameter is allowed")); }
+            scheduling = true;
+        }
         if matches!(ty.kind, TypeKind::ReadFile) {
             return Err(problem(&format!("File parameter {} cannot be granted; accept Directory and open the file inside the entry", local.name)));
         }
-        if !matches!(ty.kind, TypeKind::File | TypeKind::Arguments | TypeKind::Environment | TypeKind::ExitStatus | TypeKind::Stdout | TypeKind::Stdin | TypeKind::Stderr | TypeKind::Clock | TypeKind::Process | TypeKind::Directory | TypeKind::ReadDirectory | TypeKind::ForeignCommand | TypeKind::Image | TypeKind::NullDevice | TypeKind::Listener | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness | TypeKind::Entropy | TypeKind::Stop) {
+        if !matches!(ty.kind, TypeKind::File | TypeKind::Arguments | TypeKind::Environment | TypeKind::ExitStatus | TypeKind::Stdout | TypeKind::Stdin | TypeKind::Stderr | TypeKind::Clock | TypeKind::Process | TypeKind::Directory | TypeKind::ReadDirectory | TypeKind::ForeignCommand | TypeKind::Image | TypeKind::NullDevice | TypeKind::Listener | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness | TypeKind::Threads | TypeKind::Entropy | TypeKind::Stop) {
             return Err(problem(&format!("parameter {} requires an owned grantable capability; World must be the only parameter", local.name)));
         }
         if !valid_name(&local.name) || names.contains(&local.name) {
@@ -34,6 +39,14 @@ pub fn validate(program: &Program, entry: usize) -> Result<(), String> {
         names.push(local.name.clone());
     }
     Ok(())
+}
+fn thread_width(text: &str) -> Option<usize> {
+    let mut value = 0usize;
+    for byte in text.as_bytes() {
+        if *byte < b'0' || *byte > b'9' { return None; }
+        value = value.checked_mul(10usize)?.checked_add((*byte - b'0') as usize)?;
+    }
+    Some(value)
 }
 fn decimal(text: &str, maximum: u64) -> Result<u64, String> {
     if text.is_empty() { return Err(problem("empty decimal address component")); }
@@ -111,8 +124,18 @@ pub fn prepare(program: &Program, entry: usize, supplied: &[String]) -> Result<V
     let mut result: Vec<EntryGrant> = Vec::new();
     for parameter in 0..function.params {
         let local = &function.locals[parameter];
-        let value = supplied_by_name.get(&local.name).ok_or_else(|| problem(&format!("missing --grant {}", local.name)))?;
         let kind = &program.types[local.ty].kind;
+        if matches!(kind, TypeKind::Threads) {
+            let width = match supplied_by_name.get(&local.name) {
+                None => 1usize,
+                Some(Some(text)) => thread_width(text).unwrap_or(0usize),
+                _ => 0usize,
+            };
+            if width == 0usize { return Err(problem(&format!("--grant {} requires a positive decimal thread width", local.name))); }
+            result.push(EntryGrant::Threads(width));
+            continue;
+        }
+        let value = supplied_by_name.get(&local.name).ok_or_else(|| problem(&format!("missing --grant {}", local.name)))?;
         let grant = match kind {
             TypeKind::File => {
                 let value = value.as_ref().ok_or_else(|| problem(&format!("--grant {} requires unix:/absolute/path or unix:env:VARIABLE", local.name)))?;

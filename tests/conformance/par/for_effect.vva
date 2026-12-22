@@ -1,0 +1,8 @@
+// expect: reject E_AUTHORITY
+use std::slice::par_for_each;
+#[authority(stdout_write)]
+fn write(_index: usize, item: &mut i32) { *item = 1; }
+fn main() {
+    let mut values = [0i32; 1];
+    par_for_each(&mut values, write);
+}

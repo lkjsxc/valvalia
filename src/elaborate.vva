@@ -114,6 +114,7 @@ enum TypeKey {
     TemporaryFiles,
     Readiness,
     Entropy,
+    Threads,
     Stop,
     Str,
     Nominal(a::DeclarationId, Vec<usize>),
@@ -1266,6 +1267,7 @@ impl Compiler<'_> {
             ir::TypeKind::TemporaryFiles => (TypeKey::TemporaryFiles, "TemporaryFiles".to_string()),
             ir::TypeKind::Readiness => (TypeKey::Readiness, "Readiness".to_string()),
             ir::TypeKind::Entropy => (TypeKey::Entropy, "Entropy".to_string()),
+            ir::TypeKind::Threads => (TypeKey::Threads, "Threads".to_string()),
             ir::TypeKind::Stop => (TypeKey::Stop, "Stop".to_string()),
             ir::TypeKind::Str => (TypeKey::Str, "str".to_string()),
             _ => unreachable!("only structural types use intern"),
@@ -2932,7 +2934,7 @@ impl Builder<'_, '_> {
                 {
                     return true;
                 }
-                a::Expr::Tuple(items) | a::Expr::Array(items) => todo.extend_from_slice(items),
+                a::Expr::Tuple(items) | a::Expr::Par(items) | a::Expr::Array(items) => todo.extend_from_slice(items),
                 a::Expr::Struct { fields, .. } => {
                     for (_, value) in fields {
                         todo.push(*value);
@@ -3650,7 +3652,7 @@ impl Builder<'_, '_> {
                 );
                 Ok((dst, t))
             }
-            a::Expr::Call { callee, args } => self.call(id, callee, &args, context, node.span),
+            a::Expr::Call { callee, args } => self.call(id, callee, &args, context, node.span, None),
             a::Expr::Method {
                 receiver,
                 name,
@@ -3720,7 +3722,12 @@ impl Builder<'_, '_> {
                 }
                 Ok((dst, ty))
             }
-            a::Expr::Tuple(items) => {
+            a::Expr::Tuple(items) | a::Expr::Par(items) => {
+                let parallel = matches!(self.compiler.source.exprs[id].kind, a::Expr::Par(_));
+                if parallel && items.len() != 2usize {
+                    return Err(err(node.span, "E_TYPE", "par requires two direct calls"));
+                }
+                let mut arms: Vec<(ir::Op, a::Span)> = Vec::new();
                 if items.is_empty() {
                     return Ok(self.unit(line));
                 }
@@ -3733,12 +3740,44 @@ impl Builder<'_, '_> {
                     };
                     let declared = context.expected.and_then(field_type);
                     let inferred = context.inferred.and_then(field_type);
-                    let v = self.expr_with_inference(*item, declared, inferred)?;
+                    let v = if parallel {
+                        let arm = self.compiler.source.exprs[*item].clone();
+                        let a::Expr::Call { callee, args } = arm.kind else {
+                            return Err(err(arm.span, "E_TYPE", "par requires two direct calls"));
+                        };
+                        let previous_scope = self.scope;
+                        self.scope = arm.scope;
+                        self.active_span = arm.span;
+                        self.active_expression = Some(*item);
+                        let inferred = match inferred {
+                            Some(ty) => Some(ty),
+                            None => self.inferred.expressions.get(item).copied(),
+                        };
+                        let result = self.call(*item, callee, &args, ExpressionContext { expected: declared, inferred },
+                            arm.span, Some(&mut arms))?;
+                        self.scope = previous_scope;
+                        self.active_span = node.span;
+                        self.active_expression = Some(id);
+                        if arms.len() != i + 1usize {
+                            return Err(err(arm.span, "E_TYPE", "par requires two direct calls"));
+                        }
+                        result
+                    } else {
+                        self.expr_with_inference(*item, declared, inferred)?
+                    };
                     fields.push(ir::Field {
                         name: format!("{i}"),
                         ty: v.1,
                     });
                     values.push(v.0);
+                }
+                if parallel {
+                    self.emit(ir::Op::Par, line);
+                    for (call, span) in arms {
+                        self.active_span = span;
+                        self.emit(call, span.line);
+                    }
+                    self.active_span = node.span;
                 }
                 let copy = fields.iter().all(|f| is_copy(&self.compiler.types, f.ty));
                 let ty = self
@@ -4343,6 +4382,7 @@ impl Builder<'_, '_> {
         args: &[usize],
         context: ExpressionContext,
         span: a::Span,
+        deferred: Option<&mut Vec<(ir::Op, a::Span)>>,
     ) -> Result<(usize, usize)> {
         let expected = context
             .expected
@@ -4851,14 +4891,15 @@ impl Builder<'_, '_> {
         }
         let ty = self.compiler.functions[function].result;
         let dst = self.temp(ty);
-        self.emit(
-            ir::Op::Call {
-                dst,
-                function,
-                args: values,
-            },
-            line,
-        );
+        let call = ir::Op::Call { dst, function, args: values };
+        if let Some(arms) = deferred {
+            if regional.is_some() {
+                return Err(err(span, "E_UNSUPPORTED", "par requires direct functions without trait input regions"));
+            }
+            arms.push((call, span));
+        } else {
+            self.emit(call, line);
+        }
         if let Some((owner, region)) = regional {
             self.record_trait_input_region(owner, Some(&region), &target.name);
         }

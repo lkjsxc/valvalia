@@ -126,7 +126,7 @@ impl Uses {
             Op::TagTest { dst, place, .. } => { self.local(*dst, at); self.place(place, at); }
             Op::If { condition } => self.local(*condition, at),
             Op::Return { src } => self.local(*src, at),
-            Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
+            Op::Par | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
                 | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Trap { .. } => {}
         }
     }
@@ -182,7 +182,7 @@ fn destination(op: &Op) -> Option<usize> {
             | Op::Discriminant { dst, .. } | Op::TagTest { dst, .. }
             | Op::Intrinsic { dst, .. } => Some(*dst),
         Op::Assign { .. } | Op::Drop { .. } | Op::DropIf { .. } | Op::If { .. }
-            | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
+            | Op::Par | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
             | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. }
             | Op::Trap { .. } => None,
     }
@@ -211,7 +211,7 @@ fn reads(op: &Op, local: usize) -> bool {
         Op::Unary { src, .. } | Op::Discriminant { src, .. } | Op::Return { src } => *src == local,
         Op::Binary { left, right, .. } => *left == local || *right == local,
         Op::If { condition } => *condition == local,
-        Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
+        Op::Par | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
             | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Trap { .. } => false,
     }
 }
@@ -224,7 +224,7 @@ fn freshly_defined(function: &Function, local: usize, call: usize) -> bool {
         let op = &function.body[at].op;
         if destination(op) == Some(local) { return !reads(op, local); }
         match op {
-            Op::If { .. } | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
+            Op::If { .. } | Op::Par | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
                 | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. }
                 | Op::Trap { .. } => return false,
             Op::Assign { place, .. } | Op::Drop { place } | Op::DropIf { place } => {
@@ -349,6 +349,7 @@ fn remap(op: &Op, mapping: &[usize]) -> Op {
             dst: mapping[*dst], name: *name, args: locals(args, mapping),
         },
         Op::If { condition } => Op::If { condition: mapping[*condition] },
+        Op::Par => Op::Par,
         Op::Else => Op::Else,
         Op::End => Op::End,
         Op::Loop => Op::Loop,
@@ -409,14 +410,26 @@ fn append(
     }
     if !shape.direct { output.push(at(call, Op::End)); }
 }
+// The two adjacent call records belong to the preceding par.
+fn paired(f: &Function, at: usize) -> bool {
+    at >= 1usize && matches!(f.body[at - 1usize].op, Op::Par)
+        || at >= 2usize && matches!(f.body[at - 2usize].op, Op::Par)
+}
+
 fn rewrite(
     index: usize, functions: &[Function], eligible: &[Option<Shape>],
     memberships: &[Vec<usize>], analyses: &mut [CalleeSlot],
 ) -> Option<(Function, usize)> {
     let function = &functions[index];
     let mut calls = 0usize;
-    for instruction in &function.body {
+    // A par and its two operand records are indivisible. Settle the
+    // corresponding call edges even though neither arm can be inlined.
+    for (at, instruction) in function.body.iter().enumerate() {
         if let Op::Call { function: called, .. } = instruction.op {
+            if paired(function, at) {
+                if eligible[called].is_some() { analyses[called].settled(); }
+                continue;
+            }
             if eligible[called].is_some() {
                 if seal_admits(memberships, index, called) { calls += 1; } else { analyses[called].settled(); }
             }
@@ -428,6 +441,10 @@ fn rewrite(
     rewritten.body.clear();
     for (at, instruction) in function.body.iter().enumerate() {
         if let Op::Call { dst, function: called, args } = &instruction.op {
+            if paired(function, at) {
+                rewritten.body.push(instruction.clone());
+                continue;
+            }
             let shape = if seal_admits(memberships, index, *called) { eligible[*called] } else { None };
             if let Some(shape) = shape {
                 let callee = &functions[*called];

@@ -4778,6 +4778,16 @@ impl Parser {
         {
             return self.literal();
         }
+        if allow_struct && self.is("par") && self.tokens.get(self.at + 1usize)
+            .is_some_and(|token| token.kind == TokenKind::Symbol && token.text == "{") {
+            self.at += 2usize;
+            let left = self.expr(true)?;
+            self.expect(",")?;
+            let right = self.expr(true)?;
+            self.take(",");
+            self.expect("}")?;
+            return Ok(self.add_finished_expr(Expr::Par(vec![left, right]), span));
+        }
         if self.is("(") {
             // Consecutive groups use a heap stack; a million parentheses need no native recursion.
             let mut openings = Vec::new();

@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+use std::cell::RefCell;
+fn bump(value: &RefCell<i32>) { *value.borrow_mut() += 1; }
+fn main() {
+    let hits = RefCell::new(0i32);
+    par { bump(&hits), bump(&hits) };
+}

@@ -1,0 +1,10 @@
+// expect: trap R0003 4
+fn left() -> usize {
+    let v = vec![1usize, 2];
+    v[5]
+}
+fn right() -> usize { panic!("right trap") }
+fn main() -> usize {
+    let (a, b) = par { left(), right() };
+    a + b
+}

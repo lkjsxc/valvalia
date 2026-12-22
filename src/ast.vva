@@ -405,6 +405,7 @@ pub enum Expr {
     Bytes(Vec<u8>),
     Path(Path),
     Tuple(Vec<ExprId>),
+    Par(Vec<ExprId>),
     Array(Vec<ExprId>),
     Repeat {
         value: ExprId,

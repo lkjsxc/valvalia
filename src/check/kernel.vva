@@ -90,6 +90,7 @@ mod spec_index;
 pub(crate) mod cursor_replay;
 mod separation;
 mod mutations;
+mod parallel;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct GuardSite {
@@ -310,7 +311,7 @@ pub fn is_data(types: &[Type], ty: usize) -> bool {
             | TypeKind::TcpPort
             | TypeKind::TemporaryFiles
             | TypeKind::Readiness
-            | TypeKind::Entropy
+            | TypeKind::Threads | TypeKind::Entropy
             | TypeKind::Stop => return false,
             TypeKind::Ref { inner, .. }
             | TypeKind::Slice { inner, .. }
@@ -2981,7 +2982,7 @@ fn seal_instruction(program: &Program, f: &Function, denied: &[bool], inst: &Ins
             _ => seal_initializer(types, denied, local(*dst)?, line),
         },
         Op::Text { .. } | Op::Int { .. } | Op::Float { .. } | Op::Unit { .. }
-        | Op::Array { .. } | Op::Unary { .. } | Op::Binary { .. } | Op::Call { .. }
+        | Op::Array { .. } | Op::Unary { .. } | Op::Binary { .. } | Op::Par | Op::Call { .. }
         | Op::Bind { .. } | Op::Invoke { .. } | Op::DynBind { .. }
         | Op::If { .. } | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
         | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. } | Op::Trap { .. } => Ok(()),
@@ -3528,6 +3529,7 @@ fn check_shape(
                 return Err(error(line, "E_TYPE", "returned type differs"));
             }
         }
+        Op::Par => parallel::shape(types, function, index)?,
         Op::Else
         | Op::End
         | Op::Loop
@@ -4791,6 +4793,7 @@ fn check_function_body(
                 state.reachable = false;
             }
             Op::Trap { .. } => state.reachable = false,
+            Op::Par => parallel::loans(&mut state, types, function, instruction_index)?,
             Op::If { .. } | Op::Else | Op::End | Op::Loop => {}
         }
         if state.reachable {
@@ -5600,10 +5603,11 @@ fn check_bind_effects(program: &Program, operations: &[Vec<String>]) -> Result<(
             }
         }
     }
+    parallel::effects(program, operations)?;
     dyn_objects::check_effects(program, operations)
 }
 fn check_pure_bindings(program: &Program) -> Result<(), Diagnostic> {
-    if program.dyn_witnesses.is_empty() && !program.functions.iter().any(|function| function.authority.is_some() || function.body.iter().any(|instruction| matches!(instruction.op, Op::Bind { .. }))) { return Ok(()); }
+    if program.dyn_witnesses.is_empty() && !program.functions.iter().any(|function| function.authority.is_some() || function.body.iter().any(|instruction| matches!(instruction.op, Op::Bind { .. } | Op::Par))) { return Ok(()); }
     let operations = units::effects::derive(program, &vec![false; program.functions.len()], vec![Vec::new(); program.functions.len()]);
     check_bind_effects(program, &operations)?;
     units::effects::check(program, &vec![false; program.functions.len()], &operations)

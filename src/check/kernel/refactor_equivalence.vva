@@ -69,6 +69,7 @@ fn remap(op: &Op, mapping: &[usize]) -> Op {
             dst: mapping[*dst], name: *name, args: locals(args, mapping),
         },
         Op::If { condition } => Op::If { condition: mapping[*condition] },
+        Op::Par => Op::Par,
         Op::Else => Op::Else,
         Op::End => Op::End,
         Op::Loop => Op::Loop,
@@ -107,7 +108,7 @@ fn local_operands(op: &Op, out: &mut Vec<usize>) {
         Op::Binary { dst, left, right, .. } => { out.push(*dst); out.push(*left); out.push(*right); }
         Op::If { condition } => out.push(*condition),
         Op::Return { src } => out.push(*src),
-        Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue | Op::BreakTo { .. }
+        Op::Par | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue | Op::BreakTo { .. }
         | Op::ContinueTo { .. } | Op::Trap { .. } => {}
     }
 }
@@ -239,7 +240,7 @@ fn reorder(program: &Program, old: &Function, new: &Function, old_calls: &[usize
     for start in 0usize..new.body.len() {
         // Freshness is established in a straight-line prefix, not merely
         // by a lexical first use inside a potentially repeating loop.
-        if matches!(new.body[start].op, Op::If { .. } | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. } | Op::Trap { .. }) { break; }
+        if matches!(new.body[start].op, Op::If { .. } | Op::Par | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. } | Op::Trap { .. }) { break; }
         if let Some(left) = statement(program, new, start, &prior) {
             let mut next = prior.clone();
             for local in &left.footprint { next.insert(*local); }
@@ -391,7 +392,7 @@ fn statement_helper(program: &Program, old: &Function, new: &Function, helper: &
     for instruction in &helper.body[..end] {
         // Straight line only. All parameter uses must be explicitly
         // nonmoving reads or reborrows; they may not escape as bare operands.
-        if matches!(instruction.op, Op::If { .. } | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
+        if matches!(instruction.op, Op::If { .. } | Op::Par | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
             | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. }) { return false; }
         let mut operands = Vec::new(); local_operands(&instruction.op, &mut operands);
         if operands.contains(&returned) { return false; }

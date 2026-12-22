@@ -19,10 +19,23 @@ exits silently with status 126.
 
 ## Linux ownership
 
-This assumes one executing stack per process, 4096-byte pages, x86-64 Linux
-syscalls and a profiling signal handler on its own stack. A forked child
-has an independent address space. The handler never grows or trims this
-stack. Neither cold operation uses a hardware call or a stack spill.
+This assumes one executing stack per thread, 4096-byte pages, x86-64 Linux
+syscalls and a profiling signal handler on its own stack. A forked process
+has an independent address space. The handler never grows or trims the
+interrupted stack. Neither cold operation uses a hardware call or a stack spill.
+
+A [paired call](ir.md#native-paired-calls) reserves an anonymous interval
+for the sibling, initially 8 MiB, halving on refusal. The lowest page stays
+inaccessible. The highest page holds the zeroed context at T. At least one
+usable stack page must remain. Each thread has private R12 (context), R13
+(floor) and growth scratch. A guarded arm saves BP and borrows its suspended
+caller's BP to address pinned inputs and outputs. SP, outgoing arguments
+and return words stay on the executing stack. The guard charges 16 bytes
+before saving BP, plus the ordinary padded charge for stacked arguments.
+On an arm trap the runtime restores BP and SP from the innermost live join
+record in that thread, abandoning the trapped frames. After all nested joins
+finish, the sibling publishes its final floor before exiting. Only a failed
+launch or confirmed thread exit permits unmapping through T plus one page.
 
 For an aligned floor F, top T and page size P, the runtime owns
 `[F-P,F)` as PROT_NONE and `[F,T)` as read-write. Startup takes two pages

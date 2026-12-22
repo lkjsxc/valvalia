@@ -1,0 +1,67 @@
+#!/bin/sh
+# Both routes see the same checked call sites, input and grant variants.
+set -eu
+cd "$(dirname "$0")/.."
+compiler=$(realpath "${1:-target/valvalia}")
+mkdir -p target
+work=$(mktemp -d "$PWD/target/par.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' HUP TERM
+
+for source in tests/conformance/par/*.vvair; do
+    # The serial controls isolate the extra obligation introduced by par.
+    sed '/^@3 par$/d' "$source" > "$work/serial.vvair"
+    "$compiler" check "$work/serial.vvair"
+done
+# The raw interpreter has its own validity checks. These controls have no
+# entry parameters so a grant failure cannot mask the intended refusal.
+for case in arena authority dependent incomplete owner; do
+    if "$compiler" run "tests/conformance/par/$case.vvair" --engine interpreter --unchecked-ir > "$work/out" 2> "$work/err"; then
+        echo "interpreter accepted forged $case" >&2
+        exit 1
+    fi
+    grep -Eq 'M_INVALID_IR|M_CONFLICTING_ACCESS' "$work/err" || { cat "$work/err" >&2; exit 1; }
+done
+"$compiler" ir tests/conformance/par/for_each.vva --library-dir library -o "$work/items.vvair"
+test "$(grep -Ec '^@[^ ]+ par$' "$work/items.vvair")" -ge 2
+for case in traps log; do
+    "$compiler" ir "tests/par/$case.vva" --library-dir library -o "$work/$case.vvair"
+    grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
+done
+# Force recursive partitioning and combine repeated keys across the cut.
+awk 'BEGIN {
+    for (i=0; i<64; i++) {
+        printf "OK api 3 %0512d\nOK db 5 %0512d\n", i, i
+    }
+}' > "$work/input"
+test "$(wc -c < "$work/input")" -gt 65536
+printf 'api 192\ndb 320\n' > "$work/expected"
+
+for engine in interpreter native; do
+    for width in default 1 2 8; do
+        set --
+        if [ "$width" != default ]; then set -- --grant "threads=$width"; fi
+        "$compiler" run "$work/items.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 55
+        "$compiler" run "$work/log.vvair" --engine "$engine" --grant input --grant out "$@" \
+            < "$work/input" > "$work/out"
+        cmp "$work/expected" "$work/out"
+        if "$compiler" run "$work/traps.vvair" --engine "$engine" "$@" > "$work/out" 2> "$work/err"; then
+            echo "missing trap on $engine width $width" >&2
+            exit 1
+        fi
+        test ! -s "$work/out"
+        grep -q 'traps.vva:4: R0003' "$work/err" || { cat "$work/err" >&2; exit 1; }
+        if [ ! -e "$work/first" ]; then cp "$work/err" "$work/first"; fi
+        cmp "$work/first" "$work/err"
+    done
+    for bad in threads threads= threads=0 threads=-1 threads=+2 threads=18446744073709551616; do
+        if "$compiler" run "$work/traps.vvair" --engine "$engine" --grant "$bad" > "$work/out" 2> "$work/err"; then
+            echo "accepted $bad" >&2
+            exit 1
+        fi
+        grep -q 'E_ENTRY' "$work/err" || { cat "$work/err" >&2; exit 1; }
+    done
+done
+echo 'ok paired calls, serial controls, owned log totals, competing traps and thread grants'

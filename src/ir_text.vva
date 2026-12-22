@@ -548,6 +548,7 @@ fn instruction(words: &[String], line: usize) -> Result<Instruction> {
         name => {
             exact(words, 2, line)?;
             match name {
+                "par" => Op::Par,
                 "else" => Op::Else,
                 "end" => Op::End,
                 "loop" => Op::Loop,
@@ -791,7 +792,7 @@ pub fn read(text: &str) -> Result<Program> {
                         TypeKind::Stdout
                     }
                     "stdin" | "stderr" | "directory" | "read_directory" | "read_file" | "image" | "channel" | "worker" | "read_region" | "foreign_command" | "foreign_session" | "null_device" | "file" | "process" | "clock" | "child"
-                    | "listener" | "connector" | "tcp_port" | "temporary_files" | "readiness" | "entropy" | "stop"
+                    | "listener" | "connector" | "tcp_port" | "temporary_files" | "readiness" | "entropy" | "threads" | "stop"
                     | "arguments" | "environment" | "exit_status" => {
                         exact(&words, 3, line)?;
                         match words[2].as_str() {
@@ -819,6 +820,7 @@ pub fn read(text: &str) -> Result<Program> {
                             "temporary_files" => TypeKind::TemporaryFiles,
                             "readiness" => TypeKind::Readiness,
                             "entropy" => TypeKind::Entropy,
+                            "threads" => TypeKind::Threads,
                             "stop" => TypeKind::Stop,
                             _ => TypeKind::File,
                         }
@@ -1162,6 +1164,7 @@ fn write_instruction(text: &mut String, instruction: &Instruction) {
             write_indices(text, args);
         }
         Op::If { condition } => text.push_str(&format!("if {condition}")),
+        Op::Par => text.push_str("par"),
         Op::Else => text.push_str("else"),
         Op::End => text.push_str("end"),
         Op::Loop => text.push_str("loop"),
@@ -1298,6 +1301,7 @@ pub fn write(program: &Program) -> String {
             TypeKind::TemporaryFiles => text.push_str("temporary_files"),
             TypeKind::Readiness => text.push_str("readiness"),
             TypeKind::Entropy => text.push_str("entropy"),
+            TypeKind::Threads => text.push_str("threads"),
             TypeKind::Stop => text.push_str("stop"),
             TypeKind::Int { bits, signed } => text.push_str(&format!(
                 "int {bits} {}",

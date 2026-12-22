@@ -45,6 +45,31 @@ impl<H: Host> Interpreter<'_, H> {
         self.target_authority(index, authority)?;
         Ok(index)
     }
+    fn par_type(&self, first: usize, input: bool) -> Result<(), RunError> {
+        let mut pending = vec![first];
+        if input {
+            if let TypeKind::Ref { inner, .. } = self.kind(first)? {
+                match self.kind(*inner)? {
+                    TypeKind::Str => return Ok(()),
+                    TypeKind::Slice { inner, .. } => pending[0] = *inner,
+                    _ => pending[0] = *inner,
+                }
+            }
+        }
+        let mut seen = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            match self.kind(ty)? {
+                TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. }
+                | TypeKind::F32 | TypeKind::F64 => {}
+                TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
+                TypeKind::Enum { variants, .. } => { for variant in variants { for field in &variant.fields { pending.push(field.ty); } } }
+                TypeKind::Box { inner } | TypeKind::Vec { inner } | TypeKind::Array { inner, .. } => pending.push(*inner),
+                _ => return Err(self.invalid("par value is not independently transferable")),
+            }
+        }
+        Ok(())
+    }
     fn authority_set(&self, operations: &[String]) -> Result<(), RunError> {
         for index in 0usize..operations.len() {
             if !ir::authority_operation(&operations[index]) {
@@ -169,11 +194,19 @@ impl<H: Host> Interpreter<'_, H> {
         }
         let mut operations: Vec<BTreeSet<String>> = Vec::new();
         let mut callers: Vec<Vec<usize>> = vec![Vec::new(); self.program.functions.len()];
+        // Scheduling restrictions propagate through cleanup and calls,
+        // even through an explicit empty host authority contract.
+        let mut blocked = vec![false; self.program.functions.len()];
         let mut pending = BTreeSet::new();
         for (index, function) in self.program.functions.iter().enumerate() {
+            blocked[index] = function.body.is_empty();
             let mut direct = BTreeSet::new();
             let mut calls = BTreeSet::new();
             for instruction in &function.body {
+                if matches!(instruction.op, Op::Invoke { .. } | Op::DynCall { .. } | Op::DynBind { .. }
+                    | Op::Intrinsic { name: ir::IntrinsicOp::ArenaIncarnation, .. }) {
+                    blocked[index] = true;
+                }
                 match &instruction.op {
                     Op::Call { function, .. } => { calls.insert(*function); }
                     Op::Intrinsic { name, .. } => {
@@ -221,7 +254,8 @@ impl<H: Host> Interpreter<'_, H> {
                 values
             } else { operations[target].clone() };
             for caller in &callers[target] {
-                let mut changed = false;
+                let mut changed = blocked[target] && !blocked[*caller];
+                if changed { blocked[*caller] = true; }
                 for operation in &inherited { changed |= operations[*caller].insert(operation.clone()); }
                 if changed { pending.insert(*caller); }
             }
@@ -244,11 +278,25 @@ impl<H: Host> Interpreter<'_, H> {
             rows.push(row);
         }
         self.authority_operations = rows;
+        let allowed: Vec<String> = Vec::new();
         // Construction is an obligation even in an unused function. It is not
         // an execution edge and cannot broaden a caller's authority summary.
         for function in &self.program.functions {
-            for instruction in &function.body {
+            for (at, instruction) in function.body.iter().enumerate() {
                 match instruction.op {
+                    Op::Par => {
+                        for index in at + 1usize..at + 3usize {
+                            let arm = function.body.get(index).ok_or_else(|| self.invalid("incomplete par"))?;
+                            let Op::Call { function: target, .. } = arm.op else {
+                                return Err(self.invalid("par needs two calls"));
+                            };
+                            self.target_authority(target, &allowed)?;
+                            if blocked[target] { return Err(self.invalid("par needs closed, arena-free arms")); }
+                            let callee = &self.program.functions[target];
+                            self.par_type(callee.result, false)?;
+                            for arg in callee.locals.iter().take(callee.params) { self.par_type(arg.ty, true)?; }
+                        }
+                    }
                     Op::Bind { dst, function: target, .. } => {
                         let local = function.locals.get(dst)
                             .ok_or_else(|| self.invalid("unknown callable binding local"))?;

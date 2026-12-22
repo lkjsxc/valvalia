@@ -59,7 +59,7 @@ fn eligible_slots(function: &Function) -> Slots {
             | Op::Variant { dst, .. } | Op::Discriminant { dst, .. } | Op::TagTest { dst, .. }
             | Op::Intrinsic { dst, .. } =>
                 writer(function, &mut eligible, &mut written, *dst, false),
-            Op::Drop { .. } | Op::DropIf { .. } | Op::If { .. } | Op::Else | Op::End
+            Op::Drop { .. } | Op::DropIf { .. } | Op::If { .. } | Op::Par | Op::Else | Op::End
             | Op::Loop | Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. }
             | Op::Return { .. } | Op::Trap { .. } => {}
         }

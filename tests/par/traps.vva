@@ -1,0 +1,12 @@
+fn left() -> usize {
+    let mut v = vec![1usize, 2];
+    v.push(3);
+    v[5]
+}
+fn right() -> usize {
+    panic!("right trap")
+}
+fn main(threads: Threads) -> usize {
+    let (a, b) = par { left(), right() };
+    a + b
+}

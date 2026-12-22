@@ -219,6 +219,7 @@ fn check_instruction_type_indices(op: &ir::Op) {
         ir::Op::TagTest { dst: _, place: _, variant: _ } => {}
         ir::Op::Intrinsic { dst: _, name: _, args: _ } => {}
         ir::Op::If { condition: _ } => {}
+        ir::Op::Par => {}
         ir::Op::Else => {}
         ir::Op::End => {}
         ir::Op::Loop => {}

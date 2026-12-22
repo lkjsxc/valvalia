@@ -55,7 +55,7 @@ pub(crate) fn cleanup(
 }
 
 /// Collect local operations and edges once, for derivation and refusal paths.
-fn local(program: &Program, owned: &[bool], index: usize) -> (BTreeSet<String>, BTreeSet<usize>) {
+pub(crate) fn local(program: &Program, owned: &[bool], index: usize) -> (BTreeSet<String>, BTreeSet<usize>) {
     let function = &program.functions[index];
     let mut operations = BTreeSet::new();
     let mut calls = BTreeSet::new();

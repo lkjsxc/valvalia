@@ -94,6 +94,7 @@ fn ty(out: &mut Vec<u8>, value: &ir::Type) {
         ir::TypeKind::TemporaryFiles => out.push(40),
         ir::TypeKind::Readiness => out.push(24),
         ir::TypeKind::Entropy => out.push(25),
+        ir::TypeKind::Threads => out.push(51),
         ir::TypeKind::Stop => out.push(26),
         ir::TypeKind::Arguments => out.push(27),
         ir::TypeKind::Environment => out.push(28),
@@ -164,6 +165,7 @@ fn op(out: &mut Vec<u8>, value: &ir::Op) {
         ir::Op::TagTest { dst, place: source, variant } => { out.push(18); word(out, *dst); place(out, source); word(out, *variant); }
         ir::Op::Intrinsic { dst, name, args } => { out.push(19); word(out, *dst); text(out, name.as_str()); indices(out, args); }
         ir::Op::If { condition } => { out.push(20); word(out, *condition); }
+        ir::Op::Par => out.push(36),
         ir::Op::Else => out.push(21),
         ir::Op::End => out.push(22),
         ir::Op::Loop => out.push(23),
@@ -394,6 +396,7 @@ impl<'a> Reader<'a> {
             40 => ir::TypeKind::TemporaryFiles,
             24 => ir::TypeKind::Readiness,
             25 => ir::TypeKind::Entropy,
+            51 => ir::TypeKind::Threads,
             26 => ir::TypeKind::Stop,
             27 => ir::TypeKind::Arguments,
             28 => ir::TypeKind::Environment,
@@ -474,6 +477,7 @@ impl<'a> Reader<'a> {
                 dst: self.word()?, name: ir::IntrinsicOp::parse(self.text_view()?)?, args: self.indices()?,
             },
             20 => ir::Op::If { condition: self.word()? },
+            36 => ir::Op::Par,
             21 => ir::Op::Else,
             22 => ir::Op::End,
             23 => ir::Op::Loop,
