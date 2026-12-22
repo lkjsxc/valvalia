@@ -1040,6 +1040,29 @@ impl Assembler {
         self.rex_for(true, xmm, reg, false);
         self.raw_bytes(&[0x0f, 0x7e, 0xc0 | ((xmm & 7) << 3) | (reg & 7)]);
     }
+    // SSE2. MOVD and MOVQ clear the remaining bytes. Duplicate each byte
+    // into a word, then shift logically or arithmetically for zero/sign extension.
+    pub fn byte_dot_block(&mut self, eight: bool, signed: bool) {
+        if eight {
+            self.raw_bytes(&[0xf3, 0x41, 0x0f, 0x7e, 0x08]); // movq xmm1, [r8]
+            self.raw_bytes(&[0xf3, 0x41, 0x0f, 0x7e, 0x11]); // movq xmm2, [r9]
+        } else {
+            self.raw_bytes(&[0x66, 0x41, 0x0f, 0x6e, 0x08]); // movd xmm1, [r8]
+            self.raw_bytes(&[0x66, 0x41, 0x0f, 0x6e, 0x11]); // movd xmm2, [r9]
+        }
+        self.raw_bytes(&[0x66, 0x0f, 0x60, 0xc9]); // punpcklbw xmm1, xmm1
+        self.raw_bytes(&[0x66, 0x0f, 0x60, 0xd2]); // punpcklbw xmm2, xmm2
+        self.raw_bytes(&[0x66, 0x0f, 0x71, if signed { 0xe1 } else { 0xd1 }, 8]);
+        self.raw_bytes(&[0x66, 0x0f, 0x71, 0xe2, 8]); // psraw xmm2, 8
+        self.raw_bytes(&[0x66, 0x0f, 0xf5, 0xca]); // pmaddwd xmm1, xmm2
+        self.raw_bytes(&[0x66, 0x0f, 0xfe, 0xc1]); // paddd xmm0, xmm1
+    }
+    pub fn sum_i32x4(&mut self) {
+        for shuffle in [0x4eu8, 0xb1] {
+            self.raw_bytes(&[0x66, 0x0f, 0x70, 0xc8, shuffle]); // pshufd xmm1, xmm0, imm
+            self.raw_bytes(&[0x66, 0x0f, 0xfe, 0xc1]); // paddd xmm0, xmm1
+        }
+    }
     // Fixed operands keep the VEX memory forms confined to [r8..r10].
     // The selector owns the feature guard, loop bounds and register roles.
     pub fn cpuid(&mut self) { self.raw_bytes(&[0x0f, 0xa2]); }

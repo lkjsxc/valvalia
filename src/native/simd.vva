@@ -33,6 +33,63 @@ pub(super) fn probe(a: &mut Assembler) {
 }
 
 impl Body<'_> {
+    fn simd_prefix(&mut self, args: &[usize], slices: usize) {
+        self.read_word(args[0], 1, SI);
+        for i in 0..slices {
+            self.read_word(args[i], 0, R8 + i as u8);
+            if i > 0 {
+                self.read_word(args[i], 1, A);
+                self.a.compare(SI, A);
+                self.a.cmov(SI, A, 7);
+            }
+        }
+    }
+
+    // Each partial sum covers a subset of at most 65536 products of
+    // magnitude <= 255 * 128. Even the final horizontal sum fits i32.
+    pub(super) fn byte_dot(&mut self, dst: usize, signed: bool, args: &[usize]) {
+        self.simd_prefix(args, 2);
+        self.a.immediate(A, 65536);
+        self.check_compare(SI, A, 7, 3);
+        self.a.immediate(A, 0);
+        self.a.mov_to_xmm(0, A);
+        for count in [8i64, 4] {
+            let skip = self.a.label();
+            let again = self.a.label();
+            self.a.immediate(A, count as u64);
+            self.a.compare(SI, A);
+            self.a.condition(2, skip);
+            self.a.bind(again);
+            self.a.byte_dot_block(count == 8, signed);
+            self.a.lea(R8, R8, count);
+            self.a.lea(R9, R9, count);
+            self.a.lea(SI, SI, -count);
+            if count == 8 {
+                self.a.compare(SI, A);
+                self.a.condition(3, again);
+            }
+            self.a.bind(skip);
+        }
+        self.a.sum_i32x4();
+        self.a.mov_from_xmm(A, 0);
+        let done = self.a.label();
+        let tail = self.a.label();
+        self.a.test(SI, true);
+        self.a.condition(4, done);
+        self.a.bind(tail);
+        self.a.load_width(C, R8, 0, 1, signed);
+        self.a.load_width(D, R9, 0, 1, true);
+        self.a.imul32(C, D);
+        self.a.rr(0x01, A, C, false);
+        self.a.lea(R8, R8, 1);
+        self.a.lea(R9, R9, 1);
+        self.a.lea(SI, SI, -1);
+        self.a.test(SI, true);
+        self.a.condition(5, tail);
+        self.a.bind(done);
+        self.write(dst, A);
+    }
+
     fn simd_advance(&mut self, name: IntrinsicOp, count: i64) {
         self.a.lea(R8, R8, count * if name == IntrinsicOp::F32DotF16 { 2 } else { 4 });
         if name != IntrinsicOp::F32Scale {
@@ -279,15 +336,7 @@ impl Body<'_> {
             self.read(args[slices], A);
             self.a.mov_to_xmm(3, A);
         }
-        self.read_word(args[0], 1, SI);
-        for i in 0..slices {
-            self.read_word(args[i], 0, R8 + i as u8);
-            if i > 0 {
-                self.read_word(args[i], 1, A);
-                self.a.compare(SI, A);
-                self.a.cmov(SI, A, 7);
-            }
-        }
+        self.simd_prefix(args, slices);
         if dot {
             self.a.immediate(A, 0);
             self.a.mov_to_xmm(0, A);

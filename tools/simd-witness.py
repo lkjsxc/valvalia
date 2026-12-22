@@ -1,10 +1,11 @@
-"""Optional Linux x86-64 witness for the eight dense primitives.
+"""Optional Linux x86-64 witness for dense slice primitives.
 
 Run from the repository root. Only temporary copies are instrumented.
 Each feature failure must take the scalar path and pass the arithmetic tests.
 """
 import argparse
 import ctypes
+import hashlib
 import math
 from pathlib import Path
 import re
@@ -112,6 +113,58 @@ def oracle():
     return result
 
 
+def byte_oracle():
+    """Independent scalar products and instrumented block counts, in fixture order."""
+    def signed(x):
+        return (x & 127) - (x & 128)
+
+    raw = bytearray()
+    counts = {4: bytearray(), 8: bytearray()}
+    hits = {4: 0, 8: 0}
+
+    def append(a, s, b):
+        for left in (a, s):
+            n = min(len(left), len(b))
+            total = sum(x * y for x, y in zip(left, b))
+            raw.extend(struct.pack("<i", total))
+            tail = sum(left[i] * b[i] for i in range(n - n % 4, n))
+            # A marked block contributes four -1 lanes, even for MOVD.
+            for width, blocks in ((8, n // 8), (4, n % 8 // 4)):
+                hits[width] += blocks
+                counts[width].extend(struct.pack("<i", tail - 4 * blocks))
+
+    for x in range(256):
+        for y in range(256):
+            append([x, 255, 255, 128], [signed(x), -1, -1, -128], [signed(y), 127, 127, -128])
+    append([255] * 65537, [-128] * 65537, [127] * 65536)
+    append([255] * 65536, [-128] * 65536, [-128] * 65537)
+    a, s, b = [], [], []
+    state = 12345
+    for _ in range(65537):
+        state = (1664525 * state + 1013904223) % (1 << 32)
+        a.append(state >> 24)
+        s.append(signed(state >> 16))
+        b.append(signed(state >> 8))
+    for n in [*range(32), 1023, 1024, 4097, 8194, 16387, 32772, 65533, 65534, 65535, 65536]:
+        append(a[1:n+1], s[1:n+1], b[1:n+1])
+    return raw, counts, hits
+
+
+def byte_dots(compiler, work):
+    expected, counts, hits = byte_oracle()
+    binary = work / "dots"
+    src = "tests/fixtures/f32/byte-dots.vva"
+    args = [src, "--no-store", "--grant", "output"]
+    subprocess.run([compiler, "build", *args, "-o", binary], check=True)
+    if subprocess.check_output([binary]) != expected:
+        raise SystemExit("native byte dot mismatch")
+    if subprocess.check_output([compiler, "run", *args, "--engine", "interpreter"]) != expected:
+        raise SystemExit("interpreter byte dot mismatch")
+    print(f"ok {len(expected) // 4} byte dots {hashlib.sha256(expected).hexdigest()}")
+    for width, data in counts.items():
+        print(f"{hits[width]} expected {width}-byte blocks {hashlib.sha256(data).hexdigest()}")
+
+
 def arithmetic(compiler, work):
     expected = oracle()
     src = "tests/fixtures/f32/simd-oracle.vva"
@@ -144,3 +197,4 @@ if __name__ == "__main__":
                         "--no-store", "-o", program], check=True)
         dispatch(program.read_bytes(), options.expect_vector, directory)
         arithmetic(options.compiler, directory)
+        byte_dots(options.compiler, directory)

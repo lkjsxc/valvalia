@@ -2,7 +2,11 @@
 
 ## Compiler
 
-- [Dense slice operations](language.md#dense-slice-operations) select a
+- [Exact byte dots](ir.md#dense-slice-intrinsics) sum up to 65,536
+  unsigned-by-signed or signed-by-signed products into i32. The
+  [scalar witness](../tools/simd-witness.py) matched all 131,160 results
+  on the interpreter and x86-64 SSE2. [Packing and tails](../tests/conformance/f32/byte_dots.vva)
+- [Floating-point slice operations](language.md#dense-slice-operations) select a
   native path at Linux startup. The [gate](../tools/f32-test.sh) forces all
   eight scalar fallbacks. The [witness](../tools/simd-witness.py)
   matched all 65,536 binary16 dot inputs and 8,704 each of fused operations

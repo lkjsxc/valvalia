@@ -1,0 +1,38 @@
+// Repeated, cache-resident groups with alternating order and matching checksums.
+fn scalar(a: &[u8], b: &[i8]) -> i32 {
+    let mut sum = 0i32;
+    for i in 0usize..a.len().min(b.len()) {
+        sum += (a[i] as i32) * (b[i] as i32);
+    }
+    sum
+}
+
+fn measure(clock: &mut Clock, a: &[u8], b: &[i8], vector: bool) -> (usize, i64) {
+    let start = clock.nanoseconds().unwrap();
+    let mut sum = 0i64;
+    for _ in 0usize..(4194304 / a.len()) {
+        let dot = if vector { std::simd::i32_dot_u8_i8(a, b) } else { scalar(a, b) };
+        sum += dot as i64;
+    }
+    (clock.nanoseconds().unwrap() - start, sum)
+}
+
+fn main(mut clock: Clock, mut out: Stdout) {
+    let mut a = vec![0u8; 4097];
+    let mut b = vec![0i8; 4097];
+    for i in 0usize..a.len() {
+        a[i] = (i * 17 + 7) as u8;
+        b[i] = (i * 29 + 3) as i8;
+    }
+    for n in [4usize, 8, 13, 32, 64, 256, 4096] {
+        for trial in 0usize..7 {
+            let first = trial % 2 == 0;
+            let (t, x) = measure(&mut clock, &a[1..1+n], &b[1..1+n], first);
+            let (u, y) = measure(&mut clock, &a[1..1+n], &b[1..1+n], !first);
+            assert!(x == y);
+            let scalar_ns = if first { u } else { t };
+            let simd_ns = if first { t } else { u };
+            out.write(format!("n={n} scalar_ns={scalar_ns} simd_ns={simd_ns} sum={x}\n").as_bytes());
+        }
+    }
+}

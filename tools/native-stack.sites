@@ -313,7 +313,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared 27ea80b682bb622723be3cb2476e705b59517f36dc716390e37dcbebd4e9740f
+owner src/native/intrinsics.vva shared d76dc95384c0c1f61fb2078296b732ad1685fee3495472911b12f9cd4360f3ff
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -612,7 +612,7 @@ owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02
 owner src/native/registers.vva shared 70c8fba2dd8bd57db3424842746619b006049efed3cc18765596c11b13ebbec1
 owner src/native/scalar.vva shared eba980b499bd286fa3fff70fc66a1af327f93b6358d52cdf8ba0bd8a6630fd05
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
-owner src/native/simd.vva shared b6d7269c1ba2a6c16d8660c6fd742898b0d21ce961a55e51e8dd920b2783af41
+owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
 owner src/native/spec_contracts.vva shared efcdac7400189a382fc27c4c56291145336553aa0823c342443a636100148c8c
 owner src/native/storage.vva linux c95e12daf8773a9fd3c23888c160412726b5bc26c6e0b0794225c0f053d40292
 src/native/storage.vva emit
@@ -910,7 +910,7 @@ src/native/workers.vva emit
   byte_io(a,p,ready,true)
   file_io(a,p,ready,false)
   file_io(a,p,ready,true)
-owner src/x86.vva encoder 3cff9875666b144489c1fa77790fa6e4af7941030208cd9cf5671c0ef6330108
+owner src/x86.vva encoder e406de518fb28c6911f13ab1dbd60fe6bafee2e460969247a3ff7a4bc2757b78
 src/x86.vva raw_bytes
   .bytes.extend_from_slice(bytes)
 src/x86.vva append_fragment
@@ -1107,6 +1107,20 @@ src/x86.vva mov_from_xmm
   .output(reg)
   .bytes.push(0x66)
   .raw_bytes(&[0x0f,0x7e,0xc0|((xmm&7)<<3)|(reg&7)])
+src/x86.vva byte_dot_block
+  .raw_bytes(&[0xf3,0x41,0x0f,0x7e,0x08])
+  .raw_bytes(&[0xf3,0x41,0x0f,0x7e,0x11])
+  .raw_bytes(&[0x66,0x41,0x0f,0x6e,0x08])
+  .raw_bytes(&[0x66,0x41,0x0f,0x6e,0x11])
+  .raw_bytes(&[0x66,0x0f,0x60,0xc9])
+  .raw_bytes(&[0x66,0x0f,0x60,0xd2])
+  .raw_bytes(&[0x66,0x0f,0x71,ifsigned{0xe1}else{0xd1},8])
+  .raw_bytes(&[0x66,0x0f,0x71,0xe2,8])
+  .raw_bytes(&[0x66,0x0f,0xf5,0xca])
+  .raw_bytes(&[0x66,0x0f,0xfe,0xc1])
+src/x86.vva sum_i32x4
+  .raw_bytes(&[0x66,0x0f,0x70,0xc8,shuffle])
+  .raw_bytes(&[0x66,0x0f,0xfe,0xc1])
 src/x86.vva cpuid
   .raw_bytes(&[0x0f,0xa2])
 src/x86.vva xgetbv
