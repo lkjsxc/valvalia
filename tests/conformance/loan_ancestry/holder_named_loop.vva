@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// The slot's last use is in the loop, which runs again.
+pub fn probe() -> usize {
+    let mut text = String::from("ab");
+    let slot = (&text[..], 1usize);
+    let mut n = 0usize;
+    for i in 0..2usize { n += slot.0.len(); text.push('x'); }
+    n
+}

@@ -1,0 +1,11 @@
+// expect: value 5
+// The first arm ends the pair. The second still reads it.
+enum E { Num(i64), Big(Vec<usize>) }
+fn pick(l: E, r: E) -> usize {
+    match (&l, &r) {
+        (E::Num(0), _) => { let moved = r; match moved { E::Big(v) => v.len(), E::Num(_) => 0 } }
+        (E::Num(n), E::Big(v)) => *n as usize + v.len(),
+        _ => 0,
+    }
+}
+pub fn probe() -> usize { pick(E::Num(0), E::Big(vec![1, 2])) + pick(E::Num(1), E::Big(vec![1, 2])) }

@@ -1,0 +1,33 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# The slot is absent on entry only. The write conflicts with it on the second iteration.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "view" ref shared 3
+type "slot" enum copy
+variant "None"
+variant "Some" "value" 7
+endtype
+fn "probe" 0 3
+local "a" 3 mut
+local "slot" 8 mut
+local "value" 3 let
+local "view" 7 let
+local "next" 8 let
+local "stop" 1 let
+@1 int 0 20
+@2 variant 1 0
+@3 loop
+@4 int 2 42
+@5 assign 2 0
+@6 borrow 3 shared 0
+@7 variant 4 1 3
+@8 drop 1
+@8 assign 4 1
+@9 end
+endfn

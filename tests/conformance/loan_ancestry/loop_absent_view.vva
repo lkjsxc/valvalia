@@ -1,0 +1,7 @@
+// expect: value 7
+enum Turn<'a> { Row(&'a str, &'a str), Done }
+fn next<'a>(rest: &'a str) -> Turn<'a> { match rest.split_once(' ') { Some((w, r)) => Turn::Row(w, r), None => Turn::Done } }
+fn go(a: &str, b: &str) -> usize { let mut l = next(a); let mut r = next(b); let mut n = 0;
+    loop { match l { Turn::Done => match r { Turn::Done => return n, Turn::Row(w, k) => { n += w.len(); l = Turn::Done; r = next(k); } },
+      Turn::Row(w, k) => { n += w.len(); l = next(k); } } } }
+pub fn probe() -> usize { go("a bb c ", "ddd ") }

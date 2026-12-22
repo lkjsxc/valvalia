@@ -54,7 +54,7 @@ impl Builder<'_, '_> {
         dependencies
     }
 
-    fn carries_references(&self, ty: usize) -> bool {
+    pub(super) fn carries_references(&self, ty: usize) -> bool {
         match self.compiler.types[ty].kind {
             ir::TypeKind::Ref { .. } | ir::TypeKind::Slice { .. } => true,
             ir::TypeKind::Struct { .. }
@@ -288,40 +288,30 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// Ends scrutinee temporaries that only hold loans, such as a slice argument
-    /// or an iterator, before the match arms. Rust keeps them through the arms, but
-    /// their trivial destruction uses no loan. Return a second candidate set for
-    /// fieldless arms where the result itself can end before its carriers.
-    pub(super) fn end_scrutinee_holders(&mut self, start: usize, scrutinee: usize, line: usize) -> BTreeSet<usize> {
-        let mut candidates = BTreeSet::new();
+    /// Hidden temporaries whose destruction only ends loans: a match scrutinee,
+    /// its slice argument or iterator, or an operand that a `let` extended.
+    pub(super) fn hidden_holders(&mut self, start: usize) -> BTreeSet<usize> {
+        let mut holders = BTreeSet::new();
         for local in super::live_indices(&self.live, start) {
             let temporary = {
                 let name = &self.function.locals[local].name;
                 name.starts_with('$') && self.binding(name) != Some(local)
             };
-            if !temporary || !self.definite_live.at(local)
-                || self.capture_locals.contains(&local)
-            {
-                continue;
-            }
-            let ty = self.ty(local);
-            if self.carries_references(ty) && self.compiler.const_drop_trivial(ty) {
-                candidates.insert(local);
-            }
+            if temporary && self.ends_silently(local) { holders.insert(local); }
         }
-        // The tag test still needs the result. Only retry with it when it
-        // passed the same temporary, liveness and destruction checks.
-        let can_end_result = candidates.remove(&scrutinee);
-        let mut pending = self.drop_unused_references(candidates, line);
-        if can_end_result && !pending.is_empty() {
-            pending.insert(scrutinee);
-            return pending;
-        }
-        BTreeSet::new()
+        holders
+    }
+
+    /// Destruction runs no code and frees nothing, so it can move to the last use.
+    pub(super) fn ends_silently(&mut self, local: usize) -> bool {
+        let ty = self.ty(local);
+        !self.capture_locals.contains(&local) && self.carries_references(ty) && self.compiler.const_drop_trivial(ty)
     }
 
     /// Return only the proposed locals protected by an outside dependent.
-    pub(super) fn drop_unused_references(&mut self, mut candidates: BTreeSet<usize>, line: usize) -> BTreeSet<usize> {
+    pub(super) fn drop_unused_references(&mut self, proposed: BTreeSet<usize>, line: usize) -> BTreeSet<usize> {
+        let mut candidates = BTreeSet::new();
+        for local in proposed { if self.live.at(local) { candidates.insert(local); } }
         if candidates.is_empty() {
             return candidates;
         }
@@ -391,12 +381,7 @@ impl Builder<'_, '_> {
                 .unwrap_or(BTreeSet::new());
             let fields = self.compiler.closure_reference_fields(self.ty(local));
             if fields.is_empty() {
-                self.emit(
-                    ir::Op::Drop {
-                        place: ir::Place::local(local),
-                    },
-                    line,
-                );
+                self.cleanup_place(ir::Place::local(local), line);
             } else {
                 // Release only capture descriptors after the final call. Owned
                 // fields retain their lexical destructor point and drop order.

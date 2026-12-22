@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// The second call retains the bytes exclusively for 'a while the first view lives.
+fn hold<'a>(bytes: &'a mut [u8]) -> &'a [u8] { bytes }
+fn twice<'a>(bytes: &'a mut [u8]) -> usize {
+    let mut seen: &[u8] = b"";
+    let mut i = 0usize;
+    while i < 2 {
+        let next = hold(bytes);
+        i += seen.len() + 1;
+        seen = next;
+    }
+    seen.len()
+}
+pub fn probe() -> usize { let mut b = [1u8, 2]; twice(&mut b) }

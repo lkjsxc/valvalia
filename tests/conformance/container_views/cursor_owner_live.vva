@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// The advanced view still borrows the text.
+struct Words<'a> { rest: &'a str }
+impl<'a> Words<'a> { fn skip(&mut self) { self.rest = &self.rest[1..]; } }
+pub fn probe() -> usize {
+    let mut text = String::from("abc");
+    let mut words = Words { rest: &text };
+    words.skip();
+    text.push_str("a longer text that moves the buffer");
+    words.rest.len()
+}

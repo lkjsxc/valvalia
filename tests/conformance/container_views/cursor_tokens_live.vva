@@ -1,0 +1,17 @@
+// expect: reject E_BORROW
+// The caller still names every element's text after the parser moved.
+struct Token<'a> { text: &'a str }
+struct Parser<'a> { tokens: &'a [Token<'a>] }
+impl<'a> Parser<'a> {
+    fn bump(&mut self) { self.tokens = &self.tokens[1..]; }
+}
+pub fn probe() -> usize {
+    let a = String::from("a");
+    let mut b = String::from("bb");
+    let tokens = [Token { text: &a }, Token { text: &b }];
+    let mut p = Parser { tokens: &tokens[..] };
+    p.bump();
+    let word = p.tokens[0].text;
+    b.push_str("a longer text that moves the buffer");
+    word.len()
+}

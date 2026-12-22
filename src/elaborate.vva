@@ -2181,10 +2181,7 @@ impl Builder<'_, '_> {
         let reference = live
             && !self.function.locals[local].name.starts_with('$')
             && !self.capture_locals.contains(&local)
-            && (matches!(
-                self.compiler.types[self.ty(local)].kind,
-                ir::TypeKind::Ref { .. }
-            ) || !self
+            && (self.carries_references(self.ty(local)) || !self
                 .compiler
                 .closure_reference_fields(self.ty(local))
                 .is_empty());
@@ -2804,6 +2801,10 @@ impl Builder<'_, '_> {
             if !self.references.at(local) {
                 continue;
             }
+            if self.compiler.closure_reference_fields(self.ty(local)).is_empty() && !self.ends_silently(local) {
+                self.references.set(local, false);
+                continue;
+            }
             let name = &self.function.locals[local].name;
             let positions = match &self.compiler.expanded_order {
                 Some(order) => order.uses.get(name),
@@ -3050,7 +3051,14 @@ impl Builder<'_, '_> {
                         let before = self.live.len();
                         let extends = self.extends_temporary(value, pattern);
                         self.pattern_initializer(pattern, value, expected, ty, span.line)?;
-                        if !extends {
+                        if extends {
+                            // An extended temporary has no name to look up. It
+                            // ends once no live value points into it.
+                            for local in self.hidden_holders(before) {
+                                self.references.set(local, true);
+                                self.reference_updates.set(local, true);
+                            }
+                        } else {
                             self.cleanup_temporaries(before, span.line);
                         }
                     } else {
@@ -5932,15 +5940,22 @@ impl Builder<'_, '_> {
             a::Expr::Unary { op, .. } => op == "*",
             _ => false,
         };
-        let mut fieldless_cleanup = BTreeSet::new();
-        let original = if existing {
-            self.place(value)?
+        // Rust keeps scrutinee temporaries through the arms, but the silent
+        // destruction of a holder uses no loan. The tag tests and bindings still
+        // read the scrutinee; what they do not need ends before them, and the
+        // rest after each arm's bindings unless one points into it.
+        let before = self.live.len();
+        let (original, holders) = if existing {
+            let place = self.place(value)?;
+            (place, self.hidden_holders(before))
         } else {
-            let before = self.live.len();
             let (local, _) = self.expr(value, hint)?;
             self.function.locals[local].mutable = true;
-            fieldless_cleanup = self.end_scrutinee_holders(before, local, span.line);
-            ir::Place::local(local)
+            let mut holders = self.hidden_holders(before);
+            let scrutinee = holders.remove(&local);
+            holders = self.drop_unused_references(holders, span.line);
+            if scrutinee { holders.insert(local); }
+            (ir::Place::local(local), holders)
         };
         let ty = place_type(&self.compiler.types, self.function, &original)
             .ok_or_else(|| err(span, "E_TYPE", "invalid match scrutinee place"))?;
@@ -6035,11 +6050,6 @@ impl Builder<'_, '_> {
             let failure = self.snapshot();
             if flat {
                 self.bind_pattern_values(plan.bindings(pattern, original.clone()), arm.span.line)?;
-                // The tag succeeded. Keep the result and its holders intact on
-                // the failure edge, where another arm may still read a payload.
-                if !extends_scrutinee && !fieldless_cleanup.is_empty() && self.fieldless_variant(&plan, pattern) {
-                    self.drop_unused_references(fieldless_cleanup.clone(), arm.span.line);
-                }
             } else {
                 self.bind_pattern_choice(
                     &plan,
@@ -6050,6 +6060,8 @@ impl Builder<'_, '_> {
                     arm.span.line,
                 )?;
             }
+            // The failure edge keeps them: another arm may still read a payload.
+            self.drop_unused_references(holders.clone(), arm.span.line);
             let inferred = context.inferred.or(result.map(|id| self.ty(id)));
             let value = self.expr_with_inference(arm.value, context.expected, inferred)?;
             if self.reachable && !exhausted {

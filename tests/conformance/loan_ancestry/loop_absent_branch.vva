@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// The branch is impossible on the first iteration only; its write is still checked.
+pub fn probe() -> usize {
+    let mut text = String::from("ab");
+    let mut last: Option<&str> = None;
+    let mut i = 0usize;
+    let mut total = 0usize;
+    while i < 2 {
+        if let Some(old) = last { text.push('x'); total += old.len(); }
+        last = Some(&text[..1]);
+        i += 1;
+    }
+    total
+}

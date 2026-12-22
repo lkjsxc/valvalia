@@ -185,9 +185,9 @@ impl Compiler<'_> {
         let root_ty = concrete;
         let mut visited = BTreeSet::new();
         let mut environments = vec![root];
-        let mut pending = vec![(syntax, concrete, 0usize, Vec::new(), BorrowAccess::Owned)];
+        let mut pending = vec![(syntax, concrete, 0usize, Vec::new(), BorrowAccess::Owned, Vec::new())];
         let mut result = Vec::new();
-        while let Some((syntax, concrete, environment, path, access)) = pending.pop() {
+        while let Some((syntax, concrete, environment, path, access, referents)) = pending.pop() {
             let borrowed = access != BorrowAccess::Owned;
             let (syntax, environment) =
                 substituted(self.source, &environments, syntax, environment);
@@ -226,7 +226,10 @@ impl Compiler<'_> {
                             mutable: *mutable,
                         });
                     }
-                    if purpose != LeafPurpose::Outputs && self.has_view(*inner) {
+                    // A type that views itself has a leaf at every depth. Behind a
+                    // referent of the same type the lifetimes repeat, and the leaf
+                    // that reaches it already borrows the storage holding them.
+                    if purpose != LeafPurpose::Outputs && self.has_view(*inner) && !referents.contains(inner) {
                         let mut nested = path;
                         nested.push(ir::Projection::Deref);
                         let access = if access == BorrowAccess::Shared || !mutable {
@@ -234,20 +237,22 @@ impl Compiler<'_> {
                         } else {
                             BorrowAccess::Mutable
                         };
-                        pending.push((*syntax_inner, *inner, environment, nested, access));
+                        let mut referents: Vec<usize> = referents;
+                        referents.push(*inner);
+                        pending.push((*syntax_inner, *inner, environment, nested, access, referents));
                     }
                 }
                 (a::Type::Slice(syntax_inner), ir::TypeKind::Slice { inner, .. })
                 | (a::Type::Array { inner: syntax_inner, .. }, ir::TypeKind::Array { inner, .. }) => {
                     let mut nested = path;
                     nested.push(ir::Projection::Each);
-                    pending.push((*syntax_inner, *inner, environment, nested, access));
+                    pending.push((*syntax_inner, *inner, environment, nested, access, referents));
                 }
                 (a::Type::Path(named), ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner })
                     if !named.args.is_empty() && (named.name == "Vec" || named.name == "Box") => {
                     let mut nested = path;
                     nested.push(if named.name == "Vec" { ir::Projection::Each } else { ir::Projection::Deref });
-                    pending.push((named.args[0], *inner, environment, nested, access));
+                    pending.push((named.args[0], *inner, environment, nested, access, referents));
                 }
                 (a::Type::Tuple(syntax_fields), ir::TypeKind::Struct { fields, .. })
                     if syntax_fields.len() == fields.len() =>
@@ -255,7 +260,7 @@ impl Compiler<'_> {
                     for (index, (syntax, field)) in syntax_fields.iter().zip(fields).enumerate() {
                         let mut nested = path.clone();
                         nested.push(ir::Projection::Field(index));
-                        pending.push((*syntax, field.ty, environment, nested, access));
+                        pending.push((*syntax, field.ty, environment, nested, access, referents.clone()));
                     }
                 }
                 (a::Type::Path(named), _)
@@ -415,7 +420,7 @@ impl Compiler<'_> {
                         for projection in suffix {
                             nested_path.push(projection);
                         }
-                        pending.push((syntax, concrete, nested_id, nested_path, access));
+                        pending.push((syntax, concrete, nested_id, nested_path, access, referents.clone()));
                     }
                 }
                 _ => {
@@ -477,6 +482,11 @@ impl Compiler<'_> {
                 // generic receiver. A by-value key next to &mut storage
                 // (e.g. Entry) still supplies an independent input.
                 if parameter == index && (other.mutable_storage || leaf.path == other.path) { continue; }
+                // A view inside the old referent is a new view only if it
+                // leads to one of the same type, as a list node leads to the
+                // next. A parser's tokens do not become a token's text.
+                if parameter == index && other.path.starts_with(&leaf.path)
+                    && !self.leads_to(self.leaf_type(locals[*index].ty, &other.path), self.leaf_type(locals[*index].ty, &leaf.path)) { continue; }
                 if other.label == leaf.label {
                     from.push(ir::InputLeaf { index: *index, projections: other.path.clone() });
                 }
@@ -515,6 +525,35 @@ impl Compiler<'_> {
         }
         for store in stores { leaves.push(store); }
         Some(ir::ReturnSource::Leaves(leaves))
+    }
+
+    fn leaf_type(&self, root: usize, path: &[ir::Projection]) -> Option<usize> {
+        crate::check::projected_type(&self.types, root, path)
+    }
+    fn leads_to(&self, from: Option<usize>, to: Option<usize>) -> bool {
+        let (Some(from), Some(mut to)) = (from, to) else { return true; };
+        if let ir::TypeKind::Ref { inner, .. } = self.types[to].kind { to = inner; }
+        if let ir::TypeKind::Slice { inner, .. } = self.types[to].kind { to = inner; }
+        let mut pending = vec![from];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if ty == to || ty == ir::U8 && matches!(self.types[to].kind, ir::TypeKind::Str) { return true; }
+            if !seen.insert(ty) { continue; }
+            match &self.types[ty].kind {
+                ir::TypeKind::Dyn { .. } | ir::TypeKind::Function { .. } => return true,
+                ir::TypeKind::Str => pending.push(ir::U8),
+                ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Slice { inner, .. }
+                    | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Box { inner }
+                    | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner }
+                    | ir::TypeKind::Guard { reference: inner, .. } => pending.push(*inner),
+                ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     pub(super) fn return_elision(

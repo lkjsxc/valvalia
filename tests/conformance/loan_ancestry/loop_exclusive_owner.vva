@@ -1,0 +1,23 @@
+// expect: value 5
+// The best word borrows from an exclusive receiver, which is written after the loop.
+struct Word { text: String, n: usize }
+struct Book { words: Vec<Word>, best: usize }
+impl Book {
+    fn longest(&mut self) -> usize {
+        let mut best: Option<&Word> = None;
+        let mut i = 0usize;
+        while i < self.words.len() {
+            let w = &self.words[i];
+            if best.is_none_or(|b| b.text.len() < w.text.len()) { best = Some(w); }
+            i += 1;
+        }
+        let n = match best { Some(b) => b.text.len(), None => 0 };
+        self.best = n;
+        n
+    }
+}
+pub fn probe() -> usize {
+    let mut b = Book { words: Vec::new(), best: 0 };
+    b.words.push(Word { text: String::from("abc"), n: 0 }); b.words.push(Word { text: String::from("abcde"), n: 0 });
+    b.longest()
+}

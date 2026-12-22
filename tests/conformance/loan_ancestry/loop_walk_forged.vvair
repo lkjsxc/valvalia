@@ -1,0 +1,107 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# The cursor may be in the node that the write frees. The read comes after the write.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Node" struct move "value" 4 "next" 9
+type "Box<t20>" box 7
+type "$std::prelude::Option<t21>" enum move
+variant "None"
+variant "Some" "0" 8
+endtype
+type "&mut t20" ref mut 7
+type "&t20" ref shared 7
+type "&t22" ref shared 9
+type "&t21" ref shared 8
+type "&mut t22" ref mut 9
+fn "last" 1 4
+local "list" 10 let
+local "$" 11 let
+local "at" 11 mut
+local "$loop" 0 mut
+local "$" 12 mut
+local "$" 1 let
+local "$" 13 let
+local "next" 13 let
+local "$" 13 let
+local "$" 11 let
+local "$" 0 let
+local "$" 0 let
+local "$match" 0 mut
+local "$" 0 let
+local "$" 0 let
+local "$" 0 let
+local "$" 4 let
+local "n" 4 let
+local "$" 9 let
+local "$" 14 let
+local "$" 9 let
+local "$" 0 let
+local "$" 4 let
+@3:25 borrow 1 shared 0 deref
+@3:1 assign 1 2
+@4:5 loop
+@4:28 borrow 4 shared 2 deref field 1
+@4:5 tag-test-place 5 1 4 deref
+@4:5 if 5
+@4:5 borrow 6 shared 4 deref variant 1 0
+@4:5 assign 6 7
+@4:5 drop 4
+@4:44 read 8 copy 7
+@4:44 borrow 9 shared 8 deref deref
+@4:44 drop 8
+@4:39 drop 2
+@4:39 assign 9 2
+@4:39 unit 10
+@4:37 drop 10
+@4:37 unit 11
+@4:5 assign 11 12
+@4:5 drop 7
+@4:5 else
+@4:5 drop 4
+@4:5 unit 13
+@4:5 assign 13 3
+@4:5 break
+@4:5 unit 14
+@4:5 end
+@4:5 drop 12
+@4:5 unit 15
+@4:5 drop 15
+@4:5 continue
+@4:5 end
+@2:1 drop 3
+@6:17 variant 18 0
+@6:5 borrow 19 mut 0 deref field 1
+@6:5 intrinsic 20 "replace" 19 18
+@6:5 drop 20
+@5:13 read 16 copy 2 deref field 0
+@5:1 assign 16 17
+@2:1 drop 2
+@6:5 unit 21
+@2:1 drop 21
+@7:5 read 22 copy 17
+@2:1 drop 17
+@2:1 drop 0
+@2:1 return 22
+endfn
+fn "probe" 0 4
+local "$" 4 let
+local "$" 9 let
+local "$" 7 let
+local "l" 7 mut
+local "$" 10 let
+local "$" 4 let
+@9:53 int 0 1
+@9:62 variant 1 0
+@9:39 struct 2 0 1
+@9:5 assign 2 3
+@9:75 borrow 4 mut 3
+@9:70 call 5 0 4
+@9:5 drop 3
+@9:5 return 5
+endfn

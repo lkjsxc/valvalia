@@ -1,0 +1,5 @@
+// expect: value 3
+// A type that views itself has one inventory entry for all depths.
+struct Node<'a> { word: &'a str, next: Option<&'a Node<'a>> }
+fn child<'a>(n: &'a Node<'a>) -> &'a Node<'a> { match n.next { Some(m) => m, None => n } }
+pub fn probe() -> usize { let b = Node { word: "abc", next: None }; let a = Node { word: "x", next: Some(&b) }; child(&a).word.len() }

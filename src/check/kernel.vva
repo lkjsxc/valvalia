@@ -606,6 +606,20 @@ fn vacuous_parents(parents: &mut Vec<Parent>, other: &[Parent], active: &BTreeSe
         }
     }
 }
+// The links of `loan` over its own sources, joined with those of `other`.
+fn join_links(loan: &mut Loan, active: &BTreeSet<Place>, other: &Loan, other_active: &BTreeSet<Place>) {
+    let mut right = other.parents.clone();
+    vacuous_parents(&mut right, &loan.parents, other_active);
+    vacuous_parents(&mut loan.parents, &other.parents, active);
+    join_parents(&mut loan.parents, &loan.sources, &right, &other.sources);
+}
+fn active_holders(state: &State) -> BTreeSet<Place> {
+    let mut active: BTreeSet<Place> = BTreeSet::new();
+    for loan in state.loans.values.values() {
+        if loan_active(state, loan) { active.insert(loan.holder.clone()); }
+    }
+    active
+}
 fn rebase_parents(parents: &mut [Parent], from: &Place, to: &Place) {
     for index in 0..parents.len() {
         if parents[index].retired.is_none() {
@@ -737,41 +751,122 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
     entry.loans.extend(widened);
     changed
 }
-// Plain shared views may carry a union of origins around a loop. Restrict
-// growth to paths in the finite by-value layout. Keep all dependencies and
-// permissions unchanged: a backedge cannot mint a new ancestor or split site.
-fn loop_view(loan: &Loan) -> bool {
-    !loan.mutable && loan.parents.is_empty() && loan.effects.is_empty()
-        && loan.sources.iter().all(|source| source.cut == 0 && source.partitions.is_empty()
-            && source.origin.projections.iter().all(|step|
-                matches!(step, Projection::Field(_) | Projection::VariantField(_, _))))
+// Shared views may carry a union of origins around a loop. The body must not
+// lengthen a path without end, so a source is kept as it is only with by-value
+// fields around at most one element and at most one stored reference of a
+// parameter, the cut. Any other becomes a bound: the storage before its first
+// other step, whole, as in a container class. Reading through a bound stays there.
+//
+// A link follows a live holder or states the footprint of a copied reference.
+// A link to a loan that ended keeps the instruction that ended it, which would
+// name another loan in the next iteration. Only the entry may supply one.
+fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &Loan) -> Option<Loan> {
+    if loan.mutable { return None; }
+    let mut view = loan.clone();
+    let mut finite = loop_bounds(&mut view.sources);
+    view.parents = Vec::new();
+    for parent in &loan.parents {
+        let mut parent: Parent = parent.clone();
+        if parent.retired.as_ref().is_some_and(|old| old.instruction.is_some()) {
+            if !links_to(entry?, &parent) { return None; }
+        } else if let Some(old) = parent.retired.as_mut() {
+            finite &= loop_bounds(&mut old.sources);
+        }
+        inherit_parent(&mut view.parents, &parent);
+    }
+    if !finite && classes::guarded(types, function, loan) { return None; }
+    Some(view)
 }
-fn widen_loop(entry: &mut State, back: &mut State) -> bool {
-    if widen_exact(entry, back) { return true; }
-    if entry.reachable && back.reachable && classes::widen(entry, back) { return true; }
+fn links_to(loan: &Loan, link: &Parent) -> bool {
+    loan.parents.iter().any(|known| known.same_loan(link))
+}
+// Returns whether every source was kept.
+fn loop_bounds(sources: &mut Vec<SourceBound>) -> bool {
+    if sources.iter().all(loop_source) { return true; }
+    for index in 0..sources.len() {
+        if !loop_source(&sources[index]) { classes::bound(&mut sources[index]); }
+    }
+    normalize_sources(sources);
+    false
+}
+fn loop_source(source: &SourceBound) -> bool {
+    let mut elements = 0usize;
+    for (index, step) in source.origin.projections.iter().enumerate() {
+        match step {
+            Projection::Field(_) | Projection::VariantField(_, _) => {}
+            Projection::Index(_) => elements += 1,
+            Projection::Deref if index + 1 == source.cut => {}
+            _ => return false,
+        }
+    }
+    elements <= 1 && source.partitions.is_empty()
+}
+// The loop entry joins a backedge as a branch join does (`merge`), for each
+// holder whose change stays finite. Presence, origins and permissions are all
+// compared with the entry as it was checked, then replaced together.
+// - A leaf may hold a view on one edge and be proven absent on the other. The
+//   entry keeps its own loan of any kind; it adopts one only as a loop view.
+// - Origins only grow.
+// - A permission survives where each edge has it, has no such retained call, or
+//   retains nothing the loan overlaps. Once refused, the sources that refused it
+//   stay in the entry, so it cannot return.
+fn widen_loop(types: &[Type], function: &Function, entry: &mut State, back: &mut State) -> bool {
     if !entry.reachable || !back.reachable { return false; }
+    if widen_exact(entry, back) { return true; }
+    let mut changed = classes::widen(entry, back);
     let mut widened = Vec::new();
     let mut covered = Vec::new();
     for (holder, loan) in &entry.loans.values {
-        let Some(other) = back.loans.get(holder) else { continue; };
-        if loan == other || !loop_view(loan) || !loop_view(other) { continue; }
+        if classes::grouped(&holder.projections) { continue; }
+        let Some(other) = back.loans.get(holder) else {
+            if back.absent_references.contains(holder) { covered.push(loan.clone()); }
+            continue;
+        };
+        if loan == other || loan.mutable { continue; }
+        let Some(other) = &loop_view(types, function, Some(loan), other) else { continue; };
         let mut joined = loan.clone();
+        joined.effects = scoped::join_permissions(&entry.effects, &back.effects, Some(loan), other);
+        if !joined.parents.is_empty() || !other.parents.is_empty() {
+            join_links(&mut joined, &active_holders(entry), other, &active_holders(back));
+        }
         joined.sources.extend_from_slice(&other.sources);
         normalize_sources(&mut joined.sources);
+        // The store drops these links, so they are no difference here.
+        prune_covered(&mut joined);
         joined.created.extend_from_slice(&other.created);
         joined.created.sort();
         dedup_adjacent(&mut joined.created);
         if joined != *loan {
             widened.push(joined);
         } else {
-            // The edge carries a subset of the already checked header. Lift
+            // The edge carries no more than the already checked header. Lift
             // it to that header before the remaining exact-state checks.
             covered.push(joined);
         }
     }
-    let changed = !widened.is_empty();
+    for (holder, loan) in &back.loans.values {
+        if !classes::grouped(&holder.projections) && entry.loans.get(holder).is_none()
+            && entry.absent_references.contains(holder) {
+            if let Some(view) = loop_view(types, function, None, loan) { widened.push(view); }
+        }
+    }
+    changed |= !widened.is_empty();
     entry.loans.extend(widened);
     back.loans.extend(covered);
+    // Absence is evidence. A leaf with neither a loan nor that evidence on one
+    // edge stays different and is refused.
+    for holder in &back.absent_references {
+        if entry.loans.get(holder).is_some() && !entry.absent_references.contains(holder) {
+            entry.absent_references.push(holder.clone());
+            changed = true;
+        }
+    }
+    for holder in &entry.absent_references {
+        if back.loans.get(holder).is_some() && !back.absent_references.contains(holder) {
+            back.absent_references.push(holder.clone());
+        }
+    }
+    if changed { entry.effects.join(&back.effects); }
     changed
 }
 impl Loans {
@@ -1430,6 +1525,16 @@ fn tag_at(state: &State, targets: &[Origin], witness: &Place) -> Option<usize> {
         .find(|tag| same_set(&tag.target, targets) && tag.witness == *witness)
         .map(|tag| tag.variant)
 }
+// No run takes a branch on a variant that the known tag excludes. Its views have
+// no loan to check there. A loop entry often proves such a tag for its first
+// iteration only; the replay with a backedge's loan then checks the branch.
+fn absent_variant(state: &State, tested: &Tag) -> bool {
+    tag_at(state, &tested.target, &tested.witness).is_some_and(|known| known != tested.variant)
+        && state.absent_references.iter().any(|holder| within(holder, &tested.witness)
+            && matches!(holder.projections.get(tested.witness.projections.len()),
+                Some(Projection::VariantField(variant, _)) if *variant == tested.variant)
+            && state.loans.get(holder).is_none())
+}
 fn set_tag(state: &mut State, tag: Tag) {
     if tag.variant == 0usize && tag.witness.projections.is_empty() {
         if let Some(owner) = state.pop_results.get(&tag.witness.local) {
@@ -1554,7 +1659,7 @@ fn parameter_leaf_source(
     if borrowed && mutable { return None; }
     Some(Place { local: index, projections: projections.to_vec() })
 }
-fn projected_type(types: &[Type], mut ty: usize, projections: &[Projection]) -> Option<usize> {
+pub(crate) fn projected_type(types: &[Type], mut ty: usize, projections: &[Projection]) -> Option<usize> {
     for projection in projections { ty = classes::step(types, ty, projection)?; }
     Some(ty)
 }
@@ -1997,6 +2102,27 @@ fn check_external_write(
         }
     }
     Ok(())
+}
+/// A view that moves within its entry referent needs no check of its origin.
+fn check_parameter_write(
+    types: &[Type],
+    function: &Function,
+    target: &Origin,
+    destination: &Place,
+    value: &Provenance,
+    line: usize,
+) -> Result<(), Diagnostic> {
+    let mut replaced = Provenance { loans: Vec::new(), absent: Vec::new() };
+    for loan in &value.loans {
+        let mut address = target.clone();
+        address
+            .projections
+            .extend_from_slice(&loan.holder.projections[destination.projections.len()..]);
+        if !classes::advances(types, function, &address, loan) {
+            replaced.loans.push(loan.clone());
+        }
+    }
+    check_external_write(target, destination, &replaced, line)
 }
 fn validate_stored_view(state: &State, target: &Origin, line: usize) -> Result<(), Diagnostic> {
     if let Root::Local(local) = target.root {
@@ -3741,7 +3867,6 @@ fn use_reachable(
             let storage = Place { local, projections: target.projections.clone() };
             let mut holders: BTreeSet<Place> = BTreeSet::new();
             for link in &links { if link.retired.is_none() { holders.insert(link.holder.clone()); } }
-            // Ordered, unique holders give each set of live links one key.
             let route: Vec<Place> = holders.into_iter().collect();
             for holder in state.loans.for_holder(local) {
                 if !path_overlaps(&storage.projections, &holder.projections) || exclusive_variants(&storage, &holder) { continue; }
@@ -3773,10 +3898,10 @@ fn follow(
 }
 // A destructor receives an exclusive reference to its value. Storage erased
 // behind a callable or trait object may hold a value that has one.
-fn destructor_reads(types: &[Type], function: &Function, facts: &TypeFacts, mut ty: usize, path: &[Projection]) -> bool {
+fn destructor_reads(types: &[Type], facts: &TypeFacts, mut ty: usize, path: &[Projection]) -> bool {
     for step in path {
         if facts.destructors[ty] || matches!(types[ty].kind, TypeKind::Dyn { .. } | TypeKind::Function { .. }) { return true; }
-        let Some(next) = place_step(types, function, ty, step) else { return true; };
+        let Some(next) = classes::concrete_step(types, ty, step) else { return true; };
         ty = next;
     }
     false
@@ -3978,7 +4103,7 @@ fn check_function_body(
                     .pop()
                     .ok_or_else(|| error(line, "E_IR", "end outside control"))?;
                 if control.is_loop {
-                    if state.reachable && widen_loop(&mut control.entry, &mut state) {
+                    if state.reachable && widen_loop(types, function, &mut control.entry, &mut state) {
                         state = control.entry.clone();
                         control.breaks.clear();
                         pc = control.start;
@@ -4032,6 +4157,7 @@ fn check_function_body(
                     breaks: Vec::new(),
                 });
                 if let Some(tag) = predicate {
+                    if absent_variant(&state, &tag) { state.reachable = false; }
                     set_tag(&mut state, tag);
                 }
                 continue;
@@ -4266,7 +4392,7 @@ fn check_function_body(
                         classes::write(&mut state, types, function, &leaf, loan, line)?;
                     }
                 } else {
-                    for target in &targets { check_external_write(target, &destination, &carried, line)?; }
+                    for target in &targets { check_parameter_write(types, function, target, &destination, &carried, line)?; }
                 }
                 let known_tag = tag_at(&state, &[Origin::local(*src)], &Place::local(*src));
                 let predicate = state.predicates.get(src).cloned();
@@ -4381,14 +4507,14 @@ fn check_function_body(
                     }
                 }
                 if !facts.release_shells[pt] {
-                    let links: Vec<Parent> = Vec::new();
+                    let start: Vec<Parent> = Vec::new();
                     let mut pending = Vec::new();
                     for holder in state.loans.for_holder(place.local) {
                         if !within(&holder, place)
-                            || !destructor_reads(types, function, facts, pt, &holder.projections[place.projections.len()..]) { continue; }
+                            || !destructor_reads(types, facts, pt, &holder.projections[place.projections.len()..]) { continue; }
                         let loan = state.loans.get(&holder).unwrap();
                         if !loan_active(&state, loan) { continue; }
-                        follow(&state, types, function, loan, loan.mutable, &links, &mut pending, line)?;
+                        follow(&state, types, function, loan, loan.mutable, &start, &mut pending, line)?;
                     }
                     use_reachable(&mut state, types, function, pending, line)?;
                 }
@@ -4808,7 +4934,7 @@ fn check_function_body(
                                 classes::write(&mut state, types, function, &leaf, loan, line)?;
                             }
                         } else {
-                            for target in &targets { check_external_write(target, &stored, &value, line)?; }
+                            for target in &targets { check_parameter_write(types, function, target, &stored, &value, line)?; }
                         }
                         let tag = tag_at(&state, &[Origin::local(args[1])], &source);
                         Some((source, value, tag))
@@ -4970,7 +5096,7 @@ fn check_function_body(
                 let restart = {
                     let control = &mut controls[index];
                     if matches!(instruction.op, Op::Continue | Op::ContinueTo { .. }) {
-                        let widened = widen_loop(&mut control.entry, &mut state);
+                        let widened = widen_loop(types, function, &mut control.entry, &mut state);
                         if !widened {
                             validate_merge(&control.entry, &state, types, function, line)?;
                         }

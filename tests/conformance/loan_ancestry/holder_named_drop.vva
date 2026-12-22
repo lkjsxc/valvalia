@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// A destructor reads the view, so the holder lives to the end of its scope.
+struct Note<'a> { text: &'a str }
+impl<'a> Drop for Note<'a> { fn drop(&mut self) { assert!(self.text.len() == 2); } }
+pub fn probe() -> usize {
+    let mut text = String::from("ab");
+    let note = Note { text: &text };
+    let n = note.text.len();
+    text.push('x');
+    n
+}
