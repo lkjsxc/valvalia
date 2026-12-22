@@ -2491,6 +2491,13 @@ empty host authority throughout its calls and cleanup. Calls through erased
 interfaces, opaque imports and operations that obtain a global arena
 incarnation are excluded, even behind a declared empty authority ceiling.
 
+For indexed work, `std::slice::par_for_each(&mut items, visit)` takes an
+`Fn(usize, &mut T)`. It visits consecutive disjoint pairs in index order and
+runs a final unpaired element alone. The [ordinary library loop](../library/slice.vva)
+uses `disjoint_mut` and paired direct calls, so its restrictions also apply
+when a particular input is empty or has one element. The visitor may make
+[nested and recursive calls](../tests/conformance/par/for_each.vva).
+
 An entry can request scheduling permission through one affine `Threads`
 parameter. For `threads: Threads`, pass `--grant threads=N` with a positive
 decimal `usize`. With no parameter, an omitted grant or width one, calls

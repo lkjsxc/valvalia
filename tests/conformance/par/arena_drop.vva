@@ -1,0 +1,14 @@
+// expect: reject E_AUTHORITY
+use std::arena::Arena;
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Node;
+struct Token;
+impl Drop for Token {
+    fn drop(&mut self) {
+        let mut tree: Arena<i32, Node> = Arena::new();
+        tree.insert(1);
+    }
+}
+#[authority()]
+fn clean() { let token = Token; }
+fn main() { par { clean(), clean() }; }

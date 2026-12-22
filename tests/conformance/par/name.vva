@@ -1,0 +1,7 @@
+// expect: value 42
+fn par(x: i32) -> i32 { x + 1 }
+fn main() -> i32 {
+    let answer = par(41);
+    let par = true;
+    if par { answer } else { 0 }
+}

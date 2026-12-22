@@ -14,6 +14,17 @@ for source in tests/conformance/par/*.vvair; do
     sed '/^@3 par$/d' "$source" > "$work/serial.vvair"
     "$compiler" check "$work/serial.vvair"
 done
+# The raw interpreter has its own validity checks. These controls have no
+# entry parameters so a grant failure cannot mask the intended refusal.
+for case in arena authority dependent incomplete owner; do
+    if "$compiler" run "tests/conformance/par/$case.vvair" --engine interpreter --unchecked-ir > "$work/out" 2> "$work/err"; then
+        echo "interpreter accepted forged $case" >&2
+        exit 1
+    fi
+    grep -Eq 'M_INVALID_IR|M_CONFLICTING_ACCESS' "$work/err" || { cat "$work/err" >&2; exit 1; }
+done
+"$compiler" ir tests/conformance/par/for_each.vva --library-dir library -o "$work/items.vvair"
+test "$(grep -Ec '^@[^ ]+ par$' "$work/items.vvair")" -ge 2
 for case in traps log; do
     "$compiler" ir "tests/par/$case.vva" --library-dir library -o "$work/$case.vvair"
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
@@ -31,6 +42,8 @@ for engine in interpreter native; do
     for width in default 1 2 8; do
         set --
         if [ "$width" != default ]; then set -- --grant "threads=$width"; fi
+        "$compiler" run "$work/items.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 55
         "$compiler" run "$work/log.vvair" --engine "$engine" --grant input --grant out "$@" \
             < "$work/input" > "$work/out"
         cmp "$work/expected" "$work/out"

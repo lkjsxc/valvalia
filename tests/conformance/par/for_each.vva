@@ -1,0 +1,18 @@
+// expect: value 55
+// One ordinary generic loop, including an odd tail and nested calls.
+use std::slice::par_for_each;
+fn sum(row: &[i32]) -> i32 {
+    if row.len() == 1 { return row[0]; }
+    let middle = row.len() / 2;
+    let (a, b) = par { sum(&row[..middle]), sum(&row[middle..]) };
+    a + b
+}
+fn square(i: usize, item: &mut i32) {
+    let x = (i + 1) as i32;
+    *item = sum(&[x * x, 0, 0, 0]);
+}
+fn main(threads: Threads) -> i32 {
+    let mut numbers = [0i32; 5];
+    par_for_each(&mut numbers, square);
+    sum(&numbers)
+}
