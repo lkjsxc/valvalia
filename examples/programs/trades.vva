@@ -1,6 +1,6 @@
 //! Summarizes a CSV file of trades by symbol. The record is the schema: its
 //! fields name the columns and choose each parser. Symbols borrow the input.
-//! Runs of rows aggregate in parallel and copy only their distinct symbols.
+//! Runs of rows aggregate in parallel into maps that borrow it too.
 use std::collections::HashMap;
 
 const GRAIN: usize = 1 << 16;
@@ -77,15 +77,7 @@ fn add<'a>(book: &mut Book<'a>, symbol: &'a str, total: Total) {
     book.insert(symbol, next);
 }
 
-type Part = Vec<(String, Total)>;
-
-fn owned(book: &Book) -> Part {
-    let mut out = Vec::with_capacity(book.len());
-    for (symbol, total) in book { out.push((symbol.to_string(), *total)); }
-    out
-}
-
-fn scan(text: &str, start: usize) -> Result<Part, Problem> {
+fn scan<'a>(text: &'a str, start: usize) -> Result<Book<'a>, Problem> {
     let mut book: Book = HashMap::new();
     let mut at = start;
     for line in text.lines() {
@@ -95,11 +87,16 @@ fn scan(text: &str, start: usize) -> Result<Part, Problem> {
         }
         at += line.len() + 1;
     }
-    Ok(owned(&book))
+    Ok(book)
+}
+
+fn merge<'a>(mut book: Book<'a>, more: Book<'a>) -> Book<'a> {
+    for (symbol, total) in more { add(&mut book, symbol, total); }
+    book
 }
 
 /// The leftmost problem wins, as it would in one pass.
-fn aggregate(text: &str, start: usize) -> Result<Part, Problem> {
+fn aggregate<'a>(text: &'a str, start: usize) -> Result<Book<'a>, Problem> {
     let bytes = text.as_bytes();
     let middle = bytes.len() / 2;
     let cut = match bytes[middle..].iter().position(|b| *b == b'\n') {
@@ -108,11 +105,7 @@ fn aggregate(text: &str, start: usize) -> Result<Part, Problem> {
     };
     let (left, right) = text.split_at(cut);
     let (left, right) = par { aggregate(left, start), aggregate(right, start + cut) };
-    let (left, right) = (left?, right?);
-    let mut book: Book = HashMap::new();
-    for (symbol, total) in &left { add(&mut book, symbol.as_str(), *total); }
-    for (symbol, total) in &right { add(&mut book, symbol.as_str(), *total); }
-    Ok(owned(&book))
+    Ok(merge(left?, right?))
 }
 
 fn money(cents: u64) -> String { format!("{}.{:02}", cents / 100, cents % 100) }
@@ -120,7 +113,9 @@ fn money(cents: u64) -> String { format!("{}.{:02}", cents / 100, cents % 100) }
 fn summary(text: &str) -> Result<String, Problem> {
     let (first, rows) = text.split_once('\n').unwrap_or((text, ""));
     if !Trade::heads(first) { return Err(Problem { at: 0, what: String::from("unexpected header") }); }
-    let mut lines = aggregate(rows, first.len() + 1)?;
+    let book = aggregate(rows, first.len() + 1)?;
+    let mut lines: Vec<(&str, Total)> = Vec::new();
+    for (symbol, total) in book { lines.push((symbol, total)); }
     lines.sort_by(|a, b| (b.1.value, &a.0).cmp(&(a.1.value, &b.0)));
     let mut out = format!("{:<8}{:>8}{:>12}{:>12}{:>10}{:>10}{:>10}{:>10}\n",
         "symbol", "trades", "bought", "sold", "average", "low", "high", "change");

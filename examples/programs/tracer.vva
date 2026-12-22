@@ -1,7 +1,7 @@
 //! A ray tracer: spheres over a checkered floor, with shadows,
 //! mirrors and glass. Rows render in parallel into disjoint chunks of one image.
 use std::ops::{Add, Neg, Sub};
-use std::slice::par_chunks_mut_with;
+use std::slice::par_chunks_mut;
 
 /// Rays per pixel, squared.
 const SAMPLES: usize = 3;
@@ -27,14 +27,13 @@ impl V {
 #[derive(Clone, Copy)]
 enum Surface { Matte, Mirror(f64), Glass(f64) }
 
-#[derive(Clone, Copy)]
 struct Material { color: V, surface: Surface }
 
 enum Shape { Ball { center: V, radius: f64 }, Floor { height: f64 } }
 
-struct Object { shape: Shape, material: Material }
+struct Object<'a> { shape: Shape, material: &'a Material }
 
-struct Scene { objects: Vec<Object>, light: V }
+struct Scene<'a> { objects: Vec<Object<'a>>, light: V }
 
 #[derive(Clone, Copy)]
 struct Ray { from: V, to: V }
@@ -70,7 +69,7 @@ impl Shape {
     }
 }
 
-impl Scene {
+impl<'a> Scene<'a> {
     fn nearest(&self, ray: Ray) -> Option<Hit> {
         let mut best: Option<(f64, usize)> = None;
         for (i, object) in self.objects.iter().enumerate() {
@@ -131,8 +130,7 @@ type Pixel = [u8; 3];
 
 fn level(c: f64) -> u8 { (c.sqrt().min(1.0) * 255.0) as u8 }
 
-fn row(start: usize, pixels: &mut [Pixel], scene: &Scene, camera: &Camera) {
-    let y = start / camera.width;
+fn row(y: usize, pixels: &mut [Pixel], scene: &Scene, camera: &Camera) {
     let (width, height) = ((camera.width * SAMPLES) as f64, (camera.height * SAMPLES) as f64);
     for x in 0..pixels.len() {
         let mut sum = V::default();
@@ -153,14 +151,14 @@ pub fn main(mut args: Arguments, mut out: Stdout, threads: Threads) {
     let steel = Material { color: v(0.92, 0.94, 0.96), surface: Surface::Mirror(0.85) };
     let glass = Material { color: v(0.96, 1.0, 0.98), surface: Surface::Glass(1.5) };
     let mut objects = vec![
-        Object { shape: Shape::Floor { height: 0.0 }, material: floor },
-        Object { shape: Shape::Ball { center: v(-1.5, 1.0, 5.2), radius: 1.0 }, material: steel },
-        Object { shape: Shape::Ball { center: v(0.6, 0.8, 4.0), radius: 0.8 }, material: glass },
+        Object { shape: Shape::Floor { height: 0.0 }, material: &floor },
+        Object { shape: Shape::Ball { center: v(-1.5, 1.0, 5.2), radius: 1.0 }, material: &steel },
+        Object { shape: Shape::Ball { center: v(0.6, 0.8, 4.0), radius: 0.8 }, material: &glass },
     ];
     for i in 0..9 {
         let angle = i as f64 * 0.7;
         let center = v(0.4 + 3.4 * angle.cos(), 0.35, 6.0 + 2.6 * angle.sin());
-        objects.push(Object { shape: Shape::Ball { center, radius: 0.35 }, material: if i % 3 == 0 { steel } else { clay } });
+        objects.push(Object { shape: Shape::Ball { center, radius: 0.35 }, material: if i % 3 == 0 { &steel } else { &clay } });
     }
     let scene = Scene { objects, light: v(-0.5, 0.9, -0.45).unit() };
     let mut width = 640usize;
@@ -169,7 +167,7 @@ pub fn main(mut args: Arguments, mut out: Stdout, threads: Threads) {
     }
     let camera = Camera { eye: v(0.0, 1.5, -1.5), width, height: width * 9 / 16 };
     let mut pixels = vec![[0u8; 3]; width * camera.height];
-    par_chunks_mut_with(&mut pixels, width, &scene, &camera, row);
+    par_chunks_mut(&mut pixels, width, |start, pixels| row(start / width, pixels, &scene, &camera));
     out.write(format!("P6\n{width} {}\n255\n", camera.height).as_bytes());
     let mut bytes = Vec::with_capacity(pixels.len() * 3);
     for pixel in &pixels { bytes.extend_from_slice(&pixel[..]); }

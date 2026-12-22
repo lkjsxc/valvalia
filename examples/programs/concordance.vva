@@ -1,7 +1,7 @@
 //! Reads a text on stdin and prints its concordance: every word with its
 //! count and the lines that use it. Runs of lines are indexed in parallel by
-//! maps whose keys borrow the text. A run hands back spans of the text, since
-//! a borrowed result cannot leave a parallel call.
+//! maps whose keys borrow the text. Pairs of maps
+//! merge up a tree.
 use std::collections::BTreeMap;
 
 const GRAIN: usize = 1 << 15;
@@ -10,9 +10,6 @@ const GRAIN: usize = 1 << 15;
 struct Entry { count: usize, lines: Vec<u32> }
 
 type Index<'a> = BTreeMap<&'a str, Entry>;
-
-/// One word of a run: where it first appears, and its entry.
-struct Found { start: usize, end: usize, entry: Entry }
 
 /// The next word at or after `at`, as a span. Apostrophes join letters.
 fn word(bytes: &[u8], mut at: usize) -> Option<(usize, usize)> {
@@ -28,48 +25,55 @@ fn word(bytes: &[u8], mut at: usize) -> Option<(usize, usize)> {
 
 fn lines(bytes: &[u8]) -> u32 { bytes.iter().filter(|b| **b == b'\n').count() as u32 }
 
-/// Indexes the whole lines in from..to, the first of which has this number.
-fn scan(text: &str, from: usize, to: usize, first: u32) -> Vec<Found> {
-    let mut places: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut found: Vec<Found> = Vec::new();
-    let bytes = text.as_bytes();
-    let (mut at, mut line, mut number) = (from, from, first);
-    while let Some((start, end)) = word(&bytes[..to], at) {
+/// A run of whole lines and the number of the first.
+#[derive(Clone, Copy)]
+struct Run<'a> { text: &'a str, line: u32 }
+
+impl<'a> Run<'a> {
+    /// Cuts near the middle, just after a line end.
+    fn split(self) -> Option<(Run<'a>, Run<'a>)> {
+        if self.text.len() <= GRAIN { return None; }
+        let bytes = self.text.as_bytes();
+        let middle = bytes.len() / 2;
+        let cut = middle + bytes[middle..].iter().position(|b| *b == b'\n')? + 1;
+        let (left, right) = (&self.text[..cut], &self.text[cut..]);
+        Some((Run { text: left, line: self.line }, Run { text: right, line: self.line + lines(left.as_bytes()) }))
+    }
+}
+
+fn scan<'a>(run: Run<'a>) -> Index<'a> {
+    let mut index = Index::new();
+    let bytes = run.text.as_bytes();
+    let (mut at, mut line, mut number) = (0, 0, run.line);
+    while let Some((start, end)) = word(bytes, at) {
         number += lines(&bytes[line..start]);
         at = end;
         line = start;
-        let next = found.len();
-        let place = *places.entry(&text[start..end]).or_insert(next);
-        if place == next { found.push(Found { start, end, entry: Entry::default() }); }
-        let entry = &mut found[place].entry;
+        let entry = index.entry(&run.text[start..end]).or_default();
         entry.count += 1;
         if entry.lines.last() != Some(&number) { entry.lines.push(number); }
     }
-    found
+    index
 }
 
-/// Runs split just after a line end near their middle.
-fn collect(text: &str, from: usize, to: usize, first: u32) -> Vec<Found> {
-    let bytes = text.as_bytes();
-    let middle = from + (to - from) / 2;
-    let cut = match bytes[middle..to].iter().position(|b| *b == b'\n') {
-        Some(end) if to - from > GRAIN && middle + end + 1 < to => middle + end + 1,
-        _ => return scan(text, from, to, first),
-    };
-    let (mut left, right) = par { collect(text, from, cut, first), collect(text, cut, to, first + lines(&bytes[from..cut])) };
-    left.extend(right);
+/// The right map only holds later lines, so lists append in order.
+fn merge<'a>(mut left: Index<'a>, right: Index<'a>) -> Index<'a> {
+    for (word, more) in right {
+        let entry = left.entry(word).or_default();
+        entry.count += more.count;
+        entry.lines.extend(more.lines);
+    }
     left
 }
 
-fn index<'a>(text: &'a str) -> Index<'a> {
-    let mut index = Index::new();
-    // Runs arrive in order, so each word's lines stay sorted.
-    for found in collect(text, 0, text.len(), 1) {
-        let entry = index.entry(&text[found.start..found.end]).or_default();
-        entry.count += found.entry.count;
-        entry.lines.extend(found.entry.lines);
+fn index<'a>(run: Run<'a>) -> Index<'a> {
+    match run.split() {
+        None => scan(run),
+        Some((a, b)) => {
+            let (left, right) = par { index(a), index(b) };
+            merge(left, right)
+        }
     }
-    index
 }
 
 /// Consecutive lines print as ranges: 3-5, 9.
@@ -91,7 +95,7 @@ pub fn main(mut input: Stdin, mut out: Stdout, mut errors: Stderr, threads: Thre
         Ok(text) => text,
         Err(_) => { errors.write(b"concordance: the input is not UTF-8\n"); return; }
     };
-    let index = index(text);
+    let index = index(Run { text, line: 1 });
 
     let mut common: Vec<(&str, usize)> = Vec::new();
     for (word, entry) in &index { common.push((*word, entry.count)); }
