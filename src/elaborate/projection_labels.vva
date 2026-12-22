@@ -36,7 +36,9 @@ impl Compiler<'_> {
         // The root environment binds only Self, whose projections are families.
         if environment != 0 && path.declaration.is_none() && path.args.is_empty() {
             if let Some((owner, name)) = member(&path.name) {
-                if let Some((receiver, parent)) = environments[environment].types.get(&owner.to_string()).copied() {
+                // The stored seed ends this shared borrow only at a separate statement.
+                let bound = environments[environment].types.get(&owner.to_string()).copied();
+                if let Some((receiver, parent)) = bound {
                     let receiver = self.projected(environments, parameters, receiver, parent, fuel - 1);
                     let found = self.projected_member(environments, parameters, receiver, None, name, fuel - 1);
                     return self.definition(environments, parameters, found, fuel - 1);
