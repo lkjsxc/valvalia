@@ -19,5 +19,11 @@ pub fn probe() -> i64 {
         y.push(-100.0);
         rows += 1;
     }
+    // Exercise two complete chunks and a final short chunk.
+    let mut outputs = vec![0.0f32; 515];
+    let mut weights = Vec::new();
+    for i in 0usize..515 { weights.push(i as f32); }
+    math::matmul(outputs.as_mut_slice(), &[2.0f32], weights.as_slice());
+    for i in 0usize..515 { assert_eq!(outputs[i], 2.0f32 * (i as f32)); }
     42
 }

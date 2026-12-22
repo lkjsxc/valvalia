@@ -89,7 +89,7 @@ fn generate(models: &mut ReadDirectory, clock: &mut Clock, output: &mut Stdout, 
 }
 
 #[authority(world_arg_count, world_arg_len, world_arg_copy, read_directory_open, file_read, file_close, directory_close, clock_read, stdout_write, stderr_write)]
-pub fn main(mut arguments: Arguments, mut models: ReadDirectory, mut clock: Clock, mut output: Stdout, mut errors: Stderr) {
+pub fn main(mut arguments: Arguments, mut models: ReadDirectory, mut clock: Clock, mut output: Stdout, mut errors: Stderr, threads: Threads) {
     let args = arguments.args();
     match generate(&mut models, &mut clock, &mut output, &args) {
         Ok(report) => {
