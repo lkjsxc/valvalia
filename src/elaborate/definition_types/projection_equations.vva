@@ -285,6 +285,11 @@ impl Infer<'_, '_> {
                     }
                 } else { environment.insert(name, value); }
             }
+            if !rigid && (!arguments.is_empty() || !definition.associated.is_empty()) {
+                self.obligation(Obligation::Predicate {
+                    receiver, owner: index, arguments: arguments.clone(), span: self.source.types[bound].span,
+                });
+            }
             self.trait_headers.push((receiver, bound, arguments, declared.clone()));
             for parent in &definition.bounds { pending.push((*parent, declared.clone())); }
         }
@@ -379,6 +384,8 @@ impl Infer<'_, '_> {
                 continue;
             }
             match (self.shape(pattern), self.shape(actual)) {
+                (None, Some(shape)) if !self.literal_compatible(pattern, &shape) => return Ok(Match::No),
+                (Some(shape), None) if !self.literal_compatible(actual, &shape) => return Ok(Match::No),
                 (None, _) | (_, None) => deferred = true,
                 (Some(Shape::Vec(a)), Some(Shape::Vec(b)))
                 | (Some(Shape::Box(a)), Some(Shape::Box(b)))
@@ -428,6 +435,63 @@ impl Infer<'_, '_> {
         resolved.insert("Self".to_string(), receiver);
         resolved.insert(format!("$family::implementation:{index}"), receiver);
         Ok(Match::Yes(resolved))
+    }
+
+    fn literal_compatible(&self, variable: Variable, shape: &Shape) -> bool {
+        let node = &self.definition.nodes[variable];
+        (!node.integer || shape.integer())
+            && (!node.float || matches!(shape, Shape::Atom(name) if name == "f32" || name == "f64"))
+    }
+
+    // A completely unknown Self cannot be inferred by enumerating impls. Once
+    // its head is known, every compatible header counts, including those that
+    // would have to constrain an unknown child to match. Only a unique such
+    // header can supply equations. Projection slots wake on those same roots.
+    pub(super) fn solve_predicate(&mut self, id: usize, receiver: Variable,
+        owner: usize, arguments: &[Variable], span: a::Span) -> Result<bool> {
+        let root = self.root(receiver);
+        match self.shape(root) {
+            None if !self.definition.nodes[root].integer && !self.definition.nodes[root].float => {
+                self.watch(root, id);
+                return Ok(false);
+            }
+            Some(Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _)
+                | Shape::Projection(_, _, _, _) | Shape::Source(_)) => return Ok(true),
+            _ => {}
+        }
+        let head = self.shape_head(receiver);
+        let head_view = match &head { Some(name) => Some(name.as_str()), None => None };
+        let mut selected = None;
+        for candidate in self.implementations.trait_candidates_by_head(owner, head_view) {
+            let needs_equations = match self.implementation_application_environment(candidate, receiver, Some(arguments))? {
+                Match::No => continue,
+                Match::Yes(_) => false,
+                Match::Deferred => true,
+            };
+            if selected.is_some() {
+                self.watch_shape(receiver, id);
+                for argument in arguments { self.watch_shape(*argument, id); }
+                return Ok(false);
+            }
+            selected = Some((candidate, needs_equations));
+        }
+        let Some((candidate, true)) = selected else { return Ok(true); };
+        let implementation = self.source.impls[candidate].clone();
+        let Some(bound) = implementation.trait_ty else { return Ok(true); };
+        let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(true); };
+        let mut environment = BTreeMap::new();
+        for parameter in &implementation.generics {
+            if !parameter.lifetime { environment.insert(parameter.name.clone(), self.unknown()); }
+        }
+        let target = self.source_type(implementation.target, &environment)?;
+        let Some((_, provided, _)) = self.trait_application(target, &path, &environment)? else {
+            return Ok(true);
+        };
+        self.unify(receiver, target, span)?;
+        for position in 0..arguments.len() {
+            self.unify(arguments[position], provided[position], span)?;
+        }
+        Ok(true)
     }
 
     pub(super) fn solve_projection(

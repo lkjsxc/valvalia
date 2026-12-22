@@ -480,6 +480,12 @@ fn parameters(source: &a::Program, declaration: a::DeclarationId) -> Vec<String>
 }
 #[derive(Clone)]
 enum Obligation {
+    Predicate {
+        receiver: Variable,
+        owner: usize,
+        arguments: Vec<Variable>,
+        span: a::Span,
+    },
     PatternTest {
         pattern: a::PatternId,
         subject: Variable,
@@ -1251,12 +1257,7 @@ impl Infer<'_, '_> {
             .get(&name.to_string())
             .cloned()
     }
-    fn constructor(
-        &mut self,
-        path: &a::Path,
-        fields: &[(String, Variable)],
-        span: a::Span,
-    ) -> Result<Option<Variable>> {
+    fn nominal_application(&mut self, path: &a::Path) -> Result<Option<Variable>> {
         let Some(declaration) = path.declaration else {
             return Ok(None);
         };
@@ -1302,6 +1303,15 @@ impl Infer<'_, '_> {
         } else {
             self.shaped(Shape::Nominal(declaration, arguments))
         };
+        Ok(Some(nominal))
+    }
+    fn constructor(
+        &mut self,
+        path: &a::Path,
+        fields: &[(String, Variable)],
+        span: a::Span,
+    ) -> Result<Option<Variable>> {
+        let Some(nominal) = self.nominal_application(path)? else { return Ok(None); };
         let Some(Shape::Nominal(declaration, arguments)) = self.shape(nominal) else {
             return Ok(None);
         };
@@ -2481,6 +2491,9 @@ impl Infer<'_, '_> {
     }
     fn solve_obligation(&mut self, id: usize, obligation: Obligation) -> Result<bool> {
         match obligation {
+            Obligation::Predicate { receiver, owner, arguments, span } => {
+                return self.solve_predicate(id, receiver, owner, &arguments, span);
+            }
             Obligation::PatternTest { pattern, subject } => {
                 if self.pattern_test_pending(subject) {
                     self.watch_shape(subject, id);
@@ -2953,7 +2966,8 @@ impl Infer<'_, '_> {
             self.queued[id] = false;
             if let Some(obligation) = self.obligations[id].clone() {
                 let result = match &obligation {
-                    Obligation::PatternTest { .. }
+                    Obligation::Predicate { .. }
+                    | Obligation::PatternTest { .. }
                     | Obligation::Pattern { .. }
                     | Obligation::Coercion { .. }
                     | Obligation::Callable {
@@ -3028,14 +3042,6 @@ impl Infer<'_, '_> {
         let Ok(path) = self.names.library_type("borrow", "Borrow", span) else { return Ok(()); };
         let Some(declaration) = path.declaration else { return Ok(()); };
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(()); };
-        // Method calls contribute their ordinary declared Borrow<Q> headers.
-        for (receiver, bound, arguments, _) in self.trait_headers.clone() {
-            let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
-            if path.declaration == Some(declaration) && arguments.len() == 1usize {
-                let at = self.source.types[bound].span;
-                self.infer_integer_borrow(receiver, arguments[0], owner, at)?;
-            }
-        }
         // The map's private IndexKey projection cannot expose its Target until
         // the referent is known. Use the same Borrow fallback at this syntax
         // site, keyed by the canonical source declaration, not a name match.
@@ -3051,56 +3057,6 @@ impl Infer<'_, '_> {
             let Some(Shape::Ref(_, inner)) = self.shape(*query) else { continue; };
             let at = self.source.exprs[index].span;
             self.infer_integer_borrow(arguments[0], inner, owner, at)?;
-        }
-        Ok(())
-    }
-
-    /// Before numeric defaults, a bound whose receiver head has exactly one
-    /// structurally matching implementation fixes unresolved integer literals
-    /// in that implementation's trait arguments, as Rust's unique-impl
-    /// selection does: with `R: RangeBounds<usize>`, `drain(..2)` reads `2` as
-    /// usize. Blanket, competing or deferred candidates leave the default.
-    fn infer_integer_trait_arguments(&mut self) -> Result<()> {
-        for (receiver, bound, arguments, _) in self.trait_headers.clone() {
-            if arguments.is_empty() { continue; }
-            let Some(Shape::Nominal(_, _)) = self.shape(receiver) else { continue; };
-            let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
-            let Some(declaration) = path.declaration else { continue; };
-            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
-            let head = self.shape_head(receiver);
-            let head_view = match &head {
-                Some(head) => Some(head.as_str()),
-                None => None,
-            };
-            let mut selected = None;
-            let mut unique = true;
-            for candidate in self.implementations.trait_candidates_by_head(owner, head_view) {
-                match self.implementation_environment(candidate, receiver)? {
-                    projection_equations::Match::No => {}
-                    projection_equations::Match::Deferred => { unique = false; break; }
-                    projection_equations::Match::Yes(environment) => {
-                        if selected.is_some() { unique = false; break; }
-                        selected = Some((candidate, environment));
-                    }
-                }
-            }
-            if !unique { continue; }
-            let Some((candidate, environment)) = selected else { continue; };
-            let Some(implemented) = self.source.impls[candidate].trait_ty else { continue; };
-            let a::Type::Path(implemented) = self.source.types[implemented].kind.clone() else { continue; };
-            let Some((_, provided, _)) = self.trait_application(receiver, &implemented, &environment)? else { continue; };
-            if provided.len() != arguments.len() { continue; }
-            let span = self.source.types[bound].span;
-            let mut changed = false;
-            for position in 0..provided.len() {
-                let root = self.root(provided[position]);
-                let known = matches!(self.shape(arguments[position]), Some(Shape::Atom(name)) if integer_name(&name));
-                if known && self.shape(root).is_none() && self.definition.nodes[root].integer {
-                    self.unify(provided[position], arguments[position], span)?;
-                    changed = true;
-                }
-            }
-            if changed { self.solve()?; }
         }
         Ok(())
     }
@@ -3137,7 +3093,6 @@ impl Infer<'_, '_> {
             }
         }
         self.infer_integer_borrow_queries()?;
-        self.infer_integer_trait_arguments()?;
         // Preserve the existing usize context for unresolved builtin indices.
         // A known nominal receiver keeps ordinary integer/trait inference.
         // Record every compatibility default: if its unresolved receiver later

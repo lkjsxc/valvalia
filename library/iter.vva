@@ -260,7 +260,7 @@ impl<I: Iterator> IntoIterator for Chain<I> {
 
 pub trait IteratorExt<I: Iterator> {
     fn count(self) -> usize;
-    fn collect<B: CollectItem<Item = I::Item> + FromIterator<I::Item>>(self) -> B;
+    fn collect<B: FromIterator<I::Item>>(self) -> B;
     fn enumerate(self) -> Enumerate<I>;
     fn take(self, remaining: usize) -> Take<I>;
     fn skip(self, remaining: usize) -> Skip<I>;
@@ -292,7 +292,7 @@ impl<I: Iterator> IteratorExt<I> for I {
     fn count(self) -> usize {
         count(self)
     }
-    fn collect<B: CollectItem<Item = I::Item> + FromIterator<I::Item>>(self) -> B {
+    fn collect<B: FromIterator<I::Item>>(self) -> B {
         <B as FromIterator<I::Item>>::from_iter(Items(self))
     }
     fn enumerate(self) -> Enumerate<I> {
@@ -1248,11 +1248,6 @@ pub trait Extend<A> {
     fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = A>;
 }
 
-/// The destination determines the item type even for an unsuffixed range.
-pub trait CollectItem {
-    type Item;
-}
-
 // An Iterator can be collected without implementing IntoIterator itself.
 struct Items<I>(I);
 impl<I: Iterator> IntoIterator for Items<I> {
@@ -1260,18 +1255,12 @@ impl<I: Iterator> IntoIterator for Items<I> {
     fn into_iter(self) -> I { self.0 }
 }
 
-impl<T> CollectItem for Vec<T> {
-    type Item = T;
-}
 impl<T> FromIterator<T> for Vec<T> {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
         collect(values.into_iter())
     }
 }
 
-impl CollectItem for String {
-    type Item = char;
-}
 impl FromIterator<char> for String {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = char> {
         let mut result = String::new();

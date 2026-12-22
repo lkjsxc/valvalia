@@ -1,0 +1,19 @@
+// expect: value 42
+// witness: {}
+use std::collections::{BTreeMap, BTreeSet};
+fn count(text: &str) -> usize {
+    let mut counts = BTreeMap::new();
+    for w in text.split(' ') { *counts.entry(w.to_string()).or_insert(0usize) += 1; }
+    let ranked: BTreeSet<(usize, String)> = counts.into_iter().map(|(w, n)| (n, w)).collect();
+    ranked.iter().map(|p| p.0).sum()
+}
+pub fn probe() -> i64 {
+    let a = [(String::from("N"), 39i64)];
+    let mut m = BTreeMap::new();
+    for p in a.iter() { *m.entry(p.0.clone()).or_insert(0i64) += p.1; }
+    let values: Vec<_> = m.into_iter().map(|(_, n)| n).collect();
+    let xs = &values[..];
+    if xs.get(2..).is_some() || !xs.get(1..).unwrap().is_empty() { return -1; }
+    let suffix = xs.get(0..).unwrap();
+    *suffix.get(0).unwrap() + count("b a b") as i64
+}
