@@ -610,6 +610,7 @@ struct Infer<'a, 'b> {
     obligations: Vec<Option<Obligation>>,
     queue: Vec<usize>,
     fallback: Vec<usize>,
+    pending_equalities: Vec<(Variable, Variable, a::Span)>,
     // Question marks whose error types stayed unknown through the first
     // solve; they fall back to equal errors (no From conversion).
     settled_tries: BTreeSet<usize>,
@@ -996,6 +997,16 @@ impl Infer<'_, '_> {
             }
         }
         Ok(())
+    }
+    fn equality(&mut self, left: Variable, right: Variable, span: a::Span) -> Result<()> {
+        // Equality's trait/autoderef selection is not an inference rule.
+        if matches!(self.shape(left), Some(Shape::Ref(..)))
+            || matches!(self.shape(right), Some(Shape::Ref(..)))
+        {
+            return Ok(());
+        }
+        self.unify(left, right, span)
+            .map_err(|problem| context(problem, "equality operand types differ"))
     }
     fn pending_operation(&self, mut variable: Variable) -> bool {
         loop {
@@ -2065,12 +2076,14 @@ impl Infer<'_, '_> {
                     self.unify(right, boolean, span)?;
                     boolean
                 } else if op == "==" || op == "!=" {
-                    // Equality's trait/autoderef selection is not an inference rule.
-                    if !matches!(self.shape(left), Some(Shape::Ref(..)))
-                        && !matches!(self.shape(right), Some(Shape::Ref(..)))
+                    // A pending method or projection may return a reference.
+                    // Give it a chance to do so before equating the operands.
+                    if (self.shape(left).is_none() && self.pending_operation(left))
+                        || (self.shape(right).is_none() && self.pending_operation(right))
                     {
-                        self.unify(left, right, span)
-                            .map_err(|problem| context(problem, "equality operand types differ"))?;
+                        self.pending_equalities.push((left, right, span));
+                    } else {
+                        self.equality(left, right, span)?;
                     }
                     self.atom("bool")
                 } else if matches!(op.as_str(), "<" | "<=" | ">" | ">=") {
@@ -3144,6 +3157,11 @@ impl Infer<'_, '_> {
 
     fn finish(mut self) -> Result<DefinitionTypes> {
         self.solve()?;
+        for index in 0..self.pending_equalities.len() {
+            let (left, right, span) = self.pending_equalities[index];
+            self.equality(left, right, span)?;
+            self.solve()?;
+        }
         // Question marks whose errors never became known keep the old rule:
         // the error types are equal.
         for id in 0..self.obligations.len() {
@@ -3277,6 +3295,7 @@ pub(super) fn infer(
         obligations: Vec::new(),
         queue: Vec::new(),
         fallback: Vec::new(),
+        pending_equalities: Vec::new(),
         settled_tries: BTreeSet::new(),
         ambiguous_operators: BTreeMap::new(),
         queued: Vec::new(),
@@ -3443,6 +3462,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             obligations: Vec::new(),
             queue: Vec::new(),
             fallback: Vec::new(),
+            pending_equalities: Vec::new(),
             settled_tries: BTreeSet::new(),
             ambiguous_operators: BTreeMap::new(),
             queued: Vec::new(),

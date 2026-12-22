@@ -1,0 +1,8 @@
+// expect: value true
+// witness: {}
+pub fn probe() -> bool {
+    let owner = "abc".to_string();
+    let view = owner.as_str();
+    let other = "abc".to_string();
+    view == other && other == view
+}
