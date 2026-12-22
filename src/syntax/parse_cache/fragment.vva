@@ -639,7 +639,7 @@ pub(crate) fn install(p: &mut Program, site: &Site, data: &[u8]) -> Option<Parse
     let prefix = Stamp::new(&local);
     // The ordinary wire reader intentionally accepts other body bases. This
     // private use requires the canonical local layout, including zero bases.
-    let mut header = b"VVAPARSE2"[..].to_vec();
+    let mut header = b"VVAPARSE3"[..].to_vec();
     prefix.write(&mut header);
     if !data.starts_with(&header) { return None; }
     let mut report = super::restore(&mut local, &prefix, data)?;

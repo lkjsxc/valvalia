@@ -1,0 +1,47 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Cell" cell 3
+type "&Cell" ref shared 7
+type "Hides" struct move "view" 8
+type "&i64" ref shared 3
+type "Maybe" enum move
+variant "None"
+variant "Some" "0" 9
+endtype
+fn "probe" 0 0
+local "a" 10 let
+local "b" 10 let
+local "first" 11 let
+local "second" 11 let
+local "done" 0 let
+local "x" 3 mut
+local "y" 3 mut
+@1 int 5 42
+@1 int 6 42
+@2 borrow 0 shared 5
+@2 borrow 1 shared 6
+@3 par
+@4 call 2 1 0
+@5 call 3 1 1
+@6 drop 2
+@6 drop 3
+@6 drop 5
+@6 drop 6
+@6 unit 4
+@7 return 4
+endfn
+fn "none" 1 11
+return-leaf 0 variant 1 0 field 0 bound 0
+local "input" 10 let
+local "none" 11 let
+@1 variant 1 0
+@2 drop 0
+@3 return 1
+endfn

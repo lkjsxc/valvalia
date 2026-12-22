@@ -1,0 +1,8 @@
+// expect: value 511
+const fn index(n: usize) -> type { if n <= 255 { u8 } else { usize } }
+struct Links<const N: usize> { next: [index(N); N] }
+pub fn probe() -> usize {
+    let short = Links::<255> { next: [255u8; 255] };
+    let long = Links::<256> { next: [256usize; 256] };
+    (short.next[254] as usize) + long.next[255]
+}

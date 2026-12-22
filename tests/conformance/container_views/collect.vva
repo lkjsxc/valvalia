@@ -1,0 +1,6 @@
+// expect: value 3
+pub fn probe() -> usize {
+    let line = String::from("a b c");
+    let words: Vec<&str> = line.split(' ').collect();
+    words.len()
+}

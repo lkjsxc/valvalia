@@ -1,0 +1,7 @@
+// expect: trap R0009
+fn read(offset: usize) -> usize {
+    let bytes = [0u8; 8];
+    if offset >= bytes.len() { return 0usize; }
+    word(&bytes, offset)
+}
+fn probe() -> usize { read(1usize) }

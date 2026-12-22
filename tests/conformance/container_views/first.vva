@@ -1,0 +1,7 @@
+// expect: value 3
+fn first<'a>(xs: &[&'a str]) -> &'a str { xs[0] }
+pub fn probe() -> usize {
+    let s = String::from("abc");
+    let a = [s.as_str(), "de"];
+    first(&a).len()
+}

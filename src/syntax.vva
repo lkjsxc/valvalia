@@ -3,6 +3,7 @@ mod default;
 mod debug;
 mod hash;
 pub(crate) mod parse_cache;
+mod comptime;
 pub(crate) mod footprint;
 pub(crate) mod integer_literals;
 pub(crate) mod macros;
@@ -683,7 +684,7 @@ fn unexpanded_fragment(source: &str, configuration: BuildConfiguration) -> Resul
     let mut parser = Parser {
         tokens, documentation: lexer.documentation, at: 0, program, module: String::new(), scope: 0,
         diagnostics: Vec::new(), blocked: Vec::new(), recovery: Vec::new(), qualified_recovery: Vec::new(), diagnostic_keys: BTreeSet::new(),
-        self_context: None, expansion: None, probing: false, fragment: false,
+        comptime: None, self_context: None, expansion: None, probing: false, fragment: false,
         declaration_probe: false, member_refusals: Vec::new(),
         block: None, macro_scope: None, macro_carriers: Vec::new(), edit_statement_spans: None,
     };
@@ -821,7 +822,7 @@ pub fn parse_file_report(
         recovery: Vec::new(),
         qualified_recovery: Vec::new(),
         diagnostic_keys: BTreeSet::new(),
-        self_context: None,
+        comptime: None, self_context: None,
         expansion: None,
         probing: false,
         fragment: false,
@@ -1013,6 +1014,7 @@ struct Parser {
     qualified_recovery: Vec<(Span, usize, usize)>,
     member_refusals: Vec<usize>,
     diagnostic_keys: BTreeSet<(FileId, usize, usize, String, String)>,
+    comptime: Option<String>,
     self_context: Option<usize>,
     expansion: Option<usize>,
     probing: bool,
@@ -1581,6 +1583,7 @@ impl Parser {
     fn add_type(&mut self, kind: Type, span: Span) -> TypeId {
         let id = self.program.types.len();
         self.program.types.push(TypeNode {
+            field_source: None,
             kind,
             span,
             scope: self.scope,
@@ -2612,6 +2615,49 @@ impl Parser {
     fn at_gt(&self) -> bool {
         self.is(">") || self.is(">>") || self.is(">>=") || self.is(">=")
     }
+    fn dimension_call(&mut self) -> Result<String, Diagnostic> {
+        let mut text = self.ident()?;
+        while self.take("::") {
+            text.push_str("::");
+            if self.take("<") {
+                text.push('<');
+                self.dimension_atoms(&mut text, ">")?;
+                break;
+            }
+            text.push_str(&self.ident()?);
+        }
+        self.expect("(")?;
+        text.push('(');
+        self.dimension_atoms(&mut text, ")")?;
+        Ok(text)
+    }
+    fn dimension_atoms(&mut self, text: &mut String, end: &str) -> Result<(), Diagnostic> {
+        let mut first = true;
+        while !self.is(end) {
+            if !first { text.push(','); }
+            first = false;
+            if self.token().kind == TokenKind::Number {
+                text.push_str(&self.token().text);
+                self.at += 1;
+            } else { text.push_str(&self.ident()?); }
+            if !self.take(",") { break; }
+        }
+        self.expect(end)?;
+        text.push_str(end);
+        Ok(())
+    }
+    fn braced_dimension(&mut self) -> Result<TypeId, Diagnostic> {
+        self.expect("{")?;
+        let span = self.token().span;
+        if self.token().kind != TokenKind::Ident { return Err(self.unsupported("const generic arithmetic")); }
+        let text = self.dimension_call()?;
+        let span = self.finish_span(span);
+        self.expect("}")?;
+        let argument = self.add_type(Type::Path(Path { qualification: None,
+            declaration: None, name: text.clone(), args: Vec::new(), bindings: Vec::new() }), span);
+        self.program.constant_arguments.insert(argument, text);
+        Ok(argument)
+    }
     fn generic_args(&mut self) -> Result<Vec<TypeId>, Diagnostic> {
         if !self.lt() { return Err(self.err("expected `<`")); }
         let mut args = Vec::new();
@@ -2640,8 +2686,9 @@ impl Parser {
                     declaration: None, name: text.clone(), args: Vec::new(), bindings: Vec::new() }), span);
                 self.program.constant_arguments.insert(argument, text);
                 args.push(argument);
+            } else if self.is("{") {
+                args.push(self.braced_dimension()?);
             } else {
-                if self.is("{") { return Err(self.unsupported("braced const generic arguments")); }
                 let span = self.token().span;
                 let argument = self.ty()?;
                 // Generic argument provenance needs its own scope and span;
@@ -3100,8 +3147,13 @@ impl Parser {
                 TypeFrame::Array { span } => {
                     if self.take(";") {
                         let length_span = self.token().span;
-                        let mut len = String::new();
-                        while !self.is("]") {
+                        let mut look = self.at;
+                        while look + 1usize < self.tokens.len() && self.tokens[look].kind == TokenKind::Ident
+                            && self.tokens[look + 1usize].text == "::" { look += 2usize; }
+                        let call = self.tokens.get(look).is_some_and(|token| token.text == "<"
+                            || token.kind == TokenKind::Ident && self.tokens.get(look + 1usize).is_some_and(|next| next.text == "("));
+                        let mut len = if call { self.dimension_call()? } else { String::new() };
+                        while !call && !self.is("]") {
                             if self.token().kind != TokenKind::Number && self.token().kind != TokenKind::Ident
                                 && !matches!(self.token().text.as_str(), "*" | "(" | ")" | "::") {
                                 return Err(self.unsupported("dimension expressions other than usize products"));
@@ -3111,8 +3163,10 @@ impl Parser {
                             self.at += 1usize;
                         }
                         len = len.replace(" :: ", "::");
-                        let parts = crate::dimension_syntax::factors(&len).ok_or_else(|| Diagnostic::new(length_span, "E_TYPE", "invalid dimension product"))?;
-                        if parts.len() == 1usize { len = parts[0].clone(); }
+                        if !call {
+                            let parts = crate::dimension_syntax::factors(&len).ok_or_else(|| Diagnostic::new(length_span, "E_TYPE", "invalid dimension product"))?;
+                            if parts.len() == 1usize { len = parts[0].clone(); }
+                        }
                         // Preserve the existing single-name projection for lookup and queries.
                         if !len.contains('*') && !len.contains('(') { len = len.replace(' ', ""); }
                         let length_span = self.finish_span(length_span);
@@ -3253,6 +3307,9 @@ impl Parser {
                     if image_storage && interior_mutable_static_type(&path.name) {
                         return Err(Diagnostic::new(span, "E_UNSUPPORTED", "static type has interior mutability"));
                     }
+                    if path.name == "type" && self.tokens[self.at - 1usize].text == "type" {
+                        return Err(Diagnostic::new(span, "E_STAGE", "type classifies runtime types and cannot classify itself"));
+                    }
                     self.capability_path(&path.name)?;
                     if (path.name == "Fn" || path.name == "FnMut" || path.name == "FnOnce")
                         && self.take("(")
@@ -3265,6 +3322,13 @@ impl Parser {
                             kind: TypeListKind::Callable(path),
                         });
                     } else {
+                        if self.take("(") {
+                            if !path.args.is_empty() || !path.bindings.is_empty() || path.qualification.is_some() {
+                                return Err(self.unsupported("type selector with generic or qualified arguments"));
+                            }
+                            path.name.push('(');
+                            self.dimension_atoms(&mut path.name, ")")?;
+                        }
                         value = self.add_finished_type(Type::Path(path), span);
                     }
                 }
@@ -3299,6 +3363,10 @@ impl Parser {
                             }),
                             lifetime_span,
                         ));
+                        parsed = true;
+                    } else if self.is("{") {
+                        if !path.bindings.is_empty() { return Err(self.err("positional arguments must precede bindings")); }
+                        path.args.push(self.braced_dimension()?);
                         parsed = true;
                     } else if self.token().kind == TokenKind::Number {
                         if !path.bindings.is_empty() {
@@ -3386,6 +3454,24 @@ impl Parser {
         let mut params = Vec::new();
         let mut patterns: Vec<(usize, PatternId)> = Vec::new();
         let mut method_context = None;
+        let mut parameter: Option<String> = None;
+        if self.is("comptime") && self.tokens[self.at + 1usize].text != ":" {
+            if !const_qualified || !generics.is_empty() { return Err(self.unsupported("a comptime parameter requires a plain const fn")); }
+            let site = self.token().span;
+            self.at += 1usize;
+            let name = self.ident()?;
+            self.expect(":")?;
+            self.expect("type")?;
+            self.take(",");
+            if !self.is(")") { return Err(self.unsupported("multiple parameters with a comptime type")); }
+            parameter = Some(name.clone());
+            let count = "$field_count".to_string();
+            generics.push(GenericParam { constant: true, name: count.clone(), default: None,
+                lifetime: false, implicit: false, bounds: Vec::new(), span: site });
+            let inner = self.stage_word(site);
+            let ty = self.add_type(Type::Array { inner, len: count }, site);
+            params.push(Param { name: format!("$widths:{name}"), ty, mutable: false, span: site });
+        }
         while !self.is(")") {
             let start = self.token().span;
             let parameter_at = self.at;
@@ -3451,13 +3537,24 @@ impl Parser {
             }
         }
         self.expect(")")?;
-        let result = if self.take("->") { self.ty()? } else { 1 };
+        let arrow = self.take("->");
+        let type_result = arrow && self.is("type");
+        let result = if type_result {
+            let site = self.token().span;
+            if !const_qualified { return Err(Diagnostic::new(site, "E_STAGE", "a type result requires a const fn")); }
+            self.at += 1usize;
+            self.stage_word(site)
+        } else if arrow { self.ty()? } else { 1 };
         let mut outlives = Vec::new();
         let predicates = self.function_where_clause(&mut generics, &mut outlives)?;
+        let type_parameter = parameter.is_some();
+        if type_parameter && type_result { return Err(self.unsupported("type results over record parameters")); }
+        let previous_parameter = std::mem::replace(&mut self.comptime, parameter);
         let previous_self = self.self_context;
         self.self_context = method_context;
         let body = if self.take(";") { Ok(None) } else { self.block().map(|body: usize| -> Option<usize> { Some(body) }) };
         self.self_context = previous_self;
+        self.comptime = previous_parameter;
         let body = body?;
         if body.is_none() {
             if require_body {
@@ -3489,12 +3586,15 @@ impl Parser {
                 }
             }
         }
+        let type_results = if type_result { self.selector(body, span)? } else { Vec::new() };
         let id = self.program.functions.len();
         if let Some(form) = self.program.impl_traits.get_mut(&result) {
             form.result = Some(id);
         }
         self.program.functions.push(Function {
             const_qualified,
+            type_results,
+            type_parameter,
             name,
             module: self.module.clone(),
             generics,
@@ -4145,6 +4245,12 @@ impl Parser {
     }
 
     fn block_part(&mut self) -> Result<BlockPart, Diagnostic> {
+        if self.is("type") && self.tokens[self.at + 1usize].text == "}" {
+            return Err(Diagnostic::new(self.token().span, "E_STAGE", "type cannot classify itself"));
+        }
+        if self.is("comptime") && self.tokens[self.at + 1usize].text == "for" {
+            return self.field_loop();
+        }
         if self.probing && self.is_macro_rules_definition() {
             let attrs: Vec<Attribute> = Vec::new();
             self.macro_definition(&attrs, &Visibility::Private)?;

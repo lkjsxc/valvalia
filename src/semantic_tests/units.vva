@@ -278,7 +278,7 @@ mod check_tests {
     }
 
     pub fn recursive_containers_preserve_the_reference_storage_rule() {
-        for reference in vec![false, true] {
+        for mutable in vec![false, true] {
             let mut types = primitives();
             types.push(Type { seal_members: None,
                 name: "Node".to_string(),
@@ -291,7 +291,7 @@ mod check_tests {
                         },
                         Field {
                             name: "value".to_string(),
-                            ty: if reference { 9 } else { I64 },
+                            ty: 9,
                         },
                     ],
                     copy: false,
@@ -305,7 +305,7 @@ mod check_tests {
                 name: "Reference".to_string(),
                 kind: TypeKind::Ref {
                     inner: I64,
-                    mutable: false,
+                    mutable,
                 },
             });
             let value = program(
@@ -315,7 +315,7 @@ mod check_tests {
                 I64,
                 vec![Op::Int { dst: 0, value: 42 }, Op::Return { src: 0 }],
             );
-            if reference {
+            if mutable {
                 rejection(value, "E_BORROW");
             } else {
                 assert!(check(value).is_ok());
@@ -324,7 +324,7 @@ mod check_tests {
     }
 
     pub fn heap_storage_rejects_views() {
-        let mut types = with_ref(false);
+        let mut types = with_ref(true);
         types.push(Type { seal_members: None,
             name: "BoxView".to_string(),
             kind: TypeKind::Box { inner: 7 },

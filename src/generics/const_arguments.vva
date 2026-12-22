@@ -59,7 +59,7 @@ pub(crate) fn validate(source: &a::Program) -> Result<(), a::Diagnostic> {
         }
     }
     for (id, text) in &source.constant_arguments {
-        if literal(text).is_none() {
+        if literal(text).is_none() && crate::dimension_syntax::call(text).is_none() {
             return Err(a::Diagnostic::new(source.types[*id].span, "E_TYPE", "const argument must be a usize literal"));
         }
     }
@@ -149,9 +149,14 @@ fn nominal_target(source: &a::Program, mut id: a::TypeId) -> bool {
 
 fn validate_uses(source: &a::Program) -> Result<(), a::Diagnostic> {
 
+    let mut computed = false;
     for (id, node) in source.types.iter().enumerate() {
+        if let a::Type::Path(path) = &node.kind {
+            if crate::dimension_syntax::call(&path.name).is_some() { computed = true; }
+        }
         if let a::Type::Array { len, .. } = &node.kind {
             let span = source.array_length_spans.get(&id).copied().unwrap_or(node.span);
+            if crate::dimension_syntax::call(len).is_some() { computed = true; continue; }
             let parts = super::dimensions::factors(len).ok_or_else(|| a::Diagnostic::new(span, "E_TYPE", "invalid dimension product"))?;
             let mut coefficient = 1usize;
             for part in parts {
@@ -167,7 +172,7 @@ fn validate_uses(source: &a::Program) -> Result<(), a::Diagnostic> {
             }
         }
     }
-    if !has_parameters(source) { return Ok(()); }
+    if !computed && !has_parameters(source) { return Ok(()); }
     for node in &source.patterns {
         let shadowed = match &node.kind {
             a::Pattern::Bind { name, .. } => declared(source, node.span, name),
@@ -202,6 +207,9 @@ fn validate_uses(source: &a::Program) -> Result<(), a::Diagnostic> {
             if !seen.insert(id) { continue; }
             match &terms[id] {
                 super::Term::Named(name, children) => {
+                    if name == "$const-call" {
+                        return Err(a::Diagnostic::new(implementation.span, "E_UNSUPPORTED", "computed dimensions cannot select an implementation"));
+                    }
                     if name == "$const-product" {
                         return Err(a::Diagnostic::new(implementation.span, "E_UNSUPPORTED", "symbolic dimension products in implementation selection require an injective source contract"));
                     }

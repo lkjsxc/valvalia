@@ -1,0 +1,3 @@
+// expect: reject E_STAGE
+const fn universe() -> type { type }
+pub fn probe() -> usize { 42 }

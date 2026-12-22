@@ -1,0 +1,188 @@
+//! Prints digits of pi from Gosper's series, summed by binary splitting:
+//!   pi + 6 = sum (50n - 6) * prod n(2n - 1) / (3 (3n - 1)(3n - 2))
+//! Halves of the series and halves of each product run in parallel. Products
+//! are written into disjoint parts of one output buffer.
+
+const BASE: u64 = 1_000_000_000;
+const SMALL: usize = 32;
+const PARALLEL: usize = 256;
+
+/// Little-endian base 10^9 without leading zeros.
+type Number = Vec<u32>;
+
+fn number(mut n: u64) -> Number {
+    let mut out = vec![];
+    while n > 0 { out.push((n % BASE) as u32); n /= BASE; }
+    out
+}
+
+fn limb(n: &[u32], i: usize) -> u32 { if i < n.len() { n[i] } else { 0 } }
+
+fn trim(n: &mut Number) {
+    while n.last() == Some(&0) { n.pop(); }
+}
+
+/// out += n; the caller leaves room for the carry.
+fn add_into(out: &mut [u32], n: &[u32]) {
+    let mut carry = 0;
+    for i in 0..out.len() {
+        if i >= n.len() && carry == 0 { return; }
+        let sum = out[i] + carry + limb(n, i);
+        carry = (sum >= BASE as u32) as u32;
+        out[i] = sum - carry * BASE as u32;
+    }
+    assert_eq!(carry, 0);
+}
+
+fn subtract_from(out: &mut [u32], n: &[u32]) {
+    let mut borrow = 0;
+    for i in 0..out.len() {
+        if i >= n.len() && borrow == 0 { return; }
+        let take = limb(n, i) + borrow;
+        borrow = (out[i] < take) as u32;
+        out[i] = out[i] + borrow * BASE as u32 - take;
+    }
+    assert_eq!(borrow, 0);
+}
+
+fn add(a: &[u32], b: &[u32]) -> Number {
+    let mut out = a.to_vec();
+    out.resize(a.len().max(b.len()) + 1, 0);
+    add_into(&mut out, b);
+    trim(&mut out);
+    out
+}
+
+/// Schoolbook product into a zeroed buffer of a.len() + b.len() limbs.
+fn small_product(out: &mut [u32], a: &[u32], b: &[u32]) {
+    for (i, x) in a.iter().enumerate() {
+        let mut carry = 0u64;
+        for j in 0..b.len() {
+            let t = out[i + j] as u64 + *x as u64 * b[j] as u64 + carry;
+            out[i + j] = (t % BASE) as u32;
+            carry = t / BASE;
+        }
+        out[i + b.len()] = carry as u32;
+    }
+}
+
+/// Karatsuba: the low and high products fill the two halves of `out`.
+fn product(out: &mut [u32], a: &[u32], b: &[u32]) {
+    let half = (a.len().max(b.len()) + 1) / 2;
+    if a.len().min(b.len()) <= SMALL.max(half) {
+        // Too small, or too lopsided for one cut to split both.
+        if a.len() <= SMALL || b.len() <= SMALL { return small_product(out, a, b); }
+        let (long, short) = if a.len() > b.len() { (a, b) } else { (b, a) };
+        for (i, piece) in long.chunks(short.len()).enumerate() {
+            add_into(&mut out[i * short.len()..], &multiply(piece, short));
+        }
+        return;
+    }
+    let (a0, a1) = a.split_at(half);
+    let (b0, b1) = b.split_at(half);
+    let mut middle = {
+        let (low, high) = out.split_at_mut(2 * half);
+        if a.len() < PARALLEL {
+            product(low, a0, b0);
+            product(high, a1, b1);
+            cross(a0, a1, b0, b1)
+        } else {
+            let (_, middle) = par { outer(low, high, a0, a1, b0, b1), cross(a0, a1, b0, b1) };
+            middle
+        }
+    };
+    subtract_from(&mut middle, &out[..2 * half]);
+    subtract_from(&mut middle, &out[2 * half..]);
+    trim(&mut middle);
+    add_into(&mut out[half..], &middle);
+}
+
+fn outer(low: &mut [u32], high: &mut [u32], a0: &[u32], a1: &[u32], b0: &[u32], b1: &[u32]) {
+    par { product(low, a0, b0), product(high, a1, b1) };
+}
+
+fn cross(a0: &[u32], a1: &[u32], b0: &[u32], b1: &[u32]) -> Number {
+    multiply(&add(a0, a1), &add(b0, b1))
+}
+
+fn multiply(a: &[u32], b: &[u32]) -> Number {
+    let mut out = vec![0; a.len() + b.len()];
+    product(&mut out, a, b);
+    trim(&mut out);
+    out
+}
+
+/// Long division (Knuth's Algorithm D). Returns the quotient.
+fn divide(a: &[u32], b: &[u32]) -> Number {
+    let scale = (BASE / (b[b.len() - 1] as u64 + 1)) as u32;
+    let mut rest = multiply(a, &[scale]);
+    let b = multiply(b, &[scale]);
+    let n = b.len();
+    rest.resize(a.len() + 1, 0);
+    let mut out = vec![0; rest.len() - n];
+    for at in (0..out.len()).rev() {
+        let top = rest[at + n] as u64 * BASE + rest[at + n - 1] as u64;
+        let mut digit = (top / b[n - 1] as u64).min(BASE - 1);
+        let mut carry = 0i64;
+        for i in 0..=n {
+            let y = limb(&b, i);
+            let t = rest[at + i] as i64 - (digit * y as u64) as i64 + carry;
+            rest[at + i] = t.rem_euclid(BASE as i64) as u32;
+            carry = t.div_euclid(BASE as i64);
+        }
+        while carry < 0 {
+            digit -= 1;
+            let mut up = 0;
+            for i in 0..=n {
+                let sum = rest[at + i] + limb(&b, i) + up;
+                up = (sum >= BASE as u32) as u32;
+                rest[at + i] = sum - up * BASE as u32;
+            }
+            carry += up as i64;
+        }
+        out[at] = digit as u32;
+    }
+    trim(&mut out);
+    out
+}
+
+/// A run of terms: its sum is t / q, and p / q scales whatever follows it.
+struct Terms { p: Number, q: Number, t: Number }
+
+fn terms(from: u64, to: u64) -> Terms {
+    if to - from == 1 {
+        let n = from;
+        let p = number(n * (2 * n - 1));
+        let t = multiply(&p, &number(50 * n - 6));
+        return Terms { p, q: number(3 * (3 * n - 1) * (3 * n - 2)), t };
+    }
+    let mid = from + (to - from) / 2;
+    let (l, r) = if to - from < 64 { (terms(from, mid), terms(mid, to)) } else { par { terms(from, mid), terms(mid, to) } };
+    let ((p, q), (a, b)) = par { both(&l.p, &r.p, &l.q, &r.q), both(&l.t, &r.q, &l.p, &r.t) };
+    Terms { p, q, t: add(&a, &b) }
+}
+
+fn both(a: &[u32], b: &[u32], c: &[u32], d: &[u32]) -> (Number, Number) {
+    par { multiply(a, b), multiply(c, d) }
+}
+
+/// pi * 10^(9 * limbs), rounded down after two guard limbs.
+fn pi(limbs: usize) -> Number {
+    // Each term adds log10(13.5) = 1.13 digits.
+    let sum = terms(1, (limbs as u64 + 2) * 8 + 8);
+    let mut shifted = vec![0; limbs + 2];
+    shifted.extend_from_slice(&sum.t);
+    let mut out = divide(&shifted, &sum.q);
+    *out.last_mut().unwrap() -= 6;
+    out.split_off(2)
+}
+
+pub fn main(mut args: Arguments, mut out: Stdout, threads: Threads) {
+    let digits: usize = args.args().first()
+        .and_then(|a| std::str::from_utf8(a).ok()).and_then(|a| a.parse().ok()).unwrap_or(1000);
+    let pi = pi((digits + 8) / 9);
+    let mut text = String::new();
+    for limb in pi[..pi.len() - 1].iter().rev() { text.push_str(&format!("{limb:09}")); }
+    out.write(b"3.\n");
+    for line in text.as_bytes()[..digits].chunks(50) { out.write(line); out.write(b"\n"); }
+}

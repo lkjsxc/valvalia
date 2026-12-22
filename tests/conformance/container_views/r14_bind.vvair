@@ -1,0 +1,40 @@
+valvalia-ir 1
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "view" ref shared 3
+type "values" vec 7
+type "dest" ref mut 8
+type "Env" struct copy
+type "&Env" ref shared 10
+type "fn" function 0 9 7
+type "&fn" ref shared 12
+fn "add" 3 0
+store-leaf 1 deref each from 2
+local "env" 11 let
+local "v" 9 let
+local "s" 7 let
+local "unit" 0 let
+@4 drop 0
+@5 intrinsic 3 "vec_push" 1 2
+@6 return 3
+endfn
+fn "probe" 0 3
+local "env" 10 let
+local "receiver" 11 let
+local "function" 13 let
+local "result" 3 let
+@7 struct 0
+@8 borrow 1 shared 0
+@9 bind 2 0 1
+@10 drop 2
+@11 drop 0
+@12 int 3 42
+@13 return 3
+endfn
+# expect: reject E_BORROW
+# diagnostic: 33:1: E_BORROW store-leaf contracts require direct calls

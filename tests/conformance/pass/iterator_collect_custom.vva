@@ -1,0 +1,15 @@
+// expect: value 42
+use std::iter::{CollectItem, FromIterator};
+struct Total(i64);
+impl CollectItem for Total { type Item = i64; }
+impl FromIterator<i64> for Total {
+    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = i64> {
+        let mut total = 0i64;
+        for value in values { total += value; }
+        Total(total)
+    }
+}
+pub fn probe() -> i64 {
+    let result: Total = [20i64, 22].iter().copied().collect();
+    result.0
+}

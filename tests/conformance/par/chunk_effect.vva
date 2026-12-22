@@ -1,0 +1,8 @@
+// expect: reject E_AUTHORITY
+use std::slice::par_chunks_mut;
+#[authority(stdout_write)]
+fn emit(_i: usize, _xs: &mut [i32]) {}
+fn main() {
+    let mut data = [0i32; 0];
+    par_chunks_mut(&mut data, 2, emit);
+}

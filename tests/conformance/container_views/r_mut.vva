@@ -1,0 +1,6 @@
+pub fn probe() -> usize {
+    let mut values: Vec<&mut i64> = Vec::new();
+    values.len()
+}
+// expect: reject E_BORROW
+// diagnostic: 2:37: E_BORROW mutable views cannot be stored in containers

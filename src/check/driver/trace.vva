@@ -1,12 +1,13 @@
 //! A trace is data for one checked interpreter run. Only the recorder has
 //! a live Host. In particular, replay never opens an entry grant or image.
 use super::{Options, Outcome, admitted_grants, interpreted, io, location, prepare_grants, read_path_bounded_as};
-use crate::{authority, check, driver_host, interpreter, ir, sha256};
+use crate::{authority, check, driver_host, interpreter, ir, meaning, semantic, sha256};
 use crate::interpreter::Host;
 use crate::store::{Reader, push_bytes, push_word};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::json;
 
-const MAGIC: &[u8] = b"valvalia-trace 1\n";
+const MAGIC: &[u8] = b"valvalia-trace 2\n";
 
 // Each frame carries a method name, exact operands, failure operation,
 // typed result and output buffer. Lengths and integers are little endian.
@@ -159,6 +160,8 @@ struct Traced<'a, 'w, 'p> {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     status: u8,
+    entered: Vec<bool>,
+    reply: Option<Reply>,
 }
 
 // Keep method selection and operand encoding at the same call site.
@@ -184,9 +187,34 @@ macro_rules! event {
     }};
 }
 impl Host for Traced<'_, '_, '_> {
+    fn enter_instance(&mut self, function: usize) {
+        if !self.entered.is_empty() { self.entered[function] = true; }
+    }
     fn interrupted(&self) -> bool { self.tape.problem.is_some() }
     fn failure_operation(&self) -> u64 { self.tape.operation }
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), i64> {
+        // Compare the exact replacement, then consume the original frame
+        // with its original operands. Never replace the recorded response.
+        if let Some(reply) = self.reply.take() {
+            let n = self.tape.number;
+            if n == reply.call && self.tape.problem.is_none() {
+                if bytes != reply.after.as_bytes() {
+                    self.tape.problem = Some(format!("E_TRACE call {n} write_stdout differs from requested reply"));
+                    return Err(5);
+                }
+                let operands = args().data(reply.before.as_bytes());
+                let result: Option<Result<(), i64>> = self.tape.exchange("write_stdout", &operands.bytes, None, &mut [0u8; 0]);
+                if let Some(Ok(())) = result {
+                    self.stdout.extend_from_slice(bytes);
+                    return Ok(());
+                }
+                if self.tape.problem.is_none() {
+                    self.tape.problem = Some(format!("E_TRACE call {n} write_stdout did not succeed"));
+                }
+                return Err(5);
+            }
+            self.reply = Some(reply);
+        }
         let result = event!(self, "write_stdout", args().data(bytes), host, host.write_stdout(bytes)).unwrap_or(Err(5));
         if self.live.is_none() && result.is_ok() { self.stdout.extend_from_slice(bytes); }
         result
@@ -628,36 +656,52 @@ fn provision(world: &mut World, tape: &mut Tape<'_>, options: &Options,
     Ok(result)
 }
 
-pub(super) fn run(world: &mut World, path: &str, options: &Options, program: &ir::Program,
+// Pin one immutable input across both runs. The ordinary run command
+// permits another program to try the trace. Only a certificate claims OLD.
+fn read_trace(world: &mut World, path: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let mut input = read_path_bounded_as(world, path, limit, true)?;
+    if input.len() < MAGIC.len() + 64 + 32 || !input.starts_with(MAGIC) {
+        return Err("E_TRACE invalid trace header or length".to_string());
+    }
+    let end = input.len() - 32;
+    if sha256::digest(&input[..end])[..] != input[end..] {
+        return Err("E_TRACE integrity check failed".to_string());
+    }
+    input.truncate(end);
+    Ok(input)
+}
+
+pub(super) fn run(world: &mut World, path: &str, options: &Options, original: &check::CheckedProgram,
     entry: usize, checked: &check::CheckedProgram,
 ) -> Result<Outcome, String> {
-    let mut input = Vec::new();
+    let input = if options.replay { read_trace(world, path, options.input_bytes)? } else { Vec::new() };
+    let (outcome, _) = execute(world, path, options, original, entry, checked, &input, false, None)?;
+    Ok(outcome)
+}
+
+fn execute(world: &mut World, path: &str, options: &Options, original: &check::CheckedProgram,
+    entry: usize, checked: &check::CheckedProgram, input: &[u8], observe: bool, reply: Option<Reply>,
+) -> Result<(Outcome, Vec<bool>), String> {
+    let program = original.program();
     let mut destination = None;
-    if options.replay {
-        input = read_path_bounded_as(world, path, options.input_bytes, true)?;
-        if input.len() < MAGIC.len() + 32 || !input.starts_with(MAGIC) {
-            return Err("E_TRACE invalid trace header or length".to_string());
-        }
-        let end = input.len() - 32;
-        if sha256::digest(&input[..end])[..] != input[end..] {
-            return Err("E_TRACE integrity check failed".to_string());
-        }
-        input.truncate(end);
-    } else {
+    let mut output = MAGIC.to_vec();
+    if !options.replay {
+        output.extend_from_slice(meaning::exact_identity(original).as_bytes());
         let (parent, name) = location(path);
         let mut directory = world.directory(&parent).map_err(|errno: i64| io(path, "open trace directory", errno))?;
         destination = Some(directory.create_private(&name).map_err(|errno: i64| io(path, "create new trace", errno))?);
     }
-    let start = if options.replay { MAGIC.len() } else { 0usize };
+    let start = if options.replay { MAGIC.len() + 64 } else { 0usize };
     let limit = if options.input_bytes > 32 { options.input_bytes - 32 } else { 0usize };
-    let mut tape = Tape { input: Reader::new(&input[start..]), output: MAGIC.to_vec(), limit,
+    let mut tape = Tape { input: Reader::new(&input[start..]), output, limit,
         number: 0, operation: 1999, problem: None };
     let grants = provision(world, &mut tape, options, program, entry)?;
     let live = if options.replay { None } else {
         Some(driver_host::Host::new(world, options.arguments.clone(), false, Some(checked), entry,
             options.runtime_source.clone(), options.configuration)?)
     };
-    let mut host = Traced { tape, live, streams: BTreeMap::new(), stdout: Vec::new(), stderr: Vec::new(), status: 0 };
+    let entered = if observe { vec![false; program.functions.len()] } else { Vec::new() };
+    let mut host = Traced { tape, live, entered, reply, streams: BTreeMap::new(), stdout: Vec::new(), stderr: Vec::new(), status: 0 };
     let result = interpreter::run_granted(program, entry, &grants, &mut host);
     if let Some(real) = host.live.as_mut() { real.finish()?; }
     host.tape.check()?;
@@ -675,5 +719,121 @@ pub(super) fn run(world: &mut World, path: &str, options: &Options, program: &ir
     host.stdout.extend_from_slice(&outcome.stdout);
     outcome.stdout = host.stdout;
     outcome.stderr = host.stderr;
-    Ok(outcome)
+    if let Some(unused) = host.reply {
+        return Err(format!("E_TRACE call {} requested write_stdout was not observed", unused.call));
+    }
+    Ok((outcome, host.entered))
+}
+
+struct Reply {
+    call: usize,
+    before: String,
+    after: String,
+}
+fn requested_reply(bytes: &[u8], entry: &str) -> Result<Reply, String> {
+    let value = match json::parse(bytes) {
+        Ok(value) => value,
+        Err(problem) => return Err(format!("E_TRACE request {}", problem.message)),
+    };
+    let fields = value.as_object().ok_or("E_TRACE expected reply object")?;
+    if fields.len() != 6 || value.get("version").and_then(|v| v.as_usize()) != Some(1usize)
+        || value.get("entry").and_then(|v| v.as_str()) != Some(entry)
+        || value.get("method").and_then(|v| v.as_str()) != Some("write_stdout") {
+        return Err("E_TRACE expected version 1 write_stdout request for the recorded entry".to_string());
+    }
+    let call = value.get("call").and_then(|v| v.as_usize()).ok_or("E_TRACE expected call number")?;
+    let before = value.get("before").and_then(|v| v.as_str()).ok_or("E_TRACE expected before string")?;
+    let after = value.get("after").and_then(|v| v.as_str()).ok_or("E_TRACE expected after string")?;
+    if before == after || call == 0 { return Err("E_TRACE expected one changed write_stdout call".to_string()); }
+    Ok(Reply { call, before: before.to_string(), after: after.to_string() })
+}
+
+fn recorded_entry(input: &[u8]) -> Option<String> {
+    let mut frames = Reader::new(&input[MAGIC.len() + 64..]);
+    if frames.text()? != "entry" { return None; }
+    let operands = frames.bytes()?;
+    let mut request = Reader::new(&operands);
+    request.text()
+}
+
+pub(super) fn review(world: &mut World, path: &str, request: &str, before: &Options, after: &Options,
+    old: &check::CheckedProgram, new: &check::CheckedProgram, ids: &meaning::verified::InstanceMap,
+    facts: &[meaning::verified::Fact], limit: usize, format: &str,
+) -> Result<(String, String), String> {
+    let input = read_trace(world, path, before.input_bytes)?;
+    if &input[MAGIC.len()..MAGIC.len() + 64] != meaning::exact_identity(old).as_bytes() {
+        return Err("E_TRACE trace belongs to another checked parent".to_string());
+    }
+    let name = recorded_entry(&input).ok_or("E_TRACE invalid recorded entry")?;
+    if let Some(selected) = &before.entry {
+        if selected != &name { return Err("E_TRACE --entry differs from trace".to_string()); }
+    }
+    let selected = Some(name.clone());
+    let entry = super::checked_entry(old.program(), &selected)?;
+    let (outcome, entered) = execute(world, path, before, old, entry, old, &input, true, None)?;
+    let mut request_digest = String::new();
+    let reply = if request.is_empty() { None } else {
+        let bytes = read_path_bounded_as(world, request, after.input_bytes, true)?;
+        request_digest = sha256::hex_digest(&bytes);
+        Some(requested_reply(&bytes, &name)?)
+    };
+    // Work from the full instance delta before note folding and --limit.
+    // It includes layout ripples and removals. A new instance was never
+    // entered on OLD. Indirect calls and implicit drops use push_frame too.
+    let mut changed = BTreeSet::new();
+    let mut cleanup = false;
+    for fact in facts {
+        if fact.kind == "instance" && fact.before != "absent" { changed.insert(fact.identity.clone()); }
+        if fact.kind == "destructor" || (fact.kind == "type-identity" && fact.before != "absent"
+            && !old.program().destructors.is_empty()) { cleanup = true; }
+    }
+    let mut executed = Vec::new();
+    let mut intersection = Vec::new();
+    for (index, id) in ids.parent.iter().enumerate() {
+        if entered[index] {
+            if ids.changed_uses.contains(id) { cleanup = true; }
+            executed.push(id.clone());
+            if changed.contains(id) { intersection.push(id.clone()); }
+        }
+    }
+    // An entry's parameter labels and a trap's diagnostic locations are
+    // deliberately absent from body hashes. Check the former independently
+    // and replay located failures and changed cleanup bindings conservatively.
+    let candidate = super::checked_entry(new.program(), &selected);
+    let manifest = match &candidate {
+        Ok(index) => ids.parent[entry] == ids.candidate[*index]
+            && signature(new.program(), *index)? == signature(old.program(), entry)?,
+        Err(_) => false,
+    };
+    let mut verdict = "preserved";
+    let mut problem = String::new();
+    let named = reply.is_some();
+    if !intersection.is_empty() || !manifest || !outcome.diagnostic.is_empty() || cleanup || named {
+        let result = match candidate {
+            Ok(index) => execute(world, path, after, new, index, new, &input, false, reply),
+            Err(reason) => Err(format!("E_TRACE call 0 entry {reason}")),
+        };
+        match result {
+            Ok(_) => verdict = if named { "requested" } else { "matched" },
+            Err(reason) => { verdict = "refused"; problem = reason; }
+        }
+    }
+    let mut text = String::new();
+    let digest = sha256::hex_digest(&input);
+    if matches!(format, "json" | "note-json") {
+        text.push_str(&format!(",\"replay\":{{\"trace\":\"{digest}\",\"entry\":{},\"verdict\":\"{verdict}\",\"problem\":{}",
+            semantic::quote(&name), semantic::quote(&problem)));
+        if named { text.push_str(&format!(",\"request\":\"{request_digest}\"")); }
+        meaning::impact_list(&mut text, "executed", &executed, limit);
+        let mut delta = Vec::new();
+        for id in changed { delta.push(id); }
+        meaning::impact_list(&mut text, "changed", &delta, limit);
+        meaning::impact_list(&mut text, "intersection", &intersection, limit);
+        text.push('}');
+    } else {
+        if named { text.push_str(&format!("request={request_digest} ")); }
+        text.push_str(&format!("replay trace={digest} entry={} executed={} changed={} intersection={} verdict={verdict}\n",
+            semantic::quote(&name), executed.len(), changed.len(), intersection.len()));
+    }
+    Ok((text, problem))
 }

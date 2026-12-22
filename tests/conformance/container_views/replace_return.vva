@@ -1,0 +1,8 @@
+// expect: value 5
+fn set<'s>(x: &mut Vec<&'s str>, s: &'s str) -> &'s str { std::mem::replace(&mut x[0], s) }
+pub fn probe() -> usize {
+    let mut s = String::from("abcd");
+    let mut items = vec!["x"];
+    let old = set(&mut items, s.as_str());
+    items[0].len() + old.len()
+}

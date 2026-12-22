@@ -1,5 +1,6 @@
 //! Character operations use the checked Unicode scalar contract.
 use crate::String;
+#[ensures(1usize <= result && result <= 4usize)]
 pub fn __valvalia_len_utf8(value: char) -> usize {
     let code = value as u32;
     if code < 0x80u32 {
@@ -12,6 +13,7 @@ pub fn __valvalia_len_utf8(value: char) -> usize {
         4
     }
 }
+#[ensures(1usize <= result && result <= 2usize)]
 pub fn __valvalia_len_utf16(value: char) -> usize {
     if (value as u32) < 0x10000u32 { 1 } else { 2 }
 }

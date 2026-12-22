@@ -22,10 +22,16 @@ def complete:
         if .after=="absent" then ($names|index($id))==null
         else ($classes[0].instances|index($id))!=null end);
 
-# Added/removed definitions have presence rows even with no declared bound
-# or clauses. None of these specimens changes a substantive declaration.
-def empty_promises:
-    all(.changes[] | select(.kind=="requires" or .kind=="ensures" or .kind=="ceiling");
+# Reading the clock introduces io::word and its exact eight-byte guard.
+# All other presence changes have no declared bound or clauses.
+def expected_promises:
+    [.changes[] | select(.kind=="requires" or .kind=="ensures" or .kind=="ceiling")] as $rows |
+    ($rows | map(select(.kind=="requires" and .identity=="ir:std::io::word"))) ==
+        (if $candidate=="clock" then
+            [{identity:"ir:std::io::word", kind:"requires", level:"checked-ir", origin:"std",
+              before:"absent", after:"clauses=1 sha256=f32311acdbccbeaa5b520cd51d637ef7e9df7f73f96f2ae30baf80cc03ca3379"}]
+         else [] end) and
+    all($rows[] | select(.kind!="requires" or .identity!="ir:std::io::word");
         (.before=="absent" or .after=="absent") and
         (if .before=="absent" then .after else .before end) as $value |
         if .kind=="ceiling" then $value=="undeclared" else ($value|startswith("clauses=0 ")) end);
@@ -40,13 +46,13 @@ def repair:
     (.operation_sites | [(map(.added|length)|add), (map(.removed|length)|add)]) as $sites |
     ((.impact.affected.instances - $local)|sort) as $callers |
     (if $root=="main" then
-        $definitions == [153,6,3,2] and $contracts == [8,5,5,5,10] and $types == [9,9,0] and
-        $partition == [11,151,0] and $sites == [18,6] and
+        $definitions == [156,6,3,2] and $contracts == [8,5,5,5,10] and $types == [9,9,0] and
+        $partition == [11,154,0] and $sites == [18,6] and
         $callers == ["ir:cut","ir:main"] and
         (.impact.unaffected.instances | index("ir:history_write::settle") != null)
     else
-        $definitions == [771,15,7,2] and $contracts == [18,9,9,9,16] and $types == [13,13,0] and
-        $partition == [29,764,0] and $sites == [57,21] and
+        $definitions == [774,15,7,2] and $contracts == [18,9,9,9,16] and $types == [13,13,0] and
+        $partition == [29,767,0] and $sites == [57,21] and
         any(.operation_sites[]; .identity=="ir:verify_records" and
             .removed==[] and .added==["reply(_, _)"]) and
         $callers == ["ir:birth::put","ir:cut_birth_v1","ir:join","ir:join_guarded_v1",
@@ -71,6 +77,6 @@ def delta($from; $to):
             (if $a[1]!=$b[1] then " " + ($a[1] // "absent") else "" end)] | sort | join("\n");
 
 if (complete|not) then error("incomplete checked note")
-elif (empty_promises|not) then error("unexpected ceiling or promise")
+elif (expected_promises|not) then error("unexpected ceiling or promise")
 elif $historical and (repair|not) then error("wrong repair facts or caller partition")
 else [$root+" authority", delta("before";"after"), delta("after";"before")] end

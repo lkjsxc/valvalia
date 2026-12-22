@@ -1,0 +1,221 @@
+//! A block compressor in the LZ4 family. Blocks compress and expand in
+//! parallel. The match finder's links are as narrow as the block size allows,
+//! and one record type defines the frame header for both directions.
+use std::slice::par_chunks_mut_with;
+
+const BLOCK: usize = 65536;
+const MIN_MATCH: usize = 4;
+const TRIES: usize = 16;
+
+/// The narrowest link that can name every position of a block.
+const fn index(n: usize) -> type { if n <= 65536 { u16 } else { u32 } }
+type Link = index(65536);
+
+/// Positions hashed by their next four bytes, newest first. Position 0 ends a chain.
+struct Finder { head: [Link; 4096], previous: [Link; BLOCK] }
+
+impl Finder {
+    // A repeat count cannot name BLOCK yet.
+    fn new() -> Self { Finder { head: [0 as Link; 4096], previous: [0 as Link; 65536] } }
+
+    fn slot(bytes: &[u8]) -> usize {
+        let word = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        (word.wrapping_mul(2654435761) >> 20) as usize
+    }
+
+    fn insert(&mut self, block: &[u8], at: usize) {
+        if at + MIN_MATCH > block.len() { return; }
+        let slot = Self::slot(&block[at..]);
+        self.previous[at] = self.head[slot];
+        self.head[slot] = at as Link;
+    }
+
+    /// The longest earlier match, as (position, length).
+    fn find(&self, block: &[u8], at: usize) -> Option<(usize, usize)> {
+        if at + MIN_MATCH > block.len() { return None; }
+        let mut best = (0, MIN_MATCH - 1);
+        let mut from = self.head[Self::slot(&block[at..])] as usize;
+        for _ in 0..TRIES {
+            if from == 0 { break; }
+            let length = block[from..].iter().zip(&block[at..]).take_while(|(a, b)| a == b).count();
+            if length > best.1 { best = (from, length); }
+            from = self.previous[from] as usize;
+        }
+        if best.1 >= MIN_MATCH { Some(best) } else { None }
+    }
+}
+
+struct Header { magic: u32, block: u32, size: u64, count: u32 }
+
+/// "vpk1", read little-endian.
+const MAGIC: u32 = 0x316b7076;
+
+const fn width(comptime T: type) -> usize {
+    let mut n = 0;
+    comptime for f in T.fields() { n += f.width; }
+    n
+}
+
+impl Header {
+    fn encode(&self) -> [u8; width(Header)] {
+        let mut out = [0; width(Header)];
+        let mut at = 0;
+        comptime for f in Header.fields() {
+            for i in 0..f.width { out[at + i] = (self.(f) as u64 >> (8 * i)) as u8; }
+            at += f.width;
+        }
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Header> {
+        if bytes.len() < width(Header) { return None; }
+        let mut out = Header { magic: 0, block: 0, size: 0, count: 0 };
+        let mut at = 0;
+        comptime for f in Header.fields() {
+            let mut word = 0u64;
+            for i in 0..f.width { word |= (bytes[at + i] as u64) << (8 * i); }
+            out.(f) = word as f.ty;
+            at += f.width;
+        }
+        if out.magic == MAGIC && out.block as usize == BLOCK { Some(out) } else { None }
+    }
+}
+
+/// Lengths of 15 and more continue in bytes of 255.
+fn put_length(out: &mut Vec<u8>, mut n: usize) {
+    if n < 15 { return; }
+    n -= 15;
+    while n >= 255 { out.push(255); n -= 255; }
+    out.push(n as u8);
+}
+
+fn put(out: &mut Vec<u8>, literals: &[u8], found: Option<(usize, usize)>) {
+    let extra = found.map_or(0, |(_, length)| length - MIN_MATCH);
+    out.push((literals.len().min(15) << 4 | extra.min(15)) as u8);
+    put_length(out, literals.len());
+    out.extend_from_slice(literals);
+    if let Some((distance, _)) = found {
+        out.extend_from_slice(&(distance as u16).to_le_bytes());
+        put_length(out, extra);
+    }
+}
+
+fn compress(block: &[u8]) -> Vec<u8> {
+    let mut finder = Finder::new();
+    let mut out = Vec::with_capacity(block.len() / 2);
+    let (mut at, mut start) = (0, 0);
+    while at < block.len() {
+        let Some((from, length)) = finder.find(block, at) else {
+            finder.insert(block, at);
+            at += 1;
+            continue;
+        };
+        put(&mut out, &block[start..at], Some((at - from, length)));
+        for i in at..at + length { finder.insert(block, i); }
+        at += length;
+        start = at;
+    }
+    put(&mut out, &block[start..], None);
+    out
+}
+
+/// A checked cursor over one compressed block.
+struct Reader<'a> { bytes: &'a [u8], at: usize }
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        if n > self.bytes.len() - self.at { return None; }
+        self.at += n;
+        Some(&self.bytes[self.at - n..self.at])
+    }
+
+    fn length(&mut self, low: u8) -> Option<usize> {
+        let mut n = low as usize;
+        if n < 15 { return Some(n); }
+        loop {
+            let more = self.take(1)?[0];
+            n += more as usize;
+            if more < 255 { return Some(n); }
+        }
+    }
+}
+
+/// Fills `out` exactly, or refuses the block.
+fn expand(packed: &[u8], out: &mut [u8]) -> Option<()> {
+    let mut input = Reader { bytes: packed, at: 0 };
+    let mut at = 0;
+    loop {
+        let token = input.take(1)?[0];
+        let count = input.length(token >> 4)?;
+        let literals = input.take(count)?;
+        if count > out.len() - at { return None; }
+        out[at..at + count].copy_from_slice(literals);
+        at += count;
+        if input.at == packed.len() { return if at == out.len() { Some(()) } else { None }; }
+        let low = input.take(2)?;
+        let distance = u16::from_le_bytes([low[0], low[1]]) as usize;
+        let length = input.length(token & 15)? + MIN_MATCH;
+        if distance == 0 || distance > at || length > out.len() - at { return None; }
+        for i in at..at + length { out[i] = out[i - distance]; }
+        at += length;
+    }
+}
+
+fn blocks(size: usize) -> usize { size / BLOCK + (size % BLOCK != 0) as usize }
+
+fn pack(data: &[u8]) -> Vec<u8> {
+    let mut blocks = vec![Vec::new(); blocks(data.len())];
+    par_chunks_mut_with(&mut blocks, 1, data, &(), |i, slot, data, _| {
+        slot[0] = compress(&data[i * BLOCK..data.len().min((i + 1) * BLOCK)]);
+    });
+    let header = Header { magic: MAGIC, block: BLOCK as u32, size: data.len() as u64, count: blocks.len() as u32 };
+    let mut out = header.encode()[..].to_vec();
+    for block in &blocks { out.extend_from_slice(&(block.len() as u32).to_le_bytes()); }
+    for block in &blocks { out.extend_from_slice(block); }
+    out
+}
+
+/// Expands blocks between consecutive offsets of `packed`, halves in parallel.
+fn expand_all(packed: &[u8], offsets: &[usize], out: &mut [u8]) -> Option<()> {
+    let count = offsets.len() - 1;
+    if count == 0 { return Some(()); }
+    if count == 1 { return expand(&packed[offsets[0]..offsets[1]], out); }
+    let half = count / 2;
+    let (low, high) = out.split_at_mut(half * BLOCK);
+    let (a, b) = par { expand_all(packed, &offsets[..half + 1], low), expand_all(packed, &offsets[half..], high) };
+    a.and(b)
+}
+
+fn unpack(file: &[u8]) -> Option<Vec<u8>> {
+    let header = Header::decode(file)?;
+    let mut input = Reader { bytes: file, at: width(Header) };
+    let count = header.count as usize;
+    if count != blocks(header.size as usize) { return None; }
+    let sizes = input.take(count * 4)?;
+    let mut offsets = vec![0usize];
+    for i in 0..count {
+        let size = u32::from_le_bytes([sizes[4 * i], sizes[4 * i + 1], sizes[4 * i + 2], sizes[4 * i + 3]]);
+        offsets.push(offsets[i] + size as usize);
+    }
+    let body = &file[input.at..];
+    if offsets[count] != body.len() { return None; }
+    let mut out = vec![0u8; header.size as usize];
+    expand_all(body, &offsets, &mut out)?;
+    Some(out)
+}
+
+pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout, mut errors: Stderr, mut status: ExitStatus, threads: Threads) {
+    let data = input.read_to_end().unwrap();
+    let args = args.args();
+    if args.len() == 1 && args[0].as_slice() == b"pack" {
+        out.write(&pack(&data));
+    } else if args.len() == 1 && args[0].as_slice() == b"unpack" {
+        match unpack(&data) {
+            Some(bytes) => out.write(&bytes),
+            None => { errors.write(b"pack: damaged input\n"); status.set_status(1); }
+        }
+    } else {
+        errors.write(b"usage: pack (pack | unpack) < input > output\n");
+        status.set_status(2);
+    }
+}

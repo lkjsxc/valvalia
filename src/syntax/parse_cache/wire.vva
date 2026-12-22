@@ -317,6 +317,7 @@ pub(super) fn take_option_trait_region(input: &mut Reader<'_>) -> Option<Option<
 }
 
 pub(super) fn put_type_node(out: &mut Vec<u8>, value: &TypeNode) {
+    put_option_usize(out, &value.field_source);
     put_usize(out, &value.scope);
     put_option_usize(out, &value.block);
     put_type(out, &value.kind);
@@ -327,6 +328,7 @@ pub(super) fn put_type_node(out: &mut Vec<u8>, value: &TypeNode) {
 }
 pub(super) fn take_type_node(input: &mut Reader<'_>) -> Option<TypeNode> {
     Some(TypeNode {
+        field_source: take_option_usize(input)?,
         scope: take_usize(input)?,
         block: take_optional_body_id(input, BodyArena::Block)?,
         kind: take_type(input)?,
@@ -779,6 +781,8 @@ pub(super) fn take_visibility(input: &mut Reader<'_>) -> Option<Visibility> {
 
 pub(super) fn put_function(out: &mut Vec<u8>, value: &Function) {
     put_bool(out, &value.const_qualified);
+    put_vec_usize(out, &value.type_results);
+    put_bool(out, &value.type_parameter);
     put_string(out, &value.name);
     put_string(out, &value.module);
     put_vec_generic_param(out, &value.generics);
@@ -794,6 +798,8 @@ pub(super) fn put_function(out: &mut Vec<u8>, value: &Function) {
 pub(super) fn take_function(input: &mut Reader<'_>) -> Option<Function> {
     Some(Function {
         const_qualified: take_bool(input)?,
+        type_results: take_vec_usize(input)?,
+        type_parameter: take_bool(input)?,
         name: take_string(input)?,
         module: take_string(input)?,
         generics: take_vec_generic_param(input)?,

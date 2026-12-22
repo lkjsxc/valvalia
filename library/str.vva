@@ -13,6 +13,7 @@ pub trait Pattern {
     fn byte_len(&self) -> usize;
     fn matches_at(&self, value: &[u8], position: usize) -> bool;
 }
+#[ensures(!result || position + needle.len() <= value.len())]
 fn matches_bytes(value: &[u8], needle: &[u8], position: usize) -> bool {
     if position > value.len() || needle.len() > value.len() - position {
         return false;
@@ -125,6 +126,7 @@ fn upper(value: u8) -> u8 {
         value
     }
 }
+#[ensures(!result || left.len() == right.len())]
 pub fn __valvalia_eq_ignore_ascii_case(left: &str, right: &str) -> bool {
     if left.len() != right.len() {
         return false;
@@ -662,6 +664,8 @@ pub trait TextView {
     fn strip_prefix<'a, P: Pattern>(&'a self, prefix: P) -> Option<&'a str>;
     fn split_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)>;
     fn split<'a, P: Pattern>(&'a self, pattern: P) -> Split<'a, P>;
+    fn split_at<'a>(&'a self, middle: usize) -> (&'a str, &'a str);
+    fn split_at_checked<'a>(&'a self, middle: usize) -> Option<(&'a str, &'a str)>;
     fn parse<T: FromStr>(&self) -> Result<T, T::Err>;
     fn strip_suffix<'a, P: Pattern>(&'a self, suffix: P) -> Option<&'a str>;
     fn rsplit_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)>;
@@ -719,6 +723,13 @@ impl TextView for str {
             empty_started: false,
             done: false,
         }
+    }
+    /// Traps when `middle` is past the end or inside a scalar.
+    fn split_at<'a>(&'a self, middle: usize) -> (&'a str, &'a str) {
+        (&self[..middle], &self[middle..])
+    }
+    fn split_at_checked<'a>(&'a self, middle: usize) -> Option<(&'a str, &'a str)> {
+        if self.is_char_boundary(middle) { Option::Some(self.split_at(middle)) } else { Option::None }
     }
     fn parse<T: FromStr>(&self) -> Result<T, T::Err> { T::from_str(self) }
     fn strip_suffix<'a, P: Pattern>(&'a self, suffix: P) -> Option<&'a str> {
@@ -802,6 +813,8 @@ impl TextView for String {
     fn strip_prefix<'a, P: Pattern>(&'a self, prefix: P) -> Option<&'a str> { self.as_str().strip_prefix(prefix) }
     fn split_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)> { self.as_str().split_once(pattern) }
     fn split<'a, P: Pattern>(&'a self, pattern: P) -> Split<'a, P> { self.as_str().split(pattern) }
+    fn split_at<'a>(&'a self, middle: usize) -> (&'a str, &'a str) { self.as_str().split_at(middle) }
+    fn split_at_checked<'a>(&'a self, middle: usize) -> Option<(&'a str, &'a str)> { self.as_str().split_at_checked(middle) }
     fn parse<T: FromStr>(&self) -> Result<T, T::Err> { T::from_str(self.as_str()) }
     fn strip_suffix<'a, P: Pattern>(&'a self, suffix: P) -> Option<&'a str> { self.as_str().strip_suffix(suffix) }
     fn rsplit_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)> { self.as_str().rsplit_once(pattern) }
@@ -1030,6 +1043,7 @@ impl ParseInteger for isize {
 /// Trim only ASCII whitespace bytes 9 through 13 and 32 from both ends.
 /// Other whitespace, including non-breaking space, is preserved. Removing
 /// single-byte ASCII characters keeps both boundaries valid for a UTF-8 view.
+#[ensures(result.len() <= value.len())]
 pub fn trim_ascii(value: &str) -> &str {
     let bytes = value.as_bytes();
     let mut start = 0usize;

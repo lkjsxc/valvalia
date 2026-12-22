@@ -1,0 +1,10 @@
+// expect: value 3
+trait Named { fn size(&self) -> usize; }
+struct P<'a> { a: &'a str }
+impl<'a> Named for P<'a> { fn size(&self) -> usize { self.a.len() } }
+pub fn probe() -> usize {
+    let s = String::from("abc");
+    let p = P { a: &s };
+    let d: &dyn Named = &p;
+    d.size()
+}

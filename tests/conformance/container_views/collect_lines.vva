@@ -1,0 +1,14 @@
+// expect: value 42
+pub fn probe() -> usize {
+    let text = String::from("abc\ndef");
+    let lines = text.lines().collect::<Vec<&str>>();
+    assert_eq!(lines[0], "abc");
+    assert_eq!(lines[1], "def");
+    let words = ["ab", "c"];
+    let pairs: Vec<(&str, usize)> = words.iter().map(|w| (*w, w.len())).collect();
+    assert_eq!(pairs[0].0, "ab");
+    assert_eq!(pairs[0].1, 2usize);
+    assert_eq!(pairs[1].0, "c");
+    assert_eq!(pairs[1].1, 1usize);
+    42
+}

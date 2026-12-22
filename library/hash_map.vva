@@ -315,6 +315,9 @@ impl<'a, K, V, S> VacantEntry<'a, K, V, S> {
         &mut map.pair_mut(index).value
     }
 }
+impl<K, V, S> crate::iter::CollectItem for HashMap<K, V, S> {
+    type Item = (K, V);
+}
 impl<K: Eq + Hash, V, S: BuildHasher + crate::prelude::Default> crate::iter::FromIterator<(K, V)> for HashMap<K, V, S> {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = (K, V)> {
         let mut map = Self::default();

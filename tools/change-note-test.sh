@@ -11,7 +11,7 @@ note() {
     "$compiler" certificate "$work/new.vva" --against "$work/old.vva" --no-store "$@"
 }
 check_note() {
-    note --format note-json --limit 10000 > "$work/note.json"
+    note "$@" --format note-json --limit 10000 > "$work/note.json"
     jq -e '
         [.impact.affected, .impact.unknown, .impact.unaffected] as $classes |
         all($classes[]; .omitted==0 and .count==(.instances|length)) and
@@ -19,6 +19,8 @@ check_note() {
         ([$classes[].instances[]] | unique | length) == .counts.candidate_instances and
         .counts.omitted==0' "$work/note.json" >/dev/null
 }
+# Keep this four-function graph independent of the concrete methods that
+# library contracts add to every checked root.
 cat >"$work/old.vva" <<'SOURCE'
 fn accepts(byte: u8) -> bool { byte != 47u8 }
 fn header() -> bool { accepts(47u8) }
@@ -27,21 +29,48 @@ fn unrelated() -> bool { true }
 SOURCE
 sed 's/47u8 }/48u8 }/' "$work/old.vva" > "$work/new.vva"
 for engine in native interpreter; do
-    [[ $("$compiler" run "$work/old.vva" --engine "$engine" --no-store) == false ]]
-    [[ $("$compiler" run "$work/new.vva" --engine "$engine" --no-store) == true ]]
+    [[ $("$compiler" run "$work/old.vva" --engine "$engine" --no-store --no-library) == false ]]
+    [[ $("$compiler" run "$work/new.vva" --engine "$engine" --no-store --no-library) == true ]]
 done
-check_note
+check_note --no-library
 # Removing the pending.push(*caller) loop from impact::propagate must fail here.
 jq -e '([.changes[] | select(.kind=="instance") | .identity] == ["ir:accepts"]) and
     (.impact.affected.instances|sort)==["ir:accepts","ir:header","ir:probe"] and
     .impact.unaffected.instances==["ir:unrelated"] and .impact.unknown.count==0' "$work/note.json" >/dev/null ||
     { echo 'missing reverse reachability from accepts to header and probe' >&2; exit 1; }
-note --format note --limit 2 > "$work/short"
+note --no-library --format note --limit 2 > "$work/short"
 grep -q 'candidate=4 affected=3 unaffected=1 unknown=0 .*omitted-affected=2' "$work/short"
 grep -q '^Rows  direct=1 layout-ripple=0 ' "$work/short"
 [[ $(wc -l < "$work/short") == 8 ]]
-note --format note-json --limit 0 | jq -e '.impact.affected.omitted==3 and .impact.unaffected.omitted==1
+note --no-library --format note-json --limit 0 | jq -e '.impact.affected.omitted==3 and .impact.unaffected.omitted==1
     and .changes==[] and .impact.affected.instances==[]' >/dev/null
+
+# Dropping an unexecuted instance leaves the trace untouched. Even when
+# nothing is printed, a changed executed callee must trigger replay.
+"$compiler" run "$work/old.vva" --engine interpreter --record "$work/probe" --no-library --no-store > "$work/expected"
+rc=0
+note --no-library --replay "$work/probe" --format json --limit 0 > "$work/replay" 2> "$work/problem" || rc=$?
+[[ $rc == 1 ]]
+jq -e '.replay.verdict=="refused" and .replay.intersection=={count:1,omitted:1,instances:[]}
+    and (.replay.problem|startswith("E_TRACE call 1 finish "))' "$work/replay" >/dev/null
+sed '/fn unrelated/d' "$work/old.vva" > "$work/new.vva"
+note --no-library --replay "$work/probe" --format json | jq -e '.replay | .verdict=="preserved" and
+    .changed.instances==["ir:unrelated"] and .intersection.count==0 and
+    (.executed.instances|sort)==["ir:accepts","ir:header","ir:probe"]' >/dev/null
+"$compiler" run "$work/new.vva" --engine interpreter --replay "$work/probe" --no-library --no-store | cmp - "$work/expected"
+
+# Equal projections pair by ordinal. The name main now selects the other
+# body even though every pair is equal and the manifest is unchanged.
+printf '%s\n' 'pub fn main() -> u8 { 1u8 }' 'pub fn other() -> u8 { 2u8 }' > "$work/entries.vva"
+"$compiler" ir "$work/entries.vva" --no-store -o "$work/old.vvair"
+sed 's/^fn "main"/fn "_tmp"/;s/^fn "other"/fn "main"/;s/^fn "_tmp"/fn "other"/' "$work/old.vvair" > "$work/new.vvair"
+"$compiler" run "$work/old.vvair" --engine interpreter --record "$work/entry" --no-store > "$work/expected"
+rc=0
+"$compiler" certificate "$work/new.vvair" --against "$work/old.vvair" --no-store --format json \
+    --replay "$work/entry" > "$work/replay" 2> "$work/problem" || rc=$?
+[[ $rc == 1 ]]
+jq -e '.correspondence=="equal-whole-projection" and .replay.intersection.count==0 and
+    .replay.verdict=="refused" and (.replay.problem|startswith("E_TRACE call 1 finish "))' "$work/replay" >/dev/null
 
 # The target arrives through a parameter. Both this invoker and its forwarding
 # caller must be unknown when there is no direct dependency on the change.
@@ -113,6 +142,30 @@ check_note
 jq -e '.counts.modified==0 and .counts.by_kind.destructor==0 and
     (.impact.affected.instances|sort)==["ir:main","ir:switch"] and
     (.impact.unaffected.instances|index("ir:keep")!=null)' "$work/note.json" >/dev/null
+# The local type selects a trapping destructor. No instance body or
+# destructor definition changes. A moved trap also changes finish bytes
+# without changing a body. Both need replay despite an empty intersection.
+refuse_finish() {
+    local rc=0
+    "$compiler" run "$work/new.vva" --engine interpreter --replay "$work/$1" --no-store \
+        > "$work/output" 2> "$work/strict" || rc=$?
+    [[ $rc == 1 && ! -s $work/output ]]
+    grep -q '^E_TRACE call 1 finish arguments differ at byte ' "$work/strict"
+    rc=0
+    note --replay "$work/$1" --format json > "$work/replay" 2> "$work/problem" || rc=$?
+    [[ $rc == 1 ]]
+    cmp "$work/strict" "$work/problem"
+    jq -e '.replay.intersection.count==0 and .replay.verdict=="refused"' "$work/replay" >/dev/null
+}
+sed -i 's/self.value = 2i64;/panic!("switched");/' "$work/old.vva" "$work/new.vva"
+"$compiler" run "$work/old.vva" --engine interpreter --record "$work/cleanup" --no-store
+refuse_finish cleanup
+printf '%s\n' 'pub fn main() { panic!("trap"); }' > "$work/old.vva"
+printf '\n%s\n' 'pub fn main() { panic!("trap"); }' > "$work/new.vva"
+rc=0
+"$compiler" run "$work/old.vva" --engine interpreter --record "$work/trap" --no-store 2> "$work/diagnostic" || rc=$?
+[[ $rc == 1 && -s $work/diagnostic ]]
+refuse_finish trap
 # Opening another path keeps the authority kind. Name its immutable path
 # argument and count the second read even though both receivers display as _.
 cat >"$work/old.vva" <<'SOURCE'
@@ -160,6 +213,9 @@ check_note
 jq -e '[.changes[]|select(.kind=="instance")|{identity,edit}]==[{"identity":"ir:get","edit":"layout-ripple"},
     {"identity":"ir:make","edit":"direct"},{"identity":"ir:probe","edit":"layout-ripple"}]' "$work/note.json" >/dev/null
 note --format note | grep -q '^Rows  direct=[0-9]* layout-ripple=2 '
+"$compiler" run "$work/old.vva" --engine interpreter --record "$work/layout" --no-store > "$work/old-output"
+note --replay "$work/layout" --format note-json | jq -e '.replay.verdict=="matched" and
+    (.replay.intersection.instances|sort)==["ir:get","ir:make","ir:probe"]' >/dev/null
 # An added test keeps its row (its name can be the only trace of new behaviour);
 # a modified test stays folded into the Rows count.
 cat >"$work/old.vva" <<'SOURCE'
@@ -175,4 +231,4 @@ note --format note > "$work/tests.note"
 grep -q '^added "slash_is_accepted" level=checked-ir origin=test$' "$work/tests.note"
 ! grep -q '^"plain" ' "$work/tests.note"
 grep -q '^Rows  .* folded-test=[1-9]' "$work/tests.note"
-echo 'ok change note expected=11 completed=11 results=11 complete'
+echo 'ok change note expected=17 completed=17 results=17 complete'

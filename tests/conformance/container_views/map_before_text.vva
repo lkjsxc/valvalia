@@ -1,0 +1,8 @@
+// expect: value 4
+use std::collections::HashMap;
+pub fn probe() -> usize {
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let text = String::from("a bb a");
+    for w in text.split(' ') { *seen.entry(w).or_insert(0) += 1; }
+    seen.len() + *seen.get(&"a").unwrap()
+}

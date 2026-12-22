@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+struct Owns<'a> { view: &'a mut i32 }
+fn bump(o: Owns) { *o.view += 1; }
+fn main() {
+    let mut a = 0i32; let mut b = 0i32;
+    par { bump(Owns { view: &mut a }), bump(Owns { view: &mut b }) };
+}

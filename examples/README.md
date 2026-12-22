@@ -82,7 +82,18 @@ and pure-source exp, pow, sin and cos), `tokenizer` (byte-pair encoding with byt
 `transformer` (checkpoint parsing, KV cache, rotary grouped-query attention and
 SwiGLU) and `app`. The first four declare empty authority ceilings on every
 function. `app` alone holds Arguments, the model ReadDirectory, Clock, Stdout and
-Stderr, and prints the text to stdout and its load and decode timing to stderr.
+Stderr and the optional Threads grant. It prints the text to stdout and its
+load and decode timing to stderr. The [matrix kernel](llama/math.vva) visits
+chunks of 256 output rows, sharing the weights and input. Without a grant
+these execute in order. To request up to eight threads, build the entry
+with explicit grants.
+
+```sh
+target/valvalia build examples/llama/whole.vva --grant arguments --grant models=env:LLAMA_MODELS \
+  --grant clock --grant output --grant errors --grant threads=8 -o target/llama-par
+```
+
+The directory form below uses the default width of one.
 
 ```sh
 export LLAMA_MODELS=/path/to/models   # stories260K.bin, tok512.bin, ...

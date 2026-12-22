@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+pub fn probe() -> i64 {
+    let _text: String = (0u8..2u8).collect();
+    42
+}

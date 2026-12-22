@@ -2,39 +2,56 @@
 //! each signature, contract, move, result and cleanup at its own source site.
 use super::*;
 
-// Only a top-level argument can lend storage. No descriptor may hide a
-// second borrowed path, callable environment, capability or interior state.
+// Inputs and results may store shared views at any depth. Only a top-level
+// input may be exclusive. Walk through every view: its referent obeys the same
+// exclusions as owned data. Each call's return contract names the origins of
+// its result, and its body proves them, as at any other call.
 fn transferable(types: &[Type], ty: usize, argument: bool, line: usize) -> Result<(), Diagnostic> {
-    let mut root = ty;
-    if argument {
-        if let TypeKind::Ref { inner, .. } = types[root].kind {
-            root = inner;
-            match types[root].kind {
-                TypeKind::Str => return Ok(()),
-                TypeKind::Slice { inner, .. } => root = inner,
-                _ => {}
-            }
-        }
-    }
+    let root = match types[ty].kind {
+        TypeKind::Ref { inner, .. } if argument => inner,
+        _ => ty,
+    };
     let mut pending = vec![root];
     let mut seen = BTreeSet::new();
     while let Some(index) = pending.pop() {
         if !seen.insert(index) { continue; }
         match &types[index].kind {
             TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. }
-            | TypeKind::F32 | TypeKind::F64 => {}
-            TypeKind::Array { inner, .. } | TypeKind::Vec { inner } | TypeKind::Box { inner } =>
-                pending.push(*inner),
+            | TypeKind::F32 | TypeKind::F64 | TypeKind::Str => {}
+            TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. }
+            | TypeKind::Vec { inner } | TypeKind::Box { inner } => pending.push(*inner),
             TypeKind::Struct { .. } | TypeKind::Enum { .. } =>
                 pending.extend_from_slice(&direct_children(&types[index].kind)),
+            TypeKind::Ref { mutable: true, .. } =>
+                return Err(error(line, "E_BORROW", "par permits exclusive views only as direct inputs")),
+            TypeKind::Ref { inner, .. } => pending.push(*inner),
             TypeKind::Cell { .. } | TypeKind::RefCell { .. } | TypeKind::Guard { .. } =>
                 return Err(error(line, "E_BORROW", "interior mutable storage cannot cross par")),
-            TypeKind::Ref { .. } | TypeKind::Slice { .. } | TypeKind::Str =>
-                return Err(error(line, "E_BORROW", "par permits views only as direct inputs")),
             _ => return Err(error(line, "E_AUTHORITY", "par cannot transfer capabilities or erased values")),
         }
     }
     Ok(())
+}
+
+// Every loan an input can reach: the leaves it holds, then those stored in the
+// storage each of them addresses. A referent in parameter storage has no loan
+// of its own; its caller separated it from every exclusive input.
+fn held(state: &State, arg: usize) -> Vec<Loan> {
+    let mut pending = state.loans.for_holder(arg);
+    let mut seen: BTreeSet<Place> = BTreeSet::new();
+    let mut result = Vec::new();
+    while let Some(holder) = pending.pop() {
+        if !seen.insert(holder.clone()) { continue; }
+        let loan = state.loans.get(&holder).unwrap();
+        for source in &loan.sources {
+            let Root::Local(local) = source.origin.root else { continue; };
+            for next in state.loans.for_holder(local) {
+                if overlaps(&holder_origin(&next), &source.origin) { pending.push(next); }
+            }
+        }
+        result.push(loan.clone());
+    }
+    result
 }
 
 pub(super) fn shape(types: &[Type], f: &Function, at: usize) -> Result<(), Diagnostic> {
@@ -61,22 +78,24 @@ pub(super) fn shape(types: &[Type], f: &Function, at: usize) -> Result<(), Diagn
 pub(super) fn loans(state: &mut State, types: &[Type], f: &Function, at: usize) -> Result<(), Diagnostic> {
     let line = f.body[at].line;
     let mut inputs: Vec<usize> = Vec::new();
+    let mut lent: Vec<Loan> = Vec::new();
     for arm in &f.body[at + 1usize..at + 3usize] {
         let Op::Call { args, .. } = &arm.op else { unreachable!() };
+        let mut reached = Vec::new();
         // Test *every* move before consuming even the first descriptor.
         // Otherwise the last arm could take ownership of its sibling's referent.
         for arg in args {
             access(state, types, f, &Place::local(*arg), true, 0, line)?;
-            if let Some(loan) = state.loans.get(&Place::local(*arg)) {
-                for previous in &inputs {
-                    if let Some(other) = state.loans.get(&Place::local(*previous)) {
-                        if (loan.mutable || other.mutable) && overlaps_sources(&loan.sources, &other.sources) {
-                            return Err(error(line, "E_BORROW", "par arms have conflicting loans"));
-                        }
+            for loan in held(state, *arg) {
+                for other in &lent {
+                    if (loan.mutable || other.mutable) && overlaps_sources(&loan.sources, &other.sources) {
+                        return Err(error(line, "E_BORROW", "par arms have conflicting loans"));
                     }
                 }
+                reached.push(loan);
             }
         }
+        lent.extend(reached);
         inputs.extend_from_slice(args);
     }
     call_borrows(state, types, f, &inputs, line)

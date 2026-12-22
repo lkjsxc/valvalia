@@ -1,0 +1,17 @@
+// expect: value 42
+use std::workers::{packet, decode};
+
+pub fn probe() -> usize {
+    let job = 0x0807060504030201usize;
+    let value = 0x8887868584838281u64;
+    let expected = [0xf0u8, 1, 2, 3, 4, 5, 6, 7, 8, 129, 130, 131, 132, 133, 134, 135, 136];
+    let bytes = packet(0xf0u8, job, value);
+    if bytes.len() != expected.len() { return 1; }
+    for i in 0usize..expected.len() {
+        if expected[i] != bytes[i] { return 2; }
+    }
+    if decode(&expected[..16]).is_some() || decode(&[0u8; 18]).is_some() { return 3; }
+    let Some((tag, read_job, read_value)) = decode(&expected) else { return 4; };
+    if tag != 0xf0u8 || read_job != job || read_value != value { return 5; }
+    42
+}

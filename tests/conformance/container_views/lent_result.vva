@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// The exclusive result would alias the view left in the slot.
+fn both<'a>(slot: &mut &'a [i64], v: &'a mut [i64]) -> &'a mut [i64] { *slot = &v[..]; v }
+fn main() { let mut a = [1i64]; let none = [0i64; 1]; let mut s: &[i64] = &none; let r = both(&mut s, &mut a); r[0] = 2; }

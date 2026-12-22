@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+fn main() {
+    let mut out = [1i32; 4];
+    std::slice::par_chunks_mut(&mut out, 2, |start, chunk| { chunk[0] = out[start]; });
+}

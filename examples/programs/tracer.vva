@@ -1,0 +1,175 @@
+//! A ray tracer: spheres over a checkered floor, with shadows,
+//! mirrors and glass. Rows render in parallel into disjoint chunks of one image.
+use std::ops::{Add, Neg, Sub};
+use std::slice::par_chunks_mut;
+
+/// Rays per pixel, squared.
+const SAMPLES: usize = 3;
+const DEPTH: u32 = 6;
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+struct V { x: f64, y: f64, z: f64 }
+
+const fn v(x: f64, y: f64, z: f64) -> V { V { x, y, z } }
+
+impl Add for V { type Output = V; fn add(self, o: V) -> V { v(self.x + o.x, self.y + o.y, self.z + o.z) } }
+impl Sub for V { type Output = V; fn sub(self, o: V) -> V { v(self.x - o.x, self.y - o.y, self.z - o.z) } }
+impl Neg for V { type Output = V; fn neg(self) -> V { v(-self.x, -self.y, -self.z) } }
+
+impl V {
+    fn times(self, k: f64) -> V { v(self.x * k, self.y * k, self.z * k) }
+    fn dot(self, o: V) -> f64 { self.x * o.x + self.y * o.y + self.z * o.z }
+    fn tint(self, o: V) -> V { v(self.x * o.x, self.y * o.y, self.z * o.z) }
+    fn unit(self) -> V { self.times(1.0 / self.dot(self).sqrt()) }
+    fn mirror(self, normal: V) -> V { self - normal.times(2.0 * self.dot(normal)) }
+}
+
+#[derive(Clone, Copy)]
+enum Surface { Matte, Mirror(f64), Glass(f64) }
+
+struct Material { color: V, surface: Surface }
+
+enum Shape { Ball { center: V, radius: f64 }, Floor { height: f64 } }
+
+struct Object<'a> { shape: Shape, material: &'a Material }
+
+struct Scene<'a> { objects: Vec<Object<'a>>, light: V }
+
+#[derive(Clone, Copy)]
+struct Ray { from: V, to: V }
+
+struct Hit { at: V, normal: V, color: V, surface: Surface }
+
+impl Ray {
+    fn at(self, t: f64) -> V { self.from + self.to.times(t) }
+}
+
+impl Shape {
+    /// Distance to the nearest intersection in front of the ray.
+    fn meet(&self, ray: Ray) -> Option<f64> {
+        let t = match self {
+            Shape::Floor { height } => (*height - ray.from.y) / ray.to.y,
+            Shape::Ball { center, radius } => {
+                let to_center = *center - ray.from;
+                let middle = to_center.dot(ray.to);
+                let half = radius * radius - (to_center.dot(to_center) - middle * middle);
+                if half < 0.0 { return None; }
+                let half = half.sqrt();
+                if middle - half > 1e-6 { middle - half } else { middle + half }
+            }
+        };
+        if t > 1e-6 && t < 1e6 { Some(t) } else { None }
+    }
+
+    fn normal(&self, at: V) -> V {
+        match self {
+            Shape::Floor { .. } => v(0.0, 1.0, 0.0),
+            Shape::Ball { center, .. } => (at - *center).unit(),
+        }
+    }
+}
+
+impl<'a> Scene<'a> {
+    fn nearest(&self, ray: Ray) -> Option<Hit> {
+        let mut best: Option<(f64, usize)> = None;
+        for (i, object) in self.objects.iter().enumerate() {
+            if let Some(t) = object.shape.meet(ray) {
+                if best.is_none_or(|(nearest, _)| t < nearest) { best = Some((t, i)); }
+            }
+        }
+        let (t, i) = best?;
+        let object = &self.objects[i];
+        let at = ray.at(t);
+        let color = match object.shape {
+            Shape::Floor { .. } if (at.x.floor() + at.z.floor()) % 2.0 == 0.0 => object.material.color.times(0.35),
+            _ => object.material.color,
+        };
+        Some(Hit { at, normal: object.shape.normal(at), color, surface: object.material.surface })
+    }
+
+    fn shadowed(&self, at: V, toward: V) -> bool {
+        self.objects.iter().any(|o| o.shape.meet(Ray { from: at, to: toward }).is_some())
+    }
+
+    fn shade(&self, ray: Ray, depth: u32) -> V {
+        let Some(hit) = self.nearest(ray) else {
+            let t = 0.5 * (ray.to.y + 1.0);
+            return v(0.95, 0.93, 0.88).times(1.0 - t) + v(0.35, 0.55, 0.85).times(t);
+        };
+        if depth == 0 { return v(0.0, 0.0, 0.0); }
+        let outside = hit.normal.dot(ray.to) < 0.0;
+        let normal = if outside { hit.normal } else { -hit.normal };
+        let bounce = |to: V| self.shade(Ray { from: hit.at, to: to.unit() }, depth - 1);
+        match hit.surface {
+            Surface::Matte => self.lit(&hit),
+            Surface::Mirror(share) => self.lit(&hit).times(1.0 - share) + bounce(ray.to.mirror(normal)).tint(hit.color).times(share),
+            Surface::Glass(index) => {
+                let ratio = if outside { 1.0 / index } else { index };
+                let cos = -normal.dot(ray.to);
+                let under = 1.0 - ratio * ratio * (1.0 - cos * cos);
+                let reflected = bounce(ray.to.mirror(normal));
+                if under < 0.0 { return reflected; }
+                let base = ((1.0 - index) / (1.0 + index)).powi(2);
+                let share = base + (1.0 - base) * (1.0 - cos).powi(5);
+                let through = bounce(ray.to.times(ratio) + normal.times(ratio * cos - under.sqrt()));
+                reflected.times(share) + through.tint(hit.color).times(1.0 - share)
+            }
+        }
+    }
+
+    fn lit(&self, hit: &Hit) -> V {
+        let slope = hit.normal.dot(self.light).max(0.0);
+        let direct = if slope > 0.0 && !self.shadowed(hit.at, self.light) { slope } else { 0.0 };
+        hit.color.times(0.18 + 0.82 * direct)
+    }
+}
+
+struct Camera { eye: V, width: usize, height: usize }
+
+type Pixel = [u8; 3];
+
+fn level(c: f64) -> u8 { (c.sqrt().min(1.0) * 255.0) as u8 }
+
+fn row(y: usize, pixels: &mut [Pixel], scene: &Scene, camera: &Camera) {
+    let (width, height) = ((camera.width * SAMPLES) as f64, (camera.height * SAMPLES) as f64);
+    for x in 0..pixels.len() {
+        let mut sum = V::default();
+        for j in 0..SAMPLES * SAMPLES {
+            let dx = (x * SAMPLES + j % SAMPLES) as f64 / width - 0.5;
+            let dy = 0.5 - (y * SAMPLES + j / SAMPLES) as f64 / height;
+            let to = v(dx * 1.9, dy * 1.9 * height / width - 0.12, 1.0).unit();
+            sum = sum + scene.shade(Ray { from: camera.eye, to }, DEPTH);
+        }
+        let color = sum.times(1.0 / (SAMPLES * SAMPLES) as f64);
+        pixels[x] = [level(color.x), level(color.y), level(color.z)];
+    }
+}
+
+pub fn main(mut args: Arguments, mut out: Stdout, threads: Threads) {
+    let floor = Material { color: v(0.9, 0.88, 0.82), surface: Surface::Matte };
+    let clay = Material { color: v(0.85, 0.35, 0.22), surface: Surface::Matte };
+    let steel = Material { color: v(0.92, 0.94, 0.96), surface: Surface::Mirror(0.85) };
+    let glass = Material { color: v(0.96, 1.0, 0.98), surface: Surface::Glass(1.5) };
+    let mut objects = vec![
+        Object { shape: Shape::Floor { height: 0.0 }, material: &floor },
+        Object { shape: Shape::Ball { center: v(-1.5, 1.0, 5.2), radius: 1.0 }, material: &steel },
+        Object { shape: Shape::Ball { center: v(0.6, 0.8, 4.0), radius: 0.8 }, material: &glass },
+    ];
+    for i in 0..9 {
+        let angle = i as f64 * 0.7;
+        let center = v(0.4 + 3.4 * angle.cos(), 0.35, 6.0 + 2.6 * angle.sin());
+        objects.push(Object { shape: Shape::Ball { center, radius: 0.35 }, material: if i % 3 == 0 { &steel } else { &clay } });
+    }
+    let scene = Scene { objects, light: v(-0.5, 0.9, -0.45).unit() };
+    let mut width = 640usize;
+    if let Some(argument) = args.args().first() {
+        width = std::str::from_utf8(argument).unwrap().parse().unwrap();
+    }
+    let camera = Camera { eye: v(0.0, 1.5, -1.5), width, height: width * 9 / 16 };
+    let mut pixels = vec![[0u8; 3]; width * camera.height];
+    par_chunks_mut(&mut pixels, width, |start, pixels| row(start / width, pixels, &scene, &camera));
+    out.write(format!("P6\n{width} {}\n255\n", camera.height).as_bytes());
+    let mut bytes = Vec::with_capacity(pixels.len() * 3);
+    for pixel in &pixels { bytes.extend_from_slice(&pixel[..]); }
+    out.write(&bytes);
+}

@@ -1,0 +1,44 @@
+// expect: value 42
+// Results that store shared views of their inputs: direct, in vectors, in an
+// error, and as the keys of maps that recursive arms build and merge.
+use std::collections::BTreeMap;
+struct Bad<'a> { text: &'a str, at: usize }
+fn first<'a>(s: &'a str) -> &'a str { &s[..1] }
+fn chars<'a>(s: &'a str) -> Vec<&'a str> {
+    let mut out: Vec<&str> = Vec::new();
+    for i in 0..s.len() { out.push(&s[i..i + 1]); }
+    out
+}
+fn digits<'a>(s: &'a str, at: usize) -> Result<usize, Bad<'a>> {
+    match s.parse::<usize>() { Ok(n) => Ok(n), Err(_) => Err(Bad { text: s, at }) }
+}
+fn index<'a>(words: &[&'a str]) -> BTreeMap<&'a str, usize> {
+    if words.len() == 1 {
+        let mut one: BTreeMap<&str, usize> = BTreeMap::new();
+        one.insert(words[0], 1);
+        return one;
+    }
+    let cut = words.len() / 2;
+    let (mut left, right) = par { index(&words[..cut]), index(&words[cut..]) };
+    for (word, n) in right {
+        let old = match left.get(&word) { Some(m) => *m, None => 0 };
+        left.insert(word, old + n);
+    }
+    left
+}
+fn main(threads: Threads) -> usize {
+    let text = String::from("ab cd ab ef ab");
+    let (a, b) = par { first(&text), first(&text[3..]) };
+    assert!(a == "a" && b == "c");
+    let (c, d) = par { chars(&text[..2]), chars(&text[3..5]) };
+    assert!(c[1] == "b" && d[1] == "d");
+    let parsed = par { digits("12", 0), digits(&text[9..11], 9) };
+    let bad = match parsed {
+        (Ok(n), Err(bad)) => { assert!(bad.text == "ef"); n + bad.at }
+        _ => 0,
+    };
+    let words = [&text[..2], &text[3..5], &text[6..8], &text[9..11], &text[12..]];
+    let counts = index(&words);
+    // 21 + 4 + 3 * 5 + 1 + 1
+    bad + c.len() + d.len() + *counts.get(&"ab").unwrap() * 5 + *counts.get(&"cd").unwrap() + *counts.get(&"ef").unwrap()
+}

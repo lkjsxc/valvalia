@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// Replacing the variant reaches the lent payload through the common prefix.
+enum Slot { Left(Vec<i64>), Right(Vec<i64>) }
+fn swap<'a>(slot: &mut &'a [i64], v: &'a mut Slot) {
+    match &*v { Slot::Left(x) => { *slot = &x[..]; } Slot::Right(_) => {} }
+    *v = Slot::Right(vec![9]);
+}
+fn main() { let mut v = Slot::Left(vec![1]); let none = [0i64; 1]; let mut s: &[i64] = &none; swap(&mut s, &mut v); }

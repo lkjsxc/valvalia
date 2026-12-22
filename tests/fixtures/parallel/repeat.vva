@@ -29,12 +29,23 @@ fn batch(n: usize) {
     }
 }
 
+// Retain and inspect a descendant allocation after each join. No arm
+// depends on how the runtime subdivides its remaining thread grant.
+fn tree(n: usize) -> Vec<usize> {
+    if n == 1 { return vec![1usize]; }
+    let (left, mut right) = par { tree(n / 2), tree(n - n / 2) };
+    right.push(left[left.len() - 1] + right[right.len() - 1]);
+    right
+}
+
 pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let mut byte = [0u8; 1];
     batch(32);
+    assert_eq!(tree(32)[5], 32usize);
     out.write(b"ready\n");
     assert_eq!(input.read(&mut byte).unwrap(), 1usize);
     batch(512);
+    for _ in 0usize..32 { assert_eq!(tree(32)[5], 32usize); }
     out.write(b"joined\n");
     assert_eq!(input.read(&mut byte).unwrap(), 1usize);
 }

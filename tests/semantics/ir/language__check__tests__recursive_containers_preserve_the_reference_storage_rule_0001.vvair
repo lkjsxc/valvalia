@@ -9,7 +9,7 @@ type "u8" int 8 unsigned
 type "f64" f64
 type "Node" struct move "next" 8 "value" 9
 type "BoxNode" box 7
-type "Reference" ref shared 3
+type "Reference" ref mut 3
 fn "probe" 0 3
 local "" 3 let
 @1:1 int 0 42

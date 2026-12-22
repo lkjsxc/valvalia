@@ -24,6 +24,44 @@ enum Work {
 }
 
 impl Infer<'_, '_> {
+    pub(super) fn dimension_call(&mut self, call: &crate::dimension_syntax::Call,
+        bindings: &BTreeMap<String, Variable>, scope: a::ModuleId, span: a::Span) -> Result<Variable> {
+        self.staged_call(call, bindings, scope, span, false)
+    }
+
+    fn staged_call(&mut self, call: &crate::dimension_syntax::Call,
+        bindings: &BTreeMap<String, Variable>, scope: a::ModuleId, span: a::Span, select: bool) -> Result<Variable> {
+        // Signature inference can visit another declaration under the caller's
+        // bindings. Only a call in this body's lexical scope sees its locals.
+        if scope >= self.source.scopes.len() && self.bindings.get(&call.name).is_some() {
+            let mut block = Some(scope - self.source.scopes.len());
+            while let Some(id) = block {
+                if self.source.functions[self.source_function].body == Some(id) {
+                    return Err(a::Diagnostic::new(span, "E_TYPE", "a runtime binding cannot supply a compile-time function"));
+                }
+                block = self.source.blocks[id].parent;
+            }
+        }
+        let index = super::super::const_arguments::callee(self.source, self.names, call, scope, span, select)?;
+        let mut args = Vec::new();
+        if self.source.functions[index].type_parameter {
+            let widths = super::super::const_arguments::field_widths(self.source, self.names, &call.arguments[0], scope, span)?;
+            args.push(self.shaped(Shape::Constant(widths.len())));
+            for width in widths { args.push(self.shaped(Shape::Constant(width))); }
+            return Ok(self.shaped(Shape::ConstantCall(index, args, span)));
+        }
+        for arg in &call.arguments {
+            if let Some(n) = crate::generics::const_arguments::literal(arg) {
+                args.push(self.shaped(Shape::Constant(n)));
+            } else if !self.names.block_value_imported(scope, arg, span) && bindings.contains_key(arg) {
+                args.push(*bindings.get(arg).unwrap());
+            } else {
+                return Err(a::Diagnostic::new(span, "E_TYPE", "dimension call requires usize literals or const parameters"));
+            }
+        }
+        Ok(self.shaped(Shape::ConstantCall(index, args, span)))
+    }
+
     pub(super) fn source_type(
         &mut self,
         id: a::TypeId,
@@ -73,9 +111,21 @@ impl Infer<'_, '_> {
                     a::Type::Path(path) => {
                         let argument = self.source.constant_arguments.get(&id).cloned();
                         if let Some(text) = argument {
+                            if let Some(call) = crate::dimension_syntax::call(&text) {
+                                let bindings = if environment == 0 { base_environment } else { &environments[environment - 1usize] };
+                                let node = &self.source.types[id];
+                                values.push(self.dimension_call(&call, bindings, node.scope, node.span)?);
+                                continue;
+                            }
                             let value = crate::generics::const_arguments::literal(&text).ok_or_else(||
                                 a::Diagnostic::new(self.source.types[id].span, "E_TYPE", "const argument exceeds usize"))?;
                             values.push(self.shaped(Shape::Constant(value)));
+                            continue;
+                        }
+                        if let Some(call) = crate::dimension_syntax::call(&path.name) {
+                            let bindings = if environment == 0 { base_environment } else { &environments[environment - 1usize] };
+                            let node = &self.source.types[id];
+                            values.push(self.staged_call(&call, bindings, node.scope, node.span, true)?);
                             continue;
                         }
                         if let Some(qualification) = &path.qualification {
@@ -213,7 +263,11 @@ impl Infer<'_, '_> {
                     let inner = values.pop().expect("array inference child");
                     let scope = self.source.types[id].scope;
                     let span = self.source.types[id].span;
-                    let count = if len.contains('*') || len.contains('(') {
+                    let count = if let Some(call) = crate::dimension_syntax::call(&len) {
+                        let bindings = if environment == 0 { base_environment } else { &environments[environment - 1usize] };
+                        let site = self.source.array_length_spans.get(&id).copied().unwrap_or(span);
+                        self.dimension_call(&call, bindings, scope, site)?
+                    } else if len.contains('*') || len.contains('(') {
                         let parts = crate::generics::dimensions::factors(&len).ok_or_else(||
                             a::Diagnostic::new(span, "E_TYPE", "invalid dimension product"))?;
                         let mut factors = Vec::new();

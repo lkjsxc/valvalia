@@ -1,0 +1,35 @@
+// expect: value 42
+// witness: {}
+#[derive(Clone)]
+struct MacroToken { text: String }
+struct Token { text: String }
+#[derive(Clone)]
+struct Invocation { tokens: Vec<MacroToken> }
+struct Program { macro_invocations: Vec<Invocation> }
+struct Parser { program: Program, tokens: Vec<Token> }
+
+mod macros {
+    use super::*;
+    pub(super) fn restore_token(token: MacroToken) -> Token {
+        Token { text: token.text }
+    }
+}
+
+impl Parser {
+    fn restore(&mut self, call: usize) {
+        // Keep the indexed clone unannotated, as in syntax/footprint.vva.
+        let invocation = self.program.macro_invocations[call].clone();
+        self.tokens = invocation.tokens.iter().map(|token: &MacroToken| macros::restore_token(token.clone())).collect();
+    }
+}
+
+pub fn probe() -> i64 {
+    let mut tokens = Vec::new();
+    tokens.push(MacroToken { text: String::from("left") });
+    tokens.push(MacroToken { text: String::from("xy") });
+    let mut macro_invocations = Vec::new();
+    macro_invocations.push(Invocation { tokens });
+    let mut parser = Parser { program: Program { macro_invocations }, tokens: Vec::new() };
+    parser.restore(0usize);
+    10 * parser.tokens[0].text.len() as i64 + parser.tokens[1].text.len() as i64
+}

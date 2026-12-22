@@ -4,6 +4,6 @@ mod tokenizer;
 mod transformer;
 mod app;
 
-pub fn main(arguments: Arguments, models: ReadDirectory, clock: Clock, output: Stdout, errors: Stderr) {
-    app::main(arguments, models, clock, output, errors);
+pub fn main(arguments: Arguments, models: ReadDirectory, clock: Clock, output: Stdout, errors: Stderr, threads: Threads) {
+    app::main(arguments, models, clock, output, errors, threads);
 }

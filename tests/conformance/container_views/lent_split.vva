@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// The stored half itself stays lent; only its sibling is writable.
+fn half<'a>(slot: &mut &'a [i64], v: &'a mut [i64]) {
+    let (l, _r) = v.split_at_mut(1);
+    *slot = &l[..];
+    v[0] = 8;
+}
+fn main() { let mut two = [6i64, 0]; let none = [0i64; 1]; let mut s: &[i64] = &none; half(&mut s, &mut two); }

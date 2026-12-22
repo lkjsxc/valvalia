@@ -1,0 +1,19 @@
+valvalia-ir 1
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "view" ref shared 3
+type "values" vec 7
+type "Pending" struct consume "request" 8
+seal-members 9 0
+fn "probe" 0 3
+local "result" 3 let
+@1 int 0 42
+@2 return 0
+endfn
+# expect: reject E_OBLIGATION
+# diagnostic: 1:1: E_OBLIGATION must-consume payload cannot contain views

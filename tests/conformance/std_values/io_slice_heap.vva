@@ -1,0 +1,3 @@
+// expect: value 1
+use std::io::IoSlice;
+pub fn probe() -> usize { let bytes=[1u8,2]; let mut items: Vec<IoSlice> = Vec::new(); items.push(IoSlice::new(&bytes)); items.len() }

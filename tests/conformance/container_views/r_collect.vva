@@ -1,0 +1,8 @@
+pub fn probe() -> usize {
+    let mut text = String::from("abc\ndef");
+    let lines: Vec<&str> = text.lines().collect();
+    text.push('x');
+    lines[0].len()
+}
+// expect: reject E_BORROW
+// diagnostic: 4:5: E_BORROW text conflicts with shared borrow held by lines[..] (created at 3:28)

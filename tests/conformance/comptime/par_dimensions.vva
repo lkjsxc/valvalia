@@ -1,0 +1,7 @@
+// expect: value 42
+const fn plus(n: usize) -> usize { n + 1 }
+fn size(a: [u8; plus(20)]) -> usize { a.len() }
+pub fn probe() -> usize {
+    let (left, right) = par { size([0u8; plus(20)]), size([1u8; plus(20)]) };
+    left + right
+}

@@ -95,7 +95,7 @@ pub(crate) fn key_input(program: &Program, source: &str, file: FileId, scope: Mo
         || !program.macro_expansions.is_empty() || !program.macro_parse_writes.is_empty() {
         return None;
     }
-    let mut out = b"valvalia-authored-parse-3"[..].to_vec();
+    let mut out = b"valvalia-authored-parse-4"[..].to_vec();
     put_bool(&mut out, &program.configuration.debug_assertions);
     put_bool(&mut out, &program.configuration.doctest);
     put_bool(&mut out, &program.configuration.doc);
@@ -234,7 +234,7 @@ fn encode_projected(program: &Program, stamp: &Stamp, report: &ParseReport,
     if !report.diagnostics.is_empty() || !report.recovery.is_empty()
         || !program.macro_captures.is_empty() || !program.macro_expansions.is_empty()
         || !program.macro_parse_writes.is_empty() { return None; }
-    let mut out = b"VVAPARSE2"[..].to_vec();
+    let mut out = b"VVAPARSE3"[..].to_vec();
     stamp.write(&mut out);
     put_usize(&mut out, &program.no_std.len().checked_sub(stamp.no_std)?);
     for value in &program.no_std[stamp.no_std..] { put_tuple_usize_span(&mut out, value); }
@@ -387,7 +387,7 @@ pub(crate) fn restore(program: &mut Program, stamp: &Stamp, data: &[u8]) -> Opti
     result
 }
 fn restore_into(program: &mut Program, stamp: &Stamp, data: &[u8]) -> Option<ParseReport> {
-    if !data.starts_with(b"VVAPARSE2") { return None; }
+    if !data.starts_with(b"VVAPARSE3") { return None; }
     let mut input = Reader::new(&data[9usize..]);
     if take_usize(&mut input)? != stamp.no_std { return None; }
     if take_usize(&mut input)? != stamp.pattern_exports { return None; }
@@ -501,7 +501,7 @@ fn restore_into(program: &mut Program, stamp: &Stamp, data: &[u8]) -> Option<Par
 // inference result or checker verdict is supplied by this record.
 pub(crate) fn encode_resolution(before: &Program, after: &Program) -> Option<Vec<u8>> {
     if before.resolved || !after.resolved { return None; }
-    let mut out = b"VVARESOLVE2"[..].to_vec();
+    let mut out = b"VVARESOLVE3"[..].to_vec();
 
     if after.types.len() < before.types.len() { return None; }
     put_usize(&mut out, &before.types.len());
@@ -597,7 +597,7 @@ pub(crate) fn encode_resolution(before: &Program, after: &Program) -> Option<Vec
 /// discard it on failure. The producer store authenticates all bytes first.
 pub(crate) fn restore_resolution(program: &mut Program, data: &[u8]) -> Option<()> {
     if program.resolved || !program.declarations.is_empty() || !program.function_owners.is_empty()
-        || !data.starts_with(b"VVARESOLVE2") { return None; }
+        || !data.starts_with(b"VVARESOLVE3") { return None; }
     let mut input = Reader::new(&data[11usize..]);
 
     if input.word()? != program.types.len() { return None; }
