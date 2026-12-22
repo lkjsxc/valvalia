@@ -1,7 +1,7 @@
 //! Conservative source edits for diagnostics reported after type/ownership analysis.
 use crate::ast::{self as a, Expr, Pattern, Stmt, Type};
 use crate::diagnostic::{Diagnostic, Edit};
-use super::borrow_edits::{encloses, function_at, origin, primary, pure_range, qualified, same_place, tight_place};
+use super::borrow_edits::{encloses, function_at, primary, qualified};
 
 fn named_path(program: &a::Program, expression: usize, name: &str) -> bool {
     matches!(&program.exprs[expression].kind, Expr::Path(path) if path.name == name && path.args.is_empty())
@@ -169,54 +169,6 @@ fn repeated_reborrow(program: &a::Program, problem: &Diagnostic) -> Option<(Stri
     None
 }
 
-fn place_text(program: &a::Program, expression: usize) -> Option<String> {
-    let mut at = expression;
-    let mut fields: Vec<String> = Vec::new();
-    loop {
-        match &program.exprs[at].kind {
-            Expr::Field { value, name } => { fields.push(name.clone()); at = *value; }
-            Expr::Path(path) if path.args.is_empty() => {
-                let mut out = path.name.clone();
-                while let Some(field) = fields.pop() { out.push('.'); out.push_str(&field); }
-                return Some(out);
-            }
-            _ => return None,
-        }
-    }
-}
-
-fn return_owner(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edit>)> {
-    for block in &program.blocks {
-        let Some(tail) = block.tail else { continue; };
-        if !primary(problem, program.exprs[tail].span) || block.statements.len() < 2usize { continue; }
-        let Expr::Path(owner) = &program.exprs[tail].kind else { continue; };
-        let Stmt::Let { pattern, value: Some(view), span: binding, .. } = &block.statements[block.statements.len() - 2usize] else { continue; };
-        let Pattern::Bind { name, .. } = &program.patterns[*pattern].kind else { continue; };
-        let Expr::Borrow { mutable: false, value: slice } = program.exprs[*view].kind else { continue; };
-        let Expr::Index { value: base, index } = program.exprs[slice].kind else { continue; };
-        let Expr::Field { value: root, .. } = program.exprs[base].kind else { continue; };
-        if !named_path(program, root, &owner.name) || !pure_range(program, index)
-            || !origin(problem, program.exprs[*view].span) { continue; }
-        let Stmt::Expr { value: assignment, semicolon: true } = block.statements[block.statements.len() - 1usize] else { continue; };
-        let Expr::Assign { op, place, value } = &program.exprs[assignment].kind else { continue; };
-        let Expr::Field { value: destination, .. } = program.exprs[*place].kind else { continue; };
-        if op != "=" || !same_place(program, root, destination) || !tight_place(program, *place) { continue; }
-        let Expr::Method { receiver, name: method, types, args } = &program.exprs[*value].kind else { continue; };
-        if method != "len" || !types.is_empty() || !args.is_empty()
-            || !named_path(program, *receiver, name) { continue; }
-        let input = program.exprs[*value].span;
-        let output = program.exprs[assignment].span;
-        if input.end != program.exprs[*receiver].span.end + 6usize || output.end != input.end { continue; }
-        let destination = place_text(program, *place)?;
-        return Some(("returning this owner conflicts with the subslice temporary retained by its local binding; help: compute the scalar length in a nested block, then assign it and return the owner (docs/language.md, Ownership, storage and views)".to_string(), vec![
-            Edit { start: binding.start, end: binding.start, replacement: format!("{destination} = {{ ") },
-            Edit { start: output.start, end: input.start, replacement: String::new() },
-            Edit { start: output.end, end: output.end, replacement: " }".to_string() },
-        ]));
-    }
-    None
-}
-
 fn advice(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edit>)> {
     if problem.code == "E_TYPE" {
         if let Some(value) = branch_slices(program, problem) { return Some(value); }
@@ -224,7 +176,6 @@ fn advice(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edi
     }
     if problem.code == "E_MOVE" { return repeated_reborrow(program, problem); }
     if problem.code == "E_BORROW" {
-        if let Some(value) = return_owner(program, problem) { return Some(value); }
         if problem.message.contains("$for:") && problem.message.contains(":iterator conflicts") {
             return Some(("returned element view is tied to the loop iterator temporary; help: index the owning input directly when returning a view, preserving the selected iterator's order (docs/language.md, Source library)".to_string(), Vec::new()));
         }

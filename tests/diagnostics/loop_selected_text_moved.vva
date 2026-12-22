@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// pending: A loop that replaces a borrowed choice with another origin must
+// suggest an owned String or a stable owner index.
+fn consume(values: Vec<String>) -> usize { values.len() }
+pub fn probe() -> usize {
+    let values: Vec<String> = vec!["buffered".to_string()];
+    let mut choice = "sync";
+    let mut index = 0usize;
+    while index < values.len() {
+        choice = values[index].as_str();
+        index += 1usize;
+    }
+    let count = consume(values);
+    count + choice.len()
+}

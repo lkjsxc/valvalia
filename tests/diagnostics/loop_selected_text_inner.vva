@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// The chosen string ends with each iteration, but the choice is read after the loop.
+pub fn probe() -> usize {
+    let mut choice = "sync";
+    let mut index = 0usize;
+    while index < 1usize {
+        let value = "buffered".to_string();
+        choice = value.as_str();
+        index += 1usize;
+    }
+    choice.len()
+}

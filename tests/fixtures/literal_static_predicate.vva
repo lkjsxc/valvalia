@@ -13,7 +13,7 @@ fn literal_static_predicate_parser(text: &str) -> Parser {
         module: String::new(), scope: 0usize, block: None, macro_scope: None,
         macro_carriers: Vec::new(), edit_statement_spans: None, diagnostics: Vec::new(), blocked: Vec::new(),
         recovery: Vec::new(), qualified_recovery: Vec::new(), diagnostic_keys: BTreeSet::new(),
-        self_context: None, expansion: None, probing: false, fragment: false,
+        fields: Vec::new(), stage: None, self_context: None, expansion: None, probing: false, fragment: false,
         declaration_probe: false, member_refusals: Vec::new(),
     }
 }
