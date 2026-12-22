@@ -34,7 +34,8 @@ const UNITS: &[&str] = &["app=app.vva"];
 const DEPENDS: &[&str] = &[];
 const ENTRY: &str = "app::main";
 MANIFEST
-    "$compiler" ir app.vva --source-dir "$work/$name" --library-dir "$PWD/library" \
+    # Replay exactly the authored pairs. Unit comparisons still load the library.
+    "$compiler" ir app.vva --source-dir "$work/$name" --no-library \
         --no-store -o "$work/replay/$name.vvair"
 done
 

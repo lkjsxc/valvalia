@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+const fn width(n: usize) -> usize { n + 1 }
+fn wrong<const N: usize, const M: usize>() -> [u8; width(N)] { [0u8; width(M)] }
+pub fn probe() -> usize { wrong::<3,3>().len() }

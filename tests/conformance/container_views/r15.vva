@@ -1,0 +1,9 @@
+struct S<'a> { text: String, v: Vec<&'a str> }
+pub fn probe() -> usize {
+    let mut s = S { text: String::from("a"), v: Vec::new() };
+    s.v.push(&s.text);
+    let moved = s;
+    moved.v[0].len()
+}
+// expect: reject E_BORROW
+// diagnostic: 5:17: E_BORROW s conflicts with shared borrow held by s.v[..] (created at 4:14)

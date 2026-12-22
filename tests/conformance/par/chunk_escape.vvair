@@ -1,0 +1,29 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "slice" slice shared 3
+type "&mut [i64]" ref mut 7
+fn "probe" 2 0
+local "left" 8 let
+local "right" 8 let
+local "a" 8 let
+local "b" 8 let
+local "done" 0 let
+@3 par
+@4 call 2 1 0
+@5 call 3 1 1
+@6 drop 2
+@7 drop 3
+@8 unit 4
+@9 return 4
+endfn
+fn "escape" 1 8 from 0
+local "chunk" 8 let
+@1 return 0
+endfn

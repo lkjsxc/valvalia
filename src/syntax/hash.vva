@@ -195,7 +195,7 @@ impl Parser {
             statements: Vec::new(), tail: Some(value), span });
         let method = self.program.functions.len();
         self.program.functions.push(Function {
-            const_qualified: false, name: "hash".to_string(), module: module.clone(),
+            const_qualified: false, type_results: Vec::new(), type_parameter: false, name: "hash".to_string(), module: module.clone(),
             generics: vec![GenericParam { name: "$hash_hasher".to_string(), bounds: vec![hasher_bound],
                 default: None, lifetime: false, constant: false, implicit: false, span: request_span }],
             predicates: Vec::new(), outlives: Vec::new(),

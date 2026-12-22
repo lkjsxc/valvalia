@@ -1,0 +1,48 @@
+valvalia-ir 1
+# expect: value 42
+source "tests/conformance/comptime/count.vva"
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "u64" int 64 unsigned
+type "isize" int 64 signed
+type "u16" int 16 unsigned
+type "u32" int 32 unsigned
+type "i8" int 8 signed
+type "i16" int 16 signed
+type "char" char
+type "u128" int 128 unsigned
+type "i128" int 128 signed
+type "f32" f32
+type "$const-value:2" struct copy
+type "[t4;2]" array 4 2
+fn "number" 0 4
+local "$" 4 let
+@3:30 int 0 2
+@3:1 return 0
+endfn
+fn "read" 1 4
+local "a" 18 let
+local "$" 4 let
+local "$" 4 let
+@4:44 int 1 1
+@4:42 read 2 copy 0 index 1
+@4:1 drop 1
+@4:1 drop 0
+@4:1 return 2
+endfn
+fn "probe" 0 4
+local "$" 4 let
+local "$" 4 let
+local "$" 18 let
+local "$" 4 let
+@5:33 int 0 1
+@5:35 int 1 42
+@5:32 array 2 0 1
+@5:27 call 3 1 2
+@5:5 return 3
+endfn

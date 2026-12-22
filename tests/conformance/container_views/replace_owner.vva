@@ -1,0 +1,9 @@
+// expect: value 4
+pub fn probe() -> usize {
+    let mut s = String::from("abc");
+    let mut v: Vec<&str> = Vec::new();
+    v.push(&s);
+    v = Vec::new();
+    s.push('x');
+    s.len() + v.len()
+}

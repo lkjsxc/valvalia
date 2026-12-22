@@ -29,7 +29,7 @@ admitted=(block documentation empty explicit_lifetime five_tables generated know
 valvalia_only=(doc_name doc_value unknown_attribute)
 refused=(implementation interior_mutable malformed malformed_tail mutable nonliteral_call
     nonliteral_path nonstring opaque_macro opaque_type trait_member unsafe_initializer unsafe_qualifier)
-constants=(valid_const valid_array)
+constants=(valid_const valid_array const_storage_boundary)
 fixtures=tests/fixtures/literal_statics
 if [[ -n $baseline ]]; then
     "$baseline" build tests/fixtures/literal_statics_verify.vva --library-dir "$library" --no-store \
@@ -53,7 +53,7 @@ for mode in "${modes[@]}"; do
         case $name in
             block) entry=denied; expected=1 ;;
             five_tables) expected=62 ;;
-            valid_*) entry=probe ;;
+            valid_*|const_storage_boundary) entry=probe ;;
         esac
         "$compiler" ir "$source" "${flags[@]}" -o "$work/value.vvair" 2> "$work/error" || fail "$mode/$name IR"
         if [[ -n $baseline && $name == valid_* ]]; then
@@ -81,15 +81,11 @@ for mode in "${modes[@]}"; do
             rust_values=$((rust_values + 1))
         done
     done
-    for name in "${refused[@]}" const_storage_boundary; do
+    for name in "${refused[@]}"; do
         source=$fixtures/$name.vva
         status=0
         "$compiler" check "$source" "${flags[@]}" > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$mode/$name refusal"
-        if [[ $name == const_storage_boundary ]]; then
-            grep -Fq '1:25: E_BORROW views cannot be stored in Box, Vec, or owned arrays' "$work/error" \
-                || fail 'borrowed string-array const storage boundary'
-        fi
         primary=$(head -n 1 "$work/error")
         for engine in native interpreter; do
             status=0

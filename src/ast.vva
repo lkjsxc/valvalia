@@ -98,6 +98,8 @@ pub enum Type {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct TypeNode {
+    /// A concrete field loop must resolve to the same record it expanded.
+    pub field_source: Option<usize>,
     pub scope: ModuleId,
     pub block: Option<BlockId>,
     pub kind: Type,
@@ -176,6 +178,10 @@ pub struct Param {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Function {
     pub const_qualified: bool,
+    /// Nonempty for a selector. Its checked scalar body selects one source type.
+    pub type_results: Vec<TypeId>,
+    /// A staged parameter denotes the declared field sequence of a record.
+    pub type_parameter: bool,
     pub name: String,
     pub module: String,
     pub generics: Vec<GenericParam>,

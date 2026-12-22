@@ -1,0 +1,4 @@
+// expect: reject E_CONST_EVAL
+type Recursive = choose(1);
+const fn choose(n: usize) -> type { Recursive }
+pub fn probe() -> usize { let x: choose(0) = 1usize; x }

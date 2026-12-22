@@ -165,7 +165,9 @@ fn fingerprint_impl(source: &a::Program, inputs: &[(String, Vec<u8>)], included_
     // Do not inspect a body's block until its original per-file visit.
     // An out-of-range function FileId was ignored by the old scan.
     for (index, function) in source.functions.iter().enumerate() {
-        if function.span.file < file_functions.len() && function.body.is_some() {
+        // Const bodies can determine a caller's layout. Preserve their full
+        // bytes in the shape, including helpers reached by transitive calls.
+        if function.span.file < file_functions.len() && function.body.is_some() && !function.const_qualified {
             // Compiler-generated derives use declaration anchors for their
             // bodies. Keep those bytes in the shape even when derives share
             // an anchor: a change to the declaration invalidates all peers.

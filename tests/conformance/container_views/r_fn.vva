@@ -1,0 +1,6 @@
+pub fn probe() -> usize {
+    let v: Vec<&fn(i64) -> i64> = Vec::new();
+    v.len()
+}
+// expect: reject E_BORROW
+// diagnostic: 2:35: E_BORROW function references cannot be stored in containers

@@ -62,6 +62,10 @@
 - Ordered owned packages prove integer and small fieldless-enum comparisons.
   [Package checking](ir.md#checked-owned-family-packages)
 - Const nominal types and checked array products lower to [monomorphic IR](language.md#inference-generics-and-traits).
+- Shared views may be stored in vectors, boxes, arrays and collections.
+  [Examples and refusal cases](../tests/conformance/container_views/) cover
+  borrowed map keys, boxed trees and direct calls that store shared references.
+  Removing individual elements conservatively retains their loans.
 - Loops can keep a [shared view selected during iteration](../tests/conformance/loan_ancestry/header_word.vva).
   The checker replays earlier accesses when a new possible origin reaches the header.
 - `split_at_mut(k)` lends both halves of a Vec, array or mutable slice.
@@ -100,6 +104,9 @@
 - [Interpreter traces](language.md#interpreter-capability-traces) replay without grants.
   The history refactor reproduced three parent traces. Six rejected variants
   diverged at entry or the first changed output write.
+  [Certificate replay](structure.md#certificate-replay) checks the exact
+  parent and predicts which traces need a candidate run. A request can
+  name one intentional stdout change.
 - Checked cells preserve 112 objects and 7,352 item identities.
   [Pinned census](real-programs.md#checked-cells-in-the-pinned-census)
 - [Sealed invariants](ir.md#mutable-sealed-invariants) check owner boundaries and discharge Reader checks.

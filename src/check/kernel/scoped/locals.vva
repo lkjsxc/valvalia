@@ -349,6 +349,7 @@ impl Observation {
                 match &callee.return_source {
                     Some(ReturnSource::Leaves(leaves)) => {
                         for leaf in leaves {
+                            if leaf.store.is_some() { continue; }
                             if let LeafOrigin::Inputs { inputs, exact } = &leaf.origin {
                                 for input in inputs {
                                     self.views.transfer(
@@ -421,6 +422,7 @@ impl Observation {
                 match &callee.return_source {
                     Some(ReturnSource::Leaves(leaves)) => {
                         for leaf in leaves {
+                            if leaf.store.is_some() { continue; }
                             if let LeafOrigin::Inputs { inputs, exact } = &leaf.origin {
                                 for input in inputs {
                                     self.views.transfer(

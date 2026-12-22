@@ -1,0 +1,13 @@
+// expect: value 1
+enum Expr<'s> { Name(&'s str), Num(i64), Add(Box<Expr<'s>>, Box<Expr<'s>>) }
+fn parse<'s>(src: &'s str) -> Expr<'s> {
+    Expr::Add(Box::new(Expr::Name(&src[0..1])), Box::new(Expr::Num(1)))
+}
+fn first<'s>(e: &Expr<'s>) -> Option<&'s str> {
+    match e { Expr::Name(n) => Some(*n), Expr::Num(_) => None, Expr::Add(a, _) => first(a) }
+}
+pub fn probe() -> usize {
+    let src = String::from("x+1");
+    let e = parse(&src);
+    first(&e).unwrap().len()
+}

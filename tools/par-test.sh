@@ -25,10 +25,17 @@ for case in arena authority dependent incomplete owner; do
 done
 "$compiler" ir tests/conformance/par/for_each.vva --library-dir library -o "$work/items.vvair"
 test "$(grep -Ec '^@[^ ]+ par$' "$work/items.vvair")" -ge 2
-for case in traps log; do
+"$compiler" ir tests/conformance/par/merge_sort.vva --library-dir library -o "$work/sort.vvair"
+grep -Fxq '@9:9 par' "$work/sort.vvair"
+grep -Fxq '@29:18 par' "$work/sort.vvair"
+"$compiler" ir tests/conformance/par/chunks.vva --library-dir library -o "$work/chunks.vvair"
+grep -Eq '^@[^ ]+ par$' "$work/chunks.vvair"
+grep -Fq '"split_at_mut"' "$work/chunks.vvair"
+for case in traps log log_chunks; do
     "$compiler" ir "tests/par/$case.vva" --library-dir library -o "$work/$case.vvair"
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
 done
+grep -Fq 'fn "$std::slice::visit_chunks<' "$work/log_chunks.vvair"
 # Force recursive partitioning and combine repeated keys across the cut.
 awk 'BEGIN {
     for (i=0; i<64; i++) {
@@ -38,15 +45,27 @@ awk 'BEGIN {
 test "$(wc -c < "$work/input")" -gt 65536
 printf 'api 192\ndb 320\n' > "$work/expected"
 
+# The byte at offset 65536 is the second byte of a snowman. Split after
+# its line, then consume an unterminated line in the second chunk.
+printf 'OK db 5 %065527d\342\230\203\nOK api 3 tail' 0 > "$work/utf8"
+printf 'api 3\ndb 5\n' > "$work/totals"
+
 for engine in interpreter native; do
     for width in default 1 2 8; do
         set --
         if [ "$width" != default ]; then set -- --grant "threads=$width"; fi
         "$compiler" run "$work/items.vvair" --engine "$engine" "$@" > "$work/out"
         test "$(cat "$work/out")" = 55
+        "$compiler" run "$work/sort.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 57
+        "$compiler" run "$work/chunks.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 42
         "$compiler" run "$work/log.vvair" --engine "$engine" --grant input --grant out "$@" \
             < "$work/input" > "$work/out"
         cmp "$work/expected" "$work/out"
+        "$compiler" run "$work/log_chunks.vvair" --engine "$engine" --grant input --grant out "$@" \
+            < "$work/utf8" > "$work/out"
+        cmp "$work/totals" "$work/out"
         if "$compiler" run "$work/traps.vvair" --engine "$engine" "$@" > "$work/out" 2> "$work/err"; then
             echo "missing trap on $engine width $width" >&2
             exit 1
@@ -64,4 +83,4 @@ for engine in interpreter native; do
         grep -q 'E_ENTRY' "$work/err" || { cat "$work/err" >&2; exit 1; }
     done
 done
-echo 'ok paired calls, serial controls, owned log totals, competing traps and thread grants'
+echo 'ok paired calls, recursive sort and sum, chunks, owned log totals, nested traps and thread grants'

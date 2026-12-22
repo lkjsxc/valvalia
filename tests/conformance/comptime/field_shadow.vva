@@ -1,0 +1,8 @@
+// expect: reject E_STAGE
+struct u8 { a:usize }
+struct R { field:u8 }
+pub fn probe() -> usize {
+    let mut x = 0usize;
+    comptime for f in R.fields() { x += f.width; }
+    x
+}

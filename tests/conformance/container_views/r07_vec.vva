@@ -1,0 +1,12 @@
+enum Expr<'s> { Name(&'s str), Many(Vec<Expr<'s>>) }
+pub fn probe() -> usize {
+    let mut s = String::from("abc");
+    let mut nodes: Vec<Expr> = Vec::new();
+    nodes.push(Expr::Name(&s));
+    let t = Expr::Many(nodes);
+    s.push('z');
+    drop(t);
+    42
+}
+// expect: reject E_BORROW
+// diagnostic: 7:5: E_BORROW s conflicts with shared borrow held by t..::Name.0 (created at 5:27)

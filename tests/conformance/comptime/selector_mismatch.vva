@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+const fn index(n: usize) -> type { if n <= 255 { u8 } else { usize } }
+pub fn probe() -> usize { let bad: index(256) = 0u8; 42 }

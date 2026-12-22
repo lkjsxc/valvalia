@@ -1,0 +1,27 @@
+valvalia-ir 1
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "view" ref shared 3
+type "values" vec 7
+type "dest" ref mut 8
+fn "add" 3 0
+store-leaf 0 deref each from 1
+local "v" 9 let
+local "s" 7 let
+local "other" 7 let
+local "unit" 0 let
+@5 drop 2
+@6 intrinsic 3 "vec_push" 0 1
+@7 return 3
+endfn
+fn "probe" 0 3
+local "result" 3 let
+@8 int 0 42
+@9 return 0
+endfn
+# expect: value 42

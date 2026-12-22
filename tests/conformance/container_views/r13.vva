@@ -1,0 +1,10 @@
+trait Named { fn size(&self) -> usize; }
+struct P<'a> { a: &'a str }
+impl<'a> Named for P<'a> { fn size(&self) -> usize { self.a.len() } }
+pub fn probe() -> usize {
+    let mut s = String::from("a");
+    let b: Box<dyn Named> = Box::new(P { a: &s });
+    b.size()
+}
+// expect: reject E_DYN
+// diagnostic: 6:29: E_DYN owned dynamic binding cannot erase stored views
