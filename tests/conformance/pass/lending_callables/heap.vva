@@ -1,6 +1,6 @@
-// expect: reject E_BORROW
+// expect: value 42
 fn read<F: for<'a> Fn(&'a i64) -> &'a i64>(f: F, input: &i64) -> i64 {
-    let mut values = Vec::new();
+    let mut values: Vec<&i64> = Vec::new();
     values.push(f(input));
     *values[0]
 }

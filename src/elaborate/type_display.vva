@@ -3,12 +3,8 @@ use super::{Compiler, ir};
 impl Compiler<'_> {
     pub(super) fn check_owned_element(&self, ty: usize, span: super::a::Span) -> super::Result<()> {
         self.require_source_sized(ty, span)?;
-        if self.has_view(ty) {
-            return Err(super::err(
-                span,
-                "E_BORROW",
-                "views cannot be stored in Box, Vec, or owned arrays; help: store an owned String/value or an owner index, and keep views in locals or view structs",
-            ));
+        if let Some(reason) = crate::check::forbidden_element(&self.types, ty) {
+            return Err(super::err(span, "E_BORROW", &reason));
         }
         Ok(())
     }

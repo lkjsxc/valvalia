@@ -1,5 +1,4 @@
-// expect: reject E_BORROW
-// witness: {"rustAccept":true}
+// expect: value 42
 trait Value { fn value(&self) -> i64; }
 struct Item(i64);
 impl Value for Item { fn value(&self) -> i64 { self.0 } }
@@ -8,5 +7,6 @@ pub fn probe() -> i64 {
     let value: &dyn Value = &item;
     let mut stored: Vec<&dyn Value> = Vec::new();
     stored.push(value);
-    42
+    let item = stored[0];
+    item.value()
 }

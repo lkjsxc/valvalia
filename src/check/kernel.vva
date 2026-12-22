@@ -89,6 +89,7 @@ mod spec_flow;
 mod spec_index;
 pub(crate) mod cursor_replay;
 mod separation;
+mod classes;
 mod mutations;
 mod parallel;
 
@@ -400,10 +401,9 @@ struct SourceBound {
     // there: the first such dereference on the path. That reference has no
     // loan of its own, and its referent is not part of the storage that holds
     // it. The caller lent that storage while the stored loan was live, so no
-    // exclusive borrow or write of the storage reaches the referent, and a
-    // callee cannot make the reference point elsewhere
-    // (`check_external_write`). The name is the entry referent for the whole
-    // body. Only `holds_reference` reads the cut: a path that stops short of
+    // exclusive borrow or write of the storage reaches the referent.
+    // This name always denotes the entry referent. Read a declared store
+    // destination with the union of its additional sources. A path short of
     // it names storage, never the referent. Paths that share the cut overlap
     // as before, so two stored references are separated no further than
     // their paths already were.
@@ -412,8 +412,13 @@ struct SourceBound {
 // True when `storage` stops short of the cut of `referent`: it names storage
 // that holds the stored reference, or that reference itself.
 fn holds_reference(storage: &SourceBound, referent: &SourceBound) -> bool {
-    storage.origin.projections.len() < referent.cut
-        && is_prefix(&storage.origin.projections, &referent.origin.projections)
+    if storage.origin.projections.len() >= referent.cut { return false; }
+    for (i, step) in storage.origin.projections.iter().enumerate() {
+        let class = &referent.origin.projections[i];
+        if class != step && !matches!((class, step),
+            (Projection::Each, Projection::Index(_) | Projection::Field(_))) { return false; }
+    }
+    true
 }
 // A live edge follows its holder through moves. When that holder ends,
 // descendants retain the original footprint, including parts outside a
@@ -743,6 +748,7 @@ fn loop_view(loan: &Loan) -> bool {
 }
 fn widen_loop(entry: &mut State, back: &mut State) -> bool {
     if widen_exact(entry, back) { return true; }
+    if entry.reachable && back.reachable && classes::widen(entry, back) { return true; }
     if !entry.reachable || !back.reachable { return false; }
     let mut widened = Vec::new();
     let mut covered = Vec::new();
@@ -943,6 +949,7 @@ struct State {
     views: Facts,
     site: Option<(usize, usize)>,
     loans: Loans,
+    stores: BTreeMap<Origin, Vec<SourceBound>>,
     effects: scoped::Effects,
     absent_references: Vec<Place>,
     tags: Vec<Tag>,
@@ -1207,10 +1214,18 @@ fn walk_origin(
                     if !matches!(projection, Projection::Deref) {
                         continue;
                     }
-                    let holder = Place {
+                    let mut holder = Place {
                         local,
                         projections: source.origin.projections[..index].to_vec(),
                     };
+                    if let Some((types, function)) = typed {
+                        let root = function.locals[local].ty;
+                        if classes::crosses(types, root, &holder.projections) {
+                            if let Some(path) = class_path(types, root, &holder.projections) {
+                                holder.projections = path;
+                            }
+                        }
+                    }
                     if permits(&visited, &holder) || copied.stepped.contains(&holder) {
                         continue;
                     }
@@ -1312,6 +1327,24 @@ fn walk_origin(
                     // may end or be written, as with a local stored loan.
                     path = Vec::new();
                     effects = BTreeSet::new();
+                    if let Some(address) = storage {
+                        // A reborrow through a class or a setter must include
+                        // every replacement as well as the entry referent.
+                        if let Some(slot) = classes::cut_address(types, function, &address.origin) {
+                            if let Some(extra) = state.stores.get(&slot) {
+                                for input in extra {
+                                    let mut bound = input.clone();
+                                    bound.exact = false;
+                                    finish_path(&mut sources, &mut parents, bound, Vec::new());
+                                }
+                            }
+                            let suffix = source.origin.projections[source.cut..].to_vec();
+                            source.origin = slot;
+                            source.origin.projections.push(Projection::Deref);
+                            source.cut = source.origin.projections.len();
+                            source.origin.projections.extend_from_slice(&suffix);
+                        }
+                    }
                 } else if let Some(storage) = storage {
                     crossed.push((source.clone(), storage));
                 }
@@ -1420,43 +1453,19 @@ fn collect_absent_obligations(a: &State, b: &State, output: &mut Vec<Place>) {
     }
 }
 
-/// Reference leaves of a view. Owned heap containers cannot contain views.
+/// Paths stop at references. Owned recursive components have finitely many exits.
 pub(crate) fn reference_paths(types: &[Type], ty: usize) -> Vec<(Vec<Projection>, bool)> {
-    let mut result = Vec::new();
-    let mut pending = vec![(ty, Vec::new())];
-    while let Some((ty, path)) = pending.pop() {
-        match &types[ty].kind {
-            TypeKind::Ref { mutable, .. } => result.push((path, *mutable)),
-            // The guard's single leaf is its shared loan on the cell. It has a
-            // holder identity for provenance but no projectable place.
-            TypeKind::Guard { .. } => {
-                let mut child = path;
-                child.push(Projection::Field(0));
-                result.push((child, false));
-            }
-            TypeKind::Struct { fields, .. } => {
-                for (i, field) in fields.iter().enumerate() {
-                    let mut child = path.clone();
-                    child.push(Projection::Field(i));
-                    pending.push((field.ty, child));
-                }
-            }
-            TypeKind::Enum { variants, .. } => {
-                for (v, variant) in variants.iter().enumerate() {
-                    for (i, field) in variant.fields.iter().enumerate() {
-                        let mut child = path.clone();
-                        child.push(Projection::VariantField(v, i));
-                        pending.push((field.ty, child));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    result
+    if !is_view(types, ty) { return Vec::new(); }
+    classes::paths(types, ty)
 }
 pub fn is_view(types: &[Type], ty: usize) -> bool {
-    !reference_paths(types, ty).is_empty()
+    classes::any_view(types, ty)
+}
+pub(crate) fn class_path(types: &[Type], ty: usize, path: &[Projection]) -> Option<Vec<Projection>> {
+    classes::class_path(types, ty, path)
+}
+pub(crate) fn forbidden_element(types: &[Type], ty: usize) -> Option<String> {
+    classes::forbidden(types, ty)
 }
 pub(crate) fn shared_view(types: &[Type], ty: usize) -> bool {
     let paths = reference_paths(types, ty);
@@ -1505,59 +1514,52 @@ fn parameter_leaf_source(
         return None;
     }
     let mut ty = function.locals[index].ty;
+    if class_path(types, ty, projections)? != projections.to_vec() { return None; }
     let mut borrowed = false;
     for projection in projections {
-        ty = match (projection, &types[ty].kind) {
-            (Projection::Deref, TypeKind::Ref { inner, .. }) => {
-                borrowed = true;
-                *inner
-            }
-            (Projection::Field(field), TypeKind::Struct { fields, .. }) => fields.get(*field)?.ty,
-            (Projection::Field(0), TypeKind::Guard { reference, .. }) => *reference,
-            (Projection::VariantField(tag, field), TypeKind::Enum { variants, .. }) => {
-                variants.get(*tag)?.fields.get(*field)?.ty
-            }
-            _ => return None,
-        };
+        if matches!(types[ty].kind, TypeKind::Ref { .. }) { borrowed = true; }
+        ty = classes::step(types, ty, projection)?;
     }
-    let TypeKind::Ref { mutable, .. } = types[ty].kind else {
-        return None;
-    };
-    if borrowed && mutable {
-        return None;
-    }
-    Some(Place {
-        local: index,
-        projections: projections.to_vec(),
-    })
+    let TypeKind::Ref { mutable, .. } = types[ty].kind else { return None; };
+    if borrowed && mutable { return None; }
+    Some(Place { local: index, projections: projections.to_vec() })
 }
 fn projected_type(types: &[Type], mut ty: usize, projections: &[Projection]) -> Option<usize> {
-    for projection in projections {
-        ty = match (projection, &types[ty].kind) {
-            (Projection::Deref, TypeKind::Ref { inner, .. }) => *inner,
-            (Projection::Field(field), TypeKind::Struct { fields, .. }) => fields.get(*field)?.ty,
-            (Projection::Field(0), TypeKind::Guard { reference, .. }) => *reference,
-            (Projection::VariantField(tag, field), TypeKind::Enum { variants, .. }) => {
-                variants.get(*tag)?.fields.get(*field)?.ty
-            }
-            _ => return None,
-        };
+    for projection in projections { ty = classes::step(types, ty, projection)?; }
+    Some(ty)
+}
+fn store_destination(types: &[Type], function: &Function, parameter: usize, path: &[Projection]) -> Option<usize> {
+    if parameter >= function.params { return None; }
+    let mut ty = function.locals[parameter].ty;
+    let mut exclusive = false;
+    for projection in path {
+        if let TypeKind::Ref { mutable, .. } = types[ty].kind {
+            if !mutable { return None; }
+            exclusive = true;
+        }
+        ty = classes::step(types, ty, projection)?;
     }
+    if !exclusive || !matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. })
+        || class_path(types, function.locals[parameter].ty, path)? != path.to_vec() { return None; }
     Some(ty)
 }
 fn valid_leaf_contract(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) -> bool {
     if !separation::valid(types, function, leaves) { return false; }
     let paths = reference_paths(types, function.result);
-    if leaves.len() != paths.len() {
-        return false;
-    }
     let mut seen: BTreeSet<Vec<Projection>> = BTreeSet::new();
+    let mut stores: BTreeSet<(usize, Vec<Projection>)> = BTreeSet::new();
     for leaf in leaves {
-        if !seen.insert(leaf.projections.clone()) {
-            return false;
-        }
-        let Some(output) = projected_type(types, function.result, &leaf.projections) else {
-            return false;
+        let output = if let Some(parameter) = leaf.store {
+            if leaf.separated || matches!(leaf.origin, LeafOrigin::Inputs { exact: true, .. })
+                || !stores.insert((parameter, leaf.projections.clone())) { return false; }
+            let Some(ty) = store_destination(types, function, parameter, &leaf.projections) else { return false; };
+            ty
+        } else {
+            if !seen.insert(leaf.projections.clone()) { return false; }
+            if classes::grouped(&leaf.projections)
+                && (leaf.separated || matches!(leaf.origin, LeafOrigin::Inputs { exact: true, .. })) { return false; }
+            let Some(ty) = projected_type(types, function.result, &leaf.projections) else { return false; };
+            ty
         };
         let TypeKind::Ref {
             inner: output_inner,
@@ -1590,14 +1592,15 @@ fn valid_leaf_contract(types: &[Type], function: &Function, leaves: &[ReturnLeaf
                     let TypeKind::Ref { inner, mutable } = types[ty].kind else {
                         return false;
                     };
-                    if (output_mutable && !mutable) || (*exact && inner != output_inner) {
+                    if (output_mutable && !mutable) || (*exact && (inner != output_inner
+                        || input.projections.iter().any(|step| matches!(step, Projection::Each | Projection::Knot(_))))) {
                         return false;
                     }
                 }
             }
         }
     }
-    paths.iter().all(|(path, _)| seen.contains(path))
+    seen.len() == paths.len() && paths.iter().all(|(path, _)| seen.contains(path))
 }
 fn exclusive_variants(a: &Place, b: &Place) -> bool {
     if a.local != b.local {
@@ -1712,6 +1715,18 @@ fn carried_provenance(
     for (path, mutable) in reference_paths(types, value_ty) {
         let mut holder = to.clone();
         holder.projections.extend_from_slice(&path);
+        let mut leaf = from.clone();
+        leaf.projections.extend_from_slice(&path);
+        if !mutable && (classes::crosses(types, function.locals[from.local].ty, &leaf.projections)
+            || leaf.projections.contains(&Projection::Deref) && (!state.stores.is_empty()
+                || resolved.sources.iter().any(|bound| classes::class_storage(types, function, &bound.origin)))) {
+            if let Some(loan) = classes::read(state, types, function, &leaf, &holder, line)? {
+                result.loans.push(loan);
+            } else if !classes::grouped(&holder.projections) {
+                result.absent.push(holder);
+            }
+            continue;
+        }
         let local_storage = if resolved.exact() {
             match resolved.sources[0].origin.root {
                 Root::Local(local) => Some(local),
@@ -1797,6 +1812,7 @@ fn mapped_call_provenance(
         absent: Vec::new(),
     };
     for leaf in leaves {
+        if leaf.store.is_some() { continue; }
         let ty = projected_type(types, callee.result, &leaf.projections).unwrap();
         let TypeKind::Ref { mutable, .. } = types[ty].kind else {
             unreachable!()
@@ -1925,9 +1941,8 @@ fn storage_place(target: &Origin, fallback: &Place) -> Place {
         Root::Parameter(_) | Root::Static => fallback.clone(),
     }
 }
-/// IR does not yet declare cross-parameter write effects. A write into external
-/// view storage may clear leaves or retain their exact existing origins, but
-/// cannot silently change the caller's lifetime/projection contract.
+/// Exact writes outside a declared store retain only the entry referent.
+/// Contract-bearing writes go through classes::write.
 fn check_external_write(
     target: &Origin,
     destination: &Place,
@@ -2355,6 +2370,11 @@ fn place_name(types: &[Type], function: &Function, place: &Place) -> String {
                 name.push_str(".*");
                 ty = guard_target(types, ty).unwrap().1;
             }
+            (Projection::Each, TypeKind::Vec { inner } | TypeKind::Slice { inner, .. } | TypeKind::Array { inner, .. }) => {
+                name.push_str("[..]");
+                ty = *inner;
+            }
+            (Projection::Knot(exit), _) => { name.push_str(".."); ty = *exit; }
             (Projection::Field(index), TypeKind::Struct { fields, .. }) => {
                 name.push('.');
                 name.push_str(&fields[*index].name);
@@ -2918,6 +2938,14 @@ fn seal_contract_path(types: &[Type], denied: &[bool], mut ty: usize,
         if matches!(path[at], Projection::Field(_) | Projection::VariantField(_, _)) {
             require_seal_access(types, denied, ty, line)?;
         }
+        // A component jump may cross otherwise invisible sealed fields.
+        if matches!(path[at], Projection::Knot(_)) {
+            for candidate in 0..types.len() {
+                if denied[candidate] && classes::same_knot(types, ty, candidate) {
+                    require_seal_access(types, denied, candidate, line)?;
+                }
+            }
+        }
         ty = projected_type(types, ty, &path[at..at + 1usize])
             .ok_or_else(|| error(line, "E_BORROW", "invalid returned-view projection"))?;
     }
@@ -2941,7 +2969,9 @@ fn seal_signature(types: &[Type], f: &Function, denied: &[bool], line: usize) ->
         // Returning a whole sealed value can carry the owner's checked loan
         // metadata. These result paths describe the loans already in the value;
         // selecting a hidden input leaf still requires representation access.
-        if !denied[f.result] {
+        if let Some(parameter) = leaf.store {
+            seal_contract_path(types, denied, local_type(f, parameter, line)?, &leaf.projections, line)?;
+        } else if !denied[f.result] {
             seal_contract_path(types, denied, f.result, &leaf.projections, line)?;
         }
         if let LeafOrigin::Inputs { inputs, .. } = &leaf.origin {
@@ -3443,6 +3473,9 @@ fn check_shape(
             if program.destructors.iter().any(|entry| entry.1 == *called) {
                 return Err(error(line, "E_TYPE", "destructor cannot be bound"));
             }
+            if has_stores(&target.return_source) {
+                return Err(error(line, "E_BORROW", "store-leaf contracts require direct calls"));
+            }
             if target.params != params.len() + 1usize || target.result != *result
                 || target.locals[0].ty != environment_ty {
                 return Err(error(line, "E_TYPE", "bound function signature differs"));
@@ -3702,6 +3735,7 @@ fn check_function_body(
         views: facts.views.clone(),
         site: None,
         loans: Loans::default(),
+        stores: BTreeMap::new(),
         effects: scoped::Effects::default(),
         absent_references: Vec::new(),
         tags: Vec::new(),
@@ -3725,7 +3759,7 @@ fn check_function_body(
             };
             // A `&T` in the parameter's own storage is named through its
             // dereference, the first shared one on the path.
-            let cut = if !holder.projections.is_empty() && shared_reference(types, function, &holder) {
+            let cut = if !holder.projections.is_empty() && !mutable {
                 projections.len()
             } else {
                 0
@@ -3773,6 +3807,7 @@ fn check_function_body(
     let mut leaf_origins: BTreeMap<Vec<Projection>, Vec<SourceBound>> = BTreeMap::new();
     if let Some(ReturnSource::Leaves(leaves)) = &function.return_source {
         for leaf in leaves {
+            if leaf.store.is_some() { continue; }
             if let LeafOrigin::Inputs { inputs, .. } = &leaf.origin {
                 let mut sources = Vec::new();
                 for selector in inputs {
@@ -3800,6 +3835,7 @@ fn check_function_body(
             }
         }
     }
+    classes::entry_stores(&mut state, types, function)?;
     let mut controls: Vec<Control> = Vec::new();
     let mut pc = 0;
     while pc < function.body.len() {
@@ -4101,7 +4137,13 @@ fn check_function_body(
                         "replacement of an owned value needs an explicit drop",
                     ));
                 }
-                if !resolved.exact() && is_view(types, pt) {
+                let weak = state.views.at(pt) && (classes::crosses(types, function.locals[place.local].ty, &place.projections)
+                    || targets.iter().any(|target| match target.root {
+                        Root::Local(index) => classes::crosses(types, function.locals[index].ty, &target.projections),
+                        Root::Parameter(_) => !state.stores.is_empty(),
+                        _ => false,
+                    }));
+                if !weak && !resolved.exact() && is_view(types, pt) {
                     return Err(error(
                         line,
                         "E_BORROW",
@@ -4114,14 +4156,20 @@ fn check_function_body(
                 let destination = resolved.storage(place);
                 // Retire the old destination before copying the incoming
                 // provenance or transferring any links onto its storage.
-                if resolved.exact() && matches!(targets[0].root, Root::Local(_))
+                if !weak && resolved.exact() && matches!(targets[0].root, Root::Local(_))
                     && destination != source {
                     remove_provenance(&mut state, &destination);
                 }
                 let mut carried =
                     carried_provenance(&state, types, function, &source, &destination, line)?;
-                for target in &targets {
-                    check_external_write(target, &destination, &carried, line)?;
+                if weak {
+                    for loan in &carried.loans {
+                        let mut leaf = place.clone();
+                        leaf.projections.extend_from_slice(&loan.holder.projections[destination.projections.len()..]);
+                        classes::write(&mut state, types, function, &leaf, loan, line)?;
+                    }
+                } else {
+                    for target in &targets { check_external_write(target, &destination, &carried, line)?; }
                 }
                 let known_tag = tag_at(&state, &[Origin::local(*src)], &Place::local(*src));
                 let predicate = state.predicates.get(src).cloned();
@@ -4139,7 +4187,7 @@ fn check_function_body(
                     !(moved.local == place.local
                         && is_prefix(&place.projections, &moved.projections))
                 });
-                if resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
+                if !weak && resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
                     install_provenance(&mut state, carried);
                     validate_stored_view(&state, &targets[0], line)?;
                 }
@@ -4452,6 +4500,7 @@ fn check_function_body(
                     (retained, returned)
                 };
                 call_borrows(&mut state, types, function, args, line)?;
+                classes::call(&mut state, types, function, &program.functions[*called], args, line)?;
                 for arg in args {
                     consume(&mut state, types, function, *arg, line)?;
                 }
@@ -4505,7 +4554,18 @@ fn check_function_body(
                     consume(&mut state, types, function, *field, line)?;
                 }
                 put(&mut state, *dst, line)?;
-                install_provenance(&mut state, carried);
+                let root = function.locals[*dst].ty;
+                for mut loan in carried.loans {
+                    if let Some(path) = class_path(types, root, &loan.holder.projections) {
+                        loan.holder.projections = path;
+                    }
+                    if classes::grouped(&loan.holder.projections) {
+                        classes::install(&mut state, loan, types, function, line)?;
+                    } else { state.loans.push(loan); }
+                }
+                for absent in carried.absent {
+                    if !classes::grouped(&absent.projections) { state.absent_references.push(absent); }
+                }
                 if let Op::Variant { variant, .. } = instruction.op {
                     set_tag(
                         &mut state,
@@ -4518,10 +4578,15 @@ fn check_function_body(
                 }
             }
             Op::Array { dst, elements } => {
+                let to = Place { local: *dst, projections: vec![Projection::Each] };
+                let mut loans = Vec::new();
                 for value in elements {
+                    let carried = carried_provenance(&state, types, function, &Place::local(*value), &to, line)?;
+                    for loan in carried.loans { loans.push(loan); }
                     consume(&mut state, types, function, *value, line)?;
                 }
                 put(&mut state, *dst, line)?;
+                for loan in loans { classes::install(&mut state, loan, types, function, line)?; }
             }
             Op::Discriminant { dst, .. } | Op::TagTest { dst, .. } => {
                 let source = match &instruction.op {
@@ -4555,7 +4620,34 @@ fn check_function_body(
                 } else { None };
                 let acquires = *name == IntrinsicOp::RefCellTryBorrow
                     || *name == IntrinsicOp::RefCellTryBorrowMut;
-                if *name == IntrinsicOp::DisjointMut || *name == IntrinsicOp::SplitAtMut {
+                if (*name == IntrinsicOp::BoxNew || *name == IntrinsicOp::ArrayRepeat)
+                    && state.views.at(function.locals[*dst].ty) {
+                    let step = if *name == IntrinsicOp::BoxNew { Projection::Deref } else { Projection::Each };
+                    let to = Place { local: *dst, projections: vec![step] };
+                    let carried = carried_provenance(&state, types, function, &Place::local(args[0]), &to, line)?;
+                    consume(&mut state, types, function, args[0], line)?;
+                    put(&mut state, *dst, line)?;
+                    for loan in carried.loans {
+                        classes::install(&mut state, loan, types, function, line)?;
+                    }
+                } else if *name == IntrinsicOp::VecPush && state.views.at(function.locals[args[1]].ty) {
+                    let to = Place { local: args[0], projections: vec![Projection::Deref, Projection::Each] };
+                    let carried = carried_provenance(&state, types, function, &Place::local(args[1]), &to, line)?;
+                    call_borrows(&mut state, types, function, args, line)?;
+                    for loan in carried.loans {
+                        classes::write(&mut state, types, function, &loan.holder, &loan, line)?;
+                    }
+                    for arg in args { consume(&mut state, types, function, *arg, line)?; }
+                    put(&mut state, *dst, line)?;
+                } else if *name == IntrinsicOp::VecPop && state.views.at(function.locals[*dst].ty) {
+                    let from = Place { local: args[0], projections: vec![Projection::Deref, Projection::Each] };
+                    let to = Place { local: *dst, projections: vec![Projection::VariantField(1, 0)] };
+                    let carried = carried_provenance(&state, types, function, &from, &to, line)?;
+                    call_borrows(&mut state, types, function, args, line)?;
+                    consume(&mut state, types, function, args[0], line)?;
+                    put(&mut state, *dst, line)?;
+                    install_provenance(&mut state, carried);
+                } else if *name == IntrinsicOp::DisjointMut || *name == IntrinsicOp::SplitAtMut {
                     // A static site cannot refresh an older dynamic partition,
                     // including a fixed source region retained after descriptor drop.
                     separation::fresh_site(&state, instruction_index, line)?;
@@ -4606,7 +4698,10 @@ fn check_function_body(
                         projections: vec![Projection::Deref],
                     };
                     let resolved = resolve_origin(&state, &place);
-                    if *name == IntrinsicOp::Replace
+                    let weak = state.views.at(function.locals[*dst].ty) && resolved.sources.iter().any(|bound|
+                        classes::class_storage(types, function, &bound.origin)
+                        || matches!(bound.origin.root, Root::Parameter(_)) && !state.stores.is_empty());
+                    if *name == IntrinsicOp::Replace && !weak
                         && !resolved.exact()
                         && is_view(types, function.locals[*dst].ty)
                     {
@@ -4626,8 +4721,14 @@ fn check_function_body(
                         let source = Place::local(args[1]);
                         let value =
                             carried_provenance(&state, types, function, &source, &stored, line)?;
-                        for target in &targets {
-                            check_external_write(target, &stored, &value, line)?;
+                        if weak {
+                            for loan in &value.loans {
+                                let mut leaf = place.clone();
+                                leaf.projections.extend_from_slice(&loan.holder.projections[stored.projections.len()..]);
+                                classes::write(&mut state, types, function, &leaf, loan, line)?;
+                            }
+                        } else {
+                            for target in &targets { check_external_write(target, &stored, &value, line)?; }
                         }
                         let tag = tag_at(&state, &[Origin::local(args[1])], &source);
                         Some((source, value, tag))
@@ -4639,7 +4740,7 @@ fn check_function_body(
                         remap_parents(&mut state, &stored, &destination);
                         remap_carried(&mut returned.loans, &stored, &destination);
                         remap_carried(&mut value.loans, &stored, &destination);
-                        if resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
+                        if !weak && resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
                             remove_provenance(&mut state, &stored);
                         }
                         remap_parents(&mut state, &source, &stored);
@@ -4648,7 +4749,7 @@ fn check_function_body(
                         for arg in args {
                             consume(&mut state, types, function, *arg, line)?;
                         }
-                        if resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
+                        if !weak && resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
                             install_provenance(&mut state, value);
                             validate_stored_view(&state, &targets[0], line)?;
                         }
@@ -4703,7 +4804,7 @@ fn check_function_body(
                     let mapped = match &function.return_source {
                         Some(ReturnSource::Leaves(leaves)) => leaves
                             .iter()
-                            .find(|leaf| leaf.projections == loan.holder.projections),
+                            .find(|leaf| leaf.store.is_none() && leaf.projections == loan.holder.projections),
                         _ => None,
                     };
                     let allowed = if let Some(leaf) = mapped {
@@ -5103,6 +5204,8 @@ pub(crate) fn invalid_obligation_payload(types: &[Type]) -> Option<(usize, &'sta
             if visited.at(id) { continue; }
             visited.set(id, true);
             match types[id].kind {
+                TypeKind::Ref { .. } | TypeKind::Guard { .. } =>
+                    return Some((owner, "must-consume payload cannot contain views")),
                 TypeKind::Cell { .. } | TypeKind::RefCell { .. } =>
                     return Some((owner, "must-consume payload cannot contain Cell or RefCell")),
                 TypeKind::Dyn { .. } =>
@@ -5262,11 +5365,9 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
             TypeKind::Box { .. } | TypeKind::Vec { .. } | TypeKind::Array { .. }
         ) && contains_reference.at(i)
         {
-            return Err(error(
-                1,
-                "E_BORROW",
-                "views cannot be stored in Box, Vec, or owned arrays",
-            ));
+            if let Some(message) = classes::forbidden(types, i) {
+                return Err(error(1, "E_BORROW", &message));
+            }
         }
         // A view inside a cell could be replaced through any shared alias,
         // which per-holder provenance cannot follow. Guards are views too.
@@ -5359,7 +5460,7 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             }
         }
         if let Some(source) = &function.return_source {
-            let valid = is_view(&program.types, function.result)
+            let valid = (is_view(&program.types, function.result) || has_stores(&function.return_source))
                 && match source {
                     ReturnSource::Parameter { index, projections } => {
                         parameter_source(&program.types, function, *index, projections).is_some()
@@ -5467,7 +5568,7 @@ fn observed_return_contract(
     for index in 0..leaves.len() {
         let replacement: Option<LeafOrigin> = {
             let leaf = &leaves[index];
-            if leaf.separated { continue; }
+            if leaf.store.is_some() || leaf.separated || classes::grouped(&leaf.projections) { continue; }
             let LeafOrigin::Inputs { inputs, .. } = &leaf.origin else {
                 continue;
             };
@@ -5530,15 +5631,11 @@ fn observed_return_contract(
                         .get(input)
                         .expect("selected input bounds");
                     let bound = &bounds[bound_index];
-                    let input_ty = place_type(
-                        &program.types,
-                        function,
-                        &Place {
-                            local: input.index,
-                            projections: input.projections.clone(),
-                        },
-                    )
-                    .unwrap();
+                    let input_ty = projected_type(&program.types,
+                        function.locals[input.index].ty, &input.projections).unwrap();
+                    if input.projections.iter().any(|step| matches!(step, Projection::Each | Projection::Knot(_))) {
+                        exact = false;
+                    }
                     let TypeKind::Ref {
                         inner: input_inner, ..
                     } = program.types[input_ty].kind

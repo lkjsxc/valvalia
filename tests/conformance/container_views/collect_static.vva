@@ -1,0 +1,5 @@
+// expect: value 2
+pub fn probe() -> usize {
+    let v: Vec<&str> = "a b".split(' ').collect();
+    v.len()
+}

@@ -1,0 +1,10 @@
+fn add<'a>(v: &mut Vec<&'a str>, s: &'a str) { v.push(s); }
+pub fn probe() -> usize {
+    let mut s = String::from("a");
+    let mut v: Vec<&str> = Vec::new();
+    add(&mut v, &s);
+    s.push('x');
+    v.len()
+}
+// expect: reject E_BORROW
+// diagnostic: 6:5: E_BORROW s conflicts with shared borrow held by v[..] (created at 5:17)

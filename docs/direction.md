@@ -28,12 +28,14 @@ Diagnose direct-call overflow using exact operands and existing scalar semantics
 Infer brands for arena handles before publication. Keep runtime incarnation checks.
 Authority is explicit. Declared promises cover function calls, trait and erased
 dispatch, and owned dynamic cleanup. Prove each promise independently and retain
-it in interfaces and checked meaning. Views stay in locals, parameters, results
-and view aggregates in the current IR. Parallel processes use separate heaps
-and immutable transfers. Scoped parallel calls share ordinary storage under
-one checked loan set and empty host authority, with deterministic serial
-semantics. Foreign code runs in confined processes. Evaluate
-heap-retained views, in-image foreign calls,
+it in interfaces and checked meaning. Track shared references in containers
+by the [union of origins per leaf class](ir.md#ownership-loans-and-control).
+Require direct calls to declare every possible new source stored behind a
+mutable parameter. Parallel processes use separate heaps and immutable
+transfers. Scoped parallel calls share ordinary storage under one checked
+loan set and empty host authority, with deterministic serial semantics.
+Foreign code runs in confined processes. Evaluate mutable views in
+containers, in-image foreign calls,
 unwinding and compile-time evaluation with the formal stream as needs arise.
 Specify ownership, effects, failures, execution refinement and trust boundaries.
 

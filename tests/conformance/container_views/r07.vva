@@ -1,0 +1,10 @@
+enum Expr<'s> { Name(&'s str), Num(i64), Add(Box<Expr<'s>>, Box<Expr<'s>>) }
+pub fn probe() -> usize {
+    let mut s = String::from("a");
+    let e = Expr::Add(Box::new(Expr::Name(&s)), Box::new(Expr::Num(1)));
+    s.push('x');
+    drop(e);
+    0
+}
+// expect: reject E_BORROW
+// diagnostic: 5:5: E_BORROW s conflicts with shared borrow held by e..::Name.0 (created at 4:43)

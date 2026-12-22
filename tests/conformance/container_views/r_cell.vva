@@ -1,0 +1,7 @@
+use std::cell::Cell;
+pub fn probe() -> usize {
+    let value = Cell::new("abc");
+    value.get().len()
+}
+// expect: reject E_BORROW
+// diagnostic: 3:17: E_BORROW views cannot be stored in a cell; help: store an owned value or an owner index, and keep views in locals or view structs
