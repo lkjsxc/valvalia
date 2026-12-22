@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+use std::ops::Mul;
+struct Value(i64);
+impl Mul<i32> for Value { type Output = i64; fn mul(self, rhs: i32) -> i64 { self.0 * rhs as i64 } }
+impl Mul<i64> for Value { type Output = i64; fn mul(self, rhs: i64) -> i64 { self.0 * rhs } }
+pub fn probe() -> i64 { Value(21) * 2 }

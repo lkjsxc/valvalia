@@ -3132,20 +3132,7 @@ impl Infer<'_, '_> {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<DefinitionTypes> {
-        self.solve()?;
-        // Question marks whose errors never became known keep the old rule:
-        // the error types are equal.
-        for id in 0..self.obligations.len() {
-            if matches!(self.obligations[id], Some(Obligation::Try { .. })) {
-                self.settled_tries.insert(id);
-                self.enqueue(id);
-            }
-        }
-        self.solve()?;
-        // If no surrounding constraint selects a reference coercion, infer the
-        // intact referent. Each choice can wake ordinary constraints and another
-        // coercion; process those before choosing the next unresolved fallback.
+    fn settle_coercions(&mut self) -> Result<()> {
         let mut next_fallback = 0;
         while next_fallback < self.fallback.len() {
             let id = self.fallback[next_fallback];
@@ -3163,6 +3150,25 @@ impl Infer<'_, '_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<DefinitionTypes> {
+        self.solve()?;
+        // Question marks whose errors never became known keep the old rule:
+        // the error types are equal.
+        for id in 0..self.obligations.len() {
+            if matches!(self.obligations[id], Some(Obligation::Try { .. })) {
+                self.settled_tries.insert(id);
+                self.enqueue(id);
+            }
+        }
+        self.solve()?;
+        // If no surrounding constraint selects a reference coercion, infer the
+        // intact referent. Each choice can wake ordinary constraints and another
+        // coercion; process those before choosing the next unresolved fallback.
+        self.settle_coercions()?;
+        while self.settle_scalar_operands()? { self.settle_coercions()?; }
         self.infer_integer_borrow_queries()?;
         // Preserve the existing usize context for unresolved builtin indices.
         // A known nominal receiver keeps ordinary integer/trait inference.
@@ -3204,7 +3210,7 @@ impl Infer<'_, '_> {
             }
         }
         if let Some(span) = self.ambiguous_operators.values().next() {
-            return Err(err(*span, "E_TRAIT", "ambiguous operator RHS type; annotate the right operand"));
+            return Err(err(*span, "E_TRAIT", "ambiguous operator operand type; annotate the untyped operand"));
         }
         // All known source constraints get a chance to propagate before numeric
         // defaults. A blocked operation supplies no guessed method signature.

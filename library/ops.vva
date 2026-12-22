@@ -1,7 +1,7 @@
 //! Operators are ordinary source contracts and checked source calls.
-//! Arithmetic and bitwise traits use Self RHS unless they declare an explicit
-//! Rhs parameter (Div, Shl, Shr). Assignment traits use Self RHS. Operator laws
-//! are separate client requirements; these signatures do not assert them.
+//! Every binary and compound operator trait takes `Rhs = Self`, so an operand
+//! of another type needs only `impl Mul<f64> for V`. Operator laws are separate
+//! client requirements; these signatures do not assert them.
 pub use crate::range::{Bound, Range, RangeFrom, RangeTo, RangeToInclusive,
     RangeFull, RangeInclusive, RangeBounds};
 
@@ -18,15 +18,15 @@ pub fn __valvalia_deref<T: ?Sized + Deref>(value: &T) -> &T::Target {
 pub trait AddAssign<Rhs = Self>: Sized {
     fn add_assign(&mut self, rhs: Rhs);
 }
-pub trait Shl<Rhs>: Sized {
+pub trait Shl<Rhs = Self>: Sized {
     type Output;
     fn shl(self, rhs: Rhs) -> Self::Output;
 }
-pub trait Shr<Rhs>: Sized {
+pub trait Shr<Rhs = Self>: Sized {
     type Output;
     fn shr(self, rhs: Rhs) -> Self::Output;
 }
-pub trait Div<Rhs>: Sized {
+pub trait Div<Rhs = Self>: Sized {
     type Output;
     fn div(self, rhs: Rhs) -> Self::Output;
 }
@@ -35,29 +35,29 @@ pub trait Add<Rhs = Self>: Sized {
     type Output;
     fn add(self, rhs: Rhs) -> Self::Output;
 }
-pub trait Sub: Sized {
+pub trait Sub<Rhs = Self>: Sized {
     type Output;
-    fn sub(self, rhs: Self) -> Self::Output;
+    fn sub(self, rhs: Rhs) -> Self::Output;
 }
-pub trait Mul: Sized {
+pub trait Mul<Rhs = Self>: Sized {
     type Output;
-    fn mul(self, rhs: Self) -> Self::Output;
+    fn mul(self, rhs: Rhs) -> Self::Output;
 }
-pub trait Rem: Sized {
+pub trait Rem<Rhs = Self>: Sized {
     type Output;
-    fn rem(self, rhs: Self) -> Self::Output;
+    fn rem(self, rhs: Rhs) -> Self::Output;
 }
-pub trait BitOr: Sized {
+pub trait BitOr<Rhs = Self>: Sized {
     type Output;
-    fn bitor(self, rhs: Self) -> Self::Output;
+    fn bitor(self, rhs: Rhs) -> Self::Output;
 }
-pub trait BitAnd: Sized {
+pub trait BitAnd<Rhs = Self>: Sized {
     type Output;
-    fn bitand(self, rhs: Self) -> Self::Output;
+    fn bitand(self, rhs: Rhs) -> Self::Output;
 }
-pub trait BitXor: Sized {
+pub trait BitXor<Rhs = Self>: Sized {
     type Output;
-    fn bitxor(self, rhs: Self) -> Self::Output;
+    fn bitxor(self, rhs: Rhs) -> Self::Output;
 }
 pub trait Neg: Sized {
     type Output;
@@ -67,32 +67,32 @@ pub trait Not: Sized {
     type Output;
     fn not(self) -> Self::Output;
 }
-pub trait SubAssign: Sized {
-    fn sub_assign(&mut self, rhs: Self);
+pub trait SubAssign<Rhs = Self>: Sized {
+    fn sub_assign(&mut self, rhs: Rhs);
 }
-pub trait MulAssign: Sized {
-    fn mul_assign(&mut self, rhs: Self);
+pub trait MulAssign<Rhs = Self>: Sized {
+    fn mul_assign(&mut self, rhs: Rhs);
 }
-pub trait DivAssign: Sized {
-    fn div_assign(&mut self, rhs: Self);
+pub trait DivAssign<Rhs = Self>: Sized {
+    fn div_assign(&mut self, rhs: Rhs);
 }
-pub trait RemAssign: Sized {
-    fn rem_assign(&mut self, rhs: Self);
+pub trait RemAssign<Rhs = Self>: Sized {
+    fn rem_assign(&mut self, rhs: Rhs);
 }
-pub trait BitOrAssign: Sized {
-    fn bitor_assign(&mut self, rhs: Self);
+pub trait BitOrAssign<Rhs = Self>: Sized {
+    fn bitor_assign(&mut self, rhs: Rhs);
 }
-pub trait BitAndAssign: Sized {
-    fn bitand_assign(&mut self, rhs: Self);
+pub trait BitAndAssign<Rhs = Self>: Sized {
+    fn bitand_assign(&mut self, rhs: Rhs);
 }
-pub trait BitXorAssign: Sized {
-    fn bitxor_assign(&mut self, rhs: Self);
+pub trait BitXorAssign<Rhs = Self>: Sized {
+    fn bitxor_assign(&mut self, rhs: Rhs);
 }
-pub trait ShlAssign: Sized {
-    fn shl_assign(&mut self, rhs: Self);
+pub trait ShlAssign<Rhs = Self>: Sized {
+    fn shl_assign(&mut self, rhs: Rhs);
 }
-pub trait ShrAssign: Sized {
-    fn shr_assign(&mut self, rhs: Self);
+pub trait ShrAssign<Rhs = Self>: Sized {
+    fn shr_assign(&mut self, rhs: Rhs);
 }
 
 // Primitive bodies use the existing primitive operation vocabulary.

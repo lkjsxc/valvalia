@@ -2,7 +2,7 @@
 //! The executable IR checker still checks concrete function and witness types.
 mod bound_solver;
 mod signature_bounds;
-mod operator_domains;
+pub(crate) mod operator_domains;
 mod associated_bindings;
 mod type_families;
 pub(crate) mod defaults;

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// An output that views the right operand cannot outlive it.
+use std::ops::Sub;
+struct M(i64);
+impl<'r> Sub<&'r M> for M { type Output = &'r M; fn sub(self, rhs: &'r M) -> &'r M { rhs } }
+pub fn probe() -> i64 { let kept = { let six = M(6); M(9) - &six }; kept.0 }

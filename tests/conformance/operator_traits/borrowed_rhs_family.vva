@@ -1,0 +1,26 @@
+// expect: value 42
+// witness: {}
+// Every binary and compound operator may borrow its right operand.
+use std::ops::{BitOr, BitOrAssign, Mul, ShlAssign, Sub};
+struct Bits(Vec<u64>);
+impl<'a> BitOr<&'a Bits> for Bits {
+    type Output = Bits;
+    fn bitor(mut self, rhs: &'a Bits) -> Bits { self |= rhs; self }
+}
+impl<'a> BitOrAssign<&'a Bits> for Bits {
+    fn bitor_assign(&mut self, rhs: &'a Bits) { for i in 0..self.0.len() { self.0[i] |= rhs.0[i]; } }
+}
+impl ShlAssign<u8> for Bits { fn shl_assign(&mut self, by: u8) { for i in 0..self.0.len() { self.0[i] <<= by as u64; } } }
+struct M(i64);
+impl<'l, 'r> Mul<&'r M> for &'l M { type Output = M; fn mul(self, rhs: &'r M) -> M { M(self.0 * rhs.0) } }
+impl<'r> Sub<&'r M> for M { type Output = &'r M; fn sub(self, rhs: &'r M) -> &'r M { assert!(self.0 > rhs.0); rhs } }
+pub fn probe() -> i64 {
+    let right = Bits(vec![1, 2]);
+    let mut both = Bits(vec![4, 8]) | &right;
+    both |= &right;
+    both <<= 1u8;
+    let six = M(6);
+    let product = &six * &M(5);
+    let kept = M(9) - &six;
+    product.0 + kept.0 + both.0[0] as i64 - 4
+}

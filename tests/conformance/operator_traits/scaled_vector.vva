@@ -1,0 +1,27 @@
+// expect: value 42
+// witness: {}
+// One type takes several right operands, and a scalar takes the type on its right.
+use std::ops::{Add, Div, Mul, MulAssign, Rem, Sub, SubAssign};
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct V { x: f64, y: f64 }
+impl Add for V { type Output = V; fn add(self, o: V) -> V { V { x: self.x + o.x, y: self.y + o.y } } }
+impl Sub for V { type Output = V; fn sub(self, o: V) -> V { V { x: self.x - o.x, y: self.y - o.y } } }
+impl Mul<f64> for V { type Output = V; fn mul(self, k: f64) -> V { V { x: self.x * k, y: self.y * k } } }
+impl Mul<V> for f64 { type Output = V; fn mul(self, v: V) -> V { v * self } }
+impl Mul for V { type Output = f64; fn mul(self, o: V) -> f64 { self.x * o.x + self.y * o.y } }
+impl Div<f64> for V { type Output = V; fn div(self, k: f64) -> V { V { x: self.x / k, y: self.y / k } } }
+impl Rem<f64> for V { type Output = V; fn rem(self, k: f64) -> V { V { x: self.x % k, y: self.y % k } } }
+impl MulAssign<f64> for V { fn mul_assign(&mut self, k: f64) { self.x *= k; self.y *= k; } }
+impl SubAssign<f64> for V { fn sub_assign(&mut self, k: f64) { self.x -= k; self.y -= k; } }
+fn scale<T: Mul<K, Output = T>, K>(value: T, by: K) -> T { value * by }
+pub fn probe() -> i64 {
+    let v = V { x: 1.0, y: 2.0 };
+    let mut w = 2.0 * v * 3.0 + v / 2.0 - v % 1.0;
+    w *= 2.0;
+    w -= 1.0;
+    let dot: f64 = w * v;
+    let doubled: Vec<V> = vec![v, w].into_iter().map(|p| p * 2.0).collect();
+    assert_eq!(doubled[0], scale(v, 2.0));
+    assert_eq!(scale(3.0, 2.0), 6.0);
+    dot as i64 + (doubled[0] * v) as i64 - 30
+}

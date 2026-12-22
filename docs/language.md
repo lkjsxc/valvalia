@@ -240,15 +240,15 @@ The source operator family in `std::ops` provides these contracts:
 
 | Syntax | Trait | RHS and result |
 | --- | --- | --- |
-| `+` | `Add<Rhs = Self>` | RHS defaults to the left operand's type. The result is associated `Output`. |
-| `- * % \| & ^` | `Sub Mul Rem BitOr BitAnd BitXor` | RHS is `Self`; result is associated `Output`. |
-| `/ << >>` | `Div<Rhs> Shl<Rhs> Shr<Rhs>` | Explicit RHS type; result is associated `Output`. |
+| `+ - * / % \| & ^ << >>` | `Add Sub Mul Div Rem BitOr BitAnd BitXor Shl Shr`, each `<Rhs = Self>` | RHS defaults to the left operand's type. The result is associated `Output`. |
 | Unary `- !` | `Neg Not` | Associated `Output`; it need not equal `Self`. |
-| `+= -= *= /= %= \|= &= ^= <<= >>=` | Corresponding `*Assign` traits | Exclusive `&mut Self`, a `Self` RHS and unit result. |
+| `+= -= *= /= %= \|= &= ^= <<= >>=` | Corresponding `*Assign<Rhs = Self>` traits | Exclusive `&mut Self`, an RHS that defaults to `Self`, and a unit result. |
 
 A user type may implement these ordinary traits. For example,
 `fn total<T: Add<Output = T>>(left: T, right: T) -> T { left + right }`
 uses the exact `Add` implementation selected for `T`.
+`impl Mul<f64> for V` makes `v * 2.0` work, and `impl Mul<V> for f64` makes
+`2.0 * v` work ([vector case](../tests/conformance/operator_traits/scaled_vector.vva)).
 An `impl Add<Meters> for Feet` can coexist with `impl Add for Feet` and
 declare its own `Output`. The operands select the application. In
 [`-(a + b)`](../tests/conformance/operator_traits/nested_output.vva), the
@@ -263,9 +263,8 @@ checked calls. A generic definition's trait recipe survives specialization even 
 unrelated type arguments happen to be equal in one instance.
 
 Binary operator calls evaluate their left operand before the right operand.
-`AddAssign<Rhs = Self>` takes an explicit RHS like `Add`, so `String` implements
-`+` and `+=` for `&str` and `&String`; both standard operators may take a
-borrowed RHS. Source-trait compound assignment evaluates the destination expression before
+`String` implements `+` and `+=` for `&str` and `&String`; every binary and
+compound operator may take a borrowed RHS. Source-trait compound assignment evaluates the destination expression before
 the RHS and retains its ordinary exclusive receiver borrow, including when a
 generic body later specializes to a primitive type. The independent checker
 still verifies the call, moves, borrows, and destruction. Operator query edges
@@ -281,8 +280,8 @@ implementations cover addition, subtraction, multiplication, division,
 remainder, their assignments and negation.
 Boolean implementations cover bitwise operations, their assignments and `Not`.
 Integer `Neg` implementations cover the signed types; `Not` covers all integer types.
-Bare `Div`, `Shl` and `Shr` require a positional RHS argument. Each
-assignment operation requires its own implementation with a `Self` RHS.
+Each assignment operation requires its own implementation; `Mul<f64>` does not
+imply `MulAssign<f64>`.
 A shared reference can be `Self`, as in `impl Add for &Number`.
 An explicit borrowed RHS can carry its own region, as in
 `impl<'left, 'right> Add<&'right Meters> for &'left Feet`. The implementation

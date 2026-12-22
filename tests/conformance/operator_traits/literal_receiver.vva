@@ -1,0 +1,15 @@
+// expect: value 42
+// witness: {}
+// The nominal operand gives an untyped literal the only scalar type that accepts it.
+use std::ops::{Mul, Shl, Sub};
+#[derive(Clone, Copy)] struct Count(i64);
+impl Mul<Count> for i64 { type Output = Count; fn mul(self, c: Count) -> Count { Count(self * c.0) } }
+impl Mul<i64> for Count { type Output = Count; fn mul(self, k: i64) -> Count { Count(self.0 * k) } }
+impl<'a> Sub<&'a Count> for u8 { type Output = i64; fn sub(self, c: &'a Count) -> i64 { self as i64 - c.0 } }
+impl Shl<Count> for u64 { type Output = u64; fn shl(self, c: Count) -> u64 { self << (c.0 as u64) } }
+pub fn probe() -> i64 {
+    let three = Count(3);
+    let nine = 1 * three * 3;
+    let left = 40 - &nine;
+    left + (1 << three) as i64 + nine.0 / 3
+}
