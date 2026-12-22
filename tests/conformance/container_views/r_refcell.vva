@@ -1,0 +1,8 @@
+use std::cell::RefCell;
+pub fn probe() -> usize {
+    let v: Vec<&str> = Vec::new();
+    let cell = RefCell::new(v);
+    cell.borrow().len()
+}
+// expect: reject E_BORROW
+// diagnostic: 4:16: E_BORROW views cannot be stored in a cell; help: store an owned value or an owner index, and keep views in locals or view structs

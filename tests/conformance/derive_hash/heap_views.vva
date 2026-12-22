@@ -1,0 +1,9 @@
+// expect: value 42
+use std::collections::HashSet;
+#[derive(Hash, PartialEq, Eq)] struct Key { value: i64 }
+pub fn probe() -> i64 {
+    let key = Key { value: 42 };
+    let mut values: HashSet<(&str, &Key)> = HashSet::new();
+    values.insert(("borrowed", &key));
+    if values.contains(&("borrowed", &key)) { key.value } else { 0 }
+}

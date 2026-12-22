@@ -1,0 +1,12 @@
+pub fn probe() -> usize {
+    let mut s = String::from("one");
+    let mut a: Vec<&str> = Vec::new();
+    let mut b: Vec<&str> = Vec::new();
+    let selected = if s.len() > 1 { &mut a } else { &mut b };
+    selected.push(s.as_str());
+    drop(b);
+    s.push('!');
+    a.len()
+}
+// expect: reject E_BORROW
+// diagnostic: 8:5: E_BORROW s conflicts with shared borrow held by a[..] (created at 6:19)

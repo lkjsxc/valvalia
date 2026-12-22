@@ -1,0 +1,28 @@
+valvalia-ir 1
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Object" dyn
+endtype
+type "view" ref shared 3
+type "BoxView" box 8
+type "BoxObject" box 7
+witness owned 7 8 none
+fn "probe" 0 3
+local "owner" 3 let
+local "reference" 8 let
+local "concrete" 9 let
+local "erased" 10 let
+@1 int 0 42
+@2 borrow 1 shared 0
+@3 intrinsic 2 "box_new" 1
+@4 dyn-bind 3 0 2
+@5 drop 3
+@6 return 0
+endfn
+# expect: reject E_DYN
+# diagnostic: 23:1: E_DYN owned dynamic binding cannot erase stored views

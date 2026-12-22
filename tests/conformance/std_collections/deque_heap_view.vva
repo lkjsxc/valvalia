@@ -1,5 +1,4 @@
-// expect: reject E_BORROW
-// witness: {"rustAccept":true}
+// expect: value 42
 use std::collections::VecDeque;
 pub fn probe() -> i64 {
     let value = 42i64;

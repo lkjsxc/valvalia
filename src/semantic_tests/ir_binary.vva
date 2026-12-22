@@ -102,11 +102,14 @@ fn rich() -> ir::Program {
     let mut body = Vec::new();
     for (index, op) in operations.into_iter().enumerate() { body.push(instruction(op, index)); }
     let leaves = vec![
-        ir::ReturnLeaf { separated: false, projections: vec![ir::Projection::Field(0)], origin: ir::LeafOrigin::Inputs {
+        ir::ReturnLeaf { store: None, separated: false, projections: vec![ir::Projection::Field(0)], origin: ir::LeafOrigin::Inputs {
             exact: true, inputs: vec![ir::InputLeaf { index: 0, projections: path.projections.clone() }],
         } },
-        ir::ReturnLeaf { separated: false, projections: vec![ir::Projection::Field(1)], origin: ir::LeafOrigin::Static },
-        ir::ReturnLeaf { separated: false, projections: vec![ir::Projection::Field(2)], origin: ir::LeafOrigin::Inputs {
+        ir::ReturnLeaf { store: Some(0), separated: false,
+            projections: vec![ir::Projection::Deref, ir::Projection::Each, ir::Projection::Knot(7)],
+            origin: ir::LeafOrigin::Inputs { inputs: vec![ir::InputLeaf { index: 1, projections: vec![ir::Projection::Each] }], exact: false } },
+        ir::ReturnLeaf { store: None, separated: false, projections: vec![ir::Projection::Field(1)], origin: ir::LeafOrigin::Static },
+        ir::ReturnLeaf { store: None, separated: false, projections: vec![ir::Projection::Field(2)], origin: ir::LeafOrigin::Inputs {
             exact: false, inputs: vec![ir::InputLeaf { index: 1, projections: Vec::new() }],
         } },
     ];
@@ -152,7 +155,7 @@ fn exact_representation_and_text_oracle() {
         assert_eq!(ir_binary::read_function(&bytes), Some(function.clone()));
     }
     let mut unrepresentable = empty_function();
-    unrepresentable.return_source = Some(ir::ReturnSource::Leaves(vec![ir::ReturnLeaf { separated: false,
+    unrepresentable.return_source = Some(ir::ReturnSource::Leaves(vec![ir::ReturnLeaf { store: None, separated: false,
         projections: Vec::new(), origin: ir::LeafOrigin::Inputs { exact: false, inputs: Vec::new() },
     }]));
     assert_eq!(ir_binary::read_function(&ir_binary::write_function(&unrepresentable)), Some(unrepresentable));

@@ -1,0 +1,14 @@
+// expect: value 43
+fn flip<'a>(a: &mut Vec<&'a str>, b: &mut Vec<&'a str>) {
+    let t = std::mem::replace(a, Vec::new());
+    let q = std::mem::replace(b, t);
+    *a = q;
+}
+pub fn probe() -> usize {
+    let mut s = String::from("one");
+    let mut t = String::from("twos");
+    let mut a = vec![s.as_str()];
+    let mut b = vec![t.as_str()];
+    flip(&mut a, &mut b);
+    a[0].len() * 10 + b[0].len()
+}

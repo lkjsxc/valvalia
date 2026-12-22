@@ -1,0 +1,11 @@
+fn bad() -> Vec<&'static str> {
+    let s = String::from("a");
+    let mut v: Vec<&str> = Vec::new();
+    v.push(&s);
+    v
+}
+pub fn probe() -> usize {
+    bad().len()
+}
+// expect: reject E_BORROW
+// diagnostic: 1:1: E_BORROW s conflicts with shared borrow held by $[..] (created at 4:12)

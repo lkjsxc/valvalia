@@ -1,0 +1,11 @@
+// expect: value 5
+fn words<'a>(text: &'a str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for w in text.split(' ') { out.push(w); }
+    out
+}
+pub fn probe() -> usize {
+    let text = String::from("a bb a");
+    let ws = words(&text);
+    ws[1].len() + ws.len()
+}
