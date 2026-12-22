@@ -2426,6 +2426,17 @@ fn consume(
     forget(state, local);
     Ok(())
 }
+// Operands move together. Test every move before the first one ends the loans
+// its descriptor holds: an operand may be the referent of an earlier operand.
+fn consume_all(
+    state: &mut State, types: &[Type], function: &Function, operands: &[usize], line: usize,
+) -> Result<(), Diagnostic> {
+    for local in operands {
+        access(state, types, function, &Place::local(*local), true, 0, line)?;
+    }
+    for local in operands { consume(state, types, function, *local, line)?; }
+    Ok(())
+}
 fn forget(state: &mut State, local: usize) {
     state.live.set(local, false);
     state.maybe_live.set(local, false);
@@ -4337,7 +4348,7 @@ fn check_function_body(
                     (retained, returned)
                 };
                 call_borrows(&mut state, types, function, &inputs, line)?;
-                for arg in &inputs { consume(&mut state, types, function, *arg, line)?; }
+                consume_all(&mut state, types, function, &inputs, line)?;
                 put(&mut state, *dst, line)?;
                 retained.install(&mut state);
                 install_provenance(&mut state, returned);
@@ -4350,7 +4361,7 @@ fn check_function_body(
                     input_regions.before_call(scope, &call)?
                 };
                 call_borrows(&mut state, types, function, &inputs, line)?;
-                for arg in &inputs { consume(&mut state, types, function, *arg, line)?; }
+                consume_all(&mut state, types, function, &inputs, line)?;
                 put(&mut state, *dst, line)?;
                 retained.install(&mut state);
             }
@@ -4488,9 +4499,7 @@ fn check_function_body(
                     (retained, returned)
                 };
                 call_borrows(&mut state, types, function, args, line)?;
-                for arg in args {
-                    consume(&mut state, types, function, *arg, line)?;
-                }
+                consume_all(&mut state, types, function, args, line)?;
                 put(&mut state, *dst, line)?;
                 retained.install(&mut state);
                 install_provenance(&mut state, returned);
@@ -4537,9 +4546,7 @@ fn check_function_body(
                     remap_parents(&mut state, from, to);
                     remap_carried(&mut carried.loans, from, to);
                 }
-                for field in fields {
-                    consume(&mut state, types, function, *field, line)?;
-                }
+                consume_all(&mut state, types, function, fields, line)?;
                 put(&mut state, *dst, line)?;
                 install_provenance(&mut state, carried);
                 if let Op::Variant { variant, .. } = instruction.op {
@@ -4547,9 +4554,7 @@ fn check_function_body(
                 }
             }
             Op::Array { dst, elements } => {
-                for value in elements {
-                    consume(&mut state, types, function, *value, line)?;
-                }
+                consume_all(&mut state, types, function, elements, line)?;
                 put(&mut state, *dst, line)?;
             }
             Op::Discriminant { dst, .. } | Op::TagTest { dst, .. } => {
@@ -4587,7 +4592,7 @@ fn check_function_body(
                     let mut resolved = resolve_place(&state, types, function, &place);
                     let input = state.loans.get(&Place::local(args[0])).unwrap();
                     retire_parent(&mut resolved.parents, input, instruction_index);
-                    for arg in args { consume(&mut state, types, function, *arg, line)?; }
+                    consume_all(&mut state, types, function, args, line)?;
                     put(&mut state, *dst, line)?;
                     for side in 0..2usize {
                         let mut sources = resolved.sources.clone();
@@ -4668,9 +4673,7 @@ fn check_function_body(
                         remap_parents(&mut state, &source, &stored);
                         remap_carried(&mut value.loans, &source, &stored);
                         remap_carried(&mut returned.loans, &source, &stored);
-                        for arg in args {
-                            consume(&mut state, types, function, *arg, line)?;
-                        }
+                        consume_all(&mut state, types, function, args, line)?;
                         if resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
                             install_provenance(&mut state, value);
                             validate_stored_view(&state, &targets[0], line)?;
@@ -4682,9 +4685,7 @@ fn check_function_body(
                             }
                         }
                     } else {
-                        for arg in args {
-                            consume(&mut state, types, function, *arg, line)?;
-                        }
+                        consume_all(&mut state, types, function, args, line)?;
                     }
                     put(&mut state, *dst, line)?;
                     install_provenance(&mut state, returned);
@@ -4693,9 +4694,7 @@ fn check_function_body(
                     }
                 } else {
                     call_borrows(&mut state, types, function, args, line)?;
-                    for arg in args {
-                        consume(&mut state, types, function, *arg, line)?;
-                    }
+                    consume_all(&mut state, types, function, args, line)?;
                     put(&mut state, *dst, line)?;
                     if let Some(owner) = popped { state.pop_results.insert(*dst, owner); }
                     if *name == IntrinsicOp::VecNew && facts.linear.at(function.locals[*dst].ty) {
