@@ -25,6 +25,9 @@ for case in arena authority dependent incomplete owner; do
 done
 "$compiler" ir tests/conformance/par/for_each.vva --library-dir library -o "$work/items.vvair"
 test "$(grep -Ec '^@[^ ]+ par$' "$work/items.vvair")" -ge 2
+"$compiler" ir tests/conformance/par/merge_sort.vva --library-dir library -o "$work/sort.vvair"
+grep -Fxq '@9:9 par' "$work/sort.vvair"
+grep -Fxq '@29:18 par' "$work/sort.vvair"
 for case in traps log; do
     "$compiler" ir "tests/par/$case.vva" --library-dir library -o "$work/$case.vvair"
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
@@ -44,6 +47,8 @@ for engine in interpreter native; do
         if [ "$width" != default ]; then set -- --grant "threads=$width"; fi
         "$compiler" run "$work/items.vvair" --engine "$engine" "$@" > "$work/out"
         test "$(cat "$work/out")" = 55
+        "$compiler" run "$work/sort.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 57
         "$compiler" run "$work/log.vvair" --engine "$engine" --grant input --grant out "$@" \
             < "$work/input" > "$work/out"
         cmp "$work/expected" "$work/out"
@@ -64,4 +69,4 @@ for engine in interpreter native; do
         grep -q 'E_ENTRY' "$work/err" || { cat "$work/err" >&2; exit 1; }
     done
 done
-echo 'ok paired calls, serial controls, owned log totals, competing traps and thread grants'
+echo 'ok paired calls, recursive sort and sum, owned log totals, nested traps and thread grants'
