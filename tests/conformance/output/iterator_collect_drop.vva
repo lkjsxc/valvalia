@@ -1,0 +1,23 @@
+// expect: output 417c42
+// witness: {}
+use std::collections::HashMap;
+struct Mark {
+    out: Stdout,
+    byte: u8,
+}
+impl Drop for Mark {
+    fn drop(&mut self) {
+        self.out.write(&[self.byte]);
+    }
+}
+pub fn main(mut world: World) {
+    let pairs = vec![
+        (7i64, Mark { out: world.stdout(), byte: b'A' }),
+        (7i64, Mark { out: world.stdout(), byte: b'B' }),
+    ];
+    let map: HashMap<i64, Mark> = pairs.into_iter().collect();
+    assert_eq!(map.len(), 1usize);
+    assert_eq!(map.get(&7i64).unwrap().byte, b'B');
+    world.stdout().write(b"|");
+    drop(map);
+}

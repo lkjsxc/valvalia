@@ -3681,7 +3681,7 @@ impl Builder<'_, '_> {
                 name,
                 types,
                 args,
-            } => match self.method(id, receiver, &name, &types, &args, node.span) {
+            } => match self.method(id, receiver, &name, &types, &args, context.ty(), node.span) {
                 Ok(value) => Ok(value),
                 Err(problem) => Err(self.method_context_diagnostic(id, problem)),
             },
@@ -5120,6 +5120,7 @@ impl Builder<'_, '_> {
         name: &str,
         _types: &[usize],
         args: &[usize],
+        result_hint: Option<usize>,
         span: a::Span,
     ) -> Result<(usize, usize)> {
         if let Some(value) = self.literal_expect(expression, receiver, name, _types, args, span)? {
@@ -5183,7 +5184,7 @@ impl Builder<'_, '_> {
                     return self.witnessed_method(&target, base, &identity, expression, _types, args);
                 }
                 generic_check::MethodTarget::Source(index) => {
-                    return self.fixed_source_method(&target, base, expression, *index, _types, args, span);
+                    return self.fixed_source_method(&target, base, expression, *index, _types, args, result_hint, span);
                 }
                 generic_check::MethodTarget::Builtin => {}
             }
@@ -5595,6 +5596,7 @@ impl Builder<'_, '_> {
                     args,
                     span,
                     application,
+                    result_hint,
                     None,
                 )
             }

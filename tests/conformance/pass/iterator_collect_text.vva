@@ -1,0 +1,29 @@
+// expect: value 42
+// witness: {}
+struct Letters(usize);
+impl Iterator for Letters {
+    type Item = char;
+    fn next(&mut self) -> Option<char> {
+        self.0 += 1;
+        match self.0 {
+            1 => Some('é'),
+            2 => Some('日'),
+            3 => None,
+            4 => Some('x'),
+            _ => None,
+        }
+    }
+}
+pub fn probe() -> i64 {
+    let text: String = Letters(0).collect();
+    assert_eq!(text.as_str(), "é日");
+    let empty = "".chars().collect::<String>();
+    assert!(empty.is_empty());
+    let chars = "aé日".chars().collect::<Vec<char>>();
+    assert_eq!(chars, vec!['a', 'é', '日']);
+    let reversed: String = chars.iter().rev().map(|ch| *ch).collect();
+    assert_eq!(reversed.as_str(), "日éa");
+    let numbers: Vec<usize> = (1..4).collect();
+    assert_eq!(numbers, vec![1usize, 2, 3]);
+    42
+}
