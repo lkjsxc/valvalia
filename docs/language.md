@@ -523,8 +523,8 @@ loop stands outside the fields' scope, as for a
 [foreign sealed record](../tests/conformance/comptime/foreign_sealed.vva).
 Only structs have fields to visit. A loop can also name a concrete record, as in
 `Header.fields()`, and loops nest under distinct names. `break` and `continue`
-cannot leave a field loop, whose copies are not iterations; `return` can leave
-the function. Methods cannot take compile-time types yet. One program is limited
+cannot leave a field loop, whose copies are not iterations, even by naming an
+outer label; `return` can leave the function. Methods cannot take compile-time types yet. One program is limited
 to 4,096 copied functions, 1,048,576 copied expressions and type arguments 64
 levels deep.
 
@@ -606,6 +606,14 @@ proved at the `?`; otherwise the types must be equal. An associated error type s
 as `<u8 as FromStr>::Err` is normalized first; an error type still unknown when
 inference settles is taken as equal. Generic applications of one
 nominal type (`W<A>` into `W<B>`) are still unified, not converted.
+
+`'name:` labels a loop, while, for or block, and `break 'name`, `break 'name value`
+and `continue 'name` leave or repeat that target from any depth. Values follow the
+unlabeled rule: only a loop or a labeled block takes one. The nearest label of that name wins.
+A closure starts a new scope, so its body cannot name an outer label, and a label
+written in a macro is separate from its caller's. Directly inside a labeled block or a
+while condition, a jump needs a label; continue cannot name a block. Every owner between
+the jump and its target is dropped once. [Label cases](../tests/conformance/labels/).
 Loop break values unify across exits. continue advances a for iterator; an inclusive
 maximum endpoint does not overflow. Struct update evaluates explicit fields in
 written order, then its base once, transferring only the remaining fields.
@@ -3774,8 +3782,8 @@ constructor path. Opaque expressions can still match unused pattern captures.
 A `lifetime` capture consumes one lifetime token, including `'static` or `'_`,
 and remains transparent through nested calls and `tt` forwarding: literal
 lifetime arms can inspect it. Unused captures need no lifetime binding; emitted
-occurrences follow ordinary lifetime and borrow rules, including the existing
-labeled-loop refusal. Repetition lookahead uses the same token classification as
+occurrences follow ordinary lifetime and borrow rules, and one can name a loop
+label, which keeps the capture's context. Repetition lookahead uses the same token classification as
 capture matching. A `block` capture parses one braced block and can be forwarded
 as a block, expression or token tree. Each use materializes a fresh block,
 including in positions that require a block such as an `if` body.

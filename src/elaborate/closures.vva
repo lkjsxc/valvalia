@@ -1564,6 +1564,7 @@ impl Builder<'_, '_> {
                 definite_live: live.clone(),
                 live,
                 loops: Vec::new(),
+                label: None,
                 reachable: true,
             };
             for (index, parameter) in params.iter().enumerate() {

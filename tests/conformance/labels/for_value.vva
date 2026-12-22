@@ -1,0 +1,2 @@
+// expect: reject E_TYPE
+pub fn probe() -> u64 { 'a: for i in 0u64..3u64 { loop { break 'a i; } } 1u64 }

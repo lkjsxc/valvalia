@@ -4222,6 +4222,22 @@ impl Parser {
         });
         Ok(())
     }
+    /// `'name:` before a loop or block.
+    fn at_label(&self) -> bool {
+        self.token().kind == TokenKind::Lifetime
+            && self.tokens.get(self.at + 1usize).is_some_and(|token| {
+                token.kind == TokenKind::Symbol && token.text == ":"
+            })
+    }
+    /// Labels follow local hygiene: a macro cannot see or capture its caller's.
+    fn label(&mut self) -> Result<String, Diagnostic> {
+        if self.is("'static") || self.is("'_") {
+            return Err(self.err("a label cannot use a reserved lifetime name"));
+        }
+        let label = crate::ast::macros::local_name(&self.token().text, self.token().context);
+        self.at += 1usize;
+        Ok(label)
+    }
     fn block_start(&self) -> bool {
         self.is("{") || matches!(self.token().kind, TokenKind::Block(_))
     }
@@ -4604,6 +4620,7 @@ impl Parser {
             || self.is("loop")
             || self.is("for")
             || self.is("match")
+            || self.at_label()
             || self.declaration_probe && self.is("unsafe");
         if block {
             let expression = self.atom(true)?;
@@ -5196,21 +5213,25 @@ impl Parser {
             return Ok(self.add_finished_expr(Expr::Return(value), span));
         }
         if self.take("break") {
-            if self.token().kind == TokenKind::Lifetime {
-                return Err(self.unsupported("labeled break"));
-            }
+            let label = if self.token().kind == TokenKind::Lifetime { Some(self.label()?) } else { None };
             let value = if self.expression_end() {
                 None
             } else {
                 Some(self.expr(true)?)
             };
-            return Ok(self.add_finished_expr(Expr::Break(value), span));
+            let jump = self.add_finished_expr(Expr::Break(value), span);
+            return Ok(match label {
+                Some(label) => self.add_finished_expr(Expr::Labeled { label, value: jump }, span),
+                None => jump,
+            });
         }
         if self.take("continue") {
-            if self.token().kind == TokenKind::Lifetime {
-                return Err(self.unsupported("labeled continue"));
-            }
-            return Ok(self.add_finished_expr(Expr::Continue, span));
+            let label = if self.token().kind == TokenKind::Lifetime { Some(self.label()?) } else { None };
+            let jump = self.add_finished_expr(Expr::Continue, span);
+            return Ok(match label {
+                Some(label) => self.add_finished_expr(Expr::Labeled { label, value: jump }, span),
+                None => jump,
+            });
         }
         if self.is("move") || self.is("|") || self.is("||") {
             let moved = self.take("move");
@@ -5280,6 +5301,15 @@ impl Parser {
                 },
                 span,
             ));
+        }
+        if self.at_label() {
+            let label = self.label()?;
+            self.expect(":")?;
+            if !self.is("loop") && !self.is("while") && !self.is("for") && !self.block_start() {
+                return Err(self.err("expected `loop`, `while`, `for` or a block after a label"));
+            }
+            let value = self.atom(true)?;
+            return Ok(self.add_finished_expr(Expr::Labeled { label, value }, span));
         }
         if self.is("unsafe")
             || self.is("async")

@@ -439,6 +439,7 @@ pub(super) fn put_expr(out: &mut Vec<u8>, value: &Expr) {
         Expr::Macro { name, args, separator } => { out.push(34u8); put_string(out, name); put_vec_usize(out, args); put_string(out, separator); }
         Expr::Try(v0) => { out.push(35u8); put_usize(out, v0); }
         Expr::Diverge(v0) => { out.push(36u8); put_usize(out, v0); }
+        Expr::Labeled { label, value } => { out.push(39u8); put_string(out, label); put_usize(out, value); }
         Expr::Range { start, end, inclusive } => { out.push(37u8); put_option_usize(out, start); put_option_usize(out, end); put_bool(out, inclusive); }
     }
 }
@@ -482,6 +483,7 @@ pub(super) fn take_expr(input: &mut Reader<'_>) -> Option<Expr> {
         34 => Expr::Macro { name: take_string(input)?, args: take_body_ids(input, BodyArena::Expression)?, separator: take_string(input)? },
         35 => Expr::Try(take_body_id(input, BodyArena::Expression)?),
         36 => Expr::Diverge(take_body_id(input, BodyArena::Expression)?),
+        39 => Expr::Labeled { label: take_string(input)?, value: take_body_id(input, BodyArena::Expression)? },
         37 => Expr::Range { start: take_optional_body_id(input, BodyArena::Expression)?, end: take_optional_body_id(input, BodyArena::Expression)?, inclusive: take_bool(input)? },
         _ => return None,
     })

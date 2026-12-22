@@ -1,0 +1,8 @@
+// expect: reject E_MOVE
+fn take(_: String) {}
+pub fn probe() -> u64 {
+    let owned = "x".to_string();
+    let mut n = 0u64;
+    'a: while n < 2u64 { n += 1u64; loop { take(owned); continue 'a; } }
+    n
+}

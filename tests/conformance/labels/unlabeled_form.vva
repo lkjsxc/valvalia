@@ -1,0 +1,2 @@
+// expect: reject E_PARSE
+pub fn probe() -> u64 { 'a: 1u64 }

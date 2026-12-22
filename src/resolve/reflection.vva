@@ -792,6 +792,18 @@ impl Expansion<'_> {
             };
             for id in walk::block_expressions(&self.p, body) { inner.insert(id); }
         }
+        // A labeled jump stays inside only when its label does, however many
+        // loops of the body surround it.
+        for id in &all {
+            let Expr::Labeled { label, value } = &self.p.exprs[*id].kind else { continue; };
+            if !matches!(self.p.exprs[*value].kind, Expr::Break(_) | Expr::Continue) { continue; }
+            inner.remove(value);
+            for owner in &all {
+                let Expr::Labeled { label: name, value: labeled } = &self.p.exprs[*owner].kind else { continue; };
+                if *name != *label || matches!(self.p.exprs[*labeled].kind, Expr::Break(_) | Expr::Continue) { continue; }
+                if walk::expressions(&self.p, *labeled).contains(value) { inner.insert(*value); }
+            }
+        }
         for id in all {
             if matches!(self.p.exprs[id].kind, Expr::Break(_) | Expr::Continue) && !inner.contains(&id) {
                 return Err(problem(self.p.exprs[id].span, "break and continue cannot leave a field loop"));
@@ -946,6 +958,7 @@ impl Expansion<'_> {
             Expr::Char(value) => Expr::Char(value),
             Expr::Bytes(value) => Expr::Bytes(value),
             Expr::Continue => Expr::Continue,
+            Expr::Labeled { label, value } => Expr::Labeled { label, value: self.expr(value, env) },
             Expr::MacroInvocation(call) => Expr::MacroInvocation(call),
         })
     }

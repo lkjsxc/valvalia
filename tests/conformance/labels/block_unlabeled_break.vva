@@ -1,0 +1,2 @@
+// expect: reject E_CONTROL
+pub fn probe() -> u64 { loop { 'a: { break; } } 1u64 }

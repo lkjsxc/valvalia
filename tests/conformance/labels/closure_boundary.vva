@@ -1,0 +1,2 @@
+// expect: reject E_NAME
+pub fn probe() -> u64 { 'a: loop { let f = || { break 'a; }; f(); } 1u64 }

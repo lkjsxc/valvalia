@@ -84,7 +84,8 @@ pub(super) fn expanded(source: &a::Program) -> Option<Order> {
                         pending.push(Visit::Expression(*count)); pending.push(Visit::Expression(*value));
                     }
                     a::Expr::Unary { value, .. } | a::Expr::Borrow { value, .. } | a::Expr::Cast { value, .. }
-                    | a::Expr::Field { value, .. } | a::Expr::Try(value) | a::Expr::Diverge(value) => pending.push(Visit::Expression(*value)),
+                    | a::Expr::Field { value, .. } | a::Expr::Try(value) | a::Expr::Diverge(value)
+                    | a::Expr::Labeled { value, .. } => pending.push(Visit::Expression(*value)),
                     a::Expr::Binary { left, right, .. } => {
                         pending.push(Visit::Expression(*right)); pending.push(Visit::Expression(*left));
                     }

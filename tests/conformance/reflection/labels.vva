@@ -1,0 +1,23 @@
+// expect: value 122
+struct S { a: u8, b: u16 }
+fn n<comptime T: type>() -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() {
+        // Each copy keeps its own label, and the jump crosses an inner loop.
+        'rows: for i in 0usize..5usize {
+            loop {
+                if i == 3usize { break 'rows; }
+                n += 1usize;
+                continue 'rows;
+            }
+        }
+        n += 'found: {
+            if f.name == "a" { break 'found 5usize; }
+            11usize
+        };
+        for i in 0usize..4usize { if i == 1usize { continue; } n += 10usize; if i == 2usize { break; } }
+        'whole: loop { n += 30usize; break 'whole; }
+    }
+    n
+}
+pub fn probe() -> usize { n::<S>() }

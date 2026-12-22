@@ -139,6 +139,7 @@ impl Builder<'_, '_> {
         for scope in &self.loops {
             loops.push(LoopScope {
                 synthetic: scope.synthetic,
+                label: scope.label.clone(),
                 start: 0,
                 range: None,
                 exits: Vec::new(),
@@ -183,6 +184,7 @@ impl Builder<'_, '_> {
                 definite_live,
                 written,
                 loops,
+                label: None,
                 reachable: self.reachable,
             };
             let result = match probe.place_with_mutability(expression, true) {

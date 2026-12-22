@@ -1,0 +1,3 @@
+// expect: reject E_NAME
+macro_rules! leave { () => { break 'a }; }
+pub fn probe() -> u64 { 'a: loop { leave!(); } 1u64 }

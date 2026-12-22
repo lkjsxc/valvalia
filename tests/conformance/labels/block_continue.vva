@@ -1,0 +1,2 @@
+// expect: reject E_CONTROL
+pub fn probe() -> u64 { 'a: { continue 'a; } 1u64 }

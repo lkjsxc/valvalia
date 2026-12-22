@@ -1,0 +1,4 @@
+// expect: reject E_STAGE
+struct S { a: u8 }
+fn n<comptime T: type>() -> usize { let mut n = 0usize; 'out: loop { comptime for f in T.fields() { loop { n += 1; break 'out; } } } n }
+pub fn probe() -> usize { n::<S>() }

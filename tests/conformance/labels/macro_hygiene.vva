@@ -1,0 +1,17 @@
+// expect: value 12
+// A label written in a macro is its own; a captured jump keeps its caller's target.
+macro_rules! twice {
+    ($body:expr) => { 'a: loop { $body; break 'a; } };
+}
+macro_rules! named {
+    ($label:lifetime, $n:ident) => { $label: loop { loop { $n += 2u64; break $label; } } };
+}
+pub fn probe() -> u64 {
+    let mut n = 0u64;
+    'a: loop {
+        twice!({ n += 10u64; break 'a });
+        n += 100u64;
+    }
+    named!('b, n);
+    n
+}
