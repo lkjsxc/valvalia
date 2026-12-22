@@ -870,8 +870,9 @@ pub(crate) mod verified {
         // Even equal shapes can carry distinct cleanup. Reuse the note's
         // nominal use comparison separately from the body delta.
         let changed_uses = if replay && !old.program().destructors.is_empty() {
+            let no_facts: Vec<Fact> = Vec::new();
             let (_, uses) = super::impact::dependencies(old.program(), &old_ids, &old_names.types,
-                new.program(), &new_ids, &new_names.types, &[]);
+                new.program(), &new_ids, &new_names.types, &no_facts);
             uses
         } else { BTreeSet::new() };
         let mapping = InstanceMap { parent: old_ids, candidate: new_ids, changed_uses };
