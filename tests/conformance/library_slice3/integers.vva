@@ -1,0 +1,18 @@
+// expect: value 0
+pub fn probe() -> i32 {
+    if (-128i8).abs_diff(127) != 255u8 || 3u64.abs_diff(10) != 7u64 { return 1; }
+    if i128::MIN.abs_diff(i128::MAX) != u128::MAX || isize::MIN.unsigned_abs() != 1usize << 63u32 { return 2; }
+    if (-3i64).pow(3) != -27 || 2u8.pow(7) != 128u8 || 10u128.pow(38) != 100000000000000000000000000000000000000u128 { return 3; }
+    if 0i32.pow(0) != 1 || (-2i8).pow(7) != -128i8 || 1usize.pow(u32::MAX) != 1usize { return 4; }
+    if 2u8.checked_pow(8).is_some() || 2u8.checked_pow(7) != Some(128u8) || (-2i8).checked_pow(7) != Some(-128i8) { return 5; }
+    if 7u64.div_ceil(2) != 4u64 || 8u32.div_ceil(4) != 2u32 || usize::MAX.div_ceil(2) != 1usize << 63u32 { return 6; }
+    if (-5i64).signum() != -1 || 0i8.signum() != 0 || 9i128.signum() != 1 { return 7; }
+    if !0u8.is_multiple_of(0) || 3u8.is_multiple_of(0) || !6u16.is_multiple_of(3) { return 8; }
+    if 13u32.next_multiple_of(8) != 16u32 || 16u64.next_multiple_of(8) != 16u64 { return 9; }
+    if 9i64.clamp(-2, 7) != 7 || (-9i64).clamp(-2, 7) != -2 || 'q'.clamp('a', 'z') != 'q' { return 10; }
+    if (3 > 2).then_some(5usize) != Some(5usize) || false.then_some('x').is_some() { return 11; }
+    let mut calls = 0;
+    let none = false.then(|| { calls += 1; 1i32 });
+    if none.is_some() || calls != 0 || true.then(|| 4i32) != Some(4) { return 12; }
+    0
+}

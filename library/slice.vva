@@ -78,3 +78,29 @@ fn apply_item<T, F: Fn(usize, &mut T)>(index: usize, items: &mut [T], f: &F, _un
 pub fn par_for_each<T, F: Fn(usize, &mut T)>(items: &mut [T], f: F) {
     par_chunks_mut_with(items, 1, &f, &(), apply_item::<T, F>);
 }
+
+fn reduce_chunks<T, R, M: Fn(usize, &[T]) -> R, C: Fn(R, R) -> R>(
+    items: &[T], size: usize, start: usize, map: &M, combine: &C,
+) -> R {
+    if items.len() <= size { return map(start, items); }
+    // As in visit_chunks, at least two chunks remain and cut lies inside items.
+    let cut = ((items.len() - 1) / size + 1) / 2 * size;
+    let (left, right) = par {
+        reduce_chunks::<T, R, M, C>(&items[..cut], size, start, map, combine),
+        reduce_chunks::<T, R, M, C>(&items[cut..], size, start + cut, map, combine)
+    };
+    combine(left, right)
+}
+
+/// Map each nonempty chunk with its starting index, then combine the results.
+/// The chunks split at half their count and join left first, whatever the
+/// thread count. An inexact combine, such as a floating-point sum, therefore
+/// depends on size and can differ from a left fold, but never on threads.
+/// An empty slice gives None. A zero size traps even then.
+pub fn par_map_reduce<T, R, M: Fn(usize, &[T]) -> R, C: Fn(R, R) -> R>(
+    items: &[T], size: usize, map: M, combine: C,
+) -> Option<R> {
+    assert!(size != 0);
+    if items.is_empty() { return None; }
+    Some(reduce_chunks::<T, R, M, C>(items, size, 0, &map, &combine))
+}

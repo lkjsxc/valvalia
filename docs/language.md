@@ -2364,6 +2364,25 @@ by value. It returns the function's `Option` directly. A later `next` can resume
 after a callback returns `None`. Both adapters also allow the source to resume
 after it returns `None`.
 
+[`flat_map`](../tests/conformance/library_slice3/flat_map_pages.vva) and
+[`flatten`](../tests/conformance/library_slice3/flatten_peekable.vva) are lazy:
+the next outer item is requested only after the current inner sequence ends and
+has been destroyed. The inner sequence may
+[borrow the outer item](../tests/conformance/library_slice3/flat_map_borrowed.vva)
+or the closure's captures. `peekable` remembers one item, including the end, for
+`peek` and `next_if`. `copied` and `cloned` follow any iterator of shared
+references. `FlatMap`, `Flatten` and `Peekable` take Rust's type parameters as
+aliases, because a field cannot yet name `I::Item`.
+`skip_while`, `map_while`, `step_by`, `nth`, `last`, `reduce`, `partition`,
+`rposition`, `std::iter::once` and `std::iter::repeat` follow Rust. `step_by(0)`
+traps. [Cases](../tests/conformance/library_slice3/adapters.vva)
+
+A type parameter fixed by an associated type or a callable result carries the
+origins of the inputs that determine it. In
+`fn fill<I: Iterator>(out: &mut Vec<I::Item>, from: I)` the vector may therefore
+[keep views from the iterator](../tests/conformance/library_slice3/extend_borrowed.vva),
+and the caller keeps those loans.
+
 [`std::iter::successors`](../tests/conformance/pass/iterator_successors.vva)
 starts with an optional item. Each successful poll computes the next option from
 a shared borrow of the current item before yielding it. Once empty it stays empty.
@@ -2447,6 +2466,17 @@ The facade reexports `borrow`, `cmp`, `fmt`, `iter`, `marker`, `mem`,
 `num`, `option`, `result`, `slice`, `str` and its prelude; its `ops`
 module exposes the admitted range contracts. This namespace is a source graph
 over the same library declarations used by `std`.
+
+Every integer width has `abs_diff`, `pow` and `checked_pow`. Signed widths add
+`unsigned_abs` and `signum`. Unsigned widths add `div_ceil`, `is_multiple_of`
+and `next_multiple_of`. `pow` multiplies with ordinary `*` and forms no unused
+square. `clamp` accepts any `Ord` value and traps on an empty range.
+`bool::then_some` and `then` return an `Option`.
+[Cases](../tests/conformance/library_slice3/integers.vva)
+
+`cmp::Reverse` exchanges the operands of its field's order, so a `BinaryHeap`
+of [reversed costs](../tests/conformance/library_slice3/reverse.vva) pops the
+least first.
 
 `Borrow<T>` and `BorrowMut<T>` provide same-value borrowed projections.
 `cmp::min/max` and the prelude's `ScalarOrder::cmp` use the ordinary `Ord`
@@ -2800,6 +2830,14 @@ traps even on empty input. The [library](../library/slice.vva) recursively
 divides the number of chunks in half and uses `split_at_mut` at a chunk
 boundary. For example, a size of four on nine elements gives starts
 0, 4 and 8 with lengths 4, 4 and 1.
+
+`par_map_reduce(&items, size, map, combine)` calls `map(start, chunk)` for the
+same chunks and joins the owned results with `combine(left, right)`. It returns
+`None` for empty input. The chunks split at half their count and join left
+first at every thread count, so the result never depends on threads. `size` is
+part of a floating-point result, which can differ from the left fold:
+[this f32 sum](../tests/conformance/par/map_reduce.vva) is 0 with two elements
+per chunk and 1 in one chunk.
 
 Use `par_chunks_mut_with(&mut items, size, a, b, visit)` to pass two
 shared inputs directly. The visitor receives `(start, chunk, a, b)`.

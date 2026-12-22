@@ -1,0 +1,8 @@
+// expect: reject E_AUTHORITY
+use std::slice::par_map_reduce;
+#[authority(stdout_write)]
+fn emit(_start: usize, part: &[i32]) -> usize { part.len() }
+fn main() {
+    let data = [0i32; 0];
+    par_map_reduce(&data, 2, emit, |a: usize, b: usize| a + b);
+}

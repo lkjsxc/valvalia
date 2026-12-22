@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT
+pub fn probe() -> usize {
+    (1usize..4).flat_map(|i: usize| i + 1).count()
+}

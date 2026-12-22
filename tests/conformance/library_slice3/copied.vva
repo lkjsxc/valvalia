@@ -1,0 +1,22 @@
+// expect: value 0
+// copied and cloned follow any iterator of shared references.
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let xs = vec![1usize, 2, 3];
+    let big: Vec<usize> = xs.iter().filter(|x: &&usize| **x > 1).copied().collect();
+    if big != vec![2usize, 3] { return 1; }
+    let back: Vec<usize> = xs.iter().rev().copied().collect();
+    if back != vec![3usize, 2, 1] { return 2; }
+    let forth: Vec<usize> = xs.iter().copied().rev().collect();
+    if forth != back { return 3; }
+    let mut map: BTreeMap<usize, char> = BTreeMap::new();
+    map.insert(7, 'b');
+    map.insert(5, 'a');
+    let keys: Vec<usize> = map.keys().copied().collect();
+    let values: Vec<char> = map.values().copied().collect();
+    if keys != vec![5usize, 7] || values != vec!['a', 'b'] { return 4; }
+    let names = vec![String::from("x"), String::from("y")];
+    let copy: Vec<String> = names.iter().chain(names.iter()).cloned().collect();
+    if copy.len() != 4 || copy[3] != "y" { return 5; }
+    0
+}

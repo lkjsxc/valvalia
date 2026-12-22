@@ -1,0 +1,43 @@
+// expect: value 0
+use std::iter::Peekable;
+use std::str::Chars;
+struct Lexer<'a> { chars: Peekable<Chars<'a>> }
+impl<'a> Lexer<'a> {
+    fn number(&mut self) -> usize {
+        let mut n = 0usize;
+        while let Some(c) = self.chars.next_if(|c: &char| c.is_ascii_digit()) { n = n * 10 + (c as usize - '0' as usize); }
+        n
+    }
+    fn sum(&mut self) -> usize {
+        let mut total = self.number();
+        while self.chars.peek() == Some(&'+') {
+            self.chars.next();
+            total += self.number();
+        }
+        total
+    }
+}
+// Peeked borrowed items stay valid after the peek ends.
+struct Parser<'a> { tokens: Peekable<std::slice::Iter<'a, String>> }
+impl<'a> Parser<'a> {
+    fn accept(&mut self, want: &str) -> bool {
+        let found = match self.tokens.peek() { Some(token) => token.as_str() == want, None => false };
+        if found { self.tokens.next(); }
+        found
+    }
+}
+pub fn probe() -> i32 {
+    let mut lexer = Lexer { chars: "12+30+4".chars().peekable() };
+    if lexer.sum() != 46 { return 1; }
+    if lexer.chars.peek().is_some() { return 2; }
+    if lexer.chars.next().is_some() { return 2; }
+    let words = vec![String::from("let"), String::from("x")];
+    let mut parser = Parser { tokens: words.iter().peekable() };
+    if parser.accept("x") || !parser.accept("let") || !parser.accept("x") || parser.accept("x") { return 3; }
+    let rows = vec![vec![1usize, 2], vec![], vec![3usize]];
+    let sum: usize = rows.iter().flatten().sum();
+    if sum != 6 { return 4; }
+    let some: Vec<usize> = vec![Some(1usize), None, Some(3)].into_iter().flatten().collect();
+    if some != vec![1usize, 3] { return 5; }
+    0
+}

@@ -1,0 +1,21 @@
+// expect: value f32:0x00000000
+use std::slice::par_map_reduce;
+fn sum(_start: usize, xs: &[f32]) -> f32 {
+    let mut total = 0.0f32;
+    for x in xs { total = total + *x; }
+    total
+}
+fn add(left: f32, right: f32) -> f32 { left + right }
+fn spans(start: usize, part: &[f32]) -> Vec<(usize, usize)> { vec![(start, part.len())] }
+fn join(mut left: Vec<(usize, usize)>, right: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    left.extend(right);
+    left
+}
+fn main(threads: Threads) -> f32 {
+    let xs = [67108864.0f32, 0.0, -67108864.0, 0.0, 1.0];
+    assert!(par_map_reduce(&xs[..0], 2, sum, add).is_none());
+    assert_eq!(par_map_reduce(&xs, 2, spans, join).unwrap(), vec![(0usize, 2usize), (2, 2), (4, 1)]);
+    // One chunk is the left fold. Two elements per chunk lose the last one.
+    assert_eq!(par_map_reduce(&xs, usize::MAX, sum, add).unwrap(), 1.0f32);
+    par_map_reduce(&xs, 2, sum, add).unwrap()
+}

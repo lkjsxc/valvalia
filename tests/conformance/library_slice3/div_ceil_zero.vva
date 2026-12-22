@@ -1,0 +1,4 @@
+// expect: trap
+pub fn probe() -> i32 {
+    7u32.div_ceil(0) as i32
+}

@@ -1,0 +1,17 @@
+// expect: value 9
+// Option and the iterator extension both name `cloned`. Option has no Iterator
+// implementation, so the later closure keeps the inherent result type.
+#[derive(Clone, Default)]
+struct Row { size: usize }
+trait Sized2 { fn size(&self) -> usize; }
+impl<T: Default + Measure> Sized2 for T { fn size(&self) -> usize { self.measure() } }
+trait Measure { fn measure(&self) -> usize; }
+impl Measure for Row { fn measure(&self) -> usize { self.size } }
+pub fn probe() -> usize {
+    let row = Row { size: 4usize };
+    let some: Option<&Row> = Some(&row);
+    let none: Option<&Row> = None;
+    let first = some.cloned().unwrap_or_else(|| Row::default());
+    let second = none.cloned().unwrap_or_else(|| Row { size: 5usize });
+    first.size() + second.size()
+}

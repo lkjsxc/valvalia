@@ -1,0 +1,14 @@
+// expect: value 10
+// A Vec or slice is no iterator, so its own last supplies the type
+// that a later closure or field needs. An iterator still has its own last.
+struct Frame { depth: usize, name: String }
+
+fn top(frames: &[Frame]) -> usize { frames.last().map(|frame| frame.depth + frame.name.len()).unwrap_or(0) }
+
+pub fn main() -> usize {
+    let frames = vec![Frame { depth: 1, name: "a".to_string() }, Frame { depth: 4, name: "abc".to_string() }];
+    let named = frames.last().map(|frame| frame.name.as_str()) == Some("abc");
+    let walked = frames.iter().last().map(|frame| frame.name.len()).unwrap_or(0);
+    let last = top(&frames);
+    if named { last + walked } else { 0 }
+}

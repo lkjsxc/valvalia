@@ -130,6 +130,13 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
     { return Some(("integer", "SignedIntegerArithmetic")); }
     if integer(primitive) && primitive.starts_with("u") && matches!(name, "isqrt" | "is_power_of_two" | "next_power_of_two")
     { return Some(("integer", "UnsignedIntegerArithmetic")); }
+    if integer(primitive) && name == "abs_diff" { return Some(("integer", "IntegerDistance")); }
+    if integer(primitive) && matches!(name, "pow" | "checked_pow") { return Some(("integer", "IntegerPower")); }
+    if integer(primitive) && primitive.starts_with("i") && matches!(name, "unsigned_abs" | "signum")
+    { return Some(("integer", "SignedIntegerMagnitude")); }
+    if integer(primitive) && primitive.starts_with("u") && matches!(name, "div_ceil" | "is_multiple_of" | "next_multiple_of")
+    { return Some(("integer", "UnsignedIntegerMultiples")); }
+    if primitive == "bool" { return Some(("integer", "BoolSelect")); }
     if primitive == "u8" && member(primitive, name) == Some(Receiver::Shared) { return Some(("integer", "ByteAscii")); }
     if (primitive == "f32" || primitive == "f64") && matches!(name,
         "from_be_bytes" | "from_le_bytes" | "from_ne_bytes" | "total_cmp"
