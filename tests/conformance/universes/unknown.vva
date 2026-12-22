@@ -1,0 +1,4 @@
+// expect: reject E_NAME
+comptime struct F { t: type }
+const fn f(n: usize) -> F { if n < 3 { F { t: u8 } } else { F { t: Missing } } }
+pub fn probe() -> usize { let x: f(2).t = 42; x as usize }

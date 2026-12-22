@@ -1,12 +1,15 @@
 //! Module and declaration identity. Later phases consume resolved paths, never bare-name guesses.
 mod associated_constants;
 mod block_items;
+mod constants;
 mod higher_ranked;
 pub(crate) mod trait_regions;
 mod trait_constants;
 mod import_scopes;
 mod iteration;
+pub(crate) mod records;
 mod primitive_limits;
+mod reflection;
 mod library_crates;
 use crate::ast::*;
 use crate::names::qualified;
@@ -316,7 +319,9 @@ impl<'a> Resolver<'a> {
         }
         for (id, item) in program.functions.iter().enumerate() {
             result.generics(item.span, &item.generics);
-            if result.function_owner(FunctionId { index: id }) == FunctionOwner::Free {
+            // A constant's evaluation entry has no source name. Declaring it
+            // would also shift the declaration ids of a resolved program.
+            if result.function_owner(FunctionId { index: id }) == FunctionOwner::Free && !constants::entry_name(&item.name) {
                 result.declare(
                     &item.name,
                     &item.module,
@@ -1132,6 +1137,15 @@ impl<'a> Resolver<'a> {
             if namespace == Namespace::Value { self.resolve_trait_constant(path, span)?; }
             return Ok(());
         }
+        if path.name.starts_with('$') {
+            if let Some(item) = reflection::reserved(&path.name) {
+                let declaration = self.declarations.iter().position(|entry| entry.item == item)
+                    .ok_or_else(|| Diagnostic::new(span, "E_NAME", "copied declaration is missing"))?;
+                path.name = self.declarations[declaration].name.clone();
+                path.declaration = Some(declaration);
+                return Ok(());
+            }
+        }
         if let Some(resolved) = self.path(scope, &path.name, namespace, span, true)? {
             if namespace == Namespace::Type {
                 if let Some(binding) = &resolved.binding {
@@ -1546,16 +1560,31 @@ pub fn resolve(source: &Program) -> Result<Program> {
     if source.resolved {
         return Ok(source.clone());
     }
+    if reflection::needed(source) { return resolve_names(&reflection::expand(source)?); }
+    resolve_names(source)
+}
+
+fn resolve_names(source: &Program) -> Result<Program> {
     let resolver = Resolver::new(source)?;
     let mut result = source.clone();
     bind_lexical_scopes(&mut result);
     resolve_nodes(&mut result, &resolver)?;
     resolver.bind_block_item_names(&mut result);
-    result.declarations = resolver.declarations;
+    let mut staged = false;
+    for s in &result.structs {
+        for attr in &s.attrs {
+            if attr.name == "$comptime" { staged = true; }
+        }
+    }
+    if staged {
+        result.declarations = resolver.declarations.clone();
+        records::prepare(&mut result, &resolver)?;
+    } else { result.declarations = resolver.declarations; }
     result.function_owners = resolver
         .function_owners
         .expect("unresolved source has indexed owners");
     result.resolved = true;
+    constants::fold(&mut result)?;
     trait_regions::annotate(&mut result)?;
     Ok(result)
 }
@@ -1725,39 +1754,28 @@ fn resolve_nodes(result: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
             }
         }
     }
+    let mut arguments = None;
     for id in 0..result.types.len() {
         if result.constant_arguments.contains_key(&id) { continue; }
         if result.impl_traits.get(&id).is_some_and(|form| form.result.is_some()) {
             continue;
         }
         if resolver.lower_higher_ranked_callable(result, id)? { continue; }
+        if let Some(text) = resolver.constant_argument(result, id, &mut arguments)? {
+            result.constant_arguments.insert(id, text);
+            continue;
+        }
         let node = &mut result.types[id];
         let scope = node.scope;
         let span = node.span;
         match &mut node.kind {
             Type::Path(path) => {
-                if crate::dimension_syntax::call(&path.name).is_some() { continue; }
+                if path.name.starts_with("$type:") || crate::dimension_syntax::call(&path.name).is_some() { continue; }
                 if path.name.starts_with('\'') { resolver.check_block_lifetime(&path.name, span)?; }
                 resolver.resolve_path(scope, path, Namespace::Type, span)?;
             }
             Type::Ref { lifetime, .. } if !lifetime.is_empty() => resolver.check_block_lifetime(lifetime, span)?,
             _ => {}
-        }
-    }
-    // The parser can expand the syntactic fields of an earlier declaration.
-    // Verify that lexical lookup still selects that very declaration and all
-    // projected widths refer to actual primitive fields, including in blocks.
-    for node in &result.types {
-        let Some(expected) = node.field_source else { continue; };
-        let Type::Path(path) = &node.kind else { unreachable!() };
-        if !path.declaration.is_some_and(|id| resolver.declarations[id].item == Item::Struct(expected)) {
-            return Err(Diagnostic::new(node.span, "E_STAGE", "field iteration resolves to a different record"));
-        }
-        for field in &result.structs[expected].fields {
-            if !matches!(&result.types[field.ty].kind, Type::Path(ty) if ty.declaration.is_none()
-                && ty.qualification.is_none() && ty.args.is_empty() && crate::dimension_syntax::field_width(&ty.name).is_some()) {
-                return Err(Diagnostic::new(field.span, "E_STAGE", "field width requires a builtin unsigned integer"));
-            }
         }
     }
     // Argument-position impl Trait contributes an ordinary function parameter
@@ -1771,23 +1789,6 @@ fn resolve_nodes(result: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
                 }
             }
         }
-    }
-    for (id, span) in &result.array_length_spans {
-        let (scope, written) = {
-            let node = &result.types[*id];
-            let Type::Array { len, .. } = &node.kind else { continue; };
-            let name = crate::ast::macros::source_name(len);
-            if name.contains('*') || name.contains('(')
-                || name.as_bytes().first().is_some_and(|byte| byte.is_ascii_digit())
-                || (resolver.generic_value(node.span, name)
-                    && !resolver.block_value_imported(node.scope, name, node.span)) { continue; }
-            (node.scope, len.clone())
-        };
-        let name = crate::ast::macros::source_name(&written);
-        let Some((declaration, count)) = resolver.module_array_length(result, scope, name, *span)? else { continue; };
-        let Type::Array { len, .. } = &mut result.types[*id].kind else { unreachable!() };
-        *len = format!("{count}");
-        result.array_length_constants.insert(*id, (declaration, written));
     }
     for id in 0..result.patterns.len() {
         if let Some((context, mutable, by_ref)) = result.macro_pattern_bindings.get(&id).copied() {
@@ -1886,37 +1887,6 @@ impl Resolver<'_> {
                 "size_of requires a builtin scalar or unit type"));
         }
         Ok(bytes)
-    }
-
-    fn module_array_length(&self, resolved: &Program, scope: ModuleId, name: &str, span: Span)
-        -> Result<Option<(DeclarationId, usize)>> {
-        if let Some(separator) = name.rfind("::") {
-            let owner = &name[..separator];
-            if self.module_anchor(scope, owner, span)?.is_none() {
-                let module = self.path(scope, owner, Namespace::Type, span, false)?
-                    .and_then(|path| path.binding)
-                    .is_some_and(|binding| self.binding_module(&binding).is_some());
-                if !module { return Ok(None); }
-            }
-        }
-        let Some(path) = self.path(scope, name, Namespace::Value, span, false)? else { return Ok(None); };
-        let Some(binding) = path.binding else { return Ok(None); };
-        let Item::Constant(index) = self.declarations[binding.declaration].item else { return Ok(None); };
-        let constant = &resolved.constants[index];
-        if constant.owner.is_some() { return Ok(None); }
-        if !matches!(&resolved.types[constant.ty].kind, Type::Path(ty)
-            if ty.name == "usize" && ty.declaration.is_none() && ty.qualification.is_none()
-                && ty.args.is_empty() && ty.bindings.is_empty()) {
-            return Err(Diagnostic::new(span, "E_TYPE", "array length constant requires the builtin usize type"));
-        }
-        let Expr::Int(text) = &resolved.exprs[constant.value].kind else {
-            return Err(Diagnostic::new(span, "E_UNSUPPORTED", "array length constant requires a usize literal initializer"));
-        };
-        let digits = text.replace('_', "");
-        let digits = if digits.ends_with("usize") { &digits[..digits.len() - 5usize] } else { digits.as_str() };
-        let count = crate::syntax::integer_literals::magnitude(digits).ok_or_else(||
-            Diagnostic::new(span, "E_TYPE", "array length constant initializer is not a representable usize literal"))?;
-        Ok(Some((binding.declaration, count as usize)))
     }
 
     /// A parameter path keeps its lexical binding even when another module has

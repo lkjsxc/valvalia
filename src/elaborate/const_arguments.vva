@@ -101,8 +101,8 @@ impl Compiler<'_> {
             return self.constant_product(&arguments, span);
         }
         if let Some(count) = const_generics::literal(text) { return Ok(self.constant(count)); }
-        // Named repeat counts and const arguments remain unsupported. An inner
-        // value import must not turn them into the hidden generic parameter.
+        // Resolution replaced every named constant. An inner value import must
+        // not turn another name into the hidden generic parameter.
         if self.names.block_value_imported(scope, text, span) {
             return Err(err(span, "E_TYPE", "array length requires a literal or a declared const usize parameter"));
         }
@@ -137,8 +137,53 @@ impl Compiler<'_> {
 
 use crate::dimension_syntax::Call;
 
-pub(super) fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call,
-    scope: a::ModuleId, span: a::Span, select: bool) -> Result<usize> {
+/// What a dimension call runs: a source function or a length expression.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Dimension {
+    Function(usize),
+    Expression(String),
+}
+
+impl Dimension {
+    pub(super) fn record(&self, source: &a::Program) -> Option<usize> {
+        match self { Dimension::Function(index) => source.record_results.get(index).copied(), Dimension::Expression(_) => None }
+    }
+    /// The call as written, without a record field.
+    pub(super) fn display(&self, source: &a::Program, arguments: &[String]) -> String {
+        match self {
+            Dimension::Expression(code) => match crate::dimension_syntax::infix(code, arguments) {
+                Some(text) => text,
+                None => code.clone(),
+            },
+            Dimension::Function(index) => {
+                let mut text = source.functions[*index].name.clone();
+                text.push('(');
+                for (at, argument) in arguments.iter().enumerate() {
+                    if at != 0usize { text.push(','); }
+                    text.push_str(argument);
+                }
+                text.push(')');
+                text
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose { Dimension, Constant, Length }
+
+pub(super) fn dimension(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call,
+    scope: a::ModuleId, span: a::Span, select: bool) -> Result<(Dimension, Option<usize>)> {
+    if let Some(code) = crate::dimension_syntax::expression(&call.name) {
+        if select { return Err(err(span, "E_STAGE", "a length expression cannot select a type")); }
+        return Ok((Dimension::Expression(code.to_string()), None));
+    }
+    let (index, field) = callee(source, names, call, scope, span, select)?;
+    Ok((Dimension::Function(index), field))
+}
+
+fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call,
+    scope: a::ModuleId, span: a::Span, select: bool) -> Result<(usize, Option<usize>)> {
     let path = a::Path { qualification: None, declaration: None, name: call.name.clone(),
         args: Vec::new(), bindings: Vec::new() };
     let path = names.value_path(scope, &path, span)?;
@@ -150,17 +195,17 @@ pub(super) fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, 
     if !f.const_qualified || source.function_owner(a::FunctionId { index }) != a::FunctionOwner::Free {
         return Err(err(span, "E_TYPE", "dimension call requires a free const fn"));
     }
-    if select == f.type_results.is_empty() {
+    let field = if let Some(owner) = source.record_results.get(&index) {
+        Some(field_index(source, *owner, &call.field, select, scope, span)?)
+    } else { None };
+    if field.is_none() && (!call.field.is_empty() || select == f.type_results.is_empty()) {
         return Err(err(span, "E_STAGE", "the result of a compile-time call must match its type or value position"));
     }
     let mut signature = vec![f.result];
-    if f.type_parameter {
-        if call.generics != 0usize || call.arguments.len() != 1usize {
-            return Err(err(span, "E_STAGE", "a record reducer requires one concrete type"));
-        }
-    } else {
+    if !f.comptime.is_empty() { return Err(err(span, "E_STAGE", &open_type(f))); }
+    {
         if f.generics.len() != call.generics || f.generics.iter().any(|p| !p.constant)
-            || f.params.len() + call.generics != call.arguments.len() {
+            || f.params.len() + call.generics != call.arguments.len() + field.is_some() as usize {
             return Err(err(span, "E_TYPE", "dimension call requires exact const and value arguments"));
         }
         for p in &f.params { signature.push(p.ty); }
@@ -171,53 +216,29 @@ pub(super) fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, 
             return Err(err(span, "E_TYPE", "dimension function must take and return usize"));
         }
     }
-    Ok(index)
+    Ok((index, field))
 }
 
-/// A bare type argument is consumed here before ordinary value lookup can
-/// mistake a named record for a construction without fields.
-pub(super) fn reducer(source: &a::Program, names: &crate::resolve::Resolver<'_>,
-    callee: usize, args: &[usize], span: a::Span) -> Option<usize> {
-    if args.len() != 1usize || !matches!(&source.exprs[args[0]].kind, a::Expr::Path(_)) { return None; }
-    let node = &source.exprs[callee];
-    let a::Expr::Path(path) = &node.kind else { return None; };
-    if path.qualification.is_some() || !path.args.is_empty() { return None; }
-    let path = names.value_path(node.scope, path, span).ok()?;
-    let a::Item::Function(index) = source.declarations[path.declaration?].item else { return None; };
-    if source.functions[index].type_parameter { Some(index) } else { None }
-}
-
-fn record_error(span: a::Span) -> a::Diagnostic {
-    err(span, "E_STAGE", "expected a local record with unsigned scalar fields")
+/// Resolution copies every use that names its type. Only a use without one
+/// reaches inference, where a guess would hide which record is inspected.
+pub(super) fn open_type(function: &a::Function) -> String {
+    let leading = function.comptime.iter().any(|(_, argument)| *argument);
+    let form = if leading { format!("{}(Record, ..)", function.name) } else { format!("{}::<Record>(..)", function.name) };
+    format!("name the compile-time type at this use, as in {form}")
 }
 
 fn operand_error(span: a::Span) -> a::Diagnostic {
     err(span, "E_TYPE", "dimension call requires usize literals or const parameters")
 }
 
-pub(super) fn field_widths(source: &a::Program, names: &crate::resolve::Resolver<'_>,
-    name: &str, scope: a::ModuleId, span: a::Span) -> Result<Vec<usize>> {
-    if name == "type" { return Err(record_error(span)); }
-    let path = crate::resolve::semantic_type_path(names, scope, name, span)?;
-    let Some(declaration) = path.declaration else { return Err(record_error(span)); };
-    let a::Item::Struct(index) = source.declarations[declaration].item else { return Err(record_error(span)); };
-    let record = &source.structs[index];
-    if record.span.file != span.file || record.module != source.scopes[crate::resolve::module_scope(source, scope)].path
-        || !record.generics.is_empty() || record.unit || record.tuple { return Err(record_error(span)); }
-    let mut widths = Vec::new();
-    for field in &record.fields {
-        let a::Type::Path(field_type) = &source.types[field.ty].kind else { return Err(record_error(span)); };
-        if field_type.declaration.is_some() || !field_type.args.is_empty() || field_type.qualification.is_some() {
-            return Err(record_error(span));
-        }
-        let Some(width) = crate::dimension_syntax::field_width(&field_type.name) else { return Err(record_error(span)); };
-        widths.push(width);
-    }
-    Ok(widths)
-}
-
 pub(super) fn repeat_call(source: &a::Program, count: a::ExprId) -> Result<Call> {
     let node = &source.exprs[count];
+    if let a::Expr::Binary { .. } = &node.kind {
+        return crate::generics::dimensions::expression(source, count)
+            .and_then(|text| crate::dimension_syntax::call(&text))
+            .ok_or_else(|| err(node.span, "E_UNSUPPORTED",
+                "a length expression takes usize arithmetic over literals, constants and const parameters"));
+    }
     let a::Expr::Call { callee, args } = &node.kind else { return Err(operand_error(node.span)); };
     let a::Expr::Path(path) = &source.exprs[*callee].kind else { return Err(operand_error(node.span)); };
     if path.qualification.is_some() || !path.bindings.is_empty() { return Err(operand_error(node.span)); }
@@ -234,7 +255,7 @@ pub(super) fn repeat_call(source: &a::Program, count: a::ExprId) -> Result<Call>
             _ => return Err(operand_error(node.span)),
         }
     }
-    Ok(Call { name: path.name.clone(), generics: path.args.len(), arguments })
+    Ok(Call { name: path.name.clone(), generics: path.args.len(), arguments, field: String::new() })
 }
 
 impl Compiler<'_> {
@@ -245,20 +266,18 @@ impl Compiler<'_> {
 
     pub(super) fn staged_call(&mut self, call: &Call, sub: &BTreeMap<String, usize>,
         scope: a::ModuleId, span: a::Span, select: bool) -> Result<usize> {
-        let index = callee(self.source, &self.names, call, scope, span, select)?;
+        let (target, field) = dimension(self.source, &self.names, call, scope, span, select)?;
         let mut values = Vec::new();
-        if self.source.functions[index].type_parameter {
-            let widths = field_widths(self.source, &self.names, &call.arguments[0], scope, span)?;
-            values.push(self.constant(widths.len()));
-            for width in widths { values.push(self.constant(width)); }
-        } else {
-            for arg in &call.arguments { values.push(self.constant_length(arg, sub, scope, span)?); }
-        }
-        self.evaluate_dimension(index, &values, span)
+        for arg in &call.arguments { values.push(self.constant_length(arg, sub, scope, span)?); }
+        if let Some(i) = field { values.push(self.constant(i)); }
+        self.evaluate_dimension(&target, &values, span)
     }
 
-    pub(super) fn evaluate_dimension(&mut self, index: usize, values: &[usize], span: a::Span) -> Result<usize> {
-        let key = (index, values.to_vec());
+    pub(super) fn evaluate_dimension(&mut self, target: &Dimension, values: &[usize], span: a::Span) -> Result<usize> {
+        if let Dimension::Expression(code) = target {
+            if crate::dimension_syntax::product(code) { return self.constant_product(values, span); }
+        }
+        let key = (target.clone(), values.to_vec());
         if let Some(id) = self.dimensions.get(&key) { return Ok(*id); }
         let mut args = Vec::new();
         let mut symbolic = false;
@@ -269,7 +288,27 @@ impl Compiler<'_> {
                 None => return Err(err(span, "E_TYPE", "dimension call needs const usize arguments")),
             }
         }
-        let select = !self.source.functions[index].type_results.is_empty();
+        let Dimension::Function(index) = target else {
+            let result = if symbolic {
+                if self.contracts.is_none() { return Err(err(span, "E_GENERIC", "unresolved length expression")); }
+                self.rigid_constant("length")
+            } else {
+                let count = length(target, &args, span)?;
+                self.constant(count)
+            };
+            self.dimensions.insert(key, result);
+            return Ok(result);
+        };
+        let index = *index;
+        let select = if let Some(owner) = self.source.record_results.get(&index) {
+            let Some(Value::Known(i)) = values.last().and_then(|v| const_generics::value(&self.types, *v)) else {
+                return Err(err(span, "E_STAGE", "a record projection requires a field"));
+            };
+            let Some(field) = self.source.structs[*owner].fields.get(i) else {
+                return Err(err(span, "E_STAGE", "unknown record projection"));
+            };
+            crate::resolve::records::classifier(self.source, field.ty).is_some()
+        } else { !self.source.functions[index].type_results.is_empty() };
         let result = if symbolic {
             if self.contracts.is_none() { return Err(err(span, "E_GENERIC", "unresolved dimension call")); }
             if select { self.rigid_type("selector") } else { self.rigid_constant("call") }
@@ -291,6 +330,14 @@ impl Compiler<'_> {
     /// Compile the demanded closure in a fresh arena. No incomplete body,
     /// rigid stand-in or authority from the enclosing program is executable.
     fn interpret_dimension(&self, index: usize, args: &[usize], span: a::Span) -> Result<usize> {
+        match self.interpret(index, args, span, Purpose::Dimension)? {
+            crate::interpreter::Scalar::Int { value, .. } => Ok(value as usize),
+            _ => Err(err(span, "E_TYPE", "constant evaluation must return usize")),
+        }
+    }
+
+    fn interpret(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose) -> Result<crate::interpreter::Scalar> {
+        let constant = purpose == Purpose::Constant;
         if self.evaluating.contains(&index) {
             return Err(err(span, "E_CONST_EVAL", "cycle in constant dimension dependencies"));
         }
@@ -307,7 +354,11 @@ impl Compiler<'_> {
         }
         let entry = c.instantiate(index, sub)?;
         let f = &c.functions[entry];
-        if f.result != ir::U64 || (!declaration.type_parameter && f.locals[..f.params].iter().any(|local| local.ty != ir::U64)) {
+        let scalar = matches!(c.types[f.result].kind, ir::TypeKind::Int { .. } | ir::TypeKind::Bool | ir::TypeKind::Char);
+        if constant && !scalar {
+            return Err(err(span, "E_UNSUPPORTED", "a constant initialized by a call must be an integer, bool or char"));
+        }
+        if !constant && f.result != ir::U64 || f.locals[..f.params].iter().any(|local| local.ty != ir::U64) {
             return Err(err(span, "E_TYPE", "dimension function must take and return usize"));
         }
         let mut next = 0usize;
@@ -328,11 +379,163 @@ impl Compiler<'_> {
         let mut words = Vec::new();
         for value in &args[declaration.generics.len()..] { words.push(*value as u64); }
         let result = crate::interpreter::run_constant(checked.program(), entry, &words)
-            .map_err(|problem| err(span, "E_CONST_EVAL", &format!("{} at line {} in {}",
-                problem.message, problem.line, checked.program().functions[problem.function].name)))?;
-        let crate::interpreter::Scalar::Int { value, .. } = result.value else {
-            return Err(err(span, "E_TYPE", "constant evaluation must return usize"));
-        };
-        Ok(value as usize)
+            .map_err(|problem| {
+                if purpose == Purpose::Length {
+                    return err(span, "E_CONST_EVAL", &format!("{} in this length expression", problem.message));
+                }
+                let name = &checked.program().functions[problem.function].name;
+                let name = if constant && problem.function == entry { "its initializer" } else { name.as_str() };
+                err(span, "E_CONST_EVAL", &format!("{} at line {} in {name}", problem.message, problem.line))
+            })?;
+        Ok(result.value)
+    }
+}
+
+/// Run a length expression as the only function of its own program. It holds
+/// just the operations and usize inputs, so nothing else can reach it.
+fn length(target: &Dimension, values: &[usize], span: a::Span) -> Result<usize> {
+    let Dimension::Expression(code) = target else { return Err(err(span, "E_TYPE", "expected a length expression")); };
+    let mut names = Vec::new();
+    let mut parameters = String::new();
+    for index in 0usize..values.len() {
+        let name = format!("v{index}");
+        parameters.push_str(&format!("{name}: usize, "));
+        names.push(name);
+    }
+    let body = crate::dimension_syntax::infix(code, &names)
+        .ok_or_else(|| err(span, "E_TYPE", "invalid length expression"))?;
+    let text = format!("const fn length({parameters}) -> usize {{ {body} }}");
+    let parsed = crate::syntax::parse(&text)?;
+    let program = crate::resolve::resolve(&parsed)?;
+    match Compiler::new_with_capture(&program, false)?.interpret(0usize, values, span, Purpose::Length)? {
+        crate::interpreter::Scalar::Int { value, .. } => Ok(value as usize),
+        _ => Err(err(span, "E_TYPE", "a length expression must be usize")),
+    }
+}
+
+/// Run one constant's initializer, appended as a const function without
+/// parameters, and return the literal that stands for it.
+pub(crate) fn evaluate_constant(source: &a::Program, index: usize, span: a::Span) -> Result<a::Expr> {
+    let compiler = Compiler::new_with_capture(source, false)?;
+    match compiler.interpret(index, &[0usize; 0], span, Purpose::Constant)? {
+        crate::interpreter::Scalar::Bool(value) => Ok(a::Expr::Bool(value)),
+        crate::interpreter::Scalar::Char(value) => Ok(a::Expr::Char(value)),
+        crate::interpreter::Scalar::Int { value, signed: true, .. } => Ok(a::Expr::Int(format!("{}", value as i64))),
+        crate::interpreter::Scalar::Int { value, .. } => Ok(a::Expr::Int(format!("{value}"))),
+        crate::interpreter::Scalar::WideInt { low, high, signed } =>
+            Ok(a::Expr::Int(crate::interpreter::wide_integer_text(low, high, signed))),
+        _ => Err(err(span, "E_UNSUPPORTED", "a constant initialized by a call must be an integer, bool or char")),
+    }
+}
+
+fn field_index(source: &a::Program, owner: usize, name: &str, select: bool,
+    scope: a::ModuleId, span: a::Span) -> Result<usize> {
+    let s = &source.structs[owner];
+    for (i, field) in s.fields.iter().enumerate() {
+        if field.name != name { continue; }
+        if !crate::resolve::visible(source, crate::resolve::module(source, &s.module), field.public, scope) {
+            return Err(err(span, "E_STAGE", "private compile-time record field"));
+        }
+        if crate::resolve::records::classifier(source, field.ty).is_some() != select {
+            return Err(err(span, "E_STAGE", "the projected field must match its type or value position"));
+        }
+        return Ok(i);
+    }
+    Err(err(span, "E_STAGE", &format!("expected a field of the compile-time record {}", s.name)))
+}
+
+pub(super) struct Projection {
+    pub name: String,
+    pub inner: usize,
+    pub index: usize,
+    pub value: Call,
+    pub target: Option<Call>,
+    pub consumer: Option<usize>,
+}
+
+fn function_call(source: &a::Program, names: &crate::resolve::Resolver<'_>, id: usize) -> Option<usize> {
+    let node = &source.exprs[id];
+    let a::Expr::Call { callee, .. } = &node.kind else { return None; };
+    let a::Expr::Path(path) = &source.exprs[*callee].kind else { return None; };
+    if path.qualification.is_some() || !path.args.is_empty() || !path.bindings.is_empty() { return None; }
+    let path = names.value_path(node.scope, path, node.span).ok()?;
+    let a::Item::Function(index) = source.declarations[path.declaration?].item else { return None; };
+    Some(index)
+}
+
+/// Share exactly the same applications between inference and lowering. The
+/// producer's signature alone owns its implicit field-index argument.
+pub(super) fn projection(source: &a::Program, names: &crate::resolve::Resolver<'_>, id: usize) -> Result<Option<Projection>> {
+    if source.record_orders.is_empty() { return Ok(None); }
+    let node = &source.exprs[id];
+    match &node.kind {
+        a::Expr::Field { value, name } => {
+            let Some(index) = function_call(source, names, *value) else { return Ok(None); };
+            if !source.record_results.contains_key(&index) { return Ok(None); }
+            let mut call = repeat_call(source, *value)?;
+            call.field = name.clone();
+            Ok(Some(Projection { name: call.name.clone(), inner: *value, index, value: call, target: None, consumer: None }))
+        }
+        a::Expr::Call { callee, args } => {
+            let Some(consumer) = function_call(source, names, id) else { return Ok(None); };
+            let Some(attr) = source.functions[consumer].attrs.iter().find(|a| a.name == "$project") else { return Ok(None); };
+            if args.len() != 1usize { return Err(err(node.span, "E_STAGE", "expected one compile-time record")); }
+            let inner = args[0];
+            let Some(index) = function_call(source, names, inner) else {
+                return Err(err(node.span, "E_STAGE", "expected a call producing a compile-time record"));
+            };
+            if !source.record_results.contains_key(&index) {
+                return Err(err(node.span, "E_STAGE", "expected a compile-time record producer"));
+            }
+            let a::Expr::Path(path) = &source.exprs[*callee].kind else { return Ok(None); };
+            let mut value = repeat_call(source, inner)?;
+            let mut target = value.clone();
+            value.field = attr.args[0].clone();
+            target.field = attr.args[1].clone();
+            Ok(Some(Projection { name: path.name.clone(), inner, index, value, target: Some(target), consumer: Some(consumer) }))
+        }
+        _ => Ok(None),
+    }
+}
+
+impl Compiler<'_> {
+    /// A higher-order choice can be consumed here without ever asking for a
+    /// layout. Its ordinal identifies a resolved source type, including aliases.
+    pub(super) fn projection_owner(&self, consumer: usize) -> Result<usize> {
+        let ty = self.source.functions[consumer].params[0].ty;
+        let node = &self.source.types[ty];
+        let mut selected = ty;
+        if let a::Type::Path(path) = &node.kind {
+            if let Some(call) = crate::dimension_syntax::call(&path.name) {
+                let (index, field) = callee(self.source, &self.names, &call, node.scope, node.span, true)?;
+                let Some(i) = field else { return Err(err(node.span, "E_STAGE", "expected a record type projection")); };
+                let mut args = Vec::new();
+                for argument in &call.arguments {
+                    let Some(n) = const_generics::literal(argument) else { return Err(operand_error(node.span)); };
+                    args.push(n);
+                }
+                args.push(i);
+                let n = self.interpret_dimension(index, &args, node.span)?;
+                let Some(result) = self.source.functions[index].type_results.get(n) else {
+                    return Err(err(node.span, "E_STAGE", "invalid record type selection"));
+                };
+                selected = *result;
+            }
+        }
+        crate::resolve::records::record(self.source, selected)
+            .ok_or_else(|| err(node.span, "E_STAGE", "expected a compile-time record type"))
+    }
+
+    pub(super) fn check_projections(&self) -> Result<()> {
+        for (index, f) in self.source.functions.iter().enumerate() {
+            for attr in &f.attrs {
+                if attr.name != "$project" { continue; }
+                let owner = self.projection_owner(index)?;
+                let scope = self.names.scope(&f.module);
+                field_index(self.source, owner, &attr.args[0], false, scope, attr.span)?;
+                field_index(self.source, owner, &attr.args[1], true, scope, attr.span)?;
+            }
+        }
+        Ok(())
     }
 }

@@ -1,0 +1,3 @@
+// expect: value 3
+fn n<comptime T: type>(v: &T) -> usize { const K: usize = 0; let mut n = K; comptime for f in T.fields() { const Z: usize = 0; n += v.(f) as usize + Z; } n }
+pub fn probe() -> usize { struct L { a: u8, b: u8 } n::<L>(&L { a: 1, b: 2 }) }

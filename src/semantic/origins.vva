@@ -314,6 +314,7 @@ pub(super) fn collect(program: &a::Program, resolver: &crate::resolve::Resolver<
         }
     }
     for (index, function) in program.functions.iter().enumerate() {
+        if program.reflected.contains_key(&index) { continue; }
         let authored = match program.function_owner(a::FunctionId { index }) {
             a::FunctionOwner::Free => written.functions.contains(&index),
             a::FunctionOwner::Trait(owner) => !written.functions.contains(&index) && written.traits.contains(&owner.index),

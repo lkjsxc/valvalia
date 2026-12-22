@@ -184,6 +184,69 @@ for engine in native interpreter; do
     [[ $("$compiler" run main.vva --source-dir "$fixture/source" --no-library --no-store --engine "$engine") == 6 ]]
 done
 
+# A template has one identity and one item however many copies it has. Its
+# callers are the copies' callers, and an edited record needs no template edit.
+cat > "$fixture/source/main.vva" <<'SOURCE'
+struct Pair { low: u8, high: u8 }
+struct Line { first: Pair, count: u16 }
+trait Total { fn total(&self) -> usize; }
+impl Total for u8 { fn total(&self) -> usize { *self as usize } }
+impl Total for u16 { fn total(&self) -> usize { *self as usize + 1 } }
+impl Total for Pair { fn total(&self) -> usize { sum::<Pair>(self) } }
+fn sum<comptime T: type>(value: &T) -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() { let part = value.(f).total(); n += part; }
+    n
+}
+fn unused<comptime T: type>() -> usize { helper() }
+fn helper() -> usize { 1 }
+fn main() -> i64 { sum::<Line>(&Line { first: Pair { low: 1, high: 2 }, count: 3 }) as i64 }
+SOURCE
+publish template
+query type sum > "$fixture/template-type"
+grep -Fq 'fn<comptime T: type>(&T) -> usize' "$fixture/template-type"
+query instances sum > "$fixture/template-instances"
+grep -Fq '"ir:sum<Line>"' "$fixture/template-instances"
+grep -Fq '"ir:sum<Pair>"' "$fixture/template-instances"
+query references '<Pair as Total>::total' > "$fixture/references"
+grep -Fq '"value@sum"' "$fixture/references"
+execute 7
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"sum","name":"add"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/template-rename.log"
+grep -Fq 'fn add<comptime T: type>' "$fixture/source/main.vva"
+grep -Fq 'add::<Line>' "$fixture/source/main.vva"
+grep -Fq 'add::<Pair>' "$fixture/source/main.vva"
+execute 7
+publish template-renamed
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"helper","name":"assist"}]}' > "$fixture/request"
+if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/template-open.log" 2>&1; then
+    echo 'rename skipped a use inside an uninstantiated template' >&2; exit 1
+fi
+printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"add","source":"{ let mut n = 1usize; comptime for f in T.fields() { n += value.(f).total(); } n }"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/template-edit.log"
+execute 9
+sed -i 's/low: u8/low: u16/' "$fixture/source/main.vva"
+execute 10
+
+# Both projections depend on a single constructor. Check that changing just
+# its body invalidates the warm type and value, with no hidden parameter in
+# the source signatures.
+sed 's/pub fn probe()/fn main()/' tests/conformance/universes/format.vva > "$fixture/source/main.vva"
+publish record
+query type format > "$fixture/record-type"
+grep -Fq 'const fn(usize) -> Format' "$fixture/record-type"
+query type empty > "$fixture/projection-type"
+grep -Fq 'comptime fn(comptime f: Format) -> f.element' "$fixture/projection-type"
+execute 511
+publish record-warm
+grep -Eq '"build_reused":1' "$fixture/record-warm.log"
+sed -i 's/element: u8, sentinel: 255/element: u16, sentinel: 256/' "$fixture/source/main.vva"
+publish record-edit
+execute 512
+for engine in native interpreter; do
+    [[ $("$compiler" run main.vva --source-dir "$fixture/source" --no-library --no-store --engine "$engine") == 512 ]]
+done
+
 # The same wide operation must use the selected overflow mode when the
 # interpreter computes a dimension and when the ordinary program runs.
 cat > "$fixture/source/main.vva" <<'SOURCE'

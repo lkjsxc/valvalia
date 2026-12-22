@@ -113,10 +113,19 @@ and its [forged parameter](../tests/conformance/comptime/count_forged.vvair).
 [Compile-time types](language.md#compile-time-types) also disappear before
 execution. The isolated selector returns an ordinal into a finite list of
 source type paths. The producer resolves the selected path and checks the
-concrete program independently. A record reducer receives an ordinary
-fixed-length array of unsigned machine words, one packed width per field.
-Concrete field loops become normal member projections, casts and control
-flow. The IR has no universe, reflection instruction, type-valued local or
+concrete program independently. A function over a `comptime T: type` becomes
+one ordinary function for each written type, and a field loop becomes normal
+member projections, calls and control flow. The
+[forged field type](../tests/conformance/reflection/field_type_forged.vvair) and
+[forged field place](../tests/conformance/reflection/field_place_forged.vvair)
+change one such copy and fail checking. For a [compile-time record](language.md#compile-time-records), the
+producer evaluates the selected constructor in a disposable checked
+function. Each type field contributes a source ordinal and each value
+field a machine word. The compiler supplies the field index and includes
+it in the evaluation key. A higher-order choice remains a source type
+until the next projection. The [forged assignment](../tests/conformance/universes/format_forged.vvair)
+changes only the destination type of a projected byte and fails checking.
+The IR has no universe, reflection instruction, type-valued local or
 special privilege for generated code. An IR consumer checks the actual
 array lengths, member types and calls without consulting the source.
 Changing the [selected field type](../tests/conformance/comptime/selector_field_forged.vvair)

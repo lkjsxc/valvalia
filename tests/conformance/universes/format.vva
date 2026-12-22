@@ -1,0 +1,14 @@
+// expect: value 511
+comptime struct Format { element: type, sentinel: usize }
+const fn format(n: usize) -> Format {
+    if n <= 255 { Format { element: u8, sentinel: 255 } }
+    else { Format { element: usize, sentinel: n } }
+}
+comptime fn empty(comptime f: Format) -> f.element {
+    f.sentinel as f.element
+}
+pub fn probe() -> usize {
+    let a: format(255).element = empty(format(255));
+    let b: format(256).element = empty(format(256));
+    (a as usize) + b
+}

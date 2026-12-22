@@ -1,0 +1,6 @@
+// expect: reject E_STAGE
+mod wire {
+    pub comptime struct Tag { pub data: type, bytes: usize }
+    pub const fn make() -> Tag { Tag { data: u8, bytes: 1 } }
+}
+pub fn probe() -> usize { wire::make().bytes }

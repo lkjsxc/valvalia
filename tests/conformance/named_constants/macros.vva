@@ -1,0 +1,8 @@
+// expect: value 24
+const SIZE: usize = 2 << 2;
+macro_rules! row { ($count:expr) => { [1usize; $count] }; }
+macro_rules! fixed { () => { [1usize; SIZE] }; }
+macro_rules! named { ($name:ident, $value:expr) => { const $name: usize = $value; }; }
+const fn half(n: usize) -> usize { n / 2 }
+named!(HALF, half(SIZE) * 2);
+pub fn probe() -> usize { row!(SIZE).len() + fixed!().len() + [0u8; HALF].len() }

@@ -1,0 +1,7 @@
+// expect: value 23
+struct In { x: u8, y: u16 }
+struct Out { a: In, b: In }
+fn cross<comptime A: type, comptime B: type>() -> usize { let mut n = 0usize; comptime for f in A.fields() { comptime for g in B.fields() { n += f.name.len() * g.name.len() + g.width; } } n }
+fn deep<comptime T: type>(v: &T) -> usize { let mut n = 0usize; comptime for f in T.fields() { n += sum::<f.ty>(&v.(f)); } n }
+fn sum<comptime T: type>(v: &T) -> usize { let mut n = 0usize; comptime for f in T.fields() { n += v.(f) as usize; } n }
+pub fn probe() -> usize { let v = Out { a: In { x: 1, y: 2 }, b: In { x: 3, y: 7 } }; cross::<Out, In>() + deep::<Out>(&v) }

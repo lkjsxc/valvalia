@@ -27,7 +27,9 @@ pub(crate) fn factors(text: &str) -> Option<Vec<String>> {
 
 /// A source call has a path, explicit const arguments, then value arguments.
 /// Argument atoms retain their names until the enclosing signature is applied.
+#[derive(Clone)]
 pub(crate) struct Call {
+    pub field: String,
     pub name: String,
     pub generics: usize,
     pub arguments: Vec<String>,
@@ -36,13 +38,100 @@ pub(crate) struct Call {
 fn atoms(text: &str, arguments: &mut Vec<String>) -> Option<()> {
     if text.is_empty() { return Some(()); }
     for atom in text.split(',') {
-        if atom.is_empty() || !atom.as_bytes().iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') { return None; }
+        if atom.is_empty() || !atom.as_bytes().iter().all(|c| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b':')) { return None; }
         arguments.push(atom.to_string());
     }
     Some(())
 }
 
+/// A length expression is a dimension call whose name spells its operations.
+/// `N + 1` is `$length:va(N,1)`: two values, then an addition. Every name and
+/// literal is an argument, so equal structure over equal arguments is one length.
+const EXPRESSION: &str = "$length:";
+
+pub(crate) fn operation(text: &str) -> Option<(char, usize)> {
+    match text {
+        "|" => Some(('o', 1usize)),
+        "^" => Some(('x', 2usize)),
+        "&" => Some(('n', 3usize)),
+        "<<" => Some(('l', 4usize)),
+        ">>" => Some(('r', 4usize)),
+        "+" => Some(('a', 5usize)),
+        "-" => Some(('s', 5usize)),
+        "*" => Some(('m', 6usize)),
+        "/" => Some(('d', 6usize)),
+        "%" => Some(('q', 6usize)),
+        _ => None,
+    }
+}
+
+fn spelling(code: u8) -> Option<&'static str> {
+    match code {
+        b'o' => Some("|"),
+        b'x' => Some("^"),
+        b'n' => Some("&"),
+        b'l' => Some("<<"),
+        b'r' => Some(">>"),
+        b'a' => Some("+"),
+        b's' => Some("-"),
+        b'm' => Some("*"),
+        b'd' => Some("/"),
+        b'q' => Some("%"),
+        _ => None,
+    }
+}
+
+pub(crate) fn expression_text(code: &str, arguments: &[String]) -> String {
+    let mut text = format!("{EXPRESSION}{code}(");
+    for (index, argument) in arguments.iter().enumerate() {
+        if index != 0usize { text.push(','); }
+        text.push_str(argument);
+    }
+    text.push(')');
+    text
+}
+
+/// The operations of a length expression, or nothing for a source function.
+pub(crate) fn expression(name: &str) -> Option<&str> {
+    if name.starts_with(EXPRESSION) { Some(&name[EXPRESSION.len()..]) } else { None }
+}
+
+pub(crate) fn product(code: &str) -> bool { code.as_bytes().iter().all(|item| matches!(*item, b'v' | b'm')) }
+
+/// Write the operations over the given arguments as ordinary source.
+pub(crate) fn infix(code: &str, arguments: &[String]) -> Option<String> {
+    let mut values: Vec<String> = Vec::new();
+    let mut next = 0usize;
+    for item in code.as_bytes() {
+        if *item == b'v' { values.push(arguments.get(next)?.clone()); next += 1usize; continue; }
+        let operator = spelling(*item)?;
+        let right = values.pop()?;
+        let left = values.pop()?;
+        values.push(format!("({left} {operator} {right})"));
+    }
+    if values.len() != 1usize || next != arguments.len() { return None; }
+    let value = values.pop()?;
+    Some(if value.starts_with('(') { value[1usize..value.len() - 1usize].to_string() } else { value })
+}
+
+/// The written form of an array length or const argument, for people.
+pub(crate) fn display(text: &str) -> String {
+    if text.starts_with(EXPRESSION) {
+        if let Some(call) = call(text) {
+            if let Some(code) = expression(&call.name) {
+                if let Some(written) = infix(code, &call.arguments) { return written; }
+            }
+        }
+    }
+    text.to_string()
+}
+
 pub(crate) fn call(text: &str) -> Option<Call> {
+    let (text, field) = if let Some(end) = text.find(").") {
+        let field = &text[end + 2usize..];
+        if field.is_empty() || !field.as_bytes().iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') { return None; }
+        (&text[..end + 1usize], field.to_string())
+    } else { (text, String::new()) };
     if !text.ends_with(')') { return None; }
     let at = text.find('(')?;
     let mut name = &text[..at];
@@ -55,7 +144,7 @@ pub(crate) fn call(text: &str) -> Option<Call> {
     if name.is_empty() || !name.as_bytes().iter().all(|c| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b':' | b'$')) { return None; }
     let generics = arguments.len();
     atoms(&text[at + 1usize..text.len() - 1usize], &mut arguments)?;
-    Some(Call { name: name.to_string(), generics, arguments })
+    Some(Call { name: name.to_string(), generics, arguments, field })
 }
 
 /// Packed field widths, independent of native struct padding.

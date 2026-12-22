@@ -1,0 +1,352 @@
+//! Named constants as compile-time operands. An array length, a repeat count,
+//! a const argument and an operand of a compile-time call all read a constant
+//! through one evaluator, and so does a constant initialized by a const call.
+//! Each value becomes a literal here. Later stages see no new source form.
+use super::*;
+
+enum Place {
+    /// An array length, a const argument or a compile-time type choice.
+    Text(TypeId),
+    Count(ExprId),
+    Operand(ExprId, usize),
+    /// A repeat count written as arithmetic.
+    Arithmetic(ExprId),
+}
+
+struct Use {
+    place: Place,
+    text: String,
+    atoms: Vec<(String, usize)>,
+    declaration: DeclarationId,
+}
+
+fn atom(written: &String, values: &BTreeMap<String, usize>) -> String {
+    match values.get(written) { Some(value) => format!("{value}"), None => written.clone() }
+}
+
+fn joined(parts: &[String], values: &BTreeMap<String, usize>) -> String {
+    let mut out = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        if index != 0usize { out.push(','); }
+        out.push_str(&atom(part, values));
+    }
+    out
+}
+
+/// Replace only the named operands. Function and field names keep their text.
+fn rewrite(text: &str, values: &BTreeMap<String, usize>) -> String {
+    if let Some(call) = crate::dimension_syntax::call(text) {
+        let mut out = call.name.clone();
+        if call.generics != 0usize {
+            out.push_str(&format!("::<{}>", joined(&call.arguments[..call.generics], values)));
+        }
+        out.push_str(&format!("({})", joined(&call.arguments[call.generics..], values)));
+        if !call.field.is_empty() { out.push('.'); out.push_str(&call.field); }
+        return out;
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let start = at;
+        while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || matches!(bytes[at], b'_' | b':' | b'$')) { at += 1usize; }
+        if start == at { at += 1usize; out.push_str(&text[start..at]); }
+        else { out.push_str(&atom(&text[start..at].to_string(), values)); }
+    }
+    out
+}
+
+impl Resolver<'_> {
+    /// The module constant or static named by one operand, if it is one.
+    /// Other names stay with const parameter lookup and its diagnostics.
+    fn constant_operand(&self, resolved: &Program, scope: ModuleId, written: &str, span: Span)
+        -> Result<Option<(DeclarationId, usize)>> {
+        let name = crate::ast::macros::source_name(written);
+        if name.as_bytes().first().is_some_and(|byte| byte.is_ascii_digit())
+            || (self.generic_value(span, name) && !self.block_value_imported(scope, name, span)) { return Ok(None); }
+        if let Some(separator) = name.rfind("::") {
+            let owner = &name[..separator];
+            if self.module_anchor(scope, owner, span)?.is_none() {
+                let module = self.path(scope, owner, Namespace::Type, span, false)?
+                    .and_then(|path| path.binding)
+                    .is_some_and(|binding| self.binding_module(&binding).is_some());
+                if !module { return Ok(None); }
+            }
+        }
+        let Some(path) = self.path(scope, name, Namespace::Value, span, false)? else { return Ok(None); };
+        let Some(binding) = path.binding else { return Ok(None); };
+        let Item::Constant(index) = self.declarations[binding.declaration].item else { return Ok(None); };
+        let constant = &resolved.constants[index];
+        if constant.owner.is_some() { return Ok(None); }
+        if !matches!(&resolved.types[constant.ty].kind, Type::Path(ty)
+            if ty.name == "usize" && ty.declaration.is_none() && ty.qualification.is_none()
+                && ty.args.is_empty() && ty.bindings.is_empty()) {
+            return Err(Diagnostic::new(span, "E_TYPE", "array length constant requires the builtin usize type"));
+        }
+        Ok(Some((binding.declaration, index)))
+    }
+
+    fn constant_use(&self, resolved: &Program, scope: ModuleId, span: Span, place: Place, text: &str, uses: &mut Vec<Use>)
+        -> Result<()> {
+        let parts = match crate::dimension_syntax::call(text) {
+            Some(call) => call.arguments,
+            None => match crate::dimension_syntax::factors(text) { Some(parts) => parts, None => return Ok(()) },
+        };
+        let mut atoms = Vec::new();
+        let mut first = None;
+        for part in parts {
+            if let Some((declaration, index)) = self.constant_operand(resolved, scope, &part, span)? {
+                if first.is_none() { first = Some(declaration); }
+                atoms.push((part, index));
+            }
+        }
+        if let Some(declaration) = first { uses.push(Use { place, text: text.to_string(), atoms, declaration }); }
+        Ok(())
+    }
+
+    fn call_operands(&self, program: &Program, call: ExprId, uses: &mut Vec<Use>) -> Result<()> {
+        let Expr::Call { args, .. } = &program.exprs[call].kind else { return Ok(()); };
+        for (index, argument) in args.iter().enumerate() {
+            let node = &program.exprs[*argument];
+            if let Expr::Path(path) = &node.kind {
+                if path.qualification.is_none() && path.args.is_empty() {
+                    self.constant_use(program, node.scope, node.span, Place::Operand(call, index), &path.name, uses)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// An argument such as `SIZE` in `Row::<SIZE>` parses as a type. It is a
+    /// constant when no type has that name, or when a block import or item
+    /// hides the const parameter that does.
+    pub(super) fn constant_argument(&self, program: &Program, id: TypeId, arguments: &mut Option<BTreeSet<TypeId>>) -> Result<Option<String>> {
+        let node = &program.types[id];
+        let Type::Path(path) = &node.kind else { return Ok(None); };
+        if path.qualification.is_some() || path.declaration.is_some() || !path.args.is_empty() || !path.bindings.is_empty()
+            || path.name.is_empty() || path.name.starts_with('\'') || path.name.starts_with('$') { return Ok(None); }
+        let parameter = self.generic_value(node.span, &path.name);
+        if parameter { if !self.block_value_imported(node.scope, &path.name, node.span) { return Ok(None); } }
+        else if self.path(node.scope, &path.name, Namespace::Type, node.span, true)?.is_some() { return Ok(None); }
+        if arguments.is_none() { *arguments = Some(argument_types(program)); }
+        if !arguments.as_ref().unwrap().contains(&id) { return Ok(None); }
+        Ok(self.constant_operand(program, node.scope, &path.name, node.span)?.map(|_| path.name.clone()))
+    }
+}
+
+fn argument_types(program: &Program) -> BTreeSet<TypeId> {
+    let mut result = BTreeSet::new();
+    for node in &program.types {
+        if let Type::Path(path) = &node.kind { for id in &path.args { result.insert(*id); } }
+    }
+    for node in &program.exprs {
+        match &node.kind {
+            Expr::Path(path) | Expr::Struct { path, .. } => for id in &path.args { result.insert(*id); },
+            Expr::Method { types, .. } => for id in types { result.insert(*id); },
+            _ => {}
+        }
+    }
+    for node in &program.patterns {
+        if let Pattern::Path(path) | Pattern::Variant { path, .. } | Pattern::Struct { path, .. } = &node.kind {
+            for id in &path.args { result.insert(*id); }
+        }
+    }
+    result
+}
+
+fn uses(program: &Program, names: &Resolver<'_>) -> Result<Vec<Use>> {
+    let mut uses = Vec::new();
+    for (id, node) in program.types.iter().enumerate() {
+        match &node.kind {
+            Type::Array { len, .. } => {
+                let span = program.array_length_spans.get(&id).copied().unwrap_or(node.span);
+                names.constant_use(program, node.scope, span, Place::Text(id), len, &mut uses)?;
+            }
+            Type::Path(path) => {
+                if let Some(text) = program.constant_arguments.get(&id) {
+                    names.constant_use(program, node.scope, node.span, Place::Text(id), text, &mut uses)?;
+                } else if crate::dimension_syntax::call(&path.name).is_some() {
+                    names.constant_use(program, node.scope, node.span, Place::Text(id), &path.name, &mut uses)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    for (id, node) in program.exprs.iter().enumerate() {
+        match &node.kind {
+            Expr::Repeat { count, .. } => {
+                let written = &program.exprs[*count];
+                match &written.kind {
+                    Expr::Path(path) if path.qualification.is_none() && path.args.is_empty() =>
+                        names.constant_use(program, written.scope, written.span, Place::Count(id), &path.name, &mut uses)?,
+                    Expr::Call { .. } => names.call_operands(program, *count, &mut uses)?,
+                    Expr::Binary { .. } => if let Some(text) = crate::generics::dimensions::expression(program, *count) {
+                        names.constant_use(program, written.scope, written.span, Place::Arithmetic(id), &text, &mut uses)?;
+                    },
+                    _ => {}
+                }
+            }
+            Expr::Call { callee, .. } if !program.record_orders.is_empty() => {
+                let target = &program.exprs[*callee];
+                let Expr::Path(path) = &target.kind else { continue; };
+                let Ok(path) = names.value_path(target.scope, path, target.span) else { continue; };
+                let Some(declaration) = path.declaration else { continue; };
+                if let Item::Function(index) = program.declarations[declaration].item {
+                    if program.record_results.contains_key(&index) { names.call_operands(program, id, &mut uses)?; }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(uses)
+}
+
+fn literal(program: &Program, index: usize, span: Span) -> Result<Option<usize>> {
+    let Expr::Int(text) = &program.exprs[program.constants[index].value].kind else { return Ok(None); };
+    let digits = text.replace('_', "");
+    let digits = if digits.ends_with("usize") { &digits[..digits.len() - 5usize] } else { digits.as_str() };
+    let count = crate::syntax::integer_literals::magnitude(digits).ok_or_else(||
+        Diagnostic::new(span, "E_TYPE", "array length constant initializer is not a representable usize literal"))?;
+    Ok(Some(count as usize))
+}
+
+/// Append a node beside the authored one, which keeps its resolved reference.
+fn beside(program: &mut Program, authored: ExprId, kind: Expr) -> ExprId {
+    let mut node = program.exprs[authored].clone();
+    node.kind = kind;
+    program.exprs.push(node);
+    program.exprs.len() - 1usize
+}
+
+fn arithmetic(program: &mut Program, authored: ExprId, values: &BTreeMap<String, usize>) -> ExprId {
+    match program.exprs[authored].kind.clone() {
+        Expr::Binary { op, left, right } => {
+            let left = arithmetic(program, left, values);
+            let right = arithmetic(program, right, values);
+            beside(program, authored, Expr::Binary { op, left, right })
+        }
+        Expr::Path(path) => match values.get(&crate::ast::macros::source_name(&path.name).to_string()) {
+            Some(value) => beside(program, authored, Expr::Int(format!("{value}"))),
+            None => authored,
+        },
+        _ => authored,
+    }
+}
+
+fn apply(program: &mut Program, site: &Use, values: &BTreeMap<String, usize>) {
+    match site.place {
+        Place::Text(id) => {
+            let text = rewrite(&site.text, values);
+            if program.constant_arguments.contains_key(&id) { program.constant_arguments.insert(id, text.clone()); }
+            match &mut program.types[id].kind {
+                Type::Array { len, .. } => *len = text,
+                Type::Path(path) => path.name = text,
+                _ => {}
+            }
+            program.array_length_constants.insert(id, (site.declaration, site.text.clone()));
+        }
+        Place::Count(id) => {
+            let authored = match &program.exprs[id].kind { Expr::Repeat { count, .. } => *count, _ => return };
+            let value = beside(program, authored, Expr::Int(rewrite(&site.text, values)));
+            if let Expr::Repeat { count, .. } = &mut program.exprs[id].kind { *count = value; }
+        }
+        Place::Arithmetic(id) => {
+            let authored = match &program.exprs[id].kind { Expr::Repeat { count, .. } => *count, _ => return };
+            let value = arithmetic(program, authored, values);
+            if let Expr::Repeat { count, .. } = &mut program.exprs[id].kind { *count = value; }
+        }
+        Place::Operand(id, index) => {
+            let authored = match &program.exprs[id].kind { Expr::Call { args, .. } => args[index], _ => return };
+            let value = beside(program, authored, Expr::Int(rewrite(&site.text, values)));
+            if let Expr::Call { args, .. } = &mut program.exprs[id].kind { args[index] = value; }
+        }
+    }
+}
+
+/// Each initializer runs as the body of a const function without parameters.
+/// The caller removes these functions before any later stage sees the program.
+fn entry(program: &mut Program, index: usize) {
+    let constant = program.constants[index].clone();
+    let node = &program.exprs[constant.value];
+    let scope = module_scope(program, node.scope);
+    let block = Block { scope, parent: node.block, statements: Vec::new(), tail: Some(constant.value), span: node.span };
+    program.blocks.push(block);
+    let body = program.blocks.len() - 1usize;
+    program.functions.push(Function { const_qualified: true, type_results: Vec::new(), comptime: Vec::new(), template: None,
+        name: format!("$constant:{index}:{}", constant.name), module: constant.module, generics: Vec::new(), predicates: Vec::new(), outlives: Vec::new(),
+        params: Vec::new(), result: constant.ty, body: Some(body), attrs: Vec::new(), public: Visibility::Private, span: constant.span });
+    program.function_owners.push(FunctionOwner::Free);
+}
+
+pub(super) fn entry_name(name: &str) -> bool { name.starts_with("$constant:") }
+
+pub(super) fn fold(program: &mut Program) -> Result<()> {
+    let (mut pending, mut called) = {
+        let names = Resolver::new(program)?;
+        let pending = uses(program, &names)?;
+        let mut called = BTreeSet::new();
+        for (index, constant) in program.constants.iter().enumerate() {
+            if constant.owner.is_none() && !constant.image_storage {
+                if let Ok(Some(_)) = crate::generics::constant_call(program, &names, index) { called.insert(index); }
+            }
+        }
+        (pending, called)
+    };
+    if pending.is_empty() && called.is_empty() { return Ok(()); }
+    crate::generics::constant_cycles(program)?;
+    let mut known: BTreeMap<usize, usize> = BTreeMap::new();
+    loop {
+        let mut waiting = Vec::new();
+        let mut demanded = called.clone();
+        for site in pending {
+            let mut complete = true;
+            let mut values = BTreeMap::new();
+            for (name, index) in &site.atoms {
+                if !known.contains_key(index) {
+                    if let Some(value) = literal(program, *index, program.constants[*index].span)? { known.insert(*index, value); }
+                }
+                match known.get(index) {
+                    Some(value) => { values.insert(name.clone(), *value); }
+                    None => { complete = false; demanded.insert(*index); }
+                }
+            }
+            if complete {
+                apply(program, &site, &values);
+            } else { waiting.push(site); }
+        }
+        pending = waiting;
+        if demanded.is_empty() { return Ok(()); }
+        // A constant whose own dimensions wait for another one succeeds in a
+        // later round. A round without progress reports the actual refusal.
+        let functions = program.functions.len();
+        let blocks = program.blocks.len();
+        for index in &demanded { entry(program, *index); }
+        let mut results = Vec::new();
+        let mut problem: Option<Diagnostic> = None;
+        for (offset, index) in demanded.iter().enumerate() {
+            let span = program.exprs[program.constants[*index].value].span;
+            match crate::elaborate::evaluate_constant(program, functions + offset, span) {
+                Ok(value) => results.push((*index, value)),
+                Err(error) => if problem.is_none() || error.code == "E_CONST_EVAL"
+                    && problem.as_ref().is_some_and(|first| first.code != "E_CONST_EVAL") { problem = Some(error); },
+            }
+        }
+        program.functions.truncate(functions);
+        program.function_owners.truncate(functions);
+        program.blocks.truncate(blocks);
+        if results.is_empty() { return Err(problem.expect("an evaluation round without a result has a refusal")); }
+        for (index, value) in results {
+            let authored = program.constants[index].value;
+            let value = match value {
+                Expr::Int(text) if text.starts_with('-') => {
+                    let magnitude = beside(program, authored, Expr::Int(text[1usize..].to_string()));
+                    Expr::Unary { op: "-".to_string(), value: magnitude }
+                }
+                value => value,
+            };
+            let value = beside(program, authored, value);
+            program.constants[index].value = value;
+            called.remove(&index);
+        }
+    }
+}

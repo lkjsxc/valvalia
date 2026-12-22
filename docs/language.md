@@ -379,8 +379,9 @@ Trait const methods, generic trait calls, callable/closure invocation, try,
 intrinsic calls, allocation, mutable borrowing and mutation through references
 remain located limits. Source queries retain const qualification, and checked
 renames/body edits preserve it; changing a callee to non-const is rejected when
-a const caller depends on it. General function calls in module constant
-initializers remain a located compile-time-evaluation limit.
+a const caller depends on it. A module constant can call const functions when
+its type is an integer, `bool` or `char`. An aggregate from such a call and a
+call to an ordinary function refuse with `E_UNSUPPORTED`.
 [Const-function cases](../tests/conformance/pass/const_function_construct.vva),
 [queries and edits](../tools/const-functions-test.sh).
 
@@ -396,7 +397,8 @@ fn count<const N: usize>() -> usize { N }
 fn example() -> usize { row::<20>().len() + count::<{pad::<1>(20)}>() }
 ```
 
-Use decimal literals and in-scope const parameters as operands. A call occupies
+Operands are decimal literals, in-scope const parameters and
+[named constants](#named-constants-and-length-expressions). A call occupies
 the whole dimension. The callee can use ordinary const control flow and call
 other const functions. During definition checking, the same resolved function
 applied to the same symbolic arguments gives the same dimension. No inverse
@@ -416,6 +418,42 @@ Const bodies participate in the frontend layout fingerprint, so even a
 same-width edit to a transitive helper forces fresh elaboration.
 [Examples and refusals](../tests/conformance/comptime/)
 
+### Named constants and length expressions
+
+A `usize` module or block constant works wherever a compile-time number does:
+as an array length, repeat count, const argument, or operand of a product or
+dimension call. Its initializer may use arithmetic, other constants in any
+order and const calls. The same places take arithmetic directly.
+
+```rust
+const WIDTH: usize = 1 << 4;
+const fn twice(n: usize) -> usize { n * 2 }
+const HEIGHT: usize = twice(WIDTH) + 1;
+struct Row<const N: usize> { cells: [u8; N] }
+fn image() -> [u8; WIDTH * HEIGHT] { [0u8; WIDTH * HEIGHT] }
+fn row() -> Row<{HEIGHT + 1}> { Row::<{HEIGHT + 1}> { cells: [0u8; HEIGHT + 1] } }
+fn grow<const N: usize>(cells: [u8; N]) -> [u8; N + 1] { [cells[0]; N + 1] }
+```
+
+A single name needs no braces as a const argument. An expression does. The
+operators are `+ - * / % << >> & | ^` and parentheses, with their usual
+precedence. A length containing both a call and an operator refuses: put the
+whole expression in a const fn.
+
+Every value comes from the interpreter used for [computed
+dimensions](#computed-dimensions), under the same limits. Overflow, division by
+zero and a cycle refuse with `E_CONST_EVAL`; an unrepresentable product keeps
+`E_CONST_OVERFLOW`. A constant of another type refuses with `E_TYPE`. The checked
+IR holds only the resulting number.
+
+While a parameter is unknown, two lengths are equal when their operations and
+operands are equal. `N + 1` and `1 + N` are therefore different, although
+products may be reordered. An implementation cannot be selected by an
+expression. Queries and checked renames follow each constant and parameter
+inside an expression.
+[Constants](../tests/conformance/named_constants/),
+[expressions](../tests/conformance/length_expressions/)
+
 ### Compile-time types
 
 A free `const fn` returning `type` selects a named runtime type. Its tail
@@ -433,20 +471,38 @@ The [boundary program](../tests/conformance/comptime/selector.vva) stores a
 255 sentinel in a byte and a 256 sentinel in a machine word. Its sum is 511.
 A selector cannot be a runtime function or a source of integer tags.
 `type` classifies runtime types only. It cannot classify itself, even through
-an alias. [Records containing types](direction.md#levels-for-compile-time-records)
-are a design proposal.
+an alias. A [compile-time record](#compile-time-records) can carry that
+choice alongside values and higher-order types.
 
-A free `const fn` can instead take one `comptime T: type` parameter and
-compute a `usize` from a concrete named record. A field loop visits named
-fields in declaration order. Each width counts packed bytes. The supported
-field types are builtin `u8`, `u16`, `u32`, `u64` and `usize`, with eight
-bytes for `usize`. The record must be nongeneric and local to the same file
-and module as the call. An import cannot make the fields of a
-[foreign sealed record](../tests/conformance/comptime/foreign_sealed.vva)
-available to a reducer.
+### Field reflection
+
+A free function can take `comptime T: type`. A field loop then visits the
+fields of `T` in declaration order. The body sees one field at a time:
+
+| Form | Meaning |
+|---|---|
+| `f.name` | the field name as a string literal |
+| `f.ty` | the field type, as in `let x: f.ty` or `f.ty::read(..)` |
+| `f.width` | packed bytes of a builtin `u8`, `u16`, `u32`, `u64` or `usize` |
+| `value.(f)` | the field itself, for reading, borrowing or assignment |
 
 ```rust
-struct Header { tag: u8, sequence: u32 }
+fn read<comptime T: type>(bytes: &[u8]) -> T {
+    let mut out = T::default();
+    let mut at = 0usize;
+    comptime for f in T.fields() {
+        out.(f) = f.ty::read(&bytes[at..at + f.width]);
+        at += f.width;
+    }
+    out
+}
+let header = read::<Header>(&file);
+```
+
+A `const fn` may take the type as its first argument instead, which suits an
+array length:
+
+```rust
 const fn packed(comptime T: type) -> usize {
     let mut n = 0usize;
     comptime for f in T.fields() { n += f.width; }
@@ -455,15 +511,74 @@ const fn packed(comptime T: type) -> usize {
 fn bytes() -> [u8; packed(Header)] { [0u8; 5] }
 ```
 
-Inside a reducer the field exposes `f.width`. With a concrete earlier
-declaration such as `comptime for f in Header.fields()`, the body may
-also project `value.(f)` and use `f.ty` as a type. Each expansion is
-checked as ordinary source. Nested field loops are unsupported. The parser
-limits the product of field count and body token count including braces
-to 65,536. The [worker protocol](../library/workers.vva) uses these
-operations to encode and decode little-endian fields without padding.
-An [independent byte fixture](../tests/conformance/pass/worker_packet_layout.vva)
-pins the existing bytes and both length refusals.
+Every use writes the type, because a template has no meaning without it. The
+ordinary type and constant arguments beside it can be left to inference. The
+compiler copies the function once for each type and the loop body once for each
+field, in the template's own scope. Each copy is checked as ordinary source and
+a diagnostic names the copy, such as `read<Header>`. A field whose type lacks
+the trait that the body calls is refused at that call. A template that nothing
+uses is only parsed.
+
+An ordinary `<T>` keeps its fields unknown. So does a private field when the
+loop stands outside the fields' scope, as for a
+[foreign sealed record](../tests/conformance/comptime/foreign_sealed.vva).
+Only structs have fields to visit. A loop can also name a concrete record, as in
+`Header.fields()`, and loops nest under distinct names. `break` and `continue`
+cannot leave a field loop, whose copies are not iterations; `return` can leave
+the function. Methods cannot take compile-time types yet. One program is limited
+to 4,096 copied functions, 1,048,576 copied expressions and type arguments 64
+levels deep.
+
+The [worker protocol](../library/workers.vva) uses these operations to encode
+and decode little-endian fields without padding, and an
+[independent byte fixture](../tests/conformance/pass/worker_packet_layout.vva)
+pins its bytes. [Reflection cases and forgeries](../tests/conformance/reflection/).
+
+### Compile-time records
+
+A module-level `comptime struct` groups type choices with `usize` values.
+A free, nongeneric `const fn` with `usize` inputs constructs one such record
+at the end of each branch. Initializers name each field once. A type
+initializer is a named type in the constructor's scope. Value initializers
+follow ordinary const rules. Project a call's field where a type, a value
+or an array length is required. Type and length projections can take
+literals or const parameters. A value projection in a function body
+needs concrete arguments when the body is checked. All fields of
+the selected constructor are evaluated in
+declaration order, even when the caller reads only one.
+
+```rust
+comptime struct Format { element: type, sentinel: usize }
+const fn format(n: usize) -> Format {
+    if n <= 255 { Format { element: u8, sentinel: 255 } }
+    else { Format { element: usize, sentinel: n } }
+}
+comptime fn empty(comptime f: Format) -> f.element {
+    f.sentinel as f.element
+}
+```
+
+The supported `comptime fn` takes one compile-time record and casts one
+of its `usize` fields to its projected result type, as above. The caller
+supplies a direct producer call of the declared nominal record type.
+Substitution produces an ordinary cast. Existing restrictions on casts
+inside `const fn` bodies apply. No record, producer or projection function
+can be used as a runtime value. The [boundary case](../tests/conformance/universes/format.vva)
+uses `format(255).element` and `format(256).element` and sums the results
+of the two calls to `empty` to get 511.
+
+`type` means `type(0)`. A field declared `type(k)` holds a type of
+exactly order k. Write `type(_)` to infer that order from every constructor
+branch, including unused branches. A field cannot mix orders or leave
+its order unresolved. A function type takes the maximum of the orders
+of its parameters and result. An alias has its target's order. Storing
+a type raises the required record order by one. This makes `Format`
+order one and the [registry](../tests/conformance/universes/registry.vva)
+that stores its type order two. A registry projection can name the
+input record of a `comptime fn`. The [level rules](direction.md#levels-for-compile-time-records)
+explain why a record cannot store its own type, even through aliases
+or function signatures. Only ordinary runtime types can determine
+concrete layouts.
 
 ### Scalar sizes
 
@@ -600,9 +715,9 @@ import precedes its globs and both precede inherited locals, including function
 parameters and macro-generated locals. A local declared in that block takes
 precedence only after its initializer; an inner block applies the same rules
 again. Definition inference, closure captures and lowering share this lookup.
-Const-generic value parameters follow the same rule, including supported literal
-module constants in array types. Module constants used as repeat counts or generic
-arguments remain unsupported; they cannot fall back to a hidden parameter.
+Const-generic value parameters follow the same rule: a module constant imported
+into a block replaces a parameter of the same name in lengths, repeat counts and
+const arguments.
 Type-only and module imports do not hide value locals. Binding patterns still
 distinguish declarations from constant/constructor patterns; the local-shadowing
 rule does not make an imported constant a freely shadowable binding.
@@ -1429,7 +1544,7 @@ Const parameters can appear as array lengths, repeat counts, ordinary `usize`
 expressions and explicit function/method arguments. Calls infer const values
 from array or nominal arguments or use decimal `usize` literals and in-scope
 const parameters. A [computed argument](#computed-dimensions) uses braces
-around a single const call. Mixed type/const parameters, borrowed array
+around one const call or [expression](#named-constants-and-length-expressions). Mixed type/const parameters, borrowed array
 receivers, associated array results, recursive calls and opaque-result
 captures retain the same parameter identity.
 Static methods on non-generic receivers accept explicit method arguments.
@@ -1462,10 +1577,8 @@ A zero dimension supplied where a nonzero shape is required refuses with
 storage size. These rules do not introduce a checked-IR type or checker rule.
 
 Const parameter types must resolve to the builtin `usize`. Other const types,
-const defaults, arithmetic inside const arguments, non-product dimension
-arithmetic, module constants inside products, const parameters on aliases/trait
-declarations or trait methods remain located source boundaries. A parenthesized
-standalone module constant uses ordinary constant lookup. General symbolic
+const defaults and const parameters on aliases/trait
+declarations or trait methods remain located source boundaries. General symbolic
 products in impl receiver or trait selection patterns also refuse: overlap and
 selection do not solve factor equations. Concrete products and products that
 normalize to one parameter are supported in those patterns. Selection validates
@@ -1482,13 +1595,11 @@ Ambiguous or capturing renames retain a located refusal. Checked body edits
 revalidate symbolic identities before committing source changes.
 
 A name in an array type length can refer to a visible module constant
-declared with the builtin `usize` type and initialized by an integer literal.
+declared with the builtin `usize` type.
 The name may use a module path or a lexical import. For a bare name, a const
-parameter of the same name takes precedence. Resolution uses the literal's value
+parameter of the same name takes precedence. Resolution uses the constant's value
 as an ordinary concrete length and retains the written reference for queries
 and checked rename.
-Module constants in repeat counts or const-generic arguments and calls or
-arithmetic in named length initializers remain located source boundaries.
 [Const array cases](../tests/conformance/pass/const_generic_arrays.vva),
 [const receiver cases](../tests/conformance/pass/const_generic_borrowed.vva),
 [distinct opaque captures](../tests/conformance/fail/const_generic_opaque_identity.vva).
@@ -2183,6 +2294,11 @@ concatenations, empty input and trailing commas, into static text. Numeric, bool
 and byte literals are outside this bounded concatenation contract. Macro-produced
 format strings require explicit named arguments; implicit capture remains limited
 to literal tokens. Parenthesized format strings refuse as in Rust.
+
+`stringify!(name)` gives one identifier or number as static text, also inside
+`concat!` and for an `ident` or `tt` capture. Longer token lists and `expr`
+captures refuse with `E_UNSUPPORTED_MACRO`.
+[Example](../tests/conformance/pass/stringify_name.vva)
 
 Macro captures follow the format literal's syntax context, including forwarded
 literals. Exact origin replay binds the builtin kind, normalized arguments,

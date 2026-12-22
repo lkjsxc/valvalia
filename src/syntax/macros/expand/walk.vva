@@ -23,7 +23,8 @@ impl Expander {
         match item {
             Item::Function(id) => {
                 if !self.visited.insert((3usize, id)) { return Ok(()); }
-                let body = program.functions.get(id).ok_or_else(|| absent("function"))?.body;
+                let function = program.functions.get(id).ok_or_else(|| absent("function"))?;
+                let body = function.body.or(function.template);
                 let patterns = program.function_patterns.get(&id).cloned();
                 if let Some(patterns) = patterns {
                     for (_, pattern) in patterns {

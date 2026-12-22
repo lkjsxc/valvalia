@@ -1,0 +1,5 @@
+// expect: reject E_STAGE
+comptime struct F { t: type, n: usize }
+const fn f(n: usize) -> F { F { t: u8, n: n } }
+fn get<const N: usize>() -> usize { f(N).n }
+pub fn probe() -> usize { get::<42>() }

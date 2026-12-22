@@ -1,0 +1,8 @@
+// expect: value 2
+// witness: {"root":true,"rustAccept":true}
+mod chosen { pub const N: usize = 2; }
+pub fn probe() -> usize {
+    use crate::chosen::N;
+    let value = [21i64; N];
+    value.len()
+}

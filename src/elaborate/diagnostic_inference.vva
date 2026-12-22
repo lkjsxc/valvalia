@@ -25,11 +25,24 @@ pub(super) fn infer_selected(
             Ok(definition) => {
                 definitions.insert(index, definition);
             }
-            Err(problem) => problems.push(problem),
+            Err(problem) => problems.push(instance_problem(source, index, problem)),
         }
     }
     Report {
         definitions,
         problems,
     }
+}
+
+/// Copies of one template share its spans, so the message names the copy.
+pub(super) fn instance_problem(source: &a::Program, index: usize, problem: a::Diagnostic) -> a::Diagnostic {
+    let mut problem = problem;
+    if source.reflected.contains_key(&index) {
+        let name = &source.functions[index].name;
+        problem.message = match problem.message.split_once("; help: ") {
+            Some((message, help)) => format!("{message} in {name}; help: {help}"),
+            None => format!("{} in {name}", problem.message),
+        };
+    }
+    problem
 }

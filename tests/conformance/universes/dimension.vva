@@ -1,0 +1,8 @@
+// expect: value 42
+comptime struct Format { element: type, sentinel: usize }
+const fn format(n: usize) -> Format { Format { element: u8, sentinel: n } }
+struct Frame<const N: usize> { bytes: [format(N).element; format(N).sentinel] }
+pub fn probe() -> usize {
+    let frame = Frame::<2> { bytes: [20u8; 2] };
+    frame.bytes[1] as usize + format(22).sentinel
+}

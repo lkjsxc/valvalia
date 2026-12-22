@@ -683,6 +683,9 @@ impl Compiler<'_> {
             .filter(|id| self.source.declarations[*id].name == path.name)
             .or_else(|| self.declaration_names.get(&path.name).copied());
         let item = declaration.map(|id| self.source.declarations[id].item);
+        if matches!(item, Some(a::Item::Struct(i)) if self.source.record_orders.contains_key(&i)) {
+            return Err(err(span, "E_STAGE", "a compile-time record has no runtime layout"));
+        }
         let parameters: Vec<a::GenericParam> = match item {
             Some(a::Item::Struct(index)) => self.source.structs[index].generics.clone(),
             Some(a::Item::Enum(index)) => self.source.enums[index].generics.clone(),

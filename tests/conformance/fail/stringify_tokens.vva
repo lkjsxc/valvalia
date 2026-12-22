@@ -1,0 +1,2 @@
+// expect: reject E_UNSUPPORTED_MACRO
+pub fn probe() -> usize { stringify!(a + b).len() }

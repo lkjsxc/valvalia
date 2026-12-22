@@ -1,0 +1,4 @@
+// expect: value 9
+struct Row<'a> { b: &'a str, c: &'a str }
+fn longest<'a, comptime T: type>(row: &T, first: &'a str) -> &'a str { let mut n = 0usize; comptime for f in T.fields() { n += row.(f).len(); } if n > 3 { first } else { "" } }
+pub fn probe() -> usize { let s = String::from("xyz"); let r = Row { b: s.as_str(), c: "wxyz" }; longest::<Row>(&r, "abcdefghi").len() }

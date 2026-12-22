@@ -141,6 +141,8 @@ fn fingerprint_impl(source: &a::Program, inputs: &[(String, Vec<u8>)], included_
     // Expansion contexts/captures are not part of this delta-checkpoint schema.
     // Fresh source admission preserves hygiene and provenance after every macro edit.
     if !source.macro_expansions.is_empty() { return None; }
+    // Copies of one template share its spans and depend on each record's fields.
+    if !source.reflected.is_empty() { return None; }
     // Deferred formatting helpers are body-dependent and absent from this catalog.
     if source.exprs.iter().any(|expr| matches!(&expr.kind, a::Expr::Macro { name, .. } if name == "format_args")) { return None; }
     let mut data = if relative { b"valvalia-front-relative-width-1"[..].to_vec() } else { b"valvalia-front-topology-10"[..].to_vec() };

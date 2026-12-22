@@ -1,0 +1,4 @@
+// expect: reject E_UNSUPPORTED
+fn four() -> usize { 4 }
+const SIZE: usize = four();
+pub fn probe() -> usize { SIZE }

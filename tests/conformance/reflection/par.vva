@@ -1,0 +1,4 @@
+// expect: value 6
+struct S { a: u8, b: u8 }
+fn n<comptime T: type>(v: &T) -> usize { let mut n = 0usize; comptime for f in T.fields() { n += v.(f) as usize; } n }
+pub fn probe() -> usize { let s = S { a: 1, b: 2 }; let (x, y) = par { n::<S>(&s), n::<S>(&s) }; x + y }

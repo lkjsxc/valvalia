@@ -1,0 +1,287 @@
+//! Resolve record classifiers before any layout or instance exists. A source
+//! type choice gets a local ordinal, never a runtime type or a layout ID.
+use super::{Resolver, Result, semantic_type_path};
+use crate::ast::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn problem(span: Span, message: &str) -> Diagnostic {
+    Diagnostic::new(span, "E_STAGE", message)
+}
+
+pub(crate) fn classifier(p: &Program, ty: TypeId) -> Option<String> {
+    let Type::Path(path) = &p.types[ty].kind else { return None; };
+    if path.name.starts_with("$type:") { Some(path.name[6usize..].to_string()) } else { None }
+}
+
+pub(crate) fn record(p: &Program, mut ty: TypeId) -> Option<usize> {
+    let mut seen = BTreeSet::new();
+    while seen.insert(ty) {
+        let Type::Path(path) = &p.types[ty].kind else { return None; };
+        if !path.args.is_empty() || path.qualification.is_some() { return None; }
+        match p.declarations[path.declaration?].item {
+            Item::Struct(i) if p.record_orders.contains_key(&i) => return Some(i),
+            Item::Alias(i) if p.aliases[i].generics.is_empty() => ty = p.aliases[i].ty,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Expand alias equalities and the domain and result of function types. The
+/// order of a closed signature is the maximum of these dependencies.
+fn dependencies(p: &Program, ty: TypeId) -> Result<Vec<usize>> {
+    let mut pending = vec![ty];
+    let mut seen = BTreeSet::new();
+    let mut result = Vec::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) { continue; }
+        if let Some(i) = record(p, id) { result.push(i); continue; }
+        if let Type::Path(path) = &p.types[id].kind {
+            if crate::dimension_syntax::call(&path.name).is_some() {
+                return Err(problem(p.types[id].span, "a stored type must have a fixed universe before evaluation"));
+            }
+            if let Some(decl) = path.declaration {
+                if let Item::Alias(index) = p.declarations[decl].item { pending.push(p.aliases[index].ty); }
+            }
+        }
+        pending.extend_from_slice(&walk::type_children(p, id));
+    }
+    Ok(result)
+}
+
+struct Choice {
+    owner: usize,
+    field: usize,
+    inputs: Vec<usize>,
+    site: Span,
+}
+
+fn solve(p: &mut Program, choices: &[Choice]) -> Result<()> {
+    // The graph points from the contained type to the containing record.
+    // Process each edge once. A by-value recursive layout is also impossible.
+    let mut remaining = vec![0usize; p.structs.len()];
+    let mut users: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+    let mut ready = Vec::new();
+    let mut orders = vec![0usize; p.structs.len()];
+    for index in p.record_orders.keys() {
+        users.insert(*index, Vec::new());
+        for field in &p.structs[*index].fields {
+            if let Some(level) = classifier(p, field.ty) {
+                let lower = if level == "_" { 1usize } else {
+                    level.parse::<usize>().ok().and_then(|k| k.checked_add(1usize))
+                        .ok_or_else(|| problem(field.span, "universe level exceeds usize"))?
+                };
+                orders[*index] = orders[*index].max(lower);
+            }
+        }
+    }
+    for choice in choices {
+        let ty = p.structs[choice.owner].fields[choice.field].ty;
+        let step = classifier(p, ty).is_some() as usize;
+        for input in &choice.inputs {
+            users.get_mut(input).unwrap().push((choice.owner, step));
+            remaining[choice.owner] += 1usize;
+        }
+    }
+    for index in p.record_orders.keys() {
+        if remaining[*index] == 0usize { ready.push(*index); }
+    }
+    while let Some(index) = ready.pop() {
+        for (user, step) in users.get(&index).unwrap() {
+            let level = orders[index].checked_add(*step)
+                .ok_or_else(|| problem(p.structs[*user].span, "universe level exceeds usize"))?;
+            orders[*user] = orders[*user].max(level);
+            remaining[*user] -= 1usize;
+            if remaining[*user] == 0usize { ready.push(*user); }
+        }
+    }
+    // A dependent outside the cycle can also be blocked. Follow one
+    // remaining dependency per record until we close a real cycle, so
+    // the diagnostic names an initializer that actually participates.
+    let mut blocked = BTreeMap::new();
+    for (i, choice) in choices.iter().enumerate() {
+        for input in &choice.inputs {
+            if remaining[*input] != 0usize {
+                blocked.insert(choice.owner, (*input, i));
+            }
+        }
+    }
+    if let Some(start) = blocked.keys().next() {
+        let mut index = *start;
+        let mut seen = BTreeSet::new();
+        while let Some((next, i)) = blocked.get(&index) {
+            if !seen.insert(index) {
+                let choice = &choices[*i];
+                let s = &p.structs[index];
+                let name = &s.fields[choice.field].name;
+                return Err(problem(choice.site, &format!("universe cycle through {}.{name} would require a record to contain its own type or value", s.name)));
+            }
+            index = *next;
+        }
+    }
+    let mut exact = BTreeMap::new();
+    for choice in choices {
+        let s = &p.structs[choice.owner];
+        let f = &s.fields[choice.field];
+        let Some(level) = classifier(p, f.ty) else { continue; };
+        let mut k = 0usize;
+        for i in &choice.inputs { k = k.max(orders[*i]); }
+        let prior = exact.insert((choice.owner, choice.field), k);
+        if prior.is_some_and(|other| other != k) || (level != "_" && level != format!("{k}")) {
+            return Err(problem(choice.site, &format!("{}.{} requires one exact universe level, found a type of order {k}", s.name, f.name)));
+        }
+    }
+    for (index, order) in orders.iter().enumerate() {
+        if p.record_orders.contains_key(&index) { p.record_orders.insert(index, *order); }
+    }
+    for index in p.record_orders.keys() {
+        for (i, field) in p.structs[*index].fields.iter().enumerate() {
+            if classifier(p, field.ty).is_some_and(|k| k == "_") && !exact.contains_key(&(*index, i)) {
+                return Err(problem(field.span, "cannot infer the universe level of this field without a type choice"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn word(p: &Program, ty: TypeId) -> bool {
+    matches!(&p.types[ty].kind, Type::Path(path) if path.name == "usize" && path.declaration.is_none()
+        && path.qualification.is_none() && path.args.is_empty())
+}
+
+fn path(name: &str) -> Path {
+    Path { name: name.to_string(), declaration: None, args: Vec::new(), bindings: Vec::new(), qualification: None }
+}
+
+/// In the disposable checked function evaluate every field of the selected
+/// constructor, including unused values. The compiler supplies the final
+/// projection index. No source call may pass its own index.
+fn constructor(p: &mut Program, names: &Resolver<'_>, owner: usize, id: ExprId,
+    function: usize, choices: &mut Vec<Choice>) -> Result<()> {
+    let node = p.exprs[id].clone();
+    let site = node.span;
+    let Expr::Struct { path: head, fields, base: None } = &node.kind else {
+        return Err(problem(site, "each branch must construct the declared compile-time record"));
+    };
+    let s = &p.structs[owner];
+    if !head.declaration.is_some_and(|d| p.declarations[d].item == Item::Struct(owner))
+        || !head.args.is_empty() || fields.len() != s.fields.len() {
+        return Err(problem(site, "expected the declared record with exactly one initializer per field"));
+    }
+    let mut initializers = BTreeMap::new();
+    for (name, arg) in fields {
+        if initializers.insert(name.clone(), *arg).is_some() {
+            return Err(problem(site, "duplicate compile-time field initializer"));
+        }
+    }
+    let mut entries = Vec::new();
+    for (i, def) in s.fields.iter().enumerate() {
+        if !super::visible(p, super::module(p, &s.module), def.public, node.scope) {
+            return Err(problem(site, &format!("cannot initialize private field {}.{}", s.name, def.name)));
+        }
+        let Some(arg) = initializers.get(&def.name) else {
+            return Err(problem(site, &format!("missing compile-time field {}", def.name)));
+        };
+        if classifier(p, def.ty).is_some() {
+            let value = p.exprs[*arg].clone();
+            let Expr::Path(ty) = &value.kind else { return Err(problem(value.span, "expected a named type in this field")); };
+            if !ty.args.is_empty() || ty.qualification.is_some() || ty.name == "type" {
+                return Err(problem(value.span, "expected a named type, a classifier cannot classify itself"));
+            }
+            let resolved = semantic_type_path(names, value.scope, &ty.name, value.span)?;
+            let option = p.types.len();
+            p.types.push(TypeNode { kind: Type::Path(resolved), scope: value.scope, block: value.block,
+                span: value.span, higher_ranked: None, lending_input: None, trait_region: None });
+            choices.push(Choice { owner, field: i, inputs: dependencies(p, option)?, site: value.span });
+            let n = p.functions[function].type_results.len();
+            p.functions[function].type_results.push(option);
+            p.exprs[*arg].kind = Expr::Int(format!("{n}usize"));
+        } else if !word(p, def.ty) {
+            return Err(problem(def.span, "a projected value currently requires a usize field"));
+        }
+        entries.push(*arg);
+    }
+    let value = p.exprs.len();
+    let mut array = node.clone();
+    array.kind = Expr::Array(entries);
+    p.exprs.push(array);
+    let index = p.exprs.len();
+    let mut field = node.clone();
+    field.kind = Expr::Path(path("$projection"));
+    p.exprs.push(field);
+    p.exprs[id].kind = Expr::Index { value, index };
+    Ok(())
+}
+
+fn producer(p: &mut Program, names: &Resolver<'_>, function: usize, owner: usize, choices: &mut Vec<Choice>) -> Result<()> {
+    let f = p.functions[function].clone();
+    for param in &f.params {
+        if !word(p, param.ty) { return Err(problem(param.span, "expected a usize parameter in a record producer")); }
+    }
+    if !f.const_qualified || !f.generics.is_empty()
+        || names.function_owner(FunctionId { index: function }) != FunctionOwner::Free {
+        return Err(problem(f.span, "a compile-time record requires a free const fn with usize parameters"));
+    }
+    let Some(body) = f.body else { return Err(problem(f.span, "missing compile-time record body")); };
+    for id in walk::block_expressions(p, body) {
+        if matches!(p.exprs[id].kind, Expr::Return(_)) {
+            return Err(problem(p.exprs[id].span, "construct the compile-time record at the end of each branch"));
+        }
+    }
+    let mut pending = vec![p.blocks[body].tail];
+    while let Some(next) = pending.pop() {
+        let Some(id) = next else { return Err(problem(f.span, "missing compile-time record result")); };
+        match p.exprs[id].kind {
+            Expr::If { then_block, otherwise, .. } => { pending.push(otherwise); pending.push(p.blocks[then_block].tail); }
+            Expr::Block(block) => pending.push(p.blocks[block].tail),
+            _ => constructor(p, names, owner, id, function, choices)?,
+        }
+    }
+    let mut result = p.types[f.result].clone();
+    result.kind = Type::Path(path("usize"));
+    let ty = p.types.len();
+    p.types.push(result);
+    p.functions[function].params.push(Param { name: "$projection".to_string(), ty, mutable: false, span: f.span });
+    p.functions[function].result = ty;
+    p.record_results.insert(function, owner);
+    Ok(())
+}
+
+pub(super) fn prepare(p: &mut Program, names: &Resolver<'_>) -> Result<()> {
+    let mut choices = Vec::new();
+    for (index, s) in p.structs.iter().enumerate() {
+        if !s.attrs.iter().any(|a| a.name == "$comptime") { continue; }
+        if s.tuple || s.fields.is_empty() || !s.generics.is_empty() || !s.predicates.is_empty() {
+            return Err(problem(s.span, "a compile-time record needs named fields and no generic parameters"));
+        }
+        let mut fields = BTreeSet::<String>::new();
+        for field in &s.fields {
+            if !fields.insert(field.name.clone()) { return Err(problem(field.span, "duplicate compile-time record field")); }
+        }
+        p.record_orders.insert(index, 0usize);
+    }
+    for index in p.record_orders.keys() {
+        for (field, def) in p.structs[*index].fields.iter().enumerate() {
+            if classifier(p, def.ty).is_none() && !word(p, def.ty) {
+                let inputs = dependencies(p, def.ty)?;
+                if inputs.is_empty() { return Err(problem(def.span, "expected type or usize in a compile-time record")); }
+                choices.push(Choice { owner: *index, field, inputs, site: def.span });
+            }
+        }
+    }
+    for i in 0usize..p.functions.len() {
+        if let Some(owner) = record(p, p.functions[i].result) { producer(p, names, i, owner, &mut choices)?; }
+    }
+    solve(p, &choices)?;
+    // The earlier bare selector promises U(0) on every branch. In particular
+    // an alias for a function taking a record cannot hide a higher-order input.
+    for (index, f) in p.functions.iter().enumerate() {
+        if p.record_results.contains_key(&index) { continue; }
+        for ty in &f.type_results {
+            if !dependencies(p, *ty)?.is_empty() {
+                return Err(problem(p.types[*ty].span, "type selects only runtime types, including in unused branches"));
+            }
+        }
+    }
+    Ok(())
+}

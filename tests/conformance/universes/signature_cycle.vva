@@ -1,0 +1,7 @@
+// expect: reject E_STAGE
+comptime struct Wrapper { map: type(_) }
+const fn wrapper() -> Wrapper { Wrapper { map: A } }
+type Map = fn(A) -> usize;
+comptime struct A { function: type(_) }
+const fn bad() -> A { A { function: Map } }
+pub fn probe() -> usize { 42 }

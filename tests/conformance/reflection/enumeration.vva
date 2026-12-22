@@ -1,0 +1,4 @@
+// expect: reject E_STAGE
+enum S { A, B }
+fn n<comptime T: type>() -> usize { let mut n = 0usize; comptime for f in T.fields() { n += 1; } n }
+pub fn probe() -> usize { n::<S>() }

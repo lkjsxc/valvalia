@@ -1,0 +1,9 @@
+// expect: value 21
+trait Size { fn size(&self) -> usize; }
+impl Size for u8 { fn size(&self) -> usize { *self as usize } }
+impl Size for u32 { fn size(&self) -> usize { *self as usize } }
+impl Size for Vec<u8> { fn size(&self) -> usize { self.len() } }
+struct Pair<A, B> { a: A, b: B }
+type Bytes = Pair<Vec<u8>, u8>;
+fn total<comptime T: type>(row: &T) -> usize { let mut n = 0usize; comptime for f in T.fields() { n += row.(f).size(); } n }
+pub fn probe() -> usize { let r = Pair { a: 5u8, b: 6u32 }; let q = Pair { a: vec![1u8, 2, 3], b: 7u8 }; total::<Pair<u8, u32>>(&r) + total::<Bytes>(&q) }

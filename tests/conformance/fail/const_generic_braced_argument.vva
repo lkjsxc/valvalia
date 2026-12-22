@@ -1,4 +1,0 @@
-// expect: reject E_UNSUPPORTED
-// witness: {"rustAccept":true}
-fn take<const N: usize>() {}
-pub fn probe() -> i64 { take::<{1 + 2}>(); 42 }

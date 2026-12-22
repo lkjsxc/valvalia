@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+comptime struct Format { element: type }
+const fn format() -> Format { Format { element: bool } }
+pub fn probe() -> usize { let x: format().element = 42; 42 }

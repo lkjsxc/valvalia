@@ -1,0 +1,19 @@
+// expect: value 4096
+// One constant serves as an array length, repeat count, const argument and call operand.
+const WIDTH: usize = 1 << 4;
+const fn twice(n: usize) -> usize { n * 2 }
+const fn index(n: usize) -> type { if n <= 31 { u8 } else { u16 } }
+const HEIGHT: usize = twice(WIDTH) / 2 + 16;
+struct Row<const N: usize> { cells: [usize; N] }
+impl<const N: usize> Row<N> { fn new() -> Self { Row { cells: [1usize; N] } } }
+struct Grid { cells: [index(HEIGHT); WIDTH * HEIGHT] }
+fn total<const N: usize>(row: &Row<N>) -> usize { let mut sum = 0; for cell in &row.cells[..] { sum += *cell; } sum }
+pub fn probe() -> usize {
+    let row = Row::<WIDTH>::new();
+    let grid = Grid { cells: [256u16; 512] };
+    let other: Row<{HEIGHT}> = Row::<HEIGHT>::new();
+    let zeros = [0u8; HEIGHT];
+    let wide = [0u8; twice(HEIGHT)];
+    if zeros.len() != 32 || wide.len() != 64 || total(&other) != 32 { return 0; }
+    total(&row) * grid.cells[HEIGHT] as usize
+}

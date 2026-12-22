@@ -109,7 +109,7 @@ impl Parser {
         });
         let method = self.program.functions.len();
         self.program.functions.push(Function {
-            const_qualified: false, type_results: Vec::new(), type_parameter: false,
+            const_qualified: false, type_results: Vec::new(), comptime: Vec::new(), template: None,
             name: "default".to_string(),
             module: definition.module.clone(),
             generics: Vec::new(),

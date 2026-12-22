@@ -1,0 +1,6 @@
+// expect: value 8
+mod m { pub fn n<comptime T: type>(v: &T) -> usize { let mut n = 0usize; comptime for f in T.fields() { n += v.(f) as usize; } n + own() } fn own() -> usize { 1 } }
+mod r { pub struct S { pub a: u8, pub b: u8 } }
+use m::n as count;
+fn own() -> usize { 100 }
+pub fn probe() -> usize { count::<r::S>(&r::S { a: 1, b: 2 }) + m::n::<r::S>(&r::S { a: 1, b: 2 }) }

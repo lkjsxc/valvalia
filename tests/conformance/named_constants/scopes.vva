@@ -1,0 +1,11 @@
+// expect: value 60
+mod sizes { pub const SMALL: usize = 1 + 1; pub mod inner { pub const LARGE: usize = super::SMALL * 5; } }
+use sizes::inner::LARGE as BIG;
+fn take<const M: usize>() -> usize { M }
+fn outer<const N: usize>() -> usize {
+    const HERE: usize = sizes::SMALL + 1;
+    let one = take::<HERE>() * 10 + [0u8; HERE].len();
+    { use crate::sizes::SMALL as N; take::<N>() + [0u8; N].len() + one }
+}
+fn plain<const N: usize>() -> usize { take::<N>() + [0u8; N].len() }
+pub fn probe() -> usize { outer::<9>() + plain::<1>() + take::<BIG>() + take::<{sizes::inner::LARGE}>() + take::<sizes::SMALL>() - 1 }

@@ -1,0 +1,23 @@
+// expect: value 1257
+// One length expression in a field, a parameter, a result, a const argument and a repeat count.
+const SIZE: usize = 4;
+mod shape { pub const EDGE: usize = 3; }
+struct Padded<const N: usize> { cells: [u32; N + 1] }
+impl<const N: usize> Padded<N> {
+    fn new(value: u32) -> Self { Padded { cells: [value; N + 1] } }
+    fn total(&self) -> u32 { let mut sum = 0; for cell in &self.cells[..] { sum += *cell; } sum }
+}
+fn grow<const N: usize>(cells: [u8; N]) -> [u8; N + 1] {
+    let mut out = [7u8; N + 1];
+    for at in 0..N { out[at] = cells[at]; }
+    out
+}
+fn count<const N: usize>() -> usize { N }
+fn fixed(cells: [u8; SIZE - 1]) -> usize { cells.len() }
+pub fn probe() -> u32 {
+    let grown: [u8; SIZE + 1] = grow([1u8; SIZE]);
+    let last = grown[SIZE] as u32;
+    let wide = count::<{SIZE * 2 + shape::EDGE}>() as u32;
+    let short = fixed([0u8; shape::EDGE]) as u32;
+    Padded::<4>::new(250).total() + last - wide + short + (grown.len() as u32 - 1) * 2
+}

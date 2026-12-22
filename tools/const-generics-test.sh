@@ -139,3 +139,32 @@ fi
 [[ $(sha256sum "$fixture/source/main.vva") == "$before" ]]
 grep -Fq 'E_TYPE' "$fixture/product-invalid.log"
 printf 'ok const products: exact operand references, checked rename, dimension rollback and both engines\n'
+
+cat > "$fixture/source/main.vva" <<'SOURCE'
+const COUNT: usize = 1 << 1;
+struct Row<const N: usize> { cells: [u8; N] }
+const fn twice(n: usize) -> usize { n * 2 }
+fn grow<const N: usize>(cells: [u8; N]) -> [u8; N + COUNT] { [cells[0]; N + COUNT] }
+fn total<const N: usize>(row: &Row<N>) -> usize { N + row.cells.len() }
+fn main() -> i64 {
+    let row = Row::<COUNT> { cells: [1u8; COUNT] };
+    let wide = Row::<{COUNT + 1}> { cells: [1u8; 1 + COUNT] };
+    let called: [u8; twice(COUNT)] = [0u8; twice(COUNT)];
+    let flat: [u8; 3 * COUNT] = [0u8; 3 * COUNT];
+    (total(&row) + total(&wide) + called.len() + flat.len() + grow(row.cells).len()) as i64
+}
+SOURCE
+publish expression
+execute 24
+query type grow > "$fixture/expression-type"
+grep -Fq '[u8; N]) -> [u8; N + COUNT]' "$fixture/expression-type"
+query uses value@COUNT > "$fixture/expression-references"
+[[ $(grep -c 'fact=uses' "$fixture/expression-references") == 10 ]]
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"value@COUNT","name":"EXTRA"},{"op":"rename","id":"grow::generic:N","name":"LEN"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/expression-rename.log"
+if grep -Fq COUNT "$fixture/source/main.vva"; then echo 'a constant use kept its old name' >&2; exit 1; fi
+grep -Fq 'fn grow<const LEN: usize>(cells: [u8; LEN]) -> [u8; LEN + crate::EXTRA] { [cells[0]; LEN + crate::EXTRA] }' "$fixture/source/main.vva"
+grep -Fq 'Row::<{crate::EXTRA + 1}> { cells: [1u8; 1 + crate::EXTRA] }' "$fixture/source/main.vva"
+publish expression-renamed
+execute 24
+printf 'ok length expressions: written types, exact references, checked rename of constants and parameters, both engines\n'
