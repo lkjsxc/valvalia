@@ -698,6 +698,9 @@ pub struct Program {
     pub resolved: bool,
     /// Populated once by resolution; later phases read this relation directly.
     pub function_owners: Vec<FunctionOwner>,
+    /// Resolved only. Keys are nominal struct and free function identities.
+    pub record_orders: std::collections::BTreeMap<usize, usize>,
+    pub record_results: std::collections::BTreeMap<usize, usize>,
     pub types: Vec<TypeNode>,
     pub impl_traits: std::collections::BTreeMap<TypeId, ImplTrait>,
     pub constant_arguments: std::collections::BTreeMap<TypeId, String>,
@@ -726,6 +729,12 @@ pub struct Program {
 }
 
 impl Program {
+    pub(crate) fn staged(&self, index: usize) -> bool {
+        let f = &self.functions[index];
+        !f.type_results.is_empty() || f.type_parameter || self.record_results.contains_key(&index)
+            || f.attrs.iter().any(|attr| attr.name == "$project")
+    }
+
     pub fn core_prelude(&self, scope: ModuleId) -> bool {
         let root = self.scopes[scope].crate_root;
         self.no_std.iter().any(|(owner, _)| *owner == root)

@@ -164,3 +164,60 @@ impl Parser {
         Ok(BlockPart::Statement(Stmt::Expr { value, semicolon: true }))
     }
 }
+
+use super::{Attribute, Function, Item, Param, Visibility};
+
+impl Parser {
+    pub(super) fn classifier(&mut self) -> Result<TypeId, Diagnostic> {
+        let span = self.token().span;
+        self.expect("type")?;
+        let mut order = "0".to_string();
+        if self.take("(") {
+            order = self.token().text.clone();
+            if order != "_" && order.parse::<usize>().is_err() {
+                return Err(Diagnostic::new(self.token().span, "E_STAGE", "expected a universe level or _"));
+            }
+            self.at += 1usize;
+            self.expect(")")?;
+        }
+        Ok(self.add_finished_type(Type::Path(Path { name: format!("$type:{order}"), declaration: None,
+            args: Vec::new(), bindings: Vec::new(), qualification: None }), span))
+    }
+
+    /// A projection is a source template. It has no independently callable
+    /// body or layout. Retain both field names and the input's lexical type.
+    pub(super) fn projection_function(&mut self, span: Span, mut attrs: Vec<Attribute>, public: Visibility)
+        -> Result<Item, Diagnostic> {
+        self.expect("fn")?;
+        let name = self.ident()?;
+        self.expect("(")?;
+        let site = self.token().span;
+        self.expect("comptime")?;
+        let binder = self.ident()?;
+        self.expect(":")?;
+        let ty = self.ty()?;
+        let param = Param { name: binder.clone(), ty, mutable: false, span: self.finish_span(site) };
+        self.take(",");
+        self.expect(")")?;
+        self.expect("->")?;
+        self.expect(&binder)?;
+        self.expect(".")?;
+        let target = self.ident()?;
+        self.expect("{")?;
+        self.expect(&binder)?;
+        self.expect(".")?;
+        let value = self.ident()?;
+        self.expect("as")?;
+        self.expect(&binder)?;
+        self.expect(".")?;
+        self.expect(&target)?;
+        self.expect("}")?;
+        attrs.push(Attribute { name: "$project".to_string(), args: vec![value, target], span });
+        let id = self.program.functions.len();
+        self.program.functions.push(Function { name, span: self.finish_span(span), module: self.module.clone(),
+            const_qualified: false, type_parameter: false, type_results: Vec::new(), public, attrs,
+            generics: Vec::new(), outlives: Vec::new(), predicates: Vec::new(),
+            params: vec![param], result: 1usize, body: None });
+        Ok(Item::Function(id))
+    }
+}

@@ -1,0 +1,4 @@
+// expect: value 42
+comptime struct Shape { rows: usize, columns: usize }
+const fn shape(n: usize) -> Shape { Shape { columns: n + 1, rows: n } }
+pub fn probe() -> usize { shape(6).rows * shape(6).columns }

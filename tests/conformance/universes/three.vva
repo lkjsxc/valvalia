@@ -1,0 +1,7 @@
+// expect: value 42
+comptime struct Format { t: type }
+comptime struct Registry { layout: type(_) }
+comptime struct Catalog { registry: type(2), count: usize }
+const fn registry() -> Registry { Registry { layout: Format } }
+const fn catalog() -> Catalog { Catalog { registry: Registry, count: 42 } }
+pub fn probe() -> usize { catalog().count }

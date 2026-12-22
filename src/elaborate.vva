@@ -388,6 +388,9 @@ pub(crate) fn infer_resolved_report_with_source_paths<'source>(
         std::result::Result::Ok(compiler) => compiler,
         std::result::Result::Err(error) => return std::result::Result::Err(vec![error]),
     };
+    if let std::result::Result::Err(error) = compiler.check_projections() {
+        return std::result::Result::Err(vec![error]);
+    }
     compiler.file_paths = paths.to_vec();
     compiler.unit_prefix = unit_prefix.map(|prefix| prefix.to_string());
     if let std::result::Result::Err(error) = compiler.check_associated_constants(all_library) {
@@ -723,7 +726,8 @@ fn instantiate_type_headers(
     all_library: bool,
 ) -> Result<()> {
     let empty: BTreeMap<String, usize> = BTreeMap::new();
-    for s in &source.structs {
+    for (index, s) in source.structs.iter().enumerate() {
+        if source.record_orders.contains_key(&index) { continue; }
         validate_seal(&s.attrs, !s.generics.is_empty())?;
         // Visibility belongs to the declaration, even for an unused generic.
         if s.attrs.iter().any(|attr| attr.name == "must_consume") {
@@ -813,7 +817,7 @@ fn elaborate_definitions(
     let empty: BTreeMap<String, usize> = BTreeMap::new();
     for i in 0..source.functions.len() {
         let f = &source.functions[i];
-        if f.body.is_some() && f.type_results.is_empty() && !f.type_parameter
+        if f.body.is_some() && !source.staged(i)
             && (all_library || !library_definition(source, i))
             && f.generics.iter().all(|g| g.lifetime)
             && source.function_owner(a::FunctionId { index: i }) == a::FunctionOwner::Free
@@ -1520,7 +1524,7 @@ impl Compiler<'_> {
 
     fn instantiate(&mut self, index: usize, mut sub: BTreeMap<String, usize>) -> Result<usize> {
         let declaration = &self.source.functions[index];
-        if (!declaration.type_results.is_empty() || declaration.type_parameter)
+        if self.source.staged(index)
             && self.contracts.is_none() && self.evaluating.last() != Some(&index) {
             return Err(err(declaration.span, "E_STAGE", "compile-time declarations cannot be called at run time"));
         }
@@ -3350,6 +3354,31 @@ impl Builder<'_, '_> {
             return self.read(place, node.span.line);
         }
         let line = node.span.line;
+        if let Some(projection) = const_arguments::projection(self.compiler.source, &self.compiler.names, id)? {
+            if self.binding(&projection.value.name).is_some() || self.binding(&projection.name).is_some() {
+                return Err(err(node.span, "E_STAGE", "a runtime binding cannot supply a compile-time function"));
+            }
+            if let Some(consumer) = projection.consumer {
+                let owner = self.compiler.projection_owner(consumer)?;
+                if self.compiler.source.record_results.get(&projection.index) != Some(&owner) {
+                    return Err(err(node.span, "E_STAGE", "the argument must produce the declared compile-time record"));
+                }
+            }
+            let constant = self.compiler.dimension_call(&projection.value, &self.sub, node.scope, node.span)?;
+            let Some(crate::generics::const_arguments::Value::Known(n)) =
+                crate::generics::const_arguments::value(&self.compiler.types, constant) else {
+                return Err(err(node.span, "E_STAGE", "the record projection requires concrete arguments"));
+            };
+            self.const_calls.insert(projection.inner, projection.index);
+            if let Some(target) = projection.target {
+                let ty = self.compiler.staged_call(&target, &self.sub, node.scope, node.span, true)?;
+                let (src, _) = self.integer(&format!("{n}usize"), Some(ir::U64), false, node.span)?;
+                let dst = self.temp(ty);
+                self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::Cast, args: vec![src] }, line);
+                return Ok((dst, ty));
+            }
+            return self.integer(&format!("{n}usize"), expected, false, node.span);
+        }
         match node.kind {
             a::Expr::Int(text) => self.integer(&text, expected, false, node.span),
             a::Expr::Char(value) => {

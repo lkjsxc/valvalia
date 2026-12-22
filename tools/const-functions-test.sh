@@ -184,6 +184,25 @@ for engine in native interpreter; do
     [[ $("$compiler" run main.vva --source-dir "$fixture/source" --no-library --no-store --engine "$engine") == 6 ]]
 done
 
+# Both projections depend on a single constructor. Check that changing just
+# its body invalidates the warm type and value, with no hidden parameter in
+# the source signatures.
+sed 's/pub fn probe()/fn main()/' tests/conformance/universes/format.vva > "$fixture/source/main.vva"
+publish record
+query type format > "$fixture/record-type"
+grep -Fq 'const fn(usize) -> Format' "$fixture/record-type"
+query type empty > "$fixture/projection-type"
+grep -Fq 'comptime fn(comptime f: Format) -> f.element' "$fixture/projection-type"
+execute 511
+publish record-warm
+grep -Eq '"build_reused":1' "$fixture/record-warm.log"
+sed -i 's/element: u8, sentinel: 255/element: u16, sentinel: 256/' "$fixture/source/main.vva"
+publish record-edit
+execute 512
+for engine in native interpreter; do
+    [[ $("$compiler" run main.vva --source-dir "$fixture/source" --no-library --no-store --engine "$engine") == 512 ]]
+done
+
 # The same wide operation must use the selected overflow mode when the
 # interpreter computes a dimension and when the ordinary program runs.
 cat > "$fixture/source/main.vva" <<'SOURCE'

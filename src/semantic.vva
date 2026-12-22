@@ -458,7 +458,12 @@ fn declaration_identity(program: &a::Program, index: usize, function_ids: &[Stri
     let declaration = program.declarations.get(index)?;
     Some(item_identity(program, declaration.item, function_ids))
 }
-fn function_signature(program: &a::Program, function: &a::Function) -> String {
+fn function_signature(program: &a::Program, id: usize) -> String {
+    let function = &program.functions[id];
+    if let Some(attr) = function.attrs.iter().find(|a| a.name == "$project") {
+        let p = &function.params[0];
+        return format!("comptime fn(comptime {}: {}) -> {}.{}", p.name, type_name(program, p.ty), p.name, attr.args[1]);
+    }
     let mut out = if function.const_qualified { "const fn".to_string() } else { "fn".to_string() };
     if function.type_parameter {
         return format!("const fn(comptime {}: type) -> {}", &function.params[0].name[8usize..], type_name(program, function.result));
@@ -475,11 +480,13 @@ fn function_signature(program: &a::Program, function: &a::Function) -> String {
     }
     out.push('(');
     for (index, parameter) in function.params.iter().enumerate() {
+        if parameter.name == "$projection" { continue; }
         if index != 0usize { out.push_str(", "); }
         out.push_str(&type_name(program, parameter.ty));
     }
     out.push_str(") -> ");
-    if function.type_results.is_empty() { out.push_str(&type_name(program, function.result)); }
+    if let Some(owner) = program.record_results.get(&id) { out.push_str(&program.structs[*owner].name); }
+    else if function.type_results.is_empty() { out.push_str(&type_name(program, function.result)); }
     else { out.push_str("type"); }
     for (index, predicate) in function.outlives.iter().enumerate() {
         out.push_str(if index == 0usize { " where " } else { ", " });
@@ -836,11 +843,12 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         };
         let body = value.body.map(|body| (program.blocks[body].span.start, program.blocks[body].span.end));
         append(&mut result, &files, identity.clone(), parent, "function", &value.name,
-            value.span, body, function_signature(program, value), true)?;
+            value.span, body, function_signature(program, index), true)?;
         if let Some(structure) = origins.functions[index] {
-            generated_projection(&mut result, &files, program, &identity, structure, function_signature(program, value), true)?;
+            generated_projection(&mut result, &files, program, &identity, structure, function_signature(program, index), true)?;
         }
         for (position, parameter) in value.params.iter().enumerate() {
+            if parameter.name == "$projection" { continue; }
             if program.function_patterns.get(&index)
                 .is_some_and(|patterns| patterns.iter().any(|entry| entry.0 == position)) { continue; }
             append_typed(&mut result, &files, program, parameter_identity(&identity, &parameter.name, position), identity.clone(),

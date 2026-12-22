@@ -433,8 +433,8 @@ The [boundary program](../tests/conformance/comptime/selector.vva) stores a
 255 sentinel in a byte and a 256 sentinel in a machine word. Its sum is 511.
 A selector cannot be a runtime function or a source of integer tags.
 `type` classifies runtime types only. It cannot classify itself, even through
-an alias. [Records containing types](direction.md#levels-for-compile-time-records)
-are a design proposal.
+an alias. A [compile-time record](#compile-time-records) can carry that
+choice alongside values and higher-order types.
 
 A free `const fn` can instead take one `comptime T: type` parameter and
 compute a `usize` from a concrete named record. A field loop visits named
@@ -464,6 +464,52 @@ to 65,536. The [worker protocol](../library/workers.vva) uses these
 operations to encode and decode little-endian fields without padding.
 An [independent byte fixture](../tests/conformance/pass/worker_packet_layout.vva)
 pins the existing bytes and both length refusals.
+
+### Compile-time records
+
+A module-level `comptime struct` groups type choices with `usize` values.
+A free, nongeneric `const fn` with `usize` inputs constructs one such record
+at the end of each branch. Initializers name each field once. A type
+initializer is a named type in the constructor's scope. Value initializers
+follow ordinary const rules. Project a call's field where a type, a value
+or an array length is required. Type and length projections can take
+literals or const parameters. A value projection in a function body
+needs concrete arguments when the body is checked. All fields of
+the selected constructor are evaluated in
+declaration order, even when the caller reads only one.
+
+```rust
+comptime struct Format { element: type, sentinel: usize }
+const fn format(n: usize) -> Format {
+    if n <= 255 { Format { element: u8, sentinel: 255 } }
+    else { Format { element: usize, sentinel: n } }
+}
+comptime fn empty(comptime f: Format) -> f.element {
+    f.sentinel as f.element
+}
+```
+
+The supported `comptime fn` takes one compile-time record and casts one
+of its `usize` fields to its projected result type, as above. The caller
+supplies a direct producer call of the declared nominal record type.
+Substitution produces an ordinary cast. Existing restrictions on casts
+inside `const fn` bodies apply. No record, producer or projection function
+can be used as a runtime value. The [boundary case](../tests/conformance/universes/format.vva)
+uses `format(255).element` and `format(256).element` and sums the results
+of the two calls to `empty` to get 511.
+
+`type` means `type(0)`. A field declared `type(k)` holds a type of
+exactly order k. Write `type(_)` to infer that order from every constructor
+branch, including unused branches. A field cannot mix orders or leave
+its order unresolved. A function type takes the maximum of the orders
+of its parameters and result. An alias has its target's order. Storing
+a type raises the required record order by one. This makes `Format`
+order one and the [registry](../tests/conformance/universes/registry.vva)
+that stores its type order two. A registry projection can name the
+input record of a `comptime fn`. The [level rules](direction.md#levels-for-compile-time-records)
+explain why a record cannot store its own type, even through aliases
+or function signatures. Only ordinary runtime types can determine
+concrete layouts.
 
 ### Scalar sizes
 

@@ -48,9 +48,14 @@ impl DefinitionTypes {
             Shape::Atom(name) | Shape::ConstantRigid(name) => name,
             Shape::Constant(value) => format!("{value}"),
             Shape::ConstantCall(index, _, _) => {
+                let mut suffix = String::new();
+                if let Some(owner) = source.record_results.get(&index) {
+                    let field = values.pop()?.parse::<usize>().ok()?;
+                    suffix = format!(".{}", source.structs[*owner].fields.get(field)?.name);
+                }
                 let mut args = String::new();
                 for value in values { if !args.is_empty() { args.push(','); } args.push_str(&value); }
-                format!("{}({args})", source.functions[index].name)
+                format!("{}({args}){suffix}", source.functions[index].name)
             }
             Shape::ConstantProduct(_) => {
                 let mut product = String::new();

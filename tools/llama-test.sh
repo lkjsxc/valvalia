@@ -97,8 +97,19 @@ jq -e '.all_other_instances_identical and .counts.omitted == 0
     and .changes[0].kind == "instance" and .changes[0].identity == "ir:math::sin_cos_kernel"' \
     "$work/certificate.json" > /dev/null || { cat "$work/certificate.json"; fail 'certificate scope'; }
 
-# Reading the environment inside the transformer is refused by its empty ceiling.
+# Only the producer body changes. The transformer still requires signed dimensions.
 cp "$work/edited" "$work/published"
+sed -i 's/signed: i32, bytes: 4/signed: u32, bytes: 4/' "$work/source/cursor.vva"
+grep -Fq 'signed: u32, bytes: 4' "$work/source/cursor.vva" || fail 'wire type edit missing'
+if "$compiler" build-units units.vva "${common[@]}" "${store[@]}" "${grants[@]}" \
+    -o "$work/edited" > "$work/retyped.out" 2> "$work/retyped.err"; then
+    fail 'stale signed dimension after wire type edit'
+fi
+grep -F 'E_TYPE' "$work/retyped.err" | grep -Fq 'transformer.vva' || fail 'wrong wire type refusal'
+cmp "$work/published" "$work/edited" || fail 'wire type refusal overwrote published image'
+cp "$work/parent/cursor.vva" "$work/source/"
+
+# Reading the environment inside the transformer is refused by its empty ceiling.
 sed -i 's/^pub fn forward(model: &mut Model, token: usize, position: usize) {$/pub fn forward(model: \&mut Model, token: usize, position: usize, probe: \&mut Environment) {\n    let leaked = probe.get();\n    drop(leaked);/' \
     "$work/source/transformer.vva"
 grep -Fq 'let leaked = probe.get();' "$work/source/transformer.vva" || fail 'authority mutation missing'
@@ -108,4 +119,4 @@ if "$compiler" build-units units.vva "${common[@]}" "${store[@]}" "${grants[@]}"
 fi
 grep -F 'E_AUTHORITY' "$work/widened.err" | grep -Fq 'transformer.vva' || fail 'wrong authority refusal'
 cmp "$work/published" "$work/edited" || fail 'refusal overwrote published image'
-printf '%s\n' 'ok llama: five checked units and whole native match llama2.c on three prompts, interpreter on two. Both engines passed decoder cases. Only math rechecked and transformer environment read refused.'
+printf '%s\n' 'ok llama: five checked units and whole native match llama2.c on three prompts, interpreter on two. Both engines passed decoder cases. Only math rechecked on a math edit. Changed wire type and transformer environment read refused.'

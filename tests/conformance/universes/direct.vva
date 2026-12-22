@@ -1,0 +1,4 @@
+// expect: reject E_STAGE
+comptime struct Bad { itself: type(_) }
+const fn bad() -> Bad { Bad { itself: Bad } }
+pub fn probe() -> usize { 42 }

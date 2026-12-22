@@ -39,14 +39,12 @@ Specify ownership, effects, failures, execution refinement and trust boundaries.
 
 ## Levels for compile-time records
 
-The [current selector and field reducer](language.md#compile-time-types)
-only need `type`, which ranges over runtime types. The next step is a
-compile-time record that can carry related choices together. Consider
-choosing an index and its sentinel in one operation. A caller needs
-both the element type for storage and the matching value for encoding.
+A [compile-time record](language.md#compile-time-records) can choose
+an index and its sentinel together. The caller needs the element type
+for storage and the matching value for encoding. This
+[executable example](../tests/conformance/universes/format.vva) yields 511.
 
 ```rust
-// Proposed syntax. No compile-time record is executable yet.
 comptime struct Format { element: type, sentinel: usize }
 const fn format(n: usize) -> Format {
     if n <= 255 { Format { element: u8, sentinel: 255 } }
@@ -86,9 +84,15 @@ a strict increase at the offending field or alias. In particular,
 `U(k) : U(k)` requires k ≥ k + 1. Reject unsolved orders at public
 boundaries. Only order-zero layouts reach valvalia IR. Evaluation may
 select types and construct ordinary expressions, and the independent
-checker still verifies each concrete result. Before implementing this
-proposal, pin the example's expected 511, a two-level registry and
-direct, aliased and mutually recursive level failures.
+checker still verifies each concrete result. The
+[focused cases](../tests/conformance/universes/) cover direct, aliased,
+function-signature and mutually recursive failures.
+
+The implemented slice uses `type(k)` for an exact classifier and `type(_)`
+for inference. It constructs records of named types and `usize` values.
+A [two-level registry](../tests/conformance/universes/registry.vva)
+stores a record type and a function type. Storing whole record values,
+capturing environments and general function bodies remain future work.
 
 ## Interface-sufficient checking
 

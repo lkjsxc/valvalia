@@ -6,6 +6,11 @@ the result from the original bytes. Failure returns a diagnostic and leaves
 the position unchanged. `take_at` accepts ordered entries with padding and
 rejects any start before the current position. `finish` requires exact EOF.
 The checked `window` contract covers the range and returned length.
+A [compile-time record](../../docs/language.md#compile-time-records)
+groups the four-byte read width with the unsigned bits and signed
+dimension type. The two reader signatures project those types. This
+makes the wire choice visible in one place but adds more code than
+the original two concrete signatures for a single format.
 
 The [checkpoint reader](transformer.vva) walks the tensor layout once before
 allocating the model. For each tensor it divides the remaining byte count by
