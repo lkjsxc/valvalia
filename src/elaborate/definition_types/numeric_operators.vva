@@ -83,7 +83,10 @@ impl Infer<'_, '_> {
         // Retry only after one of these actual input equations changes.
         self.watch_shape(left, id); self.watch_shape(right, id);
         self.watch_shape(left_value, id); self.watch_shape(right_value, id);
-        if self.shape(left).is_none() {
+        // A primitive shift count may still resolve to any integer or to
+        // a user-defined RHS. Wait for it before considering Shl<usize>,
+        // Shr<usize> or the Self-RHS assignment traits.
+        if self.shape(left).is_none() || (operation.shift() && primitive_left && right_open) {
             return Ok(false);
         }
         let (declaration, owner) = match contracts::declaration(self.source, self.names, operation, span) {

@@ -349,9 +349,14 @@ impl Infer<'_, '_> {
         if let Some(arguments) = arguments {
             let Some(bound) = implementation.trait_ty else { return Ok(Match::No); };
             let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(Match::No); };
-            if path.args.len() != arguments.len() { return Ok(Match::No); }
+            // Complete defaults on the impl pattern so Self and earlier parameters
+            // constrain the match without binding unknown caller positions.
+            let Some((_, patterns, _)) = self.trait_application(target, &path, &environment)? else {
+                return Ok(Match::No);
+            };
+            if patterns.len() != arguments.len() { return Ok(Match::No); }
             for position in 0..arguments.len() {
-                pending.push((self.source_type(path.args[position], &environment)?, arguments[position]));
+                pending.push((patterns[position], arguments[position]));
             }
         }
         let mut deferred = false;

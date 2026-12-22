@@ -1,0 +1,19 @@
+// expect: value 42
+// witness: {}
+use std::ops::{Add, Neg};
+struct Input<T>(T);
+struct Sum<T>(T, T);
+
+impl<T> Add for Input<T> {
+    type Output = Sum<T>;
+    fn add(self, rhs: Self) -> Sum<T> { Sum(self.0, rhs.0) }
+}
+impl Neg for Sum<i64> {
+    type Output = i64;
+    fn neg(self) -> i64 { -(self.0 + self.1) }
+}
+pub fn probe() -> i64 {
+    let sum: Sum<i64> = Input(-20i64) + Input(-22i64);
+    assert_eq!(-sum, 42);
+    -(Input(-20i64) + Input(-22i64))
+}

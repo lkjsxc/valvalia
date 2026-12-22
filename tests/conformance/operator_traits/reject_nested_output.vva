@@ -1,0 +1,16 @@
+// expect: reject E_TYPE
+// witness: {}
+use std::ops::{Add, Neg};
+struct Input<T>(T);
+struct Sum<T>(T, T);
+impl<T> Add for Input<T> {
+    type Output = Sum<T>;
+    fn add(self, rhs: Self) -> Sum<T> { Sum(self.0, rhs.0) }
+}
+impl Neg for Input<i64> {
+    type Output = i64;
+    fn neg(self) -> i64 { -self.0 }
+}
+pub fn probe() -> i64 {
+    -(Input(-20i64) + Input(-22i64))
+}
