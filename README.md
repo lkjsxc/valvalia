@@ -251,6 +251,12 @@ policy, mixed or uncertain changes, retain full coverage. Main pushes, tags
 and merge groups always run the full native and host gates. Select `full`
 on a manual [check](.github/workflows/check.yml) run to request both gates.
 
+Hosted gates distribute the `pass` and `fail` directories and the remaining
+conformance inputs across three existing runners. Each case still runs at
+both inlining limits in one batch. To measure the original single pool on
+the same revision, select both `full` and `single_conformance` on a manual
+run. A local full gate uses one pool.
+
 Exercise selection and partitioning with `python3 tools/ci-change-scope-test.py`,
 `bash tools/gate-plan-test.sh` and `bash witness/plan-test.sh` (requires jq).
 

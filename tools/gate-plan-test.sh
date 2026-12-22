@@ -2,6 +2,7 @@
 # Exercise the actual planner and CLI without building the compiler.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+unset VALVALIA_GATE_SINGLE_CONFORMANCE
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/tools"
@@ -34,6 +35,37 @@ for suite in http history-change-rules llama world f32; do
     } > expected
     diff -u expected <(grep '^suite ' shard)
 done
+# Exercise the declarations with a recording command. New directories and
+# loose cases must follow the same route as the existing remaining inputs.
+mkdir -p tests/conformance/{pass,fail,other,.hidden}
+touch tests/conformance/{README.md,case.vva,case.vvair,.skip.vva}
+(
+    source tools/gate-suites.sh
+    check_binary=target/valvalia
+    check_suite_jobs=4
+    check_reuse=()
+    declare -a check_timeout=([1800]=1800s)
+    parallel_step() {
+        [[ $1 == 4 ]] || exit 1
+        shift 2
+        "$@"
+    }
+    bash() {
+        [[ "$*" == "tools/gate-worker-profile.sh timeout --kill-after=10s 1800s target/valvalia test $7 --stats --jobs 4 --also-default --inline-limit 64" ]] || exit 1
+        echo "$7"
+        [[ $7 != "${fail_on:-}" ]]
+    }
+    gate_single_conformance=false
+    gate_conformance_suites > roots
+    printf '%s\n' tests/conformance/{case.vva,case.vvair,fail,other,pass} > expected
+    diff -u expected <(LC_ALL=C sort roots)
+    if fail_on=tests/conformance/case.vva conformance_remaining > /dev/null; then exit 1; fi
+    gate_single_conformance=true
+    gate_conformance_suites > roots
+    diff -u <(echo tests/conformance) roots
+)
+VALVALIA_GATE_SINGLE_CONFORMANCE=true bash tools/check.sh --list-suites > single
+diff -u <(grep -v '^suite conformance-' full) single
 # Matrix/listing must not create a store or run any suite.
 [[ ! -e target ]]
 expect_failure() {
@@ -59,6 +91,9 @@ remove_suite() {
         }; print "" }
     ' original > "$manifest"
 }
+remove_suite conformance-pass
+expect_failure 'missing suite: conformance-pass' --matrix
+VALVALIA_GATE_SINGLE_CONFORMANCE=true expect_failure 'missing suite: conformance-pass' --matrix
 remove_suite trait-constants
 expect_failure 'missing suite: trait-constants' --matrix
 cp original "$manifest"

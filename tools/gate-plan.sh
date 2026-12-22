@@ -33,7 +33,9 @@ gate_plan() {
     local -A expected=()
     declare -ga gate_shards=()
     declare -gA gate_owner=() gate_known_shards=()
-    gate_declared=$(gate_inventory) || return 1
+    # Validate the whole partition even when one worker pool will cover all
+    # three conformance roots. Only collapse the actual execution/listing.
+    gate_declared=$(gate_single_conformance=false gate_inventory) || return 1
     while read -r kind name; do
         if [[ ! $name =~ ^[a-z][a-z0-9-]*$ || -v expected[$name] ||
               ( $kind != shared && $kind != suite ) ]]; then
@@ -74,6 +76,9 @@ gate_plan() {
     gate_same_shard generate generated || return 1
     # Keep the original six-scope / 131-control audit intact.
     gate_same_shard macro-origins-native macro-origins-expression macro-origins-statement macro-origins-type-fragment-lexical || return 1
+    if [[ $gate_single_conformance == true ]]; then
+        gate_declared=$(gate_inventory) || return 1
+    fi
 }
 # A focused job still runs every shared preflight and the same declaration
 # as the full gate. World consumes the binary from tool-build.

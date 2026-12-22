@@ -35,6 +35,9 @@ if [[ $# == 2 && -z $gate_shard ]]; then
     echo 'gate shard name must not be empty' >&2
     exit 2
 fi
+# A local full run can still batch every case in a single worker pool.
+gate_single_conformance=${VALVALIA_GATE_SINGLE_CONFORMANCE:-false}
+if [[ $gate_mode == run && -z $gate_shard ]]; then gate_single_conformance=true; fi
 gate_plan tools/gate-shards.txt
 if [[ $gate_shard == focus-* ]]; then gate_focus "$gate_shard"; fi
 if [[ -n $gate_shard ]] && { [[ ! $gate_shard =~ ^[a-z][a-z0-9-]*$ ]] || [[ ! -v gate_known_shards[$gate_shard] ]]; }; then

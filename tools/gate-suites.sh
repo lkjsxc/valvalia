@@ -26,6 +26,33 @@ gate_prepare() {
     serial_step closed-build timeout --kill-after=10s "${check_timeout[600]}" bash tools/closed-semantics.sh "$check_binary" build
     serial_step generate generate
 }
+conformance_cases() {
+    bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[1800]}" "$check_binary" test "$1" --stats --jobs "$check_suite_jobs" --also-default --inline-limit 64 "${check_reuse[@]}"
+}
+conformance_remaining() {
+    # Match test_runner.discover's visible children. Keep original paths for
+    # imports, diagnostics and references, including new top-level cases.
+    local child count=0
+    for child in tests/conformance/*; do
+        case "$child" in
+            tests/conformance/pass|tests/conformance/fail|tests/conformance/.*) continue ;;
+        esac
+        [[ -d $child || $child == *.vva || $child == *.vvair ]] || continue
+        conformance_cases "$child" || return 1
+        count=$((count + 1))
+    done
+    ((count > 0)) || { echo 'no remaining conformance inputs' >&2; return 1; }
+}
+gate_conformance_suites() {
+    # Each request feeds the default and inline-64 routes from one source snapshot.
+    if [[ $gate_single_conformance == true ]]; then
+        parallel_step "$check_suite_jobs" conformance conformance_cases tests/conformance
+    else
+        parallel_step "$check_suite_jobs" conformance conformance_remaining
+        parallel_step "$check_suite_jobs" conformance-pass conformance_cases tests/conformance/pass
+        parallel_step "$check_suite_jobs" conformance-fail conformance_cases tests/conformance/fail
+    fi
+}
 gate_parallel_suites() {
     # Start the macro suites before other workers queue. Each uses one worker and
     # has the existing watchdog. The native suite still runs the full aggregate.
@@ -187,8 +214,7 @@ gate_parallel_suites() {
     parallel_step 1 concrete-unit-policy timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-unit-policy-test.sh "$check_binary"
     parallel_step 2 runtime-admission timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-admission-test.sh "$check_binary"
     parallel_step 4 pool-publication timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-publication-test.sh --compiler "$check_binary"
-    # Each request feeds the default and inline-64 routes from one source snapshot.
-    parallel_step "$check_suite_jobs" conformance bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[1800]}" "$check_binary" test tests/conformance --stats --jobs "$check_suite_jobs" --also-default --inline-limit 64 "${check_reuse[@]}"
+    gate_conformance_suites
     parallel_step 1 lending-callables timeout --kill-after=10s "${check_timeout[600]}" bash tools/lending-callables-test.sh "$check_binary"
     parallel_step "$check_suite_jobs" generated bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[600]}" "$check_binary" test target/gate/generated --stats --jobs "$check_suite_jobs" --also-default --inline-limit 64 "${check_reuse[@]}"
     parallel_step "$check_suite_jobs" semantic-structure timeout --kill-after=10s "${check_timeout[600]}" bash tools/closed-semantics.sh "$check_binary" structure
