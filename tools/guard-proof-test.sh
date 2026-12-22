@@ -129,7 +129,7 @@ sed 's/y <= z/z <= y/' "$work/b.vva" >"$work/d.vva"
 policy 1 d a --proof "$work/multi.proof"
 grep -q 'transitive" changed=requires refuted ' "$work/changed.err"
 phase=bad-tree
-sed 's/ 1$/ 0/' "$proof" >"$work/bad-tree"
+sed -E '/^(sum|split) /s/ 1$/ 0/' "$proof" >"$work/bad-tree"
 policy 1 new old --proof "$work/bad-tree"
 [[ $(grep -c 'unproved E_PROOF ' "$work/bad-tree.err") == 6 ]]
 phase=duplicate
