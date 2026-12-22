@@ -85,6 +85,9 @@
 - [Interpreter traces](language.md#interpreter-capability-traces) replay without grants.
   The history refactor reproduced three parent traces. Six rejected variants
   diverged at entry or the first changed output write.
+  [Certificate replay](structure.md#certificate-replay) checks the exact
+  parent and predicts which traces need a candidate run. A request can
+  name one intentional stdout change.
 - Checked cells preserve 112 objects and 7,352 item identities.
   [Pinned census](real-programs.md#checked-cells-in-the-pinned-census)
 - [Sealed invariants](ir.md#mutable-sealed-invariants) check owner boundaries and discharge Reader checks.

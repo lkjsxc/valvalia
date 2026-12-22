@@ -8,6 +8,7 @@ mod join_evidence;
 struct Request {
     options: Options,
     request: String,
+    replay: Option<String>,
     dry: bool,
     plan_only: bool,
     evidence: bool,
@@ -28,6 +29,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
     let mut arguments: Vec<Vec<u8>> = Vec::new();
     arguments.push(b"check"[..].to_vec());
     let mut request = String::new();
+    let mut replay = None;
     let mut dry = false;
     let mut plan_only = false;
     let mut evidence = false;
@@ -53,11 +55,20 @@ fn parse(values: &[String]) -> Result<Request, String> {
         else if name == "--policy" { policy = true; }
         else if name == "--refactor" { policy = true; refactor = true; }
         else if name == "--unit-builds" { unit_builds = true; }
-        else if matches!(name, "--request" | "--against" | "--against-source-dir" | "--against-library-dir" | "--limit" | "--id" | "--format" | "--units" | "--against-units") {
+        else if matches!(name, "--replay" | "--request" | "--against" | "--against-source-dir" | "--against-library-dir" | "--limit" | "--id" | "--format" | "--units" | "--against-units") {
             at += 1usize;
             if at == values.len() { return Err(format!("E_USAGE {name} needs a value")); }
             match name {
-                "--request" => request = values[at].clone(),
+                "--replay" => {
+                    if replay.is_some() || values[at].is_empty() { return Err("E_USAGE supply one --replay TRACE".to_string()); }
+                    replay = Some(values[at].clone());
+                }
+                "--request" => {
+                    if values[0usize] == "certificate" && (!request.is_empty() || values[at].is_empty()) {
+                        return Err("E_USAGE supply one --request FILE".to_string());
+                    }
+                    request = values[at].clone();
+                }
                 "--against" => against = values[at].clone(),
                 "--against-source-dir" => against_source = Some(values[at].clone()),
                 "--against-library-dir" => against_library = values[at].clone(),
@@ -102,10 +113,18 @@ fn parse(values: &[String]) -> Result<Request, String> {
     if options.configuration_explicit && against.ends_with(".vvair") {
         return Err("E_USAGE --debug-assertions requires source input; serialized IR already contains its selected meaning".to_string());
     }
+    if replay.is_some() {
+        if values[0usize] != "certificate" || unit_builds || !units.is_empty() || options.unit_provider.is_some()
+            || options.uefi || options.user_target || !options.grants.is_empty() || options.image_key.is_some()
+            || !options.arguments.is_empty() {
+            return Err("E_USAGE --replay here requires a whole-program Linux certificate without grants, image key or arguments".to_string());
+        }
+        options.replay = true;
+    }
     options.command = "check".to_string();
     options.index = false;
     options.inline_limit = Some(0usize);
-    Ok(Request { options, request, dry, plan_only, evidence, recover, against, against_source, against_library, limit, detail, format, units, against_units, policy, refactor, unit_builds })
+    Ok(Request { options, request, replay, dry, plan_only, evidence, recover, against, against_source, against_library, limit, detail, format, units, against_units, policy, refactor, unit_builds })
 }
 fn normal(path: &str) -> String {
     if path.starts_with("./") { path[2usize..].to_string() } else { path.to_string() }
@@ -259,7 +278,7 @@ fn unit_identities(world: &mut World, options: &Options, manifest: &str, stats: 
 }
 fn certificate(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, String> {
     if request.against.is_empty() { return Err("E_USAGE certificate requires --against PARENT".to_string()); }
-    if request.dry || request.recover || !request.request.is_empty() || !request.detail.is_empty() {
+    if request.dry || request.recover || (request.replay.is_none() && !request.request.is_empty()) || !request.detail.is_empty() {
         return Err("E_USAGE certificate accepts comparison inputs, not edit or detail selectors".to_string());
     }
     if request.options.unchecked { return Err("E_USAGE certificate requires independently checked IR".to_string()); }
@@ -280,8 +299,20 @@ fn certificate(world: &mut World, request: &Request, stats: &mut Stats) -> Resul
     drop(after);
     let old_units = unit_identities(world, &before_options, &request.against_units, stats)?;
     let new_units = unit_identities(world, &request.options, &request.units, stats)?;
-    let (report, refused) = meaning::certificate(old.original().checked(), new.original().checked(), &old_units, &new_units,
-        !request.units.is_empty(), request.limit, request.format.as_str(), request.policy, request.refactor)?;
+    let old = old.original().checked();
+    let new = new.original().checked();
+    let format = request.format.as_str();
+    let (mut facts, impact, ids) = meaning::verified::certificate(old, new, &old_units, &new_units,
+        request.policy, request.refactor, matches!(format, "note" | "note-json"), request.replay.is_some())?;
+    let mut replay = String::new();
+    if let Some(path) = &request.replay {
+        let (text, problem) = super::trace::review(world, path, &request.request, &before_options,
+            &request.options, old, new, &ids, &facts.facts, request.limit, format)?;
+        replay = text;
+        if facts.refused.is_empty() { facts.refused = problem; }
+    }
+    let (report, refused) = meaning::certificate(old, new, &old_units, &new_units,
+        !request.units.is_empty(), request.limit, format, facts, impact, &replay)?;
     world.stdout().write(report.as_bytes());
     if !refused.is_empty() { return Err(refused); }
     Ok(0u8)

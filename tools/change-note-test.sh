@@ -43,6 +43,33 @@ grep -q '^Rows  direct=1 layout-ripple=0 ' "$work/short"
 note --format note-json --limit 0 | jq -e '.impact.affected.omitted==3 and .impact.unaffected.omitted==1
     and .changes==[] and .impact.affected.instances==[]' >/dev/null
 
+# Dropping an unexecuted instance leaves the trace untouched. Even when
+# nothing is printed, a changed executed callee must trigger replay.
+"$compiler" run "$work/old.vva" --engine interpreter --record "$work/probe" --no-store > "$work/expected"
+rc=0
+note --replay "$work/probe" --format json --limit 0 > "$work/replay" 2> "$work/problem" || rc=$?
+[[ $rc == 1 ]]
+jq -e '.replay.verdict=="refused" and .replay.intersection=={count:1,omitted:1,instances:[]}
+    and (.replay.problem|startswith("E_TRACE call 1 finish "))' "$work/replay" >/dev/null
+sed '/fn unrelated/d' "$work/old.vva" > "$work/new.vva"
+note --replay "$work/probe" --format json | jq -e '.replay | .verdict=="preserved" and
+    .changed.instances==["ir:unrelated"] and .intersection.count==0 and
+    (.executed.instances|sort)==["ir:accepts","ir:header","ir:probe"]' >/dev/null
+"$compiler" run "$work/new.vva" --engine interpreter --replay "$work/probe" --no-store | cmp - "$work/expected"
+
+# Equal projections pair by ordinal. The name main now selects the other
+# body even though every pair is equal and the manifest is unchanged.
+printf '%s\n' 'pub fn main() -> u8 { 1u8 }' 'pub fn other() -> u8 { 2u8 }' > "$work/entries.vva"
+"$compiler" ir "$work/entries.vva" --no-store -o "$work/old.vvair"
+sed 's/^fn "main"/fn "_tmp"/;s/^fn "other"/fn "main"/;s/^fn "_tmp"/fn "other"/' "$work/old.vvair" > "$work/new.vvair"
+"$compiler" run "$work/old.vvair" --engine interpreter --record "$work/entry" --no-store > "$work/expected"
+rc=0
+"$compiler" certificate "$work/new.vvair" --against "$work/old.vvair" --no-store --format json \
+    --replay "$work/entry" > "$work/replay" 2> "$work/problem" || rc=$?
+[[ $rc == 1 ]]
+jq -e '.correspondence=="equal-whole-projection" and .replay.intersection.count==0 and
+    .replay.verdict=="refused" and (.replay.problem|startswith("E_TRACE call 1 finish "))' "$work/replay" >/dev/null
+
 # The target arrives through a parameter. Both this invoker and its forwarding
 # caller must be unknown when there is no direct dependency on the change.
 cat >"$work/old.vva" <<'SOURCE'
@@ -160,6 +187,9 @@ check_note
 jq -e '[.changes[]|select(.kind=="instance")|{identity,edit}]==[{"identity":"ir:get","edit":"layout-ripple"},
     {"identity":"ir:make","edit":"direct"},{"identity":"ir:probe","edit":"layout-ripple"}]' "$work/note.json" >/dev/null
 note --format note | grep -q '^Rows  direct=[0-9]* layout-ripple=2 '
+"$compiler" run "$work/old.vva" --engine interpreter --record "$work/layout" --no-store > "$work/old-output"
+note --replay "$work/layout" --format note-json | jq -e '.replay.verdict=="matched" and
+    (.replay.intersection.instances|sort)==["ir:get","ir:make","ir:probe"]' >/dev/null
 # An added test keeps its row (its name can be the only trace of new behaviour);
 # a modified test stays folded into the Rows count.
 cat >"$work/old.vva" <<'SOURCE'
@@ -175,4 +205,4 @@ note --format note > "$work/tests.note"
 grep -q '^added "slash_is_accepted" level=checked-ir origin=test$' "$work/tests.note"
 ! grep -q '^"plain" ' "$work/tests.note"
 grep -q '^Rows  .* folded-test=[1-9]' "$work/tests.note"
-echo 'ok change note expected=11 completed=11 results=11 complete'
+echo 'ok change note expected=15 completed=15 results=15 complete'

@@ -806,9 +806,14 @@ pub(crate) mod verified {
         pub display: BTreeMap<String, String>,
         pub detail: Option<NoteDetail>,
     }
+    pub struct InstanceMap {
+        pub parent: Vec<String>,
+        pub candidate: Vec<String>,
+        pub changed_uses: BTreeSet<String>,
+    }
     pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::CheckedProgram,
         old_units: &BTreeMap<String, crate::check::units::ReviewIdentity>, new_units: &BTreeMap<String, crate::check::units::ReviewIdentity>,
-        policy: bool, refactor: bool, note: bool) -> Result<(Certificate, Option<super::impact::Partition>), String> {
+        policy: bool, refactor: bool, note: bool, replay: bool) -> Result<(Certificate, Option<super::impact::Partition>, InstanceMap), String> {
         let (old_names, new_names) = super::certificate_names::pair(old.program(), new.program())?;
         let old_ids = old_names.functions;
         let mut new_ids = new_names.functions;
@@ -862,8 +867,16 @@ pub(crate) mod verified {
                 new.program(), &new_ids, &new_names.types, &facts))
         } else { None };
         let detail = if note { Some(note_detail(old, &old_ids, &old_names.display, &old_names.types, new, &new_ids, &new_names.display, &new_names.types, &facts)) } else { None };
+        // Even equal shapes can carry distinct cleanup. Reuse the note's
+        // nominal use comparison separately from the body delta.
+        let changed_uses = if replay && !old.program().destructors.is_empty() {
+            let (_, uses) = super::impact::dependencies(old.program(), &old_ids, &old_names.types,
+                new.program(), &new_ids, &new_names.types, &[]);
+            uses
+        } else { BTreeSet::new() };
+        let mapping = InstanceMap { parent: old_ids, candidate: new_ids, changed_uses };
         Ok((Certificate { refused, witnesses, facts, parent, candidate, identical: parent - modified - removed,
-            modified, added, removed, correspondence, display, detail }, impact))
+            modified, added, removed, correspondence, display, detail }, impact, mapping))
     }
     // Unit evidence is review-only and must have been admitted/authenticated by
     // the unit driver. Imported placeholder bodies are never compared as local
@@ -993,9 +1006,9 @@ pub(crate) fn impact_list(out: &mut String, key: &str, ids: &[String], limit: us
 }
 pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::CheckedProgram,
     old_units: &std::collections::BTreeMap<String, crate::check::units::ReviewIdentity>, new_units: &std::collections::BTreeMap<String, crate::check::units::ReviewIdentity>,
-    units_selected: bool, limit: usize, format: &str, policy: bool, refactor: bool) -> Result<(String, String), String> {
+    units_selected: bool, limit: usize, format: &str, report: verified::Certificate,
+    impact: Option<impact::Partition>, replay: &str) -> Result<(String, String), String> {
     let note = matches!(format, "note" | "note-json");
-    let (report, impact) = verified::certificate(old, new, old_units, new_units, policy, refactor, note)?;
     let kinds: Vec<String> = vec!["instance".to_string(), "authority".to_string(), "ceiling".to_string(),
         "requires".to_string(), "ensures".to_string(), "signature".to_string(), "unit-interface".to_string(),
         "layout".to_string(), "type-identity".to_string(), "destructor".to_string()];
@@ -1139,8 +1152,10 @@ pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::Check
             }
             out.push(']');
         }
+        out.push_str(replay);
         out.push_str("}\n");
     } else {
+        out.push_str(replay);
         if let Some(partition) = &impact {
             let detail = report.detail.as_ref().unwrap();
             let shown = local_affected.len().min(limit - selected.len());

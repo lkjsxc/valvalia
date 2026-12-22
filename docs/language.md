@@ -2636,8 +2636,12 @@ compares status, scalar output and diagnostics and must end the trace.
 pass for this particular input. The [history cases](../tests/change-rules/history/README.md)
 exercise both preserved behavior and an intentional reply change.
 
-The binary format starts with `valvalia-trace 1` and a newline, followed by
-frames and a 32-byte SHA-256 digest of all preceding bytes. A frame contains
+The binary format starts with `valvalia-trace 2` and a newline, followed by
+the recording program's exact checked IR identity (64 lowercase hex bytes),
+frames and a 32-byte SHA-256 digest of all preceding bytes. Regenerate older
+traces. [Certificate replay](structure.md#certificate-replay) checks this
+identity against its parent. Ordinary replay compares calls across programs.
+A frame contains
 the method name, operands, failure operation, typed response and output buffer.
 Numbers and lengths use eight little-endian bytes. This records one interpreter
 host boundary. It gives no evidence for native runs, other schedules, child

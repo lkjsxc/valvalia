@@ -986,6 +986,53 @@ a verifier returning the wrong tip from one asking for extra authority.
 [Historical replay](../bench/change-note-replay.py) measures one pair
 before choosing all pairs or an even sample above six estimated serial hours.
 
+#### Certificate replay
+
+```sh
+target/valvalia run old.vva --engine interpreter --record run.trace
+target/valvalia certificate new.vva --against old.vva --replay run.trace --format note-json
+```
+
+Record with the entry and grants needed by the program. The certificate
+requires a [trace](language.md#interpreter-capability-traces) from the exact
+checked parent. It takes the entry from the trace and replays the parent
+through finish and end of input without live grants. This works for whole
+Linux programs, including checked IR. An explicit `--entry` must agree.
+The command emits the certificate and suppresses program output.
+
+The JSON `replay` object names the trace by its SHA-256 footer and reports
+three sets of canonical parent instances. `executed` contains functions
+entered on the parent, including indirect calls and implicit cleanup.
+`changed` contains modified and removed instance rows, including layout
+ripples. `intersection` contains instances in both. `--limit` bounds each
+displayed list. The decision uses the complete sets.
+
+- `preserved` predicts agreement from an empty intersection and skips
+  candidate execution. The selected entry must still correspond and its
+  grant manifest must match. Located failures, changes that can redirect
+  cleanup and explicit reply requests require candidate replay.
+- `matched` means the candidate consumed the same trace to completion.
+- `refused` reports the first divergence in `problem` and exits 1. A bad
+  trace or wrong parent fails before the certificate is issued.
+- `requested` means the candidate consumed the trace with one required
+  successful stdout write changed exactly as specified. Supply the following
+  JSON shape with `--request FILE` alongside `--replay`. Use the literal
+  expected UTF-8 strings including newlines. The report binds the request
+  file by SHA-256. The trace and request each obey `--input-bytes`.
+
+```json
+{"version":1,"entry":"main","call":1,"method":"write_stdout","before":"old\n","after":"new\n"}
+```
+
+Call zero is the entry. The ordinal, method and both strings must match.
+All responses, later calls, finish and end of input remain mandatory.
+Replay refusal applies independently of `--policy`. The
+[history gate](../tests/change-rules/history/README.md#interpreter-trace-checks)
+tests the prediction against direct replay. The prediction has no general
+proof. The result covers one interpreter interaction under recorded
+responses. It makes no claim about other inputs, native execution, schedules
+or live state transfer.
+
 #### Unit certificates
 
 Optionally select both `--units MANIFEST --against-units MANIFEST` and the

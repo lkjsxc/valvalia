@@ -62,6 +62,9 @@ fn valid_connector(address: &[u8]) -> bool {
 }
 
 pub trait Host {
+    /// Observe the checked program's own function indices, including calls
+    /// that fail a precondition before the first instruction.
+    fn enter_instance(&mut self, _function: usize) {}
     /// Stop even if the program ignores the error from an interrupted call.
     fn interrupted(&self) -> bool { false }
     fn failure_operation(&self) -> u64;
@@ -1865,6 +1868,7 @@ impl<H: Host> Interpreter<'_, H> {
             }
             self.validate_value(*ty, value)?;
         }
+        self.host.enter_instance(function);
         let spec_arguments = self.spec_arguments(function, &args)?;
         let requires = self.program.functions[function].requires.clone();
         self.specifications(function, &requires, &spec_arguments, None, false)?;
