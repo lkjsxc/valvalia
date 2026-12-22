@@ -1603,7 +1603,7 @@ fn parameter_leaf_source(
     if borrowed && mutable { return None; }
     Some(Place { local: index, projections: projections.to_vec() })
 }
-fn projected_type(types: &[Type], mut ty: usize, projections: &[Projection]) -> Option<usize> {
+pub(crate) fn projected_type(types: &[Type], mut ty: usize, projections: &[Projection]) -> Option<usize> {
     for projection in projections { ty = classes::step(types, ty, projection)?; }
     Some(ty)
 }
@@ -2046,6 +2046,27 @@ fn check_external_write(
         }
     }
     Ok(())
+}
+/// A view that moves within its entry referent needs no check of its origin.
+fn check_parameter_write(
+    types: &[Type],
+    function: &Function,
+    target: &Origin,
+    destination: &Place,
+    value: &Provenance,
+    line: usize,
+) -> Result<(), Diagnostic> {
+    let mut replaced = Provenance { loans: Vec::new(), absent: Vec::new() };
+    for loan in &value.loans {
+        let mut address = target.clone();
+        address
+            .projections
+            .extend_from_slice(&loan.holder.projections[destination.projections.len()..]);
+        if !classes::advances(types, function, &address, loan) {
+            replaced.loans.push(loan.clone());
+        }
+    }
+    check_external_write(target, destination, &replaced, line)
 }
 fn validate_stored_view(state: &State, target: &Origin, line: usize) -> Result<(), Diagnostic> {
     if let Root::Local(local) = target.root {
@@ -4259,7 +4280,7 @@ fn check_function_body(
                         classes::write(&mut state, types, function, &leaf, loan, line)?;
                     }
                 } else {
-                    for target in &targets { check_external_write(target, &destination, &carried, line)?; }
+                    for target in &targets { check_parameter_write(types, function, target, &destination, &carried, line)?; }
                 }
                 let known_tag = tag_at(&state, &[Origin::local(*src)], &Place::local(*src));
                 let predicate = state.predicates.get(src).cloned();
@@ -4805,7 +4826,7 @@ fn check_function_body(
                                 classes::write(&mut state, types, function, &leaf, loan, line)?;
                             }
                         } else {
-                            for target in &targets { check_external_write(target, &stored, &value, line)?; }
+                            for target in &targets { check_parameter_write(types, function, target, &stored, &value, line)?; }
                         }
                         let tag = tag_at(&state, &[Origin::local(args[1])], &source);
                         Some((source, value, tag))

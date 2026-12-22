@@ -1,0 +1,17 @@
+// expect: reject E_BORROW
+// The next node is another object with another text. The caller would go on
+// naming the text of the first.
+struct Node<'a> { text: &'a str, next: Option<&'a Node<'a>> }
+struct Walk<'a> { cur: &'a Node<'a> }
+impl<'a> Walk<'a> { fn step(&mut self) { if let Some(next) = self.cur.next { self.cur = next; } } }
+pub fn probe() -> usize {
+    let one = String::from("one");
+    let mut two = String::from("three");
+    let b = Node { text: &two, next: None };
+    let a = Node { text: &one, next: Some(&b) };
+    let mut w = Walk { cur: &a };
+    w.step();
+    let text = w.cur.text;
+    two.push_str("a longer text that moves the buffer");
+    text.len()
+}

@@ -482,6 +482,11 @@ impl Compiler<'_> {
                 // generic receiver. A by-value key next to &mut storage
                 // (e.g. Entry) still supplies an independent input.
                 if parameter == index && (other.mutable_storage || leaf.path == other.path) { continue; }
+                // A view inside the old referent is a new view only if it
+                // leads to one of the same type, as a list node leads to the
+                // next. A parser's tokens do not become a token's text.
+                if parameter == index && other.path.starts_with(&leaf.path)
+                    && !self.leads_to(self.leaf_type(locals[*index].ty, &other.path), self.leaf_type(locals[*index].ty, &leaf.path)) { continue; }
                 if other.label == leaf.label {
                     from.push(ir::InputLeaf { index: *index, projections: other.path.clone() });
                 }
@@ -520,6 +525,35 @@ impl Compiler<'_> {
         }
         for store in stores { leaves.push(store); }
         Some(ir::ReturnSource::Leaves(leaves))
+    }
+
+    fn leaf_type(&self, root: usize, path: &[ir::Projection]) -> Option<usize> {
+        crate::check::projected_type(&self.types, root, path)
+    }
+    fn leads_to(&self, from: Option<usize>, to: Option<usize>) -> bool {
+        let (Some(from), Some(mut to)) = (from, to) else { return true; };
+        if let ir::TypeKind::Ref { inner, .. } = self.types[to].kind { to = inner; }
+        if let ir::TypeKind::Slice { inner, .. } = self.types[to].kind { to = inner; }
+        let mut pending = vec![from];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if ty == to || ty == ir::U8 && matches!(self.types[to].kind, ir::TypeKind::Str) { return true; }
+            if !seen.insert(ty) { continue; }
+            match &self.types[ty].kind {
+                ir::TypeKind::Dyn { .. } | ir::TypeKind::Function { .. } => return true,
+                ir::TypeKind::Str => pending.push(ir::U8),
+                ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Slice { inner, .. }
+                    | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Box { inner }
+                    | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner }
+                    | ir::TypeKind::Guard { reference: inner, .. } => pending.push(*inner),
+                ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     pub(super) fn return_elision(

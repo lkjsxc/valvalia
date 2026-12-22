@@ -1,0 +1,12 @@
+// expect: value 3
+// An owned tree keeps one class for the text at every depth.
+struct Tree<'a> { text: &'a str, kids: Vec<Tree<'a>> }
+struct Walk<'a> { cur: &'a Tree<'a> }
+impl<'a> Walk<'a> { fn down(&mut self) { self.cur = &self.cur.kids[0]; } }
+pub fn probe() -> usize {
+    let word = String::from("abc");
+    let root = Tree { text: "", kids: vec![Tree { text: &word, kids: Vec::new() }] };
+    let mut w = Walk { cur: &root };
+    w.down();
+    w.cur.text.len()
+}

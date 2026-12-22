@@ -896,9 +896,19 @@ of the reference, and a shared borrow form that dereferences it, take the
 referent as their source and keep no link to the holders read before it.
 Three facts carry this. The caller lent the storage while the stored loan was
 live, so no exclusive borrow or write of the storage reaches the referent. A
-callee may change the referent only under a checked store contract. The name
-continues to mean the entry referent and a read includes every declared
-source. An access that reads the stored reference reads its storage, and
+callee may change the referent only to a part of itself, or under a checked
+store contract. The name continues to mean the entry referent and a read
+includes every declared source.
+
+A shared view may replace a stored one without a contract when each of its
+sources is static, or is the entry referent or an owned part of it, and it has no
+parents. The caller goes on naming the lent referent and reads the views stored
+behind it by their classes. So the referent's type, or a slice's element type, must
+not reach itself through a reference, a cell or an erased type: the same type there
+is another object whose views the caller does not name. A stored exclusive view
+needs its exact entry referent.
+
+An access that reads the stored reference reads its storage, and
 conflicts with a loan over that
 storage as a read through a local holder does. Only a `&T` leaves the storage
 of a parameter, a `&[T]` among them: the referent of an exclusive reference, a

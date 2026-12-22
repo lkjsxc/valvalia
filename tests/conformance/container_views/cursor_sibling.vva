@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// The caller keeps the two fields apart, so one cannot take the other's text.
+struct Pair<'a> { left: &'a str, right: &'a str }
+impl<'a> Pair<'a> { fn shift(&mut self) { self.left = &self.right[1..]; } }
+pub fn probe() -> usize {
+    let one = String::from("a");
+    let mut two = String::from("bc");
+    let mut pair = Pair { left: &one, right: &two };
+    pair.shift();
+    let left = pair.left;
+    two.push_str("a longer text that moves the buffer");
+    left.len()
+}

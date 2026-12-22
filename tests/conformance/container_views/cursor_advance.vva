@@ -1,0 +1,11 @@
+// expect: value 3
+// A reader moves its view forward inside the bytes it was given.
+struct Reader<'a> { bytes: &'a [u8] }
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> &'a [u8] {
+        let (head, tail) = self.bytes.split_at(n);
+        self.bytes = tail;
+        head
+    }
+}
+pub fn probe() -> usize { let mut r = Reader { bytes: b"abc" }; r.take(1).len() + r.take(2).len() }

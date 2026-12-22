@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// One path keeps the entry text, the other brings a new one.
+struct Words<'a> { rest: &'a str }
+impl<'a> Words<'a> {
+    fn set(&mut self, other: &str) { self.rest = if other.is_empty() { &self.rest[1..] } else { other }; }
+}
+pub fn probe() -> usize { let mut w = Words { rest: "abc" }; w.set("d"); w.rest.len() }

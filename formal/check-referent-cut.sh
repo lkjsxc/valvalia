@@ -170,7 +170,7 @@ e2e2cd9809748043fbdc3e99496e190c32949c88aa54bb2e0b6f469401530699  storage.vva
 d07643964a115ee8518563ed591fcbcad3b6840df8f7b9dab2d25c1c05468196  methods.vva
 3453bf17e96f24d2baf99febf0201c06eb2d2ee04589c9823c51d64dea147bfb  facts.vva
 aab3254495fd0a3f7ffb553023d8484f5dc8a039b0818cff92a2dc8c1b068c20  blocks.vva
-586fe27fd2ac9d6ecd01b7654ad77c482a5eddeea8ffc6a7f056c74c5fee2ed2  classes.vva
+a45d23588b2f811705b69b4045ae168f8c740330ab6bf54bd6ae981468d32477  classes.vva
 PIN
 # The other places the model relies on, each inside its function: the
 # sources of `access` and the roots it takes its candidates for, and that

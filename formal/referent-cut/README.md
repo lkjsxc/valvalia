@@ -133,6 +133,15 @@ reads; the kernel takes it from the type of the place. A holder is a
 local, named by its number: a parameter that is a reference, or the
 destination of a borrow.
 
+One accepted write is outside the model. A callee may replace a stored shared
+view by an owned part of its entry referent, or by a static view, without a
+contract (`advances` in `classes.vva`). The slot then points elsewhere than at
+entry, so fact 2 does not hold for a read through it. The argument for this
+rule is informal: the loan is shared and stays live in the caller, so no
+exclusive loan or write reaches any part of the entry referent; a guard in it is
+excluded by its borrow word at run time; and the type condition keeps the views
+behind the new referent in the classes that the old name reads.
+
 `ReferentCutGhost.lean` is the independent side: logical cells, a memory that
 says which cells hold a reference, the cell a name denotes, and which loans a
 reference was derived from. The facts are statements about that memory.

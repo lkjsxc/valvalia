@@ -1,0 +1,16 @@
+// expect: value 12
+// The elements hold views of their own. All elements share one class.
+struct Token<'a> { text: &'a str }
+struct Parser<'a> { tokens: &'a [Token<'a>] }
+impl<'a> Parser<'a> {
+    fn bump(&mut self) { self.tokens = &self.tokens[1..]; }
+}
+pub fn probe() -> usize {
+    let a = String::from("a");
+    let b = String::from("bb");
+    let tokens = [Token { text: &a }, Token { text: &b }];
+    let mut p = Parser { tokens: &tokens[..] };
+    let first = p.tokens[0].text;
+    p.bump();
+    first.len() * 10 + p.tokens[0].text.len()
+}

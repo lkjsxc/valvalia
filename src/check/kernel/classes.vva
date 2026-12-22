@@ -319,18 +319,64 @@ pub(super) fn install(state: &mut State, mut loan: Loan, types: &[Type], functio
     Ok(())
 }
 
+// A callee may move a stored shared view within its entry referent, or to static
+// storage, without telling its caller. The caller goes on naming the referent
+// it lent, exactly. That name covers every loan the new view needs. It also
+// decides which views a later read finds behind the referent, so the new view
+// must find them in the same classes:
+// - an owned part has the referent's type only as an occurrence in a recursive
+//   component, which has one class;
+// - a part of a slice is a run of its elements, which have one class;
+// - behind a reference the same type can be another object with other views. So
+//   the type must not reach itself through one. A cell counts as a reference:
+//   its payload has no name. A dynamic or callable type hides what it reaches.
+pub(super) fn advances(types: &[Type], function: &Function, address: &Origin, loan: &Loan) -> bool {
+    !loan.sources.is_empty() && loan.sources.iter().all(|source| advanced(address, loan, source))
+        && one_inventory(types, function, address)
+}
+fn advanced(address: &Origin, loan: &Loan, source: &SourceBound) -> bool {
+    let original = entry(address);
+    !loan.mutable && loan.parents.is_empty() && (source.origin.root == Root::Static
+        || source.cut == original.cut && source.partitions.is_empty()
+            && is_prefix(&original.origin.projections, &source.origin.projections) && source.origin.root == original.origin.root)
+}
+fn one_inventory(types: &[Type], function: &Function, address: &Origin) -> bool {
+    let Some(mut ty) = base(types, function, &address.root) else { return false; };
+    for projection in &entry(address).origin.projections {
+        let Some(next) = concrete_step(types, ty, projection) else { return false; };
+        ty = next;
+    }
+    if let TypeKind::Slice { inner, .. } = types[ty].kind { ty = inner; }
+    let mut pending = vec![(ty, false)];
+    let mut seen: BTreeSet<(usize, bool)> = BTreeSet::new();
+    while let Some((at, crossed)) = pending.pop() {
+        if crossed && at == ty { return false; }
+        if !seen.insert((at, crossed)) { continue; }
+        match &types[at].kind {
+            TypeKind::Dyn { .. } | TypeKind::Function { .. } => return false,
+            TypeKind::Ref { inner, .. } | TypeKind::Cell { inner } | TypeKind::RefCell { inner }
+                | TypeKind::Guard { reference: inner, .. } => pending.push((*inner, true)),
+            kind => { for child in children(kind) { pending.push((child, crossed)); } }
+        }
+    }
+    true
+}
+
 // Check the store at the write itself, including writes on nonreturning
 // paths. The declared union is available on every subsequent read. This
 // overapproximates even reads that precede the first write.
-pub(super) fn external(state: &State, address: &Origin, loan: &Loan, line: usize) -> Result<(), Diagnostic> {
+pub(super) fn external(
+    state: &State, types: &[Type], function: &Function, address: &Origin, loan: &Loan, line: usize,
+) -> Result<(), Diagnostic> {
     let original = entry(address);
     for source in &loan.sources {
-        if source.origin == original.origin { continue; }
+        if source.origin == original.origin && source.exact { continue; }
         if let Some(permitted) = state.stores.get(address) {
             if source.origin.root == Root::Static || permitted.iter().any(|input|
                 input.origin.root == source.origin.root && input.cut == source.cut
                 && is_prefix(&input.origin.projections, &source.origin.projections)) { continue; }
         }
+        if advanced(address, loan, source) && one_inventory(types, function, address) { continue; }
         return Err(error(line, "E_BORROW", "write changes external view provenance without a declared mutation contract"));
     }
     Ok(())
@@ -349,7 +395,7 @@ pub(super) fn write(
                 install(state, next, types, function, line)?;
                 validate_stored_view(state, &address, line)?;
             }
-            Root::Parameter(_) => external(state, &address, loan, line)?,
+            Root::Parameter(_) => external(state, types, function, &address, loan, line)?,
             Root::Static => return Err(error(line, "E_BORROW", "stored view requires writable storage")),
         }
     }

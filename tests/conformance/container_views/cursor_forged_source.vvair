@@ -1,0 +1,96 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# The body stores another input and does not declare it.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Cursor" struct move "at" 9
+type "[t4]" slice shared 4
+type "&t21" ref shared 8
+type "&mut t20" ref mut 7
+type "&mut t22" ref mut 9
+type "[t4;1]" array 4 1
+type "&t26" ref shared 12
+fn "set" 2 0
+local "cursor" 10 let
+local "other" 9 let
+local "$" 9 let
+local "$" 11 let
+local "$" 9 let
+local "$" 0 let
+local "$" 0 let
+@2:71 read 2 copy 1
+@2:59 borrow 3 mut 0 deref field 0
+@2:59 intrinsic 4 "replace" 3 2
+@2:59 drop 4
+@2:59 unit 5
+@2:1 drop 5
+@2:1 unit 6
+@2:1 drop 1
+@2:1 drop 0
+@2:1 return 6
+endfn
+fn "probe" 0 4
+local "$" 4 let
+local "$" 12 let
+local "one" 12 let
+local "$" 4 let
+local "$" 12 let
+local "two" 12 mut
+local "$" 13 let
+local "$" 4 let
+local "$" 13 let
+local "$" 4 let
+local "$" 9 let
+local "$" 9 let
+local "$" 7 let
+local "c" 7 mut
+local "$" 10 let
+local "$" 13 let
+local "$" 4 let
+local "$" 13 let
+local "$" 4 let
+local "$" 9 let
+local "$" 9 let
+local "$" 0 let
+local "$" 4 let
+local "$" 4 let
+@4:16 int 0 1
+@4:15 array 1 0
+@4:1 assign 1 2
+@4:40 int 3 2
+@4:39 array 4 3
+@4:1 assign 4 5
+@5:30 borrow 6 shared 2
+@5:30 int 7 0
+@5:30 borrow 8 shared 6 deref
+@5:30 intrinsic 9 "vec_len" 8
+@5:30 view-range 10 shared exclusive 7 9 6 deref
+@5:30 borrow 11 shared 10 deref
+@5:17 struct 12 11
+@5:1 assign 12 13
+@3:5 drop 10
+@3:5 drop 6
+@6:9 borrow 14 mut 13
+@6:17 borrow 15 shared 5
+@6:17 int 16 0
+@6:17 borrow 17 shared 15 deref
+@6:17 intrinsic 18 "vec_len" 17
+@6:17 view-range 19 shared exclusive 16 18 15 deref
+@6:17 borrow 20 shared 19 deref
+@6:5 call 21 0 14 20
+@3:5 drop 21
+@3:5 drop 19
+@3:5 drop 15
+@7:10 int 22 0
+@7:5 read 23 copy 13 field 0 deref index 22
+@3:5 drop 22
+@3:5 drop 13
+@3:5 drop 5
+@3:5 drop 2
+@3:5 return 23
+endfn
