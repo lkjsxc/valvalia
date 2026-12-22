@@ -1952,7 +1952,7 @@ source_file("vector_traits_probe.vva", Some("fn probe()->bool{let values:Vec<i64
         count += 1;
     }
     if 172usize % workers == shard {
-        record(source_case("element_constraints_and_existing_view_storage_rules_are_enforced_0006", "vector_traits_probe.vva", Some("$std/lib.vva"), vec![
+        record(source_case("shared_views_in_vectors_can_be_cloned_0000", "vector_traits_probe.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
 source_file("$std/sequence.vva", None),
@@ -1975,7 +1975,7 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("vector_traits_probe.vva", Some("fn probe(){let value:i64=1;let values=vec![&value];values.clone();}")),
-], "E_BORROW"), errors);
+], ""), errors);
         count += 1;
     }
     if 173usize % workers == shard {
@@ -6097,7 +6097,7 @@ source_file("projected_returns.vva", Some("\nfn stored<'a>(carrier: &&'a i64) ->
         count += 1;
     }
     if 429usize % workers == shard {
-        record(source_case("source_exclusive_leaf_projection_is_a_named_unsupported_boundary_0000", "projected_returns.vva", Some("$std/lib.vva"), vec![
+        record(source_case("source_exclusive_leaf_projection_cannot_extend_the_carrier_borrow_0000", "projected_returns.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
 source_file("$std/sequence.vva", None),
@@ -6120,7 +6120,7 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("projected_returns.vva", Some("fn bad<'a>(carrier:&&'a mut i64)->&'a i64{&**carrier}")),
-], "E_UNSUPPORTED"), errors);
+], "E_BORROW"), errors);
         count += 1;
     }
     if 430usize % workers == shard {
