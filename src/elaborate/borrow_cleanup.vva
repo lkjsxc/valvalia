@@ -39,8 +39,12 @@ impl Builder<'_, '_> {
         if !self.carries_references(ty) {
             return BTreeSet::new();
         }
+        // The reference may be a bounded result that lies behind another one
+        // stored in this storage. The checker then keeps the storage as well.
+        let crossed = place.projections.iter().any(|step| matches!(step, ir::Projection::Deref));
         let mut dependencies = BTreeSet::new();
         for local in self.storage_dependencies(place) {
+            if crossed { dependencies.insert(local); }
             if let Some(parents) = self.carriers.get(&local) {
                 for parent in parents {
                     dependencies.insert(*parent);

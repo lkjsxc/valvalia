@@ -1,0 +1,35 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# `get` returns the slot behind field 0. The write through its bound must not
+# count as the declared store to field 1.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&i64" ref shared 3
+type "&mut &i64" ref mut 7
+type "S" struct move "p" 8 "q" 7
+type "&mut S" ref mut 9
+fn "get" 1 8
+return-leaf 0 bound 0
+local "s" 10 let
+local "p" 8 let
+@1 borrow 1 mut 0 deref field 0 deref
+@1 drop 0
+@1 return 1
+endfn
+fn "set" 2 0
+store-leaf 0 deref field 1 from 1
+local "s" 10 let
+local "t" 7 let
+local "slot" 8 let
+local "done" 0 let
+@2 call 2 0 0
+@3 assign 1 2 deref
+@4 drop 2
+@4 unit 3
+@4 return 3
+endfn
