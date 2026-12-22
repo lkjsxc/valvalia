@@ -64,7 +64,7 @@ def complete(run):
                 job["conclusion"] == "skipped"):
             continue
         steps = required.pop(job["name"], None)
-        # The advisory witness uses continue-on-error. Check actual step results too.
+        # A successful job may have skipped its required steps.
         if not steps or not passed(job) or not steps.issubset(s["name"] for s in job["steps"] if passed(s)):
             return False
     return not required

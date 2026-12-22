@@ -90,9 +90,12 @@ class Qualification(unittest.TestCase):
         self.assertIsNone(self.verify(native=data))
         self.assertIsNone(self.verify(native=dict(check, total_count=101)))
 
-    def test_advisory_failure_and_tag(self):
+    def test_witness_job_and_step(self):
         for index in range(len(witness["jobs"])):
             data = deepcopy(witness)
+            data["jobs"][index]["conclusion"] = "failure"
+            self.assertIsNone(self.verify(rust=data))
+            data["jobs"][index]["conclusion"] = "success"
             data["jobs"][index]["steps"][0]["conclusion"] = "skipped" if index == 0 else "failure"
             self.assertIsNone(self.verify(rust=data))
 

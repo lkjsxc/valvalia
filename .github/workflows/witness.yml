@@ -65,7 +65,6 @@ jobs:
     if: needs.prepare.outputs.matrix != ''
     runs-on: ubuntu-latest
     timeout-minutes: 300
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
