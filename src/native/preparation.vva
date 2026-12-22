@@ -26,6 +26,7 @@ pub(super) const IMAGE_DATA: u64 = 1u64 << 19u32;
 pub(super) const PIPE: u64 = 1u64 << 20u32;
 pub(super) const UNIX_LISTEN: u64 = 1u64 << 21u32;
 pub(super) const SIMD: u64 = 1u64 << 22u32;
+pub(super) const PARALLEL: u64 = 1u64 << 23u32;
 
 pub(super) struct Features {
     pub flags: u64,
@@ -52,6 +53,7 @@ pub(super) fn census(program: &Program) -> Features {
     let mut image_ref_body = vec![false; program.functions.len()];
     for (index, function) in program.functions.iter().enumerate() {
         for instruction in &function.body {
+            if matches!(instruction.op, Op::Par) { flags |= PARALLEL; }
             if matches!(instruction.op, Op::ImageRef { .. }) {
                 flags |= IMAGE_DATA;
                 image_ref_body[index] = true;

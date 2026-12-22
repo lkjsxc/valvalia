@@ -18,7 +18,7 @@ sub owner {
         $file =~ m{/(?:cache|units|units/claims)\.vva$} ? 'fragment/link' :
         $file =~ m{/(?:image_data|records|units/image_tables|units/table_data)\.vva$} ? 'data' :
         $file =~ m{/profiling\.vva$} ? 'signal' :
-        $file =~ m{/(?:workers|platform|read_region|child_entry|process|entry|foreign|foreign_session|
+        $file =~ m{/(?:workers|parallel|platform|read_region|child_entry|process|entry|foreign|foreign_session|
                        connect_deadline|environment|lifecycle|network|readiness|storage|unix|diagnostics)\.vva$}x ? 'linux' :
         'shared';
     return "owner $file $role " . sha256_hex($source) . "\n";
@@ -34,7 +34,7 @@ sub inventory {
     my $args = qr/(\((?:[^()]++|(?-1))*\))/;
     my $effect = qr/
         \.(?:call|call_register|raw|raw_bytes|relative_entry|append_fragment|
-            open_frame|restore_frame|manage_stack|start_stack|push_argument|output|
+            open_frame|restore_frame|enter_arm|leave_arm|resume_join|manage_stack|start_stack|push_argument|output|
             pad_arguments|release_arguments|veneer_\w+|system_memory|encode_\w+|memory|word) |
         \b(?:a|self)\.(?:push|pop) |
         \b(?:stack_available|stack_check|prologue|helper_frame|guarded_frame|helper_site) |
@@ -57,7 +57,7 @@ sub inventory {
         # operations inside the constructors, outgoing areas and veneers.
         if (($file eq 'src/native.vva' && $fn =~ /^(?:invoke|call|stack_check|guarded_frame)$/) ||
             ($file eq 'src/native/platform.vva' && $fn eq 'emit') ||
-            ($file eq 'src/x86.vva' && $fn =~ /^(?:output|open_frame|restore_frame|pad_arguments|release_arguments|rr|push|pop)$/) ||
+            ($file eq 'src/x86.vva' && $fn =~ /^(?:output|open_frame|restore_frame|enter_arm|leave_arm|resume_join|pad_arguments|release_arguments|rr|push|pop)$/) ||
             ($file =~ m{^src/native/uefi/} && $fn =~ /^(?:enter_firmware|timer|setup_segments)$/)) {
             # Keep reviewed instructions readable in diffs. Platform setup
             # is pinned through the entry call, before diagnostics and exit.
@@ -103,6 +103,9 @@ sub check_controls {
         ['src/native/process.vva', 'a.condition(3, directory_ready);', 'a.condition(2, directory_ready);'],
         ['src/native/platform.vva', 'a.condition(4, read_only);', 'a.condition(5, read_only);'],
         ['src/native/platform.vva', 'a.condition(5, failed);', 'a.condition(4, failed);'],
+        ['src/native/parallel.vva', 'stack_available(self.a, self.platform, 16, self.site)', 'stack_available(self.a, self.platform, 8, self.site)'],
+        ['src/native/parallel.vva', 'a.condition(4, joined);', 'a.condition(5, joined);'],
+        ['src/x86.vva', 'self.encode_rr(0x89, BP, R11, true);', 'self.encode_rr(0x89, BP, SP, true);'],
         ['src/native/platform.vva', 'let arguments = [DI, SI, D, C, R8, R9];', 'let arguments = [DI, SI, D, C, R8];'],
         ['src/native/registers.vva', 'let pool = [R8, R9, R10, DI, SI, B, R14, R15];',
             'let pool = [R8, R9, R10, DI, SI, BP, R14, R15];'],

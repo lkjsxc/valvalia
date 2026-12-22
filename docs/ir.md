@@ -1540,6 +1540,36 @@ and coherence during replay. They contribute no IR or checked declarations.
 The report gives no authority to publish the resulting IR or use it for an
 executable, interpreter run or checked edit of the refused source root.
 
+## Native paired calls
+
+On Linux x86-64 the emitter pins both direct calls' arguments, destinations
+and separate ownership flags in the caller's frame. Both input moves commit
+before launch. The [guarded stacks](native-stack.md) and runtime contexts
+are private to each thread. The entry width includes the caller and is split
+between the two subtrees. No grant, profiling, a refused heap or stack
+reservation, or a failed `clone` selects execution in order. Other targets
+can execute the calls in order without a sibling.
+
+The sealed runtime publishes the frame, heap split and continuations before
+`clone` using x86-64 store ordering. The sibling shares the address space,
+files, filesystem state, signal dispositions and thread group. Linux writes
+the aligned parent TID word before return and clears the same word on thread
+exit. The caller waits with shared `FUTEX_WAIT` and rechecks after every
+return. Only a zero load acquires the outcome and releases the loans, heap
+range and stack. A trap records code, file and line in the arm's context.
+Nested joins propagate after both outcomes, choosing the left trap first.
+Only the root reports it. No arm unwinds user destructors on a trap.
+
+The allocator owns a contiguous range of 536-byte states. Each state's word
+63 holds the exclusive range end when active, or zero for a solitary static
+state. The two disjoint ranges have private free lists and region cursors.
+Pooled blocks record their source state while live. Releasing a moved input
+whose source is outside the active range recycles it locally, without reading
+another thread's state. After join the parent owns both ranges, so it can
+reuse child free lists and release returned owners. Dedicated mappings still
+move with their unique owners. The [runtime tests](../tools/parallel-test.sh)
+exercise joins, fallback, ownership transfer and trap selection.
+
 ## Native CPU profiles and selected IR
 
 CPU profiling is an explicit build option:

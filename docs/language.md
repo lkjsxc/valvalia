@@ -1754,7 +1754,12 @@ shared results may outlive reference-only environments while owners live.
 Generic/associated result families can refine similarly: acyclic callees first,
 recursive groups conservatively. This does not prove unused generic hidden effects.
 Implicit capture of stored views in opaque generic results and dynamic lending callables remain unfinished.
-Only borrowed_closure_escape remains pending; concurrency uses isolated processes and owned messages, not shared-address-space threads.
+Only borrowed_closure_escape remains pending. In addition to isolated processes
+and owned messages, [paired calls](#paired-calls) can share checked loans
+for the duration of a join. On Linux x86-64 the granted width is a ceiling
+including the caller. The native runtime uses at most 256 threads to bound
+allocator work. Profiling uses one thread. If a sibling cannot start, the
+caller executes both arms in order.
 
 ## Source library
 

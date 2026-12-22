@@ -32,8 +32,9 @@ fn payload_class(bytes: u64) -> u64 {
     class
 }
 
-// Free-list heads occupy the first 64 words of allocator state. The next three
-// words are the current region's cursor, remaining bytes and next region size.
+// Only classes 0..=16 are pooled. Word 63 holds the exclusive end of the
+// allocator states owned by this thread (zero in a single-state runtime).
+// The next three words hold the region cursor, remaining bytes and growth hint.
 // Regions grow geometrically; a refused request is retried down to the pages
 // needed by this allocation. Retained regions supply slabs and medium blocks.
 fn take_region(bytes: u64) -> u64 {
@@ -72,7 +73,9 @@ fn take_region(bytes: u64) -> u64 {
     cursor
 }
 
-// Each block has {class, next_free} followed by a power-of-two payload.
+// Each pooled block has {class, state when live or next when free} followed
+// by a power-of-two payload. A scoped fork splits the states at a fixed
+// boundary. After join the parent can use every free list in both halves.
 // Payloads through 1 MiB are reused by class. Small blocks are carved from
 // 4096-byte slabs inside regions; medium blocks are carved directly. Larger
 // blocks have independent mappings so growth can remap without copying.
@@ -89,17 +92,26 @@ pub fn allocate(bytes: u64) -> u64 {
         raw_store64(block + 8, 0);
         return block + 16;
     }
-    let head = raw_allocator_state() + class * 8;
-    let old = raw_load64(head);
+    let state = raw_allocator_state();
+    let head = state + class * 8;
+    let mut source = state;
+    let mut old = raw_load64(head);
+    if old == 0 {
+        let end = raw_load64(state + 504);
+        while old == 0 && source + 536 < end {
+            source = source + 536;
+            old = raw_load64(source + class * 8);
+        }
+    }
     if old != 0 {
-        raw_store64(head, raw_load64(old + 8));
-        raw_store64(old + 8, 0);
+        raw_store64(source + class * 8, raw_load64(old + 8));
+        raw_store64(old + 8, source);
         return old + 16;
     }
     if block_size > 4096 {
         let block = take_region(block_size);
         raw_store64(block, class);
-        raw_store64(block + 8, 0);
+        raw_store64(block + 8, state);
         return block + 16;
     }
     let slab = take_region(4096);
@@ -114,7 +126,7 @@ pub fn allocate(bytes: u64) -> u64 {
         next = block;
     }
     raw_store64(head, raw_load64(slab + 8));
-    raw_store64(slab + 8, 0);
+    raw_store64(slab + 8, state);
     slab + 16
 }
 
@@ -131,7 +143,15 @@ pub fn release(pointer: u64) -> u64 {
         }
         return 0;
     }
-    let head = raw_allocator_state() + class * 8;
+    // An input moved across a live split may come from another thread.
+    // Do not even read that state's metadata. Recycle it on this side.
+    let state = raw_allocator_state();
+    let origin = raw_load64(block + 8);
+    let mut destination = state;
+    if origin > state && origin < raw_load64(state + 504) {
+        destination = origin;
+    }
+    let head = destination + class * 8;
     raw_store64(block + 8, raw_load64(head));
     raw_store64(head, block);
     0

@@ -181,7 +181,8 @@ pub(super) fn namespace(
     grants: &[ir::EntryGrant],
     profile_path: Option<&str>,
 ) -> String {
-    let mut inputs = "valvalia-native-functions-4\0linux-x86_64\0".as_bytes().to_vec();
+    // The three parallel support labels extend the external label prefix.
+    let mut inputs = "valvalia-native-functions-5\0linux-x86_64\0".as_bytes().to_vec();
     // Grant values and the selected entry do not occur in function bodies, but
     // grant count and profiler presence change the external label prefix.
     word(&mut inputs, grants.len());

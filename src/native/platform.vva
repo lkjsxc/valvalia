@@ -11,7 +11,7 @@ pub(super) const TRAP_CODE: i64 = 16;
 const RESULT: i64 = 24;
 pub(super) const TRAP_LINE: i64 = 32;
 pub(super) const TRAP_FILE: i64 = 40;
-const STACK_TOP: i64 = 48;
+pub(super) const STACK_TOP: i64 = 48;
 const GROW_RETURN: i64 = 56;
 const GROW_NEEDED: i64 = 64;
 const GROW_REQUEST: i64 = 72;
@@ -104,6 +104,7 @@ pub struct Platform {
     pub command_environment: bool,
     pub blocking_lock: bool,
     pub simd: bool,
+    pub parallel: bool,
 
     pub clock_read: Label,
     pub process_spawn: Label,
@@ -159,6 +160,9 @@ pub struct Platform {
     pub pipe: Label,
     pub unix_listen: Label,
     pub arena_incarnation: Label,
+    pub pair: Label,
+    pub join_trap: Label,
+    pub sibling_exit: Label,
 }
 impl Platform {
     pub fn new(a: &mut Assembler) -> Self {
@@ -236,6 +240,7 @@ impl Platform {
             command_environment: false,
             blocking_lock: false,
             simd: false,
+            parallel: false,
 
             clock_read: a.label(),
             process_spawn: a.label(),
@@ -289,6 +294,9 @@ impl Platform {
             pipe: a.label(),
             unix_listen: a.label(),
             arena_incarnation: a.label(),
+            pair: a.label(),
+            join_trap: a.label(),
+            sibling_exit: a.label(),
         }
     }
 }
@@ -362,6 +370,10 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.jump(p.grow_stack);
     a.bind(reserved);
     a.start_stack(STACK_TOP);
+    if p.parallel {
+        let width = if profile.is_some() { 1 } else { grants.map_or(1, |plan| plan.thread_width()) };
+        super::parallel::start(a, p, width);
+    }
     if let Some(profile) = profile {
         a.call(profile.start);
     }
@@ -416,6 +428,7 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.immediate(A, 8);
     a.jump(p.trap);
     a.bind(p.trap);
+    if p.parallel { super::parallel::trap(a, p); }
     if grants.map_or(false, |plan| plan.is_child()) {
         // The result descriptor and streams are untrusted until the complete
         // transfer validates. Even stack/signal bootstrap failure is silent.
@@ -478,6 +491,7 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.syscall();
     a.raw(&[0x0f, 0x0b]);
 
+    if p.parallel { super::parallel::emit(a, p); }
     stack(a, p);
     memory(a, p);
     io(a, p);
@@ -1074,7 +1088,9 @@ pub fn data(
 pub(super) fn data_prefix(a: &mut Assembler, p: Platform, bytes: &mut Vec<u8>, offset: usize) {
     a.data_label(p.context, offset + bytes.len());
     bytes.extend_from_slice(&[0u8; 232]);
-    if p.simd { bytes.extend_from_slice(&[0u8; 8]); }
+    if p.parallel {
+        for _ in 232usize..super::parallel::CONTEXT_BYTES { bytes.push(0); }
+    } else if p.simd { bytes.extend_from_slice(&[0u8; 8]); }
     a.data_label(p.signal_action, offset + bytes.len());
     bytes.extend_from_slice(&[1u8, 0, 0, 0, 0, 0, 0, 0]);
     bytes.extend_from_slice(&[0u8; 24]);

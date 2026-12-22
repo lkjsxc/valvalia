@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod cache;
 mod preparation;
+mod parallel;
 use preparation::*;
 
 pub(crate) mod records;
@@ -1536,7 +1537,10 @@ fn emit_function(
     body.specifications(&function.requires, None, false)?;
     let mut at = 0usize;
     while at < function.body.len() {
-        if let Some((source, destination, count, bits)) = scalar::rotation(program, function, at) {
+        if p.parallel && matches!(function.body[at].op, Op::Par) {
+            body.pair(at)?;
+            at += 3;
+        } else if let Some((source, destination, count, bits)) = scalar::rotation(program, function, at) {
             body.emit_rotation(&function.body[at + 6usize], source, destination, count, bits);
             at += 7usize;
         } else {
@@ -1584,7 +1588,8 @@ fn emit_primitive(a: &mut Assembler, p: platform::Platform, label: Label, primit
         Primitive::Remap => a.jump(p.remap),
         Primitive::Unmap => a.jump(p.unmap),
         Primitive::AllocatorState => {
-            a.address(A, p.allocator_state);
+            if p.parallel { a.load(A, CONTEXT, parallel::HEAP); }
+            else { a.address(A, p.allocator_state); }
             a.ret();
         }
         Primitive::Fail => {
@@ -2048,6 +2053,7 @@ fn prepare_program(
     p.diagnostic_stderr = grants.map_or(selected.params == 1 && matches!(program.types[selected.locals[0].ty].kind, TypeKind::World), |provided| provided.iter().any(|grant| matches!(grant, ir::EntryGrant::World | ir::EntryGrant::Stderr)));
     p.command_environment = command_environment;
     p.simd = flags & SIMD != 0u64;
+    p.parallel = flags & PARALLEL != 0u64;
     p.blocking_lock = blocking_lock;
     if let Some(manifest) = child {
         p.diagnostic_stdout = manifest.slots.iter().any(|slot| slot.kind == crate::child_image::Kind::Stdout);

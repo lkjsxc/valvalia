@@ -1,0 +1,354 @@
+//! Scoped two-call joins on Linux x86-64. Only the caller and the sibling
+//! have access to these unforgeable continuations and frame addresses.
+use super::*;
+use super::platform::{Platform, STACK_TOP, SIMD_ENABLED, TRAP_CODE, TRAP_LINE, TRAP_FILE};
+
+// The root has static context storage. A sibling's context occupies one
+// separate page above its stack, with an aligned, initially zero kernel TID.
+const WIDTH: i64 = 240;
+const JOIN_FRAME: i64 = 248;
+pub(super) const HEAP: i64 = 256;
+const FLOOR: i64 = 264;
+const TID: i64 = 272;
+pub(super) const CONTEXT_BYTES: usize = 280;
+const PAGE: i64 = 4096;
+const INITIAL: u64 = 8u64 << 20u32;
+// The final unused size-class slot holds the exclusive end of the owned
+// allocator states. Only classes 0..=16 are ever pooled (library/runtime.vva).
+const HEAP_END: i64 = 504;
+
+// The join frame remains live and pinned across both calls, even on traps.
+const LEFT: i64 = -8;
+const RIGHT: i64 = -16;
+const CALLER: i64 = -24;
+const OUTER: i64 = -32;
+const BUDGET: i64 = -40;
+const SIBLING: i64 = -48;
+const LEFT_CODE: i64 = -56;
+const LEFT_LINE: i64 = -64;
+const LEFT_FILE: i64 = -72;
+const SECOND: i64 = -80;
+const FRAME: u64 = 80;
+
+impl<'a> Body<'a> {
+    pub(super) fn pair(&mut self, at: usize) -> Result<(), Diagnostic> {
+        let arms = [self.a.label(), self.a.label()];
+        let join = self.a.label();
+        self.a.jump(join);
+        for side in 0..2usize {
+            let instruction = &self.function.body[at + 1 + side];
+            let Op::Call { dst, function, args } = &instruction.op else {
+                return Err(self.problem("missing checked parallel call"));
+            };
+            // Both lists have fixed, non-coalesced frame storage. Only the
+            // ordinary calling convention touches the caller's slots here.
+            if self.registers[*dst].is_some() || args.iter().any(|arg| self.registers[*arg].is_some()) {
+                return Err(self.problem("parallel operand lacks frame storage"));
+            }
+            self.site = Span {
+                file: instruction.file.unwrap_or(self.function.file) + self.source_base,
+                line: instruction.line, column: instruction.column, start: 0, end: 0,
+            };
+            self.a.location(self.site.file, self.site.line, self.site.column);
+            self.a.bind(arms[side]);
+            // Saved BP and the next return word. Extra arguments retain the
+            // ordinary call's separate padded stack check.
+            stack_available(self.a, self.platform, 16, self.site);
+            self.a.enter_arm();
+            self.call(*dst, *function, args)?;
+            self.a.leave_arm();
+        }
+        self.a.bind(join);
+        let prefix = &self.function.body[at];
+        self.site = Span {
+            file: prefix.file.unwrap_or(self.function.file) + self.source_base,
+            line: prefix.line, column: prefix.column, start: 0, end: 0,
+        };
+        self.a.location(self.site.file, self.site.line, self.site.column);
+        self.consume_inputs(&self.function.body[at + 1].op);
+        self.consume_inputs(&self.function.body[at + 2].op);
+        helper_site(self.a, self.site);
+        self.a.address(DI, arms[0]);
+        self.a.address(SI, arms[1]);
+        self.a.mov(D, BP);
+        self.a.call(self.platform.pair);
+        Ok(())
+    }
+}
+
+// The grant is a ceiling. A single-threaded run needs no new mapping.
+// The profiling handler and alternate signal stack belong to one thread.
+pub(super) fn start(a: &mut Assembler, p: Platform, width: usize) {
+    a.address(A, p.allocator_state);
+    a.store(CONTEXT, HEAP, A);
+    if width <= 1 { return; }
+    // Bound the dormant-state scan even if the user grants a huge ceiling.
+    let width = width.min(256);
+    let bytes = width as u64 * runtime::ALLOCATOR_STATE_BYTES;
+    let serial = a.label();
+    a.immediate(DI, bytes);
+    a.call(p.map);
+    a.test(A, true);
+    a.condition(4, serial);
+    a.store(CONTEXT, HEAP, A);
+    a.immediate(C, bytes);
+    a.rr(0x01, C, A, true);
+    a.store(A, HEAP_END, C);
+    a.immediate(C, width as u64);
+    a.store(CONTEXT, WIDTH, C);
+    a.bind(serial);
+}
+
+// A trap abandons only the current arm. No destructor runs. Nested joins
+// propagate after both outcomes, unwinding only the private join records.
+pub(super) fn trap(a: &mut Assembler, p: Platform) {
+    a.load(R11, CONTEXT, JOIN_FRAME);
+    a.test(R11, true);
+    a.condition(5, p.join_trap);
+    a.address(R11, p.context);
+    a.compare(CONTEXT, R11);
+    a.condition(5, p.sibling_exit);
+}
+
+fn release(a: &mut Assembler, lost: Label) {
+    a.immediate(A, 11);
+    a.syscall();
+    a.test(A, true);
+    a.condition(8, lost);
+}
+
+// Return to serial execution only while no sibling has begun. A stack
+// always has a low guard, at least one usable page and a high context.
+fn launch(a: &mut Assembler, p: Platform, ready: Label, lost: Label) {
+    let retry = a.label();
+    let smaller = a.label();
+    let mapped = a.label();
+    let serial = a.label();
+    let refused = a.label();
+    let child = a.label();
+    a.load(A, BP, BUDGET);
+    a.immediate(C, 1);
+    a.compare(A, C);
+    a.condition(6, serial);
+    a.immediate(SI, INITIAL);
+    a.bind(retry);
+    a.immediate(DI, 0);
+    a.immediate(D, 0);
+    a.immediate(R10, 0x4022); // NORESERVE | PRIVATE | ANONYMOUS
+    a.immediate(R8, !0u64);
+    a.immediate(R9, 0);
+    a.immediate(A, 9);
+    a.syscall();
+    a.immediate(C, (-4095i64) as u64);
+    a.compare(A, C);
+    a.condition(2, mapped);
+    a.bind(smaller);
+    a.shift(SI, 5, 1);
+    a.immediate(C, (3 * PAGE) as u64);
+    a.compare(SI, C);
+    a.condition(3, retry);
+    a.jump(serial);
+
+    a.bind(mapped);
+    a.lea(DI, A, PAGE);
+    a.lea(SI, SI, -PAGE);
+    a.immediate(D, 3);
+    a.immediate(A, 10);
+    a.syscall();
+    a.test(A, true);
+    let protected = a.label();
+    a.condition(9, protected);
+    a.lea(DI, DI, -PAGE);
+    a.lea(SI, SI, PAGE);
+    release(a, lost);
+    a.jump(smaller);
+
+    a.bind(protected);
+    a.rr(0x01, SI, DI, true);
+    a.lea(SI, SI, -PAGE);
+    a.store(BP, SIBLING, SI);
+    a.store(SI, FLOOR, DI);
+    a.store(SI, STACK_TOP, SI);
+    if p.simd { a.load(A, CONTEXT, SIMD_ENABLED); a.store(SI, SIMD_ENABLED, A); }
+
+    // Split the allocator range before publishing the sibling. Adjacent
+    // states never share free lists, region cursors or growth transactions.
+    a.load(A, BP, BUDGET);
+    a.mov(C, A);
+    a.shift(C, 5, 1);
+    a.store(SI, WIDTH, C);
+    a.rr(0x29, A, C, true);
+    a.store(CONTEXT, WIDTH, A);
+    a.immediate(C, runtime::ALLOCATOR_STATE_BYTES);
+    a.imul(A, C);
+    a.load(D, CONTEXT, HEAP);
+    a.rr(0x01, A, D, true);
+    a.store(SI, HEAP, A);
+    a.load(C, D, HEAP_END);
+    a.store(A, HEAP_END, C);
+    a.store(D, HEAP_END, A);
+
+    // x86-64 store order publishes frame, stack and heap before clone.
+    // VM | FS | FILES | SIGHAND | THREAD | SYSVSEM | PARENT_SETTID |
+    // CHILD_CLEARTID. The kernel installs the TID before either return.
+    a.immediate(DI, 0x350f00);
+    a.lea(D, SI, TID);
+    a.mov(R10, D);
+    a.immediate(A, 56);
+    a.syscall();
+    a.test(A, true);
+    a.condition(8, refused);
+    a.condition(4, child);
+    a.jump(ready);
+
+    a.bind(child);
+    a.mov(CONTEXT, SI);
+    a.load(STACK_FLOOR, CONTEXT, FLOOR);
+    a.load(DI, BP, CALLER);
+    a.load(R11, BP, RIGHT);
+    a.call_register(R11);
+    a.immediate(A, 0);
+    a.bind(p.sibling_exit);
+    a.store(CONTEXT, TRAP_CODE, A);
+    a.store(CONTEXT, TRAP_LINE, LINE);
+    a.store(CONTEXT, TRAP_FILE, FILE);
+    // Growth and trimming may have changed the low end. No stack access
+    // after this point, including in the terminal trap path.
+    a.store(CONTEXT, FLOOR, STACK_FLOOR);
+    a.immediate(DI, 0);
+    a.immediate(A, 60);
+    a.syscall();
+    a.raw(&[0x0f, 0x0b]);
+
+    a.bind(refused);
+    a.load(R8, BP, SIBLING);
+    reclaim(a, lost);
+    a.bind(serial);
+    a.immediate(A, 0);
+    a.store(BP, SIBLING, A);
+    a.store(CONTEXT, WIDTH, A);
+    a.jump(ready);
+}
+
+// R8 is the sibling context. The child either never started or the kernel
+// has cleared its TID. Reattach the entire subtree, including freed blocks.
+fn reclaim(a: &mut Assembler, lost: Label) {
+    a.load(A, R8, HEAP);
+    a.load(C, A, HEAP_END);
+    a.load(D, CONTEXT, HEAP);
+    a.store(D, HEAP_END, C);
+    a.load(DI, R8, FLOOR);
+    a.lea(DI, DI, -PAGE);
+    a.lea(SI, R8, PAGE);
+    a.rr(0x29, SI, DI, true);
+    release(a, lost);
+}
+
+pub(super) fn emit(a: &mut Assembler, p: Platform) {
+    let ready = a.label();
+    let lost = a.label();
+    let returned = a.label();
+    let choose = a.label();
+    let wait = a.label();
+    let joined = a.label();
+    let done = a.label();
+    let right = a.label();
+    let propagate = a.label();
+    a.bind(p.pair);
+    helper_frame(a, p, FRAME);
+    a.store(BP, LEFT, DI);
+    a.store(BP, RIGHT, SI);
+    a.store(BP, CALLER, D);
+    a.load(A, CONTEXT, JOIN_FRAME);
+    a.store(BP, OUTER, A);
+    a.load(A, CONTEXT, WIDTH);
+    a.store(BP, BUDGET, A);
+    a.immediate(A, 0);
+    a.store(BP, SECOND, A);
+    launch(a, p, ready, lost);
+
+    a.bind(ready);
+    a.store(CONTEXT, JOIN_FRAME, BP);
+    a.load(DI, BP, CALLER);
+    a.load(R11, BP, LEFT);
+    a.call_register(R11);
+    a.immediate(A, 0);
+    a.jump(returned);
+    a.bind(p.join_trap);
+    a.resume_join(FRAME);
+    a.bind(returned);
+    a.load(C, BP, SECOND);
+    a.test(C, true);
+    a.condition(5, choose);
+    a.store(BP, LEFT_CODE, A);
+    a.store(BP, LEFT_LINE, LINE);
+    a.store(BP, LEFT_FILE, FILE);
+    a.load(R8, BP, SIBLING);
+    a.test(R8, true);
+    a.condition(5, wait);
+
+    // No sibling to join. Match the interpreter's early exit on a left
+    // trap, including when the second call would diverge.
+    a.test(A, true);
+    a.condition(5, choose);
+    a.immediate(A, 1);
+    a.store(BP, SECOND, A);
+    a.load(DI, BP, CALLER);
+    a.load(R11, BP, RIGHT);
+    a.call_register(R11);
+    a.immediate(A, 0);
+    a.jump(choose);
+
+    // The kernel performs a shared wake. EINTR, EAGAIN, a spurious wake
+    // or an unavailable futex cannot authorize an early return. The aligned
+    // zero load acquires all stores on x86-64, including the final floor.
+    a.bind(wait);
+    a.load_width(D, R8, TID, 4, false);
+    a.test(D, false);
+    a.condition(4, joined);
+    a.lea(DI, R8, TID);
+    a.immediate(SI, 0);
+    a.immediate(R10, 0);
+    a.immediate(A, 202);
+    a.syscall();
+    a.jump(wait);
+    a.bind(joined);
+    a.load(R9, R8, TRAP_CODE);
+    let normal = a.label();
+    a.test(R9, true);
+    a.condition(4, normal);
+    a.load(LINE, R8, TRAP_LINE);
+    a.load(FILE, R8, TRAP_FILE);
+    a.bind(normal);
+    reclaim(a, lost);
+    a.mov(A, R9);
+    a.bind(choose);
+    a.load(C, BP, OUTER);
+    a.store(CONTEXT, JOIN_FRAME, C);
+    a.load(C, BP, BUDGET);
+    a.store(CONTEXT, WIDTH, C);
+    a.load(C, BP, LEFT_CODE);
+    a.test(C, true);
+    a.condition(4, right);
+    a.mov(A, C);
+    a.load(LINE, BP, LEFT_LINE);
+    a.load(FILE, BP, LEFT_FILE);
+    a.jump(propagate);
+    a.bind(right);
+    a.test(A, true);
+    a.condition(4, done);
+    a.bind(propagate);
+    a.jump(p.trap);
+    a.bind(done);
+    epilogue(a);
+
+    // An ambiguous unmap is terminal. No sibling can still be active in
+    // this pair, but an enclosing pair must still observe this failure.
+    a.bind(lost);
+    a.load(C, BP, OUTER);
+    a.store(CONTEXT, JOIN_FRAME, C);
+    a.immediate(LINE, 1);
+    a.immediate(FILE, 0);
+    a.immediate(A, 8);
+    a.jump(p.trap);
+}

@@ -1,0 +1,13 @@
+fn left(value: usize) -> usize {
+    if value == 0 { panic!("first arm"); }
+    value
+}
+
+fn right(value: usize) -> usize {
+    if value == 0 { panic!("second arm"); }
+    value
+}
+
+pub fn main(errors: Stderr, threads: Threads) {
+    let _ = par { left(0), right(0) };
+}

@@ -79,7 +79,8 @@ fn parse_symbol(name: &str) -> Option<Binding> {
 fn platform_symbol(index: usize) -> String { format!("platform:{index}") }
 fn runtime_symbol(name: &str) -> String { format!("runtime:{name}") }
 fn context_key(runtime: &Runtime) -> String {
-    let mut bytes = b"valvalia-unit-native-context-1\0linux-x86_64\0"[..].to_vec();
+    // Bind the parallel helper flag and its platform symbols to fresh objects.
+    let mut bytes = b"valvalia-unit-native-context-2\0linux-x86_64\0"[..].to_vec();
     blob(&mut bytes, &crate::ir_binary::write(runtime.checked_program()));
     crate::sha256::hex_digest(&bytes)
 }
@@ -201,7 +202,7 @@ impl Object {
         let stored_context = take_string(&bytes, &mut at)?;
         if stored_context != context.identity || take_word(&bytes, &mut at)? != source_base { return None; }
         let flags = take_word(&bytes, &mut at)? as u64;
-        if flags & !0x7fffffu64 != 0u64 { return None; }
+        if flags & !0xffffffu64 != 0u64 { return None; }
         let count = take_word(&bytes, &mut at)?;
         if count != sources.len() || count > (bytes.len() - at) / 8usize { return None; }
         let mut own_sources = Vec::new();
@@ -305,7 +306,9 @@ pub fn emit(unit: &CheckedUnit, context: &Context<'_>, source_base: usize) -> Re
     }
     let mut a = Assembler::new();
     a.enable_symbolic_messages();
-    let p = platform::Platform::new(&mut a);
+    let flags = unit_flags(census(program).flags);
+    let mut p = platform::Platform::new(&mut a);
+    p.parallel = flags & PARALLEL != 0u64;
     let mut names = Vec::new();
     for index in 0usize..a.label_count() { names.push((index, platform_symbol(index))); }
     let runtime_functions = labels(&mut a, runtime.checked_program().functions.len());
@@ -332,7 +335,6 @@ pub fn emit(unit: &CheckedUnit, context: &Context<'_>, source_base: usize) -> Re
         }
     }
     emit_drops(&mut a, p, &selection, &mut demand)?;
-    let flags = unit_flags(census(program).flags);
     if flags & IMAGE_DATA != 0u64 { super::image_data::emit(&mut a, program, &layout, functions[0], false)?; }
     for (bytes, label) in &literals { a.bind(*label); a.raw(bytes); }
     let mut code = a.linkable(&names)?;
@@ -1018,6 +1020,7 @@ fn support_code(runtime: &Runtime, program: &Program, selected: usize, binding: 
     p.listener_reuse = flags & LISTENER != 0u64;
     p.command_environment = flags & ENVIRONMENT != 0u64;
     p.simd = flags & SIMD != 0u64;
+    p.parallel = flags & PARALLEL != 0u64;
     p.blocking_lock = flags & LOCK != 0u64;
     p.diagnostic_stdout = grants.iter().any(|grant| matches!(grant, ir::EntryGrant::World | ir::EntryGrant::Stdout));
     p.diagnostic_stderr = grants.iter().any(|grant| matches!(grant, ir::EntryGrant::World | ir::EntryGrant::Stderr));

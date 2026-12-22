@@ -672,6 +672,22 @@ impl Assembler {
         self.encode_rr(0x89, SP, BP, true);
         self.encode_pop(BP);
     }
+    // A guarded arm borrows its caller's frame addressing, while the
+    // return word, saved BP and outgoing arguments stay on its own stack.
+    pub(crate) fn enter_arm(&mut self) {
+        self.encode_push(BP);
+        self.encode_rr(0x89, BP, DI, true);
+    }
+    pub(crate) fn leave_arm(&mut self) {
+        self.encode_pop(BP);
+        self.ret();
+    }
+    // The abandoned stack suffix belongs to a trapped arm. R11 points to
+    // the still-live join frame installed by the sealed runtime.
+    pub(crate) fn resume_join(&mut self, bytes: u64) {
+        self.encode_rr(0x89, BP, R11, true);
+        self.memory(&[0x8d], SP, BP, -(bytes as i64), true);
+    }
     pub(crate) fn push_argument(&mut self) { self.encode_push(A); }
     pub(crate) fn pad_arguments(&mut self) {
         self.immediate(A, 8);

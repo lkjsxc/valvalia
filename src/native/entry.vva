@@ -50,6 +50,12 @@ pub struct Plan {
     child: Option<super::child_entry::Plan>,
 }
 impl Plan {
+    pub(super) fn thread_width(&self) -> usize {
+        for grant in &self.grants {
+            if let EntryGrant::Threads(width) = grant { return *width; }
+        }
+        1
+    }
     pub(super) fn fallible(grant: &EntryGrant) -> bool {
         !matches!(grant, EntryGrant::World | EntryGrant::Stdout | EntryGrant::Stdin
             | EntryGrant::Stderr | EntryGrant::Clock | EntryGrant::Process | EntryGrant::Entropy | EntryGrant::Threads(_) | EntryGrant::TemporaryFiles)
