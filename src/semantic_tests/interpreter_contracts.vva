@@ -898,6 +898,27 @@ fn shared_reference_copy_keeps_real_carrier_and_exclusive_parent_conflicts() {
 }
 
 fn range_views_validate_types_loans_and_utf8_without_the_checker() {
+    // The checker conservatively rejects both owner writes. The interpreter
+    // checks the actual interval [1, 3), so only the write to index 1 conflicts.
+    let outside = include_str!("../../tests/conformance/ir/range_owner_write.vvair");
+    let inside = outside.replace("@14 assign 11 5 index 9", "@14 assign 11 5 index 10");
+    let writes: Vec<(String, bool)> = vec![(outside.to_string(), false), (inside, true)];
+    for (text, overlaps) in writes {
+        let program = crate::ir_text::read(&text).unwrap();
+        let result = crate::semantic_tests::residual::observed_run(
+            &program, 0, &[0u64; 0], &mut Vec::<u8>::new(),
+        );
+        if !overlaps {
+            assert_eq!(observed(must_run(result).value), 3);
+        } else {
+            let error = result.err().expect("write inside a mutable range succeeded");
+            assert!(error.kind == ErrorKind::Interpreter(InterpreterError::ConflictingAccess));
+            assert_eq!(error.line, 14usize);
+        }
+        let diagnostic = crate::check::check(program).err().expect("owner write passed the checker");
+        assert_eq!(diagnostic.code, "E_BORROW");
+    }
+
     let cases: Vec<(String, ErrorKind)> = vec![
         (
             include_str!("../../tests/conformance/ir/range_wrong_bound.vvair").to_string(),
@@ -921,10 +942,6 @@ fn range_views_validate_types_loans_and_utf8_without_the_checker() {
         ),
         (
             include_str!("../../tests/conformance/ir/range_live_owner_drop.vvair").to_string(),
-            ErrorKind::Interpreter(InterpreterError::ConflictingAccess),
-        ),
-        (
-            include_str!("../../tests/conformance/ir/range_owner_write.vvair").to_string(),
             ErrorKind::Interpreter(InterpreterError::ConflictingAccess),
         ),
         (
