@@ -1,5 +1,5 @@
-// expect: reject E_NAME
-// witness: {"rustAccept":true}
+// expect: value 3
+// witness: {}
 const COUNT: usize = 3;
 fn count<const N: usize>() -> usize { N }
 pub fn probe() -> usize { count::<COUNT>() }

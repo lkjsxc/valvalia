@@ -159,12 +159,12 @@ execute 24
 query type grow > "$fixture/expression-type"
 grep -Fq '[u8; N]) -> [u8; N + COUNT]' "$fixture/expression-type"
 query uses value@COUNT > "$fixture/expression-references"
-[[ $(grep -c 'kind=' "$fixture/expression-references") == 12 ]]
+[[ $(grep -c 'fact=uses' "$fixture/expression-references") == 10 ]]
 printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"value@COUNT","name":"EXTRA"},{"op":"rename","id":"grow::generic:N","name":"LEN"}]}' > "$fixture/request"
 "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/expression-rename.log"
 if grep -Fq COUNT "$fixture/source/main.vva"; then echo 'a constant use kept its old name' >&2; exit 1; fi
-grep -Fq 'fn grow<const LEN: usize>(cells: [u8; LEN]) -> [u8; LEN + EXTRA] { [cells[0]; LEN + EXTRA] }' "$fixture/source/main.vva"
-grep -Fq 'Row::<{EXTRA + 1}> { cells: [1u8; 1 + EXTRA] }' "$fixture/source/main.vva"
+grep -Fq 'fn grow<const LEN: usize>(cells: [u8; LEN]) -> [u8; LEN + crate::EXTRA] { [cells[0]; LEN + crate::EXTRA] }' "$fixture/source/main.vva"
+grep -Fq 'Row::<{crate::EXTRA + 1}> { cells: [1u8; 1 + crate::EXTRA] }' "$fixture/source/main.vva"
 publish expression-renamed
 execute 24
 printf 'ok length expressions: written types, exact references, checked rename of constants and parameters, both engines\n'

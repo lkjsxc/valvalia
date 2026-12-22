@@ -1,4 +1,4 @@
-// expect: reject E_TYPE
-// witness: {"rustAccept":true}
+// expect: value 3
+// witness: {}
 const COUNT: usize = 3;
 pub fn probe() -> usize { [0u8; COUNT].len() }
