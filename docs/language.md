@@ -2636,8 +2636,9 @@ read one overlapping input and update separate output rows.
 Arguments and results can own ordinary scalar and aggregate data, including
 vectors and boxes. A top-level input may also borrow such data or a slice or
 string, and an input may [store shared views](../tests/conformance/par/stored_views.vva)
-at any depth: in fields, collections, trees and closure captures. An exclusive
-view crosses only as a direct input. Borrowed results, interior mutable storage,
+at any depth: in fields, collections, trees and closure captures. A [result may store them](../tests/conformance/par/result_views.vva) too
+and keeps its inputs borrowed, as after an ordinary call. An exclusive
+view crosses only as a direct input. Interior mutable storage,
 guards, capabilities and erased values cannot cross the boundary, also not
 behind a view. Each arm must have
 empty host authority throughout its calls and cleanup. Calls through erased

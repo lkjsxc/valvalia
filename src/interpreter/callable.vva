@@ -46,8 +46,8 @@ impl<H: Host> Interpreter<'_, H> {
         self.target_authority(index, authority)?;
         Ok(index)
     }
-    // An input may be one exclusive reference and may store shared ones at any
-    // depth. The exclusive access tested at the par meets every live loan of
+    // An input may be one exclusive reference. Inputs and results may store
+    // shared ones at any depth. The exclusive access tested at the par meets every live loan of
     // its storage, including those the other arm holds inside its inputs.
     fn par_type(&self, first: usize, input: bool) -> Result<(), RunError> {
         let mut pending = vec![first];
@@ -64,7 +64,7 @@ impl<H: Host> Interpreter<'_, H> {
                 TypeKind::Enum { variants, .. } => { for variant in variants { for field in &variant.fields { pending.push(field.ty); } } }
                 TypeKind::Box { inner } | TypeKind::Vec { inner } | TypeKind::Array { inner, .. }
                 | TypeKind::Slice { inner, .. } => pending.push(*inner),
-                TypeKind::Ref { inner, mutable: false } if input => pending.push(*inner),
+                TypeKind::Ref { inner, mutable: false } => pending.push(*inner),
                 _ => return Err(self.invalid("par value is not independently transferable")),
             }
         }

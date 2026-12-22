@@ -2,9 +2,10 @@
 //! each signature, contract, move, result and cleanup at its own source site.
 use super::*;
 
-// Shared views may be stored at any depth of an input. Only a top-level input
-// may be exclusive, and no result holds a view. Walk through every view: its
-// referent obeys the same exclusions as owned data.
+// Inputs and results may store shared views at any depth. Only a top-level
+// input may be exclusive. Walk through every view: its referent obeys the same
+// exclusions as owned data. Each call's return contract names the origins of
+// its result, and its body proves them, as at any other call.
 fn transferable(types: &[Type], ty: usize, argument: bool, line: usize) -> Result<(), Diagnostic> {
     let root = match types[ty].kind {
         TypeKind::Ref { inner, .. } if argument => inner,
@@ -21,8 +22,6 @@ fn transferable(types: &[Type], ty: usize, argument: bool, line: usize) -> Resul
             | TypeKind::Vec { inner } | TypeKind::Box { inner } => pending.push(*inner),
             TypeKind::Struct { .. } | TypeKind::Enum { .. } =>
                 pending.extend_from_slice(&direct_children(&types[index].kind)),
-            TypeKind::Ref { .. } if !argument =>
-                return Err(error(line, "E_BORROW", "par results cannot hold views")),
             TypeKind::Ref { mutable: true, .. } =>
                 return Err(error(line, "E_BORROW", "par permits exclusive views only as direct inputs")),
             TypeKind::Ref { inner, .. } => pending.push(*inner),

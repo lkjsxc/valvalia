@@ -1,0 +1,3 @@
+// expect: reject E_BORROW
+fn leak<'a>(n: &'a i32) -> Vec<&'a i32> { let local = *n; vec![&local] }
+fn main() { let n = 1i32; par { leak(&n), leak(&n) }; }

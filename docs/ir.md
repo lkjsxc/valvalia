@@ -1259,8 +1259,9 @@ Check all arguments in the same incoming state before consuming any. All
 argument and destination locals are distinct. The combined loan set must
 permit every move and every access. Compare the resolved origins of each
 exclusive loan with the other arm, including reborrows and partition evidence.
-An input may be an exclusive view, and may hold shared views at any depth.
-Results hold no views. Walk the complete type graph, including unused variants
+An input may be an exclusive view. Inputs and results may hold shared views at
+any depth. Each result takes the origins its call's
+[return contract](#returned-views) names, and the callee's body proves them. Walk the complete type graph, including unused variants
 and the referent of every view: it consists of scalars, text, slices, arrays,
 structs, enums, boxes, vectors and shared views. This excludes a stored
 exclusive view, interior mutation, capabilities and erased interfaces.
