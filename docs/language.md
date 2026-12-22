@@ -2298,6 +2298,9 @@ whichever function first mentions the type. Cases: [brand fixtures](../tests/con
 
 ## Function specifications
 
+Use [`proof`](proof.md) to check an explicit implication certificate over
+one function’s positional snapshots.
+
 Free functions, inherent methods and trait methods without generics or with
 explicit type parameters may declare preconditions and postconditions:
 

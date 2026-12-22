@@ -11,7 +11,7 @@ pub(crate) use language::{dimension_syntax, facts};
 pub use language::{
     ast, authority, child_image, entry_grants, backend, check, diagnostic, diagnostics, elaborate, frontend, partial_check, generics, ir, ir_text, ir_binary, json,
     names, native, optimizer, resolve, reuse, runtime_memory, runtime_diagnostics, sha256, source, syntax,
-    meaning, semantic, semantic_facts, structure_edit, structure_write, structure_replay, structure_refactor,
+    meaning, proof, semantic, semantic_facts, structure_edit, structure_write, structure_replay, structure_refactor,
 };
 
 /// Rust witness provisioning for the pure compiler.

@@ -180,6 +180,9 @@ erasing its diagnostic location.
 
 ### Function specifications
 
+The standalone [implication checker](proof.md) consumes admitted clauses.
+Its certificate is separate from the IR.
+
 Generic templates lower these same clauses independently for each demanded
 concrete function, including methods after impl, trait and method substitution.
 The receiver is an ordinary signature slot; it grants no additional observation.

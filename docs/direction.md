@@ -8,6 +8,10 @@ whether to change representation.
 
 ## Semantic boundary
 
+Keep [implication certificates](proof.md) separate from execution and policy.
+The checker selects admitted clauses. An independent kernel checks supplied
+refutations without searching for proofs.
+
 Checked valvalia IR defines program identity and is the single trust boundary.
 Keep elaboration untrusted and the checker independent. The interpreter shares
 only the IR data module with the checker and backend. Native emission consumes

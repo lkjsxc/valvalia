@@ -16,6 +16,7 @@ struct Options {
     command: String,
     path: String,
     entry: Option<String>,
+    proof: Option<String>,
     artifacts: Vec<String>,
     program: Option<crate::program_directory::Plan>,
     grants: Vec<String>,
@@ -69,7 +70,7 @@ struct Options {
 }
 
 fn usage() -> &'static str {
-    "valvalia check|build|check-units|build-units|build-entries|run|test|ir|authority|residual|query|edit|compare|certificate <source.vva|program.vvair> [options]\nvalvalia check|ir|build|run|test|authority PROGRAM_DIRECTORY [options]\n\nFind a definition and its dependencies/users together in an indexed snapshot:\n  query --kind neighborhood --id math::increment\n  (Use the task's declaration or .vva path; supply SOURCE/store selectors if not injected.)\n\n  check  Check all source or input IR\n  build  Write a static Linux x86-64 executable\n  build-entries  Write multiple entry images and matched authority reports\n  check-units  Independently check source units through authenticated interfaces\n  build-units  Check units and stream a static executable from admitted objects\n  build-child  Write a transfer-only ELF and authenticated .admission\n  image-authority  Authenticate exact child bytes and canonical checked slots\n  run    Execute main (or probe); bytes after -- are program arguments\n  test   Run #[test] functions through native and interpreter routes\n  ir     Write checked valvalia IR\n  authority  Report entry grants and reachable checked-IR effects\n  residual  List post-acquisition instruction traps in a checked function closure\n  query  Inspect authenticated definitions and dependencies\n  edit   Check and publish an identity-addressed transaction (--request JSON or --against SOURCE)\n  compare  Compare checked meaning with --against SOURCE\n  certificate  Certify checked changes with --against PARENT\n  delta  Print frequent accepted forms that differ from Rust\n\n  --target x86_64-uefi         Admit, build or model a UEFI entry\n  --target valvalia-user      Build the checked ring-3 image\n  --user-image PATH           Embed a valvalia-user image in a UEFI memory route\n  --entry NAME                 Select an entry\n  --artifact NAME=ENTRY       Select an image for build-entries; -o names its directory\n  --grant NAME[=VALUE]          Grant an owned entry capability (repeatable)\n  --engine native|interpreter  Select the execution route\n  --record PATH | --replay PATH  Record or replay interpreter run capabilities\n  -o PATH                     Write an artifact or IR\n  --stats                     Report phase times, counts and peak RSS\n  --blocker-sets              Observe independent blockers after source check refusal\n  --profile                   Sample CPU to OUTPUT.samples.PID in built programs\n  --profile-ir PATH           Write the exact selected native IR beside a profiled build\n  --copy-sites                Report profile sites with --profile-ir, --limit and --bytes\n  --index                     Publish a structural snapshot during a stored build\n  --kind QUESTION             Select query (see query --help)\n  --id ID                     Select an identity (default crate)\n  --snapshot HEX              Pin an immutable source snapshot\n  --cursor HEX                Continue the same authenticated question\n  --depth N --limit N --bytes N  Bound traversal, fact count and answer bytes\n  --inline-limit N            Recheck inlining of bodies with at most N IR operations\n  --also-default              Test expectations at default and explicit --inline-limit\n  --no-opt                    Keep original checked IR for native emission\n  profile SAMPLES             Report top self and inclusive functions\n  --jobs N                    Native test workers (1..8)\n  --witness RUSTC             Compare marked cases with optional rustc\n  --source-dir DIR            Grant a root for source reads\n  --debug-assertions on|off    Select source cfg(debug_assertions), default on\n  --macro-provider CRATE:ALIAS=PATH  Select an explicit macro provider source root\n  --macro-provider-dependency OWNER:ALIAS=CRATE  Bind a provider dependency to a selected crate\n  --macro-provider-generated OWNER=PATH  Select one generated source file beneath --source-dir\n  --macro-provider-env OWNER:NAME=VALUE  Select an include-path environment value for a provider\n  --library-dir DIR           Use explicit library sources\n  --no-library                Compile without the source library\n  --runtime-source PATH       Use an explicit source runtime\n  --store DIR                 Reuse authenticated work beneath this Directory\n  --store-key PATH            Grant a private 32-byte key outside source roots\n  --image-key PATH            Private child-admission key outside all source grants\n  --admission PATH            Child admission record (default IMAGE.admission)\n  --store-bytes N             Bound disposable bytes (default 268435456)\n  --no-store                  Disable stored reuse\n  --input-bytes N             Bound cumulative source/include or one IR input (default 134217728)\n  --manifest-bytes N          Bound a program or unit manifest (default 16777216)\n  --unit-provider PATH         Select a separate raw IR provider for check or interpreter run\n  --unchecked-ir              Interpret raw IR for checker testing\n  runtime-ir                  Write the checked source runtime as IR\n  check-library               Check every source library body\n\nUnit manifests under --source-dir: literal UNITS (name=path), DEPENDS (name=dependency),\nENTRY (module::function). Group mutual recursion in one unit; use crate::UNIT.\nUnit commands require --store and private --store-key. build-units accepts -o/--grant;\nno --inline-limit. Nongeneric bodies link through interfaces; generics remain templates.\n\nScalar runs print the value; floats print exact bits as f32:0x01234567 or f64:0x0123456789abcdef.\n"
+    "valvalia check|build|check-units|build-units|build-entries|run|test|ir|authority|residual|proof|proof-digest|query|edit|compare|certificate <source.vva|program.vvair> [options]\nvalvalia proof INPUT --entry NAME --proof FILE\nvalvalia proof-digest INPUT --entry NAME\nvalvalia check|ir|build|run|test|authority PROGRAM_DIRECTORY [options]\n\nFind a definition and its dependencies/users together in an indexed snapshot:\n  query --kind neighborhood --id math::increment\n  (Use the task's declaration or .vva path; supply SOURCE/store selectors if not injected.)\n\n  check  Check all source or input IR\n  build  Write a static Linux x86-64 executable\n  build-entries  Write multiple entry images and matched authority reports\n  check-units  Independently check source units through authenticated interfaces\n  build-units  Check units and stream a static executable from admitted objects\n  build-child  Write a transfer-only ELF and authenticated .admission\n  image-authority  Authenticate exact child bytes and canonical checked slots\n  run    Execute main (or probe); bytes after -- are program arguments\n  test   Run #[test] functions through native and interpreter routes\n  ir     Write checked valvalia IR\n  authority  Report entry grants and reachable checked-IR effects\n  residual  List post-acquisition instruction traps in a checked function closure\n  query  Inspect authenticated definitions and dependencies\n  edit   Check and publish an identity-addressed transaction (--request JSON or --against SOURCE)\n  compare  Compare checked meaning with --against SOURCE\n  certificate  Certify checked changes with --against PARENT\n  delta  Print frequent accepted forms that differ from Rust\n\n  --target x86_64-uefi         Admit, build or model a UEFI entry\n  --target valvalia-user      Build the checked ring-3 image\n  --user-image PATH           Embed a valvalia-user image in a UEFI memory route\n  --entry NAME                 Select an entry\n  --artifact NAME=ENTRY       Select an image for build-entries; -o names its directory\n  --grant NAME[=VALUE]          Grant an owned entry capability (repeatable)\n  --engine native|interpreter  Select the execution route\n  --record PATH | --replay PATH  Record or replay interpreter run capabilities\n  -o PATH                     Write an artifact or IR\n  --stats                     Report phase times, counts and peak RSS\n  --blocker-sets              Observe independent blockers after source check refusal\n  --profile                   Sample CPU to OUTPUT.samples.PID in built programs\n  --profile-ir PATH           Write the exact selected native IR beside a profiled build\n  --copy-sites                Report profile sites with --profile-ir, --limit and --bytes\n  --index                     Publish a structural snapshot during a stored build\n  --kind QUESTION             Select query (see query --help)\n  --id ID                     Select an identity (default crate)\n  --snapshot HEX              Pin an immutable source snapshot\n  --cursor HEX                Continue the same authenticated question\n  --depth N --limit N --bytes N  Bound traversal, fact count and answer bytes\n  --inline-limit N            Recheck inlining of bodies with at most N IR operations\n  --also-default              Test expectations at default and explicit --inline-limit\n  --no-opt                    Keep original checked IR for native emission\n  profile SAMPLES             Report top self and inclusive functions\n  --jobs N                    Native test workers (1..8)\n  --witness RUSTC             Compare marked cases with optional rustc\n  --source-dir DIR            Grant a root for source reads\n  --debug-assertions on|off    Select source cfg(debug_assertions), default on\n  --macro-provider CRATE:ALIAS=PATH  Select an explicit macro provider source root\n  --macro-provider-dependency OWNER:ALIAS=CRATE  Bind a provider dependency to a selected crate\n  --macro-provider-generated OWNER=PATH  Select one generated source file beneath --source-dir\n  --macro-provider-env OWNER:NAME=VALUE  Select an include-path environment value for a provider\n  --library-dir DIR           Use explicit library sources\n  --no-library                Compile without the source library\n  --runtime-source PATH       Use an explicit source runtime\n  --store DIR                 Reuse authenticated work beneath this Directory\n  --store-key PATH            Grant a private 32-byte key outside source roots\n  --image-key PATH            Private child-admission key outside all source grants\n  --admission PATH            Child admission record (default IMAGE.admission)\n  --store-bytes N             Bound disposable bytes (default 268435456)\n  --no-store                  Disable stored reuse\n  --input-bytes N             Bound cumulative source/include or one IR input (default 134217728)\n  --manifest-bytes N          Bound a program or unit manifest (default 16777216)\n  --unit-provider PATH         Select a separate raw IR provider for check or interpreter run\n  --unchecked-ir              Interpret raw IR for checker testing\n  runtime-ir                  Write the checked source runtime as IR\n  check-library               Check every source library body\n\nUnit manifests under --source-dir: literal UNITS (name=path), DEPENDS (name=dependency),\nENTRY (module::function). Group mutual recursion in one unit; use crate::UNIT.\nUnit commands require --store and private --store-key. build-units accepts -o/--grant;\nno --inline-limit. Nongeneric bodies link through interfaces; generics remain templates.\n\nScalar runs print the value; floats print exact bits as f32:0x01234567 or f64:0x0123456789abcdef.\n"
 }
 
 fn delta() -> &'static str {
@@ -106,6 +107,7 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
         command,
         path: String::new(),
         entry: None,
+        proof: None,
         artifacts: Vec::new(),
         program: None,
         grants: Vec::new(),
@@ -182,7 +184,7 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
             "--blocker-sets" => out.blocker_sets = true,
             "--no-library" => out.no_library = true,
             "--no-store" => { out.store_directory = None; out.store_key = None; },
-            "--entry" | "--record" | "--replay" | "--artifact" | "-o" | "--engine" | "--engines" | "--source-dir" | "--macro-provider" | "--macro-provider-dependency" | "--macro-provider-generated" | "--macro-provider-env" | "--library-dir"
+            "--entry" | "--proof" | "--record" | "--replay" | "--artifact" | "-o" | "--engine" | "--engines" | "--source-dir" | "--macro-provider" | "--macro-provider-dependency" | "--macro-provider-generated" | "--macro-provider-env" | "--library-dir"
             | "--runtime-source" | "--debug-assertions" | "--jobs" | "--witness" | "--grant" | "--store" | "--store-key" | "--store-bytes" | "--input-bytes" | "--manifest-bytes" | "--inline-limit" | "--image-key" | "--admission"
             | "--target" | "--user-image" | "--unit-provider" | "--kind" | "--id" | "--depth" | "--limit" | "--bytes" | "--snapshot" | "--cursor" | "--profile-ir"
             | "--require-unit-law" | "--unit-law-tool" | "--unit-law-arg" => {
@@ -210,6 +212,10 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
                     "--cursor" => out.query.cursor = Some(value),
                     "--profile-ir" => out.profile_ir = Some(value),
                     "--entry" => out.entry = Some(value),
+                    "--proof" => {
+                        if out.proof.is_some() { return Err("E_USAGE duplicate --proof".to_string()); }
+                        out.proof = Some(value);
+                    }
                     "--target" => {
                         if out.uefi || !matches!(value.as_str(), "x86_64-uefi" | "valvalia-user") {
                             return Err("E_USAGE --target accepts x86_64-uefi or valvalia-user once".to_string());
@@ -293,7 +299,7 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
         return Ok(out);
     }
     if out.source_directory.is_some() && out.command != "batch"
-        && matches!(out.command.as_str(), "check" | "ir" | "build" | "build-entries" | "build-child" | "run" | "authority" | "residual" | "query" | "test")
+        && matches!(out.command.as_str(), "check" | "ir" | "build" | "build-entries" | "build-child" | "run" | "authority" | "residual" | "proof" | "proof-digest" | "query" | "test")
         && (out.path.ends_with(".vva") || out.path.ends_with(".vvair")) {
         out.path = scoped_input(&out.path)?;
     }
@@ -320,9 +326,17 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
         && out.command != "profile"
         && out.command != "authority"
         && out.command != "residual"
+        && out.command != "proof"
+        && out.command != "proof-digest"
         && out.command != "query"
     {
-        return Err("E_USAGE expected check|build|check-units|build-units|build-entries|run|test|ir|authority|residual|query".to_string());
+        return Err("E_USAGE expected check|build|check-units|build-units|build-entries|run|test|ir|authority|residual|proof|proof-digest|query".to_string());
+    }
+    if out.proof.is_some() != (out.command == "proof") {
+        return Err("E_USAGE proof requires --proof FILE exclusively".to_string());
+    }
+    if matches!(out.command.as_str(), "proof" | "proof-digest") && (out.entry.is_none() || out.unchecked || out.output.is_some()) {
+        return Err("E_USAGE proof commands require --entry NAME and checked input without -o".to_string());
     }
     if out.also_default && (out.inline_limit.unwrap_or(0usize) == 0usize || out.witness.is_some()
         || !(out.command == "test" || (out.command == "batch" && out.roundtrip))) {
@@ -2350,6 +2364,24 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
         }
         return Ok(0);
     }
+    if matches!(options.command.as_str(), "proof" | "proof-digest") {
+        let program = checked.original().program();
+        let function = &program.functions[entry(program, &options.entry)?];
+        if function.ensures.len() != 1usize {
+            return Err("E_PROOF expected one ensures goal".to_string());
+        }
+        let goal = &function.ensures[0usize];
+        if options.command == "proof-digest" {
+            let digest = crate::proof::digest(program, function, &function.requires, goal);
+            world.stdout().write(format!("{digest}\n").as_bytes());
+        } else {
+            let path = options.proof.as_ref().ok_or("E_USAGE missing --proof")?;
+            let certificate = text(read_path_bounded_as(world, path, options.input_bytes, true)?, path)?;
+            crate::proof::check(program, function, &function.requires, goal, &certificate)
+                .map_err(|reason: String| -> String { format!("E_PROOF {reason}") })?;
+        }
+        return Ok(0);
+    }
     if options.command == "residual" {
         let selected = entry(checked.original().program(), &options.entry)?;
         let analysis = crate::residual::analyze(checked.original().checked(), selected)?;
@@ -2838,7 +2870,7 @@ fn select_checked(
 ) -> Result<crate::check::Selection, String> {
     // Observation-only commands need the original verdict, not a native candidate.
     // Roundtrip corpus checks still exercise both representations and emissions.
-    if options.uefi || (!options.roundtrip && matches!(options.command.as_str(), "check" | "check-library" | "ir" | "authority" | "residual")) {
+    if options.uefi || (!options.roundtrip && matches!(options.command.as_str(), "check" | "check-library" | "ir" | "authority" | "residual" | "proof" | "proof-digest")) {
         return Ok(crate::check::Selection::unchanged(original));
     }
     let limit = options.inline_limit.unwrap_or(optimizer::default_limit());

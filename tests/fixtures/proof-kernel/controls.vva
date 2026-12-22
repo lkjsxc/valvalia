@@ -1,0 +1,82 @@
+mod ir;
+mod ir_text;
+mod diagnostic;
+mod proof;
+mod interpreter { pub mod spec_value; }
+pub use std::sha256;
+
+fn verify(program: &ir::Program, at: usize, binding: usize, tree: &str) -> Result<(), String> {
+    let f = &program.functions[at];
+    let other = &program.functions[binding];
+    let digest = proof::digest(program, other, &other.requires, &other.ensures[0usize]);
+    let text = format!("valvalia-proof 1\n{digest}\n{tree}\n");
+    proof::check(program, f, &f.requires, &f.ensures[0usize], &text)
+}
+
+fn invalid(program: &ir::Program, at: usize, x: u64, y: u64, z: u64) {
+    let f = &program.functions[at];
+    let args = [Some(x), Some(y), Some(z)];
+    for clause in &f.requires {
+        assert!(interpreter::spec_value::evaluate(program, f, clause, &args, None).unwrap());
+    }
+    assert!(!interpreter::spec_value::evaluate(program, f, &f.ensures[0usize], &args, None).unwrap());
+}
+
+fn negative(p: &ir::Program) -> Result<(), String> {
+    invalid(p, 2usize, 1u64, 1u64, 0u64);
+    verify(p, 2usize, 2usize, "sum 3 8 1 9 -1 10 1")
+}
+
+fn missing(p: &ir::Program) -> Result<(), String> {
+    invalid(p, 4usize, 1u64, 0u64, 0u64);
+    verify(p, 4usize, 4usize, "split 0 2 sum 2 6 1 7 1")
+}
+
+fn stale(p: &ir::Program) -> Result<(), String> {
+    verify(p, 8usize, 7usize, "sum 2 6 1 7 1")
+}
+
+pub fn no_sign() -> bool { negative(&ir_text::read(include_str!("obligations.vvair")).unwrap()).is_ok() }
+pub fn no_sibling() -> bool { missing(&ir_text::read(include_str!("obligations.vvair")).unwrap()).is_ok() }
+pub fn no_binding() -> bool { stale(&ir_text::read(include_str!("obligations.vvair")).unwrap()).is_ok() }
+
+fn refusal(result: Result<(), String>, reason: &str) {
+    match result {
+        Err(problem) => assert_eq!(problem, reason),
+        Ok(()) => panic!("unexpected proof"),
+    }
+}
+
+fn main() -> bool {
+    let p = ir_text::read(include_str!("obligations.vvair")).unwrap();
+    assert_eq!(p.functions[0usize].name, "transitive");
+    let transitive = "sum 3 8 1 9 1 10 1";
+    verify(&p, 0usize, 0usize, transitive).unwrap();
+    refusal(verify(&p, 0usize, 0usize, "sum 0"), "no contradiction");
+    refusal(verify(&p, 0usize, 0usize, "sum 2 8 0 9 0"), "no contradiction");
+    invalid(&p, 1usize, 0u64, 1u64, 0u64);
+    refusal(verify(&p, 1usize, 1usize, transitive), "unknown premise");
+    refusal(verify(&p, 1usize, 1usize, "split 1 6 sum 2 8 1 9 1 sum 2 8 1 9 1"), "nonzero coefficient");
+    refusal(verify(&p, 0usize, 0usize, "sum 3 8 1 8 1 10 1"), "nonzero coefficient");
+    refusal(verify(&p, 0usize, 0usize, "sum 1 99 1"), "unknown premise");
+    refusal(verify(&p, 0usize, 0usize, "sum 3 8 1 9 1 10 1 sum 0"), "trailing proof");
+    refusal(verify(&p, 0usize, 0usize, "sum 3 8 -1 9 1 10 1"), "negative multiplier");
+    refusal(negative(&p), "negative multiplier");
+    refusal(missing(&p), "missing token");
+    refusal(stale(&p), "stale digest");
+    refusal(verify(&p, 0usize, 2usize, transitive), "stale digest");
+    verify(&p, 3usize, 3usize, "split 0 6 sum 2 7 1 8 1 sum 2 6 1 8 1").unwrap();
+    refusal(verify(&p, 4usize, 4usize, "split 0 2 sum 2 6 1 7 1 sum 2 6 1 7 1"), "nonzero coefficient");
+    let max = "170141183460469231731687303715884105727";
+    verify(&p, 5usize, 5usize, "sum 2 4 1 5 1").unwrap();
+    refusal(verify(&p, 5usize, 5usize, &format!("sum 2 4 {max} 5 {max}")), "i128 overflow");
+    refusal(verify(&p, 0usize, 0usize, &format!("sum 2 8 {max} 8 1")), "i128 overflow");
+    refusal(verify(&p, 0usize, 0usize, &format!("sum 1 8 {max}1")), "i128 overflow");
+    verify(&p, 6usize, 6usize, "split 0 2 sum 2 7 1 9 1 sum 2 6 1 8 1").unwrap();
+    verify(&p, 7usize, 7usize, "sum 2 6 1 7 1").unwrap();
+    verify(&p, 8usize, 8usize, "sum 2 6 1 7 1").unwrap();
+    verify(&p, 9usize, 9usize, "sum 2 0 1 4 1").unwrap();
+    refusal(verify(&p, 10usize, 10usize, "sum 2 6 1 7 1"), "unknown premise");
+    refusal(verify(&p, 10usize, 10usize, "split 0 2 sum 0 sum 0"), "inactive split");
+    true
+}

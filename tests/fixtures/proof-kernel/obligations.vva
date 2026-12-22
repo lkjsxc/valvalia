@@ -1,0 +1,45 @@
+#[requires(x <= y && y <= z)]
+#[ensures(x <= z)]
+pub fn transitive(x: usize, y: usize, z: usize) -> usize { x }
+
+#[requires(x <= z)]
+#[ensures(x <= y && y <= z)]
+pub fn reverse(x: usize, y: usize, z: usize) -> usize { x }
+
+#[requires(x <= y && z <= y)]
+#[ensures(x <= z)]
+pub fn forged(x: usize, y: usize, z: usize) -> usize { x }
+
+#[requires(x < y || y < x)]
+#[ensures(x != y)]
+pub fn different(x: usize, y: usize) -> usize { x }
+
+#[requires(x != y)]
+#[ensures(x < y)]
+pub fn partial(x: usize, y: usize) -> usize { x }
+
+#[requires(x >= 2usize)]
+#[ensures(x >= 1usize)]
+pub fn product(x: usize) -> usize { x }
+
+#[requires(a == b)]
+#[requires(a)]
+#[ensures(b)]
+pub fn flags(a: bool, b: bool) -> bool { a }
+
+#[requires(x <= y)]
+#[ensures(x <= y)]
+pub fn signed(x: i64, y: i64) -> i64 { x }
+
+#[requires(x <= y)]
+#[ensures(x <= y)]
+pub fn unsigned(x: usize, y: usize) -> usize { x }
+
+#[ensures(x >= 0usize)]
+pub fn range(x: usize) -> usize { x }
+
+#[requires(x < y || y < x)]
+#[ensures(x < y)]
+pub fn hidden(x: usize, y: usize) -> usize { x }
+
+fn main() {}

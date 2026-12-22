@@ -181,6 +181,7 @@ gate_parallel_suites() {
     parallel_step 1 llama timeout --kill-after=10s "${check_timeout[600]}" bash tools/llama-test.sh "$check_binary"
     # Include linked and interpreted runs of the parent and six schedule edits.
     parallel_step 1 unit-certificate timeout --kill-after=10s "${check_timeout[900]}" bash tools/unit-certificate-test.sh "$check_binary"
+    parallel_step 1 proof-kernel timeout --kill-after=10s "${check_timeout[2700]}" bash tools/proof-kernel-test.sh "$check_binary"
     parallel_step 1 certificate-refactor timeout --kill-after=10s "${check_timeout[600]}" bash tools/certificate-refactor-test.sh "$check_binary"
     parallel_step 1 real-programs timeout --kill-after=10s "${check_timeout[600]}" bash tools/real-programs-test.sh "$check_binary"
     parallel_step 1 package-source timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-package-test.sh "$check_binary"

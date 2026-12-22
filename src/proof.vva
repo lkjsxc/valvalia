@@ -1,0 +1,329 @@
+//! Refute hypotheses and a negated goal over one admitted positional signature.
+//! No search. The caller owns admission and chooses the ordered obligation.
+use crate::ir::{BinaryOp, Function, Program, SpecClause, SpecOp, TypeKind};
+use crate::sha256;
+
+fn bounds(kind: &TypeKind) -> (i128, i128) {
+    match kind {
+        TypeKind::Bool => (0i128, 1i128),
+        TypeKind::Int { signed: true, .. } => (i64::MIN as i128, i64::MAX as i128),
+        // Unsigned words and lengths. Unobservable positions are unused.
+        _ => (0i128, u64::MAX as i128),
+    }
+}
+
+fn clause_bytes(text: &mut String, clause: &SpecClause) {
+    for node in &clause.nodes {
+        match node {
+            SpecOp::Bool(b) => text.push_str(if *b { " bool:true" } else { " bool:false" }),
+            SpecOp::Int(n) => text.push_str(&format!(" int:{n}")),
+            SpecOp::Usize(n) => text.push_str(&format!(" usize:{n}")),
+            SpecOp::Param(i) => text.push_str(&format!(" param:{i}")),
+            SpecOp::ParamLen(i) => text.push_str(&format!(" param_len:{i}")),
+            SpecOp::ParamOwnedLen(i) => text.push_str(&format!(" param_owned_len:{i}")),
+            SpecOp::Result => text.push_str(" result"),
+            SpecOp::ResultLen => text.push_str(" result_len"),
+            SpecOp::ResultOwnedLen => text.push_str(" result_owned_len"),
+            SpecOp::Not(i) => text.push_str(&format!(" not:{i}")),
+            SpecOp::Binary { op, left, right } =>
+                text.push_str(&format!(" binary:{}:{left}:{right}", op.as_str())),
+        }
+    }
+    text.push('\n');
+}
+
+pub fn digest(program: &Program, function: &Function, hypotheses: &[SpecClause], goal: &SpecClause) -> String {
+    let mut text = "valvalia-proof 1\n".to_string();
+    for i in 0usize..=function.params {
+        let ty = if i == function.params { function.result } else { function.locals[i].ty };
+        let slot = &program.types[ty];
+        let tag = match &slot.kind {
+            TypeKind::Bool => "bool",
+            TypeKind::Int { signed: true, .. } => "signed",
+            TypeKind::Int { signed: false, .. } => "unsigned",
+            _ => "length",
+        };
+        text.push_str(&format!("slot {tag} {}:{}\n", slot.name.len(), slot.name));
+    }
+    for clause in hypotheses {
+        text.push_str("hypothesis");
+        clause_bytes(&mut text, clause);
+    }
+    text.push_str("goal");
+    clause_bytes(&mut text, goal);
+    sha256::hex_digest(text.as_bytes())
+}
+
+// Each row asserts constant + sum(sign * slot) >= 0. Admission limits
+// a comparison to four 64-bit leaves and the strictness adjustment to 1.
+struct Row { constant: i128, terms: Vec<(usize, i128)> }
+
+fn single(slot: usize, sign: i128, constant: i128) -> Row {
+    Row { constant, terms: vec![(slot, sign)] }
+}
+
+impl Row {
+    fn leaf(&mut self, node: &SpecOp, result: usize, sign: i128) -> Result<(), String> {
+        match node {
+            SpecOp::Int(n) => self.constant += sign * (*n as i128),
+            SpecOp::Usize(n) => self.constant += sign * (*n as i128),
+            SpecOp::Param(i) | SpecOp::ParamLen(i) | SpecOp::ParamOwnedLen(i) => self.terms.push((*i, sign)),
+            SpecOp::Result | SpecOp::ResultLen | SpecOp::ResultOwnedLen => self.terms.push((result, sign)),
+            _ => return Err("unsupported term".to_string()),
+        }
+        Ok(())
+    }
+
+    fn side(&mut self, nodes: &[SpecOp], at: usize, result: usize, sign: i128) -> Result<(), String> {
+        match &nodes[at] {
+            SpecOp::Binary { op, left, right } if matches!(op, BinaryOp::Add | BinaryOp::Sub) => {
+                self.leaf(&nodes[*left], result, sign)?;
+                self.leaf(&nodes[*right], result, if *op == BinaryOp::Sub { -sign } else { sign })
+            }
+            other => self.leaf(other, result, sign),
+        }
+    }
+}
+
+// Compile both polarities once per node. Only roots and their forced
+// consequences become active. Merely occurring in the DAG grants no fact.
+enum Rule {
+    Fact(Row),
+    Both(usize, usize),
+    Choice(usize, usize, usize, usize),
+}
+
+struct Graph { rules: Vec<Rule>, roots: Vec<usize> }
+
+impl Graph {
+    fn add(&mut self, rule: Rule) -> usize {
+        self.rules.push(rule);
+        self.rules.len() - 1usize
+    }
+
+    fn pair(&mut self, first: Row, second: Row) -> (usize, usize) {
+        let a = self.add(Rule::Fact(first));
+        let b = self.add(Rule::Fact(second));
+        (a, b)
+    }
+
+    fn comparison(&mut self, nodes: &[SpecOp], result: usize, clause: usize, at: usize,
+        op: BinaryOp, left: usize, right: usize, positive: bool) -> Result<usize, String> {
+        if !matches!(op, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge) {
+            return Err("unsupported comparison".to_string());
+        }
+        let equal = matches!(op, BinaryOp::Eq | BinaryOp::Ne);
+        let strict = matches!(op, BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Ne) == positive;
+        let constant = if strict { -1i128 } else { 0i128 };
+        let mut less = Row { constant, terms: Vec::new() };
+        less.side(nodes, left, result, -1i128)?;
+        less.side(nodes, right, result, 1i128)?;
+        let mut more = Row { constant, terms: Vec::new() };
+        more.side(nodes, left, result, 1i128)?;
+        more.side(nodes, right, result, -1i128)?;
+        let (a, b) = self.pair(less, more);
+        if equal {
+            if strict { return Ok(self.add(Rule::Choice(clause, at, a, b))); }
+            return Ok(self.add(Rule::Both(a, b)));
+        }
+        Ok(if matches!(op, BinaryOp::Lt | BinaryOp::Le) == positive { a } else { b })
+    }
+
+    fn clause(&mut self, program: &Program, function: &Function, clause: &SpecClause,
+        number: usize, positive: bool) -> Result<(), String> {
+        let mut ids: Vec<Option<(usize, usize)>> = Vec::new();
+        for (at, node) in clause.nodes.iter().enumerate() {
+            let pair = match node {
+                SpecOp::Bool(b) => {
+                    let yes = self.add(Rule::Fact(Row { constant: 0i128, terms: Vec::new() }));
+                    let no = self.add(Rule::Fact(Row { constant: -1i128, terms: Vec::new() }));
+                    if *b { (yes, no) } else { (no, yes) }
+                }
+                SpecOp::Param(_) | SpecOp::Result => {
+                    let i = if let SpecOp::Param(p) = node { *p } else { function.params };
+                    let ty = if i == function.params { function.result } else { function.locals[i].ty };
+                    if !matches!(program.types[ty].kind, TypeKind::Bool) { ids.push(None); continue; }
+                    self.pair(single(i, 1i128, -1i128), single(i, -1i128, 0i128))
+                }
+                SpecOp::Not(i) => {
+                    let (a, b) = ids[*i].ok_or("negation operand".to_string())?;
+                    (b, a)
+                }
+                SpecOp::Binary { op, left, right } => {
+                    if matches!(op, BinaryOp::Add | BinaryOp::Sub) { ids.push(None); continue; }
+                    if let Some((a, na)) = ids[*left] {
+                        let (b, nb) = ids[*right].ok_or("boolean operand".to_string())?;
+                        match op {
+                            BinaryOp::And => (self.add(Rule::Both(a, b)), self.add(Rule::Choice(number, at, na, nb))),
+                            BinaryOp::Or => (self.add(Rule::Choice(number, at, a, b)), self.add(Rule::Both(na, nb))),
+                            BinaryOp::Eq | BinaryOp::Ne => {
+                                let tt = self.add(Rule::Both(a, b));
+                                let ff = self.add(Rule::Both(na, nb));
+                                let tf = self.add(Rule::Both(a, nb));
+                                let ft = self.add(Rule::Both(na, b));
+                                let same = self.add(Rule::Choice(number, at, tt, ff));
+                                let different = self.add(Rule::Choice(number, at, tf, ft));
+                                if *op == BinaryOp::Eq { (same, different) } else { (different, same) }
+                            }
+                            _ => return Err("boolean operator".to_string()),
+                        }
+                    } else {
+                        let a = self.comparison(&clause.nodes, function.params, number, at, *op, *left, *right, true)?;
+                        let b = self.comparison(&clause.nodes, function.params, number, at, *op, *left, *right, false)?;
+                        (a, b)
+                    }
+                }
+                _ => { ids.push(None); continue; }
+            };
+            ids.push(Some(pair));
+        }
+        let (a, b) = ids[ids.len() - 1usize].ok_or("non-boolean clause".to_string())?;
+        self.roots.push(if positive { a } else { b });
+        Ok(())
+    }
+}
+
+struct Branch {
+    active: Vec<bool>,
+    trail: Vec<usize>,
+    facts: Vec<usize>,
+}
+
+impl Branch {
+    fn assume(&mut self, graph: &Graph, root: usize) {
+        let mut stack = vec![root];
+        while let Some(i) = stack.pop() {
+            if self.active[i] { continue; }
+            self.active[i] = true;
+            self.trail.push(i);
+            match &graph.rules[i] {
+                Rule::Fact(_) => self.facts.push(i),
+                Rule::Both(a, b) => { stack.push(*b); stack.push(*a); }
+                Rule::Choice(..) => {}
+            }
+        }
+    }
+
+    fn choice(&self, graph: &Graph, clause: usize, node: usize) -> Result<(usize, usize), String> {
+        for i in &self.trail {
+            if let Rule::Choice(c, n, a, b) = &graph.rules[*i] {
+                if *c == clause && *n == node { return Ok((*a, *b)); }
+            }
+        }
+        Err("inactive split".to_string())
+    }
+
+    fn sum(&self, graph: &Graph, words: &mut Words, slots: usize) -> Result<(), String> {
+        let mut coefficients = vec![0i128; slots];
+        let mut constant = 0i128;
+        let count = words.index()?;
+        for _ in 0usize..count {
+            let index = words.index()?;
+            let weight = words.weight()?;
+            if weight < 0i128 { return Err("negative multiplier".to_string()); }
+            let i = *self.facts.get(index).ok_or("unknown premise".to_string())?;
+            let Rule::Fact(row) = &graph.rules[i] else { return Err("invalid premise".to_string()); };
+            constant = accumulate(constant, row.constant, weight)?;
+            for (slot, sign) in &row.terms {
+                coefficients[*slot] = accumulate(coefficients[*slot], *sign, weight)?;
+            }
+        }
+        for value in &coefficients {
+            if *value != 0i128 { return Err("nonzero coefficient".to_string()); }
+        }
+        if constant >= 0i128 { return Err("no contradiction".to_string()); }
+        Ok(())
+    }
+}
+
+fn accumulate(total: i128, term: i128, weight: i128) -> Result<i128, String> {
+    let product = term.checked_mul(weight).ok_or("i128 overflow".to_string())?;
+    total.checked_add(product).ok_or("i128 overflow".to_string())
+}
+
+struct Words<'a> { text: &'a str, at: usize }
+impl<'a> Words<'a> {
+    fn next(&mut self) -> Result<&'a str, String> {
+        let bytes = self.text.as_bytes();
+        let start = self.at;
+        while self.at < bytes.len() && bytes[self.at] != b' ' && bytes[self.at] != b'\n' {
+            self.at += 1usize;
+        }
+        let end = self.at;
+        if end == start { return Err("missing token".to_string()); }
+        if end < bytes.len() { self.at += 1usize; }
+        Ok(&self.text[start..end])
+    }
+
+    fn index(&mut self) -> Result<usize, String> {
+        self.next()?.parse::<usize>().map_err(|_| "invalid index".to_string())
+    }
+
+    fn weight(&mut self) -> Result<i128, String> {
+        let text = self.next()?;
+        let negative = text.starts_with('-');
+        let digits = if negative { &text[1usize..] } else { text };
+        if digits.is_empty() { return Err("invalid multiplier".to_string()); }
+        let mut value = 0i128;
+        for c in digits.as_bytes() {
+            if *c < b'0' || *c > b'9' { return Err("invalid multiplier".to_string()); }
+            value = accumulate((*c - b'0') as i128, value, 10i128)?;
+        }
+        Ok(if negative { -value } else { value })
+    }
+}
+
+pub fn check(program: &Program, function: &Function, hypotheses: &[SpecClause], goal: &SpecClause,
+    certificate: &str) -> Result<(), String> {
+    let header = "valvalia-proof 1\n";
+    if !certificate.starts_with(header) { return Err("invalid header".to_string()); }
+    let rest = &certificate[header.len()..];
+    let end = rest.find('\n').ok_or("missing digest".to_string())?;
+    let binding = &rest[..end];
+    let tree = &rest[end + 1usize..];
+    if digest(program, function, hypotheses, goal) != binding { return Err("stale digest".to_string()); }
+    refute(program, function, hypotheses, goal, tree)
+}
+
+fn refute(program: &Program, function: &Function, hypotheses: &[SpecClause], goal: &SpecClause,
+    tree: &str) -> Result<(), String> {
+    let mut graph = Graph { rules: Vec::new(), roots: Vec::new() };
+    for i in 0usize..=function.params {
+        let ty = if i == function.params { function.result } else { function.locals[i].ty };
+        let (low, high) = bounds(&program.types[ty].kind);
+        let (a, b) = graph.pair(single(i, 1i128, -low), single(i, -1i128, high));
+        graph.roots.push(a);
+        graph.roots.push(b);
+    }
+    for (i, clause) in hypotheses.iter().enumerate() { graph.clause(program, function, clause, i, true)?; }
+    graph.clause(program, function, goal, hypotheses.len(), false)?;
+    let mut branch = Branch { active: vec![false; graph.rules.len()], trail: Vec::new(), facts: Vec::new() };
+    for root in &graph.roots { branch.assume(&graph, *root); }
+    // A pending right sibling remembers exactly the parent's active facts.
+    let mut pending = Vec::new();
+    let mut words = Words { text: tree, at: 0usize };
+    loop {
+        match words.next()? {
+            "split" => {
+                let clause = words.index()?;
+                let node = words.index()?;
+                let (left, right) = branch.choice(&graph, clause, node)?;
+                pending.push((branch.trail.len(), branch.facts.len(), right));
+                branch.assume(&graph, left);
+            }
+            "sum" => {
+                branch.sum(&graph, &mut words, function.params + 1usize)?;
+                let Some((trail, facts, right)) = pending.pop() else { break; };
+                while branch.trail.len() > trail {
+                    let i = branch.trail.pop().unwrap();
+                    branch.active[i] = false;
+                }
+                branch.facts.truncate(facts);
+                branch.assume(&graph, right);
+            }
+            _ => return Err("unknown rule".to_string()),
+        }
+    }
+    if words.at != tree.len() { return Err("trailing proof".to_string()); }
+    Ok(())
+}

@@ -27,6 +27,7 @@ pub mod runtime_memory;
 pub mod runtime_diagnostics;
 pub use std::sha256;
 pub mod meaning;
+pub mod proof;
 
 pub mod structure_replay;
 pub mod structure_refactor;

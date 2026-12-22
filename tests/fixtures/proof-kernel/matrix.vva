@@ -1,0 +1,85 @@
+mod ir;
+mod ir_text;
+mod diagnostic;
+mod proof;
+pub use std::sha256;
+
+fn unpack(text: &str, mode: usize) -> ir::SpecClause {
+    let mut nodes = Vec::new();
+    for token in text.split(',') {
+        let bytes = token.as_bytes();
+        let op = match token {
+            "x" => match mode {
+                1usize | 4usize => ir::SpecOp::ParamLen(0usize),
+                3usize => ir::SpecOp::ParamOwnedLen(0usize),
+                _ => ir::SpecOp::Param(0usize),
+            },
+            "y" => match mode {
+                0usize => ir::SpecOp::Param(1usize),
+                1usize => ir::SpecOp::ParamOwnedLen(1usize),
+                2usize => ir::SpecOp::Result,
+                3usize => ir::SpecOp::ResultOwnedLen,
+                _ => ir::SpecOp::ResultLen,
+            },
+            "!" => ir::SpecOp::Not(nodes.len() - 1usize),
+            _ if bytes.len() >= 3usize && !bytes[2usize].is_ascii_digit() => ir::SpecOp::Binary {
+                op: ir::BinaryOp::parse(&token[2usize..]).unwrap(),
+                left: (bytes[0usize] - b'0') as usize,
+                right: (bytes[1usize] - b'0') as usize,
+            },
+            _ => ir::SpecOp::Usize(token.parse::<u64>().unwrap()),
+        };
+        nodes.push(op);
+    }
+    ir::SpecClause { nodes, file: 0usize, line: 1usize, column: 1usize }
+}
+
+fn replay(full: bool) -> usize {
+    let old = ir_text::read(if full { include_str!("old.vvair") } else { include_str!("types.vvair") }).unwrap();
+    let new = ir_text::read(if full { include_str!("new.vvair") } else { include_str!("types.vvair") }).unwrap();
+    let mut count = 0usize;
+    let mut certified = 0usize;
+    let mut valid = 0usize;
+    for line in include_str!("trees").lines() {
+        let (key, rest) = line.split_once(' ').unwrap();
+        let mode = count % 5usize;
+        let (goal, suffix) = rest[4usize..].split_once(' ').unwrap();
+        let (hyp, tree) = suffix.split_once(' ').unwrap();
+        let goals = vec![unpack(goal, mode)];
+        let hypotheses = vec![unpack(hyp, mode)];
+        let verdict = if full {
+            // C1 exports the candidate in reverse order with main last.
+            let before = &old.functions[count];
+            let after = &new.functions[new.functions.len() - 2usize - count];
+            assert_eq!(before.name, key);
+            assert_eq!(after.name, key);
+            let (h, g) = if after.requires.is_empty() {
+                (&after.ensures, &before.ensures)
+            } else { (&after.requires, &before.requires) };
+            assert!(ir::same_spec_clauses(h, &hypotheses));
+            assert!(ir::same_spec_clauses(g, &goals));
+            let digest = proof::digest(&new, after, h, &g[0usize]);
+            let cert = format!("valvalia-proof 1\n{digest}\n{tree}\n");
+            proof::check(&new, after, h, &g[0usize], &cert)
+        } else {
+            proof::refute(&new, &new.functions[mode], &hypotheses, &goals[0usize], tree)
+        };
+        if rest.as_bytes()[0usize] == b'1' { valid += 1usize; }
+        if verdict.is_ok() {
+            assert_eq!(rest.as_bytes()[0usize], b'1');
+            certified += 1usize;
+        }
+        assert_eq!(verdict.is_ok(), rest.as_bytes()[2usize] == b'1');
+        count += 1usize;
+    }
+    if full {
+        assert_eq!(count + 1usize, old.functions.len());
+        assert_eq!(count + 1usize, new.functions.len());
+    }
+    assert_eq!(count, 5120usize);
+    assert_eq!(valid, 2002usize);
+    certified
+}
+
+fn main() -> usize { replay(true) }
+pub fn compact() -> usize { replay(false) }

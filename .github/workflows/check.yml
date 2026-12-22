@@ -51,6 +51,7 @@ jobs:
           bash tools/check.sh --list-suites
           bash tools/gate-plan-test.sh
           python3 tools/ci-change-scope-test.py
+          python3 tests/fixtures/proof-kernel/oracle.py
           sh tools/package-release.sh /bin/true "$(mktemp -d)"
   gate-shard:
     if: needs.gate-plan.outputs.scope != 'docs'

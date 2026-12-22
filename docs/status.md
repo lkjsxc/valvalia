@@ -2,6 +2,10 @@
 
 ## Compiler
 
+- The [standalone proof kernel](proof.md) checks transitivity and 1,988
+  two-word implications. The [gate](../tools/proof-kernel-test.sh) keeps
+  arithmetic proof checking separate from guard policy.
+
 - [Dense slice operations](language.md#dense-slice-operations) select a
   native path at Linux startup. The [gate](../tools/f32-test.sh) forces all
   eight scalar fallbacks. The [witness](../tools/simd-witness.py)
