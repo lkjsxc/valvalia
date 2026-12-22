@@ -2927,6 +2927,14 @@ impl Infer<'_, '_> {
                         let pair = self.shaped(Shape::Tuple(vec![reference, reference]));
                         self.unify(result, pair, span)?;
                     }
+                    ("pop", Shape::Vec(inner)) if arguments.is_empty() => {
+                        let path = self.names.library_type("prelude", "Option", span)?;
+                        let Some(option) = path.declaration else {
+                            return Err(err(span, "E_TYPE", "Option declaration is unavailable"));
+                        };
+                        let output = self.shaped(Shape::Nominal(option, vec![inner]));
+                        self.unify(result, output, span)?;
+                    }
                     ("push", Shape::Vec(inner)) if arguments.len() == 1 => {
                         self.coerce(arguments[0], inner, span)?;
                         let unit = self.atom("()");

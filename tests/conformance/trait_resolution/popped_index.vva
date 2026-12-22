@@ -1,0 +1,16 @@
+// expect: value 42
+// witness: {}
+use std::collections::BTreeSet;
+
+pub fn probe() -> i64 {
+    let items = [40i64, 2i64];
+    let mut pending = vec![0usize, 1usize, 0usize];
+    let mut visited = BTreeSet::new();
+    let mut total = 0i64;
+    while let Some(at) = pending.pop() {
+        if visited.insert(at) {
+            total += *items.get(at).unwrap();
+        }
+    }
+    total
+}
