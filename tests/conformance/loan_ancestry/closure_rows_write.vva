@@ -1,0 +1,21 @@
+struct Row<'a> { data: &'a [u8] }
+
+fn score<F: Fn() -> usize>(rows: &[Row], count: F) -> usize {
+    let mut total = count();
+    for row in rows { total += row.data.len(); }
+    total
+}
+
+pub fn probe() -> usize {
+    let mut owner = vec![1u8, 2];
+    let rows = [Row { data: b"x" }];
+    let size = {
+        let saved = Row { data: &owner };
+        move || saved.data.len()
+    };
+    owner.push(3);
+    score(&rows, size)
+}
+// expect: reject E_BORROW 16
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// diagnostic: 16:5: E_BORROW owner conflicts with shared borrow held by size.capture0 (created at 13:33)
