@@ -1,0 +1,15 @@
+// expect: value 42
+// witness: {}
+struct Name<'a> { text: &'a str }
+fn size(text: &str) -> usize { text.len() }
+fn count(items: &[(String, i32)]) -> usize { items.len() }
+pub fn probe() -> usize {
+    let words = ["four", "too"];
+    let word = words.iter().next().unwrap();
+    let name = Name { text: word };
+    let s = String::from("ab");
+    let view = &s;
+    let empty: &[usize] = &[];
+    size(word) * 10 + size(&view) + count(&[]) + (&[] as &[u8]).len()
+        + empty.len() + name.text.len() - 4
+}

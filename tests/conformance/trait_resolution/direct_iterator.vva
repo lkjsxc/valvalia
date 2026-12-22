@@ -1,0 +1,22 @@
+// expect: value 42
+// witness: {}
+struct Count { left: usize }
+impl Iterator for Count {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        if self.left == 0 { return None; }
+        self.left -= 1;
+        Some(self.left)
+    }
+}
+fn sum<I: Iterator<Item = usize>>(it: I) -> usize {
+    let mut total = 0usize;
+    for x in it { total += x; }
+    total
+}
+pub fn probe() -> usize {
+    let mut n = 0usize;
+    let count = Count { left: 4 };
+    for x in count { n += x; }
+    n + sum(Count { left: 9 })
+}

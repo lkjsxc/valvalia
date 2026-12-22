@@ -265,7 +265,27 @@ impl Builder<'_, '_> {
         ) && expected
             .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. })))
         {
-            let value = self.expr(expression, expected)?;
+            let value = self.expr(expression, expected).map_err(|problem| {
+                // A bare collection can acquire its element type from later
+                // uses. Only relocate a refusal after lowering also failed.
+                if expected.is_some() || self.inferred.bindings.contains_key(&pattern)
+                    || problem.code != "E_TYPE" || !problem.edits.is_empty() {
+                    return problem;
+                }
+                let source = self.compiler.source;
+                let mut root = expression;
+                while let a::Expr::Borrow { value, .. } = source.exprs[root].kind { root = value; }
+                let empty = match &source.exprs[root].kind {
+                    a::Expr::Array(items) => items.is_empty(),
+                    a::Expr::Call { callee, args } => args.is_empty()
+                        && matches!(&source.exprs[*callee].kind, a::Expr::Path(path)
+                            if path.name == "Vec::new" && path.args.is_empty()),
+                    _ => false,
+                };
+                if empty {
+                    err(source.patterns[pattern].span, "E_TYPE", &problem.message)
+                } else { problem }
+            })?;
             if self.reachable {
                 if let Some(expected) = expected {
                     if expected != value.1 {

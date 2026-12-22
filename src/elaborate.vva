@@ -3127,6 +3127,17 @@ impl Builder<'_, '_> {
                     self.compiler.types[value.1].kind.clone(),
                 ) {
                     if !want_mut || have_mut {
+                        if !want_mut && matches!(self.compiler.types[want].kind, ir::TypeKind::Str)
+                            && matches!(self.compiler.types[have].kind, ir::TypeKind::Ref { mutable: false, .. })
+                        {
+                            // Copy the inner view once, preserving its original loan.
+                            let inner = self.read(ir::Place {
+                                local: value.0,
+                                projections: vec![ir::Projection::Deref],
+                            }, span.line)?;
+                            self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, span.line);
+                            return self.coerce_value(inner, expected, span);
+                        }
                         if !want_mut
                             && matches!(self.compiler.types[want].kind, ir::TypeKind::Str)
                             && self.library_string(have, span)
@@ -3590,6 +3601,15 @@ impl Builder<'_, '_> {
             }
             a::Expr::Cast { value, ty } => {
                 let t = self.compiler.resolve(ty, &self.sub)?;
+                if let ir::TypeKind::Ref { mutable: false, inner } = self.compiler.types[t].kind {
+                    if matches!(self.compiler.types[inner].kind, ir::TypeKind::Slice { .. }) {
+                        let coerced = self.expr(value, Some(t))?;
+                        if coerced.1 != t {
+                            return Err(err(node.span, "E_TYPE", "cannot coerce value to the requested slice"));
+                        }
+                        return Ok(coerced);
+                    }
+                }
                 let (src, _) = self.expr(value, None)?;
                 let dst = self.temp(t);
                 self.emit(
@@ -3860,7 +3880,7 @@ impl Builder<'_, '_> {
         span: a::Span,
     ) -> Result<(usize, usize)> {
         let mut inner = expected.and_then(|t| match self.compiler.types[t].kind {
-            ir::TypeKind::Array { inner, .. } => Some(inner),
+            ir::TypeKind::Array { inner, .. } | ir::TypeKind::Slice { inner, .. } => Some(inner),
             _ => None,
         });
         let mut values = Vec::new();
@@ -3871,8 +3891,8 @@ impl Builder<'_, '_> {
             }
             values.push(value.0);
         }
-        let inner =
-            inner.ok_or_else(|| self.empty_array_diagnostic(expected, span))?;
+        let inner = inner.ok_or_else(|| err(span, "E_TYPE",
+            "empty array literal [] needs an element type. Annotate the binding with [T; 0] or &[T] for a borrowed slice (docs/language.md, Scalars and evaluation)"))?;
         self.compiler.check_owned_element(inner, span)?;
         let ty = self.compiler.intern(
             String::new(),
@@ -4864,6 +4884,11 @@ impl Builder<'_, '_> {
                 }
             }
         };
+        if self.inferred.direct_iterators.contains(&expression) {
+            // Retain the definition's choice across monomorphization. The
+            // surrounding match owns this value for the lifetime of the loop.
+            return self.expr(args[0], None);
+        }
         if associated.is_some()
             && !matches!(
                 self.compiler.source.function_owner(a::FunctionId { index }),

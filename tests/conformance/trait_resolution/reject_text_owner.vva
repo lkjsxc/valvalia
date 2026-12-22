@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+pub fn probe() -> usize {
+    let out: &str;
+    {
+        let s = String::from("abc");
+        let view = &s;
+        out = &view;
+    }
+    out.len()
+}

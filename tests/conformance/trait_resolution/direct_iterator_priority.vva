@@ -1,0 +1,11 @@
+// expect: value 7
+struct Both;
+impl Iterator for Both {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { None }
+}
+impl IntoIterator for Both {
+    type IntoIter = std::iter::IntoIter<i32>;
+    fn into_iter(self) -> Self::IntoIter { vec![7].into_iter() }
+}
+pub fn probe() -> i32 { let mut n = 0; for x in Both { n += x; } n }
