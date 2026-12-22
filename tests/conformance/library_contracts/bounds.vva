@@ -1,0 +1,48 @@
+// expect: value 3
+use std::bytes::starts_with;
+use std::net::SocketAddr;
+use std::str::trim_ascii;
+use std::text::trim;
+use std::time::Duration;
+
+// Include the clock's two word reads in checked IR without granting a clock.
+fn read(clock: &mut Clock) -> usize { clock.nanoseconds().unwrap() }
+
+fn probe() -> usize {
+    let minutes = Duration::from_mins(307445734561825860u64);
+    let hours = Duration::from_hours(5124095576030431u64);
+    assert_eq!(minutes.as_secs(), 18446744073709551600u64);
+    assert_eq!(hours.as_secs(), 18446744073709551600u64);
+
+    let mut text = String::from("π");
+    text.insert(2, 'x');
+    text.insert_str(0, "!");
+    assert_eq!(text.remove(0), '!');
+    let suffix = text.split_off(2);
+    assert_eq!(text, "π");
+    assert_eq!(suffix, "x");
+    assert_eq!(text.split_off(2), "");
+    assert_eq!(text.split_off(0), "π");
+
+    let mut values = vec![3usize; 4];
+    let tail = values.split_off(1);
+    assert_eq!(values.len(), 1usize);
+    assert!(values.split_off(1).is_empty());
+    assert_eq!(values.split_off(0).len(), 1usize);
+
+    let addr = "[::ffff:127.0.0.1]:80".parse::<SocketAddr>().unwrap();
+    assert_eq!(addr.port(), 80u16);
+    assert!("[::1]:".parse::<SocketAddr>().is_err());
+    assert!(starts_with(b"x", b""));
+    assert!(!starts_with(b"x", b"xy"));
+    assert_eq!("abc".find("bc"), Some(1usize));
+    assert_eq!("abc".find("bd"), None);
+    assert!("Ab".eq_ignore_ascii_case("aB"));
+    assert_eq!("äZ".to_ascii_lowercase(), "äz");
+    assert_eq!("äz".to_ascii_uppercase(), "äZ");
+    assert_eq!(trim("\u{3000}abc "), "abc");
+    assert_eq!(trim_ascii(" abc "), "abc");
+    assert_eq!('😄'.len_utf8(), 4usize);
+    assert_eq!('😄'.len_utf16(), 2usize);
+    tail.len()
+}

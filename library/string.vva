@@ -203,7 +203,7 @@ impl String {
     }
 
     #[requires(at <= self.len())]
-    #[ensures(result.len() <= old(self.len()))]
+    #[ensures(result.len() == old(self.len()) - at)]
     pub fn split_off(&mut self, at: usize) -> String {
         if !self.as_str().is_char_boundary(at) {
             panic!("split index is not a char boundary");

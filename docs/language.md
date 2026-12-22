@@ -2437,6 +2437,15 @@ See [checked edits](structure.md#inspecting-function-specifications),
 [unit contracts](units.md#function-specifications) and
 the [IR representation](ir.md#function-specifications).
 
+[Library contracts](../tests/conformance/library_contracts/) include the
+returned view bounds of `std::text::trim` and `std::str::trim_ascii`. For
+`Vec::split_off` and `String::split_off`, `at` must fit the entry length and the
+returned length equals that length minus `at`. String insertion accepts the
+end position, removal excludes it, and the bodies still check UTF-8 boundaries.
+`Duration::from_mins` and `Duration::from_hours` require the converted seconds
+to fit in `u64`. An unconditional direct call in the entry block needs a
+provable bound even when its argument is a variable.
+
 ## Declared authority ceilings
 
 A function can bound the host operations that it and every callee may reach:

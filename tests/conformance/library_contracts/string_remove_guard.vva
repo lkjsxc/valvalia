@@ -1,0 +1,5 @@
+// expect: trap R0009
+fn probe() -> char {
+    let mut text = String::from("π");
+    text.remove(2)
+}
