@@ -81,7 +81,7 @@ named_method|8:16: E_TYPE unknown value Value::read
 named_nested|7:16: E_BORROW named item input needs a concrete view-free referent
 named_outlives|5:16: E_BORROW named function item has a fixed input region
 named_result_aggregate|5:16: E_BORROW named item result must be owned or borrow its one input
-named_result_only|5:9: E_BORROW returned view differs from its declared source
+named_result_only|5:9: E_UNSUPPORTED static return origins are unsupported for lending callables
 named_static_body|5:9: E_UNSUPPORTED static return origins are unsupported for lending callables
 named_tied|5:16: E_BORROW named function item has a fixed input region
 CASES
