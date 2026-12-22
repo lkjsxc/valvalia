@@ -321,3 +321,37 @@ and counts executed blocks of each width in temporary ELF copies.
 target/valvalia build bench/byte-dots.vva --no-store --grant clock --grant out -o target/bench-dots
 taskset -c 7 target/bench-dots
 ```
+
+## Paired log counting (2026-12-22)
+
+The [recursive log counter](../tests/par/log.vva) splits on line boundaries
+above 65,536 bytes, counts into two owned maps and merges the right result
+into the left. The serial control replaces the paired calls with a tuple
+and removes the scheduling grant. The [replay](../bench/paired-log.py)
+regenerates the 400-line sample and repeats it 1,000 times, for 10,170,000
+bytes. It computes the five service totals independently from the generated
+fields and checks all 36 processes, including warmups.
+
+One shared Ryzen 9 9955HX host, 16 logical CPUs available to the process,
+Linux x86-64, native emitter at `e6876bf8`, inline limit 64. Each variant
+ran once to warm up, then eight times with rotating and reversed order.
+Wall time includes process startup, file input through stdin, parsing,
+merging, output and cleanup. Load varied during the run.
+
+| Program | Minimum ms | Median ms | Maximum ms |
+| --- | ---: | ---: | ---: |
+| Serial tuple | 282.0 | 342.7 | 410.3 |
+| Width 1 | 281.6 | 359.8 | 464.3 |
+| Width 2 | 188.6 | 216.7 | 250.7 |
+| Width 8 | 95.2 | 131.8 | 199.8 |
+
+At the median, width 8 was 2.73 times as fast as width 1 and 2.60
+times as fast as the serial tuple. A fresh build and replay on the same
+shared host returned medians of 362.1, 334.6, 239.1 and 144.0 ms in table
+order. Width 8 retained a 2.32-fold speedup over width 1. The ordering of
+the two serial variants reversed, so these runs do not establish the cost
+of a single-threaded join.
+
+```sh
+python3 bench/paired-log.py target/valvalia
+```
