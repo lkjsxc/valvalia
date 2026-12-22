@@ -2202,6 +2202,17 @@ fn access(
             )
         {
             let _ = carried_provenance(state, types, function, &prefix, &prefix, line)?;
+            // The referent is compared with the moved places below. A path that
+            // moved the reference itself may have replaced that referent.
+            for moved in &state.moved {
+                if moved.local == prefix.local && path_overlaps(&moved.projections, &prefix.projections) {
+                    return Err(error(
+                        line,
+                        "E_MOVE",
+                        &format!("{} may have been moved", place_name(types, function, moved)),
+                    ));
+                }
+            }
         }
         if let Projection::Index(index) = projection {
             if !state.live.at(*index) {

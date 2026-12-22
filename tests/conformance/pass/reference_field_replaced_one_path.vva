@@ -1,0 +1,12 @@
+// expect: value 84
+// A path that moves the reference out and stores another one keeps the field usable.
+struct H<'a> { m: &'a mut Vec<i64>, n: i64 }
+fn eat(x: &mut Vec<i64>) { x.push(7i64); }
+fn probe(c: bool) -> i64 {
+    let mut v = vec![1i64]; let mut w = vec![5i64];
+    let mut h = H { m: &mut v, n: 3i64 };
+    if c { eat(h.m); h.m = &mut w; }
+    h.m.push(2i64);
+    h.m[0] + h.n
+}
+fn main() -> i64 { probe(true) * 10i64 + probe(false) }

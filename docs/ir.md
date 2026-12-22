@@ -870,7 +870,8 @@ only while its actual referent and required parents remain valid.
 
 Branches intersect definite initialization and union possible initialization,
 moved fields and reference origins. A later operation must be valid for every
-possible incoming state. A parent link permits access only to sources that
+possible incoming state. This includes each reference that a path dereferences:
+one that may have been moved refuses the access, whatever its referent is. A parent link permits access only to sources that
 come from alternatives which proved it. A source that may also come from an
 alternative without the link gets no permission from it, unless the linked
 holder has no loan on that alternative. Any possible

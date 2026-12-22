@@ -1,0 +1,11 @@
+// expect: reject E_MOVE
+// A break leaves the loop after moving the reference in a tuple.
+fn eat(x: &mut Vec<i64>) {}
+fn probe(c: bool) -> i64 {
+    let mut v = vec![1i64];
+    let h = (&mut v, 2i64);
+    let mut i = 0i64;
+    while i < 2i64 { if c { let t = h.0; eat(t); break; } i = i + 1i64; }
+    h.0[0]
+}
+fn main() -> i64 { probe(true) }

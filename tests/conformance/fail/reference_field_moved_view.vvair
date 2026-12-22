@@ -1,0 +1,59 @@
+valvalia-ir 1
+# expect: reject E_MOVE
+# The view was moved out on one path, where its vector was freed.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Vec" vec 3
+type "[i64]" slice shared 3
+type "&mut [i64]" ref mut 8
+type "H" struct move "m" 9
+type "&mut Vec" ref mut 7
+fn "g" 1 3
+local "c" 1 let
+local "one" 3 mut
+local "v" 7 mut
+local "b" 11 mut
+local "u" 0 mut
+local "lo" 4 mut
+local "hi" 4 mut
+local "s" 9 mut
+local "h" 10 mut
+local "t" 9 mut
+local "r" 3 mut
+local "w" 7 mut
+@1 int 1 1
+@1 intrinsic 2 "vec_new"
+@1 borrow 3 mut 2
+@1 intrinsic 4 "vec_push" 3 1
+@1 drop 4
+@2 int 5 0
+@2 int 6 1
+@2 view-range 7 mut exclusive 5 6 2
+@2 struct 8 7
+@3 if 0
+@4 read 9 move 8 field 0
+@4 drop 9
+@5 drop 2
+@5 intrinsic 11 "vec_new"
+@5 assign 11 2
+@6 else
+@6 end
+@7 int 5 0
+@8 read 10 copy 8 field 0 deref index 5
+@9 drop 8
+@9 drop 2
+@9 drop 5
+@9 return 10
+endfn
+fn "main" 0 3
+local "c" 1 let
+local "r" 3 let
+@1 int 0 1
+@1 call 1 0 0
+@1 return 1
+endfn

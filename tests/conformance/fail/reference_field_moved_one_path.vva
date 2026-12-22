@@ -1,0 +1,14 @@
+// expect: reject E_MOVE
+// One path moves the reference out and replaces its referent. The write after
+// the join would reach the freed buffer.
+struct K<'a> { s: &'a mut [i64] }
+fn eat(x: &mut [i64]) {}
+fn probe(c: bool) -> i64 {
+    let mut v = vec![1i64];
+    let mut w = vec![0i64];
+    let k = K { s: v.as_mut_slice() };
+    if c { let t = k.s; eat(t); v = vec![2i64]; w = vec![3i64]; }
+    k.s[0] = 99i64;
+    w[0]
+}
+fn main() -> i64 { probe(true) }
