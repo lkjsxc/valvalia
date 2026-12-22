@@ -882,12 +882,36 @@ impl<'a, T> crate::iter::IntoIterator for Windows<'a, T> {
     fn into_iter(self) -> Self { self }
 }
 
+/// Maximal runs in which every adjacent pair satisfies the predicate.
+pub struct ChunkBy<'a, T, F> {
+    items: &'a [T],
+    start: usize,
+    together: F,
+}
+impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::Iterator for ChunkBy<'a, T, F> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        let start = self.start;
+        if start == items.len() { return Option::None; }
+        let mut end = start + 1;
+        while end < items.len() && (self.together)(&items[end - 1], &items[end]) { end += 1; }
+        self.start = end;
+        Option::Some(&items[start..end])
+    }
+}
+impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::IntoIterator for ChunkBy<'a, T, F> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
+}
+
 /// Shared slicing helpers; Vec forwards to its whole-slice view.
 pub trait SliceViews<T> {
     fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]);
     fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T>;
     fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T>;
     fn windows<'a>(&'a self, size: usize) -> Windows<'a, T>;
+    fn chunk_by<'a, F: FnMut(&T, &T) -> bool>(&'a self, together: F) -> ChunkBy<'a, T, F>;
     fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize>;
     fn binary_search_by_key<B: Ord, F: FnMut(&T) -> B>(&self, key: &B, extract: F) -> crate::Result<usize, usize>;
     fn partition_point<F: FnMut(&T) -> bool>(&self, predicate: F) -> usize;
@@ -908,6 +932,9 @@ impl<T> SliceViews<T> for [T] {
     fn windows<'a>(&'a self, size: usize) -> Windows<'a, T> {
         if size == 0 { panic!("window size must be non-zero"); }
         Windows { items: self, size, start: 0 }
+    }
+    fn chunk_by<'a, F: FnMut(&T, &T) -> bool>(&'a self, together: F) -> ChunkBy<'a, T, F> {
+        ChunkBy { items: self, start: 0, together }
     }
     /// Rust 1.97's search order: on duplicates it returns the same index.
     fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, mut compare: F) -> crate::Result<usize, usize> {
@@ -940,6 +967,7 @@ impl<T> SliceViews<T> for Vec<T> {
     fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T> { self.as_slice().chunks(size) }
     fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T> { self.as_slice().chunks_exact(size) }
     fn windows<'a>(&'a self, size: usize) -> Windows<'a, T> { self.as_slice().windows(size) }
+    fn chunk_by<'a, F: FnMut(&T, &T) -> bool>(&'a self, together: F) -> ChunkBy<'a, T, F> { self.as_slice().chunk_by(together) }
     fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize> {
         self.as_slice().binary_search_by(compare)
     }
