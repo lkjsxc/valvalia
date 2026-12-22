@@ -371,6 +371,7 @@ impl Infer<'_, '_> {
     // owner type. Eligibility remains a later obligation of the normal selector.
     pub(super) fn associated_header(
         &mut self,
+        expression: a::ExprId,
         path: &a::Path,
         arguments: &[Variable],
         scope: a::ModuleId,
@@ -459,6 +460,14 @@ impl Infer<'_, '_> {
             // those variables, repeat them or wrap them in another type.
             let Some(written) = self.nominal_application(path)? else { return Ok(None); };
             self.unify(target, written, span)?;
+        } else {
+            // Self can be nested in the result, or absent from it. Retain
+            // the receiver variable for the ordinary associated selector.
+            let mut bindings = BTreeMap::new();
+            bindings.insert("Self".to_string(), target);
+            self.definition.method_applications.insert(expression, MethodApplication {
+                implementation: candidates[0].0, method, arguments: bindings,
+            });
         }
         environment.insert("Self".to_string(), target);
         self.parameter_equations(&implementation.generics, &mut environment, false)?;

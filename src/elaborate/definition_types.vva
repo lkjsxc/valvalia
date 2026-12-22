@@ -2190,7 +2190,7 @@ impl Infer<'_, '_> {
                     {
                         self.call_signature(Some(id), index, &path.args, &values, span)?
                     } else if let Some(result) =
-                        self.associated_header(&path, &values, callee_scope, span)?
+                        self.associated_header(id, &path, &values, callee_scope, span)?
                     {
                         result
                     } else {

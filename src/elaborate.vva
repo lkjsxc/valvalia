@@ -4724,7 +4724,8 @@ impl Builder<'_, '_> {
                 && self.compiler.source.value_argument_lists.get(&path.args[0])
                     .is_some_and(|arguments| arguments.1);
             let receiver_arguments = if associated_arguments { Vec::new() } else { path.args.clone() };
-            let target_type = if receiver_arguments.is_empty()
+            let omitted = receiver_arguments.is_empty();
+            let mut target_type = if omitted
                 && expected.is_some_and(|t| {
                     self.compiler
                         .applications
@@ -4746,8 +4747,22 @@ impl Builder<'_, '_> {
                     )
                     .ok()
             };
+            let mut inferred_method = None;
+            if omitted && target_type.is_none() {
+                if let Some(application) = self.inferred.method_applications.get(&expression) {
+                    if let Some(receiver) = application.arguments.get(&"Self".to_string()) {
+                        if self.compiler.applications.get(receiver).is_some_and(|(name, _)| name == owner) {
+                            target_type = Some(*receiver);
+                            inferred_method = Some(application.method);
+                        }
+                    }
+                }
+            }
             if let Some(t) = target_type {
                 if let Some(instance) = self.associated_receiver(t, method, callee, args, false, span)? {
+                    if inferred_method.is_some_and(|method| method != instance.source) {
+                        return Err(err(span, "E_TYPE", "inferred associated function differs from the selected method"));
+                    }
                     associated = Some(instance.source);
                     initial_sub = instance.substitutions;
                 }
