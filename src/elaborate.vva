@@ -37,6 +37,7 @@ pub(crate) mod numeric_operators;
 mod operators;
 mod opaque;
 mod const_arguments;
+pub(crate) use const_arguments::evaluate_constant;
 mod origins;
 mod output;
 mod pattern_choices;

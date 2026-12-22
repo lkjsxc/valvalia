@@ -1985,6 +1985,7 @@ fn capture(catalog: &semantic::Catalog, inputs: &[(String, Vec<u8>)],
         for site in &catalog.references {
             if targets.contains(&site.target)
                 || !matches!(site.kind.as_str(), "value" | "alias-value" | "array-length" | "alias-array-length"
+                    | "const-argument" | "alias-const-argument" | "constant-operand" | "alias-constant-operand"
                     | "type" | "alias-type" | "constructor" | "alias-constructor"
                     | "pattern" | "alias-pattern" | "qualification" | "alias-qualification" | "import" | "alias-import") { continue; }
             let bytes = edit::input(inputs, &site.file)?;

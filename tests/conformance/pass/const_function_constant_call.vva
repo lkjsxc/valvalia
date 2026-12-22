@@ -1,4 +1,4 @@
-// expect: reject E_UNSUPPORTED
+// expect: value 42
 // witness: {"rustAccept":true}
 const fn value() -> i64 { 42i64 }
 const VALUE: i64 = value();

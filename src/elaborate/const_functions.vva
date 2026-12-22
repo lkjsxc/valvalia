@@ -145,6 +145,9 @@ impl Compiler<'_> {
                 ir::Op::Call { function, .. } if self.const_source_declaration(*function).is_none() =>
                     Some("const fn cannot call a non-const function, trait method or dynamic callable"),
                 ir::Op::DynCall { .. } => Some("const fn cannot call a dyn trait method"),
+                // A scalar cast (every mixed-width shift needs one) and a repeat
+                // of a Copy element are total functions of their operands.
+                ir::Op::Intrinsic { name: ir::IntrinsicOp::Cast | ir::IntrinsicOp::ArrayRepeat, .. } => None,
                 ir::Op::Intrinsic { .. } =>
                     Some("intrinsic calls, allocation and external effects in const fn require a separate const contract"),
                 ir::Op::Borrow { mutable: true, .. }

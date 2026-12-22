@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+const SIZE: usize = 4;
+struct Holder<T> { value: T }
+fn show(value: Holder<SIZE>) -> usize { 0 }
+pub fn probe() -> usize { 0 }

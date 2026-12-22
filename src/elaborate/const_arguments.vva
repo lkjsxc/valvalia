@@ -101,8 +101,8 @@ impl Compiler<'_> {
             return self.constant_product(&arguments, span);
         }
         if let Some(count) = const_generics::literal(text) { return Ok(self.constant(count)); }
-        // Named repeat counts and const arguments remain unsupported. An inner
-        // value import must not turn them into the hidden generic parameter.
+        // Resolution replaced every named constant. An inner value import must
+        // not turn another name into the hidden generic parameter.
         if self.names.block_value_imported(scope, text, span) {
             return Err(err(span, "E_TYPE", "array length requires a literal or a declared const usize parameter"));
         }
@@ -264,6 +264,13 @@ impl Compiler<'_> {
     /// Compile the demanded closure in a fresh arena. No incomplete body,
     /// rigid stand-in or authority from the enclosing program is executable.
     fn interpret_dimension(&self, index: usize, args: &[usize], span: a::Span) -> Result<usize> {
+        match self.interpret(index, args, span, false)? {
+            crate::interpreter::Scalar::Int { value, .. } => Ok(value as usize),
+            _ => Err(err(span, "E_TYPE", "constant evaluation must return usize")),
+        }
+    }
+
+    fn interpret(&self, index: usize, args: &[usize], span: a::Span, constant: bool) -> Result<crate::interpreter::Scalar> {
         if self.evaluating.contains(&index) {
             return Err(err(span, "E_CONST_EVAL", "cycle in constant dimension dependencies"));
         }
@@ -280,7 +287,11 @@ impl Compiler<'_> {
         }
         let entry = c.instantiate(index, sub)?;
         let f = &c.functions[entry];
-        if f.result != ir::U64 || f.locals[..f.params].iter().any(|local| local.ty != ir::U64) {
+        let scalar = matches!(c.types[f.result].kind, ir::TypeKind::Int { .. } | ir::TypeKind::Bool | ir::TypeKind::Char);
+        if constant && !scalar {
+            return Err(err(span, "E_UNSUPPORTED", "a constant initialized by a call must be an integer, bool or char"));
+        }
+        if !constant && f.result != ir::U64 || f.locals[..f.params].iter().any(|local| local.ty != ir::U64) {
             return Err(err(span, "E_TYPE", "dimension function must take and return usize"));
         }
         let mut next = 0usize;
@@ -301,12 +312,27 @@ impl Compiler<'_> {
         let mut words = Vec::new();
         for value in &args[declaration.generics.len()..] { words.push(*value as u64); }
         let result = crate::interpreter::run_constant(checked.program(), entry, &words)
-            .map_err(|problem| err(span, "E_CONST_EVAL", &format!("{} at line {} in {}",
-                problem.message, problem.line, checked.program().functions[problem.function].name)))?;
-        let crate::interpreter::Scalar::Int { value, .. } = result.value else {
-            return Err(err(span, "E_TYPE", "constant evaluation must return usize"));
-        };
-        Ok(value as usize)
+            .map_err(|problem| {
+                let name = &checked.program().functions[problem.function].name;
+                let name = if constant && problem.function == entry { "its initializer" } else { name.as_str() };
+                err(span, "E_CONST_EVAL", &format!("{} at line {} in {name}", problem.message, problem.line))
+            })?;
+        Ok(result.value)
+    }
+}
+
+/// Run one constant's initializer, appended as a const function without
+/// parameters, and return the literal that stands for it.
+pub(crate) fn evaluate_constant(source: &a::Program, index: usize, span: a::Span) -> Result<a::Expr> {
+    let compiler = Compiler::new_with_capture(source, false)?;
+    match compiler.interpret(index, &[], span, true)? {
+        crate::interpreter::Scalar::Bool(value) => Ok(a::Expr::Bool(value)),
+        crate::interpreter::Scalar::Char(value) => Ok(a::Expr::Char(value)),
+        crate::interpreter::Scalar::Int { value, signed: true, .. } => Ok(a::Expr::Int(format!("{}", value as i64))),
+        crate::interpreter::Scalar::Int { value, .. } => Ok(a::Expr::Int(format!("{value}"))),
+        crate::interpreter::Scalar::WideInt { low, high, signed } =>
+            Ok(a::Expr::Int(crate::interpreter::wide_integer_text(low, high, signed))),
+        _ => Err(err(span, "E_UNSUPPORTED", "a constant initialized by a call must be an integer, bool or char")),
     }
 }
 

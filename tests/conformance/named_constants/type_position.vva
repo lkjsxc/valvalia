@@ -1,0 +1,3 @@
+// expect: reject E_NAME
+const SIZE: usize = 4;
+pub fn probe() -> usize { let value: SIZE = 4; 0 }

@@ -151,6 +151,9 @@ fn type_name_form(program: &a::Program, ty: usize, canonical: bool) -> String {
         }
         return out;
     }
+    if !canonical && !matches!(program.types[ty].kind, a::Type::Array { .. }) {
+        if let Some((_, name)) = program.array_length_constants.get(&ty) { return name.clone(); }
+    }
     match &program.types[ty].kind {
         a::Type::Infer => "_".to_string(),
         a::Type::Never => "!".to_string(),

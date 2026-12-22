@@ -226,6 +226,39 @@ fn token_at(tokens: &[syntax::SemanticToken], position: usize) -> usize {
     }
     low
 }
+/// References from the operands of a computed dimension to named constants.
+/// A call's operands start after its first bracket, a product's at once.
+fn constant_operands(result: &mut Catalog, files: &[SourceText], program: &a::Program, resolver: &resolve::Resolver<'_>,
+    owner: &str, scope: a::ModuleId, span: a::Span, start: usize) {
+    let tokens = &files[span.file].tokens;
+    let mut at = token_at(tokens, span.start);
+    let mut operands = start == span.start;
+    while at < tokens.len() && tokens[at].span.end <= span.end {
+        let token = &tokens[at];
+        if token.text == "(" || token.text == "<" { operands = true; }
+        if !operands || token.kind != 0u8 { at += 1usize; continue; }
+        let first = token.span;
+        let mut last = token.span;
+        let mut name = syntax::identifier_name(&token.text).to_string();
+        while at + 2usize < tokens.len() && tokens[at + 1usize].text == "::" && tokens[at + 2usize].kind == 0u8 {
+            at += 2usize;
+            last = tokens[at].span;
+            name.push_str("::");
+            name.push_str(syntax::identifier_name(&tokens[at].text));
+        }
+        at += 1usize;
+        let site = a::Span { file: span.file, end: last.end, ..first };
+        if crate::generics::const_arguments::declared(program, site, &name) && !resolver.block_value_imported(scope, &name, site) { continue; }
+        let path = a::Path { name, declaration: None, qualification: None, args: Vec::new(), bindings: Vec::new() };
+        let Ok(path) = resolver.value_path(scope, &path, site) else { continue; };
+        let Some(declaration) = path.declaration else { continue; };
+        if !matches!(program.declarations[declaration].item, a::Item::Constant(_)) { continue; }
+        if let Some(target) = declaration_identity(program, declaration, &result.function_ids) {
+            path_qualifications(result, files, program, resolver, owner, scope, site);
+            path_reference(result, files, owner.to_string(), target, site, "constant-operand", resolver, scope, false);
+        }
+    }
+}
 fn token_digest(tokens: &[syntax::SemanticToken], start: usize, end: usize) -> String {
     let mut out = b"valvalia-semantic-tokens-1"[..].to_vec();
     let mut at = token_at(tokens, start);
@@ -1020,6 +1053,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                         if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
                             path_qualifications(&mut result, &files, program, &resolver, &owner, node.scope, span);
                             path_reference(&mut result, &files, owner.clone(), target, span, "dimension-call", &resolver, node.scope, false);
+                            constant_operands(&mut result, &files, program, &resolver, &owner, node.scope, span, usize::MAX);
                             let file = &files[span.file];
                             let mut at = token_at(&file.tokens, span.start);
                             let mut operands = false;
@@ -1037,22 +1071,32 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                 }
                 continue;
             }
-            if program.impl_traits.contains_key(&type_index) || program.constant_arguments.contains_key(&type_index) { continue; }
-            if let Some((declaration, _)) = program.array_length_constants.get(&type_index) {
+            if program.impl_traits.contains_key(&type_index) { continue; }
+            let argument = program.constant_arguments.contains_key(&type_index);
+            if let Some((declaration, written)) = program.array_length_constants.get(&type_index) {
+                let span = program.array_length_spans.get(&type_index).copied().unwrap_or(node.span);
+                let kind = if argument { "const-argument" } else { "array-length" };
+                if written.contains('*') || written.contains('(') {
+                    if !origins.types.contains_key(&type_index) && !origins.macros.types.contains_key(&type_index) {
+                        if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
+                            constant_operands(&mut result, &files, program, &resolver, &owner, node.scope, span, span.start);
+                        }
+                    }
+                } else
                 if let Some(target) = declaration_identity(program, *declaration, &result.function_ids) {
-                    let span = *program.array_length_spans.get(&type_index).unwrap();
                     if let Some(function) = origins.types.get(&type_index) {
                         let owner = result.function_ids[*function].clone();
-                        generated_reference(&mut result, &files, &owner, Some(target), span, "array-length");
+                        generated_reference(&mut result, &files, &owner, Some(target), span, kind);
                     } else if let Some(expansion) = origins.macros.types.get(&type_index) {
                         let owner = origins::macros::expansion_identity(*expansion);
-                        generated_reference(&mut result, &files, &owner, Some(target), span, "array-length");
+                        generated_reference(&mut result, &files, &owner, Some(target), span, kind);
                     } else if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
                         path_qualifications(&mut result, &files, program, &resolver, &owner, node.scope, span);
-                        path_reference(&mut result, &files, owner, target, span, "array-length", &resolver, node.scope, false);
+                        path_reference(&mut result, &files, owner, target, span, kind, &resolver, node.scope, false);
                     }
                 }
             }
+            if argument { continue; }
             if !origins.types.contains_key(&type_index) {
                 if let Some(expansion) = origins.macros.types.get(&type_index) {
                     let owner = origins::macros::expansion_identity(*expansion);

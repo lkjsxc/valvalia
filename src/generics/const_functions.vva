@@ -91,6 +91,28 @@ fn associated_initializer(source: &Program, names: &crate::resolve::Resolver<'_>
     Ok(())
 }
 
+/// The first call in an initializer that compile-time evaluation must replace.
+pub(crate) fn constant_call(source: &Program, names: &crate::resolve::Resolver<'_>, index: usize) -> Result<Option<Span>, Diagnostic> {
+    for id in crate::ast::walk::expressions(source, source.constants[index].value) {
+        let expression = &source.exprs[id];
+        let call = match &expression.kind {
+            Expr::Call { callee, .. } => {
+                match &source.exprs[*callee].kind {
+                    Expr::Path(path) => {
+                        let resolved = names.value_path(source.exprs[*callee].scope, path, expression.span)?;
+                        !const_data_constructor(source, &resolved)
+                    }
+                    _ => true,
+                }
+            }
+            Expr::Method { .. } => true,
+            _ => false,
+        };
+        if call { return Ok(Some(expression.span)); }
+    }
+    Ok(None)
+}
+
 pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
     for (index, function) in source.functions.iter().enumerate() {
         if !function.const_qualified { continue; }
@@ -104,8 +126,8 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
             return Err(Diagnostic::new(function.span, "E_TYPE", "const fn requires a body"));
         }
     }
-    // Initializers are currently projected into ordinary execution. Do not
-    // silently turn an apparent compile-time const call into a runtime call.
+    // Resolution evaluated every supported call. Do not silently turn an
+    // apparent compile-time const call into a runtime call.
     let names = crate::resolve::Resolver::new(source)?;
     let mut edges = Vec::new();
     for (index, constant) in source.constants.iter().enumerate() {
@@ -114,25 +136,9 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
             associated_initializer(source, &names, index, &mut edges)?;
             continue;
         }
-        for id in crate::ast::walk::expressions(source, constant.value) {
-            let expression = &source.exprs[id];
-            let call = match &expression.kind {
-                Expr::Call { callee, .. } => {
-                    match &source.exprs[*callee].kind {
-                        Expr::Path(path) => {
-                            let resolved = names.value_path(source.exprs[*callee].scope, path, expression.span)?;
-                            !const_data_constructor(source, &resolved)
-                        }
-                        _ => true,
-                    }
-                }
-                Expr::Method { .. } => true,
-                _ => false,
-            };
-            if call {
-                return Err(Diagnostic::new(expression.span, "E_UNSUPPORTED",
-                    "function calls in constant initializers require compile-time evaluation; const fn runtime calls are supported"));
-            }
+        if let Some(span) = constant_call(source, &names, index)? {
+            return Err(Diagnostic::new(span, "E_UNSUPPORTED",
+                "function calls in constant initializers require compile-time evaluation; const fn runtime calls are supported"));
         }
     }
     constant_dependency_cycles(source.constants.len(), &edges)?;

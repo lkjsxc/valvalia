@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+const fn wide() -> u32 { 4 }
+const SIZE: usize = wide();
+pub fn probe() -> usize { SIZE }

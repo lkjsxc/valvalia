@@ -2661,6 +2661,15 @@ impl Parser {
         self.expect("{")?;
         let span = self.token().span;
         if self.token().kind != TokenKind::Ident { return Err(self.unsupported("const generic arithmetic")); }
+        let mut look = self.at;
+        while look + 2usize < self.tokens.len() && self.tokens[look + 1usize].text == "::"
+            && self.tokens[look + 2usize].kind == TokenKind::Ident { look += 2usize; }
+        if self.tokens.get(look + 1usize).is_some_and(|next| next.text == "}") {
+            // Braces around one name select the same constant or parameter.
+            let argument = self.ty()?;
+            self.expect("}")?;
+            return Ok(argument);
+        }
         let text = self.dimension_call()?;
         let span = self.finish_span(span);
         self.expect("}")?;
