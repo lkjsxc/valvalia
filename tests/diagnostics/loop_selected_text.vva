@@ -1,7 +1,5 @@
-// expect: reject E_BORROW
-// cause: rule with no Rust counterpart.
-// pending: A loop that replaces a borrowed choice with another origin must name
-// the held reference and suggest an owned String or a stable owner index.
+// expect: value 8
+// Either origin of the choice outlives the loop: static text or a caller's string.
 fn selected(values: &[String]) -> String {
     let mut choice = "sync";
     let mut index = 0usize;
@@ -11,7 +9,7 @@ fn selected(values: &[String]) -> String {
     }
     choice.to_string()
 }
-pub fn probe() -> String {
+pub fn probe() -> usize {
     let values: Vec<String> = vec!["buffered".to_string()];
-    selected(&values)
+    selected(&values).len()
 }

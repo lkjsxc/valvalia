@@ -10,14 +10,11 @@ fn case(name: &str, source: &str, entry: &str, expected: &str, rule: &str) -> Ca
 pub fn run(world: &mut World, executable: &File, directory: &mut Directory,
     config: &Config, report: &mut Report) -> Result<(), String> {
     let mut values: Vec<ValueRequest> = Vec::new();
-    let owner = format!("{}\npub fn observed() -> usize {{ probe().length }}\n",
-        include_str!("../tests/diagnostics/subslice_owner_return.vva"));
     let cases = vec![
         case("array-copy-edit.vva", include_str!("../tests/diagnostics/array_copy_from_slice.vva"), "probe", "111\n", "array.copy_from_slice requires a mutable slice receiver"),
         case("byte-branches-edit.vva", include_str!("../tests/diagnostics/conditional_byte_slices.vva"), "probe", "4\n", "conditional byte strings have different array lengths"),
         case("reborrow-edit.vva", include_str!("../tests/diagnostics/mutable_generic_reborrow.vva"), "probe", "2\n", "generic mutable argument action is moved"),
         case("set-context-edit.vva", include_str!("../tests/diagnostics/set_constructor_inference.vva"), "probe", "1\n", "BTreeSet::new needs its element type"),
-        case("owner-scope-edit.vva", &owner, "observed", "1\n", "returning this owner conflicts with the subslice temporary"),
         case("array-copy-once.vva", r#"fn bytes(calls: &mut usize) -> [u8; 2] { *calls += 1usize; [0u8; 2] }
 pub fn probe() -> usize { let mut calls = 0usize; bytes(&mut calls).copy_from_slice(b"ok"); calls }
 "#, "probe", "1\n", "array.copy_from_slice requires a mutable slice receiver"),
@@ -28,22 +25,6 @@ pub fn probe() -> usize {
     calls * 10usize + size
 }
 "#, "probe", "15\n", "conditional byte strings have different array lengths"),
-        case("owner-scope-drop.vva", r#"struct Message { bytes: Vec<u8>, length: usize, output: Stdout }
-impl Drop for Message { fn drop(&mut self) { self.output.write(b"D"); } }
-fn make(output: Stdout) -> Message {
-    let mut message = Message { bytes: vec![1u8, 2u8], length: 0usize, output };
-    let tail = &message.bytes[1usize..];
-    message.length = tail.len();
-    message
-}
-pub fn main(mut world: World) {
-    let message = make(world.stdout());
-    assert!(message.length == 1usize);
-    world.stdout().write(b"R");
-    drop(message);
-    world.stdout().write(b"\n");
-}
-"#, "main", "RD\n", "returning this owner conflicts with the subslice temporary"),
     ];
     for item in cases {
         write(directory, &item.name, item.source.as_bytes())?;
@@ -95,29 +76,56 @@ pub fn probe(mut names: BTreeSet<String>) -> usize {
     names.len()
 }
 "#.to_string()),
-        ("owner-computed-bound.vva".to_string(), r#"fn start() -> usize { 1usize }
-struct Message { bytes: Vec<u8>, length: usize }
-pub fn probe() -> Message {
-    let mut message = Message { bytes: vec![1u8, 2u8], length: 0usize };
-    let tail = &message.bytes[start()..];
-    message.length = tail.len();
-    message
-}
-"#.to_string()),
-        ("owner-grouped-result.vva".to_string(), r#"struct Message { bytes: Vec<u8>, length: usize }
-pub fn probe() -> Message {
-    let mut message = Message { bytes: vec![1u8, 2u8], length: 0usize };
-    let tail = &message.bytes[1usize..];
-    message.length = (tail.len());
-    message
-}
-"#.to_string()),
+        ("owner-moved-view.vva".to_string(), include_str!("../tests/diagnostics/subslice_owner_moved.vva").to_string()),
     ];
     for (name, source) in unchanged {
         write(directory, &name, source.as_bytes())?;
         let rejected = invoke(world, executable, &command(config, "check", &name), b"")?;
         report.require(rejected.status == 1 && !contains(&rejected.errors, b"VALVALIA_EDITS "),
             format!("unsafe consumer rewrite for {name}: {}", display_bytes(&rejected.errors)));
+    }
+    // A view that has ended does not keep its owner from being returned.
+    let returned: Vec<(String, String, String, String)> = vec![
+        ("owner-returned.vva".to_string(), include_str!("../tests/diagnostics/subslice_owner_return.vva").to_string(), "probe".to_string(), "1\n".to_string()),
+        ("owner-computed-bound.vva".to_string(), r#"fn start() -> usize { 1usize }
+struct Message { bytes: Vec<u8>, length: usize }
+fn make() -> Message {
+    let mut message = Message { bytes: vec![1u8, 2u8], length: 0usize };
+    let tail = &message.bytes[start()..];
+    message.length = tail.len();
+    message
+}
+pub fn probe() -> usize { make().length }
+"#.to_string(), "probe".to_string(), "1\n".to_string()),
+        ("owner-grouped-result.vva".to_string(), r#"struct Message { bytes: Vec<u8>, length: usize }
+fn make() -> Message {
+    let mut message = Message { bytes: vec![1u8, 2u8], length: 0usize };
+    let tail = &message.bytes[1usize..];
+    message.length = (tail.len());
+    message
+}
+pub fn probe() -> usize { make().length }
+"#.to_string(), "probe".to_string(), "1\n".to_string()),
+        ("owner-returned-drop.vva".to_string(), r#"struct Message { bytes: Vec<u8>, length: usize, output: Stdout }
+impl Drop for Message { fn drop(&mut self) { self.output.write(b"D"); } }
+fn make(output: Stdout) -> Message {
+    let mut message = Message { bytes: vec![1u8, 2u8], length: 0usize, output };
+    let tail = &message.bytes[1usize..];
+    message.length = tail.len();
+    message
+}
+pub fn main(mut world: World) {
+    let message = make(world.stdout());
+    assert!(message.length == 1usize);
+    world.stdout().write(b"R");
+    drop(message);
+    world.stdout().write(b"\n");
+}
+"#.to_string(), "main".to_string(), "RD\n".to_string()),
+    ];
+    for (name, source, entry, expected) in returned {
+        write(directory, &name, source.as_bytes())?;
+        values.push(ValueRequest { name, entry, expected });
     }
     site_advice(world, executable, directory, config, report, &mut values)?;
     desk_advice(world, executable, directory, config, report, &mut values)?;
