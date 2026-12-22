@@ -1,0 +1,11 @@
+// expect: value 42
+const fn add<const EXTRA: usize>(n: usize) -> usize { n + EXTRA }
+const fn twice(n: usize) -> usize { add::<1>(n) * 2 }
+struct Row<const N: usize> { data: [u8; twice(N)] }
+fn count<const N: usize>() -> usize { N }
+fn make<const N: usize>() -> [u8; add::<N>(3)] { [7u8; add::<N>(3)] }
+fn sizes<const N: usize>() -> usize {
+    let row: Row<N> = Row::<N> { data: [0u8; twice(N)] };
+    row.data.len() + count::<{twice(N)}>() + make::<N>().len()
+}
+pub fn probe() -> usize { sizes::<7>() }

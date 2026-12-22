@@ -137,7 +137,7 @@ impl Parser {
         self.program.blocks.push(Block { scope: self.scope, parent: self.block, statements: Vec::new(), tail: Some(value), span });
         let method = self.program.functions.len();
         self.program.functions.push(Function {
-            const_qualified: false, name: "fmt".to_string(), module: module.clone(),
+            const_qualified: false, type_results: Vec::new(), type_parameter: false, name: "fmt".to_string(), module: module.clone(),
             generics: Vec::new(), predicates: Vec::new(), outlives: Vec::new(),
             params: vec![
                 Param { name: "self".to_string(), ty: self_type, mutable: false, span },

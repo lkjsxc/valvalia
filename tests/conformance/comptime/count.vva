@@ -1,0 +1,5 @@
+// expect: value 42
+// witness: {}
+const fn number() -> usize { 2 }
+fn read(a: [usize; number()]) -> usize { a[1] }
+pub fn probe() -> usize { read([1,42]) }

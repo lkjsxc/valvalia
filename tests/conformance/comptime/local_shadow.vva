@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+const fn width(n: usize) -> usize { n }
+pub fn probe() -> usize { let width = 1usize; [0u8; width(4)].len() }

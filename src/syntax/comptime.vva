@@ -1,0 +1,166 @@
+//! Keep the result alternatives as ordinary type nodes. The temporary checked
+//! function chooses a branch number, never a producer-supplied IR type ID.
+use super::{BlockId, Diagnostic, Expr, Parser, Path, Span, Type, TypeId};
+
+fn selector_error(site: Span) -> Diagnostic {
+    Diagnostic::new(site, "E_STAGE", "a selector must end in a type on every branch")
+}
+
+impl Parser {
+    pub(super) fn stage_word(&mut self, span: Span) -> TypeId {
+        self.add_type(Type::Path(Path { qualification: None, declaration: None,
+            name: "usize".to_string(), args: Vec::new(), bindings: Vec::new() }), span)
+    }
+
+    pub(super) fn selector(&mut self, body: Option<BlockId>, span: Span) -> Result<Vec<TypeId>, Diagnostic> {
+        let Some(block) = body else { return Err(selector_error(span)); };
+        let extent = self.program.blocks[block].span;
+        for node in &self.program.exprs {
+            if node.span.file == extent.file && node.span.start >= extent.start && node.span.end <= extent.end
+                && matches!(node.kind, Expr::Return(_)) { return Err(selector_error(node.span)); }
+        }
+        let Some(tail) = self.program.blocks[block].tail else { return Err(selector_error(span)); };
+        let mut pending = vec![tail];
+        let mut results = Vec::new();
+        while let Some(id) = pending.pop() {
+            let site = self.program.exprs[id].span;
+            match self.program.exprs[id].kind.clone() {
+                Expr::If { then_block, otherwise: Some(other), .. } => {
+                    pending.push(other);
+                    let Some(tail) = self.program.blocks[then_block].tail else { return Err(selector_error(site)); };
+                    pending.push(tail);
+                }
+                Expr::Block(inner) => {
+                    let Some(tail) = self.program.blocks[inner].tail else { return Err(selector_error(site)); };
+                    pending.push(tail);
+                }
+                Expr::Path(path) if path.name != "type" && path.qualification.is_none() && path.args.is_empty() => {
+                    let option = self.add_type(Type::Path(path), site);
+                    self.program.types[option].block = self.program.exprs[id].block;
+                    self.program.types[option].scope = self.program.exprs[id].scope;
+                    self.program.exprs[id].kind = Expr::Int(format!("{}usize", results.len()));
+                    results.push(option);
+                }
+                _ => return Err(selector_error(site)),
+            }
+        }
+        Ok(results)
+    }
+}
+
+use super::{BlockPart, Stmt, Token, TokenKind};
+
+fn field_error(site: Span) -> Diagnostic {
+    Diagnostic::new(site, "E_STAGE", "field iteration requires a preceding local record of unsigned integers")
+}
+
+fn generated(anchor: &Token, text: &str) -> Token {
+    let mut token = anchor.clone();
+    token.kind = if text.as_bytes()[0].is_ascii_digit() { TokenKind::Number }
+        else if text.as_bytes()[0].is_ascii_alphabetic() || text.starts_with('$') { TokenKind::Ident }
+        else { TokenKind::Symbol };
+    token.text = text.to_string();
+    token.context = 0usize;
+    token
+}
+
+/// Concrete projections become ordinary blocks. Reducers loop over a checked
+/// array of widths. Every expansion still passes normal resolution and typing.
+impl Parser {
+    pub(super) fn field_loop(&mut self) -> Result<BlockPart, Diagnostic> {
+        let anchor = self.token().clone();
+        self.expect("comptime")?;
+        self.expect("for")?;
+        let binder = self.ident()?;
+        self.expect("in")?;
+        let site = self.token().span;
+        let owner = self.ident()?;
+        self.expect(".")?;
+        self.expect("fields")?;
+        self.expect("(")?;
+        self.expect(")")?;
+        self.expect("{")?;
+        let start = self.at;
+        let mut depth = 1usize;
+        while depth != 0usize {
+            if self.token().kind == TokenKind::End { return Err(self.err("unterminated field loop")); }
+            if self.is("comptime") { return Err(self.unsupported("nested field iteration")); }
+            if self.is("{") { depth += 1usize; }
+            if self.is("}") { depth -= 1usize; }
+            self.at += 1usize;
+        }
+        let end = self.at - 1usize;
+        let mut fields: Vec<(String, String, String)> = Vec::new();
+        let generic = self.comptime.as_ref() == Some(&owner);
+        if generic {
+            fields.push((String::new(), String::new(), "$width".to_string()));
+        } else {
+            let mut selected: Option<usize> = None;
+            for (id, record) in self.program.structs.iter().enumerate() {
+                if record.name == owner && record.module == self.module && record.span.file == anchor.span.file
+                    && !record.tuple && !record.unit && record.generics.is_empty() { selected = Some(id); }
+            }
+            let Some(selected) = selected else { return Err(field_error(anchor.span)); };
+            let ty = self.add_type(Type::Path(Path { qualification: None, declaration: None, name: owner.clone(),
+                args: Vec::new(), bindings: Vec::new() }), site);
+            self.program.types[ty].field_source = Some(selected);
+            for field in &self.program.structs[selected].fields {
+                let Type::Path(path) = &self.program.types[field.ty].kind else { return Err(field_error(anchor.span)); };
+                if !path.args.is_empty() || path.qualification.is_some() { return Err(field_error(anchor.span)); }
+                let Some(width) = crate::dimension_syntax::field_width(&path.name) else { return Err(field_error(anchor.span)); };
+                fields.push((field.name.clone(), path.name.clone(), format!("{width}usize")));
+            }
+        }
+        if fields.len() > 65536usize / (end - start + 2usize) {
+            return Err(Diagnostic::new(anchor.span, "E_STAGE", "field expansion exceeds 65536 tokens"));
+        }
+        let mut tokens = vec![generated(&anchor, "{")];
+        if generic {
+            for text in "let mut $i = 0usize ; while $i < $field_count { let $width =".split(' ') {
+                tokens.push(generated(&anchor, text));
+            }
+            tokens.push(generated(&anchor, &format!("$widths:{owner}")));
+            for text in "[ $i ] ; $i += 1usize ;".split(' ') {
+                tokens.push(generated(&anchor, text));
+            }
+        }
+        for (name, ty, width) in fields {
+            tokens.push(generated(&anchor, "{"));
+            let mut i = start;
+            while i < end {
+                let token = &self.tokens[i];
+                if !generic && token.text == "." && i + 3usize < end && self.tokens[i+1usize].text == "("
+                    && self.tokens[i+2usize].text == binder && self.tokens[i+3usize].text == ")" {
+                    tokens.push(token.clone());
+                    let mut member = generated(&self.tokens[i+2usize], &name);
+                    member.kind = TokenKind::Ident;
+                    tokens.push(member);
+                    i += 4usize;
+                } else if token.text == binder && i + 2usize < end && self.tokens[i+1usize].text == "." {
+                    let property = &self.tokens[i+2usize].text;
+                    if property == "width" { tokens.push(generated(token, &width)); }
+                    else if !generic && property == "ty" { tokens.push(generated(token, &ty)); }
+                    else { return Err(Diagnostic::new(token.span, "E_STAGE", "unknown field property")); }
+                    i += 3usize;
+                } else {
+                    tokens.push(token.clone());
+                    i += 1usize;
+                }
+            }
+            tokens.push(self.tokens[end].clone());
+        }
+        if generic { tokens.push(self.tokens[end].clone()); }
+        tokens.push(self.tokens[end].clone());
+        let mut last = self.tokens[end].clone();
+        last.kind = TokenKind::End;
+        tokens.push(last);
+        let source = std::mem::replace(&mut self.tokens, tokens);
+        let cursor = self.at;
+        self.at = 0usize;
+        let body = self.block();
+        self.at = cursor;
+        self.tokens = source;
+        let value = self.add_finished_expr(Expr::Block(body?), anchor.span);
+        Ok(BlockPart::Statement(Stmt::Expr { value, semicolon: true }))
+    }
+}

@@ -1,0 +1,3 @@
+// expect: reject E_STAGE
+const fn index(n: usize) -> type { if n <= 255 { u8 } else { 4usize } }
+pub fn probe() -> usize { 42 }

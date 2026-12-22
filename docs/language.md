@@ -384,6 +384,89 @@ initializers remain a located compile-time-evaluation limit.
 [Const-function cases](../tests/conformance/pass/const_function_construct.vva),
 [queries and edits](../tools/const-functions-test.sh).
 
+### Computed dimensions
+
+A free `const fn` with `usize` inputs and result can supply an array length,
+a repeat count or a braced const argument. For example,
+
+```rust
+const fn pad<const K: usize>(n: usize) -> usize { n + K }
+fn row<const N: usize>() -> [u8; pad::<1>(N)] { [0u8; pad::<1>(N)] }
+fn count<const N: usize>() -> usize { N }
+fn example() -> usize { row::<20>().len() + count::<{pad::<1>(20)}>() }
+```
+
+Use decimal literals and in-scope const parameters as operands. A call occupies
+the whole dimension. The callee can use ordinary const control flow and call
+other const functions. During definition checking, the same resolved function
+applied to the same symbolic arguments gives the same dimension. No inverse
+is inferred. Computed dimensions cannot select an implementation.
+
+Once operands are concrete the compiler checks the demanded IR closure, then
+executes it in the interpreter with no grants or implicit World. Both
+stages use the target integer widths and the selected debug-assertion
+mode. A runtime arithmetic trap becomes a located compile-time error
+when the operation is needed for a dimension. Re-entering
+an active scalar call with the same arguments is a cycle. Each evaluation has
+a compiler work limit of 65,536 interpreter steps and 256 active calls.
+Compilation allows 32 nested dimension dependencies and 256 function
+instances per evaluation. Cycles, exhausted budgets and arithmetic traps
+report `E_CONST_EVAL` at the application.
+Const bodies participate in the frontend layout fingerprint, so even a
+same-width edit to a transitive helper forces fresh elaboration.
+[Examples and refusals](../tests/conformance/comptime/)
+
+### Compile-time types
+
+A free `const fn` returning `type` selects a named runtime type. Its tail
+can be a name or an `if` expression with a type in each branch. Conditions
+use ordinary const semantics. Each choice resolves in its declaration scope,
+including choices in unused branches. The inputs are `usize` operands.
+A call in a type position is resolved once its inputs are known.
+
+```rust
+const fn index(n: usize) -> type { if n <= 255 { u8 } else { usize } }
+struct Links<const N: usize> { next: [index(N); N] }
+```
+
+The [boundary program](../tests/conformance/comptime/selector.vva) stores a
+255 sentinel in a byte and a 256 sentinel in a machine word. Its sum is 511.
+A selector cannot be a runtime function or a source of integer tags.
+`type` classifies runtime types only. It cannot classify itself, even through
+an alias. [Records containing types](direction.md#levels-for-compile-time-records)
+are a design proposal.
+
+A free `const fn` can instead take one `comptime T: type` parameter and
+compute a `usize` from a concrete named record. A field loop visits named
+fields in declaration order. Each width counts packed bytes. The supported
+field types are builtin `u8`, `u16`, `u32`, `u64` and `usize`, with eight
+bytes for `usize`. The record must be nongeneric and local to the same file
+and module as the call. An import cannot make the fields of a
+[foreign sealed record](../tests/conformance/comptime/foreign_sealed.vva)
+available to a reducer.
+
+```rust
+struct Header { tag: u8, sequence: u32 }
+const fn packed(comptime T: type) -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() { n += f.width; }
+    n
+}
+fn bytes() -> [u8; packed(Header)] { [0u8; 5] }
+```
+
+Inside a reducer the field exposes `f.width`. With a concrete earlier
+declaration such as `comptime for f in Header.fields()`, the body may
+also project `value.(f)` and use `f.ty` as a type. Each expansion is
+checked as ordinary source. Nested field loops are unsupported. The parser
+limits the product of field count and body token count including braces
+to 65,536. The [worker protocol](../library/workers.vva) uses these
+operations to encode and decode little-endian fields without padding.
+An [independent byte fixture](../tests/conformance/pass/worker_packet_layout.vva)
+pins the existing bytes and both length refusals.
+
+### Scalar sizes
+
 `std::mem::size_of::<T>()` and `core::mem::size_of::<T>()` produce a
 `usize` literal for unit and the builtin integer, bool, char and float types.
 They use the x86-64 target's scalar sizes, including eight bytes for pointer-sized
@@ -1325,9 +1408,10 @@ standalone dimensions from their fields or accept explicit arguments, such as
 Const parameters can appear as array lengths, repeat counts, ordinary `usize`
 expressions and explicit function/method arguments. Calls infer const values
 from array or nominal arguments or use decimal `usize` literals and in-scope
-const parameters. Mixed
-type/const parameters, borrowed array receivers, associated array results,
-recursive calls and opaque-result captures retain the same parameter identity.
+const parameters. A [computed argument](#computed-dimensions) uses braces
+around a single const call. Mixed type/const parameters, borrowed array
+receivers, associated array results, recursive calls and opaque-result
+captures retain the same parameter identity.
 Static methods on non-generic receivers accept explicit method arguments.
 
 Definition checking keeps each symbolic count distinct from every literal and
@@ -1358,7 +1442,7 @@ A zero dimension supplied where a nonzero shape is required refuses with
 storage size. These rules do not introduce a checked-IR type or checker rule.
 
 Const parameter types must resolve to the builtin `usize`. Other const types,
-const defaults, arithmetic/braced const arguments, non-product dimension
+const defaults, arithmetic inside const arguments, non-product dimension
 arithmetic, module constants inside products, const parameters on aliases/trait
 declarations or trait methods remain located source boundaries. A parenthesized
 standalone module constant uses ordinary constant lookup. General symbolic

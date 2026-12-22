@@ -1736,11 +1736,28 @@ fn resolve_nodes(result: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
         let span = node.span;
         match &mut node.kind {
             Type::Path(path) => {
+                if crate::dimension_syntax::call(&path.name).is_some() { continue; }
                 if path.name.starts_with('\'') { resolver.check_block_lifetime(&path.name, span)?; }
                 resolver.resolve_path(scope, path, Namespace::Type, span)?;
             }
             Type::Ref { lifetime, .. } if !lifetime.is_empty() => resolver.check_block_lifetime(lifetime, span)?,
             _ => {}
+        }
+    }
+    // The parser can expand the syntactic fields of an earlier declaration.
+    // Verify that lexical lookup still selects that very declaration and all
+    // projected widths refer to actual primitive fields, including in blocks.
+    for node in &result.types {
+        let Some(expected) = node.field_source else { continue; };
+        let Type::Path(path) = &node.kind else { unreachable!() };
+        if !path.declaration.is_some_and(|id| resolver.declarations[id].item == Item::Struct(expected)) {
+            return Err(Diagnostic::new(node.span, "E_STAGE", "field iteration resolves to a different record"));
+        }
+        for field in &result.structs[expected].fields {
+            if !matches!(&result.types[field.ty].kind, Type::Path(ty) if ty.declaration.is_none()
+                && ty.qualification.is_none() && ty.args.is_empty() && crate::dimension_syntax::field_width(&ty.name).is_some()) {
+                return Err(Diagnostic::new(field.span, "E_STAGE", "field width requires a builtin unsigned integer"));
+            }
         }
     }
     // Argument-position impl Trait contributes an ordinary function parameter

@@ -1,0 +1,8 @@
+// expect: reject E_STAGE
+struct Bad { number: i64 }
+const fn packed(comptime T: type) -> usize {
+    let mut n = 0usize;
+    comptime for field in T.fields() { n += field.width; }
+    n
+}
+pub fn probe() -> usize { [0u8; packed(Bad)].len() }
