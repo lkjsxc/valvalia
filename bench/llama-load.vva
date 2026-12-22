@@ -1,0 +1,24 @@
+// Staged by llama-load.sh with the same bytes and compiler for both versions.
+mod math;
+mod transformer;
+
+fn main(mut clock: Clock, mut out: Stdout) {
+    let bytes = include_bytes!("tiny.bin");
+    let model = transformer::load(bytes).unwrap();
+    let data = &model.weights.data;
+    assert!(data.len() == 15824);
+    for i in 0usize..data.len() {
+        let at = 28 + 4 * i;
+        let bits = u32::from_le_bytes([bytes[at], bytes[at+1], bytes[at+2], bytes[at+3]]);
+        assert!(data[i].to_bits() == bits);
+    }
+    drop(model);
+    let mut sum = 0usize;
+    let start = clock.nanoseconds().unwrap();
+    for i in 0usize..1024 {
+        let loaded = transformer::load(bytes).unwrap();
+        sum += loaded.weights.data[i].to_bits() as usize;
+    }
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    out.write(format!("loads=1024 ns={} sum={}\n", elapsed, sum).as_bytes());
+}

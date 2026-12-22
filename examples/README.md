@@ -76,10 +76,11 @@ observable core-only edit, its certificate, and rejection of widened authority.
 
 [`llama`](llama/units.vva) runs llama2.c version-0 checkpoints and their
 `tokenizer.bin` with greedy decoding. It is written from the checkpoint format
-and the model math, in four units: `math` (binary32 kernels and pure-source
-exp, pow, sin and cos), `tokenizer` (byte-pair encoding with byte fallback),
+and the model math, in five units. [`cursor`](llama/cursor.vva) reads checked
+little-endian integers and slices. The other units are `math` (binary32 kernels
+and pure-source exp, pow, sin and cos), `tokenizer` (byte-pair encoding with byte fallback),
 `transformer` (checkpoint parsing, KV cache, rotary grouped-query attention and
-SwiGLU) and `app`. The first three declare empty authority ceilings on every
+SwiGLU) and `app`. The first four declare empty authority ceilings on every
 function. `app` alone holds Arguments, the model ReadDirectory, Clock, Stdout and
 Stderr, and prints the text to stdout and its load and decode timing to stderr.
 
@@ -91,12 +92,15 @@ target/valvalia run examples/llama --engine interpreter -- stories260K.bin tok51
 bash tools/llama-test.sh target/valvalia
 ```
 
-The focused test regenerates a small synthetic checkpoint and tokenizer
-([generator](llama/fixture/make.py)) and compares the unit executable, the whole
-native executable and the interpreter with upstream llama2.c output for three
-prompts. It also checks that a math-only edit rechecks one unit with a
-one-instance certificate, and that reading the environment inside `transformer`
-is refused. Weights from real checkpoints are not stored in the repository.
+The focused test checks the digests of a small synthetic checkpoint and tokenizer
+([generator](llama/fixture/make.py)). It compares the linked and whole native
+builds with upstream llama2.c on three prompts and the interpreter on two.
+A math-only edit rechecks one unit with a one-instance certificate. An environment
+read in `transformer` is refused. [Decoder cases](llama/fixture/decoder.vva)
+check shared and separate classifiers, malformed input diagnostics and indexed
+reads on both engines. See the [cursor design and limitations](llama/README.md).
+
+Weights from real checkpoints are not stored in the repository.
 [`tools/llama-reproduce.sh WORK [--interpreter]`](../tools/llama-reproduce.sh)
 downloads stories260K and stories15M, checks their SHA-256, builds upstream
 llama2.c at a pinned commit with `-O2`, `-O3` and `-O3 -march=native`, compares
