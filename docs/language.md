@@ -379,8 +379,9 @@ Trait const methods, generic trait calls, callable/closure invocation, try,
 intrinsic calls, allocation, mutable borrowing and mutation through references
 remain located limits. Source queries retain const qualification, and checked
 renames/body edits preserve it; changing a callee to non-const is rejected when
-a const caller depends on it. General function calls in module constant
-initializers remain a located compile-time-evaluation limit.
+a const caller depends on it. A module constant can call const functions when
+its type is an integer, `bool` or `char`. An aggregate from such a call and a
+call to an ordinary function refuse with `E_UNSUPPORTED`.
 [Const-function cases](../tests/conformance/pass/const_function_construct.vva),
 [queries and edits](../tools/const-functions-test.sh).
 
@@ -396,7 +397,8 @@ fn count<const N: usize>() -> usize { N }
 fn example() -> usize { row::<20>().len() + count::<{pad::<1>(20)}>() }
 ```
 
-Use decimal literals and in-scope const parameters as operands. A call occupies
+Operands are decimal literals, in-scope const parameters and
+[named constants](#named-constants-and-length-expressions). A call occupies
 the whole dimension. The callee can use ordinary const control flow and call
 other const functions. During definition checking, the same resolved function
 applied to the same symbolic arguments gives the same dimension. No inverse
@@ -415,6 +417,42 @@ report `E_CONST_EVAL` at the application.
 Const bodies participate in the frontend layout fingerprint, so even a
 same-width edit to a transitive helper forces fresh elaboration.
 [Examples and refusals](../tests/conformance/comptime/)
+
+### Named constants and length expressions
+
+A `usize` module or block constant works wherever a compile-time number does:
+as an array length, repeat count, const argument, or operand of a product or
+dimension call. Its initializer may use arithmetic, other constants in any
+order and const calls. The same places take arithmetic directly.
+
+```rust
+const WIDTH: usize = 1 << 4;
+const fn twice(n: usize) -> usize { n * 2 }
+const HEIGHT: usize = twice(WIDTH) + 1;
+struct Row<const N: usize> { cells: [u8; N] }
+fn image() -> [u8; WIDTH * HEIGHT] { [0u8; WIDTH * HEIGHT] }
+fn row() -> Row<{HEIGHT + 1}> { Row::<{HEIGHT + 1}> { cells: [0u8; HEIGHT + 1] } }
+fn grow<const N: usize>(cells: [u8; N]) -> [u8; N + 1] { [cells[0]; N + 1] }
+```
+
+A single name needs no braces as a const argument. An expression does. The
+operators are `+ - * / % << >> & | ^` and parentheses, with their usual
+precedence. A length containing both a call and an operator refuses: put the
+whole expression in a const fn.
+
+Every value comes from the interpreter used for [computed
+dimensions](#computed-dimensions), under the same limits. Overflow, division by
+zero and a cycle refuse with `E_CONST_EVAL`; an unrepresentable product keeps
+`E_CONST_OVERFLOW`. A constant of another type refuses with `E_TYPE`. The checked
+IR holds only the resulting number.
+
+While a parameter is unknown, two lengths are equal when their operations and
+operands are equal. `N + 1` and `1 + N` are therefore different, although
+products may be reordered. An implementation cannot be selected by an
+expression. Queries and checked renames follow each constant and parameter
+inside an expression.
+[Constants](../tests/conformance/named_constants/),
+[expressions](../tests/conformance/length_expressions/)
 
 ### Compile-time types
 
@@ -677,9 +715,9 @@ import precedes its globs and both precede inherited locals, including function
 parameters and macro-generated locals. A local declared in that block takes
 precedence only after its initializer; an inner block applies the same rules
 again. Definition inference, closure captures and lowering share this lookup.
-Const-generic value parameters follow the same rule, including supported literal
-module constants in array types. Module constants used as repeat counts or generic
-arguments remain unsupported; they cannot fall back to a hidden parameter.
+Const-generic value parameters follow the same rule: a module constant imported
+into a block replaces a parameter of the same name in lengths, repeat counts and
+const arguments.
 Type-only and module imports do not hide value locals. Binding patterns still
 distinguish declarations from constant/constructor patterns; the local-shadowing
 rule does not make an imported constant a freely shadowable binding.
@@ -1506,7 +1544,7 @@ Const parameters can appear as array lengths, repeat counts, ordinary `usize`
 expressions and explicit function/method arguments. Calls infer const values
 from array or nominal arguments or use decimal `usize` literals and in-scope
 const parameters. A [computed argument](#computed-dimensions) uses braces
-around a single const call. Mixed type/const parameters, borrowed array
+around one const call or [expression](#named-constants-and-length-expressions). Mixed type/const parameters, borrowed array
 receivers, associated array results, recursive calls and opaque-result
 captures retain the same parameter identity.
 Static methods on non-generic receivers accept explicit method arguments.
@@ -1539,10 +1577,8 @@ A zero dimension supplied where a nonzero shape is required refuses with
 storage size. These rules do not introduce a checked-IR type or checker rule.
 
 Const parameter types must resolve to the builtin `usize`. Other const types,
-const defaults, arithmetic inside const arguments, non-product dimension
-arithmetic, module constants inside products, const parameters on aliases/trait
-declarations or trait methods remain located source boundaries. A parenthesized
-standalone module constant uses ordinary constant lookup. General symbolic
+const defaults and const parameters on aliases/trait
+declarations or trait methods remain located source boundaries. General symbolic
 products in impl receiver or trait selection patterns also refuse: overlap and
 selection do not solve factor equations. Concrete products and products that
 normalize to one parameter are supported in those patterns. Selection validates
@@ -1559,13 +1595,11 @@ Ambiguous or capturing renames retain a located refusal. Checked body edits
 revalidate symbolic identities before committing source changes.
 
 A name in an array type length can refer to a visible module constant
-declared with the builtin `usize` type and initialized by an integer literal.
+declared with the builtin `usize` type.
 The name may use a module path or a lexical import. For a bare name, a const
-parameter of the same name takes precedence. Resolution uses the literal's value
+parameter of the same name takes precedence. Resolution uses the constant's value
 as an ordinary concrete length and retains the written reference for queries
 and checked rename.
-Module constants in repeat counts or const-generic arguments and calls or
-arithmetic in named length initializers remain located source boundaries.
 [Const array cases](../tests/conformance/pass/const_generic_arrays.vva),
 [const receiver cases](../tests/conformance/pass/const_generic_borrowed.vva),
 [distinct opaque captures](../tests/conformance/fail/const_generic_opaque_identity.vva).

@@ -47,7 +47,7 @@ impl Infer<'_, '_> {
                 block = self.source.blocks[id].parent;
             }
         }
-        let (index, field) = super::super::const_arguments::callee(self.source, self.names, call, scope, span, select)?;
+        let (target, field) = super::super::const_arguments::dimension(self.source, self.names, call, scope, span, select)?;
         let mut args = Vec::new();
         for arg in &call.arguments {
             if let Some(n) = crate::generics::const_arguments::literal(arg) {
@@ -59,7 +59,10 @@ impl Infer<'_, '_> {
             }
         }
         if let Some(i) = field { args.push(self.shaped(Shape::Constant(i))); }
-        Ok(self.shaped(Shape::ConstantCall(index, args, span)))
+        if let super::super::const_arguments::Dimension::Expression(code) = &target {
+            if crate::dimension_syntax::product(code) { return self.dimension_product(&args, span); }
+        }
+        Ok(self.shaped(Shape::ConstantCall(target, args, span)))
     }
 
     pub(super) fn source_type(

@@ -196,6 +196,7 @@ fn type_name_form(program: &a::Program, ty: usize, canonical: bool) -> String {
             let length = if canonical { len } else {
                 program.array_length_constants.get(&ty).map_or(len, |(_, name)| name)
             };
+            let length = if canonical { length.clone() } else { crate::dimension_syntax::display(length) };
             format!("[{}; {}]", type_name_form(program, *inner, canonical), length)
         }
         a::Type::Tuple(values) => {

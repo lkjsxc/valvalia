@@ -1,0 +1,4 @@
+// expect: reject E_UNSUPPORTED
+const fn twice(n: usize) -> usize { n * 2 }
+fn long<const N: usize>(cells: [u8; twice(N) + 1]) -> usize { cells.len() }
+pub fn probe() -> usize { long::<1>([0u8; 3]) }

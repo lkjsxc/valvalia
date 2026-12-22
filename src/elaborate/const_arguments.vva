@@ -137,7 +137,52 @@ impl Compiler<'_> {
 
 use crate::dimension_syntax::Call;
 
-pub(super) fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call,
+/// What a dimension call runs: a source function or a length expression.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Dimension {
+    Function(usize),
+    Expression(String),
+}
+
+impl Dimension {
+    pub(super) fn record(&self, source: &a::Program) -> Option<usize> {
+        match self { Dimension::Function(index) => source.record_results.get(index).copied(), Dimension::Expression(_) => None }
+    }
+    /// The call as written, without a record field.
+    pub(super) fn display(&self, source: &a::Program, arguments: &[String]) -> String {
+        match self {
+            Dimension::Expression(code) => match crate::dimension_syntax::infix(code, arguments) {
+                Some(text) => text,
+                None => code.clone(),
+            },
+            Dimension::Function(index) => {
+                let mut text = source.functions[*index].name.clone();
+                text.push('(');
+                for (at, argument) in arguments.iter().enumerate() {
+                    if at != 0usize { text.push(','); }
+                    text.push_str(argument);
+                }
+                text.push(')');
+                text
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose { Dimension, Constant, Length }
+
+pub(super) fn dimension(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call,
+    scope: a::ModuleId, span: a::Span, select: bool) -> Result<(Dimension, Option<usize>)> {
+    if let Some(code) = crate::dimension_syntax::expression(&call.name) {
+        if select { return Err(err(span, "E_STAGE", "a length expression cannot select a type")); }
+        return Ok((Dimension::Expression(code.to_string()), None));
+    }
+    let (index, field) = callee(source, names, call, scope, span, select)?;
+    Ok((Dimension::Function(index), field))
+}
+
+fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call,
     scope: a::ModuleId, span: a::Span, select: bool) -> Result<(usize, Option<usize>)> {
     let path = a::Path { qualification: None, declaration: None, name: call.name.clone(),
         args: Vec::new(), bindings: Vec::new() };
@@ -188,6 +233,12 @@ fn operand_error(span: a::Span) -> a::Diagnostic {
 
 pub(super) fn repeat_call(source: &a::Program, count: a::ExprId) -> Result<Call> {
     let node = &source.exprs[count];
+    if let a::Expr::Binary { .. } = &node.kind {
+        return crate::generics::dimensions::expression(source, count)
+            .and_then(|text| crate::dimension_syntax::call(&text))
+            .ok_or_else(|| err(node.span, "E_UNSUPPORTED",
+                "a length expression takes usize arithmetic over literals, constants and const parameters"));
+    }
     let a::Expr::Call { callee, args } = &node.kind else { return Err(operand_error(node.span)); };
     let a::Expr::Path(path) = &source.exprs[*callee].kind else { return Err(operand_error(node.span)); };
     if path.qualification.is_some() || !path.bindings.is_empty() { return Err(operand_error(node.span)); }
@@ -215,15 +266,18 @@ impl Compiler<'_> {
 
     pub(super) fn staged_call(&mut self, call: &Call, sub: &BTreeMap<String, usize>,
         scope: a::ModuleId, span: a::Span, select: bool) -> Result<usize> {
-        let (index, field) = callee(self.source, &self.names, call, scope, span, select)?;
+        let (target, field) = dimension(self.source, &self.names, call, scope, span, select)?;
         let mut values = Vec::new();
         for arg in &call.arguments { values.push(self.constant_length(arg, sub, scope, span)?); }
         if let Some(i) = field { values.push(self.constant(i)); }
-        self.evaluate_dimension(index, &values, span)
+        self.evaluate_dimension(&target, &values, span)
     }
 
-    pub(super) fn evaluate_dimension(&mut self, index: usize, values: &[usize], span: a::Span) -> Result<usize> {
-        let key = (index, values.to_vec());
+    pub(super) fn evaluate_dimension(&mut self, target: &Dimension, values: &[usize], span: a::Span) -> Result<usize> {
+        if let Dimension::Expression(code) = target {
+            if crate::dimension_syntax::product(code) { return self.constant_product(values, span); }
+        }
+        let key = (target.clone(), values.to_vec());
         if let Some(id) = self.dimensions.get(&key) { return Ok(*id); }
         let mut args = Vec::new();
         let mut symbolic = false;
@@ -234,6 +288,18 @@ impl Compiler<'_> {
                 None => return Err(err(span, "E_TYPE", "dimension call needs const usize arguments")),
             }
         }
+        let Dimension::Function(index) = target else {
+            let result = if symbolic {
+                if self.contracts.is_none() { return Err(err(span, "E_GENERIC", "unresolved length expression")); }
+                self.rigid_constant("length")
+            } else {
+                let count = length(target, &args, span)?;
+                self.constant(count)
+            };
+            self.dimensions.insert(key, result);
+            return Ok(result);
+        };
+        let index = *index;
         let select = if let Some(owner) = self.source.record_results.get(&index) {
             let Some(Value::Known(i)) = values.last().and_then(|v| const_generics::value(&self.types, *v)) else {
                 return Err(err(span, "E_STAGE", "a record projection requires a field"));
@@ -264,13 +330,14 @@ impl Compiler<'_> {
     /// Compile the demanded closure in a fresh arena. No incomplete body,
     /// rigid stand-in or authority from the enclosing program is executable.
     fn interpret_dimension(&self, index: usize, args: &[usize], span: a::Span) -> Result<usize> {
-        match self.interpret(index, args, span, false)? {
+        match self.interpret(index, args, span, Purpose::Dimension)? {
             crate::interpreter::Scalar::Int { value, .. } => Ok(value as usize),
             _ => Err(err(span, "E_TYPE", "constant evaluation must return usize")),
         }
     }
 
-    fn interpret(&self, index: usize, args: &[usize], span: a::Span, constant: bool) -> Result<crate::interpreter::Scalar> {
+    fn interpret(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose) -> Result<crate::interpreter::Scalar> {
+        let constant = purpose == Purpose::Constant;
         if self.evaluating.contains(&index) {
             return Err(err(span, "E_CONST_EVAL", "cycle in constant dimension dependencies"));
         }
@@ -313,6 +380,9 @@ impl Compiler<'_> {
         for value in &args[declaration.generics.len()..] { words.push(*value as u64); }
         let result = crate::interpreter::run_constant(checked.program(), entry, &words)
             .map_err(|problem| {
+                if purpose == Purpose::Length {
+                    return err(span, "E_CONST_EVAL", &format!("{} in this length expression", problem.message));
+                }
                 let name = &checked.program().functions[problem.function].name;
                 let name = if constant && problem.function == entry { "its initializer" } else { name.as_str() };
                 err(span, "E_CONST_EVAL", &format!("{} at line {} in {name}", problem.message, problem.line))
@@ -321,11 +391,33 @@ impl Compiler<'_> {
     }
 }
 
+/// Run a length expression as the only function of its own program. It holds
+/// just the operations and usize inputs, so nothing else can reach it.
+fn length(target: &Dimension, values: &[usize], span: a::Span) -> Result<usize> {
+    let Dimension::Expression(code) = target else { return Err(err(span, "E_TYPE", "expected a length expression")); };
+    let mut names = Vec::new();
+    let mut parameters = String::new();
+    for index in 0usize..values.len() {
+        let name = format!("v{index}");
+        parameters.push_str(&format!("{name}: usize, "));
+        names.push(name);
+    }
+    let body = crate::dimension_syntax::infix(code, &names)
+        .ok_or_else(|| err(span, "E_TYPE", "invalid length expression"))?;
+    let text = format!("const fn length({parameters}) -> usize {{ {body} }}");
+    let parsed = crate::syntax::parse(&text)?;
+    let program = crate::resolve::resolve(&parsed)?;
+    match Compiler::new_with_capture(&program, false)?.interpret(0usize, values, span, Purpose::Length)? {
+        crate::interpreter::Scalar::Int { value, .. } => Ok(value as usize),
+        _ => Err(err(span, "E_TYPE", "a length expression must be usize")),
+    }
+}
+
 /// Run one constant's initializer, appended as a const function without
 /// parameters, and return the literal that stands for it.
 pub(crate) fn evaluate_constant(source: &a::Program, index: usize, span: a::Span) -> Result<a::Expr> {
     let compiler = Compiler::new_with_capture(source, false)?;
-    match compiler.interpret(index, &[0usize; 0], span, true)? {
+    match compiler.interpret(index, &[0usize; 0], span, Purpose::Constant)? {
         crate::interpreter::Scalar::Bool(value) => Ok(a::Expr::Bool(value)),
         crate::interpreter::Scalar::Char(value) => Ok(a::Expr::Char(value)),
         crate::interpreter::Scalar::Int { value, signed: true, .. } => Ok(a::Expr::Int(format!("{}", value as i64))),

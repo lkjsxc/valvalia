@@ -69,6 +69,11 @@
 - [Field reflection](language.md#field-reflection) lets one function read or
   write every record. `f.name`, `f.ty` and `value.(f)` work for any struct whose
   fields are in scope. [Cases](../tests/conformance/reflection/)
+- [Named constants and length expressions](language.md#named-constants-and-length-expressions)
+  such as `[T; N + 1]` work as array lengths, repeat counts and const arguments.
+  A scalar constant can call a const fn.
+  [Constants](../tests/conformance/named_constants/) ·
+  [expressions](../tests/conformance/length_expressions/)
 - Const nominal types and checked array products lower to [monomorphic IR](language.md#inference-generics-and-traits).
 - Shared views may be stored in vectors, boxes, arrays and collections.
   [Examples and refusal cases](../tests/conformance/container_views/) cover

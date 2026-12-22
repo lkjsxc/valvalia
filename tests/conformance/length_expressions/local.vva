@@ -1,0 +1,2 @@
+// expect: reject E_TYPE
+pub fn probe() -> usize { let n = 3usize; let cells = [0u8; n + 1]; cells.len() }

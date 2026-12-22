@@ -1,0 +1,8 @@
+// expect: value 21
+// Equal expressions over equal parameters are one length. A product keeps its product identity.
+struct Grid<const R: usize, const C: usize> { cells: [u8; R * C] }
+fn count<const N: usize>(cells: &[u8; N]) -> usize { cells.len() }
+fn flat<const R: usize, const C: usize>(grid: &Grid<R, C>) -> usize { count::<{C * R}>(&grid.cells) }
+fn frame<const N: usize>(cells: &[u8; N + 2]) -> [u8; N + 2] { let same: [u8; N + 2] = *cells; same }
+fn outer<const N: usize>() -> usize { frame::<N>(&[1u8; N + 2]).len() + count::<{N + 2}>(&[0u8; N + 2]) }
+pub fn probe() -> usize { flat(&Grid::<3, 5> { cells: [0; 15] }) + outer::<1>() }

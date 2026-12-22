@@ -5,6 +5,33 @@ use std::collections::BTreeMap;
 
 pub(crate) use crate::dimension_syntax::factors;
 
+/// A repeat count written as arithmetic, in the form that array types use.
+pub(crate) fn expression(source: &crate::ast::Program, id: crate::ast::ExprId) -> Option<String> {
+    let mut code = String::new();
+    let mut arguments = Vec::new();
+    operand(source, id, 0usize, &mut code, &mut arguments)?;
+    Some(crate::dimension_syntax::expression_text(&code, &arguments))
+}
+
+fn operand(source: &crate::ast::Program, id: crate::ast::ExprId, depth: usize, code: &mut String, arguments: &mut Vec<String>) -> Option<()> {
+    if depth >= 64usize { return None; }
+    match &source.exprs[id].kind {
+        crate::ast::Expr::Int(text) => arguments.push(text.clone()),
+        crate::ast::Expr::Path(path) if path.qualification.is_none() && path.args.is_empty() =>
+            arguments.push(crate::ast::macros::source_name(&path.name).to_string()),
+        crate::ast::Expr::Binary { op, left, right } => {
+            let (operation, _) = crate::dimension_syntax::operation(op)?;
+            operand(source, *left, depth + 1usize, code, arguments)?;
+            operand(source, *right, depth + 1usize, code, arguments)?;
+            code.push(operation);
+            return Some(());
+        }
+        _ => return None,
+    }
+    code.push('v');
+    Some(())
+}
+
 pub(crate) fn multiply(left: usize, right: usize) -> Option<usize> {
     if right != 0usize && left > usize::MAX / right { None } else { Some(left * right) }
 }

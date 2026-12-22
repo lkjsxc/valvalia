@@ -29,7 +29,7 @@ enum Shape {
     Constant(usize),
     ConstantRigid(String),
     ConstantProduct(Vec<Variable>),
-    ConstantCall(usize, Vec<Variable>, a::Span),
+    ConstantCall(super::const_arguments::Dimension, Vec<Variable>, a::Span),
     Projected(a::DeclarationId, String),
     Projection(a::DeclarationId, String, Variable, Vec<Variable>),
     Source(a::TypeId),
@@ -356,7 +356,7 @@ impl DefinitionTypes {
                 Shape::Rigid(name) | Shape::ConstantRigid(name) => substitutions.get(&name).copied(),
                 Shape::Constant(value) => Some(compiler.constant(value)),
                 Shape::ConstantProduct(_) => Some(compiler.constant_product(&values, span)?),
-                Shape::ConstantCall(index, _, site) => Some(compiler.evaluate_dimension(index, &values, site)?),
+                Shape::ConstantCall(target, _, site) => Some(compiler.evaluate_dimension(&target, &values, site)?),
                 Shape::Projected(_, name) => {
                     if let Some(value) = substitutions.get(&name) { Some(*value) }
                     else {
@@ -696,17 +696,19 @@ impl Infer<'_, '_> {
             None => "_".to_string(),
             Some(Shape::Atom(name) | Shape::Rigid(name) | Shape::ConstantRigid(name)) => name,
             Some(Shape::Constant(value)) => format!("{value}"),
-            Some(Shape::ConstantCall(index, values, _)) => {
+            Some(Shape::ConstantCall(target, values, _)) => {
                 let mut values = values;
                 let mut suffix = String::new();
-                if let Some(owner) = self.source.record_results.get(&index) {
+                if let Some(owner) = target.record(self.source) {
                     if let Some(v) = values.pop() {
                         if let Some(Shape::Constant(field)) = self.shape(v) {
-                            suffix = format!(".{}", self.source.structs[*owner].fields[field].name);
+                            suffix = format!(".{}", self.source.structs[owner].fields[field].name);
                         }
                     }
                 }
-                format!("{}({}){suffix}", self.source.functions[index].name, self.display_variables(&values))
+                let mut arguments = Vec::new();
+                for value in &values { arguments.push(self.display_variable(*value)); }
+                format!("{}{suffix}", target.display(self.source, &arguments))
             }
             Some(Shape::ConstantProduct(values)) => format!("product({})", self.display_variables(&values)),
             Some(Shape::Dyn(owner)) => {
@@ -1974,7 +1976,7 @@ impl Infer<'_, '_> {
             }
             a::Expr::Repeat { value, count } => {
                 let value = self.expr(value)?;
-                if matches!(self.source.exprs[count].kind, a::Expr::Call { .. }) {
+                if matches!(self.source.exprs[count].kind, a::Expr::Call { .. } | a::Expr::Binary { .. }) {
                     let node = &self.source.exprs[count];
                     let call = super::const_arguments::repeat_call(self.source, count)?;
                     let env = self.environment.clone();

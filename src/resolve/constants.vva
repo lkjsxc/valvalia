@@ -9,6 +9,8 @@ enum Place {
     Text(TypeId),
     Count(ExprId),
     Operand(ExprId, usize),
+    /// A repeat count written as arithmetic.
+    Arithmetic(ExprId),
 }
 
 struct Use {
@@ -178,6 +180,9 @@ fn uses(program: &Program, names: &Resolver<'_>) -> Result<Vec<Use>> {
                     Expr::Path(path) if path.qualification.is_none() && path.args.is_empty() =>
                         names.constant_use(program, written.scope, written.span, Place::Count(id), &path.name, &mut uses)?,
                     Expr::Call { .. } => names.call_operands(program, *count, &mut uses)?,
+                    Expr::Binary { .. } => if let Some(text) = crate::generics::dimensions::expression(program, *count) {
+                        names.constant_use(program, written.scope, written.span, Place::Arithmetic(id), &text, &mut uses)?;
+                    },
                     _ => {}
                 }
             }
@@ -213,6 +218,21 @@ fn beside(program: &mut Program, authored: ExprId, kind: Expr) -> ExprId {
     program.exprs.len() - 1usize
 }
 
+fn arithmetic(program: &mut Program, authored: ExprId, values: &BTreeMap<String, usize>) -> ExprId {
+    match program.exprs[authored].kind.clone() {
+        Expr::Binary { op, left, right } => {
+            let left = arithmetic(program, left, values);
+            let right = arithmetic(program, right, values);
+            beside(program, authored, Expr::Binary { op, left, right })
+        }
+        Expr::Path(path) => match values.get(&crate::ast::macros::source_name(&path.name).to_string()) {
+            Some(value) => beside(program, authored, Expr::Int(format!("{value}"))),
+            None => authored,
+        },
+        _ => authored,
+    }
+}
+
 fn apply(program: &mut Program, site: &Use, values: &BTreeMap<String, usize>) {
     match site.place {
         Place::Text(id) => {
@@ -228,6 +248,11 @@ fn apply(program: &mut Program, site: &Use, values: &BTreeMap<String, usize>) {
         Place::Count(id) => {
             let authored = match &program.exprs[id].kind { Expr::Repeat { count, .. } => *count, _ => return };
             let value = beside(program, authored, Expr::Int(rewrite(&site.text, values)));
+            if let Expr::Repeat { count, .. } = &mut program.exprs[id].kind { *count = value; }
+        }
+        Place::Arithmetic(id) => {
+            let authored = match &program.exprs[id].kind { Expr::Repeat { count, .. } => *count, _ => return };
+            let value = arithmetic(program, authored, values);
             if let Expr::Repeat { count, .. } = &mut program.exprs[id].kind { *count = value; }
         }
         Place::Operand(id, index) => {

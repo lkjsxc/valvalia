@@ -1,4 +1,4 @@
 // expect: value 8
 const SIZE: usize = 1 << 2;
-fn sum(cells: [u8; SIZE]) -> usize { let mut n = 0usize; for cell in &cells[..] { n += *cell as usize; } n }
+fn sum(cells: [u8; SIZE]) -> usize { let mut n = 0usize; let mut at = 0usize; while at < SIZE { n += cells[at] as usize; at += 1; } n }
 pub fn probe() -> usize { sum([1u8; SIZE]) + SIZE }

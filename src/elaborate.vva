@@ -142,7 +142,7 @@ struct Compiler<'a> {
     types: Vec<ir::Type>,
     type_names: BTreeMap<String, usize>,
     type_keys: BTreeMap<TypeKey, usize>,
-    dimensions: BTreeMap<(usize, Vec<usize>), usize>,
+    dimensions: BTreeMap<(const_arguments::Dimension, Vec<usize>), usize>,
     evaluating: Vec<usize>,
     declaration_names: BTreeMap<String, a::DeclarationId>,
     functions: Vec<ir::Function>,
@@ -3745,7 +3745,7 @@ impl Builder<'_, '_> {
             a::Expr::Repeat { value, count } => {
                 let count_node = self.compiler.source.exprs[count].clone();
                 let marker = match &count_node.kind {
-                    a::Expr::Call { .. } => {
+                    a::Expr::Call { .. } | a::Expr::Binary { .. } => {
                         let call = const_arguments::repeat_call(self.compiler.source, count)?;
                         self.compiler.dimension_call(&call, &self.sub, count_node.scope, count_node.span)?
                     }

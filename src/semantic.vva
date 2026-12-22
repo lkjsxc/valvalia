@@ -259,6 +259,23 @@ fn constant_operands(result: &mut Catalog, files: &[SourceText], program: &a::Pr
         }
     }
 }
+/// Every constant and const parameter in a dimension call or length expression.
+fn dimension_operands(result: &mut Catalog, files: &[SourceText], program: &a::Program, resolver: &resolve::Resolver<'_>,
+    owner: &str, scope: a::ModuleId, span: a::Span, expression: bool) {
+    constant_operands(result, files, program, resolver, owner, scope, span, if expression { span.start } else { usize::MAX });
+    let file = &files[span.file];
+    let mut at = token_at(&file.tokens, span.start);
+    let mut operands = expression;
+    while at < file.tokens.len() && file.tokens[at].span.end <= span.end {
+        let token = &file.tokens[at];
+        if token.text == "(" || token.text == "<" { operands = true; }
+        let name = syntax::identifier_name(&token.text);
+        if operands && token.kind == 0u8 && crate::generics::const_arguments::declared(program, span, name) {
+            constant_reference(result, files, owner, name, a::Span { file: span.file, ..token.span });
+        }
+        at += 1usize;
+    }
+}
 fn token_digest(tokens: &[syntax::SemanticToken], start: usize, end: usize) -> String {
     let mut out = b"valvalia-semantic-tokens-1"[..].to_vec();
     let mut at = token_at(tokens, start);
@@ -1047,25 +1064,22 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
             };
             if let Some(call) = dimension {
                 let span = program.array_length_spans.get(&type_index).copied().unwrap_or(node.span);
+                let expression = crate::dimension_syntax::expression(&call.name).is_some();
+                if expression {
+                    if !origins.types.contains_key(&type_index) && !origins.macros.types.contains_key(&type_index) {
+                        if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
+                            dimension_operands(&mut result, &files, program, &resolver, &owner, node.scope, span, true);
+                        }
+                    }
+                    continue;
+                }
                 let path = a::Path { name: call.name, declaration: None, qualification: None, args: Vec::new(), bindings: Vec::new() };
                 if let Ok(path) = resolver.value_path(node.scope, &path, span) {
                     if let Some(target) = value_identity(program, &path, &result.function_ids) {
                         if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
                             path_qualifications(&mut result, &files, program, &resolver, &owner, node.scope, span);
                             path_reference(&mut result, &files, owner.clone(), target, span, "dimension-call", &resolver, node.scope, false);
-                            constant_operands(&mut result, &files, program, &resolver, &owner, node.scope, span, usize::MAX);
-                            let file = &files[span.file];
-                            let mut at = token_at(&file.tokens, span.start);
-                            let mut operands = false;
-                            while at < file.tokens.len() && file.tokens[at].span.end <= span.end {
-                                let token = &file.tokens[at];
-                                if token.text == "(" || token.text == "<" { operands = true; }
-                                let name = syntax::identifier_name(&token.text);
-                                if operands && token.kind == 0u8 && crate::generics::const_arguments::declared(program, span, name) {
-                                    constant_reference(&mut result, &files, &owner, name, a::Span { file: span.file, ..token.span });
-                                }
-                                at += 1usize;
-                            }
+                            dimension_operands(&mut result, &files, program, &resolver, &owner, node.scope, span, false);
                         }
                     }
                 }
