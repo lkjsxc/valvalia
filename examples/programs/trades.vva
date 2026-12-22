@@ -1,0 +1,145 @@
+//! Summarizes a CSV file of trades by symbol. The record is the schema: its
+//! fields name the columns and choose each parser. Symbols borrow the input.
+//! Runs of rows aggregate in parallel and copy only their distinct symbols.
+use std::collections::HashMap;
+
+const GRAIN: usize = 1 << 16;
+
+/// Where and why reading stopped, as a byte offset into the file.
+#[derive(Debug)]
+struct Problem { at: usize, what: String }
+
+fn number<T: std::str::FromStr>(text: &str) -> Option<T> { text.parse().ok() }
+fn text<'a>(text: &'a str) -> Option<&'a str> { Some(text) }
+
+macro_rules! columns {
+    ($name:ident { $($field:ident $label:literal: $ty:ty = $read:ident),* $(,)? }) => {
+        struct $name<'a> { $($field: $ty),* }
+        impl<'a> $name<'a> {
+            fn heads(line: &str) -> bool {
+                let mut cells = line.split(',');
+                $(if cells.next() != Some($label) { return false; })*
+                cells.next().is_none()
+            }
+            fn read(line: &'a str) -> Result<$name<'a>, String> {
+                let mut cells = line.split(',');
+                let row = $name { $($field: {
+                    let Some(cell) = cells.next() else { return Err(format!("{} is missing", $label)) };
+                    let Some(value) = $read(cell) else { return Err(format!("{} is malformed", $label)) };
+                    value
+                }),* };
+                if cells.next().is_some() { return Err(String::from("extra cells")); }
+                Ok(row)
+            }
+        }
+    };
+}
+
+columns! {
+    Trade {
+        time "time": u64 = number,
+        symbol "symbol": &'a str = text,
+        side "side": &'a str = text,
+        quantity "quantity": u32 = number,
+        cents "cents": u64 = number,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Total { trades: u32, bought: u64, sold: u64, value: u64, low: u64, high: u64, first: (u64, u64), last: (u64, u64) }
+
+type Book<'a> = HashMap<&'a str, Total>;
+
+impl Total {
+    fn of(t: &Trade) -> Total {
+        let quantity = t.quantity as u64;
+        let (bought, sold) = if t.side == "B" { (quantity, 0) } else { (0, quantity) };
+        let point = (t.time, t.cents);
+        Total { trades: 1, bought, sold, value: quantity * t.cents, low: t.cents, high: t.cents, first: point, last: point }
+    }
+
+    fn join(self, o: Total) -> Total {
+        Total {
+            trades: self.trades + o.trades,
+            bought: self.bought + o.bought,
+            sold: self.sold + o.sold,
+            value: self.value + o.value,
+            low: self.low.min(o.low),
+            high: self.high.max(o.high),
+            first: self.first.min(o.first),
+            last: self.last.max(o.last),
+        }
+    }
+}
+
+fn add<'a>(book: &mut Book<'a>, symbol: &'a str, total: Total) {
+    let next = match book.get(symbol) { Some(old) => old.join(total), None => total };
+    book.insert(symbol, next);
+}
+
+type Part = Vec<(String, Total)>;
+
+fn owned(book: &Book) -> Part {
+    let mut out = Vec::with_capacity(book.len());
+    for (symbol, total) in book { out.push((symbol.to_string(), *total)); }
+    out
+}
+
+fn scan(text: &str, start: usize) -> Result<Part, Problem> {
+    let mut book: Book = HashMap::new();
+    let mut at = start;
+    for line in text.lines() {
+        match Trade::read(line) {
+            Ok(trade) => add(&mut book, trade.symbol, Total::of(&trade)),
+            Err(what) => return Err(Problem { at, what }),
+        }
+        at += line.len() + 1;
+    }
+    Ok(owned(&book))
+}
+
+/// The leftmost problem wins, as it would in one pass.
+fn aggregate(text: &str, start: usize) -> Result<Part, Problem> {
+    let bytes = text.as_bytes();
+    let middle = bytes.len() / 2;
+    let cut = match bytes[middle..].iter().position(|b| *b == b'\n') {
+        Some(end) if bytes.len() > GRAIN && middle + end + 1 < bytes.len() => middle + end + 1,
+        _ => return scan(text, start),
+    };
+    let (left, right) = text.split_at(cut);
+    let (left, right) = par { aggregate(left, start), aggregate(right, start + cut) };
+    let (left, right) = (left?, right?);
+    let mut book: Book = HashMap::new();
+    for (symbol, total) in &left { add(&mut book, symbol.as_str(), *total); }
+    for (symbol, total) in &right { add(&mut book, symbol.as_str(), *total); }
+    Ok(owned(&book))
+}
+
+fn money(cents: u64) -> String { format!("{}.{:02}", cents / 100, cents % 100) }
+
+fn summary(text: &str) -> Result<String, Problem> {
+    let (first, rows) = text.split_once('\n').unwrap_or((text, ""));
+    if !Trade::heads(first) { return Err(Problem { at: 0, what: String::from("unexpected header") }); }
+    let mut lines = aggregate(rows, first.len() + 1)?;
+    lines.sort_by(|a, b| (b.1.value, &a.0).cmp(&(a.1.value, &b.0)));
+    let mut out = format!("{:<8}{:>8}{:>12}{:>12}{:>10}{:>10}{:>10}{:>10}\n",
+        "symbol", "trades", "bought", "sold", "average", "low", "high", "change");
+    for (symbol, t) in &lines {
+        let change = (t.last.1 as f64 / t.first.1 as f64 - 1.0) * 100.0;
+        out.push_str(&format!("{symbol:<8}{:>8}{:>12}{:>12}{:>10}{:>10}{:>10}{:>+9.2}%\n", t.trades, t.bought, t.sold,
+            money(t.value / (t.bought + t.sold)), money(t.low), money(t.high), change));
+    }
+    Ok(out)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut errors: Stderr, threads: Threads) {
+    let bytes = input.read_to_end().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    match summary(text) {
+        Ok(table) => out.write(table.as_bytes()),
+        Err(Problem { at, what }) => {
+            let line = text.as_bytes()[..at].iter().filter(|b| **b == b'\n').count() + 1;
+            errors.write(format!("line {line}: {what}\n").as_bytes());
+        }
+    }
+}

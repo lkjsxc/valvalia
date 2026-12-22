@@ -53,7 +53,7 @@ fn collect(text: &str, from: usize, to: usize, first: u32) -> Vec<Found> {
     let bytes = text.as_bytes();
     let middle = from + (to - from) / 2;
     let cut = match bytes[middle..to].iter().position(|b| *b == b'\n') {
-        Some(end) if to - from > GRAIN => middle + end + 1,
+        Some(end) if to - from > GRAIN && middle + end + 1 < to => middle + end + 1,
         _ => return scan(text, from, to, first),
     };
     let (mut left, right) = par { collect(text, from, cut, first), collect(text, cut, to, first + lines(&bytes[from..cut])) };
