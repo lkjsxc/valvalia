@@ -1,0 +1,7 @@
+// expect: reject E_OBLIGATION
+linear struct Token { count: i64 }
+impl Token {
+    fn new() -> Token { Token { count: 5i64 } }
+    fn twice(mut self) -> i64 { let Token { count } = self; self.count = count + 1i64; let Token { count } = self; count }
+}
+pub fn probe() -> i64 { Token::new().twice() }

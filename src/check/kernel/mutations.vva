@@ -96,32 +96,57 @@ pub(super) fn parameter_path(function: &Function, types: &[Type], index: usize,
     Some((InputLeaf { index, projections: selector.to_vec() }, inner, start))
 }
 
-fn protected_path(types: &[Type], function: &Function, mut ty: usize, path: &[Projection]) -> bool {
+// Where a path leaves the storage outside must-consume owners: `None` inside
+// an owner, otherwise the last type it names and whether it got to its end.
+fn outside_owner(types: &[Type], function: &Function, mut ty: usize, path: &[Projection]) -> Option<(usize, bool)> {
     for step in path {
-        if linear_vector_owner(types, ty) { return true; }
-        let Some(next) = place_step(types, function, ty, step) else { return false; };
+        if lent_owner(types, ty) { return None; }
+        let Some(next) = place_step(types, function, ty, step) else { return Some((ty, false)); };
         ty = next;
     }
-    linear_vector_owner(types, ty)
+    if lent_owner(types, ty) { None } else { Some((ty, true)) }
 }
 
 pub(super) fn eligible_ancestor(types: &[Type], function: &Function, place: &Place) -> bool {
-    protected_path(types, function, function.locals[place.local].ty, &place.projections)
+    outside_owner(types, function, function.locals[place.local].ty, &place.projections).is_none()
 }
 
-fn target(types: &[Type], function: &Function, source: &SourceBound, through_loan: bool) -> Target {
+// A bound names storage around its referent. If an owner lies in or behind
+// that storage, a referent of a payload's type may be part of the payload.
+fn protected_source(facts: &TypeFacts, types: &[Type], function: &Function, ty: usize,
+    path: &[Projection], exact: bool, referent: Option<usize>) -> bool {
+    let Some((bound, complete)) = outside_owner(types, function, ty, path) else { return true; };
+    if (exact && complete) || !facts.linear_access.at(bound) { return false; }
+    let Some(referent) = referent else { return true; };
+    facts.linear_payload.at(match types[referent].kind {
+        TypeKind::Slice { inner, .. } => inner,
+        TypeKind::Str => U8,
+        _ => referent,
+    })
+}
+
+fn referent(types: &[Type], function: &Function, holder: &Place) -> Option<usize> {
+    match types[projected_type(types, function.locals[holder.local].ty, &holder.projections)?].kind {
+        TypeKind::Ref { inner, .. } => Some(inner),
+        _ => None,
+    }
+}
+
+fn target(facts: &TypeFacts, types: &[Type], function: &Function, source: &SourceBound,
+    referent: Option<usize>, through_loan: bool) -> Target {
     let origin = &source.origin;
     let mut result = Target { input: None, path: Vec::new(), exact: source.exact, protected: false };
     match origin.root {
         Root::Static => {}
         Root::Local(local) => {
             result.protected = through_loan
-                && protected_path(types, function, function.locals[local].ty, &origin.projections);
+                && protected_source(facts, types, function, function.locals[local].ty, &origin.projections,
+                    source.exact, referent);
         }
         Root::Parameter(index) => {
             if let Some((input, mut ty, start)) = parameter_path(function, types, index, &origin.projections) {
                 let path = &origin.projections[start..];
-                result.protected = protected_path(types, function, ty, path);
+                result.protected = protected_source(facts, types, function, ty, path, source.exact, referent);
                 result.input = Some(input);
                 for projection in path {
                     let Some(next) = field_step(types, ty, projection) else { break; };
@@ -140,12 +165,12 @@ fn destructive(line: usize) -> Diagnostic {
     error(line, "E_OBLIGATION", "a protected linear owner loan may not replace, move, drop or escape its payload")
 }
 
-pub(super) fn check_destructive(types: &[Type], function: &Function, state: &State,
+pub(super) fn check_destructive(facts: &TypeFacts, types: &[Type], function: &Function, state: &State,
     place: &Place, line: usize) -> Result<(), Diagnostic> {
     if state.reachable {
         let resolved = resolve_origin(state, place);
         for source in &resolved.sources {
-            if target(types, function, source, !resolved.parents.is_empty()).protected {
+            if target(facts, types, function, source, place_type(types, function, place), !resolved.parents.is_empty()).protected {
                 return Err(destructive(line));
             }
         }
@@ -172,12 +197,25 @@ pub(super) fn exposed_sources(state: &State, mut pending: Vec<(SourceBound, bool
     seen
 }
 
-fn exposed_targets(types: &[Type], function: &Function, state: &State, loan: &Loan) -> BTreeSet<Target> {
+// As `exposed_sources`, with the referent type that each holder declares.
+fn exposed_targets(facts: &TypeFacts, types: &[Type], function: &Function, state: &State, loan: &Loan) -> BTreeSet<Target> {
     let mut result = BTreeSet::new();
+    let mut seen: BTreeSet<(SourceBound, bool, Option<usize>)> = BTreeSet::new();
     let mut pending = Vec::new();
-    for source in &loan.sources { pending.push((source.clone(), true, loan.mutable)); }
-    for (source, direct, _) in exposed_sources(state, pending) {
-        let mut found = target(types, function, &source, true);
+    let ty = referent(types, function, &loan.holder);
+    for source in &loan.sources { pending.push((source.clone(), true, ty)); }
+    while let Some((source, direct, ty)) = pending.pop() {
+        if !seen.insert((source.clone(), direct, ty)) { continue; }
+        if let Root::Local(local) = source.origin.root {
+            for holder in state.loans.for_holder(local) {
+                if is_prefix(&source.origin.projections, &holder.projections) {
+                    let nested = state.loans.get(&holder).unwrap();
+                    let ty = referent(types, function, &holder);
+                    for source in &nested.sources { pending.push((source.clone(), false, ty)); }
+                }
+            }
+        }
+        let mut found = target(facts, types, function, &source, ty, true);
         found.exact = found.exact && direct;
         if found.input.is_some() || found.protected { result.insert(found); }
     }
@@ -214,12 +252,12 @@ fn record(body: &mut Body, target: Target, kind: Kind, line: usize) -> Result<()
     Ok(())
 }
 
-fn place_effect(body: &mut Body, types: &[Type], function: &Function, state: &State,
+fn place_effect(body: &mut Body, facts: &TypeFacts, types: &[Type], function: &Function, state: &State,
     place: &Place, kind: Kind, line: usize) -> Result<(), Diagnostic> {
     if place.projections.is_empty() { return Ok(()); }
     let resolved = resolve_origin(state, place);
     for source in &resolved.sources {
-        let target = target(types, function, source, !resolved.parents.is_empty());
+        let target = target(facts, types, function, source, place_type(types, function, place), !resolved.parents.is_empty());
         record(body, target, kind, line)?;
     }
     // A guard's payload dereference uses its hidden cell loan. Report a write
@@ -233,7 +271,7 @@ fn place_effect(body: &mut Body, types: &[Type], function: &Function, state: &St
             cell.projections.push(Projection::Field(0usize));
             if let Some(loan) = state.loans.get(&cell) {
                 for source in &loan.sources {
-                    record(body, target(types, function, source, true), kind, line)?;
+                    record(body, target(facts, types, function, source, None, true), kind, line)?;
                 }
             }
         }
@@ -244,22 +282,22 @@ fn place_effect(body: &mut Body, types: &[Type], function: &Function, state: &St
     Ok(())
 }
 
-fn descriptor_effect(body: &mut Body, types: &[Type], function: &Function, state: &State,
+fn descriptor_effect(body: &mut Body, facts: &TypeFacts, types: &[Type], function: &Function, state: &State,
     value: usize, kind: Kind, line: usize) -> Result<(), Diagnostic> {
     for holder in state.loans.for_holder(value) {
         let loan = state.loans.get(&holder).unwrap();
-        for target in exposed_targets(types, function, state, loan) {
+        for target in exposed_targets(facts, types, function, state, loan) {
             record(body, target, kind, line)?;
         }
     }
     Ok(())
 }
 
-fn opaque_use(body: &mut Body, types: &[Type], function: &Function, state: &State,
+fn opaque_use(body: &mut Body, facts: &TypeFacts, types: &[Type], function: &Function, state: &State,
     value: usize, line: usize) -> Result<(), Diagnostic> {
-    descriptor_effect(body, types, function, state, value, Kind::Write, line)?;
-    descriptor_effect(body, types, function, state, value, Kind::Extract, line)?;
-    descriptor_effect(body, types, function, state, value, Kind::Escape, line)
+    descriptor_effect(body, facts, types, function, state, value, Kind::Write, line)?;
+    descriptor_effect(body, facts, types, function, state, value, Kind::Extract, line)?;
+    descriptor_effect(body, facts, types, function, state, value, Kind::Escape, line)
 }
 
 // Implicit cleanup can execute a registered destructor or release a guard.
@@ -283,7 +321,7 @@ fn cleanup_effects(body: &mut Body, facts: &TypeFacts, types: &[Type], function:
                 }
                 if custom || matches!(types[selected].kind, TypeKind::Guard { .. }) {
                     let loan = state.loans.get(&holder).unwrap();
-                    for target in exposed_targets(types, function, state, loan) {
+                    for target in exposed_targets(facts, types, function, state, loan) {
                         record(body, target.clone(), Kind::Write, line)?;
                         if custom {
                             record(body, target.clone(), Kind::Extract, line)?;
@@ -293,7 +331,7 @@ fn cleanup_effects(body: &mut Body, facts: &TypeFacts, types: &[Type], function:
                 }
             }
         } else if matches!(source.origin.root, Root::Parameter(_)) {
-            let target = target(types, function, source, true);
+            let target = target(facts, types, function, source, None, true);
             record(body, target.clone(), Kind::Write, line)?;
             record(body, target.clone(), Kind::Extract, line)?;
             record(body, target, Kind::Escape, line)?;
@@ -317,9 +355,9 @@ pub(super) fn observe(body: &mut Body, program: &Program, facts: &TypeFacts, fun
             let ty = place_type(types, function, place).unwrap();
             let copying = is_copy(types, ty);
             if matches!(row.op, Op::Assign { .. }) || !copying {
-                place_effect(body, types, function, state, place, Kind::Write, line)?;
+                place_effect(body, facts, types, function, state, place, Kind::Write, line)?;
             }
-            if !copying { place_effect(body, types, function, state, place, Kind::Extract, line)?; }
+            if !copying { place_effect(body, facts, types, function, state, place, Kind::Extract, line)?; }
             if !matches!(row.op, Op::Read { .. }) {
                 cleanup_effects(body, facts, types, function, state, place, ty, line)?;
             }
@@ -329,35 +367,35 @@ pub(super) fn observe(body: &mut Body, program: &Program, facts: &TypeFacts, fun
                 for holder in state.loans.for_holder(*value) {
                     let loan = state.loans.get(&holder).unwrap();
                     let input = InputLeaf { index, projections: holder.projections };
-                    for target in exposed_targets(types, function, state, loan) {
+                    for target in exposed_targets(facts, types, function, state, loan) {
                         body.calls.insert(Transfer { site, callee: *callee, input: input.clone(), target });
                     }
                 }
             }
         }
-        Op::Return { src } => descriptor_effect(body, types, function, state, *src, Kind::Escape, line)?,
+        Op::Return { src } => descriptor_effect(body, facts, types, function, state, *src, Kind::Escape, line)?,
         Op::Bind { environment, .. } | Op::DynBind { source: environment, .. } =>
-            opaque_use(body, types, function, state, *environment, line)?,
+            opaque_use(body, facts, types, function, state, *environment, line)?,
         Op::Invoke { callee, args, .. } | Op::DynCall { callee, args, .. } => {
-            opaque_use(body, types, function, state, *callee, line)?;
-            for value in args { opaque_use(body, types, function, state, *value, line)?; }
+            opaque_use(body, facts, types, function, state, *callee, line)?;
+            for value in args { opaque_use(body, facts, types, function, state, *value, line)?; }
         }
         Op::Intrinsic { name: IntrinsicOp::VecPush, args, .. } =>
-            place_effect(body, types, function, state, &receiver(args[0]), Kind::Write, line)?,
+            place_effect(body, facts, types, function, state, &receiver(args[0]), Kind::Write, line)?,
         Op::Intrinsic { name: IntrinsicOp::Replace, dst, args } => {
             let place = receiver(args[0]);
-            place_effect(body, types, function, state, &place, Kind::Write, line)?;
+            place_effect(body, facts, types, function, state, &place, Kind::Write, line)?;
             if !is_copy(types, function.locals[*dst].ty) {
-                place_effect(body, types, function, state, &place, Kind::Extract, line)?;
+                place_effect(body, facts, types, function, state, &place, Kind::Extract, line)?;
             }
         }
         Op::Intrinsic { name: IntrinsicOp::VecPop | IntrinsicOp::CellReplace, args, .. } => {
             let place = receiver(args[0]);
-            place_effect(body, types, function, state, &place, Kind::Write, line)?;
-            place_effect(body, types, function, state, &place, Kind::Extract, line)?;
+            place_effect(body, facts, types, function, state, &place, Kind::Write, line)?;
+            place_effect(body, facts, types, function, state, &place, Kind::Extract, line)?;
         }
         Op::Intrinsic { name: IntrinsicOp::RefCellTryBorrow | IntrinsicOp::RefCellTryBorrowMut, args, .. } =>
-            place_effect(body, types, function, state, &receiver(args[0]), Kind::Write, line)?,
+            place_effect(body, facts, types, function, state, &receiver(args[0]), Kind::Write, line)?,
         // Standard stream writes use the authority and borrow the byte view
         // for the operation. Neither IR place is changed or retained.
         Op::Intrinsic { name: IntrinsicOp::StdoutWrite | IntrinsicOp::StderrWrite, .. } => {}
@@ -365,7 +403,7 @@ pub(super) fn observe(body: &mut Body, program: &Program, facts: &TypeFacts, fun
             | IntrinsicOp::StrLen | IntrinsicOp::StrAsBytes | IntrinsicOp::StrFromUtf8
             | IntrinsicOp::DisjointMut | IntrinsicOp::SplitAtMut | IntrinsicOp::ReadRegionBytes | IntrinsicOp::ReadRegionLen, .. } => {}
         Op::Intrinsic { args, .. } => {
-            for value in args { opaque_use(body, types, function, state, *value, line)?; }
+            for value in args { opaque_use(body, facts, types, function, state, *value, line)?; }
         }
         Op::Text { .. } | Op::ImageRef { .. } | Op::Int { .. } | Op::Float { .. } | Op::Unit { .. }
         | Op::Read { moving: false, .. } | Op::Borrow { .. } | Op::SliceBorrow { .. } | Op::ViewRange { .. }
@@ -437,7 +475,7 @@ pub(super) fn finish(program: &Program, bodies: &[Body], imported: Vec<Summary>)
                 // protected loan crosses into an unmarked formal.
                 let callee = &program.functions[call.callee];
                 if !input_referent(&program.types, callee, &call.input)
-                    .is_some_and(|ty| linear_vector_owner(&program.types, ty)) {
+                    .is_some_and(|ty| lent_owner(&program.types, ty)) {
                     return Err(problem);
                 }
                 if enclosing.is_none() { enclosing = Some(problem); }

@@ -1,0 +1,5 @@
+// expect: reject E_OBLIGATION
+enum State { Open(Vec<i64>), Closed }
+linear struct Change { state: State }
+impl Change { fn take(&mut self) -> Vec<i64> { match &mut self.state { State::Open(v) => std::mem::replace(v, Vec::new()), State::Closed => Vec::new() } } }
+pub fn probe() -> i64 { 0i64 }

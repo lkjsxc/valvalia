@@ -169,7 +169,7 @@ fn view_fields(fields: &mut Vec<ir::Field>, views: &crate::facts::Facts) {
     while fields.len() > keep { fields.pop(); }
 }
 pub(super) fn opaque_shape(ty: &mut ir::Type, views: &crate::facts::Facts) {
-    // Linear Vec owners need their eligible-loan classification in the
+    // Linear owners need their eligible-loan classification in the
     // admission projection even when their representation is foreign.
     if ty.name == "$std::string::String"
         || matches!(ty.kind, ir::TypeKind::Struct { must_consume: true, .. }) { return; }
@@ -266,6 +266,7 @@ pub(super) fn compact_body(mut program: ir::Program, facts: &super::super::TypeF
     let mut linear = crate::facts::Facts::new(sources.len());
     let mut opaque_linear = crate::facts::Facts::new(sources.len());
     let mut linear_access = crate::facts::Facts::new(sources.len());
+    let mut linear_payload = crate::facts::Facts::new(sources.len());
     let mut destructors = Vec::new();
     let mut release_shells = Vec::new();
     for (target, source) in sources.iter().enumerate() {
@@ -274,6 +275,7 @@ pub(super) fn compact_body(mut program: ir::Program, facts: &super::super::TypeF
         linear.set(target, facts.linear.at(*source));
         opaque_linear.set(target, facts.opaque_linear.at(*source));
         linear_access.set(target, facts.linear_access.at(*source));
+        linear_payload.set(target, facts.linear_payload.at(*source));
         destructors.push(facts.destructors[*source]); release_shells.push(facts.release_shells[*source]);
     }
     program.types = types;
@@ -290,7 +292,7 @@ pub(super) fn compact_body(mut program: ir::Program, facts: &super::super::TypeF
         witness.interface = super::mapped(&remap, witness.interface)?;
         witness.payload = super::mapped(&remap, witness.payload)?;
     }
-    Ok((program, super::super::TypeFacts { views, linear, linear_access, opaque_linear, destructors, release_shells }, sources))
+    Ok((program, super::super::TypeFacts { views, linear, linear_access, opaque_linear, linear_payload, destructors, release_shells }, sources))
 }
 
 // Keep concrete cleanup and ownership observations for each retained foreign

@@ -3395,7 +3395,7 @@ fn check_shape(
                 return Err(error(line, "E_MOVE", "non-Copy value must move"));
             }
             if *moving && borrowed_projection(types, function, place) {
-                mutations::check_destructive(types, function, state, place, line)?;
+                mutations::check_destructive(facts, types, function, state, place, line)?;
                 return Err(error(
                     line,
                     "E_BORROW",
@@ -3409,8 +3409,9 @@ fn check_shape(
             mutable,
         } => {
             let source = place_ty(place)?;
-            if linear_vector_ref(types, ty(*dst)?) && !place.projections.is_empty() {
-                return Err(error(line, "E_OBLIGATION", "a linear owner loan must borrow a whole local directly"));
+            if owner_loan(types, ty(*dst)?) && !place.projections.is_empty()
+                && !(place.projections.len() == 1usize && place.projections[0usize] == Projection::Deref) {
+                return Err(error(line, "E_OBLIGATION", "a linear owner loan must borrow a whole local or reborrow a loan of one"));
             }
             if !matches!(types[ty(*dst)?].kind,
                 TypeKind::Ref { inner, mutable: kind_mut } if inner == source && kind_mut == *mutable)
@@ -3543,7 +3544,7 @@ fn check_shape(
         Op::Drop { place } | Op::DropIf { place } => {
             let dropped = place_ty(place)?;
             if borrowed_projection(types, function, place) {
-                mutations::check_destructive(types, function, state, place, line)?;
+                mutations::check_destructive(facts, types, function, state, place, line)?;
                 return Err(error(
                     line,
                     "E_BORROW",
@@ -4322,7 +4323,11 @@ fn check_function_body(
                 });
             }
             Op::Assign { place, src } => {
-                if obligation_ancestor(types, function, place) {
+                // Updating a Copy part leaves the owned payload in the token.
+                // A payload that was taken stays taken: no store revives it.
+                if obligation_ancestor(types, function, place)
+                    && (!is_copy(types, place_type(types, function, place).unwrap())
+                        || state.moved.iter().any(|moved| within(moved, place) || within(place, moved))) {
                     return Err(error(line, "E_OBLIGATION", "cannot replace an obligation payload"));
                 }
                 if !place.projections.is_empty() || state.maybe_live.at(place.local) {
@@ -5206,6 +5211,7 @@ struct TypeFacts {
     linear: Facts,
     linear_access: Facts,
     opaque_linear: Facts,
+    linear_payload: Facts,
     destructors: Vec<bool>,
     release_shells: Vec<bool>,
 }
@@ -5253,6 +5259,7 @@ impl TypeFacts {
             linear: obligation_containment(&program.types, false, false),
             linear_access: obligation_containment(&program.types, false, true),
             opaque_linear: obligation_containment(&program.types, true, true),
+            linear_payload: payload_storage(&program.types),
             destructors,
             release_shells,
         }
@@ -5263,13 +5270,14 @@ fn must_consume(types: &[Type], ty: usize) -> bool {
     matches!(types[ty].kind, TypeKind::Struct { must_consume: true, .. })
 }
 
-fn linear_vector_ref(types: &[Type], ty: usize) -> bool {
-    let TypeKind::Ref { inner, mutable: true } = types[ty].kind else { return false; };
-    linear_vector_owner(types, inner)
+// A visible payload lets the checker follow what a borrower does to it. An
+// opaque owner has none.
+fn owner_loan(types: &[Type], ty: usize) -> bool {
+    let TypeKind::Ref { inner, .. } = types[ty].kind else { return false; };
+    lent_owner(types, inner)
 }
-fn linear_vector_owner(types: &[Type], ty: usize) -> bool {
-    matches!(&types[ty].kind, TypeKind::Struct { must_consume: true, fields, .. }
-        if fields.len() == 1usize && matches!(types[fields[0usize].ty].kind, TypeKind::Vec { .. }))
+fn lent_owner(types: &[Type], ty: usize) -> bool {
+    must_consume(types, ty) && !opaque_obligation(&types[ty].kind)
 }
 
 fn opaque_obligation(kind: &TypeKind) -> bool {
@@ -5308,6 +5316,21 @@ fn obligation_containment(types: &[Type], opaque_only: bool, loans: bool) -> Fac
         }
     }
     contains
+}
+
+// Types that can lie inside the payload of a must-consume owner.
+fn payload_storage(types: &[Type]) -> Facts {
+    let mut inside = Facts::new(types.len());
+    let mut pending = Vec::new();
+    for (index, ty) in types.iter().enumerate() {
+        if lent_owner(types, index) { pending.extend_from_slice(&direct_children(&ty.kind)); }
+    }
+    while let Some(ty) = pending.pop() {
+        if inside.at(ty) { continue; }
+        inside.set(ty, true);
+        pending.extend_from_slice(&declared_children(&types[ty].kind));
+    }
+    inside
 }
 
 fn obligation_ancestor(types: &[Type], function: &Function, place: &Place) -> bool {
@@ -5442,7 +5465,7 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
             && declared_children(&ty.kind).iter().any(|child| linear_access.at(*child)) {
             return Err(error(1, "E_OBLIGATION", "an indirect call cannot transfer or access a must-consume owner"));
         }
-        if has_obligations && declared_children(&ty.kind).iter().any(|child| linear_vector_ref(types, *child)) {
+        if has_obligations && declared_children(&ty.kind).iter().any(|child| owner_loan(types, *child)) {
             return Err(error(1, "E_OBLIGATION", "a linear owner loan may only be stored in a direct local or parameter"));
         }
         let carries_child = has_obligations && declared_children(&ty.kind).iter().any(|child| linear.at(*child));
@@ -5451,7 +5474,7 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
                 TypeKind::Struct { sealed, copy: false, must_consume: false, .. } => *sealed || tuple_fields(ty).is_some(),
                 TypeKind::Enum { copy: false, .. } | TypeKind::Vec { .. } => true,
                 TypeKind::Ref { inner, .. } => matches!(types[*inner].kind, TypeKind::Vec { .. })
-                    || linear_vector_ref(types, index),
+                    || owner_loan(types, index),
                 _ => false,
             };
             if !supported {
@@ -5607,7 +5630,7 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
         if function.params > function.locals.len() || function.result >= program.types.len() {
             return Err(error(1, "E_IR", "invalid function signature"));
         }
-        if linear_vector_ref(&program.types, function.result) {
+        if owner_loan(&program.types, function.result) {
             let mut problem = error(1, "E_OBLIGATION", "a linear owner loan cannot be returned");
             problem.file = function.file;
             return Err(problem);

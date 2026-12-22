@@ -1,0 +1,15 @@
+// expect: value 212
+struct State { log: Vec<i64>, open: bool, name: String, slots: [i64; 2] }
+linear struct Change { state: State }
+impl Change {
+    fn begin() -> Change { Change { state: State { log: Vec::new(), open: true, name: String::from("c"), slots: [0i64; 2] } } }
+    fn write(&mut self, n: i64) { self.state.log.push(n); self.state.slots[1usize] += n; self.state.open = self.state.log.len() < 2usize; self.state.name.push('x'); }
+    fn len(&self) -> usize { self.state.log.len() }
+    fn commit(self) -> i64 { let s = self.state; s.slots[1usize] * 10i64 + s.log.len() as i64 + if s.open { 1000i64 } else { 0i64 } }
+    fn abandon(self) { let s = self.state; drop(s); }
+}
+fn work(c: &mut Change) -> Result<usize, i64> { c.write(10i64); c.write(11i64); if c.len() > 5usize { return Err(1i64); } Ok(c.len()) }
+pub fn probe() -> i64 {
+    let mut c = Change::begin();
+    match work(&mut c) { Ok(_) => c.commit(), Err(e) => { c.abandon(); e } }
+}

@@ -108,12 +108,15 @@ fails_at positional "$work/positional.vva" 'E_TYPE type mismatch: expected (_), 
 passes_scalar branches "$fixtures/branch_settlement.vva" 31
 sed 's/Pending::compensate(pending)/let request = pending.request; -*request/' "$fixtures/branch_settlement.vva" > "$work/join.vva"
 fails_at join "$work/join.vva" 'cannot drop pending: live must-consume obligation'
-fails_at borrow "$fixtures/borrow_payload.vva" '7:25: E_OBLIGATION cannot mutably borrow an obligation payload'
-# Raw producers must obey the same rule at the granting borrow.
+fails_at borrow "$fixtures/borrow_payload.vva" '7:9: E_OBLIGATION a protected linear owner loan may not replace, move, drop or escape its payload'
+# Raw producers must obey the same rule where the loan leaves for the helper.
 sed 's/^linear struct /struct /' "$fixtures/borrow_payload.vva" > "$work/borrow-unmarked.vva"
 accept borrow-ir "$compiler" ir "$work/borrow-unmarked.vva" --no-store -o "$work/borrow-unmarked.vvair"
-sed 's/type "Pending" struct move/type "Pending" struct consume/' "$work/borrow-unmarked.vvair" > "$work/borrow-raw.vvair"
-fails_at borrow-raw "$work/borrow-raw.vvair" '7:25: E_OBLIGATION cannot mutably borrow an obligation payload'
+owner=$(($(grep '^type ' "$work/borrow-unmarked.vvair" | grep -n '^type "Pending" ' | cut -d: -f1) - 1))
+member=$(($(grep '^fn ' "$work/borrow-unmarked.vvair" | grep -n '^fn "probe\$' | cut -d: -f1) - 1))
+sed "s/^type \"Pending\" struct move.*/&\nseal-members $owner $member/; s/type \"Pending\" struct move/type \"Pending\" struct consume/" \
+    "$work/borrow-unmarked.vvair" > "$work/borrow-raw.vvair"
+fails_at borrow-raw "$work/borrow-raw.vvair" '7:9: E_OBLIGATION a protected linear owner loan may not replace, move, drop or escape its payload'
 # A shared Cell/RefCell reference can replace the request from another helper.
 for case in shared_cell shared_refcell; do
     fails_at "$case" "$fixtures/$case.vva" '2:25: E_OBLIGATION must-consume payload cannot contain Cell or RefCell'
@@ -174,7 +177,8 @@ for projection in slice range; do
     if [[ $projection == slice ]]; then row='@3 slice-borrow 4'; else row='@7 view-range 5'; fi
     sed -e "s/local \"$projection\" 10 let/local \"$projection\" 11 let/" \
         -e "s/$row shared/$row mut/" "$fixtures/payload_views.vvair" > "$work/mut-$projection.vvair"
-    fails_at "mut-$projection" "$work/mut-$projection.vvair" 'E_OBLIGATION cannot mutably borrow an obligation payload'
+    # An exclusive view of the elements leaves the Vec in the token.
+    passes_scalar "mut-$projection" "$work/mut-$projection.vvair" 41
     sed -e 's/struct consume/struct move/' -e '/^seal-members /d' "$work/mut-$projection.vvair" > "$work/plain-$projection.vvair"
     passes_scalar "plain-$projection" "$work/plain-$projection.vvair" 41
 done

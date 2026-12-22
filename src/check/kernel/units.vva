@@ -474,7 +474,7 @@ fn check_unit_inner(
     // Concrete package bodies can change behind an unchanged abstract contract.
     // Reobserve their protected call sites when this graph can construct such loans.
     let protected_instances = bindings.instances.iter().any(|value| value.is_some())
-        && (0usize..program.types.len()).any(|ty| super::linear_vector_owner(&program.types, ty));
+        && (0usize..program.types.len()).any(|ty| super::lent_owner(&program.types, ty));
     let reused = match previous {
         Some(prior) => !protected_instances
             && prior.name.as_str() == name && prior.admission.as_str() == admission_key.as_str()

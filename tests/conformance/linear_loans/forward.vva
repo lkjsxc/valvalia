@@ -1,0 +1,18 @@
+// expect: value 42
+linear struct Token { count: Box<i64> }
+impl Token {
+    fn new() -> Token { Token { count: Box::new(20i64) } }
+    fn end(self) -> i64 { let c = self.count; *c }
+    fn more(&mut self, n: i64) { *self.count += n; }
+    fn seen(&self) -> i64 { *self.count }
+    fn twice(&mut self) { self.more(1i64); self.more(1i64); }
+}
+fn inner(t: &mut Token) { t.more(0i64); t.twice(); if t.seen() > 100i64 { inner(t); } }
+fn outer(t: &mut Token) { inner(t); inner(&mut *t); t.more(-3i64); }
+fn look(t: &Token) -> i64 { peek(t) }
+fn peek(t: &Token) -> i64 { t.seen() }
+pub fn probe() -> i64 {
+    let mut t = Token::new();
+    outer(&mut t);
+    look(&t) + t.end()
+}

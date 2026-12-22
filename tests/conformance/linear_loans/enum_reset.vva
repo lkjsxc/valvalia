@@ -1,0 +1,5 @@
+// expect: reject E_OBLIGATION
+enum State { Open(Vec<i64>), Closed }
+linear struct Change { state: State }
+impl Change { fn close(&mut self) { self.state = State::Closed; } }
+pub fn probe() -> i64 { 0i64 }

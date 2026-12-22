@@ -1167,14 +1167,27 @@ owner. [Authenticated package contract](units.md#checked-generic-families)
 The payload must be private to the defining module. `pub(self)` and a
 visibility path resolving to that module are allowed. Sibling and descendant
 modules may pass the whole token to a provider function, but only the defining
-module may access its field. This also applies to tuple patterns. An exclusive
-loan of a token with a `Vec` payload can cross direct function calls. A
-receiver such as `fn record(&mut self, value: i64)` can use
-`self.entries.push(value)` or pass `&mut self.entries` to a helper that only
-appends. The checker follows the loan and the selected callees through
-branches and forwarding. Copies and clean loan release leave the obligation
-on the token. Moving, replacing, dropping, or returning an alias of the
-borrowed payload is refused. The payload type cannot
+module may access its field. This also applies to tuple patterns. A token can be
+lent with `&` or `&mut` to direct function calls, and the borrower can lend
+it on. The token stays with its owner, who still has to consume it:
+
+```rust
+linear struct Change { state: State }
+impl Change {
+    fn write(&mut self, n: i64) { self.state.log.push(n); self.state.size += n; }
+    fn commit(self) -> i64 { let state = self.state; state.size }
+}
+fn work(change: &mut Change) { change.write(1i64); change.write(2i64); }
+```
+
+A borrower can read the payload, assign its `Copy` parts, append to a `Vec`
+and pass a loan of a part to a helper. It cannot move, replace or drop
+anything the payload owns, or return a reference into it. That includes
+`self.state.name = String::from("x")` and `pop`: both remove storage from the
+token. The checker follows the loan through helpers, branches and views whose
+exact element it does not know. The loan of a token can only be a local or a
+parameter; it cannot be returned, stored in a value or captured by a closure.
+The payload type cannot
 contain `Cell` or `RefCell` at any depth in its declared type graph because
 a shared reference to that storage can replace its contents. The same graph
 may not contain a trait object such as `Box<dyn Store>`: the concrete type

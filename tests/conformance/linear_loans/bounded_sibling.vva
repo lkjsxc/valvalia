@@ -1,0 +1,16 @@
+// expect: value 7
+// The bounded view leaves the token alone.
+linear struct Token { list: Vec<i64> }
+fn all(v: &mut Vec<(Token, String)>) -> &mut Vec<(Token, String)> { v }
+impl Token {
+    fn new() -> Token { Token { list: vec![1i64, 2i64] } }
+    fn end(self) -> i64 { let l = self.list; l.len() as i64 }
+}
+pub fn probe() -> i64 {
+    let mut v: Vec<(Token, String)> = Vec::new();
+    v.push((Token::new(), String::from("a")));
+    { let k = all(&mut v); k[0usize].1 = String::from("abcde"); }
+    let mut n = 0i64;
+    while let Some(s) = v.pop() { let (t, m) = s; n += t.end() + m.len() as i64; }
+    n
+}

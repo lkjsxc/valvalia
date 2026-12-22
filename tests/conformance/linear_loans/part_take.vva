@@ -1,0 +1,5 @@
+// expect: reject E_OBLIGATION
+struct State { log: Vec<i64>, spare: Vec<i64> }
+linear struct Change { state: State }
+impl Change { fn take(&mut self) { let a = std::mem::replace(&mut self.state.log, Vec::new()); drop(std::mem::replace(&mut self.state.spare, a)); } }
+pub fn probe() -> i64 { 0i64 }

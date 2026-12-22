@@ -1195,16 +1195,19 @@ through sealed structs, tuples, affine enums and vectors, including direct
 function parameters and results. It refuses unsupported storage edges,
 dynamic erasure, custom Drop and intrinsics other than the checked vector
 transfer operations. Indirect signatures and captured environments also
-exclude loans that provide access to a linear owner. An exclusive reference
-to a one-field linear owner with a `Vec` payload may live in a direct local or
-parameter. The loan starts from a whole local. Its payload can be reborrowed.
+exclude loans that provide access to a linear owner. A reference
+to a linear owner with a visible payload may live in a direct local or
+parameter. The loan starts from a whole local, or reborrows such a loan. Its
+payload can be reborrowed, and `assign` can update a `Copy` part of a payload
+that is still present.
 At each reachable instruction the
 checker resolves descriptor origins and records writes, extraction of affine
 storage, and escaping aliases. `vec_push` writes and consumes its receiver
 descriptor. `vec_pop` also removes storage from the logical payload. Copies and
 releasing a descriptor leave the owner live. Destructive or escaping uses of
 a protected loan are refused at the instruction or direct call that performs
-them.
+them. A loan with a bounded source is protected if an owner lies in or behind
+the bound and the loan's referent type can occur in an owner's payload.
 
 Each summary is indexed by input reference leaf, with field and variant paths
 for affected storage. A path denotes its subtree. Dynamic or unresolved paths
