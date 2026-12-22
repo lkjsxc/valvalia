@@ -195,7 +195,7 @@ impl Host for Traced<'_, '_, '_> {
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), i64> {
         // Compare the exact replacement, then consume the original frame
         // with its original operands. Never replace the recorded response.
-        if let Some(reply) = &self.reply {
+        if let Some(reply) = self.reply.take() {
             let n = self.tape.number;
             if n == reply.call && self.tape.problem.is_none() {
                 if bytes != reply.after.as_bytes() {
@@ -205,7 +205,6 @@ impl Host for Traced<'_, '_, '_> {
                 let operands = args().data(reply.before.as_bytes());
                 let result: Option<Result<(), i64>> = self.tape.exchange("write_stdout", &operands.bytes, None, &mut [0u8; 0]);
                 if let Some(Ok(())) = result {
-                    self.reply = None;
                     self.stdout.extend_from_slice(bytes);
                     return Ok(());
                 }
@@ -214,6 +213,7 @@ impl Host for Traced<'_, '_, '_> {
                 }
                 return Err(5);
             }
+            self.reply = Some(reply);
         }
         let result = event!(self, "write_stdout", args().data(bytes), host, host.write_stdout(bytes)).unwrap_or(Err(5));
         if self.live.is_none() && result.is_ok() { self.stdout.extend_from_slice(bytes); }
@@ -731,7 +731,10 @@ struct Reply {
     after: String,
 }
 fn requested_reply(bytes: &[u8], entry: &str) -> Result<Reply, String> {
-    let value = json::parse(bytes).map_err(|problem| format!("E_TRACE request {}", problem.message))?;
+    let value = match json::parse(bytes) {
+        Ok(value) => value,
+        Err(problem) => return Err(format!("E_TRACE request {}", problem.message)),
+    };
     let fields = value.as_object().ok_or("E_TRACE expected reply object")?;
     if fields.len() != 6 || value.get("version").and_then(|v| v.as_usize()) != Some(1usize)
         || value.get("entry").and_then(|v| v.as_str()) != Some(entry)
