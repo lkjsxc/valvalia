@@ -1,0 +1,7 @@
+// expect: value 6
+// witness: {}
+const WORDS: &[&[u8]] = &[b"fn", b"enum", b""];
+pub fn probe() -> usize {
+    assert!(WORDS.iter().any(|word| *word == b"enum"));
+    WORDS[0].len() + WORDS[1].len() + WORDS[2].len()
+}
