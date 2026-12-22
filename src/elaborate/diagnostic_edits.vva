@@ -165,44 +165,6 @@ impl Builder<'_, '_> {
 }
 
 impl Builder<'_, '_> {
-    pub(super) fn empty_array_diagnostic(
-        &self,
-        expected: Option<usize>,
-        span: a::Span,
-    ) -> a::Diagnostic {
-        let mut problem = err(
-            span,
-            "E_TYPE",
-            "empty array literal [] needs an element type; help: annotate a [T; 0] binding, or write &[0u8; 0] for an empty &[u8] argument (docs/language.md, Scalars and evaluation)",
-        );
-        let inner = match expected {
-            Some(ty) => match self.compiler.types[ty].kind {
-                ir::TypeKind::Slice { inner, .. } => inner,
-                _ => return problem,
-            },
-            None => return problem,
-        };
-        let Some(annotation) = self.primitive_edit_type(inner) else { return problem; };
-        let value = match self.compiler.types[inner].kind {
-            ir::TypeKind::Int { .. } => format!("0{annotation}"),
-            ir::TypeKind::F32 => "0.0f32".to_string(),
-            ir::TypeKind::F64 => "0.0f64".to_string(),
-            ir::TypeKind::Bool => "false".to_string(),
-            ir::TypeKind::Char => "'\\0'".to_string(),
-            ir::TypeKind::Unit => "()".to_string(),
-            _ => return problem,
-        };
-        problem.message = format!(
-            "empty array literal [] needs an element type; help: write &[{value}; 0] for an empty &[{annotation}] argument (docs/language.md, Scalars and evaluation)"
-        );
-        problem.edits.push(Edit {
-            start: span.start,
-            end: span.end,
-            replacement: format!("[{value}; 0]"),
-        });
-        problem
-    }
-
     pub(super) fn iterator_diagnostic(
         &self,
         target: usize,

@@ -19,7 +19,13 @@ Programs both compilers accept behave the same. [Status](status.md) records gaps
 
 Expressions execute left to right; logical operators short circuit. Assignment
 and primitive compound assignment evaluate RHS before destination/index expressions,
-then compound assignment reads the old value. Each operand executes once. Empty [] needs an element type: use a [T; 0] binding, or &[0u8; 0] for &[u8].
+then compound assignment reads the old value. Each operand executes once.
+A `[T; 0]` binding gives `[]` its element type. An expected `&[T]` or an
+explicit `&[] as &[T]` supplies the same context for a borrowed empty array.
+Without an element type the binding is rejected. Where `&str` is expected,
+shared references such as `&&str` and `&&String` supply the inner view.
+The view keeps the original borrow and cannot outlive its source.
+[Slice and text cases](../tests/conformance/trait_resolution/borrowed_context.vva).
 Traps terminate without cleanup or recovery; there is no unwinding.
 Cases: [scalar bits](../tests/reference/scalar_bits.vva), [evaluation order](../tests/reference/evaluation_order.vva).
 
@@ -2336,7 +2342,11 @@ Option has filter and Result map_err. A map_err closure needs known input/result
 ASCII helpers and min/max are ordinary source conveniences, not general trait evidence.
 [Formatting case](../tests/reference/formatting.vva).
 
-Iteration resolves source Iterator::Item/next and IntoIterator evidence.
+Iteration resolves source `Iterator::Item`, `next` and `IntoIterator` evidence.
+An explicit `IntoIterator` conversion takes precedence. A value with an
+`Iterator` implementation or bound can also be used directly in a
+[`for` loop](../tests/conformance/trait_resolution/direct_iterator.vva).
+A method named `next` alone supplies no such evidence.
 Collection for holds iterable temporaries in an outer match, loops over next and
 binds each item with an irrefutable let. Non-unit bodies/refutable patterns reject;
 break/continue/return/exhaustion preserve item/iterator cleanup. Numeric ranges

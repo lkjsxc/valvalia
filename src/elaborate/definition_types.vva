@@ -170,6 +170,7 @@ pub(super) struct DefinitionTypes {
     // Values are inference variables here, and resolved types in Types below.
     method_applications: BTreeMap<a::ExprId, MethodApplication>,
     call_applications: BTreeMap<a::ExprId, CallApplication>,
+    direct_iterators: BTreeSet<a::ExprId>,
     defaulted_indices: BTreeSet<a::ExprId>,
     closures: BTreeMap<a::ExprId, closures::Closure>,
     local_paths: Vec<(a::ExprId, super::semantic::LocalTarget)>,
@@ -194,6 +195,7 @@ pub(super) struct Types {
     pub(super) holes: BTreeMap<a::TypeId, usize>,
     pub(super) method_applications: BTreeMap<a::ExprId, MethodApplication>,
     pub(super) call_applications: BTreeMap<a::ExprId, CallApplication>,
+    pub(super) direct_iterators: BTreeSet<a::ExprId>,
     pub(super) defaulted_indices: BTreeSet<a::ExprId>,
 }
 impl DefinitionTypes {
@@ -228,6 +230,7 @@ impl DefinitionTypes {
             }
         }
         let mut result = Types::default();
+        result.direct_iterators = self.direct_iterators.clone();
         result.defaulted_indices = self.defaulted_indices.clone();
         for (expression, v) in &self.expressions {
             let span = compiler.source.exprs[*expression].span;
@@ -1141,6 +1144,10 @@ impl Infer<'_, '_> {
             _ => false,
         };
         if text {
+            // A shared reference can be copied out of another shared view.
+            while let Some(Shape::Ref(false, inner)) = self.shape(from) {
+                from = inner;
+            }
             if let Some(Shape::Nominal(declaration, _)) = self.shape(from) {
                 if self
                     .names
@@ -1383,6 +1390,35 @@ impl Infer<'_, '_> {
             }
         }
         Ok(Some(nominal))
+    }
+    // A for loop can start with an iterator itself. Prefer an explicit
+    // IntoIterator conversion, including a declared generic bound. Header
+    // matching only chooses the expansion: the generated next call still
+    // requires an ordinary Iterator proof for the exact receiver.
+    fn iteration_header(&mut self, receiver: Variable, name: &str, span: a::Span) -> Result<bool> {
+        let Some(owner) = self.names.library_type("iter", name, span)?.declaration else {
+            return Ok(false);
+        };
+        if matches!(self.shape(receiver), Some(Shape::Rigid(_) | Shape::Opaque(..))) {
+            for (target, bound, _, _) in &self.trait_headers {
+                if self.definition.root(*target) == self.definition.root(receiver)
+                    && matches!(&self.source.types[*bound].kind, a::Type::Path(path) if path.declaration == Some(owner)) {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        let a::Item::Trait(index) = self.source.declarations[owner].item else { return Ok(false); };
+        let head = self.shape_head(receiver);
+        let head = match &head { Some(name) => Some(name.as_str()), None => None };
+        for candidate in self.implementations.trait_candidates_by_head(index, head) {
+            match self.implementation_environment(candidate, receiver)? {
+                projection_equations::Match::Yes(_) => return Ok(true),
+                projection_equations::Match::Deferred => return Ok(name == "IntoIterator"),
+                projection_equations::Match::No => {}
+            }
+        }
+        Ok(false)
     }
     fn call_signature(
         &mut self,
@@ -2241,7 +2277,17 @@ impl Infer<'_, '_> {
                             if self.source.staged(index) {
                             return Err(err(span, "E_STAGE", "compile-time declarations cannot appear as run-time values"));
                         }
-                        self.call_signature(Some(id), index, &path.args, &values, span)?
+                        if self.source.functions[index].name == "__valvalia_into_iter"
+                            && values.len() == 1 && self.source.exprs[callee].span == span
+                            && self.names.library_function("iter", "__valvalia_into_iter", span).ok() == Some(index)
+                            && !self.iteration_header(values[0], "IntoIterator", span)?
+                            && self.iteration_header(values[0], "Iterator", span)?
+                        {
+                            self.definition.direct_iterators.insert(id);
+                            values[0]
+                        } else {
+                            self.call_signature(Some(id), index, &path.args, &values, span)?
+                        }
                     } else if let Some(result) =
                         self.associated_header(id, &path, &values, callee_scope, span)?
                     {
@@ -3257,6 +3303,7 @@ pub(super) fn infer(
             family_members: BTreeMap::new(),
             method_applications: BTreeMap::new(),
             call_applications: BTreeMap::new(),
+            direct_iterators: BTreeSet::new(),
             defaulted_indices: BTreeSet::new(),
             closures: BTreeMap::new(), local_paths: Vec::new(), semantic_bindings: Vec::new(), dimension_equations: Vec::new(),
         },
@@ -3421,6 +3468,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
                 family_members: BTreeMap::new(),
                 method_applications: BTreeMap::new(),
                 call_applications: BTreeMap::new(),
+                direct_iterators: BTreeSet::new(),
                 defaulted_indices: BTreeSet::new(),
                 closures: BTreeMap::new(),
                 local_paths: Vec::new(),

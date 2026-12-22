@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+struct Count;
+impl Count { fn next(&mut self) -> Option<usize> { None } }
+pub fn probe() -> usize {
+    let mut n = 0usize;
+    for x in Count { n += x; }
+    n
+}

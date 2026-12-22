@@ -422,7 +422,6 @@ fn rewrite_diagnostics(
     diagnostic_edits::self_test();
     let cases: Vec<(String, String, String, String)> = vec![
         ("split-edit.vva".to_string(), include_str!("../tests/diagnostics/string_split.vva").to_string(), "probe".to_string(), "2\n".to_string()),
-        ("empty-edit.vva".to_string(), include_str!("../tests/diagnostics/empty_slice_argument.vva").to_string(), "probe".to_string(), "0\n".to_string()),
         ("set-module-edit.vva".to_string(), include_str!("../tests/diagnostics/set_constructor_inference.vva").to_string(), "probe".to_string(), "1\n".to_string()),
         ("set-block-edit.vva".to_string(), "pub fn probe() -> usize { use std::collections::BTreeSet; let mut names = BTreeSet::new(); names.insert(\"key\".to_string()); names.len() }\n".to_string(), "probe".to_string(), "1\n".to_string()),
         ("split-custom-count.vva".to_string(), r#"trait Count { fn count(self) -> usize; }
@@ -500,18 +499,16 @@ pub fn main(mut world: World) { scenario(&mut world, false); scenario(&mut world
         if checked.status != 1 {
             return Err(format!("diagnostic edit fixture {name} did not reject before its rewrite"));
         }
-        let required = match name.as_str() {
-            "empty-edit.vva" => "empty array literal [] needs an element type",
-            _ => "",
-        };
         report.require(
-            contains(&checked.errors, b"docs/language.md") && contains(&checked.errors, required.as_bytes()),
+            contains(&checked.errors, b"docs/language.md"),
             format!("diagnostic edit fixture {name} omitted its construct, rule or language reference"),
         );
         let rewritten = diagnostic_edits::apply(&source, &checked.errors, &path(config, &name))?;
         write(directory, &name, rewritten.as_bytes())?;
         run_value(world, executable, config, report, &name, &entry, &expected)?;
     }
+    write(directory, "empty-slice.vva", include_str!("../tests/diagnostics/empty_slice_argument.vva").as_bytes())?;
+    run_value(world, executable, config, report, "empty-slice.vva", "probe", "0\n")?;
     write(directory, "nested-const.vva", r#"mod nested {
     pub fn value() -> i64 { const VALUE: i64 = 7; VALUE }
 }
