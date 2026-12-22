@@ -160,7 +160,7 @@ pub fn __valvalia_file_executable(file: &mut File) -> CoreResult<(), i64> {
     unit_result(file.__valvalia_executable())
 }
 
-#[requires(offset < bytes.len())]
+#[requires(offset + 8usize <= bytes.len())]
 fn word(bytes: &[u8], offset: usize) -> usize {
     let mut value = 0usize;
     let mut index = 0usize;
