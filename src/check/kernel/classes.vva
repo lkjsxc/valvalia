@@ -149,7 +149,7 @@ pub(super) fn cut_address(types: &[Type], function: &Function, address: &Origin)
     Some(Origin { root: address.root.clone(), projections: class_path(types, root, &address.projections)? })
 }
 
-fn concrete_step(types: &[Type], ty: usize, p: &Projection) -> Option<usize> {
+pub(super) fn concrete_step(types: &[Type], ty: usize, p: &Projection) -> Option<usize> {
     match (p, &types[ty].kind) {
         (Projection::Index(_), _) | (Projection::Field(_), TypeKind::Array { .. }) =>
             step(types, ty, &Projection::Each),

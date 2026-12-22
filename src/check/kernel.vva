@@ -936,6 +936,10 @@ impl ResolvedOrigin {
 struct Tag {
     target: Vec<Origin>,
     witness: Place,
+    // Storage of each pointer the witness reads on its way. Two pointers can
+    // have the same possible referents, so `target` alone does not show that
+    // one replaced the other.
+    through: Vec<Origin>,
     variant: usize,
 }
 #[derive(Clone, PartialEq)]
@@ -1378,8 +1382,29 @@ fn affects_tag(target: &Origin, tag: &Tag) -> bool {
         || tag.target.iter().any(|tested| {
             target.projections.len() <= tested.projections.len() && overlaps(target, tested)
         })
+        || tag.through.iter().any(|pointer| {
+            target.projections.len() <= pointer.projections.len() && overlaps(target, pointer)
+        })
         || (target.projections.len() <= tag.witness.projections.len()
             && overlaps(target, &holder_origin(&tag.witness)))
+}
+fn new_tag(state: &State, target: Vec<Origin>, witness: Place, variant: usize) -> Tag {
+    let mut through = Vec::new();
+    for (index, step) in witness.projections.iter().enumerate() {
+        if matches!(step, Projection::Deref) {
+            let pointer = Place { local: witness.local, projections: witness.projections[..index].to_vec() };
+            through.extend_from_slice(&origin(state, &pointer).0);
+        }
+    }
+    Tag { target, witness, through, variant }
+}
+fn local_tag(local: usize, variant: usize) -> Tag {
+    Tag { target: vec![Origin::local(local)], witness: Place::local(local), through: Vec::new(), variant }
+}
+// An index in an address names the element chosen when the address was made.
+// As a place it would read the index again and could name another element.
+fn indexed(path: &[Projection]) -> bool {
+    path.iter().any(|step| matches!(step, Projection::Index(_)))
 }
 fn invalidate(state: &mut State, targets: &[Origin]) {
     state
@@ -3622,8 +3647,7 @@ fn call_borrows(
     args: &[usize],
     line: usize,
 ) -> Result<(), Diagnostic> {
-    let mut used: BTreeMap<Place, (Loan, bool)> = BTreeMap::new();
-    let mut changed = Vec::new();
+    let mut pending = Vec::new();
     for arg in args {
         let value = Place::local(*arg);
         let _ = carried_provenance(state, types, function, &value, &value, line)?;
@@ -3634,50 +3658,68 @@ fn call_borrows(
                 projections: vec![Projection::Deref],
             };
             access(state, types, function, &place, mutable, 0, line)?;
-            let targets = origin(state, &place).0;
-            if mutable {
-                changed.extend_from_slice(&targets);
-            }
-            for target in &targets {
-                if let Root::Local(local) = target.root {
-                    let base = Place {
-                        local,
-                        projections: target.projections.clone(),
-                    };
-                    for holder in state.loans.for_holder(local) {
-                        let loan = state.loans.get(&holder).unwrap();
-                        if within(&loan.holder, &base) {
-                            let entry = get_or_insert(
-                                &mut used,
-                                loan.holder.clone(),
-                                (loan.clone(), false),
-                            );
-                            entry.1 |= mutable && loan.mutable;
-                        }
-                    }
-                }
-            }
+            let (targets, links) = origin(state, &place);
+            for target in targets { pending.push((target, mutable, links.clone())); }
         } else {
-            for holder in state.loans.for_holder(*arg) {
-                let loan = state.loans.get(&holder).unwrap();
-                let entry = get_or_insert(&mut used, loan.holder.clone(), (loan.clone(), false));
-                entry.1 |= loan.mutable;
-            }
+            pending.push((Origin::local(*arg), true, Vec::new()));
         }
     }
-    for (loan, mutable) in used.values() {
-        if !loan_active(state, loan) {
-            continue;
-        }
-        loan_use(state, types, function, loan, *mutable, line)?;
-        if *mutable {
-            for source in source_origins(&loan.sources) {
-                changed.push(source);
+    use_reachable(state, types, function, pending, line)
+}
+// Code outside this body can follow every reference it finds, to any depth. It
+// uses each loan on the way, exclusively only along exclusive references, and
+// may change all storage that it reaches that way. A loan reached through a
+// holder is used by way of that holder, so it carries a link to it, as a place
+// that dereferences both would. Each path is checked with its own links.
+fn use_reachable(
+    state: &mut State, types: &[Type], function: &Function,
+    mut pending: Vec<(Origin, bool, Vec<Parent>)>, line: usize,
+) -> Result<(), Diagnostic> {
+    let mut changed = Vec::new();
+    let mut seen: BTreeSet<(Place, bool, Vec<Place>)> = BTreeSet::new();
+    while let Some((target, writable, links)) = pending.pop() {
+        if let Root::Local(local) = target.root {
+            let storage = Place { local, projections: target.projections.clone() };
+            let mut holders: BTreeSet<Place> = BTreeSet::new();
+            for link in &links { if link.retired.is_none() { holders.insert(link.holder.clone()); } }
+            let route: Vec<Place> = holders.into_iter().collect();
+            for holder in state.loans.for_holder(local) {
+                if !path_overlaps(&storage.projections, &holder.projections) || exclusive_variants(&storage, &holder) { continue; }
+                let loan = state.loans.get(&holder).unwrap();
+                let mutable = writable && loan.mutable;
+                if !loan_active(state, loan) || !seen.insert((holder, mutable, route.clone())) { continue; }
+                follow(state, types, function, loan, mutable, &links, &mut pending, line)?;
             }
         }
+        if writable { changed.push(target); }
     }
     invalidate(state, &changed);
     Ok(())
+}
+fn follow(
+    state: &State, types: &[Type], function: &Function, loan: &Loan, mutable: bool, links: &[Parent],
+    pending: &mut Vec<(Origin, bool, Vec<Parent>)>, line: usize,
+) -> Result<(), Diagnostic> {
+    let mut reached = loan.clone();
+    for link in links { inherit_parent(&mut reached.parents, link); }
+    loan_use(state, types, function, &reached, mutable, line)?;
+    for source in &loan.sources {
+        let mut path = links.to_vec();
+        inherit_parent(&mut path, &Parent { holder: loan.holder.clone(), retired: None, definite: true, only: Vec::new() });
+        for parent in &loan.parents { inherit_parent(&mut path, &parent.along(source)); }
+        pending.push((source.origin.clone(), mutable, path));
+    }
+    Ok(())
+}
+// A destructor receives an exclusive reference to its value. Storage erased
+// behind a callable or trait object may hold a value that has one.
+fn destructor_reads(types: &[Type], facts: &TypeFacts, mut ty: usize, path: &[Projection]) -> bool {
+    for step in path {
+        if facts.destructors[ty] || matches!(types[ty].kind, TypeKind::Dyn { .. } | TypeKind::Function { .. }) { return true; }
+        let Some(next) = classes::concrete_step(types, ty, step) else { return true; };
+        ty = next;
+    }
+    false
 }
 
 #[derive(Default)]
@@ -4033,14 +4075,7 @@ fn check_function_body(
                 }
                 install_provenance(&mut state, carried);
                 if let Some(variant) = known_tag {
-                    set_tag(
-                        &mut state,
-                        Tag {
-                            target: vec![Origin::local(*dst)],
-                            witness: Place::local(*dst),
-                            variant,
-                        },
-                    );
+                    set_tag(&mut state, local_tag(*dst, variant));
                 }
             }
             Op::Borrow {
@@ -4198,16 +4233,10 @@ fn check_function_body(
                     }
                     if let Some(owner) = pop_owner { state.pop_results.insert(place.local, owner); }
                 }
-                if empty_vector && resolved.exact() { state.empty_vectors.push(targets[0usize].clone()); }
+                if empty_vector && resolved.exact() && !indexed(&targets[0usize].projections) { state.empty_vectors.push(targets[0usize].clone()); }
                 if let Some(variant) = known_tag {
-                    set_tag(
-                        &mut state,
-                        Tag {
-                            target: targets.clone(),
-                            witness: place.clone(),
-                            variant,
-                        },
-                    );
+                    let tag = new_tag(&state, targets.clone(), place.clone(), variant);
+                    set_tag(&mut state, tag);
                 }
             }
             Op::Drop { place } | Op::DropIf { place } => {
@@ -4288,12 +4317,18 @@ fn check_function_body(
                             "custom drop requires every field to be initialized",
                         ));
                     }
+                }
+                if !facts.release_shells[pt] {
+                    let start: Vec<Parent> = Vec::new();
+                    let mut pending = Vec::new();
                     for holder in state.loans.for_holder(place.local) {
+                        if !within(&holder, place)
+                            || !destructor_reads(types, facts, pt, &holder.projections[place.projections.len()..]) { continue; }
                         let loan = state.loans.get(&holder).unwrap();
-                        if within(&loan.holder, place) {
-                            loan_use(&state, types, function, loan, loan.mutable, line)?;
-                        }
+                        if !loan_active(&state, loan) { continue; }
+                        follow(&state, types, function, loan, loan.mutable, &start, &mut pending, line)?;
                     }
+                    use_reachable(&mut state, types, function, pending, line)?;
                 }
                 remove_provenance(&mut state, place);
                 if place.projections.is_empty() {
@@ -4567,14 +4602,7 @@ fn check_function_body(
                     if !classes::grouped(&absent.projections) { state.absent_references.push(absent); }
                 }
                 if let Op::Variant { variant, .. } = instruction.op {
-                    set_tag(
-                        &mut state,
-                        Tag {
-                            target: vec![Origin::local(*dst)],
-                            witness: Place::local(*dst),
-                            variant,
-                        },
-                    );
+                    set_tag(&mut state, local_tag(*dst, variant));
                 }
             }
             Op::Array { dst, elements } => {
@@ -4599,14 +4627,8 @@ fn check_function_body(
                 let target = origin(&state, &place).0;
                 put(&mut state, *dst, line)?;
                 if let Op::TagTest { variant, .. } = instruction.op {
-                    state.predicates.insert(
-                        *dst,
-                        Tag {
-                            target,
-                            witness: place,
-                            variant,
-                        },
-                    );
+                    let tag = new_tag(&state, target, place, variant);
+                    state.predicates.insert(*dst, tag);
                 }
             }
             Op::Intrinsic { dst, name, args } => {
@@ -4716,7 +4738,7 @@ fn check_function_body(
                     let destination = Place::local(*dst);
                     let mut returned =
                         carried_provenance(&state, types, function, &place, &destination, line)?;
-                    let old_tag = tag_at(&state, &targets, &stored);
+                    let old_tag = if indexed(&stored.projections) { None } else { tag_at(&state, &targets, &stored) };
                     let incoming = if *name == IntrinsicOp::Replace {
                         let source = Place::local(args[1]);
                         let value =
@@ -4754,14 +4776,10 @@ fn check_function_body(
                             validate_stored_view(&state, &targets[0], line)?;
                         }
                         if let Some(variant) = tag {
-                            set_tag(
-                                &mut state,
-                                Tag {
-                                    target: targets.clone(),
-                                    witness: stored,
-                                    variant,
-                                },
-                            );
+                            if !indexed(&stored.projections) {
+                                let tag = new_tag(&state, targets.clone(), stored, variant);
+                                set_tag(&mut state, tag);
+                            }
                         }
                     } else {
                         for arg in args {
@@ -4771,14 +4789,7 @@ fn check_function_body(
                     put(&mut state, *dst, line)?;
                     install_provenance(&mut state, returned);
                     if let Some(variant) = old_tag {
-                        set_tag(
-                            &mut state,
-                            Tag {
-                                target: vec![Origin::local(*dst)],
-                                witness: destination,
-                                variant,
-                            },
-                        );
+                        set_tag(&mut state, local_tag(*dst, variant));
                     }
                 } else {
                     call_borrows(&mut state, types, function, args, line)?;

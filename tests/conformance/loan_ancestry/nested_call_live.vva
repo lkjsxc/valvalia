@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// The callee writes through every exclusive reference it can follow, under a live shared view.
+fn put(r: &mut &mut &mut usize, v: usize) { ***r = v; }
+pub fn probe() -> usize {
+    let mut slot = 1usize;
+    let mut a = &mut slot;
+    let seen = &*a;
+    let mut b = &mut a;
+    put(&mut b, 9);
+    *seen
+}
