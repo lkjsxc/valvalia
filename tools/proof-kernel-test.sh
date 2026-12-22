@@ -9,7 +9,7 @@ root=tests/fixtures/proof-kernel
 umask 077
 mkdir -p target
 work=$(mktemp -d "$PWD/target/proof-kernel.XXXXXX")
-expected=15 completed=0 phase=imports
+expected=16 completed=0 phase=imports
 finish() {
     if (($? != 0 || completed != expected)); then
         echo "FAIL proof kernel expected=$expected completed=$completed results=$completed failed during $phase fixture=$work" >&2
@@ -74,6 +74,10 @@ mutant() {
 mutant no_sign 'if weight < 0i128' 'if false'
 mutant no_sibling 'pending.push((branch.trail.len(), branch.facts.len(), right));' 'if false { & }'
 mutant no_binding 'if digest(program, function, hypotheses, goal) != binding' 'if false'
+
+phase=policy
+bash tools/guard-proof-test.sh "$compiler"
+completed=$((completed+1))
 
 phase=corpus
 sh tools/harness-closure.sh "$root/matrix.vva" "$work/matrix"

@@ -7,6 +7,7 @@ pub(crate) mod certificate_names;
 pub(crate) mod impact;
 mod implication;
 mod counterexample;
+pub(crate) mod guard_proof;
 
 fn erase_spec_locations(function: &mut ir::Function) {
     for index in 0usize..function.requires.len() { function.requires[index].erase_location(); }
@@ -115,6 +116,7 @@ pub fn item_delta(before: &semantic::Item, after: &semantic::Item) -> String {
 pub(crate) mod verified {
     use crate::{authority, entry_grants, ir, ir_binary, native, semantic, sha256};
     use std::collections::{BTreeMap, BTreeSet};
+    use super::guard_proof::implication;
     pub struct Fact {
         pub identity: String,
         pub kind: String,
@@ -727,7 +729,7 @@ pub(crate) mod verified {
         true
     }
     fn guard_refusal(fact: &Fact, before: &CertificateFacts, after: &CertificateFacts,
-        original: Option<&ir::Program>) -> String {
+        original: Option<&ir::Program>, proofs: &BTreeMap<String, String>) -> String {
         let key = (fact.identity.clone(), fact.kind.clone());
         let Some(old) = before.guard_clauses.get(&key) else { return String::new(); };
         if old.clauses.is_empty() { return String::new(); }
@@ -748,26 +750,10 @@ pub(crate) mod verified {
         let function = &program.functions[index];
         // Both requires and ensures must imply their own baseline. Never
         // assume requires when comparing ensures, even for the same input.
-        match implication(program, function, &new.clauses, &old.clauses) {
+        match implication(program, function, &new.clauses, &old.clauses, Some(proofs)) {
             Ok(()) => String::new(),
             Err(reason) => reason,
         }
-    }
-    fn implication(program: &ir::Program, function: &ir::Function, premise: &[ir::SpecClause], goal: &[ir::SpecClause])
-        -> Result<(), String> {
-        let reason = match super::implication::prove(program, function, premise, goal) {
-            Ok(true) => return Ok(()),
-            Err(construct) => construct,
-            Ok(false) => {
-                if let Some(witness) = super::counterexample::witness(program, function, premise, goal) {
-                    return Err(witness);
-                }
-                "no single-atom or Boolean implication".to_string()
-            }
-        };
-        let sequent = super::counterexample::sequent(program, function, premise, goal);
-        let digest = sha256::hex_digest(sequent.as_bytes());
-        Err(format!("unproved {reason} sha256={digest} sequent={sequent}"))
     }
     // Compare one defining function while both admitted unit bodies are open.
     // Only linked imports consume these results. Both clause graphs use the
@@ -786,13 +772,13 @@ pub(crate) mod verified {
         let function = &program.functions[prior.function.unwrap()];
         let requires = &after.guard_clauses.get(&pre).unwrap().clauses;
         if !preserved_clauses(requires, &prior.clauses) {
-            implication(program, function, &prior.clauses, requires).map_err(|reason| -> String { format!("changed=requires {reason}") })?;
+            implication(program, function, &prior.clauses, requires, None).map_err(|reason| -> String { format!("changed=requires {reason}") })?;
         }
         let ensures = &after.guard_clauses.get(&post).unwrap().clauses;
         if !preserved_clauses(&function.ensures, ensures) {
             let mut premise = prior.clauses.clone();
             premise.extend_from_slice(ensures);
-            implication(program, function, &premise, &function.ensures).map_err(|reason| -> String { format!("changed=ensures {reason}") })?;
+            implication(program, function, &premise, &function.ensures, None).map_err(|reason| -> String { format!("changed=ensures {reason}") })?;
         }
         Ok(())
     }
@@ -808,7 +794,7 @@ pub(crate) mod verified {
         join(&gained)
     }
     fn refusals(facts: &[Fact], before: &CertificateFacts, after: &CertificateFacts,
-        original: Option<&ir::Program>, refactor: bool, witnesses: &crate::check::refactor_equivalence::Witnesses) -> String {
+        original: Option<&ir::Program>, proofs: &BTreeMap<String, String>, refactor: bool, witnesses: &crate::check::refactor_equivalence::Witnesses) -> String {
         let mut out = String::new();
         for fact in facts {
             let mut reason = String::new();
@@ -816,7 +802,7 @@ pub(crate) mod verified {
                 let gained = gained_effects(fact);
                 if !gained.is_empty() { reason = format!("new reachable host effects={}", semantic::quote(&gained)); }
             } else if fact.kind == "requires" || fact.kind == "ensures" {
-                reason = guard_refusal(fact, before, after, original);
+                reason = guard_refusal(fact, before, after, original, proofs);
             }
             if reason.is_empty() && refactor {
                 let explained = (fact.kind == "instance" && witnesses.functions.contains_key(&fact.identity))
@@ -847,7 +833,7 @@ pub(crate) mod verified {
     }
     pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::CheckedProgram,
         old_units: &BTreeMap<String, crate::check::units::ReviewIdentity>, new_units: &BTreeMap<String, crate::check::units::ReviewIdentity>,
-        policy: bool, refactor: bool, note: bool) -> Result<(Certificate, Option<super::impact::Partition>), String> {
+        policy: bool, refactor: bool, note: bool, proofs: &BTreeMap<String, String>) -> Result<(Certificate, Option<super::impact::Partition>), String> {
         let (old_names, new_names) = super::certificate_names::pair(old.program(), new.program())?;
         let old_ids = old_names.functions;
         let mut new_ids = new_names.functions;
@@ -895,7 +881,7 @@ pub(crate) mod verified {
             }
         }
         let witnesses = crate::check::refactor_equivalence::prove(old, new, &old_ids, &new_ids, &changed);
-        let refused = if policy { refusals(&facts, &before, &after, Some(old.program()), refactor, &witnesses) } else { String::new() };
+        let refused = if policy { refusals(&facts, &before, &after, Some(old.program()), proofs, refactor, &witnesses) } else { String::new() };
         let impact = if note {
             Some(super::impact::partition(old.program(), &old_ids, &old_names.types,
                 new.program(), &new_ids, &new_names.types, &facts))
@@ -910,7 +896,7 @@ pub(crate) mod verified {
     // local type, call and authority facts.
     pub(crate) fn unit_certificate(old: Option<(&ir::Program, &[bool], &[Vec<String>], &super::certificate_names::Names)>,
         new: Option<(&ir::Program, &[bool], &[Vec<String>], &super::certificate_names::Names)>, policy: bool, refactor: bool,
-        upgrades: Option<&mut BTreeMap<String, String>>) -> Result<(Certificate, Vec<String>), String> {
+        upgrades: Option<&mut BTreeMap<String, String>>, proofs: &BTreeMap<String, String>) -> Result<(Certificate, Vec<String>), String> {
         let mut display = BTreeMap::new();
         let mut renamed = Vec::new();
         if let (Some((a, a_local, _, a_names)), Some((b, b_local, _, _))) = (old, new) {
@@ -951,7 +937,7 @@ pub(crate) mod verified {
         // checked roots. Until a unit-specific witness exists, fail closed.
         let witnesses = crate::check::refactor_equivalence::Witnesses { functions: BTreeMap::new(), helpers: BTreeSet::new() };
         let original = match old { Some((program, _, _, _)) => Some(program), None => None };
-        let refused = if policy { refusals(&facts, &before, &after, original, refactor, &witnesses) } else { String::new() };
+        let refused = if policy { refusals(&facts, &before, &after, original, proofs, refactor, &witnesses) } else { String::new() };
         Ok((Certificate { refused, witnesses, facts, parent, candidate, identical: parent - modified - removed,
             modified, added, removed, correspondence: "checked-canonical-instance".to_string(), display, detail: None }, renamed))
     }
@@ -1041,9 +1027,9 @@ pub(crate) fn impact_list(out: &mut String, key: &str, ids: &[String], limit: us
 }
 pub fn certificate(old: &crate::check::CheckedProgram, new: &crate::check::CheckedProgram,
     old_units: &std::collections::BTreeMap<String, crate::check::units::ReviewIdentity>, new_units: &std::collections::BTreeMap<String, crate::check::units::ReviewIdentity>,
-    units_selected: bool, limit: usize, format: &str, policy: bool, refactor: bool) -> Result<(String, String), String> {
+    units_selected: bool, limit: usize, format: &str, policy: bool, refactor: bool, proofs: &std::collections::BTreeMap<String, String>) -> Result<(String, String), String> {
     let note = matches!(format, "note" | "note-json");
-    let (report, impact) = verified::certificate(old, new, old_units, new_units, policy, refactor, note)?;
+    let (report, impact) = verified::certificate(old, new, old_units, new_units, policy, refactor, note, proofs)?;
     let kinds: Vec<String> = vec!["instance".to_string(), "authority".to_string(), "ceiling".to_string(),
         "requires".to_string(), "ensures".to_string(), "signature".to_string(), "unit-interface".to_string(),
         "layout".to_string(), "type-identity".to_string(), "destructor".to_string()];

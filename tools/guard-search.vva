@@ -1,0 +1,236 @@
+// Untrusted producer. Read certificate --policy diagnostics on stdin.
+// Print standalone proofs for the goals we can close. Replay is mandatory.
+use std::collections::BTreeSet;
+
+fn unit(size: usize, at: usize, sign: i128, constant: i128) -> Vec<i128> {
+    let mut row = vec![0i128; size + 1usize];
+    row[at] = sign;
+    row[size] = constant;
+    row
+}
+
+// Column zero through size-1 are coefficients. The last is a constant.
+fn sum(rows: &[Vec<i128>]) -> Option<String> {
+    if rows.len() > 65usize { return None; }
+    let n = rows[0].len() - 1usize;
+    for i in 0usize..rows.len() {
+        // Row zero here is a dummy, never cited in the proof.
+        for j in i..rows.len() {
+            for k in j.max(1usize)..rows.len() {
+                if rows[i][n] + rows[j][n] + rows[k][n] >= 0i128 { continue; }
+                let mut zero = true;
+                for p in 0usize..n {
+                    if rows[i][p] + rows[j][p] + rows[k][p] != 0i128 { zero = false; break; }
+                }
+                if !zero { continue; }
+                let mut terms = String::new();
+                let mut count = 0usize;
+                for r in [i, j, k] {
+                    if r > 0usize {
+                        terms.push_str(&format!(" {} 1", r - 1usize));
+                        count += 1usize;
+                    }
+                }
+                return Some(format!("sum {count}{terms}"));
+            }
+        }
+    }
+    None
+}
+
+#[derive(Clone)]
+enum Step {
+    Visit(usize, usize, bool),
+    Both(usize, usize, bool, usize, bool),
+    Fact(Vec<i128>),
+}
+
+struct Choice { clause: usize, node: usize, left: Step, right: Step }
+
+#[derive(Clone)]
+struct Branch {
+    rows: Vec<Vec<i128>>,
+    seen: BTreeSet<(usize, usize, bool)>,
+    flags: Vec<bool>,
+}
+
+fn leaf(row: &mut Vec<i128>, term: &str, sign: i128) -> Option<()> {
+    let size = row.len() - 1usize;
+    if term.starts_with("result") {
+        row[size - 1usize] += sign;
+    } else {
+        let (kind, value) = term.split_once(':')?;
+        if kind.starts_with("param") {
+            let slot = value.parse::<usize>().ok()?;
+            if slot >= size - 1usize { return None; }
+            row[slot] += sign;
+        } else if kind == "int" {
+            row[size] += sign * (value.parse::<i64>().ok()? as i128);
+        } else if kind == "usize" {
+            row[size] += sign * (value.parse::<u64>().ok()? as i128);
+        } else { return None; }
+    }
+    Some(())
+}
+
+fn side(row: &mut Vec<i128>, nodes: &[String], at: usize, sign: i128) -> Option<()> {
+    let token = nodes.get(at)?.as_str();
+    if token.starts_with("binary:+:") || token.starts_with("binary:-:") {
+        let (a, b) = token[9usize..].split_once(':')?;
+        leaf(row, nodes.get(a.parse::<usize>().ok()?)?, sign)?;
+        leaf(row, nodes.get(b.parse::<usize>().ok()?)?, if token.starts_with("binary:+") { sign } else { -sign })
+    } else { leaf(row, token, sign) }
+}
+
+fn boolean(branch: &Branch, token: &str) -> Option<bool> {
+    if token == "result" { return branch.flags.last().copied(); }
+    if let Some(index) = token.strip_prefix("param:") {
+        return branch.flags.get(index.parse::<usize>().ok()?).copied();
+    }
+    Some(token.starts_with("bool:") || token.starts_with("not:") ||
+        (token.starts_with("binary:") && !token.starts_with("binary:+:") && !token.starts_with("binary:-:")))
+}
+
+// Expand the forced facts first. A split appends its consequences after
+// all roots, including the negated goal. Each child inherits the same rows.
+fn expand(graphs: &[Vec<String>], branch: &mut Branch, choices: &mut Vec<Choice>, start: Step) -> Option<()> {
+    let n = branch.rows[0].len() - 1usize;
+    let mut stack = vec![start];
+    while let Some(step) = stack.pop() {
+        if branch.rows.len() > 65usize { return None; }
+        let (clause, node, yes) = match step {
+            Step::Both(c, x, a, y, b) => {
+                stack.push(Step::Visit(c, y, b));
+                stack.push(Step::Visit(c, x, a));
+                continue;
+            }
+            Step::Fact(row) => { branch.rows.push(row); continue; }
+            Step::Visit(c, i, y) => (c, i, y),
+        };
+        if !branch.seen.insert((clause, node, yes)) { continue; }
+        let nodes = &graphs[clause];
+        let token = nodes.get(node)?.as_str();
+        if let Some(arg) = token.strip_prefix("not:") {
+            stack.push(Step::Visit(clause, arg.parse::<usize>().ok()?, !yes));
+        } else if let Some(args) = token.strip_prefix("binary:") {
+            let (op, indices) = args.split_once(':')?;
+            let (a, b) = indices.split_once(':')?;
+            let x = a.parse::<usize>().ok()?;
+            let y = b.parse::<usize>().ok()?;
+            if op == "&&" || op == "||" {
+                let left = Step::Visit(clause, x, yes);
+                let right = Step::Visit(clause, y, yes);
+                if (op == "&&") == yes { stack.push(right); stack.push(left); }
+                else { choices.push(Choice { clause, node, left, right }); }
+            } else if boolean(branch, nodes.get(x)?)? {
+                let same = (op == "==") == yes;
+                choices.push(Choice { clause, node, left: Step::Both(clause, x, true, y, same),
+                    right: Step::Both(clause, x, false, y, !same) });
+            } else {
+                let mut less = vec![0i128; n + 1usize];
+                side(&mut less, nodes, x, -1i128)?;
+                side(&mut less, nodes, y, 1i128)?;
+                let mut more = less.clone();
+                for i in 0usize..=n { more[i] = -more[i]; }
+                let strict = matches!(op, "<" | ">" | "!=") == yes;
+                if strict { less[n] -= 1i128; more[n] -= 1i128; }
+                if op == "==" || op == "!=" {
+                    if strict { choices.push(Choice { clause, node, left: Step::Fact(less), right: Step::Fact(more) }); }
+                    else { branch.rows.push(less); branch.rows.push(more); }
+                } else if (op == "<" || op == "<=") == yes { branch.rows.push(less); }
+                else { branch.rows.push(more); }
+            }
+        } else {
+            let mut row = vec![0i128; n + 1usize];
+            if token.starts_with("bool:") {
+                if (token == "bool:true") != yes { row[n] = -1i128; }
+            } else {
+                leaf(&mut row, token, if yes { 1i128 } else { -1i128 })?;
+                if yes { row[n] = -1i128; }
+            }
+            branch.rows.push(row);
+        }
+    }
+    Some(())
+}
+
+fn child(graphs: &[Vec<String>], parent: &Branch, step: Step) -> Option<String> {
+    let mut branch = parent.clone();
+    let mut ignored = Vec::new();
+    expand(graphs, &mut branch, &mut ignored, step)?;
+    sum(&branch.rows)
+}
+
+fn search(slots: &[String], graphs: &[Vec<String>]) -> Option<String> {
+    let n = slots.len();
+    if n == 0usize || n > 32usize || graphs.is_empty() { return None; }
+    let mut branch = Branch { rows: vec![vec![0i128; n + 1usize]], seen: BTreeSet::new(), flags: Vec::new() };
+    for (i, kind) in slots.iter().enumerate() {
+        branch.flags.push(kind == "bool");
+        let (low, high) = match kind.as_str() {
+            "i64" => (i64::MIN as i128, i64::MAX as i128),
+            "bool" => (0i128, 1i128),
+            _ => (0i128, u64::MAX as i128),
+        };
+        branch.rows.push(unit(n, i, 1i128, -low));
+        branch.rows.push(unit(n, i, -1i128, high));
+    }
+    let mut choices = Vec::new();
+    for (c, nodes) in graphs.iter().enumerate() {
+        if nodes.is_empty() { return None; }
+        expand(graphs, &mut branch, &mut choices, Step::Visit(c, nodes.len() - 1usize, c + 1usize < graphs.len()))?;
+    }
+    if let Some(tree) = sum(&branch.rows) { return Some(tree); }
+    for choice in choices {
+        if let Some(a) = child(graphs, &branch, choice.left) {
+            if let Some(b) = child(graphs, &branch, choice.right) {
+                return Some(format!("split {} {} {a} {b}", choice.clause, choice.node));
+            }
+        }
+    }
+    None
+}
+
+fn words(text: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    for word in text.split_whitespace() { result.push(word.to_string()); }
+    result
+}
+
+fn demand(line: &str, emitted: &mut BTreeSet<String>, output: &mut String) -> Option<()> {
+    let (_, rest) = line.split_once(" proofs=")?;
+    let (keys, detail) = rest.split_once(" sha256=")?;
+    let (_, text) = detail.split_once(" sequent=valvalia-sequent 1 params ")?;
+    let (signature, body) = text.split_once(" premise")?;
+    let mut slots = Vec::new();
+    for tag in signature.split_whitespace() { if tag != "result" { slots.push(tag.to_string()); } }
+    let (premise, goals) = body.split_once(" goal")?;
+    let mut graphs = Vec::new();
+    for clause in premise.split(" [ ") {
+        if !clause.is_empty() { graphs.push(words(clause.strip_suffix(" ]")?)); }
+    }
+    let mut digests = keys.split(',');
+    for clause in goals.split(" [ ") {
+        if clause.is_empty() { continue; }
+        let key = digests.next()?.to_string();
+        if emitted.contains(&key) { continue; }
+        graphs.push(words(clause.strip_suffix(" ]")?));
+        if let Some(tree) = search(&slots, &graphs) {
+            output.push_str(&format!("valvalia-proof 1\n{key}\n{tree}\n"));
+            emitted.insert(key);
+        }
+        graphs.pop();
+    }
+    Some(())
+}
+
+fn main(mut world: World) {
+    let mut input = world.stdin();
+    let text = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    let mut emitted = BTreeSet::new();
+    let mut output = String::new();
+    for line in text.lines() {
+        if line.starts_with("E_CERTIFICATE_POLICY ") { let _ = demand(line, &mut emitted, &mut output); }
+    }
+    world.stdout().write(output.as_bytes());
+}

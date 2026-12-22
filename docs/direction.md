@@ -8,9 +8,9 @@ whether to change representation.
 
 ## Semantic boundary
 
-Keep [implication certificates](proof.md) separate from execution and policy.
-The checker selects admitted clauses. An independent kernel checks supplied
-refutations without searching for proofs.
+Guard policy selects admitted graphs for [implication certificates](proof.md).
+An independent kernel checks supplied refutations. Keep proof search outside
+the kernel and guard preservation separate from caller compatibility.
 
 Checked valvalia IR defines program identity and is the single trust boundary.
 Keep elaboration untrusted and the checker independent. The interpreter shares

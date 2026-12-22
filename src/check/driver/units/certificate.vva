@@ -182,7 +182,7 @@ fn check_upgrades(report: &mut Report, prior: &BTreeMap<String, Target>, current
 fn open(store: &mut store::Store, claim: &review::Claim) -> Result<review::Body, String> {
     review::Body::open(store, claim).ok_or_else(|| problem("authenticated unit body receipt unavailable; retry with adequate store space"))
 }
-fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: bool, refactor: bool, note: bool, check_imports: bool) -> Result<Report, String> {
+fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: bool, refactor: bool, note: bool, check_imports: bool, proofs: &BTreeMap<String, String>) -> Result<Report, String> {
     let mut names = BTreeSet::new();
     for (name, _) in &old.bodies { names.insert(name.clone()); }
     for (name, _) in &new.bodies { names.insert(name.clone()); }
@@ -239,7 +239,7 @@ fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: b
             let (pair, renamed) = verified::unit_certificate(
                 a.as_ref().map(|body| (&body.program, body.local.as_slice(), body.operations.as_slice(), &body.origins)),
                 b.as_ref().map(|body| (&body.program, body.local.as_slice(), body.operations.as_slice(), &body.origins)),
-                policy, refactor, if check_imports { Some(&mut rejected) } else { None })?;
+                policy, refactor, if check_imports { Some(&mut rejected) } else { None }, proofs)?;
             for (id, reason) in rejected { failures.insert(format!("{name}::{id}"), reason); }
             if note || check_imports {
                 // Follow exactly the ordinal correspondence used for facts.
@@ -428,7 +428,7 @@ fn render(report: &Report, old: &Selection, new: &Selection, limit: usize, forma
 }
 
 pub(crate) fn run(world: &mut World, before: &Options, after: &Options, stats: &mut Stats,
-    limit: usize, format: &str, policy: bool, refactor: bool, check_imports: bool) -> Result<u8, String> {
+    limit: usize, format: &str, policy: bool, refactor: bool, check_imports: bool, proofs: &BTreeMap<String, String>) -> Result<u8, String> {
     let mut before = before.clone(); before.command = "check-units".to_string();
     let mut after = after.clone(); after.command = "check-units".to_string();
     let mut memo = Memo::new(world, &before);
@@ -437,7 +437,7 @@ pub(crate) fn run(world: &mut World, before: &Options, after: &Options, stats: &
     drop(memo);
     let mut memo = Memo::new(world, &after);
     let new = select(world, &after, stats, &mut memo)?;
-    let report = compare(memo.store.as_mut().unwrap(), &old, &new, policy, refactor, matches!(format, "note" | "note-json"), check_imports)?;
+    let report = compare(memo.store.as_mut().unwrap(), &old, &new, policy, refactor, matches!(format, "note" | "note-json"), check_imports, proofs)?;
     memo.store.as_mut().unwrap().finish();
     world.stdout().write(render(&report, &old, &new, limit, format).as_bytes());
     if !report.refused.is_empty() { return Err(report.refused); }
