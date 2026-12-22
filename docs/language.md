@@ -2179,8 +2179,9 @@ preserve order. String accepts `char`. [BTreeSet and HashSet](../tests/conforman
 discard duplicates. `BTreeSet::from_iter` also infers the set element type
 from its input. HashMap accepts key-value pairs and keeps the last value
 for a repeated key. Each destination implements `FromIterator<Item>` for
-the item it accepts. The
-iterator itself only needs `Iterator`. The free function `std::iter::collect`
+the item it accepts. A [custom destination](../tests/conformance/trait_resolution/collect_borrowed.vva)
+can consume borrowed items without storing them. The iterator itself only
+needs `Iterator`. The free function `std::iter::collect`
 returns a Vec.
 
 Range values call ordinary source constructors in std::range, with each written endpoint evaluated once. Range, RangeFrom and RangeInclusive implement source Iterator/IntoIterator for all twelve integer types; advancing uses the selected scalar arithmetic policy, and an inclusive maximum is returned once before exhaustion without incrementing past it. Range indexing keeps its existing borrowed-view rules, and directly bounded numeric for ranges keep their endpoint semantics. [Consumer cases](../tests/reference/iterator_consumers.vva).

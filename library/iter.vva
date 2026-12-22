@@ -260,7 +260,6 @@ impl<I: Iterator> IntoIterator for Chain<I> {
 
 pub trait IteratorExt<I: Iterator> {
     fn count(self) -> usize;
-    fn collect<B: FromIterator<I::Item>>(self) -> B;
     fn enumerate(self) -> Enumerate<I>;
     fn take(self, remaining: usize) -> Take<I>;
     fn skip(self, remaining: usize) -> Skip<I>;
@@ -289,9 +288,6 @@ pub trait IteratorExt<I: Iterator> {
 impl<I: Iterator> IteratorExt<I> for I {
     fn count(self) -> usize {
         count(self)
-    }
-    fn collect<B: FromIterator<I::Item>>(self) -> B {
-        <B as FromIterator<I::Item>>::from_iter(Items(self))
     }
     fn enumerate(self) -> Enumerate<I> {
         enumerate(self)
@@ -902,10 +898,14 @@ pub trait Product<A = Self> {
 // Element is the iterator's associated type. Naming it explicitly keeps
 // borrowed items generic while dispatching on the requested result type.
 pub trait IteratorAggregate<Element, I: Iterator<Item = Element>> {
+    fn collect<B: FromIterator<Element>>(self) -> B;
     fn sum<S: Sum<Element>>(self) -> S;
     fn product<P: Product<Element>>(self) -> P;
 }
 impl<Element, I: Iterator<Item = Element>> IteratorAggregate<Element, I> for I {
+    fn collect<B: FromIterator<Element>>(self) -> B {
+        <B as FromIterator<Element>>::from_iter(Items(self))
+    }
     fn sum<S: Sum<Element>>(self) -> S {
         <S as Sum<Element>>::sum(self)
     }
