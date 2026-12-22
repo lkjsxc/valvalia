@@ -451,6 +451,8 @@ impl Relocation {
             self.params(&mut f.params)?;
             self.ty(&mut f.result)?;
             self.blocks.optional(&mut f.body)?;
+            self.blocks.optional(&mut f.template)?;
+            self.type_list(&mut f.type_results)?;
             self.attrs(&mut f.attrs)?;
             self.visibility(&mut f.public)?;
             self.span(&mut f.span)?;

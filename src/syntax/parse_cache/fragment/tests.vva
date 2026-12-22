@@ -16,6 +16,12 @@ fn consume(v: impl Get, values: [usize; 2]) -> usize {
     for n in values { sum += n; }
     x + sum
 }
+const fn pick(wide: bool) -> type { if wide { u16 } else { u8 } }
+const fn width(comptime T: type) -> usize {
+    let mut bytes = 0usize;
+    comptime for field in T.fields() { bytes += field.width; }
+    bytes
+}
 "#;
 
 fn mounted(root: &str, extra: bool, text: &str) -> Program {
@@ -56,6 +62,8 @@ pub(crate) fn run() {
     assert!(!old.array_length_spans.is_empty() && !old.function_patterns.is_empty());
     assert!(old.patterns.iter().any(|p| matches!(&p.kind, Pattern::Bind { name, .. }
         if name.starts_with("$let_else"))));
+    assert!(old.functions.iter().any(|f| f.template.is_some()));
+    assert!(old.functions.iter().any(|f| !f.type_results.is_empty()));
     let data = capture(&old, &first, &report).unwrap();
     let mut current = mounted("mod a; fn main() { let pair = (1usize, 2usize); }", true, FIXTURE);
     let second = site(&current, FIXTURE, 2usize, 1usize).unwrap();
