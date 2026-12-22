@@ -1047,6 +1047,25 @@ pub fn same_spec_clauses(left: &[SpecClause], right: &[SpecClause]) -> bool {
     }
     true
 }
+impl Op {
+    /// The local that this instruction defines as a whole.
+    pub fn destination(&self) -> Option<usize> {
+        match self {
+            Op::Bind { dst, .. } | Op::Invoke { dst, .. } | Op::DynBind { dst, .. } | Op::DynCall { dst, .. } => Some(*dst),
+            Op::Text { dst, .. } | Op::ImageRef { dst, .. } | Op::Int { dst, .. } | Op::Float { dst, .. }
+                | Op::Unit { dst } | Op::Read { dst, .. } | Op::Borrow { dst, .. }
+                | Op::SliceBorrow { dst, .. } | Op::ViewRange { dst, .. }
+                | Op::Array { dst, .. } | Op::Unary { dst, .. } | Op::Binary { dst, .. }
+                | Op::Call { dst, .. } | Op::Struct { dst, .. } | Op::Variant { dst, .. }
+                | Op::Discriminant { dst, .. } | Op::TagTest { dst, .. }
+                | Op::Intrinsic { dst, .. } => Some(*dst),
+            Op::Assign { .. } | Op::Drop { .. } | Op::DropIf { .. } | Op::If { .. }
+                | Op::Par | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
+                | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. }
+                | Op::Trap { .. } => None,
+        }
+    }
+}
 #[derive(Clone, PartialEq)]
 pub struct Function {
     pub requires: Vec<SpecClause>,

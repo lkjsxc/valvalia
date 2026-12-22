@@ -144,7 +144,7 @@ impl Builder<'_, '_> {
                 continue;
             }
             if let Some(hint) = self.hint(*expression) {
-                self.infer_constructor_hint(variant.fields[*field].ty, hint, &mut target.substitutions)?;
+                self.infer_constructor_hint(*expression, variant.fields[*field].ty, hint, &mut target.substitutions)?;
             }
         }
         let mut ordered = vec![None; variant.fields.len()];
@@ -156,7 +156,7 @@ impl Builder<'_, '_> {
                 &target.substitutions,
                 &mut coercion_substitutions,
             )?;
-            self.infer_type(declared, value.1, &mut target.substitutions)?;
+            self.infer_argument(*expression, declared, value.1, &mut target.substitutions)?;
             ordered[field] = Some(value);
         }
         let ty = self.finish_constructor(target, span)?;

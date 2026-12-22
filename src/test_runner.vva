@@ -250,20 +250,20 @@ fn case(path: &str, source: &str) -> Result<Option<Case>, String> {
             let space = expectation.find(' ').unwrap_or(expectation.len());
             out.kind = expectation[..space].to_string();
             let rest = if space == expectation.len() { "" } else { &expectation[space + 1..] };
-            if out.kind == "value" || out.kind == "reject" {
+            if out.kind == "value" {
                 out.value = rest.to_string();
             } else if out.kind == "output" {
                 out.stdout = unhex(rest)?;
-            } else if out.kind == "trap" {
+            } else if out.kind == "trap" || out.kind == "reject" {
                 let fields = pieces(rest, b' ');
                 if fields.is_empty() || fields.len() > 2 {
-                    return Err(format!("E_TEST invalid trap expectation in {path}"));
+                    return Err(format!("E_TEST invalid {} expectation in {path}", out.kind));
                 }
                 out.value = fields[0].clone();
                 if fields.len() == 2 {
                     out.line = number(&fields[1])?;
                 }
-                out.status = 1;
+                if out.kind == "trap" { out.status = 1; }
             } else if out.kind != "check" && out.kind != "compare" {
                 return Err(format!("E_TEST unknown expectation {} in {path}", out.kind));
             }
@@ -535,6 +535,10 @@ fn verify(case: &Case, actual: &Record) -> Result<bool, String> {
             return Ok(true);
         }
         if case.kind == "reject" && code == case.value {
+            let start = case.path.rfind('/').map_or(0usize, |slash| slash + 1usize);
+            if case.line != 0 && !actual.diagnostic.contains(&format!("{}:{}:", &case.path[start..], case.line)) {
+                return Err(format!("expected line {}, got {}", case.line, actual.diagnostic));
+            }
             return Ok(false);
         }
         return Err(format!("expected {}, got {}", case.kind, actual.diagnostic));
@@ -879,6 +883,12 @@ fn expectations_detect_outputs_rejections_and_trap_locations() {
     actual.checked = false;
     actual.diagnostic = "case.vva:3:1: E_BORROW cannot move".to_string();
     assert_eq!(verify(&rejection, &actual).unwrap(), false);
+    let placed = case("tests/case.vva", "// expect: reject E_BORROW 3\n").unwrap().unwrap();
+    assert_eq!(verify(&placed, &actual).unwrap(), false);
+    actual.diagnostic = "library/iter.vva:3:1: E_BORROW cannot move".to_string();
+    assert!(verify(&placed, &actual).is_err());
+    actual.diagnostic = "case.vva:1:1: E_BORROW cannot move".to_string();
+    assert!(verify(&placed, &actual).is_err());
     let trap = case("case.vva", "// expect: trap R0003 12\n").unwrap().unwrap();
     actual.checked = true;
     actual.status = 1;

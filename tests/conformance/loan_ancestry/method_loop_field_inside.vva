@@ -1,4 +1,4 @@
-// expect: reject E_BORROW
+// expect: reject E_BORROW 7
 struct Word { text: String }
 struct Doc { words: Vec<Word> }
 impl Doc {

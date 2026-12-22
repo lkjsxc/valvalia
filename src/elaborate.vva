@@ -5753,6 +5753,7 @@ impl Builder<'_, '_> {
             }
             if let Some(hint) = self.hint(*expression) {
                 self.infer_constructor_hint(
+                    *expression,
                     definition.fields[*field].ty,
                     hint,
                     &mut target.substitutions,
@@ -5768,7 +5769,7 @@ impl Builder<'_, '_> {
                 &target.substitutions,
                 &mut coercion_substitutions,
             )?;
-            self.infer_type(pattern, value.1, &mut target.substitutions)?;
+            self.infer_argument(*expression, pattern, value.1, &mut target.substitutions)?;
             ordered[field] = Some(value);
         }
         let base_place = if let Some(base) = base {

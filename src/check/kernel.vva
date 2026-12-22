@@ -5465,7 +5465,42 @@ pub(crate) fn invalid_obligation_payload(types: &[Type]) -> Option<(usize, &'sta
     None
 }
 
-fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
+// The type table has no positions. Report a type that breaks a rule where the
+// program first makes a value of it, in its own source if possible.
+fn check_types(program: &Program) -> Result<(), Diagnostic> {
+    let mut at = None;
+    type_rules(&program.types, &mut at).map_err(|problem| match at {
+        Some(ty) => locate_type(program, ty, problem),
+        None => problem,
+    })
+}
+fn locate_type(program: &Program, ty: usize, mut problem: Diagnostic) -> Diagnostic {
+    let mut best = 4usize;
+    for function in &program.functions {
+        let signature = function.result == ty
+            || function.locals.iter().take(function.params).any(|local| local.ty == ty);
+        for (index, instruction) in function.body.iter().enumerate() {
+            let made = instruction.op.destination()
+                .is_some_and(|local| function.locals.get(local).is_some_and(|local| local.ty == ty));
+            if !made && !(signature && index == 0) { continue; }
+            let file = instruction.file.unwrap_or(function.file);
+            let library = program.sources.get(file).is_some_and(|path| path.starts_with("library/"));
+            let rank = if library { 2usize } else { 0usize } + if made { 0usize } else { 1usize };
+            if rank < best {
+                best = rank;
+                place_at(&mut problem, instruction, file);
+            }
+        }
+    }
+    problem
+}
+fn place_at(problem: &mut Diagnostic, instruction: &Instruction, file: usize) {
+    problem.line = instruction.line;
+    problem.column = instruction.column;
+    problem.file = file;
+}
+
+fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> {
     let expected = primitives();
     if types.len() < expected.len() {
         return Err(error(1, "E_IR", "primitive types are missing"));
@@ -5488,12 +5523,14 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
         }
     }
     let linear = obligation_containment(types, false, false);
-    if let Some((_, reason)) = invalid_obligation_payload(types) {
+    if let Some((owner, reason)) = invalid_obligation_payload(types) {
+        *at = Some(owner);
         return Err(error(1, "E_OBLIGATION", reason));
     }
     let has_obligations = linear.any();
     let linear_access = obligation_containment(types, false, true);
     for (index, ty) in types.iter().enumerate() {
+        *at = Some(index);
         if has_obligations && matches!(ty.kind, TypeKind::Function { .. } | TypeKind::Dyn { .. })
             && declared_children(&ty.kind).iter().any(|child| linear_access.at(*child)) {
             return Err(error(1, "E_OBLIGATION", "an indirect call cannot transfer or access a must-consume owner"));
@@ -5563,6 +5600,7 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
         }
     }
     for index in 0..types.len() {
+        *at = Some(index);
         if matches!(types[index].kind, TypeKind::Guard { .. }) && guard_target(types, index).is_none() {
             return Err(error(
                 1,
@@ -5586,6 +5624,7 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
                 continue;
             }
             if colors[ty] == 1 {
+                *at = Some(ty);
                 return Err(error(
                     1,
                     "E_TYPE",
@@ -5601,6 +5640,7 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
     }
     let contains_reference = reference_containment(types);
     for i in 0..types.len() {
+        *at = Some(i);
         if let TypeKind::Function { params, result, .. } = &types[i].kind {
             if contains_reference.at(*result) || matches!(types[*result].kind, TypeKind::Function { .. } | TypeKind::Dyn { .. } | TypeKind::Str | TypeKind::Slice { .. })
                 || params.iter().any(|ty| matches!(types[*ty].kind, TypeKind::Function { .. } | TypeKind::Dyn { .. } | TypeKind::Str | TypeKind::Slice { .. })) {
@@ -5639,7 +5679,7 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
     for path in &program.sources {
         if path.is_empty() { return Err(error(1, "E_IR", "source path is empty")); }
     }
-    check_types(&program.types)?;
+    check_types(program)?;
     for ty in &program.types {
         let Some(members) = &ty.seal_members else { continue; };
         let mut previous: Option<usize> = None;
@@ -5666,6 +5706,12 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
         if owner_loan(&program.types, function.result) {
             let mut problem = error(1, "E_OBLIGATION", "a linear owner loan cannot be returned");
             problem.file = function.file;
+            for instruction in &function.body {
+                if matches!(instruction.op, Op::Return { .. }) {
+                    place_at(&mut problem, instruction, instruction.file.unwrap_or(function.file));
+                    break;
+                }
+            }
             return Err(problem);
         }
         for local in &function.locals {

@@ -2155,7 +2155,7 @@ impl super::Builder<'_, '_> {
             let ty = definition.params[index + 1].ty;
             let expected = self.compiler.resolve(ty, &substitutions).ok();
             let value = self.expr(args[index], expected)?;
-            self.infer_type(ty, value.1, &mut substitutions)?;
+            self.infer_argument(args[index], ty, value.1, &mut substitutions)?;
             values.push(value.0);
         }
         // The solved application proves candidate eligibility, but does not
@@ -2303,7 +2303,7 @@ impl super::Builder<'_, '_> {
             let ty = function.params[index + 1].ty;
             let expected = self.compiler.resolve(ty, &substitutions).ok();
             let value = self.expr(args[index], expected)?;
-            self.infer_type(ty, value.1, &mut substitutions)?;
+            self.infer_argument(args[index], ty, value.1, &mut substitutions)?;
             values.push(value.0);
         }
         let called = self.compiler.instantiate(index, substitutions.clone())?;

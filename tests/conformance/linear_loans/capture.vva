@@ -1,4 +1,4 @@
-// expect: reject E_OBLIGATION
+// expect: reject E_OBLIGATION 10
 linear struct Token { count: Box<i64> }
 impl Token {
     fn new() -> Token { Token { count: Box::new(20i64) } }

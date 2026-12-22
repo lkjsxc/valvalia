@@ -100,6 +100,24 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// As `infer_type`, for the value of an expression. The declared type may
+    /// belong to a library, so report the expression.
+    pub(super) fn infer_argument(
+        &mut self,
+        expression: a::ExprId,
+        pattern: a::TypeId,
+        actual: usize,
+        substitutions: &mut BTreeMap<String, usize>,
+    ) -> Result<()> {
+        if self.infer_type_matches(pattern, actual, substitutions)? { return Ok(()); }
+        let found = self.compiler.display_type(actual);
+        Err(err(
+            self.compiler.source.exprs[expression].span,
+            "E_TYPE",
+            &format!("generic arguments disagree: this argument has type {found}"),
+        ))
+    }
+
     pub(super) fn infer_type_matches(
         &mut self,
         pattern: a::TypeId,

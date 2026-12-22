@@ -1,4 +1,4 @@
-// expect: reject E_BORROW
+// expect: reject E_BORROW 14
 struct Bag<T> { items: Vec<T> }
 impl<T: PartialOrd> Bag<T> {
     fn top(&self) -> &T {
