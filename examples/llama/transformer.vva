@@ -9,6 +9,7 @@
 //! norm (dim); two legacy RoPE tables (seq_len * head_size / 2 each); and, when
 //! unshared, the classifier (vocab, dim).
 
+use crate::cursor::Cursor;
 use crate::math;
 
 pub struct Config {
@@ -62,11 +63,17 @@ pub struct Model {
     pub state: State,
 }
 
+// Reserve disjoint ranges before allocating anything. The two factors of
+// rows are positive i32 dimensions, so their product fits a 64-bit usize.
 #[authority()]
-fn header_field(bytes: &[u8], index: usize) -> i32 {
-    let at = index * 4;
-    let word = (bytes[at] as u32) | ((bytes[at + 1] as u32) << 8) | ((bytes[at + 2] as u32) << 16) | ((bytes[at + 3] as u32) << 24);
-    word as i32
+#[requires(rows > 0usize)]
+fn tensor(input: &mut Cursor, rows: usize, width: usize) -> Result<usize, String> {
+    let offset = input.position() / 4;
+    if width > input.remaining() / 4 / rows {
+        return Err(format!("checkpoint: tensor at float {} needs {} rows of {} floats, only {} bytes left", offset, rows, width, input.remaining()));
+    }
+    input.take(rows * width * 4)?;
+    Ok(offset)
 }
 
 #[authority()]
@@ -85,18 +92,19 @@ fn zeros(count: usize) -> Vec<f32> {
 /// Parses the header and copies the tensors out of the checkpoint bytes.
 #[authority()]
 pub fn load(bytes: &[u8]) -> Result<Model, String> {
-    if bytes.len() < 28 {
-        return Err("checkpoint: shorter than its 28-byte header".to_string());
+    let mut header = Cursor::new(bytes);
+    let dim = positive(header.i32_le()?, "dim")?;
+    let hidden_dim = positive(header.i32_le()?, "hidden_dim")?;
+    let n_layers = positive(header.i32_le()?, "n_layers")?;
+    let n_heads = positive(header.i32_le()?, "n_heads")?;
+    let n_kv_heads = positive(header.i32_le()?, "n_kv_heads")?;
+    let signed_vocab = header.i32_le()?;
+    if signed_vocab == i32::MIN {
+        return Err("checkpoint: vocab_size exceeds i32::MAX".to_string());
     }
-    let dim = positive(header_field(bytes, 0), "dim")?;
-    let hidden_dim = positive(header_field(bytes, 1), "hidden_dim")?;
-    let n_layers = positive(header_field(bytes, 2), "n_layers")?;
-    let n_heads = positive(header_field(bytes, 3), "n_heads")?;
-    let n_kv_heads = positive(header_field(bytes, 4), "n_kv_heads")?;
-    let signed_vocab = header_field(bytes, 5);
     let shared = signed_vocab > 0;
     let vocab_size = positive(if shared { signed_vocab } else { 0 - signed_vocab }, "vocab_size")?;
-    let seq_len = positive(header_field(bytes, 6), "seq_len")?;
+    let seq_len = positive(header.i32_le()?, "seq_len")?;
     if dim % n_heads != 0 || n_heads % n_kv_heads != 0 {
         return Err("checkpoint: heads do not divide the model dimension".to_string());
     }
@@ -107,33 +115,32 @@ pub fn load(bytes: &[u8]) -> Result<Model, String> {
     let kv_dim = dim * n_kv_heads / n_heads;
     let config = Config { dim, hidden_dim, n_layers, n_heads, n_kv_heads, vocab_size, seq_len, head_size, kv_dim };
 
-    let embedding = 0usize;
-    let attention_norm = embedding + vocab_size * dim;
-    let wq = attention_norm + n_layers * dim;
-    let wk = wq + n_layers * dim * dim;
-    let wv = wk + n_layers * kv_dim * dim;
-    let wo = wv + n_layers * kv_dim * dim;
-    let ffn_norm = wo + n_layers * dim * dim;
-    let w1 = ffn_norm + n_layers * dim;
-    let w2 = w1 + n_layers * hidden_dim * dim;
-    let w3 = w2 + n_layers * dim * hidden_dim;
-    let final_norm = w3 + n_layers * hidden_dim * dim;
-    let legacy_rope = final_norm + dim;
-    let unshared_classifier = legacy_rope + seq_len * head_size;
-    let classifier = if shared { embedding } else { unshared_classifier };
-    let count = if shared { unshared_classifier } else { unshared_classifier + vocab_size * dim };
-    let available = (bytes.len() - 28) / 4;
-    if available < count {
-        return Err(format!("checkpoint: needs {} floats after the header, found {}", count, available));
-    }
+    let size = header.remaining();
+    let payload = header.take(size)?;
+    let mut layout = Cursor::new(payload);
+    let rows = n_layers * dim;
+    let embedding = tensor(&mut layout, vocab_size, dim)?;
+    let attention_norm = tensor(&mut layout, n_layers, dim)?;
+    let wq = tensor(&mut layout, rows, dim)?;
+    let wk = tensor(&mut layout, rows, kv_dim)?;
+    let wv = tensor(&mut layout, rows, kv_dim)?;
+    let wo = tensor(&mut layout, rows, dim)?;
+    let ffn_norm = tensor(&mut layout, n_layers, dim)?;
+    let w1 = tensor(&mut layout, rows, hidden_dim)?;
+    let w2 = tensor(&mut layout, rows, hidden_dim)?;
+    let w3 = tensor(&mut layout, rows, hidden_dim)?;
+    let final_norm = tensor(&mut layout, 1, dim)?;
+    tensor(&mut layout, seq_len, head_size)?; // legacy RoPE tables
+    let classifier = if shared { embedding } else { tensor(&mut layout, vocab_size, dim)? };
+    layout.finish()?;
 
-    let mut data: Vec<f32> = Vec::new();
-    let mut at = 28usize;
-    let mut index = 0usize;
-    while index < count {
-        data.push(f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]));
-        at += 4;
-        index += 1;
+    // Unlike weight extents the KV cache is not present in the file.
+    if kv_dim > usize::MAX / 4 / n_layers / seq_len {
+        return Err("checkpoint: KV cache byte count overflows usize".to_string());
+    }
+    let mut data: Vec<f32> = Vec::with_capacity(payload.len() / 4);
+    for b in payload.chunks_exact(4) {
+        data.push(f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     }
     let weights = Weights { data, embedding, attention_norm, wq, wk, wv, wo, ffn_norm, w1, w2, w3, final_norm, classifier };
 

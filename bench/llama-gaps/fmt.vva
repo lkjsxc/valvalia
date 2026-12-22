@@ -1,0 +1,9 @@
+struct Reader { at: usize }
+impl Reader {
+    #[authority()]
+    fn message(&self) -> String { format!("byte {}", self.at) }
+}
+fn main() {
+    let r = Reader { at: 0 };
+    assert!(r.message() == "byte 0");
+}

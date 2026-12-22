@@ -1,0 +1,101 @@
+//! Staged beside the production modules by tools/llama-test.sh.
+mod cursor;
+mod math;
+mod tokenizer;
+mod transformer;
+
+use cursor::Cursor;
+
+// v0 has neither magic nor offsets. Exercise indexed reads using a test-only
+// pair of (absolute offset, size) entries followed by the two real files.
+fn pair(bytes: &[u8]) -> Result<usize, String> {
+    let mut input = Cursor::new(bytes);
+    if input.take(4)? != b"PAIR" {
+        return Err("wrong PAIR magic at byte 0".to_string());
+    }
+    let start = input.u32_le()? as usize;
+    let size = input.u32_le()? as usize;
+    let next = input.u32_le()? as usize;
+    let length = input.u32_le()? as usize;
+    let checkpoint = input.take_at(start, size)?;
+    let vocabulary = input.take_at(next, length)?;
+    input.finish()?;
+    let model = transformer::load(checkpoint)?;
+    let tokens = tokenizer::parse(vocabulary, model.config.vocab_size)?;
+    Ok(tokens.pieces.len())
+}
+
+fn refused<T>(result: Result<T, String>, expected: &str) {
+    match result {
+        Err(problem) => assert!(problem.as_str() == expected),
+        Ok(_) => panic!("unexpected successful decode"),
+    }
+}
+
+fn main() -> usize {
+    let mut input = Cursor::new(b"\x01\x02\x03\x84!");
+    assert!(input.u32_le().unwrap() == 0x84030201u32);
+    assert!(input.take(usize::MAX).is_err());
+    assert!(input.take_at(usize::MAX, 1).is_err());
+    assert!(input.position() == 4);
+    assert!(input.take(0).unwrap().is_empty());
+    assert!(input.take(1).unwrap() == b"!");
+    input.finish().unwrap();
+    assert!(input.i32_le().is_err());
+    assert!(input.position() == 5);
+
+    let mut padded = Cursor::new(b"A..B");
+    let first = padded.take(1).unwrap();
+    assert!(padded.take_at(0, 1).is_err());
+    assert!(padded.take_at(3, 2).is_err());
+    assert!(padded.position() == 1);
+    let last = padded.take_at(3, 1).unwrap();
+    assert!(first == b"A" && last == b"B");
+    padded.finish().unwrap();
+
+    let bytes = include_bytes!("tiny.bin");
+    refused(transformer::load(&bytes[..27]), "truncated at byte 24 (need 4, have 3)");
+    refused(transformer::load(&bytes[..63323]),
+        "checkpoint: tensor at float 10704 needs 320 rows of 16 floats, only 20479 bytes left");
+    let mut copy = bytes[..].to_vec();
+    copy.push(0);
+    refused(transformer::load(&copy), "trailing data at byte 63296 (remaining 1)");
+    copy.pop();
+    // layers * dim * hidden_dim would overflow before a final length check.
+    let mut huge = copy.clone();
+    huge[4..12].copy_from_slice(b"\xff\xff\xff\x7f\xff\xff\xff\x7f");
+    refused(transformer::load(&huge),
+        "checkpoint: tensor at float 5120 needs 2147483647 rows of 16 floats, only 42816 bytes left");
+    copy[20..24].copy_from_slice(b"\x00\x00\x00\x80");
+    refused(transformer::load(&copy), "checkpoint: vocab_size exceeds i32::MAX");
+    copy[20..24].copy_from_slice(b"\x40\x01\x00\x00");
+    let tied = transformer::load(&copy[..42844]).unwrap();
+    assert!(tied.weights.classifier == tied.weights.embedding);
+    assert!(tied.weights.data.len() == 10704);
+
+    refused(tokenizer::parse(b"\x10\0\0\0\0\0\0\0\x04\0\0\0abc", 1),
+        "truncated at byte 12 (need 4, have 3)");
+    refused(tokenizer::parse(b"\x10\0\0\0\0\0\0\0\xff\xff\xff\xff", 1),
+        "tokenizer: piece 0 has length -1, expected 0..=16");
+    refused(tokenizer::parse(b"\x02\0\0\0\0\0\0\0\x03\0\0\0abc", 1),
+        "tokenizer: piece 0 has length 3, expected 0..=2");
+    refused(tokenizer::parse(b"\x03\0\0\0\0\0\0\0\x03\0\0\0abc!", 1),
+        "trailing data at byte 15 (remaining 1)");
+    let exact = tokenizer::parse(b"\x03\0\0\0\0\0\0\0\x03\0\0\0abc", 1).unwrap();
+    assert!(exact.pieces[0].as_slice() == b"abc");
+
+    // Checkpoint (20, 63324), vocabulary (63344, 4320).
+    let mut file = b"PAIR\x14\0\0\0\x5c\xf7\0\0\x70\xf7\0\0\xe0\x10\0\0"[..].to_vec();
+    file.extend_from_slice(bytes);
+    file.extend_from_slice(include_bytes!("tiny-tokenizer.bin"));
+    assert!(pair(&file).unwrap() == 320);
+    file[0] = b'X';
+    refused(pair(&file), "wrong PAIR magic at byte 0");
+    file[0] = b'P';
+    file[12] -= 1;
+    refused(pair(&file), "overlap at byte 63343 (already consumed 63344 bytes)");
+    file[12] += 1;
+    file[19] = 255;
+    refused(pair(&file), "truncated at byte 63344 (need 4278194400, have 4320)");
+    42
+}

@@ -1,0 +1,10 @@
+struct Reader { at: usize }
+impl Reader {
+    fn remaining(&self) -> usize { 4usize - self.at }
+    fn take(&mut self, n: usize) { self.at += n; }
+}
+fn main() {
+    let mut r = Reader { at: 0 };
+    r.take(r.remaining());
+    assert!(r.at == 4);
+}

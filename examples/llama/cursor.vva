@@ -1,0 +1,81 @@
+//! Forward-only reads. A failed read leaves the position unchanged.
+//! Returned slices borrow the input, so the next read can proceed.
+pub struct Cursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+#[authority()]
+#[requires(start + count <= input.len())]
+#[ensures(result.len() == count)]
+fn window(input: &[u8], start: usize, count: usize) -> &[u8] {
+    &input[start..start + count]
+}
+
+#[authority()]
+fn overlap(at: usize, start: usize) -> String {
+    format!("overlap at byte {} (already consumed {} bytes)", start, at)
+}
+
+#[authority()]
+fn truncated(at: usize, need: usize, have: usize) -> String {
+    format!("truncated at byte {} (need {}, have {})", at, need, have)
+}
+
+#[authority()]
+fn trailing(at: usize, left: usize) -> String {
+    format!("trailing data at byte {} (remaining {})", at, left)
+}
+
+impl<'a> Cursor<'a> {
+    #[authority()]
+    pub fn new(bytes: &'a [u8]) -> Self { Self { bytes, at: 0 } }
+
+    #[authority()]
+    pub fn position(&self) -> usize { self.at }
+
+    #[authority()]
+    pub fn remaining(&self) -> usize { self.bytes.len() - self.at }
+
+    #[authority()]
+    pub fn take(&mut self, count: usize) -> Result<&'a [u8], String> {
+        let start = self.at;
+        self.take_at(start, count)
+    }
+
+    /// Read an ordered index entry, skipping padding but never reusing bytes.
+    #[authority()]
+    pub fn take_at(&mut self, start: usize, count: usize) -> Result<&'a [u8], String> {
+        if start < self.at {
+            return Err(overlap(self.at, start));
+        }
+        if start > self.bytes.len() {
+            return Err(truncated(self.at, start - self.at, self.remaining()));
+        }
+        let available = self.bytes.len() - start;
+        if count > available {
+            return Err(truncated(start, count, available));
+        }
+        self.at = start + count;
+        Ok(window(self.bytes, start, count))
+    }
+
+    #[authority()]
+    pub fn u32_le(&mut self) -> Result<u32, String> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    #[authority()]
+    pub fn i32_le(&mut self) -> Result<i32, String> {
+        Ok(self.u32_le()? as i32)
+    }
+
+    #[authority()]
+    pub fn finish(&self) -> Result<(), String> {
+        if self.remaining() != 0 {
+            return Err(trailing(self.at, self.remaining()));
+        }
+        Ok(())
+    }
+}

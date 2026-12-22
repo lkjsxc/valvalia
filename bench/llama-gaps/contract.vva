@@ -1,0 +1,9 @@
+struct Reader<'a> { bytes: &'a [u8], at: usize }
+impl<'a> Reader<'a> {
+    #[requires(self.at <= self.bytes.len())]
+    fn remaining(&self) -> usize { self.bytes.len() - self.at }
+}
+fn main() {
+    let r = Reader { bytes: b"abcd", at: 0 };
+    assert!(r.remaining() == 4);
+}
