@@ -30,12 +30,13 @@ fn lines(bytes: &[u8]) -> u32 { bytes.iter().filter(|b| **b == b'\n').count() as
 struct Run<'a> { text: &'a str, line: u32 }
 
 impl<'a> Run<'a> {
-    /// Cuts near the middle, just after a line end.
+    /// Cuts near the middle, just after a line end that leaves text on both sides.
     fn split(self) -> Option<(Run<'a>, Run<'a>)> {
         if self.text.len() <= GRAIN { return None; }
         let bytes = self.text.as_bytes();
         let middle = bytes.len() / 2;
         let cut = middle + bytes[middle..].iter().position(|b| *b == b'\n')? + 1;
+        if cut == bytes.len() { return None; }
         let (left, right) = (&self.text[..cut], &self.text[cut..]);
         Some((Run { text: left, line: self.line }, Run { text: right, line: self.line + lines(left.as_bytes()) }))
     }
