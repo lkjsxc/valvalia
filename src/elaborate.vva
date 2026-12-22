@@ -2999,7 +2999,7 @@ impl Builder<'_, '_> {
                     span,
                 } => {
                     let expected = match ty {
-                        Some(t) => Some(self.compiler.resolve(t, &self.sub)?),
+                        Some(t) => Some(self.compiler.body_type(t, &self.sub, Some(&self.inferred.holes))?),
                         None => None,
                     };
                     if let Some(value) = value {
@@ -4793,7 +4793,7 @@ impl Builder<'_, '_> {
             for i in 0..generic.len() {
                 sub.insert(
                     target.generics[generic[i]].name.clone(),
-                    self.compiler.generic_argument(path.args[i], target.generics[generic[i]].constant, &self.sub)?,
+                    self.compiler.generic_argument(path.args[i], target.generics[generic[i]].constant, Some(&self.inferred.holes), &self.sub)?,
                 );
             }
         }

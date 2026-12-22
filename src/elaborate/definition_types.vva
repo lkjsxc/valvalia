@@ -164,6 +164,7 @@ pub(super) struct DefinitionTypes {
     result: Variable,
     expressions: BTreeMap<a::ExprId, Variable>,
     bindings: BTreeMap<a::PatternId, Variable>,
+    holes: Vec<(a::TypeId, Variable)>,
     family_members: BTreeMap<a::TypeId, Option<usize>>,
     // Values are inference variables here, and resolved types in Types below.
     method_applications: BTreeMap<a::ExprId, MethodApplication>,
@@ -189,6 +190,7 @@ pub(super) struct CallApplication {
 pub(super) struct Types {
     pub(super) expressions: BTreeMap<a::ExprId, usize>,
     pub(super) bindings: BTreeMap<a::PatternId, usize>,
+    pub(super) holes: BTreeMap<a::TypeId, usize>,
     pub(super) method_applications: BTreeMap<a::ExprId, MethodApplication>,
     pub(super) call_applications: BTreeMap<a::ExprId, CallApplication>,
     pub(super) defaulted_indices: BTreeSet<a::ExprId>,
@@ -236,6 +238,14 @@ impl DefinitionTypes {
             let span = compiler.source.patterns[*pattern].span;
             if let Some(ty) = self.materialize(*v, compiler, substitutions, &mut known, span)? {
                 result.bindings.insert(*pattern, ty);
+            }
+        }
+        for (id, variable) in &self.holes {
+            let span = compiler.source.types[*id].span;
+            if let Some(ty) = self.materialize(*variable, compiler, substitutions, &mut known, span)? {
+                if let Some(previous) = result.holes.insert(*id, ty) {
+                    if previous != ty { return Err(err(span, "E_TYPE", "inferred type arguments disagree")); }
+                }
             }
         }
         for (expression, application) in &self.call_applications {
@@ -3182,6 +3192,7 @@ pub(super) fn infer(
             result: 0,
             expressions: BTreeMap::new(),
             bindings: BTreeMap::new(),
+            holes: Vec::new(),
             family_members: BTreeMap::new(),
             method_applications: BTreeMap::new(),
             call_applications: BTreeMap::new(),
@@ -3345,6 +3356,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
                 result: 0,
                 expressions: BTreeMap::new(),
                 bindings: BTreeMap::new(),
+                holes: Vec::new(),
                 family_members: BTreeMap::new(),
                 method_applications: BTreeMap::new(),
                 call_applications: BTreeMap::new(),

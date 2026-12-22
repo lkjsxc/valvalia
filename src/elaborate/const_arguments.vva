@@ -111,6 +111,7 @@ impl Compiler<'_> {
     }
 
     pub(super) fn generic_argument(&mut self, source: a::TypeId, constant: bool,
+        holes: Option<&BTreeMap<a::TypeId, usize>>,
         substitutions: &BTreeMap<String, usize>) -> Result<usize> {
         let node = self.source.types[source].clone();
         if constant {
@@ -128,6 +129,6 @@ impl Compiler<'_> {
         if self.source.constant_arguments.contains_key(&source) {
             return Err(err(node.span, "E_TYPE", "a constant argument cannot occupy a type parameter"));
         }
-        self.resolve(source, substitutions)
+        self.body_type(source, substitutions, holes)
     }
 }

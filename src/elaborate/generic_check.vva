@@ -2090,7 +2090,7 @@ impl super::Builder<'_, '_> {
                 return Err(err(span, "E_TYPE", "wrong generic method argument count"));
             }
             for index in 0..parameters.len() {
-                let ty = self.compiler.generic_argument(types[index], definition.generics[parameters[index]].constant, &self.sub)?;
+                let ty = self.compiler.generic_argument(types[index], definition.generics[parameters[index]].constant, Some(&self.inferred.holes), &self.sub)?;
                 substitutions.insert(definition.generics[parameters[index]].name.clone(), ty);
             }
         }
@@ -2253,7 +2253,7 @@ impl super::Builder<'_, '_> {
                 return Err(err(span, "E_TYPE", "wrong generic method argument count"));
             }
             for index in 0..parameters.len() {
-                let ty = self.compiler.generic_argument(types[index], function.generics[parameters[index]].constant, &self.sub)?;
+                let ty = self.compiler.generic_argument(types[index], function.generics[parameters[index]].constant, Some(&self.inferred.holes), &self.sub)?;
                 substitutions.insert(function.generics[parameters[index]].name.clone(), ty);
             }
         }

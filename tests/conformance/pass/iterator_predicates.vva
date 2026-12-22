@@ -12,6 +12,8 @@ pub fn probe() -> i64 {
     let mut m = BTreeMap::new();
     for p in a.iter() { *m.entry(p.0.clone()).or_insert(0i64) += p.1; }
     let values: Vec<_> = m.into_iter().map(|(_, n)| n).collect();
+    let other = (0usize..1usize).collect::<Vec<_>>();
+    if other[0] != 0usize { return -2; }
     let xs = &values[..];
     if xs.get(2..).is_some() || !xs.get(1..).unwrap().is_empty() { return -1; }
     let suffix = xs.get(0..).unwrap();
