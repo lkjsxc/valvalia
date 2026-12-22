@@ -1,6 +1,5 @@
-// expect: reject E_UNSUPPORTED
-// witness: {"rustAccept":true}
-// Operator witnesses must preserve source regions before this contract can be used.
+// expect: value 42
+// The right operand keeps its source region through the operator witness.
 use std::ops::Shl;
 struct Number(i64);
 impl<'a> Shl<&'a usize> for Number {

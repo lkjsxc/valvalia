@@ -81,7 +81,7 @@ fn standard_operator(source: &Program, owner: usize, position: usize) -> bool {
     // the call's returned origins through the ordinary loan checker. A compound
     // method returns unit, so its borrowed RHS cannot reach a result. All keep
     // their standard Sized supertrait and `Rhs = Self` default.
-    declaration.module == "$std::ops" && crate::generics::operator_domains::binary_trait(&declaration.name)
+    declaration.module == "$std::ops" && crate::names::binary_trait(&declaration.name)
         && position == 0usize
 }
 

@@ -9,6 +9,13 @@ pub fn qualified(module: &str, name: &str) -> String {
     result
 }
 
+/// Traits declared as `Trait<Rhs = Self>` in std::ops.
+pub(crate) fn binary_trait(name: &str) -> bool {
+    matches!(name, "Add" | "Sub" | "Mul" | "Div" | "Rem" | "BitOr" | "BitAnd" | "BitXor" | "Shl" | "Shr"
+        | "AddAssign" | "SubAssign" | "MulAssign" | "DivAssign" | "RemAssign"
+        | "BitOrAssign" | "BitAndAssign" | "BitXorAssign" | "ShlAssign" | "ShrAssign")
+}
+
 // A source owner is encoded in the exact producer label without making
 // its punctuation part of the type-arena substitution grammar.
 pub(crate) fn with_origin(label: &str, origin: &str) -> String {

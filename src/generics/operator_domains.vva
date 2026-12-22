@@ -1,6 +1,7 @@
 //! Primitive operator domains retain their intrinsic owner, including the
 //! shared-reference forwarding recognized by primitive expression lowering.
 use super::{BTreeMap, BTreeSet, Diagnostic, Impl, Item, Program, Term, TraitIdentity, Type, TypeId};
+use crate::names::binary_trait;
 
 // Follow the resolved receiver head through declaration-scoped alias frames.
 // Approximate coherence term names cannot distinguish a primitive from a root
@@ -72,13 +73,6 @@ fn scalar(name: &str) -> bool {
     matches!(name, "bool" | "char" | "f32" | "f64"
         | "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
         | "i8" | "i16" | "i32" | "i64" | "i128" | "isize")
-}
-
-/// Traits declared as `Trait<Rhs = Self>` in std::ops.
-pub(crate) fn binary_trait(name: &str) -> bool {
-    matches!(name, "Add" | "Sub" | "Mul" | "Div" | "Rem" | "BitOr" | "BitAnd" | "BitXor" | "Shl" | "Shr"
-        | "AddAssign" | "SubAssign" | "MulAssign" | "DivAssign" | "RemAssign"
-        | "BitOrAssign" | "BitAndAssign" | "BitXorAssign" | "ShlAssign" | "ShrAssign")
 }
 
 fn operator(source: &Program, identity: &TraitIdentity) -> Option<usize> {

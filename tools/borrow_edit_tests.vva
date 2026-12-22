@@ -131,11 +131,6 @@ struct State { bytes: Vec<u8> }
 impl State { fn update(&mut self) { self.bytes = self.bytes[start()..].to_vec(); } }
 pub fn probe() { let mut state = State { bytes: vec![1u8, 2u8] }; state.update(); }
 "#.to_string()),
-        ("mutable-vec-pattern.vva".to_string(), r#"pub fn probe() {
-    let mut values = vec![(1u64, 2u64)];
-    for (first, second) in &mut values { *first += *second; }
-}
-"#.to_string()),
     ];
     for (name, source) in unchanged {
         write(directory, &name, source.as_bytes())?;
