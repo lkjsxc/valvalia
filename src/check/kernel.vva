@@ -950,6 +950,11 @@ struct State {
     site: Option<(usize, usize)>,
     loans: Loans,
     stores: BTreeMap<Origin, Vec<SourceBound>>,
+    // Referents of views written into parameter storage. The slot outlives
+    // this body and has no holder here, so these shared loans never end: no
+    // later write, exclusive use or exclusive result may reach them, however
+    // the referent is named and even if the slot is overwritten.
+    lent: Vec<SourceBound>,
     effects: scoped::Effects,
     absent_references: Vec<Place>,
     tags: Vec<Tag>,
@@ -2125,6 +2130,7 @@ fn loan_use(
             );
             problem
         })?;
+    if mutable { check_lent(state, &loan.sources, line)?; }
     let mut candidates: BTreeSet<Place> = BTreeSet::new();
     for source in &loan.sources {
         for holder in state.loans.for_target(&source.origin.root, !mutable) {
@@ -2225,6 +2231,7 @@ fn access(
             );
             problem
         })?;
+    if write { check_lent(state, &resolved.sources, line)?; }
     let targets = source_origins(&resolved.sources);
     let parents = resolved.parents;
     if targets.is_empty() {
@@ -2443,6 +2450,35 @@ fn put(state: &mut State, local: usize, line: usize) -> Result<(), Diagnostic> {
 fn same_set<T: PartialEq>(a: &[T], b: &[T]) -> bool {
     a.len() == b.len() && a.iter().all(|item| b.contains(item))
 }
+// Returns whether `state` gained a source, so a loop header is replayed. Each
+// source ends at the fields of a declared input, so the set is finite.
+fn join_lent(state: &mut State, incoming: &State) -> bool {
+    if incoming.lent.iter().all(|source| state.lent.contains(source)) { return false; }
+    extend_bounds(&mut state.lent, &incoming.lent);
+    true
+}
+// Paths into different variants of one value at entry. Only one of them exists,
+// and replacing the variant writes their common prefix. Behind an element or a
+// recursive step the same path can name several values, which may differ.
+fn other_variant(a: &SourceBound, b: &SourceBound) -> bool {
+    if a.origin.root != b.origin.root { return false; }
+    for (a, b) in a.origin.projections.iter().zip(b.origin.projections.iter()) {
+        match (a, b) {
+            (Projection::VariantField(a, _), Projection::VariantField(b, _)) if a != b => return true,
+            (Projection::Index(_) | Projection::Each | Projection::Knot(_), _) => return false,
+            _ if a != b => return false,
+            _ => {}
+        }
+    }
+    false
+}
+fn check_lent(state: &State, sources: &[SourceBound], line: usize) -> Result<(), Diagnostic> {
+    if sources.iter().any(|source| state.lent.iter().any(|lent|
+        !other_variant(source, lent) && overlaps_sources(&[source.clone()], &[lent.clone()]))) {
+        return Err(error(line, "E_BORROW", "storage is still lent through a view stored in a parameter"));
+    }
+    Ok(())
+}
 fn validate_merge(
     a: &State,
     b: &State,
@@ -2589,6 +2625,7 @@ fn merge(mut a: State, b: State, linear: bool) -> State {
     a.definitely_moved
         .retain(|place| b.definitely_moved.contains(place));
     a.effects.join(&b.effects);
+    let _ = join_lent(&mut a, &b);
     a.tags.retain(|tag| b.tags.contains(tag));
     a.predicates
         .retain(|local: &usize, tag: &mut Tag| b.predicates.get(local) == Some(&*tag));
@@ -3736,6 +3773,7 @@ fn check_function_body(
         site: None,
         loans: Loans::default(),
         stores: BTreeMap::new(),
+        lent: Vec::new(),
         effects: scoped::Effects::default(),
         absent_references: Vec::new(),
         tags: Vec::new(),
@@ -4801,6 +4839,7 @@ fn check_function_body(
                     state
                         .effects
                         .check(&loan.sources, &loan.effects, loan.mutable, line)?;
+                    if loan.mutable { check_lent(&state, &loan.sources, line)?; }
                     let mapped = match &function.return_source {
                         Some(ReturnSource::Leaves(leaves)) => leaves
                             .iter()
@@ -4912,7 +4951,8 @@ fn check_function_body(
                         }
                         let effects_changed = !widened && control.entry.effects.join(&state.effects);
                         let tags_changed = !widened && intersect_tag_facts(&mut control.entry, &state);
-                        if widened || intersect_obligation_facts(&mut control.entry, &state) || effects_changed || tags_changed {
+                        let lent_changed = join_lent(&mut control.entry, &state);
+                        if widened || lent_changed || intersect_obligation_facts(&mut control.entry, &state) || effects_changed || tags_changed {
                             state = control.entry.clone();
                             control.breaks.clear();
                             pc = control.start;

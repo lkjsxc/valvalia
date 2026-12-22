@@ -881,6 +881,15 @@ clear the reference or use a permitted source. The body conservatively reads
 the entry name and all permitted sources even before the first write.
 The caller resolves all inputs against one pre-call state, then joins them
 into every possible destination. This also applies to a single exact field.
+
+From such a write to the end of the body, the view's referent stays lent: the
+slot outlives the call, and no local holder records its loan. No later write,
+exclusive use or exclusive result may reach the referent, also after the slot is
+overwritten. Joins and backedges take the union. A split keeps its identity, so
+the other half stays writable. Paths into different variants of one value do not
+meet, except behind an element or a recursive step.
+[Accepted](../tests/conformance/container_views/lent.vva) and
+[refused](../tests/conformance/container_views/lent_grow.vva) cases.
 The [container cases](../tests/conformance/container_views/) exercise
 the contracts and both engines. Run
 `bash tools/container-views-test.sh target/valvalia` to compare exact

@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// The slot outlives the call, so growing the vector would free its buffer.
+fn put<'a>(p: &mut &'a [i64], q: &'a [i64]) { *p = q; }
+fn both<'a>(p: &mut &'a [i64], q: &'a mut Vec<i64>) {
+    put(p, &q[..]);
+    for i in 0..5000 { q.push(9); }
+}
+fn main() -> i64 {
+    let mut data = vec![1i64, 1]; let other = [0i64, 0];
+    let mut v: &[i64] = &other;
+    both(&mut v, &mut data);
+    let again = vec![77i64, 77];
+    v[0] + v[1] + again[0] - 77
+}

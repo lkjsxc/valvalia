@@ -1,0 +1,18 @@
+// expect: value 42
+// A view stored into a parameter lends its source from the store onward.
+struct Pair { left: Vec<i64>, right: Vec<i64> }
+fn before<'a>(slot: &mut &'a [i64], v: &'a mut Vec<i64>) { v.push(3); *slot = &v[..]; }
+fn field<'a>(slot: &mut &'a [i64], p: &'a mut Pair) { *slot = &p.left[..]; p.right.push(5); }
+fn read_after<'a>(slot: &mut &'a [i64], v: &'a mut Vec<i64>) -> i64 { *slot = &v[..]; v[0] }
+fn branch<'a>(slot: &mut &'a [i64], v: &'a mut Vec<i64>, keep: bool) { if keep { *slot = &v[..]; } else { v.push(100); } }
+fn half<'a>(slot: &mut &'a [i64], v: &'a mut [i64]) { let (l, r) = v.split_at_mut(1); *slot = &l[..]; r[0] = 8; }
+fn main() -> i64 {
+    let mut a = vec![1i64, 2]; let mut p = Pair { left: vec![4], right: vec![] }; let mut c = vec![10i64]; let mut d = vec![9i64];
+    let none = [0i64; 1]; let mut two = [6i64, 0]; let mut s: &[i64] = &none;
+    before(&mut s, &mut a); let mut n = s[2];
+    field(&mut s, &mut p); n += s[0];
+    n += read_after(&mut s, &mut c) + s[0];
+    branch(&mut s, &mut d, true); n += s[0];
+    half(&mut s, &mut two);
+    n + s[0]
+}
