@@ -10,7 +10,11 @@ the call even if the producer claims its length came from constant evaluation.
 
 Run `valvalia ir tests/conformance/comptime/selector.vva --no-library` to
 inspect the concrete byte and word arrays. The selector itself has no
-runtime function. `fields.vva` uses two unrelated layouts and a concrete
+runtime function. `selector_field_forged.vvair` adds a rejection expectation
+and changes `Links<t17>` field `next` from type 19 to type 21 in that output.
+The checker rejects the byte array supplied for the new machine word field.
+
+`fields.vva` uses two unrelated layouts and a concrete
 projection loop. Run `valvalia test tests/conformance/pass/worker_packet_layout.vva --jobs 1`
 to compare the generated worker protocol to fixed bytes, then
 `bash tools/programs-publication-test.sh --compiler target/valvalia` to

@@ -187,23 +187,30 @@ pub(super) fn reducer(source: &a::Program, names: &crate::resolve::Resolver<'_>,
     if source.functions[index].type_parameter { Some(index) } else { None }
 }
 
+fn record_error(span: a::Span) -> a::Diagnostic {
+    err(span, "E_STAGE", "expected a local record with unsigned scalar fields")
+}
+
+fn operand_error(span: a::Span) -> a::Diagnostic {
+    err(span, "E_TYPE", "dimension call requires usize literals or const parameters")
+}
+
 pub(super) fn field_widths(source: &a::Program, names: &crate::resolve::Resolver<'_>,
     name: &str, scope: a::ModuleId, span: a::Span) -> Result<Vec<usize>> {
-    let fail = || err(span, "E_STAGE", "expected a local record with unsigned scalar fields");
-    if name == "type" { return Err(fail()); }
+    if name == "type" { return Err(record_error(span)); }
     let path = crate::resolve::semantic_type_path(names, scope, name, span)?;
-    let Some(declaration) = path.declaration else { return Err(fail()); };
-    let a::Item::Struct(index) = source.declarations[declaration].item else { return Err(fail()); };
+    let Some(declaration) = path.declaration else { return Err(record_error(span)); };
+    let a::Item::Struct(index) = source.declarations[declaration].item else { return Err(record_error(span)); };
     let record = &source.structs[index];
     if record.span.file != span.file || record.module != source.scopes[crate::resolve::module_scope(source, scope)].path
-        || !record.generics.is_empty() || record.unit || record.tuple { return Err(fail()); }
+        || !record.generics.is_empty() || record.unit || record.tuple { return Err(record_error(span)); }
     let mut widths = Vec::new();
     for field in &record.fields {
-        let a::Type::Path(field_type) = &source.types[field.ty].kind else { return Err(fail()); };
+        let a::Type::Path(field_type) = &source.types[field.ty].kind else { return Err(record_error(span)); };
         if field_type.declaration.is_some() || !field_type.args.is_empty() || field_type.qualification.is_some() {
-            return Err(fail());
+            return Err(record_error(span));
         }
-        let Some(width) = crate::dimension_syntax::field_width(&field_type.name) else { return Err(fail()); };
+        let Some(width) = crate::dimension_syntax::field_width(&field_type.name) else { return Err(record_error(span)); };
         widths.push(width);
     }
     Ok(widths)
@@ -211,21 +218,20 @@ pub(super) fn field_widths(source: &a::Program, names: &crate::resolve::Resolver
 
 pub(super) fn repeat_call(source: &a::Program, count: a::ExprId) -> Result<Call> {
     let node = &source.exprs[count];
-    let fail = || err(node.span, "E_TYPE", "dimension call requires usize literals or const parameters");
-    let a::Expr::Call { callee, args } = &node.kind else { return Err(fail()); };
-    let a::Expr::Path(path) = &source.exprs[*callee].kind else { return Err(fail()); };
-    if path.qualification.is_some() || !path.bindings.is_empty() { return Err(fail()); }
+    let a::Expr::Call { callee, args } = &node.kind else { return Err(operand_error(node.span)); };
+    let a::Expr::Path(path) = &source.exprs[*callee].kind else { return Err(operand_error(node.span)); };
+    if path.qualification.is_some() || !path.bindings.is_empty() { return Err(operand_error(node.span)); }
     let mut arguments = Vec::new();
     for arg in &path.args {
-        let a::Type::Path(p) = &source.types[*arg].kind else { return Err(fail()); };
-        if !p.args.is_empty() || p.qualification.is_some() || !p.bindings.is_empty() { return Err(fail()); }
+        let a::Type::Path(p) = &source.types[*arg].kind else { return Err(operand_error(node.span)); };
+        if !p.args.is_empty() || p.qualification.is_some() || !p.bindings.is_empty() { return Err(operand_error(node.span)); }
         arguments.push(p.name.clone());
     }
     for arg in args {
         match &source.exprs[*arg].kind {
             a::Expr::Int(text) => arguments.push(text.clone()),
             a::Expr::Path(p) if p.qualification.is_none() && p.args.is_empty() => arguments.push(p.name.clone()),
-            _ => return Err(fail()),
+            _ => return Err(operand_error(node.span)),
         }
     }
     Ok(Call { name: path.name.clone(), generics: path.args.len(), arguments })

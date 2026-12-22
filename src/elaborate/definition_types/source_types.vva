@@ -31,6 +31,17 @@ impl Infer<'_, '_> {
 
     fn staged_call(&mut self, call: &crate::dimension_syntax::Call,
         bindings: &BTreeMap<String, Variable>, scope: a::ModuleId, span: a::Span, select: bool) -> Result<Variable> {
+        // Signature inference can visit another declaration under the caller's
+        // bindings. Only a call in this body's lexical scope sees its locals.
+        if scope >= self.source.scopes.len() && self.bindings.get(&call.name).is_some() {
+            let mut block = Some(scope - self.source.scopes.len());
+            while let Some(id) = block {
+                if self.source.functions[self.source_function].body == Some(id) {
+                    return Err(a::Diagnostic::new(span, "E_TYPE", "a runtime binding cannot supply a compile-time function"));
+                }
+                block = self.source.blocks[id].parent;
+            }
+        }
         let index = super::super::const_arguments::callee(self.source, self.names, call, scope, span, select)?;
         let mut args = Vec::new();
         if self.source.functions[index].type_parameter {

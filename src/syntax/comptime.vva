@@ -50,6 +50,10 @@ impl Parser {
 
 use super::{BlockPart, Stmt, Token, TokenKind};
 
+fn field_error(site: Span) -> Diagnostic {
+    Diagnostic::new(site, "E_STAGE", "field iteration requires a preceding local record of unsigned integers")
+}
+
 fn generated(anchor: &Token, text: &str) -> Token {
     let mut token = anchor.clone();
     token.kind = if text.as_bytes()[0].is_ascii_digit() { TokenKind::Number }
@@ -65,7 +69,6 @@ fn generated(anchor: &Token, text: &str) -> Token {
 impl Parser {
     pub(super) fn field_loop(&mut self) -> Result<BlockPart, Diagnostic> {
         let anchor = self.token().clone();
-        let invalid = || Diagnostic::new(anchor.span, "E_STAGE", "field iteration requires a preceding local record of unsigned integers");
         self.expect("comptime")?;
         self.expect("for")?;
         let binder = self.ident()?;
@@ -87,24 +90,24 @@ impl Parser {
             self.at += 1usize;
         }
         let end = self.at - 1usize;
-        let mut fields = Vec::new();
+        let mut fields: Vec<(String, String, String)> = Vec::new();
         let generic = self.comptime.as_ref() == Some(&owner);
         if generic {
             fields.push((String::new(), String::new(), "$width".to_string()));
         } else {
-            let mut selected = None;
+            let mut selected: Option<usize> = None;
             for (id, record) in self.program.structs.iter().enumerate() {
                 if record.name == owner && record.module == self.module && record.span.file == anchor.span.file
                     && !record.tuple && !record.unit && record.generics.is_empty() { selected = Some(id); }
             }
-            let Some(selected) = selected else { return Err(invalid()); };
+            let Some(selected) = selected else { return Err(field_error(anchor.span)); };
             let ty = self.add_type(Type::Path(Path { qualification: None, declaration: None, name: owner.clone(),
                 args: Vec::new(), bindings: Vec::new() }), site);
             self.program.types[ty].field_source = Some(selected);
             for field in &self.program.structs[selected].fields {
-                let Type::Path(path) = &self.program.types[field.ty].kind else { return Err(invalid()); };
-                if !path.args.is_empty() || path.qualification.is_some() { return Err(invalid()); }
-                let Some(width) = crate::dimension_syntax::field_width(&path.name) else { return Err(invalid()); };
+                let Type::Path(path) = &self.program.types[field.ty].kind else { return Err(field_error(anchor.span)); };
+                if !path.args.is_empty() || path.qualification.is_some() { return Err(field_error(anchor.span)); }
+                let Some(width) = crate::dimension_syntax::field_width(&path.name) else { return Err(field_error(anchor.span)); };
                 fields.push((field.name.clone(), path.name.clone(), format!("{width}usize")));
             }
         }

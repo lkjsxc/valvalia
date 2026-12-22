@@ -3454,7 +3454,7 @@ impl Parser {
         let mut params = Vec::new();
         let mut patterns: Vec<(usize, PatternId)> = Vec::new();
         let mut method_context = None;
-        let mut parameter = None;
+        let mut parameter: Option<String> = None;
         if self.is("comptime") && self.tokens[self.at + 1usize].text != ":" {
             if !const_qualified || !generics.is_empty() { return Err(self.unsupported("a comptime parameter requires a plain const fn")); }
             let site = self.token().span;

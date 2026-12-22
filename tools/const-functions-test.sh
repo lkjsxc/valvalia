@@ -136,4 +136,31 @@ printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"width","sou
 "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/width-edit.log"
 publish dimension-edited
 execute 5
-printf 'ok const fn: qualified meaning, call references, checked rename/body edit, rejected nonconst edits, raw-header cache invalidation, warm cache, dimension dependencies and both engines\n'
+
+# Type-producing calls live in type syntax. They still participate in normal
+# definition queries and checked edits, as do their record reducers.
+cat > "$fixture/source/main.vva" <<'SOURCE'
+const fn index(n: usize) -> type { if n < 4 { u8 } else { usize } }
+struct Item { tag: u8, number: u64 }
+const fn packed(comptime T: type) -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() { n += f.width; }
+    n
+}
+fn bytes() -> [index(2); packed(Item)] { [0u8; 9] }
+fn main() -> i64 { (bytes().len() + packed(Item)) as i64 }
+SOURCE
+publish staged
+query type index > "$fixture/selector-type"
+grep -Fq 'const fn(usize) -> type' "$fixture/selector-type"
+query type packed > "$fixture/reducer-type"
+grep -Fq 'const fn(comptime T: type) -> usize' "$fixture/reducer-type"
+query references bytes > "$fixture/references"
+grep -Fq 'packed' "$fixture/references"
+grep -Fq 'index' "$fixture/references"
+execute 18
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"index","name":"select"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/selector-rename.log"
+grep -Fq 'select(2)' "$fixture/source/main.vva"
+execute 18
+printf 'ok const fn: qualified meaning, call references, checked rename/body edit, rejected nonconst edits, raw-header cache invalidation, warm cache, dimension and type dependencies and both engines\n'

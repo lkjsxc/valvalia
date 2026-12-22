@@ -407,8 +407,8 @@ executes it in the interpreter with no grants or implicit World. Re-entering
 an active scalar call with the same arguments is a cycle. Each evaluation has
 a compiler work limit of 65,536 interpreter steps and 256 active calls.
 Compilation allows 32 nested dimension dependencies and 256 function
-instances per evaluation. Cycles, exhausted
-budgets and arithmetic traps report `E_CONST_EVAL` at the application.
+instances per evaluation. Cycles, exhausted budgets and arithmetic traps
+report `E_CONST_EVAL` at the application.
 Const bodies participate in the frontend layout fingerprint, so even a
 same-width edit to a transitive helper forces fresh elaboration.
 [Examples and refusals](../tests/conformance/comptime/)
@@ -1403,9 +1403,10 @@ standalone dimensions from their fields or accept explicit arguments, such as
 Const parameters can appear as array lengths, repeat counts, ordinary `usize`
 expressions and explicit function/method arguments. Calls infer const values
 from array or nominal arguments or use decimal `usize` literals and in-scope
-const parameters. Mixed
-type/const parameters, borrowed array receivers, associated array results,
-recursive calls and opaque-result captures retain the same parameter identity.
+const parameters. A [computed argument](#computed-dimensions) uses braces
+around a single const call. Mixed type/const parameters, borrowed array
+receivers, associated array results, recursive calls and opaque-result
+captures retain the same parameter identity.
 Static methods on non-generic receivers accept explicit method arguments.
 
 Definition checking keeps each symbolic count distinct from every literal and
@@ -1436,7 +1437,7 @@ A zero dimension supplied where a nonzero shape is required refuses with
 storage size. These rules do not introduce a checked-IR type or checker rule.
 
 Const parameter types must resolve to the builtin `usize`. Other const types,
-const defaults, arithmetic/braced const arguments, non-product dimension
+const defaults, arithmetic inside const arguments, non-product dimension
 arithmetic, module constants inside products, const parameters on aliases/trait
 declarations or trait methods remain located source boundaries. A parenthesized
 standalone module constant uses ordinary constant lookup. General symbolic

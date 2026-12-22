@@ -116,6 +116,8 @@ Concrete field loops become normal member projections, casts and control
 flow. The IR has no universe, reflection instruction, type-valued local or
 special privilege for generated code. An IR consumer checks the actual
 array lengths, member types and calls without consulting the source.
+Changing the [selected field type](../tests/conformance/comptime/selector_field_forged.vvair)
+while retaining its original constructor operand fails that check.
 
 All type indices must exist. Recursive by-value layouts reject; introduce Box or
 another indirection. Unsized text cannot be stored by value or as a container
