@@ -1,0 +1,18 @@
+// expect: value 42
+// witness: {}
+use std::ops::Shl;
+#[derive(Clone, Copy)]
+struct Count(usize);
+struct Answer(i64);
+
+impl Shl<Count> for u32 {
+    type Output = Answer;
+    fn shl(self, rhs: Count) -> Answer { Answer((self << rhs.0) as i64) }
+}
+pub fn probe() -> i64 {
+    let mut out = 0i64;
+    for &d in vec![Count(1)].iter() {
+        out += (21u32 << d).0;
+    }
+    out
+}

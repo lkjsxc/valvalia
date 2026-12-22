@@ -1,0 +1,28 @@
+// expect: value 42
+// witness: {}
+fn bits() -> u32 {
+    let rows = vec![vec![1u32]];
+    let mut out = 0u32;
+    for &d in rows[0].iter() {
+        let bit = 1u32 << d;
+        out += d + bit;
+    }
+    out
+}
+fn selected() -> usize {
+    vec![1i64].iter().filter(|d| (1i64 << **d) == 2).count()
+}
+pub fn probe() -> i64 {
+    assert_eq!(bits(), 3u32);
+    assert_eq!(selected(), 1usize);
+    let counts = vec![1i64];
+    let mut value = 21u32;
+    for &d in counts.iter() {
+        value <<= d;
+        assert_eq!(value, 42u32);
+        assert_eq!(value >> d, value >> (d as usize));
+        value >>= d;
+    }
+    assert_eq!(value, 21u32);
+    42
+}

@@ -77,7 +77,9 @@ divisor traps `R0002`, and signed minimum divided or reduced by -1 traps `R0001`
 Explicit `wrapping_add/sub/mul` always wrap.
 
 Ordinary and compound shifts infer the integer RHS independently of the left
-type. In debug mode the complete count must be nonnegative and less than the
+type. A [count from an iterator](../tests/conformance/operator_traits/shift_count.vva)
+keeps its item type, including in destructuring patterns and filter closures.
+In debug mode the complete count must be nonnegative and less than the
 left width before any narrowing. With debug assertions off, a shift involving
 a 128-bit left or right operand masks the count by the left width minus one
 before conversion; other shifts retain their checked behavior. Signed right
