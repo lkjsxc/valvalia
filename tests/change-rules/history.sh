@@ -10,7 +10,7 @@ suite=tests/change-rules/history
 mkdir -p target
 work=$(mktemp -d "$PWD/target/history-rules.XXXXXX")
 completed=0
-expected=54
+expected=61
 cleanup() {
     local code=$?
     if ((code == 0 && completed == expected)); then
@@ -46,9 +46,11 @@ sed -i '/verified {last} {}/ s/records\[last\]/records[1usize]/' "$work/silent/r
 sed -i '/if !births { return reply/ s/&format!("verified {last}")/"verified 1"/' "$work/stale/revision.vva"
 sed -i 's/if parents.len() != 1usize || parents\[0\] != records\[index - 1usize\].reference {/if false {/' "$work/blind/revision.vva"
 sed -i '/^pub fn main(/ s/root: Directory)/root: Directory, clock: Clock)/' "$work/main_grant/main.vva"
+cp -R "$work/repair" "$work/double"
+sed -i '/verified {last} {}/a\    reply(output, "extra");' "$work/double/revision.vva"
 # Identical relative source names keep even the exact IR digests independent
 # of the checkout and temporary directory names.
-for v in before repair "${controls[@]}"; do
+for v in before repair double "${controls[@]}"; do
     (
         cd "$work/$v"
         "$compiler" ir revision.vva --no-store -o "$work/$v-revision.vvair"
@@ -292,7 +294,32 @@ replay() {
         grep -E "^E_TRACE call $expected arguments differ at byte [0-9]+$" "$work/err" ||
             { cat "$work/err" >&2; return 1; }
     fi
-    echo "trace $2 -> $program $entry $expected"
+    # Derive the prediction independently from the complete note. Compare
+    # every verdict with the direct grant-free replay above, including skips.
+    local parent=$work/$1-${program##*-}.vvair verdict=refused cert=$work/$program-$2.cert
+    if [[ $expected == accept ]]; then
+        verdict=matched
+        if [[ $program == refactor-revision ]]; then verdict=preserved; fi
+    fi
+    rc=0
+    "$compiler" certificate "$work/$program.vvair" --against "$parent" --no-store \
+        --format note-json --limit 10000 --replay "$old.trace" > "$cert" 2> "$work/problem" || rc=$?
+    if [[ $verdict == refused ]]; then
+        [[ $rc == 1 ]]
+        cmp "$work/err" "$work/problem"
+    else
+        [[ $rc == 0 && ! -s $work/problem ]]
+    fi
+    jq -e --arg entry "$entry" --arg verdict "$verdict" --rawfile reason "$work/problem" '
+        [.changes[] | select(.kind=="instance" and .before!="absent") | .identity] as $d |
+        .counts.omitted==0 and (.replay |
+          .entry==$entry and .verdict==$verdict and .problem==($reason|rtrimstr("\n")) and
+          all(.executed,.changed,.intersection; .omitted==0 and .count==(.instances|length)) and
+          (.executed.instances|index("ir:"+$entry)!=null) and
+          .changed.instances==($d|sort) and
+          (.intersection.instances|sort)==([.executed.instances[] as $id | $d[] | select(.==$id)]|sort) and
+          ((.intersection.count==0)==($verdict=="preserved")))' "$cert" >/dev/null
+    echo "trace $2 -> $program $entry $expected certificate=$verdict"
     completed=$((completed+1))
 }
 replay before before-invalid repair-revision verify_birth_v1 accept
@@ -306,6 +333,57 @@ replay repair init main_grant-main main '0 entry'
 replay repair repair-suffix silent-revision verify_birth_v1 '88 write_stdout'
 replay repair repair-invalid blind-revision verify_birth_v1 '84 write_stdout'
 replay repair repair-legacy stale-revision verify '82 write_stdout'
+
+# Removing precisely the executed verify_records edit predicts preservation
+# for the stale tip. The direct call-88 refusal must falsify that prediction.
+jq -e '.replay | .changed.instances==["ir:verify_records"] and
+    .intersection.instances==["ir:verify_records"] and (.problem|startswith("E_TRACE call 88 "))' \
+    "$work/silent-revision-repair-suffix.cert" >/dev/null
+agrees() {
+    jq -e '.replay | .executed.instances as $x |
+        (any(.changed.instances[]; . as $id | $x|index($id)!=null) or .problem=="")' "$1" >/dev/null
+}
+agrees "$work/silent-revision-repair-suffix.cert"
+jq 'del(.replay.changed.instances[0])' "$work/silent-revision-repair-suffix.cert" > "$work/dropped"
+if agrees "$work/dropped"; then echo 'missing verify_records was not detected' >&2; exit 1; fi
+completed=$((completed+1))
+
+# The refactor passes strict replay but cannot stand in for the exact parent.
+rc=0
+"$compiler" certificate "$work/repair-revision.vvair" --against "$work/refactor-revision.vvair" \
+    --no-store --replay "$work/interpreter-repair/repair-suffix.trace" > "$work/out" 2> "$work/err" || rc=$?
+[[ $rc == 1 && ! -s $work/out ]]
+grep -Fx 'E_TRACE trace belongs to another checked parent' "$work/err"
+completed=$((completed+1))
+
+# Take the suffix from the independent writer oracle, never the verifier.
+suffix=$(sed -n 's/^const SUFFIX: \&str = "\([0-9a-f]*\)";$/\1/p' tests/change-rules/history.vva)
+[[ $suffix =~ ^[0-9a-f]{64}$ ]]
+jq -n --arg suffix "$suffix" '{version:1,entry:"verify_birth_v1",call:88,method:"write_stdout",
+    before:"verified 2\n",after:("verified 2 "+$suffix+"\n")}' > "$work/reply"
+intent() {
+    local rc=0
+    "$compiler" certificate "$work/$1-revision.vvair" --against "$work/before-revision.vvair" \
+        --replay "$work/interpreter-before/before-suffix.trace" --request "$work/$2" \
+        --format json --limit 0 --no-store > "$work/intent.json" 2> "$work/problem" || rc=$?
+    if [[ $3 == requested ]]; then
+        [[ $rc == 0 && ! -s $work/problem ]]
+        jq -e '.replay.verdict=="requested" and .replay.problem==""' "$work/intent.json" >/dev/null
+    else
+        [[ $rc == 1 ]]
+        grep -E "^E_TRACE call $3" "$work/problem"
+        jq -e --rawfile reason "$work/problem" '.replay.verdict=="refused" and
+            .replay.problem==($reason|rtrimstr("\n"))' "$work/intent.json" >/dev/null
+    fi
+    completed=$((completed+1))
+}
+intent repair reply requested
+intent silent reply '88 write_stdout differs from requested reply$'
+intent double reply '89 expected .*, got write_stdout$'
+jq '.before="different"' "$work/reply" > "$work/wrong"
+intent repair wrong '88 write_stdout arguments differ at byte '
+jq '.call=87' "$work/reply" > "$work/wrong"
+intent repair wrong '88 write_stdout arguments differ at byte '
 
 # The clock, argument bytes, NUL-bearing input and exclusive file creation
 # cannot come from a second live execution.
@@ -343,7 +421,7 @@ mismatch '/status.set_status/d' '14 expected set_exit_status, got finish'
 mismatch '/status.set_status/p' '15 expected finish, got set_exit_status'
 mismatch 's/17u8/18u8/' '15 finish arguments differ at byte 17'
 # Change the entry name's first byte inside a record, retaining the footer.
-printf X | dd of="$work/stream.trace" bs=1 seek=46 conv=notrunc status=none
+printf X | dd of="$work/stream.trace" bs=1 seek=110 conv=notrunc status=none
 rc=0
 "${streams[@]}" --replay "$work/stream.trace" </dev/null > "$work/again" 2> "$work/errors" || rc=$?
 [[ $rc == 1 && ! -s $work/again ]]

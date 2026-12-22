@@ -124,6 +124,19 @@ Both clock controls and the extra main grant differ at entry, even if they
 never use the extra capability. The wrong tip, stale legacy reply and
 missing parent check differ at their first changed stdout write, calls
 88, 82 and 84 respectively. Call zero is the entry manifest.
+All eleven rows compare [certificate replay](../../../docs/structure.md#certificate-replay)
+with a direct run. The refactor skips candidate execution in the certificate
+and agrees on all three direct replays. Dropping the sole changed instance
+`ir:verify_records` would falsely predict that the stale tip is preserved.
+The refactor also tests parent binding since it matches the original calls
+but has different exact IR.
+
+For the intentional change, the request names call 88 and the exact move
+from `verified 2` to `verified 2 SUFFIX`, each followed by a newline.
+[The writer oracle](../history.vva) supplies the suffix. The repair
+consumes finish and end of input. A stale birth tip, a second write, the
+wrong preimage and a misplaced request each fail.
+
 The [stream fixture](streams.vva) replays a nonzero status, scalar return,
 binary input, clock and argument bytes after the granted directory moves.
 An altered record must fail integrity checking before any output.
