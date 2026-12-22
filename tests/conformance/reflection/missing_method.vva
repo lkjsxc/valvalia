@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED
+trait Size { fn size(&self) -> usize; }
+impl Size for u8 { fn size(&self) -> usize { 1 } }
+struct S { a: u8, b: bool }
+fn sum<comptime T: type>(v: &T) -> usize { let mut n = 0usize; comptime for f in T.fields() { n += v.(f).size(); } n }
+pub fn probe() -> usize { sum::<S>(&S { a: 1, b: true }) }

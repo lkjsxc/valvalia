@@ -138,7 +138,6 @@ impl Expansion<'_> {
         let wild = self.pattern(Pattern::Wild);
         let unit = self.program.types.len();
         self.program.types.push(TypeNode {
-            field_source: None,
             kind: Type::Tuple(Vec::new()),
             scope: self.scope,
             block: None,

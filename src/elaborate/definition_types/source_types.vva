@@ -34,9 +34,14 @@ impl Infer<'_, '_> {
         // Signature inference can visit another declaration under the caller's
         // bindings. Only a call in this body's lexical scope sees its locals.
         if scope >= self.source.scopes.len() && self.bindings.get(&call.name).is_some() {
+            // A copied body keeps the block scopes of its template.
+            let written = match self.source.reflected.get(&self.source_function) {
+                Some(template) => self.source.functions[*template].template,
+                None => self.source.functions[self.source_function].body,
+            };
             let mut block = Some(scope - self.source.scopes.len());
             while let Some(id) = block {
-                if self.source.functions[self.source_function].body == Some(id) {
+                if written == Some(id) {
                     return Err(a::Diagnostic::new(span, "E_TYPE", "a runtime binding cannot supply a compile-time function"));
                 }
                 block = self.source.blocks[id].parent;
@@ -44,12 +49,6 @@ impl Infer<'_, '_> {
         }
         let (index, field) = super::super::const_arguments::callee(self.source, self.names, call, scope, span, select)?;
         let mut args = Vec::new();
-        if self.source.functions[index].type_parameter {
-            let widths = super::super::const_arguments::field_widths(self.source, self.names, &call.arguments[0], scope, span)?;
-            args.push(self.shaped(Shape::Constant(widths.len())));
-            for width in widths { args.push(self.shaped(Shape::Constant(width))); }
-            return Ok(self.shaped(Shape::ConstantCall(index, args, span)));
-        }
         for arg in &call.arguments {
             if let Some(n) = crate::generics::const_arguments::literal(arg) {
                 args.push(self.shaped(Shape::Constant(n)));

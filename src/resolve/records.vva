@@ -191,7 +191,7 @@ fn constructor(p: &mut Program, names: &Resolver<'_>, owner: usize, id: ExprId,
             let resolved = semantic_type_path(names, value.scope, &ty.name, value.span)?;
             let option = p.types.len();
             p.types.push(TypeNode { kind: Type::Path(resolved), scope: value.scope, block: value.block,
-                span: value.span, field_source: None, higher_ranked: None, lending_input: None, trait_region: None });
+                span: value.span, higher_ranked: None, lending_input: None, trait_region: None });
             choices.push(Choice { owner, field: i, inputs: dependencies(p, option)?, site: value.span });
             let n = p.functions[function].type_results.len();
             p.functions[function].type_results.push(option);

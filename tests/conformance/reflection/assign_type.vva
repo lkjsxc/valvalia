@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+#[derive(Default)]
+struct S { a: u8, b: bool }
+fn fill<comptime T: type>() -> T { let mut v = T::default(); comptime for f in T.fields() { v.(f) = 1u8; } v }
+pub fn probe() -> usize { fill::<S>().a as usize }

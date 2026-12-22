@@ -1,0 +1,4 @@
+// expect: reject E_STAGE
+struct W<A> { a: A }
+fn n<comptime T: type>() -> usize { n::<W<T>>() }
+pub fn probe() -> usize { n::<W<u8>>() }

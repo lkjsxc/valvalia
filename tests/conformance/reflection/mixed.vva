@@ -1,0 +1,5 @@
+// expect: value 17
+struct S { a: u8, b: u8 }
+fn each<comptime T: type, F: FnMut(&str, usize)>(v: &T, f: F) { let mut f = f; comptime for g in T.fields() { f(g.name, v.(g) as usize); } }
+fn pad<comptime T: type, const N: usize>(v: &T) -> usize { let mut n = N; comptime for g in T.fields() { n += v.(g) as usize; } n }
+pub fn probe() -> usize { let v = S { a: 1, b: 2 }; let mut n = 0usize; each::<S>(&v, |name, x| { n += name.len() + x; }); n + pad::<S, 9>(&v) }

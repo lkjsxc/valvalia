@@ -1,0 +1,969 @@
+//! Field reflection copies source before names resolve. A function with a
+//! compile-time type parameter is copied once per type, a field loop once per
+//! field. Every copy keeps the lexical scope of the syntax it came from, then
+//! passes ordinary resolution, inference and checking.
+use super::{Namespace, Resolver, Result, last_name, visible};
+use crate::ast::*;
+use crate::ast::macros::source_name;
+
+use crate::syntax::comptime::{FIELD, FIELD_TYPE, FIELDS};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) const INSTANCE: &str = "$instance:";
+const RECORD: &str = "$record:";
+const INSTANCE_LIMIT: usize = 4096;
+const NODE_LIMIT: usize = 1048576;
+const TYPE_DEPTH: usize = 64;
+/// Shared type nodes for an omitted type and unit.
+const SHARED_TYPES: usize = 2;
+
+fn problem(span: Span, message: &str) -> Diagnostic {
+    Diagnostic::new(span, "E_STAGE", message)
+}
+
+fn is_field_loop(program: &Program, iterator: ExprId) -> bool {
+    matches!(&program.exprs[iterator].kind, Expr::Path(path) if path.name == FIELDS)
+}
+
+pub(super) fn needed(program: &Program) -> bool {
+    program.functions.iter().any(|function| function.template.is_some())
+        || program.exprs.iter().any(|node| matches!(&node.kind,
+            Expr::For { iterator, .. } if is_field_loop(program, *iterator)))
+}
+
+/// Reserved paths name an item by its arena index, not by a spelling.
+pub(super) fn reserved(name: &str) -> Option<Item> {
+    if let Some(index) = name.strip_prefix(INSTANCE) { return index.parse::<usize>().ok().map(|index: usize| Item::Function(index)); }
+    name.strip_prefix(RECORD)?.parse::<usize>().ok().map(|index: usize| Item::Struct(index))
+}
+
+#[derive(Clone)]
+struct Field {
+    name: String,
+    ty: TypeId,
+    width: Option<usize>,
+}
+
+#[derive(Clone, Default)]
+struct Env {
+    types: BTreeMap<String, TypeId>,
+    /// None keeps every written lifetime. Otherwise a lifetime without an
+    /// entry is left to ordinary elision.
+    lifetimes: Option<BTreeMap<String, String>>,
+    fields: BTreeMap<String, Field>,
+}
+
+#[derive(Clone, Copy)]
+enum Node { Expr(ExprId), Block(BlockId), Pattern(PatternId), Type(TypeId) }
+
+#[derive(Clone, Copy)]
+struct Site { scope: ModuleId, block: Option<BlockId>, span: Span }
+
+struct Expansion<'a> {
+    names: &'a Resolver<'a>,
+    p: Program,
+    /// Zero copies syntax unchanged.
+    envs: Vec<Env>,
+    work: Vec<(Node, usize)>,
+    instances: BTreeMap<(usize, String), usize>,
+    /// Last path segments that can select a template, including import aliases.
+    candidates: BTreeSet<String>,
+    limit: usize,
+}
+
+pub(super) fn expand(source: &Program) -> Result<Program> {
+    let names = Resolver::new(source)?;
+    let mut candidates: BTreeSet<String> = BTreeSet::new();
+    let mut dead = Vec::new();
+    for (index, function) in source.functions.iter().enumerate() {
+        let Some(body) = function.template else { continue; };
+        if names.function_owner(FunctionId { index }) != FunctionOwner::Free {
+            return Err(Diagnostic::new(function.span, "E_UNSUPPORTED",
+                "compile-time type parameters are supported on free functions"));
+        }
+        candidates.insert(function.name.clone());
+        dead.push(body);
+    }
+    if !candidates.is_empty() {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for import in &source.uses {
+                if candidates.contains(&last_name(&import.path).to_string()) && candidates.insert(import.alias.clone()) { changed = true; }
+            }
+        }
+    }
+    for node in &source.exprs {
+        if let Expr::For { iterator, body, .. } = &node.kind {
+            if is_field_loop(source, *iterator) { dead.push(*body); }
+        }
+    }
+    let mut unused: BTreeSet<ExprId> = BTreeSet::new();
+    for body in dead { for id in walk::block_expressions(source, body) { unused.insert(id); } }
+    let mut expansion = Expansion { names: &names, p: source.clone(), envs: vec![Env::default()], work: Vec::new(),
+        instances: BTreeMap::new(), candidates, limit: source.exprs.len() + NODE_LIMIT };
+    expansion.p.copies = Copies { first_expression: source.exprs.len(), first_pattern: source.patterns.len(), ..Copies::default() };
+    for id in 0usize..source.exprs.len() {
+        if !unused.contains(&id) { expansion.in_place(id)?; }
+    }
+    for id in 0usize..source.types.len() {
+        if expansion.computed(id) && !expansion.template_type(id) { expansion.dimensions(id, 0usize)?; }
+    }
+    expansion.finish()?;
+    let mut result = expansion.p;
+    // Templates have no independent meaning. Their copies retain every span.
+    for id in 0usize..source.types.len() {
+        if matches!(&source.types[id].kind, Type::Path(path) if path.name.starts_with(FIELD_TYPE)) {
+            result.types[id].kind = Type::Tuple(Vec::new());
+        }
+    }
+    for id in &unused { result.exprs[*id].kind = Expr::Tuple(Vec::new()); }
+    result.copies.originals = unused;
+    Ok(result)
+}
+
+impl Expansion<'_> {
+    fn scope(&self, site: Site) -> ModuleId {
+        match site.block { Some(block) => self.p.scopes.len() + block, None => site.scope }
+    }
+    fn expr_site(&self, id: ExprId) -> Site {
+        let node = &self.p.exprs[id];
+        Site { scope: node.scope, block: node.block, span: node.span }
+    }
+    fn type_site(&self, id: TypeId) -> Site {
+        let node = &self.p.types[id];
+        Site { scope: node.scope, block: node.block, span: node.span }
+    }
+
+    fn computed(&self, id: TypeId) -> bool {
+        match &self.p.types[id].kind {
+            Type::Path(path) => path.name.contains("("),
+            Type::Array { len, .. } => len.contains("("),
+            _ => false,
+        }
+    }
+
+    fn template_type(&self, id: TypeId) -> bool {
+        let span = self.p.types[id].span;
+        self.names.program.functions.iter().any(|function| function.template.is_some()
+            && super::in_span(function.span, span))
+    }
+
+    fn in_place(&mut self, id: ExprId) -> Result<()> {
+        let site = self.expr_site(id);
+        match self.p.exprs[id].kind.clone() {
+            Expr::Call { callee, args } => {
+                let Expr::Path(path) = self.p.exprs[callee].kind.clone() else { return Ok(()); };
+                let target = self.expr_site(callee);
+                if let Some((path, used)) = self.application(&path, &args, target, 0usize)? {
+                    self.p.exprs[callee].kind = Expr::Path(path);
+                    self.p.exprs[id].kind = Expr::Call { callee, args: args[used..].to_vec() };
+                }
+            }
+            Expr::Path(path) => {
+                if let Some((path, _)) = self.application(&path, &[0usize; 0], site, 0usize)? {
+                    self.p.exprs[id].kind = Expr::Path(path);
+                }
+            }
+            Expr::For { pattern, iterator, body } if is_field_loop(&self.p, iterator) => {
+                let kind = self.field_loop(pattern, iterator, body, site, 0usize)?;
+                self.p.exprs[id].kind = kind;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        while let Some((node, env)) = self.work.pop() {
+            if self.p.exprs.len() > self.limit {
+                return Err(problem(self.p.functions.last().unwrap().span, "field reflection exceeds 1048576 copied expressions"));
+            }
+            match node {
+                Node::Expr(id) => {
+                    let kind = self.expression(id, env)?;
+                    self.p.exprs[id].kind = kind;
+                }
+                Node::Block(id) => self.block_node(id, env)?,
+                Node::Pattern(id) => {
+                    let kind = self.pattern_node(id, env)?;
+                    self.p.patterns[id].kind = kind;
+                }
+                Node::Type(id) => self.type_node(id, env)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, node: ExprNode, source: ExprId) -> ExprId {
+        let copy = self.p.exprs.len();
+        self.p.exprs.push(node);
+        let source = self.p.copies.expression(source).unwrap_or(source);
+        self.p.copies.expressions.push(source);
+        copy
+    }
+    fn expr(&mut self, id: ExprId, env: usize) -> ExprId {
+        let node = self.p.exprs[id].clone();
+        let copy = self.add(node, id);
+        self.work.push((Node::Expr(copy), env));
+        copy
+    }
+    fn exprs(&mut self, ids: &[ExprId], env: usize) -> Vec<ExprId> {
+        let mut result = Vec::new();
+        for id in ids { result.push(self.expr(*id, env)); }
+        result
+    }
+    fn maybe(&mut self, id: Option<ExprId>, env: usize) -> Option<ExprId> {
+        match id { Some(id) => Some(self.expr(id, env)), None => None }
+    }
+    fn block(&mut self, id: BlockId, env: usize) -> BlockId {
+        let copy = self.p.blocks.len();
+        let node = self.p.blocks[id].clone();
+        self.p.blocks.push(node);
+        self.work.push((Node::Block(copy), env));
+        copy
+    }
+    fn pattern(&mut self, id: PatternId, env: usize) -> PatternId {
+        let copy = self.p.patterns.len();
+        let node = self.p.patterns[id].clone();
+        self.p.patterns.push(node);
+        let source = self.p.copies.pattern(id).unwrap_or(id);
+        self.p.copies.patterns.push(source);
+        if let Some(binding) = self.p.macro_pattern_bindings.get(&id).copied() {
+            self.p.macro_pattern_bindings.insert(copy, binding);
+        }
+        self.work.push((Node::Pattern(copy), env));
+        copy
+    }
+    fn patterns(&mut self, ids: &[PatternId], env: usize) -> Vec<PatternId> {
+        let mut result = Vec::new();
+        for id in ids { result.push(self.pattern(*id, env)); }
+        result
+    }
+    fn ty(&mut self, id: TypeId, env: usize) -> TypeId {
+        if id < SHARED_TYPES { return id; }
+        let mut id = id;
+        let mut env = env;
+        if let Type::Path(path) = &self.p.types[id].kind {
+            if path.qualification.is_none() && path.args.is_empty() {
+                let mut selected = self.envs[env].types.get(&path.name).copied();
+                if let Some(binder) = path.name.as_str().strip_prefix(FIELD_TYPE) {
+                    selected = self.envs[env].fields.get(&binder.to_string()).map(|field: &Field| field.ty);
+                }
+                if let Some(selected) = selected { id = selected; env = 0usize; }
+            }
+        }
+        if id < SHARED_TYPES { return id; }
+        let copy = self.p.types.len();
+        let node = self.p.types[id].clone();
+        self.p.types.push(node);
+        if let Some(mut form) = self.p.impl_traits.get(&id).cloned() {
+            let mut bounds = Vec::new();
+            for bound in &form.bounds { bounds.push(self.ty(*bound, env)); }
+            form.bounds = bounds;
+            self.p.impl_traits.insert(copy, form);
+        }
+        if let Some(text) = self.p.constant_arguments.get(&id).cloned() { self.p.constant_arguments.insert(copy, text); }
+        if let Some(owner) = self.p.value_argument_lists.get(&id).cloned() { self.p.value_argument_lists.insert(copy, owner); }
+        if let Some(span) = self.p.array_length_spans.get(&id).copied() { self.p.array_length_spans.insert(copy, span); }
+        if self.p.relaxed_bounds.contains(&id) { self.p.relaxed_bounds.insert(copy); }
+        self.work.push((Node::Type(copy), env));
+        copy
+    }
+    fn types(&mut self, ids: &[TypeId], env: usize) -> Vec<TypeId> {
+        let mut result = Vec::new();
+        for id in ids { result.push(self.ty(*id, env)); }
+        result
+    }
+    fn maybe_type(&mut self, id: Option<TypeId>, env: usize) -> Option<TypeId> {
+        match id { Some(id) => Some(self.ty(id, env)), None => None }
+    }
+
+    fn lifetime(&self, name: &str, env: usize) -> Option<String> {
+        if name.is_empty() || name == "'static" { return Some(name.to_string()); }
+        match &self.envs[env].lifetimes {
+            Some(map) => map.get(&name.to_string()).cloned(),
+            None => Some(name.to_string()),
+        }
+    }
+    fn lifetime_name(&self, id: TypeId) -> Option<String> {
+        match &self.p.types[id].kind {
+            Type::Path(path) if path.name.starts_with('\'') => Some(path.name.clone()),
+            _ => None,
+        }
+    }
+    /// Copy generic arguments, omitting a lifetime that ordinary elision fills.
+    fn arguments(&mut self, ids: &[TypeId], env: usize) -> Vec<TypeId> {
+        let mut result = Vec::new();
+        for id in ids {
+            if let Some(name) = self.lifetime_name(*id) {
+                let Some(name) = self.lifetime(&name, env) else { continue; };
+                let copy = self.ty(*id, 0usize);
+                if let Type::Path(path) = &mut self.p.types[copy].kind { path.name = name; }
+                result.push(copy);
+            } else { result.push(self.ty(*id, env)); }
+        }
+        result
+    }
+
+    /// Copy a path. A compile-time type before :: becomes an explicit receiver.
+    fn path(&mut self, path: Path, site: Site, env: usize) -> Path {
+        let mut path = path;
+        if let Some(mut qualification) = path.qualification.clone() {
+            qualification.receiver = self.ty(qualification.receiver, env);
+            qualification.trait_ty = self.maybe_type(qualification.trait_ty, env);
+            path.qualification = Some(qualification);
+        } else if let Some(at) = path.name.find("::") {
+            if let Some(ty) = self.envs[env].types.get(&path.name[..at].to_string()).copied() {
+                let receiver = self.ty(ty, 0usize);
+                let member = path.name[at + 2usize..].to_string();
+                path.name = member;
+                path.qualification = Some(QualifiedPath { receiver, trait_ty: None, member_span: site.span });
+            }
+        }
+        path.args = self.arguments(&path.args, env);
+        for index in 0usize..path.bindings.len() {
+            let value = path.bindings[index].value;
+            path.bindings[index].value = self.ty(value, env);
+        }
+        path
+    }
+
+    fn record_path(&mut self, path: Path, site: Site, env: usize) -> Result<Path> {
+        if path.qualification.is_none() && path.args.is_empty() {
+            if let Some(ty) = self.envs[env].types.get(&path.name).copied() {
+                let (index, inner) = self.record(ty, site.span)?;
+                let mut args = Vec::new();
+                for parameter in self.p.structs[index].generics.clone() {
+                    if parameter.lifetime { continue; }
+                    let argument = *inner.types.get(&parameter.name).unwrap();
+                    args.push(self.ty(argument, 0usize));
+                }
+                return Ok(Path { name: format!("{RECORD}{index}"), declaration: None, qualification: None,
+                    args, bindings: Vec::new() });
+            }
+        }
+        Ok(self.path(path, site, env))
+    }
+
+    fn type_node(&mut self, id: TypeId, env: usize) -> Result<()> {
+        let site = self.type_site(id);
+        let kind = match self.p.types[id].kind.clone() {
+            Type::Path(path) => Type::Path(self.path(path, site, env)),
+            Type::Ref { mutable, lifetime, inner } => {
+                let lifetime = self.lifetime(&lifetime, env).unwrap_or(String::new());
+                Type::Ref { mutable, lifetime, inner: self.ty(inner, env) }
+            }
+            Type::Dyn(bounds) => Type::Dyn(self.arguments(&bounds, env)),
+            Type::Slice(inner) => Type::Slice(self.ty(inner, env)),
+            Type::Array { inner, len } => Type::Array { inner: self.ty(inner, env), len },
+            Type::Tuple(parts) => Type::Tuple(self.types(&parts, env)),
+            Type::Function { params, result, authority } => {
+                let params = self.types(&params, env);
+                Type::Function { params, result: self.ty(result, env), authority }
+            }
+            Type::Infer => Type::Infer,
+            Type::Never => Type::Never,
+        };
+        self.p.types[id].kind = kind;
+        self.dimensions(id, env)
+    }
+
+    /// A dimension keeps its call as text. Name the selected instance there.
+    fn dimensions(&mut self, id: TypeId, env: usize) -> Result<()> {
+        let site = self.type_site(id);
+        if let Some(text) = self.p.constant_arguments.get(&id).cloned() {
+            if let Some(text) = self.dimension(&text, site, env)? {
+                if let Type::Path(path) = &mut self.p.types[id].kind { path.name = text.clone(); }
+                self.p.constant_arguments.insert(id, text);
+            }
+            return Ok(());
+        }
+        let len = match &self.p.types[id].kind { Type::Array { len, .. } => len.clone(), _ => return Ok(()) };
+        if let Some(text) = self.dimension(&len, site, env)? {
+            if let Type::Array { len, .. } = &mut self.p.types[id].kind { *len = text; }
+        }
+        Ok(())
+    }
+
+    fn dimension(&mut self, text: &str, site: Site, env: usize) -> Result<Option<String>> {
+        let Some(call) = crate::dimension_syntax::call(source_name(text)) else { return Ok(None); };
+        if !call.field.is_empty() { return Ok(None); }
+        let Some(template) = self.template(&call.name, site) else { return Ok(None); };
+        let mut angle = Vec::new();
+        for atom in &call.arguments[..call.generics] { angle.push(self.named_type(atom, Vec::new(), site)); }
+        let mut leading = 0usize;
+        for (_, argument) in &self.p.functions[template].comptime { if *argument { leading += 1usize; } }
+        if call.arguments.len() - call.generics < leading { return Ok(None); }
+        let mut values = Vec::new();
+        for atom in &call.arguments[call.generics..call.generics + leading] {
+            values.push(self.named_type(atom, Vec::new(), site));
+        }
+        let Some((index, rest)) = self.select(template, &angle, &values, site, env)? else { return Ok(None); };
+        let mut result = format!("{INSTANCE}{index}");
+        if !rest.is_empty() {
+            result.push_str("::<");
+            for (at, id) in rest.iter().enumerate() {
+                if at != 0usize { result.push(','); }
+                if let Type::Path(path) = &self.p.types[*id].kind { result.push_str(&path.name); }
+            }
+            result.push('>');
+        }
+        result.push('(');
+        for (at, atom) in call.arguments[call.generics + leading..].iter().enumerate() {
+            if at != 0usize { result.push(','); }
+            result.push_str(atom);
+        }
+        result.push(')');
+        Ok(Some(result))
+    }
+
+    fn named_type(&mut self, name: &str, args: Vec<TypeId>, site: Site) -> TypeId {
+        let id = self.p.types.len();
+        self.p.types.push(TypeNode { scope: site.scope, block: site.block, span: site.span,
+            kind: Type::Path(Path { name: name.to_string(), declaration: None, qualification: None, args, bindings: Vec::new() }),
+            higher_ranked: None, lending_input: None, trait_region: None });
+        id
+    }
+
+    /// Select a template through ordinary lookup. An unresolved or inaccessible
+    /// name keeps its ordinary diagnostic.
+    fn template(&self, name: &str, site: Site) -> Option<usize> {
+        let name = source_name(name);
+        if !self.candidates.contains(&last_name(name).to_string()) { return None; }
+        let resolved = self.names.path(self.scope(site), name, Namespace::Value, site.span, true).ok()??;
+        let Item::Function(index) = self.names.declarations[resolved.binding?.declaration].item else { return None; };
+        if self.p.functions[index].template.is_some() { Some(index) } else { None }
+    }
+
+    /// Return the instance path and the number of leading type arguments.
+    /// A use without explicit types stays for inference to report, because a
+    /// local binding can still hide the function.
+    fn application(&mut self, path: &Path, args: &[ExprId], site: Site, env: usize) -> Result<Option<(Path, usize)>> {
+        if self.candidates.is_empty() || path.qualification.is_some() || !path.bindings.is_empty() { return Ok(None); }
+        let Some(template) = self.template(&path.name, site) else { return Ok(None); };
+        let mut leading = 0usize;
+        for (_, argument) in &self.p.functions[template].comptime { if *argument { leading += 1usize; } }
+        if args.len() < leading { return Ok(None); }
+        let mut values = Vec::new();
+        for id in &args[..leading] {
+            let Expr::Path(ty) = self.p.exprs[*id].kind.clone() else { return Ok(None); };
+            if ty.qualification.is_some() { return Ok(None); }
+            let at = self.expr_site(*id);
+            let known = ty.name.starts_with(FIELD_TYPE) || self.envs[env].types.contains_key(&ty.name)
+                || matches!(self.names.path(self.scope(at), &ty.name, Namespace::Type, at.span, true), Ok(Some(_)));
+            if !known { return Ok(None); }
+            values.push(self.named_type(&ty.name, ty.args.clone(), at));
+        }
+        let Some((index, args)) = self.select(template, &path.args, &values, site, env)? else { return Ok(None); };
+        Ok(Some((Path { name: format!("{INSTANCE}{index}"), declaration: None, qualification: None,
+            args, bindings: Vec::new() }, leading)))
+    }
+
+    fn select(&mut self, template: usize, angle: &[TypeId], values: &[TypeId], site: Site, env: usize)
+        -> Result<Option<(usize, Vec<TypeId>)>> {
+        let function = self.p.functions[template].clone();
+        let mut written: Vec<String> = Vec::new();
+        let mut explicit = Vec::new();
+        for id in angle {
+            if let Some(name) = self.lifetime_name(*id) { written.push(name); } else { explicit.push(*id); }
+        }
+        let mut regions: Vec<String> = Vec::new();
+        let mut positions: Vec<Option<String>> = Vec::new();
+        for parameter in &function.generics {
+            if parameter.lifetime { regions.push(parameter.name.clone()); continue; }
+            let mut form: Option<bool> = None;
+            for (name, argument) in &function.comptime { if *name == parameter.name { form = Some(*argument); } }
+            if parameter.implicit || form == Some(true) { continue; }
+            positions.push(if form.is_some() { Some(parameter.name.clone()) } else { None });
+        }
+        // Ordinary arguments may be left to inference; compile-time types may not.
+        let staged = positions.iter().filter(|position| position.is_some()).count();
+        if explicit.len() == staged { positions.retain(|position| position.is_some()); }
+        if explicit.len() != positions.len() { return Ok(None); }
+        let mut lifetimes: BTreeMap<String, String> = BTreeMap::new();
+        if !written.is_empty() {
+            if written.len() != regions.len() {
+                return Err(problem(site.span, "write every lifetime of the compile-time function or none"));
+            }
+            for (at, name) in written.iter().enumerate() {
+                if lifetimes.insert(name.clone(), regions[at].clone()).is_some_and(|old: String| old != regions[at]) {
+                    return Err(problem(site.span, "one lifetime cannot stand for two lifetimes of a compile-time function"));
+                }
+            }
+        }
+        let closing = self.envs.len();
+        self.envs.push(Env { types: BTreeMap::new(), lifetimes: Some(lifetimes), fields: BTreeMap::new() });
+        let mut types: BTreeMap<String, TypeId> = BTreeMap::new();
+        let mut rest = Vec::new();
+        for (at, id) in explicit.iter().enumerate() {
+            match &positions[at] {
+                Some(name) => { let ty = self.closed(*id, env, closing)?; types.insert(name.clone(), ty); }
+                None => rest.push(self.ty(*id, env)),
+            }
+        }
+        let mut at = 0usize;
+        for (name, argument) in &function.comptime {
+            if !*argument { continue; }
+            let ty = self.closed(values[at], env, closing)?;
+            types.insert(name.clone(), ty);
+            at += 1usize;
+        }
+        let mut label = String::new();
+        for (name, _) in &function.comptime {
+            if !label.is_empty() { label.push(','); }
+            label.push_str(&self.text(*types.get(name).unwrap(), 0usize)?);
+        }
+        let key = (template, label.clone());
+        if let Some(index) = self.instances.get(&key) { return Ok(Some((*index, rest))); }
+        if self.instances.len() >= INSTANCE_LIMIT {
+            return Err(problem(site.span, "field reflection exceeds 4096 function instances"));
+        }
+        let index = self.p.functions.len();
+        self.instances.insert(key, index);
+        self.instance(template, function, types, &label);
+        Ok(Some((index, rest)))
+    }
+
+    /// Finish one type's own copy now, since its text selects the instance.
+    fn closed(&mut self, id: TypeId, env: usize, closing: usize) -> Result<TypeId> {
+        let pending = std::mem::replace(&mut self.work, Vec::new());
+        let copy = self.ty(id, env);
+        let first = self.finish();
+        let result = self.ty(copy, closing);
+        let second = self.finish();
+        self.work = pending;
+        first?;
+        second?;
+        Ok(result)
+    }
+
+    fn instance(&mut self, template: usize, source: Function, types: BTreeMap<String, TypeId>, label: &str) {
+        let env = self.envs.len();
+        self.envs.push(Env { types, lifetimes: None, fields: BTreeMap::new() });
+        let mut function = source;
+        let index = self.p.functions.len();
+        function.name = format!("{}<{label}>", function.name);
+        let mut generics = Vec::new();
+        for parameter in &function.generics {
+            if function.comptime.iter().any(|(name, _)| *name == parameter.name) { continue; }
+            let mut parameter = parameter.clone();
+            parameter.bounds = self.arguments(&parameter.bounds, env);
+            parameter.default = self.maybe_type(parameter.default, env);
+            generics.push(parameter);
+        }
+        function.generics = generics;
+        for at in 0usize..function.predicates.len() {
+            let target = function.predicates[at].target;
+            function.predicates[at].target = self.ty(target, env);
+            let bounds = function.predicates[at].bounds.clone();
+            function.predicates[at].bounds = self.arguments(&bounds, env);
+        }
+        for at in 0usize..function.params.len() {
+            let ty = function.params[at].ty;
+            function.params[at].ty = self.ty(ty, env);
+        }
+        function.result = self.ty(function.result, env);
+        if let Some(form) = self.p.impl_traits.get_mut(&function.result) {
+            if form.result.is_some() { form.result = Some(index); }
+        }
+        function.body = Some(self.block(function.template.unwrap(), env));
+        function.comptime = Vec::new();
+        function.template = None;
+        if let Some(patterns) = self.p.function_patterns.get(&template).cloned() {
+            let mut copies = Vec::new();
+            for (at, pattern) in patterns { copies.push((at, self.pattern(pattern, env))); }
+            self.p.function_patterns.insert(index, copies);
+        }
+        self.p.reflected.insert(index, template);
+        self.p.functions.push(function);
+    }
+
+    /// Canonical source identity of a closed type. Types that mention an
+    /// ordinary parameter have no declaration to inspect.
+    fn text(&self, id: TypeId, depth: usize) -> Result<String> {
+        let site = self.type_site(id);
+        if depth > TYPE_DEPTH { return Err(problem(site.span, "a compile-time type argument nests more than 64 levels")); }
+        match &self.p.types[id].kind {
+            Type::Path(path) if path.qualification.is_none() && path.bindings.is_empty() => {
+                if path.name.starts_with('\'') { return Ok(path.name.clone()); }
+                if path.name == "type" { return Err(problem(site.span, "the kind of types is not a record")); }
+                if let Some(text) = self.p.constant_arguments.get(&id) { return Ok(text.clone()); }
+                if self.names.generic_path(path, site.span) {
+                    return Err(problem(site.span, &format!("{} is an ordinary type parameter, only a concrete type or a comptime parameter has fields", path.name)));
+                }
+                let Some(resolved) = self.names.path(self.scope(site), &path.name, Namespace::Type, site.span, true)? else {
+                    return Err(Diagnostic::new(site.span, "E_NAME", &format!("unresolved name {}", path.name)));
+                };
+                let mut out = resolved.name;
+                for (at, argument) in path.args.iter().enumerate() {
+                    out.push(if at == 0usize { '<' } else { ',' });
+                    out.push_str(&self.text(*argument, depth + 1usize)?);
+                }
+                if !path.args.is_empty() { out.push('>'); }
+                Ok(out)
+            }
+            Type::Ref { mutable, lifetime, inner } => {
+                let inner = self.text(*inner, depth + 1usize)?;
+                let space = if lifetime.is_empty() { "" } else { " " };
+                Ok(format!("&{lifetime}{space}{}{inner}", if *mutable { "mut " } else { "" }))
+            }
+            Type::Slice(inner) => Ok(format!("[{}]", self.text(*inner, depth + 1usize)?)),
+            Type::Array { inner, len } => Ok(format!("[{};{len}]", self.text(*inner, depth + 1usize)?)),
+            Type::Tuple(parts) => {
+                let mut out = "(".to_string();
+                for part in parts { out.push_str(&self.text(*part, depth + 1usize)?); out.push(','); }
+                out.push(')');
+                Ok(out)
+            }
+            _ => Err(problem(site.span, "a compile-time type argument must be a named type, reference, array or tuple")),
+        }
+    }
+
+    /// Follow aliases to a struct and bind its parameters to this type's arguments.
+    fn record(&mut self, ty: TypeId, span: Span) -> Result<(usize, Env)> {
+        let mut ty = ty;
+        let mut aliases = BTreeSet::new();
+        loop {
+            let site = self.type_site(ty);
+            let Type::Path(path) = self.p.types[ty].kind.clone() else {
+                return Err(problem(span, "only a struct has fields to visit"));
+            };
+            if path.qualification.is_some() { return Err(problem(span, "only a struct has fields to visit")); }
+            if self.names.generic_path(&path, site.span) {
+                return Err(problem(span, &format!("the fields of {} are unknown here, declare it as comptime {}: type", path.name, path.name)));
+            }
+            let Some(resolved) = self.names.path(self.scope(site), &path.name, Namespace::Type, site.span, true)? else {
+                return Err(Diagnostic::new(site.span, "E_NAME", &format!("unresolved name {}", path.name)));
+            };
+            let Some(binding) = resolved.binding else { return Err(problem(span, &format!("{} has no fields to visit", path.name))); };
+            let item = self.names.declarations[binding.declaration].item;
+            let (generics, target) = match item {
+                Item::Struct(index) => {
+                    let record = &self.p.structs[index];
+                    if record.attrs.iter().any(|attr| attr.name == "$comptime") {
+                        return Err(problem(span, "a compile-time record has no runtime fields"));
+                    }
+                    (record.generics.clone(), None)
+                }
+                Item::Alias(index) => {
+                    if !aliases.insert(index) { return Err(Diagnostic::new(site.span, "E_TYPE", "recursive type alias")); }
+                    (self.p.aliases[index].generics.clone(), Some(self.p.aliases[index].ty))
+                }
+                _ => return Err(problem(span, &format!("{} is not a struct, only a struct has fields to visit", path.name))),
+            };
+            let env = self.bind(&generics, &path.args, span)?;
+            let Some(target) = target else {
+                let Item::Struct(index) = item else { return Err(problem(span, "only a struct has fields to visit")); };
+                return Ok((index, env));
+            };
+            let at = self.envs.len();
+            self.envs.push(env);
+            ty = self.closed(target, at, 0usize)?;
+        }
+    }
+
+    fn bind(&mut self, generics: &[GenericParam], args: &[TypeId], span: Span) -> Result<Env> {
+        let mut lifetimes: BTreeMap<String, String> = BTreeMap::new();
+        let mut types: BTreeMap<String, TypeId> = BTreeMap::new();
+        let mut written = Vec::new();
+        let mut explicit = Vec::new();
+        for id in args {
+            if let Some(name) = self.lifetime_name(*id) { written.push(name); } else { explicit.push(*id); }
+        }
+        let mut region = 0usize;
+        let mut position = 0usize;
+        for parameter in generics {
+            if parameter.lifetime {
+                if let Some(name) = written.get(region) { lifetimes.insert(parameter.name.clone(), name.clone()); }
+                region += 1usize;
+                continue;
+            }
+            let Some(argument) = explicit.get(position).copied() else {
+                return Err(problem(span, &format!("write the argument for {} to visit these fields", parameter.name)));
+            };
+            types.insert(parameter.name.clone(), argument);
+            position += 1usize;
+        }
+        if position != explicit.len() { return Err(Diagnostic::new(span, "E_TYPE", "type argument count differs")); }
+        Ok(Env { types, lifetimes: Some(lifetimes), fields: BTreeMap::new() })
+    }
+
+    fn record_fields(&mut self, ty: TypeId, site: Site) -> Result<Vec<Field>> {
+        let (index, env) = self.record(ty, site.span)?;
+        let at = self.envs.len();
+        self.envs.push(env);
+        let record = self.p.structs[index].clone();
+        let owner = super::module(&self.p, &record.module);
+        let mut result = Vec::new();
+        for field in &record.fields {
+            if !visible(&self.p, owner, field.public, site.scope) {
+                return Err(problem(site.span, &format!("cannot visit private field {}.{}", record.name, field.name)));
+            }
+            let ty = self.closed(field.ty, at, 0usize)?;
+            let mut width = None;
+            if let Type::Path(path) = &self.p.types[ty].kind {
+                if path.qualification.is_none() && path.args.is_empty() {
+                    let at = self.type_site(ty);
+                    if self.names.path(self.scope(at), &path.name, Namespace::Type, at.span, true)?
+                        .is_some_and(|found| found.binding.is_none()) {
+                        width = crate::dimension_syntax::field_width(&path.name);
+                    }
+                }
+            }
+            result.push(Field { name: field.name.clone(), ty, width });
+        }
+        Ok(result)
+    }
+
+    fn field_loop(&mut self, pattern: PatternId, iterator: ExprId, body: BlockId, site: Site, env: usize) -> Result<Expr> {
+        let Pattern::Bind { name: binder, .. } = self.p.patterns[pattern].kind.clone() else {
+            return Err(problem(site.span, "a field loop binds one name"));
+        };
+        let Expr::Path(path) = self.p.exprs[iterator].kind.clone() else { return Err(problem(site.span, "a field loop visits a record type")); };
+        self.exits(body)?;
+        let head = self.expr_site(iterator);
+        let ty = self.closed(path.qualification.unwrap().receiver, env, 0usize)?;
+        let mut statements = Vec::new();
+        for field in self.record_fields(ty, head)? {
+            let mut inner = self.envs[env].clone();
+            inner.fields.insert(binder.clone(), field);
+            let at = self.envs.len();
+            self.envs.push(inner);
+            let copy = self.block(body, at);
+            let span = self.p.blocks[body].span;
+            let value = self.add(ExprNode { scope: site.scope, block: site.block, kind: Expr::Block(copy), span }, iterator);
+            statements.push(Stmt::Expr { value, semicolon: false });
+        }
+        let block = self.p.blocks.len();
+        self.p.blocks.push(Block { scope: site.scope, parent: site.block, statements, tail: None, span: site.span });
+        Ok(Expr::Block(block))
+    }
+
+    /// The copies are not iterations, so a loop exit would leave an outer loop.
+    fn exits(&self, body: BlockId) -> Result<()> {
+        let all = walk::block_expressions(&self.p, body);
+        let mut inner: BTreeSet<ExprId> = BTreeSet::new();
+        for id in &all {
+            let body = match &self.p.exprs[*id].kind {
+                Expr::While { body, .. } | Expr::WhileLet { body, .. } | Expr::Loop { body } => *body,
+                Expr::For { iterator, body, .. } if !is_field_loop(&self.p, *iterator) => *body,
+                _ => continue,
+            };
+            for id in walk::block_expressions(&self.p, body) { inner.insert(id); }
+        }
+        for id in all {
+            if matches!(self.p.exprs[id].kind, Expr::Break(_) | Expr::Continue) && !inner.contains(&id) {
+                return Err(problem(self.p.exprs[id].span, "break and continue cannot leave a field loop"));
+            }
+        }
+        Ok(())
+    }
+
+    fn field(&self, binder: &str, span: Span, env: usize) -> Result<Field> {
+        self.envs[env].fields.get(&binder.to_string()).cloned()
+            .ok_or_else(|| problem(span, "this field belongs to another loop"))
+    }
+
+    fn expression(&mut self, id: ExprId, env: usize) -> Result<Expr> {
+        let site = self.expr_site(id);
+        Ok(match self.p.exprs[id].kind.clone() {
+            Expr::Path(path) => {
+                if let Some(value) = path.name.as_str().strip_prefix(FIELD) {
+                    let Some((binder, property)) = value.split_once('.') else { return Err(problem(site.span, "unknown field property")); };
+                    let field = self.field(binder, site.span, env)?;
+                    if property == "name" { return Ok(Expr::String(field.name)); }
+                    let Some(width) = field.width else {
+                        return Err(problem(site.span, &format!("field {} has no width, which requires a builtin unsigned integer", field.name)));
+                    };
+                    return Ok(Expr::Int(format!("{width}usize")));
+                }
+                if path.name.starts_with(FIELD_TYPE) {
+                    return Err(problem(site.span, "a field type is not a value"));
+                }
+                if let Some((path, _)) = self.application(&path, &[0usize; 0], site, env)? { return Ok(Expr::Path(path)); }
+                Expr::Path(self.path(path, site, env))
+            }
+            Expr::Call { callee, args } => {
+                let mut used = 0usize;
+                let mut selected = None;
+                if let Expr::Path(path) = self.p.exprs[callee].kind.clone() {
+                    let target = self.expr_site(callee);
+                    if let Some((path, count)) = self.application(&path, &args, target, env)? {
+                        used = count;
+                        selected = Some(self.add(ExprNode { scope: target.scope, block: target.block,
+                            kind: Expr::Path(path), span: target.span }, callee));
+                    }
+                }
+                let callee = match selected { Some(callee) => callee, None => self.expr(callee, env) };
+                Expr::Call { callee, args: self.exprs(&args[used..], env) }
+            }
+            Expr::For { pattern, iterator, body } => {
+                if is_field_loop(&self.p, iterator) { return self.field_loop(pattern, iterator, body, site, env); }
+                let pattern = self.pattern(pattern, env);
+                let iterator = self.expr(iterator, env);
+                Expr::For { pattern, iterator, body: self.block(body, env) }
+            }
+            Expr::Field { value, name } => {
+                let name = match name.as_str().strip_prefix(FIELD) {
+                    Some(binder) => self.field(binder, site.span, env)?.name,
+                    None => name.clone(),
+                };
+                Expr::Field { value: self.expr(value, env), name }
+            }
+            Expr::Struct { path, fields, base } => {
+                let path = self.record_path(path, site, env)?;
+                let mut values = Vec::new();
+                for (name, value) in fields { values.push((name, self.expr(value, env))); }
+                Expr::Struct { path, fields: values, base: self.maybe(base, env) }
+            }
+            Expr::Tuple(values) => Expr::Tuple(self.exprs(&values, env)),
+            Expr::Par(values) => Expr::Par(self.exprs(&values, env)),
+            Expr::Array(values) => Expr::Array(self.exprs(&values, env)),
+            Expr::Repeat { value, count } => {
+                let value = self.expr(value, env);
+                Expr::Repeat { value, count: self.expr(count, env) }
+            }
+            Expr::Unary { op, value } => Expr::Unary { op, value: self.expr(value, env) },
+            Expr::Binary { op, left, right } => {
+                let left = self.expr(left, env);
+                Expr::Binary { op, left, right: self.expr(right, env) }
+            }
+            Expr::Assign { op, place, value } => {
+                let place = self.expr(place, env);
+                Expr::Assign { op, place, value: self.expr(value, env) }
+            }
+            Expr::Borrow { mutable, value } => Expr::Borrow { mutable, value: self.expr(value, env) },
+            Expr::Cast { value, ty } => {
+                let value = self.expr(value, env);
+                Expr::Cast { value, ty: self.ty(ty, env) }
+            }
+            Expr::Method { receiver, name, types, args } => {
+                let receiver = self.expr(receiver, env);
+                let types = self.arguments(&types, env);
+                Expr::Method { receiver, name, types, args: self.exprs(&args, env) }
+            }
+            Expr::Index { value, index } => {
+                let value = self.expr(value, env);
+                Expr::Index { value, index: self.expr(index, env) }
+            }
+            Expr::Block(body) => Expr::Block(self.block(body, env)),
+            Expr::If { condition, then_block, otherwise } => {
+                let condition = self.expr(condition, env);
+                let then_block = self.block(then_block, env);
+                Expr::If { condition, then_block, otherwise: self.maybe(otherwise, env) }
+            }
+            Expr::IfLet { pattern, value, then_block, otherwise } => {
+                let pattern = self.pattern(pattern, env);
+                let value = self.expr(value, env);
+                let then_block = self.block(then_block, env);
+                Expr::IfLet { pattern, value, then_block, otherwise: self.maybe(otherwise, env) }
+            }
+            Expr::While { condition, body } => {
+                let condition = self.expr(condition, env);
+                Expr::While { condition, body: self.block(body, env) }
+            }
+            Expr::WhileLet { pattern, value, body } => {
+                let pattern = self.pattern(pattern, env);
+                let value = self.expr(value, env);
+                Expr::WhileLet { pattern, value, body: self.block(body, env) }
+            }
+            Expr::Loop { body } => Expr::Loop { body: self.block(body, env) },
+            Expr::Match { value, arms } => {
+                let value = self.expr(value, env);
+                let mut copies = Vec::new();
+                for arm in arms {
+                    let pattern = self.pattern(arm.pattern, env);
+                    let guard = self.maybe(arm.guard, env);
+                    copies.push(Arm { pattern, guard, value: self.expr(arm.value, env), span: arm.span });
+                }
+                Expr::Match { value, arms: copies }
+            }
+            Expr::Closure { moved, params, patterns, result, body } => {
+                let mut params = params;
+                for at in 0usize..params.len() {
+                    let ty = params[at].ty;
+                    params[at].ty = self.ty(ty, env);
+                }
+                let patterns = self.patterns(&patterns, env);
+                let result = self.maybe_type(result, env);
+                Expr::Closure { moved, params, patterns, result, body: self.expr(body, env) }
+            }
+            Expr::Return(value) => Expr::Return(self.maybe(value, env)),
+            Expr::Break(value) => Expr::Break(self.maybe(value, env)),
+            Expr::Macro { name, args, separator } => Expr::Macro { name, args: self.exprs(&args, env), separator },
+            Expr::Try(value) => Expr::Try(self.expr(value, env)),
+            Expr::Diverge(value) => Expr::Diverge(self.expr(value, env)),
+            Expr::Range { start, end, inclusive } => {
+                let start = self.maybe(start, env);
+                Expr::Range { start, end: self.maybe(end, env), inclusive }
+            }
+            Expr::Int(value) => Expr::Int(value),
+            Expr::Float(value) => Expr::Float(value),
+            Expr::Bool(value) => Expr::Bool(value),
+            Expr::String(value) => Expr::String(value),
+            Expr::FilePath => Expr::FilePath,
+            Expr::Char(value) => Expr::Char(value),
+            Expr::Bytes(value) => Expr::Bytes(value),
+            Expr::Continue => Expr::Continue,
+            Expr::MacroInvocation(call) => Expr::MacroInvocation(call),
+        })
+    }
+
+    fn block_node(&mut self, id: BlockId, env: usize) -> Result<()> {
+        let source = self.p.blocks[id].clone();
+        let mut statements = Vec::new();
+        for statement in source.statements {
+            statements.push(match statement {
+                Stmt::Let { pattern, ty, value, span } => {
+                    let pattern = self.pattern(pattern, env);
+                    let ty = self.maybe_type(ty, env);
+                    Stmt::Let { pattern, ty, value: self.maybe(value, env), span }
+                }
+                Stmt::Expr { value, semicolon } => Stmt::Expr { value: self.expr(value, env), semicolon },
+                // Local items and imports stay in the original block. Copied
+                // names still resolve through that block's scope.
+                Stmt::Item(_) => continue,
+                Stmt::MacroInvocation(call) => Stmt::MacroInvocation(call),
+            });
+        }
+        self.p.blocks[id].statements = statements;
+        self.p.blocks[id].tail = self.maybe(source.tail, env);
+        Ok(())
+    }
+
+    fn pattern_node(&mut self, id: PatternId, env: usize) -> Result<Pattern> {
+        let node = self.p.patterns[id].clone();
+        let site = Site { scope: node.scope, block: node.block, span: node.span };
+        Ok(match node.kind {
+            Pattern::Path(path) => Pattern::Path(self.path(path, site, env)),
+            Pattern::Literal(value) => Pattern::Literal(self.expr(value, env)),
+            Pattern::Range { start, end, inclusive } => {
+                let start = self.maybe(start, env);
+                Pattern::Range { start, end: self.maybe(end, env), inclusive }
+            }
+            Pattern::Tuple(fields) => Pattern::Tuple(self.patterns(&fields, env)),
+            Pattern::Slice(fields) => Pattern::Slice(self.patterns(&fields, env)),
+            Pattern::At { binding, inner } => {
+                let binding = self.pattern(binding, env);
+                Pattern::At { binding, inner: self.pattern(inner, env) }
+            }
+            Pattern::Variant { path, fields } => {
+                let path = self.path(path, site, env);
+                Pattern::Variant { path, fields: self.patterns(&fields, env) }
+            }
+            Pattern::Struct { path, fields, rest } => {
+                let path = self.record_path(path, site, env)?;
+                let mut values = Vec::new();
+                for (name, value) in fields { values.push((name, self.pattern(value, env))); }
+                Pattern::Struct { path, fields: values, rest }
+            }
+            Pattern::Ref { mutable, inner } => Pattern::Ref { mutable, inner: self.pattern(inner, env) },
+            Pattern::Or(values) => Pattern::Or(self.patterns(&values, env)),
+            Pattern::Wild => Pattern::Wild,
+            Pattern::Rest => Pattern::Rest,
+            Pattern::Bind { name, mutable, by_ref, ref_mut } => Pattern::Bind { name, mutable, by_ref, ref_mut },
+            Pattern::MacroInvocation(call) => Pattern::MacroInvocation(call),
+        })
+    }
+}

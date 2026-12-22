@@ -8,6 +8,7 @@ mod import_scopes;
 mod iteration;
 pub(crate) mod records;
 mod primitive_limits;
+mod reflection;
 mod library_crates;
 use crate::ast::*;
 use crate::names::qualified;
@@ -1133,6 +1134,15 @@ impl<'a> Resolver<'a> {
             if namespace == Namespace::Value { self.resolve_trait_constant(path, span)?; }
             return Ok(());
         }
+        if path.name.starts_with('$') {
+            if let Some(item) = reflection::reserved(&path.name) {
+                let declaration = self.declarations.iter().position(|entry| entry.item == item)
+                    .ok_or_else(|| Diagnostic::new(span, "E_NAME", "copied declaration is missing"))?;
+                path.name = self.declarations[declaration].name.clone();
+                path.declaration = Some(declaration);
+                return Ok(());
+            }
+        }
         if let Some(resolved) = self.path(scope, &path.name, namespace, span, true)? {
             if namespace == Namespace::Type {
                 if let Some(binding) = &resolved.binding {
@@ -1547,6 +1557,11 @@ pub fn resolve(source: &Program) -> Result<Program> {
     if source.resolved {
         return Ok(source.clone());
     }
+    if reflection::needed(source) { return resolve_names(&reflection::expand(source)?); }
+    resolve_names(source)
+}
+
+fn resolve_names(source: &Program) -> Result<Program> {
     let resolver = Resolver::new(source)?;
     let mut result = source.clone();
     bind_lexical_scopes(&mut result);
@@ -1752,22 +1767,6 @@ fn resolve_nodes(result: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
             }
             Type::Ref { lifetime, .. } if !lifetime.is_empty() => resolver.check_block_lifetime(lifetime, span)?,
             _ => {}
-        }
-    }
-    // The parser can expand the syntactic fields of an earlier declaration.
-    // Verify that lexical lookup still selects that very declaration and all
-    // projected widths refer to actual primitive fields, including in blocks.
-    for node in &result.types {
-        let Some(expected) = node.field_source else { continue; };
-        let Type::Path(path) = &node.kind else { unreachable!() };
-        if !path.declaration.is_some_and(|id| resolver.declarations[id].item == Item::Struct(expected)) {
-            return Err(Diagnostic::new(node.span, "E_STAGE", "field iteration resolves to a different record"));
-        }
-        for field in &result.structs[expected].fields {
-            if !matches!(&result.types[field.ty].kind, Type::Path(ty) if ty.declaration.is_none()
-                && ty.qualification.is_none() && ty.args.is_empty() && crate::dimension_syntax::field_width(&ty.name).is_some()) {
-                return Err(Diagnostic::new(field.span, "E_STAGE", "field width requires a builtin unsigned integer"));
-            }
         }
     }
     // Argument-position impl Trait contributes an ordinary function parameter

@@ -87,6 +87,8 @@ pub struct MacroInvocation {
     pub name_span: Span,
     pub tokens: Vec<MacroToken>,
     pub self_context: Option<usize>,
+    /// Enclosing compile-time field loops.
+    pub fields: Vec<String>,
     pub parent: Option<usize>,
     pub output_offset: Option<usize>,
     pub position: MacroPosition,

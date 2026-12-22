@@ -1,0 +1,41 @@
+// expect: value 42
+// One generic reader fills two unrelated packed records.
+#[derive(Default)]
+struct Small { a: u8, b: u16 }
+#[derive(Default)]
+struct Wide { x: u64, y: u8, z: u32 }
+
+trait Word: Sized { fn take(bytes: &[u8]) -> Self; }
+impl Word for u8 { fn take(b: &[u8]) -> u8 { b[0] } }
+impl Word for u16 { fn take(b: &[u8]) -> u16 { b[0] as u16 | (b[1] as u16) << 8 } }
+impl Word for u32 { fn take(b: &[u8]) -> u32 { let mut n = 0u32; for i in 0..4usize { n |= (b[i] as u32) << (8 * i as u32); } n } }
+impl Word for u64 { fn take(b: &[u8]) -> u64 { let mut n = 0u64; for i in 0..8usize { n |= (b[i] as u64) << (8 * i as u32); } n } }
+
+const fn width(comptime T: type) -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() { n += f.width; }
+    n
+}
+fn read<comptime T: type>(file: &[u8], at: usize) -> Option<T> {
+    if file.len() < at + width(T) { return None; }
+    let mut out = T::default();
+    let mut from = at;
+    comptime for f in T.fields() {
+        out.(f) = f.ty::take(&file[from..from + f.width]);
+        from += f.width;
+    }
+    Some(out)
+}
+fn table<comptime T: type>(file: &[u8], count: usize) -> Vec<T> {
+    let mut out = Vec::new();
+    for i in 0..count { out.push(read::<T>(file, i * width(T)).unwrap()); }
+    out
+}
+pub fn probe() -> usize {
+    let bytes = [1u8, 2, 0, 3, 4, 0, 5, 0, 0, 0, 0, 0, 0, 0, 6, 7, 0, 0, 0];
+    let small = table::<Small>(&bytes, 2);
+    let wide = read::<Wide>(&bytes, 6).unwrap();
+    let room = [0u8; width(Wide)];
+    small[0].a as usize + small[0].b as usize + small[1].a as usize + small[1].b as usize
+        + wide.x as usize + wide.y as usize + wide.z as usize + room.len() + (read::<Wide>(&bytes, 7).is_none() as usize)
+}

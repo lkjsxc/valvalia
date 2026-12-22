@@ -100,7 +100,7 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
             _ => return Err(Diagnostic::new(function.span, "E_UNSUPPORTED",
                 "const fn is supported on free functions and inherent methods, not trait methods")),
         }
-        if function.body.is_none() {
+        if function.body.is_none() && function.template.is_none() {
             return Err(Diagnostic::new(function.span, "E_TYPE", "const fn requires a body"));
         }
     }

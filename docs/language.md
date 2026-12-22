@@ -436,17 +436,35 @@ A selector cannot be a runtime function or a source of integer tags.
 an alias. A [compile-time record](#compile-time-records) can carry that
 choice alongside values and higher-order types.
 
-A free `const fn` can instead take one `comptime T: type` parameter and
-compute a `usize` from a concrete named record. A field loop visits named
-fields in declaration order. Each width counts packed bytes. The supported
-field types are builtin `u8`, `u16`, `u32`, `u64` and `usize`, with eight
-bytes for `usize`. The record must be nongeneric and local to the same file
-and module as the call. An import cannot make the fields of a
-[foreign sealed record](../tests/conformance/comptime/foreign_sealed.vva)
-available to a reducer.
+### Field reflection
+
+A free function can take `comptime T: type`. A field loop then visits the
+fields of `T` in declaration order. The body sees one field at a time:
+
+| Form | Meaning |
+|---|---|
+| `f.name` | the field name as a string literal |
+| `f.ty` | the field type, as in `let x: f.ty` or `f.ty::read(..)` |
+| `f.width` | packed bytes of a builtin `u8`, `u16`, `u32`, `u64` or `usize` |
+| `value.(f)` | the field itself, for reading, borrowing or assignment |
 
 ```rust
-struct Header { tag: u8, sequence: u32 }
+fn read<comptime T: type>(bytes: &[u8]) -> T {
+    let mut out = T::default();
+    let mut at = 0usize;
+    comptime for f in T.fields() {
+        out.(f) = f.ty::read(&bytes[at..at + f.width]);
+        at += f.width;
+    }
+    out
+}
+let header = read::<Header>(&file);
+```
+
+A `const fn` may take the type as its first argument instead, which suits an
+array length:
+
+```rust
 const fn packed(comptime T: type) -> usize {
     let mut n = 0usize;
     comptime for f in T.fields() { n += f.width; }
@@ -455,15 +473,28 @@ const fn packed(comptime T: type) -> usize {
 fn bytes() -> [u8; packed(Header)] { [0u8; 5] }
 ```
 
-Inside a reducer the field exposes `f.width`. With a concrete earlier
-declaration such as `comptime for f in Header.fields()`, the body may
-also project `value.(f)` and use `f.ty` as a type. Each expansion is
-checked as ordinary source. Nested field loops are unsupported. The parser
-limits the product of field count and body token count including braces
-to 65,536. The [worker protocol](../library/workers.vva) uses these
-operations to encode and decode little-endian fields without padding.
-An [independent byte fixture](../tests/conformance/pass/worker_packet_layout.vva)
-pins the existing bytes and both length refusals.
+Every use writes the type, because a template has no meaning without it. The
+ordinary type and constant arguments beside it can be left to inference. The
+compiler copies the function once for each type and the loop body once for each
+field, in the template's own scope. Each copy is checked as ordinary source and
+a diagnostic names the copy, such as `read<Header>`. A field whose type lacks
+the trait that the body calls is refused at that call. A template that nothing
+uses is only parsed.
+
+An ordinary `<T>` keeps its fields unknown. So does a private field when the
+loop stands outside the fields' scope, as for a
+[foreign sealed record](../tests/conformance/comptime/foreign_sealed.vva).
+Only structs have fields to visit. A loop can also name a concrete record, as in
+`Header.fields()`, and loops nest under distinct names. `break` and `continue`
+cannot leave a field loop, whose copies are not iterations; `return` can leave
+the function. Methods cannot take compile-time types yet. One program is limited
+to 4,096 copied functions, 1,048,576 copied expressions and type arguments 64
+levels deep.
+
+The [worker protocol](../library/workers.vva) uses these operations to encode
+and decode little-endian fields without padding, and an
+[independent byte fixture](../tests/conformance/pass/worker_packet_layout.vva)
+pins its bytes. [Reflection cases and forgeries](../tests/conformance/reflection/).
 
 ### Compile-time records
 

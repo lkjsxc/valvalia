@@ -317,7 +317,6 @@ pub(super) fn take_option_trait_region(input: &mut Reader<'_>) -> Option<Option<
 }
 
 pub(super) fn put_type_node(out: &mut Vec<u8>, value: &TypeNode) {
-    put_option_usize(out, &value.field_source);
     put_usize(out, &value.scope);
     put_option_usize(out, &value.block);
     put_type(out, &value.kind);
@@ -328,7 +327,6 @@ pub(super) fn put_type_node(out: &mut Vec<u8>, value: &TypeNode) {
 }
 pub(super) fn take_type_node(input: &mut Reader<'_>) -> Option<TypeNode> {
     Some(TypeNode {
-        field_source: take_option_usize(input)?,
         scope: take_usize(input)?,
         block: take_optional_body_id(input, BodyArena::Block)?,
         kind: take_type(input)?,
@@ -782,7 +780,9 @@ pub(super) fn take_visibility(input: &mut Reader<'_>) -> Option<Visibility> {
 pub(super) fn put_function(out: &mut Vec<u8>, value: &Function) {
     put_bool(out, &value.const_qualified);
     put_vec_usize(out, &value.type_results);
-    put_bool(out, &value.type_parameter);
+    put_usize(out, &value.comptime.len());
+    for (name, argument) in &value.comptime { put_string(out, name); put_bool(out, argument); }
+    put_option_usize(out, &value.template);
     put_string(out, &value.name);
     put_string(out, &value.module);
     put_vec_generic_param(out, &value.generics);
@@ -795,11 +795,18 @@ pub(super) fn put_function(out: &mut Vec<u8>, value: &Function) {
     put_visibility(out, &value.public);
     put_span(out, &value.span);
 }
+fn take_comptime(input: &mut Reader<'_>) -> Option<Vec<(String, bool)>> {
+    let count = take_usize(input)?;
+    let mut result = Vec::new();
+    for _ in 0usize..count { result.push((take_string(input)?, take_bool(input)?)); }
+    Some(result)
+}
 pub(super) fn take_function(input: &mut Reader<'_>) -> Option<Function> {
     Some(Function {
         const_qualified: take_bool(input)?,
         type_results: take_vec_usize(input)?,
-        type_parameter: take_bool(input)?,
+        comptime: take_comptime(input)?,
+        template: take_optional_body_id(input, BodyArena::Block)?,
         name: take_string(input)?,
         module: take_string(input)?,
         generics: take_vec_generic_param(input)?,
@@ -1358,6 +1365,7 @@ pub(super) fn put_macro_invocation(out: &mut Vec<u8>, value: &MacroInvocation) {
     put_span(out, &value.name_span);
     put_vec_macro_token(out, &value.tokens);
     put_option_usize(out, &value.self_context);
+    put_vec_string(out, &value.fields);
     put_option_usize(out, &value.parent);
     put_option_usize(out, &value.output_offset);
     put_macro_position(out, &value.position);
@@ -1372,6 +1380,7 @@ pub(super) fn take_macro_invocation(input: &mut Reader<'_>) -> Option<MacroInvoc
         name_span: take_span(input)?,
         tokens: take_vec_macro_token(input)?,
         self_context: take_option_usize(input)?,
+        fields: take_vec_string(input)?,
         parent: take_option_usize(input)?,
         output_offset: take_option_usize(input)?,
         position: take_macro_position(input)?,

@@ -66,6 +66,9 @@
   returned 511 and 42 on both engines. The [llama cursor](../examples/llama/cursor.vva)
   groups a read width and two integer types. General record consumers
   beyond a projected cast remain open.
+- [Field reflection](language.md#field-reflection) lets one function read or
+  write every record. `f.name`, `f.ty` and `value.(f)` work for any struct whose
+  fields are in scope. [Cases](../tests/conformance/reflection/)
 - Const nominal types and checked array products lower to [monomorphic IR](language.md#inference-generics-and-traits).
 - Shared views may be stored in vectors, boxes, arrays and collections.
   [Examples and refusal cases](../tests/conformance/container_views/) cover

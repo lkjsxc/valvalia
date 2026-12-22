@@ -157,11 +157,8 @@ pub(super) fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, 
         return Err(err(span, "E_STAGE", "the result of a compile-time call must match its type or value position"));
     }
     let mut signature = vec![f.result];
-    if f.type_parameter {
-        if call.generics != 0usize || call.arguments.len() != 1usize {
-            return Err(err(span, "E_STAGE", "a record reducer requires one concrete type"));
-        }
-    } else {
+    if !f.comptime.is_empty() { return Err(err(span, "E_STAGE", &open_type(f))); }
+    {
         if f.generics.len() != call.generics || f.generics.iter().any(|p| !p.constant)
             || f.params.len() + call.generics != call.arguments.len() + field.is_some() as usize {
             return Err(err(span, "E_TYPE", "dimension call requires exact const and value arguments"));
@@ -177,46 +174,16 @@ pub(super) fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, 
     Ok((index, field))
 }
 
-/// A bare type argument is consumed here before ordinary value lookup can
-/// mistake a named record for a construction without fields.
-pub(super) fn reducer(source: &a::Program, names: &crate::resolve::Resolver<'_>,
-    callee: usize, args: &[usize], span: a::Span) -> Option<usize> {
-    if args.len() != 1usize || !matches!(&source.exprs[args[0]].kind, a::Expr::Path(_)) { return None; }
-    let node = &source.exprs[callee];
-    let a::Expr::Path(path) = &node.kind else { return None; };
-    if path.qualification.is_some() || !path.args.is_empty() { return None; }
-    let path = names.value_path(node.scope, path, span).ok()?;
-    let a::Item::Function(index) = source.declarations[path.declaration?].item else { return None; };
-    if source.functions[index].type_parameter { Some(index) } else { None }
-}
-
-fn record_error(span: a::Span) -> a::Diagnostic {
-    err(span, "E_STAGE", "expected a local record with unsigned scalar fields")
+/// Resolution copies every use that names its type. Only a use without one
+/// reaches inference, where a guess would hide which record is inspected.
+pub(super) fn open_type(function: &a::Function) -> String {
+    let leading = function.comptime.iter().any(|(_, argument)| *argument);
+    let form = if leading { format!("{}(Record, ..)", function.name) } else { format!("{}::<Record>(..)", function.name) };
+    format!("name the compile-time type at this use, as in {form}")
 }
 
 fn operand_error(span: a::Span) -> a::Diagnostic {
     err(span, "E_TYPE", "dimension call requires usize literals or const parameters")
-}
-
-pub(super) fn field_widths(source: &a::Program, names: &crate::resolve::Resolver<'_>,
-    name: &str, scope: a::ModuleId, span: a::Span) -> Result<Vec<usize>> {
-    if name == "type" { return Err(record_error(span)); }
-    let path = crate::resolve::semantic_type_path(names, scope, name, span)?;
-    let Some(declaration) = path.declaration else { return Err(record_error(span)); };
-    let a::Item::Struct(index) = source.declarations[declaration].item else { return Err(record_error(span)); };
-    let record = &source.structs[index];
-    if record.span.file != span.file || record.module != source.scopes[crate::resolve::module_scope(source, scope)].path
-        || !record.generics.is_empty() || record.unit || record.tuple { return Err(record_error(span)); }
-    let mut widths = Vec::new();
-    for field in &record.fields {
-        let a::Type::Path(field_type) = &source.types[field.ty].kind else { return Err(record_error(span)); };
-        if field_type.declaration.is_some() || !field_type.args.is_empty() || field_type.qualification.is_some() {
-            return Err(record_error(span));
-        }
-        let Some(width) = crate::dimension_syntax::field_width(&field_type.name) else { return Err(record_error(span)); };
-        widths.push(width);
-    }
-    Ok(widths)
 }
 
 pub(super) fn repeat_call(source: &a::Program, count: a::ExprId) -> Result<Call> {
@@ -250,13 +217,7 @@ impl Compiler<'_> {
         scope: a::ModuleId, span: a::Span, select: bool) -> Result<usize> {
         let (index, field) = callee(self.source, &self.names, call, scope, span, select)?;
         let mut values = Vec::new();
-        if self.source.functions[index].type_parameter {
-            let widths = field_widths(self.source, &self.names, &call.arguments[0], scope, span)?;
-            values.push(self.constant(widths.len()));
-            for width in widths { values.push(self.constant(width)); }
-        } else {
-            for arg in &call.arguments { values.push(self.constant_length(arg, sub, scope, span)?); }
-        }
+        for arg in &call.arguments { values.push(self.constant_length(arg, sub, scope, span)?); }
         if let Some(i) = field { values.push(self.constant(i)); }
         self.evaluate_dimension(index, &values, span)
     }
@@ -319,7 +280,7 @@ impl Compiler<'_> {
         }
         let entry = c.instantiate(index, sub)?;
         let f = &c.functions[entry];
-        if f.result != ir::U64 || (!declaration.type_parameter && f.locals[..f.params].iter().any(|local| local.ty != ir::U64)) {
+        if f.result != ir::U64 || f.locals[..f.params].iter().any(|local| local.ty != ir::U64) {
             return Err(err(span, "E_TYPE", "dimension function must take and return usize"));
         }
         let mut next = 0usize;

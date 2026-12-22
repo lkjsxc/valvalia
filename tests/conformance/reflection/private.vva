@@ -1,0 +1,4 @@
+// expect: reject E_STAGE
+mod m { pub struct S { a: u8 } impl S { pub fn new() -> S { S { a: 1 } } } }
+fn n<comptime T: type>(v: &T) -> usize { let mut n = 0usize; comptime for f in T.fields() { n += v.(f) as usize; } n }
+pub fn probe() -> usize { n::<m::S>(&m::S::new()) }

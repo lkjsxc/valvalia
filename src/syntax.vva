@@ -3,7 +3,7 @@ mod default;
 mod debug;
 mod hash;
 pub(crate) mod parse_cache;
-mod comptime;
+pub(crate) mod comptime;
 pub(crate) mod footprint;
 pub(crate) mod integer_literals;
 pub(crate) mod macros;
@@ -684,7 +684,7 @@ fn unexpanded_fragment(source: &str, configuration: BuildConfiguration) -> Resul
     let mut parser = Parser {
         tokens, documentation: lexer.documentation, at: 0, program, module: String::new(), scope: 0,
         diagnostics: Vec::new(), blocked: Vec::new(), recovery: Vec::new(), qualified_recovery: Vec::new(), diagnostic_keys: BTreeSet::new(),
-        comptime: None, self_context: None, expansion: None, probing: false, fragment: false,
+        fields: Vec::new(), stage: None, self_context: None, expansion: None, probing: false, fragment: false,
         declaration_probe: false, member_refusals: Vec::new(),
         block: None, macro_scope: None, macro_carriers: Vec::new(), edit_statement_spans: None,
     };
@@ -822,7 +822,7 @@ pub fn parse_file_report(
         recovery: Vec::new(),
         qualified_recovery: Vec::new(),
         diagnostic_keys: BTreeSet::new(),
-        comptime: None, self_context: None,
+        fields: Vec::new(), stage: None, self_context: None,
         expansion: None,
         probing: false,
         fragment: false,
@@ -1014,7 +1014,10 @@ struct Parser {
     qualified_recovery: Vec<(Span, usize, usize)>,
     member_refusals: Vec<usize>,
     diagnostic_keys: BTreeSet<(FileId, usize, usize, String, String)>,
-    comptime: Option<String>,
+    /// Names bound by the enclosing compile-time field loops.
+    fields: Vec<String>,
+    /// Collects compile-time type parameters while a function header is parsed.
+    stage: Option<Vec<String>>,
     self_context: Option<usize>,
     expansion: Option<usize>,
     probing: bool,
@@ -1583,7 +1586,6 @@ impl Parser {
     fn add_type(&mut self, kind: Type, span: Span) -> TypeId {
         let id = self.program.types.len();
         self.program.types.push(TypeNode {
-            field_source: None,
             kind,
             span,
             scope: self.scope,
@@ -2751,6 +2753,11 @@ impl Parser {
         }
         while !self.at_gt() {
             let span = self.token().span;
+            if self.stage_parameter_ahead() {
+                params.push(self.stage_parameter()?);
+                if !self.take(",") { break; }
+                continue;
+            }
             let lifetime = self.token().kind == TokenKind::Lifetime;
             let constant = self.take("const");
             let name: String;
@@ -3024,6 +3031,8 @@ impl Parser {
                         if !self.take("const") && !self.take("mut") { return Err(self.err("expected raw pointer qualifier")); }
                         frames.push(TypeFrame::ProbePointer { span });
                         frames.push(TypeFrame::Parse);
+                    } else if let Some(field) = self.field_type() {
+                        value = self.add_finished_type(field, span);
                     } else if self.take("_") {
                         value = 0;
                     } else if self.take("!") {
@@ -3459,28 +3468,24 @@ impl Parser {
         }
         self.expect("fn")?;
         let name = self.ident()?;
-        let mut generics = self.generics()?;
+        let outer = std::mem::replace(&mut self.stage, Some(Vec::new()));
+        let parsed = self.generics();
+        let mut comptime = Vec::new();
+        for name in self.stage.take().unwrap() { comptime.push((name, false)); }
+        self.stage = outer;
+        let mut generics = parsed?;
         self.expect("(")?;
         let mut params = Vec::new();
         let mut patterns: Vec<(usize, PatternId)> = Vec::new();
         let mut method_context = None;
-        let mut parameter: Option<String> = None;
-        if self.is("comptime") && self.tokens[self.at + 1usize].text != ":" {
-            if !const_qualified || !generics.is_empty() { return Err(self.unsupported("a comptime parameter requires a plain const fn")); }
-            let site = self.token().span;
-            self.at += 1usize;
-            let name = self.ident()?;
-            self.expect(":")?;
-            self.expect("type")?;
-            self.take(",");
-            if !self.is(")") { return Err(self.unsupported("multiple parameters with a comptime type")); }
-            parameter = Some(name.clone());
-            let count = "$field_count".to_string();
-            generics.push(GenericParam { constant: true, name: count.clone(), default: None,
-                lifetime: false, implicit: false, bounds: Vec::new(), span: site });
-            let inner = self.stage_word(site);
-            let ty = self.add_type(Type::Array { inner, len: count }, site);
-            params.push(Param { name: format!("$widths:{name}"), ty, mutable: false, span: site });
+        while self.stage_parameter_ahead() {
+            let outer = std::mem::replace(&mut self.stage, Some(Vec::new()));
+            let parsed = self.stage_parameter();
+            self.stage = outer;
+            let parameter = parsed?;
+            comptime.push((parameter.name.clone(), true));
+            generics.push(parameter);
+            if !self.take(",") { break; }
         }
         while !self.is(")") {
             let start = self.token().span;
@@ -3557,14 +3562,13 @@ impl Parser {
         } else if arrow { self.ty()? } else { 1 };
         let mut outlives = Vec::new();
         let predicates = self.function_where_clause(&mut generics, &mut outlives)?;
-        let type_parameter = parameter.is_some();
-        if type_parameter && type_result { return Err(self.unsupported("type results over record parameters")); }
-        let previous_parameter = std::mem::replace(&mut self.comptime, parameter);
+        if !comptime.is_empty() && type_result { return Err(self.unsupported("type results over compile-time type parameters")); }
+        let fields = std::mem::replace(&mut self.fields, Vec::new());
         let previous_self = self.self_context;
         self.self_context = method_context;
         let body = if self.take(";") { Ok(None) } else { self.block().map(|body: usize| -> Option<usize> { Some(body) }) };
         self.self_context = previous_self;
-        self.comptime = previous_parameter;
+        self.fields = fields;
         let body = body?;
         if body.is_none() {
             if require_body {
@@ -3580,7 +3584,7 @@ impl Parser {
         }
         self.argument_impl_traits(&params, &mut generics);
         if let Some(attribute) = attrs.iter().find(|attribute| specification_attribute(&attribute.name)) {
-            if !specification_generics(&generics) {
+            if !comptime.is_empty() || !specification_generics(&generics) {
                 return Err(Diagnostic::new(attribute.span, "E_CONTRACT",
                     "specification contracts require nongeneric or explicitly type-generic functions"));
             }
@@ -3597,6 +3601,7 @@ impl Parser {
             }
         }
         let type_results = if type_result { self.selector(body, span)? } else { Vec::new() };
+        let (body, template) = if comptime.is_empty() { (body, None) } else { (None, body) };
         let id = self.program.functions.len();
         if let Some(form) = self.program.impl_traits.get_mut(&result) {
             form.result = Some(id);
@@ -3604,7 +3609,8 @@ impl Parser {
         self.program.functions.push(Function {
             const_qualified,
             type_results,
-            type_parameter,
+            comptime,
+            template,
             name,
             module: self.module.clone(),
             generics,
@@ -4678,6 +4684,10 @@ impl Parser {
                     }
                     continue;
                 }
+                if let Some(name) = self.projected_field() {
+                    left = self.add_finished_expr(Expr::Field { value: left, name }, span);
+                    continue;
+                }
                 let name = self.ident()?;
                 let types = if self.take("::") {
                     self.generic_args()?
@@ -4852,6 +4862,7 @@ impl Parser {
             }
             return self.prefix(allow_struct);
         }
+        if let Some(value) = self.field_value()? { return Ok(value); }
         if self.probing && self.is("async") {
             let mut next = self.at + 1usize;
             if self.tokens.get(next).is_some_and(|token| token.text == "move") { next += 1usize; }

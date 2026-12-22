@@ -1931,7 +1931,10 @@ impl Infer<'_, '_> {
                                         else { self.environment.clone() };
                                     self.source_type(ty, &environment)?
                                 } else if let a::Item::Function(index) = self.source.declarations[declaration].item {
-                                    if self.source.staged(index) {
+                                    if !self.source.functions[index].comptime.is_empty() {
+                                return Err(err(span, "E_STAGE", &super::const_arguments::open_type(&self.source.functions[index])));
+                            }
+                            if self.source.staged(index) {
                                         return Err(err(span, "E_STAGE", "compile-time declarations cannot appear as run-time values"));
                                     }
                                     self.function_item(index, &path, span)?
@@ -2111,16 +2114,6 @@ impl Infer<'_, '_> {
                 self.source_type(ty, &environment)?
             }
             a::Expr::Call { callee, args } => {
-                if super::const_arguments::reducer(self.source, self.names, callee, &args, span).is_some() {
-                    let call = super::const_arguments::repeat_call(self.source, id)?;
-                    if self.bindings.get(&call.name).is_none() {
-                        let env = self.environment.clone();
-                        self.dimension_call(&call, &env, node.scope, span)?;
-                        let result = self.atom("usize");
-                        self.definition.expressions.insert(id, result);
-                        return Ok(result);
-                    }
-                }
                 let callee_scope = self.source.exprs[callee].scope;
                 let mut values = Vec::new();
                 for arg in &args {
@@ -2220,7 +2213,10 @@ impl Infer<'_, '_> {
                     } else if let Some(a::Item::Function(index)) =
                         path.declaration.map(|id| self.source.declarations[id].item)
                     {
-                        if self.source.staged(index) {
+                        if !self.source.functions[index].comptime.is_empty() {
+                                return Err(err(span, "E_STAGE", &super::const_arguments::open_type(&self.source.functions[index])));
+                            }
+                            if self.source.staged(index) {
                             return Err(err(span, "E_STAGE", "compile-time declarations cannot appear as run-time values"));
                         }
                         self.call_signature(Some(id), index, &path.args, &values, span)?

@@ -1,0 +1,5 @@
+// expect: reject E_MOVE
+// A copy is ordinary code: a moved field cannot be read again.
+struct S { a: Vec<u8> }
+fn twice<comptime T: type>(v: T) -> usize { let mut n = 0usize; comptime for f in T.fields() { let x = v.(f); let y = v.(f); n += x.len() + y.len(); } n }
+pub fn probe() -> usize { twice::<S>(S { a: vec![1u8] }) }

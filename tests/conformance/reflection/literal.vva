@@ -1,0 +1,5 @@
+// expect: value 3
+struct S { a: u8, b: u8 }
+fn make<comptime T: type>() -> T { T { a: 1, b: 2 } }
+fn sum<comptime T: type>(v: T) -> usize { let T { a, b } = v; a as usize + b as usize }
+pub fn probe() -> usize { sum::<S>(make::<S>()) }
