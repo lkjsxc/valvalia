@@ -3924,7 +3924,8 @@ fn check_function_body(
                         validate_merge(&control.entry, &state, types, function, line)?;
                         let effects_changed = control.entry.effects.join(&state.effects);
                         let tags_changed = intersect_tag_facts(&mut control.entry, &state);
-                        if intersect_obligation_facts(&mut control.entry, &state) || effects_changed || tags_changed {
+                        let lent_changed = join_lent(&mut control.entry, &state);
+                        if intersect_obligation_facts(&mut control.entry, &state) || effects_changed || tags_changed || lent_changed {
                             // There are finitely many call-site/leaf effects and
                             // external sources; a loop only adds their unions.
                             // Recheck earlier accesses with every backedge effect.
