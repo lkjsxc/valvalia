@@ -1,6 +1,7 @@
 //! Byte operations used by readers. Every extent is a usize; there is no recursion.
 use crate::Option;
 
+#[ensures(!result || prefix.len() <= bytes.len())]
 pub fn starts_with(bytes: &[u8], prefix: &[u8]) -> bool {
     if prefix.len() > bytes.len() {
         return false;

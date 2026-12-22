@@ -13,6 +13,7 @@ pub trait Pattern {
     fn byte_len(&self) -> usize;
     fn matches_at(&self, value: &[u8], position: usize) -> bool;
 }
+#[ensures(!result || position <= value.len())]
 fn matches_bytes(value: &[u8], needle: &[u8], position: usize) -> bool {
     if position > value.len() || needle.len() > value.len() - position {
         return false;
@@ -125,6 +126,7 @@ fn upper(value: u8) -> u8 {
         value
     }
 }
+#[ensures(!result || left.len() == right.len())]
 pub fn __valvalia_eq_ignore_ascii_case(left: &str, right: &str) -> bool {
     if left.len() != right.len() {
         return false;
@@ -1030,6 +1032,7 @@ impl ParseInteger for isize {
 /// Trim only ASCII whitespace bytes 9 through 13 and 32 from both ends.
 /// Other whitespace, including non-breaking space, is preserved. Removing
 /// single-byte ASCII characters keeps both boundaries valid for a UTF-8 view.
+#[ensures(result.len() <= value.len())]
 pub fn trim_ascii(value: &str) -> &str {
     let bytes = value.as_bytes();
     let mut start = 0usize;
