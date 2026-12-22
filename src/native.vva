@@ -1906,6 +1906,7 @@ fn grant_matches(kind: &TypeKind, grant: &ir::EntryGrant, parameters: usize) -> 
         ir::EntryGrant::TemporaryFiles => matches!(kind, TypeKind::TemporaryFiles),
         ir::EntryGrant::Readiness => matches!(kind, TypeKind::Readiness),
         ir::EntryGrant::Entropy => matches!(kind, TypeKind::Entropy),
+        ir::EntryGrant::Threads(width) => matches!(kind, TypeKind::Threads) && *width != 0usize,
         ir::EntryGrant::Stop => matches!(kind, TypeKind::Stop),
     }
 }
@@ -1981,8 +1982,13 @@ fn prepare_program(
             return Err(Diagnostic::new(first_site(selected), "E_ENTRY", "native entry grant count differs"));
         }
     }
+    let mut scheduling = false;
     for index in 0..selected.params {
         let kind = &program.types[selected.locals[index].ty].kind;
+        if matches!(kind, TypeKind::Threads) {
+            if scheduling { return Err(Diagnostic::new(first_site(selected), "E_ENTRY", "duplicate Threads parameter")); }
+            scheduling = true;
+        }
         if let Some(manifest) = child {
             if manifest.slots.len() != selected.params || crate::child_image::Kind::from_type(kind) != Some(manifest.slots[index].kind) {
                 return Err(Diagnostic::new(first_site(selected), "E_CHILD_IMAGE", "transfer slot does not match checked entry type"));

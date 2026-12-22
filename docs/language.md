@@ -2491,6 +2491,16 @@ empty host authority throughout its calls and cleanup. Calls through erased
 interfaces, opaque imports and operations that obtain a global arena
 incarnation are excluded, even behind a declared empty authority ceiling.
 
+An entry can request scheduling permission through one affine `Threads`
+parameter. For `threads: Threads`, pass `--grant threads=N` with a positive
+decimal `usize`. With no parameter, an omitted grant or width one, calls
+run in order. Width is an upper bound on concurrency for the invocation.
+The program cannot read it. The prelude's `threads.run(|| work())` borrows
+the token and invokes the closure once. Plain calls in that closure may use
+the caller's capabilities. The restrictions above apply at each `par`.
+See the [recursive log counter](../tests/par/log.vva) and
+[execution checks](../tools/par-test.sh).
+
 ## Declared authority ceilings
 
 A function can bound the host operations that it and every callee may reach:
@@ -3198,10 +3208,10 @@ refusals; its optional Rust opt0/opt3 comparison is run from
 `witness/check.sh`. The stored seed compiles compiler source against its own
 embedded library, and the candidate checks these new library bodies normally.
 
-Entries take owned Arguments, Environment, ExitStatus, Stdout/Stdin/Stderr, Directory/ReadDirectory, Unix-connected File, Image, ForeignCommand, NullDevice, Listener, Connector, TcpPort, TemporaryFiles, Readiness, Process, Clock, Entropy or Stop; no parameters; or a sole World declaring implicit full authority.
-build/run require --grant NAME for each parameter: Directory/ReadDirectory take NAME=PATH or NAME=env:VARIABLE, ForeignCommand NAME=/absolute/executable, Image NAME=CHILD_ELF authenticated with --image-key, Environment NAME=VARIABLE, Listener/Connector NAME=IPv4:PORT, and File NAME=unix:/absolute/socket or NAME=unix:env:VARIABLE; TcpPort NAME=PORT (1..65535); others have no payload. Only Listener permits port zero. build embeds descriptors; handles are acquired at startup.
+Entries take owned Arguments, Environment, ExitStatus, Stdout/Stdin/Stderr, Directory/ReadDirectory, Unix-connected File, Image, ForeignCommand, NullDevice, Listener, Connector, TcpPort, TemporaryFiles, Readiness, Process, Clock, Entropy, Stop or Threads; no parameters; or a sole World declaring implicit full authority.
+Except for Threads (optional NAME=WIDTH, default 1), build/run require --grant NAME for each parameter. Directory/ReadDirectory take NAME=PATH or NAME=env:VARIABLE, ForeignCommand NAME=/absolute/executable, Image NAME=CHILD_ELF authenticated with --image-key, Environment NAME=VARIABLE, Listener/Connector NAME=IPv4:PORT, and File NAME=unix:/absolute/socket or NAME=unix:env:VARIABLE; TcpPort NAME=PORT (1..65535); others have no payload. Only Listener permits port zero. build embeds descriptors; handles are acquired at startup.
 Directory/ReadDirectory's env:VARIABLE selector resolves only that named variable at invocation/startup; absent or empty fails with errno 2, without a default or directory creation. Reading its path bytes separately requires an Environment grant.
-Duplicate, missing, unknown or malformed grants reject before publication/execution; acquisition failure traps R0007 at entry with the capability kind, granted value, actual operation and symbolic/numeric errno, e.g. `Listener 127.0.0.1:8798 bind: EADDRINUSE (98)`. Listener can rebind after TIME_WAIT; an active listener still excludes it.
+Duplicate, missing required, unknown or malformed grants reject before publication/execution; acquisition failure traps R0007 at entry with the capability kind, granted value, actual operation and symbolic/numeric errno, e.g. `Listener 127.0.0.1:8798 bind: EADDRINUSE (98)`. Listener can rebind after TIME_WAIT; an active listener still excludes it.
 Ordinary build/run rejects ReadFile/Child/Channel/Worker/ReadRegion/ForeignSession/borrowed/aggregate entry parameters. A File entry grants exactly a Unix socket connection; ordinary file-path grants remain refused. Acquire other derived owners from explicit grants. Transfer-only child images follow the child image ABI; Image.spawn currently admits exactly one owned Channel slot.
 All capability types, including World, File and Child, are affine, without constructors or Copy/Clone/Data/Send/Sync implementations. Names, integers or casts cannot forge authority. IR checks each operation independently; methods below exclusively borrow receivers, and derived owners can outlive those borrows.
 

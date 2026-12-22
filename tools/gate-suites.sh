@@ -69,6 +69,7 @@ gate_parallel_suites() {
     parallel_step 1 debug-format timeout --kill-after=10s "${check_timeout[600]}" bash tools/debug-format-test.sh "$check_binary"
     parallel_step 1 format-args timeout --kill-after=10s "${check_timeout[600]}" bash tools/format-args-test.sh "$check_binary"
     parallel_step 1 borrowed-callable timeout --kill-after=10s "${check_timeout[600]}" bash tools/borrowed-callable-test.sh "$check_binary"
+    parallel_step 1 paired-calls timeout --kill-after=10s "${check_timeout[600]}" sh tools/par-test.sh "$check_binary"
     parallel_step 1 authority-ceiling timeout --kill-after=10s "${check_timeout[600]}" bash tools/authority-ceiling-test.sh "$check_binary"
     parallel_step 1 transport-contracts timeout --kill-after=10s "${check_timeout[1200]}" bash tools/transport-test.sh "$check_binary"
     parallel_step 2 specification-contracts timeout --kill-after=10s "${check_timeout[1800]}" bash tools/spec-contracts-test.sh "$check_binary"

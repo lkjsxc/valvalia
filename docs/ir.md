@@ -98,7 +98,7 @@ The first seven types must match this primitive prefix exactly, including names.
 | `str` | Unsized immutable UTF-8 text; values require a shared reference. |
 | `dyn [drop-authority OP ...]` ... `endtype` | Sealed unsized interface with ordered monomorphic slots and an owning cleanup ceiling, carried by shared or exclusive references or an owning Box. Omitted cleanup authority is empty. |
 | `function RESULT PARAM ... [authority OP ...]` | Unsized borrowed-call signature with an advertised host ceiling, empty when omitted. Parameters must be sized values and the result must be owned, sized and contain no views. Only shared references may carry this type. |
-| `world`, `arguments`, `environment`, `exit_status`, `stdout`, `stdin`, `stderr`, `directory`, `read_directory`, `file`, `read_file`, `foreign_command`, `foreign_session`, `image`, `channel`, `worker`, `read_region`, `null_device`, `process`, `clock`, `child`, `listener`, `connector`, `tcp_port`, `temporary_files`, `readiness`, `entropy`, `stop` | Affine authority-bearing values. |
+| `world`, `arguments`, `environment`, `exit_status`, `stdout`, `stdin`, `stderr`, `directory`, `read_directory`, `file`, `read_file`, `foreign_command`, `foreign_session`, `image`, `channel`, `worker`, `read_region`, `null_device`, `process`, `clock`, `child`, `listener`, `connector`, `tcp_port`, `temporary_files`, `readiness`, `entropy`, `stop`, `threads` | Affine authority-bearing values. |
 
 All type indices must exist. Recursive by-value layouts reject; introduce Box or
 another indirection. Unsized text cannot be stored by value or as a container
@@ -1423,8 +1423,12 @@ Unix send/receive leaves use one ordinary socket byte stream, never Channel's pr
 A host entry returns unit or a scalar. It may take no parameters, a sole World,
 or owned Arguments, Environment, ExitStatus, Stdout/Stdin/Stderr, Unix-connected File, Directory,
 ReadDirectory, ForeignCommand, NullDevice, Listener, Connector, Readiness, Process,
-Clock, Entropy and Stop parameters.
-The sole World entry declares implicit full authority. Every other parameter
+Clock, Entropy, Stop and Threads parameters.
+The sole World entry declares implicit full authority. A single `threads`
+parameter permits a positive `usize` scheduling width (`--grant NAME=N`),
+defaulting to one. The guest receives an opaque affine token with no width
+accessor. Both executors check the provisioned kind and nonzero width.
+No other capability implies parallel scheduling. Every other parameter
 requires an explicit invocation grant selected by its distinct, nonempty local
 name. ASCII whitespace, control bytes and equals signs cannot occur in grant names.
 ReadFile, Child, reference and aggregate parameters cannot be provisioned as entries.
@@ -1433,7 +1437,7 @@ Use a Directory entry to acquire other files through ordinary checked operations
 
 Grants are invocation data outside the IR. Directory/ReadDirectory descriptors contain the
 NUL-terminated root path; UnixStream File grants contain an absolute NUL-terminated socket path of at most 108 bytes (including NUL); Listener and Connector descriptors contain the sixteen-byte address
-above. Environment descriptors contain one exact NUL-terminated variable name; names are nonempty and exclude ASCII whitespace/control bytes and equals signs. ForeignCommand supplies an absolute executable path for immutable snapshot acquisition. Other capabilities, including NullDevice, Arguments and ExitStatus, need no payload.
+above. Environment descriptors contain one exact NUL-terminated variable name; names are nonempty and exclude ASCII whitespace/control bytes and equals signs. ForeignCommand supplies an absolute executable path for immutable snapshot acquisition. NullDevice, Arguments and ExitStatus need no payload.
 CLI File grants use NAME=unix:/absolute/path or NAME=unix:env:VARIABLE; the latter resolves only that variable at invocation/startup, with no ambient default. These are connected File owners, never caller-supplied descriptor integers. Both executors reject malformed grant bytes independently.
 CLI Environment grants use NAME=VARIABLE. The bound value preserves arbitrary non-NUL bytes; absence is valid and differs from an empty value.
 Directory/ReadDirectory also accept NAME=env:VARIABLE, resolving only that variable to its root at invocation/startup. Absence or an empty value fails with errno 2; there is no default or implicit creation. This selector supplies the declared directory kind, not an Environment value. Program-directory relative paths resolve against that program directory for both kinds.

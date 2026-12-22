@@ -535,6 +535,7 @@ enum Value {
     TemporaryFiles,
     Readiness(u64),
     Entropy,
+    Threads,
     Stop(u64),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1603,6 +1604,7 @@ impl<H: Host> Interpreter<'_, H> {
             | (TypeKind::Process, Value::Process)
             | (TypeKind::Clock, Value::Clock)
             | (TypeKind::Entropy, Value::Entropy)
+            | (TypeKind::Threads, Value::Threads)
             | (TypeKind::TemporaryFiles, Value::TemporaryFiles) => true,
             (TypeKind::Directory, Value::Directory(handle))
             | (TypeKind::ReadDirectory, Value::ReadDirectory(handle))
@@ -3376,8 +3378,13 @@ fn run_inner<'a, H: Host>(
         if !args.is_empty() || grants.len() != function.params {
             return Err(interpreter.invalid("entry grant count differs"));
         }
+        let mut scheduling = false;
         for index in 0..function.params {
             let kind = interpreter.kind(function.locals[index].ty)?;
+            if matches!(kind, TypeKind::Threads) {
+                if scheduling { return Err(interpreter.invalid("duplicate Threads parameter")); }
+                scheduling = true;
+            }
             let valid = match &grants[index] {
                 ir::EntryGrant::World => function.params == 1 && matches!(kind, TypeKind::World),
                 ir::EntryGrant::Arguments => matches!(kind, TypeKind::Arguments),
@@ -3411,6 +3418,7 @@ fn run_inner<'a, H: Host>(
                 ir::EntryGrant::TcpPort(port) => matches!(kind, TypeKind::TcpPort) && *port != 0u16,
                 ir::EntryGrant::Readiness => matches!(kind, TypeKind::Readiness),
                 ir::EntryGrant::Entropy => matches!(kind, TypeKind::Entropy),
+                ir::EntryGrant::Threads(width) => matches!(kind, TypeKind::Threads) && *width != 0usize,
                 ir::EntryGrant::TemporaryFiles => matches!(kind, TypeKind::TemporaryFiles),
                 ir::EntryGrant::Stop => matches!(kind, TypeKind::Stop),
             };
@@ -3438,6 +3446,7 @@ fn run_inner<'a, H: Host>(
                 ir::EntryGrant::Clock => Ok(Value::Clock),
                 ir::EntryGrant::Process => Ok(Value::Process),
                 ir::EntryGrant::Entropy => Ok(Value::Entropy),
+                ir::EntryGrant::Threads(_) => Ok(Value::Threads),
                 ir::EntryGrant::TemporaryFiles => Ok(Value::TemporaryFiles),
                 ir::EntryGrant::Stop => match interpreter.host.create_stop() {
                     Ok(handle) if handle != 0 => Ok(Value::Stop(handle)),

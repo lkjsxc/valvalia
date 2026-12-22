@@ -2136,6 +2136,12 @@ impl Infer<'_, '_> {
                         let (input, result) = if to_bits { (float, integer) } else { (integer, float) };
                         self.coerce(values[0], input, span)?;
                         result
+                    } else if path.declaration.is_none() && path.name == "std::str::from_utf8" {
+                        // Preserve the library result for downstream inference
+                        // (including captures). Intrinsic lowering checks the
+                        // actual byte-slice coercion and arity.
+                        let function = self.names.library_function("str", "from_utf8", span)?;
+                        self.source_type(self.source.functions[function].result, &BTreeMap::new())?
                     } else if path.declaration.is_none()
                         && matches!(path.name.as_str(), "char::from_u32" | "std::char::from_u32")
                     {

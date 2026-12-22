@@ -311,7 +311,7 @@ pub fn is_data(types: &[Type], ty: usize) -> bool {
             | TypeKind::TcpPort
             | TypeKind::TemporaryFiles
             | TypeKind::Readiness
-            | TypeKind::Entropy
+            | TypeKind::Threads | TypeKind::Entropy
             | TypeKind::Stop => return false,
             TypeKind::Ref { inner, .. }
             | TypeKind::Slice { inner, .. }

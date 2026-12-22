@@ -62,6 +62,7 @@ fn capability(kind: &TypeKind) -> Option<(&'static str, bool)> {
         TypeKind::TemporaryFiles => Some(("TemporaryFiles", false)),
         TypeKind::Readiness => Some(("Readiness", false)),
         TypeKind::Entropy => Some(("Entropy", false)),
+        TypeKind::Threads => Some(("Threads", true)),
         TypeKind::Stop => Some(("Stop", false)),
         _ => None,
     }

@@ -1,0 +1,6 @@
+// expect: reject E_MOVE
+fn take(values: Vec<i32>) -> i32 { values[0] }
+fn main() {
+    let values = vec![42i32];
+    par { take(values), take(values) };
+}

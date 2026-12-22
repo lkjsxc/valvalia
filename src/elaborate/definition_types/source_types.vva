@@ -141,7 +141,7 @@ impl Infer<'_, '_> {
                                         | "TcpPort"
                                         | "TemporaryFiles"
                                         | "Readiness"
-                                        | "Entropy"
+                                        | "Threads" | "Entropy"
                                         | "Stop"
                                 )
                             {
