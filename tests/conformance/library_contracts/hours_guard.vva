@@ -1,0 +1,7 @@
+// expect: trap R0009
+use std::time::Duration;
+fn convert(hours: u64) -> u64 {
+    if hours == 0u64 { return 0u64; }
+    Duration::from_hours(hours).as_secs()
+}
+fn probe() -> u64 { convert(5124095576030432u64) }

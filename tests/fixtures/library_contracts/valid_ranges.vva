@@ -1,0 +1,6 @@
+// expect: value 7
+fn probe() -> u32 {
+    let bytes = [0u8; 8];
+    assert_eq!(word(&bytes, 0usize), 0usize);
+    decimal(b"7", 0usize, 1usize, 255u32).unwrap()
+}
