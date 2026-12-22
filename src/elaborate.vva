@@ -3316,6 +3316,13 @@ impl Builder<'_, '_> {
         let dst = self.integer_bits(value, ty, span.line);
         Ok((dst, ty))
     }
+    fn tuple_field_type(&self, ty: Option<usize>, index: usize) -> Option<usize> {
+        let ty = ty?;
+        match &self.compiler.types[ty].kind {
+            ir::TypeKind::Struct { fields, .. } => Some(fields.get(index)?.ty),
+            _ => None,
+        }
+    }
     fn expr_inner(&mut self, id: usize, context: ExpressionContext) -> Result<(usize, usize)> {
         let expected = context
             .expected
@@ -3734,12 +3741,8 @@ impl Builder<'_, '_> {
                 let mut fields = Vec::new();
                 let mut values = Vec::new();
                 for (i, item) in items.iter().enumerate() {
-                    let field_type = |ty: usize| match &self.compiler.types[ty].kind {
-                        ir::TypeKind::Struct { fields, .. } => fields.get(i).map(|field| field.ty),
-                        _ => None,
-                    };
-                    let declared = context.expected.and_then(field_type);
-                    let inferred = context.inferred.and_then(field_type);
+                    let declared = self.tuple_field_type(context.expected, i);
+                    let inferred = self.tuple_field_type(context.inferred, i);
                     let v = if parallel {
                         let arm = self.compiler.source.exprs[*item].clone();
                         let a::Expr::Call { callee, args } = arm.kind else {
