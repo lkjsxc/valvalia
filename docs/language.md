@@ -689,6 +689,7 @@ coercion; inferred type equality alone never converts a move to a reborrow.
 | Range indexing | start..end, ..end, start.., .., start..=end and ..=end on arrays, Vec, slices, str and canonical String. Base/start/end execute once in order; establish the source loan before bounds. Nested ranges compose extents. | Exclusive requires start <= end <= length. Inclusive checks end < length before addition, then start <= end+1. Invalid bounds or non-UTF-8 text endpoints trap R0003. |
 | Mutable ranges | Preserve owner/parent loans and conservative footprints, even when empty. | Numeric bounds do not prove two mutable ranges disjoint. Mutable text remains unsupported. |
 | Literal fixed-array borrows | `&cells[k]` and `&mut cells[k]` use a checked slot projection when `k` is an in-bounds integer literal. Distinct slots can be borrowed mutably at the same time. | Same-slot loans conflict when either is exclusive. Dynamic indices can overlap every slot. An out-of-bounds literal retains the ordinary indexed access and its R0003 trap. |
+| `split_at_mut(k)` | Vec, fixed arrays and mutable slices lend two mutable slices covering `[0, k)` and `[k, len)`. Either half can be empty. No element is copied or moved. | A cut beyond the length traps R0003. The owner cannot relocate, rebind or be accessed through overlapping loans until both results and descendants end. |
 | `disjoint_mut(i, j)` | Vec, arrays and slices return a tuple of two mutable element references from one checked exclusive slice operation. Affine payloads need no Copy bound. | Equal or out-of-bounds indices trap R0003. The owner cannot relocate, rebind or be accessed through overlapping loans until both results and descendants end. |
 | Returned views | Every leaf declares possible input leaves or static origin; exact maps retain selected referents, bounded maps permit descendants. Complete unique coverage and every candidate check at calls/returns. | Concrete type equality does not establish generic T-to-T origin transport. Bounded footprints do not create exact storage identities. |
 | Reference-bearing replacement | Returns old provenance and installs new provenance; initialized borrowed/indexed storage stays initialized while the separate old owner is destroyed. | Reference-field writes must preserve enclosing source/exclusivity contracts. |
@@ -696,7 +697,22 @@ coercion; inferred type equality alone never converts a move to a reborrow.
 | Writes through opaque results | Reference-free writes preserve sibling leaves/tag facts. Reference-bearing writes require an exact destination identity. | A conservative alias footprint cannot authorize clearing sibling reference evidence; mutate through the original exact place. |
 | Holder lifetime | A reference stored in a live view aggregate may retain its loan despite its last apparent source use. A temporary source view also lasts through a self-slice assignment. A match or `if let` on a computed scrutinee first ends its destructor-free loan holders, such as a slice argument or an iterator, unless the callee's contract lets the scrutinee depend on that temporary; owning temporaries and guards last through the arms. An owned result such as `find(&xs[..])` or `iter().position(..)` therefore frees its source in every arm, while a view-bearing payload keeps its loan in the arms that may use it ([cases](../tests/conformance/pass/match_scrutinee_holder.vva)). A reference result of a generic iterator adapter such as `iter().find(..)` keeps its iterator through arms that may bind its payload. In a flat, unguarded match an arm whose variant has no fields, such as `None`, first ends that result and then its iterator, in free and associated functions ([cases](../tests/conformance/pass/match_fieldless_arm.vva)). | End the carrier's lexical scope before exclusive access. Evaluate a to_vec copy as { let saved = expression; saved } to end its temporary source view first. The same form ends an iterator adapter's iterator before a later match on the saved result in the demonstrated associated, generic and generic-closure cases ([associated](../tests/conformance/pass/iterator_saved_in_impl.vva), [generic](../tests/conformance/pass/iterator_saved_generic_find.vva), [closure](../tests/conformance/pass/iterator_saved_generic_closure.vva)); a live payload still borrows the source ([refusal](../tests/conformance/fail/iterator_saved_live_payload.vva)). Mutable method receivers borrow before arguments: read a scalar self.field argument into a local before calling the method. Before returning a sliced owner, compute a scalar result inside { let view = &owner.bytes[range]; view.len() }, then assign it outside that scope. |
 
-For simultaneous dynamic updates, use a lexical scope for the returned loans:
+Use `split_at_mut` to update both sides of a cut. The cut is relative to
+the input slice, including when it starts partway through a larger buffer.
+Each half can itself be split. See the [in-place partition](../tests/conformance/disjoint_loans/split_partition.vva)
+and [recursive merge sort](../tests/conformance/disjoint_loans/split_merge_sort.vva).
+
+```rust
+let mut data = vec![10i64, 20, 30];
+{
+    let (left, right) = data.split_at_mut(1);
+    left[0] += right[0];
+    right[1] = left[0];
+}
+data.push(40);
+```
+
+For simultaneous updates at two dynamic indices, use `disjoint_mut`:
 
 ```rust
 let mut balances = vec![50i64, 2];
@@ -761,9 +777,8 @@ reads `2` as usize. Slices and Vec share `split_at`, `chunks`, `chunks_exact`,
 so duplicates return the same index. In-place slice permutation (`swap`,
 `reverse`, `fill`, `sort`, `sort_by`, `sort_by_key` and the unstable names)
 cannot vacate a slot: it clones each moved element once and requires
-`T: Clone` until a checked slot exchange exists. `split_at_mut`,
-`chunks_exact_mut` and `std::mem::swap` need checked range separation or slot
-exchange in the trusted checker and are not provided. Fixed arrays offer
+`T: Clone` until a checked slot exchange exists. `chunks_exact_mut` and
+`std::mem::swap` remain unavailable. Fixed arrays offer
 `contains` and `iter` through their whole-array slice.
 [Cases](../tests/conformance/library_slice2/).
 

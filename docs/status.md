@@ -60,6 +60,9 @@
 - Ordered owned packages prove integer and small fieldless-enum comparisons.
   [Package checking](ir.md#checked-owned-family-packages)
 - Const nominal types and checked array products lower to [monomorphic IR](language.md#inference-generics-and-traits).
+- `split_at_mut(k)` lends both halves of a Vec, array or mutable slice.
+  [Partition](../tests/conformance/disjoint_loans/split_partition.vva) ·
+  [Merge sort](../tests/conformance/disjoint_loans/split_merge_sort.vva)
 - `disjoint_mut(i, j)` lends Vec, array and slice elements. Affine `swap_remove`
   and `insert` use checked source.
   [Qualification](../tests/disjoint-loans/README.md)
@@ -114,8 +117,8 @@
   String, ParseIntError text, integer byte order and Euclidean division,
   Ordering predicates, BTreeMap entry/range and VecDeque rotation; Rust 1.97
   agrees on all 11 cases (tools/rust-value-parity.sh).
-  [Cases](../tests/conformance/library_slice2/) · `split_at_mut`,
-  `chunks_exact_mut` and `mem::swap` await checked range separation and slot exchange.
+  [Cases](../tests/conformance/library_slice2/) · `chunks_exact_mut` and
+  `mem::swap` remain open.
 - Primitive integers gain the bit family (`count_ones`, `leading_zeros`,
   `rotate_left`, `reverse_bits`, `BITS`, ...) and the arithmetic family (`abs`,
   `saturating_sub`/`_mul`, `overflowing_add`/`_sub`, `checked_shl`/`_shr`,

@@ -157,7 +157,7 @@ operations even though they are not intrinsic instructions.
 The capability-free intrinsic set is `char_from_u32`, `f32_from_bits`,
 `f32_to_bits`, `f64_from_bits`, `f64_to_bits`, `array_repeat`, `str_len`,
 `str_as_bytes`, `str_from_utf8`, `assert`, `vec_new`, `vec_len`, `vec_push`,
-`vec_pop`, `disjoint_mut`, `replace`, `box_new`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
+`vec_pop`, `disjoint_mut`, `split_at_mut`, `replace`, `box_new`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
 `cell_get`, `cell_replace`, `refcell_try_borrow`, `refcell_try_borrow_mut`,
 `arena_incarnation` and the [dense slice operations](#dense-slice-intrinsics).
 Their native and interpreter implementations have no user allocator or trap
@@ -534,6 +534,7 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | --- | --- |
 | `array_repeat` | Copy one element into a declared array of length at least two. |
 | `vec_new vec_len vec_push vec_pop` | Typed array/slice/vector length and vector ownership operations; mutation requires an exclusive vector reference. |
+| `split_at_mut` | Consume `(&mut [T], usize)` for sized T and return a non-Copy two-field struct. Each field has the input slice reference type. Check the cut against the length before lending either half. |
 | `disjoint_mut` | Consume `(&mut [T], usize, usize)` and return a non-Copy two-field struct containing the same `&mut T` type in each field; T must be sized. Both indices must differ and be in bounds, otherwise R0003. The checker mints owner-bound sibling loans; no serialized partition identity is accepted. |
 | `box_new` | Consume one value into Box of that exact type. |
 | `arena_incarnation` | `() -> u64` (unsigned 64-bit scalar): mint the next nonzero execution-local incarnation. One counter shared by all functions and linked units, initially zero; exhaustion traps R0001 before returning or wrapping. No host operation or grant. |
@@ -1260,7 +1261,15 @@ type. Slice, str, callable and dyn elements are unsized and refuse this signatur
 Both engines check inequality and both bounds before exposing either reference;
 zero-sized elements are distinguished by logical indices, not pointer bits.
 
-The checker first proves that the consumed slice has exclusive access to its
+`intrinsic DST split_at_mut SLICE_REF MID` consumes an exclusive slice
+reference and one usize local. Both fields of the non-Copy result must have
+the exact input reference type ID. The same element sizing rules apply.
+For input address `p`, element stride `s`, length `n` and cut `k`, both engines
+trap R0003 if `k > n` before issuing either loan. Otherwise the left descriptor
+is `(p, k)` and the right descriptor is `(p + k*s, n - k)`. Neither empty
+half permits an element access. Both still borrow the owner.
+
+For either operation the checker first proves that the consumed slice has exclusive access to its
 actual owner footprint. It gives both result leaves that same conservative
 footprint, parent ancestry and scoped permissions, then appends opposite sides
 of one checker-private partition to their source bounds. Partition identity is
@@ -1280,8 +1289,11 @@ while either result remains live. Ending both loans permits relocation, but a
 later operation must check fresh indices against its new exclusive input.
 There is no detached witness that can survive owner replacement.
 
-The independent interpreter instead checks actual element cells, occupant
-identities and parent loan tags. Native lowering uses guarded slice addresses
+The independent interpreter checks actual element cells, occupant identities
+and parent loan tags. It compares half-open intervals in the backing sequence.
+For a descendant, the index of the first child below that sequence determines
+membership. Whole-owner access still overlaps an empty interval.
+Native lowering uses guarded slice addresses
 and the existing element stride. Neither engine consumes checker partition data.
 Ordinary return contracts preserve a caller's existing partition through a
 single-input lending helper. The explicit disjoint return mode below transports
@@ -2065,6 +2077,7 @@ representation exhaustion in the interpreter.
 | Indexed `read`, `borrow`, `slice-borrow`, `view-range`, `assign`, `drop`, `drop-if`, `tag-test-place` | `index-bounds` | Any index projection fails during place resolution. |
 | `view-range` | `range-bounds` | Reversed/out-of-bounds range or unrepresentable inclusive endpoint. |
 | `view-range` on text | `utf8-boundary` | An endpoint is not a UTF-8 character boundary. |
+| Intrinsic `split_at_mut` | `index-bounds` | Cut beyond the slice length (R0003). |
 | Intrinsic `disjoint_mut` | `index-bounds` | Equal or out-of-bounds element indices (R0003). |
 | Intrinsic `assert` | `assert` | False condition. |
 | Intrinsics `world_arg_len`, `world_arg_copy` | `argument-bounds` | Invocation argument index is out of bounds. |

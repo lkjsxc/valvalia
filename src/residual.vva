@@ -123,7 +123,7 @@ fn local_sites(checked: &CheckedProgram, index: usize, cursor_transition: bool) 
                 Op::Intrinsic { name, .. } => {
                     match name {
                         IntrinsicOp::Assert => add(&mut sites, position, "assert", false),
-                        IntrinsicOp::DisjointMut => add(&mut sites, position, "index-bounds", false),
+                        IntrinsicOp::DisjointMut | IntrinsicOp::SplitAtMut => add(&mut sites, position, "index-bounds", false),
                         IntrinsicOp::I32DotU8I8 | IntrinsicOp::I32DotI8I8 => add(&mut sites, position, "range-bounds", false),
                         IntrinsicOp::WorldArgLen | IntrinsicOp::WorldArgCopy => add(&mut sites, position, "argument-bounds", false),
                         IntrinsicOp::StdoutWrite | IntrinsicOp::StderrWrite => add(&mut sites, position, "host-write", false),

@@ -2741,17 +2741,21 @@ fn check_intrinsic(
                     _ => false,
                 }
         }
-        IntrinsicOp::DisjointMut => {
-            ts.len() == 3 && ts[1] == U64 && ts[2] == U64
+        IntrinsicOp::DisjointMut | IntrinsicOp::SplitAtMut => {
+            let ranges = name == IntrinsicOp::SplitAtMut;
+            (if ranges { ts.len() == 2 } else { ts.len() == 3 && ts[2] == U64 })
+                && ts[1] == U64
                 && match types[ts[0]].kind {
                     TypeKind::Ref { inner: slice, mutable: true } => match types[slice].kind {
                         TypeKind::Slice { inner: element, .. } =>
                             !matches!(types[element].kind, TypeKind::Slice { .. } | TypeKind::Str
                                 | TypeKind::Function { .. } | TypeKind::Dyn { .. })
                             && matches!(&types[dt].kind, TypeKind::Struct { fields, copy: false, .. }
-                                if fields.len() == 2 && fields[0].ty == fields[1].ty && fields.iter().all(|field|
-                                    matches!(types[field.ty].kind, TypeKind::Ref { inner, mutable: true }
-                                        if inner == element))),
+                                if fields.len() == 2 && fields[0].ty == fields[1].ty
+                                    && if ranges { fields[0].ty == ts[0] } else {
+                                        matches!(types[fields[0].ty].kind, TypeKind::Ref { inner, mutable: true }
+                                            if inner == element)
+                                    }),
                         _ => false,
                     },
                     _ => false,
@@ -2974,7 +2978,7 @@ fn seal_instruction(program: &Program, f: &Function, denied: &[bool], inst: &Ins
             | IntrinsicOp::CellGet | IntrinsicOp::CellReplace => Ok(()),
             // These construct the destination envelope around existing elements,
             // element loans or a builtin guard.
-            IntrinsicOp::VecPop | IntrinsicOp::DisjointMut
+            IntrinsicOp::VecPop | IntrinsicOp::DisjointMut | IntrinsicOp::SplitAtMut
             | IntrinsicOp::RefCellTryBorrow | IntrinsicOp::RefCellTryBorrowMut =>
                 require_seal_access(types, denied, local(*dst)?, line),
             // Includes host-produced nested records and the UTF-8 error.
@@ -4513,7 +4517,7 @@ fn check_function_body(
                 } else { None };
                 let acquires = *name == IntrinsicOp::RefCellTryBorrow
                     || *name == IntrinsicOp::RefCellTryBorrowMut;
-                if *name == IntrinsicOp::DisjointMut {
+                if *name == IntrinsicOp::DisjointMut || *name == IntrinsicOp::SplitAtMut {
                     // A static site cannot refresh an older dynamic partition,
                     // including a fixed source region retained after descriptor drop.
                     separation::fresh_site(&state, instruction_index, line)?;

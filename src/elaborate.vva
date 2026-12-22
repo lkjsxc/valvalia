@@ -5254,17 +5254,23 @@ impl Builder<'_, '_> {
                 );
                 Ok((dst, ty))
             }
-            Some(methods::Direct::Disjoint) => {
-                if args.len() != 2 || !_types.is_empty() {
+            Some(methods::Direct::Disjoint) | Some(methods::Direct::SplitAtMut) => {
+                let ranges = direct == Some(methods::Direct::SplitAtMut);
+                if ranges && (args.len() != 1 || !_types.is_empty()) {
+                    return Err(err(span, "E_TYPE", "split_at_mut takes one index and no type arguments"));
+                }
+                if !ranges && (args.len() != 2 || !_types.is_empty()) {
                     return Err(err(span, "E_TYPE", "disjoint_mut takes two indices and no type arguments"));
                 }
                 let inner = match self.compiler.types[base].kind {
                     ir::TypeKind::Vec { inner } | ir::TypeKind::Array { inner, .. }
                     | ir::TypeKind::Slice { inner, .. } => inner,
-                    _ => return Err(err(span, "E_TYPE", "disjoint_mut requires a collection")),
+                    _ => return Err(err(span, "E_TYPE", "partition requires a collection")),
                 };
-                let left = self.expr(args[0], Some(ir::U64))?.0;
-                let right = self.expr(args[1], Some(ir::U64))?.0;
+                let mut operands = vec![0usize];
+                for arg in args {
+                    operands.push(self.expr(*arg, Some(ir::U64))?.0);
+                }
                 let receiver = if matches!(self.compiler.types[base].kind, ir::TypeKind::Slice { .. }) {
                     self.borrow(target, true, span.line)?.0
                 } else {
@@ -5274,7 +5280,9 @@ impl Builder<'_, '_> {
                     self.emit(ir::Op::SliceBorrow { dst: receiver, place: target, mutable: true }, span.line);
                     receiver
                 };
-                let reference = self.compiler.reference(inner, true);
+                operands[0] = receiver;
+                let reference = if ranges { self.function.locals[receiver].ty }
+                    else { self.compiler.reference(inner, true) };
                 let fields = vec![
                     ir::Field { name: "0".to_string(), ty: reference },
                     ir::Field { name: "1".to_string(), ty: reference },
@@ -5283,8 +5291,8 @@ impl Builder<'_, '_> {
                     fields, copy: false, sealed: false, must_consume: false,
                 });
                 let dst = self.temp(ty);
-                self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::DisjointMut,
-                    args: vec![receiver, left, right] }, span.line);
+                let operation = if ranges { ir::IntrinsicOp::SplitAtMut } else { ir::IntrinsicOp::DisjointMut };
+                self.emit(ir::Op::Intrinsic { dst, name: operation, args: operands }, span.line);
                 Ok((dst, ty))
             }
             Some(methods::Direct::Length) => {

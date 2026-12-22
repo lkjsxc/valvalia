@@ -1,0 +1,35 @@
+// expect: value 42
+// witness: {"root":true}
+fn partition(values: &mut [i64]) -> usize {
+    let n = values.len();
+    let (body, pivot) = values.split_at_mut(n - 1);
+    let mut next = 0usize;
+    let mut i = 0usize;
+    while i < body.len() {
+        if body[i] < pivot[0] {
+            body.swap(i, next);
+            next += 1;
+        }
+        i += 1;
+    }
+    if next < body.len() {
+        let displaced = body[next];
+        body[next] = pivot[0];
+        pivot[0] = displaced;
+    }
+    next
+}
+
+pub fn probe() -> i64 {
+    let mut data = vec![9i64, 2, 5, 1, 8, 5];
+    let at = partition(data.as_mut_slice());
+    assert_eq!(at, 2);
+    let (low, high) = data.split_at_mut(at);
+    assert_eq!(low[0], 2);
+    assert_eq!(low[1], 1);
+    assert_eq!(high[0], 5);
+    assert_eq!(high[1], 9);
+    assert_eq!(high[2], 8);
+    assert_eq!(high[3], 5);
+    42
+}
