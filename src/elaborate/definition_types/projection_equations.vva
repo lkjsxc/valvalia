@@ -286,8 +286,9 @@ impl Infer<'_, '_> {
                 } else { environment.insert(name, value); }
             }
             if !rigid && (!arguments.is_empty() || !definition.associated.is_empty()) {
+                let span = self.source.types[bound].span;
                 self.obligation(Obligation::Predicate {
-                    receiver, owner: index, arguments: arguments.clone(), span: self.source.types[bound].span,
+                    receiver, owner: index, arguments: arguments.clone(), span,
                 });
             }
             self.trait_headers.push((receiver, bound, arguments, declared.clone()));

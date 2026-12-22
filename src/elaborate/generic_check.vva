@@ -2043,8 +2043,9 @@ impl super::Builder<'_, '_> {
         }
         // A mapped or opaque receiver may only reveal its item after operand
         // evaluation. Recover missing impl parameters before checking bounds.
-        if self.compiler.source.impls[implementation].generics.iter().any(|parameter|
-            !parameter.lifetime && !completed.contains_key(&parameter.name)) {
+        if self.compiler.source.impls[implementation].generics.iter().any(|parameter: &a::GenericParam| -> bool {
+            !parameter.lifetime && !completed.contains_key(&parameter.name)
+        }) {
             if self.compiler.infer_implementation_arguments(implementation, &mut completed).is_err() {
                 return false;
             }
