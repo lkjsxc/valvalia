@@ -61,6 +61,11 @@ fn main() -> usize {
     copy.push(0);
     refused(transformer::load(&copy), "trailing data at byte 63296 (remaining 1)");
     copy.pop();
+    // layers * dim * hidden_dim would overflow before a final length check.
+    let mut huge = copy.clone();
+    huge[4..12].copy_from_slice(b"\xff\xff\xff\x7f\xff\xff\xff\x7f");
+    refused(transformer::load(&huge),
+        "checkpoint: tensor at float 5120 needs 2147483647 rows of 16 floats, only 42816 bytes left");
     copy[20..24].copy_from_slice(b"\x00\x00\x00\x80");
     refused(transformer::load(&copy), "checkpoint: vocab_size exceeds i32::MAX");
     copy[20..24].copy_from_slice(b"\x40\x01\x00\x00");
@@ -71,7 +76,13 @@ fn main() -> usize {
     refused(tokenizer::parse(b"\x10\0\0\0\0\0\0\0\x04\0\0\0abc", 1),
         "truncated at byte 12 (need 4, have 3)");
     refused(tokenizer::parse(b"\x10\0\0\0\0\0\0\0\xff\xff\xff\xff", 1),
-        "truncated at byte 12 (need 4294967295, have 0)");
+        "tokenizer: piece 0 has length -1, expected 0..=16");
+    refused(tokenizer::parse(b"\x02\0\0\0\0\0\0\0\x03\0\0\0abc", 1),
+        "tokenizer: piece 0 has length 3, expected 0..=2");
+    refused(tokenizer::parse(b"\x03\0\0\0\0\0\0\0\x03\0\0\0abc!", 1),
+        "trailing data at byte 15 (remaining 1)");
+    let exact = tokenizer::parse(b"\x03\0\0\0\0\0\0\0\x03\0\0\0abc", 1).unwrap();
+    assert!(exact.pieces[0].as_slice() == b"abc");
 
     // Checkpoint (20, 63324), vocabulary (63344, 4320).
     let mut file = b"PAIR\x14\0\0\0\x5c\xf7\0\0\x70\xf7\0\0\xe0\x10\0\0"[..].to_vec();

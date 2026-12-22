@@ -17,7 +17,9 @@ model and dropping the file. A shared classifier reuses the embedding offset
 without reading another tensor. Large valid models still need enough memory
 for the weights and the independent KV cache.
 
-Both readers reject trailing bytes. Version 0 has no magic or file-supplied
+The [tokenizer](tokenizer.vva) checks that every signed piece length falls
+in `0..=maximum`, where the file header supplies the maximum. Both readers
+reject trailing bytes. Version 0 has no magic or file-supplied
 offsets. To test those checks the [fixture](fixture/decoder.vva) puts both
 files behind a test-only `PAIR` tag and two absolute (start, length) entries.
 The application still reads two ordinary files. Run `bash tools/llama-test.sh

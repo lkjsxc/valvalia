@@ -103,4 +103,4 @@ if "$compiler" build-units units.vva "${common[@]}" "${store[@]}" "${grants[@]}"
 fi
 grep -F 'E_AUTHORITY' "$work/widened.err" | grep -Fq 'transformer.vva' || fail 'wrong authority refusal'
 cmp "$work/published" "$work/edited" || fail 'refusal overwrote published image'
-printf '%s\n' 'ok llama: five checked units match llama2.c on three prompts across units, whole native and interpreter; math-only recheck; transformer environment read refused'
+printf '%s\n' 'ok llama: five checked units and whole native match llama2.c on three prompts, interpreter on two. Both engines passed decoder cases. Only math rechecked and transformer environment read refused.'
