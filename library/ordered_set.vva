@@ -13,6 +13,10 @@ impl<T: Ord> BTreeSet<T> {
             entries: BTreeMap::new(),
         }
     }
+    // Expose the input equation when the call has no expected set type.
+    pub fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
+        <Self as crate::iter::FromIterator<T>>::from_iter(values)
+    }
     pub fn len(&self) -> usize {
         self.entries.len()
     }

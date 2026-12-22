@@ -2159,7 +2159,8 @@ The result type or an explicit argument such as `collect::<Vec<char>>()`
 selects the destination for `collect`. Write the element type in an explicit
 method argument. [Vec and String](../tests/conformance/pass/iterator_collect_text.vva)
 preserve order. String accepts `char`. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
-discard duplicates. HashMap accepts key-value pairs and keeps the last value
+discard duplicates. `BTreeSet::from_iter` also infers the set element type
+from its input. HashMap accepts key-value pairs and keeps the last value
 for a repeated key. Each destination implements `std::iter::CollectItem` with
 the corresponding `Item` and `FromIterator<Item>` for construction. The
 iterator itself only needs `Iterator`. The free function `std::iter::collect`

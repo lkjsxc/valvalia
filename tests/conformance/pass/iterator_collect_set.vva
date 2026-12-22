@@ -5,7 +5,10 @@ use std::iter::FromIterator;
 pub fn probe() -> i64 {
     let keys: BTreeSet<usize> = [4usize, 1, 4, 2].iter().copied().collect();
     assert_eq!(keys.iter().map(|key| *key).collect::<Vec<usize>>(), vec![1usize, 2, 4]);
-    assert!(keys == BTreeSet::from_iter(vec![1usize, 2, 4]));
+    let inferred = BTreeSet::from_iter([1usize, 2, 4].iter().map(|x| *x));
+    assert_eq!(inferred.len(), 3usize);
+    assert!(keys == inferred);
+    assert!(keys == <BTreeSet<usize> as FromIterator<usize>>::from_iter(vec![1usize, 2, 4]));
     let words = vec![String::from("b"), String::from("a"), String::from("b")];
     let mut set = words.into_iter().collect::<BTreeSet<String>>();
     assert_eq!(set.len(), 2usize);
