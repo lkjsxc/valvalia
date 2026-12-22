@@ -58,8 +58,12 @@ cp -- "$producer" "$work/producer"
 [[ -z $baseline ]] || cp -- "$baseline" "$work/baseline"
 
 handoff_build() {
+    # Match the compiler's stack ceiling in bootstrap.sh. An older producer lacks
+    # the option, so its first generation needs the bridge.
+    local stack=()
+    case $("$1" 2>&1 || true) in *--stack-bytes*) stack=(--stack-bytes 4294967296) ;; esac
     "$1" build src/main.vva --library-dir library --runtime-source library/runtime.vva \
-        --inline-limit 64 --no-store -o "$2"
+        --inline-limit 64 "${stack[@]}" --no-store -o "$2"
 }
 handoff_bootstrap() {
     local directory=$1

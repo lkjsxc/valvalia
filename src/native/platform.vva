@@ -27,7 +27,6 @@ const CHILD_ADMITTED: i64 = 200;
 const WIDE_RESULT: i64 = 208;
 const GROW_R10: i64 = 224;
 pub(super) const SIMD_ENABLED: i64 = 232;
-const STACK_RESERVATION: u64 = 1u64 << 46;
 const PAGE_BYTES: u64 = 4096;
 
 #[derive(Clone, Copy)]
@@ -105,6 +104,8 @@ pub struct Platform {
     pub blocking_lock: bool,
     pub simd: bool,
     pub parallel: bool,
+    /// Usable bytes below STACK_TOP that any one stack may own.
+    pub stack_bytes: u64,
 
     pub clock_read: Label,
     pub process_spawn: Label,
@@ -241,6 +242,7 @@ impl Platform {
             blocking_lock: false,
             simd: false,
             parallel: false,
+            stack_bytes: crate::ir::STACK_BYTES as u64,
 
             clock_read: a.label(),
             process_spawn: a.label(),
@@ -363,7 +365,8 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.lea(A, DI, PAGE_BYTES as i64);
     a.store(CONTEXT, STACK_TOP, A);
 
-    // A zero minimum requests the optional initial reservation. Reuse the
+    // A zero minimum requests the rest of the ceiling as address space, before
+    // any other mapping can take its place. Reuse the
     // same guarded extension transaction before switching stacks.
     a.address(A, reserved);
     a.mov(R11, STACK_FLOOR);
@@ -582,14 +585,24 @@ fn stack(a: &mut Assembler, p: Platform) {
     a.rr(0x29, D, R11, true);
     a.condition(2, failed);
     a.store(CONTEXT, GROW_NEEDED, D);
-    a.condition(4, initial);
+    // C is the unused part of the ceiling. Refuse a larger need before any
+    // system call. Otherwise double the stack, but never past the ceiling.
     a.load(SI, CONTEXT, STACK_TOP);
     a.rr(0x29, SI, STACK_FLOOR, true);
+    a.immediate(C, p.stack_bytes);
+    a.rr(0x29, C, SI, true);
+    a.condition(2, failed);
+    a.compare(C, D);
+    a.condition(2, failed);
+    a.test(D, true);
+    a.condition(4, initial);
     a.compare(SI, D);
     a.cmov(SI, D, 2);
+    a.compare(C, SI);
+    a.cmov(SI, C, 2);
     a.jump(growing);
     a.bind(initial);
-    a.immediate(SI, STACK_RESERVATION - 2 * PAGE_BYTES);
+    a.mov(SI, C);
 
     // Acquire Q bytes below the old guard [F-P,F). The new guard is
     // [F-Q-P,F-Q). A collision cannot replace any existing mapping.
@@ -633,15 +646,15 @@ fn stack(a: &mut Assembler, p: Platform) {
     a.compare(SI, D);
     a.condition(6, failed);
     a.shift(SI, 5, 1);
-    a.test(D, true);
-    a.condition(4, halve_initial);
     a.immediate(C, !(PAGE_BYTES - 1));
     a.rr(0x21, SI, C, true);
+    a.test(D, true);
+    a.condition(4, halve_initial);
     a.compare(SI, D);
     a.cmov(SI, D, 2);
     a.jump(growing);
     a.bind(halve_initial);
-    // Halve total reservation Q + 2P, counting the two base pages.
+    // Halve the optional reservation and leave out one more page.
     a.immediate(C, PAGE_BYTES);
     a.rr(0x29, SI, C, true);
     a.condition(7, growing);

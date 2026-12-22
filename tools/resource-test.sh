@@ -22,3 +22,4 @@ printf 'ok kernel memory refusal, stack refusal, reservation reuse and small-lim
 sh tools/native-stack-pin.sh
 bash tools/native-stack-test.sh "$compiler"
 bash tools/parallel-test.sh "$compiler"
+bash tools/stack-ceiling-test.sh "$compiler"

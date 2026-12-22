@@ -11,6 +11,9 @@ if [ "$#" -ne 0 ]; then
 fi
 # Measured producer policy; ordinary program builds still default to zero.
 bootstrap_inline_limit=64
+# The compiler recurses with source nesting, so it asks for more than the default
+# 256 MiB stack ceiling. handoff-check.sh and witness/check.sh use the same value.
+bootstrap_stack_bytes=4294967296
 bootstrap_store="${VALVALIA_STORE:-target/store}"
 bootstrap_key="${VALVALIA_STORE_KEY:-$(sh tools/store-key.sh || true)}"
 mkdir -p "$bootstrap_store"
@@ -28,15 +31,21 @@ bootstrap() {
     # The stored seed checks compiler source with its own pinned source library.
     # The compiler embeds the current library text and checks it from generation two;
     # new ordinary library syntax must not require an ungated seed refresh.
-    "$bootstrap_directory/valvalia" build src/main.vva --runtime-source library/runtime.vva --inline-limit "$bootstrap_inline_limit" -o target/valvalia "$@"
-    target/valvalia build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit "$bootstrap_inline_limit" -o "$bootstrap_directory/reproduced" "$@"
+    # A seed older than --stack-bytes has no ceiling. The bridge below then sets it.
+    bootstrap_seed_stack=
+    case $("$bootstrap_directory/valvalia" 2>&1 || true) in
+        *--stack-bytes*) bootstrap_seed_stack="--stack-bytes $bootstrap_stack_bytes" ;;
+    esac
+    # shellcheck disable=SC2086 # Two words or none.
+    "$bootstrap_directory/valvalia" build src/main.vva --runtime-source library/runtime.vva --inline-limit "$bootstrap_inline_limit" $bootstrap_seed_stack -o target/valvalia "$@"
+    target/valvalia build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit "$bootstrap_inline_limit" --stack-bytes "$bootstrap_stack_bytes" -o "$bootstrap_directory/reproduced" "$@"
     # A stored seed may predate a sealed-runtime change while still accepting all
     # compiler source. Require two consecutive current-emitter generations to agree;
     # a bridging generation does not refresh the seed or waive the fixed point.
     if ! cmp -s target/valvalia "$bootstrap_directory/reproduced"; then
         read -r bootstrap_load_before bootstrap_other < /proc/loadavg
         bootstrap_started=$(date +%s%N)
-        "$bootstrap_directory/reproduced" build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit "$bootstrap_inline_limit" -o "$bootstrap_directory/confirmed" "$@"
+        "$bootstrap_directory/reproduced" build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit "$bootstrap_inline_limit" --stack-bytes "$bootstrap_stack_bytes" -o "$bootstrap_directory/confirmed" "$@"
         cmp "$bootstrap_directory/reproduced" "$bootstrap_directory/confirmed"
         cp "$bootstrap_directory/reproduced" target/valvalia
         read -r bootstrap_load_after bootstrap_other < /proc/loadavg

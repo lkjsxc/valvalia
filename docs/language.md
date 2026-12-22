@@ -2655,7 +2655,8 @@ and sized references are addresses; slice/text views are address/count pairs.
 Aggregate calls/results use frame storage and caller-provided result storage.
 Conditional cleanup uses compiler-owned initialization flags, never IR-supplied bits.
 
-Stack addresses remain stable. Reservation retries smaller extents; heap pressure
+Stack addresses remain stable and each stack ends at a [fixed ceiling](#stack-ceiling).
+Reservation retries smaller extents; heap pressure
 returns unused reservation and calls regrow pages. Small/medium allocations reuse
 slabs/size classes from grown regions; large allocations use mapping/remapping.
 Neither allocator nor stack reads RAM/rlimits to plan capacity. Exhaustion is
@@ -2668,6 +2669,44 @@ Sealed checked-source runtime alone gets raw load/store/copy/map/unmap/remap.
 The independent interpreter uses its own typed heap, initialization/loan identities
 and call/control/drop stacks, checking actual references/tags independently.
 M_* indicates interpreter safety failure; R* indicates a program trap.
+
+### Stack ceiling
+
+A call that would take a stack past 256 MiB (268435456 bytes) traps with R0008 at
+the called function. Endless recursion therefore stops after about that much
+memory, on any machine. Memory below the ceiling is used only when calls reach it.
+
+A program that needs deeper recursion says so when it is built or run:
+
+```sh
+valvalia build deep.vva --stack-bytes 4294967296 -o deep
+valvalia run deep.vva --stack-bytes 4294967296
+```
+
+`--stack-bytes N` takes a multiple of 4096 from 65536 to 70368744177664. It applies
+to `build`, `build-entries`, `build-units`, `build-child`, `run` and `test`, and a
+built executable keeps its value. Environment variables, resource limits and
+host memory never change the ceiling. If the host refuses memory first, R0008
+comes earlier.
+
+The compiler is built with 4 GiB because its recursion follows source nesting.
+
+Each thread has its own stack with the same ceiling, so both arms of a `par` may
+use all of it. With `--grant threads=N` the stacks together can reach N times
+the ceiling. Each arm reserves that address space when it starts. Under an
+address-space limit (`ulimit -v`) below N ceilings, build with a smaller
+`--stack-bytes`, or late arms get short stacks and may trap early. A child image keeps the ceiling it was built with. UEFI images have
+[fixed stacks](uefi.md).
+
+The interpreter applies the same number to its own call stack and traps with the
+same code, message and line. It counts 32 bytes for each active call, each local and
+each value stored inline in a waiting caller's locals, such as an array element.
+An enum counts its current variant, but in an array each element counts as the
+largest. Its depth therefore differs from native code: a program near the ceiling can
+trap on one engine and finish on the other. Its real memory use is several times the
+counted bytes. It checks at calls only, so one large frame that calls nothing
+never traps there. Recursion that passes a mutable reference or a trait object down
+gets slower with depth and may take very long to reach the ceiling.
 
 ## Commands and diagnostics
 

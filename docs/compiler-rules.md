@@ -346,8 +346,8 @@ admission and execution, and retain refusal controls for diagnostic changes.
  pairs. Use machine-stack frames and retain bounds, arithmetic, division, UTF-8, tag and stack
  checks.
 - Grow allocator regions geometrically, reuse size classes and mremap dedicated large blocks.
- Reserve stack above the mapping arena, halve refused requests, return unused reservation on
- heap refusal and regrow when needed. Never move live stack addresses.
+ Reserve stack up to its [ceiling](language.md#stack-ceiling) above the mapping arena, halve refused
+ requests, return unused reservation on heap refusal and regrow when needed. Never move live stack addresses.
  Keep the [owned Linux guard and frame charges](native-stack.md) intact in both linkers.
 - Treat a located R0008 as insufficient evidence of growing recursion. Body instantiation
  already has a queue. The [1M refusal](../bench/compiler-scale-refusal-62fa76f4.md) lacks the

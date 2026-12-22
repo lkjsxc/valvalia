@@ -1,0 +1,48 @@
+// Run by tools/stack-ceiling-test.sh with one --entry each.
+fn down(n: i64) -> i64 {
+    if n == 0 { 0 } else { down(n - 1) + 1 }
+}
+fn endless(n: i64) -> i64 {
+    endless(n + 1) + 1
+}
+fn even(n: i64) -> i64 {
+    odd(n + 1) + 1
+}
+fn odd(n: i64) -> i64 {
+    even(n + 1) + 1
+}
+fn wide(n: usize) -> i64 {
+    let frame = [n as i64; 131072];
+    wide(n + 1) + frame[n % 131072]
+}
+struct Chain { depth: i64 }
+impl Drop for Chain {
+    fn drop(&mut self) {
+        let _next = Chain { depth: self.depth + 1 };
+    }
+}
+// Native frames hold the largest variant. The interpreter counts the current one.
+enum Message { Small(i64), Large([u8; 65536]) }
+fn walk(n: i64) -> i64 {
+    let slot = Message::Small(n);
+    let below = if n == 0 { 0 } else { walk(n - 1) };
+    match &slot { Message::Small(v) => below + *v, Message::Large(b) => b[0] as i64 }
+}
+fn quick(n: i64) -> i64 { n }
+
+pub fn direct(_errors: Stderr) -> i64 { endless(0) }
+pub fn mutual(_errors: Stderr) -> i64 { even(0) }
+pub fn large(_errors: Stderr) -> i64 { wide(0) }
+pub fn destructor(_errors: Stderr) -> i64 { let _chain = Chain { depth: 0 }; 0 }
+pub fn sibling(_errors: Stderr, threads: Threads) -> i64 {
+    let (a, b) = par { quick(1), endless(0) };
+    a + b
+}
+pub fn sparse(_errors: Stderr) -> i64 { walk(200) }
+// Above one MiB and well below the default ceiling on both engines.
+pub fn moderate(_errors: Stderr) -> i64 { down(300000) }
+// Both arms together need more than one ceiling.
+pub fn both(_errors: Stderr, threads: Threads) -> i64 {
+    let (a, b) = par { down(1500000), down(1500000) };
+    a + b
+}

@@ -64,6 +64,8 @@ fn valid_connector(address: &[u8]) -> bool {
 pub trait Host {
     /// Stop even if the program ignores the error from an interrupted call.
     fn interrupted(&self) -> bool { false }
+    /// Explicit ceiling for the modeled call stack.
+    fn stack_bytes(&self) -> usize { ir::STACK_BYTES }
     fn failure_operation(&self) -> u64;
     /// Consume bytes before returning. The borrowed buffer cannot be retained.
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), i64>;
@@ -593,6 +595,10 @@ struct Frame {
     locals: Vec<Location>,
     return_to: ReturnTo,
     spec_arguments: Vec<Option<u64>>,
+    /// Stack cells charged when this frame was entered.
+    charge: usize,
+    /// Work index of the suspended caller, or `usize::MAX` for the entry.
+    caller: usize,
 }
 struct DropWork {
     access: Access,
@@ -710,6 +716,7 @@ struct Interpreter<'a, H: Host> {
     work: Vec<Work>,
     frames: usize,
     peak_frames: usize,
+    stack: StackCharge,
     flow: Vec<Option<Flow>>,
     texts: BTreeMap<(usize, Vec<u8>), Location>,
     images: BTreeMap<String, (usize, Vec<u8>, Location)>,
@@ -724,6 +731,26 @@ struct Interpreter<'a, H: Host> {
     loans_below: Vec<usize>,
     loan_targets: Vec<Vec<usize>>,
 }
+
+/// The modeled stack counts one unit per frame, per local and per initialized
+/// cell stored inline in a suspended caller's locals. Heap contents are free.
+/// Both tables fill on demand.
+struct StackCharge {
+    used: usize,
+    /// Work index of the frame that is executing, or `usize::MAX`.
+    current: usize,
+    /// Inline cells of each type, including its own, and whether an enum outside
+    /// any array makes the stored count smaller for some variants.
+    types: Vec<Option<(usize, bool)>>,
+    /// Locals of each function that can own further inline cells.
+    locals: Vec<Option<Vec<usize>>>,
+}
+impl StackCharge {
+    fn new() -> Self {
+        Self { used: 0, current: usize::MAX, types: Vec::new(), locals: Vec::new() }
+    }
+}
+const STACK_CELL_BYTES: usize = 32;
 
 impl<H: Host> Interpreter<'_, H> {
     fn error(&self, kind: InterpreterError, message: &str) -> RunError {
@@ -1876,6 +1903,99 @@ impl<H: Host> Interpreter<'_, H> {
     fn sequence_cells(&self, access: &Access) -> Result<Vec<Location>, RunError> {
         Ok(self.sequence(access)?.to_vec())
     }
+    fn inline_cells(&mut self, ty: usize) -> Result<(usize, bool), RunError> {
+        while self.stack.types.len() < self.program.types.len() { self.stack.types.push(None); }
+        self.kind(ty)?;
+        if let Some(count) = self.stack.types[ty] { return Ok(count); }
+        // Raw IR may contain a recursive value type. Terminate on its back edge.
+        self.stack.types[ty] = Some((1usize, false));
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut repeat = 1usize;
+        let mut varies = false;
+        let mut transparent = false;
+        match self.kind(ty)? {
+            TypeKind::Struct { fields, .. } => {
+                transparent = true;
+                let mut group = Vec::new();
+                for field in fields { group.push(field.ty); }
+                groups.push(group);
+            }
+            TypeKind::Enum { variants, .. } => {
+                transparent = true;
+                for variant in variants {
+                    let mut group = Vec::new();
+                    for field in &variant.fields { group.push(field.ty); }
+                    groups.push(group);
+                }
+            }
+            TypeKind::Array { inner, len } => { groups.push(vec![*inner]); repeat = *len; }
+            TypeKind::Cell { inner } | TypeKind::RefCell { inner } => groups.push(vec![*inner]),
+            _ => {}
+        }
+        let mut largest = 0usize;
+        let mut smallest = !0usize;
+        for group in groups {
+            let mut total = 0usize;
+            for child in group {
+                let (count, mixed) = self.inline_cells(child)?;
+                total = total.saturating_add(count);
+                varies = varies || (transparent && mixed);
+            }
+            largest = largest.max(total);
+            smallest = smallest.min(total);
+        }
+        if transparent && smallest < largest { varies = true; }
+        let count = largest.checked_mul(repeat).unwrap_or(!0usize).saturating_add(1usize);
+        self.stack.types[ty] = Some((count, varies));
+        Ok((count, varies))
+    }
+    /// Cells of one stored value. Follow the live variant where it matters. The
+    /// type bounds the walk, and arrays use their type's count.
+    fn stored_cells(&self, location: Location) -> Result<usize, RunError> {
+        let cell = self.cell(location)?;
+        let (count, varies) = match self.stack.types.get(cell.ty) {
+            Some(Some(known)) => *known,
+            _ => (1usize, false),
+        };
+        match &cell.value {
+            None => Ok(1usize),
+            Some(Value::Aggregate { fields, .. }) if varies => {
+                let mut total = 1usize;
+                for field in fields { total = total.saturating_add(self.stored_cells(*field)?); }
+                Ok(total)
+            }
+            Some(_) => Ok(count),
+        }
+    }
+    /// Charge a new frame and the storage its suspended caller holds now.
+    fn charge_frame(&mut self, function: usize, types: &[usize]) -> Result<usize, RunError> {
+        while self.stack.locals.len() < self.program.functions.len() { self.stack.locals.push(None); }
+        if self.stack.locals[function].is_none() {
+            let mut wide = Vec::new();
+            for (index, ty) in types.iter().enumerate() {
+                let (count, _) = self.inline_cells(*ty)?;
+                if count > 1usize { wide.push(index); }
+            }
+            self.stack.locals[function] = Some(wide);
+        }
+        let mut charge = types.len().saturating_add(1usize);
+        if let Some(Work::Frame(caller)) = self.work.get(self.stack.current) {
+            if let Some(Some(wide)) = self.stack.locals.get(caller.function) {
+                for index in wide {
+                    // The local itself was charged when its frame was entered.
+                    charge = charge.saturating_add(self.stored_cells(caller.locals[*index])? - 1usize);
+                }
+            }
+        }
+        if self.stack.used.saturating_add(charge) > self.host.stack_bytes() / STACK_CELL_BYTES {
+            // The native frame constructor also reports the callee's first line.
+            let (file, instruction) = self.instruction_at(function, 0usize)?;
+            self.site = Site { function, file, line: instruction.line };
+            return Err(self.trap(8, "stack exhausted"));
+        }
+        self.stack.used += charge;
+        Ok(charge)
+    }
     fn push_frame(
         &mut self,
         function: usize,
@@ -1898,6 +2018,7 @@ impl<H: Host> Interpreter<'_, H> {
         if self.flow[function].is_none() {
             self.flow[function] = Some(self.prepare_flow(function)?);
         }
+        let charge = self.charge_frame(function, &local_types)?;
         let mut locals = Vec::new();
         for ty in local_types {
             let location = self.allocate(ty, None, false)?;
@@ -1906,12 +2027,16 @@ impl<H: Host> Interpreter<'_, H> {
         for (index, (_, value)) in args.into_iter().enumerate() {
             self.put(locals[index], value)?;
         }
+        let caller = self.stack.current;
+        self.stack.current = self.work.len();
         self.push_work(Work::Frame(Frame {
             function,
             pc: 0,
             locals,
             return_to,
             spec_arguments,
+            charge,
+            caller,
         }))?;
         self.frames += 1;
         self.peak_frames = self.peak_frames.max(self.frames);
@@ -1994,6 +2119,8 @@ impl<H: Host> Interpreter<'_, H> {
             self.release(local)?;
         }
         self.frames -= 1;
+        self.stack.used -= frame.charge;
+        self.stack.current = frame.caller;
         match frame.return_to {
             ReturnTo::Entry => {
                 self.result = Some(self.scalar_result(ty, &value)?);
@@ -3392,6 +3519,7 @@ fn run_inner<'a, H: Host>(
         work: Vec::new(),
         frames: 0,
         peak_frames: 0,
+        stack: StackCharge::new(),
         flow,
         texts: BTreeMap::new(),
         images: BTreeMap::new(),
@@ -3717,6 +3845,7 @@ pub(crate) fn assert_reference_reuse() {
         work: Vec::new(),
         frames: 0,
         peak_frames: 0,
+        stack: StackCharge::new(),
         flow: Vec::new(),
         texts: BTreeMap::new(),
         images: BTreeMap::new(),

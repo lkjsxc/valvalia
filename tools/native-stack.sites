@@ -1,4 +1,4 @@
-owner src/native.vva shared 602a71e71bc9480148079e12ef5b841dbcb8ef9c5ee398490874d7db49130382
+owner src/native.vva shared bd5ed77e146cb455ee3a09aef0e0410ee9124d1e74eeac564b8d91aed248da17
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -426,7 +426,7 @@ src/native/network.vva emit_accept_nodelay
   prologue(a,p,32,Span::default())
   .call(p.listener_accept)
 owner src/native/ownership.vva shared 79072b9fa29972d45f3099b2a88f089af0ede246a5ccd0d67970e56178dc2833
-owner src/native/parallel.vva linux dba1369789a3f15117d49b2f32c468c796cef684a72b04cbff4b925985b41d54
+owner src/native/parallel.vva linux 58c1a95385453969a0e9ce15efd532cc33d5edb50891f5bbb4718160c6e54b86
 src/native/parallel.vva pair
   stack_available(self.a,self.platform,16,self.site)
   .enter_arm()
@@ -444,7 +444,7 @@ src/native/parallel.vva emit
   .call_register(R11)
   .resume_join(FRAME)
   .call_register(R11)
-owner src/native/platform.vva linux 4363686a61182a68c23f759157c7b0c294d76ec06e5df1188f2522756df182c8
+owner src/native/platform.vva linux 3ee61ed58a9fec3f0643d0f77a00e6ebbfc829362d233d887e06f08bb02ec8d6
 src/native/platform.vva new
   .manage_stack()
 src/native/platform.vva emit
@@ -843,7 +843,7 @@ src/native/uefi/user.vva emit_entry
   .raw(&[0xcd,EXIT,0x0f,0x0b])
   .raw(&[0xf3,0x90])
   .raw(&[0xcd,TRAP,0x0f,0x0b])
-owner src/native/units.vva fragment/link b919aa32d1b87163c650823ade411da77221dc089ce8b56b9321ec4c879bf0fd
+owner src/native/units.vva fragment/link 6989ccb625e4ee78c915e6522cc2a44a2dbdca1b39553322f485414c7bddab32
 src/native/units.vva emit
   .raw(bytes)
 src/native/units.vva finish_input

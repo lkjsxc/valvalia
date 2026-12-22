@@ -1021,6 +1021,7 @@ fn support_code(runtime: &Runtime, program: &Program, selected: usize, binding: 
     p.command_environment = flags & ENVIRONMENT != 0u64;
     p.simd = flags & SIMD != 0u64;
     p.parallel = flags & PARALLEL != 0u64;
+    p.stack_bytes = runtime.stack_bytes() as u64;
     p.blocking_lock = flags & LOCK != 0u64;
     p.diagnostic_stdout = grants.iter().any(|grant| matches!(grant, ir::EntryGrant::World | ir::EntryGrant::Stdout));
     p.diagnostic_stderr = grants.iter().any(|grant| matches!(grant, ir::EntryGrant::World | ir::EntryGrant::Stderr));

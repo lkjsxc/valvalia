@@ -718,7 +718,11 @@ fn run_selected(world: &mut World, options: &Options, stats: &mut Stats, memo: &
         None => None,
     };
     let need_law_bodies = requirement.is_some() || plan.transition_law.is_some();
-    let runtime: Option<runtime::Runtime> = if build { Some(load_runtime_configured(world, &options.runtime_source, options.configuration)?) } else { None };
+    let runtime: Option<runtime::Runtime> = if build {
+        let mut selected = load_runtime_configured(world, &options.runtime_source, options.configuration)?;
+        selected.set_stack_bytes(options.stack_bytes);
+        Some(selected)
+    } else { None };
     let context: Option<crate::native::units::Context<'_>> = match runtime.as_ref() {
         Some(runtime) => Some(crate::native::units::Context::new(runtime)), None => None,
     };

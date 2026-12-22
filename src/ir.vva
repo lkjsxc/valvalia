@@ -1217,6 +1217,9 @@ pub fn guard_target(types: &[Type], ty: usize) -> Option<(usize, usize, bool)> {
         _ => None,
     }
 }
+/// Default ceiling in bytes for each executing stack. Both engines trap R0008
+/// at it. Only an explicit build or run option selects another value.
+pub const STACK_BYTES: usize = 256usize * 1024usize * 1024usize;
 pub const UNIT: usize = 0;
 pub const BOOL: usize = 1;
 pub const I32: usize = 2;

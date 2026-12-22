@@ -159,6 +159,7 @@ struct Traced<'a, 'w, 'p> {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     status: u8,
+    stack_bytes: usize,
 }
 
 // Keep method selection and operand encoding at the same call site.
@@ -184,6 +185,7 @@ macro_rules! event {
     }};
 }
 impl Host for Traced<'_, '_, '_> {
+    fn stack_bytes(&self) -> usize { self.stack_bytes }
     fn interrupted(&self) -> bool { self.tape.problem.is_some() }
     fn failure_operation(&self) -> u64 { self.tape.operation }
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), i64> {
@@ -655,9 +657,10 @@ pub(super) fn run(world: &mut World, path: &str, options: &Options, program: &ir
     let grants = provision(world, &mut tape, options, program, entry)?;
     let live = if options.replay { None } else {
         Some(driver_host::Host::new(world, options.arguments.clone(), false, Some(checked), entry,
-            options.runtime_source.clone(), options.configuration)?)
+            options.runtime_source.clone(), options.configuration, options.stack_bytes)?)
     };
-    let mut host = Traced { tape, live, streams: BTreeMap::new(), stdout: Vec::new(), stderr: Vec::new(), status: 0 };
+    let mut host = Traced { tape, live, streams: BTreeMap::new(), stdout: Vec::new(), stderr: Vec::new(), status: 0,
+        stack_bytes: options.stack_bytes };
     let result = interpreter::run_granted(program, entry, &grants, &mut host);
     if let Some(real) = host.live.as_mut() { real.finish()?; }
     host.tape.check()?;

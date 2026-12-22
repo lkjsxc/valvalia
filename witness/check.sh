@@ -32,7 +32,7 @@ witness_producer() {
     witness_step cargo-build cargo build --manifest-path witness/Cargo.toml --release --quiet
     mkdir -p target/witness
     # Match the compiler producer policy in tools/bootstrap.sh.
-    witness_step producer-build "$CARGO_TARGET_DIR/release/valvalia" build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit 64 -o target/witness/compiler-output
+    witness_step producer-build "$CARGO_TARGET_DIR/release/valvalia" build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit 64 --stack-bytes 4294967296 -o target/witness/compiler-output
     witness_step producer-compare cmp target/valvalia target/witness/compiler-output
     rm target/witness/compiler-output
     witness_step packages bash witness/packages.sh target/valvalia "$witness_rustc"

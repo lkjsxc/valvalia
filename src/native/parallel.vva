@@ -12,7 +12,6 @@ const FLOOR: i64 = 264;
 const TID: i64 = 272;
 pub(super) const CONTEXT_BYTES: usize = 280;
 const PAGE: i64 = 4096;
-const INITIAL: u64 = 8u64 << 20u32;
 // The final unused size-class slot holds the exclusive end of the owned
 // allocator states. Only classes 0..=16 are ever pooled (library/runtime.vva).
 const HEAP_END: i64 = 504;
@@ -130,7 +129,9 @@ fn launch(a: &mut Assembler, p: Platform, ready: Label, lost: Label) {
     a.immediate(C, 1);
     a.compare(A, C);
     a.condition(6, serial);
-    a.immediate(SI, INITIAL);
+    // Reserve the whole ceiling between the guard and context pages, so no
+    // later mapping can block growth. Pages cost memory only once touched.
+    a.immediate(SI, p.stack_bytes + (2 * PAGE) as u64);
     a.bind(retry);
     a.immediate(DI, 0);
     a.immediate(D, 0);
@@ -144,6 +145,8 @@ fn launch(a: &mut Assembler, p: Platform, ready: Label, lost: Label) {
     a.condition(2, mapped);
     a.bind(smaller);
     a.shift(SI, 5, 1);
+    a.immediate(C, !(PAGE as u64 - 1));
+    a.rr(0x21, SI, C, true);
     a.immediate(C, (3 * PAGE) as u64);
     a.compare(SI, C);
     a.condition(3, retry);

@@ -2054,6 +2054,7 @@ fn prepare_program(
     p.command_environment = command_environment;
     p.simd = flags & SIMD != 0u64;
     p.parallel = flags & PARALLEL != 0u64;
+    p.stack_bytes = runtime.stack_bytes() as u64;
     p.blocking_lock = blocking_lock;
     if let Some(manifest) = child {
         p.diagnostic_stdout = manifest.slots.iter().any(|slot| slot.kind == crate::child_image::Kind::Stdout);

@@ -2,6 +2,12 @@
 
 ## Compiler
 
+- Each stack stops at a [fixed ceiling](language.md#stack-ceiling), 256 MiB by
+  default, with a located R0008. `--stack-bytes` selects another. Before the
+  change the deepest measured stacks were 5.5 MiB in the conformance suite and
+  3.8 MiB in a self-compile. `--profile` slows deep recursion so much that endless
+  recursion did not reach the ceiling within 60 seconds.
+
 - The [standalone proof kernel](proof.md) checks transitivity and 1,988
   two-word implications. Guard policy can check
   [supplied proofs](proof.md#guard-policy) for unresolved comparisons.

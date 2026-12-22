@@ -83,6 +83,7 @@ pub struct Runtime {
     checked: CheckedProgram,
     primitives: BTreeMap<usize, Primitive>,
     entries: Vec<usize>,
+    stack_bytes: usize,
 }
 fn problem(message: &str) -> Diagnostic {
     Diagnostic::new(Span::default(), "E_RUNTIME", message)
@@ -203,9 +204,19 @@ pub fn seal(checked: CheckedProgram) -> Result<Runtime, Diagnostic> {
         checked,
         primitives,
         entries,
+        stack_bytes: ir::STACK_BYTES,
     })
 }
 impl Runtime {
+    /// Startup and cold growth read this ceiling. Function code compares with
+    /// the current floor only, so cached fragments do not depend on it.
+    pub fn stack_bytes(&self) -> usize {
+        self.stack_bytes
+    }
+    /// The driver admits page multiples from 64 KiB to 64 TiB.
+    pub fn set_stack_bytes(&mut self, bytes: usize) {
+        self.stack_bytes = bytes;
+    }
     pub fn checked_program(&self) -> &ir::Program {
         self.checked.program()
     }

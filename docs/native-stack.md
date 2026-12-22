@@ -25,7 +25,7 @@ has an independent address space. The handler never grows or trims the
 interrupted stack. Neither cold operation uses a hardware call or a stack spill.
 
 A [paired call](ir.md#native-paired-calls) reserves an anonymous interval
-for the sibling, initially 8 MiB, halving on refusal. The lowest page stays
+for the sibling: the stack ceiling plus two pages, halving on refusal. The lowest page stays
 inaccessible. The highest page holds the zeroed context at T. At least one
 usable stack page must remain. Each thread has private R12 (context), R13
 (floor) and growth scratch. A guarded arm saves BP and borrows its suspended
@@ -41,12 +41,19 @@ For an aligned floor F, top T and page size P, the runtime owns
 `[F-P,F)` as PROT_NONE and `[F,T)` as read-write. Startup takes two pages
 below the kernel stack with MAP_FIXED_NOREPLACE and enables only the high
 page. An unexpected address is released immediately. Optional initial
-reservation counts both pages and halves on refusal.
+reservation requests the rest of the ceiling and halves on refusal.
+
+T minus F never exceeds the [stack ceiling](language.md#stack-ceiling), a
+page multiple the driver places in the runtime description. Only
+startup, sibling launch and the cold growth routine contain it. A need above
+the unused part fails before any system call, with the active check's site.
+Function bodies compare with R13 alone, so cached fragments and unit objects
+serve every ceiling. Each thread has the full ceiling below its own T.
 
 Growth acquires Q bytes immediately below the existing guard with the same
 non-replacing mapping operation. It enables the new usable interval first,
 then the single old guard page. Only then does it publish F minus Q. A
-failed protection change releases the new acquisition. Smaller attempts
+failed protection change releases the new acquisition. A request doubles the stack up to the ceiling. Smaller attempts
 stop at the page-rounded minimum. Trimming first protects the page below
 the page containing SP and then releases the old prefix, including the old
 guard. A failed release is terminal because ownership would be uncertain.

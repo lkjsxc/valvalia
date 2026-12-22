@@ -637,6 +637,7 @@ fn workers(
     input_limit: usize,
     no_library: bool,
     configuration: crate::ast::BuildConfiguration,
+    stack_bytes: usize,
 ) -> Result<Vec<Worker>, String> {
     let executable = world.executable().map_err(|e: i64| io("compiler executable", e))?;
     let mut result = Vec::new();
@@ -677,6 +678,7 @@ fn workers(
             "--engines".as_bytes().to_vec(), routes.as_bytes().to_vec(),
             "--roundtrip".as_bytes().to_vec(),
             "--input-bytes".as_bytes().to_vec(), format!("{input_limit}").into_bytes(),
+            "--stack-bytes".as_bytes().to_vec(), format!("{stack_bytes}").into_bytes(),
             "--debug-assertions".as_bytes().to_vec(),
             (if configuration.debug_assertions { "on" } else { "off" }).as_bytes().to_vec(),
         ];
@@ -725,8 +727,9 @@ fn run_inner(
     input_limit: usize,
     no_library: bool,
     configuration: crate::ast::BuildConfiguration,
+    stack_bytes: usize,
 ) -> Result<(usize, usize, usize), String> {
-    let active = workers(world, directory, temporary, cases, jobs, engines, source_directory, library_directory, store_directory, store_key, stats, inline_limit, also_default, store_capacity, input_limit, no_library, configuration)?;
+    let active = workers(world, directory, temporary, cases, jobs, engines, source_directory, library_directory, store_directory, store_key, stats, inline_limit, also_default, store_capacity, input_limit, no_library, configuration, stack_bytes)?;
     let mut passed = 0usize;
     let mut pending = 0usize;
     let mut failed = 0usize;
@@ -811,6 +814,7 @@ pub fn run_stored(
     input_limit: usize,
     no_library: bool,
     configuration: crate::ast::BuildConfiguration,
+    stack_bytes: usize,
 ) -> Result<u8, String> {
     if jobs == 0 || jobs > 8 {
         return Err("E_USAGE --jobs must be between one and eight".to_string());
@@ -829,7 +833,7 @@ pub fn run_stored(
     let result = match parent.open_directory(&temporary) {
         Err(errno) => Err(io("worker directory", errno)),
         Ok(mut directory) => {
-            let result = run_inner(world, &mut directory, &temporary, &cases, jobs, engines, source_directory, library_directory, store_directory, store_key, stats, inline_limit, also_default, store_capacity, input_limit, no_library, configuration);
+            let result = run_inner(world, &mut directory, &temporary, &cases, jobs, engines, source_directory, library_directory, store_directory, store_key, stats, inline_limit, also_default, store_capacity, input_limit, no_library, configuration, stack_bytes);
             for worker in 0..jobs {
                 let _ = directory.remove(&format!("worker-{worker}"));
             }

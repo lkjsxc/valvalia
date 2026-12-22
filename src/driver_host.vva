@@ -38,6 +38,7 @@ pub struct Host<'world, 'program> {
     entry: usize,
     runtime_source: Option<String>,
     configuration: crate::ast::BuildConfiguration,
+    stack_bytes: usize,
     executable: Option<File>,
     executable_error: Option<String>,
     pub stdout: Vec<u8>,
@@ -122,6 +123,7 @@ impl<'world, 'program> Host<'world, 'program> {
         entry: usize,
         runtime_source: Option<String>,
         configuration: crate::ast::BuildConfiguration,
+        stack_bytes: usize,
     ) -> Result<Self, String> {
         let clock = world.clock();
         let capture = if capture {
@@ -146,6 +148,7 @@ impl<'world, 'program> Host<'world, 'program> {
             entry,
             runtime_source,
             configuration,
+            stack_bytes,
             executable: None,
             executable_error: None,
             stdout: Vec::new(),
@@ -186,6 +189,7 @@ impl<'world, 'program> Host<'world, 'program> {
                 self.entry,
                 &self.runtime_source,
                 self.configuration,
+                self.stack_bytes,
             ) {
                 Ok(bytes) => bytes,
                 Err(problem) => {
@@ -303,6 +307,7 @@ impl<'world, 'program> Host<'world, 'program> {
 }
 
 impl interpreter::Host for Host<'_, '_> {
+    fn stack_bytes(&self) -> usize { self.stack_bytes }
     fn image_buffer(&mut self, image:u64, bytes:&[u8])->Result<u64,i64> {
         if !matches!(self.handles.get(&image),Some(Handle::Image(_))) {return Err(9);}
         let mut file=self.world.temporary_file()?; write_all(&mut file,bytes)?; file.seal()?; file.rewind()?;
