@@ -13,7 +13,7 @@ pub trait Pattern {
     fn byte_len(&self) -> usize;
     fn matches_at(&self, value: &[u8], position: usize) -> bool;
 }
-#[ensures(!result || position <= value.len())]
+#[ensures(!result || position + needle.len() <= value.len())]
 fn matches_bytes(value: &[u8], needle: &[u8], position: usize) -> bool {
     if position > value.len() || needle.len() > value.len() - position {
         return false;

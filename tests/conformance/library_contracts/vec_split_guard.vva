@@ -1,0 +1,5 @@
+// expect: trap R0009
+fn probe() -> usize {
+    let mut values = vec![0usize; 2];
+    values.split_off(3).len()
+}
