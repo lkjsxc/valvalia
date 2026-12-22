@@ -331,7 +331,7 @@ fn verify_batch(
     // helpers. Abstract dispatch remains a declaration obligation, never proof
     // that its trap placeholder is pure. A named lending item's definition
     // also supplies evidence for its forwarding entry's concrete origins.
-    expand_verification_dependencies(compiler, &mut checked_roots, &mut next_type, &mut problems, observe_returns)?;
+    expand_verification_dependencies(compiler, roots, &mut checked_roots, &mut next_type, &mut problems, observe_returns)?;
 
     // Calls through declared bounds use those promises; other source calls are
     // independently checked concrete instances in the production pipeline.
@@ -528,7 +528,7 @@ fn direct_return_targets(body: &ir::Function, inferred: &BTreeSet<usize>, target
 }
 
 fn expand_verification_dependencies(
-    compiler: &mut Compiler<'_>, checked: &mut BTreeSet<usize>, next_type: &mut usize,
+    compiler: &mut Compiler<'_>, roots: &[usize], checked: &mut BTreeSet<usize>, next_type: &mut usize,
     problems: &mut Vec<a::Diagnostic>, observe_returns: bool,
 ) -> Result<()> {
     // These bodies contribute temporary effect evidence. A use-specific
@@ -536,6 +536,7 @@ fn expand_verification_dependencies(
     // choices that the concrete elaborator later replays.
     let source_methods = compiler.method_selections.clone();
     let source_closures = compiler.closures.evidence.clone();
+    let mut recorded: BTreeSet<usize> = roots.iter().copied().collect();
     let mut pending = Vec::new();
     let mut queued = BTreeSet::<usize>::new();
     let mut return_targets = BTreeSet::<usize>::new();
@@ -603,14 +604,27 @@ fn expand_verification_dependencies(
                     let abstract_arguments = instance.substitutions.values().any(|ty: &usize| -> bool { compiler.depends_on_rigid(*ty) });
                     // Generic storage and unbounded helper effects remain actual
                     // instance obligations. Their empty verifier layouts cannot
-                    // establish a universal effect-polymorphic proof.
-                    if (generic || follow_returns) && abstract_arguments { continue; }
+                    // establish a universal effect-polymorphic proof. A returned
+                    // origin outside the parameters themselves can be observed;
+                    // the gate checks each concrete instance again.
+                    if generic && abstract_arguments && !follow_returns { continue; }
                     if generic {
                         // Fully concrete helper instances use the same recorded
                         // source dispatch choices as production elaboration.
+                        // A definition outside this batch has none yet: `value.f()`
+                        // on `I = &Vec<T>` would select the method of `Vec<T>`.
+                        if recorded.insert(instance.source) {
+                            if let Err(problem) = compiler.record_source_choices(instance.source) {
+                                problems.push(problem);
+                                continue;
+                            }
+                        }
                         let contracts = compiler.contracts.take();
                         let body = compiler.compile_function(function, &instance);
                         compiler.contracts = contracts;
+                        // Dispatch on a parameter has no concrete target here.
+                        // Keep the declared contract.
+                        if abstract_arguments && body.is_err() { continue; }
                         body
                     } else {
                         let scope = compiler.contracts.as_ref().unwrap().active_scope;
@@ -1035,6 +1049,15 @@ impl Compiler<'_> {
             }
         }
         Ok(predicates)
+    }
+
+    /// Compile a definition under its declared bounds for its dispatch and
+    /// capture choices alone. Its body stays a declaration: the batch that
+    /// demands the definition checks it.
+    fn record_source_choices(&mut self, index: usize) -> Result<()> {
+        let substitutions = self.definition_parameters(index)?;
+        let function = self.instantiate(index, substitutions.clone())?;
+        self.compile_function(function, &Instance { source: index, substitutions }).map(|_| ())
     }
 
     pub(super) fn definition_parameters(&mut self, index: usize) -> Result<BTreeMap<String, usize>> {

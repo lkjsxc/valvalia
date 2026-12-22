@@ -1,0 +1,18 @@
+// expect: value 4
+struct Word { text: String }
+struct Doc { words: Vec<Word> }
+impl Doc {
+    // A method is checked at its definition. The helper behind `for` must select
+    // the same iterator there as it does in the program.
+    fn last(&mut self) -> usize {
+        let mut best: &str = "";
+        for w in &self.words { best = &w.text; }
+        let n = best.len();
+        self.words.clear();
+        n
+    }
+}
+pub fn probe() -> usize {
+    let mut doc = Doc { words: vec![Word { text: String::from("ab") }, Word { text: String::from("abcd") }] };
+    doc.last()
+}

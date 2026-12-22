@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+struct Bag<T> { items: Vec<T> }
+impl<T: PartialOrd> Bag<T> {
+    fn top(&mut self) -> usize {
+        let mut best = &self.items[0];
+        for t in &self.items { if *t > *best { best = t; } }
+        self.items.clear();
+        if *best >= *best { 1usize } else { 0usize }
+    }
+}
+pub fn probe() -> usize { let mut bag = Bag { items: vec![1i64] }; bag.top() }
