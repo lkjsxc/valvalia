@@ -645,7 +645,7 @@ impl Parser {
             Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::String(_) | Expr::FilePath
                 | Expr::Char(_) | Expr::Bytes(_) | Expr::Continue => true,
             Expr::Path(path) => plain(&path) && locals.contains(&path.name),
-            Expr::Tuple(values) | Expr::Array(values) => self.footprint_expressions(&values, locals),
+            Expr::Tuple(values) | Expr::Par(values) | Expr::Array(values) => self.footprint_expressions(&values, locals),
             Expr::Repeat { value, count } => self.footprint_expression(value, locals)
                 && self.footprint_expression(count, locals),
             Expr::Unary { value, .. } | Expr::Borrow { value, .. } | Expr::Field { value, .. }

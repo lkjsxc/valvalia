@@ -158,6 +158,20 @@ impl Registers {
                     for arg in args { spans.access(*arg, read, &loops, &ends); }
                     spans.access(*dst, write, &loops, &ends);
                 }
+                Op::Par => {
+                    // Keep both argument sets and both results in the caller's
+                    // frame for the entire fork, including the second call.
+                    for arm in &function.body[index + 1usize..index + 3usize] {
+                        if let Op::Call { dst, args, .. } = &arm.op {
+                            spans.address[*dst] = true;
+                            spans.borrowed[*dst] = true;
+                            for arg in args {
+                                spans.address[*arg] = true;
+                                spans.borrowed[*arg] = true;
+                            }
+                        }
+                    }
+                }
                 Op::Call { dst, args, .. }
                 | Op::Intrinsic { dst, args, .. }
                 | Op::Array {

@@ -1,0 +1,12 @@
+// expect: reject E_AUTHORITY
+use std::arena::Arena;
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Node;
+#[authority()]
+fn allocate() {
+    let mut tree: Arena<i32, Node> = Arena::new();
+    tree.insert(1);
+}
+#[authority()]
+fn indirect() { allocate(); }
+fn main() { par { indirect(), indirect() }; }

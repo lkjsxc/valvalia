@@ -350,7 +350,7 @@ impl Expander {
                     program.exprs[id] = program.exprs[expanded].clone();
                 }
             }
-            Expr::Tuple(values) | Expr::Array(values) | Expr::Macro { args: values, .. } => {
+            Expr::Tuple(values) | Expr::Par(values) | Expr::Array(values) | Expr::Macro { args: values, .. } => {
                 for value in values { self.expression_node(program, value)?; }
             }
             Expr::Repeat { value, count } => { self.expression_node(program, value)?; self.expression_node(program, count)?; }

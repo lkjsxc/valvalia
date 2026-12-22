@@ -370,7 +370,7 @@ pub(super) fn observe(body: &mut Body, program: &Program, facts: &TypeFacts, fun
         Op::Text { .. } | Op::ImageRef { .. } | Op::Int { .. } | Op::Float { .. } | Op::Unit { .. }
         | Op::Read { moving: false, .. } | Op::Borrow { .. } | Op::SliceBorrow { .. } | Op::ViewRange { .. }
         | Op::Array { .. } | Op::Unary { .. } | Op::Binary { .. } | Op::Struct { .. } | Op::Variant { .. }
-        | Op::Discriminant { .. } | Op::TagTest { .. } | Op::If { .. } | Op::Else | Op::End | Op::Loop
+        | Op::Discriminant { .. } | Op::TagTest { .. } | Op::If { .. } | Op::Par | Op::Else | Op::End | Op::Loop
         | Op::Break { .. } | Op::Continue { .. } | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Trap { .. } => {}
     }
     Ok(())

@@ -1,0 +1,8 @@
+// expect: value 12
+fn next(state: &mut i32) -> i32 { *state += 1; *state }
+fn identity(x: i32) -> i32 { x }
+fn main() -> i32 {
+    let mut state = 0i32;
+    let (a,b) = par { identity(next(&mut state)), identity(next(&mut state)), };
+    a * 10 + b
+}

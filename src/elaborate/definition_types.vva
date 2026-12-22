@@ -1915,7 +1915,7 @@ impl Infer<'_, '_> {
                     }
                 }
             }
-            a::Expr::Tuple(items) => {
+            a::Expr::Tuple(items) | a::Expr::Par(items) => {
                 let mut values = Vec::new();
                 for item in items {
                     values.push(self.expr(item)?);

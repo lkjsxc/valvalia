@@ -77,7 +77,7 @@ pub(super) fn expanded(source: &a::Program) -> Option<Order> {
                         if !order.uses.contains_key(&path.name) { order.uses.insert(path.name.clone(), Vec::new()); }
                         order.uses.get_mut(&path.name).unwrap().push(position);
                     }
-                    a::Expr::Tuple(values) | a::Expr::Array(values) | a::Expr::Macro { args: values, .. } => {
+                    a::Expr::Tuple(values) | a::Expr::Par(values) | a::Expr::Array(values) | a::Expr::Macro { args: values, .. } => {
                         expressions(&mut pending, values);
                     }
                     a::Expr::Repeat { value, count } => {

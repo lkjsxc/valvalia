@@ -18,7 +18,7 @@ fn expression_edges(program: &Program, mut pending: Vec<ExprId>, mut blocks: Vec
             if !seen.insert(id) { continue; }
             result.push(id);
             match &program.exprs[id].kind {
-                Expr::Tuple(values) | Expr::Array(values) | Expr::Macro { args: values, .. } => {
+                Expr::Tuple(values) | Expr::Par(values) | Expr::Array(values) | Expr::Macro { args: values, .. } => {
                     pending.extend_from_slice(values);
                 }
                 Expr::Repeat { value, count } => { pending.push(*value); pending.push(*count); }

@@ -3186,6 +3186,28 @@ impl<H: Host> Interpreter<'_, H> {
                     frame.pc = target;
                 }
             }
+            Op::Par => {
+                // The normal frame continuation executes left then right. Inspect
+                // both sets of live cells before either call consumes its inputs.
+                let mut slots = BTreeSet::new();
+                for index in frame.pc..frame.pc + 2usize {
+                    let (_, arm) = self.instruction_at(frame.function, index)?;
+                    let Op::Call { dst, args, .. } = arm.op else {
+                        return Err(self.invalid("par needs two direct calls"));
+                    };
+                    if !slots.insert(dst) || self.initialized(self.local(&frame, dst)?.cell)? {
+                        return Err(self.invalid("par requires fresh result slots"));
+                    }
+                    for arg in args {
+                        if !slots.insert(arg) { return Err(self.invalid("par reused an input or result slot")); }
+                        let input = self.local(&frame, arg)?;
+                        self.access(&input, true, true)?;
+                        if let Value::Reference(reference) = self.value(input.cell)? {
+                            self.access(&self.reference_access(reference)?, reference.mutable, true)?;
+                        }
+                    }
+                }
+            }
             Op::Loop => {}
             Op::Return { src } => {
                 let (ty, value) = self.take_local(&frame, src)?;

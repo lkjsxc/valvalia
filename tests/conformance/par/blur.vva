@@ -1,0 +1,26 @@
+// expect: value 204
+fn blur(x: &[i32], base: usize, out: &mut [i32; 4]) {
+    let mut i = 0usize;
+    while i < 4 {
+        let j = base + i;
+        let mid = 2 * x[j + 1];
+        out[i] = (x[j] + mid + x[j + 2]) / 4;
+        i += 1;
+    }
+}
+
+fn main() -> i32 {
+    let x = [0i32, 1, 4, 9, 16, 25, 36, 49, 64, 81];
+    let mut rows = [[0i32; 4]; 2];
+    {
+        let (lo, hi) = rows.disjoint_mut(0usize, 1);
+        par { blur(&x, 0, lo), blur(&x, 4, hi) };
+    }
+    let mut sum = 0i32;
+    let mut i = 0usize;
+    while i < 4 {
+        sum += rows[0][i] + rows[1][i];
+        i += 1;
+    }
+    sum
+}

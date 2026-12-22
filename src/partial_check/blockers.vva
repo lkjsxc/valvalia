@@ -535,7 +535,7 @@ fn survey_expression(inspector: &Inspector<'_>, facts: &mut Facts, index: usize,
     match &node.kind {
         a::Expr::Int(_) | a::Expr::Float(_) | a::Expr::Bool(_) | a::Expr::Char(_)
             | a::Expr::Continue | a::Expr::String(_) | a::Expr::Bytes(_) | a::Expr::FilePath => (),
-        a::Expr::Tuple(parts) | a::Expr::Array(parts) => {
+        a::Expr::Tuple(parts) | a::Expr::Par(parts) | a::Expr::Array(parts) => {
             for part in parts { survey_expression(inspector, facts, *part, locals, plan, contract); }
         }
         a::Expr::Path(path) => {

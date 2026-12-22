@@ -490,7 +490,7 @@ fn source_calls(
                 block_roots(source, *block, &mut Vec::new(), nominal_self)?;
             }
             a::Expr::Int(_) | a::Expr::Float(_) | a::Expr::Bool(_) | a::Expr::String(_)
-            | a::Expr::Char(_) | a::Expr::Bytes(_) | a::Expr::Tuple(_)
+            | a::Expr::Char(_) | a::Expr::Bytes(_) | a::Expr::Tuple(_) | a::Expr::Par(_)
             | a::Expr::Borrow { .. } | a::Expr::Field { .. }
             | a::Expr::Return(_) | a::Expr::Break(_) | a::Expr::Continue => {}
             _ => return Err(refusal(span, "container dependency contains an operation outside the fixed construction footprint")),

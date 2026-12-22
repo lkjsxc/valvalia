@@ -233,7 +233,7 @@ fn check_body(program: &ir::Program, caller: &ir::Function, inherited: bool, pat
                 }
                 break;
             }
-            Op::If { .. } | Op::Loop | Op::Trap { .. } | Op::Else | Op::End | Op::Break
+            Op::If { .. } | Op::Loop | Op::Trap { .. } | Op::Par | Op::Else | Op::End | Op::Break
                 | Op::BreakTo { .. } | Op::Continue | Op::ContinueTo { .. } => break,
             Op::Call { dst, function, args } => {
                 let callee = &program.functions[*function];

@@ -1208,6 +1208,8 @@ impl<'a> Body<'a> {
                 self.mark(*dst);
             }
             Op::DynCall { dst, callee, slot, args } => self.invoke(*dst, *callee, args, Some(*slot))?,
+            // Serial selection uses the two ordinary ABI calls below.
+            Op::Par => {}
             Op::Call {
                 dst,
                 function,

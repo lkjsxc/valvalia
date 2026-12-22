@@ -283,7 +283,7 @@ impl Relocation {
                 self.producer(position, &path.name, false)?;
                 self.path(path)?;
             }
-            Expr::Tuple(args) | Expr::Array(args) => self.exprs.list(args)?,
+            Expr::Tuple(args) | Expr::Par(args) | Expr::Array(args) => self.exprs.list(args)?,
             Expr::Macro { name, args, .. } => {
                 if matches!(name.as_str(), "include" | "include_str" | "include_bytes" | "env" | "option_env") {
                     return None;

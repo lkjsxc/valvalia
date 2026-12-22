@@ -49,6 +49,7 @@ pub(super) fn invalidate(state: &mut State, eligible: &[bool], op: &Op) {
             state.kill(eligible, *left);
             state.kill(eligible, *right);
         }
+        Op::Par => {}
         Op::Call { dst, args, .. } => {
             state.kill(eligible, *dst);
             state.consume(eligible, args);

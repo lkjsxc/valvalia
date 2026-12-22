@@ -30,8 +30,10 @@ Authority is explicit. Declared promises cover function calls, trait and erased
 dispatch, and owned dynamic cleanup. Prove each promise independently and retain
 it in interfaces and checked meaning. Views stay in locals, parameters, results
 and view aggregates in the current IR. Parallel processes use separate heaps
-and immutable transfers. Foreign code runs in confined processes. Evaluate
-heap-retained views, shared-memory parallelism, in-image foreign calls,
+and immutable transfers. Scoped parallel calls share ordinary storage under
+one checked loan set and empty host authority, with deterministic serial
+semantics. Foreign code runs in confined processes. Evaluate
+heap-retained views, in-image foreign calls,
 unwinding and compile-time evaluation with the formal stream as needs arise.
 Specify ownership, effects, failures, execution refinement and trust boundaries.
 

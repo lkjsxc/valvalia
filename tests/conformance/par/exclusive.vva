@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+fn bump(value: &mut i32) { *value += 1; }
+fn main() {
+    let mut hits = 0i32;
+    par { bump(&mut hits), bump(&mut hits) };
+}

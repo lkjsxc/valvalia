@@ -39,6 +39,7 @@ op drop            Drop          place:place-write
 op drop-if         DropIf        place:place-write
 op unary           Unary         dst:def op:imm src:use
 op binary          Binary        dst:def op:imm left:use right:use
+op par             Par
 op call            Call          dst:def function:imm args:uses
 op bind            Bind          dst:def function:imm environment:use
 op invoke          Invoke        dst:def callee:use args:uses

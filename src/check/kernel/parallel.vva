@@ -1,0 +1,121 @@
+//! A par owns the next two call records. Ordinary call checking still proves
+//! each signature, contract, move, result and cleanup at its own source site.
+use super::*;
+
+// Only a top-level argument can lend storage. No descriptor may hide a
+// second borrowed path, callable environment, capability or interior state.
+fn transferable(types: &[Type], ty: usize, argument: bool, line: usize) -> Result<(), Diagnostic> {
+    let mut root = ty;
+    if argument {
+        if let TypeKind::Ref { inner, .. } = types[root].kind {
+            root = inner;
+            match types[root].kind {
+                TypeKind::Str => return Ok(()),
+                TypeKind::Slice { inner, .. } => root = inner,
+                _ => {}
+            }
+        }
+    }
+    let mut pending = vec![root];
+    let mut seen = BTreeSet::new();
+    while let Some(index) = pending.pop() {
+        if !seen.insert(index) { continue; }
+        match &types[index].kind {
+            TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. }
+            | TypeKind::F32 | TypeKind::F64 => {}
+            TypeKind::Array { inner, .. } | TypeKind::Vec { inner } | TypeKind::Box { inner } =>
+                pending.push(*inner),
+            TypeKind::Struct { .. } | TypeKind::Enum { .. } =>
+                pending.extend_from_slice(&direct_children(&types[index].kind)),
+            TypeKind::Cell { .. } | TypeKind::RefCell { .. } | TypeKind::Guard { .. } =>
+                return Err(error(line, "E_BORROW", "interior mutable storage cannot cross par")),
+            TypeKind::Ref { .. } | TypeKind::Slice { .. } | TypeKind::Str =>
+                return Err(error(line, "E_BORROW", "par permits views only as direct inputs")),
+            _ => return Err(error(line, "E_AUTHORITY", "par cannot transfer capabilities or erased values")),
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn shape(types: &[Type], f: &Function, at: usize) -> Result<(), Diagnostic> {
+    let line = f.body[at].line;
+    let mut slots = BTreeSet::new();
+    for index in at + 1usize..at + 3usize {
+        let Some(Instruction { op: Op::Call { dst, args, .. }, .. }) = f.body.get(index) else {
+            return Err(error(line, "E_IR", "par needs two adjacent direct calls"));
+        };
+        if !slots.insert(*dst) {
+            return Err(error(line, "E_IR", "par results must have fresh destinations"));
+        }
+        transferable(types, local_type(f, *dst, line)?, false, line)?;
+        for arg in args {
+            if !slots.insert(*arg) {
+                return Err(error(line, "E_BORROW", "par needs independent argument and result slots"));
+            }
+            transferable(types, local_type(f, *arg, line)?, true, line)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn loans(state: &mut State, types: &[Type], f: &Function, at: usize) -> Result<(), Diagnostic> {
+    let line = f.body[at].line;
+    let mut inputs = Vec::new();
+    for arm in &f.body[at + 1usize..at + 3usize] {
+        let Op::Call { args, .. } = &arm.op else { unreachable!() };
+        // Test *every* move before consuming even the first descriptor.
+        // Otherwise the last arm could take ownership of its sibling's referent.
+        for arg in args {
+            access(state, types, f, &Place::local(*arg), true, 0, line)?;
+            if let Some(loan) = state.loans.get(&Place::local(*arg)) {
+                for previous in &inputs {
+                    if let Some(other) = state.loans.get(&Place::local(*previous)) {
+                        if (loan.mutable || other.mutable) && overlaps_sources(&loan.sources, &other.sources) {
+                            return Err(error(line, "E_BORROW", "par arms have conflicting loans"));
+                        }
+                    }
+                }
+            }
+        }
+        inputs.extend_from_slice(args);
+    }
+    call_borrows(state, types, f, &inputs, line)
+}
+
+// Recompute this closure on recheck even when a caller's body was reused.
+// Host ceilings deliberately omit arena state. Erased calls, erased cleanup
+// and opaque imports cannot yet prove absence of that state.
+pub(super) fn effects(program: &Program, summaries: &[Vec<String>]) -> Result<(), Diagnostic> {
+    let mut seen = BTreeSet::new();
+    let mut pending = Vec::new();
+    for f in &program.functions {
+        for (at, row) in f.body.iter().enumerate() {
+            if !matches!(row.op, Op::Par) { continue; }
+            for arm in &f.body[at + 1usize..at + 3usize] {
+                let Op::Call { function, .. } = arm.op else { unreachable!() };
+                pending.push(function);
+            }
+            while let Some(index) = pending.pop() {
+                if !seen.insert(index) { continue; }
+                let target = &program.functions[index];
+                let invalid = if units::effects::call_exceeds(target, &summaries[index], &[]).is_some() {
+                    Some("par arms require empty authority")
+                } else if summaries[index].iter().any(|name| name == "arena_incarnation") {
+                    Some("par arms cannot use arena incarnation state")
+                } else if target.body.is_empty() || target.body.iter().any(|instruction|
+                    matches!(instruction.op, Op::Invoke { .. } | Op::DynCall { .. } | Op::DynBind { .. })) {
+                    Some("par requires a closed direct call graph")
+                } else { None };
+                if let Some(message) = invalid {
+                    let mut problem = error(row.line, "E_AUTHORITY", message);
+                    problem.file = row.file.unwrap_or(f.file);
+                    problem.column = row.column;
+                    return Err(problem);
+                }
+                let (_, calls) = units::effects::local(program, &[], index);
+                for callee in calls { pending.push(callee); }
+            }
+        }
+    }
+    Ok(())
+}

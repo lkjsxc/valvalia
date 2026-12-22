@@ -548,6 +548,7 @@ fn instruction(words: &[String], line: usize) -> Result<Instruction> {
         name => {
             exact(words, 2, line)?;
             match name {
+                "par" => Op::Par,
                 "else" => Op::Else,
                 "end" => Op::End,
                 "loop" => Op::Loop,
@@ -1162,6 +1163,7 @@ fn write_instruction(text: &mut String, instruction: &Instruction) {
             write_indices(text, args);
         }
         Op::If { condition } => text.push_str(&format!("if {condition}")),
+        Op::Par => text.push_str("par"),
         Op::Else => text.push_str("else"),
         Op::End => text.push_str("end"),
         Op::Loop => text.push_str("loop"),

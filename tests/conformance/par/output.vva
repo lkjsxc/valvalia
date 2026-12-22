@@ -1,0 +1,5 @@
+// expect: reject E_AUTHORITY
+// run: --grant out
+fn emit(out: &mut Stdout) { out.write(b"x"); }
+fn empty() {}
+fn main(mut out: Stdout) { par { emit(&mut out), empty() }; }

@@ -108,7 +108,7 @@ fn eligible_slots(program: &Program, function: &Function, report: bool) -> Vec<b
             | Op::DynBind { dst, .. } | Op::DynCall { dst, .. } | Op::Struct { dst, .. }
             | Op::Variant { dst, .. } | Op::Discriminant { dst, .. } | Op::TagTest { dst, .. } =>
                 writer(function, &mut eligible, &mut written, *dst, false),
-            Op::Drop { .. } | Op::DropIf { .. } | Op::If { .. } | Op::Else | Op::End
+            Op::Drop { .. } | Op::DropIf { .. } | Op::If { .. } | Op::Par | Op::Else | Op::End
             | Op::Loop | Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. }
             | Op::Return { .. } | Op::Trap { .. } => {}
         }

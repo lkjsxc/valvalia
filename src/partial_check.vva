@@ -565,7 +565,7 @@ impl<'a> Inspector<'a> {
             | a::Expr::Continue => Ok(()),
             a::Expr::String(_) | a::Expr::Bytes(_) => { plan.structural = true; Ok(()) },
             a::Expr::FilePath => { plan.structural = true; Ok(()) },
-            a::Expr::Tuple(parts) | a::Expr::Array(parts) => {
+            a::Expr::Tuple(parts) | a::Expr::Par(parts) | a::Expr::Array(parts) => {
                 plan.structural = true;
                 for part in parts { self.expression(*part, locals, plan)?; } Ok(())
             }

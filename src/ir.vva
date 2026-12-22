@@ -839,6 +839,8 @@ pub enum Op {
         left: usize,
         right: usize,
     },
+    /// The next two direct call records form a single fork and join.
+    Par,
     Call {
         dst: usize,
         function: usize,

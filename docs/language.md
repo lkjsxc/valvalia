@@ -2469,6 +2469,28 @@ See [checked edits](structure.md#inspecting-function-specifications),
 [unit contracts](units.md#function-specifications) and
 the [IR representation](ir.md#function-specifications).
 
+## Paired calls
+
+`par { f(x), g(y) }` returns the tuple of results in source order. Both arms
+must be direct calls. Evaluate the left argument list and then the right
+argument list, once each, before starting either call. The reference execution
+then calls `f` followed by `g`. A trap in the first arm takes precedence.
+Scheduling cannot be observed by the program.
+
+The two argument lists borrow simultaneously. Shared views may overlap.
+Exclusive loans must be disjoint, including loans proved separate by
+`disjoint_mut`. An owner can move to only one arm and cannot move alongside
+a loan of its storage. For example, [two blur rows](../tests/conformance/par/blur.vva)
+read one overlapping input and update separate output rows.
+
+Arguments and results can own ordinary scalar and aggregate data, including
+vectors and boxes. A top-level input may also borrow such data or a slice or
+string. Nested views, borrowed results, interior mutable storage, guards,
+capabilities and erased values cannot cross the boundary. Each arm must have
+empty host authority throughout its calls and cleanup. Calls through erased
+interfaces, opaque imports and operations that obtain a global arena
+incarnation are excluded, even behind a declared empty authority ceiling.
+
 ## Declared authority ceilings
 
 A function can bound the host operations that it and every callee may reach:

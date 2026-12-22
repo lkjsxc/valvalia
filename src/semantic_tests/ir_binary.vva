@@ -72,7 +72,7 @@ fn rich() -> ir::Program {
         ir::Op::Drop { place: path.clone() }, ir::Op::DropIf { place: path.clone() },
         ir::Op::Unary { dst: 12, op: ir::UnaryOp::Neg, src: 13 },
         ir::Op::Unary { dst: 12, op: ir::UnaryOp::Not, src: 13 },
-        ir::Op::Call { dst: 14, function: 128, args: vec![1, 2] },
+        ir::Op::Par, ir::Op::Call { dst: 14, function: 128, args: vec![1, 2] },
         ir::Op::Struct { dst: 15, fields: vec![3, 4] },
         ir::Op::Variant { dst: 16, variant: 257, fields: vec![5, 6] },
         ir::Op::Discriminant { dst: 17, src: 7 },

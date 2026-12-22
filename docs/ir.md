@@ -474,6 +474,7 @@ use `read ... copy` to retain a value. Destinations must be uninitialized.
 | `drop-if PLACE` | Destroy only if this exact owned storage is initialized; projected ancestors must exist. |
 | `unary DST OP SRC` | Typed scalar negation or complement. |
 | `binary DST OP LEFT RIGHT` | Typed scalar arithmetic, bit operations, comparison or wrapping arithmetic. |
+| `par` | Pair the two immediately following direct call records. Both inputs must already be available. |
 | `call DST FUNCTION ARG ...` | Direct call with exact parameter/result types. |
 | `bind DST FUNCTION ENV` | Consume a thin shared environment reference into a shared function reference. The checked target takes that exact environment type followed by the function signature parameters. |
 | `invoke DST CALLEE ARG ...` | Consume a shared function descriptor and exact explicit arguments; invoke its checked target with the borrowed environment as its first argument. |
@@ -1155,6 +1156,32 @@ same layout independently. The interpreter keeps each payload as a separate
 storage root and gives each guard a lease on it, so it independently refuses a
 guard released under a live view, a refcell consumed or destroyed while
 borrowed, and a release that disagrees with the word.
+
+## Paired calls
+
+A `par` and its next two `call` records form one instruction for scheduling
+and rewriting. Each call retains its own source site, signature, contract,
+argument consumption, result and cleanup rules. A producer may assemble
+the results with an ordinary `struct`. A malformed pair is invalid even in
+unreachable text. Control cannot enter the second record separately.
+
+Check all arguments in the same incoming state before consuming any. All
+argument and destination locals are distinct. The combined loan set must
+permit every move and every access. Compare the resolved origins of each
+exclusive loan with the other arm, including reborrows and partition evidence.
+Only direct inputs may be views, to plain data, slices of plain data or text.
+Plain data includes scalars, arrays, structs, enums, boxes and vectors of
+plain data. Walk the complete type graph, including unused variants. This
+excludes interior mutation, capabilities, erased interfaces and hidden views.
+
+The checker independently verifies the direct call and destructor closure
+against empty host authority and rejects arena incarnation, opaque bodies
+and erased dispatch or construction within it. A declared empty host ceiling
+cannot conceal arena use. Recheck these properties after body reuse. The
+interpreter and serial lowering execute both call records in order, stopping
+on a trap. [Control cases](../tests/conformance/par/) include otherwise
+valid serial IR with an owner and its loan, a parent and its reborrow, a
+dependent call, a missing call, a RefCell and a nonempty authority contract.
 
 ## Borrowed calls
 
