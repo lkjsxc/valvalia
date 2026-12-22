@@ -1538,7 +1538,7 @@ fn emit_function(
     let mut at = 0usize;
     while at < function.body.len() {
         if p.parallel && matches!(function.body[at].op, Op::Par) {
-            body.pair(at)?;
+            body.pair(&function.body[at..at + 3usize])?;
             at += 3;
         } else if let Some((source, destination, count, bits)) = scalar::rotation(program, function, at) {
             body.emit_rotation(&function.body[at + 6usize], source, destination, count, bits);

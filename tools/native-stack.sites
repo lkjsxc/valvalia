@@ -1,4 +1,4 @@
-owner src/native.vva shared f026e7cd45d8b2d6931b92b954f0443220a412a3ed0630fc5fca955e1c24ed3d
+owner src/native.vva shared 602a71e71bc9480148079e12ef5b841dbcb8ef9c5ee398490874d7db49130382
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -426,7 +426,7 @@ src/native/network.vva emit_accept_nodelay
   prologue(a,p,32,Span::default())
   .call(p.listener_accept)
 owner src/native/ownership.vva shared 79072b9fa29972d45f3099b2a88f089af0ede246a5ccd0d67970e56178dc2833
-owner src/native/parallel.vva linux 9f778fe668880e61b64fb655d5c01a6d5b8d1da11d737a238c4393ae15284db9
+owner src/native/parallel.vva linux dba1369789a3f15117d49b2f32c468c796cef684a72b04cbff4b925985b41d54
 src/native/parallel.vva pair
   stack_available(self.a,self.platform,16,self.site)
   .enter_arm()
