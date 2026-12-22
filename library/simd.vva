@@ -40,3 +40,13 @@ pub fn f32_dot_f16(a: &[u16], x: &[f32]) -> f32 {
 pub fn f32_to_f16(src: &[f32], dst: &mut [u16]) {
     panic!("unsealed simd primitive")
 }
+
+/// Exact sum of unsigned times signed bytes. The common prefix must fit 65536 elements.
+pub fn i32_dot_u8_i8(a: &[u8], b: &[i8]) -> i32 {
+    panic!("unsealed simd primitive")
+}
+
+/// Exact sum of signed byte products. The common prefix must fit 65536 elements.
+pub fn i32_dot_i8_i8(a: &[i8], b: &[i8]) -> i32 {
+    panic!("unsealed simd primitive")
+}

@@ -1,0 +1,60 @@
+// expect: value 42
+use std::simd::{i32_dot_u8_i8, i32_dot_i8_i8};
+
+// Enumerate every pair of endpoint vectors for lengths zero through four.
+fn extrema() {
+    let mut a = [0u8; 4];
+    let mut s = [0i8; 4];
+    let mut b = [0i8; 4];
+    for n in 0usize..=4 {
+        for mask in 0usize..(1usize << (2*n)) {
+            let mut mixed = 0i32;
+            let mut signed = 0i32;
+            for i in 0usize..n {
+                let pair = (mask >> (2*i)) & 3;
+                a[i] = if pair & 1 == 0 { 0 } else { 255 };
+                s[i] = if pair & 1 == 0 { -128 } else { 127 };
+                b[i] = if pair & 2 == 0 { -128 } else { 127 };
+                mixed += a[i] as i32 * b[i] as i32;
+                signed += s[i] as i32 * b[i] as i32;
+            }
+            assert!(i32_dot_u8_i8(&a[..n], &b[..n]) == mixed);
+            assert!(i32_dot_i8_i8(&s[..n], &b[..n]) == signed);
+        }
+    }
+}
+
+// The client owns the packing order, signed offset and group boundaries.
+// Decode alternating low and high nibbles independently in the scalar oracle.
+fn main() -> i32 {
+    extrema();
+    let packed = [0xf0u8, 0x87, 0x1e, 0xff, 0xa2, 0x00, 0x8c, 0x37, 0xf7, 0xed];
+    let weights = [-1i8, -128, 127, 1, 0, 113, -57, 81, -128, -11, 42, 31, 111, -9, 8, -128, 127, -3, 87, -68, 99];
+    let mut u = [0u8; 21];
+    let mut s = [0i8; 21];
+    for i in 0usize..packed.len() {
+        u[2*i+1] = packed[i] & 15;
+        u[2*i+2] = packed[i] >> 4;
+    }
+    for i in 1usize..21 { s[i] = u[i] as i8 - 8; }
+    for start in 1usize..=21 {
+        for end in start..=21 {
+            let mut a = 0i32;
+            let mut b = 0i32;
+            for i in start..end {
+                let x = ((packed[(i-1)/2] >> (((i-1)%2)*4)) & 15) as i32;
+                a += x * weights[i] as i32;
+                b += (x-8) * weights[i] as i32;
+            }
+            assert!(i32_dot_u8_i8(&u[start..end], &weights[start..]) == a);
+            assert!(i32_dot_i8_i8(&s[start..], &weights[start..end]) == b);
+        }
+    }
+    let high = [255u8; 13];
+    let pos = [127i8; 13];
+    let neg = [-128i8; 13];
+    assert!(i32_dot_u8_i8(&high[..], &pos[..]) == 421005);
+    assert!(i32_dot_u8_i8(&high[..], &neg[..]) == -424320);
+    assert!(i32_dot_i8_i8(&neg[..], &neg[..]) == 212992);
+    42
+}

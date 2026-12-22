@@ -873,6 +873,8 @@ impl Body<'_> {
                 self.a.store(C, 0, A);
                 self.write(dst, A);
             }
+            IntrinsicOp::I32DotU8I8 | IntrinsicOp::I32DotI8I8 =>
+                self.byte_dot(dst, name == IntrinsicOp::I32DotI8I8, args),
             IntrinsicOp::F32Dot | IntrinsicOp::F32Axpy | IntrinsicOp::F32Scale
             | IntrinsicOp::F32Add | IntrinsicOp::F32Mul | IntrinsicOp::F32Fma
             | IntrinsicOp::F32DotF16 | IntrinsicOp::F32ToF16 =>
