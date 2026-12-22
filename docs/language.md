@@ -2650,11 +2650,24 @@ order. Joining returns its worker budget and allocator state to the caller.
 The first trap in left-to-right depth-first order wins among completed
 arms. A started sibling must finish before the trap propagates.
 
-For indexed work, `std::slice::par_for_each(&mut items, visit)` takes an
-`Fn(usize, &mut T)`. It visits consecutive disjoint pairs in index order and
-runs a final unpaired element alone. The [ordinary library loop](../library/slice.vva)
-uses `disjoint_mut` and paired direct calls, so its restrictions also apply
-when a particular input is empty or has one element. The visitor may make
+For indexed work, `std::slice::par_chunks_mut(&mut items, size, visit)`
+calls `visit(start, chunk)` once per nonempty chunk, in increasing order
+of the starting element index. The last chunk can be short. Zero size
+traps even on empty input. The [library](../library/slice.vva) recursively
+divides the number of chunks in half and uses `split_at_mut` at a chunk
+boundary. For example, a size of four on nine elements gives starts
+0, 4 and 8 with lengths 4, 4 and 1.
+
+Use `par_chunks_mut_with(&mut items, size, a, b, visit)` to pass two
+shared inputs directly. The visitor receives `(start, chunk, a, b)`.
+The inputs can be slices or strings. Use `&()` for an unused input.
+[Working example](../tests/conformance/par/chunks.vva). The same
+rules apply to the visitor and its captures as to any other arm,
+even for an empty input. Shared inputs passed directly avoid storing
+borrowed views inside a closure.
+
+`std::slice::par_for_each(&mut items, visit)` uses chunks of one element
+and passes the index and `&mut T` to the visitor. It supports
 [nested and recursive calls](../tests/conformance/par/for_each.vva).
 
 An entry can request scheduling permission through one affine `Threads`
