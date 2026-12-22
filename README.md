@@ -61,6 +61,10 @@ target/valvalia authority examples/http.vva
 All six commands accept source or `.vvair` input. `check` is silent on success.
 `build` writes a static Linux x86-64 ELF with no libc or dynamic loader. `run`
 executes `main`, falling back to `probe`; `--entry NAME` selects another entry.
+[Interpreter traces](docs/language.md#interpreter-capability-traces) record
+one run with `--record PATH` and replay it without grants using `--replay PATH`.
+Keep these files private. They can contain program inputs and outputs.
+
 Arguments after `--` reach a World entry as exact bytes. Program streams and
 exit status remain observable on both routes.
 

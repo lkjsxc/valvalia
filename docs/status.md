@@ -78,6 +78,9 @@
   authenticated imports, including reused schedule units.
   [History rules](../tests/change-rules/history/README.md) check the repair
   and reject extra grants, stale replies and a missing parent check on both engines.
+- [Interpreter traces](language.md#interpreter-capability-traces) replay without grants.
+  The history refactor reproduced three parent traces. Six rejected variants
+  diverged at entry or the first changed output write.
 - Checked cells preserve 112 objects and 7,352 item identities.
   [Pinned census](real-programs.md#checked-cells-in-the-pinned-census)
 - [Sealed invariants](ir.md#mutable-sealed-invariants) check owner boundaries and discharge Reader checks.

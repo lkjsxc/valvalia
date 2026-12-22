@@ -10,7 +10,7 @@ suite=tests/change-rules/history
 mkdir -p target
 work=$(mktemp -d "$PWD/target/history-rules.XXXXXX")
 completed=0
-expected=38
+expected=54
 cleanup() {
     local code=$?
     if ((code == 0 && completed == expected)); then
@@ -139,6 +139,12 @@ digest=$(sha256sum "$fixture/candidate.archive" | cut -c1-64)
 call() {
     local out=$1 program=$2 entry=$3
     shift 3
+    if [[ $engine == interpreter ]]; then
+        case ${out##*/} in
+            before-invalid|before-suffix|repair-suffix|repair-invalid|repair-legacy|init)
+                set -- --record "$out.trace" "$@" ;;
+        esac
+    fi
     "$compiler" run "$work/$program.vvair" --no-store --engine "$engine" --entry "$entry" \
         --grant root="$state" --grant output --grant errors --grant status "$@" > "$out" 2> "$out.err"
     [[ ! -s $out.err ]]
@@ -270,3 +276,76 @@ if [[ -n $notes ]]; then
     mkdir -- "$notes"
     cp -- "$work"/before-repair-{main,revision}.{note,json} "$notes/"
 fi
+
+# Invoke the candidate on the parent's recorded responses. An unused extra
+# grant must already diverge at call zero. None of these runs has a grant.
+replay() {
+    local old=$work/interpreter-$1/$2 program=$3 entry=$4 expected=$5 rc=0
+    "$compiler" run "$work/$program.vvair" --engine interpreter --no-store --entry "$entry" \
+        --replay "$old.trace" </dev/null > "$work/out" 2> "$work/err" || rc=$?
+    if [[ $expected == accept ]]; then
+        [[ $rc == 0 ]] || { cat "$work/err" >&2; return 1; }
+        cmp "$old" "$work/out"
+        cmp "$old.err" "$work/err"
+    else
+        [[ $rc == 1 && ! -s $work/out ]]
+        grep -E "^E_TRACE call $expected arguments differ at byte [0-9]+$" "$work/err" ||
+            { cat "$work/err" >&2; return 1; }
+    fi
+    echo "trace $2 -> $program $entry $expected"
+    completed=$((completed+1))
+}
+replay before before-invalid repair-revision verify_birth_v1 accept
+replay before before-suffix repair-revision verify_birth_v1 '88 write_stdout'
+replay repair repair-suffix refactor-revision verify_birth_v1 accept
+replay repair repair-invalid refactor-revision verify_birth_v1 accept
+replay repair repair-legacy refactor-revision verify accept
+replay repair repair-suffix clock-revision verify_birth_v1 '0 entry'
+replay repair repair-suffix unused-revision verify_birth_v1 '0 entry'
+replay repair init main_grant-main main '0 entry'
+replay repair repair-suffix silent-revision verify_birth_v1 '88 write_stdout'
+replay repair repair-invalid blind-revision verify_birth_v1 '84 write_stdout'
+replay repair repair-legacy stale-revision verify '82 write_stdout'
+
+# The clock, argument bytes, NUL-bearing input and exclusive file creation
+# cannot come from a second live execution.
+mkdir "$work/root"
+printf 'a\0bc' > "$work/input"
+streams=("$compiler" run "$suite/streams.vva" --engine interpreter --no-store)
+rc=0
+"${streams[@]}" --record "$work/stream.trace" --grant root="$work/root" --grant input --grant output \
+    --grant errors --grant status --grant clock --grant args -- message \
+    < "$work/input" > "$work/out" 2> "$work/err" || rc=$?
+[[ $rc == 23 ]] || { cat "$work/err" >&2; exit 1; }
+cmp "$work/input" "$work/root/once"
+printf message | cmp - "$work/err"
+head -c4 "$work/out" | cmp "$work/input" -
+tail -n1 "$work/out" | grep -Fx 17
+mv "$work/root" "$work/gone"
+rc=0
+"${streams[@]}" --replay "$work/stream.trace" </dev/null > "$work/again" 2> "$work/errors" || rc=$?
+[[ $rc == 23 && ! -e $work/root ]] || { cat "$work/errors" >&2; exit 1; }
+cmp "$work/out" "$work/again"
+cmp "$work/err" "$work/errors"
+completed=$((completed+1))
+# A candidate can return early, overrun the trace, or keep every host
+# operation and change only its result. No prefix can authorize success.
+mismatch() {
+    local edit=$1 reason=$2 rc=0
+    sed "$edit" "$suite/streams.vva" > "$work/changed.vva"
+    "$compiler" run "$work/changed.vva" --engine interpreter --no-store --replay "$work/stream.trace" \
+        </dev/null > "$work/again" 2> "$work/errors" || rc=$?
+    [[ $rc == 1 && ! -s $work/again ]]
+    grep -Fx "E_TRACE call $reason" "$work/errors" || { cat "$work/errors" >&2; return 1; }
+    completed=$((completed+1))
+}
+mismatch '/status.set_status/d' '14 expected set_exit_status, got finish'
+mismatch '/status.set_status/p' '15 expected finish, got set_exit_status'
+mismatch 's/17u8/18u8/' '15 finish arguments differ at byte 17'
+# Change the entry name's first byte inside a record, retaining the footer.
+printf X | dd of="$work/stream.trace" bs=1 seek=46 conv=notrunc status=none
+rc=0
+"${streams[@]}" --replay "$work/stream.trace" </dev/null > "$work/again" 2> "$work/errors" || rc=$?
+[[ $rc == 1 && ! -s $work/again ]]
+grep -Fx 'E_TRACE integrity check failed' "$work/errors"
+completed=$((completed+1))

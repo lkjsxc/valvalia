@@ -500,10 +500,10 @@ impl interpreter::Host for FailingHost {
     fn exchange_foreign(&mut self, _session: u64, _request: &[u8], _response: &mut [u8], _duration: usize) -> Result<usize, i64> { Err(95) }
     fn finish_foreign(&mut self, _session: u64, _duration: usize) -> Result<u64, i64> { Err(95) }
     fn failure_operation(&self) -> u64 { 1 }
-    fn argument_count(&self) -> usize {
+    fn argument_count(&mut self) -> usize {
         0
     }
-    fn argument(&self, _index: usize) -> Option<Vec<u8>> {
+    fn argument(&mut self, _index: usize) -> Option<Vec<u8>> {
         None
     }
     fn environment(&mut self, _name: &[u8]) -> Result<Option<Vec<u8>>, i64> { Ok(None) }
