@@ -477,6 +477,15 @@ impl Infer<'_, '_> {
             selected = Some((candidate, needs_equations));
         }
         let Some((candidate, true)) = selected else { return Ok(true); };
+        // A pending projection may still rule this header out. Let its
+        // producer determine the argument before equating it to an impl
+        // parameter, so an inapplicable bound stays with the caller.
+        for argument in arguments {
+            if self.shape(*argument).is_none() && self.pending_operation(*argument) {
+                self.watch(*argument, id);
+                return Ok(false);
+            }
+        }
         let implementation = self.source.impls[candidate].clone();
         let Some(bound) = implementation.trait_ty else { return Ok(true); };
         let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(true); };
