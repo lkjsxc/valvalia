@@ -1,0 +1,148 @@
+//! Compares two texts line by line in linear space (Hirschberg). Both passes
+//! of a cut run in parallel, and so do the halves on either side of it. Each
+//! half marks the lines it keeps in its own part of the output.
+use std::collections::HashMap;
+
+const CONTEXT: usize = 3;
+const GRAIN: usize = 1 << 14;
+
+/// Equal lines get equal numbers. The table borrows both texts.
+fn intern<'a>(lines: &[&'a str], names: &mut HashMap<&'a str, u32>) -> Vec<u32> {
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let next = names.len() as u32;
+        out.push(*names.entry(*line).or_insert(next));
+    }
+    out
+}
+
+/// Longest common subsequence of `a` with every prefix of `b`.
+fn forward(a: &[u32], b: &[u32]) -> Vec<u32> {
+    let mut row = vec![0; b.len() + 1];
+    for x in a {
+        let mut diagonal = 0;
+        for (j, y) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if x == y { diagonal + 1 } else { above.max(row[j]) };
+            diagonal = above;
+        }
+    }
+    row
+}
+
+/// The same with every suffix.
+fn backward(a: &[u32], b: &[u32]) -> Vec<u32> {
+    let mut row = vec![0; b.len() + 1];
+    for x in a.iter().rev() {
+        let mut diagonal = 0;
+        for (j, y) in b.iter().enumerate().rev() {
+            let below = row[j];
+            row[j] = if x == y { diagonal + 1 } else { below.max(row[j + 1]) };
+            diagonal = below;
+        }
+    }
+    row
+}
+
+fn mark(a: &[u32], b: &[u32], kept_a: &mut [bool], kept_b: &mut [bool]) {
+    // Shared ends need no search.
+    let head = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(x, y)| x == y).count();
+    let (end_a, end_b) = (a.len() - tail, b.len() - tail);
+    kept_a[..head].fill(true);
+    kept_b[..head].fill(true);
+    kept_a[end_a..].fill(true);
+    kept_b[end_b..].fill(true);
+    let (a, b) = (&a[head..end_a], &b[head..end_b]);
+    let (kept_a, kept_b) = (&mut kept_a[head..end_a], &mut kept_b[head..end_b]);
+    if a.is_empty() || b.is_empty() { return; }
+    if a.len() == 1 {
+        if let Some(j) = b.iter().position(|y| *y == a[0]) { kept_a[0] = true; kept_b[j] = true; }
+        return;
+    }
+    let mid = a.len() / 2;
+    let (top, bottom) = a.split_at(mid);
+    let small = a.len() * b.len() < GRAIN;
+    let (before, after) = if small { (forward(top, b), backward(bottom, b)) } else { par { forward(top, b), backward(bottom, b) } };
+    let cut = (0..=b.len()).max_by_key(|j| before[*j] + after[*j]).unwrap();
+    let (left, right) = b.split_at(cut);
+    let (kept_top, kept_bottom) = kept_a.split_at_mut(mid);
+    let (kept_left, kept_right) = kept_b.split_at_mut(cut);
+    if small {
+        mark(top, left, kept_top, kept_left);
+        mark(bottom, right, kept_bottom, kept_right);
+    } else {
+        par { mark(top, left, kept_top, kept_left), mark(bottom, right, kept_bottom, kept_right) };
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Edit<'a> { Keep(&'a str), Remove(&'a str), Add(&'a str) }
+
+fn script<'a>(old: &[&'a str], new: &[&'a str], kept_old: &[bool], kept_new: &[bool]) -> Vec<Edit<'a>> {
+    let mut out = Vec::new();
+    let mut j = 0;
+    for (i, line) in old.iter().enumerate() {
+        if !kept_old[i] { out.push(Edit::Remove(*line)); continue; }
+        while !kept_new[j] { out.push(Edit::Add(new[j])); j += 1; }
+        out.push(Edit::Keep(*line));
+        j += 1;
+    }
+    for line in &new[j..] { out.push(Edit::Add(*line)); }
+    out
+}
+
+/// Unified hunks with three lines of context.
+fn unified(edits: &[Edit]) -> String {
+    let mut out = String::new();
+    let changed: Vec<usize> = edits.iter().enumerate()
+        .filter(|(_, e)| !matches!(e, Edit::Keep(_))).map(|(i, _)| i).collect();
+    let (mut old, mut new, mut at) = (1, 1, 0);
+    for group in changed.chunk_by(|a, b| b - a <= 2 * CONTEXT) {
+        let start = group[0].saturating_sub(CONTEXT);
+        let end = (group[group.len() - 1] + CONTEXT + 1).min(edits.len());
+        // Only kept lines lie between hunks.
+        old += start - at;
+        new += start - at;
+        let hunk = &edits[start..end];
+        let removed = hunk.iter().filter(|e| !matches!(e, Edit::Add(_))).count();
+        let added = hunk.iter().filter(|e| !matches!(e, Edit::Remove(_))).count();
+        out.push_str(&format!("@@ -{old},{removed} +{new},{added} @@\n"));
+        for edit in hunk {
+            let (sign, line) = match edit { Edit::Keep(l) => (' ', l), Edit::Remove(l) => ('-', l), Edit::Add(l) => ('+', l) };
+            out.push(sign);
+            out.push_str(*line);
+            out.push('\n');
+        }
+        old += removed;
+        new += added;
+        at = end;
+    }
+    out
+}
+
+fn lines<'a>(text: &'a str) -> Vec<&'a str> {
+    let mut out: Vec<&'a str> = Vec::new();
+    for line in text.lines() { out.push(line); }
+    out
+}
+
+fn read(files: &mut ReadDirectory, path: &[u8]) -> String {
+    let mut file = files.open(std::str::from_utf8(path).unwrap()).unwrap();
+    String::from_utf8(file.read_to_end().unwrap()).unwrap()
+}
+
+pub fn main(mut args: Arguments, mut files: ReadDirectory, mut out: Stdout, threads: Threads) {
+    let args = args.args();
+    if args.len() != 2 { out.write(b"usage: diff OLD NEW\n"); return; }
+    let old = read(&mut files, &args[0]);
+    let new = read(&mut files, &args[1]);
+    let old = lines(&old);
+    let new = lines(&new);
+    let mut names: HashMap<&str, u32> = HashMap::new();
+    let (a, b) = (intern(&old, &mut names), intern(&new, &mut names));
+    let mut kept_old = vec![false; a.len()];
+    let mut kept_new = vec![false; b.len()];
+    mark(&a, &b, &mut kept_old, &mut kept_new);
+    out.write(unified(&script(&old, &new, &kept_old, &kept_new)).as_bytes());
+}
