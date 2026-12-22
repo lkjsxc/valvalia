@@ -2697,7 +2697,9 @@ impl Parser {
             }
             code.push('v');
         } else { return Err(self.unsupported("this operand in a length expression")); }
-        while let Some((operation, precedence)) = crate::dimension_syntax::operation(&self.token().text) {
+        loop {
+            let text = self.token().text.clone();
+            let Some((operation, precedence)) = crate::dimension_syntax::operation(&text) else { break; };
             if precedence <= minimum { break; }
             self.at += 1usize;
             self.length_operand(precedence, depth + 1usize, code, arguments)?;

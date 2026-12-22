@@ -299,6 +299,7 @@ pub(super) fn fold(program: &mut Program) -> Result<()> {
         let mut waiting = Vec::new();
         let mut demanded = called.clone();
         for site in pending {
+            let mut complete = true;
             let mut values = BTreeMap::new();
             for (name, index) in &site.atoms {
                 if !known.contains_key(index) {
@@ -306,10 +307,10 @@ pub(super) fn fold(program: &mut Program) -> Result<()> {
                 }
                 match known.get(index) {
                     Some(value) => { values.insert(name.clone(), *value); }
-                    None => { demanded.insert(*index); }
+                    None => { complete = false; demanded.insert(*index); }
                 }
             }
-            if values.len() == site.atoms.iter().map(|atom| atom.0.clone()).collect::<BTreeSet<String>>().len() {
+            if complete {
                 apply(program, &site, &values);
             } else { waiting.push(site); }
         }
