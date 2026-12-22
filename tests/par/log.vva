@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 const GRAIN: usize = 65536;
 
-fn count_lines(text: &str) -> BTreeMap<String, u64> {
+pub fn count_lines(text: &str) -> BTreeMap<String, u64> {
     let mut totals: BTreeMap<String, u64> = BTreeMap::new();
     for line in text.lines() {
         let mut words = line.split_whitespace();

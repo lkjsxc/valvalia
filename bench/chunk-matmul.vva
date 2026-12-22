@@ -1,0 +1,24 @@
+// Staged beside each version of math.vva by chunks.py.
+// Time only the production kernel. Check every row after each iteration.
+mod math;
+
+pub fn main(mut clock: Clock, mut out: Stdout, threads: Threads) {
+    let rows = 32000usize;
+    let cols = 288usize;
+    let mut x = Vec::new();
+    let mut w = Vec::with_capacity(rows * cols);
+    for j in 0usize..cols { x.push((j % 5) as f32 - 2.0f32); }
+    for i in 0usize..rows {
+        for j in 0usize..cols { w.push(((i + 3 * j) % 17) as f32 - 8.0f32); }
+    }
+    let mut y = vec![0.0f32; rows];
+    let mut elapsed = 0usize;
+    for _ in 0usize..8 {
+        let start = clock.nanoseconds().unwrap();
+        math::matmul(y.as_mut_slice(), x.as_slice(), w.as_slice());
+        elapsed += clock.nanoseconds().unwrap() - start;
+        let expected = [-35.0f32, -38.0f32, -7.0f32, 7.0f32, 38.0f32, 18.0f32, 49.0f32, 29.0f32, 43.0f32, 23.0f32, 37.0f32, 0.0f32, 14.0f32, -23.0f32, -26.0f32, -63.0f32, -66.0f32];
+        for i in 0usize..rows { assert_eq!(y[i], expected[i % 17]); }
+    }
+    out.write(format!("{elapsed}\n").as_bytes());
+}

@@ -2677,8 +2677,12 @@ run in order. Width is an upper bound on concurrency for the invocation.
 The program cannot read it. The prelude's `threads.run(|| work())` borrows
 the token and invokes the closure once. Plain calls in that closure may use
 the caller's capabilities. The restrictions above apply at each `par`.
-See the [recursive log counter](../tests/par/log.vva) and
-[execution checks](../tools/par-test.sh).
+Compare the [recursive log counter](../tests/par/log.vva) with
+[chunked counting](../tests/par/log_chunks.vva). The second passes text
+and line boundaries to each visitor and writes each map into a separate
+slot. [Llama matrix multiplication](../examples/llama/math.vva) passes
+two shared slices and splits only the output rows.
+[Execution checks](../tools/par-test.sh)
 
 ## Declared authority ceilings
 

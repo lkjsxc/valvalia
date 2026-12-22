@@ -26,10 +26,10 @@ fixture=examples/llama/fixture
 mkdir "$work/source" "$work/parent" "$work/store" "$work/models"
 cp examples/llama/*.vva "$work/source/"
 cp "$work/source/"*.vva "$work/parent/"
-# Cover empty halves, odd row counts and each remainder of the four-row loop.
+# Cover empty input, complete and partial chunks and all four-row loop tails.
 mkdir "$work/rows"
 cp "$work/source/math.vva" tools/fixtures/llama/rows.vva "$work/rows/"
-"$compiler" test "$work/rows/rows.vva" --no-store --jobs 1
+"$compiler" test "$work/rows/rows.vva" --library-dir "$library" --no-store --jobs 1
 
 head -c 32 /dev/urandom > "$work/key"
 
@@ -40,7 +40,7 @@ cp "$fixture/tiny.bin" "$fixture/tiny-tokenizer.bin" "$work/models/"
 
 # expected-N.txt is upstream llama2.c run.c at temperature 0 with -n 0 (seq_len steps).
 prompts=('Once upon a time' $'h\xc3\xa9llo \xe2\x98\x83 Once!' '')
-grants=(--grant arguments --grant "models=$work/models" --grant clock --grant output --grant errors)
+grants=(--grant arguments --grant "models=$work/models" --grant clock --grant output --grant errors --grant threads=8)
 common=(--source-dir "$work/source" --library-dir "$library")
 store=(--store "$work/store" --store-key "$work/key")
 generate() {
@@ -66,7 +66,7 @@ cmp "$work/cold" "$work/warm" || fail 'unchanged build bytes'
     > "$work/whole.out" 2> "$work/whole.err" || fail 'whole native build'
 for case in 1 2 3; do generate "$work/whole" "$case"; done
 for case in 1 2; do
-    LLAMA_MODELS=$work/models "$compiler" run examples/llama --engine interpreter -- \
+    LLAMA_MODELS=$work/models "$compiler" run examples/llama --library-dir "$library" --engine interpreter -- \
         tiny.bin tiny-tokenizer.bin 0 "${prompts[case - 1]}" \
         > "$work/interpreted.$case" 2> "$work/interpreted.$case.timing" || fail "interpreter case $case"
     cmp "$fixture/expected-$case.txt" "$work/interpreted.$case" || fail "interpreter case $case output"
