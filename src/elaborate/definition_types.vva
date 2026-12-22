@@ -158,6 +158,7 @@ struct Node {
     blocked: bool,
     // Expression operations establish their own result types before coercions.
     producers: usize,
+    method_result: bool,
 }
 
 pub(super) struct DefinitionTypes {
@@ -631,6 +632,7 @@ impl Infer<'_, '_> {
             float: false,
             blocked,
             producers: if blocked { 1 } else { 0 },
+            method_result: false,
         });
         self.waiting.push(Vec::new());
         self.projections.push(BTreeMap::new());
@@ -818,6 +820,7 @@ impl Infer<'_, '_> {
         self.definition.nodes[a].float |= self.definition.nodes[b].float;
         self.definition.nodes[a].blocked |= self.definition.nodes[b].blocked;
         self.definition.nodes[a].producers += self.definition.nodes[b].producers;
+        self.definition.nodes[a].method_result |= self.definition.nodes[b].method_result;
         let waiting_a = std::mem::replace(&mut self.waiting[a], Vec::new());
         let waiting_b = std::mem::replace(&mut self.waiting[b], Vec::new());
         for id in waiting_a {
@@ -997,6 +1000,10 @@ impl Infer<'_, '_> {
             }
         }
         Ok(())
+    }
+    fn pending_method(&self, variable: Variable) -> bool {
+        let node = &self.definition.nodes[self.definition.root(variable)];
+        node.method_result && node.shape.is_none()
     }
     fn equality(&mut self, left: Variable, right: Variable, span: a::Span) -> Result<()> {
         // Equality's trait/autoderef selection is not an inference rule.
@@ -2076,11 +2083,9 @@ impl Infer<'_, '_> {
                     self.unify(right, boolean, span)?;
                     boolean
                 } else if op == "==" || op == "!=" {
-                    // A pending method or projection may return a reference.
-                    // Give it a chance to do so before equating the operands.
-                    if (self.shape(left).is_none() && self.pending_operation(left))
-                        || (self.shape(right).is_none() && self.pending_operation(right))
-                    {
+                    // Method selection may return a reference. Pattern bindings
+                    // still need immediate equality context to infer their types.
+                    if self.pending_method(left) || self.pending_method(right) {
                         self.pending_equalities.push((left, right, span));
                     } else {
                         self.equality(left, right, span)?;
@@ -2302,6 +2307,7 @@ impl Infer<'_, '_> {
                     arguments.push(self.expr(arg)?);
                 }
                 let result = self.operation_type();
+                self.definition.nodes[result].method_result = true;
                 self.obligation(Obligation::Method {
                     expression: id,
                     receiver,
