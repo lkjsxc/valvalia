@@ -893,8 +893,17 @@ entry loan widens to those bounds and the body is checked again. Exactness
 only falls. Other loan differences still refuse.
 
 Enum payload access requires a tag witness that still identifies the same
-storage. Replacing an enum or its witness invalidates that fact. Moves or writes
-to an index used by a witness also invalidate it. Joins retain only common facts.
+storage. Replacing an enum or its witness invalidates that fact, as does replacing
+a pointer that the witness reads on its way, even when the new pointer has the same
+possible referents. Moves or writes to an index used by a witness also invalidate
+it. An address keeps the element that its index chose when it was made, so an
+operation through such an address records no tag. Joins retain only common facts.
+
+A callee follows references to any depth. A call therefore uses every loan it can
+reach from its arguments, exclusively only along exclusive references, and
+invalidates the facts about all storage reached that way. Dropping a value does the
+same for each part that has a custom destructor or an erased type.
+
 A loop entry keeps only the tags and condition predicates that every backedge
 still holds; when they shrink, the body is checked again from the smaller set.
 Instruction shapes and type indices are validated even on unreachable paths.

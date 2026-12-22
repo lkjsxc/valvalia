@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// The callee stores the view three exclusive references down, so the slot may no longer be empty.
+fn set<'a>(r: &mut &mut &mut Option<&'a str>, v: &'a str) { ***r = Some(v); }
+pub fn probe() -> usize {
+    let mut text = String::from("abcdef");
+    let mut slot: Option<&str> = None;
+    { let mut a = &mut slot; let mut b = &mut a; set(&mut b, &text[..]); }
+    text.clear(); text.push_str("zzzzzz");
+    if let Some(s) = slot { s.as_bytes()[0] as usize } else { 7 }
+}

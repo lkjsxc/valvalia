@@ -1,0 +1,22 @@
+// expect: value 14
+// The shared view ends before the call. The caller tests the enum again after each hidden change.
+enum State { Idle(usize), Run(usize, usize) }
+struct Reset<'s> { state: &'s mut State }
+impl<'s> Drop for Reset<'s> { fn drop(&mut self) { *self.state = State::Idle(5); } }
+fn put(r: &mut &mut &mut State) { ***r = State::Run(7, 2); }
+fn value(state: &State) -> usize { match state { State::Idle(n) => *n, State::Run(a, b) => a * b } }
+pub fn probe() -> usize {
+    let mut state = State::Idle(0);
+    let mut total = 0usize;
+    {
+        let mut a = &mut state;
+        let seen = value(&*a);
+        let mut b = &mut a;
+        put(&mut b);
+        total += seen;
+    }
+    if let State::Run(a, b) = state { total += a + b; }
+    { let reset = Some(Reset { state: &mut state }); }
+    if let State::Idle(n) = state { total += n; }
+    total
+}

@@ -1,0 +1,71 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# The tag belongs to the element that the index names now, not to the cloned one.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "view" ref shared 3
+type "slot" enum copy
+variant "None"
+variant "Some" "value" 7
+endtype
+type "arr" array 8 2
+type "slotref" ref shared 8
+fn "probe" 0 3
+local "x" 3 mut
+local "v" 7 let
+local "some" 8 let
+local "none" 8 let
+local "w" 9 mut
+local "i" 4 mut
+local "r" 10 let
+local "one" 4 let
+local "t" 1 let
+local "d" 8 mut
+local "none2" 8 let
+local "e" 8 let
+local "y" 3 let
+local "c" 1 let
+local "res" 3 mut
+local "p" 7 let
+local "q" 3 let
+@1 int 0 20
+@2 borrow 1 shared 0
+@3 variant 2 1 1
+@4 variant 3 0
+@5 array 4 2 3
+@6 variant 9 0
+@7 int 14 0
+@8 int 5 0
+@9 borrow 6 shared 4 index 5
+@10 int 7 1
+@11 assign 7 5
+@12 tag-test-place 8 0 4 index 5
+@13 if 8
+@14 intrinsic 11 "clone" 6
+@15 drop 9
+@15 assign 11 9
+@16 drop 4
+@17 int 12 42
+@18 assign 12 0
+@19 tag-test 13 9 1
+@20 if 13
+@21 read 15 copy 9 variant 1 0
+@22 read 16 copy 15 deref
+@23 assign 16 14
+@24 drop 15
+@25 else
+@26 end
+@27 else
+@28 drop 6
+@28 drop 4
+@29 end
+@30 drop 9
+@31 drop 5
+@32 drop 0
+@33 return 14
+endfn
