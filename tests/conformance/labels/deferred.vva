@@ -1,10 +1,11 @@
-// expect: value 9
+// expect: value 91
 // A binding may be assigned on every way out of a labeled block.
-pub fn probe() -> u64 {
-    let chosen;
+fn choose(first: bool) -> u64 {
+    let chosen: u64;
     'choose: {
-        if std::hint::black_box(3u64) == 3u64 { chosen = 9u64; break 'choose; }
+        if first { chosen = 9u64; break 'choose; }
         chosen = 1u64;
     }
     chosen
 }
+pub fn probe() -> u64 { choose(true) * 10u64 + choose(false) }
