@@ -1,0 +1,38 @@
+// expect: value 42
+// witness: {}
+use std::ops::Neg;
+
+mod source {
+    pub type Weight = i64;
+    pub trait Blend<Rhs = Self, Pair = (Rhs, Weight)> {
+        type Output;
+        fn blend(self, pair: Pair) -> Self::Output;
+    }
+}
+use source::Blend;
+type Weight = bool;
+struct Input(i64);
+struct Sum(i64);
+impl Neg for Sum {
+    type Output = i64;
+    fn neg(self) -> i64 { -self.0 }
+}
+impl Blend for Input {
+    type Output = Sum;
+    fn blend(self, pair: (Input, i64)) -> Sum { Sum(self.0 + pair.0.0 + pair.1) }
+}
+impl Blend<bool> for Input {
+    type Output = Sum;
+    fn blend(self, pair: (bool, i64)) -> Sum { Sum(if pair.0 { self.0 + pair.1 } else { 0 }) }
+}
+
+fn omitted() -> i64 {
+    -<Input as Blend>::blend(Input(-20), (Input(-20), -2))
+}
+fn partial(flag: Weight) -> i64 {
+    -<Input as Blend<bool>>::blend(Input(-40), (flag, -2))
+}
+pub fn probe() -> i64 {
+    assert_eq!(omitted(), 42);
+    partial(true)
+}

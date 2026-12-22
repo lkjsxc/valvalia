@@ -248,7 +248,10 @@ A user type may implement these ordinary traits. For example,
 `fn total<T: Add<Output = T>>(left: T, right: T) -> T { left + right }`
 uses the exact `Add` implementation selected for `T`.
 An `impl Add<Meters> for Feet` can coexist with `impl Add for Feet` and
-declare its own `Output`. The operands select the application. When more
+declare its own `Output`. The operands select the application. In
+[`-(a + b)`](../tests/conformance/operator_traits/nested_output.vva), the
+selected `Add::Output` is the receiver for `Neg`, even when the `Add`
+implementation omits its default RHS and returns a different type. When more
 than one RHS fits an untyped operand, annotate the operand to select it.
 Generic bodies must establish the canonical library
 trait and its exact RHS and output types even when unused. A same-spelled local
