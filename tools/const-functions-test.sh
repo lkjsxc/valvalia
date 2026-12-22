@@ -118,4 +118,96 @@ printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"value@readiness::
 grep -Fq 'const ORIGIN: Ready' "$fixture/source/main.vva"
 grep -Fq 'Self::ORIGIN' "$fixture/source/main.vva"
 execute 42
-printf 'ok const fn: qualified meaning, call references, checked rename/body edit, rejected nonconst edits, raw-header cache invalidation, warm cache and both engines\n'
+
+# A helper body now affects other declarations' concrete array layouts. A warm
+# query must retain the callee edge and editing the helper must retype the user.
+cat > "$fixture/source/main.vva" <<'SOURCE'
+const fn width(n: usize) -> usize { n + 1 }
+fn bytes() -> [u8; width(3)] { [0u8; width(3)] }
+fn main() -> i64 { bytes().len() as i64 }
+SOURCE
+publish dimension
+query references bytes > "$fixture/references"
+grep -Fq 'width' "$fixture/references"
+execute 4
+publish dimension-warm
+grep -Eq '"build_reused":1' "$fixture/dimension-warm.log"
+printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"width","source":"{ n + 2 }"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/width-edit.log"
+publish dimension-edited
+execute 5
+
+# Type-producing calls live in type syntax. They still participate in normal
+# definition queries and checked edits, as do their record reducers.
+cat > "$fixture/source/main.vva" <<'SOURCE'
+const fn index(n: usize) -> type { if n < 4 { u8 } else { usize } }
+struct Item { tag: u8, number: u64 }
+const fn packed(comptime T: type) -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() { n += f.width; }
+    n
+}
+fn bytes() -> [index(2); packed(Item)] { [0u8; 9] }
+fn main() -> i64 { (bytes().len() + packed(Item)) as i64 }
+SOURCE
+publish staged
+query type index > "$fixture/selector-type"
+grep -Fq 'const fn(usize) -> type' "$fixture/selector-type"
+query type packed > "$fixture/reducer-type"
+grep -Fq 'const fn(comptime T: type) -> usize' "$fixture/reducer-type"
+query references bytes > "$fixture/references"
+grep -Fq 'packed' "$fixture/references"
+grep -Fq 'index' "$fixture/references"
+execute 18
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"index","name":"select"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/selector-rename.log"
+grep -Fq 'select(2)' "$fixture/source/main.vva"
+execute 18
+
+# The packed length in a caller depends on a reflected record, even if the
+# reducer and the caller both keep their source bytes.
+sed -i 's/number: u64/number: u16/' "$fixture/source/main.vva"
+if "$compiler" check "${common[@]}" > "$fixture/stale-layout.log" 2>&1; then
+    echo 'stale nine-byte array accepted after narrowing a reflected field' >&2
+    exit 1
+fi
+grep -Fq 'E_TYPE' "$fixture/stale-layout.log"
+if "$compiler" check main.vva --source-dir "$fixture/source" --no-library --no-store > "$fixture/stale-cold.log" 2>&1; then
+    echo 'cold check accepted a stale layout' >&2
+    exit 1
+fi
+cmp "$fixture/stale-layout.log" "$fixture/stale-cold.log"
+sed -i 's/\[0u8; 9\]/[0u8; 3]/' "$fixture/source/main.vva"
+publish narrower
+execute 6
+for engine in native interpreter; do
+    [[ $("$compiler" run main.vva --source-dir "$fixture/source" --no-library --no-store --engine "$engine") == 6 ]]
+done
+
+# The same wide operation must use the selected overflow mode when the
+# interpreter computes a dimension and when the ordinary program runs.
+cat > "$fixture/source/main.vva" <<'SOURCE'
+const fn width(n: usize) -> usize {
+    let wide = 340282366920938463463374607431768211455u128 + 1u128;
+    if wide == 0u128 { n + 1 } else { n }
+}
+fn main() -> usize { width(20) }
+SOURCE
+for engine in native interpreter; do
+    if "$compiler" run "${common[@]}" --debug-assertions on --engine "$engine" > "$fixture/overflow.log" 2>&1; then
+        echo 'debug runtime accepted wide overflow' >&2
+        exit 1
+    fi
+    grep -Fq ':2: R0001 integer overflow' "$fixture/overflow.log"
+    [[ $("$compiler" run "${common[@]}" --debug-assertions off --engine "$engine") == 21 ]]
+done
+sed -i 's/{ width(20) }/{ [0u8; width(20)].len() + width(20) }/' "$fixture/source/main.vva"
+for engine in native interpreter; do
+    [[ $("$compiler" run "${common[@]}" --debug-assertions off --engine "$engine") == 42 ]]
+done
+if "$compiler" check "${common[@]}" --debug-assertions on > "$fixture/dimension-overflow.log" 2>&1; then
+    echo 'debug dimension accepted wide overflow' >&2
+    exit 1
+fi
+grep -Fq ':5:28: E_CONST_EVAL integer overflow at line 2 in width' "$fixture/dimension-overflow.log"
+printf 'ok const fn: checked edits, references, qualification, warm cache, dimension and type dependencies, reflected layouts and overflow modes on both engines\n'

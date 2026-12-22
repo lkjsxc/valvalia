@@ -32,6 +32,9 @@ pub(crate) fn parameter(text: &str) -> Option<String> {
 pub(super) fn term(text: &str, env: &BTreeMap<String, usize>, terms: &mut Vec<Term>) -> usize {
     if let Some(value) = const_arguments::literal(text) { return push(terms, Term::Constant(value)); }
     if let Some(value) = env.get(&text.to_string()) { return *value; }
+    if crate::dimension_syntax::call(text).is_some() {
+        return push(terms, Term::Named("$const-call".to_string(), Vec::new()));
+    }
     let Some(parts) = factors(text) else { return push(terms, Term::Unknown); };
     let mut pending = Vec::new();
     for part in parts {

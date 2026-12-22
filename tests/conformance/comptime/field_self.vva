@@ -1,0 +1,4 @@
+// expect: reject E_STAGE
+const fn packed(comptime T: type) -> usize { 1 }
+fn wrong(input: [u8; packed(type)]) -> usize { input.len() }
+pub fn probe() -> usize { 42 }

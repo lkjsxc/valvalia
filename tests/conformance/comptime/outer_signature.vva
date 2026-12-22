@@ -1,0 +1,4 @@
+// expect: value 42
+const fn width(n: usize) -> usize { n }
+fn row() -> [u8; width(4)] { [0u8; width(4)] }
+pub fn probe() -> usize { let width = 38usize; row().len() + width }

@@ -26,9 +26,12 @@ impl Duration {
             nanos: nanos % 1000000000u32,
         }
     }
+    // Largest whole minutes and hours whose seconds fit in u64.
+    #[requires(mins <= 307445734561825860usize)]
     pub fn from_mins(mins: u64) -> Self {
         Self::from_secs(mins * 60u64)
     }
+    #[requires(hours <= 5124095576030431usize)]
     pub fn from_hours(hours: u64) -> Self {
         Self::from_secs(hours * 3600u64)
     }

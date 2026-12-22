@@ -96,6 +96,7 @@ pub fn escape_html(value: &str) -> String {
     result
 }
 /// Borrow the text between its first and last non-White_Space Unicode scalars.
+#[ensures(result.len() <= value.len())]
 pub fn trim(value: &str) -> &str {
     let mut start = 0usize;
     let mut end = 0usize;

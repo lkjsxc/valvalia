@@ -42,8 +42,13 @@ limited to one row must fail before any rule consumes it.
 
 | Root | Parent → candidate | Local equal | Modified / added / removed | Affected | Unaffected | Unknown |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| main | 161 → 162 | 153 | 6 / 3 / 2 | 11 | 151 | 0 |
-| revision | 788 → 793 | 771 | 15 / 7 / 2 | 29 | 764 | 0 |
+| main | 164 → 165 | 156 | 6 / 3 / 2 | 11 | 154 | 0 |
+| revision | 791 → 796 | 774 | 15 / 7 / 2 | 29 | 767 | 0 |
+
+The compiler instantiates concrete methods with authored contracts even
+when the program never calls them. Both roots include `Duration::from_mins`,
+`Duration::from_hours` and their callee `Duration::from_secs`. All three
+are identical and unaffected across the repair.
 
 Two locally equal bodies in `main` and seven in `revision` still reach
 changes, including `verify_birth_v1` through `verify_records`. The latter
@@ -87,7 +92,9 @@ must report `not-a-child 2` there through `verify_birth_v1`.
 - Renaming the local `last` passes `--refactor` against the repair and the rule
   against both parents.
 - Reading the clock leaves both replies identical. The certificate reports
-  `clock_read` and grant `4:Clock`. The rule refuses `revision authority`.
+  `clock_read` and grant `4:Clock`. Only this control brings in `std::io::word`.
+  Both comparisons require the exact digest of its eight-byte read guard
+  (`offset + 8usize <= bytes.len()`). The rule refuses `revision authority`.
 - Adding the grant without reading the clock leaves both replies and all
   reachable operations identical. This passes `--policy` against the repair.
   The rule still refuses `revision authority`.
@@ -117,6 +124,19 @@ Both clock controls and the extra main grant differ at entry, even if they
 never use the extra capability. The wrong tip, stale legacy reply and
 missing parent check differ at their first changed stdout write, calls
 88, 82 and 84 respectively. Call zero is the entry manifest.
+All eleven rows compare [certificate replay](../../../docs/structure.md#certificate-replay)
+with a direct run. The refactor skips candidate execution in the certificate
+and agrees on all three direct replays. Dropping the sole changed instance
+`ir:verify_records` would falsely predict that the stale tip is preserved.
+The refactor also tests parent binding since it matches the original calls
+but has different exact IR.
+
+For the intentional change, the request names call 88 and the exact move
+from `verified 2` to `verified 2 SUFFIX`, each followed by a newline.
+[The writer oracle](../history.vva) supplies the suffix. The repair
+consumes finish and end of input. A stale birth tip, a second write, the
+wrong preimage and a misplaced request each fail.
+
 The [stream fixture](streams.vva) replays a nonzero status, scalar return,
 binary input, clock and argument bytes after the granted directory moves.
 An altered record must fail integrity checking before any output.

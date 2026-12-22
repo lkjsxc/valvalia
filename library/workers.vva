@@ -3,16 +3,40 @@
 //! is affine; a failed map drops its children and exposes no partial result.
 use crate::process_model::Event;
 
-pub fn packet(tag:u8, job:usize, value:u64)->[u8;17] {
-    let mut out=[0u8;17]; out[0]=tag;
-    for i in 0usize..8usize {out[1usize+i]=(job >> (i*8usize)) as u8;out[9usize+i]=(value >> (i*8usize)) as u8;}
+// The protocol is packed in declaration order, least significant byte first.
+struct Packet { tag: u8, job: usize, value: u64 }
+
+const fn wire_size(comptime T: type) -> usize {
+    let mut bytes = 0usize;
+    comptime for field in T.fields() { bytes += field.width; }
+    bytes
+}
+
+pub fn packet(tag: u8, job: usize, value: u64) -> [u8; wire_size(Packet)] {
+    let input = Packet { tag, job, value };
+    let mut out = [0u8; wire_size(Packet)];
+    let mut at = 0usize;
+    comptime for field in Packet.fields() {
+        for i in 0usize..field.width {
+            out[at + i] = ((input.(field) as u64) >> (i * 8usize)) as u8;
+        }
+        at += field.width;
+    }
     out
 }
-pub fn decode(bytes:&[u8])->Option<(u8,usize,u64)> {
-    if bytes.len()!=17usize {return None;}
-    let mut job=0usize;let mut value=0u64;
-    for i in 0usize..8usize {job|=(bytes[1usize+i] as usize) << (i*8usize);value|=(bytes[9usize+i] as u64) << (i*8usize);}
-    Some((bytes[0],job,value))
+pub fn decode(bytes: &[u8]) -> Option<(u8,usize,u64)> {
+    if bytes.len() != wire_size(Packet) { return None; }
+    let mut out = Packet { tag: 0, job: 0, value: 0 };
+    let mut at = 0usize;
+    comptime for field in Packet.fields() {
+        let mut word = 0u64;
+        for i in 0usize..field.width {
+            word |= (bytes[at + i] as u64) << (i * 8usize);
+        }
+        out.(field) = word as field.ty;
+        at += field.width;
+    }
+    Some((out.tag, out.job, out.value))
 }
 fn abort(workers:&mut [Worker], events:&mut Vec<Event>) {
     for index in 0usize..workers.len() {
@@ -36,7 +60,7 @@ pub fn ordered_map(image:&mut Image, width:usize, input:&[u64], deadline:usize, 
             events.push(Event::Dispatch(job-begin,job));
         }
         for job in begin..end {
-            let mut bytes=[0u8;17];
+            let mut bytes=[0u8; wire_size(Packet)];
             let count=match workers[job-begin].receive(&mut bytes,deadline) {
                 Ok(count)=>count,Err(errno)=>{abort(&mut workers,events);return Err(errno);}
             };
@@ -71,7 +95,7 @@ pub struct Supervisor {
 fn exchange_file(worker:&mut Worker, file:File, deadline:usize)->Result<u64,i64> {
     worker.send(&packet(6u8,0usize,0u64),deadline)?;
     worker.send_file(file,deadline)?;
-    let mut bytes=[0u8;17];let count=worker.receive(&mut bytes,deadline)?;
+    let mut bytes=[0u8; wire_size(Packet)];let count=worker.receive(&mut bytes,deadline)?;
     let Some((tag,job,value))=decode(&bytes[..count]) else {return Err(71);};
     if tag!=6u8 || job!=0usize {return Err(71);}
     Ok(value)

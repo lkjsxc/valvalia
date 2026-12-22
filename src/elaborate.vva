@@ -141,6 +141,8 @@ struct Compiler<'a> {
     types: Vec<ir::Type>,
     type_names: BTreeMap<String, usize>,
     type_keys: BTreeMap<TypeKey, usize>,
+    dimensions: BTreeMap<(usize, Vec<usize>), usize>,
+    evaluating: Vec<usize>,
     declaration_names: BTreeMap<String, a::DeclarationId>,
     functions: Vec<ir::Function>,
     has_image_storage: bool,
@@ -811,7 +813,7 @@ fn elaborate_definitions(
     let empty: BTreeMap<String, usize> = BTreeMap::new();
     for i in 0..source.functions.len() {
         let f = &source.functions[i];
-        if f.body.is_some()
+        if f.body.is_some() && f.type_results.is_empty() && !f.type_parameter
             && (all_library || !library_definition(source, i))
             && f.generics.iter().all(|g| g.lifetime)
             && source.function_owner(a::FunctionId { index: i }) == a::FunctionOwner::Free
@@ -981,6 +983,8 @@ impl<'a> Compiler<'a> {
             types: ir::primitives(),
             type_names: BTreeMap::new(),
             type_keys: BTreeMap::new(),
+            dimensions: BTreeMap::new(),
+            evaluating: Vec::new(),
             declaration_names,
             functions: Vec::new(),
             has_image_storage: source.constants.iter().any(|constant| constant.image_storage),
@@ -1515,6 +1519,11 @@ impl Compiler<'_> {
     }
 
     fn instantiate(&mut self, index: usize, mut sub: BTreeMap<String, usize>) -> Result<usize> {
+        let declaration = &self.source.functions[index];
+        if (!declaration.type_results.is_empty() || declaration.type_parameter)
+            && self.contracts.is_none() && self.evaluating.last() != Some(&index) {
+            return Err(err(declaration.span, "E_STAGE", "compile-time declarations cannot be called at run time"));
+        }
         if self
             .diagnostic_functions
             .is_some_and(|functions| !functions.contains(&index))
@@ -3652,13 +3661,27 @@ impl Builder<'_, '_> {
                 );
                 Ok((dst, t))
             }
-            a::Expr::Call { callee, args } => self.call(id, callee, &args, context, node.span, None),
+            a::Expr::Call { callee, args } => {
+                if let Some(index) = const_arguments::reducer(self.compiler.source, &self.compiler.names, callee, &args, node.span) {
+                    let call = const_arguments::repeat_call(self.compiler.source, id)?;
+                    if self.binding(&call.name).is_none() {
+                        let constant = self.compiler.dimension_call(&call, &self.sub, node.scope, node.span)?;
+                        let Some(crate::generics::const_arguments::Value::Known(n)) =
+                            crate::generics::const_arguments::value(&self.compiler.types, constant) else {
+                            return Err(err(node.span, "E_STAGE", "a record reducer requires a concrete type"));
+                        };
+                        self.const_calls.insert(id, index);
+                        return self.integer(&format!("{n}usize"), expected, false, node.span);
+                    }
+                }
+                self.call(id, callee, &args, context, node.span, None)
+            }
             a::Expr::Method {
                 receiver,
                 name,
                 types,
                 args,
-            } => match self.method(id, receiver, &name, &types, &args, node.span) {
+            } => match self.method(id, receiver, &name, &types, &args, context.ty(), node.span) {
                 Ok(value) => Ok(value),
                 Err(problem) => Err(self.method_context_diagnostic(id, problem)),
             },
@@ -3669,6 +3692,10 @@ impl Builder<'_, '_> {
             a::Expr::Repeat { value, count } => {
                 let count_node = self.compiler.source.exprs[count].clone();
                 let marker = match &count_node.kind {
+                    a::Expr::Call { .. } => {
+                        let call = const_arguments::repeat_call(self.compiler.source, count)?;
+                        self.compiler.dimension_call(&call, &self.sub, count_node.scope, count_node.span)?
+                    }
                     a::Expr::Int(text) => self.compiler.constant_length(text, &self.sub, count_node.scope, count_node.span)?,
                     a::Expr::Path(path) if path.qualification.is_none() && path.declaration.is_none()
                         && path.args.is_empty() => self.compiler.constant_length(&path.name, &self.sub, count_node.scope, count_node.span)?,
@@ -5093,6 +5120,7 @@ impl Builder<'_, '_> {
         name: &str,
         _types: &[usize],
         args: &[usize],
+        result_hint: Option<usize>,
         span: a::Span,
     ) -> Result<(usize, usize)> {
         if let Some(value) = self.literal_expect(expression, receiver, name, _types, args, span)? {
@@ -5156,7 +5184,7 @@ impl Builder<'_, '_> {
                     return self.witnessed_method(&target, base, &identity, expression, _types, args);
                 }
                 generic_check::MethodTarget::Source(index) => {
-                    return self.fixed_source_method(&target, base, expression, *index, _types, args, span);
+                    return self.fixed_source_method(&target, base, expression, *index, _types, args, result_hint, span);
                 }
                 generic_check::MethodTarget::Builtin => {}
             }
@@ -5568,6 +5596,7 @@ impl Builder<'_, '_> {
                     args,
                     span,
                     application,
+                    result_hint,
                     None,
                 )
             }

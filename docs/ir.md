@@ -100,6 +100,28 @@ The first seven types must match this primitive prefix exactly, including names.
 | `function RESULT PARAM ... [authority OP ...]` | Unsized borrowed-call signature with an advertised host ceiling, empty when omitted. Parameters must be sized values and the result must be owned, sized and contain no views. Only shared references may carry this type. |
 | `world`, `arguments`, `environment`, `exit_status`, `stdout`, `stdin`, `stderr`, `directory`, `read_directory`, `file`, `read_file`, `foreign_command`, `foreign_session`, `image`, `channel`, `worker`, `read_region`, `null_device`, `process`, `clock`, `child`, `listener`, `connector`, `tcp_port`, `temporary_files`, `readiness`, `entropy`, `stop`, `threads` | Affine authority-bearing values. |
 
+[Computed dimensions](language.md#computed-dimensions) arrive as concrete
+array lengths. The producer runs a separately checked, capability-free call
+closure in the interpreter. The final program carries no evaluation proof or
+extra operation. Compare concrete layouts at linkage. A symbolic call
+or a matching source signature alone cannot establish layout equality.
+Reuse must account for helper bodies, reflected fields, target widths
+and the debug-assertion mode. The checker compares exact array types at each
+call, including an [accepted call](../tests/conformance/comptime/count_pass.vvair)
+and its [forged parameter](../tests/conformance/comptime/count_forged.vvair).
+
+[Compile-time types](language.md#compile-time-types) also disappear before
+execution. The isolated selector returns an ordinal into a finite list of
+source type paths. The producer resolves the selected path and checks the
+concrete program independently. A record reducer receives an ordinary
+fixed-length array of unsigned machine words, one packed width per field.
+Concrete field loops become normal member projections, casts and control
+flow. The IR has no universe, reflection instruction, type-valued local or
+special privilege for generated code. An IR consumer checks the actual
+array lengths, member types and calls without consulting the source.
+Changing the [selected field type](../tests/conformance/comptime/selector_field_forged.vvair)
+while retaining its original constructor operand fails that check.
+
 All type indices must exist. Recursive by-value layouts reject; introduce Box or
 another indirection. Unsized text cannot be stored by value or as a container
 element. Mutable text references reject. Box, Vec and owned arrays cannot

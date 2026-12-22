@@ -2511,7 +2511,7 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
     }
     let selected = checked_entry(checked.original().program(), &options.entry)?;
     let outcome = if let Some(path) = &options.trace {
-        trace::run(world, path, options, checked.original().program(), selected, checked.native().checked())?
+        trace::run(world, path, options, checked.original().checked(), selected, checked.native().checked())?
     } else if options.engine == "interpreter" {
         interpret(
             world,

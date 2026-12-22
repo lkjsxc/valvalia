@@ -1,0 +1,6 @@
+// expect: reject E_CONST_EVAL
+const fn width() -> usize {
+    let bytes: [u8; width()] = [0u8; 2];
+    2
+}
+pub fn probe() -> usize { [0u8; width()].len() }

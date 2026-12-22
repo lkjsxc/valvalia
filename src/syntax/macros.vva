@@ -481,7 +481,7 @@ fn parser(program: &mut Program, tokens: &[MacroToken], invocation: &MacroInvoca
     Parser { tokens: restored, documentation: BTreeMap::new(), at: 0usize, module: program.scopes[invocation.destination].path.clone(),
         scope: invocation.destination, block: invocation.block, macro_scope: None, program: std::mem::replace(program, Program::default()),
         diagnostics: Vec::new(), blocked: Vec::<BlockedRegion>::new(), recovery: Vec::new(), qualified_recovery: Vec::new(), diagnostic_keys: BTreeSet::new(),
-        self_context: invocation.self_context, expansion, probing: false, fragment: true, macro_carriers: Vec::new(), edit_statement_spans: None,
+        comptime: None, self_context: invocation.self_context, expansion, probing: false, fragment: true, macro_carriers: Vec::new(), edit_statement_spans: None,
         declaration_probe: false, member_refusals: Vec::new() }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]

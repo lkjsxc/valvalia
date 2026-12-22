@@ -1,0 +1,6 @@
+// expect: trap R0009
+fn read(start: usize, end: usize) -> u32 {
+    if start > 1usize { return 99u32; }
+    decimal(b"7", start, end, 255u32).unwrap()
+}
+fn probe() -> u32 { read(1usize, 0usize) }
