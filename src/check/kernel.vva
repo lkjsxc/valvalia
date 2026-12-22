@@ -737,25 +737,49 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
     entry.loans.extend(widened);
     changed
 }
-// Plain shared views may carry a union of origins around a loop. Restrict
-// growth to paths in the finite by-value layout. Keep all dependencies and
-// permissions unchanged: a backedge cannot mint a new ancestor or split site.
+// Shared views may carry a union of origins around a loop. Admit only paths
+// that the body cannot lengthen without end: by-value fields around at most one
+// element and at most one stored reference of a parameter, the cut. A backedge
+// cannot mint a new ancestor or split site.
 fn loop_view(loan: &Loan) -> bool {
-    !loan.mutable && loan.parents.is_empty() && loan.effects.is_empty()
-        && loan.sources.iter().all(|source| source.cut == 0 && source.partitions.is_empty()
-            && source.origin.projections.iter().all(|step|
-                matches!(step, Projection::Field(_) | Projection::VariantField(_, _))))
+    !loan.mutable && loan.parents.is_empty() && loan.sources.iter().all(loop_source)
 }
+fn loop_source(source: &SourceBound) -> bool {
+    let mut elements = 0usize;
+    for (index, step) in source.origin.projections.iter().enumerate() {
+        match step {
+            Projection::Field(_) | Projection::VariantField(_, _) => {}
+            Projection::Index(_) => elements += 1,
+            Projection::Deref if index + 1 == source.cut => {}
+            _ => return false,
+        }
+    }
+    elements <= 1 && source.partitions.is_empty()
+}
+// The loop entry joins a backedge as a branch join does (`merge`), for each
+// holder whose change stays finite. Presence, origins and permissions are all
+// compared with the entry as it was checked, then replaced together.
+// - A leaf may hold a view on one edge and be proven absent on the other. The
+//   entry keeps its own loan of any kind; it adopts one only as a loop view.
+// - Origins only grow.
+// - A permission survives where each edge has it, has no such retained call, or
+//   retains nothing the loan overlaps. Once refused, the sources that refused it
+//   stay in the entry, so it cannot return.
 fn widen_loop(entry: &mut State, back: &mut State) -> bool {
-    if widen_exact(entry, back) { return true; }
-    if entry.reachable && back.reachable && classes::widen(entry, back) { return true; }
     if !entry.reachable || !back.reachable { return false; }
+    if widen_exact(entry, back) { return true; }
+    let mut changed = classes::widen(entry, back);
     let mut widened = Vec::new();
     let mut covered = Vec::new();
     for (holder, loan) in &entry.loans.values {
-        let Some(other) = back.loans.get(holder) else { continue; };
+        if classes::grouped(&holder.projections) { continue; }
+        let Some(other) = back.loans.get(holder) else {
+            if back.absent_references.contains(holder) { covered.push(loan.clone()); }
+            continue;
+        };
         if loan == other || !loop_view(loan) || !loop_view(other) { continue; }
         let mut joined = loan.clone();
+        joined.effects = scoped::join_permissions(&entry.effects, &back.effects, Some(loan), other);
         joined.sources.extend_from_slice(&other.sources);
         normalize_sources(&mut joined.sources);
         joined.created.extend_from_slice(&other.created);
@@ -764,14 +788,34 @@ fn widen_loop(entry: &mut State, back: &mut State) -> bool {
         if joined != *loan {
             widened.push(joined);
         } else {
-            // The edge carries a subset of the already checked header. Lift
+            // The edge carries no more than the already checked header. Lift
             // it to that header before the remaining exact-state checks.
             covered.push(joined);
         }
     }
-    let changed = !widened.is_empty();
+    for (holder, loan) in &back.loans.values {
+        if !classes::grouped(&holder.projections) && entry.loans.get(holder).is_none()
+            && entry.absent_references.contains(holder) && loop_view(loan) {
+            widened.push(loan.clone());
+        }
+    }
+    changed |= !widened.is_empty();
     entry.loans.extend(widened);
     back.loans.extend(covered);
+    // Absence is evidence. A leaf with neither a loan nor that evidence on one
+    // edge stays different and is refused.
+    for holder in &back.absent_references {
+        if entry.loans.get(holder).is_some() && !entry.absent_references.contains(holder) {
+            entry.absent_references.push(holder.clone());
+            changed = true;
+        }
+    }
+    for holder in &entry.absent_references {
+        if back.loans.get(holder).is_some() && !back.absent_references.contains(holder) {
+            back.absent_references.push(holder.clone());
+        }
+    }
+    if changed { entry.effects.join(&back.effects); }
     changed
 }
 impl Loans {
@@ -1424,6 +1468,16 @@ fn tag_at(state: &State, targets: &[Origin], witness: &Place) -> Option<usize> {
         .iter()
         .find(|tag| same_set(&tag.target, targets) && tag.witness == *witness)
         .map(|tag| tag.variant)
+}
+// No run takes a branch on a variant that the known tag excludes. Its views have
+// no loan to check there. A loop entry often proves such a tag for its first
+// iteration only; the replay with a backedge's loan then checks the branch.
+fn absent_variant(state: &State, tested: &Tag) -> bool {
+    tag_at(state, &tested.target, &tested.witness).is_some_and(|known| known != tested.variant)
+        && state.absent_references.iter().any(|holder| within(holder, &tested.witness)
+            && matches!(holder.projections.get(tested.witness.projections.len()),
+                Some(Projection::VariantField(variant, _)) if *variant == tested.variant)
+            && state.loans.get(holder).is_none())
 }
 fn set_tag(state: &mut State, tag: Tag) {
     if tag.variant == 0usize && tag.witness.projections.is_empty() {
@@ -3970,6 +4024,7 @@ fn check_function_body(
                     breaks: Vec::new(),
                 });
                 if let Some(tag) = predicate {
+                    if absent_variant(&state, &tag) { state.reachable = false; }
                     set_tag(&mut state, tag);
                 }
                 continue;

@@ -1,0 +1,15 @@
+// expect: value 6
+// map_err(move ..)? on a view inside a loop. The same match with an early return is accepted.
+enum E<'a> { Bad(&'a str) }
+fn count<'a>(text: &'a str) -> Result<usize, E<'a>> {
+    let mut rest = text;
+    let mut n = 0usize;
+    while let Some(c) = rest.chars().next() {
+        let word = &rest[..c.len_utf8()];
+        let k: usize = word.parse().map_err(move |_| E::Bad(word))?; n += k;
+        rest = &rest[c.len_utf8()..];
+        n += 1;
+    }
+    Ok(n)
+}
+pub fn probe() -> usize { match count("123") { Ok(n) => n - 3, Err(E::Bad(t)) => t.len() } }

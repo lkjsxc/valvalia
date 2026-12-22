@@ -1,0 +1,38 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# One backedge clears the slot. Its evidence does not clear the entry of a slot another path kept.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "view" ref shared 3
+type "slot" enum copy
+variant "None"
+variant "Some" "value" 7
+endtype
+fn "probe" 0 3
+local "a" 3 mut
+local "slot" 8 mut
+local "value" 3 let
+local "view" 7 let
+local "next" 8 let
+local "stop" 1 let
+@1 int 0 20
+@2 borrow 3 shared 0
+@3 variant 4 1 3
+@4 assign 4 1
+@5 loop
+@6 tag-test 5 1 1
+@7 if 5
+@8 variant 4 0
+@9 drop 1
+@9 assign 4 1
+@10 else
+@11 end
+@12 int 2 42
+@13 assign 2 0
+@14 end
+endfn

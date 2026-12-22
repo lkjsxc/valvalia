@@ -941,17 +941,30 @@ alternative without the link gets no permission from it, unless the linked
 holder has no loan on that alternative. Any possible
 dependency still restricts changes to reference storage. See the [ancestry cases](../tests/conformance/loan_ancestry/).
 Conditional cleanup occurs where `drop-if` appears.
-A loop backedge must restore its entry initialization, move state and
-reference holders. A plain shared loan without parents or scoped permissions
-may carry different origins on successive iterations. For this join, each
-origin must name static storage or a local or parameter root followed only by
-fields or variant fields. No partition or stored-reference cut may occur.
-The header takes the union of these sources, retaining a bound when both a
-bound and its exact counterpart occur. A subset on a backedge is covered.
-Whenever the union grows, the checker discards the loop's previous exits and
+A loop backedge must restore its entry initialization and move state. Its
+reference holders join the loop entry as they join after a branch, in three parts:
+
+- **Presence.** An enum leaf may hold a view on one edge and be proven absent on
+  the other. The entry then records both, and an access must be valid with the
+  view present. The entry keeps its own loan of any kind; it adopts one from a
+  backedge only as a plain shared loan. A leaf with neither a loan nor evidence
+  of absence on one edge refuses.
+- **Origins.** A plain shared loan has no parents and no partition. Each origin
+  names static storage, or a local or parameter root followed by fields and
+  variant fields, at most one element, and at most one dereference: that of a
+  shared reference stored in the parameter. There are finitely many such paths.
+  The entry takes the union, retaining a bound when both a bound and its exact
+  counterpart occur. A subset on a backedge is covered.
+- **Permissions.** While a generic definition is verified, a call can retain an
+  argument for a named region. A permission to use it survives where each edge
+  grants it, has no such call, or retains nothing the loan overlaps.
+
+Whenever the entry changes, the checker discards the loop's previous exits and
 rechecks the body, including accesses before the assignment. This applies to
 fallthrough and to every continue edge, including a targeted outer loop.
-The by-value layout has finitely many such paths.
+A branch on a variant that the known tag excludes, and whose views are proven
+absent, is unreachable in that pass. A loop entry often proves this for the first
+iteration only; the recheck then covers the branch.
 An ended holder's footprint that the descendant's own sources already cover,
 at the same or stronger mutability, adds no restriction and is not kept, so a
 loop that advances a view restores its entry loan. When a backedge loan

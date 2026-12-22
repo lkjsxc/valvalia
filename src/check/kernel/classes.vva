@@ -423,7 +423,9 @@ pub(super) fn widen(entry: &mut State, back: &mut State) -> bool {
             if old == loan { continue; }
             let mut joined = old.clone();
             join(&mut joined, loan);
-            if !same_set(&joined.sources, &old.sources) { updates.push(joined); }
+            joined.effects = scoped::join_permissions(&entry.effects, &back.effects, Some(old), loan);
+            if !same_set(&joined.sources, &old.sources)
+                || joined.effects != old.effects && same_set(&joined.parents, &old.parents) { updates.push(joined); }
             else if joined == *old { covered.push(joined); }
         } else { updates.push(loan.clone()); }
     }
