@@ -42,8 +42,13 @@ limited to one row must fail before any rule consumes it.
 
 | Root | Parent → candidate | Local equal | Modified / added / removed | Affected | Unaffected | Unknown |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| main | 161 → 162 | 153 | 6 / 3 / 2 | 11 | 151 | 0 |
-| revision | 788 → 793 | 771 | 15 / 7 / 2 | 29 | 764 | 0 |
+| main | 164 → 165 | 156 | 6 / 3 / 2 | 11 | 154 | 0 |
+| revision | 791 → 796 | 774 | 15 / 7 / 2 | 29 | 767 | 0 |
+
+The compiler instantiates concrete methods with authored contracts even
+when the program never calls them. Both roots include `Duration::from_mins`,
+`Duration::from_hours` and their callee `Duration::from_secs`. All three
+are identical and unaffected across the repair.
 
 Two locally equal bodies in `main` and seven in `revision` still reach
 changes, including `verify_birth_v1` through `verify_records`. The latter
@@ -87,7 +92,9 @@ must report `not-a-child 2` there through `verify_birth_v1`.
 - Renaming the local `last` passes `--refactor` against the repair and the rule
   against both parents.
 - Reading the clock leaves both replies identical. The certificate reports
-  `clock_read` and grant `4:Clock`. The rule refuses `revision authority`.
+  `clock_read` and grant `4:Clock`. Only this control brings in `std::io::word`.
+  Both comparisons require the exact digest of its eight-byte read guard
+  (`offset + 8usize <= bytes.len()`). The rule refuses `revision authority`.
 - Adding the grant without reading the clock leaves both replies and all
   reachable operations identical. This passes `--policy` against the repair.
   The rule still refuses `revision authority`.

@@ -112,6 +112,20 @@ for name in values extra owned lengths generic methods methods_views traits cont
     done
 done
 
+# These two private helpers have no out-of-range callers. Append their actual
+# definitions and preceding guard lines to the cases without exporting them.
+mkdir "$work/ranges"
+awk '
+    /^fn (word|decimal)\(/ { print previous; body = 1 }
+    body { print }
+    /^}/ { body = 0 }
+    { previous = $0 }
+' "$library/io.vva" "$library/net.vva" > "$work/helpers.vva"
+for name in short_word reversed_decimal valid_ranges; do
+    cat "$fixtures/library_contracts/$name.vva" "$work/helpers.vva" > "$work/ranges/$name.vva"
+done
+"$compiler" test "$work/ranges" --library-dir "$library" --jobs 1 --debug-assertions off --no-store
+
 while IFS='|' read -r name code line message expected grants; do
     options=()
     [[ $grants != out ]] || options=(--grant out)

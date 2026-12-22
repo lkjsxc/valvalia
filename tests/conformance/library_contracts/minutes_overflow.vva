@@ -1,0 +1,5 @@
+// expect: reject E_CONTRACT
+use std::time::Duration;
+fn probe() -> u64 {
+    Duration::from_mins(307445734561825861u64).as_secs()
+}

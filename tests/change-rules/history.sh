@@ -61,7 +61,7 @@ done
 "$compiler" ir tests/change-rules/history.vva --no-store -o "$work/rule.vvair"
 
 project() {
-    jq -ce --arg root "$1" --argjson historical "$2" \
+    jq -ce --arg root "$1" --argjson historical "$2" --arg candidate "$6" \
         --argjson old "$(grep -c '^fn ' "$3")" --argjson new "$(grep -c '^fn ' "$4")" \
         -f "$suite/note.jq" "$5"
 }
@@ -78,7 +78,7 @@ note() {
     else
         [[ $rc == 0 && ! -s $dest.err ]]
     fi
-    project "$root" "$historical" "$old" "$new" "$dest.json" > "$dest.entry"
+    project "$root" "$historical" "$old" "$new" "$dest.json" "$to" > "$dest.entry"
     if $historical; then
         "$compiler" certificate "$new" --against "$old" --format note --limit 10000 --no-store > "$dest.note"
         local operations=4 sites=24 signatures=10
@@ -92,7 +92,7 @@ note before repair main
 note before repair revision
 "$compiler" certificate "$work/repair-main.vvair" --against "$work/before-main.vvair" \
     --no-store --format note-json --limit 1 > "$work/short.json"
-if project main true "$work/before-main.vvair" "$work/repair-main.vvair" "$work/short.json" \
+if project main true "$work/before-main.vvair" "$work/repair-main.vvair" "$work/short.json" repair \
         > "$work/short.entry" 2> "$work/short.err"; then
     echo "accepted a truncated note" >&2
     exit 1
