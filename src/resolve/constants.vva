@@ -18,19 +18,27 @@ struct Use {
     declaration: DeclarationId,
 }
 
+fn atom(written: &String, values: &BTreeMap<String, usize>) -> String {
+    match values.get(written) { Some(value) => format!("{value}"), None => written.clone() }
+}
+
+fn joined(parts: &[String], values: &BTreeMap<String, usize>) -> String {
+    let mut out = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        if index != 0usize { out.push(','); }
+        out.push_str(&atom(part, values));
+    }
+    out
+}
+
 /// Replace only the named operands. Function and field names keep their text.
 fn rewrite(text: &str, values: &BTreeMap<String, usize>) -> String {
-    let atom = |written: &String| -> String {
-        match values.get(written) { Some(value) => format!("{value}"), None => written.clone() }
-    };
     if let Some(call) = crate::dimension_syntax::call(text) {
         let mut out = call.name.clone();
         if call.generics != 0usize {
-            let parts: Vec<String> = call.arguments[..call.generics].iter().map(|part| atom(part)).collect();
-            out.push_str(&format!("::<{}>", parts.join(",")));
+            out.push_str(&format!("::<{}>", joined(&call.arguments[..call.generics], values)));
         }
-        let parts: Vec<String> = call.arguments[call.generics..].iter().map(|part| atom(part)).collect();
-        out.push_str(&format!("({})", parts.join(",")));
+        out.push_str(&format!("({})", joined(&call.arguments[call.generics..], values)));
         if !call.field.is_empty() { out.push('.'); out.push_str(&call.field); }
         return out;
     }
@@ -41,7 +49,7 @@ fn rewrite(text: &str, values: &BTreeMap<String, usize>) -> String {
         let start = at;
         while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || matches!(bytes[at], b'_' | b':' | b'$')) { at += 1usize; }
         if start == at { at += 1usize; out.push_str(&text[start..at]); }
-        else { out.push_str(&atom(&text[start..at].to_string())); }
+        else { out.push_str(&atom(&text[start..at].to_string(), values)); }
     }
     out
 }
@@ -218,15 +226,13 @@ fn apply(program: &mut Program, site: &Use, values: &BTreeMap<String, usize>) {
             program.array_length_constants.insert(id, (site.declaration, site.text.clone()));
         }
         Place::Count(id) => {
-            let Expr::Repeat { count, .. } = &program.exprs[id].kind else { return; };
-            let count = *count;
-            let value = beside(program, count, Expr::Int(rewrite(&site.text, values)));
+            let authored = match &program.exprs[id].kind { Expr::Repeat { count, .. } => *count, _ => return };
+            let value = beside(program, authored, Expr::Int(rewrite(&site.text, values)));
             if let Expr::Repeat { count, .. } = &mut program.exprs[id].kind { *count = value; }
         }
         Place::Operand(id, index) => {
-            let Expr::Call { args, .. } = &program.exprs[id].kind else { return; };
-            let argument = args[index];
-            let value = beside(program, argument, Expr::Int(rewrite(&site.text, values)));
+            let authored = match &program.exprs[id].kind { Expr::Call { args, .. } => args[index], _ => return };
+            let value = beside(program, authored, Expr::Int(rewrite(&site.text, values)));
             if let Expr::Call { args, .. } = &mut program.exprs[id].kind { args[index] = value; }
         }
     }

@@ -325,7 +325,7 @@ impl Compiler<'_> {
 /// parameters, and return the literal that stands for it.
 pub(crate) fn evaluate_constant(source: &a::Program, index: usize, span: a::Span) -> Result<a::Expr> {
     let compiler = Compiler::new_with_capture(source, false)?;
-    match compiler.interpret(index, &[], span, true)? {
+    match compiler.interpret(index, &[0usize; 0], span, true)? {
         crate::interpreter::Scalar::Bool(value) => Ok(a::Expr::Bool(value)),
         crate::interpreter::Scalar::Char(value) => Ok(a::Expr::Char(value)),
         crate::interpreter::Scalar::Int { value, signed: true, .. } => Ok(a::Expr::Int(format!("{}", value as i64))),
