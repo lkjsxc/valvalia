@@ -339,8 +339,12 @@ impl<'a> Reader<'a> {
     fn place(&mut self) -> Option<ir::Place> {
         let local = self.word()?;
         let projections = self.projections()?;
-        if projections.iter().any(|p| matches!(p, ir::Projection::Each | ir::Projection::Knot(_))) {
-            return None;
+        // This guarded index stays proved. Iter::next would add two unproved sites.
+        let view = projections.as_slice();
+        let mut at = 0usize;
+        while at < view.len() {
+            if matches!(&view[at], ir::Projection::Each | ir::Projection::Knot(_)) { return None; }
+            at += 1usize;
         }
         Some(ir::Place { local, projections })
     }
