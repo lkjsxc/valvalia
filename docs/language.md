@@ -1238,7 +1238,10 @@ unsized alias defaults also retain located `E_UNSUPPORTED` boundaries.
 
 Definition checking solves structural constraints over lexical binding/expression identities using rigid generic parameters and declared assumptions; specialization uses the checked plan.
 Assignments/returns, signatures, composite literals, fields, aliases, projections and scalar patterns check. Expected types flow inward; unsuffixed integers default after known constraints propagate.
-Unequal byte-string branches passed to &[u8] need &b"..."[..] views. Generic/receiver context may require annotations: use BTreeSet::<String>::new() for owned text before later insert calls.
+Unequal byte-string branches passed to &[u8] need &b"..."[..] views. A later `insert("key".to_string())` supplies the element type of
+[`BTreeSet::new()`](../tests/diagnostics/set_constructor_inference.vva).
+A later [`Some` assignment](../tests/diagnostics/option_constructor_inference.vva)
+can do the same for `None`.
 Complete Rust inference is not promised. [Inference case](../tests/reference/inference.vva).
 
 A solved type is not a coercion site: Some(r), inferred generic fields and identity(r) move unconstrained mutable r; reuse is E_MOVE.
@@ -2332,7 +2335,11 @@ retain their existing boundaries. A literal precision applies to floats and
 truncates text to that many characters; integers ignore it, as in Rust.
 
 Option/Result also provide map, map_or/map_or_else, and_then/or_else/unwrap_or_else;
-Option has filter and Result map_err. A map_err closure needs known input/result types: annotate the missing type. For a literal.to_string() result use |_| -> std::String { literal.to_string() }; this supplies the result type while preserving receiver evaluation and the closure's capture/return/? scope. String ordering/from conversion, scalar
+Option has filter and Result map_err. The direct `str::to_string` method supplies
+the library `String` type during inference. A closure can borrow a local initialized
+with that method, or return its result as in `map_err(|_| "invalid".to_string())`.
+[Closure inference cases](../tests/conformance/pass/closure_text_result.vva).
+String ordering/from conversion, scalar
 ASCII helpers and min/max are ordinary source conveniences, not general trait evidence.
 [Formatting case](../tests/reference/formatting.vva).
 

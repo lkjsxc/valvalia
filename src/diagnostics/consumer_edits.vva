@@ -84,49 +84,6 @@ fn branch_slices(program: &a::Program, problem: &Diagnostic) -> Option<(String, 
     None
 }
 
-fn string_set(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edit>)> {
-    let names = crate::resolve::Resolver::new(program).ok()?;
-    for function in &program.functions {
-        if function.name == "to_string" && !function.module.starts_with("$std") { return None; }
-    }
-    for block in &program.blocks {
-        for statement in &block.statements {
-            let Stmt::Let { pattern, ty: None, value: Some(value), .. } = statement else { continue; };
-            let Pattern::Bind { name, .. } = &program.patterns[*pattern].kind else { continue; };
-            let Expr::Call { callee, args } = &program.exprs[*value].kind else { continue; };
-            let Expr::Path(path) = &program.exprs[*callee].kind else { continue; };
-            let node = &program.exprs[*callee];
-            if !args.is_empty() || !path.args.is_empty() || !primary(problem, node.span) { continue; }
-            let canonical = names.library_type("ordered_set", "BTreeSet", node.span).ok()?;
-            let resolved = names.value_path(node.scope, path, node.span).ok()?;
-            if resolved.name != format!("{}::new", canonical.name) { continue; }
-            if names.type_name(node.scope, "std::collections::BTreeSet", node.span).ok()? != canonical.name { continue; }
-            let string = names.library_type("string", "String", node.span).ok()?;
-            if names.type_name(node.scope, "std::String", node.span).ok()? != string.name { continue; }
-            let function = function_at(program, node.span)?;
-            if !unique_binding(program, function, name, 1usize) { continue; }
-            let body = program.functions[function].body?;
-            let mut inserts = 0usize;
-            let mut known = true;
-            for call in &program.exprs {
-                let Expr::Method { receiver, name: method, types, args } = &call.kind else { continue; };
-                if !encloses(program.blocks[body].span, call.span) || call.span.start <= node.span.end || method != "insert"
-                    || !named_path(program, *receiver, name) { continue; }
-                if !types.is_empty() || args.len() != 1usize { known = false; continue; }
-                let Expr::Method { receiver, name: method, types, args } = &program.exprs[args[0]].kind else { known = false; continue; };
-                if method != "to_string" || !types.is_empty() || !args.is_empty()
-                    || !matches!(program.exprs[*receiver].kind, Expr::String(_)) { known = false; continue; }
-                inserts += 1usize;
-            }
-            if !known || inserts == 0usize { continue; }
-            return Some(("BTreeSet::new needs its element type before later insert calls are checked; these literal.to_string() inserts require std::String; help: write BTreeSet::<std::String>::new() (docs/language.md, Inference, generics and traits)".to_string(),
-                vec![Edit { start: node.span.start, end: node.span.end,
-                    replacement: "std::collections::BTreeSet::<std::String>::new".to_string() }]));
-        }
-    }
-    None
-}
-
 fn repeated_reborrow(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edit>)> {
     for node in &program.exprs {
         if !primary(problem, node.span) { continue; }
@@ -170,10 +127,7 @@ fn repeated_reborrow(program: &a::Program, problem: &Diagnostic) -> Option<(Stri
 }
 
 fn advice(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edit>)> {
-    if problem.code == "E_TYPE" {
-        if let Some(value) = branch_slices(program, problem) { return Some(value); }
-        return string_set(program, problem);
-    }
+    if problem.code == "E_TYPE" { return branch_slices(program, problem); }
     if problem.code == "E_MOVE" { return repeated_reborrow(program, problem); }
     if problem.code == "E_BORROW" {
         if problem.message.contains("$for:") && problem.message.contains(":iterator conflicts") {

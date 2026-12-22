@@ -1,0 +1,13 @@
+// expect: value 12
+// witness: {}
+struct String;
+impl String { fn to_string(&self) -> usize { 12 } }
+
+pub fn probe() -> usize {
+    let other = String;
+    let first: Result<u8, u8> = Err(1);
+    let second: Result<u8, u8> = Err(2);
+    let text = first.map_err(|_| "text".to_string()).unwrap_err();
+    assert!(text == "text");
+    second.map_err(|_| other.to_string()).unwrap_err()
+}

@@ -42,7 +42,7 @@ fn option_type(program: &a::Program, problem: &Diagnostic) -> Option<String> {
         let option = names.library_type("prelude", "Option", node.span).ok()?;
         let value = names.value_path(node.scope, path, node.span).ok()?;
         if value.name != format!("{}::None", option.name) { continue; }
-        return Some("None leaves Option's element type unknown before later assignments are checked; help: annotate the local, for example let mut value: Option<String> = None when later values are owned text (docs/language.md, Inference, generics and traits)".to_string());
+        return Some("None leaves Option's element type unknown; help: annotate the local, for example let mut value: Option<String> = None for owned text (docs/language.md, Inference, generics and traits)".to_string());
     }
     None
 }

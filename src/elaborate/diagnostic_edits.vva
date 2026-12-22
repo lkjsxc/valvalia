@@ -82,7 +82,7 @@ impl Builder<'_, '_> {
         };
         if name != "map_err" || !types.is_empty() || args.len() != 1usize { return problem; }
         let closure = &self.compiler.source.exprs[args[0]];
-        let a::Expr::Closure { params, patterns, result, body, .. } = &closure.kind else {
+        let a::Expr::Closure { params, patterns, body, .. } = &closure.kind else {
             return problem;
         };
         if params.len() != 1usize || patterns.len() != 1usize
@@ -94,7 +94,6 @@ impl Builder<'_, '_> {
         let Some(mut base) = self.inferred.expressions.get(receiver).copied() else {
             return problem;
         };
-        let borrowed_receiver = matches!(self.compiler.types[base].kind, ir::TypeKind::Ref { .. });
         while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[base].kind { base = inner; }
         let Some((application, arguments)) = self.compiler.applications.get(&base) else {
             return problem;
@@ -110,6 +109,7 @@ impl Builder<'_, '_> {
         let error_type = arguments[1];
         let input = self.inferred.bindings.get(&patterns[0]).copied();
         let output = self.inferred.expressions.get(body).copied();
+        if input.is_some() && output.is_some() { return problem; }
         let input_text = match input {
             Some(ty) => self.compiler.display_type(ty),
             None => format!("unresolved (expected {})", self.compiler.display_type(error_type)),
@@ -122,7 +122,7 @@ impl Builder<'_, '_> {
             closure.span,
             "E_TYPE",
             &format!(
-                "Result::map_err closure needs known input and result types; input: {input_text}; result: {output_text}; help: annotate the missing closure type; a literal.to_string() body can use |_| -> std::String {{ literal.to_string() }} (docs/language.md, Source library)"
+                "Result::map_err closure needs known input and result types; input: {input_text}; result: {output_text}; help: annotate the missing closure type (docs/language.md, Source library)"
             ),
         );
         if input.is_none() && output.is_some()
@@ -131,35 +131,8 @@ impl Builder<'_, '_> {
             if let Some(annotation) = self.primitive_edit_type(error_type) {
                 let end = self.compiler.source.patterns[patterns[0]].span.end;
                 revised.edits.push(Edit { start: end, end, replacement: format!(": {annotation}") });
-                return revised;
             }
         }
-
-        if borrowed_receiver {
-            revised.message.push_str("; automatic result annotations are not offered for borrowed Result receivers");
-            return revised;
-        }
-
-        // The existing text lowering always calls source String::from_str.
-        // This exact body therefore has a known String result without inferring
-        // arbitrary closure bodies or moving their captures/control-flow scope.
-        let body = &self.compiler.source.exprs[*body];
-        let a::Expr::Method { receiver: text, name, types, args } = &body.kind else {
-            return revised;
-        };
-        if result.is_some() || !matches!(self.compiler.source.patterns[patterns[0]].kind, a::Pattern::Wild)
-            || !matches!(self.compiler.source.types[params[0].ty].kind, a::Type::Infer)
-            || name != "to_string" || !types.is_empty() || !args.is_empty()
-            || !matches!(self.compiler.source.exprs[*text].kind, a::Expr::String(_))
-        {
-            return revised;
-        }
-        revised.edits = vec![
-            Edit { start: body.span.start, end: body.span.start,
-                replacement: "-> std::String { ".to_string() },
-            Edit { start: body.span.end, end: body.span.end,
-                replacement: " }".to_string() },
-        ];
         revised
     }
 }
