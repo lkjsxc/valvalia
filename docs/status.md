@@ -60,6 +60,8 @@
 - Ordered owned packages prove integer and small fieldless-enum comparisons.
   [Package checking](ir.md#checked-owned-family-packages)
 - Const nominal types and checked array products lower to [monomorphic IR](language.md#inference-generics-and-traits).
+- Loops can keep a [shared view selected during iteration](../tests/conformance/loan_ancestry/header_word.vva).
+  The checker replays earlier accesses when a new possible origin reaches the header.
 - `split_at_mut(k)` lends both halves of a Vec, array or mutable slice.
   [Partition](../tests/conformance/disjoint_loans/split_partition.vva) ·
   [Merge sort](../tests/conformance/disjoint_loans/split_merge_sort.vva)

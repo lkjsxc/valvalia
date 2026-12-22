@@ -873,14 +873,23 @@ alternative without the link gets no permission from it, unless the linked
 holder has no loan on that alternative. Any possible
 dependency still restricts changes to reference storage. See the [ancestry cases](../tests/conformance/loan_ancestry/).
 Conditional cleanup occurs where `drop-if` appears.
-A loop backedge must restore its entry initialization and loan state.
+A loop backedge must restore its entry initialization, move state and
+reference holders. A plain shared loan without parents or scoped permissions
+may carry different origins on successive iterations. For this join, each
+origin must name static storage or a local or parameter root followed only by
+fields or variant fields. No partition or stored-reference cut may occur.
+The header takes the union of these sources, retaining a bound when both a
+bound and its exact counterpart occur. A subset on a backedge is covered.
+Whenever the union grows, the checker discards the loop's previous exits and
+rechecks the body, including accesses before the assignment. This applies to
+fallthrough and to every continue edge, including a targeted outer loop.
+The by-value layout has finitely many such paths.
 An ended holder's footprint that the descendant's own sources already cover,
 at the same or stronger mutability, adds no restriction and is not kept, so a
 loop that advances a view restores its entry loan. When a backedge loan
 differs from its entry loan only because exact sources became bounds, the
 entry loan widens to those bounds and the body is checked again. Exactness
-only falls, so this re-check is bounded; there is no other fixed-point
-iteration.
+only falls. Other loan differences still refuse.
 
 Enum payload access requires a tag witness that still identifies the same
 storage. Replacing an enum or its witness invalidates that fact. Moves or writes
@@ -1282,9 +1291,10 @@ continues to overlap both leaves.
 
 Moves, reborrows, aggregates and parameter-derived lending retain this metadata.
 A static split site cannot execute again while its partition remains in a loan
-or retained source-region effect; loop backedges separately require unchanged
-loan state. Neither result nor any descendant may outlive its owner. Push, pop,
-replacement, movement and destruction of overlapping collection storage refuse
+or retained source-region effect; loop backedges require unchanged
+partitioned loans apart from exactness widening. Neither result nor any
+descendant may outlive its owner. Push, pop, replacement, movement and
+destruction of overlapping collection storage refuse
 while either result remains live. Ending both loans permits relocation, but a
 later operation must check fresh indices against its new exclusive input.
 There is no detached witness that can survive owner replacement.

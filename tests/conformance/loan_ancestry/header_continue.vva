@@ -1,0 +1,15 @@
+// expect: value 42
+pub fn probe() -> usize {
+    let text = String::from("abcd");
+    let mut best = "";
+    let mut i = 0usize;
+    while i < 3 {
+        i += 1;
+        if i == 2 {
+            best = &text[2..];
+            continue;
+        }
+        if i == 1 { best = &text[..]; }
+    }
+    best.len() + 40
+}

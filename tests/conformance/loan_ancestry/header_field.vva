@@ -1,0 +1,12 @@
+// expect: value 3
+struct P<'a> { a: &'a str }
+pub fn probe() -> usize {
+    let s = String::from("abc");
+    let mut p = P { a: "" };
+    let mut i = 0usize;
+    while i < 2 {
+        p.a = &s;
+        i += 1;
+    }
+    p.a.len()
+}

@@ -1707,9 +1707,8 @@ destruction. Effects track source roots; descendant access requires checked
 result selectors, not mere source overlap. Shared stored-descriptor access retains
 the exact holder and suspends its parent reborrow. Repeated calls revoke obsolete
 overlapping permissions; branches union possible effects and retain only justified
-permissions. Effects use finite monotone loop replay; initialization/loan backedges
-still require equality, except that an exact entry view may widen to the bound
-an advancing loop leaves (`rest = &mut rest[2..]`) and replay the body.
+permissions. Loop replay also tracks growing effects, shared view origins and
+the loss of exactness when a loop advances a view (`rest = &mut rest[2..]`).
 
 Named local lifetimes check even in unused/lifetime-only definitions, including
 delayed initialization, patterns, aliases, fields, replacement and later Some after
@@ -2583,7 +2582,14 @@ Strict drop requires initialized storage; drop-if skips an absent exact owned pl
 but still requires initialized ancestors. Neither moves/drops through a reference
 or indexed collection; use checked replace and destroy its separate result.
 Conditional cleanup stays at lexical destruction/replacement, never branch joins.
-Live owners/loans must agree at loop backedges. Definite initialization intersects
+Live owners and reference holders must agree at loop backedges. A plain shared
+view local or field can retain a choice of origins across iterations, as in
+[selecting the longest word](../tests/conformance/loan_ancestry/header_word.vva).
+Every possible owner stays borrowed. The checker revisits earlier accesses
+when another origin is added, so [a write before the assignment](../tests/conformance/loan_ancestry/header_write.vva)
+can conflict on the next iteration. Loans with parent dependencies, scoped
+permissions or split identities still require stable origins.
+Definite initialization intersects
 at branches while possible owners/holes/loans union; reads need definite presence
 and every possible holder participates in borrow checks. Safe descriptor-only
 storage may end before descendants referring to external owners, never before

@@ -731,6 +731,42 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
     entry.loans.extend(widened);
     changed
 }
+// Plain shared views may carry a union of origins around a loop. Restrict
+// growth to paths in the finite by-value layout. Keep all dependencies and
+// permissions unchanged: a backedge cannot mint a new ancestor or split site.
+fn loop_view(loan: &Loan) -> bool {
+    !loan.mutable && loan.parents.is_empty() && loan.effects.is_empty()
+        && loan.sources.iter().all(|source| source.cut == 0 && source.partitions.is_empty()
+            && source.origin.projections.iter().all(|step|
+                matches!(step, Projection::Field(_) | Projection::VariantField(_, _))))
+}
+fn widen_loop(entry: &mut State, back: &mut State) -> bool {
+    if widen_exact(entry, back) { return true; }
+    if !entry.reachable || !back.reachable { return false; }
+    let mut widened = Vec::new();
+    let mut covered = Vec::new();
+    for (holder, loan) in &entry.loans.values {
+        let Some(other) = back.loans.get(holder) else { continue; };
+        if loan == other || !loop_view(loan) || !loop_view(other) { continue; }
+        let mut joined = loan.clone();
+        joined.sources.extend_from_slice(&other.sources);
+        normalize_sources(&mut joined.sources);
+        joined.created.extend_from_slice(&other.created);
+        joined.created.sort();
+        dedup_adjacent(&mut joined.created);
+        if joined != *loan {
+            widened.push(joined);
+        } else {
+            // The edge carries a subset of the already checked header. Lift
+            // it to that header before the remaining exact-state checks.
+            covered.push(joined);
+        }
+    }
+    let changed = !widened.is_empty();
+    entry.loans.extend(widened);
+    back.loans.extend(covered);
+    changed
+}
 impl Loans {
     fn push(&mut self, loan: Loan) {
         let mut loan = loan;
@@ -3801,7 +3837,7 @@ fn check_function_body(
                     .pop()
                     .ok_or_else(|| error(line, "E_IR", "end outside control"))?;
                 if control.is_loop {
-                    if state.reachable && widen_exact(&mut control.entry, &state) {
+                    if state.reachable && widen_loop(&mut control.entry, &mut state) {
                         state = control.entry.clone();
                         control.breaks.clear();
                         pc = control.start;
@@ -4767,7 +4803,7 @@ fn check_function_body(
                 let restart = {
                     let control = &mut controls[index];
                     if matches!(instruction.op, Op::Continue | Op::ContinueTo { .. }) {
-                        let widened = widen_exact(&mut control.entry, &state);
+                        let widened = widen_loop(&mut control.entry, &mut state);
                         if !widened {
                             validate_merge(&control.entry, &state, types, function, line)?;
                         }
