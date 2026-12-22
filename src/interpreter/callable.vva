@@ -278,6 +278,7 @@ impl<H: Host> Interpreter<'_, H> {
             rows.push(row);
         }
         self.authority_operations = rows;
+        let allowed: Vec<String> = Vec::new();
         // Construction is an obligation even in an unused function. It is not
         // an execution edge and cannot broaden a caller's authority summary.
         for function in &self.program.functions {
@@ -289,7 +290,7 @@ impl<H: Host> Interpreter<'_, H> {
                             let Op::Call { function: target, .. } = arm.op else {
                                 return Err(self.invalid("par needs two calls"));
                             };
-                            self.target_authority(target, &[])?;
+                            self.target_authority(target, &allowed)?;
                             if blocked[target] { return Err(self.invalid("par needs closed, arena-free arms")); }
                             let callee = &self.program.functions[target];
                             self.par_type(callee.result, false)?;

@@ -3727,7 +3727,7 @@ impl Builder<'_, '_> {
                 if parallel && items.len() != 2usize {
                     return Err(err(node.span, "E_TYPE", "par requires two direct calls"));
                 }
-                let mut arms = Vec::new();
+                let mut arms: Vec<(ir::Op, a::Span)> = Vec::new();
                 if items.is_empty() {
                     return Ok(self.unit(line));
                 }
@@ -3749,7 +3749,10 @@ impl Builder<'_, '_> {
                         self.scope = arm.scope;
                         self.active_span = arm.span;
                         self.active_expression = Some(*item);
-                        let inferred = inferred.or_else(|| self.inferred.expressions.get(item).copied());
+                        let inferred = match inferred {
+                            Some(ty) => Some(ty),
+                            None => self.inferred.expressions.get(item).copied(),
+                        };
                         let result = self.call(*item, callee, &args, ExpressionContext { expected: declared, inferred },
                             arm.span, Some(&mut arms))?;
                         self.scope = previous_scope;

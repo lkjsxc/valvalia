@@ -60,7 +60,7 @@ pub(super) fn shape(types: &[Type], f: &Function, at: usize) -> Result<(), Diagn
 
 pub(super) fn loans(state: &mut State, types: &[Type], f: &Function, at: usize) -> Result<(), Diagnostic> {
     let line = f.body[at].line;
-    let mut inputs = Vec::new();
+    let mut inputs: Vec<usize> = Vec::new();
     for arm in &f.body[at + 1usize..at + 3usize] {
         let Op::Call { args, .. } = &arm.op else { unreachable!() };
         // Test *every* move before consuming even the first descriptor.
@@ -87,7 +87,9 @@ pub(super) fn loans(state: &mut State, types: &[Type], f: &Function, at: usize) 
 // and opaque imports cannot yet prove absence of that state.
 pub(super) fn effects(program: &Program, summaries: &[Vec<String>]) -> Result<(), Diagnostic> {
     let mut seen = BTreeSet::new();
-    let mut pending = Vec::new();
+    let mut pending: Vec<usize> = Vec::new();
+    let allowed: Vec<String> = Vec::new();
+    let owned = program.owned_dyn_witnesses();
     for f in &program.functions {
         for (at, row) in f.body.iter().enumerate() {
             if !matches!(row.op, Op::Par) { continue; }
@@ -98,7 +100,7 @@ pub(super) fn effects(program: &Program, summaries: &[Vec<String>]) -> Result<()
             while let Some(index) = pending.pop() {
                 if !seen.insert(index) { continue; }
                 let target = &program.functions[index];
-                let invalid = if units::effects::call_exceeds(target, &summaries[index], &[]).is_some() {
+                let invalid = if units::effects::call_exceeds(target, &summaries[index], &allowed).is_some() {
                     Some("par arms require empty authority")
                 } else if summaries[index].iter().any(|name| name == "arena_incarnation") {
                     Some("par arms cannot use arena incarnation state")
@@ -112,7 +114,7 @@ pub(super) fn effects(program: &Program, summaries: &[Vec<String>]) -> Result<()
                     problem.column = row.column;
                     return Err(problem);
                 }
-                let (_, calls) = units::effects::local(program, &[], index);
+                let (_, calls) = units::effects::local(program, &owned, index);
                 for callee in calls { pending.push(callee); }
             }
         }

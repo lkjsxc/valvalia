@@ -40,6 +40,14 @@ pub fn validate(program: &Program, entry: usize) -> Result<(), String> {
     }
     Ok(())
 }
+fn thread_width(text: &str) -> Option<usize> {
+    let mut value = 0usize;
+    for byte in text.as_bytes() {
+        if *byte < b'0' || *byte > b'9' { return None; }
+        value = value.checked_mul(10usize)?.checked_add((*byte - b'0') as usize)?;
+    }
+    Some(value)
+}
 fn decimal(text: &str, maximum: u64) -> Result<u64, String> {
     if text.is_empty() { return Err(problem("empty decimal address component")); }
     let mut value = 0u64;
@@ -120,8 +128,7 @@ pub fn prepare(program: &Program, entry: usize, supplied: &[String]) -> Result<V
         if matches!(kind, TypeKind::Threads) {
             let width = match supplied_by_name.get(&local.name) {
                 None => 1usize,
-                Some(Some(text)) if text.as_bytes().iter().all(|b| *b >= b'0' && *b <= b'9') =>
-                    text.as_str().parse::<usize>().unwrap_or(0usize),
+                Some(Some(text)) => thread_width(text).unwrap_or(0usize),
                 _ => 0usize,
             };
             if width == 0usize { return Err(problem(&format!("--grant {} requires a positive decimal thread width", local.name))); }
