@@ -2,6 +2,10 @@
 //! function chooses a branch number, never a producer-supplied IR type ID.
 use super::{BlockId, Diagnostic, Expr, Parser, Path, Span, Type, TypeId};
 
+fn selector_error(site: Span) -> Diagnostic {
+    Diagnostic::new(site, "E_STAGE", "a selector must end in a type on every branch")
+}
+
 impl Parser {
     pub(super) fn stage_word(&mut self, span: Span) -> TypeId {
         self.add_type(Type::Path(Path { qualification: None, declaration: None,
@@ -9,23 +13,27 @@ impl Parser {
     }
 
     pub(super) fn selector(&mut self, body: Option<BlockId>, span: Span) -> Result<Vec<TypeId>, Diagnostic> {
-        let fail = |site| Diagnostic::new(site, "E_STAGE", "a selector must end in a type on every branch");
-        let block = body.ok_or_else(|| fail(span))?;
+        let Some(block) = body else { return Err(selector_error(span)); };
         let extent = self.program.blocks[block].span;
         for node in &self.program.exprs {
             if node.span.file == extent.file && node.span.start >= extent.start && node.span.end <= extent.end
-                && matches!(node.kind, Expr::Return(_)) { return Err(fail(node.span)); }
+                && matches!(node.kind, Expr::Return(_)) { return Err(selector_error(node.span)); }
         }
-        let mut pending = vec![self.program.blocks[block].tail.ok_or_else(|| fail(span))?];
+        let Some(tail) = self.program.blocks[block].tail else { return Err(selector_error(span)); };
+        let mut pending = vec![tail];
         let mut results = Vec::new();
         while let Some(id) = pending.pop() {
             let site = self.program.exprs[id].span;
             match self.program.exprs[id].kind.clone() {
                 Expr::If { then_block, otherwise: Some(other), .. } => {
                     pending.push(other);
-                    pending.push(self.program.blocks[then_block].tail.ok_or_else(|| fail(site))?);
+                    let Some(tail) = self.program.blocks[then_block].tail else { return Err(selector_error(site)); };
+                    pending.push(tail);
                 }
-                Expr::Block(inner) => pending.push(self.program.blocks[inner].tail.ok_or_else(|| fail(site))?),
+                Expr::Block(inner) => {
+                    let Some(tail) = self.program.blocks[inner].tail else { return Err(selector_error(site)); };
+                    pending.push(tail);
+                }
                 Expr::Path(path) if path.name != "type" && path.qualification.is_none() && path.args.is_empty() => {
                     let option = self.add_type(Type::Path(path), site);
                     self.program.types[option].block = self.program.exprs[id].block;
@@ -33,7 +41,7 @@ impl Parser {
                     self.program.exprs[id].kind = Expr::Int(format!("{}usize", results.len()));
                     results.push(option);
                 }
-                _ => return Err(fail(site)),
+                _ => return Err(selector_error(site)),
             }
         }
         Ok(results)
@@ -89,14 +97,14 @@ impl Parser {
                 if record.name == owner && record.module == self.module && record.span.file == anchor.span.file
                     && !record.tuple && !record.unit && record.generics.is_empty() { selected = Some(id); }
             }
-            let selected = selected.ok_or_else(|| invalid())?;
+            let Some(selected) = selected else { return Err(invalid()); };
             let ty = self.add_type(Type::Path(Path { qualification: None, declaration: None, name: owner.clone(),
                 args: Vec::new(), bindings: Vec::new() }), site);
             self.program.types[ty].field_source = Some(selected);
             for field in &self.program.structs[selected].fields {
                 let Type::Path(path) = &self.program.types[field.ty].kind else { return Err(invalid()); };
                 if !path.args.is_empty() || path.qualification.is_some() { return Err(invalid()); }
-                let width = crate::dimension_syntax::field_width(&path.name).ok_or_else(|| invalid())?;
+                let Some(width) = crate::dimension_syntax::field_width(&path.name) else { return Err(invalid()); };
                 fields.push((field.name.clone(), path.name.clone(), format!("{width}usize")));
             }
         }

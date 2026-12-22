@@ -62,7 +62,8 @@ impl Compiler<'_> {
                 a::Type::Ref { inner, .. } | a::Type::Slice(inner) => pending.push(*inner),
                 a::Type::Array { inner, len } => {
                     let parts = if let Some(call) = crate::dimension_syntax::call(len) { call.arguments }
-                        else { crate::generics::dimensions::factors(len).ok_or_else(|| err(node.span, "E_TYPE", "invalid dimension product"))? };
+                        else if let Some(parts) = crate::generics::dimensions::factors(len) { parts }
+                        else { return Err(err(node.span, "E_TYPE", "invalid dimension product")); };
                     for part in parts {
                         if crate::generics::const_arguments::literal(&part).is_none() && !substitutions.contains_key(&part) { return Ok(None); }
                     }
@@ -410,7 +411,8 @@ impl Compiler<'_> {
                                     if length != crate::generics::const_arguments::Value::Known(literal) { return Ok(false); }
                                 } else if len.contains('*') || len.contains('(') {
                                     let parts = if let Some(call) = crate::dimension_syntax::call(&len) { call.arguments }
-                                        else { crate::generics::dimensions::factors(&len).ok_or_else(|| err(node.span, "E_TYPE", "invalid dimension product"))? };
+                                        else if let Some(parts) = crate::generics::dimensions::factors(&len) { parts }
+                                        else { return Err(err(node.span, "E_TYPE", "invalid dimension product")); };
                                     let mut known = true;
                                     for part in &parts {
                                         if crate::generics::const_arguments::literal(part).is_none() && !environments[environment].contains_key(part) { known = false; }
