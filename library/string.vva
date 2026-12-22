@@ -160,6 +160,7 @@ impl String {
         scalar
     }
 
+    #[requires(index < self.len())]
     pub fn remove(&mut self, index: usize) -> char {
         let scalar = match self.as_str()[index..].chars().next() {
             crate::Option::Some(scalar) => scalar,
@@ -173,12 +174,14 @@ impl String {
         scalar
     }
 
+    #[requires(index <= self.len())]
     pub fn insert(&mut self, index: usize, scalar: char) {
         let mut encoded = String::new();
         encoded.push(scalar);
         self.insert_str(index, encoded.as_str());
     }
 
+    #[requires(index <= self.len())]
     pub fn insert_str(&mut self, index: usize, value: &str) {
         if !self.as_str().is_char_boundary(index) {
             panic!("insertion index is not a char boundary");
@@ -199,6 +202,8 @@ impl String {
         }
     }
 
+    #[requires(at <= self.len())]
+    #[ensures(result.len() <= old(self.len()))]
     pub fn split_off(&mut self, at: usize) -> String {
         if !self.as_str().is_char_boundary(at) {
             panic!("split index is not a char boundary");

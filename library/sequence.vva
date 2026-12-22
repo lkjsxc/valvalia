@@ -27,6 +27,7 @@ pub fn __valvalia_vec_equal<T: PartialEq>(left: &Vec<T>, right: &Vec<T>) -> bool
 
 // Clone the first count-1 elements and move the original into the last slot.
 // The element expression is evaluated even when count is zero.
+#[ensures(result.len() <= count)]
 pub fn __valvalia_vec_repeat<T: Clone>(value: T, count: usize) -> Vec<T> {
     let mut result: Vec<T> = Vec::new();
     if count == 0 {
@@ -555,6 +556,8 @@ pub trait VecReshape<T> {
     fn resize_with<F: FnMut() -> T>(&mut self, new_len: usize, f: F);
     fn reverse(&mut self);
     fn append(&mut self, other: &mut Vec<T>);
+    #[requires(at <= self.len())]
+    #[ensures(result.len() <= old(self.len()))]
     fn split_off(&mut self, at: usize) -> Vec<T>;
     fn retain_mut<F: FnMut(&mut T) -> bool>(&mut self, predicate: F);
     fn dedup_by_key<K: PartialEq, F: FnMut(&mut T) -> K>(&mut self, key: F);
