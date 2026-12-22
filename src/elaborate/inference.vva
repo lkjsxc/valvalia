@@ -205,8 +205,11 @@ impl Compiler<'_> {
                     let node = self.source.types[pattern].clone();
                     if let Some(text) = self.source.constant_arguments.get(&pattern) {
                         if let Some(call) = crate::dimension_syntax::call(text) {
-                            if call.arguments.iter().all(|part| crate::generics::const_arguments::literal(part).is_some()
-                                || environments[environment].contains_key(part)) {
+                            let mut known = true;
+                            for part in &call.arguments {
+                                if crate::generics::const_arguments::literal(part).is_none() && !environments[environment].contains_key(part) { known = false; }
+                            }
+                            if known {
                                 let expected = self.dimension_call(&call, &environments[environment], node.scope, node.span)?;
                                 if actual != expected { return Ok(false); }
                             }
