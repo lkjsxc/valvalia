@@ -247,11 +247,32 @@ whitespace checks. Edits to the listed HTTP docs, World test, history change
 rules, llama modules or f32 fixtures run their owning native suite with the
 ordinary preflight and seed bootstrap. These changes have no host-tool or
 Rust comparison inputs. Other changes, including compiler, runtime, proof,
-policy, mixed or uncertain changes, retain full coverage. Main pushes, tags
-and merge groups always run the full native and host gates. Select `full`
+policy, mixed or uncertain changes, retain full coverage. Tags and merge
+groups always run the full native and host gates. Select `full`
 on a manual [check](.github/workflows/check.yml) run to request both gates.
 
-Exercise selection and partitioning with `python3 tools/ci-change-scope-test.py`,
+Pull requests into `main` trigger only quick feedback. A new branch push
+outside `main` supersedes earlier pushes to the same branch in the check
+and witness workflows. Main pushes, tags, merge groups and manual runs
+have independent concurrency groups.
+
+When several changes are ready together, run their focused checks locally
+and stack the commits on current `main` before pushing one `work/**` branch.
+Check the combined diff and wait for the required checks on the stack tip.
+Recheck upstream and fast-forward that exact commit. If the tip fails,
+isolate the failing change locally before pushing a replacement. Watch
+the main push for the landing result.
+
+On a fast-forward, `main` [verifies branch results](tools/ci-reuse.py) for
+the identical commit. Reuse requires a full check and witness on the same
+branch, including every partition and the host tools. Each workflow must
+have passed in one attempt. The main job summaries identify the source
+runs and attempts. Missing, focused or inconclusive evidence runs the
+full checks again. The witness remains advisory. Releases still verify
+both required jobs on the main push and reproduce the compiler from seed.
+
+Exercise selection, reuse and partitioning with
+`python3 tools/ci-change-scope-test.py`, `python3 -I tools/ci-reuse-test.py`,
 `bash tools/gate-plan-test.sh` and `bash witness/plan-test.sh` (requires jq).
 
 Rust is an optional witness under `witness/`. `bash witness/check.sh` compares
