@@ -26,6 +26,11 @@ fixture=examples/llama/fixture
 mkdir "$work/source" "$work/parent" "$work/store" "$work/models"
 cp examples/llama/*.vva "$work/source/"
 cp "$work/source/"*.vva "$work/parent/"
+# Cover empty halves, odd row counts and each remainder of the four-row loop.
+mkdir "$work/rows"
+cp "$work/source/math.vva" tools/fixtures/llama/rows.vva "$work/rows/"
+"$compiler" test "$work/rows/rows.vva" --no-store --jobs 1
+
 head -c 32 /dev/urandom > "$work/key"
 
 # make.py wrote the model files; upstream llama2.c wrote expected-N.txt. The hosted
