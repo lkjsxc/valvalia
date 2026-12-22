@@ -289,3 +289,35 @@ The unmodified conformance and arithmetic binaries also passed under
 `qemu-x86_64` 8.2.2 with `-cpu Nehalem`, `SandyBridge`, `Haswell-noTSX`
 and the same Haswell model with each of `,-avx2`, `,-f16c` and `,-fma`
 separately. Each model matched all 314,368 expected bytes.
+
+## Exact byte dot products (2026-12-22)
+
+The [byte benchmark](../bench/byte-dots.vva) compares a checked scalar
+loop with `i32_dot_u8_i8` on unaligned, cache-resident slices. Each trial
+calls each implementation `floor(4194304 / n)` times, alternating which
+runs first. Divide each elapsed time by the call count. All 49 paired
+checksums matched a separate calculation from the input formulas.
+
+Median nanoseconds per call over seven trials on a shared Ryzen 9 9955HX
+logical CPU. These measurements include the group bound check and exclude
+packing, array setup and output. Host load varied during measurement.
+
+| Elements | Plain loop | SSE2 |
+| ---: | ---: | ---: |
+| 4 | 30.57 | 7.37 |
+| 8 | 49.19 | 6.94 |
+| 13 | 66.40 | 7.63 |
+| 32 | 176.01 | 10.24 |
+| 64 | 326.03 | 13.55 |
+| 256 | 1190.40 | 33.96 |
+| 4096 | 18728.77 | 457.80 |
+
+Keep the four- and eight-byte paths. Widen both operands before
+`PMADDWD` so adjacent products never saturate. The
+[ordinary gate](../tools/f32-test.sh) checks both signedness combinations
+and counts executed blocks of each width in temporary ELF copies.
+
+```sh
+target/valvalia build bench/byte-dots.vva --no-store --grant clock --grant out -o target/bench-dots
+taskset -c 7 target/bench-dots
+```

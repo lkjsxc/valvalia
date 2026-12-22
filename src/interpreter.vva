@@ -2305,7 +2305,8 @@ impl<H: Host> Interpreter<'_, H> {
         let result = match name {
             ir::IntrinsicOp::F32Dot | ir::IntrinsicOp::F32Axpy | ir::IntrinsicOp::F32Scale
             | ir::IntrinsicOp::F32Add | ir::IntrinsicOp::F32Mul | ir::IntrinsicOp::F32Fma
-            | ir::IntrinsicOp::F32DotF16 | ir::IntrinsicOp::F32ToF16 =>
+            | ir::IntrinsicOp::F32DotF16 | ir::IntrinsicOp::F32ToF16
+            | ir::IntrinsicOp::I32DotU8I8 | ir::IntrinsicOp::I32DotI8I8 =>
                 self.simd(name, &values, destination.ty)?,
             ir::IntrinsicOp::F32FromBits | ir::IntrinsicOp::F32ToBits
             | ir::IntrinsicOp::F64FromBits | ir::IntrinsicOp::F64ToBits if values.len() == 1 => {
