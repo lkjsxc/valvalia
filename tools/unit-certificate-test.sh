@@ -436,7 +436,10 @@ echo 'pub fn main() -> u64 { crate::facade::value() }' >"$work/export-one/app.vv
 cp -r "$work/export-one" "$work/export-two"
 sed -i 's/one::value/two::value/' "$work/export-two/facade.vva"
 sed -i 's/facade=one/facade=two/' "$work/export-two/units.vva"
-unit export-two export-one --format note-json --limit 10000 | jq -e '
+# Keep the three-instance reexport graph independent of concrete library methods.
+"$compiler" certificate units.vva --against units.vva --unit-builds --no-library \
+    --source-dir "$work/export-two" --against-source-dir "$work/export-one" \
+    "${store[@]}" --format note-json --limit 10000 | jq -e '
     .changes==[] and .counts.identical==3 and .impact.affected.instances==["app::ir:app::main"] and
     .impact.unaffected.instances==["one::ir:one::value","two::ir:two::value"]' >/dev/null
 

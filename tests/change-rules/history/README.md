@@ -92,7 +92,9 @@ must report `not-a-child 2` there through `verify_birth_v1`.
 - Renaming the local `last` passes `--refactor` against the repair and the rule
   against both parents.
 - Reading the clock leaves both replies identical. The certificate reports
-  `clock_read` and grant `4:Clock`. The rule refuses `revision authority`.
+  `clock_read` and grant `4:Clock`. Only this control brings in `std::io::word`.
+  Both comparisons require the exact digest of its eight-byte read guard
+  (`offset + 8usize <= bytes.len()`). The rule refuses `revision authority`.
 - Adding the grant without reading the clock leaves both replies and all
   reachable operations identical. This passes `--policy` against the repair.
   The rule still refuses `revision authority`.

@@ -30,7 +30,8 @@ completed=$((completed+1))
 phase=cli
 mkdir "$work/controls" "$work/matrix"
 ir=$work/controls/obligations.vvair
-"$compiler" ir obligations.vva --source-dir "$root" --library-dir "$PWD/library" --no-store -o "$ir"
+# Keep the indexed obligations independent of concrete library methods.
+"$compiler" ir obligations.vva --source-dir "$root" --no-library --no-store -o "$ir"
 digest=$("$compiler" proof-digest "$ir" --entry transitive --no-store)
 [[ $digest == f677ddbfc53ce96c4ddb48c21cde30e8fa42e3a40a8a3136c90a63facf678280 ]]
 printf 'valvalia-proof 1\n%s\nsum 3 8 1 9 1 10 1\n' "$digest" >"$work/transitive"
