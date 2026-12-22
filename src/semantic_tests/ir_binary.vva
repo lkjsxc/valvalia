@@ -160,6 +160,25 @@ fn exact_representation_and_text_oracle() {
     }]));
     assert_eq!(ir_binary::read_function(&ir_binary::write_function(&unrepresentable)), Some(unrepresentable));
 }
+/// Each and Knot describe stored views in return contracts. A place in a body
+/// cannot hold either one at any position.
+fn body_places_refuse_contract_projections() {
+    for at in 0usize..4usize {
+        let projections = vec![ir::Projection::Deref, ir::Projection::Field(1), ir::Projection::Index(2)];
+        let mut function = empty_function();
+        function.body = vec![instruction(ir::Op::Read { dst: 0, moving: false,
+            place: ir::Place { local: 0, projections: projections.clone() } }, 0)];
+        assert_eq!(ir_binary::read_function(&ir_binary::write_function(&function)), Some(function));
+        for forbidden in vec![ir::Projection::Each, ir::Projection::Knot(0)] {
+            let mut changed = projections.clone();
+            changed.insert(at, forbidden);
+            let mut function = empty_function();
+            function.body = vec![instruction(ir::Op::Read { dst: 0, moving: false,
+                place: ir::Place { local: 0, projections: changed } }, 0)];
+            assert!(ir_binary::read_function(&ir_binary::write_function(&function)).is_none());
+        }
+    }
+}
 fn malformed_data_and_canonical_encoding() {
     let encoded = ir_binary::write(&rich());
     for end in 0..encoded.len() { assert!(ir_binary::read(&encoded[..end]).is_none()); }
@@ -204,5 +223,6 @@ fn malformed_data_and_canonical_encoding() {
 pub fn run() -> usize {
     exact_representation_and_text_oracle();
     malformed_data_and_canonical_encoding();
-    2
+    body_places_refuse_contract_projections();
+    3
 }
