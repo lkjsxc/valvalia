@@ -1,0 +1,22 @@
+// expect: output 41437c42
+// witness: {}
+struct Item {
+    out: Stdout,
+    tag: u8,
+    key: i64,
+}
+impl Drop for Item {
+    fn drop(&mut self) {
+        self.out.write(&[self.tag]);
+    }
+}
+fn item(world: &mut World, tag: u8, key: i64) -> Item {
+    Item { out: world.stdout(), tag, key }
+}
+pub fn main(mut world: World) {
+    let items = vec![item(&mut world, 65u8, 5), item(&mut world, 66u8, 2), item(&mut world, 67u8, 2)];
+    let first = items.into_iter().min_by_key(|v| v.key).unwrap();
+    assert_eq!(first.tag, 66u8);
+    world.stdout().write(&[124u8]);
+    drop(first);
+}

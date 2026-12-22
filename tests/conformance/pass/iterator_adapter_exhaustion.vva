@@ -22,6 +22,10 @@ fn pair(value: Option<(usize, usize)>, first: usize, second: usize) {
     assert_eq!(value.1, second);
 }
 pub fn probe() -> i64 {
+    let mut search = Pulse { position: 0 };
+    assert!(search.find_map(|v| if v == 2 { Some(v) } else { None }).is_none());
+    assert_eq!(search.next().unwrap(), 2usize);
+    assert_eq!(Pulse { position: 0 }.max().unwrap(), 0usize);
     let mut take = Pulse { position: 0 }.take(3);
     assert_eq!(take.next().unwrap(), 0usize);
     assert!(take.next().is_none());

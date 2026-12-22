@@ -887,6 +887,7 @@ pub trait SliceViews<T> {
     fn windows<'a>(&'a self, size: usize) -> Windows<'a, T>;
     fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize>;
     fn binary_search_by_key<B: Ord, F: FnMut(&T) -> B>(&self, key: &B, extract: F) -> crate::Result<usize, usize>;
+    fn partition_point<F: FnMut(&T) -> bool>(&self, predicate: F) -> usize;
 }
 impl<T> SliceViews<T> for [T] {
     fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]) {
@@ -925,6 +926,11 @@ impl<T> SliceViews<T> for [T] {
     fn binary_search_by_key<B: Ord, F: FnMut(&T) -> B>(&self, key: &B, mut extract: F) -> crate::Result<usize, usize> {
         self.binary_search_by(|value: &T| extract(value).cmp(key))
     }
+    fn partition_point<F: FnMut(&T) -> bool>(&self, mut predicate: F) -> usize {
+        self.binary_search_by(|value: &T| {
+            if predicate(value) { crate::cmp::Ordering::Less } else { crate::cmp::Ordering::Greater }
+        }).unwrap_err()
+    }
 }
 impl<T> SliceViews<T> for Vec<T> {
     fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]) { self.as_slice().split_at(mid) }
@@ -936,6 +942,9 @@ impl<T> SliceViews<T> for Vec<T> {
     }
     fn binary_search_by_key<B: Ord, F: FnMut(&T) -> B>(&self, key: &B, extract: F) -> crate::Result<usize, usize> {
         self.as_slice().binary_search_by_key(key, extract)
+    }
+    fn partition_point<F: FnMut(&T) -> bool>(&self, predicate: F) -> usize {
+        self.as_slice().partition_point(predicate)
     }
 }
 pub trait SliceSearch<T: Ord> {

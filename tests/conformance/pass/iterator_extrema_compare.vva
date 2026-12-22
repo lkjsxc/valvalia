@@ -1,0 +1,17 @@
+// expect: value 42
+// witness: {}
+pub fn probe() -> i64 {
+    let points: &[(f64, usize)] = &[(4.0, 0), (-2.0, 1), (-2.0, 2), (4.0, 3)];
+    assert_eq!(points.iter().min_by(|a,b| a.0.total_cmp(&b.0)).unwrap().1, 1usize);
+    assert_eq!(points.iter().enumerate().min_by(|a,b| a.1.0.total_cmp(&b.1.0)).unwrap().0, 1usize);
+    assert_eq!(points.iter().max_by(|a,b| a.0.total_cmp(&b.0)).unwrap().1, 3usize);
+    let best = points.iter().enumerate().max_by(|a,b| {
+        a.1.0.total_cmp(&b.1.0).then(b.0.cmp(&a.0))
+    }).unwrap();
+    assert_eq!(best.0, 0usize);
+    let mut calls = 0usize;
+    let single = (9i64..10i64).min_by(|a,b| { calls += 1; a.cmp(b) });
+    assert_eq!(single.unwrap(), 9i64);
+    assert_eq!(calls, 0usize);
+    42
+}

@@ -1,0 +1,19 @@
+// expect: value 42
+// witness: {}
+pub fn probe() -> i64 {
+    let cases: [(i64, [i64; 2]); 4] = [(5, [1, 0]), (-2, [2, 0]), (2, [3, 0]), (-5, [4, 0])];
+    let first = cases.iter().min_by_key(|entry| entry.0.abs()).unwrap();
+    assert_eq!(first.1[0], 2i64);
+    let last = cases.iter().max_by_key(|entry| entry.0.abs()).unwrap();
+    assert_eq!(last.1[0], 4i64);
+    let normals: &[[i64; 2]] = &[[0,1], [-1,0], [-1,0], [0,-1]];
+    let chosen = normals.iter().enumerate().min_by_key(|entry| entry.1[0]).unwrap();
+    assert_eq!(chosen.0, 1usize);
+    assert_eq!(chosen.1[0], -1i64);
+    let empty: &[i64] = &[0i64; 0];
+    assert!(empty.iter().min_by_key(|x| **x).is_none());
+    let items = vec![vec![2i64, 5], vec![1i64, 8], vec![1i64, 6]];
+    let owned = items.into_iter().min_by_key(|v| v[0]).unwrap();
+    assert_eq!(owned[1], 8i64);
+    42
+}

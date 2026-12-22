@@ -1,0 +1,23 @@
+// expect: value 42
+// witness: {}
+pub fn probe() -> i64 {
+    let mut parts = "a;bb;ccc".split(';');
+    let mut calls = 0usize;
+    let hit = parts.find_map(|s: &str| {
+        calls += 1;
+        if s.len() > 1 { Some(s.len()) } else { None }
+    });
+    assert_eq!(hit.unwrap(), 2usize);
+    assert_eq!(calls, 2usize);
+    assert_eq!(parts.next().unwrap(), "ccc");
+    let data = [1i32, 2, 3];
+    let mut reverse = data.iter().rev();
+    assert_eq!(reverse.find_map(|x: &i32| Some(*x)).unwrap(), 3i32);
+    assert_eq!(*reverse.next().unwrap(), 2i32);
+    assert!(reverse.find_map(|x| if *x > 3 { Some(*x) } else { None }).is_none());
+    assert!(reverse.next().is_none());
+    let mut owned = vec![vec![1i64], vec![2i64]].into_iter();
+    let kept = owned.find_map(|v| if v[0] == 2 { Some(v) } else { None });
+    assert_eq!(kept.unwrap()[0], 2i64);
+    42
+}

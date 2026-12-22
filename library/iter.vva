@@ -2,6 +2,7 @@
 use crate::prelude::Option;
 use crate::prelude::Option::{None, Some};
 use crate::ops::{Add, Mul};
+use crate::cmp::Ordering;
 pub trait Iterator {
     type Item;
     fn next(&mut self) -> Option<Self::Item>;
@@ -87,6 +88,26 @@ impl<T, const N: usize> IterSource<T> for [T; N] {
 
 
 pub use crate::range::{RangeFrom, range_from};
+
+pub struct Successors<T, F> {
+    next: Option<T>,
+    successor: F,
+}
+pub fn successors<T, F: FnMut(&T) -> Option<T>>(first: Option<T>, successor: F) -> Successors<T, F> {
+    Successors { next: first, successor }
+}
+impl<T, F: FnMut(&T) -> Option<T>> Iterator for Successors<T, F> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> {
+        let value = self.next.take()?;
+        self.next = (self.successor)(&value);
+        Some(value)
+    }
+}
+impl<T, F: FnMut(&T) -> Option<T>> IntoIterator for Successors<T, F> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
+}
 
 pub struct Enumerate<I> {
     iterator: I,
@@ -256,6 +277,13 @@ pub trait IteratorExt<I: Iterator> {
     fn any<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> bool;
     fn all<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> bool;
     fn find<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item>;
+    fn find_map<B, F: FnMut(I::Item) -> Option<B>>(&mut self, function: F) -> Option<B>;
+    fn min(self) -> Option<I::Item> where I::Item: Ord;
+    fn max(self) -> Option<I::Item> where I::Item: Ord;
+    fn min_by<F: FnMut(&I::Item, &I::Item) -> Ordering>(self, compare: F) -> Option<I::Item>;
+    fn max_by<F: FnMut(&I::Item, &I::Item) -> Ordering>(self, compare: F) -> Option<I::Item>;
+    fn min_by_key<K: Ord, F: FnMut(&I::Item) -> K>(self, key: F) -> Option<I::Item>;
+    fn max_by_key<K: Ord, F: FnMut(&I::Item) -> K>(self, key: F) -> Option<I::Item>;
     fn position<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize>;
     fn sum<S>(self) -> S where I::Item: SumItem<S>;
     fn product<P>(self) -> P where I::Item: ProductItem<P>;
@@ -314,6 +342,27 @@ impl<I: Iterator> IteratorExt<I> for I {
     }
     fn find<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item> {
         find(self, predicate)
+    }
+    fn find_map<B, F: FnMut(I::Item) -> Option<B>>(&mut self, function: F) -> Option<B> {
+        find_map(self, function)
+    }
+    fn min(self) -> Option<I::Item> where I::Item: Ord {
+        extreme_by(self, |a: &I::Item, b: &I::Item| a.cmp(b), false)
+    }
+    fn max(self) -> Option<I::Item> where I::Item: Ord {
+        extreme_by(self, |a: &I::Item, b: &I::Item| a.cmp(b), true)
+    }
+    fn min_by<F: FnMut(&I::Item, &I::Item) -> Ordering>(self, compare: F) -> Option<I::Item> {
+        extreme_by(self, compare, false)
+    }
+    fn max_by<F: FnMut(&I::Item, &I::Item) -> Ordering>(self, compare: F) -> Option<I::Item> {
+        extreme_by(self, compare, true)
+    }
+    fn min_by_key<K: Ord, F: FnMut(&I::Item) -> K>(self, key: F) -> Option<I::Item> {
+        extreme_by_key(self, key, false)
+    }
+    fn max_by_key<K: Ord, F: FnMut(&I::Item) -> K>(self, key: F) -> Option<I::Item> {
+        extreme_by_key(self, key, true)
     }
     fn position<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize> {
         position(self, predicate)
@@ -632,6 +681,53 @@ pub fn find<I: Iterator, F: FnMut(&I::Item) -> bool>(
         }
     }
 }
+pub fn find_map<I: Iterator, B, F: FnMut(I::Item) -> Option<B>>(
+    iterator: &mut I,
+    mut function: F,
+) -> Option<B> {
+    while let Some(value) = iterator.next() {
+        if let Some(found) = function(value) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+// Keep the first minimum and the last maximum, including on equal keys.
+fn replace_extreme(order: Ordering, maximum: bool) -> bool {
+    if maximum { order.is_le() } else { order.is_gt() }
+}
+fn extreme_by<I: Iterator, F: FnMut(&I::Item, &I::Item) -> Ordering>(
+    mut iterator: I,
+    mut compare: F,
+    maximum: bool,
+) -> Option<I::Item> {
+    let mut best = iterator.next()?;
+    while let Some(value) = iterator.next() {
+        if replace_extreme(compare(&best, &value), maximum) {
+            best = value;
+        }
+    }
+    Some(best)
+}
+
+fn extreme_by_key<I: Iterator, K: Ord, F: FnMut(&I::Item) -> K>(
+    mut iterator: I,
+    mut key: F,
+    maximum: bool,
+) -> Option<I::Item> {
+    let mut best = iterator.next()?;
+    let mut best_key = key(&best);
+    while let Some(value) = iterator.next() {
+        let candidate = key(&value);
+        if replace_extreme(best_key.cmp(&candidate), maximum) {
+            best_key = candidate;
+            best = value;
+        }
+    }
+    Some(best)
+}
+
 pub fn position<I: Iterator, F: FnMut(I::Item) -> bool>(
     iterator: &mut I,
     mut predicate: F,

@@ -92,6 +92,11 @@
 - [HTTP header rejection](../tests/beyond-census/21-universal-http-rejection/NOTE.md)
   reaches the status caller under stated frame and allocator premises.
 
+- [Iterator extrema](../tests/conformance/pass/iterator_extrema_key.vva)
+  select the first minimum or last maximum. Source iterators support
+  [`find_map`](../tests/conformance/pass/iterator_find_map.vva) and
+  [`successors`](../tests/conformance/pass/iterator_successors.vva).
+  Slices and Vec have [`partition_point`](../tests/conformance/pass/slice_partition_point.vva).
 - [`take_while`](../tests/conformance/pass/iterator_take_while.vva) and
   [`scan`](../tests/conformance/pass/iterator_scan.vva) compose with source iterators.
   [Bounded integer ranges](../tests/conformance/pass/core_range_iteration.vva)

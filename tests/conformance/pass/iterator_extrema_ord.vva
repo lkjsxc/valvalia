@@ -1,0 +1,12 @@
+// expect: value 42
+// witness: {}
+pub fn probe() -> i64 {
+    let data = [2i64, -3, 0, 8, -2];
+    assert_eq!(data.iter().copied().min().unwrap(), -3i64);
+    assert_eq!(data.iter().filter_map(|x| if *x < 8 { Some(*x) } else { None }).max().unwrap(), 2i64);
+    assert_eq!(*data.iter().min().unwrap(), -3i64);
+    assert!((2i64..2i64).max().is_none());
+    assert_eq!(2i64.min(-4i64), -4i64);
+    assert_eq!(2i64.max(-4i64), 2i64);
+    42
+}

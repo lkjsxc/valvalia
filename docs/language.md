@@ -2099,6 +2099,26 @@ calls the function once per item with a mutable borrow of the state and the item
 by value. It returns the function's `Option` directly. A later `next` can resume
 after a callback returns `None`. Both adapters also allow the source to resume
 after it returns `None`.
+
+[`std::iter::successors`](../tests/conformance/pass/iterator_successors.vva)
+starts with an optional item. Each successful poll computes the next option from
+a shared borrow of the current item before yielding it. Once empty it stays empty.
+[`find_map`](../tests/conformance/pass/iterator_find_map.vva) consumes items
+until a callback returns `Some` or the source returns `None`. The caller can
+resume the iterator after the search.
+
+[`min` and `max`](../tests/conformance/pass/iterator_extrema_ord.vva) require
+`Ord` on the items. The [comparator forms](../tests/conformance/pass/iterator_extrema_compare.vva)
+`min_by` and `max_by` compare the current choice with each candidate in that order.
+[`min_by_key` and `max_by_key`](../tests/conformance/pass/iterator_extrema_key.vva)
+compare ordered keys extracted from borrowed items. All six consume the iterator,
+return `None` for empty input and otherwise return the selected item. Ties keep
+the first minimum and the last maximum.
+
+Slices and Vec provide [`partition_point`](../tests/conformance/pass/slice_partition_point.vva).
+Given a true prefix followed by a false suffix, binary search returns the length
+of the prefix. The elements need no ordering.
+
 fold/for_each/count stop at first None and consume in order; fold owns its accumulator. collect returns Vec<I::Item>, preserving ownership and order; use HashMap::from_iter or HashSet::from_iter for the new ordinary FromIterator implementations. Range values call ordinary source constructors in std::range, with each written endpoint evaluated once. Range, RangeFrom and RangeInclusive implement source Iterator/IntoIterator for all twelve integer types; advancing uses the selected scalar arithmetic policy, and an inclusive maximum is returned once before exhaustion without incrementing past it. Range indexing keeps its existing borrowed-view rules, and directly bounded numeric for ranges keep their endpoint semantics. [Consumer cases](../tests/reference/iterator_consumers.vva).
 
 Primitive `sum` and `product` combine items left to right with ordinary `+` and

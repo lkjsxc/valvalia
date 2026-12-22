@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+pub fn probe() -> i64 {
+    let values = vec![vec![1i64], vec![2i64]];
+    let best = values.into_iter().min_by_key(|v| &v[0]).unwrap();
+    best[0]
+}

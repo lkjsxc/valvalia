@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+pub fn probe() -> i64 {
+    let values = [2.0f64, -1.0];
+    let _best = values.iter().copied().min();
+    42
+}
