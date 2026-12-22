@@ -2029,14 +2029,24 @@ impl super::Builder<'_, '_> {
         self.witnessed_method(target, base, &identity, expression, types, args)
     }
 
-    pub(super) fn complete_method_application(&self, expression: a::ExprId,
+    pub(super) fn complete_method_application(&mut self, expression: a::ExprId,
         implementation: usize, method: usize, substitutions: &mut BTreeMap<String, usize>) -> bool {
-        let Some(application) = self.inferred.method_applications.get(&expression) else { return true; };
-        if application.implementation != implementation || application.method != method { return true; }
         let mut completed = substitutions.clone();
-        for (name, value) in &application.arguments {
-            if let Some(previous) = completed.insert(name.clone(), *value) {
-                if previous != *value { return false; }
+        if let Some(application) = self.inferred.method_applications.get(&expression) {
+            if application.implementation == implementation && application.method == method {
+                for (name, value) in &application.arguments {
+                    if let Some(previous) = completed.insert(name.clone(), *value) {
+                        if previous != *value { return false; }
+                    }
+                }
+            }
+        }
+        // A mapped or opaque receiver may only reveal its item after operand
+        // evaluation. Recover missing impl parameters before checking bounds.
+        if self.compiler.source.impls[implementation].generics.iter().any(|parameter|
+            !parameter.lifetime && !completed.contains_key(&parameter.name)) {
+            if self.compiler.infer_implementation_arguments(implementation, &mut completed).is_err() {
+                return false;
             }
         }
         *substitutions = completed;
