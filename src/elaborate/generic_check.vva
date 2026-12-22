@@ -536,7 +536,8 @@ fn expand_verification_dependencies(
     // choices that the concrete elaborator later replays.
     let source_methods = compiler.method_selections.clone();
     let source_closures = compiler.closures.evidence.clone();
-    let mut recorded: BTreeSet<usize> = roots.iter().copied().collect();
+    let mut recorded = BTreeSet::<usize>::new();
+    for root in roots { recorded.insert(*root); }
     let mut pending = Vec::new();
     let mut queued = BTreeSet::<usize>::new();
     let mut return_targets = BTreeSet::<usize>::new();

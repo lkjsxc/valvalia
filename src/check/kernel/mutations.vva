@@ -201,7 +201,7 @@ pub(super) fn exposed_sources(state: &State, mut pending: Vec<(SourceBound, bool
 fn exposed_targets(facts: &TypeFacts, types: &[Type], function: &Function, state: &State, loan: &Loan) -> BTreeSet<Target> {
     let mut result = BTreeSet::new();
     let mut seen: BTreeSet<(SourceBound, bool, Option<usize>)> = BTreeSet::new();
-    let mut pending = Vec::new();
+    let mut pending: Vec<(SourceBound, bool, Option<usize>)> = Vec::new();
     let ty = referent(types, function, &loan.holder);
     for source in &loan.sources { pending.push((source.clone(), true, ty)); }
     while let Some((source, direct, ty)) = pending.pop() {

@@ -765,14 +765,15 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
 // storage, so a cursor may replace the loan it moves on through.
 fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &Loan) -> Option<Loan> {
     let mut view = loan.clone();
-    let mut outer = Vec::new();
+    let none: Vec<SourceBound> = Vec::new();
+    let mut outer: Vec<SourceBound> = Vec::new();
     if loan.mutable {
         for parent in &loan.parents {
             if let Some(old) = &parent.retired {
                 if old.instruction.is_some() { outer.extend_from_slice(&old.sources); }
             }
         }
-        let _ = loop_bounds(&mut outer, &[]);
+        let _ = loop_bounds(&mut outer, &none);
     }
     let mut finite = loop_bounds(&mut view.sources, &outer);
     view.parents = Vec::new();
@@ -784,7 +785,7 @@ fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &L
             if covered_retired(&joined, &parent) { continue; }
             if !links_to(entry?, &parent) { return None; }
         } else if let Some(old) = parent.retired.as_mut() {
-            finite &= loop_bounds(&mut old.sources, &[]);
+            finite &= loop_bounds(&mut old.sources, &none);
         }
         if parent.definite && !parent.only.is_empty() {
             // Name the proven sources as the view does.
