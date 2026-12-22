@@ -1,7 +1,6 @@
 name: check
 on:
   push:
-  pull_request:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -11,12 +10,20 @@ on:
         type: boolean
         default: false
   workflow_call:
+# Only non-main branch pushes share a group. Even pending main runs need unique IDs.
+concurrency:
+  group: check-${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
 jobs:
   gate-plan:
     if: github.event_name != 'workflow_dispatch' || inputs.full
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
     outputs:
+      evidence: ${{ steps.reuse.outputs.evidence }}
       matrix: ${{ steps.partition.outputs.matrix }}
       scope: ${{ steps.partition.outputs.scope }}
     steps:
@@ -26,9 +33,16 @@ jobs:
           persist-credentials: false
       - name: Select checks from main
         id: select
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: bash tools/ci-route.sh >> "$GITHUB_OUTPUT"
+      - name: Test branch qualification
+        if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'
+        run: python3 -I tools/ci-reuse-test.py
+      - name: Verify full branch checks on a fast-forward
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/ci-reuse.py >> "$GITHUB_OUTPUT"
       - name: Generated IR effect tables match tools/ir-effects.table
         run: sh tools/ir-effects.sh --check
       - name: Verify exact suite partition
@@ -54,7 +68,7 @@ jobs:
           python3 tests/fixtures/proof-kernel/oracle.py
           sh tools/package-release.sh /bin/true "$(mktemp -d)"
   gate-shard:
-    if: needs.gate-plan.outputs.scope != 'docs'
+    if: needs.gate-plan.outputs.scope != 'docs' && needs.gate-plan.outputs.evidence == ''
     needs: gate-plan
     runs-on: ubuntu-latest
     # Job caps keep a stuck step from holding the verdict until GitHub's 6 h limit.
@@ -102,11 +116,16 @@ jobs:
       - name: Require the partition and every native shard
         env:
           SCOPE: ${{ needs.gate-plan.outputs.scope }}
+          EVIDENCE: ${{ needs.gate-plan.outputs.evidence }}
           PLAN_RESULT: ${{ needs.gate-plan.result }}
           SHARDS_RESULT: ${{ needs.gate-shard.result }}
         run: |
           test "$PLAN_RESULT" = success
-          if [ "$SCOPE" = docs ]; then
+          if [ -n "$EVIDENCE" ]; then
+            test "$SCOPE" = full
+            test "$SHARDS_RESULT" = skipped
+            echo "Verified branch gate for $GITHUB_SHA from $EVIDENCE"
+          elif [ "$SCOPE" = docs ]; then
             test "$SHARDS_RESULT" = skipped
           else
             test "$SHARDS_RESULT" = success
@@ -118,10 +137,18 @@ jobs:
     timeout-minutes: 45
     container: debian:bookworm-slim
     steps:
+      - name: Accept verified host-tool results
+        if: needs.gate-plan.outputs.evidence != ''
+        env:
+          EVIDENCE: ${{ needs.gate-plan.outputs.evidence }}
+        run: echo "Verified branch host tools for $GITHUB_SHA from $EVIDENCE"
       - name: Host-tool dependencies
+        if: needs.gate-plan.outputs.evidence == ''
         run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates gcc libc6-dev time
       - uses: actions/checkout@v4
+        if: needs.gate-plan.outputs.evidence == ''
       - name: Checked Git projection and production probe
+        if: needs.gate-plan.outputs.evidence == ''
         run: |
           for tool in node nodejs; do
             if command -v "$tool" >/dev/null 2>&1; then
@@ -132,6 +159,7 @@ jobs:
           sh tools/bootstrap.sh
           bash tools/real-programs/project-test.sh target/valvalia
       - name: Beyond-Rust census verdicts
+        if: needs.gate-plan.outputs.evidence == ''
         run: tools/real-programs/beyond-census.sh --check
   change-certificate:
     # A manual dispatch lets reviewers opt in on a branch without rerunning gates.
