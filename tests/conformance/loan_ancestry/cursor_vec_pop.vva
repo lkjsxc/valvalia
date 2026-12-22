@@ -1,0 +1,17 @@
+// expect: reject E_BORROW 13
+struct Node { value: usize, next: Option<Box<Node>> }
+fn list(n: usize) -> Node {
+    let mut head = Node { value: n, next: None };
+    let mut i = n - 1usize;
+    while i > 0usize { head = Node { value: i, next: Some(Box::new(head)) }; i -= 1usize; }
+    head
+}
+fn go(head: &mut Node) -> usize {
+    let mut v: Vec<Node> = vec![list(2usize), list(3usize)];
+    let mut cur = head;
+    let mut i = 0usize;
+    while i < v.len() { cur = &mut v[i]; i += 1usize; }
+    v.pop();
+    cur.value
+}
+pub fn probe() -> usize { let mut l = list(3usize); go(&mut l) }

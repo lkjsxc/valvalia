@@ -1,0 +1,18 @@
+// expect: reject E_BORROW 14
+// Each iteration takes the tail out and frees it.
+struct Node { value: usize, next: Option<Box<Node>> }
+fn list(n: usize) -> Node {
+    let mut head = Node { value: n, next: None };
+    let mut i = n - 1usize;
+    while i > 0usize { head = Node { value: i, next: Some(Box::new(head)) }; i -= 1usize; }
+    head
+}
+fn go(head: &mut Node) -> usize {
+    let mut cur = head;
+    loop {
+        let rest = std::mem::replace(&mut cur.next, None);
+        match rest { Some(mut node) => { cur = &mut *node; } None => { break; } }
+    }
+    cur.value
+}
+pub fn probe() -> usize { let mut l = list(3usize); go(&mut l) }

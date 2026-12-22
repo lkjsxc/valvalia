@@ -1,0 +1,11 @@
+// expect: value 3
+struct Name<'a> { text: &'a str, next: Option<Box<Name<'a>>> }
+fn last<'a>(list: &Name<'a>) -> &'a str { match &list.next { Some(n) => n.text, None => list.text } }
+pub fn probe() -> usize {
+    let t = String::from("xyz");
+    let mut l = Name { text: "a", next: Some(Box::new(Name { text: "b", next: None })) };
+    let mut cur = &mut l;
+    loop { match &mut cur.next { Some(n) => { cur = &mut **n; } None => { break; } } }
+    cur.text = &t[..];
+    last(&l).len()
+}

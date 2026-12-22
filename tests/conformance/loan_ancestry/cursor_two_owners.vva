@@ -1,0 +1,24 @@
+// expect: value 123129
+struct Node { value: usize, next: Option<Box<Node>> }
+fn list(n: usize) -> Node {
+    let mut head = Node { value: n, next: None };
+    let mut i = n - 1usize;
+    while i > 0usize { head = Node { value: i, next: Some(Box::new(head)) }; i -= 1usize; }
+    head
+}
+fn digits(list: &Node) -> usize {
+    let mut at = list; let mut t = at.value;
+    while let Some(next) = &at.next { at = next; t = t * 10usize + at.value; }
+    t
+}
+fn mark(a: &mut Node, b: &mut Node, second: bool) {
+    let mut cur = a;
+    if second { cur = b; }
+    loop { match &mut cur.next { Some(n) => { cur = &mut **n; } None => { break; } } }
+    cur.value = 9usize;
+}
+pub fn probe() -> usize {
+    let mut l = list(3usize); let mut m = list(3usize);
+    mark(&mut l, &mut m, true);
+    digits(&l) * 1000usize + digits(&m)
+}

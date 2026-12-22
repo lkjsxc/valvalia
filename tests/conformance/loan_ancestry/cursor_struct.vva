@@ -1,0 +1,26 @@
+// expect: value 126
+struct Node { value: usize, next: Option<Box<Node>> }
+fn list(n: usize) -> Node {
+    let mut head = Node { value: n, next: None };
+    let mut i = n - 1usize;
+    while i > 0usize { head = Node { value: i, next: Some(Box::new(head)) }; i -= 1usize; }
+    head
+}
+fn digits(list: &Node) -> usize {
+    let mut at = list; let mut t = at.value;
+    while let Some(next) = &at.next { at = next; t = t * 10usize + at.value; }
+    t
+}
+struct Cursor<'a> { at: &'a mut Node, steps: usize }
+fn add_steps(head: &mut Node) {
+    let mut c = Cursor { at: head, steps: 1usize };
+    loop {
+        let steps = c.steps;
+        let at = c.at;
+        match &mut at.next {
+            Some(n) => { c = Cursor { at: &mut **n, steps: steps + 1usize }; }
+            None => { at.value += steps; break; }
+        }
+    }
+}
+pub fn probe() -> usize { let mut l = list(3usize); add_steps(&mut l); digits(&l) }

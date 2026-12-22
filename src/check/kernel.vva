@@ -751,7 +751,7 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
     entry.loans.extend(widened);
     changed
 }
-// Shared views may carry a union of origins around a loop. The body must not
+// Views may carry a union of origins around a loop. The body must not
 // lengthen a path without end, so a source is kept as it is only with by-value
 // fields around at most one element and at most one stored reference of a
 // parameter, the cut. Any other becomes a bound: the storage before its first
@@ -759,18 +759,40 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
 //
 // A link follows a live holder or states the footprint of a copied reference.
 // A link to a loan that ended keeps the instruction that ended it, which would
-// name another loan in the next iteration. Only the entry may supply one.
+// name another loan in the next iteration. Only the entry may supply one. Any
+// other must be covered by the sources of the joined loan (`prune_covered`). An
+// exclusive view reached through a loan that ended is named by that loan's
+// storage, so a cursor may replace the loan it moves on through.
 fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &Loan) -> Option<Loan> {
-    if loan.mutable { return None; }
     let mut view = loan.clone();
-    let mut finite = loop_bounds(&mut view.sources);
+    let mut outer = Vec::new();
+    if loan.mutable {
+        for parent in &loan.parents {
+            if let Some(old) = &parent.retired {
+                if old.instruction.is_some() { outer.extend_from_slice(&old.sources); }
+            }
+        }
+        let _ = loop_bounds(&mut outer, &[]);
+    }
+    let mut finite = loop_bounds(&mut view.sources, &outer);
     view.parents = Vec::new();
+    let mut joined = view.clone();
+    if let Some(entry) = entry { joined.sources.extend_from_slice(&entry.sources); }
     for parent in &loan.parents {
         let mut parent: Parent = parent.clone();
         if parent.retired.as_ref().is_some_and(|old| old.instruction.is_some()) {
+            if covered_retired(&joined, &parent) { continue; }
             if !links_to(entry?, &parent) { return None; }
         } else if let Some(old) = parent.retired.as_mut() {
-            finite &= loop_bounds(&mut old.sources);
+            finite &= loop_bounds(&mut old.sources, &[]);
+        }
+        if parent.definite && !parent.only.is_empty() {
+            // Name the proven sources as the view does.
+            let (mut proven, mut unproven) = split_proven(Some(&parent), &loan.sources);
+            let _ = loop_bounds(&mut proven, &outer);
+            let _ = loop_bounds(&mut unproven, &outer);
+            parent.only = exclusive_bounds(&proven, &unproven);
+            parent.definite = !parent.only.is_empty();
         }
         inherit_parent(&mut view.parents, &parent);
     }
@@ -780,14 +802,25 @@ fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &L
 fn links_to(loan: &Loan, link: &Parent) -> bool {
     loan.parents.iter().any(|known| known.same_loan(link))
 }
+// Names each source by the widest of `outer` that covers it, or by itself.
 // Returns whether every source was kept.
-fn loop_bounds(sources: &mut Vec<SourceBound>) -> bool {
-    if sources.iter().all(loop_source) { return true; }
+fn loop_bounds(sources: &mut Vec<SourceBound>, outer: &[SourceBound]) -> bool {
+    let mut kept = true;
     for index in 0..sources.len() {
-        if !loop_source(&sources[index]) { classes::bound(&mut sources[index]); }
+        for wide in outer {
+            if wide.origin != sources[index].origin && bound_covers(wide, &sources[index]) {
+                sources[index] = wide.clone();
+                sources[index].exact = false;
+                kept = false;
+            }
+        }
+        if !loop_source(&sources[index]) {
+            classes::bound(&mut sources[index]);
+            kept = false;
+        }
     }
-    normalize_sources(sources);
-    false
+    if !kept { normalize_sources(sources); }
+    kept
 }
 fn loop_source(source: &SourceBound) -> bool {
     let mut elements = 0usize;
@@ -805,7 +838,7 @@ fn loop_source(source: &SourceBound) -> bool {
 // holder whose change stays finite. Presence, origins and permissions are all
 // compared with the entry as it was checked, then replaced together.
 // - A leaf may hold a view on one edge and be proven absent on the other. The
-//   entry keeps its own loan of any kind; it adopts one only as a loop view.
+//   entry keeps its own loan; it adopts one only as a loop view.
 // - Origins only grow.
 // - A permission survives where each edge has it, has no such retained call, or
 //   retains nothing the loan overlaps. Once refused, the sources that refused it
@@ -822,7 +855,7 @@ fn widen_loop(types: &[Type], function: &Function, entry: &mut State, back: &mut
             if back.absent_references.contains(holder) { covered.push(loan.clone()); }
             continue;
         };
-        if loan == other || loan.mutable { continue; }
+        if loan == other || loan.mutable != other.mutable { continue; }
         let Some(other) = &loop_view(types, function, Some(loan), other) else { continue; };
         let mut joined = loan.clone();
         joined.effects = scoped::join_permissions(&entry.effects, &back.effects, Some(loan), other);

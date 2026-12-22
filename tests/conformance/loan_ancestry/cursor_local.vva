@@ -1,0 +1,16 @@
+// expect: reject E_BORROW 13
+// The cursor outlives the owner of one iteration.
+struct Node { value: usize, next: Option<Box<Node>> }
+fn list(n: usize) -> Node {
+    let mut head = Node { value: n, next: None };
+    let mut i = n - 1usize;
+    while i > 0usize { head = Node { value: i, next: Some(Box::new(head)) }; i -= 1usize; }
+    head
+}
+fn go(head: &mut Node) -> usize {
+    let mut cur = head;
+    let mut i = 0usize;
+    while i < 2usize { let mut other = list(3usize); cur = &mut other; i += 1usize; }
+    cur.value
+}
+pub fn probe() -> usize { let mut l = list(3usize); go(&mut l) }

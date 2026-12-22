@@ -1,0 +1,31 @@
+// expect: value 13
+// The cursor stays on the slot whose node it takes out.
+struct Node { value: usize, next: Option<Box<Node>> }
+fn list(n: usize) -> Node {
+    let mut head = Node { value: n, next: None };
+    let mut i = n - 1usize;
+    while i > 0usize { head = Node { value: i, next: Some(Box::new(head)) }; i -= 1usize; }
+    head
+}
+fn digits(list: &Node) -> usize {
+    let mut at = list; let mut t = at.value;
+    while let Some(next) = &at.next { at = next; t = t * 10usize + at.value; }
+    t
+}
+fn drop_even(head: &mut Option<Box<Node>>) {
+    let mut cur = head;
+    loop {
+        let even = match &*cur { Some(n) => n.value % 2usize == 0usize, None => { return; } };
+        if even {
+            let gone = std::mem::replace(cur, None);
+            if let Some(node) = gone { let node = *node; *cur = node.next; }
+        } else {
+            match cur { Some(n) => { cur = &mut n.next; } None => { return; } }
+        }
+    }
+}
+pub fn probe() -> usize {
+    let mut h = Some(Box::new(list(4usize)));
+    drop_even(&mut h);
+    match &h { Some(n) => digits(n), None => 0usize }
+}

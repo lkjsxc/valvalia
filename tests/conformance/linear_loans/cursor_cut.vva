@@ -1,0 +1,14 @@
+// expect: reject E_OBLIGATION 11
+struct Node { value: i64, next: Option<Box<Node>> }
+linear struct Chain { head: Box<Node> }
+impl Chain {
+    fn cut(&mut self) -> Option<Box<Node>> {
+        let mut cur: &mut Node = &mut *self.head;
+        loop {
+            if cur.value > 3i64 { break; }
+            match &mut cur.next { Some(n) => { cur = &mut **n; } None => { return None; } }
+        }
+        std::mem::replace(&mut cur.next, None)
+    }
+}
+pub fn probe() -> i64 { 0i64 }

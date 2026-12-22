@@ -674,8 +674,8 @@ proves `Agreement` for every such sequence, combining `Indexed`,
   parents into an empty table. `Loans.extend` models that sequence of
   pushes. The kernel also calls `extend` inside `widen_exact` on an
   existing loop entry. The proof of parameter entry uses no widening.
-  `widen_loop` also joins origins on plain shared loans with no cut, parents,
-  permissions or partition. This precedes the modeled equal-loan check.
+  `widen_loop` also joins the origins, links and permissions of loans that
+  differ, shared or exclusive. This precedes the modeled equal-loan check.
   The proof does not establish that loop replay or its termination.
 - At the common `Op::Borrow` and `Op::SliceBorrow` push, the source
   lookup finds the loan of the accessing holder. `recorded_put_fresh`

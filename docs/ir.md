@@ -979,9 +979,8 @@ reference holders join the loop entry as they join after a branch, in four parts
 
 - **Presence.** An enum leaf may hold a view on one edge and be proven absent on
   the other. The entry then records both, and an access must be valid with the
-  view present. The entry keeps its own loan of any kind; it adopts one from a
-  backedge only if that is shared. A leaf with neither a loan nor evidence
-  of absence on one edge refuses.
+  view present. A leaf with neither a loan nor evidence of absence on one edge
+  refuses, and so does a leaf that is shared on one edge and exclusive on the other.
 - **Origins.** The entry takes the union, retaining a bound when both a bound and
   its exact counterpart occur. A subset on a backedge is covered. An origin is kept
   as it is if it has no partition and names static storage, or a local or parameter
@@ -993,8 +992,15 @@ reference holders join the loop entry as they join after a branch, in four parts
   [tree](../tests/conformance/loan_ancestry/loop_tree_walk.vva). There are finitely
   many such origins. A path through a guard is not widened.
 - **Links.** Links to live holders, and footprints of copied references, join as
-  after a branch. A link to a loan that ended must already be in the entry loan: its
-  name would mean another loan in the next iteration.
+  after a branch. A link to a loan that ended names its instruction, which would
+  mean another loan in the next iteration. It must already be in the entry loan, or
+  the joined origins must cover its footprint, which makes the link redundant.
+  An exclusive view reached through a loan that ended takes that loan's origins
+  where they cover its own. An [exclusive cursor](../tests/conformance/loan_ancestry/cursor_update.vva)
+  therefore replaces the loan it moves on through and claims the same storage:
+  [the owner](../tests/conformance/loan_ancestry/cursor_owner_cut.vva) and
+  [nodes behind it](../tests/conformance/loan_ancestry/cursor_behind.vva) stay unusable
+  while it lives.
 - **Permissions.** While a generic definition is verified, a call can retain an
   argument for a named region. A permission to use it survives where each edge
   grants it, has no such call, or retains nothing the loan overlaps.

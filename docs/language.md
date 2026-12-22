@@ -2992,7 +2992,12 @@ Every possible owner stays borrowed. The checker revisits earlier accesses
 when another origin is added, so [a write before the assignment](../tests/conformance/loan_ancestry/header_write.vva)
 can conflict on the next iteration. A shared cursor may
 [walk an owned list](../tests/conformance/loan_ancestry/loop_list_walk.vva); the
-whole list stays borrowed. An exclusive view needs stable origins.
+whole list stays borrowed. An exclusive cursor may walk the same way to
+[update](../tests/conformance/loan_ancestry/cursor_update.vva),
+[append](../tests/conformance/loan_ancestry/cursor_append.vva),
+[remove](../tests/conformance/loan_ancestry/cursor_remove.vva) or
+[insert](../tests/conformance/loan_ancestry/cursor_tree.vva) nodes. While it lives,
+neither the owner nor a view of a node it passed can be used.
 Definite initialization intersects
 at branches while possible owners/holes/loans union; reads need definite presence
 and every possible holder participates in borrow checks. Safe descriptor-only
