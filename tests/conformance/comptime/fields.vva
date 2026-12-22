@@ -1,0 +1,15 @@
+// expect: value 42
+struct Small { key: u8, value: u16 }
+struct Wide { value: u64, key: u8, sequence: u32 }
+const fn packed(comptime T: type) -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() { n += f.width; }
+    n
+}
+pub fn probe() -> usize {
+    let narrow: [u8; packed(Small)] = [0; 3];
+    let wide = [1u8; packed(Wide)];
+    let mut out = Small { key: 0u8, value: 0u16 };
+    comptime for f in Small.fields() { out.(f) = (f.width + 10usize) as f.ty; }
+    narrow.len() + wide.len() + (out.key as usize) + (out.value as usize) + packed(Small)
+}

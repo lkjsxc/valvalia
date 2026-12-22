@@ -151,6 +151,9 @@ fn validate_uses(source: &a::Program) -> Result<(), a::Diagnostic> {
 
     let mut computed = false;
     for (id, node) in source.types.iter().enumerate() {
+        if let a::Type::Path(path) = &node.kind {
+            if crate::dimension_syntax::call(&path.name).is_some() { computed = true; }
+        }
         if let a::Type::Array { len, .. } = &node.kind {
             let span = source.array_length_spans.get(&id).copied().unwrap_or(node.span);
             if crate::dimension_syntax::call(len).is_some() { computed = true; continue; }

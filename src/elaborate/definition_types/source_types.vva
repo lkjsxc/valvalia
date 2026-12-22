@@ -26,8 +26,19 @@ enum Work {
 impl Infer<'_, '_> {
     pub(super) fn dimension_call(&mut self, call: &crate::dimension_syntax::Call,
         bindings: &BTreeMap<String, Variable>, scope: a::ModuleId, span: a::Span) -> Result<Variable> {
-        let index = super::super::const_arguments::callee(self.source, self.names, call, scope, span)?;
+        self.staged_call(call, bindings, scope, span, false)
+    }
+
+    fn staged_call(&mut self, call: &crate::dimension_syntax::Call,
+        bindings: &BTreeMap<String, Variable>, scope: a::ModuleId, span: a::Span, select: bool) -> Result<Variable> {
+        let index = super::super::const_arguments::callee(self.source, self.names, call, scope, span, select)?;
         let mut args = Vec::new();
+        if self.source.functions[index].type_parameter {
+            let widths = super::super::const_arguments::field_widths(self.source, self.names, &call.arguments[0], scope, span)?;
+            args.push(self.shaped(Shape::Constant(widths.len())));
+            for width in widths { args.push(self.shaped(Shape::Constant(width))); }
+            return Ok(self.shaped(Shape::ConstantCall(index, args, span)));
+        }
         for arg in &call.arguments {
             if let Some(n) = crate::generics::const_arguments::literal(arg) {
                 args.push(self.shaped(Shape::Constant(n)));
@@ -98,6 +109,12 @@ impl Infer<'_, '_> {
                             let value = crate::generics::const_arguments::literal(&text).ok_or_else(||
                                 a::Diagnostic::new(self.source.types[id].span, "E_TYPE", "const argument exceeds usize"))?;
                             values.push(self.shaped(Shape::Constant(value)));
+                            continue;
+                        }
+                        if let Some(call) = crate::dimension_syntax::call(&path.name) {
+                            let bindings = if environment == 0 { base_environment } else { &environments[environment - 1usize] };
+                            let node = &self.source.types[id];
+                            values.push(self.staged_call(&call, bindings, node.scope, node.span, true)?);
                             continue;
                         }
                         if let Some(qualification) = &path.qualification {

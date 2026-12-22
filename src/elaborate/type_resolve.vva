@@ -201,6 +201,10 @@ impl Compiler<'_> {
                         a::Type::Infer => {
                             return Err(err(node.span, "E_TYPE", "type needs an annotation"));
                         }
+                        a::Type::Path(path) if crate::dimension_syntax::call(&path.name).is_some() => {
+                            let call = crate::dimension_syntax::call(&path.name).unwrap();
+                            work.values.push(self.staged_call(&call, &work.environments[environment], node.scope, node.span, true)?);
+                        }
                         a::Type::Path(path) => work.pending.push(Work::Named {
                             path: path.clone(),
                             environment,

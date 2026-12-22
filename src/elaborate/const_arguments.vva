@@ -138,7 +138,7 @@ impl Compiler<'_> {
 use crate::dimension_syntax::Call;
 
 pub(super) fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call,
-    scope: a::ModuleId, span: a::Span) -> Result<usize> {
+    scope: a::ModuleId, span: a::Span, select: bool) -> Result<usize> {
     let path = a::Path { qualification: None, declaration: None, name: call.name.clone(),
         args: Vec::new(), bindings: Vec::new() };
     let path = names.value_path(scope, &path, span)?;
@@ -150,12 +150,21 @@ pub(super) fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, 
     if !f.const_qualified || source.function_owner(a::FunctionId { index }) != a::FunctionOwner::Free {
         return Err(err(span, "E_TYPE", "dimension call requires a free const fn"));
     }
-    if f.generics.len() != call.generics || f.generics.iter().any(|p| !p.constant)
-        || f.params.len() + call.generics != call.arguments.len() {
-        return Err(err(span, "E_TYPE", "dimension call requires exact const and value arguments"));
+    if select == f.type_results.is_empty() {
+        return Err(err(span, "E_STAGE", "the result of a compile-time call must match its type or value position"));
     }
     let mut signature = vec![f.result];
-    for p in &f.params { signature.push(p.ty); }
+    if f.type_parameter {
+        if call.generics != 0usize || call.arguments.len() != 1usize {
+            return Err(err(span, "E_STAGE", "a record reducer requires one concrete type"));
+        }
+    } else {
+        if f.generics.len() != call.generics || f.generics.iter().any(|p| !p.constant)
+            || f.params.len() + call.generics != call.arguments.len() {
+            return Err(err(span, "E_TYPE", "dimension call requires exact const and value arguments"));
+        }
+        for p in &f.params { signature.push(p.ty); }
+    }
     for ty in signature {
         if !matches!(&source.types[ty].kind, a::Type::Path(p) if p.name == "usize"
             && p.declaration.is_none() && p.qualification.is_none() && p.args.is_empty()) {
@@ -163,6 +172,40 @@ pub(super) fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, 
         }
     }
     Ok(index)
+}
+
+/// A bare type argument is consumed here before ordinary value lookup can
+/// mistake a named record for a construction without fields.
+pub(super) fn reducer(source: &a::Program, names: &crate::resolve::Resolver<'_>,
+    callee: usize, args: &[usize], span: a::Span) -> Option<usize> {
+    if args.len() != 1usize || !matches!(&source.exprs[args[0]].kind, a::Expr::Path(_)) { return None; }
+    let node = &source.exprs[callee];
+    let a::Expr::Path(path) = &node.kind else { return None; };
+    if path.qualification.is_some() || !path.args.is_empty() { return None; }
+    let path = names.value_path(node.scope, path, span).ok()?;
+    let a::Item::Function(index) = source.declarations[path.declaration?].item else { return None; };
+    if source.functions[index].type_parameter { Some(index) } else { None }
+}
+
+pub(super) fn field_widths(source: &a::Program, names: &crate::resolve::Resolver<'_>,
+    name: &str, scope: a::ModuleId, span: a::Span) -> Result<Vec<usize>> {
+    let fail = || err(span, "E_STAGE", "expected a local record with unsigned scalar fields");
+    if name == "type" { return Err(fail()); }
+    let path = crate::resolve::semantic_type_path(names, scope, name, span)?;
+    let declaration = path.declaration.ok_or_else(|| fail())?;
+    let a::Item::Struct(index) = source.declarations[declaration].item else { return Err(fail()); };
+    let record = &source.structs[index];
+    if record.span.file != span.file || record.module != source.scopes[crate::resolve::module_scope(source, scope)].path
+        || !record.generics.is_empty() || record.unit || record.tuple { return Err(fail()); }
+    let mut widths = Vec::new();
+    for field in &record.fields {
+        let a::Type::Path(field_type) = &source.types[field.ty].kind else { return Err(fail()); };
+        if field_type.declaration.is_some() || !field_type.args.is_empty() || field_type.qualification.is_some() {
+            return Err(fail());
+        }
+        widths.push(crate::dimension_syntax::field_width(&field_type.name).ok_or_else(|| fail())?);
+    }
+    Ok(widths)
 }
 
 pub(super) fn repeat_call(source: &a::Program, count: a::ExprId) -> Result<Call> {
@@ -190,9 +233,20 @@ pub(super) fn repeat_call(source: &a::Program, count: a::ExprId) -> Result<Call>
 impl Compiler<'_> {
     pub(super) fn dimension_call(&mut self, call: &Call, sub: &BTreeMap<String, usize>,
         scope: a::ModuleId, span: a::Span) -> Result<usize> {
-        let index = callee(self.source, &self.names, call, scope, span)?;
+        self.staged_call(call, sub, scope, span, false)
+    }
+
+    pub(super) fn staged_call(&mut self, call: &Call, sub: &BTreeMap<String, usize>,
+        scope: a::ModuleId, span: a::Span, select: bool) -> Result<usize> {
+        let index = callee(self.source, &self.names, call, scope, span, select)?;
         let mut values = Vec::new();
-        for arg in &call.arguments { values.push(self.constant_length(arg, sub, scope, span)?); }
+        if self.source.functions[index].type_parameter {
+            let widths = field_widths(self.source, &self.names, &call.arguments[0], scope, span)?;
+            values.push(self.constant(widths.len()));
+            for width in widths { values.push(self.constant(width)); }
+        } else {
+            for arg in &call.arguments { values.push(self.constant_length(arg, sub, scope, span)?); }
+        }
         self.evaluate_dimension(index, &values, span)
     }
 
@@ -208,12 +262,20 @@ impl Compiler<'_> {
                 None => return Err(err(span, "E_TYPE", "dimension call needs const usize arguments")),
             }
         }
+        let select = !self.source.functions[index].type_results.is_empty();
         let result = if symbolic {
             if self.contracts.is_none() { return Err(err(span, "E_GENERIC", "unresolved dimension call")); }
-            self.rigid_constant("call")
+            if select { self.rigid_type("selector") } else { self.rigid_constant("call") }
         } else {
             let n = self.interpret_dimension(index, &args, span)?;
-            self.constant(n)
+            if select {
+                let options = &self.source.functions[index].type_results;
+                let ty = *options.get(n).ok_or_else(|| err(span, "E_STAGE", "invalid type selection"))?;
+                self.evaluating.push(index);
+                let selected = self.resolve(ty, &BTreeMap::new());
+                self.evaluating.pop();
+                selected?
+            } else { self.constant(n) }
         };
         self.dimensions.insert(key, result);
         Ok(result)
@@ -238,11 +300,12 @@ impl Compiler<'_> {
         }
         let entry = c.instantiate(index, sub)?;
         let f = &c.functions[entry];
-        if f.result != ir::U64 || f.locals[..f.params].iter().any(|local| local.ty != ir::U64) {
+        if f.result != ir::U64 || (!declaration.type_parameter && f.locals[..f.params].iter().any(|local| local.ty != ir::U64)) {
             return Err(err(span, "E_TYPE", "dimension function must take and return usize"));
         }
         let mut next = 0usize;
         while next < c.pending_functions.len() {
+            if next >= 256usize { return Err(err(span, "E_CONST_EVAL", "constant evaluation exceeds 256 function instances")); }
             let (id, pending) = c.pending_functions[next].clone();
             let super::PendingFunction::Source(instance) = pending else {
                 return Err(err(span, "E_TYPE", "constant evaluation requires a const fn"));

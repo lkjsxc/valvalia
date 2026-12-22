@@ -460,6 +460,9 @@ fn declaration_identity(program: &a::Program, index: usize, function_ids: &[Stri
 }
 fn function_signature(program: &a::Program, function: &a::Function) -> String {
     let mut out = if function.const_qualified { "const fn".to_string() } else { "fn".to_string() };
+    if function.type_parameter {
+        return format!("const fn(comptime {}: type) -> {}", &function.params[0].name[8usize..], type_name(program, function.result));
+    }
     if function.generics.iter().any(|parameter| parameter.constant) {
         out.push('<');
         for (index, parameter) in function.generics.iter().enumerate() {
@@ -475,7 +478,9 @@ fn function_signature(program: &a::Program, function: &a::Function) -> String {
         if index != 0usize { out.push_str(", "); }
         out.push_str(&type_name(program, parameter.ty));
     }
-    out.push_str(") -> "); out.push_str(&type_name(program, function.result));
+    out.push_str(") -> ");
+    if function.type_results.is_empty() { out.push_str(&type_name(program, function.result)); }
+    else { out.push_str("type"); }
     for (index, predicate) in function.outlives.iter().enumerate() {
         out.push_str(if index == 0usize { " where " } else { ", " });
         out.push_str(&predicate.target.name); out.push_str(": ");
@@ -977,7 +982,10 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
             } else {
                 match program.constant_arguments.get(&type_index) {
                     Some(text) => crate::dimension_syntax::call(text),
-                    None => None,
+                    None => match &node.kind {
+                        a::Type::Path(path) => crate::dimension_syntax::call(&path.name),
+                        _ => None,
+                    },
                 }
             };
             if let Some(call) = dimension {

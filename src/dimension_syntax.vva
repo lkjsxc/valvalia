@@ -57,3 +57,14 @@ pub(crate) fn call(text: &str) -> Option<Call> {
     atoms(&text[at + 1usize..text.len() - 1usize], &mut arguments)?;
     Some(Call { name: name.to_string(), generics, arguments })
 }
+
+/// Packed field widths, independent of native struct padding.
+pub(crate) fn field_width(name: &str) -> Option<usize> {
+    match name {
+        "u8" => Some(1usize),
+        "u16" => Some(2usize),
+        "u32" => Some(4usize),
+        "u64" | "usize" => Some(8usize),
+        _ => None,
+    }
+}

@@ -116,6 +116,10 @@ fn type_term(
                 continue;
             }
             if let Type::Path(p) = &source.types[ty].kind {
+                if crate::dimension_syntax::call(&p.name).is_some() {
+                    done.insert(ty, push(terms, Term::Named("$const-call".to_string(), Vec::new())));
+                    continue;
+                }
                 if p.qualification.is_none() && p.declaration.is_none() && p.args.is_empty() && p.bindings.is_empty() {
                     if let Some(value) = env.get(&p.name) {
                         done.insert(ty, *value);

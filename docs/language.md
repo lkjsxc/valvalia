@@ -406,11 +406,61 @@ Once operands are concrete the compiler checks the demanded IR closure, then
 executes it in the interpreter with no grants or implicit World. Re-entering
 an active scalar call with the same arguments is a cycle. Each evaluation has
 a compiler work limit of 65,536 interpreter steps and 256 active calls.
-Compilation allows 32 nested dimension dependencies. Cycles, exhausted
+Compilation allows 32 nested dimension dependencies and 256 function
+instances per evaluation. Cycles, exhausted
 budgets and arithmetic traps report `E_CONST_EVAL` at the application.
 Const bodies participate in the frontend layout fingerprint, so even a
 same-width edit to a transitive helper forces fresh elaboration.
 [Examples and refusals](../tests/conformance/comptime/)
+
+### Compile-time types
+
+A free `const fn` returning `type` selects a named runtime type. Its tail
+can be a name or an `if` expression with a type in each branch. Conditions
+use ordinary const semantics. Each choice resolves in its declaration scope,
+including choices in unused branches. The inputs are `usize` operands.
+A call in a type position is resolved once its inputs are known.
+
+```rust
+const fn index(n: usize) -> type { if n <= 255 { u8 } else { usize } }
+struct Links<const N: usize> { next: [index(N); N] }
+```
+
+The [boundary program](../tests/conformance/comptime/selector.vva) stores a
+255 sentinel in a byte and a 256 sentinel in a machine word. Its sum is 511.
+A selector cannot be a runtime function or a source of integer tags.
+`type` classifies runtime types only. It cannot classify itself, even through
+an alias. [Records containing types](direction.md#levels-for-compile-time-records)
+are a design proposal.
+
+A free `const fn` can instead take one `comptime T: type` parameter and
+compute a `usize` from a concrete named record. A field loop visits named
+fields in declaration order. Each width counts packed bytes. The supported
+field types are builtin `u8`, `u16`, `u32`, `u64` and `usize`, with eight
+bytes for `usize`. The record must be nongeneric and local to the same file
+and module as the call.
+
+```rust
+struct Header { tag: u8, sequence: u32 }
+const fn packed(comptime T: type) -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() { n += f.width; }
+    n
+}
+fn bytes() -> [u8; packed(Header)] { [0u8; 5] }
+```
+
+Inside a reducer the field exposes `f.width`. With a concrete earlier
+declaration such as `comptime for f in Header.fields()`, the body may
+also project `value.(f)` and use `f.ty` as a type. Each expansion is
+checked as ordinary source. Nested field loops are unsupported. The parser
+limits the product of field count and body token count including braces
+to 65,536. The [worker protocol](../library/workers.vva) uses these
+operations to encode and decode little-endian fields without padding.
+An [independent byte fixture](../tests/conformance/pass/worker_packet_layout.vva)
+pins the existing bytes and both length refusals.
+
+### Scalar sizes
 
 `std::mem::size_of::<T>()` and `core::mem::size_of::<T>()` produce a
 `usize` literal for unit and the builtin integer, bool, char and float types.

@@ -44,6 +44,11 @@ impl Compiler<'_> {
             match &node.kind {
                 a::Type::Infer => return Ok(None),
                 a::Type::Path(path) => {
+                    if let Some(call) = crate::dimension_syntax::call(&path.name) {
+                        for part in &call.arguments {
+                            if crate::generics::const_arguments::literal(part).is_none() && !substitutions.contains_key(part) { return Ok(None); }
+                        }
+                    }
                     let first_end = path.name.find("::").unwrap_or(path.name.len());
                     let first = path.name[..first_end].to_string();
                     if self.names.generic_path(path, node.span)
@@ -226,6 +231,17 @@ impl Compiler<'_> {
                             }
                         }
                         a::Type::Path(path) => {
+                            if let Some(call) = crate::dimension_syntax::call(&path.name) {
+                                let mut known = true;
+                                for part in &call.arguments {
+                                    if crate::generics::const_arguments::literal(part).is_none() && !environments[environment].contains_key(part) { known = false; }
+                                }
+                                if known {
+                                    let expected = self.staged_call(&call, &environments[environment], node.scope, node.span, true)?;
+                                    if actual != expected { return Ok(false); }
+                                }
+                                continue;
+                            }
                             if path.args.is_empty()
                                 && self.names.is_type_parameter(&path, node.span)
                             {

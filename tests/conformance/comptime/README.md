@@ -7,3 +7,11 @@ The checked text in `count_pass.vvair` adds the runner expectation. The forged
 copy adds a one-element array type and changes only the parameter of `read`
 to that type. The caller still supplies two elements. The checker must reject
 the call even if the producer claims its length came from constant evaluation.
+
+Run `valvalia ir tests/conformance/comptime/selector.vva --no-library` to
+inspect the concrete byte and word arrays. The selector itself has no
+runtime function. `fields.vva` uses two unrelated layouts and a concrete
+projection loop. Run `valvalia test tests/conformance/pass/worker_packet_layout.vva --jobs 1`
+to compare the generated worker protocol to fixed bytes, then
+`bash tools/programs-publication-test.sh --compiler target/valvalia` to
+exercise real workers after building a compiler containing the new library.

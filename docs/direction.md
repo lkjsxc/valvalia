@@ -37,6 +37,50 @@ heap-retained views, in-image foreign calls,
 unwinding and compile-time evaluation with the formal stream as needs arise.
 Specify ownership, effects, failures, execution refinement and trust boundaries.
 
+## Levels for compile-time records
+
+The [current selector and field reducer](language.md#compile-time-types)
+only need `type`, which ranges over runtime types. The next step is a
+compile-time record that can carry related choices together. Consider
+choosing an index and its sentinel in one operation. A caller needs
+both the element type for storage and the matching value for encoding.
+
+```rust
+// Proposed syntax. No compile-time record is executable yet.
+comptime struct Format { element: type, sentinel: usize }
+const fn format(n: usize) -> Format {
+    if n <= 255 { Format { element: u8, sentinel: 255 } }
+    else { Format { element: usize, sentinel: n } }
+}
+comptime fn empty(comptime f: Format) -> f.element {
+    f.sentinel as f.element
+}
+fn example() -> usize {
+    let a: format(255).element = empty(format(255));
+    let b: format(256).element = empty(format(256));
+    (a as usize) + b
+}
+```
+
+Assign order zero to runtime types. Write `U(k)` for the classifier
+of order-k types, with `type` denoting `U(0)`. The classifier `U(k)`
+has order k + 1. Infer the least order satisfying every field and
+every function input and result after resolving aliases. Storing a type
+of order k requires at least k + 1. Storing an ordinary value requires
+at least the order of its declared type. Use the maximum of these
+requirements. Thus `Format` and the signature of `format` require order
+one. A registry storing the type `Format` itself requires order two.
+A registry storing just a `Format` value can remain at order one.
+
+Solve equalities before strict inequalities. Reject any cycle containing
+a strict increase at the offending field or alias. In particular,
+`U(k) : U(k)` requires k ≥ k + 1. Reject unsolved orders at public
+boundaries. Only order-zero layouts reach valvalia IR. Evaluation may
+select types and construct ordinary expressions, and the independent
+checker still verifies each concrete result. Before implementing this
+proposal, pin the example's expected 511, a two-level registry and
+direct, aliased and mutually recursive level failures.
+
 ## Interface-sufficient checking
 
 Check interface types, ownership, views, destruction, authority, target, producer

@@ -3663,6 +3663,14 @@ fn run_inner<'a, H: Host>(
                 }
             }
         }
+    } else if constant && function.params == 1 && matches!(interpreter.kind(function.locals[0].ty)?, TypeKind::Array { .. }) {
+        // A compile-time record reducer receives only its scalar width vector.
+        let ty = function.locals[0].ty;
+        let TypeKind::Array { inner, len } = program.types[ty].kind else { unreachable!() };
+        if inner != ir::U64 || args.len() != len { return Err(interpreter.invalid("invalid constant array entry")); }
+        let mut fields = Vec::new();
+        for word in args { fields.push(interpreter.allocate(inner, Some(Value::Bits(*word)), false)?); }
+        values.push((ty, Value::Sequence(fields)));
     } else if !constant && function.params == 1 && matches!(interpreter.kind(function.locals[0].ty)?, TypeKind::World) {
 
         if !args.is_empty() {

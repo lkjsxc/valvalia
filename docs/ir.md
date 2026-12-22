@@ -107,6 +107,16 @@ extra operation. The checker independently compares exact array types at each
 call, including an [accepted call](../tests/conformance/comptime/count_pass.vvair)
 and its [forged parameter](../tests/conformance/comptime/count_forged.vvair).
 
+[Compile-time types](language.md#compile-time-types) also disappear before
+execution. The isolated selector returns an ordinal into a finite list of
+source type paths. The producer resolves the selected path and checks the
+concrete program independently. A record reducer receives an ordinary
+fixed-length array of unsigned machine words, one packed width per field.
+Concrete field loops become normal member projections, casts and control
+flow. The IR has no universe, reflection instruction, type-valued local or
+special privilege for generated code. An IR consumer checks the actual
+array lengths, member types and calls without consulting the source.
+
 All type indices must exist. Recursive by-value layouts reject; introduce Box or
 another indirection. Unsized text cannot be stored by value or as a container
 element. Mutable text references reject. Box, Vec and owned arrays cannot
