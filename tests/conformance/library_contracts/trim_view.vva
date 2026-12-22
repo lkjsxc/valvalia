@@ -1,0 +1,5 @@
+// expect: value 2
+#[requires(trimmed.len() <= original.len())]
+fn count(original: &str, trimmed: &str) -> usize { trimmed.len() }
+fn measured(text: &str) -> usize { count(text, std::text::trim(text)) }
+fn probe() -> usize { measured(" π ") }

@@ -519,6 +519,7 @@ impl crate::fmt::Debug for AddrParseError {
     }
 }
 
+#[requires(start <= end && end <= bytes.len())]
 fn decimal(bytes: &[u8], start: usize, end: usize, max: u32) -> Option<u32> {
     if start == end {
         return None;
@@ -539,6 +540,7 @@ fn decimal(bytes: &[u8], start: usize, end: usize, max: u32) -> Option<u32> {
     }
     Some(value)
 }
+#[requires(start <= end && end <= bytes.len())]
 fn ipv4(bytes: &[u8], start: usize, end: usize) -> Option<Ipv4Addr> {
     let mut out = [0u8; 4];
     let mut count = 0usize;
@@ -566,6 +568,7 @@ fn ipv4(bytes: &[u8], start: usize, end: usize) -> Option<Ipv4Addr> {
         Some(Ipv4Addr::from(out))
     }
 }
+#[requires(start <= end && end <= bytes.len())]
 fn ipv6(bytes: &[u8], start: usize, end: usize) -> Option<Ipv6Addr> {
     if start == end {
         return None;
