@@ -5298,7 +5298,7 @@ impl Parser {
         let path_start = self.at;
         let path = self.value_path()?;
         if self.token().kind == TokenKind::Symbol && self.take("!") {
-            if (path.name == "module_path" || path.name == "file" || path.name == "line") && self.at != path_start + 2usize {
+            if (path.name == "module_path" || path.name == "file" || path.name == "line" || path.name == "stringify") && self.at != path_start + 2usize {
                 return Err(Diagnostic::new(span, "E_PARSE", &format!("{}! requires an unqualified macro name", path.name)));
             }
             if path.name == "cfg" && self.at != path_start + 2usize {
@@ -5363,6 +5363,16 @@ impl Parser {
             if path.name == "module_path" {
                 self.expect(end)?;
                 let value = self.module_path_value(span)?;
+                return Ok(self.add_finished_expr(Expr::String(value), span));
+            }
+            if path.name == "stringify" {
+                let value = match self.token().kind {
+                    TokenKind::Ident | TokenKind::Number if self.tokens.get(self.at + 1usize).is_some_and(|next| next.text == end) =>
+                        crate::ast::macros::source_name(&self.token().text).to_string(),
+                    _ => return Err(Diagnostic::new(self.token().span, "E_UNSUPPORTED_MACRO", "stringify! takes one identifier or number")),
+                };
+                self.at += 1usize;
+                self.expect(end)?;
                 return Ok(self.add_finished_expr(Expr::String(value), span));
             }
             if path.name == "cfg" {

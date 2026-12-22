@@ -2295,6 +2295,11 @@ and byte literals are outside this bounded concatenation contract. Macro-produce
 format strings require explicit named arguments; implicit capture remains limited
 to literal tokens. Parenthesized format strings refuse as in Rust.
 
+`stringify!(name)` gives one identifier or number as static text, also inside
+`concat!` and for an `ident` or `tt` capture. Longer token lists and `expr`
+captures refuse with `E_UNSUPPORTED_MACRO`.
+[Example](../tests/conformance/pass/stringify_name.vva)
+
 Macro captures follow the format literal's syntax context, including forwarded
 literals. Exact origin replay binds the builtin kind, normalized arguments,
 literal and capture context to input bytes. Deferred helper identities use source
