@@ -2052,7 +2052,10 @@ impl ImplementationIndex {
             Some((name, _)) => name,
             None => &types[ty].name,
         };
-        match self.derived_bounds.get(name) {
+        self.derives(name, bound)
+    }
+    pub(crate) fn derives(&self, name: &str, bound: &str) -> bool {
+        match self.derived_bounds.get(&name.to_string()) {
             Some(bounds) => bounds.contains(&bound.to_string()),
             None => false,
         }

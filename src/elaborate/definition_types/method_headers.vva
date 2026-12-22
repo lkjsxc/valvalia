@@ -206,6 +206,44 @@ impl Infer<'_, '_> {
             !parameter.lifetime && !parameter.constant && parameter.name == path.name)
     }
 
+    /// A blanket implementation cannot apply to a nominal or sequence receiver
+    /// that neither derives nor implements a trait that the blanket requires, so
+    /// `Vec::last` does not compete with `Iterator::last`. Only written heads
+    /// are compared: an unproved prerequisite never excludes a candidate.
+    fn blanket_excluded(&mut self, index: usize, receiver: Variable) -> Result<bool> {
+        if !self.universal_trait_receiver(index) { return Ok(false); }
+        let nominal = match self.shape(receiver) {
+            Some(Shape::Nominal(_, _)) => true,
+            Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _)) => false,
+            _ => return Ok(false),
+        };
+        let head = self.shape_head(receiver);
+        let head_view = match &head {
+            Some(head) => Some(head.as_str()),
+            None => None,
+        };
+        let implementation = self.source.impls[index].clone();
+        let a::Type::Path(target) = &self.source.types[implementation.target].kind else { return Ok(false); };
+        for parameter in &implementation.generics {
+            if parameter.name != target.name { continue; }
+            for bound in &parameter.bounds {
+                let a::Type::Path(path) = &self.source.types[*bound].kind else { continue; };
+                let Some(declaration) = path.declaration else { continue; };
+                let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
+                let mut possible = match head_view {
+                    Some(name) => nominal && self.implementations.derives(name, &self.source.traits[owner].name),
+                    None => false,
+                };
+                for candidate in self.implementations.trait_candidates_by_head(owner, head_view) {
+                    if possible { break; }
+                    possible = !matches!(self.implementation_environment(candidate, receiver)?, projection_equations::Match::No);
+                }
+                if !possible { return Ok(true); }
+            }
+        }
+        Ok(false)
+    }
+
     /// A single visible structural candidate contributes conditional equations.
     /// Competing bounded headers stay unresolved: eligibility and inherent
     /// precedence still belong to the ordinary selector, not this graph.
@@ -261,6 +299,7 @@ impl Infer<'_, '_> {
             if unavailable {
                 continue;
             }
+            if self.blanket_excluded(candidate, receiver)? { continue; }
             let environment = match self.implementation_environment(candidate, receiver)? {
                 projection_equations::Match::No => continue,
                 projection_equations::Match::Deferred => {
