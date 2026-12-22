@@ -1,0 +1,27 @@
+// expect: output 427c437c41
+// witness: {}
+struct Mark {
+    out: Stdout,
+    tag: u8,
+}
+impl Drop for Mark {
+    fn drop(&mut self) {
+        self.out.write(&[self.tag]);
+    }
+}
+fn mark(world: &mut World, tag: u8) -> Mark {
+    Mark { out: world.stdout(), tag }
+}
+pub fn main(mut world: World) {
+    let items = vec![mark(&mut world, 65u8), mark(&mut world, 66u8), mark(&mut world, 67u8)];
+    let mut prefix = items.into_iter().take_while(|item| item.tag != 66u8);
+    let first = prefix.next().unwrap();
+    assert_eq!(first.tag, 65u8);
+    assert!(prefix.next().is_none());
+    assert!(prefix.next().is_none());
+    let mut out = world.stdout();
+    out.write(&[124u8]);
+    drop(prefix);
+    out.write(&[124u8]);
+    drop(first);
+}

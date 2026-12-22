@@ -28,6 +28,10 @@ pub fn probe() -> i64 {
     assert_eq!(take.next().unwrap(), 2usize);
     assert!(take.next().is_none());
     assert!(take.next().is_none());
+    let mut prefix = Pulse { position: 0 }.take_while(|_| true);
+    assert_eq!(prefix.next().unwrap(), 0usize);
+    assert!(prefix.next().is_none());
+    assert_eq!(prefix.next().unwrap(), 2usize);
     let mut skip = Pulse { position: 0 }.skip(1);
     assert!(skip.next().is_none());
     assert_eq!(skip.next().unwrap(), 2usize);

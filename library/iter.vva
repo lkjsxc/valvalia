@@ -248,7 +248,9 @@ pub trait IteratorExt<I: Iterator> {
     fn fold<B, F: FnMut(B, I::Item) -> B>(self, initial: B, function: F) -> B;
     fn for_each<F: FnMut(I::Item)>(self, function: F);
     fn map<B, F: FnMut(I::Item) -> B>(self, function: F) -> Map<I, F>;
+    fn take_while<F: FnMut(&I::Item) -> bool>(self, predicate: F) -> TakeWhile<I, F>;
     fn filter<F: FnMut(&I::Item) -> bool>(self, predicate: F) -> Filter<I, F>;
+    fn scan<S, B, F: FnMut(&mut S, I::Item) -> Option<B>>(self, state: S, function: F) -> Scan<I, S, F>;
     fn filter_map<B, F: FnMut(I::Item) -> Option<B>>(self, function: F) -> FilterMap<I, F>;
     fn inspect<F: FnMut(&I::Item)>(self, function: F) -> Inspect<I, F>;
     fn any<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> bool;
@@ -289,8 +291,14 @@ impl<I: Iterator> IteratorExt<I> for I {
     fn map<B, F: FnMut(I::Item) -> B>(self, function: F) -> Map<I, F> {
         map(self, function)
     }
+    fn take_while<F: FnMut(&I::Item) -> bool>(self, predicate: F) -> TakeWhile<I, F> {
+        take_while(self, predicate)
+    }
     fn filter<F: FnMut(&I::Item) -> bool>(self, predicate: F) -> Filter<I, F> {
         filter(self, predicate)
+    }
+    fn scan<S, B, F: FnMut(&mut S, I::Item) -> Option<B>>(self, state: S, function: F) -> Scan<I, S, F> {
+        scan(self, state, function)
     }
     fn filter_map<B, F: FnMut(I::Item) -> Option<B>>(self, function: F) -> FilterMap<I, F> {
         filter_map(self, function)
@@ -334,6 +342,70 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> B> Iterator for Map<I, F> {
         }
     }
 }
+pub struct TakeWhile<I, F> {
+    iterator: I,
+    predicate: F,
+    stopped: bool,
+}
+pub fn take_while<I: Iterator, F: FnMut(&I::Item) -> bool>(
+    iterator: I,
+    predicate: F,
+) -> TakeWhile<I, F> {
+    TakeWhile { iterator, predicate, stopped: false }
+}
+impl<I: Iterator, F: FnMut(&I::Item) -> bool> Iterator for TakeWhile<I, F> {
+    type Item = I::Item;
+    fn next(&mut self) -> Option<I::Item> {
+        if self.stopped {
+            return None;
+        }
+        match self.iterator.next() {
+            Some(value) => {
+                if (self.predicate)(&value) {
+                    return Some(value);
+                }
+                self.stopped = true;
+                None
+            }
+            None => None,
+        }
+    }
+}
+impl<I: Iterator, F: FnMut(&I::Item) -> bool> IntoIterator for TakeWhile<I, F> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self {
+        self
+    }
+}
+
+pub struct Scan<I, S, F> {
+    iterator: I,
+    state: S,
+    function: F,
+}
+pub fn scan<I: Iterator, S, B, F: FnMut(&mut S, I::Item) -> Option<B>>(
+    iterator: I,
+    state: S,
+    function: F,
+) -> Scan<I, S, F> {
+    Scan { iterator, state, function }
+}
+impl<I: Iterator, S, B, F: FnMut(&mut S, I::Item) -> Option<B>> Iterator for Scan<I, S, F> {
+    type Item = B;
+    fn next(&mut self) -> Option<B> {
+        match self.iterator.next() {
+            Some(value) => (self.function)(&mut self.state, value),
+            None => None,
+        }
+    }
+}
+impl<I: Iterator, S, B, F: FnMut(&mut S, I::Item) -> Option<B>> IntoIterator for Scan<I, S, F> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self {
+        self
+    }
+}
+
 pub struct Filter<I, F> {
     iterator: I,
     predicate: F,

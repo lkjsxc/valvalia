@@ -1,0 +1,22 @@
+// expect: value 42
+// witness: {}
+pub fn probe() -> i64 {
+    let sums: Vec<u64> = (1usize..4usize).scan(0u64, |sum, i| {
+        *sum += i as u64;
+        Some(*sum)
+    }).collect();
+    assert_eq!(sums, vec![1u64, 3, 6]);
+
+    let mut steps = (1i64..5i64).scan(32i64, |state, item| {
+        *state += item;
+        if item == 2 { None } else { Some(*state) }
+    });
+    assert_eq!(steps.next().unwrap(), 33i64);
+    assert!(steps.next().is_none());
+    assert_eq!(steps.next().unwrap(), 38i64);
+    let mut answer = 0i64;
+    for value in steps {
+        answer = value;
+    }
+    answer
+}
