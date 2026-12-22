@@ -327,11 +327,9 @@ impl Compiler<'_> {
             types: c.types, functions: c.functions, destructors: c.destructors, dyn_witnesses: c.dyns.witnesses })?;
         let mut words = Vec::new();
         for value in &args[declaration.generics.len()..] { words.push(*value as u64); }
-        let result = match crate::interpreter::run_constant(checked.program(), entry, &words) {
-            Ok(result) => result,
-            Err(problem) => return Err(err(span, "E_CONST_EVAL", &format!("{} at line {} in {}",
-                problem.message, problem.line, checked.program().functions[problem.function].name))),
-        };
+        let result = crate::interpreter::run_constant(checked.program(), entry, &words)
+            .map_err(|problem| err(span, "E_CONST_EVAL", &format!("{} at line {} in {}",
+                problem.message, problem.line, checked.program().functions[problem.function].name)))?;
         let crate::interpreter::Scalar::Int { value, .. } = result.value else {
             return Err(err(span, "E_TYPE", "constant evaluation must return usize"));
         };
