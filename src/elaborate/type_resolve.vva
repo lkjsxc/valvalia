@@ -139,7 +139,7 @@ impl Compiler<'_> {
         id: a::TypeId,
         sub: &BTreeMap<String, usize>,
     ) -> Result<usize> {
-        self.resolve_work(Work::Source { id, environment: 0 }, sub, None)
+        self.body_type(id, sub, None)
     }
 
     pub(super) fn body_type(&mut self, id: a::TypeId, sub: &BTreeMap<String, usize>,
