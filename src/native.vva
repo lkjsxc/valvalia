@@ -313,6 +313,7 @@ fn copy_place_flags(place: &Place) -> u64 {
     for projection in &place.projections {
         flags |= match projection {
             Projection::Field(_) | Projection::VariantField(_, _) => 1u64,
+            Projection::Each | Projection::Knot(_) => unreachable!(),
             Projection::Deref => 2u64,
             Projection::Index(_) => 4u64,
         };
@@ -623,6 +624,7 @@ impl<'a> Body<'a> {
         self.local_address(place.local, R10);
         for projection in &place.projections {
             match projection {
+                Projection::Each | Projection::Knot(_) => unreachable!(),
                 Projection::Deref => {
                     // A guard holds its cell's address; the payload follows
                     // the borrow word at the cell's checked field offset.

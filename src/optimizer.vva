@@ -294,6 +294,7 @@ fn place(value: &Place, mapping: &[usize]) -> Place {
     let mut projections = Vec::new();
     for projection in &value.projections {
         projections.push(match projection {
+            Projection::Each | Projection::Knot(_) => unreachable!(),
             Projection::Deref => Projection::Deref,
             Projection::Field(field) => Projection::Field(*field),
             Projection::VariantField(variant, field) => Projection::VariantField(*variant, *field),

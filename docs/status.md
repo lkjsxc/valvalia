@@ -60,6 +60,10 @@
 - Ordered owned packages prove integer and small fieldless-enum comparisons.
   [Package checking](ir.md#checked-owned-family-packages)
 - Const nominal types and checked array products lower to [monomorphic IR](language.md#inference-generics-and-traits).
+- Shared views may be stored in vectors, boxes, arrays and collections.
+  [Examples and refusal cases](../tests/conformance/container_views/) cover
+  borrowed map keys, boxed trees and direct calls that store shared references.
+  Removing individual elements conservatively retains their loans.
 - Loops can keep a [shared view selected during iteration](../tests/conformance/loan_ancestry/header_word.vva).
   The checker replays earlier accesses when a new possible origin reaches the header.
 - `split_at_mut(k)` lends both halves of a Vec, array or mutable slice.

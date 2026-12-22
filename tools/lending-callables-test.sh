@@ -33,7 +33,6 @@ for mode in off on; do
 01-hrtb-associated|10:6: E_UNSUPPORTED regional trait arguments require independent trait parameters and no associated members or supertraits
 03-lending-family|3:15: E_UNSUPPORTED associated family lifetime and const parameters require a separate source contract
 05-opaque-method|3:25: E_UNSUPPORTED impl Trait in trait method results requires an associated opaque contract and is not implemented yet
-13-heap-view|3:35: E_BORROW views cannot be stored in Box, Vec, or owned arrays; help: store an owned String/value or an owner index, and keep views in locals or view structs
 14-private-record|8:18: E_PRIVACY field ticket::Ticket::serial is private
 16-provider-macro|4:5: E_UNSUPPORTED_MACRO unsupported macro: atom!; no visible declarative definition
 18-ambient-clock|2:23: E_CAPABILITY `std::time::Instant` is unavailable; help: this capability is not implemented; pass required values explicitly
@@ -42,7 +41,6 @@ erased_result|2:13: E_TYPE borrowed callable requires sized parameters and an ow
 escape|2:1: E_BORROW local conflicts with shared borrow held by $ (created at 4:7)
 exclusive_twice|5:19: E_BORROW a conflicts with exclusive borrow held by left (created at 4:18)
 fixed_input|4:5: E_TRAIT fixed-region callable does not establish a fresh higher-ranked input
-heap|3:22: E_BORROW views cannot be stored in Box, Vec, or owned arrays; help: store an owned String/value or an owner index, and keep views in locals or view structs
 local|4:28: E_BORROW local conflicts with shared borrow held by $ (created at 4:49)
 once_result|2:12: E_UNSUPPORTED higher-ranked callable lifetime must occur once on a direct input reference
 outlives_binder|2:18: E_UNSUPPORTED unsupported construct: outlives bounds on higher-ranked lifetime parameters

@@ -39,7 +39,7 @@ pub(super) fn contract(types: &[Type], function: &Function, erase_self: bool) ->
         Some(ReturnSource::Leaves(leaves)) => leaves.clone(),
         Some(ReturnSource::Static) => {
             let mut leaves = Vec::new();
-            for (projections, _) in paths { leaves.push(ReturnLeaf { separated: false, projections, origin: LeafOrigin::Static }); }
+            for (projections, _) in paths { leaves.push(ReturnLeaf { store: None, separated: false, projections, origin: LeafOrigin::Static }); }
             leaves
         }
         Some(ReturnSource::Parameter { index, projections }) => {
@@ -52,7 +52,7 @@ pub(super) fn contract(types: &[Type], function: &Function, erase_self: bool) ->
             }
             let mut leaves = Vec::new();
             for (projections, _) in paths {
-                leaves.push(ReturnLeaf { separated: false, projections, origin: LeafOrigin::Inputs { inputs: inputs.clone(), exact: false } });
+                leaves.push(ReturnLeaf { store: None, separated: false, projections, origin: LeafOrigin::Inputs { inputs: inputs.clone(), exact: false } });
             }
             leaves
         }
@@ -100,6 +100,24 @@ fn compatible(types: &[Type], formal: &Function, target: &Function) -> bool {
     true
 }
 
+// Erased slots describe inline leaves. Refuse class selectors on the
+// concrete method before a receiver projection is erased to a root bound.
+fn check_inline(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) -> Result<(), Diagnostic> {
+    for leaf in leaves {
+        if classes::grouped(&leaf.projections) {
+            return Err(error(1, "E_DYN", "container class selectors require direct calls"));
+        }
+        if let LeafOrigin::Inputs { inputs, .. } = &leaf.origin {
+            for input in inputs {
+                if classes::crosses(types, function.locals[input.index].ty, &input.projections) {
+                    return Err(error(1, "E_DYN", "container class selectors require direct calls"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn check_structure(program: &Program) -> Result<(), Diagnostic> {
     let types = &program.types;
     for (interface, ty) in types.iter().enumerate() {
@@ -111,6 +129,9 @@ pub(super) fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             }
             if !sized(types, slot.result) || slot.params.iter().any(|ty| !sized(types, *ty)) {
                 return Err(error(1, "E_DYN", "dynamic interface requires sized parameters and result"));
+            }
+            if has_stores(&slot.return_source) {
+                return Err(error(1, "E_DYN", "store-leaf contracts require direct calls"));
             }
             if slot.return_source.is_some() != is_view(types, slot.result) {
                 return Err(error(1, "E_DYN", "dynamic slot returned-loan contract presence differs from result"));
@@ -144,6 +165,7 @@ pub(super) fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             if !valid_leaf_contract(&formals, &formal, &leaves) {
                 return Err(error(1, "E_DYN", "invalid dynamic slot returned-loan contract"));
             }
+            check_inline(&formals, &formal, &leaves)?;
             for leaf in leaves {
                 if let LeafOrigin::Inputs { inputs, exact } = leaf.origin {
                     if inputs.iter().any(|input| input.index == 0usize && (exact || !input.projections.is_empty())) {
@@ -166,6 +188,9 @@ pub(super) fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             let called = witness.methods[index];
             let Some(target) = program.functions.get(called) else { return Err(error(1, "E_DYN", "dynamic witness method is not declared")); };
             if program.destructors.iter().any(|entry| entry.1 == called) { return Err(error(1, "E_DYN", "dynamic witness method cannot be a destructor")); }
+            if has_stores(&target.return_source) {
+                return Err(error(1, "E_DYN", "store-leaf contracts require direct calls"));
+            }
             if target.params != slot.params.len() + 1usize || target.result != slot.result {
                 return Err(error(1, "E_DYN", "dynamic witness method signature differs"));
             }
@@ -182,6 +207,9 @@ pub(super) fn check_structure(program: &Program) -> Result<(), Diagnostic> {
                 || !crate::ir::same_spec_clauses(&slot.ensures, &target.ensures) {
                 return Err(error(1, "E_CONTRACT", "dynamic witness specifications differ from the declared slot"));
             }
+            if let Some(leaves) = contract(types, target, false) {
+                check_inline(types, target, &leaves)?;
+            }
             if !compatible(types, &formal, target) { return Err(error(1, "E_DYN", "dynamic witness returned-loan contract differs")); }
         }
     }
@@ -193,6 +221,9 @@ pub(super) fn binding(program: &Program, function: &Function, dst: usize, witnes
     let destination = function.locals.get(dst).ok_or_else(|| error(line, "E_IR", "unknown local"))?.ty;
     let source = function.locals.get(source).ok_or_else(|| error(line, "E_IR", "unknown local"))?.ty;
     if let TypeKind::Box { inner } = program.types[destination].kind {
+        if is_view(&program.types, witness.payload) {
+            return Err(error(line, "E_DYN", "owned dynamic binding cannot erase stored views"));
+        }
         if !witness.owned { return Err(error(line, "E_DYN", "owning dynamic binding requires an owning witness")); }
         if inner != witness.interface || !matches!(program.types[source].kind,
             TypeKind::Box { inner: payload } if payload == witness.payload) {

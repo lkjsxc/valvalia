@@ -1,0 +1,9 @@
+// expect: value 3
+pub fn probe() -> usize {
+    let s = String::from("one");
+    let mut a: Vec<&str> = Vec::new();
+    let mut b: Vec<&str> = Vec::new();
+    let selected = if s.len() > 1 { &mut a } else { &mut b };
+    selected.push(s.as_str());
+    a[0].len() + b.len()
+}

@@ -672,11 +672,31 @@ owned receivers. Traps bypass all cleanup.
 
 References have local, parameter or immutable-static origins. Mutable references
 are exclusive; proven distinct fields may be borrowed together. View structs/enums
-may live in locals, parameters and results. Box, Vec and owned arrays of views,
-including nested view aggregates, reject: use owned values, indices or separate views.
+may live in locals, parameters and results. Box, Vec and owned arrays may store
+shared references, including nested view aggregates. Mutable references, guards,
+references obtained through guards and function references cannot be stored in
+these containers. Cell and RefCell payloads must stay free of views.
 Each reference leaf retains its own possible sources and parent dependencies.
 Moves, construction, assignment, clone and replacement preserve the complete leaf
 inventory; inactive enum alternatives carry checked absence evidence.
+
+A sequence shares one set of possible origins for each reference field across
+all slots. The same rule applies at every depth of a recursive owner, such as
+a boxed expression tree. A push, element replacement or branch can add sources.
+Popping, clearing or overwriting a slot keeps them. Drop or replace the whole
+container to release its loans. A copied element keeps its own loan, even after
+the container ends. Scope cleanup can release a container ahead of an earlier
+cleanup when it has no observable destructor or authority effect and no live
+dependent needs its storage.
+
+A named lifetime can link a setter's input to a stored view. For instance,
+`fn add<'a>(v: &mut Vec<&'a str>, s: &'a str) { v.push(s); }` keeps the source
+of `s` borrowed by the caller's vector. Independent elided lifetimes do not
+authorize that store. The compiler also derives contracts for generic value
+transport. A single borrowed receiver does not implicitly authorize exchanges
+between its own different reference fields. See [word splitting](../tests/conformance/container_views/words.vva),
+[map entries](../tests/conformance/container_views/map_before_text.vva) and
+[recursive storage](../tests/conformance/container_views/recursive_expr.vva).
 
 Whole-array/Vec slices, view aggregates and implicit mutable reborrows are supported.
 Declared &[T]/&mut [T] arguments can infer T from array/Vec references, including
@@ -693,8 +713,8 @@ coercion; inferred type equality alone never converts a move to a reborrow.
 | `disjoint_mut(i, j)` | Vec, arrays and slices return a tuple of two mutable element references from one checked exclusive slice operation. Affine payloads need no Copy bound. | Equal or out-of-bounds indices trap R0003. The owner cannot relocate, rebind or be accessed through overlapping loans until both results and descendants end. |
 | Returned views | Every leaf declares possible input leaves or static origin; exact maps retain selected referents, bounded maps permit descendants. Complete unique coverage and every candidate check at calls/returns. | Concrete type equality does not establish generic T-to-T origin transport. Bounded footprints do not create exact storage identities. |
 | Reference-bearing replacement | Returns old provenance and installs new provenance; initialized borrowed/indexed storage stays initialized while the separate old owner is destroyed. | Reference-field writes must preserve enclosing source/exclusivity contracts. |
-| External parameter writes | May preserve each leaf's exact symbolic origin, including projections, or clear it. | Changing origins is E_BORROW until cross-parameter mutation contracts exist. Use explicit local views/owned values. |
-| Writes through opaque results | Reference-free writes preserve sibling leaves/tag facts. Reference-bearing writes require an exact destination identity. | A conservative alias footprint cannot authorize clearing sibling reference evidence; mutate through the original exact place. |
+| External parameter writes | May clear a leaf, keep its entry origin, or store a shared view from its declared inputs. Direct calls add those origins to caller storage. | A different origin without a checked store contract gives E_BORROW. An erased callable or dynamic method cannot carry a store contract. |
+| Writes through opaque results | Reference-free writes preserve sibling leaves/tag facts. Shared container writes add origins to every matching leaf under the bound. Other reference-bearing writes require an exact destination identity. | A conservative alias footprint cannot authorize clearing sibling reference evidence; mutate through the original exact place. |
 | Holder lifetime | A reference stored in a live view aggregate may retain its loan despite its last apparent source use. A temporary source view also lasts through a self-slice assignment. A match or `if let` on a computed scrutinee first ends its destructor-free loan holders, such as a slice argument or an iterator, unless the callee's contract lets the scrutinee depend on that temporary; owning temporaries and guards last through the arms. An owned result such as `find(&xs[..])` or `iter().position(..)` therefore frees its source in every arm, while a view-bearing payload keeps its loan in the arms that may use it ([cases](../tests/conformance/pass/match_scrutinee_holder.vva)). A reference result of a generic iterator adapter such as `iter().find(..)` keeps its iterator through arms that may bind its payload. In a flat, unguarded match an arm whose variant has no fields, such as `None`, first ends that result and then its iterator, in free and associated functions ([cases](../tests/conformance/pass/match_fieldless_arm.vva)). | End the carrier's lexical scope before exclusive access. Evaluate a to_vec copy as { let saved = expression; saved } to end its temporary source view first. The same form ends an iterator adapter's iterator before a later match on the saved result in the demonstrated associated, generic and generic-closure cases ([associated](../tests/conformance/pass/iterator_saved_in_impl.vva), [generic](../tests/conformance/pass/iterator_saved_generic_find.vva), [closure](../tests/conformance/pass/iterator_saved_generic_closure.vva)); a live payload still borrows the source ([refusal](../tests/conformance/fail/iterator_saved_live_payload.vva)). Mutable method receivers borrow before arguments: read a scalar self.field argument into a local before calling the method. Before returning a sliced owner, compute a scalar result inside { let view = &owner.bytes[range]; view.len() }, then assign it outside that scope. |
 
 Use `split_at_mut` to update both sides of a cut. The cut is relative to
@@ -1606,7 +1626,7 @@ function item whose call produced the result.
 
 Keep a lent result within the actual argument's lifetime, and end an exclusive
 result's loan before lending that referent again. Returning closure captures or
-local storage, placing views in heap containers, and declaring static lending
+local storage and declaring static lending
 results are refused. The binder cannot be shared by multiple inputs or placed
 inside tuple or struct results. Multiple binders, binder outlives predicates,
 erased callable view results and lending `FnOnce` are outside this form.
@@ -1840,9 +1860,7 @@ General method autodereferencing and `DerefMut` remain outside this surface.
 `Cow::from(value)`, qualified `From::from` and owned `into()`.
 A borrowed `From<&B>` trait implementation or borrowed `into()` needs a
 region-dependent result and a regional nominal receiver. The inherent
-constructor carries its ordinary input/result loan. Cow values containing views
-still cannot be stored in heap containers, including `Vec<Cow<'a, str>>`;
-these declarations do not certify such a consumer's whole program.
+constructor carries its ordinary input/result loan. Cow values that contain shared views obey the ordinary container loan rules.
 
 `std::vec::IntoIter` reexports the existing owning iterator. `std::iter::Rev`
 and `DoubleEndedIterator::next_back` reverse owning and shared slice iteration
@@ -1986,8 +2004,8 @@ heap-view permission is introduced.
 
 `std::collections::{HashMap<K, V, S = RandomState>, HashSet<T, S = RandomState>}`
 own entries in checked source storage. Buckets contain indices, and ordinary
-loans govern returned views. Hash implementations for references do not permit
-views in heap containers. Construction, length and iteration need no key
+loans govern returned views. Borrowed keys and values keep their referents
+live through the map's storage. Construction, length and iteration need no key
 comparison bounds; key operations require `Eq + Hash` and a `BuildHasher`.
 `Default` constructs the chosen builder through `S::default()`.
 

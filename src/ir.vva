@@ -189,6 +189,9 @@ pub enum Projection {
     Field(usize),
     VariantField(usize, usize),
     Index(usize),
+    /// Origin selectors only. Never instruction places.
+    Each,
+    Knot(usize),
 }
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Place {
@@ -926,6 +929,8 @@ pub enum LeafOrigin {
 }
 #[derive(Clone, PartialEq, Eq)]
 pub struct ReturnLeaf {
+    /// None selects the result. Some selects storage behind a parameter.
+    pub store: Option<usize>,
     /// An untrusted pair claim, independently proved from body loan ancestry.
     /// Exactly two unconditional mutable leaves select one exclusive input.
     pub separated: bool,
@@ -944,6 +949,9 @@ pub enum ReturnSource {
         projections: Vec<Projection>,
     },
     Static,
+}
+pub fn has_stores(source: &Option<ReturnSource>) -> bool {
+    matches!(source, Some(ReturnSource::Leaves(leaves)) if leaves.iter().any(|leaf| leaf.store.is_some()))
 }
 /// Monomorphic method contract. Input zero is the implicit borrowed receiver.
 #[derive(Clone, PartialEq)]

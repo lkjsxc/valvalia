@@ -1305,7 +1305,7 @@ impl Compiler<'_> {
                         }
                     }
                 }
-                ir::TypeKind::Array { inner, .. } => todo.push(*inner),
+                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } => todo.push(*inner),
                 _ => {}
             }
         }
@@ -1348,6 +1348,13 @@ impl Compiler<'_> {
         locals: &[ir::Local],
         result: usize,
         substitutions: &BTreeMap<String, usize>,
+    ) -> Result<(Option<ir::ReturnSource>, bool)> {
+        let (previous, infer) = self.result_contract(source_index, source, locals, result, substitutions)?;
+        Ok((self.store_contract(source_index, source, locals, result, previous), infer))
+    }
+    fn result_contract(
+        &self, source_index: usize, source: &a::Function, locals: &[ir::Local],
+        result: usize, substitutions: &BTreeMap<String, usize>,
     ) -> Result<(Option<ir::ReturnSource>, bool)> {
         if !self.has_view(result) {
             return Ok((None, false));
@@ -2356,11 +2363,22 @@ impl Builder<'_, '_> {
     }
     fn cleanup(&mut self, start: usize, except: Option<usize>, line: usize) {
         let locals = live_indices(&self.live, start);
+        let mut pending = Vec::new();
         for i in locals {
-            if Some(i) != except && !self.capture_locals.contains(&i) {
-                self.cleanup_place(ir::Place::local(i), line);
-            }
+            if Some(i) == except || self.capture_locals.contains(&i) { continue; }
+            if self.compiler.can_release_view_storage(self.ty(i)) {
+                // Move this release ahead of its possible backing owners,
+                // keeping every temporary borrow of the container ahead of it.
+                let mut at = pending.len();
+                while at > 0 {
+                    let other = pending[at - 1];
+                    if self.dependents.get(&i).is_some_and(|users| users.contains(&other)) { break; }
+                    at -= 1;
+                }
+                pending.insert(at, i);
+            } else { pending.push(i); }
         }
+        for i in pending { self.cleanup_place(ir::Place::local(i), line); }
     }
     fn cleanup_place(&mut self, place: ir::Place, line: usize) {
         let op = if place.projections.is_empty() && self.definite_live.at(place.local) {
@@ -2998,7 +3016,24 @@ impl Builder<'_, '_> {
                 } => {
                     let expected = match ty {
                         Some(t) => Some(self.compiler.resolve(t, &self.sub)?),
-                        None => None,
+                        None => {
+                            // A bare vector constructor can take the expected
+                            // type of a block that returns this binding.
+                            let mut hint = None;
+                            if let (Some(tail), Some(value), Some(result)) = (block.tail, value, expected) {
+                                let source = self.compiler.source;
+                                if let (a::Pattern::Bind { name, .. }, a::Expr::Path(path),
+                                    a::Expr::Call { callee, .. }, ir::TypeKind::Vec { .. }) =
+                                    (&source.patterns[pattern].kind, &source.exprs[tail].kind,
+                                     &source.exprs[value].kind, &self.compiler.types[result].kind) {
+                                    if name == &path.name && matches!(&source.exprs[*callee].kind,
+                                        a::Expr::Path(p) if p.name == "Vec::new" && p.args.is_empty()) {
+                                        hint = Some(result);
+                                    }
+                                }
+                            }
+                            hint
+                        }
                     };
                     if let Some(value) = value {
                         let before = self.live.len();

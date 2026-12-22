@@ -1,0 +1,8 @@
+// expect: value 3
+fn add<'a>(v: &mut Vec<&'a str>, s: &'a str) { v.push(s); }
+pub fn probe() -> usize {
+    let mut s = String::from("abc");
+    let mut v: Vec<&str> = Vec::new();
+    add(&mut v, &s);
+    v[0].len()
+}

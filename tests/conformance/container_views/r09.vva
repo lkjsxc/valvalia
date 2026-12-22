@@ -1,0 +1,10 @@
+pub fn probe() -> usize {
+    let mut s = String::from("a");
+    let mut t = String::from("b");
+    let mut v: Vec<&str> = Vec::new();
+    if s.len() == 1 { v.push(&s); } else { v.push(&t); }
+    t.push('x');
+    v.len()
+}
+// expect: reject E_BORROW
+// diagnostic: 6:5: E_BORROW t conflicts with shared borrow held by v[..] (created at 5:30 or 5:51)

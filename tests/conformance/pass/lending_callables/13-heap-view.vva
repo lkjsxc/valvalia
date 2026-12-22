@@ -1,4 +1,4 @@
-// expect: reject E_BORROW
+// expect: value 42
 fn total(input: &[i64]) -> i64 {
     let mut selected: Vec<&i64> = Vec::new();
     selected.push(&input[0]);

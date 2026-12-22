@@ -7,7 +7,7 @@ type "i64" int 64 signed
 type "usize" int 64 unsigned
 type "u8" int 8 unsigned
 type "f64" f64
-type "reference" ref shared 3
+type "reference" ref mut 3
 type "BoxView" box 7
 fn "probe" 0 3
 local "" 3 let

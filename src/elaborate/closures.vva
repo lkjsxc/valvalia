@@ -447,7 +447,7 @@ impl Compiler<'_> {
                     (&self.types[parameter].kind, &self.types[result].kind) {
                     if !*output_mutable || *input_mutable {
                         let leaves = vec![ir::ReturnLeaf {
-                            separated: false,
+                            store: None, separated: false,
                             projections: Vec::new(),
                             origin: ir::LeafOrigin::Inputs {
                                 inputs: vec![ir::InputLeaf { index, projections: Vec::new() }],
@@ -991,12 +991,12 @@ impl Compiler<'_> {
                         "callable result has no captured or argument origin",
                     ));
                 }
-                leaves.push(ir::ReturnLeaf { separated: false,
+                leaves.push(ir::ReturnLeaf { store: None, separated: false,
                     projections,
                     origin: ir::LeafOrigin::Static,
                 });
             } else {
-                leaves.push(ir::ReturnLeaf { separated: false,
+                leaves.push(ir::ReturnLeaf { store: None, separated: false,
                     projections,
                     origin: ir::LeafOrigin::Inputs {
                         inputs: candidates,

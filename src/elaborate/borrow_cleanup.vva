@@ -55,6 +55,7 @@ impl Builder<'_, '_> {
             ir::TypeKind::Ref { .. } | ir::TypeKind::Slice { .. } => true,
             ir::TypeKind::Struct { .. }
             | ir::TypeKind::Enum { .. }
+            | ir::TypeKind::Vec { .. } | ir::TypeKind::Box { .. }
             | ir::TypeKind::Array { .. } => self.compiler.has_view(ty),
             _ => false,
         }
@@ -131,6 +132,7 @@ impl Builder<'_, '_> {
                     }
                     Some(ir::ReturnSource::Leaves(leaves)) => {
                         for leaf in leaves {
+                            if leaf.store.is_some() { continue; }
                             if let ir::LeafOrigin::Inputs { inputs: origins, .. } = leaf.origin {
                                 for origin in origins {
                                     for parent in self.value_dependencies(&ir::Place {
@@ -198,6 +200,7 @@ impl Builder<'_, '_> {
                     Some(ir::ReturnSource::Leaves(leaves)) => {
                         let mut dependencies = BTreeSet::new();
                         for leaf in leaves {
+                            if leaf.store.is_some() { continue; }
                             if let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin {
                                 for input in inputs {
                                     for parent in self.value_dependencies(&ir::Place {

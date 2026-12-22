@@ -1,0 +1,9 @@
+use std::cell::RefCell;
+pub fn probe() -> usize {
+    let cell = RefCell::new(String::from("a"));
+    let mut v: Vec<&str> = Vec::new();
+    { let guard = cell.borrow(); v.push(&*guard); }
+    v[0].len()
+}
+// expect: reject E_BORROW
+// diagnostic: 5:34: E_BORROW stored view is linked to a guard

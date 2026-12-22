@@ -1,0 +1,9 @@
+// expect: value 3
+struct P<'a> { a: &'a str }
+fn set<'a>(p: &mut P<'a>, s: &'a str) { p.a = s; }
+pub fn probe() -> usize {
+    let s = String::from("abc");
+    let mut p = P { a: "x" };
+    set(&mut p, &s);
+    p.a.len()
+}

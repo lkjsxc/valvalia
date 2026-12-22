@@ -1,0 +1,7 @@
+// expect: value 2
+fn text_length(text: &str) -> usize { text.len() }
+pub fn probe() -> usize {
+    let mut total = 0usize;
+    for text in ["a", "b"] { total += text_length(text); }
+    total
+}

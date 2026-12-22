@@ -12,6 +12,25 @@ over the storage no longer covers the referent. The paragraph gives three
 facts for that. This is a model of the rule, with the links by which the
 kernel excuses an access, and a proof from those facts.
 
+## Container classes
+
+`ReferentCutClasses.lean` starts from typed paths with internal edges and
+component exits identified. It proves normalization commutes with a prefix,
+and rebasing a subtree inside the component keeps its exit. With both live
+holder sets identical the existing join proof applies to each member before
+and after a weak store. It yields source membership and link soundness for a
+read, the write and retained-footprint theorems for represented targets,
+and removal of records with their whole owner. A separate induction on
+writes and removals proves each external parameter source at exit is its
+entry source or under a permitted input with the same cut.
+
+The runner pins the class implementation and the extended walk. The original
+field/dereference model uses the restriction to paths without class steps
+and no cross-parameter stores. The new lemmas assume the type graph gave
+the right edge labels and the ordinary denotation, footprint and ancestry
+premises of that model. They do not verify graph discovery, widening an
+exact source to a bound, source inference or interpreter execution.
+
 ## What is modeled
 
 `ReferentCut.lean` transcribes the kernel test at a3d1f352:
@@ -910,7 +929,7 @@ The positives show the theorems are not vacuous.
   The untaken map passes `Static`. The join preserves that loan, while
   pushing it into a fresh table would change it.
 
-The runner has Lean refute 66 weakened readings. Two insert a nonexistent
+The runner has Lean refute 70 weakened readings. Two insert a nonexistent
 key into the holder or child snapshot. Each makes the corresponding
 removal fail, so silently skipping a missing key would fail the test.
 

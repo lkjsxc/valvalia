@@ -10,6 +10,7 @@ impl<H: Host> Interpreter<'_, H> {
             return Err(self.invalid("callable reference must be shared and not a sequence"));
         }
         let target = self.program.functions.get(index).ok_or_else(|| self.invalid("unknown callable target"))?;
+        if ir::has_stores(&target.return_source) { return Err(self.invalid("store-leaf contracts require direct calls")); }
         if target.params != params.len() + 1usize || target.locals.len() < target.params || target.result != *result {
             return Err(self.invalid("callable signature differs"));
         }

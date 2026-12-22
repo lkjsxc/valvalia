@@ -803,7 +803,9 @@ impl<H: Host> Interpreter<'_, H> {
                 self.require_representation(function, ty)?;
             }
             ty = match (step, self.kind(ty)?) {
-                (Projection::Deref, TypeKind::Ref { inner, .. }) => *inner,
+                (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner }) => *inner,
+                (Projection::Each, TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. }) => *inner,
+                (Projection::Knot(exit), _) => { self.kind(*exit)?; *exit }
                 (Projection::Field(index), TypeKind::Struct { fields, .. }) =>
                     fields.get(*index).ok_or_else(|| self.invalid("invalid origin field"))?.ty,
                 (Projection::Field(0), TypeKind::Guard { reference, .. }) => *reference,
@@ -819,7 +821,10 @@ impl<H: Host> Interpreter<'_, H> {
         match source {
             ir::ReturnSource::Leaves(leaves) => {
                 for leaf in leaves {
-                    if self.seal_permitted(id, result)? {
+                    if let Some(index) = leaf.store {
+                        let ty = params.get(index).ok_or_else(|| self.invalid("invalid store parameter"))?;
+                        self.check_origin_projection(id, *ty, &leaf.projections)?;
+                    } else if self.seal_permitted(id, result)? {
                         self.check_origin_projection(id, result, &leaf.projections)?;
                     }
                     if let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin {
@@ -1426,6 +1431,7 @@ impl<H: Host> Interpreter<'_, H> {
             }
             let value = self.value(access.cell)?;
             match projection {
+                Projection::Each | Projection::Knot(_) => return Err(self.invalid("class selector in instruction place")),
                 Projection::Deref => match (self.kind(access.ty)?, value) {
                     (TypeKind::Ref { inner, mutable }, Value::Reference(reference))
                         if *inner == reference.referent && *mutable == reference.mutable =>

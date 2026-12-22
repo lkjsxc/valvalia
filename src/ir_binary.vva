@@ -27,6 +27,8 @@ fn projections(out: &mut Vec<u8>, values: &[ir::Projection]) {
     word(out, values.len());
     for value in values {
         match value {
+            ir::Projection::Each => out.push(4),
+            ir::Projection::Knot(ty) => { out.push(5); word(out, *ty); }
             ir::Projection::Deref => out.push(0),
             ir::Projection::Field(field) => { out.push(1); word(out, *field); }
             ir::Projection::VariantField(variant, field) => { out.push(2); word(out, *variant); word(out, *field); }
@@ -120,6 +122,7 @@ fn returns(out: &mut Vec<u8>, value: &Option<ir::ReturnSource>) {
             out.push(3); word(out, leaves.len());
             for leaf in leaves {
                 projections(out, &leaf.projections);
+                if let Some(parameter) = leaf.store { out.push(4); word(out, parameter); }
                 match &leaf.origin {
                     ir::LeafOrigin::Inputs { inputs, exact } => {
                         out.push(if leaf.separated { 2 } else { 0 }); boolean(out, *exact); word(out, inputs.len());
@@ -320,6 +323,8 @@ impl<'a> Reader<'a> {
         let count = self.count(1)?; let mut result = Vec::new();
         for _ in 0..count {
             result.push(match self.byte()? {
+                4 => ir::Projection::Each,
+                5 => ir::Projection::Knot(self.word()?),
                 0 => ir::Projection::Deref,
                 1 => ir::Projection::Field(self.word()?),
                 2 => ir::Projection::VariantField(self.word()?, self.word()?),
@@ -330,7 +335,12 @@ impl<'a> Reader<'a> {
         Some(result)
     }
     fn place(&mut self) -> Option<ir::Place> {
-        Some(ir::Place { local: self.word()?, projections: self.projections()? })
+        let local = self.word()?;
+        let projections = self.projections()?;
+        if projections.iter().any(|p| matches!(p, ir::Projection::Each | ir::Projection::Knot(_))) {
+            return None;
+        }
+        Some(ir::Place { local, projections })
     }
     fn fields(&mut self) -> Option<Vec<ir::Field>> {
         let count = self.count(2)?; let mut result = Vec::new();
@@ -422,6 +432,8 @@ impl<'a> Reader<'a> {
                     remaining -= 1usize;
                     let projections = self.projections()?;
                     let tag = self.byte()?;
+                    let store = if tag == 4 { Some(self.word()?) } else { None };
+                    let tag = if store.is_some() { self.byte()? } else { tag };
                     let separated = tag == 2 || tag == 3;
                     let origin = match tag {
                         0 | 2 => {
@@ -432,7 +444,7 @@ impl<'a> Reader<'a> {
                         1 | 3 => ir::LeafOrigin::Static,
                         _ => return None,
                     };
-                    leaves.push(ir::ReturnLeaf { separated, projections, origin });
+                    leaves.push(ir::ReturnLeaf { store, separated, projections, origin });
                 }
                 Some(ir::ReturnSource::Leaves(leaves))
             }
