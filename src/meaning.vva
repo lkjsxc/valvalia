@@ -748,14 +748,53 @@ pub(crate) mod verified {
         let function = &program.functions[index];
         // Both requires and ensures must imply their own baseline. Never
         // assume requires when comparing ensures, even for the same input.
-        match super::implication::prove(program, function, &new.clauses, &old.clauses) {
-            Ok(true) => String::new(),
-            Err(construct) => format!("unproved {construct}"),
-            Ok(false) => match super::counterexample::witness(program, function, &new.clauses, &old.clauses) {
-                Some(reason) => reason,
-                None => "unproved no single-atom or Boolean implication".to_string(),
-            },
+        match implication(program, function, &new.clauses, &old.clauses) {
+            Ok(()) => String::new(),
+            Err(reason) => reason,
         }
+    }
+    fn implication(program: &ir::Program, function: &ir::Function, premise: &[ir::SpecClause], goal: &[ir::SpecClause])
+        -> Result<(), String> {
+        let reason = match super::implication::prove(program, function, premise, goal) {
+            Ok(true) => return Ok(()),
+            Err(construct) => construct,
+            Ok(false) => {
+                if let Some(witness) = super::counterexample::witness(program, function, premise, goal) {
+                    return Err(witness);
+                }
+                "no single-atom or Boolean implication".to_string()
+            }
+        };
+        let sequent = super::counterexample::sequent(program, function, premise, goal);
+        let digest = sha256::hex_digest(sequent.as_bytes());
+        Err(format!("unproved {reason} sha256={digest} sequent={sequent}"))
+    }
+    // Compare one defining function while both admitted unit bodies are open.
+    // Only linked imports consume these results. Both clause graphs use the
+    // old positional slots after signature (including return origins) equality.
+    fn upgrade(program: &ir::Program, id: &String, before: &CertificateFacts, after: &CertificateFacts)
+        -> Result<(), String> {
+        if before.signatures.get(id) != after.signatures.get(id) {
+            return Err("changed=signature unproved signature or return origin change".to_string());
+        }
+        if before.ceilings.get(id) != after.ceilings.get(id) || before.authority.get(id) != after.authority.get(id) {
+            return Err("changed=authority unproved authority change".to_string());
+        }
+        let pre = (id.clone(), "requires".to_string());
+        let post = (id.clone(), "ensures".to_string());
+        let prior = before.guard_clauses.get(&pre).unwrap();
+        let function = &program.functions[prior.function.unwrap()];
+        let requires = &after.guard_clauses.get(&pre).unwrap().clauses;
+        if !preserved_clauses(requires, &prior.clauses) {
+            implication(program, function, &prior.clauses, requires).map_err(|reason| -> String { format!("changed=requires {reason}") })?;
+        }
+        let ensures = &after.guard_clauses.get(&post).unwrap().clauses;
+        if !preserved_clauses(&function.ensures, ensures) {
+            let mut premise = prior.clauses.clone();
+            premise.extend_from_slice(ensures);
+            implication(program, function, &premise, &function.ensures).map_err(|reason| -> String { format!("changed=ensures {reason}") })?;
+        }
+        Ok(())
     }
     fn gained_effects(fact: &Fact) -> String {
         let before = fact.before.as_str().split(';').next().unwrap();
@@ -870,7 +909,8 @@ pub(crate) mod verified {
     // instances. Their authenticated signatures and effects still enter the
     // local type, call and authority facts.
     pub(crate) fn unit_certificate(old: Option<(&ir::Program, &[bool], &[Vec<String>], &super::certificate_names::Names)>,
-        new: Option<(&ir::Program, &[bool], &[Vec<String>], &super::certificate_names::Names)>, policy: bool, refactor: bool) -> Result<(Certificate, Vec<String>), String> {
+        new: Option<(&ir::Program, &[bool], &[Vec<String>], &super::certificate_names::Names)>, policy: bool, refactor: bool,
+        upgrades: Option<&mut BTreeMap<String, String>>) -> Result<(Certificate, Vec<String>), String> {
         let mut display = BTreeMap::new();
         let mut renamed = Vec::new();
         if let (Some((a, a_local, _, a_names)), Some((b, b_local, _, _))) = (old, new) {
@@ -879,8 +919,16 @@ pub(crate) mod verified {
             }
         }
         let empty: Vec<String> = Vec::new();
-        let before = unit_facts(old, &empty, policy, &mut display)?;
-        let after = unit_facts(new, &renamed, policy, &mut display)?;
+        let guards = policy || upgrades.is_some();
+        let before = unit_facts(old, &empty, guards, &mut display)?;
+        let after = unit_facts(new, &renamed, guards, &mut display)?;
+        if let (Some(failures), Some((program, _, _, _))) = (upgrades, old) {
+            for (id, _) in &before.instances {
+                if let Err(reason) = upgrade(program, id, &before, &after) {
+                    failures.insert(id.clone(), reason);
+                }
+            }
+        }
         let mut facts = Vec::new();
         delta(&mut facts, "instance", &before.instances, &after.instances);
         let mut modified = 0usize; let mut added = 0usize; let mut removed = 0usize;

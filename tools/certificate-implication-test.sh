@@ -40,7 +40,7 @@ done
 
 compare() {
     local mode=$1 new=$2 old=$3 limit=$4 status=0
-    local out=$work/$mode-$new-$limit
+    local out=$work/$mode-$new-$limit sequent digest
     phase=$mode-$new-$limit
     if [[ $mode == whole ]]; then
         set -- "$work/replay/$new.vvair" --against "$work/replay/$old.vvair" --no-store
@@ -76,7 +76,12 @@ compare() {
             grep -Fq 'depth" changed=requires refuted p0:depth=9' "$out.err" ;;
         excluded-new)
             [[ $status == 1 && $(wc -l <"$out.err") == 9 ]]
-            grep -Fq 'transitive" changed=requires unproved no single-atom' "$out.err"
+            sequent='valvalia-sequent 1 params usize usize usize result usize premise'
+            sequent+=' [ param:0 param:1 binary:<=:0:1 param:1 param:2 binary:<=:3:4 binary:&&:2:5 ]'
+            sequent+=' goal [ param:0 param:2 binary:<=:0:1 ]'
+            digest=$(printf '%s' "$sequent" | sha256sum)
+            grep -F 'transitive" changed=requires unproved no single-atom' "$out.err" |
+                grep -Fq "sha256=${digest%% *} sequent=$sequent"
             grep -Fq 'incomplete" changed=requires unproved no single-atom' "$out.err"
             grep -Fq 'cross" changed=ensures refuted p0:n=0 result=0' "$out.err"
             grep -Fq 'position" changed=requires refuted p0:a=9 p1:b=0' "$out.err"

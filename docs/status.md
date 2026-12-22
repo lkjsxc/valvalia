@@ -77,6 +77,10 @@
   candidate ⇒ baseline separately for `requires` and `ensures` in whole programs
   and units. The [paired controls](../tools/certificate-implication-test.sh)
   replay 17 clause pairs over 1,068 snapshots on both engines.
+- [Direct import upgrades](structure.md#certificate-output-and-policy) check
+  prior inputs and normal-return promises across authenticated units.
+  [Cold and warm controls](../tools/spec-contracts-units-test.sh) exercise
+  both directions and distinguish stale callers from rebound imports.
 - [Change notes](structure.md#change-notes) count repeated operation sites.
   [Unit notes](../tools/unit-certificate-test.sh) track callers across
   authenticated imports, including reused schedule units.
@@ -118,8 +122,8 @@
 
 ## Next
 
-Measure refusals that need multiple arithmetic premises before extending
-certificate proofs beyond single comparisons.
+Group unproved certificate implications by their printed sequent digest.
+Check which valid changes need more than one arithmetic premise.
 
 Try a library-scale package with a separate Rust client.
 

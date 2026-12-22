@@ -1135,6 +1135,44 @@ The [policy controls](../tools/certificate-implication-test.sh) replay both
 directions on the interpreter and native ELF and delete a bound check to
 verify that the off-by-one case detects it.
 
+**Unproved implications.** Both certificate modes print `sha256=… sequent=…`
+on stderr when the implication checker cannot prove a judgment and has no
+counterexample. The digest covers the exact text following `sequent=` up to
+but excluding the newline. `valvalia-sequent 1` lists positional parameter
+and result domains (`bool`, `i64`, `usize`, or `opaque` for other slots).
+Length observations are unsigned and explicit in the nodes. Each bracketed
+list under `premise` or `goal` is one admitted clause in valvalia IR node
+order, without source coordinates. Each side denotes a conjunction.
+Grouping identical lines by digest measures demand for proofs. A binding
+or signature mismatch has no same-signature implication to log. A digest
+does not authorize a change.
+
+**Direct import upgrades.** Add `--check-imports` to the
+unit certificate command with `--unit-builds`.
+This option excludes `--policy` and `--refactor`. Each revision must first
+pass ordinary unit admission. Each prior imported function slot must still
+resolve in its consumer to the same defining unit and linkage name. Each
+side uses its own exact authenticated interface. Missing or rebound imports
+refuse even if the two bodies compare equal by position.
+
+The positional signature, including return origins, the authority ceiling
+and checked host authority must agree. The same implication checker proves
+both obligations over captured entry values and normal returns.
+
+- `old requires ⇒ new requires` keeps every previously permitted input.
+- `old requires ∧ new ensures ⇒ old ensures` preserves the result promise
+  for those inputs.
+
+For example, removing a four-byte input cap while keeping the slice bound
+and exact result length passes. Tightening the cap to three refuses even
+when the [three-byte example](../tools/spec-contracts-units-test.sh)
+prints the same result. `E_CERTIFICATE_IMPORT` identifies the prior slot and
+target. JSON `direct_imports` counts checked and refused prior slots even
+at `--limit 0`. New slots have no prior obligation. Indirect dispatch stays
+unknown. The check preserves runtime guards and exact import admission.
+It proves declared compatibility only. Trap freedom, termination and
+behavioral equivalence remain open.
+
 `--refactor` implies `--policy` and refuses changed review rows unless the
 independent checked-IR equivalence checker establishes one of two narrow
 witnesses:

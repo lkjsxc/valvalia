@@ -1,5 +1,5 @@
-//! A sufficient proof of New => Old over admitted, same-signature clauses
-//! of ONE kind. No call-site facts, program paths or sampled inputs.
+//! A sufficient proof of premise => goal over admitted, same-signature
+//! clauses. The caller selects the clause sets and direction. No call-site facts, program paths or sampled inputs.
 use crate::ir::{BinaryOp, Function, Program, SpecClause, SpecOp, TypeKind};
 use std::collections::BTreeMap;
 

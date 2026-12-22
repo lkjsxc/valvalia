@@ -4,6 +4,41 @@
 use crate::interpreter::spec_value;
 use crate::ir::{Function, Program, SpecClause, SpecOp, TypeKind};
 
+// One replayable, location-free line per unproved implication. Length
+// observations carry their own unsigned type and slot kind in the IR nodes.
+// This digest identifies demand and confers no authority to admit a proof.
+fn slot(program: &Program, ty: usize) -> &'static str {
+    match &program.types[ty].kind {
+        TypeKind::Bool => "bool",
+        TypeKind::Int { signed: true, bits: 64 } => "i64",
+        TypeKind::Int { signed: false, bits: 64 } => "usize",
+        _ => "opaque",
+    }
+}
+
+fn graphs(text: &mut String, clauses: &[SpecClause]) {
+    for clause in clauses {
+        text.push_str(" [");
+        crate::ir_text::write_spec_nodes(text, &clause.nodes);
+        text.push_str(" ]");
+    }
+}
+
+pub(crate) fn sequent(program: &Program, function: &Function, premise: &[SpecClause], goal: &[SpecClause]) -> String {
+    let mut text = "valvalia-sequent 1 params".to_string();
+    for at in 0usize..function.params {
+        text.push(' ');
+        text.push_str(slot(program, function.locals[at].ty));
+    }
+    text.push_str(" result ");
+    text.push_str(slot(program, function.result));
+    text.push_str(" premise");
+    graphs(&mut text, premise);
+    text.push_str(" goal");
+    graphs(&mut text, goal);
+    text
+}
+
 fn holds(program: &Program, function: &Function, clauses: &[SpecClause], values: &[Option<u64>])
     -> Option<bool> {
     for clause in clauses {

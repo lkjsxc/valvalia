@@ -57,6 +57,8 @@ actions in status, and contracts in docs/ir.md and docs/language.md. Keep
 optimization results in docs/optimization-ledger.md and link detailed evidence
 from its owning topic.
 
+Distinguish preserving guards from preserving callers. Test an old permitted
+input excluded by a tighter bound even when the usual sample still passes.
 Bind witnesses to emitted IR, numeric sites and native bytes. Resolve aliased origins.
 For runtime-selected native code, exercise every selector in the ordinary gate
 on one capable host. Force fallbacks without enabling unsupported instructions.

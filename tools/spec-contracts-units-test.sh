@@ -249,6 +249,108 @@ grep -Fq 'checked=2 reused=0' "$work/length-cold.stats" || fail 'length cold adm
 grep -Fq 'checked=0 reused=2 emitted=0' "$work/length-warm.stats" || fail 'length warm reuse'
 cmp -s "$work/length-cold" "$work/length-warm" || fail 'length warm image differs'
 source_values length-cold '1:1'
+
+# An upgrade checks prior direct bindings, independently of the three-byte
+# sample. Use a fresh store for each pair, then reopen both sets of receipts.
+cp -R "$work/source" "$work/baseline"
+upgrades=0
+upgrade() {
+    local case_name=$1 expected=$2 reason=$3 baseline=${4:-baseline} phase status
+    local dir=$work/$case_name
+    mkdir "$dir.store"
+    local -a args=(certificate units.vva --against units.vva --unit-builds --source-dir "$dir"
+        --against-source-dir "$work/$baseline" --library-dir "$library" --against-library-dir "$library"
+        --store "$dir.store" --store-key "$work/key")
+    for phase in cold warm; do
+        status=0
+        "$compiler" "${args[@]}" --check-imports --format note-json --limit 0 \
+            > "$dir.$phase.json" 2> "$dir.$phase.err" || status=$?
+        [[ $status == "$expected" ]] || { cat "$dir.$phase.err" >&2; fail "$case_name/$phase verdict"; }
+        jq -e --argjson refused "$expected" '.direct_imports == {checked:2, refused:$refused, indirect:"unknown"}
+            and .counts.omitted>0 and .changes==[]' "$dir.$phase.json" >/dev/null || fail "$case_name/$phase coverage"
+        if ((expected)); then
+            grep -Fq 'E_CERTIFICATE_IMPORT "app::ir:provider::' "$dir.$phase.err" || fail "$case_name/$phase import"
+            grep -Fq "$reason" "$dir.$phase.err" || fail "$case_name/$phase reason"
+        else
+            [[ ! -s $dir.$phase.err ]] || fail "$case_name/$phase unexpected refusal"
+        fi
+        upgrades=$((upgrades+1))
+    done
+    cmp "$dir.cold.json" "$dir.warm.json"
+    cmp "$dir.cold.err" "$dir.warm.err"
+    "$compiler" check-units units.vva --source-dir "$dir" --library-dir "$library" \
+        --store "$dir.store" --store-key "$work/key" > "$dir.warm"
+    grep -Fq 'checked=0 reused=2' "$dir.warm" || fail "$case_name missed warm receipts"
+    if [[ $case_name == tighter ]]; then
+        if "$compiler" "${args[@]}" --policy --check-imports > "$dir.mix" 2> "$dir.mix.err"; then
+            fail 'conflicting proof directions accepted'
+        fi
+        grep -Fq 'E_USAGE --check-imports' "$dir.mix.err" || fail 'incompatible flags diagnostic'
+        "$compiler" build-units units.vva --source-dir "$dir" --library-dir "$library" \
+            --store "$dir.store" --store-key "$work/key" --grant out -o "$dir.elf" > "$dir.build"
+        image_value "$dir.elf" '1:1'
+        "$compiler" "${args[@]}" --policy --limit 0 > "$dir.policy"
+    fi
+}
+for variant in dropped tighter weaker rebound ceiling wider combined shape origin-old origin; do
+    cp -R "$work/baseline" "$work/$variant"
+done
+sed -i '/input.len() <= 4usize/d' "$work/dropped/provider.vva"
+sed -i 's/input.len() <= 4usize/input.len() <= 3usize/' "$work/tighter/provider.vva"
+sed -i 's/result.len() == n/result.len() <= n/' "$work/weaker/provider.vva"
+# Rename only the provider first. A saved parent receipt cannot authorize
+# this stale consumer on either pass. Admission fails before comparison.
+cp -R "$work/baseline" "$work/stale"
+sed -i 's/prefix/replacement/g' "$work/stale/provider.vva"
+mkdir "$work/stale.store"
+for phase in cold warm; do
+    if "$compiler" certificate units.vva --against units.vva --unit-builds --check-imports \
+            --source-dir "$work/stale" --against-source-dir "$work/baseline" \
+            --library-dir "$library" --against-library-dir "$library" \
+            --store "$work/stale.store" --store-key "$work/key" \
+            > "$work/stale.$phase" 2> "$work/stale.$phase.err"; then fail 'stale caller admitted'; fi
+    [[ ! -s $work/stale.$phase ]] || fail 'stale caller received a certificate'
+    grep -Fq 'E_NAME unresolved name crate::provider::prefix' "$work/stale.$phase.err" || { cat "$work/stale.$phase.err" >&2; fail 'stale caller diagnostic'; }
+    upgrades=$((upgrades+1))
+done
+cmp "$work/stale.cold.err" "$work/stale.warm.err"
+# Both renamed roots admit independently. Ordinal equality must never
+# attach a proof to a different linker name.
+sed -i 's/prefix/replacement/g' "$work/rebound/"{app,provider}.vva
+sed -i '1s/authority()/authority(stdout_write)/' "$work/ceiling/provider.vva"
+sed -i 's/input.len() <= 4usize/input.len() <= 5usize/' "$work/wider/provider.vva"
+upgrade dropped 0 ''
+upgrade tighter 1 'changed=requires refuted p0:input.len()=4'
+upgrade weaker 1 'changed=ensures unproved'
+# Check the actual premises, direction and digest, independently of location.
+sequent='valvalia-sequent 1 params opaque usize result opaque premise'
+sequent+=' [ param:1 param_len:0 binary:<=:0:1 ] [ param_len:0 usize:4 binary:<=:0:1 ]'
+sequent+=' [ result_len param:1 binary:<=:0:1 ] goal [ result_len param:1 binary:==:0:1 ]'
+digest=$(printf '%s' "$sequent" | sha256sum)
+grep -Fq "sha256=${digest%% *} sequent=$sequent" "$work/weaker.cold.err" || fail 'missing postcondition sequent'
+if grep -Fq 'sequent=' "$work/tighter.cold.err"; then fail 'refuted bound requested proof'; fi
+upgrade rebound 1 'changed=binding'
+upgrade ceiling 1 'changed=authority'
+upgrade wider 0 ''
+sed -i 's/other: &\[u8\]/other: \&[u8; 3]/' "$work/shape/provider.vva"
+sed -i 's/bytes\[\.\.2usize\]/bytes/' "$work/shape/app.vva"
+upgrade shape 1 'changed=signature'
+# Same parameter types, same result type and same concrete backing array.
+# Switching which parameter lends the returned view still breaks the contract.
+for variant in origin-old origin; do
+    sed -i '1,4d' "$work/$variant/provider.vva"
+    sed -i "/^pub fn prefix/c pub fn prefix<'a>(input: &'a [u8], n: usize, other: &[u8]) -> &'a [u8] { &input[..n] }" "$work/$variant/provider.vva"
+    sed -i 's/prefix(&bytes, count)/prefix(\&bytes, count, \&bytes)/' "$work/$variant/app.vva"
+done
+sed -i "/^pub fn prefix/c pub fn prefix<'a>(input: &[u8], n: usize, other: &'a [u8]) -> &'a [u8] { &other[..n] }" "$work/origin/provider.vva"
+upgrade origin 1 'changed=signature' origin-old
+# The old entry condition proves one conjunct and the new postcondition
+# proves the other. Neither the new precondition nor the new post suffices.
+cp -R "$work/baseline" "$work/combined-old"
+sed -i '/ensures(result <= input.len())/a #[ensures(n <= input.len())]' "$work/combined-old/provider.vva"
+sed -i '7,$ { /requires(n <= input.len())/d; }' "$work/combined/provider.vva"
+upgrade combined 0 '' combined-old
+
 index_source
 length_query provider::prefix
 grep -Fq '= arg0.len();' "$work/query" || fail 'query omitted input length'
@@ -557,6 +659,8 @@ sed -i 's/{ values\[\.\.count\].len() }/{ if values.len() == 0usize { return 0us
 assert_trap trait-ensure R0010 4 'postcondition failed'
 grep -Fq 'checked=2 reused=0' "$work/trait-ensure.stats" || fail 'trait predicate reused stale consumer'
 
+[[ $upgrades == 20 ]] || fail "expected 20 upgrade verdicts, completed $upgrades"
+printf 'direct imports expected=20 completed=%d results=%d complete\n' "$upgrades" "$upgrades"
 elapsed=$(awk -v ns="$(($(date +%s%N)-started))" 'BEGIN {printf "%.3f", ns/1000000000}')
 printf 'ok spec-contracts-units: %d values, %d located traps, cold/warm and body/contract invalidation, authenticated query facts and checked meaning (%s s)\n' \
     "$values" "$traps" "$elapsed"

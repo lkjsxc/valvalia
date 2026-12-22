@@ -45,6 +45,11 @@ fn dependency_changed(old: &Selection, new: &Selection, left: &review::Claim, ri
 // Never join on a display or a canonical review name. The checker resolves
 // reexports to the defining binding, even when reached through several imports.
 type Link = (String, String, String);
+struct Target {
+    slot: usize,
+    definition: String,
+    linkage: String,
+}
 struct Package {
     graph: impact::Graph,
     definitions: BTreeMap<Link, (usize, String)>,
@@ -82,12 +87,15 @@ impl Package {
         }
         Ok(())
     }
-    fn link(&mut self) -> Result<BTreeMap<String, (usize, String)>, String> {
+    fn link(&mut self) -> Result<BTreeMap<String, Target>, String> {
         let mut targets = BTreeMap::new();
         for (key, slot, id) in &self.imports {
             let target = self.definitions.get(key).ok_or_else(|| problem("unit note import has no selected definition"))?;
             self.graph.users[target.0].push(*slot);
-            targets.insert(id.clone(), (*slot, target.1.clone()));
+            let resolved = Target { slot: *slot, definition: target.1.clone(), linkage: key.2.clone() };
+            if targets.insert(id.clone(), resolved).is_some() {
+                return Err(problem("duplicate unit import occurrence"));
+            }
         }
         Ok(targets)
     }
@@ -96,20 +104,19 @@ struct Note {
     impact: impact::Partition,
     sites: BTreeMap<String, (Vec<String>, Vec<String>)>,
 }
-fn partition(mut old: Package, mut new: Package) -> Result<impact::Partition, String> {
-    let prior = old.link()?;
-    let current = new.link()?;
+fn partition(mut old: Package, mut new: Package, prior: &BTreeMap<String, Target>, current: &BTreeMap<String, Target>)
+    -> impact::Partition {
     // Ordinal equality of two local projections can erase a change of
     // import target. Compare the resolved definitions in that correspondence.
-    for (id, (slot, target)) in &prior {
+    for (id, target) in prior {
         if let Some(after) = current.get(id) {
-            if target == &after.1 { continue; }
-            new.graph.roots.push(after.0);
+            if target.definition == after.definition { continue; }
+            new.graph.roots.push(after.slot);
         }
-        old.graph.roots.push(*slot);
+        old.graph.roots.push(target.slot);
     }
-    for (id, (slot, _)) in &current {
-        if !prior.contains_key(id) { new.graph.roots.push(*slot); }
+    for (id, target) in current {
+        if !prior.contains_key(id) { new.graph.roots.push(target.slot); }
     }
     let (removed, old_unknown) = old.graph.reach();
     let (affected, unknown) = new.graph.reach();
@@ -120,7 +127,7 @@ fn partition(mut old: Package, mut new: Package) -> Result<impact::Partition, St
         else if unknown[index] || old_unknown[*before] { out.unknown.push(id); }
         else { out.unaffected.push(id); }
     }
-    Ok(out)
+    out
 }
 fn sites(body: Option<&review::Body>) -> BTreeMap<String, verified::SiteCounts> {
     let Some(body) = body else { return BTreeMap::new(); };
@@ -140,6 +147,7 @@ struct UnitClaim {
 }
 struct Report {
     note: Option<Note>,
+    imports: Option<(usize, usize)>,
     rows: Vec<Row>,
     units: Vec<UnitClaim>,
     parent: usize,
@@ -150,17 +158,39 @@ struct Report {
     removed: usize,
     refused: String,
 }
+// Each side has already resolved its own exact interface. Across revisions
+// require the same defining unit and linkage, even under ordinal renaming.
+// A prior import disappearing is a refusal, never a vacuous proof.
+fn check_upgrades(report: &mut Report, prior: &BTreeMap<String, Target>, current: &BTreeMap<String, Target>,
+    failures: &BTreeMap<String, String>) {
+    let mut refused = 0usize;
+    for (id, target) in prior {
+        let reason = match current.get(id) {
+            Some(after) if target.definition == after.definition && target.linkage == after.linkage => {
+                let Some(reason) = failures.get(&target.definition) else { continue; };
+                reason.as_str()
+            }
+            _ => "changed=binding unproved missing or replaced import",
+        };
+        if !report.refused.is_empty() { report.refused.push('\n'); }
+        report.refused.push_str(&format!("E_CERTIFICATE_IMPORT {} target={} {reason}",
+            semantic::quote(id), semantic::quote(&target.definition)));
+        refused += 1usize;
+    }
+    report.imports = Some((prior.len(), refused));
+}
 fn open(store: &mut store::Store, claim: &review::Claim) -> Result<review::Body, String> {
     review::Body::open(store, claim).ok_or_else(|| problem("authenticated unit body receipt unavailable; retry with adequate store space"))
 }
-fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: bool, refactor: bool, note: bool) -> Result<Report, String> {
+fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: bool, refactor: bool, note: bool, check_imports: bool) -> Result<Report, String> {
     let mut names = BTreeSet::new();
     for (name, _) in &old.bodies { names.insert(name.clone()); }
     for (name, _) in &new.bodies { names.insert(name.clone()); }
     let mut parent = Package::new();
     let mut candidate = Package::new();
     let mut operations = BTreeMap::new();
-    let mut report = Report { note: None, rows: Vec::new(), units: Vec::new(), parent: 0usize, candidate: 0usize,
+    let mut failures = BTreeMap::new();
+    let mut report = Report { note: None, imports: None, rows: Vec::new(), units: Vec::new(), parent: 0usize, candidate: 0usize,
         identical: 0usize, modified: 0usize, added: 0usize, removed: 0usize, refused: String::new() };
     for name in names {
         let left = old.bodies.get(&name);
@@ -180,7 +210,7 @@ fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: b
         if (exact || local_exact) && !affected {
             // Equality skips checking and fact comparison, but the caller
             // edges in a reused body can still reach a changed dependency.
-            if note {
+            if note || check_imports {
                 let changed = BTreeSet::new();
                 let a = open(store, left.unwrap())?;
                 parent.append(&name, &left.unwrap().interface, &a, &changed)?;
@@ -205,14 +235,16 @@ fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: b
             // dependent's local exact receipt happens to be equal.
             let a = match left { Some(claim) => Some(open(store, claim)?), None => None };
             let mut b = match right { Some(claim) => Some(open(store, claim)?), None => None };
+            let mut rejected = BTreeMap::new();
             let (pair, renamed) = verified::unit_certificate(
                 a.as_ref().map(|body| (&body.program, body.local.as_slice(), body.operations.as_slice(), &body.origins)),
                 b.as_ref().map(|body| (&body.program, body.local.as_slice(), body.operations.as_slice(), &body.origins)),
-                policy, refactor)?;
-            if note {
+                policy, refactor, if check_imports { Some(&mut rejected) } else { None })?;
+            for (id, reason) in rejected { failures.insert(format!("{name}::{id}"), reason); }
+            if note || check_imports {
                 // Follow exactly the ordinal correspondence used for facts.
                 if !renamed.is_empty() { b.as_mut().unwrap().origins.functions = renamed; }
-                let changed = match (&a, &b) {
+                let changed = if !note { BTreeSet::new() } else { match (&a, &b) {
                     (Some(old), Some(new)) => impact::dependencies(&old.program, &old.origins.functions, &old.origins.types,
                         &new.program, &new.origins.functions, &new.origins.types, &pair.facts).1,
                     _ => {
@@ -220,9 +252,11 @@ fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: b
                         for fact in &pair.facts { ids.insert(fact.identity.clone()); }
                         ids
                     }
-                };
+                } };
                 if let Some(body) = &a { parent.append(&name, &left.unwrap().interface, body, &changed)?; }
                 if let Some(body) = &b { candidate.append(&name, &right.unwrap().interface, body, &changed)?; }
+            }
+            if note {
                 for (id, changes) in verified::site_changes(&sites(a.as_ref()), &sites(b.as_ref())) {
                     operations.insert(format!("{name}::{id}"), changes);
                 }
@@ -255,7 +289,12 @@ fn compare(store: &mut store::Store, old: &Selection, new: &Selection, policy: b
                 fact: Fact { identity: name, kind: "unit-interface".to_string(), before, after } });
         }
     }
-    if note { report.note = Some(Note { impact: partition(parent, candidate)?, sites: operations }); }
+    if note || check_imports {
+        let prior = parent.link()?;
+        let current = candidate.link()?;
+        if check_imports { check_upgrades(&mut report, &prior, &current, &failures); }
+        if note { report.note = Some(Note { impact: partition(parent, candidate, &prior, &current), sites: operations }); }
+    }
     Ok(report)
 }
 
@@ -319,6 +358,9 @@ fn render(report: &Report, old: &Selection, new: &Selection, limit: usize, forma
                 semantic::quote(&unit.name), semantic::quote(&unit.reason), unit.dependency_changed, unit.projection_changed));
         }
         out.push_str("],\"all_other_instances_identical\":true");
+        if let Some((checked, refused)) = report.imports {
+            out.push_str(&format!(",\"direct_imports\":{{\"checked\":{checked},\"refused\":{refused},\"indirect\":\"unknown\"}}"));
+        }
         if let Some(note) = &report.note {
             out.push_str(",\"operation_sites\":[");
             let mut first = true;
@@ -335,6 +377,9 @@ fn render(report: &Report, old: &Selection, new: &Selection, limit: usize, forma
         }
         out.push_str("}\n");
     } else {
+        if let Some((checked, refused)) = report.imports {
+            out.push_str(&format!("Direct imports  checked={checked} refused={refused} indirect=unknown\n"));
+        }
         if let Some(note) = &report.note {
             let mut calls = 0usize;
             for (_, (removed, added)) in &note.sites { calls += removed.len() + added.len(); }
@@ -383,7 +428,7 @@ fn render(report: &Report, old: &Selection, new: &Selection, limit: usize, forma
 }
 
 pub(crate) fn run(world: &mut World, before: &Options, after: &Options, stats: &mut Stats,
-    limit: usize, format: &str, policy: bool, refactor: bool) -> Result<u8, String> {
+    limit: usize, format: &str, policy: bool, refactor: bool, check_imports: bool) -> Result<u8, String> {
     let mut before = before.clone(); before.command = "check-units".to_string();
     let mut after = after.clone(); after.command = "check-units".to_string();
     let mut memo = Memo::new(world, &before);
@@ -392,7 +437,7 @@ pub(crate) fn run(world: &mut World, before: &Options, after: &Options, stats: &
     drop(memo);
     let mut memo = Memo::new(world, &after);
     let new = select(world, &after, stats, &mut memo)?;
-    let report = compare(memo.store.as_mut().unwrap(), &old, &new, policy, refactor, matches!(format, "note" | "note-json"))?;
+    let report = compare(memo.store.as_mut().unwrap(), &old, &new, policy, refactor, matches!(format, "note" | "note-json"), check_imports)?;
     memo.store.as_mut().unwrap().finish();
     world.stdout().write(render(&report, &old, &new, limit, format).as_bytes());
     if !report.refused.is_empty() { return Err(report.refused); }

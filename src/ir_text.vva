@@ -1436,21 +1436,25 @@ pub(crate) fn write_function(function: &Function) -> String {
 fn write_spec_clauses(text: &mut String, name: &str, clauses: &[SpecClause]) {
     for clause in clauses {
         text.push_str(&format!("{name} @{}/{}:{}", clause.file, clause.line, clause.column));
-        for node in &clause.nodes {
-            match node {
-                SpecOp::Bool(value) => text.push_str(if *value { " bool:true" } else { " bool:false" }),
-                SpecOp::Int(value) => text.push_str(&format!(" int:{value}")),
-                SpecOp::Usize(value) => text.push_str(&format!(" usize:{value}")),
-                SpecOp::ParamLen(index) => text.push_str(&format!(" param_len:{index}")),
-                SpecOp::ParamOwnedLen(index) => text.push_str(&format!(" param_owned_len:{index}")),
-                SpecOp::ResultOwnedLen => text.push_str(" result_owned_len"),
-                SpecOp::ResultLen => text.push_str(" result_len"),
-                SpecOp::Param(index) => text.push_str(&format!(" param:{index}")),
-                SpecOp::Result => text.push_str(" result"),
-                SpecOp::Not(input) => text.push_str(&format!(" not:{input}")),
-                SpecOp::Binary { op, left, right } => text.push_str(&format!(" binary:{}:{left}:{right}", op.as_str())),
-            }
-        }
+        write_spec_nodes(text, &clause.nodes);
         text.push('\n');
+    }
+}
+
+pub(crate) fn write_spec_nodes(text: &mut String, nodes: &[SpecOp]) {
+    for node in nodes {
+        match node {
+            SpecOp::Bool(value) => text.push_str(if *value { " bool:true" } else { " bool:false" }),
+            SpecOp::Int(value) => text.push_str(&format!(" int:{value}")),
+            SpecOp::Usize(value) => text.push_str(&format!(" usize:{value}")),
+            SpecOp::ParamLen(index) => text.push_str(&format!(" param_len:{index}")),
+            SpecOp::ParamOwnedLen(index) => text.push_str(&format!(" param_owned_len:{index}")),
+            SpecOp::ResultOwnedLen => text.push_str(" result_owned_len"),
+            SpecOp::ResultLen => text.push_str(" result_len"),
+            SpecOp::Param(index) => text.push_str(&format!(" param:{index}")),
+            SpecOp::Result => text.push_str(" result"),
+            SpecOp::Not(input) => text.push_str(&format!(" not:{input}")),
+            SpecOp::Binary { op, left, right } => text.push_str(&format!(" binary:{}:{left}:{right}", op.as_str())),
+        }
     }
 }
