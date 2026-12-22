@@ -229,7 +229,8 @@ impl Expansion<'_> {
         self.p.patterns.push(node);
         let source = self.p.copies.pattern(id).unwrap_or(id);
         self.p.copies.patterns.push(source);
-        if let Some(binding) = self.p.macro_pattern_bindings.get(&id).copied() {
+        let found = self.p.macro_pattern_bindings.get(&id).copied();
+        if let Some(binding) = found {
             self.p.macro_pattern_bindings.insert(copy, binding);
         }
         self.work.push((Node::Pattern(copy), env));
@@ -257,15 +258,19 @@ impl Expansion<'_> {
         let copy = self.p.types.len();
         let node = self.p.types[id].clone();
         self.p.types.push(node);
-        if let Some(mut form) = self.p.impl_traits.get(&id).cloned() {
+        let found = self.p.impl_traits.get(&id).cloned();
+        if let Some(mut form) = found {
             let mut bounds = Vec::new();
             for bound in &form.bounds { bounds.push(self.ty(*bound, env)); }
             form.bounds = bounds;
             self.p.impl_traits.insert(copy, form);
         }
-        if let Some(text) = self.p.constant_arguments.get(&id).cloned() { self.p.constant_arguments.insert(copy, text); }
-        if let Some(owner) = self.p.value_argument_lists.get(&id).cloned() { self.p.value_argument_lists.insert(copy, owner); }
-        if let Some(span) = self.p.array_length_spans.get(&id).copied() { self.p.array_length_spans.insert(copy, span); }
+        let found = self.p.constant_arguments.get(&id).cloned();
+        if let Some(text) = found { self.p.constant_arguments.insert(copy, text); }
+        let found = self.p.value_argument_lists.get(&id).cloned();
+        if let Some(owner) = found { self.p.value_argument_lists.insert(copy, owner); }
+        let found = self.p.array_length_spans.get(&id).copied();
+        if let Some(span) = found { self.p.array_length_spans.insert(copy, span); }
         if self.p.relaxed_bounds.contains(&id) { self.p.relaxed_bounds.insert(copy); }
         self.work.push((Node::Type(copy), env));
         copy
@@ -314,7 +319,8 @@ impl Expansion<'_> {
             qualification.trait_ty = self.maybe_type(qualification.trait_ty, env);
             path.qualification = Some(qualification);
         } else if let Some(at) = path.name.find("::") {
-            if let Some(ty) = self.envs[env].types.get(&path.name[..at].to_string()).copied() {
+            let found = self.envs[env].types.get(&path.name[..at].to_string()).copied();
+            if let Some(ty) = found {
                 let receiver = self.ty(ty, 0usize);
                 let member = path.name[at + 2usize..].to_string();
                 path.name = member;
@@ -331,7 +337,8 @@ impl Expansion<'_> {
 
     fn record_path(&mut self, path: Path, site: Site, env: usize) -> Result<Path> {
         if path.qualification.is_none() && path.args.is_empty() {
-            if let Some(ty) = self.envs[env].types.get(&path.name).copied() {
+            let found = self.envs[env].types.get(&path.name).copied();
+            if let Some(ty) = found {
                 let (index, inner) = self.record(ty, site.span)?;
                 let mut args = Vec::new();
                 for parameter in self.p.structs[index].generics.clone() {
@@ -372,7 +379,8 @@ impl Expansion<'_> {
     /// A dimension keeps its call as text. Name the selected instance there.
     fn dimensions(&mut self, id: TypeId, env: usize) -> Result<()> {
         let site = self.type_site(id);
-        if let Some(text) = self.p.constant_arguments.get(&id).cloned() {
+        let found = self.p.constant_arguments.get(&id).cloned();
+        if let Some(text) = found {
             if let Some(text) = self.dimension(&text, site, env)? {
                 if let Type::Path(path) = &mut self.p.types[id].kind { path.name = text.clone(); }
                 self.p.constant_arguments.insert(id, text);
@@ -570,7 +578,8 @@ impl Expansion<'_> {
         function.body = Some(self.block(function.template.unwrap(), env));
         function.comptime = Vec::new();
         function.template = None;
-        if let Some(patterns) = self.p.function_patterns.get(&template).cloned() {
+        let found = self.p.function_patterns.get(&template).cloned();
+        if let Some(patterns) = found {
             let mut copies = Vec::new();
             for (at, pattern) in patterns { copies.push((at, self.pattern(pattern, env))); }
             self.p.function_patterns.insert(index, copies);
@@ -679,7 +688,8 @@ impl Expansion<'_> {
                 region += 1usize;
                 continue;
             }
-            let Some(argument) = explicit.get(position).copied() else {
+            let found = explicit.get(position).copied();
+            let Some(argument) = found else {
                 return Err(problem(span, &format!("write the argument for {} to visit these fields", parameter.name)));
             };
             types.insert(parameter.name.clone(), argument);

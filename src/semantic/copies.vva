@@ -34,7 +34,8 @@ impl Copied {
     pub(super) fn binding(&mut self, result: &mut Catalog, program: &a::Program, evidence: &Option<Evidence>,
         pattern: usize, identities: &mut BTreeMap<usize, String>) -> Result<bool, String> {
         let Some(source) = program.copies.pattern(pattern) else { return Ok(false); };
-        let Some(identity) = identities.get(&source).cloned() else { return Ok(true); };
+        let found = identities.get(&source).cloned();
+        let Some(identity) = found else { return Ok(true); };
         identities.insert(pattern, identity.clone());
         let next = evidence.as_ref().and_then(|evidence| evidence.bindings.get(&pattern)).cloned();
         let ty = match self.bindings.get(&source) { Some(previous) => merge(previous.clone(), next), None => next };
@@ -49,7 +50,8 @@ impl Copied {
         expression: usize) -> Result<bool, String> {
         let Some(source) = program.copies.expression(expression) else { return Ok(false); };
         let next = evidence.as_ref().and_then(|evidence| evidence.expressions.get(&expression)).cloned();
-        let Some((index, previous)) = self.calls.get(&source).cloned() else {
+        let found = self.calls.get(&source).cloned();
+        let Some((index, previous)) = found else {
             self.calls.insert(source, (result.items.len(), next));
             return Ok(false);
         };
@@ -68,7 +70,8 @@ pub(super) fn open_templates(result: &mut Catalog, files: &[SourceText], program
     for (index, function) in program.functions.iter().enumerate() {
         let Some(body) = function.template else { continue; };
         let owner = result.function_ids[index].clone();
-        if let Some(item) = result.by_identity.get(&owner).copied() { result.items[item].references_complete = false; }
+        let found = result.by_identity.get(&owner).copied();
+        if let Some(item) = found { result.items[item].references_complete = false; }
         if used.contains(&index) { continue; }
         let span = program.blocks[body].span;
         for token in &files[span.file].tokens {
