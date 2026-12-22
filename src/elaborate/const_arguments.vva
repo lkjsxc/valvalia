@@ -1,7 +1,8 @@
 //! Const usize source arguments and disposable rigid array identities.
 use super::{a, err, ir, Compiler, Result, TypeKey};
 use crate::generics::const_arguments::{self as const_generics, Value};
-use std::collections::BTreeMap;
+use crate::resolve::constants;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl Compiler<'_> {
     pub(super) fn constant(&mut self, count: usize) -> usize {
@@ -234,7 +235,7 @@ fn operand_error(span: a::Span) -> a::Diagnostic {
 pub(super) fn repeat_call(source: &a::Program, count: a::ExprId) -> Result<Call> {
     let node = &source.exprs[count];
     if let a::Expr::Binary { .. } = &node.kind {
-        return crate::generics::dimensions::expression(source, count)
+        return constants::expression(source, count)
             .and_then(|text| crate::dimension_syntax::call(&text))
             .ok_or_else(|| err(node.span, "E_UNSUPPORTED",
                 "a length expression takes usize arithmetic over literals, constants and const parameters"));
@@ -406,7 +407,7 @@ fn length(target: &Dimension, values: &[usize], span: a::Span) -> Result<usize> 
         .ok_or_else(|| err(span, "E_TYPE", "invalid length expression"))?;
     let text = format!("const fn length({parameters}) -> usize {{ {body} }}");
     let parsed = crate::syntax::parse(&text)?;
-    let program = crate::resolve::resolve(&parsed)?;
+    let program = resolve(&parsed)?;
     match Compiler::new_with_capture(&program, false)?.interpret(0usize, values, span, Purpose::Length)? {
         crate::interpreter::Scalar::Int { value, .. } => Ok(value as usize),
         _ => Err(err(span, "E_TYPE", "a length expression must be usize")),
@@ -415,7 +416,7 @@ fn length(target: &Dimension, values: &[usize], span: a::Span) -> Result<usize> 
 
 /// Run one constant's initializer, appended as a const function without
 /// parameters, and return the literal that stands for it.
-pub(crate) fn evaluate_constant(source: &a::Program, index: usize, span: a::Span) -> Result<a::Expr> {
+fn evaluate_constant(source: &a::Program, index: usize, span: a::Span) -> Result<a::Expr> {
     let compiler = Compiler::new_with_capture(source, false)?;
     match compiler.interpret(index, &[0usize; 0], span, Purpose::Constant)? {
         crate::interpreter::Scalar::Bool(value) => Ok(a::Expr::Bool(value)),
@@ -426,6 +427,100 @@ pub(crate) fn evaluate_constant(source: &a::Program, index: usize, span: a::Span
             Ok(a::Expr::Int(crate::interpreter::wide_integer_text(low, high, signed))),
         _ => Err(err(span, "E_UNSUPPORTED", "a constant initialized by a call must be an integer, bool or char")),
     }
+}
+
+/// Each initializer runs as the body of a const function without parameters.
+/// The caller removes these functions before any later stage sees the program.
+fn entry(program: &mut a::Program, index: usize) {
+    let constant = program.constants[index].clone();
+    let node = &program.exprs[constant.value];
+    let scope = crate::resolve::module_scope(program, node.scope);
+    let block = a::Block { scope, parent: node.block, statements: Vec::new(), tail: Some(constant.value), span: node.span };
+    program.blocks.push(block);
+    let body = program.blocks.len() - 1usize;
+    program.functions.push(a::Function { const_qualified: true, type_results: Vec::new(), comptime: Vec::new(), template: None,
+        name: format!("$constant:{index}:{}", constant.name), module: constant.module, generics: Vec::new(), predicates: Vec::new(), outlives: Vec::new(),
+        params: Vec::new(), result: constant.ty, body: Some(body), attrs: Vec::new(), public: a::Visibility::Private, span: constant.span });
+    program.function_owners.push(a::FunctionOwner::Free);
+}
+
+fn fold(program: &mut a::Program) -> Result<()> {
+    let (mut pending, mut called) = {
+        let names = crate::resolve::Resolver::new(program)?;
+        let pending = constants::uses(program, &names)?;
+        let mut called = BTreeSet::new();
+        for (index, constant) in program.constants.iter().enumerate() {
+            if constant.owner.is_none() && !constant.image_storage {
+                if let Ok(Some(_)) = crate::generics::constant_call(program, &names, index) { called.insert(index); }
+            }
+        }
+        (pending, called)
+    };
+    if pending.is_empty() && called.is_empty() { return Ok(()); }
+    crate::generics::constant_cycles(program)?;
+    let mut known: BTreeMap<usize, usize> = BTreeMap::new();
+    loop {
+        let mut waiting = Vec::new();
+        let mut demanded = called.clone();
+        for site in pending {
+            let mut complete = true;
+            let mut values = BTreeMap::new();
+            for (name, index) in &site.atoms {
+                if !known.contains_key(index) {
+                    if let Some(value) = constants::literal(program, *index, program.constants[*index].span)? { known.insert(*index, value); }
+                }
+                match known.get(index) {
+                    Some(value) => { values.insert(name.clone(), *value); }
+                    None => { complete = false; demanded.insert(*index); }
+                }
+            }
+            if complete {
+                constants::apply(program, &site, &values);
+            } else { waiting.push(site); }
+        }
+        pending = waiting;
+        if demanded.is_empty() { return Ok(()); }
+        // A constant whose own dimensions wait for another one succeeds in a
+        // later round. A round without progress reports the actual refusal.
+        let functions = program.functions.len();
+        let blocks = program.blocks.len();
+        for index in &demanded { entry(program, *index); }
+        let mut results = Vec::new();
+        let mut problem: Option<a::Diagnostic> = None;
+        for (offset, index) in demanded.iter().enumerate() {
+            let span = program.exprs[program.constants[*index].value].span;
+            match evaluate_constant(program, functions + offset, span) {
+                Ok(value) => results.push((*index, value)),
+                Err(error) => if problem.is_none() || error.code == "E_CONST_EVAL"
+                    && problem.as_ref().is_some_and(|first| first.code != "E_CONST_EVAL") { problem = Some(error); },
+            }
+        }
+        program.functions.truncate(functions);
+        program.function_owners.truncate(functions);
+        program.blocks.truncate(blocks);
+        if results.is_empty() { return Err(problem.expect("an evaluation round without a result has a refusal")); }
+        for (index, value) in results {
+            let authored = program.constants[index].value;
+            let value = match value {
+                a::Expr::Int(text) if text.starts_with('-') => {
+                    let magnitude = constants::beside(program, authored, a::Expr::Int(text[1usize..].to_string()));
+                    a::Expr::Unary { op: "-".to_string(), value: magnitude }
+                }
+                value => value,
+            };
+            let value = constants::beside(program, authored, value);
+            program.constants[index].value = value;
+            called.remove(&index);
+        }
+    }
+}
+
+/// Resolve names, then evaluate the named constants that lengths and const
+/// arguments use. The compiler reads only programs resolved this way.
+pub fn resolve(source: &a::Program) -> Result<a::Program> {
+    let mut program = crate::resolve::resolve(source)?;
+    if !source.resolved { fold(&mut program)?; }
+    Ok(program)
 }
 
 fn field_index(source: &a::Program, owner: usize, name: &str, select: bool,

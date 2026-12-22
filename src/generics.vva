@@ -1638,7 +1638,7 @@ fn trait_applications(source: &Program) -> Result<(), Diagnostic> {
 pub fn validate(source: &Program) -> Result<(), Diagnostic> {
     if !source.resolved {
         // Direct callers use the same recorded identities as compilation.
-        return validate(&crate::resolve::resolve(source)?);
+        return validate(&crate::elaborate::resolve(source)?);
     }
     declarations(source)?;
     dyn_traits::validate(source)?;

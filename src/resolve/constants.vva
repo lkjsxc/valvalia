@@ -1,7 +1,9 @@
 //! Named constants as compile-time operands. An array length, a repeat count,
 //! a const argument and an operand of a compile-time call all read a constant
 //! through one evaluator, and so does a constant initialized by a const call.
-//! Each value becomes a literal here. Later stages see no new source form.
+//! This module finds the uses and writes the values. It evaluates nothing, so
+//! a root without the elaborator can resolve names. crate::elaborate::resolve
+//! runs the evaluator, and later stages see only literals.
 use super::*;
 
 enum Place {
@@ -13,11 +15,38 @@ enum Place {
     Arithmetic(ExprId),
 }
 
-struct Use {
+pub(crate) struct Use {
     place: Place,
     text: String,
-    atoms: Vec<(String, usize)>,
+    pub atoms: Vec<(String, usize)>,
     declaration: DeclarationId,
+}
+
+/// A repeat count written as arithmetic, in the form that array types use.
+pub(crate) fn expression(source: &Program, id: ExprId) -> Option<String> {
+    let mut code = String::new();
+    let mut arguments = Vec::new();
+    arithmetic_operand(source, id, 0usize, &mut code, &mut arguments)?;
+    Some(crate::dimension_syntax::expression_text(&code, &arguments))
+}
+
+fn arithmetic_operand(source: &Program, id: ExprId, depth: usize, code: &mut String, arguments: &mut Vec<String>) -> Option<()> {
+    if depth >= 64usize { return None; }
+    match &source.exprs[id].kind {
+        Expr::Int(text) => arguments.push(text.clone()),
+        Expr::Path(path) if path.qualification.is_none() && path.args.is_empty() =>
+            arguments.push(crate::ast::macros::source_name(&path.name).to_string()),
+        Expr::Binary { op, left, right } => {
+            let (operation, _) = crate::dimension_syntax::operation(op)?;
+            arithmetic_operand(source, *left, depth + 1usize, code, arguments)?;
+            arithmetic_operand(source, *right, depth + 1usize, code, arguments)?;
+            code.push(operation);
+            return Some(());
+        }
+        _ => return None,
+    }
+    code.push('v');
+    Some(())
 }
 
 fn atom(written: &String, values: &BTreeMap<String, usize>) -> String {
@@ -154,7 +183,7 @@ fn argument_types(program: &Program) -> BTreeSet<TypeId> {
     result
 }
 
-fn uses(program: &Program, names: &Resolver<'_>) -> Result<Vec<Use>> {
+pub(crate) fn uses(program: &Program, names: &Resolver<'_>) -> Result<Vec<Use>> {
     let mut uses = Vec::new();
     for (id, node) in program.types.iter().enumerate() {
         match &node.kind {
@@ -180,7 +209,7 @@ fn uses(program: &Program, names: &Resolver<'_>) -> Result<Vec<Use>> {
                     Expr::Path(path) if path.qualification.is_none() && path.args.is_empty() =>
                         names.constant_use(program, written.scope, written.span, Place::Count(id), &path.name, &mut uses)?,
                     Expr::Call { .. } => names.call_operands(program, *count, &mut uses)?,
-                    Expr::Binary { .. } => if let Some(text) = crate::generics::dimensions::expression(program, *count) {
+                    Expr::Binary { .. } => if let Some(text) = expression(program, *count) {
                         names.constant_use(program, written.scope, written.span, Place::Arithmetic(id), &text, &mut uses)?;
                     },
                     _ => {}
@@ -201,7 +230,7 @@ fn uses(program: &Program, names: &Resolver<'_>) -> Result<Vec<Use>> {
     Ok(uses)
 }
 
-fn literal(program: &Program, index: usize, span: Span) -> Result<Option<usize>> {
+pub(crate) fn literal(program: &Program, index: usize, span: Span) -> Result<Option<usize>> {
     let Expr::Int(text) = &program.exprs[program.constants[index].value].kind else { return Ok(None); };
     let digits = text.replace('_', "");
     let digits = if digits.ends_with("usize") { &digits[..digits.len() - 5usize] } else { digits.as_str() };
@@ -211,7 +240,7 @@ fn literal(program: &Program, index: usize, span: Span) -> Result<Option<usize>>
 }
 
 /// Append a node beside the authored one, which keeps its resolved reference.
-fn beside(program: &mut Program, authored: ExprId, kind: Expr) -> ExprId {
+pub(crate) fn beside(program: &mut Program, authored: ExprId, kind: Expr) -> ExprId {
     let mut node = program.exprs[authored].clone();
     node.kind = kind;
     program.exprs.push(node);
@@ -233,7 +262,7 @@ fn arithmetic(program: &mut Program, authored: ExprId, values: &BTreeMap<String,
     }
 }
 
-fn apply(program: &mut Program, site: &Use, values: &BTreeMap<String, usize>) {
+pub(crate) fn apply(program: &mut Program, site: &Use, values: &BTreeMap<String, usize>) {
     match site.place {
         Place::Text(id) => {
             let text = rewrite(&site.text, values);
@@ -263,90 +292,4 @@ fn apply(program: &mut Program, site: &Use, values: &BTreeMap<String, usize>) {
     }
 }
 
-/// Each initializer runs as the body of a const function without parameters.
-/// The caller removes these functions before any later stage sees the program.
-fn entry(program: &mut Program, index: usize) {
-    let constant = program.constants[index].clone();
-    let node = &program.exprs[constant.value];
-    let scope = module_scope(program, node.scope);
-    let block = Block { scope, parent: node.block, statements: Vec::new(), tail: Some(constant.value), span: node.span };
-    program.blocks.push(block);
-    let body = program.blocks.len() - 1usize;
-    program.functions.push(Function { const_qualified: true, type_results: Vec::new(), comptime: Vec::new(), template: None,
-        name: format!("$constant:{index}:{}", constant.name), module: constant.module, generics: Vec::new(), predicates: Vec::new(), outlives: Vec::new(),
-        params: Vec::new(), result: constant.ty, body: Some(body), attrs: Vec::new(), public: Visibility::Private, span: constant.span });
-    program.function_owners.push(FunctionOwner::Free);
-}
-
 pub(super) fn entry_name(name: &str) -> bool { name.starts_with("$constant:") }
-
-pub(super) fn fold(program: &mut Program) -> Result<()> {
-    let (mut pending, mut called) = {
-        let names = Resolver::new(program)?;
-        let pending = uses(program, &names)?;
-        let mut called = BTreeSet::new();
-        for (index, constant) in program.constants.iter().enumerate() {
-            if constant.owner.is_none() && !constant.image_storage {
-                if let Ok(Some(_)) = crate::generics::constant_call(program, &names, index) { called.insert(index); }
-            }
-        }
-        (pending, called)
-    };
-    if pending.is_empty() && called.is_empty() { return Ok(()); }
-    crate::generics::constant_cycles(program)?;
-    let mut known: BTreeMap<usize, usize> = BTreeMap::new();
-    loop {
-        let mut waiting = Vec::new();
-        let mut demanded = called.clone();
-        for site in pending {
-            let mut complete = true;
-            let mut values = BTreeMap::new();
-            for (name, index) in &site.atoms {
-                if !known.contains_key(index) {
-                    if let Some(value) = literal(program, *index, program.constants[*index].span)? { known.insert(*index, value); }
-                }
-                match known.get(index) {
-                    Some(value) => { values.insert(name.clone(), *value); }
-                    None => { complete = false; demanded.insert(*index); }
-                }
-            }
-            if complete {
-                apply(program, &site, &values);
-            } else { waiting.push(site); }
-        }
-        pending = waiting;
-        if demanded.is_empty() { return Ok(()); }
-        // A constant whose own dimensions wait for another one succeeds in a
-        // later round. A round without progress reports the actual refusal.
-        let functions = program.functions.len();
-        let blocks = program.blocks.len();
-        for index in &demanded { entry(program, *index); }
-        let mut results = Vec::new();
-        let mut problem: Option<Diagnostic> = None;
-        for (offset, index) in demanded.iter().enumerate() {
-            let span = program.exprs[program.constants[*index].value].span;
-            match crate::elaborate::evaluate_constant(program, functions + offset, span) {
-                Ok(value) => results.push((*index, value)),
-                Err(error) => if problem.is_none() || error.code == "E_CONST_EVAL"
-                    && problem.as_ref().is_some_and(|first| first.code != "E_CONST_EVAL") { problem = Some(error); },
-            }
-        }
-        program.functions.truncate(functions);
-        program.function_owners.truncate(functions);
-        program.blocks.truncate(blocks);
-        if results.is_empty() { return Err(problem.expect("an evaluation round without a result has a refusal")); }
-        for (index, value) in results {
-            let authored = program.constants[index].value;
-            let value = match value {
-                Expr::Int(text) if text.starts_with('-') => {
-                    let magnitude = beside(program, authored, Expr::Int(text[1usize..].to_string()));
-                    Expr::Unary { op: "-".to_string(), value: magnitude }
-                }
-                value => value,
-            };
-            let value = beside(program, authored, value);
-            program.constants[index].value = value;
-            called.remove(&index);
-        }
-    }
-}

@@ -3347,7 +3347,7 @@ fn compile_snapshot(
     stats.count("resolve_reused", resolution_hit as usize);
     let resolution = match restored {
         Some(program) => Ok(program),
-        None => resolve::resolve(&loaded.program),
+        None => crate::elaborate::resolve(&loaded.program),
     };
     let resolved = match resolution {
         Ok(resolved) => resolved,

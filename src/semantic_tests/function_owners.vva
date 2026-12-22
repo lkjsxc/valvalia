@@ -14,7 +14,7 @@ fn get() -> i64 { 7 }
 "#;
 
 fn resolved_owners_distinguish_free_inherent_and_trait_functions() {
-    let source = resolve::resolve(&syntax::parse(SOURCE).unwrap()).unwrap();
+    let source = crate::elaborate::resolve(&syntax::parse(SOURCE).unwrap()).unwrap();
     let owner = |index| source.function_owner(FunctionId { index });
     let declaration = FunctionOwner::Trait(TraitId { index: 0 });
     assert!(owner(source.traits[0].methods[0]) == declaration);
@@ -28,13 +28,13 @@ fn resolved_owners_distinguish_free_inherent_and_trait_functions() {
     let free = source.functions.len() - 1;
     assert_eq!(source.functions[free].name, "get");
     assert!(owner(free) == FunctionOwner::Free);
-    let retained = resolve::resolve(&source).unwrap();
+    let retained = crate::elaborate::resolve(&source).unwrap();
     assert!(retained.function_owners == source.function_owners);
 }
 
 fn ownership_indices_are_local_to_each_resolved_program() {
-    let first = resolve::resolve(&syntax::parse(SOURCE).unwrap()).unwrap();
-    let second = resolve::resolve(
+    let first = crate::elaborate::resolve(&syntax::parse(SOURCE).unwrap()).unwrap();
+    let second = crate::elaborate::resolve(
         &syntax::parse("fn get()->i64{42} struct Item; impl Item{fn get()->i64{7}}").unwrap(),
     )
     .unwrap();
@@ -51,7 +51,7 @@ fn conflicting_or_missing_function_owners_are_diagnosed() {
     duplicate.impls[0]
         .methods
         .push(duplicate.traits[0].methods[0]);
-    let error = resolve::resolve(&duplicate)
+    let error = crate::elaborate::resolve(&duplicate)
         .err()
         .expect("two owners accepted");
     assert_eq!(error.code, "E_NAME");
@@ -59,7 +59,7 @@ fn conflicting_or_missing_function_owners_are_diagnosed() {
 
     let mut missing = syntax::parse(SOURCE).unwrap();
     missing.impls[0].methods.push(missing.functions.len());
-    let error = resolve::resolve(&missing)
+    let error = crate::elaborate::resolve(&missing)
         .err()
         .expect("missing function accepted");
     assert_eq!(error.code, "E_NAME");

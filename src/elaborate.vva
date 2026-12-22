@@ -37,7 +37,7 @@ pub(crate) mod numeric_operators;
 mod operators;
 mod opaque;
 mod const_arguments;
-pub(crate) use const_arguments::evaluate_constant;
+pub use const_arguments::resolve;
 mod origins;
 mod output;
 mod pattern_choices;
@@ -260,7 +260,7 @@ pub fn elaborate(source: &a::Program) -> Result<ir::Program> {
 
 /// Resolve declarations before collecting independent definition diagnostics.
 pub fn elaborate_all(source: &a::Program) -> std::result::Result<ir::Program, Vec<a::Diagnostic>> {
-    let resolved = match crate::resolve::resolve(source) {
+    let resolved = match resolve(source) {
         std::result::Result::Ok(resolved) => resolved,
         std::result::Result::Err(error) => return std::result::Result::Err(vec![error]),
     };
@@ -6166,7 +6166,7 @@ pub(crate) fn assert_reference_capture() {
             text: "fn target(value:i64)->i64 { let local=value; let (left,right)=(local,2i64); left+right } fn main()->i64 { target(40i64) }".to_string(),
         }],
     }).unwrap();
-    let source = crate::resolve::resolve(&parsed).unwrap();
+    let source = resolve(&parsed).unwrap();
     let target = source.functions.iter().position(|function| function.name == "target").unwrap();
     assert!(source.functions[target].generics.is_empty());
     definition_types::assert_reference_capture_deferred(&source, target);

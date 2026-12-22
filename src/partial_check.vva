@@ -2808,7 +2808,7 @@ fn replay(source: &SourceReport, original: &a::Program, selected: &[usize],
     }
     select_local_imports(original, &mut projected, &imports)?;
     crate::resolve::bind_lexical_scopes(&mut projected);
-    let resolved = crate::resolve::resolve(&projected).map_err(|_| -> String { "isolated declaration lookup refused".to_string() })?;
+    let resolved = crate::elaborate::resolve(&projected).map_err(|_| -> String { "isolated declaration lookup refused".to_string() })?;
     let names = Resolver::new(&resolved).map_err(|_| -> String { "isolated declaration catalog refused".to_string() })?;
     for index in selected {
         let plan = plans[*index].as_ref().unwrap();

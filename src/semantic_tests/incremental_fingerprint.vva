@@ -60,7 +60,7 @@ fn resolved(root: &str, inputs: &[(String, Vec<u8>)]) -> (ast::Program, Vec<ast:
         },
     );
     assert!(parsed.diagnostics.is_empty());
-    (resolve::resolve(&parsed.program).unwrap(), parsed.included_literals)
+    (crate::elaborate::resolve(&parsed.program).unwrap(), parsed.included_literals)
 }
 
 fn function_index(program: &ast::Program, name: &str) -> usize {
@@ -365,7 +365,7 @@ fn derived_fingerprint(discriminant: u8, result: i64) -> elaborate::incremental:
         if path == "derived.vva" { Ok(Some(text.as_bytes().to_vec())) } else { Ok(crate::embedded::library(path)) }
     });
     assert!(parsed.diagnostics.is_empty());
-    let program = resolve::resolve(&parsed.program).unwrap();
+    let program = crate::elaborate::resolve(&parsed.program).unwrap();
     let mut inputs = vec![(root.to_string(), text.as_bytes().to_vec())];
     for file in &program.files {
         if file.path != root {

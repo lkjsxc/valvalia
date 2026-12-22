@@ -18,7 +18,7 @@ fn resolved(user: &str, library: &str) -> ast::Program {
             },
         ],
     }).unwrap();
-    resolve::resolve(&parsed).unwrap()
+    crate::elaborate::resolve(&parsed).unwrap()
 }
 
 fn local_source() -> &'static str {

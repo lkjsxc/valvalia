@@ -145,6 +145,13 @@ fn source_input(program: &Program) -> Result<(), Diagnostic> {
 }
 
 pub(crate) fn validate(program: &Program) -> Result<(), Diagnostic> {
+    validate_with(program, &mut |source: &Program| crate::resolve::resolve(source))
+}
+
+/// Replay with the resolver that produced the program. The compiler's also
+/// evaluates constants, which this module must not reach by itself.
+pub(crate) fn validate_with<F: FnMut(&Program) -> Result<Program, Diagnostic>>(program: &Program, resolve: &mut F)
+    -> Result<(), Diagnostic> {
     let Some(input) = &program.macro_input else {
         if !program.macro_definitions.is_empty() || !program.macro_invocations.is_empty()
             || !program.macro_expansions.is_empty() || !program.macro_aliases.is_empty() || !program.macro_pattern_aliases.is_empty()
@@ -166,7 +173,7 @@ pub(crate) fn validate(program: &Program) -> Result<(), Diagnostic> {
         .map_err(|problem| replay_failure(problem, "generated source binding replay refused"))?;
     crate::source::replay_macro_includes(&mut replay, &program.macro_inputs)
         .map_err(|problem| replay_failure(problem, "macro include replay refused"))?;
-    let mut replay = crate::resolve::resolve(&replay)
+    let mut replay = resolve(&replay)
         .map_err(|problem| replay_failure(problem, "macro resolution replay refused"))?;
     let mut presented = program.clone();
     presented.macro_input = None;

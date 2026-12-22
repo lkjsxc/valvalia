@@ -830,7 +830,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
     crate::syntax::macros::provenance::validate_inputs(program, inputs)
         .map_err(|problem| -> String { format!("E_IDENTITY_ORIGIN {}", problem.message) })?;
     let resolver = resolve::Resolver::new(program).map_err(|problem| problem.message)?;
-    let origins = origins::collect(program, &resolver)?;
+    let origins = origins::collect_with(program, &resolver, &mut |source: &a::Program| crate::elaborate::resolve(source))?;
     let mut by_path: BTreeMap<String, usize> = BTreeMap::new();
     let mut input_identity = b"valvalia-source-snapshot-2"[..].to_vec();
     word(&mut input_identity, program.configuration.debug_assertions as usize);
@@ -1673,6 +1673,6 @@ fn generated_expression_owned(catalog: &mut Catalog, files: &[SourceText], progr
 pub(crate) fn validate_replay_origins(program: &crate::ast::Program) -> Result<(), String> {
     let resolver = crate::resolve::Resolver::new(program)
         .map_err(|problem: crate::ast::Diagnostic| -> String { problem.message })?;
-    origins::collect(program, &resolver)?;
+    origins::collect_with(program, &resolver, &mut |source: &a::Program| crate::elaborate::resolve(source))?;
     Ok(())
 }

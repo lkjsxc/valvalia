@@ -1,7 +1,7 @@
 //! Module and declaration identity. Later phases consume resolved paths, never bare-name guesses.
 mod associated_constants;
 mod block_items;
-mod constants;
+pub(crate) mod constants;
 mod higher_ranked;
 pub(crate) mod trait_regions;
 mod trait_constants;
@@ -1556,6 +1556,8 @@ pub(crate) fn validate_import_scopes(program: &Program) -> Result<()> {
     Ok(())
 }
 
+/// Resolve names only. Named constants used as lengths stay as written.
+/// crate::elaborate::resolve also evaluates them, which compilation needs.
 pub fn resolve(source: &Program) -> Result<Program> {
     if source.resolved {
         return Ok(source.clone());
@@ -1584,7 +1586,6 @@ fn resolve_names(source: &Program) -> Result<Program> {
         .function_owners
         .expect("unresolved source has indexed owners");
     result.resolved = true;
-    constants::fold(&mut result)?;
     trait_regions::annotate(&mut result)?;
     Ok(result)
 }
