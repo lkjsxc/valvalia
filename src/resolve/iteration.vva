@@ -36,6 +36,33 @@ impl Helpers {
     }
 }
 
+/// The authored parts of a collection loop after expansion.
+pub struct CollectionLoop {
+    pub iterable: ExprId,
+    pub iterator: String,
+    pub item: String,
+    pub body: BlockId,
+}
+
+/// Recognize this module's own expansion. Source text cannot spell the `$for:`
+/// binding, so an authored match never takes this route. Elaboration uses it
+/// for exclusive sequences, whose element loans no `Iterator` value can carry.
+pub fn collection_loop(program: &Program, id: ExprId) -> Option<CollectionLoop> {
+    let Expr::Match { value, arms } = &program.exprs[id].kind else { return None; };
+    if arms.len() != 1usize { return None; }
+    let Pattern::Bind { name: iterator, .. } = &program.patterns[arms[0usize].pattern].kind else { return None; };
+    if !iterator.starts_with("$for:") { return None; }
+    let Expr::Call { args, .. } = &program.exprs[*value].kind else { return None; };
+    let Expr::Block(outer) = program.exprs[arms[0usize].value].kind else { return None; };
+    let Stmt::Expr { value: repeated, .. } = &program.blocks[outer].statements[0usize] else { return None; };
+    let Expr::While { body: round, .. } = program.exprs[*repeated].kind else { return None; };
+    let Stmt::Expr { value: selection, .. } = &program.blocks[round].statements[0usize] else { return None; };
+    let Expr::Match { arms: outcomes, .. } = &program.exprs[*selection].kind else { return None; };
+    let Pattern::Variant { fields, .. } = &program.patterns[outcomes[0usize].pattern].kind else { return None; };
+    let Pattern::Bind { name: item, .. } = &program.patterns[fields[0usize]].kind else { return None; };
+    let Expr::Block(body) = program.exprs[outcomes[0usize].value].kind else { return None; };
+    Some(CollectionLoop { iterable: args[0usize], iterator: iterator.clone(), item: item.clone(), body })
+}
 
 fn range_values(program: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
     let mut syntax: BTreeSet<usize> = BTreeSet::new();

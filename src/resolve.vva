@@ -6,7 +6,7 @@ mod higher_ranked;
 pub(crate) mod trait_regions;
 mod trait_constants;
 mod import_scopes;
-mod iteration;
+pub mod iteration;
 pub(crate) mod records;
 mod primitive_limits;
 pub(crate) mod reflection;

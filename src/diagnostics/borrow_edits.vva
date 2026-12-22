@@ -76,60 +76,6 @@ pub(super) fn fresh(program: &a::Program, stem: &str) -> String {
     }
 }
 
-// This is deliberately a syntax proof of a vec! value, not a type-name guess.
-// Ambiguous/shadowed bindings and unresolved function results get no loop edit.
-fn vec_value(program: &a::Program, expression: usize) -> bool {
-    let mut at = expression;
-    let mut remaining = program.exprs.len();
-    while remaining != 0usize {
-        remaining -= 1usize;
-        match &program.exprs[at].kind {
-            Expr::Macro { name, .. } => return name == "vec",
-            Expr::Block(block) => {
-                let Some(tail) = program.blocks[*block].tail else { return false; };
-                at = tail;
-            }
-            Expr::Path(path) if path.args.is_empty() => {
-                let Some(function) = function_at(program, program.exprs[at].span) else { return false; };
-                let owner = &program.functions[function];
-                let Some(body) = owner.body else { return false; };
-                for parameter in &owner.params {
-                    if parameter.name == path.name { return false; }
-                }
-                let mut bindings = 0usize;
-                for pattern in &program.patterns {
-                    if !encloses(program.blocks[body].span, pattern.span)
-                        || pattern.span.start >= program.exprs[at].span.start { continue; }
-                    if let Pattern::Bind { name, .. } = &pattern.kind {
-                        if name == &path.name { bindings += 1usize; }
-                    }
-                }
-                if bindings != 1usize { return false; }
-                let mut initializer: Option<usize> = None;
-                for block in &program.blocks {
-                    if !encloses(program.blocks[body].span, block.span) { continue; }
-                    for statement in &block.statements {
-                        if let Stmt::Let { pattern, value, span, .. } = statement {
-                            if !encloses(program.blocks[body].span, *span)
-                                || span.start >= program.exprs[at].span.start { continue; }
-                            if let Pattern::Bind { name, .. } = &program.patterns[*pattern].kind {
-                                if name == &path.name {
-                                    if initializer.is_some() || value.is_none() { return false; }
-                                    initializer = *value;
-                                }
-                            }
-                        }
-                    }
-                }
-                let Some(value) = initializer else { return false; };
-                at = value;
-            }
-            _ => return false,
-        }
-    }
-    false
-}
-
 fn pure_place(program: &a::Program, expression: usize) -> bool {
     let mut at = expression;
     loop {
@@ -230,28 +176,6 @@ fn mutable_method(program: &a::Program, call: Span, method: &str) -> bool {
 fn advice(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edit>)> {
     for node in &program.exprs {
         if node.span.file != problem.file { continue; }
-        if problem.code == "E_TRAIT" && primary(problem, node.span) {
-            if let Expr::For { pattern, iterator, body } = node.kind {
-                let Expr::Borrow { mutable: true, value } = program.exprs[iterator].kind else { continue; };
-                let Pattern::Bind { name, mutable, by_ref: false, ref_mut: false } = &program.patterns[pattern].kind else { continue; };
-                if !vec_value(program, value) { continue; }
-                let input = program.exprs[iterator].span;
-                let block = program.blocks[body].span;
-                if input.start <= node.span.start || input.end > block.start || block.end != node.span.end { continue; }
-                let collection = fresh(program, "collection");
-                let index = fresh(program, "index");
-                let current = fresh(program, "current");
-                let binding = if *mutable { format!("mut {name}") } else { name.clone() };
-                return Some((
-                    "mutable Vec iteration requires IntoIterator for &mut Vec<T>, which is not implemented; help: evaluate the collection once, then use an index loop borrowing one element at a time (docs/language.md, Source library)".to_string(),
-                    vec![
-                        Edit { start: node.span.start, end: input.start, replacement: format!("{{ let {collection} = ") },
-                        Edit { start: input.end, end: block.start, replacement: format!("; let mut {index} = 0usize; while {index} < {collection}.len() {{ let {current} = {index}; {index} += 1usize; let {binding} = &mut {collection}[{current}]; ") },
-                        Edit { start: block.end, end: block.end, replacement: " } }".to_string() },
-                    ],
-                ));
-            }
-        }
         if problem.code != "E_BORROW" { continue; }
         if let Expr::Method { receiver, name, types, args } = &node.kind {
             if !types.is_empty() || args.len() != 1usize || !mutable_method(program, node.span, name) { continue; }

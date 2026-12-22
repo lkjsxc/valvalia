@@ -1,0 +1,24 @@
+// expect: value 1212
+// A generic body, a field behind &mut self, and elements that own storage.
+trait Grow { fn grow(&mut self); }
+impl Grow for String { fn grow(&mut self) { self.push_str("!"); } }
+impl Grow for usize { fn grow(&mut self) { *self += 1; } }
+fn all<T: Grow, const N: usize>(xs: &mut Vec<T>, ys: &mut [T; N]) {
+    for x in &mut *xs { x.grow(); }
+    for x in xs { x.grow(); }
+    for y in ys { y.grow(); }
+}
+struct Shelf { items: Vec<String>, seen: usize }
+impl Shelf {
+    fn touch(&mut self) { for item in &mut self.items { item.push_str("?"); self.seen += item.len(); } }
+}
+pub fn probe() -> usize {
+    let mut words = vec!["ab".to_string(), "c".to_string()];
+    let mut more = ["d".to_string()];
+    all(&mut words, &mut more);
+    let mut numbers = vec![1usize, 2];
+    all(&mut numbers, &mut [7usize]);
+    let mut shelf = Shelf { items: words, seen: 0 };
+    shelf.touch();
+    shelf.seen * 100 + numbers[0] * 100 + numbers[1] + more[0].len() * 4
+}

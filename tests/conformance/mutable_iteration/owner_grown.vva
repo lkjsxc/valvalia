@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+pub fn probe() -> usize {
+    let mut xs = vec![1usize, 2];
+    for x in &mut xs { if *x == 1 { xs.push(3); } }
+    xs[0]
+}

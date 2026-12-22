@@ -1,0 +1,13 @@
+// expect: value 4711
+// Patterns bind through the element loan, and rows iterate in turn.
+struct P { x: usize, y: usize }
+pub fn probe() -> usize {
+    let mut pairs = vec![(1usize, 'a'), (2, 'b')];
+    for (n, _) in &mut pairs { *n += 10; }
+    let mut points = [P { x: 1, y: 2 }, P { x: 3, y: 4 }];
+    for P { x, y } in &mut points { *x += *y; *y = 0; }
+    let mut grid = vec![vec![1usize; 3]; 2];
+    let mut n = 0usize;
+    for row in &mut grid { for cell in row { *cell += n; n += 1; } }
+    pairs[0].0 * 100 + pairs[1].0 * 300 + (points[0].x + points[1].x + points[0].y) + grid[1][2] - 5
+}

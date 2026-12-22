@@ -1,0 +1,13 @@
+// expect: value 1048
+// The sequence expression runs once; break, continue and nesting keep their targets.
+pub fn probe() -> u64 {
+    let mut calls = 0u64;
+    let mut sum = 0u64;
+    for value in &mut { calls += 1u64; vec![1u64, 2u64, 3u64, 4u64] } {
+        if *value == 2u64 { continue; }
+        *value += 10u64;
+        sum += *value;
+        if *value == 13u64 { break; }
+    }
+    calls * 1000u64 + sum + 24u64
+}

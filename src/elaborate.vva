@@ -3899,7 +3899,14 @@ impl Builder<'_, '_> {
                 iterator,
                 body,
             } => self.for_expr(pattern, iterator, body, line),
-            a::Expr::Match { value, arms } => self.match_expr(value, &arms, context, node.span),
+            a::Expr::Match { value, arms } => {
+                if let Some(authored) = crate::resolve::iteration::collection_loop(self.compiler.source, id) {
+                    if self.exclusive_sequence(authored.iterable) {
+                        return self.exclusive_loop(&authored, node.span);
+                    }
+                }
+                self.match_expr(value, &arms, context, node.span)
+            }
             a::Expr::Return(value) => {
                 let result = if let Some(v) = value {
                     self.return_value(v)?
@@ -4336,6 +4343,72 @@ impl Builder<'_, '_> {
             },
             line,
         );
+        self.counted_loop((counter, finish, inclusive), None, (name, t, mutable), body, line)?;
+        Ok(self.unit(line))
+    }
+    /// Whether a loop iterates `&mut` Vec, slice or array. Inference normally
+    /// knows; otherwise only the written place decides.
+    fn exclusive_sequence(&mut self, iterable: usize) -> bool {
+        let known = match self.inferred.expressions.get(&iterable).copied() {
+            Some(ty) => Some(ty),
+            None => self.hint(iterable),
+        };
+        if let Some(ty) = known { return self.exclusive_element(ty).is_some(); }
+        let a::Expr::Borrow { mutable: true, value } = self.compiler.source.exprs[iterable].kind else { return false; };
+        match self.hint(value) {
+            Some(ty) => self.sequence_element(ty).is_some(),
+            None => false,
+        }
+    }
+    fn sequence_element(&self, ty: usize) -> Option<usize> {
+        match self.compiler.types[ty].kind {
+            ir::TypeKind::Vec { inner } | ir::TypeKind::Array { inner, .. }
+            | ir::TypeKind::Slice { inner, .. } => Some(inner),
+            _ => None,
+        }
+    }
+    fn exclusive_element(&self, ty: usize) -> Option<usize> {
+        match self.compiler.types[ty].kind {
+            ir::TypeKind::Ref { inner, mutable: true } => self.sequence_element(inner),
+            _ => None,
+        }
+    }
+    /// `for PATTERN in &mut SEQUENCE`: evaluate the exclusive view once, then
+    /// count its elements and lend each one for a single round.
+    fn exclusive_loop(&mut self, authored: &crate::resolve::iteration::CollectionLoop,
+        span: a::Span) -> Result<(usize, usize)> {
+        let line = span.line;
+        let start = self.live.len();
+        let bindings = self.bindings.len();
+        let (value, ty) = self.expr(authored.iterable, None)?;
+        let element = self.exclusive_element(ty).ok_or_else(||
+            err(span, "E_TYPE", "mutable iteration requires an exclusive Vec, slice or array"))?;
+        let view = self.local(ty, &authored.iterator, false);
+        self.emit(ir::Op::Assign { place: ir::Place::local(view), src: value }, line);
+        self.bindings.push((authored.iterator.clone(), view));
+        let sequence = ir::Place { local: view, projections: vec![ir::Projection::Deref] };
+        let counter = self.local(ir::U64, "$counter", true);
+        let zero = self.temp(ir::U64);
+        self.emit(ir::Op::Int { dst: zero, value: 0 }, line);
+        self.emit(ir::Op::Assign { place: ir::Place::local(counter), src: zero }, line);
+        let finish = self.local(ir::U64, "$end", false);
+        let input = self.borrow(sequence.clone(), false, line)?.0;
+        let length = self.temp(ir::U64);
+        self.emit(ir::Op::Intrinsic { dst: length, name: ir::IntrinsicOp::VecLen, args: vec![input] }, line);
+        self.emit(ir::Op::Assign { place: ir::Place::local(finish), src: length }, line);
+        let item = self.compiler.reference(element, true);
+        self.counted_loop((counter, finish, false), Some(sequence), (authored.item.clone(), item, false),
+            authored.body, line)?;
+        self.bindings.truncate(bindings);
+        self.cleanup(start, None, line);
+        Ok(self.unit(line))
+    }
+    /// Run `body` once per counter value. Its binding is the counter itself,
+    /// or a fresh exclusive loan of that element of `sequence`.
+    fn counted_loop(&mut self, range: (usize, usize, bool), sequence: Option<ir::Place>,
+        item: (String, usize, bool), body: usize, line: usize) -> Result<()> {
+        let (counter, finish, inclusive) = range;
+        let (name, t, mutable) = item;
         let bindings = self.bindings.len();
         let first = self.live.len();
         let binding = self.local(t, &name, mutable);
@@ -4372,7 +4445,11 @@ impl Builder<'_, '_> {
         self.emit(ir::Op::Break, line);
         self.emit(ir::Op::End, line);
         self.restore(&state);
-        let current = self.read(ir::Place::local(counter), line)?.0;
+        let mut current = self.read(ir::Place::local(counter), line)?.0;
+        if let Some(mut element) = sequence {
+            element.projections.push(ir::Projection::Index(current));
+            current = self.borrow(element, true, line)?.0;
+        }
         self.emit(
             ir::Op::Assign {
                 place: ir::Place::local(binding),
@@ -4410,7 +4487,7 @@ impl Builder<'_, '_> {
             },
             line,
         );
-        Ok(self.unit(line))
+        Ok(())
     }
     fn variant(
         &mut self,

@@ -1,0 +1,18 @@
+// expect: value 25
+// Leaving the function or the loop releases the sequence.
+fn clear(xs: &mut Vec<usize>, stop: usize) -> Option<usize> {
+    for x in &mut *xs { if *x == stop { return Some(*x); } *x = 0; }
+    xs.push(9);
+    None
+}
+pub fn probe() -> usize {
+    let mut xs = vec![3usize, 4, 5];
+    let hit = clear(&mut xs, 4).unwrap();
+    let miss = clear(&mut xs, 7).is_none();
+    let mut rounds = 0usize;
+    let mut done = false;
+    while !done {
+        for x in &mut xs { rounds += 1; if *x == 9 { done = true; break; } *x = 9; }
+    }
+    hit * 5 + rounds + if miss { 1 } else { 0 }
+}

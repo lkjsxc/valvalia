@@ -2346,9 +2346,16 @@ supported. Returning an element view can retain the loop iterator temporary;
 for an immutable self field of canonical Vec type, index self.FIELD directly
 and advance before the original body, preserving continue and order. Custom
 iteration/index/deref or iterator cleanup needs its own proof.
-IntoIterator for &mut Vec<T> is absent: evaluate the collection once, then use
-an index loop that advances before borrowing each element, so continue still
-progresses. Borrowed arrays use &values[..] for shared slice iteration.
+`for x in &mut xs` lends each element of a Vec, slice or array in turn. Any
+expression of type `&mut Vec<T>`, `&mut [T]` or `&mut [T; N]` works, including a
+`&mut [T]` parameter written as `for x in xs`, which moves it. The view is evaluated
+once. Each round holds one fresh exclusive element loan, so the owner cannot be
+used in the body and no element reference outlives its round; Rust permits the
+latter. It lowers to a counted index loop in ordinary checked IR and adds no
+IntoIterator implementation: a generic `I: IntoIterator` parameter still refuses
+these types, and there is no `iter_mut()` yet. A nominal type's own implementation for `&mut Type`
+is used as written. [Mutable iteration cases](../tests/conformance/mutable_iteration/).
+Borrowed arrays use &values[..] for shared slice iteration.
 Fixed arrays use the standard by-value implementation; Copy arrays remain
 usable afterward, and affine arrays transfer their elements to the iterator.
 

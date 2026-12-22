@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT
+// Other types still need their own IntoIterator implementation.
+struct Bag { items: Vec<usize> }
+pub fn probe() -> usize { let mut bag = Bag { items: vec![1] }; for x in &mut bag { *x += 1; } bag.items[0] }

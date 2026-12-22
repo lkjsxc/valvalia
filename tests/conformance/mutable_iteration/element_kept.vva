@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// One round's element loan ends before the next begins.
+pub fn probe() -> usize {
+    let mut xs = vec![1usize, 2];
+    let mut kept: Option<&mut usize> = None;
+    for x in &mut xs { kept = Some(x); }
+    if let Some(last) = kept { *last = 7; }
+    xs[1]
+}

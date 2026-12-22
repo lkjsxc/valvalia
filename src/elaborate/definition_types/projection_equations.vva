@@ -504,6 +504,30 @@ impl Infer<'_, '_> {
         Ok(true)
     }
 
+    /// A `for` over `&mut` Vec, slice or array lends each element for one round,
+    /// so no Iterator value or implementation describes it. Only its item type
+    /// enters inference here. Any other use still needs an implementation when
+    /// the body is constructed.
+    fn exclusive_iteration(&mut self, id: usize, receiver: Variable, trait_index: usize,
+        result: Variable, span: a::Span) -> Result<bool> {
+        let Some(Shape::Ref(true, sequence)) = self.shape(receiver) else { return Ok(false); };
+        let owner = &self.source.traits[trait_index];
+        if owner.module != "$std::iter" { return Ok(false); }
+        let element = match self.shape(sequence) {
+            Some(Shape::Vec(element) | Shape::Slice(element) | Shape::Array(element, _)) => element,
+            None => { self.watch(sequence, id); return Ok(false); }
+            _ => return Ok(false),
+        };
+        if owner.name == "IntoIterator" {
+            self.unify(result, receiver, span)?;
+            return Ok(true);
+        }
+        if owner.name != "Iterator" { return Ok(false); }
+        let item = self.shaped(Shape::Ref(true, element));
+        self.unify(result, item, span)?;
+        Ok(true)
+    }
+
     pub(super) fn solve_projection(
         &mut self,
         id: usize,
@@ -556,7 +580,7 @@ impl Infer<'_, '_> {
             }
         }
         let Some((candidate, mut environment)) = selected else {
-            return Ok(false);
+            return self.exclusive_iteration(id, receiver, trait_index, result, span);
         };
         let implementation = self.source.impls[candidate].clone();
         let mut arguments: Vec<Variable> = Vec::new();

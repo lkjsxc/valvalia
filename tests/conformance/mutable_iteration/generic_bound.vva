@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT
+// The loop form adds no IntoIterator implementation for exclusive sequences.
+fn count<I: IntoIterator>(items: I) -> usize { let mut n = 0; for _ in items { n += 1; } n }
+pub fn probe() -> usize { let mut xs = vec![1usize]; count(&mut xs) }

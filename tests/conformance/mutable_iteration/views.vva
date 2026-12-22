@@ -1,0 +1,11 @@
+// expect: value 10
+// Elements that hold shared views can be replaced through the element loan.
+pub fn probe() -> usize {
+    let text = "one three five".to_string();
+    let mut words: Vec<&str> = Vec::new();
+    for word in text.split(' ') { words.push(word); }
+    for word in &mut words { if word.len() == 3 { *word = "x"; } }
+    let mut total = 0usize;
+    for word in &words { total += word.len(); }
+    total
+}
