@@ -144,8 +144,8 @@ for storage in cell scalar; do
     accept "$label-plain-ir-check" "$compiler" check "$work/$label-plain.vvair" --no-store
     passes_scalar "$label-plain-ir" "$work/$label-plain.vvair" "$value"
     sed 's/type "Pending" struct move/type "Pending" struct consume/' "$work/$label-plain.vvair" > "$work/$label-raw.vvair"
-    refuse "$label-raw-check" "1:1: $dyn_reason" "$compiler" check "$work/$label-raw.vvair" --no-store
-    fails_at "$label-raw" "$work/$label-raw.vvair" "1:1: $dyn_reason"
+    refuse "$label-raw-check" "13:23: $dyn_reason" "$compiler" check "$work/$label-raw.vvair" --no-store
+    fails_at "$label-raw" "$work/$label-raw.vvair" "13:23: $dyn_reason"
 done
 # Dynamic dispatch and its cell-bearing witness may coexist elsewhere in an
 # image that traffics in a concrete, marked Box<i64> obligation.
