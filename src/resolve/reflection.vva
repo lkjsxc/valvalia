@@ -746,7 +746,10 @@ impl Expansion<'_> {
             statements.push(Stmt::Expr { value, semicolon: false });
         }
         let block = self.p.blocks.len();
-        self.p.blocks.push(Block { scope: site.scope, parent: site.block, statements, tail: None, span: site.span });
+        // Diagnostics resolve a source whose nodes already carry block scopes.
+        // A block itself always names its module.
+        let module = super::module_scope(&self.p, site.scope);
+        self.p.blocks.push(Block { scope: module, parent: site.block, statements, tail: None, span: site.span });
         Ok(Expr::Block(block))
     }
 
