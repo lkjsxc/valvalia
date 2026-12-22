@@ -42,6 +42,16 @@ control() {
 }
 
 # Use one checked text projection per case for both engines.
+sed 's/fn main() -> i32 {/pub fn main(threads: Threads) -> i32 {/' \
+    tests/conformance/par/blur.vva > "$work/blur.vva"
+"$compiler" ir "$work/blur.vva" --no-store -o "$work/blur.vvair"
+grep -Fxq '@17:9 par' "$work/blur.vvair"
+printf '204\n' > "$work/expected"
+for engine in interpreter native; do
+    "$compiler" run "$work/blur.vvair" --engine "$engine" --grant threads=2 \
+        --inline-limit 64 --no-store > "$work/blur"
+    cmp "$work/expected" "$work/blur"
+done
 for case in arms repeat traps; do
     "$compiler" ir "$fixtures/$case.vva" --no-store -o "$work/$case.vvair"
 done
