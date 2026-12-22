@@ -2156,7 +2156,9 @@ of the prefix. The elements need no ordering.
 `fold` owns the accumulator.
 
 The result type or an explicit argument such as `collect::<Vec<char>>()`
-selects the destination for `collect`. Write the element type in an explicit
+selects the destination for `collect`. This includes the type of a
+[field being assigned](../tests/conformance/trait_resolution/collect_mapped_assignment.vva)
+after evaluating a mapped iterator. Write the element type in an explicit
 method argument. [Vec and String](../tests/conformance/pass/iterator_collect_text.vva)
 preserve order. String accepts `char`. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
 discard duplicates. `BTreeSet::from_iter` also infers the set element type

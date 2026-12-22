@@ -1951,6 +1951,7 @@ impl super::Builder<'_, '_> {
         index: usize,
         types: &[usize],
         args: &[usize],
+        result_hint: Option<usize>,
         span: a::Span,
     ) -> Result<(usize, usize)> {
         let owner = match self.compiler.source.function_owner(a::FunctionId { index }) {
@@ -1995,6 +1996,7 @@ impl super::Builder<'_, '_> {
             args,
             span,
             substitutions,
+            result_hint,
             None,
         )
     }
@@ -2051,7 +2053,7 @@ impl super::Builder<'_, '_> {
         span: a::Span,
         region: Option<crate::generics::trait_regions::Argument>,
     ) -> Result<(usize, usize)> {
-        self.source_method_with_application(target, base, instance, types, args, span, BTreeMap::new(), region)
+        self.source_method_with_application(target, base, instance, types, args, span, BTreeMap::new(), None, region)
     }
 
     pub(super) fn source_method_with_application(
@@ -2063,6 +2065,7 @@ impl super::Builder<'_, '_> {
         args: &[usize],
         span: a::Span,
         application: BTreeMap<String, usize>,
+        result_hint: Option<usize>,
         region: Option<crate::generics::trait_regions::Argument>,
     ) -> Result<(usize, usize)> {
         let index = instance.source;
@@ -2124,6 +2127,15 @@ impl super::Builder<'_, '_> {
         for (name, value) in application {
             if let Some(previous) = substitutions.insert(name, value) {
                 if previous != value { return Err(err(span, "E_TYPE", "method arguments differ from the inferred implementation application")); }
+            }
+        }
+        // A receiver known only after evaluation can leave a method without
+        // a graph application. Match its selected result against the caller's
+        // type after evaluating operands, so no new reborrow site is created.
+        if let Some(result) = result_hint {
+            if definition.generics.iter().any(|parameter|
+                !parameter.lifetime && !substitutions.contains_key(&parameter.name)) {
+                self.infer_type_matches(definition.result, result, &mut substitutions)?;
             }
         }
         let called = self
