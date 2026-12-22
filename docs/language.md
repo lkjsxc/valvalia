@@ -2262,7 +2262,9 @@ selects the destination for `collect`. This includes the type of a
 [field being assigned](../tests/conformance/trait_resolution/collect_mapped_assignment.vva)
 after evaluating a mapped iterator. Write the element type in an explicit
 method argument. [Vec and String](../tests/conformance/pass/iterator_collect_text.vva)
-preserve order. String accepts `char`. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
+preserve order. [Borrowed items](../tests/conformance/container_views/collect_lines.vva)
+in a Vec keep their source borrowed while the views are live.
+String accepts `char`. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
 discard duplicates. `BTreeSet::from_iter` also infers the set element type
 from its input. HashMap accepts key-value pairs and keeps the last value
 for a repeated key. Each destination implements `std::iter::CollectItem` with

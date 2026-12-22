@@ -6,7 +6,7 @@ case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
 mkdir -p target/gate
 fixture=$(mktemp -d "$PWD/target/compiler-module-projection.XXXXXX")
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
-cp -a src "$fixture/src"
+mkdir "$fixture/src"
 cat > "$fixture/src/compiler_projection_cases.vva" <<'VALVALIA_CASES'
 //! Pure external-module provenance and projection planner cases.
 mod ast; mod check; mod diagnostic; mod diagnostics; mod dimension_syntax; mod elaborate; mod facts;
@@ -201,5 +201,6 @@ mod cases {
 }
 
 VALVALIA_CASES
+sh tools/harness-closure.sh "$fixture/src/compiler_projection_cases.vva" "$fixture/src" compiler_projection_cases.vva
 "$compiler" build "$fixture/src/compiler_projection_cases.vva" --library-dir "$PWD/library" --no-store -o "$fixture/cases"
 "$fixture/cases"
