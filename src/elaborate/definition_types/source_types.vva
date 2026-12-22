@@ -29,7 +29,7 @@ impl Infer<'_, '_> {
         self.staged_call(call, bindings, scope, span, false)
     }
 
-    fn staged_call(&mut self, call: &crate::dimension_syntax::Call,
+    pub(super) fn staged_call(&mut self, call: &crate::dimension_syntax::Call,
         bindings: &BTreeMap<String, Variable>, scope: a::ModuleId, span: a::Span, select: bool) -> Result<Variable> {
         // Signature inference can visit another declaration under the caller's
         // bindings. Only a call in this body's lexical scope sees its locals.
@@ -42,7 +42,7 @@ impl Infer<'_, '_> {
                 block = self.source.blocks[id].parent;
             }
         }
-        let index = super::super::const_arguments::callee(self.source, self.names, call, scope, span, select)?;
+        let (index, field) = super::super::const_arguments::callee(self.source, self.names, call, scope, span, select)?;
         let mut args = Vec::new();
         if self.source.functions[index].type_parameter {
             let widths = super::super::const_arguments::field_widths(self.source, self.names, &call.arguments[0], scope, span)?;
@@ -59,6 +59,7 @@ impl Infer<'_, '_> {
                 return Err(a::Diagnostic::new(span, "E_TYPE", "dimension call requires usize literals or const parameters"));
             }
         }
+        if let Some(i) = field { args.push(self.shaped(Shape::Constant(i))); }
         Ok(self.shaped(Shape::ConstantCall(index, args, span)))
     }
 

@@ -2418,6 +2418,14 @@ impl Parser {
     }
 
     fn item(&mut self, mut attrs: Vec<Attribute>, public: Visibility, start: Span) -> Result<Item, Diagnostic> {
+        if self.is("comptime") && matches!(self.tokens[self.at + 1usize].text.as_str(), "struct" | "fn") {
+            if self.block.is_some() { return Err(self.unsupported("block-local compile-time declarations")); }
+            self.no_specification(&attrs)?;
+            self.no_authority(&attrs)?;
+            self.expect("comptime")?;
+            if self.is("fn") { return self.projection_function(start, attrs, public); }
+            attrs.push(Attribute { name: "$comptime".to_string(), args: Vec::new(), span: start });
+        }
         if self.seal_modifier() {
             let name = if self.is("linear") { "must_consume" } else { "sealed" };
             let span = self.token().span;
@@ -2629,6 +2637,7 @@ impl Parser {
         self.expect("(")?;
         text.push('(');
         self.dimension_atoms(&mut text, ")")?;
+        if self.take(".") { text.push('.'); text.push_str(&self.ident()?); }
         Ok(text)
     }
     fn dimension_atoms(&mut self, text: &mut String, end: &str) -> Result<(), Diagnostic> {
@@ -3328,6 +3337,7 @@ impl Parser {
                             }
                             path.name.push('(');
                             self.dimension_atoms(&mut path.name, ")")?;
+                            if self.take(".") { path.name.push('.'); path.name.push_str(&self.ident()?); }
                         }
                         value = self.add_finished_type(Type::Path(path), span);
                     }
@@ -3610,7 +3620,7 @@ impl Parser {
         if !patterns.is_empty() { self.program.function_patterns.insert(id, patterns); }
         Ok(id)
     }
-    fn fields(&mut self, named: bool, end: &str) -> Result<Vec<Field>, Diagnostic> {
+    fn fields(&mut self, named: bool, end: &str, staged: bool) -> Result<Vec<Field>, Diagnostic> {
         let mut fields = Vec::new();
         while !self.is(end) {
             let span = self.token().span;
@@ -3640,7 +3650,7 @@ impl Parser {
             } else {
                 format!("{}", fields.len())
             };
-            let ty = self.ty()?;
+            let ty = if staged && self.is("type") { self.classifier()? } else { self.ty()? };
             fields.push(Field {
                 name,
                 ty,
@@ -3668,12 +3678,12 @@ impl Parser {
         let unit = !tuple && !self.is("{");
         let fields: Vec<Field>;
         if tuple {
-            fields = self.fields(false, ")")?;
+            fields = self.fields(false, ")", false)?;
             let trailing = self.where_clause(&mut generics)?;
             predicates.extend_from_slice(&trailing);
             self.expect(";")?;
         } else if self.take("{") {
-            fields = self.fields(true, "}")?;
+            fields = self.fields(true, "}", attrs.iter().any(|a| a.name == "$comptime"))?;
         } else {
             self.expect(";")?;
             fields = Vec::new();
@@ -3729,10 +3739,10 @@ impl Parser {
             let mut style = VariantStyle::Unit;
             let fields = if self.take("(") {
                 style = VariantStyle::Tuple;
-                self.fields(false, ")")?
+                self.fields(false, ")", false)?
             } else if self.take("{") {
                 style = VariantStyle::Named;
-                self.fields(true, "}")?
+                self.fields(true, "}", false)?
             } else {
                 Vec::new()
             };

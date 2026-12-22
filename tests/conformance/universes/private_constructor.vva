@@ -1,0 +1,4 @@
+// expect: reject E_STAGE
+mod wire { pub comptime struct Tag { data: type } }
+const fn make() -> wire::Tag { wire::Tag { data: u8 } }
+pub fn probe() -> usize { 42 }

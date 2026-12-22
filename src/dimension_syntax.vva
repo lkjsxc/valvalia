@@ -27,7 +27,9 @@ pub(crate) fn factors(text: &str) -> Option<Vec<String>> {
 
 /// A source call has a path, explicit const arguments, then value arguments.
 /// Argument atoms retain their names until the enclosing signature is applied.
+#[derive(Clone)]
 pub(crate) struct Call {
+    pub field: String,
     pub name: String,
     pub generics: usize,
     pub arguments: Vec<String>,
@@ -43,6 +45,11 @@ fn atoms(text: &str, arguments: &mut Vec<String>) -> Option<()> {
 }
 
 pub(crate) fn call(text: &str) -> Option<Call> {
+    let (text, field) = if let Some(end) = text.find(").") {
+        let field = &text[end + 2usize..];
+        if field.is_empty() || !field.as_bytes().iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') { return None; }
+        (&text[..end + 1usize], field.to_string())
+    } else { (text, String::new()) };
     if !text.ends_with(')') { return None; }
     let at = text.find('(')?;
     let mut name = &text[..at];
@@ -55,7 +62,7 @@ pub(crate) fn call(text: &str) -> Option<Call> {
     if name.is_empty() || !name.as_bytes().iter().all(|c| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b':' | b'$')) { return None; }
     let generics = arguments.len();
     atoms(&text[at + 1usize..text.len() - 1usize], &mut arguments)?;
-    Some(Call { name: name.to_string(), generics, arguments })
+    Some(Call { name: name.to_string(), generics, arguments, field })
 }
 
 /// Packed field widths, independent of native struct padding.

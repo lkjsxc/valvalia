@@ -1,0 +1,4 @@
+// expect: value 42
+comptime struct F { t: type }
+const fn f() -> F { F { t: f32 } }
+pub fn probe() -> usize { let x: f().t = 42.0; x as usize }

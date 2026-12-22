@@ -500,7 +500,7 @@ fn restore_into(program: &mut Program, stamp: &Stamp, data: &[u8]) -> Option<Par
 // appended generated suffix. Only these producer facts are replayed; no
 // inference result or checker verdict is supplied by this record.
 pub(crate) fn encode_resolution(before: &Program, after: &Program) -> Option<Vec<u8>> {
-    if before.resolved || !after.resolved { return None; }
+    if before.resolved || !after.resolved || !after.record_orders.is_empty() { return None; }
     let mut out = b"VVARESOLVE3"[..].to_vec();
 
     if after.types.len() < before.types.len() { return None; }

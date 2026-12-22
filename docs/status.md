@@ -61,6 +61,11 @@
   all three plus Winner and Duo, six paired refusals and a destructor trap.
 - Ordered owned packages prove integer and small fieldless-enum comparisons.
   [Package checking](ir.md#checked-owned-family-packages)
+- [Compile-time records](language.md#compile-time-records) pair named types
+  with machine words. [Format and the registry](../tests/conformance/universes/)
+  returned 511 and 42 on both engines. The [llama cursor](../examples/llama/cursor.vva)
+  groups a read width and two integer types. General record consumers
+  beyond a projected cast remain open.
 - Const nominal types and checked array products lower to [monomorphic IR](language.md#inference-generics-and-traits).
 - Shared views may be stored in vectors, boxes, arrays and collections.
   [Examples and refusal cases](../tests/conformance/container_views/) cover

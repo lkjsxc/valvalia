@@ -696,8 +696,18 @@ impl Infer<'_, '_> {
             None => "_".to_string(),
             Some(Shape::Atom(name) | Shape::Rigid(name) | Shape::ConstantRigid(name)) => name,
             Some(Shape::Constant(value)) => format!("{value}"),
-            Some(Shape::ConstantCall(index, values, _)) =>
-                format!("{}({})", self.source.functions[index].name, self.display_variables(&values)),
+            Some(Shape::ConstantCall(index, values, _)) => {
+                let mut values = values;
+                let mut suffix = String::new();
+                if let Some(owner) = self.source.record_results.get(&index) {
+                    if let Some(v) = values.pop() {
+                        if let Some(Shape::Constant(field)) = self.shape(v) {
+                            suffix = format!(".{}", self.source.structs[*owner].fields[field].name);
+                        }
+                    }
+                }
+                format!("{}({}){suffix}", self.source.functions[index].name, self.display_variables(&values))
+            }
             Some(Shape::ConstantProduct(values)) => format!("product({})", self.display_variables(&values)),
             Some(Shape::Dyn(owner)) => {
                 let declaration = &self.source.traits[owner];
@@ -832,8 +842,11 @@ impl Infer<'_, '_> {
             if sa == Some(Shape::Never) || sb == Some(Shape::Never) {
                 continue;
             }
+            // Preserve a computed target until substitution. Literal typing
+            // and range checks need the selected concrete scalar.
+            let computed = matches!(sa, Some(Shape::ConstantCall(..))) || matches!(sb, Some(Shape::ConstantCall(..)));
             let numeric = self.definition.nodes[a].integer || self.definition.nodes[b].integer;
-            if numeric
+            if numeric && !computed
                 && sa
                     .as_ref()
                     .or(sb.as_ref())
@@ -856,7 +869,7 @@ impl Infer<'_, '_> {
                 ));
             }
             let float = self.definition.nodes[a].float || self.definition.nodes[b].float;
-            if float && (numeric || sa.as_ref().or(sb.as_ref()).is_some_and(|shape|
+            if float && !computed && (numeric || sa.as_ref().or(sb.as_ref()).is_some_and(|shape|
                 !matches!(shape, Shape::Atom(name) if matches!(name.as_str(), "f32" | "f64")))) {
                 if matches!(sa, Some(Shape::Rigid(_) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) | Shape::Source(_)))
                     || matches!(sb, Some(Shape::Rigid(_) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) | Shape::Source(_))) {
@@ -1851,6 +1864,18 @@ impl Infer<'_, '_> {
         }
         let node = self.source.exprs[id].clone();
         let span = node.span;
+        if let Some(projection) = super::const_arguments::projection(self.source, self.names, id)? {
+            if self.bindings.get(&projection.name).is_some() || self.bindings.get(&projection.value.name).is_some() {
+                return Err(a::Diagnostic::new(span, "E_STAGE", "a runtime binding cannot supply a compile-time function"));
+            }
+            let env = self.environment.clone();
+            self.dimension_call(&projection.value, &env, node.scope, span)?;
+            let result = if let Some(target) = projection.target {
+                self.staged_call(&target, &env, node.scope, span, true)?
+            } else { self.atom("usize") };
+            self.definition.expressions.insert(id, result);
+            return Ok(result);
+        }
         let value = match node.kind {
             a::Expr::Int(text) => match integer_suffix(&text) {
                 Some(suffix) => self.atom(suffix),
@@ -1906,7 +1931,7 @@ impl Infer<'_, '_> {
                                         else { self.environment.clone() };
                                     self.source_type(ty, &environment)?
                                 } else if let a::Item::Function(index) = self.source.declarations[declaration].item {
-                                    if !self.source.functions[index].type_results.is_empty() || self.source.functions[index].type_parameter {
+                                    if self.source.staged(index) {
                                         return Err(err(span, "E_STAGE", "compile-time declarations cannot appear as run-time values"));
                                     }
                                     self.function_item(index, &path, span)?
@@ -2195,7 +2220,7 @@ impl Infer<'_, '_> {
                     } else if let Some(a::Item::Function(index)) =
                         path.declaration.map(|id| self.source.declarations[id].item)
                     {
-                        if !self.source.functions[index].type_results.is_empty() || self.source.functions[index].type_parameter {
+                        if self.source.staged(index) {
                             return Err(err(span, "E_STAGE", "compile-time declarations cannot appear as run-time values"));
                         }
                         self.call_signature(Some(id), index, &path.args, &values, span)?

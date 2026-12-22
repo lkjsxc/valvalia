@@ -1,0 +1,6 @@
+// expect: reject E_STAGE
+comptime struct Format { element: type, sentinel: usize }
+const fn format(n: usize) -> Format { Format { element: u8, sentinel: n } }
+type Handler = fn(Format) -> usize;
+const fn select(n: usize) -> type { if n == 0 { usize } else { Handler } }
+pub fn probe() -> usize { 42 }

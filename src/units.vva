@@ -275,7 +275,9 @@ fn opaque_candidates(name: &str, program: &ast::Program) -> Vec<usize> {
             _ => false,
         };
         if !ordinary || function.generics.iter().any(|parameter| !parameter.lifetime) { continue; }
-        if function.body.is_none() { continue; }
+        // Dependents need the source recipe to evaluate staged functions.
+        // These declarations have no runtime linkage to import.
+        if function.body.is_none() || program.staged(index) { continue; }
         let path = &program.files[function.span.file].path;
         if !path.starts_with(&prefix) { continue; }
         candidates.push(index);

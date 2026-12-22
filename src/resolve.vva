@@ -6,6 +6,7 @@ pub(crate) mod trait_regions;
 mod trait_constants;
 mod import_scopes;
 mod iteration;
+pub(crate) mod records;
 mod primitive_limits;
 mod library_crates;
 use crate::ast::*;
@@ -1551,7 +1552,16 @@ pub fn resolve(source: &Program) -> Result<Program> {
     bind_lexical_scopes(&mut result);
     resolve_nodes(&mut result, &resolver)?;
     resolver.bind_block_item_names(&mut result);
-    result.declarations = resolver.declarations;
+    let mut staged = false;
+    for s in &result.structs {
+        for attr in &s.attrs {
+            if attr.name == "$comptime" { staged = true; }
+        }
+    }
+    if staged {
+        result.declarations = resolver.declarations.clone();
+        records::prepare(&mut result, &resolver)?;
+    } else { result.declarations = resolver.declarations; }
     result.function_owners = resolver
         .function_owners
         .expect("unresolved source has indexed owners");
@@ -1736,7 +1746,7 @@ fn resolve_nodes(result: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
         let span = node.span;
         match &mut node.kind {
             Type::Path(path) => {
-                if crate::dimension_syntax::call(&path.name).is_some() { continue; }
+                if path.name.starts_with("$type:") || crate::dimension_syntax::call(&path.name).is_some() { continue; }
                 if path.name.starts_with('\'') { resolver.check_block_lifetime(&path.name, span)?; }
                 resolver.resolve_path(scope, path, Namespace::Type, span)?;
             }

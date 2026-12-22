@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED
+comptime struct Format { element: type, sentinel: usize }
+const fn format(n: usize) -> Format { Format { element: u8, sentinel: n } }
+comptime fn empty(comptime f: Format) -> f.element { f.sentinel as f.element }
+const fn width() -> usize { empty(format(2)) as usize }
+pub fn probe() -> usize { let xs: [usize; width()] = [21, 21]; xs[0] + xs[1] }

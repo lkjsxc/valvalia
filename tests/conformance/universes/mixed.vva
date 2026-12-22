@@ -1,0 +1,8 @@
+// expect: reject E_STAGE
+comptime struct Format { element: type, sentinel: usize }
+const fn format(n: usize) -> Format { Format { element: u8, sentinel: n } }
+comptime struct Mixed { layout: type(_) }
+const fn mixed(n: usize) -> Mixed {
+    if n == 0 { Mixed { layout: Format } } else { Mixed { layout: u8 } }
+}
+pub fn probe() -> usize { 42 }
