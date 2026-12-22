@@ -11,7 +11,7 @@ note() {
     "$compiler" certificate "$work/new.vva" --against "$work/old.vva" --no-store "$@"
 }
 check_note() {
-    note --format note-json --limit 10000 > "$work/note.json"
+    note "$@" --format note-json --limit 10000 > "$work/note.json"
     jq -e '
         [.impact.affected, .impact.unknown, .impact.unaffected] as $classes |
         all($classes[]; .omitted==0 and .count==(.instances|length)) and
@@ -19,6 +19,8 @@ check_note() {
         ([$classes[].instances[]] | unique | length) == .counts.candidate_instances and
         .counts.omitted==0' "$work/note.json" >/dev/null
 }
+# Keep this four-function graph independent of the concrete methods that
+# library contracts add to every checked root.
 cat >"$work/old.vva" <<'SOURCE'
 fn accepts(byte: u8) -> bool { byte != 47u8 }
 fn header() -> bool { accepts(47u8) }
@@ -27,20 +29,20 @@ fn unrelated() -> bool { true }
 SOURCE
 sed 's/47u8 }/48u8 }/' "$work/old.vva" > "$work/new.vva"
 for engine in native interpreter; do
-    [[ $("$compiler" run "$work/old.vva" --engine "$engine" --no-store) == false ]]
-    [[ $("$compiler" run "$work/new.vva" --engine "$engine" --no-store) == true ]]
+    [[ $("$compiler" run "$work/old.vva" --engine "$engine" --no-store --no-library) == false ]]
+    [[ $("$compiler" run "$work/new.vva" --engine "$engine" --no-store --no-library) == true ]]
 done
-check_note
+check_note --no-library
 # Removing the pending.push(*caller) loop from impact::propagate must fail here.
 jq -e '([.changes[] | select(.kind=="instance") | .identity] == ["ir:accepts"]) and
     (.impact.affected.instances|sort)==["ir:accepts","ir:header","ir:probe"] and
     .impact.unaffected.instances==["ir:unrelated"] and .impact.unknown.count==0' "$work/note.json" >/dev/null ||
     { echo 'missing reverse reachability from accepts to header and probe' >&2; exit 1; }
-note --format note --limit 2 > "$work/short"
+note --no-library --format note --limit 2 > "$work/short"
 grep -q 'candidate=4 affected=3 unaffected=1 unknown=0 .*omitted-affected=2' "$work/short"
 grep -q '^Rows  direct=1 layout-ripple=0 ' "$work/short"
 [[ $(wc -l < "$work/short") == 8 ]]
-note --format note-json --limit 0 | jq -e '.impact.affected.omitted==3 and .impact.unaffected.omitted==1
+note --no-library --format note-json --limit 0 | jq -e '.impact.affected.omitted==3 and .impact.unaffected.omitted==1
     and .changes==[] and .impact.affected.instances==[]' >/dev/null
 
 # The target arrives through a parameter. Both this invoker and its forwarding
