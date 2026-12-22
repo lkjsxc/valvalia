@@ -50,6 +50,8 @@ pub mod semantic;
 mod static_lifetimes;
 mod static_range;
 mod spec_discharge;
+mod projection_labels;
+mod store_flow;
 mod type_outlives;
 mod phantom;
 mod sugars;
@@ -916,6 +918,7 @@ fn elaborate_definitions(
     *footprint = container_replay::finish(&mut c);
     *structural = semantic::finish(&mut c);
     let inherited = spec_discharge::inherited_returns(&c);
+    c.propagate_stores();
     let mut program = ir::Program {
         sources: source_paths(source), types: c.types,
         functions: c.functions,

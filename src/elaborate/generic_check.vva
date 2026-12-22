@@ -454,6 +454,7 @@ fn verify_batch(
             }
         }
     }
+    compiler.propagate_stores();
     let mut program = ir::Program {
         sources: super::source_paths(compiler.source), types: std::mem::replace(&mut compiler.types, Vec::new()),
         functions: std::mem::replace(&mut compiler.functions, Vec::new()),
