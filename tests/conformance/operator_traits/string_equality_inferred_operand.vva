@@ -1,0 +1,26 @@
+// expect: value 7
+// witness: {}
+// Equality waits for its operands: a &str stays text beside String, and an
+// operand that nothing else types is still read as the other operand's type.
+struct Variant { name: String }
+fn text_operand(cursor: &str, variants: &[Variant]) -> bool {
+    let mut fields = cursor.split(':');
+    fields.next();
+    let Some(ordinal) = fields.next() else { return false; };
+    if format!("{}", 3) == ordinal { return false; }
+    variants.iter().any(|variant| variant.name == ordinal)
+}
+fn owned_operand(owner: String, variants: &[Variant]) -> bool {
+    let target = owner.clone();
+    if target != owner { return false; }
+    let member = &target[1usize..];
+    variants.iter().any(|variant| variant.name == member)
+}
+pub fn probe() -> usize {
+    let variants = vec![Variant { name: String::from("b") }];
+    let mut found = 0;
+    if text_operand("a:b", &variants) { found += 1; }
+    if !text_operand("a:c", &variants) { found += 2; }
+    if owned_operand(String::from("ab"), &variants) { found += 4; }
+    found
+}

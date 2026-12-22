@@ -535,6 +535,11 @@ enum Obligation {
         result: Variable,
         span: a::Span,
     },
+    Equality {
+        left: Variable,
+        right: Variable,
+        span: a::Span,
+    },
     Unary {
         source: Variable,
         result: Variable,
@@ -1141,15 +1146,8 @@ impl Infer<'_, '_> {
             _ => false,
         };
         if text {
-            if let Some(Shape::Nominal(declaration, _)) = self.shape(from) {
-                if self
-                    .names
-                    .library_type("string", "String", span)?
-                    .declaration
-                    == Some(declaration)
-                {
-                    return Ok(());
-                }
+            if let Some(source) = self.shape(from) {
+                if self.owned_string(&source, span) { return Ok(()); }
             }
         }
         if let Some(Shape::Slice(element)) = self.shape(to) {
@@ -2065,13 +2063,7 @@ impl Infer<'_, '_> {
                     self.unify(right, boolean, span)?;
                     boolean
                 } else if op == "==" || op == "!=" {
-                    // Equality's trait/autoderef selection is not an inference rule.
-                    if !matches!(self.shape(left), Some(Shape::Ref(..)))
-                        && !matches!(self.shape(right), Some(Shape::Ref(..)))
-                    {
-                        self.unify(left, right, span)
-                            .map_err(|problem| context(problem, "equality operand types differ"))?;
-                    }
+                    self.obligation(Obligation::Equality { left, right, span });
                     self.atom("bool")
                 } else if matches!(op.as_str(), "<" | "<=" | ">" | ">=") {
                     self.unify(left, right, span)?;
@@ -2558,6 +2550,11 @@ impl Infer<'_, '_> {
         self.definition.expressions.insert(id, value);
         Ok(value)
     }
+    fn owned_string(&self, shape: &Shape, span: a::Span) -> bool {
+        let Shape::Nominal(declaration, _) = shape else { return false; };
+        let Ok(string) = self.names.library_type("string", "String", span) else { return false; };
+        string.declaration == Some(*declaration)
+    }
     fn solve_obligation(&mut self, id: usize, obligation: Obligation) -> Result<bool> {
         match obligation {
             Obligation::Predicate { receiver, owner, arguments, span } => {
@@ -2728,6 +2725,15 @@ impl Infer<'_, '_> {
                         self.unify(arguments[1], output_arguments[1], span)?;
                     }
                 }
+            }
+            Obligation::Equality { left, right, span } => {
+                if self.equality_open(left, right, span) {
+                    let (left, right, _) = self.compared_referents(left, right);
+                    self.watch(left, id);
+                    self.watch(right, id);
+                    return Ok(false);
+                }
+                self.equate_operands(left, right, span)?;
             }
             Obligation::Unary {
                 source,
@@ -3047,6 +3053,7 @@ impl Infer<'_, '_> {
                     | Obligation::PatternTest { .. }
                     | Obligation::Pattern { .. }
                     | Obligation::Coercion { .. }
+                    | Obligation::Equality { .. }
                     | Obligation::Callable {
                         produced: false, ..
                     } => None,
@@ -3159,6 +3166,73 @@ impl Infer<'_, '_> {
         Ok(())
     }
 
+    /// The operands below the reference layers they share, and whether any was removed.
+    fn compared_referents(&self, mut left: Variable, mut right: Variable) -> (Variable, Variable, bool) {
+        let mut shared = false;
+        while let (Some(Shape::Ref(_, a)), Some(Shape::Ref(_, b))) = (self.shape(left), self.shape(right)) {
+            left = a;
+            right = b;
+            shared = true;
+        }
+        (left, right, shared)
+    }
+    /// Wait while an operand is open beside String, a reference or another open
+    /// operand: String compares with str and &str. A number or any other known
+    /// type compares only with itself.
+    fn equality_open(&self, left: Variable, right: Variable, span: a::Span) -> bool {
+        let (left, right, shared) = self.compared_referents(left, right);
+        match (self.shape(left), self.shape(right)) {
+            (None, None) => {
+                let left = &self.definition.nodes[self.definition.root(left)];
+                let right = &self.definition.nodes[self.definition.root(right)];
+                shared || (!left.integer && !left.float && !right.integer && !right.float)
+            }
+            (Some(known), None) | (None, Some(known)) => {
+                shared || matches!(known, Shape::Ref(..)) || self.owned_string(&known, span)
+            }
+            _ => false,
+        }
+    }
+    /// Text beside an open operand does not decide between String and str. The
+    /// referent of a reference must itself be known to decide.
+    fn undecided_text(&self, variable: Variable) -> bool {
+        let known = match self.shape(variable) {
+            Some(Shape::Ref(_, inner)) => self.shape(inner),
+            other => other,
+        };
+        match known {
+            Some(Shape::Atom(name)) => name == "str",
+            Some(_) => false,
+            None => true,
+        }
+    }
+    /// Equality's trait/autoderef selection is not an inference rule.
+    fn equate_operands(&mut self, left: Variable, right: Variable, span: a::Span) -> Result<()> {
+        if matches!(self.shape(left), Some(Shape::Ref(..))) || matches!(self.shape(right), Some(Shape::Ref(..))) {
+            return Ok(());
+        }
+        self.unify(left, right, span)
+            .map_err(|problem| context(problem, "equality operand types differ"))
+    }
+    /// No other constraint typed these operands, so read them as the same type.
+    fn settle_equalities(&mut self) -> Result<bool> {
+        let mut changed = false;
+        for id in 0..self.obligations.len() {
+            let Some(Obligation::Equality { left, right, span }) = self.obligations[id].clone() else { continue; };
+            self.obligations[id] = None;
+            let (left, right, _) = self.compared_referents(left, right);
+            let left_open = self.shape(left).is_none();
+            let right_open = self.shape(right).is_none();
+            if (left_open && right_open) || (left_open && !self.undecided_text(right))
+                || (right_open && !self.undecided_text(left)) {
+                self.unify(left, right, span)?;
+                self.solve()?;
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
     fn finish(mut self) -> Result<DefinitionTypes> {
         self.solve()?;
         // Question marks whose errors never became known keep the old rule:
@@ -3174,7 +3248,7 @@ impl Infer<'_, '_> {
         // intact referent. Each choice can wake ordinary constraints and another
         // coercion; process those before choosing the next unresolved fallback.
         self.settle_coercions()?;
-        while self.settle_scalar_operands()? { self.settle_coercions()?; }
+        while self.settle_equalities()? || self.settle_scalar_operands()? { self.settle_coercions()?; }
         self.infer_integer_borrow_queries()?;
         // Preserve the existing usize context for unresolved builtin indices.
         // A known nominal receiver keeps ordinary integer/trait inference.
