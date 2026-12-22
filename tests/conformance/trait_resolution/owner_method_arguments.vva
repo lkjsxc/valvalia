@@ -1,0 +1,16 @@
+// expect: value 42
+// witness: {}
+struct Pair<A, B> { left: A, right: B }
+impl<X, Y> Pair<Y, X> {
+    fn new(left: Y, right: X) -> Self { Pair { left, right } }
+    fn choose<T>(left: Y, right: X, value: T) -> (Self, T) {
+        (Pair { left, right }, value)
+    }
+}
+
+pub fn probe() -> i64 {
+    let p = Pair::<usize, u8>::new(10, 11);
+    let f = |n: usize| -> usize { p.left + p.right as usize + n };
+    let (q, k): (Pair<usize, u8>, usize) = Pair::choose::<usize>(5, 6, 10);
+    (f(k) + q.left + q.right as usize) as i64
+}

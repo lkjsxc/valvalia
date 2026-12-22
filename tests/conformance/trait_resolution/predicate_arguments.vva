@@ -1,0 +1,31 @@
+// expect: value 42
+// witness: {}
+trait Build<A> {
+    type Output;
+    fn build(value: A) -> Self;
+    fn read(self) -> Self::Output;
+}
+struct Bag<T> { value: T }
+impl<T> Build<T> for Bag<T> {
+    type Output = T;
+    fn build(value: T) -> Self { Bag { value } }
+    fn read(self) -> T { self.value }
+}
+struct Count(usize);
+impl Build<usize> for Count {
+    type Output = usize;
+    fn build(value: usize) -> Self { Count(value) }
+    fn read(self) -> usize { self.0 }
+}
+fn make<A, B: Build<A>>(value: A) -> B { B::build(value) }
+fn read<A, B: Build<A>>(bag: B) -> B::Output { bag.read() }
+
+pub fn probe() -> i64 {
+    let a: Count = make(20);
+    let b: Bag<usize> = make(10);
+    let c: Bag<_> = make(12usize);
+    let x: usize = read(a);
+    let y: usize = read(b);
+    let z: usize = read(c);
+    (x + y + z) as i64
+}

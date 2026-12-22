@@ -1,0 +1,10 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0283"}
+trait Build<A> { fn build(value: A) -> Self; }
+struct Bag;
+impl Build<usize> for Bag { fn build(_value: usize) -> Self { Bag } }
+fn make<A, B: Build<A>>(value: A) -> B { B::build(value) }
+pub fn probe() -> i64 {
+    let _bag = make(3usize);
+    42
+}

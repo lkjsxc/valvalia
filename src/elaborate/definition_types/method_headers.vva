@@ -277,7 +277,9 @@ impl Infer<'_, '_> {
                 if function.name != name {
                     continue;
                 }
-                if (trait_declaration.is_none()
+                // Builtin trait implementations have no source trait
+                // declaration. Only inherent methods use item visibility.
+                if (implementation.trait_ty.is_none()
                     && !crate::resolve::visible(
                         self.source,
                         self.names.scope(&function.module),
@@ -369,6 +371,7 @@ impl Infer<'_, '_> {
     // owner type. Eligibility remains a later obligation of the normal selector.
     pub(super) fn associated_header(
         &mut self,
+        expression: a::ExprId,
         path: &a::Path,
         arguments: &[Variable],
         scope: a::ModuleId,
@@ -382,14 +385,12 @@ impl Infer<'_, '_> {
         let Some(declaration) = path.declaration else {
             return Ok(None);
         };
-        let receiver_parameters = match self.source.declarations[declaration].item {
-            a::Item::Struct(index) => &self.source.structs[index].generics,
-            a::Item::Enum(index) => &self.source.enums[index].generics,
-            _ => return Ok(None),
-        };
-        if !path.args.is_empty() && receiver_parameters.iter().any(|parameter| !parameter.lifetime) {
+        if !matches!(self.source.declarations[declaration].item, a::Item::Struct(_) | a::Item::Enum(_)) {
             return Ok(None);
         }
+        let owner_arguments = !path.args.is_empty()
+            && self.source.value_argument_lists.get(&path.args[0]).is_some_and(|list| !list.1);
+        let method_arguments = if owner_arguments { &path.args[..0] } else { path.args.as_slice() };
         let mut candidates = Vec::new();
         for index in self
             .implementations
@@ -454,12 +455,26 @@ impl Infer<'_, '_> {
         if !matches!(self.shape(target), Some(Shape::Nominal(found, _)) if found == declaration) {
             return Ok(None);
         }
+        if owner_arguments {
+            // Bind the declared owner in source order. The impl may reorder
+            // those variables, repeat them or wrap them in another type.
+            let Some(written) = self.nominal_application(path)? else { return Ok(None); };
+            self.unify(target, written, span)?;
+        } else {
+            // Self can be nested in the result, or absent from it. Retain
+            // the receiver variable for the ordinary associated selector.
+            let mut bindings = BTreeMap::new();
+            bindings.insert("Self".to_string(), target);
+            self.definition.method_applications.insert(expression, MethodApplication {
+                implementation: candidates[0].0, method, arguments: bindings,
+            });
+        }
         environment.insert("Self".to_string(), target);
         self.parameter_equations(&implementation.generics, &mut environment, false)?;
         self.predicate_equations(&implementation.predicates, &mut environment, false)?;
         Ok(Some(self.header_signature(
             method,
-            &path.args,
+            method_arguments,
             arguments,
             environment,
             0,

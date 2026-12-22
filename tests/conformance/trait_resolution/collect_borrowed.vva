@@ -1,0 +1,14 @@
+// expect: value 3
+// witness: {}
+use std::iter::FromIterator;
+struct Count(usize);
+impl<T> FromIterator<T> for Count {
+    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
+        Count(values.into_iter().count())
+    }
+}
+pub fn probe() -> usize {
+    let line = String::from("a b c");
+    let words: Count = line.split(' ').collect();
+    words.0
+}

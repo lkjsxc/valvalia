@@ -2029,15 +2029,29 @@ impl super::Builder<'_, '_> {
         self.witnessed_method(target, base, &identity, expression, types, args)
     }
 
-    pub(super) fn complete_method_application(&self, expression: a::ExprId,
+    pub(super) fn complete_method_application(&mut self, expression: a::ExprId,
         implementation: usize, method: usize, substitutions: &mut BTreeMap<String, usize>) -> bool {
-        let Some(application) = self.inferred.method_applications.get(&expression) else { return true; };
-        if application.implementation != implementation || application.method != method { return true; }
         let mut completed = substitutions.clone();
-        for (name, value) in &application.arguments {
-            if let Some(previous) = completed.insert(name.clone(), *value) {
-                if previous != *value { return false; }
+        if let Some(application) = self.inferred.method_applications.get(&expression) {
+            if application.implementation == implementation && application.method == method {
+                for (name, value) in &application.arguments {
+                    if let Some(previous) = completed.insert(name.clone(), *value) {
+                        if previous != *value { return false; }
+                    }
+                }
             }
+        }
+        // A mapped or opaque receiver may only reveal its item after operand
+        // evaluation. Recover missing impl parameters before checking bounds.
+        let mut missing = false;
+        for parameter in &self.compiler.source.impls[implementation].generics {
+            if !parameter.lifetime && !completed.contains_key(&parameter.name) {
+                missing = true;
+                break;
+            }
+        }
+        if missing && self.compiler.infer_implementation_arguments(implementation, &mut completed).is_err() {
+            return false;
         }
         *substitutions = completed;
         true
@@ -2079,7 +2093,7 @@ impl super::Builder<'_, '_> {
                 return Err(err(span, "E_TYPE", "wrong generic method argument count"));
             }
             for index in 0..parameters.len() {
-                let ty = self.compiler.generic_argument(types[index], definition.generics[parameters[index]].constant, &self.sub)?;
+                let ty = self.compiler.generic_argument(types[index], definition.generics[parameters[index]].constant, Some(&self.inferred.holes), &self.sub)?;
                 substitutions.insert(definition.generics[parameters[index]].name.clone(), ty);
             }
         }
@@ -2242,7 +2256,7 @@ impl super::Builder<'_, '_> {
                 return Err(err(span, "E_TYPE", "wrong generic method argument count"));
             }
             for index in 0..parameters.len() {
-                let ty = self.compiler.generic_argument(types[index], function.generics[parameters[index]].constant, &self.sub)?;
+                let ty = self.compiler.generic_argument(types[index], function.generics[parameters[index]].constant, Some(&self.inferred.holes), &self.sub)?;
                 substitutions.insert(function.generics[parameters[index]].name.clone(), ty);
             }
         }

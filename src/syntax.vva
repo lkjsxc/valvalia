@@ -2642,11 +2642,7 @@ impl Parser {
                 args.push(argument);
             } else {
                 if self.is("{") { return Err(self.unsupported("braced const generic arguments")); }
-                let span = self.token().span;
-                let argument = self.ty()?;
-                // Generic argument provenance needs its own scope and span;
-                // the shared inference sentinel cannot key a source occurrence.
-                args.push(if argument == 0 { self.add_type(Type::Infer, span) } else { argument });
+                args.push(self.ty()?);
             }
             if self.is("+") || self.is("-") || self.is("*") || self.is("/") || self.is("%") {
                 return Err(self.unsupported("const generic arithmetic"));
@@ -2969,7 +2965,9 @@ impl Parser {
                         frames.push(TypeFrame::ProbePointer { span });
                         frames.push(TypeFrame::Parse);
                     } else if self.take("_") {
-                        value = 0;
+                        // Each written placeholder, including nested ones, has
+                        // its own solution. Zero denotes an omitted type.
+                        value = self.add_finished_type(Type::Infer, span);
                     } else if self.take("!") {
                         value = self.add_type(Type::Never, span);
                     } else if self.take("[") {
