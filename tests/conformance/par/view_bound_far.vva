@@ -1,0 +1,18 @@
+// expect: reject E_BORROW
+// The first arm reads v2 through a view found behind the bounded result of
+// `far`, while the second arm frees v2.
+struct In<'a> { v: &'a Vec<i64> }
+struct Out<'a> { own: In<'a>, far: &'a In<'a> }
+fn far<'x, 'a>(o: &'x Out<'a>) -> &'x In<'a> { o.far }
+fn read(v: &Vec<i64>) -> i64 { v[0] }
+fn free(v: Vec<i64>) -> i64 { v[0] }
+fn main() -> i64 {
+    let mut v1: Vec<i64> = Vec::new(); v1.push(1);
+    let mut v2: Vec<i64> = Vec::new(); v2.push(2);
+    let n2 = In { v: &v2 };
+    let arr = [Out { own: In { v: &v1 }, far: &n2 }];
+    let r = far(&arr[0]).v;
+    drop(arr); drop(n2);
+    let (a, b) = par { read(r), free(v2) };
+    a + b
+}

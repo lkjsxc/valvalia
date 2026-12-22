@@ -222,6 +222,56 @@ pub(super) fn addresses(
     Ok(results)
 }
 
+// A bounded result may lie behind a reference stored in its source, where the
+// classes of that source end. `exclusive` follows only exclusive references,
+// the ones a writable result can come through. A dynamic or callable referent
+// hides what it stores.
+fn passes_reference(types: &[Type], storage: usize, wanted: usize, exclusive: bool) -> bool {
+    let mut pending = vec![(storage, false)];
+    let mut seen: BTreeSet<(usize, bool)> = BTreeSet::new();
+    while let Some((ty, crossed)) = pending.pop() {
+        if !seen.insert((ty, crossed)) { continue; }
+        if crossed && (ty == wanted || match (&types[ty].kind, &types[wanted].kind) {
+            (TypeKind::Dyn { .. } | TypeKind::Function { .. }, _) => true,
+            (TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. },
+                TypeKind::Slice { inner: element, .. }) => inner == element,
+            _ => false,
+        }) { return true; }
+        match &types[ty].kind {
+            TypeKind::Ref { inner, mutable } => if *mutable || !exclusive { pending.push((*inner, true)); },
+            TypeKind::Guard { reference, .. } => if !exclusive { pending.push((*reference, crossed)); },
+            kind => { for child in children(kind) { pending.push((child, crossed)); } }
+        }
+    }
+    false
+}
+fn passed_bounds(
+    state: &State, types: &[Type], function: &Function, place: &Place, exclusive: bool, line: usize,
+) -> Result<Vec<SourceBound>, Diagnostic> {
+    let mut result = Vec::new();
+    let mut ty = function.locals[place.local].ty;
+    let mut wanted = ty;
+    let mut through = 0usize;
+    for (i, projection) in place.projections.iter().enumerate() {
+        let reference = matches!(types[ty].kind, TypeKind::Ref { .. });
+        ty = concrete_step(types, ty, projection)
+            .ok_or_else(|| error(line, "E_BORROW", "invalid stored view path"))?;
+        if reference { through = i + 1; wanted = ty; }
+    }
+    if through == 0usize { return Ok(result); }
+    let prefix = Place { local: place.local, projections: place.projections[..through].to_vec() };
+    for bound in resolve_origin(state, &prefix).sources {
+        if bound.exact { continue; }
+        let Some(mut storage) = base(types, function, &bound.origin.root) else { continue; };
+        for step in &bound.origin.projections {
+            storage = concrete_step(types, storage, step)
+                .ok_or_else(|| error(line, "E_BORROW", "invalid stored view bound"))?;
+        }
+        if passes_reference(types, storage, wanted, exclusive) { result.push(bound); }
+    }
+    Ok(result)
+}
+
 fn entry(address: &Origin) -> SourceBound {
     let mut origin = address.clone();
     origin.projections.push(Projection::Deref);
@@ -262,6 +312,24 @@ pub(super) fn read(
                 mutable: false, parents: Vec::new(), effects: BTreeSet::new() }
         };
         next.holder = holder.clone();
+        if let Some(old) = &result { join(&mut next, old); }
+        result = Some(next);
+    }
+    // The classes above are not all this read can find. Keep the whole bound
+    // and its links as well, with every store declared below it.
+    let passed = passed_bounds(state, types, function, place, false, line)?;
+    if !passed.is_empty() {
+        let mut referent = place.clone();
+        referent.projections.push(Projection::Deref);
+        let resolved = resolve_copied_reference(state, types, function, &referent);
+        let mut next = Loan { created: site_history(state.site), holder: holder.clone(), sources: resolved.sources,
+            mutable: false, parents: resolved.parents, effects: resolved.effects };
+        for (address, permitted) in &state.stores {
+            if passed.iter().any(|bound| overlaps(&bound.origin, address)) {
+                next.sources.extend_from_slice(permitted);
+            }
+        }
+        normalize_sources(&mut next.sources);
         if let Some(old) = &result { join(&mut next, old); }
         result = Some(next);
     }
@@ -339,6 +407,9 @@ pub(super) fn external(state: &State, address: &Origin, loan: &Loan, line: usize
 pub(super) fn write(
     state: &mut State, types: &[Type], function: &Function, place: &Place, loan: &Loan, line: usize,
 ) -> Result<(), Diagnostic> {
+    if !passed_bounds(state, types, function, place, true, line)?.is_empty() {
+        return Err(error(line, "E_BORROW", "stored view may lie behind an exclusive reference in its bound"));
+    }
     let targets = addresses(state, types, function, place, line)?;
     if targets.is_empty() { return Err(error(line, "E_BORROW", "stored view has no destination")); }
     for address in targets {

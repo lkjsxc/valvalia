@@ -858,7 +858,9 @@ A class holds the union of all possible sources, with the ordinary joined
 ancestry links and common permissions. A store loses exactness and partition
 precision. Guard-linked references cannot enter a class. An indexed read
 copies the class loan, including every compatible class below an inexact
-bound. A push or replacement joins the incoming origins. A pop returns
+bound. Where the bound also reaches the referent type through a stored
+reference, the read keeps the bound itself and its links too, and a write
+through such a bound is refused. A push or replacement joins the incoming origins. A pop returns
 a copy of the loan. Removal and partial overwrites preserve the record.
 Whole-owner moves rebase the holder, and whole-owner destruction ends the
 record after cleanup. Classes may be empty. A class result selector allows

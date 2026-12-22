@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// Outside a container the same read already keeps the whole bound.
+struct In<'a> { v: &'a Vec<i64> }
+struct Out<'a> { own: In<'a>, far: &'a In<'a> }
+fn far<'x, 'a>(o: &'x Out<'a>) -> &'x In<'a> { o.far }
+fn main() -> i64 {
+    let v1 = vec![1i64]; let mut keep: &Vec<i64> = &v1;
+    { let v2 = vec![2i64]; let n2 = In { v: &v2 };
+      let out = Out { own: In { v: &v1 }, far: &n2 };
+      keep = far(&out).v; }
+    keep[0]
+}

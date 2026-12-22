@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// The bounded result of `far` lies behind a reference stored in the array, not
+// in the array. A view read from it must keep the array, not own.v alone.
+struct In<'a> { v: &'a Vec<i64> }
+struct Out<'a> { own: In<'a>, far: &'a In<'a> }
+fn far<'x, 'a>(o: &'x Out<'a>) -> &'x In<'a> { o.far }
+fn main() -> i64 {
+    let v1 = vec![1i64]; let v2 = vec![2i64];
+    let n2 = In { v: &v2 };
+    let arr = [Out { own: In { v: &v1 }, far: &n2 }];
+    let r: &Vec<i64> = far(&arr[0]).v;
+    drop(arr); drop(n2); drop(v2);
+    r[0]
+}
