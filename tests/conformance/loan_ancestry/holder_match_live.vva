@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// The arm's binding still views the value it moves.
+enum E { Num(i64), Big(Vec<usize>) }
+fn pick(l: E, r: E) -> usize {
+    match (&l, &r) { (_, E::Big(v)) => { let moved = r; v.len() }, _ => 0 }
+}
+pub fn probe() -> usize { pick(E::Num(0), E::Big(vec![1, 2])) }

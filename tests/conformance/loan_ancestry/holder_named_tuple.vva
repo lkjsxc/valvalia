@@ -1,0 +1,8 @@
+// expect: value 5
+pub fn probe() -> usize {
+    let mut text = String::from("ab");
+    let slot = (&text[..], 1usize);
+    let n = slot.0.len();
+    text.push('x');
+    text.len() + n
+}

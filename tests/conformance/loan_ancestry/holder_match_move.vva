@@ -1,0 +1,6 @@
+// expect: value 2
+enum E { Num(i64), Big(Vec<usize>) }
+fn pick(l: E, r: E) -> E {
+    match (&l, &r) { (E::Num(0), _) => r, _ => l }
+}
+pub fn probe() -> usize { match pick(E::Num(0), E::Big(vec![1, 2])) { E::Big(v) => v.len(), _ => 0 } }
