@@ -1081,6 +1081,17 @@ impl Infer<'_, '_> {
         }
         false
     }
+    /// Whether `view` refers to str or a slice and `owner` to another known type.
+    fn owner_beside_view(&self, owner: Variable, view: Variable) -> bool {
+        let (Some(Shape::Ref(_, owner)), Some(Shape::Ref(_, view))) = (self.shape(owner), self.shape(view))
+            else { return false; };
+        match (self.shape(owner), self.shape(view)) {
+            (Some(owner), Some(Shape::Slice(_))) => !matches!(owner, Shape::Slice(_)),
+            (Some(Shape::Atom(owner)), Some(Shape::Atom(view))) => view == "str" && owner != "str",
+            (Some(_), Some(Shape::Atom(view))) => view == "str",
+            _ => false,
+        }
+    }
     fn coercion_operation_pending(&self, from: Variable, to: Variable) -> bool {
         if self.pending_operation(from) || self.pending_operation(to) { return true; }
         // An unsized borrowed view must wait for the source's owned referent.
@@ -2414,15 +2425,13 @@ impl Infer<'_, '_> {
                 } else {
                     self.atom("()")
                 };
-                if self.never(first) { self.coerce(first, second, span)?; second }
-                else if matches!(self.shape(first), Some(Shape::Ref(..) | Shape::Box(_)))
-                    && matches!(self.shape(second), Some(Shape::Ref(..) | Shape::Box(_))) {
-                    // Join like match arms: either branch may need the coercion.
-                    let result = self.unknown();
-                    self.coerce(first, result, span)?;
-                    self.coerce(second, result, span)?;
-                    result
-                } else { self.coerce(first, second, span)?; first }
+                if self.owner_beside_view(second, first) {
+                    // The second branch lends its String or Vec as the first one's view.
+                    self.coerce(second, first, span)?;
+                } else {
+                    self.coerce(first, second, span)?;
+                }
+                if self.never(first) { second } else { first }
             }
             a::Expr::While { condition, body } => {
                 let label = self.label.take();
