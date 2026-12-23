@@ -1092,8 +1092,25 @@ Wholly static outputs, including aggregates, lower to Static result contracts
 checked on each live leaf. A named shared output lifetime without a source input
 is universal and also requires static origin. Inactive leaves satisfy that contract;
 absence of active input leaves does not prove output absence. Ordinary dynamic
-outputs may shorten static literals. Explicit static input/local/field/alias/bound
-constraints or mixed static/dynamic source output annotations remain unsupported; own a text label as String instead of a &'static str field, take the constructor input as &str, and construct the owned field with label.to_string().
+outputs may shorten static literals.
+
+A field or a parameter may be declared `&'static T`:
+
+```rust
+enum Fault { Expected(&'static str), Number }
+fn need(s: &str, token: &'static str) -> Result<(), Fault> {
+    if s.starts_with(token) { Ok(()) } else { Err(Fault::Expected(token)) }
+}
+```
+
+The checker follows the real source of every view in any case. The declaration
+adds a promise that elaboration guards: a value that enters such a field or
+parameter must lead, on every path, to a literal, a static item, another place
+declared `&'static T` or a call that returns one. Such a field cannot be borrowed
+mutably; assign it instead. A closure cannot pass on a captured static value yet.
+Static locals, aliases, bounds and a nested form such as `Vec<&'static str>`
+remain unsupported. `&[]` of bytes is static data, as `b""` is.
+[Static fields](../tests/conformance/static_fields/).
 Direct IR can express mixed per-leaf maps. [Static view](../tests/reference/static_view.vva).
 
 ### Sealed structs and enums
