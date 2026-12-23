@@ -822,17 +822,22 @@ fn built(body: &[Instruction], end: usize, local: usize, variant: usize) -> Opti
     }
     None
 }
+/// For a payload copy at `at`: its destination, the construction that holds the
+/// payload, and the local the construction took it from.
+fn handed_over(types: &[Type], function: &Function, at: usize) -> Option<(usize, usize, usize)> {
+    let Op::Read { dst, place, moving: false } = &function.body[at].op else { return None; };
+    if place.projections.len() != 1 || !copied_enum(types, function, place.local) { return None; }
+    let Projection::VariantField(variant, field) = place.projections[0] else { return None; };
+    let from = built(&function.body, at, place.local, variant)?;
+    let Op::Variant { fields, .. } = &function.body[from].op else { return None; };
+    Some((*dst, from, fields[field]))
+}
 fn hand_over_payloads(types: &[Type], function: &mut Function) {
     // For each construction, the payload copies to take before it.
     let mut taken: Vec<Vec<Instruction>> = vec![Vec::new(); function.body.len()];
     let mut changed = false;
     for at in 0..function.body.len() {
-        let Op::Read { dst, place, moving: false } = &function.body[at].op else { continue; };
-        if place.projections.len() != 1 || !copied_enum(types, function, place.local) { continue; }
-        let Projection::VariantField(variant, field) = place.projections[0] else { continue; };
-        let Some(from) = built(&function.body, at, place.local, variant) else { continue; };
-        let Op::Variant { fields, .. } = &function.body[from].op else { continue; };
-        let (dst, source) = (*dst, fields[field]);
+        let Some((dst, from, source)) = handed_over(types, function, at) else { continue; };
         let carried = function.locals.len();
         let mut local = function.locals[source].clone();
         local.mutable = false;
