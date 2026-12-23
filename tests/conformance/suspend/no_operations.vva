@@ -1,0 +1,4 @@
+// expect: reject E_SUSPEND
+trait Nothing {}
+fn f<A: Nothing>(_ops: &mut A, n: usize) -> usize { n }
+fn main() -> usize { match suspend f(_, 1) { Done(n) => n, _ => 0 } }

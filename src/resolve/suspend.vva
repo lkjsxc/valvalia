@@ -254,6 +254,7 @@ impl Expansion<'_> {
         if !owner.bounds.is_empty() || !owner.associated.is_empty() || !owner.constants.is_empty() {
             return Err(problem(owner.span, "a suspended trait has only operations"));
         }
+        if owner.methods.is_empty() { return Err(problem(owner.span, "a suspended trait has at least one operation")); }
         let scope = self.names.scope(&owner.module);
         let mut generics = vec![Self::parameter(REGION, owner.span)];
         for parameter in &owner.generics { if !parameter.lifetime { generics.push(parameter.clone()); } }
@@ -476,9 +477,13 @@ impl Expansion<'_> {
             arguments.push(self.named(&parameter.name, Vec::new(), scope, site));
             declared_types.push(parameter);
         }
+        // The placeholder of a continuation holds this type, and must not lose
+        // a trait because of it where the generic verifier looks.
+        let id = self.p.structs.len();
         self.p.structs.push(Struct { name: name.clone(), module: function.module.clone(), generics: declared_types.clone(),
             predicates: Vec::new(), fields: Vec::new(), tuple: false, unit: true, public: function.public, span: site,
-            attrs: Vec::new() });
+            attrs: vec![Self::copied(site)] });
+        self.hashed(Item::Struct(id));
         let target = self.named(&name, arguments, scope, site);
         let mut declared: BTreeSet<String> = BTreeSet::new();
         for parameter in &owner.generics { if parameter.lifetime { declared.insert(parameter.name.clone()); } }

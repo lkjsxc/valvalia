@@ -431,7 +431,7 @@ fn apart(left: &[ir::Projection], right: &[ir::Projection]) -> bool {
 impl Compiler<'_> {
     /// How the source writes this turn type.
     pub(super) fn shown_turn(&self, ty: usize) -> Option<String> {
-        if self.contracts.is_some() || !turn_type(self.source, self.nominal_declaration(ty)?) { return None; }
+        if !turn_type(self.source, self.nominal_declaration(ty)?) { return None; }
         let (_, args) = self.applications.get(&ty)?;
         let (request, held) = self.applications.get(args.first()?)?;
         let owner = &request[request.find("$request:")? + 9usize..];

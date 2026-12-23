@@ -3059,17 +3059,20 @@ request also carries an exclusive view, a loop over common turns can be refused.
 A turn is `Clone`, `PartialEq`, `Eq` or `Hash` when everything it can hold is,
 so a program can [try each reply on a copy](../tests/conformance/suspend/copied.vva)
 and skip states it has seen. Equal turns wait at the same request with equal
-locals; locals that are no longer needed do not count. A copy clones what the
+locals. A plain value that is no longer needed does not count, but one that is
+still to be dropped, such as a `String`, does. A copy clones what the
 turn holds and runs on by itself. A turn that holds
 [an owner without `Clone`](../tests/conformance/suspend/copied_owner.vva)
 cannot be copied, nor can the turns of a function that takes
 [an exclusive view](../tests/conformance/suspend/copied_exclusive.vva).
-What counts is every request of `f`, not only the one at which it waits.
+What counts is every request of `f`, not only the one at which it waits, and
+what every operation of the trait carries, also one that `f` never calls. In a
+generic function or a method, every argument of `f` counts too.
 
 `f` cannot hold a turn of itself, nor
 [a common turn](../tests/conformance/suspend/common_holds_itself.vva) that could
 be one. `f` must be a free
-function without contracts. Its trait can have type parameters but no
+function without contracts. Its trait has at least one operation and can have type parameters but no
 supertraits, associated items or generic operations, and a reply cannot borrow
 from the receiver or the arguments. A declared item named `Done` in scope keeps
 its own meaning. A program that uses `suspend` is elaborated in full after each
