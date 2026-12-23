@@ -1,0 +1,2 @@
+// expect: reject E_TYPE
+fn main() -> usize { let k = 2usize; let x: u8 = 3; if x > k.min(4) { 1 } else { 0 } }

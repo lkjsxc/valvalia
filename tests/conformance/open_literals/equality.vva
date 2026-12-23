@@ -1,0 +1,6 @@
+// expect: value 0
+fn main() -> usize {
+ let k = 2usize; let n = 3usize; let mut s = 0usize;
+ if 3 == k.min(n) { s += 1; }
+ s
+}

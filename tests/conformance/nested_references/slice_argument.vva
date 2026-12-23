@@ -1,0 +1,4 @@
+// expect: value 1
+use std::collections::BTreeMap;
+fn freq(xs: &[i64]) -> BTreeMap<i64,usize> { let mut m = BTreeMap::new(); for x in xs.iter() { m.insert(*x, 1usize); } m }
+fn main() -> usize { let rows = vec![vec![1i64, 2i64], vec![3i64]]; rows.iter().map(|b| freq(b)).filter(|m| m.len() == 2usize).count() }

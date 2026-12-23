@@ -14,6 +14,10 @@ impl Builder<'_, '_> {
         right: usize,
         span: a::Span,
     ) -> Result<(usize, usize)> {
+        if self.typed_by_other(left, right) {
+            let mirrored = match operation { "<" => ">", "<=" => ">=", ">" => "<", _ => "<=" };
+            return self.ordering_expr(mirrored, right, left, span);
+        }
         let first_temporary = self.live.len();
         let expected = self
             .equality_hint(left)
@@ -132,6 +136,15 @@ impl Builder<'_, '_> {
         Ok(result)
     }
 
+    /// Whether `literal` is an untyped number and only evaluating `other` tells
+    /// its type, as in `0..x.method()`. The caller then evaluates `other` first.
+    pub(super) fn typed_by_other(&mut self, literal: usize, other: usize) -> bool {
+        super::definition_types::open_literal(self.compiler.source, literal)
+            && !super::definition_types::open_literal(self.compiler.source, other)
+            && !self.inferred.expressions.contains_key(&other)
+            && self.hint(other).is_none()
+    }
+
     fn equality_hint(&mut self, expression: usize) -> Option<usize> {
         // A method named `len` need not be the collection builtin. The actual
         // method result is authoritative once the expression has been checked.
@@ -228,6 +241,7 @@ impl Builder<'_, '_> {
         right: usize,
         span: a::Span,
     ) -> Result<(usize, usize)> {
+        if self.typed_by_other(left, right) { return self.equality_expr(operation, right, left, span); }
         let first_temporary = self.live.len();
         let expected = self
             .equality_hint(left)

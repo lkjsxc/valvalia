@@ -222,11 +222,25 @@ impl Compiler<'_> {
                 }
                 Work::Match {
                     pattern,
-                    actual,
+                    mut actual,
                     environment,
                     mode,
                 } => {
                     let node = self.source.types[pattern].clone();
+                    if mode == MatchMode::Referent {
+                        // As in coerce_value, `&&T` is accepted for `&T`.
+                        let sized = match &node.kind {
+                            a::Type::Slice(_) => true,
+                            a::Type::Path(path) => match path.declaration {
+                                Some(id) => !matches!(self.source.declarations[id].item, a::Item::Alias(_)),
+                                None => !path.args.is_empty(),
+                            },
+                            _ => false,
+                        };
+                        if sized {
+                            while let ir::TypeKind::Ref { inner, .. } = self.types[actual].kind { actual = inner; }
+                        }
+                    }
                     if let Some(text) = self.source.constant_arguments.get(&pattern) {
                         if let Some(call) = crate::dimension_syntax::call(text) {
                             let mut known = true;

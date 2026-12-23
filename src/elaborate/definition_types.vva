@@ -118,6 +118,20 @@ fn integer_name(name: &str) -> bool {
         "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "u128" | "i128" | "isize" | "usize"
     )
 }
+/// Whether the expression is a number written without a type. Evaluating it
+/// has no effect, so its type may come from an operand written after it.
+pub(super) fn open_literal(source: &a::Program, expression: a::ExprId) -> bool {
+    match &source.exprs[expression].kind {
+        a::Expr::Int(text) => integer_suffix(text).is_none(),
+        a::Expr::Float(text) => !text.ends_with("f32") && !text.ends_with("f64"),
+        a::Expr::Unary { op, value } => op == "-" && match &source.exprs[*value].kind {
+            a::Expr::Int(text) => integer_suffix(text).is_none(),
+            a::Expr::Float(text) => !text.ends_with("f32") && !text.ends_with("f64"),
+            _ => false,
+        },
+        _ => false,
+    }
+}
 fn integer_suffix(text: &str) -> Option<&'static str> {
     if text.ends_with("usize") {
         Some("usize")
@@ -159,6 +173,8 @@ struct Node {
     blocked: bool,
     // Expression operations establish their own result types before coercions.
     producers: usize,
+    // A closure parameter written without a type.
+    parameter: bool,
 }
 
 pub(super) struct DefinitionTypes {
@@ -675,6 +691,7 @@ impl Infer<'_, '_> {
             float: false,
             blocked,
             producers: if blocked { 1 } else { 0 },
+            parameter: false,
         });
         self.waiting.push(Vec::new());
         self.projections.push(BTreeMap::new());
@@ -862,6 +879,7 @@ impl Infer<'_, '_> {
         self.definition.nodes[a].float |= self.definition.nodes[b].float;
         self.definition.nodes[a].blocked |= self.definition.nodes[b].blocked;
         self.definition.nodes[a].producers += self.definition.nodes[b].producers;
+        self.definition.nodes[a].parameter |= self.definition.nodes[b].parameter;
         let waiting_a = std::mem::replace(&mut self.waiting[a], Vec::new());
         let waiting_b = std::mem::replace(&mut self.waiting[b], Vec::new());
         for id in waiting_a {
@@ -1136,6 +1154,9 @@ impl Infer<'_, '_> {
         }
         match (self.shape(from), self.shape(to)) {
             (Some(Shape::Ref(_, _) | Shape::Box(_)), None) => true,
+            // In `v.iter().filter(|p| test(p))` the adaptor passes `&&T` to a
+            // function of `&T`. Its signature decides before this argument does.
+            (None, Some(Shape::Ref(_, _))) => self.definition.nodes[self.definition.root(from)].parameter,
             (Some(Shape::Ref(_, source)), Some(Shape::Ref(_, target))) => {
                 // An unannotated callable input may acquire its actual referent
                 // from the enclosing method. Do not infer str from &input before
@@ -1182,6 +1203,16 @@ impl Infer<'_, '_> {
             }
         }
     }
+    fn excess_references(&self, mut from: Variable, mut to: Variable) -> usize {
+        let mut wanted = 0usize;
+        while let Some(Shape::Ref(_, inner)) = self.shape(to) { to = inner; wanted += 1; }
+        if matches!(self.shape(to), None | Some(
+            Shape::Projected(_, _) | Shape::Projection(_, _, _, _) | Shape::Source(_) | Shape::Opaque(..)
+        )) { return 0; }
+        let mut found = 0usize;
+        while let Some(Shape::Ref(_, inner)) = self.shape(from) { from = inner; found += 1; }
+        if found > wanted { found - wanted } else { 0 }
+    }
     fn coerce_referents(&mut self, mut from: Variable, to: Variable, span: a::Span) -> Result<()> {
         if let Some(Shape::Function(params, result, a::CallableForm::Object(_))) = self.shape(to) {
             if self.root(from) == self.root(to) { return Ok(()); }
@@ -1211,15 +1242,16 @@ impl Infer<'_, '_> {
             // equates the concrete payload with its existential interface.
             return Ok(());
         }
+        // A reference to a reference reaches the same value: `&&T` is accepted
+        // for `&T` at any depth. Only a known target tells how many layers go.
+        for _ in 0..self.excess_references(from, to) {
+            if let Some(Shape::Ref(_, inner)) = self.shape(from) { from = inner; }
+        }
         let text = match self.shape(to) {
             Some(Shape::Atom(name)) => name == "str",
             _ => false,
         };
         if text {
-            // A shared reference can be copied out of another shared view.
-            while let Some(Shape::Ref(false, inner)) = self.shape(from) {
-                from = inner;
-            }
             if let Some(source) = self.shape(from) {
                 if self.owned_string(&source, span) { return Ok(()); }
             }

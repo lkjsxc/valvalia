@@ -1,0 +1,10 @@
+// expect: value 211
+use std::collections::BTreeMap;
+fn main() -> usize {
+    let mut m = BTreeMap::<String, i64>::new(); m.insert("a".to_string(), 4i64);
+    let x = vec![vec!["a".to_string()], vec!["b".to_string()]];
+    let a = x.iter().map(|g| g.iter().map(|s| s.len()).min()).count();
+    let b = x.iter().map(|g| g.iter().filter_map(|s| m.get(s).copied()).max()).filter(|o| o.is_some()).count();
+    let c = x.iter().map(|g| { let r = g.iter().filter_map(|s| m.get(s).copied()).min(); r }).filter(|o| o.is_none()).count();
+    a * 100 + b * 10 + c
+}

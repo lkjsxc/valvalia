@@ -1,0 +1,6 @@
+// expect: value 2
+fn overlap(a: &(i64, i64, i64), b: &(i64, i64, i64)) -> bool { a.0 < b.1 && b.0 < a.1 }
+fn main() -> usize {
+    let jobs = vec![(0i64, 3i64, 2i64), (2i64, 5i64, 1i64), (9i64, 10i64, 1i64)];
+    jobs.iter().filter(|j| jobs.iter().any(|q| overlap(j, q) && q.0 != j.0)).count()
+}

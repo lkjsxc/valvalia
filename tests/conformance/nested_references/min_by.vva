@@ -1,0 +1,7 @@
+// expect: value 193
+fn main() -> i64 {
+    let v = vec![4i64, 19i64, 3i64];
+    let m = v.iter().max_by(|a, b| a.cmp(b)).unwrap();
+    let n = v.iter().min_by(|a, b| a.cmp(b)).unwrap();
+    *m * 10i64 + *n
+}

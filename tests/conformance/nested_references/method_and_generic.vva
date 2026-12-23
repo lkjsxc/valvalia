@@ -1,0 +1,12 @@
+// expect: value 105
+struct P { n: i64 }
+impl P { fn more(&self, o: &P) -> bool { self.n > o.n } }
+fn show<T: Clone>(x: &T, y: &T) -> T { x.clone() }
+fn main() -> i64 {
+    let v = vec![P { n: 3i64 }, P { n: 8i64 }];
+    let base = P { n: 5i64 };
+    let k = v.iter().filter(|p| base.more(p)).count() as i64;
+    let a = 5i64; let r = &a; let rr = &r;
+    let z: i64 = show::<i64>(rr, &a);
+    k * 100i64 + z
+}

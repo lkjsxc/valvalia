@@ -1,0 +1,10 @@
+// expect: value 6
+fn bump(x: &mut i64) { *x += 1i64; }
+fn get(x: &i64) -> i64 { *x }
+fn main() -> i64 {
+    let mut a = 5i64;
+    let mut m = &mut a;
+    { let mm = &mut m; bump(mm); }
+    let s = &m;
+    get(s)
+}

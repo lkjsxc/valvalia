@@ -206,15 +206,16 @@ impl Infer<'_, '_> {
             !parameter.lifetime && !parameter.constant && parameter.name == path.name)
     }
 
-    /// A blanket implementation cannot apply to a nominal or sequence receiver
+    /// A blanket implementation cannot apply to a nominal, scalar or sequence receiver
     /// that neither derives nor implements a trait that the blanket requires, so
-    /// `Vec::last` does not compete with `Iterator::last`. Only written heads
+    /// `Vec::last` does not compete with `Iterator::last`, nor `Ord::min` with
+    /// `Iterator::min` on a number or an iterator. Only written heads
     /// are compared: an unproved prerequisite never excludes a candidate.
     fn blanket_excluded(&mut self, index: usize, receiver: Variable) -> Result<bool> {
         if !self.universal_trait_receiver(index) { return Ok(false); }
         let nominal = match self.shape(receiver) {
             Some(Shape::Nominal(_, _)) => true,
-            Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _)) => false,
+            Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _) | Shape::Atom(_)) => false,
             _ => return Ok(false),
         };
         let head = self.shape_head(receiver);
@@ -228,7 +229,16 @@ impl Infer<'_, '_> {
             if parameter.name != target.name { continue; }
             for bound in &parameter.bounds {
                 let a::Type::Path(path) = &self.source.types[*bound].kind else { continue; };
-                let Some(declaration) = path.declaration else { continue; };
+                let Some(declaration) = path.declaration else {
+                    // Only a derive or a written implementation orders a nominal type.
+                    if nominal && matches!(path.name.as_str(), "Ord" | "PartialOrd") {
+                        if let Some(name) = head_view {
+                            if !self.implementations.derives(name, &path.name)
+                                && !self.implementations.implements_builtin(&path.name, name) { return Ok(true); }
+                        }
+                    }
+                    continue;
+                };
                 let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
                 let mut possible = match head_view {
                     Some(name) => nominal && self.implementations.derives(name, &self.source.traits[owner].name),

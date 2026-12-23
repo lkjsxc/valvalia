@@ -1,0 +1,6 @@
+// expect: value 1
+fn main() -> i64 {
+ let k = 2usize; let n = 3usize; let mut s = 0i64;
+ let q = vec![1u8]; if 3 > q.iter().map(|x| *x as usize).max().unwrap_or(0) { s += 1; }
+ s
+}

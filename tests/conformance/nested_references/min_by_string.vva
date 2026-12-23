@@ -1,0 +1,7 @@
+// expect: value 35
+fn main() -> i64 {
+    let v = vec!["pear".to_string(), "zoo".to_string(), "apple".to_string()];
+    let m = v.iter().max_by(|a, b| a.cmp(b)).unwrap();
+    let n = v.iter().min_by(|a, b| a.cmp(b)).unwrap();
+    (m.len() * 10 + n.len()) as i64
+}

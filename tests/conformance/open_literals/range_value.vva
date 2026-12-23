@@ -1,0 +1,6 @@
+// expect: value 2
+fn main() -> usize {
+ let k = 2usize; let n = 3usize; let mut s = 0usize;
+ for _ in (0..k.min(n)).rev() { s += 1; }
+ s
+}

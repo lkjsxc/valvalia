@@ -1,0 +1,11 @@
+// expect: value 32
+fn len(s: &str) -> usize { s.len() }
+fn add(v: &mut Vec<i64>, s: &mut String) { v.push(3i64); s.push('x'); }
+fn main() -> usize {
+    let mut s = "ab".to_string(); let mut v = vec![1i64];
+    { let ms = &mut s; let mms = &ms; let _k = len(mms); }
+    { let mut mv = &mut v; let mut ms = &mut s; add(&mut mv, &mut ms); }
+    fn total(v: &[i64]) -> usize { v.len() }
+    let mv = &mut v; let p = &mv;
+    len(&&s) * 10 + total(p)
+}

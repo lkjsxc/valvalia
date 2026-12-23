@@ -1,0 +1,5 @@
+// expect: value 2114
+struct Meter { n: i64 }
+trait Scale<T> { fn scaled(&self) -> T; }
+impl Scale<u8> for Meter { fn scaled(&self) -> u8 { 3u8 } }
+fn main() -> i64 { let m = Meter { n: 1i64 }; let mut c = m.n; for _ in 0..m.scaled() { c += 1; } if 2 < m.scaled() { c += 10; } if 3 == m.scaled() { c += 100; } let z = 5 - m.scaled(); c + z as i64 * 1000 }
