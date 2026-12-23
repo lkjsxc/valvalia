@@ -1162,8 +1162,15 @@ replacement with another owner; borrowing never creates an uninitialized slot.
 
 Vec also provides `resize` (clones the fill value for all new slots but the
 last), `resize_with`, `reverse`, `append`, `split_off`, `retain_mut`, `dedup`,
-`dedup_by_key`, `extend`, `fill`, `first_mut`, `sort_by`, and the
-`sort_unstable` family, which uses the same stable merge. `drain(range)` and
+`dedup_by`, `dedup_by_key`, `extend`, `fill`, `first_mut`, `sort_by`, and the
+`sort_unstable` family, which uses the same stable merge. As in Rust,
+`dedup_by(|x, p| ..)` receives the later element first and removes it on `true`,
+and both references are mutable, so `p` can absorb `x`
+([cases](../tests/conformance/library_slice2/vec_dedup_by.vva)). `dedup_by_key`
+computes both keys of each compared pair, the later element's first. Rust does
+not document that count or order; it matches
+[rustc 1.97](../tests/conformance/library_slice2/vec_dedup_key_calls.vva).
+`drain(range)` and
 `splice(range, items)` accept any usize `RangeBounds`, panic on an invalid range
 before changing the vector, and are eager: the vector has its final contents
 when they return, and the returned iterator owns the removed elements. Rust's

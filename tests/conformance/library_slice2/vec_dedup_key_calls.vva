@@ -1,0 +1,25 @@
+// expect: value 0
+// Rust does not document how often dedup_by_key calls its key. These results
+// are those of rustc 1.97.0, which computes both keys of each compared pair,
+// the later element's first. Only a key with side effects can tell.
+pub fn probe() -> i32 {
+    let mut pairs = vec![(1i32, 2i32), (1, 3), (2, 5)];
+    pairs.dedup_by_key(|pair| { pair.1 += 1; pair.0 });
+    if pairs != vec![(1, 4), (2, 6)] { return 1; }
+
+    let mut one = vec![1i32];
+    one.dedup_by_key(|value| { *value += 1; 0i32 });
+    if one != vec![1] { return 2; }
+
+    let mut seen: Vec<i32> = Vec::new();
+    let mut values = vec![10i32, 11, 20, 21, 30];
+    values.dedup_by_key(|value| { seen.push(*value); *value / 10 });
+    if values != vec![10, 20, 30] { return 3; }
+    if seen != vec![11, 10, 20, 10, 21, 20, 30, 20] { return 4; }
+
+    // The kept element's key is computed again for each comparison.
+    let mut drifting = vec![0i32, 0, 0, 0];
+    drifting.dedup_by_key(|value| { *value += 1; *value });
+    if drifting != vec![2, 2, 1] { return 5; }
+    0
+}

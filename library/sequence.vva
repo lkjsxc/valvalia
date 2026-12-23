@@ -657,6 +657,7 @@ pub trait VecReshape<T> {
     fn rotate_left(&mut self, mid: usize);
     fn rotate_right(&mut self, count: usize);
     fn dedup_by_key<K: PartialEq, F: FnMut(&mut T) -> K>(&mut self, key: F);
+    fn dedup_by<F: FnMut(&mut T, &mut T) -> bool>(&mut self, same_bucket: F);
     fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<T>;
     fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator>(&mut self, range: R, replace_with: I)
         -> crate::iter::IntoIter<T> where I::IntoIter: crate::iter::Iterator<Item = T>;
@@ -713,19 +714,23 @@ impl<T> VecReshape<T> for Vec<T> {
             }
         }
     }
-    /// Keep the first element of each run whose keys compare equal.
+    /// Keep the first element of each run whose keys compare equal. As in
+    /// Rust, each comparison computes both keys, the later element's first,
+    /// so a key that changes its element also changes the kept one.
     fn dedup_by_key<K: PartialEq, F: FnMut(&mut T) -> K>(&mut self, mut key: F) {
+        self.dedup_by(|value: &mut T, previous: &mut T| key(value) == key(previous));
+    }
+    /// Drop each element for which `same_bucket(element, previous)` is true;
+    /// `previous` is the last kept element, so the arguments are reversed.
+    fn dedup_by<F: FnMut(&mut T, &mut T) -> bool>(&mut self, mut same_bucket: F) {
         let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
-        let mut previous: Option<K> = Option::None;
         while let Option::Some(mut value) = crate::iter::__valvalia_next(&mut remaining) {
-            let current = key(&mut value);
-            let duplicate = match &previous {
-                Option::Some(last) => *last == current,
+            let duplicate = match self.last_mut() {
+                Option::Some(previous) => same_bucket(&mut value, previous),
                 Option::None => false,
             };
             if !duplicate {
                 self.push(value);
-                previous = Option::Some(current);
             }
         }
     }
