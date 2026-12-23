@@ -1,0 +1,8 @@
+// expect: value 9
+// witness: {}
+// One slice reader fills a subslice or an element reference.
+trait Read<'a, T>: Sized { fn read(from: &'a [T]) -> Self; }
+impl<'a, T> Read<'a, T> for &'a [T] { fn read(from: &'a [T]) -> Self { &from[1..] } }
+impl<'a, T> Read<'a, T> for &'a T { fn read(from: &'a [T]) -> Self { &from[0] } }
+fn get<'a, T, R: Read<'a, T>>(from: &'a [T]) -> R { R::read(from) }
+pub fn probe() -> i64 { let v = vec![7i64, 8, 9]; let r: &[i64] = get(&v); let o: &i64 = get(&v); r.len() as i64 + *o }

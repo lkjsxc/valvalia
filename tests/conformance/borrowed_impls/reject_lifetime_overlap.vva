@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0119"}
+// Lifetimes do not make two implementations distinct.
+trait Cell<'a> { fn size(&self) -> usize; }
+struct N;
+impl<'a> Cell<'a> for N { fn size(&self) -> usize { 1 } }
+impl<'b> Cell<'b> for N { fn size(&self) -> usize { 2 } }
+pub fn probe() -> i64 { 0 }

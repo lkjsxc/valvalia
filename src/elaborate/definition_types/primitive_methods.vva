@@ -160,7 +160,7 @@ impl Infer<'_, '_> {
 }
 
 impl Infer<'_, '_> {
-    fn primitive_default_header(
+    pub(super) fn primitive_default_header(
         &mut self, selection: (usize, usize, a::ExprId), types: &[a::TypeId],
         arguments: &[Variable], result: Variable,
         environment: BTreeMap<String, Variable>, span: a::Span,

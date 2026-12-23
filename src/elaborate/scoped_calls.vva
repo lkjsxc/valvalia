@@ -388,6 +388,19 @@ impl Compiler<'_> {
     ) -> Result<Vec<Requirement>> {
         let mut bindings = RegionBindings::new();
         self.bind_callable_regions(instance, &mut bindings)?;
+        // The caller's own `T: Trait<'x>` proves this function's bound, so the
+        // lifetime this bound names is the caller's 'x.
+        if let Some(contracts) = &self.contracts {
+            for application in crate::generics::trait_lifetimes::applications(self.source, instance.source) {
+                let Some(ty) = instance.substitutions.get(&application.subject) else { continue; };
+                let Some(regions) = contracts.trait_lifetimes.get(&(*ty, application.owner)) else { continue; };
+                for (name, lifetime) in &application.lifetimes {
+                    if let Some(region) = regions.get(name) {
+                        insert_region(&mut bindings, Label::Lifetime(lifetime.clone()), region.clone());
+                    }
+                }
+            }
+        }
         // If 'long: 'short and the call fixes 'short to an enclosing region,
         // every 'long argument must outlive that same enclosing obligation.
         let edges = self.region_edges(instance.source);
@@ -605,11 +618,11 @@ impl Compiler<'_> {
                 }
             }
             if let Some(body) = self.scoped_bodies.get(function_index) {
-                for (instruction, requirement) in &body.calls {
+                for (instruction, requirements) in &body.calls {
                     if !scope.calls.contains_key(instruction) {
                         scope.calls.insert(*instruction, Vec::new());
                     }
-                    scope.calls.get_mut(instruction).unwrap().push(requirement.clone());
+                    scope.calls.get_mut(instruction).unwrap().extend_from_slice(requirements);
                 }
             }
             if !scope.calls.is_empty()

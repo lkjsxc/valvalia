@@ -1,0 +1,9 @@
+// expect: value 4
+// witness: {}
+// An associated type may hold the trait lifetime.
+trait View<'a> { type Out; fn view(&self, from: &'a str) -> Self::Out; }
+struct Head; struct Size;
+impl<'a> View<'a> for Head { type Out = &'a str; fn view(&self, from: &'a str) -> &'a str { &from[..1] } }
+impl<'a> View<'a> for Size { type Out = usize; fn view(&self, from: &'a str) -> usize { from.len() } }
+fn go<'a, V: View<'a>>(v: V, from: &'a str) -> V::Out { v.view(from) }
+pub fn probe() -> i64 { let s = String::from("abc"); let h: &str; { h = go(Head, &s); } h.len() as i64 + go(Size, &s) as i64 }

@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// A second input has no relation to the bound.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn bad<'a, 'b, T: Cell<'a>>(text: &'a str, other: &'b str) -> T { T::parse(other) }
+pub fn probe() -> i64 { let v: u64 = bad("a", "b"); v as i64 }

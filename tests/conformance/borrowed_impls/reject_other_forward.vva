@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// Nor when another generic function is called.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn get<'a, T: Cell<'a>>(text: &'a str) -> T { T::parse(text) }
+fn bad<'a, 'b, T: Cell<'a>>(text: &'a str, other: &'b str) -> T { get::<T>(other) }
+pub fn probe() -> i64 { let v: u64 = bad("a", "b"); v as i64 }

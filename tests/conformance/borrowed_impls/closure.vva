@@ -1,0 +1,8 @@
+// expect: value 32
+// witness: {}
+// A closure parameter takes the lifetime that its body needs.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn map<'a, T: Cell<'a>>(text: &'a str) -> Vec<T> { text.split(',').map(|part| T::parse(part)).collect() }
+pub fn probe() -> i64 { let s = String::from("abc,de"); let v: Vec<&str> = map(&s); (v[0].len() * 10 + v[1].len()) as i64 }

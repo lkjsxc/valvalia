@@ -730,6 +730,10 @@ pub struct Program {
     pub record_results: std::collections::BTreeMap<usize, usize>,
     /// Resolved only. A copied function keeps the template it came from.
     pub reflected: std::collections::BTreeMap<usize, usize>,
+    /// Resolved only. Lifetime parameters leave a trait's generics, and the
+    /// lifetime arguments of an application leave its path.
+    pub trait_lifetimes: std::collections::BTreeMap<usize, Vec<GenericParam>>,
+    pub trait_applications: std::collections::BTreeMap<TypeId, Vec<String>>,
     pub copies: Copies,
     pub types: Vec<TypeNode>,
     pub impl_traits: std::collections::BTreeMap<TypeId, ImplTrait>,
@@ -759,6 +763,13 @@ pub struct Program {
 }
 
 impl Program {
+    pub(crate) fn trait_lifetime_parameters(&self, index: usize) -> &[GenericParam] {
+        match self.trait_lifetimes.get(&index) {
+            Some(parameters) => parameters.as_slice(),
+            None => &self.traits[index].generics[..0usize],
+        }
+    }
+
     pub(crate) fn staged(&self, index: usize) -> bool {
         let f = &self.functions[index];
         !f.type_results.is_empty() || !f.comptime.is_empty() || self.record_results.contains_key(&index)

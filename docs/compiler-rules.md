@@ -49,6 +49,8 @@ records project decisions.
  Verify concrete closure origins against that bound after ordinary return-contract refinement.
 - Retain source region evidence for declared trait applications through proof and
  specialization. Independently quantified implementations can prove fresh inputs.
+- Keep trait lifetimes out of implementation identity, coherence and selection. Record them
+ as evidence for signature agreement, return and store contracts and call obligations.
 - Complete omitted trait arguments in declaration scope with the use-site receiver
  and preceding arguments. Use the same application in coherence, inference and
  recorded calls.

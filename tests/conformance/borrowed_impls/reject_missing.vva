@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0106"}
+// A bound leaves out the lifetime.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+fn get<T: Cell>(text: &str) -> T { loop {} }
+pub fn probe() -> i64 { 0 }

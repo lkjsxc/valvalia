@@ -1,0 +1,6 @@
+// expect: value 162
+// witness: {}
+// The same ranks hold for a slice.
+trait A { fn len(&self) -> usize; fn is_empty(&self) -> bool; }
+impl A for &[i64] { fn len(&self) -> usize { 7 } fn is_empty(&self) -> bool { false } }
+pub fn probe() -> i64 { let v = vec![1i64, 2]; let r: &[i64] = &v; let rr = &r; let e: &[i64] = &v[2..]; let ee = &e; (v.len() + r.len() * 10 + rr.len() * 20) as i64 + if ee.is_empty() { 50 } else { 0 } }

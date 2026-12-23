@@ -1,0 +1,5 @@
+// expect: value 42
+// witness: {}
+// A trait may name a lifetime that no method uses.
+trait Borrow<'a> {}
+pub fn probe() -> i64 { 42 }

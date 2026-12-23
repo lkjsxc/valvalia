@@ -1,5 +1,5 @@
 //! Summarizes a CSV file of trades by symbol. The record is the schema: its
-//! fields name the columns and choose each parser. Symbols borrow the input.
+//! fields name the columns and their types read the cells. Text borrows the input.
 //! Runs of rows aggregate in parallel into maps that borrow it too.
 use std::collections::HashMap;
 
@@ -9,40 +9,34 @@ const GRAIN: usize = 1 << 16;
 #[derive(Debug)]
 struct Problem { at: usize, what: String }
 
-fn number<T: std::str::FromStr>(text: &str) -> Option<T> { text.parse().ok() }
-fn text<'a>(text: &'a str) -> Option<&'a str> { Some(text) }
+/// A type that one cell can hold. The value may borrow the text of the cell.
+trait Cell<'a>: Sized { fn read(cell: &'a str) -> Option<Self>; }
 
-macro_rules! columns {
-    ($name:ident { $($field:ident $label:literal: $ty:ty = $read:ident),* $(,)? }) => {
-        struct $name<'a> { $($field: $ty),* }
-        impl<'a> $name<'a> {
-            fn heads(line: &str) -> bool {
-                let mut cells = line.split(',');
-                $(if cells.next() != Some($label) { return false; })*
-                cells.next().is_none()
-            }
-            fn read(line: &'a str) -> Result<$name<'a>, String> {
-                let mut cells = line.split(',');
-                let row = $name { $($field: {
-                    let Some(cell) = cells.next() else { return Err(format!("{} is missing", $label)) };
-                    let Some(value) = $read(cell) else { return Err(format!("{} is malformed", $label)) };
-                    value
-                }),* };
-                if cells.next().is_some() { return Err(String::from("extra cells")); }
-                Ok(row)
-            }
-        }
-    };
+impl<'a> Cell<'a> for &'a str { fn read(cell: &'a str) -> Option<&'a str> { Some(cell) } }
+impl<'a> Cell<'a> for u32 { fn read(cell: &'a str) -> Option<u32> { cell.parse().ok() } }
+impl<'a> Cell<'a> for u64 { fn read(cell: &'a str) -> Option<u64> { cell.parse().ok() } }
+
+#[derive(Default)]
+struct Trade<'a> { time: u64, symbol: &'a str, side: &'a str, quantity: u32, cents: u64 }
+
+/// Whether a line names every field in order.
+fn heads<comptime T: type>(line: &str) -> bool {
+    let mut cells = line.split(',');
+    comptime for f in T.fields() { if cells.next() != Some(f.name) { return false; } }
+    cells.next().is_none()
 }
 
-columns! {
-    Trade {
-        time "time": u64 = number,
-        symbol "symbol": &'a str = text,
-        side "side": &'a str = text,
-        quantity "quantity": u32 = number,
-        cents "cents": u64 = number,
+/// Reads one line into any record whose fields are cells.
+fn row<'a, comptime T: type>(line: &'a str) -> Result<T, String> {
+    let mut cells = line.split(',');
+    let mut out = T::default();
+    comptime for f in T.fields() {
+        let Some(cell) = cells.next() else { return Err(format!("{} is missing", f.name)) };
+        let Some(value) = f.ty::read(cell) else { return Err(format!("{} is malformed", f.name)) };
+        out.(f) = value;
     }
+    if cells.next().is_some() { return Err(String::from("extra cells")); }
+    Ok(out)
 }
 
 #[derive(Clone, Copy)]
@@ -81,7 +75,7 @@ fn scan<'a>(text: &'a str, start: usize) -> Result<Book<'a>, Problem> {
     let mut book: Book = HashMap::new();
     let mut at = start;
     for line in text.lines() {
-        match Trade::read(line) {
+        match row::<Trade>(line) {
             Ok(trade) => add(&mut book, trade.symbol, Total::of(&trade)),
             Err(what) => return Err(Problem { at, what }),
         }
@@ -112,7 +106,7 @@ fn money(cents: u64) -> String { format!("{}.{:02}", cents / 100, cents % 100) }
 
 fn summary(text: &str) -> Result<String, Problem> {
     let (first, rows) = text.split_once('\n').unwrap_or((text, ""));
-    if !Trade::heads(first) { return Err(Problem { at: 0, what: String::from("unexpected header") }); }
+    if !heads::<Trade>(first) { return Err(Problem { at: 0, what: String::from("unexpected header") }); }
     let book = aggregate(rows, first.len() + 1)?;
     let mut lines: Vec<(&str, Total)> = Vec::new();
     for (symbol, total) in book { lines.push((symbol, total)); }

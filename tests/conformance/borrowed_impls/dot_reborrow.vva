@@ -1,0 +1,6 @@
+// expect: value 3
+// witness: {}
+// A by-value call through &mut reborrows its receiver.
+trait Bump { fn bump(self) -> i64; }
+impl Bump for &mut i64 { fn bump(self) -> i64 { *self += 1; *self } }
+pub fn probe() -> i64 { let mut x = 1i64; let r = &mut x; r.bump(); r.bump(); *r }

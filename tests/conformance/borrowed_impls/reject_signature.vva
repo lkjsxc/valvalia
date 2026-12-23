@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0308"}
+// An implementation asks for its own lifetime, not the one of the trait.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a, 'b> Cell<'a> for &'b str { fn parse(text: &'b str) -> Self { text } }
+pub fn probe() -> i64 { 0 }

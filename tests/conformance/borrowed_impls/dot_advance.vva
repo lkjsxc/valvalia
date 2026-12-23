@@ -1,0 +1,6 @@
+// expect: value 32
+// witness: {}
+// A &mut self method on &str moves the view forward.
+trait Next { fn step(&mut self) -> usize; }
+impl<'a> Next for &'a str { fn step(&mut self) -> usize { let n = self.len(); *self = &self[1..]; n } }
+pub fn probe() -> i64 { let s = String::from("abc"); let mut v: &str = &s; (v.step() * 10 + v.step()) as i64 }

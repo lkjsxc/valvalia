@@ -1,0 +1,8 @@
+// expect: value 77
+// witness: {}
+// An inherent method precedes a trait method at the same form.
+struct N { v: i64 }
+trait B { fn f(self) -> i64; }
+impl N { fn f(&self) -> i64 { self.v } }
+impl<'a> B for &'a N { fn f(self) -> i64 { 2 } }
+pub fn probe() -> i64 { let v = N { v: 7 }; (&v).f() * 10 + v.f() }

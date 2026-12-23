@@ -1,0 +1,8 @@
+// expect: value 31
+// witness: {}
+// Both branches derive the view from the parameter.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn go<'a, T: Cell<'a>>(t: &'a str) -> Vec<T> { t.split(',').map(|p| { let q = if p.len() > 2 { p.trim() } else { &p[1..] }; T::parse(q) }).collect() }
+pub fn probe() -> i64 { let v: Vec<&str> = go("abc,dd"); (v[0].len() * 10 + v[1].len()) as i64 }

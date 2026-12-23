@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The bound needs a borrow for its lifetime even when T holds none.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn bad<'a, T: Cell<'a>>(text: &'a str) -> T { let s = String::from(text); T::parse(&s) }
+pub fn probe() -> i64 { let v: u64 = bad("abc"); v as i64 }

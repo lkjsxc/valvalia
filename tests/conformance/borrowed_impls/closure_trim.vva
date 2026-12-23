@@ -1,0 +1,8 @@
+// expect: value 31
+// witness: {}
+// A closure may trim the text before it builds the view.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn go<'a, T: Cell<'a>>(t: &'a str) -> Vec<T> { t.split(',').map(|p| T::parse(p.trim())).collect() }
+pub fn probe() -> i64 { let v: Vec<&str> = go("abc, d"); (v[0].len() * 10 + v[1].len()) as i64 }

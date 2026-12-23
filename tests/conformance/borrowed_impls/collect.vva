@@ -1,0 +1,8 @@
+// expect: value 32
+// witness: {}
+// Values built through the bound fill a Vec.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn all<'a, T: Cell<'a>>(text: &'a str) -> Vec<T> { let mut out = Vec::new(); for part in text.split(',') { out.push(T::parse(part)); } out }
+pub fn probe() -> i64 { let s = String::from("abc,de"); let v: Vec<&str> = all(&s); (v[0].len() * 10 + v[1].len()) as i64 }

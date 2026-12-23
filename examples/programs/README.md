@@ -12,7 +12,7 @@ output.
 | [pack](pack.vva) | LZ block compressor and checked decoder | Compile-time link width and header layout, parallel chunks, `split_at_mut` |
 | [elf](elf.vva) | Largest symbols and section totals of an ELF file | Record layouts decoded by field at compile time, symbol names borrowed from the file |
 | [concordance](concordance.vva) | Every word of a text with its lines | Maps keyed by borrowed words, returned from recursive `par` |
-| [trades](trades.vva) | CSV trades summarized by symbol | Maps keyed by borrowed cells, returned from recursive `par` with located errors |
+| [trades](trades.vva) | CSV trades summarized by symbol | A record with `&str` fields read by reflection, maps keyed by borrowed cells, recursive `par` with located errors |
 
 ```sh
 target/valvalia build examples/programs/tracer.vva --grant args --grant out --grant threads=8 -o target/tracer

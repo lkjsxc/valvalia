@@ -1,0 +1,8 @@
+// expect: value 3
+// witness: {}
+// The result borrows only the input that the bound names.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn get<'a, 'b, T: Cell<'a>>(text: &'a str, other: &'b str) -> T { if other.len() > 1 { T::parse(text) } else { T::parse(text) } }
+pub fn probe() -> i64 { let s = String::from("abc"); let v: &str; { let o = String::from("zz"); v = get(&s, &o); } v.len() as i64 }

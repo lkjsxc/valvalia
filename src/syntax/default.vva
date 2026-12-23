@@ -36,6 +36,10 @@ impl Parser {
         );
         let mut generics = definition.generics.clone();
         let mut arguments = Vec::new();
+        // An expression leaves lifetimes to inference: a default borrows nothing
+        // that its record's own declaration does not already name.
+        let mut inferred: Vec<TypeId> = Vec::new();
+        let borrowed = generics.iter().any(|parameter: &GenericParam| parameter.lifetime);
         let mut parameter_index = 0;
         while parameter_index < generics.len() {
             let parameter = &mut generics[parameter_index];
@@ -52,6 +56,7 @@ impl Parser {
                 }),
                 parameter.span,
             ));
+            if !generics[parameter_index].lifetime { inferred.push(arguments[parameter_index]); }
             parameter_index += 1;
         }
         let target_path = Path {
@@ -61,6 +66,8 @@ impl Parser {
             args: arguments,
         };
         let target = self.add_type(Type::Path(target_path.clone()), span);
+        let mut target_path = target_path;
+        target_path.args = inferred;
         let mut fields = Vec::new();
         for field in &definition.fields {
             let callee = self.add_expr(
@@ -68,7 +75,7 @@ impl Parser {
                     qualification: None, bindings: Vec::new(),
                     declaration: None,
                     name: format!("{root}::default::__valvalia_default"),
-                    args: vec![field.ty],
+                    args: if borrowed { Vec::new() } else { vec![field.ty] },
                 }),
                 field.span,
             );

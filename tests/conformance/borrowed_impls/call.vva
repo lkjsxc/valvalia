@@ -1,0 +1,6 @@
+// expect: value 3
+// witness: {}
+// A reference type implements a trait that names its lifetime.
+trait Cell<'a> { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+pub fn probe() -> i64 { let s = String::from("abc"); let v = <&str as Cell>::parse(&s); v.len() as i64 }

@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0119"}
+// A blanket implementation covers &str.
+trait Cell<'a> { fn size(&self) -> usize; }
+impl<'a, T> Cell<'a> for T { fn size(&self) -> usize { 1 } }
+impl<'a> Cell<'a> for &'a str { fn size(&self) -> usize { 2 } }
+pub fn probe() -> i64 { 0 }

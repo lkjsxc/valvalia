@@ -182,6 +182,11 @@ impl Compiler<'_> {
             }
             root.types
                 .insert("Self".to_string(), (implementation.target, 0));
+        } else if let a::FunctionOwner::Trait(_) = self.source.function_owner(a::FunctionId {
+            index: source_index,
+        }) {
+            // A provided body's Self is a type variable like any other.
+            parameters.insert("Self".to_string());
         }
         let root_ty = concrete;
         let mut visited = BTreeSet::new();
@@ -469,6 +474,7 @@ impl Compiler<'_> {
         &self, source_index: usize, source: &a::Function, locals: &[ir::Local],
         result: usize, previous: Option<ir::ReturnSource>,
     ) -> Option<ir::ReturnSource> {
+        let applications = crate::generics::trait_lifetimes::applications(self.source, source_index);
         // Only exclusive input descriptors can reach external storage.
         if !source.params.iter().enumerate().any(|(index, _)| {
             let ty = locals[index].ty;
@@ -505,7 +511,8 @@ impl Compiler<'_> {
                 // (e.g. Entry) still supplies an independent input.
                 // A produced family instead names the inputs that determine it.
                 let same = other.label == leaf.label && !(parameter == index && other.mutable_storage);
-                if same || families.supplies(&other.label, other.mutable, &leaf.label) {
+                if same || families.supplies(&other.label, other.mutable, &leaf.label)
+                    || self.applied_lifetime(&applications, &other.label, &leaf.label) {
                     from.push(ir::InputLeaf { index: *index, projections: other.path.clone() });
                 }
             }
@@ -635,8 +642,26 @@ impl Compiler<'_> {
         ))
     }
 
+    /// `T: Trait<'x>` lets a T hold borrows for 'x, and lets a T supply them.
+    /// Two parameters applied to one lifetime can therefore supply each other.
+    fn applied_lifetime(&self, applications: &[crate::generics::trait_lifetimes::Application],
+        input: &Label, output: &Label) -> bool {
+        let (family, lifetime) = match (input, output) {
+            (Label::Parameter(name, _) | Label::Associated(name, _), Label::Lifetime(lifetime))
+            | (Label::Lifetime(lifetime), Label::Parameter(name, _) | Label::Associated(name, _)) => (name, lifetime),
+            (Label::Parameter(from, _) | Label::Associated(from, _), Label::Parameter(to, _) | Label::Associated(to, _)) => {
+                let available = crate::generics::trait_lifetimes::regions(applications, from.as_str());
+                return crate::generics::trait_lifetimes::regions(applications, to.as_str()).iter().any(|name| available.contains(name));
+            }
+            _ => return false,
+        };
+        crate::generics::trait_lifetimes::regions(applications, family.as_str()).contains(lifetime)
+    }
+
     fn return_label_matches(&self, source_index: usize, input: &Label, output: &Label) -> bool {
         if input == output { return true; }
+        if self.applied_lifetime(&crate::generics::trait_lifetimes::applications(self.source, source_index),
+            input, output) { return true; }
         // Trait agreement does not yet prove lifetime-bound implication. Keep
         // its existing exact-label contract; an implementation-only inline
         // edge must not widen the origins promised by the trait declaration.
@@ -650,9 +675,23 @@ impl Compiler<'_> {
             (Label::Lifetime(long), Label::Lifetime(short)) =>
                 self.declared_outlives(source_index, long, short),
             (Label::Parameter(name, _), Label::Lifetime(short)) =>
-                self.declared_type_outlives(source_index, name, short),
+                self.declared_type_outlives(source_index, name, short)
+                    || self.applied_outlives(source_index, name, short, true),
+            (Label::Associated(name, _), Label::Lifetime(short)) => self.applied_outlives(source_index, name, short, true),
+            (Label::Lifetime(long), Label::Parameter(name, _) | Label::Associated(name, _)) =>
+                self.applied_outlives(source_index, name, long, false),
             _ => false,
         }
+    }
+
+    /// Whether a lifetime applied to the family outlives the named one, or the reverse.
+    fn applied_outlives(&self, source_index: usize, family: &str, name: &str, outer: bool) -> bool {
+        let applications = crate::generics::trait_lifetimes::applications(self.source, source_index);
+        for applied in crate::generics::trait_lifetimes::regions(&applications, family) {
+            let (long, short): (&str, &str) = if outer { (applied.as_str(), name) } else { (name, applied.as_str()) };
+            if self.declared_outlives(source_index, long, short) { return true; }
+        }
+        false
     }
 
     pub(super) fn lending_callable_leaf(&self, bound: a::TypeId, arguments: &[usize], result: usize)
@@ -951,7 +990,16 @@ impl Compiler<'_> {
                 );
             }
         }
-        let produced = self.callable_produced_labels(source_index, source, substitutions);
+        let mut produced = self.callable_produced_labels(source_index, source, substitutions);
+        // A trait applied to a lifetime can produce its Self from that borrow.
+        let applications = crate::generics::trait_lifetimes::applications(self.source, source_index);
+        for leaf in &outputs {
+            if let Label::Parameter(name, _) | Label::Associated(name, _) = &leaf.label {
+                if !crate::generics::trait_lifetimes::regions(&applications, name.as_str()).is_empty() {
+                    produced.insert(leaf.label.clone());
+                }
+            }
+        }
         let families = self.families(source_index);
         let mut widened = false;
         let mut mappings = Vec::new();

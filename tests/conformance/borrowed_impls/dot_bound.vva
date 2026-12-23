@@ -1,0 +1,8 @@
+// expect: value 21
+// witness: {}
+// Inside a generic body the bound on T and the blanket implementation for &T are ranked alike.
+trait B: Sized { fn f(self) -> i64; }
+impl B for i64 { fn f(self) -> i64 { 1 } }
+impl<'a, T: B + Copy> B for &'a T { fn f(self) -> i64 { (*self).f() + 1 } }
+fn g<T: B + Copy>(v: &T) -> i64 { v.f() * 10 + (*v).f() }
+pub fn probe() -> i64 { g(&5i64) }

@@ -108,6 +108,8 @@ pub(super) struct Contracts {
     pub(super) active_scope: usize,
     pub(super) rigid: BTreeMap<usize, BTreeSet<TraitIdentity>>,
     pub(super) type_outlives: BTreeMap<usize, BTreeSet<crate::check::scoped::Region>>,
+    // (rigid receiver, trait) -> the regions its lifetime parameters stand for.
+    pub(super) trait_lifetimes: BTreeMap<(usize, usize), BTreeMap<String, crate::check::scoped::Region>>,
     pub(super) active_where_predicates: BTreeSet<a::TypeId>,
     // (rigid receiver, resolved trait declaration) -> associated-type identities.
     pub(super) traits: BTreeMap<(usize, TraitIdentity), BTreeMap<String, usize>>,
@@ -1108,6 +1110,7 @@ impl Compiler<'_> {
         }
         self.declare_parameters_with_predicates(&function.generics, &function.predicates, &mut substitutions)?;
         self.assume_input_type_outlives(index, &substitutions);
+        self.assume_trait_lifetimes(index, &substitutions);
         Ok(substitutions)
     }
 
@@ -2365,6 +2368,7 @@ impl super::Builder<'_, '_> {
             span.line,
         );
         self.record_trait_input_region(trait_index, identity.region(), name);
+        self.record_trait_lifetimes(called, index, Some(base));
         Ok(Some((dst, result)))
     }
 }

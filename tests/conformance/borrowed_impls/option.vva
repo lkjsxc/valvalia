@@ -1,0 +1,9 @@
+// expect: value 4
+// witness: {}
+// A conditional implementation keeps the lifetime of its parameter bound.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+impl<'a, T: Cell<'a>> Cell<'a> for Option<T> { fn parse(text: &'a str) -> Self { if text.is_empty() { None } else { Some(T::parse(text)) } } }
+fn get<'a, T: Cell<'a>>(text: &'a str) -> T { T::parse(text) }
+pub fn probe() -> i64 { let s = String::from("abc"); let v: Option<&str> = get(&s); let w: Option<&str> = get(""); v.unwrap().len() as i64 + w.is_none() as i64 }

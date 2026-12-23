@@ -1,0 +1,7 @@
+// expect: value 2
+// witness: {}
+// A slice of a generic element selects the implementation for &[T].
+trait Size { fn size(&self) -> i64; }
+impl<'a, T> Size for &'a [T] { fn size(&self) -> i64 { self.len() as i64 } }
+fn go<'a, T>(v: &'a [T]) -> i64 { v.size() }
+pub fn probe() -> i64 { let v = vec![1u8, 2]; go(&v) }

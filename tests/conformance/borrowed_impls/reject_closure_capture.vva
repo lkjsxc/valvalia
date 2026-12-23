@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A captured local is too short for the bound.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn map<'a, T: Cell<'a>>(text: &'a str) -> Vec<T> { let own = String::from(text); text.split(',').map(|part| T::parse(&own)).collect() }
+pub fn probe() -> i64 { let v: Vec<u64> = map("ab,c"); v[0] as i64 }

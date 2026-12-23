@@ -14,7 +14,7 @@ pub(super) struct Body {
     pub(super) source_scope: Option<usize>,
     pub(super) parameters: Vec<Annotation>,
     pub(super) results: Vec<ResultLeaf>,
-    pub(super) calls: BTreeMap<usize, Requirement>,
+    pub(super) calls: BTreeMap<usize, Vec<Requirement>>,
 }
 impl Body {
     pub(super) fn is_empty(&self) -> bool {

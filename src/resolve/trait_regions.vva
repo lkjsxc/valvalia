@@ -47,7 +47,7 @@ fn function_declares(source: &Program, function: usize, name: &str) -> bool {
     named(&source.functions[function].generics, name)
         || match source.function_owner(FunctionId { index: function }) {
             FunctionOwner::Implementation(owner) => named(&source.impls[owner.index].generics, name),
-            FunctionOwner::Trait(owner) => named(&source.traits[owner.index].generics, name),
+            FunctionOwner::Trait(owner) => named(source.trait_lifetime_parameters(owner.index), name),
             FunctionOwner::Free => false,
         }
 }

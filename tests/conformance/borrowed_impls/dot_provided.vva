@@ -1,0 +1,6 @@
+// expect: value 9
+// witness: {}
+// A provided method is found through the reference.
+trait Tr { fn base(&self) -> i64; fn twice(&self) -> i64 { self.base() * 2 } }
+impl<'a> Tr for &'a str { fn base(&self) -> i64 { self.len() as i64 } }
+pub fn probe() -> i64 { let s = String::from("abc"); let v: &str = &s; v.twice() + v.base() }

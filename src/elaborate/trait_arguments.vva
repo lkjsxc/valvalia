@@ -80,15 +80,136 @@ impl super::Builder<'_, '_> {
             let Some(argument) = crate::resolve::trait_regions::method_input(
                 self.compiler.source, owner, *index, regional.position) else { return; };
             let instruction = self.function.body.len() - 1usize;
-            self.scoped_body.calls.insert(instruction, crate::check::scoped::Requirement {
+            self.require_input(instruction, crate::check::scoped::Requirement {
                 argument, projections: Vec::new(), region, preserve: false, mutable_storage: false,
             });
             return;
         }
     }
+
+    fn require_input(&mut self, instruction: usize, requirement: crate::check::scoped::Requirement) {
+        if !self.scoped_body.calls.contains_key(&instruction) {
+            self.scoped_body.calls.insert(instruction, Vec::new());
+        }
+        self.scoped_body.calls.get_mut(&instruction).unwrap().push(requirement);
+    }
+
+    /// A closure parameter without a written lifetime takes the one its body
+    /// needs, as in `|part| T::parse(part)`. Writing it means the same.
+    pub(super) fn infer_parameter_regions(&mut self, parameters: usize) {
+        let mut found: Vec<crate::check::scoped::Annotation> = Vec::new();
+        for (instruction, requirements) in &self.scoped_body.calls {
+            let ir::Op::Call { args, .. } = &self.function.body[*instruction].op else { continue; };
+            for requirement in requirements {
+                let mut views = vec![ir::Place { local: args[requirement.argument], projections: requirement.projections.clone() }];
+                let mut before = *instruction;
+                while before > 0usize {
+                    before -= 1usize;
+                    self.view_sources(&self.function.body[before].op, &mut views);
+                }
+                for view in views {
+                    if view.local == 0usize || view.local > parameters { continue; }
+                    let Some(ty) = super::place_type(&self.compiler.types, self.function, &view) else { continue; };
+                    if !matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. }) { continue; }
+                    let mut annotated = false;
+                    for known in &self.scoped_body.parameters { annotated = annotated || known.place == view; }
+                    for known in &found { annotated = annotated || known.place == view; }
+                    if annotated { continue; }
+                    found.push(crate::check::scoped::Annotation { place: view, region: requirement.region.clone(),
+                        created: (self.function.body[*instruction].line, self.function.body[*instruction].column), invariant: false });
+                }
+            }
+        }
+        self.scoped_body.parameters.extend_from_slice(&found);
+    }
+
+    /// Add the references that one instruction derives the tracked views from:
+    /// copies, reborrows, subranges and views that a call returns.
+    fn view_sources(&self, op: &ir::Op, views: &mut Vec<ir::Place>) {
+        let mut sources: Vec<ir::Place> = Vec::new();
+        for view in views.iter() {
+            match op {
+                ir::Op::Read { dst, place, .. } if *dst == view.local => {
+                    let mut source = place.clone();
+                    source.projections.extend_from_slice(&view.projections);
+                    sources.push(source);
+                }
+                ir::Op::Assign { place, src } if place.local == view.local && view.projections.starts_with(&place.projections) =>
+                    sources.push(ir::Place { local: *src, projections: view.projections[place.projections.len()..].to_vec() }),
+                ir::Op::Borrow { dst, place, mutable } | ir::Op::SliceBorrow { dst, place, mutable }
+                    | ir::Op::ViewRange { dst, place, mutable, .. } if *dst == view.local && view.projections.is_empty() => {
+                    // A shared view lasts as long as the innermost reference
+                    // it passes through, an exclusive one as the outermost.
+                    let mut reference: Option<usize> = None;
+                    for (position, projection) in place.projections.iter().enumerate() {
+                        if *projection == ir::Projection::Deref && (!*mutable || reference.is_none()) { reference = Some(position); }
+                    }
+                    if let Some(position) = reference {
+                        sources.push(ir::Place { local: place.local, projections: place.projections[..position].to_vec() });
+                    }
+                }
+                ir::Op::Call { dst, function, args } if *dst == view.local => match &self.compiler.functions[*function].return_source {
+                    Some(ir::ReturnSource::Leaves(leaves)) => for leaf in leaves {
+                        if leaf.store.is_some() || leaf.projections != view.projections { continue; }
+                        let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin else { continue; };
+                        for input in inputs {
+                            sources.push(ir::Place { local: args[input.index], projections: input.projections.clone() });
+                        }
+                    },
+                    Some(ir::ReturnSource::Parameter { index, projections }) => {
+                        let mut source = ir::Place { local: args[*index], projections: projections.clone() };
+                        source.projections.extend_from_slice(&view.projections);
+                        sources.push(source);
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        for source in sources { if !views.contains(&source) { views.push(source); } }
+    }
+
+    /// A method of `T: Trait<'x>` takes exactly the borrows its signature
+    /// names 'x. The call just emitted must pass borrows that last for 'x.
+    pub(super) fn record_trait_lifetimes(&mut self, called: usize, method: usize, receiver: Option<usize>) {
+        for requirement in self.compiler.trait_lifetime_requirements(called, method, receiver) {
+            let instruction = self.function.body.len() - 1usize;
+            self.require_input(instruction, requirement);
+        }
+    }
 }
 
 impl Compiler<'_> {
+    pub(super) fn trait_lifetime_requirements(&self, called: usize, method: usize, receiver: Option<usize>)
+        -> Vec<crate::check::scoped::Requirement> {
+        let mut requirements = Vec::new();
+        let (Some(contracts), Some(receiver)) = (&self.contracts, receiver) else { return requirements; };
+        let a::FunctionOwner::Trait(owner) = self.source.function_owner(a::FunctionId { index: method })
+            else { return requirements; };
+        let Some(regions) = contracts.trait_lifetimes.get(&(receiver, owner.index)) else { return requirements; };
+        for (argument, parameter) in self.source.functions[method].params.iter().enumerate() {
+            for leaf in self.region_leaves(method, parameter.ty, self.functions[called].locals[argument].ty) {
+                let super::origins::Label::Lifetime(name) = &leaf.label else { continue; };
+                let Some(region) = regions.get(name) else { continue; };
+                requirements.push(crate::check::scoped::Requirement { argument, projections: leaf.path.clone(),
+                    region: region.clone(), preserve: leaf.preserve, mutable_storage: leaf.mutable_storage });
+            }
+        }
+        requirements
+    }
+
+    /// Record the lifetimes of the bounds a definition assumes for its rigid types.
+    pub(super) fn assume_trait_lifetimes(&mut self, index: usize, substitutions: &BTreeMap<String, usize>) {
+        for application in crate::generics::trait_lifetimes::applications(self.source, index) {
+            let Some(ty) = substitutions.get(&application.subject) else { continue; };
+            let mut regions = BTreeMap::new();
+            for (name, lifetime) in &application.lifetimes {
+                regions.insert(name.clone(), crate::check::scoped::Region { scope: index, name: lifetime.clone() });
+            }
+            self.contracts.as_mut().unwrap().trait_lifetimes.insert((*ty, application.owner), regions);
+        }
+    }
+
     pub(super) fn bound_method_target(&mut self, identity: &TraitIdentity,
         substitutions: &BTreeMap<String, usize>, span: a::Span) -> Result<super::generic_check::MethodTarget> {
         if let TraitIdentity::Applied(owner, arguments, region) = identity {
@@ -139,10 +260,8 @@ impl Compiler<'_> {
             return Ok(identity);
         };
         let parameters = self.source.traits[owner].generics.clone();
-        // Lifetime-bearing trait families need a region-argument identity, not
-        // erasure of their written lifetime. Keep that separate source boundary.
-        if parameters.iter().any(|parameter: &a::GenericParam| parameter.lifetime || parameter.constant) {
-            return Err(err(span, "E_UNSUPPORTED", "trait lifetime and const arguments require a separate source contract"));
+        if parameters.iter().any(|parameter: &a::GenericParam| parameter.constant) {
+            return Err(err(span, "E_UNSUPPORTED", "trait const arguments require a separate source contract"));
         }
         if path.args.len() > parameters.len() {
             return Err(err(span, "E_TRAIT", "trait type argument count differs"));

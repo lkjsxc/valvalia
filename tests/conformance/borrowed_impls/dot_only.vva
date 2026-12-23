@@ -1,0 +1,6 @@
+// expect: value 15
+// witness: {}
+// A dot call reaches an implementation written for a reference.
+trait Tr { fn f(&self) -> i64; }
+impl<'a> Tr for &'a i64 { fn f(&self) -> i64 { **self } }
+pub fn probe() -> i64 { let v = 5i64; let x = &v; x.f() + (&v).f() + (&x).f() }

@@ -1,0 +1,120 @@
+//! Equations of a dot call whose earliest receiver form is an implementation
+//! written for a reference. The ordinary selector repeats the choice and proves it.
+use super::*;
+use super::super::primitive_methods::{Receiver, adapted_rank, candidates};
+use super::super::reference_methods::{Supplied, authored, supplied};
+
+impl Infer<'_, '_> {
+    fn receiver_form(&mut self, method: usize, owner: Variable, environment: &BTreeMap<String, Variable>) -> Option<Receiver> {
+        let parameter = self.source.functions[method].params.first()?.clone();
+        if parameter.name != "self" { return None; }
+        let first = self.source_type(parameter.ty, environment).ok()?;
+        if self.same_projection_receiver(first, owner) { return Some(Receiver::Value); }
+        match self.shape(first) {
+            Some(Shape::Ref(mutable, inner)) if self.same_projection_receiver(inner, owner) =>
+                Some(if mutable { Receiver::Mutable } else { Receiver::Shared }),
+            _ => None,
+        }
+    }
+
+    pub(super) fn reference_method_header(&mut self, receiver: Variable, name: &str, types: &[a::TypeId],
+        arguments: &[Variable], result: Variable, location: (usize, a::ExprId, a::ModuleId, a::Span)) -> Result<Option<bool>> {
+        if !self.implementations.reference_method(name) { return Ok(None); }
+        let (id, expression, scope, span) = location;
+        let mut owners = vec![receiver];
+        let mut references = Vec::new();
+        let mut base = receiver;
+        while let Some(Shape::Ref(mutable, inner)) = self.shape(base) {
+            references.push(mutable); owners.push(inner); base = inner;
+        }
+        let Some(shape) = self.shape(base) else { self.watch(base, id); return Ok(Some(false)); };
+        let builtin = supplied(shape.primitive(), name);
+        if builtin == Supplied::Always { return Ok(None); }
+        let mut variants: Vec<(Variable, usize, Option<bool>)> = Vec::new();
+        for depth in 0..owners.len() {
+            if depth < references.len() { variants.push((owners[depth], depth, None)); }
+            for mutable in [false, true] {
+                let borrowed = self.shaped(Shape::Ref(mutable, owners[depth]));
+                let mut existing = false;
+                for owner in &owners { existing |= self.same_projection_receiver(borrowed, *owner); }
+                if !existing { variants.push((borrowed, depth, Some(mutable))); }
+            }
+        }
+        let mut selected: Option<(usize, usize, usize, BTreeMap<String, Variable>)> = None;
+        let mut uncertain = false;
+        for (owner, depth, autoref) in variants {
+            for candidate in candidates(self.source, self.implementations, None, name) {
+                if !authored(self.source, candidate) || !self.visible_trait(candidate, scope, span) { continue; }
+                let mut environment = match self.implementation_environment(candidate, owner)? {
+                    projection_equations::Match::No => continue,
+                    projection_equations::Match::Deferred => { uncertain = true; continue; }
+                    projection_equations::Match::Yes(environment) => environment,
+                };
+                environment.insert("Self".to_string(), owner);
+                let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { continue; };
+                let Some(form) = self.receiver_form(method, owner, &environment) else { continue; };
+                let Some(rank) = adapted_rank(&references, depth, autoref, form) else { continue; };
+                let previous = match &selected { Some((previous, _, _, _)) => Some(*previous), None => None };
+                match previous {
+                    Some(previous) if previous < rank => {}
+                    Some(previous) if previous == rank => uncertain = true,
+                    _ => selected = Some((rank, candidate, method, environment)),
+                }
+            }
+        }
+        if uncertain { self.watch_shape(receiver, id); return Ok(Some(false)); }
+        let Some((rank, candidate, method, mut environment)) = selected else { return Ok(None); };
+        // Any method of the referent at an earlier or equal form keeps ordinary lookup.
+        let mut found = Vec::new();
+        if let Supplied::Inherent(form) = builtin { found.push(form); }
+        for (target, bound, _, _) in self.trait_headers.clone() {
+            if self.definition.root(target) != self.definition.root(base) { continue; }
+            let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
+            let Some(declaration) = path.declaration else { continue; };
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
+            for method in self.source.traits[owner].methods.clone() {
+                if self.source.functions[method].name == name {
+                    let mut own = BTreeMap::new();
+                    own.insert("Self".to_string(), base);
+                    if let Some(form) = self.receiver_form(method, base, &own) { found.push(form); }
+                }
+            }
+        }
+        let head = self.shape_head(base);
+        for index in candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), name) {
+            if authored(self.source, index) || !self.visible_trait(index, scope, span) { continue; }
+            let mut own = match self.implementation_environment(index, base)? {
+                projection_equations::Match::No => continue,
+                projection_equations::Match::Deferred => { self.watch_shape(receiver, id); return Ok(Some(false)); }
+                projection_equations::Match::Yes(own) => own,
+            };
+            own.insert("Self".to_string(), base);
+            let Some(method) = crate::generics::implementation_method(self.source, index, name) else { continue; };
+            if let Some(form) = self.receiver_form(method, base, &own) { found.push(form); }
+        }
+        for form in found {
+            if adapted_rank(&references, references.len(), None, form).is_some_and(|earlier| earlier <= rank) { return Ok(None); }
+        }
+        let implementation = self.source.impls[candidate].clone();
+        self.parameter_equations(&implementation.generics, &mut environment, false)?;
+        self.predicate_equations(&implementation.predicates, &mut environment, false)?;
+        if let Some(bound) = implementation.trait_ty {
+            let owner = *environment.get(&"Self".to_string()).unwrap();
+            self.trait_equations(owner, "Self", bound, &mut environment, false)?;
+        }
+        if matches!(self.source.function_owner(a::FunctionId { index: method }), a::FunctionOwner::Trait(_)) {
+            return Ok(Some(self.primitive_default_header((candidate, method, expression),
+                types, arguments, result, environment, span)?));
+        }
+        self.method_application_header((candidate, method, expression), types, arguments, result, environment, span)?;
+        Ok(Some(true))
+    }
+
+    fn visible_trait(&self, implementation: usize, scope: a::ModuleId, span: a::Span) -> bool {
+        let Some(ty) = self.source.impls[implementation].trait_ty else { return true; };
+        match &self.source.types[ty].kind {
+            a::Type::Path(path) => path.declaration.is_none_or(|declaration| self.names.trait_in_scope(scope, declaration, span)),
+            _ => true,
+        }
+    }
+}
