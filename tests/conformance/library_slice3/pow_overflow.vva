@@ -1,4 +1,4 @@
-// expect: trap
+// expect: trap R0001
 pub fn probe() -> i32 {
     2u8.pow(8) as i32
 }

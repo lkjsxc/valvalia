@@ -1,4 +1,4 @@
-// expect: trap
+// expect: trap R0005
 pub fn probe() -> i32 {
     5i32.clamp(7, 3)
 }
