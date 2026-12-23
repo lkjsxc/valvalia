@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// The view was taken through an exclusive reference stored in the argument.
+struct K<'a> { s: &'a mut Vec<i64> }
+fn g<'b, 'a>(k: &'b mut K<'a>) -> &'b Vec<i64> { k.s.push(5); &*k.s }
+fn main() -> usize { let mut v: Vec<i64> = Vec::new(); let mut k = K { s: &mut v }; let x = g(&mut k); let n = k.s.len(); n + x.len() }

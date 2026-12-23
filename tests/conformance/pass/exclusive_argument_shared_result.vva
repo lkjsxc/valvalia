@@ -1,0 +1,35 @@
+// expect: value 55
+// The view, its copies and views from one call are read together; the owner is free again after them.
+struct Two<'a> { a: &'a i64, b: &'a i64 }
+struct P { a: i64, b: i64 }
+fn view(v: &mut Vec<i64>) -> &Vec<i64> { v.push(5i64); &*v }
+fn both(p: &mut P) -> Two<'_> { p.a += 1i64; Two { a: &p.a, b: &p.b } }
+fn either<'a>(c: bool, x: &'a mut P, y: &'a mut P) -> &'a i64 { if c { &x.a } else { &y.b } }
+fn maybe(v: &mut Vec<i64>) -> Option<&i64> { if v.len() > 0usize { Some(&v[0usize]) } else { None } }
+fn main() -> i64 {
+    let mut v: Vec<i64> = Vec::new();
+    let x = view(&mut v);
+    let y = x;
+    let mut total = (x.len() + y.len()) as i64;
+    v.push(7i64);
+    total += v[1usize];
+    let mut p = P { a: 1i64, b: 3i64 };
+    {
+        let two = both(&mut p);
+        total += *two.a + *two.b + *two.a;
+    }
+    total += p.a + p.b;
+    let mut q = P { a: 4i64, b: 6i64 };
+    let e = either(false, &mut p, &mut q);
+    total += *e;
+    total += p.a + q.a;
+    let mut i = 0i64;
+    while i < 3i64 {
+        let r = view(&mut v);
+        total += r.len() as i64;
+        i += 1i64;
+    }
+    total += v.len() as i64;
+    if let Some(first) = maybe(&mut v) { total += *first; }
+    total
+}

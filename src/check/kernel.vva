@@ -579,6 +579,21 @@ fn retire_parent(parents: &mut [Parent], loan: &Loan, instruction: usize) {
         }
     }
 }
+// A call may return a shared view of what it received exclusively. The view
+// still descends from that exclusive loan, which the call has ended. Views
+// that one call takes from one argument name the same loan and may be read
+// together.
+fn retire_exclusive(loan: &mut Loan, from: &Place, instruction: usize) {
+    if !loan.mutable { return; }
+    let ended = Parent {
+        holder: from.clone(),
+        retired: Some(RetiredLoan {
+            instruction: Some(instruction), sources: loan.sources.clone(), mutable: true,
+        }),
+        definite: true, only: Vec::new(),
+    };
+    inherit_parent(&mut loan.parents, &ended);
+}
 fn drop_parent(parents: &mut Vec<Parent>, holder: &Place) {
     let original: Vec<Parent> = std::mem::replace(parents, Vec::new());
     for parent in original {
@@ -1848,7 +1863,8 @@ fn mapped_call_provenance(
                 };
                 let value = carried_provenance(state, types, function, &input, &holder, line)?;
                 absent |= !value.absent.is_empty();
-                for loan in value.loans {
+                for mut loan in value.loans {
+                    if !mutable { retire_exclusive(&mut loan, &input, instruction); }
                     selected.push(loan);
                 }
             }
@@ -4395,15 +4411,23 @@ fn check_function_body(
                         loans: Vec::new(),
                         absent: Vec::new(),
                     };
+                    // The origin of shared results: exclusive inputs have ended.
+                    let mut shared: Option<ResolvedOrigin> = None;
                     let source = match &callee.return_source {
                         Some(ReturnSource::Parameter { index, projections }) => {
                             let mut source =
                                 parameter_source(types, callee, *index, projections).unwrap();
                             source.local = args[*index];
-                            let incoming = carried_provenance(
+                            let mut incoming = carried_provenance(
                                 &state, types, function, &source, &source, line,
                             )?;
-                            common_origin(&incoming.loans, line)?
+                            let origin = common_origin(&incoming.loans, line)?;
+                            for loan in 0usize..incoming.loans.len() {
+                                let from = incoming.loans[loan].holder.clone();
+                                retire_exclusive(&mut incoming.loans[loan], &from, instruction_index);
+                            }
+                            shared = common_origin(&incoming.loans, line)?;
+                            origin
                         }
                         Some(ReturnSource::Static) => Some(ResolvedOrigin {
                             absent: false,
@@ -4465,7 +4489,10 @@ fn check_function_body(
                                     holder,
                                     sources: bounds,
                                     mutable,
-                                    parents: source.parents.clone(),
+                                    parents: match &shared {
+                                        Some(ended) if !mutable => ended.parents.clone(),
+                                        _ => source.parents.clone(),
+                                    },
                                     effects: source.effects.clone(),
                                 });
                             } else if !mutable && callee.return_source.is_some() {

@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// A copy of the view keeps the loan after the view itself ends.
+fn view(v: &mut Vec<i64>) -> &Vec<i64> { v.push(5i64); &*v }
+fn copy<'a>(v: &'a mut Vec<i64>) -> &'a Vec<i64> { let x = view(v); let y = x; y }
+fn main() -> usize { let mut v: Vec<i64> = Vec::new(); let y = copy(&mut v); let n = v.len(); n + y.len() }
