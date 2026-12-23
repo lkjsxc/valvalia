@@ -201,7 +201,7 @@ impl Compiler<'_> {
                         match &self.source.exprs[*callee].kind {
                             a::Expr::Path(path) => {
                                 let resolved = self.names.value_path(self.source.exprs[*callee].scope, path, site)?;
-                                crate::generics::const_data_constructor(self.source, &resolved)
+                                crate::resolve::constants::const_data_constructor(self.source, &resolved)
                                     || resolved.name == "Self" || resolved.name.starts_with("Self::")
                             }
                             _ => false,

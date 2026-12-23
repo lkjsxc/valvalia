@@ -58,7 +58,7 @@ impl Resolver<'_> {
     }
 
     pub(super) fn defer_library_fallback(&self, scope: ModuleId, name: &str, span: Span) -> Result<()> {
-        if crate::syntax::macros::imports::external_shadow(self.program, scope, name, span)?.is_some() {
+        if crate::syntax::macros::imports::external_shadow(self.program, &self.macro_imports, scope, name, span)?.is_some() {
             return Err(Diagnostic::new(span, "E_NAME",
                 "external crate lookup depends on an unresolved ordinary import"));
         }

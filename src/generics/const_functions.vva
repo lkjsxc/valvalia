@@ -1,43 +1,7 @@
 //! Source const qualification is separate from constant evaluation.
 //! Runtime calls use ordinary IR. Unsupported constant calls never run at compile time.
 use super::*;
-
-// A nominal namespace is not itself a constructor: Holder::new and
-// Alias::ordinary are functions. Retain the exact selected member identity.
-pub(crate) fn const_data_constructor(source: &Program, path: &Path) -> bool {
-    let Some(mut declaration) = path.declaration else { return false; };
-    let owner = source.declarations[declaration].name.clone();
-    let prefix = format!("{owner}::");
-    let member = if path.name == owner { String::new() }
-        else if path.name.starts_with(&prefix) { path.name[prefix.len()..].to_string() }
-        else { return false; };
-    if member.contains("::") { return false; }
-    let mut aliases = BTreeSet::new();
-    let mut aliased = false;
-    loop {
-        match source.declarations[declaration].item {
-            Item::Struct(index) => return !aliased && member.is_empty() && source.structs[index].tuple,
-            Item::Enum(index) => {
-                if member.is_empty() { return false; }
-                for variant in &source.enums[index].variants {
-                    if variant.name == member && matches!(variant.style, VariantStyle::Tuple) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-            Item::Alias(index) => {
-                if !aliases.insert(declaration) { return false; }
-                aliased = true;
-                let Type::Path(target) = &source.types[source.aliases[index].ty].kind
-                    else { return false; };
-                let Some(next) = target.declaration else { return false; };
-                declaration = next;
-            }
-            _ => return false,
-        }
-    }
-}
+use crate::resolve::constants::{const_data_constructor, constant_call};
 
 fn associated_initializer(source: &Program, names: &crate::resolve::Resolver<'_>, index: usize,
     edges: &mut Vec<Edge>) -> Result<(), Diagnostic> {
@@ -89,28 +53,6 @@ fn associated_initializer(source: &Program, names: &crate::resolve::Resolver<'_>
             "associated constant initializer requires literal data, data constructors or another associated constant"));
     }
     Ok(())
-}
-
-/// The first call in an initializer that compile-time evaluation must replace.
-pub(crate) fn constant_call(source: &Program, names: &crate::resolve::Resolver<'_>, index: usize) -> Result<Option<Span>, Diagnostic> {
-    for id in crate::ast::walk::expressions(source, source.constants[index].value) {
-        let expression = &source.exprs[id];
-        let call = match &expression.kind {
-            Expr::Call { callee, .. } => {
-                match &source.exprs[*callee].kind {
-                    Expr::Path(path) => {
-                        let resolved = names.value_path(source.exprs[*callee].scope, path, expression.span)?;
-                        !const_data_constructor(source, &resolved)
-                    }
-                    _ => true,
-                }
-            }
-            Expr::Method { .. } => true,
-            _ => false,
-        };
-        if call { return Ok(Some(expression.span)); }
-    }
-    Ok(None)
 }
 
 pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {

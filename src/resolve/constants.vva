@@ -154,11 +154,12 @@ impl Resolver<'_> {
         let Type::Path(path) = &node.kind else { return Ok(None); };
         if path.qualification.is_some() || path.declaration.is_some() || !path.args.is_empty() || !path.bindings.is_empty()
             || path.name.is_empty() || path.name.starts_with('\'') || path.name.starts_with('$') { return Ok(None); }
+        // Few types are generic arguments. Ordinary resolution looks up the rest.
+        if arguments.is_none() { *arguments = Some(argument_types(program)); }
+        if !arguments.as_ref().unwrap().contains(&id) { return Ok(None); }
         let parameter = self.generic_value(node.span, &path.name);
         if parameter { if !self.block_value_imported(node.scope, &path.name, node.span) { return Ok(None); } }
         else if self.path(node.scope, &path.name, Namespace::Type, node.span, true)?.is_some() { return Ok(None); }
-        if arguments.is_none() { *arguments = Some(argument_types(program)); }
-        if !arguments.as_ref().unwrap().contains(&id) { return Ok(None); }
         Ok(self.constant_operand(program, node.scope, &path.name, node.span)?.map(|_| path.name.clone()))
     }
 }
@@ -183,7 +184,87 @@ fn argument_types(program: &Program) -> BTreeSet<TypeId> {
     result
 }
 
-pub(crate) fn uses(program: &Program, names: &Resolver<'_>) -> Result<Vec<Use>> {
+// A nominal namespace is not itself a constructor: Holder::new and
+// Alias::ordinary are functions. Retain the exact selected member identity.
+pub(crate) fn const_data_constructor(source: &Program, path: &Path) -> bool {
+    let Some(mut declaration) = path.declaration else { return false; };
+    let owner = source.declarations[declaration].name.clone();
+    let prefix = format!("{owner}::");
+    let member = if path.name == owner { String::new() }
+        else if path.name.starts_with(&prefix) { path.name[prefix.len()..].to_string() }
+        else { return false; };
+    if member.contains("::") { return false; }
+    let mut aliases = BTreeSet::new();
+    let mut aliased = false;
+    loop {
+        match source.declarations[declaration].item {
+            Item::Struct(index) => return !aliased && member.is_empty() && source.structs[index].tuple,
+            Item::Enum(index) => {
+                if member.is_empty() { return false; }
+                for variant in &source.enums[index].variants {
+                    if variant.name == member && matches!(variant.style, VariantStyle::Tuple) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            Item::Alias(index) => {
+                if !aliases.insert(declaration) { return false; }
+                aliased = true;
+                let Type::Path(target) = &source.types[source.aliases[index].ty].kind
+                    else { return false; };
+                let Some(next) = target.declaration else { return false; };
+                declaration = next;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// The first call in an initializer that compile-time evaluation must replace.
+pub(crate) fn constant_call(source: &Program, names: &Resolver<'_>, index: usize) -> Result<Option<Span>> {
+    for id in crate::ast::walk::expressions(source, source.constants[index].value) {
+        let expression = &source.exprs[id];
+        let call = match &expression.kind {
+            Expr::Call { callee, .. } => {
+                match &source.exprs[*callee].kind {
+                    Expr::Path(path) => {
+                        let resolved = names.value_path(source.exprs[*callee].scope, path, expression.span)?;
+                        !const_data_constructor(source, &resolved)
+                    }
+                    _ => true,
+                }
+            }
+            Expr::Method { .. } => true,
+            _ => false,
+        };
+        if call { return Ok(Some(expression.span)); }
+    }
+    Ok(None)
+}
+
+/// What the evaluator must replace: the uses of named constants, and the
+/// constants whose initializer calls a const function.
+#[derive(Default)]
+pub(crate) struct Demand {
+    pub uses: Vec<Use>,
+    pub called: BTreeSet<usize>,
+}
+
+/// Runs with the catalog that resolved these names, so it builds no second one.
+/// Generated nodes keep authored scopes, which that catalog knows.
+pub(super) fn demand(program: &Program, names: &Resolver<'_>) -> Result<Demand> {
+    let uses = uses(program, names)?;
+    let mut called = BTreeSet::new();
+    for (index, constant) in program.constants.iter().enumerate() {
+        if constant.owner.is_none() && !constant.image_storage {
+            if let Ok(Some(_)) = constant_call(program, names, index) { called.insert(index); }
+        }
+    }
+    Ok(Demand { uses, called })
+}
+
+fn uses(program: &Program, names: &Resolver<'_>) -> Result<Vec<Use>> {
     let mut uses = Vec::new();
     for (id, node) in program.types.iter().enumerate() {
         match &node.kind {

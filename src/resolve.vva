@@ -115,6 +115,7 @@ pub struct Resolver<'a> {
     item_boundaries: BTreeMap<FileId, Vec<ItemBoundary>>,
     value_contexts: ValueContexts,
     import_scopes: ImportScopes,
+    macro_imports: crate::syntax::macros::imports::ImportIndex,
     block_values: BTreeMap<BlockId, Vec<String>>,
     trait_names: BTreeMap<(usize, DeclarationId), BTreeSet<String>>,
     anonymous_traits: BTreeSet<(usize, DeclarationId)>,
@@ -303,6 +304,7 @@ impl<'a> Resolver<'a> {
             item_boundaries: BTreeMap::new(),
             value_contexts: ValueContexts::default(),
             import_scopes: ImportScopes::default(),
+            macro_imports: crate::syntax::macros::imports::ImportIndex::new(program),
             block_values: BTreeMap::new(),
             trait_names: BTreeMap::new(),
             anonymous_traits: BTreeSet::new(),
@@ -801,7 +803,7 @@ impl<'a> Resolver<'a> {
             if self.path_read(current, name, Namespace::Type, reads).is_some() { return Ok(None); }
         } else if !absolute {
             let ordinary = self.lexical_path_reads(scope, name, Namespace::Type, span, reads);
-            let shadow = crate::syntax::macros::imports::external_shadow(self.program, scope, name, span)?;
+            let shadow = crate::syntax::macros::imports::external_shadow(self.program, &self.macro_imports, scope, name, span)?;
             if shadow == Some(true) {
                 return Err(Diagnostic::new(span, "E_MACRO_PROVIDER",
                     "relative external alias with a glob or generated binding is not implemented; use an explicit crate or absolute path"));
@@ -1384,7 +1386,7 @@ impl<'a> Resolver<'a> {
         let module = *self.modules.get(&import.module).unwrap();
         let scope = self.import_scopes.import_owner(&import, module);
         let mut changed = false;
-        let macro_found = crate::syntax::macros::imports::imported(self.program, index)?;
+        let macro_found = crate::syntax::macros::imports::imported(self.program, &self.macro_imports, index)?;
         if import.glob {
             let mut target = self.module_anchor(scope, &import.path, import.span)?;
             let mut enum_target: Option<(usize, Binding)> = None;
@@ -1568,16 +1570,25 @@ pub fn resolve(source: &Program) -> Result<Program> {
     if source.resolved {
         return Ok(source.clone());
     }
-    if reflection::needed(source) { return resolve_suspended(&reflection::expand(source)?); }
-    resolve_suspended(source)
+    Ok(resolve_expanded(source, false)?.0)
 }
 
-fn resolve_suspended(source: &Program) -> Result<Program> {
-    if suspend::needed(source) { return resolve_names(&suspend::expand(source)?); }
-    resolve_names(source)
+/// Resolve unresolved source and list what the constant evaluator must replace.
+pub(crate) fn resolve_demand(source: &Program) -> Result<(Program, constants::Demand)> {
+    resolve_expanded(source, true)
 }
 
-fn resolve_names(source: &Program) -> Result<Program> {
+fn resolve_expanded(source: &Program, demand: bool) -> Result<(Program, constants::Demand)> {
+    if reflection::needed(source) { return resolve_suspended(&reflection::expand(source)?, demand); }
+    resolve_suspended(source, demand)
+}
+
+fn resolve_suspended(source: &Program, demand: bool) -> Result<(Program, constants::Demand)> {
+    if suspend::needed(source) { return resolve_names(&suspend::expand(source)?, demand); }
+    resolve_names(source, demand)
+}
+
+fn resolve_names(source: &Program, demand: bool) -> Result<(Program, constants::Demand)> {
     let resolver = Resolver::new(source)?;
     let mut result = source.clone();
     bind_lexical_scopes(&mut result);
@@ -1589,17 +1600,17 @@ fn resolve_names(source: &Program) -> Result<Program> {
             if attr.name == "$comptime" { staged = true; }
         }
     }
-    if staged {
-        result.declarations = resolver.declarations.clone();
-        records::prepare(&mut result, &resolver)?;
-    } else { result.declarations = resolver.declarations; }
+    result.declarations = resolver.declarations.clone();
+    if staged { records::prepare(&mut result, &resolver)?; }
     result.function_owners = resolver
         .function_owners
+        .clone()
         .expect("unresolved source has indexed owners");
     result.resolved = true;
     trait_lifetimes::separate(&mut result)?;
     trait_regions::annotate(&mut result)?;
-    Ok(result)
+    let found = if demand { constants::demand(&result, &resolver)? } else { constants::Demand::default() };
+    Ok((result, found))
 }
 
 impl Resolver<'_> {
