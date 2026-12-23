@@ -1,0 +1,56 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "pair" struct copy "a" 3 "b" 3
+type "&pair" ref shared 7
+type "&mut pair" ref mut 7
+fn "turn" 2 7
+local "p0" 7 let
+local "p1" 9 let
+local "x" 3 let
+local "out" 7 mut
+local "z" 3 let
+local "w" 3 let
+local "y" 3 let
+@1 int 4 0
+@1 int 5 0
+@2 struct 3 4 5
+@3 read 2 copy 0 field 1
+@4 assign 2 3 field 0
+@5 read 6 copy 0 field 0
+@6 assign 6 3 field 1
+@7 drop 0
+@7 drop 1
+@7 return 3
+endfn
+fn "probe" 0 3
+local "l0" 3 let
+local "l1" 3 let
+local "l2" 7 mut
+local "l3" 9 let
+local "l4" 7 mut
+local "l5" 3 let
+local "l6" 3 let
+local "l7" 3 let
+local "l8" 3 let
+local "l9" 3 let
+@20 int 0 1
+@21 int 1 2
+@22 struct 2 0 1
+@23 borrow 3 mut 2
+@24 call 4 0 2 3
+@24 assign 4 2
+@25 read 5 copy 2 field 0
+@26 read 6 copy 2 field 1
+@27 int 7 10
+@28 binary 8 "*" 5 7
+@29 binary 9 "+" 8 6
+@30 drop 2
+@30 return 9
+endfn

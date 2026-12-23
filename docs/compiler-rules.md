@@ -344,6 +344,11 @@ admission and execution, and retain refusal controls for diagnostic changes.
 - Emit no code for scalar drops, unit values and self-copies. Share aggregate slots only for
  same-block, unborrowed final-use transfers to new identical-type locals. Retain separate drop
  flags and original IR.
+- Build a returned aggregate in the caller's result storage, read an unwritten by-value
+ aggregate from the caller's storage, and let copies of a value that is never written again share
+ it. These rely on the checker: a call consumes its arguments, an argument cannot still be viewed,
+ and a destination holds no value and has no view. Keep the refusals in
+ `tests/conformance/regalloc` when changing the plan.
 - Keep aggregates and vector elements inline. Represent views by addresses or address/count
  pairs. Use machine-stack frames and retain bounds, arithmetic, division, UTF-8, tag and stack
  checks.

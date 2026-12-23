@@ -2,12 +2,70 @@
 //! Borrowed sources and every transfer crossing a control boundary stay apart.
 use super::*;
 
-pub(super) fn coalesce(
-    function: &Function, layout: &Layouts, first: &[usize], last: &[usize],
-    borrowed: &[bool],
+/// The local whose own inline storage an operation may write.
+fn written(op: &Op) -> Option<usize> {
+    match op {
+        Op::Assign { place, .. } | Op::Borrow { place, mutable: true, .. }
+            | Op::SliceBorrow { place, mutable: true, .. }
+            | Op::ViewRange { place, mutable: true, .. } =>
+            if place.projections.contains(&Projection::Deref) { None } else { Some(place.local) },
+        op => op.destination(),
+    }
+}
+
+/// Let an aggregate copied from a local that is never written again name the
+/// same storage. Both have at most one definition and no later write, so they
+/// keep equal values. A definition inside a loop runs again only after both are
+/// empty, because the checker requires equal live locals at entry and backedge. The source then lives as long as its last alias, and a
+/// view of any alias counts as a view of the source.
+pub(super) fn alias(
+    function: &Function, layout: &Layouts, first: &[usize], last: &mut [usize], borrowed: &mut [bool],
 ) -> Vec<usize> {
     let mut storage = Vec::new();
     for local in 0..function.locals.len() { storage.push(local); }
+    let mut writes = vec![0usize; function.locals.len()];
+    for local in 0..function.params { writes[local] = 1; }
+    for (index, instruction) in function.body.iter().enumerate() {
+        if let Some(local) = written(&instruction.op) { writes[local] += 1; }
+        // Both arms of a fork keep their own operands and results.
+        if matches!(instruction.op, Op::Par) {
+            for arm in &function.body[index + 1..index + 3] {
+                if let Op::Call { dst, args, .. } = &arm.op {
+                    writes[*dst] += 2;
+                    for arg in args { writes[*arg] += 2; }
+                }
+            }
+        }
+    }
+    for (index, instruction) in function.body.iter().enumerate() {
+        if let Op::Read { dst, place, .. } = &instruction.op {
+            let source = place.local;
+            let ty = function.locals[source].ty;
+            if place.projections.is_empty() && *dst != source && ty == function.locals[*dst].ty
+                && !layout.storage(ty).scalar && layout.storage(ty).bytes != 0
+                && writes[*dst] == 1 && writes[source] == 1
+                && first[*dst] == index * 2 + 1 && first[source] < index * 2
+            {
+                let root = storage[source];
+                storage[*dst] = root;
+                last[source] = last[source].max(last[*dst]);
+                last[root] = last[root].max(last[*dst]);
+            }
+        }
+    }
+    for local in 0..storage.len() {
+        if borrowed[local] { borrowed[storage[local]] = true; }
+    }
+    storage
+}
+
+pub(super) fn coalesce(
+    function: &Function, layout: &Layouts, first: &[usize], last: &[usize],
+    borrowed: &[bool], mut storage: Vec<usize>,
+) -> Vec<usize> {
+    // An alias may still share its source with others, so it never gives up
+    // storage. The source itself does once the last alias is dead.
+    let aliases = storage.clone();
     let mut block = 0;
     for (index, instruction) in function.body.iter().enumerate() {
         let transfer = match &instruction.op {
@@ -24,7 +82,7 @@ pub(super) fn coalesce(
             // observe the same storage for its entire lifetime.
             if source != destination && ty == function.locals[destination].ty
                 && !layout.storage(ty).scalar && layout.storage(ty).bytes != 0
-                && !borrowed[source]
+                && !borrowed[source] && aliases[source] == source && aliases[destination] == destination
                 && first[destination] == index * 2 + 1 && last[source] == index * 2
                 && first[source] >= block * 2 + 1 && first[source] < index * 2
                 && first[source] % 2 == 1
@@ -39,5 +97,102 @@ pub(super) fn coalesce(
             _ => {}
         }
     }
+    // A shared source may have taken over other storage. Name the final owner.
+    for local in 0..storage.len() {
+        let mut owner = storage[local];
+        while storage[owner] != owner { owner = storage[owner]; }
+        storage[local] = owner;
+    }
     storage
+}
+
+/// Locals built directly in the caller's result storage. The checker lets a
+/// call write only a destination that holds no value, and refuses an argument
+/// that still views a former one, so no parameter reaches it. Several returned
+/// locals may share it outside loops while their intervals stay apart.
+/// Intervals do not follow views, so a borrowed one takes the storage alone. Any other returned local is copied as before. As
+/// with `coalesce`, an operation may find its result in an argument's storage.
+pub(super) fn results(
+    program: &Program, function: &Function, layout: &Layouts,
+    storage: &[usize], first: &[usize], last: &[usize], borrowed: &[bool],
+) -> Vec<bool> {
+    let mut chosen = vec![false; function.locals.len()];
+    let extent = layout.storage(function.result);
+    // Wide integers may hold a word in the register that addresses the slot.
+    if extent.scalar || extent.bytes == 0
+        || matches!(program.types[function.result].kind, TypeKind::Int { .. }) { return chosen; }
+    let mut roots: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+    let mut viewed: BTreeSet<usize> = BTreeSet::new();
+    for instruction in &function.body {
+        if let Op::Return { src } = instruction.op {
+            if storage[src] >= function.params { roots.insert(storage[src], (!0usize, 0)); }
+        }
+    }
+    if roots.is_empty() { return chosen; }
+    for local in function.params..function.locals.len() {
+        if first[local] == !0usize { continue; }
+        if let Some(span) = roots.get_mut(&storage[local]) {
+            span.0 = span.0.min(first[local]);
+            span.1 = span.1.max(last[local]);
+            if borrowed[local] { viewed.insert(storage[local]); }
+        }
+    }
+    let mut order = Vec::new();
+    for (root, span) in &roots { order.push((span.0, span.1, *root)); }
+    order.sort();
+    let mut depth = 0usize;
+    let mut looped = Vec::new();
+    for instruction in &function.body {
+        match instruction.op {
+            Op::Loop => depth += 1,
+            Op::If { .. } if depth != 0 => depth += 1,
+            Op::End if depth != 0 => depth -= 1,
+            _ => {}
+        }
+        looped.push(depth != 0);
+    }
+    let mut end = None;
+    let mut kept: BTreeSet<usize> = BTreeSet::new();
+    for (begin, finish, root) in order {
+        let alone = looped[begin / 2] || viewed.contains(&root);
+        if let Some((previous, exclusive)) = end {
+            if exclusive || alone || begin <= previous { continue; }
+        }
+        kept.insert(root);
+        end = Some((finish, alone));
+    }
+    for local in function.params..function.locals.len() {
+        if kept.contains(&storage[local]) { chosen[local] = true; }
+    }
+    chosen
+}
+
+/// By-value aggregate parameters read from the caller's storage. A call
+/// consumes its arguments, and the checker refuses one that is still viewed,
+/// so nothing else reaches the value. The callee must not write it. Its drop
+/// may, because the caller no longer owns the value. Contracts read inputs
+/// saved at entry, so they need no longer interval. The result shares storage
+/// with an argument only when both have the same type, so such a parameter must
+/// be unborrowed and dead before the first write to a result built in place.
+pub(super) fn parameters(
+    function: &Function, layout: &Layouts,
+    first: &[usize], last: &[usize], borrowed: &[bool], results: &[bool],
+) -> Vec<bool> {
+    let mut chosen = Vec::new();
+    let mut begin = !0usize;
+    for local in function.params..function.locals.len() {
+        if results[local] { begin = begin.min(first[local]); }
+    }
+    for index in 0..function.params {
+        let ty = function.locals[index].ty;
+        let value = layout.storage(ty);
+        chosen.push(!value.scalar && value.bytes != 0 && (ty != function.result
+            || begin == !0usize || (last[index] < begin && !borrowed[index])));
+    }
+    for instruction in &function.body {
+        if let Some(local) = written(&instruction.op) {
+            if local < function.params { chosen[local] = false; }
+        }
+    }
+    chosen
 }

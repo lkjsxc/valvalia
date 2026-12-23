@@ -266,6 +266,33 @@ Five other programs that take no square root stayed within run-to-run noise.
 Native results matched the software root on 12,000,000 random inputs and on every
 exponent, zero, subnormal, infinity, negative and NaN case.
 
+## Aggregates in the caller's storage (2026-12-23)
+
+In the profiles of six ordinary programs, copies of returned structs led the
+copy samples (39 to 52%), then copies of by-value parameters (17 to 23%). Now
+a returned local is built in the caller's result storage. An unwritten by-value
+parameter is read from the caller's storage. A copy of a value that is never
+written again shares it. Every borrowed or uncertain case is still copied.
+
+User instructions of one run at inline limit 0, counted by the kernel on
+devmain. Output bytes were identical in every row.
+
+| Program | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| particle fluid | 6.69 G | 6.11 G | −8.7% |
+| order report | 28.83 G | 26.93 G | −6.6% |
+| SAT solver, 150 variables | 12.51 G | 11.54 G | −7.8% |
+| SAT solver, 200 variables | 61.38 G | 56.61 G | −7.8% |
+| script interpreter | 6.83 G | 6.47 G | −5.3% |
+| ordered store | 1.62 G | 1.58 G | −2.5% |
+| state explorer | 21.04 G | 20.69 G | −1.7% |
+
+Cycles fell more than instructions, because one repeated-move instruction copies
+many words, but the host was busy and the cycle counts vary by several percent.
+The six executables shrank from 1,614,496 to 1,540,768 bytes. Random IR programs
+matched the interpreter in 4,650 cases. The same generator found 10 differences
+in 274 programs when the check for a result over an argument was removed.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux

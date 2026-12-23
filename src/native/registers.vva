@@ -44,6 +44,8 @@ pub(super) struct Registers {
     pub locals: Vec<Option<u8>>,
     pub saved: Vec<u8>,
     pub storage: Vec<usize>,
+    /// Aggregates kept in storage owned by the caller.
+    pub indirect: Vec<bool>,
 }
 impl Registers {
     pub fn new(program: &Program, function: &Function, layout: &Layouts) -> Self {
@@ -257,11 +259,14 @@ impl Registers {
         order.sort();
         let pool = [R8, R9, R10, DI, SI, B, R14, R15];
         let mut occupied: Vec<Option<usize>> = vec![None; pool.len()];
-        let mut result = Self {
-            locals: vec![None; count],
-            saved: Vec::new(),
-            storage: storage_plan::coalesce(function, layout, &spans.first, &spans.last, &spans.borrowed),
-        };
+        let storage = storage_plan::alias(function, layout, &spans.first, &mut spans.last, &mut spans.borrowed);
+        let storage = storage_plan::coalesce(function, layout, &spans.first, &spans.last, &spans.borrowed, storage);
+        let mut indirect = storage_plan::results(program, function, layout, &storage, &spans.first, &spans.last, &spans.borrowed);
+        let borrowed = storage_plan::parameters(function, layout, &spans.first, &spans.last, &spans.borrowed, &indirect);
+        for local in 0..count {
+            if storage[local] < function.params { indirect[local] = borrowed[storage[local]]; }
+        }
+        let mut result = Self { locals: vec![None; count], saved: Vec::new(), storage, indirect };
         for (first, local) in order {
             let begin = first / 2 + first % 2;
             let end = (spans.last[local] / 2 + 1).min(function.body.len());
