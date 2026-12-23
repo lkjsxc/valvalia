@@ -1,0 +1,30 @@
+// expect: value 0
+// Splits and matches from the end, counted replacement and nearest boundaries.
+pub fn probe() -> i32 {
+    let text = "ab::é::";
+    if text.rsplit("::").collect::<Vec<&str>>() != vec!["", "é", "ab"] { return 1; }
+    if text.rsplitn(2, "::").collect::<Vec<&str>>() != vec!["", "ab::é"] { return 2; }
+    if text.rsplitn(0, "::").count() != 0 || text.rsplitn(1, "::").collect::<Vec<&str>>() != vec![text] { return 3; }
+    // Overlapping matches are taken from the end.
+    if "aaa".rsplit("aa").collect::<Vec<&str>>() != vec!["", "a"] || "aaa".split("aa").collect::<Vec<&str>>() != vec!["", "a"] { return 4; }
+    if "aaa".rmatch_indices("aa").collect::<Vec<(usize, &str)>>() != vec![(1usize, "aa")] { return 5; }
+    if "abaaba".rmatch_indices("aba").collect::<Vec<(usize, &str)>>() != vec![(3usize, "aba"), (0, "aba")] { return 6; }
+    // An empty pattern matches at every boundary, both ends included.
+    if "é🦀".rmatch_indices("").map(|(at, _)| at).collect::<Vec<usize>>() != vec![6usize, 2, 0] { return 7; }
+    if "é🦀".rsplit("").collect::<Vec<&str>>() != vec!["", "🦀", "é", ""] || "é🦀".rsplitn(2, "").collect::<Vec<&str>>() != vec!["", "é🦀"] { return 8; }
+    if "".rsplit(',').collect::<Vec<&str>>() != vec![""] || "".rmatch_indices(',').count() != 0 || "a".rsplit("aaa").count() != 1 { return 9; }
+    let mut pieces = "é,x".rsplit(',');
+    if pieces.next() != Some("x") || pieces.next() != Some("é") || pieces.next().is_some() || pieces.next().is_some() { return 10; }
+    if "ééé".replacen("é", "x", 2) != "xxé" || "ééé".replacen('é', "", 9) != "" || "ééé".replacen("é", "x", 0) != "ééé" { return 11; }
+    if "é🦀".replacen("", "-", 2) != "-é-🦀" || "é🦀".replacen("", "-", 9) != "-é-🦀-" { return 12; }
+    let mut floors: Vec<usize> = Vec::new();
+    let mut ceilings: Vec<usize> = Vec::new();
+    for index in 0..8 { floors.push("é🦀".floor_char_boundary(index)); ceilings.push("é🦀".ceil_char_boundary(index)); }
+    if floors != vec![0usize, 0, 2, 2, 2, 2, 6, 6] || ceilings != vec![0usize, 2, 2, 6, 6, 6, 6, 6] { return 13; }
+    let owned = String::from("a-b-é");
+    let separator = String::from("-");
+    if owned.rsplit(&separator).collect::<Vec<&str>>() != vec!["é", "b", "a"] || owned.rsplitn(2, '-').last() != Some("a-b") { return 14; }
+    if owned.rmatch_indices('-').next() != Some((3usize, "-")) || owned.replacen('-', "+", 1) != "a+b-é" { return 15; }
+    if owned.floor_char_boundary(5) != 4 || owned.ceil_char_boundary(5) != 6 { return 16; }
+    0
+}

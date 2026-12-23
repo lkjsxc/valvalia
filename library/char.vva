@@ -1,5 +1,23 @@
 //! Character operations use the checked Unicode scalar contract.
 use crate::String;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CharErrorKind { EmptyString, TooManyChars }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseCharError { kind: CharErrorKind }
+#[doc(hidden)]
+pub fn parse_error(empty: bool) -> ParseCharError {
+    ParseCharError { kind: if empty { CharErrorKind::EmptyString } else { CharErrorKind::TooManyChars } }
+}
+impl crate::fmt::Display for ParseCharError {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        formatter.pad(match self.kind {
+            CharErrorKind::EmptyString => "cannot parse char from empty string",
+            CharErrorKind::TooManyChars => "too many characters in string",
+        })
+    }
+}
+
 #[ensures(1usize <= result && result <= 4usize)]
 pub fn __valvalia_len_utf8(value: char) -> usize {
     let code = value as u32;

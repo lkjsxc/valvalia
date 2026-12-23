@@ -454,6 +454,82 @@ impl<'a, P: Pattern> Iterator for MatchIndices<'a, P> {
     }
 }
 
+/// The byte position and text of each match, right to left without overlap.
+/// An empty pattern matches at every character boundary.
+pub struct RMatchIndices<'a, P> {
+    value: &'a str,
+    pattern: P,
+    end: usize,
+    done: bool,
+}
+impl<'a, P: Pattern> Iterator for RMatchIndices<'a, P> {
+    type Item = (usize, &'a str);
+    fn next(&mut self) -> Option<(usize, &'a str)> {
+        let length = self.pattern.byte_len();
+        if self.done || length > self.end { return Option::None; }
+        let mut position = self.end - length;
+        loop {
+            if self.value.is_char_boundary(position) {
+                if let Option::Some(matched) = self.pattern.match_at(self.value.as_bytes(), position) {
+                    // The next match ends here, or one byte earlier after an empty one.
+                    if matched > 0 { self.end = position; }
+                    else if position > 0 { self.end = position - 1; }
+                    else { self.done = true; }
+                    return Option::Some((position, &self.value[position..position + matched]));
+                }
+            }
+            if position == 0 { break; }
+            position -= 1;
+        }
+        self.done = true;
+        Option::None
+    }
+}
+
+/// The pieces of `split` found from the end of the text.
+pub struct RSplit<'a, P> {
+    matches: RMatchIndices<'a, P>,
+    end: usize,
+    done: bool,
+}
+impl<'a, P> RSplit<'a, P> {
+    fn rest(&mut self) -> Option<&'a str> {
+        if self.done { return Option::None; }
+        self.done = true;
+        let value = self.matches.value;
+        Option::Some(&value[..self.end])
+    }
+}
+impl<'a, P: Pattern> Iterator for RSplit<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        if self.done { return Option::None; }
+        let value = self.matches.value;
+        match self.matches.next() {
+            Option::Some((position, separator)) => {
+                let piece = &value[position + separator.len()..self.end];
+                self.end = position;
+                Option::Some(piece)
+            }
+            Option::None => self.rest(),
+        }
+    }
+}
+
+/// At most `count` pieces from the end; the last is the unsplit front.
+pub struct RSplitN<'a, P> {
+    split: RSplit<'a, P>,
+    remaining: usize,
+}
+impl<'a, P: Pattern> Iterator for RSplitN<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        if self.remaining == 0 { return Option::None; }
+        self.remaining -= 1;
+        if self.remaining == 0 { self.split.rest() } else { self.split.next() }
+    }
+}
+
 /// A borrowing iterator over nonempty words separated by ASCII whitespace.
 #[derive(Clone)]
 pub struct SplitAsciiWhitespace<'a> {
@@ -629,6 +705,38 @@ impl FromStr for isize {
     fn from_str(value: &str) -> Result<Self, ParseIntError> { parse_integer::<isize>(value) }
 }
 
+/// Exactly `true` or `false`.
+impl FromStr for bool {
+    type Err = ParseBoolError;
+    fn from_str(value: &str) -> Result<Self, ParseBoolError> {
+        match value {
+            "true" => Result::Ok(true),
+            "false" => Result::Ok(false),
+            _ => Result::Err(ParseBoolError),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseBoolError;
+impl crate::fmt::Display for ParseBoolError {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        formatter.pad("provided string was not `true` or `false`")
+    }
+}
+
+/// Text of exactly one scalar.
+impl FromStr for char {
+    type Err = crate::char::ParseCharError;
+    fn from_str(value: &str) -> Result<Self, crate::char::ParseCharError> {
+        let mut scalars = value.chars();
+        match (scalars.next(), scalars.next()) {
+            (Option::Some(scalar), Option::None) => Result::Ok(scalar),
+            (Option::None, _) => Result::Err(crate::char::parse_error(true)),
+            _ => Result::Err(crate::char::parse_error(false)),
+        }
+    }
+}
+
 /// Rust's float grammar and its two error kinds; see float_text::parse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FloatErrorKind { Empty, Invalid }
@@ -759,6 +867,12 @@ pub trait TextView {
     fn get<'a, I: TextIndex>(&'a self, index: I) -> Option<&'a I::Output>;
     fn split_inclusive<'a, P: Pattern>(&'a self, pattern: P) -> SplitInclusive<'a, P>;
     fn split_terminator<'a, P: Pattern>(&'a self, pattern: P) -> SplitTerminator<'a, P>;
+    fn rsplit<'a, P: Pattern>(&'a self, pattern: P) -> RSplit<'a, P>;
+    fn rsplitn<'a, P: Pattern>(&'a self, count: usize, pattern: P) -> RSplitN<'a, P>;
+    fn rmatch_indices<'a, P: Pattern>(&'a self, pattern: P) -> RMatchIndices<'a, P>;
+    fn replacen<P: Pattern>(&self, pattern: P, replacement: &str, count: usize) -> String;
+    fn floor_char_boundary(&self, index: usize) -> usize;
+    fn ceil_char_boundary(&self, index: usize) -> usize;
 }
 impl TextView for str {
     fn bytes<'a>(&'a self) -> Bytes<'a> {
@@ -875,6 +989,41 @@ impl TextView for str {
     fn split_terminator<'a, P: Pattern>(&'a self, pattern: P) -> SplitTerminator<'a, P> {
         SplitTerminator { split: self.split(pattern) }
     }
+    fn rsplit<'a, P: Pattern>(&'a self, pattern: P) -> RSplit<'a, P> {
+        RSplit { matches: self.rmatch_indices(pattern), end: self.len(), done: false }
+    }
+    fn rsplitn<'a, P: Pattern>(&'a self, count: usize, pattern: P) -> RSplitN<'a, P> {
+        RSplitN { split: self.rsplit(pattern), remaining: count }
+    }
+    fn rmatch_indices<'a, P: Pattern>(&'a self, pattern: P) -> RMatchIndices<'a, P> {
+        RMatchIndices { value: self, pattern, end: self.len(), done: false }
+    }
+    /// Replace the first `count` matches.
+    fn replacen<P: Pattern>(&self, pattern: P, replacement: &str, count: usize) -> String {
+        let mut result = String::new();
+        let mut copied = 0usize;
+        for (position, part) in self.match_indices(pattern).take(count) {
+            result.push_str(&self[copied..position]);
+            result.push_str(replacement);
+            copied = position + part.len();
+        }
+        result.push_str(&self[copied..]);
+        result
+    }
+    /// The nearest boundary at or before `index`; the length when past the end.
+    fn floor_char_boundary(&self, index: usize) -> usize {
+        if index >= self.len() { return self.len(); }
+        let mut boundary = index;
+        while !self.is_char_boundary(boundary) { boundary -= 1; }
+        boundary
+    }
+    /// The nearest boundary at or after `index`; the length when past the end.
+    fn ceil_char_boundary(&self, index: usize) -> usize {
+        if index >= self.len() { return self.len(); }
+        let mut boundary = index;
+        while !self.is_char_boundary(boundary) { boundary += 1; }
+        boundary
+    }
     /// True at 0, at the length, and before any byte that starts a scalar.
     fn is_char_boundary(&self, index: usize) -> bool {
         let bytes = self.as_bytes();
@@ -914,6 +1063,12 @@ impl TextView for String {
     fn get<'a, I: TextIndex>(&'a self, index: I) -> Option<&'a I::Output> { self.as_str().get(index) }
     fn split_inclusive<'a, P: Pattern>(&'a self, pattern: P) -> SplitInclusive<'a, P> { self.as_str().split_inclusive(pattern) }
     fn split_terminator<'a, P: Pattern>(&'a self, pattern: P) -> SplitTerminator<'a, P> { self.as_str().split_terminator(pattern) }
+    fn rsplit<'a, P: Pattern>(&'a self, pattern: P) -> RSplit<'a, P> { self.as_str().rsplit(pattern) }
+    fn rsplitn<'a, P: Pattern>(&'a self, count: usize, pattern: P) -> RSplitN<'a, P> { self.as_str().rsplitn(count, pattern) }
+    fn rmatch_indices<'a, P: Pattern>(&'a self, pattern: P) -> RMatchIndices<'a, P> { self.as_str().rmatch_indices(pattern) }
+    fn replacen<P: Pattern>(&self, pattern: P, replacement: &str, count: usize) -> String { self.as_str().replacen(pattern, replacement, count) }
+    fn floor_char_boundary(&self, index: usize) -> usize { self.as_str().floor_char_boundary(index) }
+    fn ceil_char_boundary(&self, index: usize) -> usize { self.as_str().ceil_char_boundary(index) }
 }
 impl SplitAsciiWhitespaceSource for String {
     fn split_ascii_whitespace<'a>(&'a self) -> SplitAsciiWhitespace<'a> { self.as_str().split_ascii_whitespace() }

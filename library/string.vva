@@ -22,6 +22,29 @@ pub struct FromUtf8Error {
     bytes: Vec<u8>,
 }
 
+/// UTF-16 with a surrogate that has no partner.
+#[derive(Debug)]
+enum FromUtf16ErrorKind { LoneSurrogate }
+#[derive(Debug)]
+pub struct FromUtf16Error { kind: FromUtf16ErrorKind }
+impl crate::fmt::Display for FromUtf16Error {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        formatter.pad("invalid utf-16: lone surrogate found")
+    }
+}
+
+/// The scalar at `*index`, which moves past it; None for a lone surrogate.
+fn utf16_scalar(units: &[u16], index: &mut usize) -> crate::Option<char> {
+    let first = units[*index] as u32;
+    *index += 1;
+    if first & 0xf800u32 != 0xd800u32 { return char::from_u32(first); }
+    if first >= 0xdc00u32 || *index == units.len() { return crate::Option::None; }
+    let second = units[*index] as u32;
+    if second & 0xfc00u32 != 0xdc00u32 { return crate::Option::None; }
+    *index += 1;
+    char::from_u32(0x10000u32 + ((first & 0x3ffu32) << 10) + (second & 0x3ffu32))
+}
+
 impl String {
     pub fn new() -> String {
         String { bytes: Vec::new() }
@@ -61,6 +84,28 @@ impl String {
             if seen == length { append_bytes(&mut result.bytes, &bytes[start..index]); } else { result.push('\u{fffd}'); }
         }
         crate::borrow::Cow::Owned(result)
+    }
+
+    pub fn from_utf16(units: &[u16]) -> Result<String, FromUtf16Error> {
+        let mut result = String::new();
+        let mut index = 0usize;
+        while index < units.len() {
+            match utf16_scalar(units, &mut index) {
+                crate::Option::Some(scalar) => result.push(scalar),
+                crate::Option::None => return Result::Err(FromUtf16Error { kind: FromUtf16ErrorKind::LoneSurrogate }),
+            }
+        }
+        Result::Ok(result)
+    }
+
+    /// Each lone surrogate becomes one U+FFFD.
+    pub fn from_utf16_lossy(units: &[u16]) -> String {
+        let mut result = String::new();
+        let mut index = 0usize;
+        while index < units.len() {
+            result.push(utf16_scalar(units, &mut index).unwrap_or('\u{fffd}'));
+        }
+        result
     }
 
     pub fn from(value: &str) -> String {

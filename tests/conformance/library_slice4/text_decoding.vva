@@ -1,0 +1,27 @@
+// expect: value 0
+// UTF-16 decoding with lone surrogates, and text as bool or char.
+use std::char::ParseCharError;
+use std::str::{FromStr, ParseBoolError};
+use std::string::FromUtf16Error;
+fn decode(units: &[u16]) -> Result<String, FromUtf16Error> { String::from_utf16(units) }
+pub fn probe() -> i32 {
+    if decode(&[0x61u16, 0xd83e, 0xdd80]).unwrap() != "a🦀" || decode(&[]).unwrap() != "" { return 1; }
+    if decode(&[0xd7ffu16, 0xe000, 0xffff, 0xd800, 0xdc00, 0xdbff, 0xdfff]).unwrap() != "\u{d7ff}\u{e000}\u{ffff}\u{10000}\u{10ffff}" { return 2; }
+    if decode(&[0xd800u16]).is_ok() || decode(&[0xdc00u16, 0xd800]).is_ok() || decode(&[0xd800u16, 0x61]).is_ok() { return 3; }
+    let error = decode(&[0x61u16, 0xd800]).unwrap_err();
+    if error.to_string() != "invalid utf-16: lone surrogate found" || format!("{:?}", error) != "FromUtf16Error { kind: LoneSurrogate }" { return 4; }
+    // A high surrogate without a partner does not take the unit after it.
+    if String::from_utf16_lossy(&[0xd800u16, 0x61]) != "\u{fffd}a" || String::from_utf16_lossy(&[0xdc00u16, 0xd800]) != "\u{fffd}\u{fffd}" { return 5; }
+    if String::from_utf16_lossy(&[0xd800u16, 0xd83e, 0xdd80]) != "\u{fffd}🦀" { return 6; }
+    if "true".parse::<bool>() != Ok(true) || bool::from_str("false") != Ok(false) { return 7; }
+    for text in ["", "True", "true ", "tru", "1"] {
+        let parsed: Result<bool, ParseBoolError> = text.parse();
+        if parsed.unwrap_err().to_string() != "provided string was not `true` or `false`" { return 8; }
+    }
+    if "é".parse::<char>() != Ok('é') || String::from("🦀").parse::<char>() != Ok('🦀') { return 9; }
+    let empty: Result<char, ParseCharError> = "".parse();
+    let long: Result<char, ParseCharError> = "e\u{301}".parse();
+    if empty.clone().unwrap_err().to_string() != "cannot parse char from empty string" || long.clone().unwrap_err().to_string() != "too many characters in string" { return 10; }
+    if format!("{:?} {:?}", empty, long) != "Err(ParseCharError { kind: EmptyString }) Err(ParseCharError { kind: TooManyChars })" { return 11; }
+    0
+}

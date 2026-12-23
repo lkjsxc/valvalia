@@ -55,8 +55,8 @@ pub mod sha256;
 pub mod str;
 pub use ordered_map::BTreeMap;
 pub use ordered_set::BTreeSet;
-mod string;
-pub use string::{FromUtf8Error, String};
+pub mod string;
+pub use string::{FromUtf16Error, FromUtf8Error, String};
 mod sequence;
 pub use sequence::{
     __valvalia_slice_equal, __valvalia_slice_order, __valvalia_vec_clone, __valvalia_vec_equal, __valvalia_vec_order,

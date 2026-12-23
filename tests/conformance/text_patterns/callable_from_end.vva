@@ -1,0 +1,17 @@
+// expect: value 0
+// A closure or function pattern searched from the end, and counted replacement.
+fn digit(c: char) -> bool { c.is_numeric() }
+pub fn probe() -> i32 {
+    let text = "a1é22🦀";
+    if text.rsplit(digit).collect::<Vec<&str>>() != vec!["🦀", "", "é", "a"] { return 1; }
+    if text.rsplitn(2, digit).collect::<Vec<&str>>() != vec!["🦀", "a1é2"] { return 2; }
+    let wide: Vec<(usize, &str)> = text.rmatch_indices(|c: char| !c.is_ascii()).collect();
+    if wide != vec![(6usize, "🦀"), (2, "é")] { return 3; }
+    if text.replacen(|c: char| !c.is_ascii(), "-", 1) != "a1-22🦀" || text.replacen(digit, "", 9) != "aé🦀" { return 4; }
+    // The search calls the closure once per char and stops after the last cut it needs.
+    let mut seen = String::new();
+    let pieces = "x-é-🦀".rsplitn(2, |c| { seen.push(c); c == '-' }).count();
+    if pieces != 2 || seen != "🦀-" { return 5; }
+    if "".rsplit(|_c: char| true).count() != 1 || "".rmatch_indices(|_c: char| true).count() != 0 { return 6; }
+    0
+}
