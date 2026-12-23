@@ -1,4 +1,5 @@
-// expect: value 7
+// expect: reject E_TRAIT
+// Every Iterator already converts to itself, so its own conversion overlaps.
 struct Both;
 impl Iterator for Both {
     type Item = i32;

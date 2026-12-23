@@ -1,0 +1,17 @@
+// expect: value 0
+// A cloned JSON value is independent, and get_mut edits a field in place.
+use std::json::Value;
+fn replace(document: &mut Value, key: &str, value: Value) -> bool {
+    if let Some(slot) = document.get_mut(key) { *slot = value; return true; }
+    false
+}
+pub fn probe() -> i32 {
+    let mut document = Value::Object(vec![("a".to_string(), Value::Null), ("b".to_string(), Value::Array(vec![Value::Null]))]);
+    let before = document.clone();
+    if !replace(&mut document, "b", Value::Bool(true)) || replace(&mut document, "c", Value::Null) { return 1; }
+    if document.get("b").unwrap().as_bool() != Some(true) { return 2; }
+    if before.get("b").unwrap().as_array().unwrap().len() != 1 { return 3; }
+    let mut text = Value::String("x".to_string());
+    if replace(&mut text, "a", Value::Null) { return 4; }
+    0
+}

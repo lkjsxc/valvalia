@@ -18,6 +18,9 @@ impl<T: Ord> BTreeSet<T> {
     pub fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
         <Self as crate::iter::FromIterator<T>>::from_iter(values)
     }
+    // An implementation cannot yet take a length from its trait argument alone,
+    // so this is an inherent function and `.into()` does not reach it.
+    pub fn from<const N: usize>(values: [T; N]) -> Self { Self::from_iter(values) }
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -73,10 +76,6 @@ impl<'a, T: Ord> crate::iter::Iterator for Difference<'a, T> {
         crate::Option::None
     }
 }
-impl<'a, T: Ord> crate::iter::IntoIterator for Difference<'a, T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
-}
 pub struct Intersection<'a, T> { values: Iter<'a, T>, other: &'a BTreeSet<T> }
 impl<'a, T: Ord> crate::iter::Iterator for Intersection<'a, T> {
     type Item = &'a T;
@@ -86,10 +85,6 @@ impl<'a, T: Ord> crate::iter::Iterator for Intersection<'a, T> {
         }
         crate::Option::None
     }
-}
-impl<'a, T: Ord> crate::iter::IntoIterator for Intersection<'a, T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
 }
 
 pub struct Union<'a, T> { both: crate::ordered_map::MergedKeys<'a, T, ()> }
@@ -102,10 +97,6 @@ impl<'a, T: Ord> crate::iter::Iterator for Union<'a, T> {
         }
     }
 }
-impl<'a, T: Ord> crate::iter::IntoIterator for Union<'a, T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
-}
 pub struct SymmetricDifference<'a, T> { both: crate::ordered_map::MergedKeys<'a, T, ()> }
 impl<'a, T: Ord> crate::iter::Iterator for SymmetricDifference<'a, T> {
     type Item = &'a T;
@@ -115,10 +106,6 @@ impl<'a, T: Ord> crate::iter::Iterator for SymmetricDifference<'a, T> {
         }
         crate::Option::None
     }
-}
-impl<'a, T: Ord> crate::iter::IntoIterator for SymmetricDifference<'a, T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
 }
 
 /// Set iteration shares the map's key cursor and ordering.
@@ -183,12 +170,6 @@ impl<T> crate::iter::Iterator for IntoIter<T> {
         }
     }
 }
-impl<T> crate::iter::IntoIterator for IntoIter<T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 impl<T> crate::iter::IntoIterator for BTreeSet<T> {
     type IntoIter = IntoIter<T>;
     fn into_iter(self) -> IntoIter<T> {
@@ -203,5 +184,10 @@ impl<T: Ord> crate::iter::FromIterator<T> for BTreeSet<T> {
         let mut result = Self::new();
         for value in values { result.insert(value); }
         result
+    }
+}
+impl<T: Ord> crate::iter::Extend<T> for BTreeSet<T> {
+    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = T> {
+        for value in values { self.insert(value); }
     }
 }

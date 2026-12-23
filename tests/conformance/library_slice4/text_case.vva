@@ -1,0 +1,20 @@
+// expect: value 0
+// Full Unicode casing: expansions, final sigma and titlecase digraphs.
+pub fn probe() -> i32 {
+    if "Straße ŉ ﬁ".to_uppercase() != "STRASSE ʼN FI" || "İI".to_lowercase() != "i̇i" { return 1; }
+    if "ΑΣ ΣΑΣ. Σ ΑΣ'Σ Α.Σ".to_lowercase() != "ας σας. σ ασ'ς α.ς" { return 2; }
+    if "ǅ".to_uppercase() != "Ǆ" || "ǅ".to_lowercase() != "ǆ" || "".to_uppercase() != "" { return 3; }
+    if 'ß'.to_uppercase().collect::<String>() != "SS" || 'ß'.to_uppercase().len() != 2 { return 4; }
+    if 'a'.to_uppercase().next() != Some('A') || 'É'.to_lowercase().next() != Some('é') || '1'.to_uppercase().next() != Some('1') { return 5; }
+    if format!("{}{}", 'q'.to_uppercase(), 'ŉ'.to_uppercase()) != "QʼN" || 'ΐ'.to_uppercase().rev().count() != 3 { return 6; }
+    let mut word = String::new();
+    for c in 'h'.to_uppercase() { word.push(c); }
+    word.extend('ﬃ'.to_uppercase());
+    if word != "HFFI" { return 7; }
+    if !'é'.is_alphabetic() || !'語'.is_alphabetic() || '1'.is_alphabetic() || '٣'.is_alphabetic() { return 8; }
+    if !'٣'.is_numeric() || !'½'.is_numeric() || !'Ⅷ'.is_numeric() || 'x'.is_numeric() || !'Ⅷ'.is_alphanumeric() { return 9; }
+    if !'ª'.is_lowercase() || 'ǅ'.is_lowercase() || 'ǅ'.is_uppercase() || !'Σ'.is_uppercase() || 'a'.is_uppercase() { return 10; }
+    let title: String = "ella".chars().enumerate().map(|(i, c)| if i == 0 { c.to_uppercase().next().unwrap() } else { c }).collect();
+    if title != "Ella" { return 11; }
+    0
+}

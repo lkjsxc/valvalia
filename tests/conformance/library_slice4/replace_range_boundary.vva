@@ -1,0 +1,6 @@
+// expect: trap R0003
+pub fn probe() -> i32 {
+    let mut text = String::from("é");
+    text.replace_range(1.., "x");
+    text.len() as i32
+}

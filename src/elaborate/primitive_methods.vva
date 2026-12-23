@@ -131,11 +131,15 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
     if integer(primitive) && primitive.starts_with("u") && matches!(name, "isqrt" | "is_power_of_two" | "next_power_of_two")
     { return Some(("integer", "UnsignedIntegerArithmetic")); }
     if integer(primitive) && name == "abs_diff" { return Some(("integer", "IntegerDistance")); }
-    if integer(primitive) && matches!(name, "pow" | "checked_pow") { return Some(("integer", "IntegerPower")); }
+    if integer(primitive) && matches!(name, "pow" | "checked_pow" | "saturating_pow") { return Some(("integer", "IntegerPower")); }
     if integer(primitive) && primitive.starts_with("i") && matches!(name, "unsigned_abs" | "signum")
     { return Some(("integer", "SignedIntegerMagnitude")); }
     if integer(primitive) && primitive.starts_with("u") && matches!(name, "div_ceil" | "is_multiple_of" | "next_multiple_of")
     { return Some(("integer", "UnsignedIntegerMultiples")); }
+    if integer(primitive) && primitive.starts_with("u")
+        && matches!(name, "checked_add_signed" | "saturating_add_signed" | "wrapping_add_signed")
+    { return Some(("integer", "UnsignedIntegerOffsets")); }
+    if integer(primitive) && name == "from_str_radix" { return Some(("integer", "IntegerRadix")); }
     if primitive == "bool" { return Some(("integer", "BoolSelect")); }
     if primitive == "u8" && member(primitive, name) == Some(Receiver::Shared) { return Some(("integer", "ByteAscii")); }
     if (primitive == "f32" || primitive == "f64") && matches!(name,
@@ -148,7 +152,14 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
         | "to_be_bytes" | "to_le_bytes" | "to_ne_bytes" | "clamp" | "abs" | "signum" | "copysign") {
         return Some(("num", if primitive == "f32" { "SinglePrecision" } else { "DoublePrecision" }));
     }
-    if primitive == "f64" && matches!(name, "ln" | "exp" | "atan2" | "sin" | "cos" | "asin" | "acos" | "log10") { return Some(("num", "DoublePrecision")); }
+    if primitive == "f64" && matches!(name, "atan2" | "sin" | "cos" | "asin" | "acos") { return Some(("num", "DoublePrecision")); }
+    if primitive == "f64" && matches!(name, "exp" | "exp2" | "exp_m1" | "ln" | "ln_1p" | "log" | "log2" | "log10" | "powf"
+        | "hypot" | "cbrt" | "sin_cos" | "tan" | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh")
+    { return Some(("float_math", "DoubleFunctions")); }
+    if primitive == "f32" && matches!(name, "exp" | "exp2" | "exp_m1" | "ln" | "ln_1p" | "log" | "log2" | "log10" | "powf"
+        | "hypot" | "cbrt" | "sin" | "cos" | "sin_cos" | "tan" | "asin" | "acos" | "atan" | "atan2"
+        | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh")
+    { return Some(("float_math", "SingleFunctions")); }
     None
 }
 

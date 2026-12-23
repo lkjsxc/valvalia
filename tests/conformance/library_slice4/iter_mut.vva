@@ -1,0 +1,39 @@
+// expect: value 0
+// A lending view of each element, one at a time, from either end.
+use std::collections::BTreeMap;
+fn bump(values: &mut [i64]) { for x in values.iter_mut() { *x += 1; } }
+pub fn probe() -> i32 {
+    let mut v = vec![1i64, 2, 3];
+    for x in v.iter_mut() { if *x == 2 { continue; } *x *= 10; }
+    if v != vec![10i64, 2, 30] { return 1; }
+    v.iter_mut().for_each(|x| *x += 1);
+    bump(&mut v);
+    bump(&mut v[1..]);
+    if v != vec![12i64, 5, 33] { return 2; }
+    {
+        let mut it = v.iter_mut();
+        if let Some(x) = it.next() { *x = 1; }
+        if let Some(x) = it.next_back() { *x = 3; }
+        if it.len() != 1 { return 3; }
+        for x in it { *x = 2; }
+    }
+    if v != vec![1i64, 2, 3] { return 4; }
+    let mut rows = vec![vec![1i32, 2], vec![3]];
+    for row in rows.iter_mut() { row.push(0); for x in row.iter_mut() { *x += 1; } }
+    if rows != vec![vec![2i32, 3, 1], vec![4, 1]] { return 5; }
+    let mut names = [String::from("a"), String::from("b")];
+    for name in names.iter_mut() { name.push('!'); }
+    if names.join("") != "a!b!" { return 6; }
+    let mut none: Vec<i32> = Vec::new();
+    for _ in none.iter_mut() { return 7; }
+    let mut ages: BTreeMap<String, i32> = BTreeMap::new();
+    ages.insert(String::from("x"), 1);
+    ages.insert(String::from("a"), 2);
+    ages.values_mut().for_each(|age| *age *= 2);
+    ages.iter_mut().for_each(|(name, age)| *age += name.len() as i32);
+    let mut views = ages.values_mut();
+    if let Some(age) = views.next() { *age += 100; }
+    let shown: Vec<i32> = ages.values().copied().collect();
+    if shown != vec![105i32, 3] { return 8; }
+    0
+}

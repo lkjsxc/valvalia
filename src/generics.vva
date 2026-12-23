@@ -586,6 +586,8 @@ struct Candidates {
     heads: BTreeMap<String, Vec<usize>>,
     generic: Vec<usize>,
     all: Vec<usize>,
+    /// Visited last: any other matching implementation is chosen instead.
+    fallback: Option<usize>,
 }
 impl Candidates {
     fn insert(&mut self, head: Option<String>, value: usize) {
@@ -601,13 +603,17 @@ impl Candidates {
         }
     }
     fn matching(&self, head: Option<&str>) -> Vec<usize> {
-        let Some(head) = head else {
-            return self.all.clone();
+        let mut values = match head {
+            None => self.all.clone(),
+            Some(head) => {
+                let mut values = self.generic.clone();
+                if let Some(specific) = self.heads.get(&head.to_string()) {
+                    values.extend_from_slice(specific);
+                }
+                values
+            }
         };
-        let mut values = self.generic.clone();
-        if let Some(specific) = self.heads.get(&head.to_string()) {
-            values.extend_from_slice(specific);
-        }
+        if let Some(fallback) = self.fallback { values.push(fallback); }
         values
     }
 }
@@ -709,6 +715,19 @@ fn expanded_inherent_members(source: &Program) -> Result<(), Diagnostic> {
     Ok(())
 }
 
+/// The library's `impl<I: Iterator> IntoIterator for I`. Its header alone
+/// matches every type, so a sequence's own conversion is chosen before it.
+/// Coherence refuses a type that has both an Iterator and an own conversion.
+pub(crate) fn iterator_conversion(source: &Program, implementation: &Impl) -> bool {
+    if implementation.module != "$std::iter" { return false; }
+    let Some(bound) = implementation.trait_ty else { return false; };
+    let Type::Path(target) = &source.types[implementation.target].kind else { return false; };
+    if target.declaration.is_some() || !target.args.is_empty()
+        || !implementation.generics.iter().any(|parameter| parameter.name == target.name) { return false; }
+    let Type::Path(path) = &source.types[bound].kind else { return false; };
+    bound_identity(source, path).declaration().is_some_and(|owner| source.traits[owner].name == "IntoIterator")
+}
+
 fn coherence(source: &Program) -> Result<(), Diagnostic> {
     for declaration in &source.traits {
         let mut members = BTreeSet::<String>::new();
@@ -724,6 +743,17 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
     let mut next = 0;
     let mut normalized = Vec::<(usize, usize, usize)>::new();
     let mut sized_parameters = Vec::<Vec<usize>>::new();
+    // Each Iterator already has the library's conversion.
+    let mut protocols = None;
+    for implementation in &source.impls {
+        if !iterator_conversion(source, implementation) { continue; }
+        let name = &source.types[implementation.trait_ty.unwrap()].kind;
+        let Type::Path(name) = name else { continue; };
+        let iterator = source.traits.iter().position(|item| item.module == "$std::iter" && item.name == "Iterator");
+        if let Some(iterator) = iterator {
+            protocols = Some((TraitIdentity::Declared(iterator), bound_identity(source, name)));
+        }
+    }
     for i in 0..source.impls.len() {
         let implementation = &source.impls[i];
         let trait_ty = match implementation.trait_ty {
@@ -734,6 +764,7 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
             Type::Path(path) => bound_identity(source, path),
             _ => continue,
         };
+        let conversion = iterator_conversion(source, implementation);
         operator_domains::validate(source, implementation, &identity)?;
         let environment = variables(source, &implementation.generics, &mut terms, &mut next);
         let a = signature_type(source, implementation.target, &environment, &mut terms)?;
@@ -746,7 +777,25 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
             }
         }
         let head = term_head(&terms, a);
-        if let Some(previous) = by_trait.get(&identity) {
+        if let Some((iterator, into)) = &protocols {
+            let other = if conversion { None } else if identity == *iterator { Some(into) }
+                else if identity == *into { Some(iterator) } else { None };
+            if let Some(previous) = other.and_then(|other| by_trait.get(other)) {
+                for j in previous.matching(optional_name(&head)) {
+                    let (b, _, previous_index) = normalized[j];
+                    let previous = &source.impls[previous_index];
+                    let mut required = sized.clone();
+                    required.extend_from_slice(&sized_parameters[j]);
+                    if unify(source, &terms, vec![(a, b)], &required) {
+                        return Err(Diagnostic::new(implementation.span, "E_TRAIT",
+                            &format!("overlapping trait implementations; every Iterator already implements IntoIterator; previous implementation at {}:{}:{}",
+                                source.files.get(previous.span.file).map(|file| file.path.as_str()).unwrap_or("<source>"),
+                                previous.span.line, previous.span.column)));
+                    }
+                }
+            }
+        }
+        if let Some(previous) = by_trait.get(&identity).filter(|_| !conversion) {
             for j in previous.matching(optional_name(&head)) {
                 let (b, bt, previous_index) = normalized[j];
                 let previous = &source.impls[previous_index];
@@ -776,7 +825,8 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
         if !by_trait.contains_key(&identity) {
             by_trait.insert(identity.clone(), Candidates::default());
         }
-        by_trait.get_mut(&identity).unwrap().insert(head, index);
+        // The check above stands in for comparing headers with the conversion.
+        if !conversion { by_trait.get_mut(&identity).unwrap().insert(head, index); }
         if let TraitIdentity::Declared(t) = identity {
             let trait_def = &source.traits[t];
             let mut constants = BTreeSet::<String>::new();
@@ -2020,6 +2070,7 @@ pub(crate) struct ImplementationIndex {
     derived_bounds: BTreeMap<String, BTreeSet<String>>,
     /// Methods some implementation outside the library supplies for a reference.
     reference_methods: BTreeSet<String>,
+    conversion: Option<usize>,
 }
 
 /// An implementation outside the library whose target is a reference.
@@ -2035,6 +2086,7 @@ impl ImplementationIndex {
             by_method: BTreeMap::new(),
             derived_bounds: BTreeMap::new(),
             reference_methods: BTreeSet::new(),
+            conversion: None,
         };
         for item in &source.structs {
             index.derive_attributes(qualified(&item.module, &item.name), &item.attrs);
@@ -2084,6 +2136,11 @@ impl ImplementationIndex {
         }
         Ok(index)
     }
+    /// The library's conversion of every Iterator, a last choice by header.
+    pub(crate) fn is_conversion(&self, candidate: usize) -> bool { self.conversion == Some(candidate) }
+    pub(crate) fn converts(&self, owner: usize) -> bool {
+        self.by_trait.get(&TraitIdentity::Declared(owner)).is_some_and(|candidates| candidates.fallback.is_some())
+    }
     pub(crate) fn reference_method(&self, name: &str) -> bool {
         !self.reference_methods.is_empty() && self.reference_methods.contains(&name.to_string())
     }
@@ -2119,10 +2176,11 @@ impl ImplementationIndex {
                     self.by_trait
                         .insert(identity.clone(), Candidates::default());
                 }
-                self.by_trait
-                    .get_mut(&identity)
-                    .unwrap()
-                    .insert(head.clone(), id);
+                let candidates = self.by_trait.get_mut(&identity).unwrap();
+                if iterator_conversion(source, implementation) {
+                    candidates.fallback = Some(id);
+                    self.conversion = Some(id);
+                } else { candidates.insert(head.clone(), id); }
             }
         }
         let mut methods: BTreeSet<String> = BTreeSet::new();
@@ -2278,6 +2336,7 @@ pub(crate) fn select_implementation(
 ) -> Option<ImplementationWitness> {
     let mut selected = None;
     for candidate in index.candidates(types, applications, ty, bound) {
+        if selected.is_some() && index.is_conversion(candidate) { break; }
         let implementation = &source.impls[candidate];
         let trait_type = match implementation.trait_ty {
             Some(ty) => ty,

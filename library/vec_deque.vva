@@ -187,10 +187,6 @@ impl<'a, T> DoubleEndedIterator for Iter<'a, T> {
         self.deque.get(self.back)
     }
 }
-impl<'a, T> IntoIterator for Iter<'a, T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
-}
 impl<'a, T> IntoIterator for &'a VecDeque<T> {
     type IntoIter = Iter<'a, T>;
     fn into_iter(self) -> Iter<'a, T> { self.iter() }
@@ -203,10 +199,6 @@ impl<T> Iterator for IntoIter<T> {
 }
 impl<T> DoubleEndedIterator for IntoIter<T> {
     fn next_back(&mut self) -> Option<T> { self.deque.pop_back() }
-}
-impl<T> IntoIterator for IntoIter<T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
 }
 impl<T> IntoIterator for VecDeque<T> {
     type IntoIter = IntoIter<T>;

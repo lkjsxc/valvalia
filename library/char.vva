@@ -99,3 +99,14 @@ pub fn __valvalia_to_digit(value: char, radix: u32) -> crate::Option<u32> {
         crate::Option::None
     }
 }
+
+// The Unicode tables are private to the library; see unicode.vva.
+pub fn __valvalia_is_alphabetic(value: char) -> bool { crate::unicode::is_alphabetic(value) }
+pub fn __valvalia_is_numeric(value: char) -> bool { crate::unicode::is_numeric(value) }
+pub fn __valvalia_is_lowercase(value: char) -> bool { crate::unicode::is_lowercase(value) }
+pub fn __valvalia_is_uppercase(value: char) -> bool { crate::unicode::is_uppercase(value) }
+pub fn __valvalia_is_alphanumeric(value: char) -> bool {
+    crate::unicode::is_alphabetic(value) || crate::unicode::is_numeric(value)
+}
+pub fn __valvalia_to_uppercase(value: char) -> crate::unicode::CaseMapping { crate::unicode::to_uppercase(value) }
+pub fn __valvalia_to_lowercase(value: char) -> crate::unicode::CaseMapping { crate::unicode::to_lowercase(value) }

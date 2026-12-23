@@ -1,0 +1,36 @@
+// expect: value 0
+// Lossless From conversions, and Default for unit, tuples, arrays and options.
+use std::borrow::Cow;
+#[derive(Default, PartialEq)]
+struct Settings { depth: u32, name: String, pair: (i64, bool), slots: [u8; 3], tail: Option<i32> }
+pub fn probe() -> i32 {
+    if u64::from(7u32) != 7 || u64::from(true) != 1 || i128::from(-3i64) != -3 || u16::from(9u8) != 9 { return 1; }
+    if i64::from(-5i32) != -5 || i32::from(-5i16) != -5 || i16::from(-5i8) != -5 || i32::from(200u8) != 200 { return 2; }
+    if u32::from('a') != 97 || u64::from('é') != 233 || char::from(65u8) != 'A' { return 3; }
+    if f64::from(3i32) != 3.0 || f64::from(1.5f32) != 1.5 || f64::from(4u32) != 4.0 || f32::from(-2i16) != -2.0 { return 4; }
+    if u128::from(u64::MAX) != 18446744073709551615u128 || i64::from(u32::MAX) != 4294967295 { return 5; }
+    let wide: i64 = 12i32.into();
+    let total: i128 = [1i64, 2, 3].iter().map(|x: &i64| i128::from(*x)).sum();
+    if wide != 12 || total != 6 { return 6; }
+    let empty = Settings::default();
+    if empty != (Settings { depth: 0, name: String::new(), pair: (0, false), slots: [0, 0, 0], tail: None }) { return 7; }
+    let triple = <(u8, String, Vec<i32>) as Default>::default();
+    if triple.0 != 0 || !triple.1.is_empty() || !triple.2.is_empty() { return 8; }
+    let texts = <[String; 2] as Default>::default();
+    if texts[1].len() != 0 { return 9; }
+    let cow = Cow::<str>::default();
+    if &*cow != "" { return 10; }
+    let missing: Option<Vec<i32>> = None;
+    if !missing.unwrap_or_default().is_empty() || Some(4i32).unwrap_or_default() != 4 { return 11; }
+    if "x".parse::<i32>().unwrap_or_default() != 0 || "6".parse::<i32>().unwrap_or_default() != 6 { return 12; }
+    let good: Result<i32, String> = Ok(3);
+    let bad: Result<i32, String> = Err(String::from("no"));
+    if !good.is_ok_and(|x| x == 3) || !bad.is_err_and(|e| e == "no") { return 13; }
+    let name = Some(String::from("abc"));
+    if name.as_deref() != Some("abc") { return 14; }
+    let mut cache: Option<i32> = None;
+    *cache.get_or_insert_with(|| 5) += 1;
+    *cache.get_or_insert_with(|| 50) += 1;
+    if cache != Some(7) { return 15; }
+    0
+}

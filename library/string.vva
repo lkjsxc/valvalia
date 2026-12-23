@@ -219,6 +219,25 @@ impl String {
         }
     }
 
+    /// Exchange a byte range for other text. Both ends must be char boundaries.
+    pub fn replace_range<R: crate::range::RangeBounds<usize>>(&mut self, range: R, with: &str) {
+        let start = match range.start_bound() {
+            crate::range::Bound::Included(start) => *start,
+            crate::range::Bound::Excluded(start) => *start + 1,
+            crate::range::Bound::Unbounded => 0usize,
+        };
+        let end = match range.end_bound() {
+            crate::range::Bound::Included(end) => *end + 1,
+            crate::range::Bound::Excluded(end) => *end,
+            crate::range::Bound::Unbounded => self.bytes.len(),
+        };
+        if start > end { panic!("slice index starts after its end"); }
+        let mut result = String::from(&self.as_str()[..start]);
+        result.push_str(with);
+        result.push_str(&self.as_str()[end..]);
+        let _ = std::mem::replace(self, result);
+    }
+
     /// Keep the scalars the predicate accepts, visiting each once in order.
     pub fn retain<F: FnMut(char) -> bool>(&mut self, mut keep: F) {
         let original = std::mem::replace(self, String::new());
@@ -333,4 +352,9 @@ pub fn __valvalia_compare(left: &String, right: &String) -> i32 {
     } else {
         0
     }
+}
+
+impl crate::ops::Deref for String {
+    type Target = str;
+    fn deref(&self) -> &str { self.as_str() }
 }

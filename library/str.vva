@@ -208,17 +208,19 @@ pub fn __valvalia_compare(left: &str, right: &str) -> i32 {
 }
 
 use crate::Result;
-use crate::iter::{DoubleEndedIterator, IntoIterator, Iterator};
+use crate::iter::{DoubleEndedIterator, Iterator};
 
-/// Text iteration keeps a view of the input and an ordinary byte cursor.
+/// Text iteration keeps a view of the input and a byte cursor at each end.
+#[derive(Clone)]
 pub struct Bytes<'a> {
     value: &'a [u8],
     index: usize,
+    end: usize,
 }
 impl<'a> Iterator for Bytes<'a> {
     type Item = u8;
     fn next(&mut self) -> Option<u8> {
-        if self.index == self.value.len() {
+        if self.index == self.end {
             return Option::None;
         }
         let index = self.index;
@@ -226,21 +228,27 @@ impl<'a> Iterator for Bytes<'a> {
         Option::Some(self.value[index])
     }
 }
-impl<'a> IntoIterator for Bytes<'a> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
+impl<'a> DoubleEndedIterator for Bytes<'a> {
+    fn next_back(&mut self) -> Option<u8> {
+        if self.index == self.end { return Option::None; }
+        self.end -= 1;
+        Option::Some(self.value[self.end])
     }
 }
+impl<'a> crate::iter::ExactSizeIterator for Bytes<'a> {
+    fn len(&self) -> usize { self.end - self.index }
+}
 
+#[derive(Clone)]
 pub struct Chars<'a> {
     value: &'a [u8],
     index: usize,
+    end: usize,
 }
 impl<'a> Iterator for Chars<'a> {
     type Item = char;
     fn next(&mut self) -> Option<char> {
-        if self.index == self.value.len() {
+        if self.index == self.end {
             return Option::None;
         }
         let first = self.value[self.index];
@@ -270,14 +278,30 @@ impl<'a> Iterator for Chars<'a> {
         Option::Some(char::from_u32(value).unwrap())
     }
 }
-impl<'a> IntoIterator for Chars<'a> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
+impl<'a> DoubleEndedIterator for Chars<'a> {
+    // Continuation bytes carry six bits each, lowest first; the first byte of
+    // a longer scalar keeps the bits below its length marker.
+    fn next_back(&mut self) -> Option<char> {
+        if self.index == self.end { return Option::None; }
+        self.end -= 1;
+        let mut byte = self.value[self.end];
+        if byte < 128u8 { return Option::Some(byte as char); }
+        let mut value = 0u32;
+        let mut shift = 0u32;
+        while byte & 0xc0u8 == 0x80u8 {
+            value |= ((byte & 63u8) as u32) << shift;
+            shift += 6;
+            self.end -= 1;
+            byte = self.value[self.end];
+        }
+        let mask = if shift == 6 { 31u8 } else if shift == 12 { 15u8 } else { 7u8 };
+        value |= ((byte & mask) as u32) << shift;
+        Option::Some(char::from_u32(value).unwrap())
     }
 }
 
 /// Yield each scalar's byte offset before advancing the UTF-8 cursor.
+#[derive(Clone)]
 pub struct CharIndices<'a> { characters: Chars<'a> }
 impl<'a> Iterator for CharIndices<'a> {
     type Item = (usize, char);
@@ -289,9 +313,13 @@ impl<'a> Iterator for CharIndices<'a> {
         }
     }
 }
-impl<'a> IntoIterator for CharIndices<'a> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
+impl<'a> DoubleEndedIterator for CharIndices<'a> {
+    fn next_back(&mut self) -> Option<(usize, char)> {
+        match self.characters.next_back() {
+            Option::Some(value) => Option::Some((self.characters.end, value)),
+            Option::None => Option::None,
+        }
+    }
 }
 
 pub struct Lines<'a> {
@@ -319,12 +347,6 @@ impl<'a> Iterator for Lines<'a> {
             self.index = end;
         }
         Option::Some(&self.value[start..end])
-    }
-}
-impl<'a> IntoIterator for Lines<'a> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
     }
 }
 
@@ -372,12 +394,6 @@ impl<'a, P: Pattern> Iterator for Split<'a, P> {
         Option::Some(&self.value[start..])
     }
 }
-impl<'a, P: Pattern> IntoIterator for Split<'a, P> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
 /// The byte position and text of each match, left to right without overlap.
 /// An empty pattern matches at every character boundary.
@@ -402,10 +418,6 @@ impl<'a, P: Pattern> Iterator for MatchIndices<'a, P> {
         self.start = bytes.len() + 1;
         Option::None
     }
-}
-impl<'a, P: Pattern> IntoIterator for MatchIndices<'a, P> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
 }
 
 /// A borrowing iterator over nonempty words separated by ASCII whitespace.
@@ -452,10 +464,6 @@ impl<'a> DoubleEndedIterator for SplitAsciiWhitespace<'a> {
         if first == end { Option::None }
         else { Option::Some(&value[first..end]) }
     }
-}
-impl<'a> IntoIterator for SplitAsciiWhitespace<'a> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
 }
 
 pub trait SplitAsciiWhitespaceSource {
@@ -626,11 +634,15 @@ impl FromStr for f32 {
     }
 }
 
-fn decimal_magnitude128(
+/// Radix digits as a magnitude and a sign. Panics for a radix outside 2 to 36.
+#[doc(hidden)]
+pub fn radix_magnitude(
     value: &str,
+    radix: u32,
     maximum: u128,
     signed: bool,
 ) -> Result<(u128, bool), ParseIntError> {
+    if radix < 2 || radix > 36 { panic!("from_ascii_radix: radix must lie in the range `[2, 36]`"); }
     let bytes = value.as_bytes();
     if bytes.len() == 0 {
         return Result::Err(int_error(IntErrorKind::Empty));
@@ -653,14 +665,14 @@ fn decimal_magnitude128(
     let mut result = 0u128;
     while index < bytes.len() {
         let byte = bytes[index];
-        if byte < 48u8 || byte > 57u8 {
-            return Result::Err(int_error(IntErrorKind::InvalidDigit));
-        }
-        let digit = (byte - 48u8) as u128;
-        if result > (limit - digit) / 10u128 {
+        let digit = match (byte as char).to_digit(radix) {
+            Option::Some(digit) => digit as u128,
+            Option::None => return Result::Err(int_error(IntErrorKind::InvalidDigit)),
+        };
+        if result > (limit - digit) / radix as u128 {
             return Result::Err(int_error(if negative { IntErrorKind::NegOverflow } else { IntErrorKind::PosOverflow }));
         }
-        result = result * 10u128 + digit;
+        result = result * radix as u128 + digit;
         index += 1;
     }
     Result::Ok((result, negative))
@@ -669,7 +681,7 @@ fn decimal_magnitude128(
 impl FromStr for u128 {
     type Err = ParseIntError;
     fn from_str(value: &str) -> Result<Self, ParseIntError> {
-        match decimal_magnitude128(value, 340282366920938463463374607431768211455u128, false) {
+        match radix_magnitude(value, 10, 340282366920938463463374607431768211455u128, false) {
             Result::Ok((magnitude, _)) => Result::Ok(magnitude),
             Result::Err(error) => Result::Err(error),
         }
@@ -678,7 +690,7 @@ impl FromStr for u128 {
 impl FromStr for i128 {
     type Err = ParseIntError;
     fn from_str(value: &str) -> Result<Self, ParseIntError> {
-        match decimal_magnitude128(value, 170141183460469231731687303715884105727u128, true) {
+        match radix_magnitude(value, 10, 170141183460469231731687303715884105727u128, true) {
             Result::Ok((magnitude, negative)) => Result::Ok(if negative { 0i128.wrapping_sub(magnitude as i128) } else { magnitude as i128 }),
             Result::Err(error) => Result::Err(error),
         }
@@ -707,19 +719,19 @@ pub trait TextView {
     fn trim_start_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str;
     fn trim_end_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str;
     fn is_char_boundary(&self, index: usize) -> bool;
+    fn to_lowercase(&self) -> String;
+    fn to_uppercase(&self) -> String;
+    fn encode_utf16<'a>(&'a self) -> EncodeUtf16<'a>;
+    fn get<'a, I: TextIndex>(&'a self, index: I) -> Option<&'a I::Output>;
+    fn split_inclusive<'a, P: Pattern>(&'a self, pattern: P) -> SplitInclusive<'a, P>;
+    fn split_terminator<'a, P: Pattern>(&'a self, pattern: P) -> SplitTerminator<'a, P>;
 }
 impl TextView for str {
     fn bytes<'a>(&'a self) -> Bytes<'a> {
-        Bytes {
-            value: self.as_bytes(),
-            index: 0,
-        }
+        Bytes { value: self.as_bytes(), index: 0, end: self.len() }
     }
     fn chars<'a>(&'a self) -> Chars<'a> {
-        Chars {
-            value: self.as_bytes(),
-            index: 0,
-        }
+        Chars { value: self.as_bytes(), index: 0, end: self.len() }
     }
     fn char_indices<'a>(&'a self) -> CharIndices<'a> {
         CharIndices { characters: self.chars() }
@@ -827,6 +839,16 @@ impl TextView for str {
         }
         &self[..end]
     }
+    fn to_lowercase(&self) -> String { crate::unicode::text_lowercase(self) }
+    fn to_uppercase(&self) -> String { crate::unicode::text_uppercase(self) }
+    fn encode_utf16<'a>(&'a self) -> EncodeUtf16<'a> { EncodeUtf16 { characters: self.chars(), second: 0 } }
+    fn get<'a, I: TextIndex>(&'a self, index: I) -> Option<&'a I::Output> { index.lookup(self) }
+    fn split_inclusive<'a, P: Pattern>(&'a self, pattern: P) -> SplitInclusive<'a, P> {
+        SplitInclusive { split: self.split(pattern) }
+    }
+    fn split_terminator<'a, P: Pattern>(&'a self, pattern: P) -> SplitTerminator<'a, P> {
+        SplitTerminator { split: self.split(pattern) }
+    }
     /// True at 0, at the length, and before any byte that starts a scalar.
     fn is_char_boundary(&self, index: usize) -> bool {
         let bytes = self.as_bytes();
@@ -860,9 +882,98 @@ impl TextView for String {
     fn trim_start_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str { self.as_str().trim_start_matches(pattern) }
     fn trim_end_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str { self.as_str().trim_end_matches(pattern) }
     fn is_char_boundary(&self, index: usize) -> bool { self.as_str().is_char_boundary(index) }
+    fn to_lowercase(&self) -> String { crate::unicode::text_lowercase(self.as_str()) }
+    fn to_uppercase(&self) -> String { crate::unicode::text_uppercase(self.as_str()) }
+    fn encode_utf16<'a>(&'a self) -> EncodeUtf16<'a> { self.as_str().encode_utf16() }
+    fn get<'a, I: TextIndex>(&'a self, index: I) -> Option<&'a I::Output> { self.as_str().get(index) }
+    fn split_inclusive<'a, P: Pattern>(&'a self, pattern: P) -> SplitInclusive<'a, P> { self.as_str().split_inclusive(pattern) }
+    fn split_terminator<'a, P: Pattern>(&'a self, pattern: P) -> SplitTerminator<'a, P> { self.as_str().split_terminator(pattern) }
 }
 impl SplitAsciiWhitespaceSource for String {
     fn split_ascii_whitespace<'a>(&'a self) -> SplitAsciiWhitespace<'a> { self.as_str().split_ascii_whitespace() }
+}
+
+/// A byte range of text. The output is a type member, as in SliceIndex, so that
+/// a range of plain literals finds its usize.
+pub trait TextIndex {
+    type Output: ?Sized;
+    fn lookup<'a>(self, text: &'a str) -> Option<&'a Self::Output>;
+}
+fn text_part<'a>(text: &'a str, start: usize, end: usize) -> Option<&'a str> {
+    if start <= end && text.is_char_boundary(start) && text.is_char_boundary(end) { Option::Some(&text[start..end]) }
+    else { Option::None }
+}
+impl TextIndex for crate::range::Range<usize> {
+    type Output = str;
+    fn lookup<'a>(self, text: &'a str) -> Option<&'a str> { text_part(text, self.start, self.end) }
+}
+impl TextIndex for crate::range::RangeFrom<usize> {
+    type Output = str;
+    fn lookup<'a>(self, text: &'a str) -> Option<&'a str> { text_part(text, self.start, text.len()) }
+}
+impl TextIndex for crate::range::RangeTo<usize> {
+    type Output = str;
+    fn lookup<'a>(self, text: &'a str) -> Option<&'a str> { text_part(text, 0, self.end) }
+}
+impl TextIndex for crate::range::RangeFull {
+    type Output = str;
+    fn lookup<'a>(self, text: &'a str) -> Option<&'a str> { text_part(text, 0, text.len()) }
+}
+impl TextIndex for crate::range::RangeToInclusive<usize> {
+    type Output = str;
+    fn lookup<'a>(self, text: &'a str) -> Option<&'a str> { text_part(text, 0, self.end.checked_add(1)?) }
+}
+impl TextIndex for crate::range::RangeInclusive<usize> {
+    type Output = str;
+    fn lookup<'a>(self, text: &'a str) -> Option<&'a str> {
+        let end = self.end().checked_add(1)?;
+        let start = *self.start();
+        // A range that has yielded its last item is empty at its end.
+        text_part(text, if start < end && self.is_empty() { end } else { start }, end)
+    }
+}
+
+/// UTF-16 code units; a scalar above U+FFFF gives a surrogate pair.
+#[derive(Clone)]
+pub struct EncodeUtf16<'a> { characters: Chars<'a>, second: u16 }
+impl<'a> Iterator for EncodeUtf16<'a> {
+    type Item = u16;
+    fn next(&mut self) -> Option<u16> {
+        if self.second != 0 {
+            let unit = self.second;
+            self.second = 0;
+            return Option::Some(unit);
+        }
+        let code = self.characters.next()? as u32;
+        if code < 0x10000u32 { return Option::Some(code as u16); }
+        let rest = code - 0x10000u32;
+        self.second = (0xdc00u32 | (rest & 0x3ffu32)) as u16;
+        Option::Some((0xd800u32 | (rest >> 10)) as u16)
+    }
+}
+
+/// Pieces that keep their terminator; text after the last one is a piece too.
+pub struct SplitInclusive<'a, P> { split: Split<'a, P> }
+impl<'a, P: Pattern> Iterator for SplitInclusive<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        let start = self.split.start;
+        let value = self.split.value;
+        let piece = self.split.next()?;
+        if self.split.done {
+            return if piece.is_empty() { Option::None } else { Option::Some(piece) };
+        }
+        Option::Some(&value[start..self.split.start])
+    }
+}
+/// Split pieces without the empty one after a final terminator.
+pub struct SplitTerminator<'a, P> { split: Split<'a, P> }
+impl<'a, P: Pattern> Iterator for SplitTerminator<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        let piece = self.split.next()?;
+        if self.split.done && piece.is_empty() { Option::None } else { Option::Some(piece) }
+    }
 }
 
 /// At most `count` pieces; the last is the unsplit remainder.
@@ -887,10 +998,6 @@ impl<'a, P: Pattern> Iterator for SplitN<'a, P> {
         let value = self.split.value;
         Option::Some(&value[self.split.start..])
     }
-}
-impl<'a, P: Pattern> IntoIterator for SplitN<'a, P> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
 }
 
 /// Nonempty pieces separated by Unicode White_Space, as char::is_whitespace.
@@ -919,10 +1026,6 @@ impl<'a> Iterator for SplitWhitespace<'a> {
         self.index = end;
         if found { Option::Some(&value[start..end]) } else { Option::None }
     }
-}
-impl<'a> IntoIterator for SplitWhitespace<'a> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
 }
 
 impl ParseInteger for u8 {

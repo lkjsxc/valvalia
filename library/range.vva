@@ -1,5 +1,5 @@
 //! Ordinary range values. Integer iteration uses checked arithmetic.
-use crate::iter::{DoubleEndedIterator, IntoIterator, Iterator};
+use crate::iter::{DoubleEndedIterator, Iterator};
 use crate::Option;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Bound<T> { Included(T), Excluded(T), Unbounded }
@@ -25,6 +25,20 @@ impl<T: PartialOrd> RangeInclusive<T> {
         !self.exhausted && self.start <= *item && *item <= self.end
     }
     pub fn is_empty(&self) -> bool { self.exhausted || !(self.start <= self.end) }
+}
+// Rust names contains on each range itself, so no trait import is needed.
+impl<T: PartialOrd> Range<T> {
+    pub fn contains(&self, item: &T) -> bool { *item >= self.start && *item < self.end }
+    pub fn is_empty(&self) -> bool { !(self.start < self.end) }
+}
+impl<T: PartialOrd> RangeFrom<T> {
+    pub fn contains(&self, item: &T) -> bool { *item >= self.start }
+}
+impl<T: PartialOrd> RangeTo<T> {
+    pub fn contains(&self, item: &T) -> bool { *item < self.end }
+}
+impl<T: PartialOrd> RangeToInclusive<T> {
+    pub fn contains(&self, item: &T) -> bool { *item <= self.end }
 }
 pub trait RangeBounds<T: PartialOrd + ?Sized> {
     fn start_bound(&self) -> Bound<&T>;
@@ -160,9 +174,27 @@ impl<T: IntegerRangeStep> DoubleEndedIterator for Range<T> {
         Option::Some(self.end)
     }
 }
-impl<T: IntegerRangeStep> IntoIterator for Range<T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
+// Rust gives an exact length only to the widths whose length fits usize.
+impl crate::iter::ExactSizeIterator for Range<usize> {
+    fn len(&self) -> usize { if self.start < self.end { self.end - self.start } else { 0 } }
+}
+impl crate::iter::ExactSizeIterator for Range<u8> {
+    fn len(&self) -> usize { if self.start < self.end { (self.end - self.start) as usize } else { 0 } }
+}
+impl crate::iter::ExactSizeIterator for Range<u16> {
+    fn len(&self) -> usize { if self.start < self.end { (self.end - self.start) as usize } else { 0 } }
+}
+impl crate::iter::ExactSizeIterator for Range<u32> {
+    fn len(&self) -> usize { if self.start < self.end { (self.end - self.start) as usize } else { 0 } }
+}
+impl crate::iter::ExactSizeIterator for Range<i8> {
+    fn len(&self) -> usize { if self.start < self.end { (self.end as i64 - self.start as i64) as usize } else { 0 } }
+}
+impl crate::iter::ExactSizeIterator for Range<i16> {
+    fn len(&self) -> usize { if self.start < self.end { (self.end as i64 - self.start as i64) as usize } else { 0 } }
+}
+impl crate::iter::ExactSizeIterator for Range<i32> {
+    fn len(&self) -> usize { if self.start < self.end { (self.end as i64 - self.start as i64) as usize } else { 0 } }
 }
 impl<T: IntegerRangeStep> Iterator for RangeInclusive<T> {
     type Item = T;
@@ -181,10 +213,6 @@ impl<T: IntegerRangeStep> DoubleEndedIterator for RangeInclusive<T> {
         Option::Some(value)
     }
 }
-impl<T: IntegerRangeStep> IntoIterator for RangeInclusive<T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
-}
 impl<T: IntegerRangeStep> Iterator for RangeFrom<T> {
     type Item = T;
     fn next(&mut self) -> Option<T> {
@@ -192,8 +220,4 @@ impl<T: IntegerRangeStep> Iterator for RangeFrom<T> {
         self.start = value.__range_advance();
         Option::Some(value)
     }
-}
-impl<T: IntegerRangeStep> IntoIterator for RangeFrom<T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
 }

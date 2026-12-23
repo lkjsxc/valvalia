@@ -1,0 +1,35 @@
+// expect: value 0
+// map visits elements in order and moves owners; from_fn passes each index.
+struct Loud<'a> { id: i32, log: &'a std::cell::RefCell<Vec<i32>> }
+impl<'a> Drop for Loud<'a> { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+fn scaled(row: [i64; 3]) -> [f64; 3] { row.map(|x| x as f64 / 2.0) }
+fn grid<const N: usize>() -> [[usize; N]; 2] { std::array::from_fn(|r: usize| std::array::from_fn(|c: usize| r * N + c)) }
+pub fn probe() -> i32 {
+    let squares = [1i64, 2, 3].map(|x| x * x);
+    if squares != [1i64, 4, 9] || scaled(squares) != [0.5, 2.0, 4.5] { return 1; }
+    let names = [String::from("a"), String::from("bc")];
+    let sizes = names.map(|s| s.len());
+    if sizes != [1usize, 2] { return 2; }
+    let mut calls = 0;
+    let texts = [3i32, 4].map(|x| { calls += 1; format!("{x}:{calls}") });
+    if texts[0] != "3:1" || texts[1] != "4:2" || calls != 2 { return 3; }
+    let none: [i32; 0] = [];
+    let empty: [String; 0] = none.map(|x| x.to_string());
+    if empty.len() != 0 { return 4; }
+    if grid::<3>() != [[0usize, 1, 2], [3, 4, 5]] { return 5; }
+    let log = std::cell::RefCell::new(Vec::new());
+    {
+        let both = [1i32, 2].map(|id| Loud { id, log: &log });
+        if both[1].id != 2 || !log.borrow().is_empty() { return 6; }
+    }
+    if *log.borrow() != vec![1i32, 2] { return 7; }
+    log.borrow_mut().clear();
+    {
+        let ids = [Loud { id: 5, log: &log }, Loud { id: 6, log: &log }].map(|item| item.id);
+        if ids != [5i32, 6] { return 8; }
+    }
+    if *log.borrow() != vec![5i32, 6] { return 9; }
+    let pairs = [("a", 1i32), ("b", 2)].map(|(k, v)| (v, k));
+    if pairs[1] != (2, "b") { return 10; }
+    0
+}
