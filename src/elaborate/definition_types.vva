@@ -1012,8 +1012,10 @@ impl Infer<'_, '_> {
                         "E_TYPE",
                         &format!(
                             "inference requires different declaration identities: {} and {}",
-                            self.source.declarations[*left].name,
-                            self.source.declarations[*right].name
+                            super::suspend::shown(&self.source.declarations[*left].name)
+                                .unwrap_or(self.source.declarations[*left].name.clone()),
+                            super::suspend::shown(&self.source.declarations[*right].name)
+                                .unwrap_or(self.source.declarations[*right].name.clone())
                         ),
                     ));
                 }
@@ -1174,6 +1176,9 @@ impl Infer<'_, '_> {
         }
         if self.common_turn(from, to, span)? { return Ok(()); }
         self.unify(from, to, span)
+    }
+    fn may_join(&self, value: Variable) -> bool {
+        matches!(self.shape(value), Some(Shape::Nominal(owner, _)) if super::suspend::joins(self.source, owner))
     }
     /// One function's turn can become a common turn. Only the continuations
     /// differ; what they carry beside them is the same.
@@ -2522,13 +2527,21 @@ impl Infer<'_, '_> {
                 } else {
                     self.atom("()")
                 };
-                if self.owner_beside_view(second, first) {
-                    // The second branch lends its String or Vec as the first one's view.
-                    self.coerce(second, first, span)?;
+                if self.may_join(first) || self.may_join(second) {
+                    // Each branch can be a turn of its own function, as in a match.
+                    let result = self.unknown();
+                    self.coerce(first, result, span)?;
+                    self.coerce(second, result, span)?;
+                    result
                 } else {
-                    self.coerce(first, second, span)?;
+                    if self.owner_beside_view(second, first) {
+                        // The second branch lends its String or Vec as the first one's view.
+                        self.coerce(second, first, span)?;
+                    } else {
+                        self.coerce(first, second, span)?;
+                    }
+                    if self.never(first) { second } else { first }
                 }
-                if self.never(first) { second } else { first }
             }
             a::Expr::While { condition, body } => {
                 let label = self.label.take();

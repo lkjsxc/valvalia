@@ -84,7 +84,7 @@
   [Two uploads in one thread](../tests/conformance/suspend/uploads.vva)
   · [helpers that take the operations](../tests/conformance/suspend/helpers.vva)
   · [turns of several functions in one list](../tests/conformance/suspend/common.vva)
-  · [turns as keys of visited states](../tests/conformance/suspend/copied_common.vva)
+  · [turns as keys of visited states](../examples/programs/explore.vva)
 - [Named constants and length expressions](language.md#named-constants-and-length-expressions)
   such as `[T; N + 1]` work as array lengths, repeat counts and const arguments.
   A scalar constant can call a const fn.

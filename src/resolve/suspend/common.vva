@@ -25,14 +25,18 @@ fn region(program: &Program, id: TypeId) -> bool {
 }
 
 impl Expansion<'_> {
-    /// Replace each common type in the source after every suspended function is known.
-    pub(super) fn common(&mut self, source: &Program) -> Result<()> {
+    /// Replace each common type after every suspended function is known, also in
+    /// the items generated so far and in those that this adds.
+    pub(super) fn common(&mut self) -> Result<()> {
         let mut found: BTreeMap<String, usize> = BTreeMap::new();
-        for id in 0usize..source.types.len() {
-            let node = source.types[id].clone();
+        let mut next = 0usize;
+        while next < self.p.types.len() {
+            let id = next;
+            next += 1usize;
+            let node = self.p.types[id].clone();
             let Type::Path(path) = &node.kind else { continue; };
             let Some(name) = written(&path.name) else { continue; };
-            let scope = match node.block { Some(block) => source.scopes.len() + block, None => node.scope };
+            let scope = match node.block { Some(block) => self.names.program.scopes.len() + block, None => node.scope };
             let written = self.common_parts(&name, path, scope, node.span)?;
             let key = self.common_key(&written)?;
             let known = found.get(&key).copied();
@@ -40,6 +44,7 @@ impl Expansion<'_> {
                 Some(alias) => alias,
                 None => {
                     let alias = self.common_type(&written, &key, node.span)?;
+                    self.commons.insert(alias, key.clone());
                     found.insert(key, alias);
                     alias
                 }
@@ -92,11 +97,18 @@ impl Expansion<'_> {
                 let refusal = "the common type of turns names only declared types";
                 if path.qualification.is_some() || !path.bindings.is_empty() { return Err(problem(node.span, refusal)); }
                 if let Some(text) = self.p.constant_arguments.get(&id) { return Ok(text.clone()); }
+                let scope = match node.block { Some(block) => self.names.program.scopes.len() + block, None => node.scope };
+                // A common type has one spelling before and after it is replaced.
+                if let Some(name) = written(&path.name) {
+                    return Ok(format!("suspend {}", self.common_key(&self.common_parts(&name, path, scope, node.span)?)?));
+                }
+                if let Some(alias) = path.name.strip_prefix(TURN).and_then(|text: &str| text.parse::<usize>().ok()) {
+                    if let Some(key) = self.commons.get(&alias) { return Ok(format!("suspend {key}")); }
+                }
                 let mut args = Vec::new();
                 for argument in &path.args {
                     if !region(&self.p, *argument) { args.push(self.type_key(*argument, given)?); }
                 }
-                let scope = match node.block { Some(block) => self.names.program.scopes.len() + block, None => node.scope };
                 let mut name = path.name.clone();
                 if super::super::suspend::reserved(&name).is_none() {
                     let Some(found) = self.names.path(scope, &path.name, Namespace::Type, node.span, true)? else {
@@ -223,7 +235,9 @@ impl Expansion<'_> {
                 let receiver = self.local("$k", scope, span);
                 let reply = self.local("$reply", scope, span);
                 let next = self.value(Expr::Method { receiver, name: "resume".to_string(), types: Vec::new(), args: vec![reply] }, scope, span);
-                let value = self.built(format!("{}{}", super::START, joins[position]), vec![next], scope, span);
+                let slot = self.slot(span);
+                let empty = self.value(Expr::Path(plain(format!("{REQUEST}{slot}::Empty"), Vec::new())), scope, span);
+                let value = self.built(format!("{}{}", super::START, joins[position]), vec![empty, next], scope, span);
                 arms.push(Arm { pattern, guard: None, value, span });
             }
             let value = self.value(Expr::Match { value: subject, arms }, scope, span);
@@ -243,13 +257,17 @@ impl Expansion<'_> {
         Ok(number)
     }
 
-    /// Turns one function's turn into a common one, without running it.
+    /// Turns one function's turn into a common one, without running it. The
+    /// empty slot stands for an exclusive view that only another function holds.
     fn join(&mut self, member: &Member, position: usize, owner: &Trait, request: usize, held: &[usize], target: TypeId,
         module: &str, number: usize, span: Span) -> usize {
         let scope = self.names.scope(module);
         let turn = self.turn.unwrap();
         let own = self.named(REGION, Vec::new(), scope, span);
         let given = self.named(&format!("{TURN}{}", member.alias), vec![own], scope, span);
+        let own = self.named(REGION, Vec::new(), scope, span);
+        let slot = self.slot(span);
+        let slot = self.named(&format!("{REQUEST}{slot}"), vec![own], scope, span);
         let mut arms = Vec::new();
         for (operation, method) in owner.methods.iter().enumerate() {
             let carried = self.p.functions[*method].params.len() - 1usize;
@@ -281,7 +299,8 @@ impl Expansion<'_> {
         self.define(Function { const_qualified: false, type_results: Vec::new(), comptime: Vec::new(), template: None,
             name: format!("$join:{number}:{position}"), module: module.to_string(), generics: vec![Self::parameter(REGION, span)],
             predicates: Vec::new(), outlives: Vec::new(), result: target, body: Some(body), public: Visibility::Public, span,
-            params: vec![Param { name: "$turn".to_string(), ty: given, mutable: false, span }],
+            params: vec![Param { name: "$slot".to_string(), ty: slot, mutable: false, span },
+                Param { name: "$turn".to_string(), ty: given, mutable: false, span }],
             attrs: vec![Attribute { name: "$joined".to_string(), args: Vec::new(), span }] })
     }
 }

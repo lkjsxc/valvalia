@@ -1753,6 +1753,7 @@ impl Compiler<'_> {
         if let Some(function) = self.library_primitive(index, instance) {
             return Ok(function);
         }
+        self.holds_itself(index, instance)?;
         if let Some(function) = self.suspended_body(index, instance) { return Ok(function); }
         if let Some(function) = self.turn_hash(index, instance)? { return Ok(function); }
         let definition = match self.definition_types.remove(&instance.source) {

@@ -62,6 +62,10 @@ impl Builder<'_, '_> {
                 }
             }
         }
+        if let Some(ty) = self.compiler.resolve_if_known(declared, substitutions)? {
+            // So is the turn of one function where a common turn is declared.
+            if self.compiler.turn_joins(hint, ty) { return Ok(()); }
+        }
         self.infer_argument(expression, declared, hint, substitutions)
     }
 

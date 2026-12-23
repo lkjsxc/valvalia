@@ -9,10 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A body with its helpers in place has at most this many instructions.
 const EXPANDED: usize = 1048576usize;
 
-/// What a caller lends: the place, whether the view is a slice of it, and
-/// whether it is exclusive.
+/// What a caller lends: the place, whether the view is a slice of it, the
+/// function that views a String as text and what it takes, and whether the view is
+/// exclusive.
 #[derive(Clone)]
-struct Loan { place: ir::Place, slice: bool, mutable: bool }
+struct Loan { place: ir::Place, slice: bool, text: Option<usize>, owner: usize, mutable: bool }
 
 #[derive(Default)]
 struct Call { helper: Option<ir::Function>, loans: Vec<Option<Loan>> }
@@ -103,23 +104,46 @@ fn leaving(body: &[ir::Instruction], from: usize, end: usize) -> Vec<usize> {
 #[derive(Default)]
 struct Added { before: BTreeMap<usize, Vec<ir::Instruction>>, after: BTreeMap<usize, Vec<ir::Instruction>> }
 
+/// The types, and the functions that lend a String where `&str` is expected.
+struct Known<'a> { types: &'a Vec<ir::Type>, text: Vec<usize> }
+
 /// The place that `local` views at `end`, through views made only for this call.
 /// Each index is copied where the view is made, because it may end before the
 /// call. The copy ends after the call, or where control leaves before it.
-fn lent(function: &mut ir::Function, call: usize, end: usize, local: usize, added: &mut Added) -> Option<Loan> {
+fn lent(function: &mut ir::Function, call: usize, end: usize, local: usize, known: &Known<'_>, added: &mut Added) -> Option<Loan> {
     let from = defined(&function.body, end, local)?;
+    if let ir::Op::Call { function: target, args, .. } = &function.body[from].op {
+        if !known.text.contains(target) { return None; }
+        let (target, given) = (*target, args[0usize]);
+        let mut loan = lent(function, call, from, given, known, added)?;
+        if loan.slice || loan.text.is_some() || !kept(&function.body, from, end, loan.place.local) { return None; }
+        if loan.mutable { return None; }
+        loan.text = Some(target);
+        loan.owner = function.locals[given].ty;
+        return Some(loan);
+    }
     let mut loan = match &function.body[from].op {
-        ir::Op::Borrow { place, mutable, .. } => Loan { place: place.clone(), slice: false, mutable: *mutable },
-        ir::Op::SliceBorrow { place, mutable, .. } => Loan { place: place.clone(), slice: true, mutable: *mutable },
+        // A copy of a shared view lends what that view looks at.
+        ir::Op::Read { place, moving: false, .. } if place.projections.is_empty()
+            && matches!(known.types[function.locals[local].ty].kind, ir::TypeKind::Ref { mutable: false, .. }) =>
+            Loan { place: ir::Place { local: place.local, projections: vec![ir::Projection::Deref] }, slice: false,
+                text: None, owner: ir::UNIT, mutable: false },
+        ir::Op::Borrow { place, mutable, .. } => Loan { place: place.clone(), slice: false, text: None, owner: ir::UNIT, mutable: *mutable },
+        ir::Op::SliceBorrow { place, mutable, .. } => Loan { place: place.clone(), slice: true, text: None, owner: ir::UNIT, mutable: *mutable },
         _ => return None,
     };
     let source = function.body[from].clone();
     if let Some(ir::Projection::Deref) = loan.place.projections.first() {
-        if let Some(outer) = lent(function, call, from, loan.place.local, added) {
+        if let Some(outer) = lent(function, call, from, loan.place.local, known, added) {
             let rest = loan.place.projections[1usize..].to_vec();
             if outer.slice {
                 if rest.is_empty() { loan.slice = true; }
                 else if !matches!(rest[0usize], ir::Projection::Index(_)) { return None; }
+            }
+            if outer.text.is_some() {
+                if !rest.is_empty() || loan.slice { return None; }
+                loan.text = outer.text;
+                loan.owner = outer.owner;
             }
             let mut place = outer.place;
             place.projections.extend_from_slice(&rest);
@@ -145,10 +169,21 @@ fn lent(function: &mut ir::Function, call: usize, end: usize, local: usize, adde
 }
 
 /// Whether every use of this parameter looks through it or copies it.
-fn replaceable(helper: &ir::Function, param: usize, slice: bool) -> bool {
+fn replaceable(helper: &ir::Function, param: usize, loan: &Loan) -> bool {
+    let slice = loan.slice;
     for instruction in &helper.body {
         let op = &instruction.op;
         if op.destination() == Some(param) { return false; }
+        // Text is viewed again for each use, so only the view itself must stay.
+        if loan.text.is_some() {
+            if let ir::Op::Assign { place, .. } | ir::Op::Borrow { place, mutable: true, .. } = op {
+                if place.local == param { return false; }
+            }
+            if let ir::Op::Borrow { place, .. } = op {
+                if place.local == param && place.projections.is_empty() { return false; }
+            }
+            continue;
+        }
         if !reads(op, param) { continue; }
         let place = match op {
             ir::Op::Drop { place } | ir::Op::DropIf { place } => {
@@ -180,6 +215,15 @@ impl Loan {
         if self.slice { ir::Op::SliceBorrow { dst, place, mutable: self.mutable } }
         else { ir::Op::Borrow { dst, place, mutable: self.mutable } }
     }
+}
+
+/// Give `dst` a new view of what is lent.
+fn viewed(function: &mut ir::Function, body: &mut Vec<ir::Instruction>, from: &ir::Instruction, loan: &Loan, dst: usize) {
+    let Some(target) = loan.text else { body.push(at(from, loan.view(dst))); return; };
+    let owner = function.locals.len();
+    function.locals.push(ir::Local { name: "$".to_string(), ty: loan.owner, mutable: false });
+    body.push(at(from, loan.view(owner)));
+    body.push(at(from, ir::Op::Call { dst, function: target, args: vec![owner] }));
 }
 
 /// Replace what a parameter views by the lent place.
@@ -224,22 +268,36 @@ fn append(function: &mut ir::Function, body: &mut Vec<ir::Instruction>, call: &i
             _ => {}
         }
         let mut op = remap(&source.op, &mapping);
+        let mut ended: Vec<usize> = Vec::new();
+        let mut views: Vec<ir::Instruction> = Vec::new();
         // A view that an operation takes is made again just before it.
         for param in 0usize..helper.params {
             let Some(loan) = loans.get(&mapping[param]) else { continue; };
-            if !super::taken(&source.op).contains(&param) { continue; }
+            let taken = super::taken(&source.op).contains(&param);
+            if !taken {
+                // Text has no place of its own, so any other use gets a view too.
+                if loan.text.is_none() || !reads(&source.op, param) { continue; }
+                match &source.op {
+                    ir::Op::Drop { place } | ir::Op::DropIf { place } | ir::Op::Read { place, .. }
+                        if place.projections.is_empty() => continue,
+                    _ => {}
+                }
+            }
             let view = function.locals.len();
             function.locals.push(ir::Local { name: "$".to_string(), ty: helper.locals[param].ty, mutable: false });
-            body.push(at(&instruction, loan.view(view)));
+            viewed(function, body, &instruction, loan, view);
             let mut renamed: Vec<usize> = Vec::new();
             for local in 0usize..function.locals.len() { renamed.push(if local == mapping[param] { view } else { local }); }
             op = remap(&op, &renamed);
+            if !taken { ended.push(view); }
         }
         op = match op {
             ir::Op::Drop { place } | ir::Op::DropIf { place }
                 if place.projections.is_empty() && loans.contains_key(&place.local) => continue,
-            ir::Op::Read { dst, place, .. } if place.projections.is_empty() && loans.contains_key(&place.local) =>
-                loans[&place.local].view(dst),
+            ir::Op::Read { dst, place, .. } if place.projections.is_empty() && loans.contains_key(&place.local) => {
+                viewed(function, body, &instruction, &loans[&place.local], dst);
+                continue;
+            }
             ir::Op::Read { dst, mut place, moving } => { direct(&mut place, &loans); ir::Op::Read { dst, place, moving } }
             ir::Op::Borrow { dst, mut place, mutable } => {
                 if direct(&mut place, &loans) { ir::Op::SliceBorrow { dst, place, mutable } }
@@ -261,8 +319,10 @@ fn append(function: &mut ir::Function, body: &mut Vec<ir::Instruction>, call: &i
             }
             op => op,
         };
+        for view in &ended { views.push(at(&instruction, ir::Op::Drop { place: ir::Place::local(*view) })); }
         instruction.op = op;
         body.push(instruction);
+        body.extend_from_slice(&views);
     }
     if !straight { body.push(at(call, ir::Op::End)); }
 }
@@ -282,6 +342,15 @@ impl Compiler<'_> {
             self.opaque.compiled.insert(index);
         }
         Ok(Some((instance.source, self.functions[index].clone())))
+    }
+
+    fn text_views(&self) -> Vec<usize> {
+        let mut found = Vec::new();
+        let Ok(source) = self.names.library_function("string", "__valvalia_as_str", a::Span::default()) else { return found; };
+        for (index, pending) in &self.pending_functions {
+            if let PendingFunction::Source(instance) = pending { if instance.source == source { found.push(*index); } }
+        }
+        found
     }
 
     /// `function` with every helper that takes the operations in place.
@@ -320,6 +389,7 @@ impl Compiler<'_> {
         }
         if calls.is_empty() { return Ok(function); }
         let mut added = Added::default();
+        let lending = Known { types: &self.types, text: self.text_views() };
         for position in 0usize..function.body.len() {
             let Some(call) = calls.get_mut(&position) else { continue; };
             let ir::Op::Call { args, .. } = function.body[position].op.clone() else { continue; };
@@ -327,8 +397,8 @@ impl Compiler<'_> {
             let mut loans: Vec<Option<Loan>> = Vec::new();
             for (index, argument) in args.iter().enumerate() {
                 let mut loan: Option<Loan> = None;
-                if !operations[*argument] { loan = lent(&mut function, position, position, *argument, &mut added); }
-                loans.push(loan.filter(|loan: &Loan| replaceable(helper, index, loan.slice)));
+                if !operations[*argument] { loan = lent(&mut function, position, position, *argument, &lending, &mut added); }
+                loans.push(loan.filter(|loan: &Loan| replaceable(helper, index, loan)));
             }
             call.loans = loans;
         }

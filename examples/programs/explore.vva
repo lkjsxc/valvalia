@@ -1,0 +1,145 @@
+//! Runs small concurrent algorithms under every schedule and prints the shortest failure.
+//! Each thread is straight-line code. A turn that waits at an operation is a value, so the
+//! explorer copies it, tries each choice, and never visits one state twice.
+use std::collections::{HashMap, VecDeque};
+
+trait Memory {
+    fn load(&mut self, at: usize) -> i64;
+    fn store(&mut self, at: usize, value: i64);
+    fn swap_if(&mut self, at: usize, old: i64, new: i64) -> bool;
+    fn enter(&mut self);
+    fn leave(&mut self);
+}
+
+const TURN: usize = 2;
+
+fn peterson<M: Memory>(m: &mut M, me: usize) {
+    let other = 1 - me;
+    m.store(me, 1);
+    m.store(TURN, other as i64);
+    while m.load(other) == 1 && m.load(TURN) == other as i64 {}
+    m.enter();
+    m.leave();
+    m.store(me, 0);
+}
+
+/// The two first stores are exchanged: a classic mistake.
+fn hasty<M: Memory>(m: &mut M, me: usize) {
+    let other = 1 - me;
+    m.store(TURN, other as i64);
+    m.store(me, 1);
+    while m.load(other) == 1 && m.load(TURN) == other as i64 {}
+    m.enter();
+    m.leave();
+    m.store(me, 0);
+}
+
+fn spin<M: Memory>(m: &mut M, _me: usize) {
+    while !m.swap_if(0, 0, 1) {}
+    m.enter();
+    m.leave();
+    m.store(0, 0);
+}
+
+/// Two locks taken in opposite orders.
+fn crossed<M: Memory>(m: &mut M, me: usize) {
+    let (first, second) = if me == 0 { (0, 1) } else { (1, 0) };
+    while !m.swap_if(first, 0, 1) {}
+    while !m.swap_if(second, 0, 1) {}
+    m.enter();
+    m.leave();
+    m.store(second, 0);
+    m.store(first, 0);
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct State<T> { cells: [i64; 4], inside: u32, threads: Vec<T> }
+
+struct Step { parent: usize, thread: usize, what: String }
+
+enum Verdict { Safe, Broken(Vec<(usize, String)>), Stuck(Vec<(usize, String)>) }
+
+/// Breadth first, so the first failure found is a shortest one.
+fn explore(threads: Vec<suspend Memory -> ()>) -> (usize, Verdict) {
+    let start = State { cells: [0; 4], inside: 0, threads };
+    let mut seen: HashMap<State<suspend Memory -> ()>, usize> = HashMap::new();
+    seen.insert(start.clone(), 0);
+    let mut steps: Vec<Step> = vec![Step { parent: 0, thread: 0, what: String::new() }];
+    let mut queue = VecDeque::new();
+    queue.push_back((0usize, start));
+    let mut successors: Vec<Vec<usize>> = vec![vec![]];
+    let mut finished = vec![];
+    while let Some((id, state)) = queue.pop_front() {
+        let mut done = true;
+        for i in 0..state.threads.len() {
+            let mut next = state.clone();
+            let what = match next.threads[i].clone() {
+                Done(()) => continue,
+                Memory::load(at, k) => { let v = next.cells[at]; next.threads[i] = k.resume(v); format!("load [{at}] = {v}") }
+                Memory::store(at, v, k) => { next.cells[at] = v; next.threads[i] = k.resume(()); format!("store [{at}] = {v}") }
+                Memory::swap_if(at, old, new, k) => {
+                    let hit = next.cells[at] == old;
+                    if hit { next.cells[at] = new; }
+                    next.threads[i] = k.resume(hit);
+                    format!("swap [{at}] {old} -> {new}: {hit}")
+                }
+                Memory::enter(k) => { next.inside += 1; next.threads[i] = k.resume(()); "enter".to_string() }
+                Memory::leave(k) => { next.inside -= 1; next.threads[i] = k.resume(()); "leave".to_string() }
+            };
+            done = false;
+            if let Some(&known) = seen.get(&next) { successors[id].push(known); continue; }
+            let new = steps.len();
+            steps.push(Step { parent: id, thread: i, what });
+            successors[id].push(new);
+            successors.push(vec![]);
+            if next.inside > 1 { return (seen.len(), Verdict::Broken(trace(&steps, new))); }
+            seen.insert(next.clone(), new);
+            queue.push_back((new, next));
+        }
+        if done { finished.push(id); }
+    }
+    let verdict = match stranded(&successors, &finished) { Some(id) => Verdict::Stuck(trace(&steps, id)), None => Verdict::Safe };
+    (seen.len(), verdict)
+}
+
+/// The first state from which no finished state can be reached.
+fn stranded(successors: &[Vec<usize>], finished: &[usize]) -> Option<usize> {
+    let mut before = vec![vec![]; successors.len()];
+    for (id, next) in successors.iter().enumerate() { for &n in next { before[n].push(id); } }
+    let mut alive = vec![false; successors.len()];
+    let mut work = finished.to_vec();
+    while let Some(id) = work.pop() {
+        if std::mem::replace(&mut alive[id], true) { continue; }
+        work.extend_from_slice(&before[id]);
+    }
+    alive.iter().position(|a| !a)
+}
+
+fn trace(steps: &[Step], mut id: usize) -> Vec<(usize, String)> {
+    let mut out = vec![];
+    while id != 0 {
+        out.push((steps[id].thread, steps[id].what.clone()));
+        id = steps[id].parent;
+    }
+    out.reverse();
+    out
+}
+
+fn show(name: &str, (states, verdict): (usize, Verdict)) -> String {
+    let (word, trace) = match verdict {
+        Verdict::Safe => ("safe", vec![]),
+        Verdict::Broken(t) => ("two threads inside", t),
+        Verdict::Stuck(t) => ("cannot finish", t),
+    };
+    let mut out = format!("{name:<12}{states:>7} states  {word}\n");
+    for (thread, what) in trace { out += &format!("    {}{what}\n", "                    ".repeat(thread)); }
+    out
+}
+
+pub fn main(mut out: Stdout) {
+    let mut say = |text: String| out.write(text.as_bytes());
+    say(show("peterson", explore((0..2).map(|i| -> suspend Memory -> () { suspend peterson(_, i) }).collect())));
+    say(show("hasty", explore((0..2).map(|i| -> suspend Memory -> () { suspend hasty(_, i) }).collect())));
+    say(show("spin", explore((0..4).map(|i| -> suspend Memory -> () { suspend spin(_, i) }).collect())));
+    say(show("crossed", explore((0..2).map(|i| -> suspend Memory -> () { suspend crossed(_, i) }).collect())));
+}

@@ -63,6 +63,8 @@ struct Expansion<'a> {
     done: BTreeMap<usize, Suspended>,
     /// The suspended functions that a common type can hold.
     members: Vec<common::Member>,
+    /// The key of each common type, by its alias.
+    commons: BTreeMap<usize, String>,
 }
 
 /// The operations parameter of a suspended function.
@@ -71,7 +73,7 @@ struct Operations { generic: String, declaration: usize, bound: TypeId, args: Ve
 pub(super) fn expand(source: &Program) -> Result<Program> {
     let names = Resolver::new(source)?;
     let mut expansion = Expansion { names: &names, p: source.clone(), turn: None, slot: None,
-        requests: BTreeMap::new(), done: BTreeMap::new(), members: Vec::new() };
+        requests: BTreeMap::new(), done: BTreeMap::new(), members: Vec::new(), commons: BTreeMap::new() };
     for id in 0usize..source.types.len() {
         let node = source.types[id].clone();
         let Type::Path(mut path) = node.kind else { continue; };
@@ -90,7 +92,17 @@ pub(super) fn expand(source: &Program) -> Result<Program> {
         path.name = format!("{START}{}", item.start);
         expansion.p.exprs[id].kind = Expr::Path(path);
     }
-    expansion.common(source)?;
+    // A generated item copied some of these types before their turns were known.
+    for id in source.types.len()..expansion.p.types.len() {
+        let node = expansion.p.types[id].clone();
+        let Type::Path(mut path) = node.kind else { continue; };
+        let Some(name) = written(&path.name) else { continue; };
+        let scope = match node.block { Some(block) => source.scopes.len() + block, None => node.scope };
+        let item = expansion.function(&name, scope, node.span)?;
+        path.name = format!("{TURN}{}", item.alias);
+        expansion.p.types[id].kind = Type::Path(path);
+    }
+    expansion.common()?;
     // `_` fills the slot of the operations with a value that holds nothing.
     for id in 0usize..source.exprs.len() {
         let node = source.exprs[id].clone();

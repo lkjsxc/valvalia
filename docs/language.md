@@ -3040,9 +3040,10 @@ the body of `f`, so its requests are requests of `f`, and a local that `f` lends
 to it with `&` or `&mut` can wait in the continuation with everything else. A
 function that reaches itself this way
 [is refused](../tests/conformance/suspend/helper_recursive.vva), and so is a
-helper with a contract. A helper cannot hold a slice range, or another view
-that it was not lent as a plain `&place` or `&mut place` of a local, across a
-request. The operations cannot be stored.
+helper with a contract. A `String` lent as `&str`
+[can wait too](../tests/conformance/suspend/helper_text.vva). A helper cannot
+hold a slice range, or another view that it was not lent as a plain `&place` or
+`&mut place` of a local, across a request. The operations cannot be stored.
 
 `suspend Trait -> R` is [one type](../tests/conformance/suspend/common.vva) for
 the turns of all functions that the program suspends with these operations and
@@ -3050,8 +3051,10 @@ this result, for example in `Vec<suspend Ask -> i32>`. A turn of one function
 becomes a common turn where that type is expected. Write the trait's type
 arguments, and its region if the turns borrow, as in
 `suspend Io<'a, u8> -> usize`. Functions with type parameters of their own are
-not part of it. If one of the functions holds an exclusive view, the common
-turn does too, and cannot wait in a `Vec`.
+not part of it, and a turn inside a tuple does not become a common one. If
+[one of the functions](../tests/conformance/suspend/common_exclusive.vva) holds
+an exclusive view, the common turn does too, and cannot wait in a `Vec`. If a
+request also carries an exclusive view, a loop over common turns can be refused.
 
 A turn is `Clone`, `PartialEq`, `Eq` or `Hash` when everything it can hold is,
 so a program can [try each reply on a copy](../tests/conformance/suspend/copied.vva)
@@ -3063,7 +3066,9 @@ cannot be copied, nor can the turns of a function that takes
 [an exclusive view](../tests/conformance/suspend/copied_exclusive.vva).
 What counts is every request of `f`, not only the one at which it waits.
 
-`f` cannot hold a turn of itself. `f` must be a free
+`f` cannot hold a turn of itself, nor
+[a common turn](../tests/conformance/suspend/common_holds_itself.vva) that could
+be one. `f` must be a free
 function without contracts. Its trait can have type parameters but no
 supertraits, associated items or generic operations, and a reply cannot borrow
 from the receiver or the arguments. A declared item named `Done` in scope keeps

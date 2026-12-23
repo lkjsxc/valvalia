@@ -1,0 +1,24 @@
+// expect: value 34
+// A String that is lent as text waits with the caller.
+trait Log { fn write(&mut self, bytes: usize) -> usize; }
+
+fn put<L: Log>(ops: &mut L, text: &str) -> usize {
+    let before = ops.write(text.len());
+    let rest = &text[1..];
+    let size = rest.len();
+    before + ops.write(size) + text.len()
+}
+fn both<L: Log>(ops: &mut L, text: &str) -> usize { put(ops, text) + put(ops, "x") }
+fn work<L: Log>(ops: &mut L) -> usize {
+    let mut name = String::from("abc");
+    let first = both(ops, &name);
+    name.push('d');
+    first + put(ops, &name)
+}
+
+fn main() -> usize {
+    let mut turn = suspend work(_);
+    loop {
+        turn = match turn { Log::write(bytes, k) => k.resume(bytes * 2), Done(sum) => return sum };
+    }
+}

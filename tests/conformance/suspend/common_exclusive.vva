@@ -1,0 +1,31 @@
+// expect: value 2100
+// Only one of the functions holds an exclusive view.
+trait Ask { fn next(&mut self, seen: usize) -> usize; }
+
+fn total<A: Ask>(ops: &mut A, sum: &mut usize) -> usize {
+    for _ in 0..3 { *sum += ops.next(*sum); }
+    *sum
+}
+fn single<A: Ask>(ops: &mut A) -> usize { ops.next(0) + ops.next(1) }
+
+fn run<'a>(turn: suspend Ask<'a> -> usize) -> usize {
+    let mut turn = turn;
+    let mut reply = 0;
+    loop {
+        reply += 1;
+        turn = match turn {
+            Ask::next(seen, k) => k.resume(reply + seen),
+            Done(sum) => return sum,
+        };
+    }
+}
+
+fn main() -> usize {
+    let mut sum = 1;
+    let mut plain: suspend Ask -> usize = suspend single(_);
+    while let Ask::next(_, k) = plain { plain = k.resume(3); }
+    let first = match plain { Done(n) => n, _ => 0 };
+    let alone = run(suspend single(_));
+    let kept = run(suspend total(_, &mut sum));
+    kept * 100 + sum * 10 + alone + first
+}
