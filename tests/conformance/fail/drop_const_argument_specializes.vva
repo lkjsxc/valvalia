@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT 4
+// witness: {"rustAccept":false}
+struct Block<const N: usize> { value: u8 }
+impl Drop for Block<3> { fn drop(&mut self) {} }
+pub fn probe() -> i64 { let _block = Block::<4> { value: 1u8 }; 1 }

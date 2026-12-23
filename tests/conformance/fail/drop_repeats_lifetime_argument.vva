@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustAccept":false}
+struct Pair<'a, 'b> { left: &'a u8, right: &'b u8 }
+type Same<'a> = Pair<'a, 'a>;
+impl Drop for Same<'_> { fn drop(&mut self) {} }
+pub fn probe() -> i64 { 1 }

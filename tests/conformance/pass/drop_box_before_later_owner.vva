@@ -1,0 +1,23 @@
+// expect: value 2154
+// witness: {}
+// The boxed destructor is first needed while this body is lowered. The box
+// still ends after the owners declared later, at any nesting.
+use std::cell::Cell;
+struct Note<'l> { log: &'l Cell<usize>, digit: usize }
+impl<'l> Drop for Note<'l> {
+    fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.digit); }
+}
+fn boxed<'l>(log: &'l Cell<usize>) {
+    let _first = Box::new(Note { log, digit: 1 });
+    let _second = Note { log, digit: 2 };
+}
+fn nested<'l>(log: &'l Cell<usize>) {
+    let _first = Some(vec![Note { log, digit: 4 }]);
+    let _second = Note { log, digit: 5 };
+}
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    boxed(&log);
+    nested(&log);
+    log.get()
+}

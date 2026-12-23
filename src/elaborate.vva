@@ -1681,74 +1681,32 @@ impl Compiler<'_> {
         ) {
             return Ok(());
         }
-        let candidates = self.implementations.candidates(
+        // Source validation leaves at most one implementation, general in every argument.
+        let Some(witness) = crate::generics::select_implementation(
+            self.source,
+            &self.implementations,
             &self.types,
             &self.applications,
             ty,
             &crate::generics::TraitIdentity::Builtin("Drop".to_string()),
-        );
-        for index in candidates {
-            let im = self.source.impls[index].clone();
-            if let Some(trait_ty) = im.trait_ty {
-                let builtin_drop = matches!(
-                    &self.source.types[trait_ty].kind,
-                    a::Type::Path(path) if crate::generics::bound_identity(self.source, path)
-                        == crate::generics::TraitIdentity::Builtin("Drop".to_string())
-                );
-                if builtin_drop {
-                    let mut sub = BTreeMap::new();
-                    let pattern = match self.source.types[im.target].kind.clone() {
-                        a::Type::Path(p) => p,
-                        _ => return Err(err(im.span, "E_TRAIT", "Drop requires a nominal type")),
-                    };
-                    let (name, actual) = self
-                        .applications
-                        .get(&ty)
-                        .cloned()
-                        .unwrap_or((self.types[ty].name.clone(), Vec::new()));
-                    if pattern.name != name {
-                        continue;
-                    }
-                    let mut parameters = Vec::new();
-                    for parameter in &pattern.args {
-                        if !matches!(&self.source.types[*parameter].kind, a::Type::Path(path) if path.name.starts_with("'"))
-                        {
-                            parameters.push(*parameter);
-                        }
-                    }
-                    if parameters.len() != actual.len() {
-                        continue;
-                    }
-                    for i in 0..parameters.len() {
-                        match &self.source.types[parameters[i]].kind {
-                            a::Type::Path(p) if p.args.is_empty() => {
-                                sub.insert(p.name.clone(), actual[i]);
-                            }
-                            _ => {
-                                return Err(err(
-                                    im.span,
-                                    "E_TRAIT",
-                                    "Drop implementations cannot specialize type arguments",
-                                ));
-                            }
-                        }
-                    }
-                    sub.insert("Self".to_string(), ty);
-                    self.implementation_bounds(index, &sub)?;
-                    let mut methods = Vec::new();
-                    for method in &im.methods {
-                        if self.source.functions[*method].name == "drop" {
-                            methods.push(*method);
-                        }
-                    }
-                    if methods.len() != 1 {
-                        return Err(err(im.span, "E_TRAIT", "Drop requires one drop method"));
-                    }
-                    let function = self.instantiate(methods[0], sub)?;
-                    self.destructors.push((ty, function));
-                }
+        ) else {
+            return Ok(());
+        };
+        let implementation = self.source.impls[witness.implementation].clone();
+        let mut substitutions = witness.substitutions;
+        substitutions.insert("Self".to_string(), ty);
+        self.implementation_bounds(witness.implementation, &substitutions)?;
+        let mut methods = Vec::new();
+        for method in &implementation.methods {
+            if self.source.functions[*method].name == "drop" {
+                methods.push(*method);
             }
         }
+        if methods.len() != 1 {
+            return Err(err(implementation.span, "E_TRAIT", "Drop requires one drop method"));
+        }
+        let function = self.instantiate(methods[0], substitutions)?;
+        self.destructors.push((ty, function));
         Ok(())
     }
     fn compile_function(&mut self, index: usize, instance: &Instance) -> Result<ir::Function> {

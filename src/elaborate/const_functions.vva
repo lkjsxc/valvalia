@@ -72,6 +72,13 @@ impl Compiler<'_> {
         None
     }
 
+    /// Whether source gives this type a Drop implementation. Bodies are lowered
+    /// while `destructors` is still filling, so an absent entry there proves nothing.
+    pub(super) fn has_destructor(&self, ty: usize) -> bool {
+        !self.implementations.candidates(&self.types, &self.applications, ty,
+            &TraitIdentity::Builtin("Drop".to_string())).is_empty()
+    }
+
     // Releasing only backing storage and shared descriptors cannot
     // reorder a destructor or an authority effect.
     pub(super) fn can_release_view_storage(&self, root: usize) -> bool {
@@ -83,7 +90,7 @@ impl Compiler<'_> {
         let mut stored = false;
         while let Some((ty, inside)) = pending.pop() {
             if !seen.insert((ty, inside)) { continue; }
-            if self.destructors.iter().any(|entry| entry.0 == ty)
+            if self.has_destructor(ty)
                 || self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty)) { return false; }
             match &self.types[ty].kind {
                 ir::TypeKind::Ref { mutable: false, .. } => stored |= inside,
@@ -114,8 +121,7 @@ impl Compiler<'_> {
                 if !self.satisfies_bound(ty, "Copy") { return false; }
                 continue;
             }
-            if !self.implementations.candidates(&self.types, &self.applications, ty,
-                &TraitIdentity::Builtin("Drop".to_string())).is_empty() { return false; }
+            if self.has_destructor(ty) { return false; }
             if is_copy(&self.types, ty) { continue; }
             match &self.types[ty].kind {
                 ir::TypeKind::Unit | ir::TypeKind::Bool | ir::TypeKind::Char
