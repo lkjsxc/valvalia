@@ -25,6 +25,14 @@ impl<T: Ord> BinaryHeap<T> {
     }
 }
 
+impl<T: Ord, const N: usize> crate::convert::From<[T; N]> for BinaryHeap<T> {
+    fn from(values: [T; N]) -> Self {
+        let mut heap = Self::new();
+        let mut rest = Vec::from_array(values);
+        while let Some(value) = rest.pop() { heap.push(value); }
+        heap
+    }
+}
 impl<T> crate::prelude::Default for BinaryHeap<T> {
     fn default() -> Self { Self::new() }
 }

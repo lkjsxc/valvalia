@@ -5,6 +5,46 @@ use super::generic_check::{MethodSelection, MethodTarget};
 use crate::generics::TraitIdentity;
 use std::collections::BTreeMap;
 
+/// The declared trait and member that a resolved `Trait::member` path names.
+pub(super) fn trait_path(source: &a::Program, path: &a::Path) -> Option<(a::DeclarationId, usize, String)> {
+    if path.qualification.is_some() { return None; }
+    let declaration = path.declaration?;
+    let entry = source.declarations.get(declaration)?;
+    let a::Item::Trait(owner) = entry.item else { return None; };
+    let member = path.name.as_str().strip_prefix(entry.name.as_str())?.strip_prefix("::")?;
+    if member.contains("::") { return None; }
+    Some((declaration, owner, member.to_string()))
+}
+
+/// `Trait::<A>::member` writes the trait's arguments, `Trait::member::<A>` the member's.
+pub(super) fn trait_path_arguments(source: &a::Program, path: &a::Path) -> (Vec<a::TypeId>, Vec<a::TypeId>) {
+    let owned = !path.args.is_empty()
+        && source.value_argument_lists.get(&path.args[0]).is_some_and(|arguments| !arguments.1);
+    if owned { (path.args.clone(), Vec::new()) } else { (Vec::new(), path.args.clone()) }
+}
+
+/// Whether a written type leaves a `_` for inference.
+pub(super) fn written_hole(source: &a::Program, first: a::TypeId) -> bool {
+    let mut pending = vec![first];
+    while let Some(ty) = pending.pop() {
+        match &source.types[ty].kind {
+            a::Type::Infer => return true,
+            a::Type::Path(path) => {
+                if let Some(qualification) = &path.qualification { pending.push(qualification.receiver); }
+                pending.extend_from_slice(&path.args);
+            }
+            a::Type::Ref { inner, .. } | a::Type::Slice(inner) | a::Type::Array { inner, .. } => pending.push(*inner),
+            a::Type::Tuple(items) => pending.extend_from_slice(items),
+            a::Type::Function { params, result, .. } => {
+                pending.extend_from_slice(params);
+                pending.push(*result);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 impl Compiler<'_> {
     fn validate_parameter_defaults(&mut self, parameters: &[a::GenericParam],
         environment: &BTreeMap<String, usize>, alias: bool) -> Result<()> {
@@ -273,6 +313,67 @@ impl Compiler<'_> {
 }
 
 impl super::Builder<'_, '_> {
+    /// A call through `Trait::member`, or through `<_ as Trait>::member` with a
+    /// written hole, uses the implementing type that inference found.
+    pub(super) fn inferred_trait_call(&mut self, path: &a::Path, callee: a::ExprId, span: a::Span) -> Result<Option<Instance>> {
+        let (owner, member, member_span) = if let Some(qualification) = &path.qualification {
+            let Some(bound) = qualification.trait_ty else { return Ok(None); };
+            if !written_hole(self.compiler.source, qualification.receiver) && !written_hole(self.compiler.source, bound) { return Ok(None); }
+            let declaration = match &self.compiler.source.types[bound].kind { a::Type::Path(bound) => bound.declaration, _ => None };
+            let Some(a::Item::Trait(owner)) = declaration.map(|id| self.compiler.source.declarations[id].item) else { return Ok(None); };
+            (owner, path.name.clone(), qualification.member_span)
+        } else {
+            let Some((_, owner, member)) = trait_path(self.compiler.source, path) else { return Ok(None); };
+            let (written, _) = trait_path_arguments(self.compiler.source, path);
+            if !written.is_empty() && written.len() != self.compiler.source.traits[owner].generics.len() {
+                return Err(err(span, "E_TRAIT", "trait type argument count differs"));
+            }
+            (owner, member, span)
+        };
+        let name = self.compiler.source.traits[owner].name.clone();
+        let mut declared = false;
+        for index in &self.compiler.source.traits[owner].methods {
+            if self.compiler.source.functions[*index].name == member { declared = true; }
+        }
+        if !declared {
+            return Err(err(member_span, "E_TRAIT", &format!("trait {name} declares no function {member}")));
+        }
+        let call = self.inferred.owner_calls.get(&callee).cloned();
+        let Some(call) = call else {
+            return Err(err(span, "E_TYPE", &format!(
+                "cannot infer the type that implements {name} for {name}::{member}; help: annotate the result or write <Type as {name}>::{member}")));
+        };
+        let identity = TraitIdentity::application(owner, call.arguments.clone());
+        // An assumed bound carries the lifetimes it was declared with. An
+        // inferred argument has no written lifetime to compare with them.
+        let assumed = self.compiler.contracts.as_ref().is_some_and(|contracts| contracts.has_trait_assumption(call.receiver, &identity));
+        if assumed && call.arguments.iter().any(|argument| self.compiler.has_view(*argument)) {
+            return Err(err(span, "E_UNSUPPORTED",
+                "lifetime-bearing positional trait arguments require region-aware witness identity"));
+        }
+        let instance = self.compiler.declared_associated_method(call.receiver, &identity, &member, callee, member_span, span, &self.sub)?;
+        Ok(Some(instance))
+    }
+
+    /// The substitutions of an implementation whose trait arguments are those
+    /// that inference found for this `Owner::member(..)` call, if they fit.
+    fn inferred_implementation(&mut self, implementation: usize, known: &BTreeMap<String, usize>, callee: a::ExprId)
+        -> Result<Option<BTreeMap<String, usize>>> {
+        let call = self.inferred.owner_calls.get(&callee).cloned();
+        let Some(call) = call else { return Ok(None); };
+        let Some(owner) = call.selected else { return Ok(None); };
+        let Some(bound) = self.compiler.source.impls[implementation].trait_ty else { return Ok(None); };
+        let a::Type::Path(path) = self.compiler.source.types[bound].kind.clone() else { return Ok(None); };
+        let declared = path.declaration.map(|id| self.compiler.source.declarations[id].item);
+        if declared != Some(a::Item::Trait(owner)) || path.args.len() != call.arguments.len() { return Ok(None); }
+        let mut substitutions = known.clone();
+        for (written, actual) in path.args.iter().zip(&call.arguments) {
+            if !self.infer_type_matches(*written, *actual, &mut substitutions)?
+                || self.compiler.resolve(*written, &substitutions).ok() != Some(*actual) { return Ok(None); }
+        }
+        Ok(Some(substitutions))
+    }
+
     fn scoped_associated_contract(
         &mut self, receiver: usize, name: &str, expression: a::ExprId, span: a::Span,
     ) -> Result<Option<Instance>> {
@@ -352,6 +453,7 @@ impl super::Builder<'_, '_> {
         let mut incompatible_inherent: Vec<(usize, usize, BTreeMap<String, usize>)> = Vec::new();
         let mut provided: Vec<(usize, usize, BTreeMap<String, usize>)> = Vec::new();
         let mut prerequisite_problem = None;
+        let mut inferred: Vec<usize> = Vec::new();
         for index in implementations {
             let implementation = self.compiler.source.impls[index].clone();
             let declaration = implementation.trait_ty.and_then(|ty| match &self.compiler.source.types[ty].kind {
@@ -376,6 +478,10 @@ impl super::Builder<'_, '_> {
             if self.compiler.resolve(implementation.target, &substitutions).ok() != Some(receiver)
                 || (!canonical && !self.trait_available(&implementation, receiver, span)) {
                 continue;
+            }
+            if let Some(known) = self.inferred_implementation(index, &substitutions, expression)? {
+                substitutions = known;
+                inferred.push(index);
             }
             if let Err(problem) = self.compiler.implementation_bounds(index, &substitutions) {
                 prerequisite_problem.get_or_insert(problem);
@@ -439,7 +545,10 @@ impl super::Builder<'_, '_> {
                 }
                 family = declared;
             }
-            if same_family {
+            if same_family && inferred.len() == 1usize
+                && candidates.iter().any(|(implementation, _, _)| *implementation == inferred[0usize]) {
+                candidates.retain(|(implementation, _, _)| *implementation == inferred[0usize]);
+            } else if same_family {
                 let mut matching = Vec::new();
                 for (implementation, source, mut substitutions) in candidates {
                     let parameters = self.compiler.source.functions[source].params.clone();

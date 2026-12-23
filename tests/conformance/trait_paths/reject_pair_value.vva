@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The value put in later must last as long as the map, whatever the key does.
+use std::collections::HashMap;
+pub fn probe() -> i32 {
+    let mut map = HashMap::from([("k", "x")]);
+    { let short = String::from("short"); map.insert("k", short.as_str()); }
+    map["k"].len() as i32
+}

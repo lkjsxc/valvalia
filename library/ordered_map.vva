@@ -637,11 +637,18 @@ impl<IR: Ord, V> crate::iter::FromIterator<(IR, V)> for BTreeMap<IR, V> {
     }
 }
 impl<IR: Ord, V> BTreeMap<IR, V> {
-    // An implementation cannot yet take a length from its trait argument alone,
-    // so this is an inherent function and `.into()` does not reach it.
-    pub fn from<const N: usize>(entries: [(IR, V); N]) -> Self { Self::from_iter(entries) }
     pub fn from_iter<I: crate::iter::IntoIterator>(entries: I) -> Self where I::IntoIter: crate::iter::Iterator<Item = (IR, V)> {
         <Self as crate::iter::FromIterator<(IR, V)>>::from_iter(entries)
+    }
+}
+impl<IR: Ord, V, const N: usize> crate::convert::From<[(IR, V); N]> for BTreeMap<IR, V> {
+    fn from(entries: [(IR, V); N]) -> Self {
+        // Taken from a Vec, a borrowed key and a borrowed value stay apart.
+        let mut rest = Vec::from_array(entries);
+        rest.reverse();
+        let mut result = Self::new();
+        while let Some((key, value)) = rest.pop() { result.insert(key, value); }
+        result
     }
 }
 impl<IR: Ord, V> crate::iter::Extend<(IR, V)> for BTreeMap<IR, V> {

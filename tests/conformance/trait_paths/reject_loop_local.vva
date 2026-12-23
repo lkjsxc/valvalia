@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+fn cells<'a, T: Cell<'a>>(text: &'a str) -> Vec<T> {
+    let own = String::from(text);
+    let row = [own.as_str()];
+    let mut out = Vec::new();
+    for part in &row { out.push(T::parse(*part)); }
+    out
+}
+pub fn probe() -> i32 { let v: Vec<&str> = cells("a"); v.len() as i32 }

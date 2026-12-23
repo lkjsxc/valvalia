@@ -105,7 +105,88 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
             }
         }
     }
+    supertraits(source)
+}
+
+/// `impl Sub<'b> for P<'a, 'b>` with `trait Sub<'p>: Two<'p>` needs an
+/// implementation of `Two<'b>` for that type, not of `Two<'a>`. Whether one
+/// exists at all is checked where trait bounds are.
+fn supertraits(source: &Program) -> Result<(), Diagnostic> {
+    for implementation in &source.impls {
+        let Some(header) = implementation.trait_ty else { continue; };
+        let Some((own, _)) = application(source, header, &BTreeMap::new()) else { continue; };
+        if source.traits[own].bounds.is_empty() { continue; }
+        let mut required = Vec::new();
+        collect(source, "Self", &vec![header], &BTreeMap::new(), &mut required);
+        for needed in &required {
+            // Type arguments also tell implementations apart; the bound check
+            // that knows them selects one.
+            if needed.owner == own || !source.traits[needed.owner].generics.is_empty() { continue; }
+            for candidate in &source.impls {
+                let Some(found) = candidate.trait_ty else { continue; };
+                let Some((owner, given)) = application(source, found, &BTreeMap::new()) else { continue; };
+                if owner != needed.owner { continue; }
+                let Some((names, differ)) = header_lifetimes(source, candidate, implementation.target) else { continue; };
+                if differ {
+                    return Err(Diagnostic::new(implementation.span, "E_TRAIT", &format!(
+                        "supertrait {} is implemented for this type only where its lifetimes are equal",
+                        source.traits[owner].name)));
+                }
+                for (parameter, name) in &given {
+                    let Some(given) = names.get(name) else { continue; };
+                    let Some(wanted) = needed.lifetimes.get(parameter) else { continue; };
+                    if given == wanted || given == "'_" || wanted == "'_" { continue; }
+                    return Err(Diagnostic::new(implementation.span, "E_TRAIT", &format!(
+                        "supertrait {} is implemented for this type with lifetime {given}, not {wanted}",
+                        source.traits[owner].name)));
+                }
+            }
+        }
+    }
     Ok(())
+}
+
+/// What each lifetime in an implementation's target stands for when the target
+/// is `actual`, and whether one would stand for two different ones. None where
+/// the two types differ in more than lifetimes.
+fn header_lifetimes(source: &Program, implementation: &Impl, actual: TypeId) -> Option<(BTreeMap<String, String>, bool)> {
+    let mut differ = false;
+    let mut result: BTreeMap<String, String> = BTreeMap::new();
+    let mut pending = vec![(implementation.target, actual)];
+    while let Some((pattern, actual)) = pending.pop() {
+        let (left, right) = match (&source.types[pattern].kind, &source.types[actual].kind) {
+            (Type::Path(left), _) if left.declaration.is_none() && left.qualification.is_none()
+                && implementation.generics.iter().any(|parameter: &GenericParam|
+                    !parameter.lifetime && parameter.name == left.name) => continue,
+            (Type::Path(left), Type::Path(right)) => {
+                if left.name.starts_with('\'') && right.name.starts_with('\'') { (left.name.clone(), right.name.clone()) }
+                else if left.declaration == right.declaration && left.name == right.name
+                    && left.qualification.is_none() && right.qualification.is_none() { (String::new(), String::new()) }
+                else { return None; }
+            }
+            (Type::Ref { mutable, lifetime, .. }, Type::Ref { mutable: other, lifetime: actual, .. }) => {
+                if mutable != other { return None; }
+                (lifetime.clone(), actual.clone())
+            }
+            (Type::Slice(_), Type::Slice(_)) | (Type::Tuple(_), Type::Tuple(_)) => (String::new(), String::new()),
+            (Type::Array { len, .. }, Type::Array { len: other, .. }) if len == other => (String::new(), String::new()),
+            _ => return None,
+        };
+        if !left.is_empty() {
+            let named = if right.is_empty() { "'_".to_string() } else { right };
+            if named != "'_" {
+                if let Some(known) = result.get(&left) {
+                    if *known != "'_" && *known != named { differ = true; }
+                }
+                result.insert(left, named);
+            } else if !result.contains_key(&left) { result.insert(left, named); }
+        }
+        let left = type_children(source, pattern);
+        let right = type_children(source, actual);
+        if left.len() != right.len() { return None; }
+        for (pattern, actual) in left.iter().zip(&right) { pending.push((*pattern, *actual)); }
+    }
+    Some((result, differ))
 }
 
 /// The lifetimes a type parameter's or projection's values may borrow for.

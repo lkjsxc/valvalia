@@ -555,43 +555,62 @@ impl Infer<'_, '_> {
         )?))
     }
 
-    /// `u64::from(x)` or `Name::from(x)` without an inherent method of that
-    /// name: the traits of a primitive or non-generic owner can type the call.
-    /// The result stays blocked, as before, when they do not decide it.
+    /// `u64::from(x)`, `Vec::from(x)` or `Name::from(x)` without an inherent
+    /// method of that name: the traits of the owner can type the call, and
+    /// its arguments can determine omitted owner arguments. The result stays
+    /// blocked, as before, when they do not decide it.
     pub(super) fn trait_owner_header(
         &mut self,
+        callee: a::ExprId,
         path: &a::Path,
         arguments: &[Variable],
         scope: a::ModuleId,
         span: a::Span,
-    ) -> Variable {
+    ) -> Result<Variable> {
         let result = self.blocked();
-        let Some(separator) = path.name.rfind("::") else { return result; };
+        let Some(separator) = path.name.rfind("::") else { return Ok(result); };
         let owner = &path.name.as_str()[..separator];
         let name = &path.name.as_str()[separator + 2..];
+        let owned = !path.args.is_empty()
+            && self.source.value_argument_lists.get(&path.args[0]).is_some_and(|list| !list.1);
+        let written = if owned { path.args.clone() } else { Vec::new() };
+        let types = if owned { Vec::new() } else { path.args.clone() };
         let receiver = match path.declaration {
             Some(declaration) => {
-                if !matches!(self.source.declarations[declaration].item, a::Item::Struct(_) | a::Item::Enum(_))
-                    || !super::parameters(self.source, declaration).is_empty() {
-                    return result;
+                if !matches!(self.source.declarations[declaration].item, a::Item::Struct(_) | a::Item::Enum(_)) {
+                    return Ok(result);
                 }
                 for index in self.implementations.method_candidates_by_head(Some(owner), name) {
                     let implementation = &self.source.impls[index];
                     if implementation.trait_ty.is_none()
                         && crate::generics::implementation_method(self.source, index, name).is_some() {
-                        return result;
+                        return Ok(result);
                     }
                 }
-                self.shaped(Shape::Nominal(declaration, Vec::new()))
+                let applied = a::Path { qualification: None, bindings: Vec::new(), declaration: Some(declaration),
+                    name: owner.to_string(), args: written };
+                let Some(receiver) = self.nominal_application(&applied)? else { return Ok(result); };
+                receiver
+            }
+            None if matches!(owner, "Vec" | "Box") && written.len() < 2usize => {
+                let environment = self.environment.clone();
+                let inner = match written.first() {
+                    Some(ty) => self.source_type(*ty, &environment)?,
+                    None => self.unknown(),
+                };
+                self.shaped(if owner == "Vec" { Shape::Vec(inner) } else { Shape::Box(inner) })
             }
             None => {
-                if !matches!(owner, "bool" | "char" | "f32" | "f64") && !integer_name(owner) { return result; }
+                if !matches!(owner, "bool" | "char" | "f32" | "f64") && !integer_name(owner) { return Ok(result); }
                 self.atom(owner)
             }
         };
-        self.obligation(Obligation::Associated { receiver, name: name.to_string(), types: path.args.clone(), scope,
+        if !owned {
+            self.definition.owner_calls.insert(callee, super::OwnerCall { selected: None, receiver, arguments: Vec::new() });
+        }
+        self.obligation(Obligation::Associated { callee, receiver, name: name.to_string(), types, scope,
             arguments: arguments.to_vec(), result, span });
-        result
+        Ok(result)
     }
 }
 

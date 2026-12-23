@@ -1,0 +1,14 @@
+// expect: value 0
+// witness: {}
+// Implementations that differ in type arguments may differ in lifetimes too.
+trait Text<'x, T> { fn text(&self, key: T) -> &'x str; }
+trait Named<'p>: Text<'p, i64> { fn size(&self) -> usize; }
+struct Pair<'a, 'b> { a: &'a str, b: &'b str }
+impl<'a, 'b> Text<'a, i64> for Pair<'a, 'b> { fn text(&self, key: i64) -> &'a str { self.a } }
+impl<'a, 'b> Text<'b, u8> for Pair<'a, 'b> { fn text(&self, key: u8) -> &'b str { self.b } }
+impl<'a, 'b> Named<'a> for Pair<'a, 'b> { fn size(&self) -> usize { self.b.len() } }
+pub fn probe() -> i32 {
+    let pair = Pair { a: "ab", b: "c" };
+    if pair.size() != 1 { return 1; }
+    0
+}

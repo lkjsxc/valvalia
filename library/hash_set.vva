@@ -112,10 +112,14 @@ impl<T: Eq + Hash, S: BuildHasher> crate::iter::Extend<T> for HashSet<T, S> {
         for value in values { self.insert(value); }
     }
 }
-impl<T: Eq + Hash> HashSet<T> {
-    // An implementation cannot yet take a length from its trait argument alone,
-    // so this is an inherent function and `.into()` does not reach it.
-    pub fn from<const N: usize>(values: [T; N]) -> Self { Self::from_iter(values) }
+impl<T: Eq + Hash, const N: usize> crate::convert::From<[T; N]> for HashSet<T> {
+    fn from(values: [T; N]) -> Self {
+        let mut rest = Vec::from_array(values);
+        rest.reverse();
+        let mut result = Self::new();
+        while let Some(value) = rest.pop() { result.insert(value); }
+        result
+    }
 }
 impl<T: Eq + Hash, S: BuildHasher + crate::prelude::Default> HashSet<T, S> {
     pub fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {

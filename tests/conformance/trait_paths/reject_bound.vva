@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+struct Plain { value: i32 }
+pub fn probe() -> i32 { let plain: Plain = Default::default(); plain.value }

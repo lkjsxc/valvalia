@@ -1,0 +1,24 @@
+// expect: value 0
+// `_` in a qualified path stands for the type that context gives.
+trait Unit { fn unit() -> Self; fn scaled(by: i64) -> Self; }
+#[derive(PartialEq, Debug)]
+struct Km(i64);
+#[derive(PartialEq, Debug)]
+struct Kg(i64);
+impl Unit for Km { fn unit() -> Km { Km(1) } fn scaled(by: i64) -> Km { Km(by) } }
+impl Unit for Kg { fn unit() -> Kg { Kg(1) } fn scaled(by: i64) -> Kg { Kg(by * 1000) } }
+fn both<A: Unit, B: Unit>() -> (A, B) { (<_ as Unit>::unit(), Unit::unit()) }
+fn weigh(value: Kg) -> i64 { value.0 }
+pub fn probe() -> i32 {
+    let far: Km = <_ as Unit>::scaled(3);
+    if far != Km(3) || weigh(<_ as Unit>::scaled(2)) != 2000 { return 1; }
+    let pair: (Kg, Km) = both();
+    if pair != (Kg(1), Km(1)) { return 2; }
+    let list: Vec<i32> = <_ as Default>::default();
+    if !list.is_empty() { return 3; }
+    let wide: i64 = <_ as From<i32>>::from(9);
+    let same = <i64 as From<_>>::from(8i32);
+    let nested: Option<Vec<u8>> = Some(<Vec<_> as Default>::default());
+    if wide != 9 || same != 8 || nested != Some(Vec::new()) { return 4; }
+    0
+}

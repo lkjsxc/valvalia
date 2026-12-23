@@ -187,6 +187,7 @@ pub(super) struct DefinitionTypes {
     // Values are inference variables here, and resolved types in Types below.
     method_applications: BTreeMap<a::ExprId, MethodApplication>,
     call_applications: BTreeMap<a::ExprId, CallApplication>,
+    owner_calls: BTreeMap<a::ExprId, OwnerCall>,
     direct_iterators: BTreeSet<a::ExprId>,
     defaulted_indices: BTreeSet<a::ExprId>,
     closures: BTreeMap<a::ExprId, closures::Closure>,
@@ -205,6 +206,16 @@ pub(super) struct CallApplication {
     pub(super) function: usize,
     pub(super) arguments: BTreeMap<String, usize>,
 }
+/// What inference finds for a call that does not write its whole owner, by callee:
+/// the receiver, and for `Trait::member(..)` or `<_ as Trait<_>>::member(..)`
+/// the trait arguments. `selected` names the trait of `Owner::member(..)` when
+/// only its arguments tell the owner's implementations apart.
+#[derive(Clone)]
+pub(super) struct OwnerCall {
+    pub(super) selected: Option<usize>,
+    pub(super) receiver: usize,
+    pub(super) arguments: Vec<usize>,
+}
 #[derive(Clone, Default)]
 pub(super) struct Types {
     pub(super) expressions: BTreeMap<a::ExprId, usize>,
@@ -212,6 +223,7 @@ pub(super) struct Types {
     pub(super) holes: BTreeMap<a::TypeId, usize>,
     pub(super) method_applications: BTreeMap<a::ExprId, MethodApplication>,
     pub(super) call_applications: BTreeMap<a::ExprId, CallApplication>,
+    pub(super) owner_calls: BTreeMap<a::ExprId, OwnerCall>,
     pub(super) direct_iterators: BTreeSet<a::ExprId>,
     pub(super) defaulted_indices: BTreeSet<a::ExprId>,
 }
@@ -280,6 +292,18 @@ impl DefinitionTypes {
             result.call_applications.insert(*expression, CallApplication {
                 function: application.function, arguments,
             });
+        }
+        for (callee, call) in &self.owner_calls {
+            let span = compiler.source.exprs[*callee].span;
+            let Some(receiver) = self.materialize(call.receiver, compiler, substitutions, &mut known, span)? else { continue; };
+            let mut arguments = Vec::new();
+            for variable in &call.arguments {
+                if let Some(ty) = self.materialize(*variable, compiler, substitutions, &mut known, span)? { arguments.push(ty); }
+            }
+            // An open receiver or argument stays absent. Lowering then asks for a type.
+            if arguments.len() == call.arguments.len() {
+                result.owner_calls.insert(*callee, OwnerCall { selected: call.selected, receiver, arguments });
+            }
         }
         for (expression, application) in &self.method_applications {
             let span = compiler.source.exprs[*expression].span;
@@ -604,6 +628,7 @@ enum Obligation {
         span: a::Span,
     },
     Associated {
+        callee: a::ExprId,
         receiver: Variable,
         name: String,
         types: Vec<a::TypeId>,
@@ -2366,7 +2391,7 @@ impl Infer<'_, '_> {
                 };
                 let output = if let Some(path) = path {
                     if path.qualification.is_some() {
-                        self.qualified_header(&path, &values, callee_scope, span)?
+                        self.qualified_header(callee, &path, &values, callee_scope, span)?
                     } else if path.declaration.is_none() && path.name == "Vec::from_array" {
                         if values.len() != 1 || path.args.len() > 1 {
                             return Err(err(span, "E_TYPE", "Vec::from_array requires one fixed array"));
@@ -2477,6 +2502,10 @@ impl Infer<'_, '_> {
                             self.call_signature(Some(id), index, &path.args, &values, span)?
                         }
                     } else if let Some(result) =
+                        self.trait_path_header(callee, &path, &values, span)?
+                    {
+                        result
+                    } else if let Some(result) =
                         self.associated_header(id, &path, &values, callee_scope, span)?
                     {
                         result
@@ -2487,7 +2516,7 @@ impl Infer<'_, '_> {
                         }
                         match self.constructor(&path, &fields, span)? {
                             Some(result) => result,
-                            None => self.trait_owner_header(&path, &values, callee_scope, span),
+                            None => self.trait_owner_header(callee, &path, &values, callee_scope, span)?,
                         }
                     }
                 } else {
@@ -3161,8 +3190,8 @@ impl Infer<'_, '_> {
                     _ => return Ok(false),
                 }
             }
-            Obligation::Associated { receiver, name, types, scope, arguments, result, span } => {
-                return self.associated_receiver_header(receiver, &name, &types, &arguments, result, (id, scope, span));
+            Obligation::Associated { callee, receiver, name, types, scope, arguments, result, span } => {
+                return self.associated_receiver_header(receiver, &name, &types, &arguments, result, (id, callee, scope, span));
             }
             Obligation::Method {
                 expression,
@@ -3710,6 +3739,7 @@ pub(super) fn infer(
             family_members: BTreeMap::new(),
             method_applications: BTreeMap::new(),
             call_applications: BTreeMap::new(),
+            owner_calls: BTreeMap::new(),
             direct_iterators: BTreeSet::new(),
             defaulted_indices: BTreeSet::new(),
             closures: BTreeMap::new(), local_paths: Vec::new(), semantic_bindings: Vec::new(), dimension_equations: Vec::new(),
@@ -3877,6 +3907,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
                 family_members: BTreeMap::new(),
                 method_applications: BTreeMap::new(),
                 call_applications: BTreeMap::new(),
+                owner_calls: BTreeMap::new(),
                 direct_iterators: BTreeSet::new(),
                 defaulted_indices: BTreeSet::new(),
                 closures: BTreeMap::new(),

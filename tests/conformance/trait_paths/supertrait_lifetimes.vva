@@ -1,0 +1,17 @@
+// expect: value 0
+// witness: {}
+trait Text<'x> { fn text(&self) -> &'x str; }
+trait Named<'p>: Text<'p> { fn size(&self) -> usize; }
+struct Pair<'a, 'b> { a: &'a str, b: &'b str }
+impl<'k, 'l> Text<'l> for Pair<'k, 'l> { fn text(&self) -> &'l str { self.b } }
+impl<'a, 'b> Named<'b> for Pair<'a, 'b> { fn size(&self) -> usize { self.a.len() } }
+impl<'x> Text<'x> for u8 { fn text(&self) -> &'x str { "u8" } }
+impl<'q> Named<'q> for u8 { fn size(&self) -> usize { 2 } }
+impl<'x, T> Text<'x> for &'x [T] { fn text(&self) -> &'x str { "slice" } }
+impl<'q> Named<'q> for &'q [i32] { fn size(&self) -> usize { self.len() } }
+fn both<'p, T: Named<'p>>(value: T) -> usize { value.text().len() * 10 + value.size() }
+pub fn probe() -> i32 {
+    let numbers = [1i32, 2, 3];
+    if both(Pair { a: "a", b: "bc" }) != 21 || both(7u8) != 22 || both(&numbers[..]) != 53 { return 1; }
+    0
+}

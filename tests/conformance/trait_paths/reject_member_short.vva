@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0782"}
+trait Make { fn make() -> Self; }
+impl Make for i32 { fn make() -> i32 { 1 } }
+pub fn probe() -> i32 { let value: i32 = Make::missing(); value }

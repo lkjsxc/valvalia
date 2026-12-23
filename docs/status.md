@@ -24,6 +24,9 @@
   matched all 65,536 binary16 dot inputs and 8,704 each of fused operations
   and narrowings on the interpreter and both native paths.
   [Dot benchmark](optimization-ledger.md#dense-slice-operations-2026-12-22)
+- `Default::default()`, `From::from(x)` and `<_ as Trait>::f()` find the type from
+  the call's surroundings, and every collection converts from an array through
+  `From` and `into`. [Cases](../tests/conformance/trait_paths/)
 - [`std::regex`](language.md#regular-expressions) searches in linear time with the
   syntax and results of Rust's `regex` crate. A pattern in the program is checked by
   the compiler, and its number of groups is part of its type.

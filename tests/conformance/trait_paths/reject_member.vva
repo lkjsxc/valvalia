@@ -1,0 +1,3 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0576"}
+pub fn probe() -> i32 { let value: i32 = <_ as Default>::missing(); value }

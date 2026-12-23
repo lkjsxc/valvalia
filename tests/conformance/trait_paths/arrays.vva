@@ -1,0 +1,32 @@
+// expect: value 0
+// Every collection converts from an array, by name and through `into`.
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque};
+struct Bag<T> { items: Vec<T> }
+impl<T, const N: usize> From<[T; N]> for Bag<T> { fn from(items: [T; N]) -> Self { Bag { items: Vec::from(items) } } }
+fn owned<T, const N: usize>(items: [T; N]) -> Vec<T> { items.into() }
+fn count<C: Into<Vec<i64>>>(values: C) -> usize { let values: Vec<i64> = values.into(); values.len() }
+pub fn probe() -> i32 {
+    let list = Vec::from([1i64, 2, 3]);
+    let texts: Vec<String> = [String::from("a"), String::from("b")].into();
+    if list[2] != 3 || list.len() != 3 || texts[1] != "b" { return 1; }
+    if owned([1u8, 2]) != vec![1u8, 2] || count([4i64, 5]) != 2 || count(vec![1i64]) != 1 { return 2; }
+    let mut queue = VecDeque::from([1i32, 2]);
+    queue.push_front(0);
+    let moved: VecDeque<i32> = [7, 8].into();
+    if queue[0] != 0 || queue[2] != 2 || moved[1] != 8 { return 3; }
+    let mut heap = BinaryHeap::from([3i32, 9, 4]);
+    if heap.pop() != Some(9i32) || heap.pop() != Some(4i32) || heap.len() != 1 { return 4; }
+    let ages: HashMap<&str, i32> = [("x", 1), ("y", 2)].into();
+    let more = HashMap::from([("x", 1i32), ("x", 5)]);
+    if ages.len() != 2 || more.get("x") != Some(&5) || more.len() != 1 { return 5; }
+    let seen: HashSet<char> = ['a', 'b', 'a'].into();
+    let order: BTreeSet<i32> = [3, 1, 2].into();
+    let names: BTreeMap<i32, String> = BTreeMap::from([(2, String::from("two")), (1, String::from("one"))]);
+    if seen.len() != 2 || order.into_iter().next() != Some(1i32) || names.get(&1).unwrap() != "one" { return 6; }
+    let bag = Bag::from([5i32, 6]);
+    let empty: Bag<i32> = From::from([]);
+    if bag.items != vec![5i32, 6] || !empty.items.is_empty() { return 7; }
+    let deque: VecDeque<i64> = VecDeque::from(vec![1i64]);
+    if deque.len() != 1 { return 8; }
+    0
+}

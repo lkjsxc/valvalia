@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+struct Wide { value: i64 }
+impl From<i64> for Wide { fn from(value: i64) -> Self { Wide { value } } }
+pub fn probe() -> i32 { let wide: Wide = From::from("a"); wide.value as i32 }

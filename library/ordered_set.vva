@@ -18,9 +18,6 @@ impl<T: Ord> BTreeSet<T> {
     pub fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
         <Self as crate::iter::FromIterator<T>>::from_iter(values)
     }
-    // An implementation cannot yet take a length from its trait argument alone,
-    // so this is an inherent function and `.into()` does not reach it.
-    pub fn from<const N: usize>(values: [T; N]) -> Self { Self::from_iter(values) }
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -183,6 +180,15 @@ impl<T: Ord> crate::iter::FromIterator<T> for BTreeSet<T> {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
         let mut result = Self::new();
         for value in values { result.insert(value); }
+        result
+    }
+}
+impl<T: Ord, const N: usize> crate::convert::From<[T; N]> for BTreeSet<T> {
+    fn from(values: [T; N]) -> Self {
+        let mut rest = Vec::from_array(values);
+        rest.reverse();
+        let mut result = Self::new();
+        while let Some(value) = rest.pop() { result.insert(value); }
         result
     }
 }

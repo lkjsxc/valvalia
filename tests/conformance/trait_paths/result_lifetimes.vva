@@ -1,0 +1,30 @@
+// expect: value 0
+// witness: {}
+trait Two<'x, 'y> { fn one(&self) -> &'x str; fn two(&self) -> &'y str; }
+
+trait Row<'x> { fn cells(&self) -> Vec<&'x str>; fn cell(&self, at: usize) -> Option<&'x str>; }
+struct Pair<'a, 'b> { a: &'a str, b: &'b str }
+impl<'a, 'b> Two<'a, 'b> for Pair<'a, 'b> {
+    fn one(&self) -> &'a str { self.a }
+    fn two(&self) -> &'b str { self.b }
+}
+impl<'a> Row<'a> for Pair<'a, 'a> {
+    fn cells(&self) -> Vec<&'a str> { vec![self.a, self.b] }
+    fn cell(&self, at: usize) -> Option<&'a str> { if at == 0 { Some(self.a) } else { None } }
+}
+fn first<'x, 'y, T: Two<'x, 'y>>(pair: &T) -> &'x str { let text = pair.one(); text }
+fn longer<'x: 'y, 'y, T: Two<'x, 'y>>(pair: &T) -> &'y str {
+    if pair.one().len() > pair.two().len() { pair.one() } else { pair.two() }
+}
+fn all<'x, T: Row<'x>>(row: T) -> Vec<&'x str> { let mut all = row.cells(); all.push(row.cell(0).unwrap()); all }
+fn size<'x, 'y, T: Two<'x, 'y>>(pair: &T) -> usize { let both = [pair.one(), pair.two()]; both[0].len() + both[1].len() }
+pub fn probe() -> i32 {
+    let long = String::from("long");
+    let one = { let pair = Pair { a: &long, b: "s" }; first(&pair) };
+    if one != "long" { return 1; }
+    let pair = Pair { a: &long, b: "b" };
+    if longer(&pair) != "long" || size(&pair) != 5 { return 2; }
+    let row = all(Pair { a: &long, b: "b" });
+    if row != vec!["long", "b", "long"] { return 3; }
+    0
+}
