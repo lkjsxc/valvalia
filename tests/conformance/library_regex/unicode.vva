@@ -1,0 +1,14 @@
+// expect: value 0
+// Classes and case folding from the tables of Unicode 17.0.0.
+use std::regex::Regex;
+fn first(pattern: &str, text: &str) -> String {
+    match Regex::new(pattern).unwrap().find(text) { Some(m) => m.as_str().to_string(), None => "-".to_string() }
+}
+fn differs(got: String, want: &str) -> usize { if got.as_str() == want { 0 } else { 1 } }
+pub fn probe() -> usize {
+    differs(first("\\p{Greek}+", "abγδ1"), "γδ") + differs(first("\\p{sc=Han}+", "a日本語。"), "日本語")
+        + differs(first("[\\p{Greek}&&\\p{Lu}]", "γΔ"), "Δ") + differs(first("(?i)ς+", "xσΣς"), "σΣς")
+        + differs(first("(?i)k", "\u{212a}"), "\u{212a}") + differs(first("(?i-u)k", "\u{212a}K"), "K")
+        + differs(first("\\d+", "٣٤x"), "٣٤") + differs(first("(?-u)\\d+", "٣4"), "4")
+        + differs(first("\\w\\B\\w", "é, ñu"), "ñu")
+}

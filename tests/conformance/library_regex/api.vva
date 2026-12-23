@@ -1,0 +1,36 @@
+// expect: value 0
+use std::regex::{escape, Captures, Regex, RegexBuilder};
+fn differs(got: &str, want: &str) -> usize { if got == want { 0 } else { 1 } }
+pub fn probe() -> usize {
+    let mut bad = 0usize;
+    let pair = Regex::new("(?P<key>[a-z]+)=(?P<value>[0-9]*)").unwrap();
+    let text = "a=1, bc=22, d=";
+    bad += differs(&*pair.replace_all(text, "$value:${key}s$$"), "1:as$, 22:bcs$, :ds$");
+    bad += differs(&*pair.replace(text, "-"), "-, bc=22, d=");
+    bad += differs(&*pair.replacen(text, 2, "$2$unknown"), "1, 22, d=");
+    bad += differs(&*pair.replacen_literal(text, 0, "$1"), "$1, $1, $1");
+    let mut turn = 0usize;
+    let numbered = pair.replace_all_with(text, |c: &Captures<'_, '_>| -> String { turn += 1; format!("{}{}", c.name("key").unwrap().as_str(), turn) });
+    bad += differs(&*numbered, "a1, bc2, d3");
+    match pair.replace_all("none", "x") { std::borrow::Cow::Borrowed(same) => { bad += differs(same, "none"); } std::borrow::Cow::Owned(_) => { bad += 1; } }
+    let comma = Regex::new(", *").unwrap();
+    let mut parts = String::new();
+    for part in comma.split(",a, b,") { parts.push_str(&format!("[{}]", part)); }
+    for part in comma.splitn("a,b,c", 2) { parts.push_str(&format!("({})", part)); }
+    bad += differs(&parts, "[][a][b][](a)(b,c)");
+    let mut names = String::new();
+    for name in pair.capture_names() { match name { Some(name) => { names.push_str(name); } None => { names.push('-'); } } }
+    bad += differs(&names, "-keyvalue");
+    // An empty match does not touch the match before it.
+    let mut empty = String::new();
+    for m in Regex::new("a*").unwrap().find_iter("baaé") { empty.push_str(&format!("{}-{} ", m.start(), m.end())); }
+    bad += differs(&empty, "0-0 1-3 5-5 ");
+    let odd = Regex::new(&escape("a.b*[c]")).unwrap();
+    if !odd.is_match("xa.b*[c]") || odd.is_match("aabb[c]") { bad += 1; }
+    let set = RegexBuilder::new("^ b . $ # a comment").case_insensitive(true).multi_line(true).dot_matches_new_line(false).ignore_whitespace(true).build().unwrap();
+    if set.find("a\nBc\n").unwrap().range() != (2usize..4usize) { bad += 1; }
+    // What stands before the start still counts.
+    let word = Regex::new("(?-u:\\b)b").unwrap();
+    if word.find_at("ab", 1).is_some() || !word.is_match("a b") { bad += 1; }
+    bad
+}

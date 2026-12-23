@@ -415,12 +415,14 @@ pub(crate) fn stands(look: u32, before: u32, after: u32) -> bool {
 /// is no text, one for the end and one that stands for every scalar outside ASCII.
 pub(crate) struct Alphabet {
     pub(crate) bytes: bool,
-    pub(crate) near: Vec<u32>,
+    /// The symbol of each byte. In text, one of a longer scalar has the last symbol.
+    pub(crate) near: [u32; 256],
     cuts: Vec<u32>,
     symbols: Vec<u32>,
     pub(crate) traits: Vec<u32>,
     pub(crate) broken: u32,
     pub(crate) end: u32,
+    /// The length of a table row, a power of two above every symbol.
     pub(crate) width: usize,
     members: Vec<u32>,
     sets: Vec<Span>,
@@ -456,7 +458,7 @@ fn alphabet(ranges: &[Range], sets: &[Span], asked: &[bool], bytes: bool) -> Alp
     for range in ranges { cuts.push(range.low); cuts.push(range.high + 1); }
     cuts.sort_unstable();
     cuts.dedup();
-    let mut out = Alphabet { bytes, near: Vec::new(), cuts, symbols: Vec::new(), traits: Vec::new(), broken: 0, end: 0,
+    let mut out = Alphabet { bytes, near: [0u32; 256], cuts, symbols: Vec::new(), traits: Vec::new(), broken: 0, end: 0,
         width: 0, members: Vec::new(), sets: Vec::new() };
     let pieces = out.cuts.len();
     let mut symbols = vec![0u32; pieces];
@@ -517,7 +519,7 @@ fn alphabet(ranges: &[Range], sets: &[Span], asked: &[bool], bytes: bool) -> Alp
     }
     out.broken = count;
     out.end = count + 1;
-    out.width = count as usize + 3;
+    out.width = (count as usize + 3).next_power_of_two();
     let ascii = ascii_class(13);
     let word = if asked[1] { unicode_class(WORD) } else { Vec::new() };
     for scalar in witness {
@@ -533,7 +535,7 @@ fn alphabet(ranges: &[Range], sets: &[Span], asked: &[bool], bytes: bool) -> Alp
     let mut byte = 0u32;
     while byte < 256 {
         let symbol = if byte < 128 || bytes { out.symbol(byte) } else { count + 2 };
-        out.near.push(symbol);
+        out.near[byte as usize] = symbol;
         byte += 1;
     }
     out

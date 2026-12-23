@@ -244,7 +244,7 @@ impl Automaton {
             return self.enter(width, traits, matched);
         }
         let next = self.enter(width, traits, matched);
-        self.table[(from + symbol) as usize] = next;
+        self.table[(from | symbol) as usize] = next;
         next
     }
 }
@@ -258,6 +258,9 @@ fn takes(alphabet: &Alphabet, step: Step, symbol: u32) -> bool {
 struct Crowd { steps: Vec<u32>, slots: Vec<usize> }
 pub(crate) const UNSET: usize = 0xffffffffffffffff;
 
+/// Pairs of a step and a place up to which groups are found by `retrace`.
+const WINDOW: usize = 262144;
+
 /// Everything a search needs that does change.
 pub(crate) struct Memory {
     pages: Pages,
@@ -268,10 +271,11 @@ pub(crate) struct Memory {
     marks: Vec<u32>,
     mark: u32,
     jobs: Vec<Job>,
+    tried: Vec<u32>,
     /// Two places for each group of the last match.
     pub(crate) found: Vec<usize>,
 }
-/// Go on at a step, or give a slot its old place back.
+/// Go on at a step, for `retrace` at the place `old`, or give a slot its old place back.
 #[derive(Clone, Copy)]
 struct Job { step: u32, slot: usize, old: usize }
 
@@ -279,7 +283,7 @@ impl Memory {
     pub(crate) fn new() -> Memory {
         Memory { pages: Pages::new(), ahead: Automaton::new(false), back: Automaton::new(true),
             here: Crowd { steps: Vec::new(), slots: Vec::new() }, next: Crowd { steps: Vec::new(), slots: Vec::new() },
-            marks: Vec::new(), mark: 0, jobs: Vec::new(), found: Vec::new() }
+            marks: Vec::new(), mark: 0, jobs: Vec::new(), tried: Vec::new(), found: Vec::new() }
     }
     fn beside_before(&mut self, plan: &Plan, text: &[u8], at: usize) -> u32 {
         if !plan.asks { return 0; }
@@ -304,10 +308,11 @@ impl Memory {
         let count = text.len();
         loop {
             {
+                // Known states need no look until one is noted. This loop reads most text.
                 let table = self.ahead.table.as_slice();
-                let near = alphabet.near.as_slice();
+                let near = &alphabet.near;
                 while at < count {
-                    let next = table[(state + near[text[at] as usize]) as usize];
+                    let next = table[(state | near[text[at] as usize]) as usize];
                     if next >= NOTED { break; }
                     state = next;
                     at += 1;
@@ -320,7 +325,7 @@ impl Memory {
                 symbol = found;
                 length = long;
             }
-            let mut next = self.ahead.table[(state + symbol) as usize];
+            let mut next = self.ahead.table[(state | symbol) as usize];
             if next == UNKNOWN { next = self.ahead.advance(program, alphabet, state, symbol, plan.asks, false); }
             if next >= NOTED {
                 if next == DEAD { return last; }
@@ -349,7 +354,7 @@ impl Memory {
                 symbol = found;
                 length = long;
             }
-            let mut next = self.back.table[(state + symbol) as usize];
+            let mut next = self.back.table[(state | symbol) as usize];
             if next == UNKNOWN { next = self.back.advance(program, alphabet, state, symbol, plan.asks, true); }
             if next >= NOTED {
                 if next == DEAD { return last; }
@@ -381,11 +386,72 @@ impl Memory {
     pub(crate) fn capture(&mut self, plan: &Plan, text: &[u8], from: usize) -> bool {
         if plan.words && plan.alphabet.bytes { return !(plan.bound && from > 0) && self.threads(plan, text, from, false, false); }
         let (start, end) = match self.find(plan, text, from) { Some(both) => both, None => { return false; } };
-        if plan.groups > 1 { return self.threads(plan, text, start, true, false); }
+        if plan.groups > 1 {
+            if (end - start + 1) * plan.forward.steps.len() <= WINDOW { return self.retrace(plan, text, start, end); }
+            return self.threads(plan, text, start, true, false);
+        }
         self.found.clear();
         self.found.push(start);
         self.found.push(end);
         true
+    }
+    /// The groups of the match from `start` to `end` by trying the best way first. No step
+    /// is tried twice at one place, so this too is linear; it needs a bit for each pair.
+    fn retrace(&mut self, plan: &Plan, text: &[u8], start: usize, end: usize) -> bool {
+        let program = &plan.forward;
+        let alphabet = &plan.alphabet;
+        let count = program.steps.len();
+        let words = ((end - start + 1) * count + 31) / 32;
+        self.tried.clear();
+        self.tried.resize(words, 0u32);
+        self.found.clear();
+        self.found.resize(plan.groups * 2, UNSET);
+        self.found[0] = start;
+        self.found[1] = end;
+        self.jobs.clear();
+        self.jobs.push(Job { step: program.start, slot: UNSET, old: start });
+        while let Some(job) = self.jobs.pop() {
+            if job.slot != UNSET { self.found[job.slot] = job.old; continue; }
+            let mut place = job.step;
+            let mut at = job.old;
+            loop {
+                let pair = (at - start) * count + place as usize;
+                let bit = 1u32 << (pair as u32 & 31);
+                let word = self.tried[pair >> 5];
+                if word & bit != 0 { break; }
+                self.tried[pair >> 5] = word | bit;
+                let step = program.steps[place as usize];
+                if step.kind == FORK {
+                    self.jobs.push(Job { step: step.b, slot: UNSET, old: at });
+                    place = step.a;
+                } else if step.kind == KEEP {
+                    let slot = step.a as usize;
+                    self.jobs.push(Job { step: 0, slot, old: self.found[slot] });
+                    self.found[slot] = at;
+                    place = step.b;
+                } else if step.kind == ASK {
+                    let (before, after) = self.sides(plan, text, at);
+                    if !stands(step.a, before, after) { break; }
+                    place = step.b;
+                } else if step.kind == DONE {
+                    if at == end { return true; }
+                    break;
+                } else {
+                    if at == end { break; }
+                    let near = alphabet.near[text[at] as usize];
+                    if near <= alphabet.broken {
+                        if !takes(alphabet, step, near) { break; }
+                        at += 1;
+                    } else {
+                        let (symbol, length) = self.pages.after(alphabet, text, at);
+                        if !takes(alphabet, step, symbol) { break; }
+                        at += length;
+                    }
+                    place = step.b;
+                }
+            }
+        }
+        false
     }
     /// What stands beside a place for the threads, which can also see Unicode words in bytes.
     fn sides(&mut self, plan: &Plan, text: &[u8], at: usize) -> (u32, u32) {
