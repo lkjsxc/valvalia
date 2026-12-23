@@ -22,7 +22,7 @@ pub(super) struct Queries {
 }
 
 impl Compiler<'_> {
-    fn associated_definition(&self, implementation: usize, name: &str) -> Option<a::AssociatedType> {
+    pub(super) fn associated_definition(&self, implementation: usize, name: &str) -> Option<a::AssociatedType> {
         let implementation = &self.source.impls[implementation];
         for item in &implementation.associated {
             if item.name == name { return Some(item.clone()); }

@@ -1,0 +1,21 @@
+// expect: value 45
+// An adapter that names its item `Self::Item` gives the item out like one that spells it:
+// two items live side by side, and `for` can drive it.
+struct Numbered<I> { iterator: I, index: usize }
+impl<I: Iterator> Iterator for Numbered<I> {
+    type Item = (usize, I::Item);
+    fn next(&mut self) -> Option<Self::Item> {
+        let value = self.iterator.next()?;
+        let index = self.index;
+        self.index = index + 1;
+        Some((index, value))
+    }
+}
+impl<I: Iterator> IntoIterator for Numbered<I> { type IntoIter = Self; fn into_iter(self) -> Self { self } }
+pub fn probe() -> usize {
+    let mut v = vec![1usize, 2, 3];
+    for (i, x) in (Numbered { iterator: v.iter_mut(), index: 0 }) { *x += i * 10; }
+    let mut pairs = Numbered { iterator: v.iter_mut(), index: 0 };
+    if let (Some((_, a)), Some((_, b))) = (pairs.next(), pairs.next()) { *a += *b; *b = 9; }
+    v[0] + v[1] + v[2]
+}
