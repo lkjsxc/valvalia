@@ -1,5 +1,5 @@
 // expect: reject E_BORROW
-// witness: {}
+// witness: {"rustAccept":true}
 // The call itself is allowed. The closure stores a view in a captured Vec, which
 // needs a contract for captured storage. Rust accepts this form.
 struct P<'a> { rest: &'a str }
