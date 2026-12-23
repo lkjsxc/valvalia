@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {}
+// A later turn still needs the captured reference.
+pub fn probe() -> i64 {
+    let mut count = 0i64; let name = String::from("abc");
+    let counter = &mut count;
+    let mut step = move || { *counter += name.len() as i64; };
+    let mut seen = 0i64;
+    for _ in 0..2usize { step(); seen += count; }
+    seen
+}
