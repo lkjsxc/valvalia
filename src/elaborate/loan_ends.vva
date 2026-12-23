@@ -613,7 +613,7 @@ impl Placer<'_> {
     }
 }
 
-fn emptied(body: &[ir::Instruction], ends: &Ends) -> BTreeMap<usize, Vec<usize>> {
+fn emptied(body: &[ir::Instruction], kinds: &[u8], ends: &Ends) -> BTreeMap<usize, Vec<usize>> {
     let mut emptied: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut open: Vec<usize> = Vec::new();
     for (at, instruction) in body.iter().enumerate() {
@@ -633,15 +633,16 @@ fn emptied(body: &[ir::Instruction], ends: &Ends) -> BTreeMap<usize, Vec<usize>>
         let gone = emptied.get_mut(region).unwrap();
         consumed(&instruction.op, gone);
         if let Some(local) = whole_drop(&instruction.op) { gone.push(local); }
-        gone.extend_from_slice(&ends.after[at]);
-        gone.extend_from_slice(&ends.before[at]);
+        // A closure that also owns values keeps them when its references end.
+        for local in &ends.after[at] { if kinds[*local] == WHOLE { gone.push(*local); } }
+        for local in &ends.before[at] { if kinds[*local] == WHOLE { gone.push(*local); } }
     }
     emptied
 }
 
 fn place_ends(body: Vec<ir::Instruction>, params: usize, mut placer: Placer<'_>) -> (Vec<ir::Instruction>, Moved) {
     let ends = placer.ends;
-    placer.emptied = emptied(&body, ends);
+    placer.emptied = emptied(&body, placer.kinds, ends);
     let mut entry = Held { some: Facts::new(placer.kinds.len()), every: Facts::new(placer.kinds.len()) };
     for local in 0usize..params { entry.set(local, true); }
     placer.state = Some(entry);
