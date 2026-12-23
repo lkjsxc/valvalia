@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// The loan is kept by a view inside a returned struct.
+struct In<'a> { r: &'a Vec<i64> }
+fn wrap<'a>(v: &'a mut Vec<i64>) -> In<'a> { v.push(5); In { r: &*v } }
+fn main() -> usize { let mut v: Vec<i64> = Vec::new(); let o = wrap(&mut v); let n = v.len(); n + o.r.len() }

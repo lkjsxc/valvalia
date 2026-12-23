@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// A view of one field came from an exclusive loan of the whole value.
+struct P { a: i64, b: i64 }
+fn view(p: &mut P) -> &i64 { p.a = 4; &p.a }
+fn main() -> usize { let mut p = P { a: 1, b: 2 }; let x = view(&mut p); let y = p.a + p.b; (y + *x) as usize }

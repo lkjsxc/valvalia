@@ -827,7 +827,9 @@ to remain initialized.
 
 Shared loans prohibit conflicting writes/moves; exclusive loans also prohibit
 conflicting reads and loans. A reborrow keeps each ancestor's original storage
-and access restrictions alive until its last descendant ends. Moving the
+and access restrictions alive until its last descendant ends. A call that
+returns a shared view of an exclusive argument is such a reborrow: until the
+view and its copies end, other reads of the argument's referent are refused. Moving the
 descriptor transfers its ancestry. Dropping or overwriting it gives a later
 occupant of the same storage no permission through the old loan. An ended
 shared parent restricts a descendant only where their sources overlap; a
