@@ -265,7 +265,8 @@ pub(super) fn put_type(out: &mut Vec<u8>, value: &Type) {
         Type::Slice(v0) => { out.push(4u8); put_usize(out, v0); }
         Type::Array { inner, len } => { out.push(5u8); put_usize(out, inner); put_string(out, len); }
         Type::Tuple(v0) => { out.push(6u8); put_vec_usize(out, v0); }
-        Type::Function { params, result, authority } => { out.push(7u8); put_vec_usize(out, params); put_usize(out, result); put_vec_string(out, authority); }
+        Type::Function { params, result, form: CallableForm::Pointer(authority) } => { out.push(7u8); put_vec_usize(out, params); put_usize(out, result); put_vec_string(out, authority); }
+        Type::Function { params, result, form: CallableForm::Object(kind) } => { out.push(9u8); put_vec_usize(out, params); put_usize(out, result); put_string(out, kind); }
         Type::Never => { out.push(8u8); }
     }
 }
@@ -278,8 +279,9 @@ pub(super) fn take_type(input: &mut Reader<'_>) -> Option<Type> {
         4 => Type::Slice(take_usize(input)?),
         5 => Type::Array { inner: take_usize(input)?, len: take_string(input)? },
         6 => Type::Tuple(take_vec_usize(input)?),
-        7 => Type::Function { params: take_vec_usize(input)?, result: take_usize(input)?, authority: take_vec_string(input)? },
+        7 => Type::Function { params: take_vec_usize(input)?, result: take_usize(input)?, form: CallableForm::Pointer(take_vec_string(input)?) },
         8 => Type::Never,
+        9 => Type::Function { params: take_vec_usize(input)?, result: take_usize(input)?, form: CallableForm::Object(take_string(input)?) },
         _ => return None,
     })
 }

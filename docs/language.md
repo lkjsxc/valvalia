@@ -1816,6 +1816,35 @@ promises. Every owning witness is checked even when unused, and borrowing an
 owner does not charge its cleanup promise. `Rc<dyn Trait>` and downcasting
 remain outside the supported forms.
 
+### Closures as values
+
+`dyn Fn(A) -> R`, `dyn FnMut(A) -> R` and `dyn FnOnce(A) -> R` erase a closure or
+a named function. `Box<dyn Fn(A) -> R>` owns it, so it can sit in a struct field
+or a `Vec`, and `&dyn Fn(A) -> R` or `&mut dyn FnMut(A) -> R` borrows it:
+
+```rust
+struct Rule { name: String, test: Box<dyn Fn(&Line) -> bool> }
+rules.push(Rule { name, test: Box::new(move |line| line.size > limit) });
+if (rule.test)(line) { }
+```
+
+The expected type gives the closure its parameter types. A closure can fill a
+less demanding type, for example an `Fn` closure in `dyn FnMut`. An erased
+closure also satisfies a callable bound, so it can be passed to `map`.
+Calling a `Box<dyn FnOnce>` consumes the box. `struct Rule<F: Fn(A) -> R>` keeps
+the closure's own type and needs no box.
+
+The type is a [trait interface](#owned-trait-objects) with one method, and the
+closure's captures are its payload. The checked IR has no separate form for it.
+Captured values drop once, in Rust's order. A closure that consumes its captures
+is moved into a second allocation when it becomes `Box<dyn FnOnce>`.
+
+A boxed closure cannot hold a borrow, even where Rust would accept it with a
+lifetime: use `move` and owned captures. Calls and drops of erased closures
+promise no host operations, results contain no views, and an erased closure
+cannot be called in a `par` arm. A `Box::new(|x| ...)` whose type is not written as
+`Box<dyn Fn>` cannot be called directly yet. [Cases](../tests/conformance/closure_values/)
+
 ## Declared regions and closures
 
 Fixed callable input regions create private definition-verification obligations.

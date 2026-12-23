@@ -1,0 +1,11 @@
+// expect: value 47
+fn apply<F: Fn(i32) -> i32>(f: F, x: i32) -> i32 { f(x) }
+fn twice<F: FnMut(i32) -> i32>(mut f: F, x: i32) -> i32 { let y = f(x); f(y) }
+fn double(x: i32) -> i32 { x * 2 }
+fn main() -> i32 {
+    let k = 1;
+    let f: Box<dyn Fn(i32) -> i32> = Box::new(move |x| x + k);
+    let g: Box<dyn Fn(i32) -> i32> = Box::new(double);
+    let borrowed: &dyn Fn(i32) -> i32 = &*f;
+    apply(&f, 1) + apply(borrowed, 2) + twice(&*g, 3) + vec![3, 4].into_iter().map(|x| f(x)).sum::<i32>() + twice(f, 19)
+}

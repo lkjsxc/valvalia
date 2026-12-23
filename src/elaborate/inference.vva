@@ -475,6 +475,19 @@ impl Compiler<'_> {
                                 }
                             }
                         }
+                        // The callable is erased after this match, so only its
+                        // signature can determine the written parameters.
+                        a::Type::Function { params, result, .. } => {
+                            if let Some(signature) = self.callable_type_signature(actual) {
+                                if signature.arguments.len() != params.len() { return Ok(false); }
+                                pending.push(Work::Match { pattern: result, actual: signature.result,
+                                    environment, mode: MatchMode::Exact });
+                                for index in 0..params.len() {
+                                    pending.push(Work::Match { pattern: params[index], actual: signature.arguments[index],
+                                        environment, mode: MatchMode::Exact });
+                                }
+                            }
+                        }
                         _ => {}
                     }
                 }

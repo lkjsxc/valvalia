@@ -1,0 +1,14 @@
+// expect: value 6
+struct Check<T> { name: String, test: Box<dyn Fn(&T) -> bool> }
+fn failed<T>(checks: &Vec<Check<T>>, value: &T) -> usize {
+    let mut length = 0;
+    for check in checks { if !(check.test)(value) { length += check.name.len(); } }
+    length
+}
+fn main() -> usize {
+    let least = 3;
+    let mut checks: Vec<Check<String>> = Vec::new();
+    checks.push(Check { name: "short".to_string(), test: Box::new(move |s| s.len() >= least) });
+    checks.push(Check { name: "x".to_string(), test: Box::new(|s| !s.contains("x")) });
+    failed(&checks, &"ax".to_string())
+}

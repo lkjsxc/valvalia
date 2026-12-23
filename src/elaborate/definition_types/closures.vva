@@ -214,7 +214,13 @@ impl Infer<'_, '_> {
                 let first = result - self.source.functions[source].params.len();
                 Some((children[first..result].to_vec(), children[result]))
             }
+            Shape::Function(params, result, a::CallableForm::Object(_)) => Some((params, result)),
             Shape::Function(params, result, _) if produced => Some((params, result)),
+            Shape::Box(inner) => match self.shape(inner) {
+                Some(Shape::Function(params, result, a::CallableForm::Object(_))) => Some((params, result)),
+                Some(_) => None,
+                None => { self.watch(inner, id); None }
+            },
             Shape::Rigid(name) => self.callable_parameters.get(&name).cloned(),
             Shape::Opaque(ty, names, values) => {
                 let environment = self.opaque_environment(ty, &names, &values)?;

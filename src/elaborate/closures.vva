@@ -19,7 +19,7 @@ impl Kind {
             _ => None,
         }
     }
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Shared => "Fn",
             Self::Mutable => "FnMut",
@@ -199,6 +199,8 @@ pub(super) struct Catalog {
     pub(super) assumed_functions: BTreeMap<usize, usize>,
     lending_assumptions: BTreeMap<usize, ir::ReturnLeaf>,
     returns: Vec<CallableReturn>,
+    /// Bounds met before their closure was built, as in `Rule { test: |x| x > 1 }`.
+    awaited: Vec<(usize, Kind, a::Span)>,
     pub(super) region_bounds: BTreeMap<usize, Vec<RegionBound>>,
     pub(super) wrappers: BTreeMap<(usize, Kind), usize>,
     pub(super) checked_functions: BTreeSet<usize>,
@@ -566,7 +568,7 @@ impl Compiler<'_> {
         Some(())
     }
 
-    fn register_closure_function(&mut self, function: ir::Function, span: a::Span) -> Result<usize> {
+    pub(super) fn register_closure_function(&mut self, function: ir::Function, span: a::Span) -> Result<usize> {
         if let Some(index) = self.closures.replay_functions.get(&function.name).copied() {
             if self.functions[index] != function {
                 return Err(err(span, "E_TYPE", "closure helper differs from the frontend checkpoint"));
@@ -604,6 +606,7 @@ impl Compiler<'_> {
             }
             return Some(signature);
         }
+        if let Some(signature) = self.object_signature(ty) { return Some(signature); }
         self.closures
             .entries
             .get(&ty)
@@ -612,10 +615,11 @@ impl Compiler<'_> {
             .or_else(|| self.closures.assumptions.get(&ty).cloned())
     }
 
-    fn callable_type_signature(&self, mut ty: usize) -> Option<Signature> {
+    pub(super) fn callable_type_signature(&self, mut ty: usize) -> Option<Signature> {
         while let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind {
             ty = inner;
         }
+        if let Some(signature) = self.object_signature(ty) { return Some(signature); }
         self.closures
             .entries
             .get(&ty)
@@ -717,7 +721,7 @@ impl Compiler<'_> {
         span: a::Span,
     ) -> Result<()> {
         use super::origins::Label;
-        let Some(signature) = self.callable_signature(ty) else {
+        let Some(signature) = self.callable_type_signature(ty) else {
             return Ok(());
         };
         for bound in self.callable_region_bounds(ty) {
@@ -782,7 +786,11 @@ impl Compiler<'_> {
             arguments.push(self.resolve(*parameter, substitutions)?);
         }
         let result = self.resolve(path.args[1], substitutions)?;
-        let signature = self.callable_signature(ty).ok_or_else(|| {
+        // A struct type can name a closure before its captures choose the call
+        // kind. Its signature is already fixed; prepare_closure checks the kind.
+        let awaited = self.closures.entries.get(&ty).is_some_and(|entry| entry.plans.is_none());
+        let signature = if awaited { self.callable_type_signature(ty) } else { self.callable_signature(ty) };
+        let signature = signature.ok_or_else(|| {
             err(
                 span,
                 "E_TRAIT",
@@ -793,7 +801,8 @@ impl Compiler<'_> {
                 ),
             )
         })?;
-        if signature.kind > required
+        if awaited { self.closures.awaited.push((ty, required, span)); }
+        if (!awaited && signature.kind > required)
             || signature.arguments != arguments
             || signature.result != result
         {
@@ -1139,25 +1148,28 @@ impl Compiler<'_> {
         functions
     }
 
-    fn closure_entry(&mut self, ty: usize, requested: Kind, span: a::Span) -> Result<usize> {
+    pub(super) fn closure_entry(&mut self, ty: usize, requested: Kind, span: a::Span) -> Result<usize> {
         if let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind {
             return self.reference_callable_entry(ty, inner, requested, span);
         }
-        if self.closures.assumptions.contains_key(&ty) {
-            return self.assumed_callable(ty, span);
-        }
-        let entry = self.closures.entries.get(&ty).unwrap().clone();
-        if requested < entry.signature.kind {
+        if self.object_signature(ty).is_some() { return self.object_entry(ty, requested, span); }
+        let (signature, function) = if self.closures.assumptions.contains_key(&ty) {
+            let function = self.assumed_callable(ty, span)?;
+            (self.closures.assumptions.get(&ty).unwrap().clone(), Some(function))
+        } else {
+            let entry = self.closures.entries.get(&ty).unwrap();
+            (entry.signature.clone(), entry.function)
+        };
+        if requested < signature.kind {
             return Err(err(
                 span,
                 "E_TRAIT",
                 "closure does not provide the requested call contract",
             ));
         }
-        let function = entry
-            .function
+        let function = function
             .ok_or_else(|| err(span, "E_TYPE", "closure environment is not constructed"))?;
-        if requested == entry.signature.kind {
+        if requested == signature.kind {
             return Ok(function);
         }
         if let Some(function) = self.closures.wrappers.get(&(ty, requested)) {
@@ -1173,10 +1185,10 @@ impl Compiler<'_> {
             ty: receiver,
             mutable: true,
         }];
-        for index in 0..entry.signature.arguments.len() {
+        for index in 0..signature.arguments.len() {
             locals.push(ir::Local {
                 name: format!("$arg{index}"),
-                ty: entry.signature.arguments[index],
+                ty: signature.arguments[index],
                 mutable: false,
             });
         }
@@ -1191,7 +1203,7 @@ impl Compiler<'_> {
         let output = locals.len();
         locals.push(ir::Local {
             name: "$result".to_string(),
-            ty: entry.signature.result,
+            ty: signature.result,
             mutable: false,
         });
         let place = ir::Place {
@@ -1210,7 +1222,7 @@ impl Compiler<'_> {
             ir::Op::Borrow {
                 dst: borrowed,
                 place: place.clone(),
-                mutable: entry.signature.kind == Kind::Mutable,
+                mutable: signature.kind == Kind::Mutable,
             },
             ir::Op::Call {
                 dst: output,
@@ -1229,7 +1241,7 @@ impl Compiler<'_> {
             name,
             params,
             locals,
-            result: entry.signature.result,
+            result: signature.result,
             return_source,
             body: instructions(operations, span),
             test: false,
@@ -1739,6 +1751,12 @@ impl Builder<'_, '_> {
         prepared.signature.kind = kind;
         prepared.plans = Some(plans);
         prepared.function = Some(index);
+        for (awaiting, required, bound) in &self.compiler.closures.awaited {
+            if *awaiting == ty && kind > *required {
+                return Err(err(*bound, "E_TRAIT", &format!("closure is {} but its bound requires {}",
+                    kind.name(), required.name())));
+            }
+        }
         Ok(())
     }
 
@@ -1893,7 +1911,7 @@ fn origin_within(actual: &ir::LeafOrigin, promised: &ir::LeafOrigin) -> bool {
     }
 }
 
-fn instructions(operations: Vec<ir::Op>, span: a::Span) -> Vec<ir::Instruction> {
+pub(super) fn instructions(operations: Vec<ir::Op>, span: a::Span) -> Vec<ir::Instruction> {
     let mut body = Vec::new();
     for op in operations {
         body.push(ir::Instruction {

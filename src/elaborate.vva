@@ -16,6 +16,7 @@ mod const_functions;
 mod definition_types;
 mod derive_check;
 mod derive_methods;
+mod closure_objects;
 mod dyn_traits;
 mod diagnostic_inference;
 mod diagnostic_edits;
@@ -90,6 +91,7 @@ enum TypeKey {
     ConstantArray(usize, usize),
     Tuple(Vec<usize>),
     Function(Vec<usize>, usize, Vec<String>),
+    ClosureObject(String, Vec<usize>, usize),
     Vec(usize),
     Box(usize),
     World,
@@ -1232,6 +1234,18 @@ impl Compiler<'_> {
                 }
                 name.push_str(&format!(")->t{result}"));
                 (TypeKey::Function(params.clone(), *result, authority.clone()), name)
+            }
+            // Only erased closures are structural; a trait interface is named
+            // by its declaration and never reaches this table.
+            ir::TypeKind::Dyn { slots, .. } if slots.len() == 1usize && closure_objects::object_kind(&slots[0]).is_some() => {
+                let slot = &slots[0];
+                let mut name = format!("dyn {}(", &slot.name[1..]);
+                for (index, parameter) in slot.params.iter().enumerate() {
+                    if index != 0usize { name.push(','); }
+                    name.push_str(&format!("t{parameter}"));
+                }
+                name.push_str(&format!(")->t{}", slot.result));
+                (TypeKey::ClosureObject(slot.name.clone(), slot.params.clone(), slot.result), name)
             }
             ir::TypeKind::Vec { inner } => (TypeKey::Vec(*inner), format!("Vec<t{inner}>")),
             ir::TypeKind::Box { inner } => (TypeKey::Box(*inner), format!("Box<t{inner}>")),

@@ -1,0 +1,2 @@
+// expect: reject E_TYPE
+fn main() -> i32 { let f: Box<dyn Fn(i32) -> i32> = Box::new(|a, b| a + b); f(1) }

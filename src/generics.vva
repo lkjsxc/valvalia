@@ -238,7 +238,7 @@ fn type_term(
                 Term::Named("$array".to_string(), values)
             }
             Type::Tuple(_) => Term::Named("tuple".to_string(), values),
-            Type::Function { authority, .. } => Term::Named(callable_term_name(authority), values),
+            Type::Function { form, .. } => Term::Named(callable_term_name(form), values),
         };
         let value = push(terms, term);
         done.insert(ty, value);
@@ -246,7 +246,11 @@ fn type_term(
     *done.get(&id).unwrap()
 }
 
-fn callable_term_name(operations: &[String]) -> String {
+fn callable_term_name(form: &CallableForm) -> String {
+    let operations = match form {
+        CallableForm::Pointer(operations) => operations,
+        CallableForm::Object(kind) => return format!("$dyn {kind}"),
+    };
     let mut names = BTreeSet::<String>::new();
     for operation in operations { names.insert(operation.clone()); }
     let mut name = "fn[".to_string();
@@ -1022,7 +1026,7 @@ fn infer(
             Type::Dyn(_) => "$dyn".to_string(),
             Type::Slice(_) => "[]".to_string(),
             Type::Array { .. } => continue,
-            Type::Function { authority, .. } => callable_term_name(authority),
+            Type::Function { form, .. } => callable_term_name(form),
             _ => continue,
         };
         if let Term::Named(name, kids) = &terms[a] {

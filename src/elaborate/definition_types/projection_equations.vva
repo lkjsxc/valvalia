@@ -403,7 +403,7 @@ impl Infer<'_, '_> {
                     }
                 }
                 (Some(Shape::Function(ap, ar, aa)), Some(Shape::Function(bp, br, ba)))
-                    if ap.len() == bp.len() && aa.as_slice() == ba.as_slice() => {
+                    if ap.len() == bp.len() && aa == ba => {
                     for index in 0..ap.len() { pending.push((ap[index], bp[index])); }
                     pending.push((ar, br));
                 }

@@ -70,7 +70,17 @@ impl Compiler<'_> {
         Ok(interface)
     }
 
+    /// The witness of an erased closure; its single method is the closure's own entry.
+    fn closure_witness(&mut self, interface: usize, payload: usize, closure: usize, owned: bool, span: a::Span) -> Result<usize> {
+        let method = self.object_method(interface, payload, closure, owned, span)?;
+        if let Some(id) = self.dyns.bindings.get(&(interface, payload, owned)) { return Ok(*id); }
+        self.record_witness(interface, payload, owned, vec![method])
+    }
+
     pub(super) fn dyn_witness(&mut self, interface: usize, payload: usize, owned: bool, span: a::Span) -> Result<usize> {
+        if self.object_signature(interface).is_some() {
+            return self.closure_witness(interface, payload, payload, owned, span);
+        }
         if let Some(id) = self.dyns.bindings.get(&(interface, payload, owned)) { return Ok(*id); }
         if !self.source_sized(payload) {
             return Err(err(span, "E_UNSUPPORTED", "dyn unsizing requires a concrete sized payload"));
@@ -118,6 +128,10 @@ impl Compiler<'_> {
             }
             methods.push(called);
         }
+        self.record_witness(interface, payload, owned, methods)
+    }
+
+    fn record_witness(&mut self, interface: usize, payload: usize, owned: bool, methods: Vec<usize>) -> Result<usize> {
         // Normal owner drop registration remains authoritative. Repeated calls
         // are avoided because the ordinary type queue registers each owner once.
         self.register_drop(payload)?;
@@ -141,9 +155,13 @@ impl Builder<'_, '_> {
         if let ir::TypeKind::Box { inner: interface } = self.compiler.types[target].kind {
             if matches!(self.compiler.types[interface].kind, ir::TypeKind::Dyn { .. }) {
                 if let ir::TypeKind::Box { inner: payload } = self.compiler.types[value.1].kind {
-                    let witness = self.compiler.dyn_witness(interface, payload, true, span)?;
+                    if interface == payload { return Ok(None); }
+                    let (source, witness) = if self.compiler.object_signature(interface).is_some() {
+                        let (source, held) = self.hold_once(value, payload, interface, span)?;
+                        (source, self.compiler.closure_witness(interface, held, payload, true, span)?)
+                    } else { (value.0, self.compiler.dyn_witness(interface, payload, true, span)?) };
                     let dst = self.temp(target);
-                    self.emit(ir::Op::DynBind { dst, witness, source: value.0 }, span.line);
+                    self.emit(ir::Op::DynBind { dst, witness, source }, span.line);
                     return Ok(Some((dst, target)));
                 }
             }

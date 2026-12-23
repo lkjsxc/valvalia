@@ -216,24 +216,28 @@ fn type_name_form(program: &a::Program, ty: usize, canonical: bool) -> String {
             }
             out
         }
-        a::Type::Function { params, result, authority } => {
+        a::Type::Function { params, result, form } => {
             let mut parameters = Vec::new();
             for parameter in params { parameters.push(type_name_form(program, *parameter, canonical)); }
-            callable_type_name(&parameters, &type_name_form(program, *result, canonical), authority)
+            callable_type_name(&parameters, &type_name_form(program, *result, canonical), form)
         }
     }
 }
 
-pub(super) fn callable_type_name(params: &[String], result: &str, authority: &[String]) -> String {
-    let mut out = "fn".to_string();
-    if !authority.is_empty() {
-        out.push('[');
-        for (index, operation) in authority.iter().enumerate() {
-            if index != 0usize { out.push(','); }
-            out.push_str(operation);
+pub(super) fn callable_type_name(params: &[String], result: &str, form: &a::CallableForm) -> String {
+    let mut out = match form {
+        a::CallableForm::Object(kind) => format!("dyn {kind}"),
+        a::CallableForm::Pointer(authority) if authority.is_empty() => "fn".to_string(),
+        a::CallableForm::Pointer(authority) => {
+            let mut name = "fn[".to_string();
+            for (index, operation) in authority.iter().enumerate() {
+                if index != 0usize { name.push(','); }
+                name.push_str(operation);
+            }
+            name.push(']');
+            name
         }
-        out.push(']');
-    }
+    };
     out.push('(');
     for (index, parameter) in params.iter().enumerate() {
         if index != 0usize { out.push_str(", "); }
