@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// One of two exclusive arguments is stored. Both stay lent.
+struct In<'a> { r: &'a Vec<i64> }
+fn put<'a>(out: &mut In<'a>, v: &'a mut Vec<i64>, w: &'a mut Vec<i64>) { v.push(5); if v.len() > 3 { out.r = &*v; } else { out.r = &*w; } }
+fn main() -> usize { let e: Vec<i64> = Vec::new(); let mut v: Vec<i64> = Vec::new(); let mut w: Vec<i64> = Vec::new(); let mut o = In { r: &e }; put(&mut o, &mut v, &mut w); let n = w.len(); n + o.r.len() }

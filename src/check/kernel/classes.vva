@@ -487,7 +487,8 @@ pub(super) fn write(
 // Resolve every input against one pre-call snapshot (not against earlier
 // stores). The same selection gives the body's allowed source set at entry.
 fn transfers(
-    state: &State, types: &[Type], function: &Function, callee: &Function, args: &[usize], line: usize,
+    state: &State, types: &[Type], function: &Function, callee: &Function, args: &[usize],
+    instruction: usize, line: usize,
 ) -> Result<Vec<(Place, Loan)>, Diagnostic> {
     let mut result = Vec::new();
     let Some(ReturnSource::Leaves(leaves)) = &callee.return_source else { return Ok(result); };
@@ -500,6 +501,8 @@ fn transfers(
                 let from = Place { local: args[input.index], projections: input.projections.clone() };
                 let value = carried_provenance(state, types, function, &from, &place, line)?;
                 for mut loan in value.loans {
+                    // A stored view of an exclusive argument keeps the loan the call ended.
+                    retire_exclusive(&mut loan, &from, instruction);
                     if let Some(old) = &selected { join(&mut loan, old); }
                     selected = Some(loan);
                 }
@@ -522,7 +525,7 @@ pub(super) fn entry_stores(state: &mut State, types: &[Type], function: &Functio
     if !has_stores(&function.return_source) { return Ok(()); }
     let mut args = Vec::new();
     for i in 0..function.params { args.push(i); }
-    for (place, loan) in transfers(state, types, function, function, &args, 1)? {
+    for (place, loan) in transfers(state, types, function, function, &args, 0, 1)? {
         for address in addresses(state, types, function, &place, 1)? {
             if !matches!(address.root, Root::Parameter(_)) {
                 return Err(error(1, "E_BORROW", "store-leaf requires parameter storage"));
@@ -533,10 +536,11 @@ pub(super) fn entry_stores(state: &mut State, types: &[Type], function: &Functio
     Ok(())
 }
 pub(super) fn call(
-    state: &mut State, types: &[Type], function: &Function, callee: &Function, args: &[usize], line: usize,
+    state: &mut State, types: &[Type], function: &Function, callee: &Function, args: &[usize],
+    instruction: usize, line: usize,
 ) -> Result<(), Diagnostic> {
     if !has_stores(&callee.return_source) { return Ok(()); }
-    for (place, loan) in transfers(state, types, function, callee, args, line)? {
+    for (place, loan) in transfers(state, types, function, callee, args, instruction, line)? {
         write(state, types, function, &place, &loan, line)?;
     }
     Ok(())

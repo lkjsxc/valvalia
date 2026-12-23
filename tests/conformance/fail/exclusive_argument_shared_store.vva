@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// A call stores a shared view of its exclusive argument. The owner stays lent.
+struct In<'a> { r: &'a Vec<i64> }
+fn put<'a>(out: &mut In<'a>, v: &'a mut Vec<i64>) { v.push(5); out.r = &*v; }
+fn main() -> usize { let e: Vec<i64> = Vec::new(); let mut v: Vec<i64> = Vec::new(); let mut o = In { r: &e }; put(&mut o, &mut v); let n = v.len(); n + o.r.len() }

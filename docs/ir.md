@@ -896,6 +896,8 @@ clear the reference or use a permitted source. The body conservatively reads
 the entry name and all permitted sources even before the first write.
 The caller resolves all inputs against one pre-call state, then joins them
 into every possible destination. This also applies to a single exact field.
+A stored view of an exclusive argument keeps the ended exclusive loan, as a
+returned one does.
 
 From such a write to the end of the body, the view's referent stays lent: the
 slot outlives the call, and no local holder records its loan. No later write,

@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// The stored view keeps the ended exclusive loan inside a vector.
+fn keep<'a>(out: &mut Vec<&'a Vec<i64>>, v: &'a mut Vec<i64>) { v.push(5); out.push(&*v); }
+fn main() -> usize { let mut v: Vec<i64> = Vec::new(); let mut o: Vec<&Vec<i64>> = Vec::new(); keep(&mut o, &mut v); let n = v.len(); n + o[0].len() }

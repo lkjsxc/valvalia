@@ -1,0 +1,16 @@
+// expect: value 34
+// Views stored by one call are read together, and the owner after them.
+struct Two<'a> { a: &'a Vec<i64>, b: &'a Vec<i64> }
+fn put<'a>(out: &mut Two<'a>, v: &'a mut Vec<i64>) { v.push(5); out.a = &*v; out.b = &*v; }
+fn keep<'a>(out: &mut Vec<&'a Vec<i64>>, v: &'a mut Vec<i64>) { v.push(6); out.push(&*v); }
+fn share<'a>(out: &mut Vec<&'a Vec<i64>>, v: &'a Vec<i64>) { out.push(v); }
+fn probe() -> i64 {
+    let e: Vec<i64> = Vec::new();
+    let mut v: Vec<i64> = Vec::new();
+    let mut n = 0;
+    { let mut o = Two { a: &e, b: &e }; put(&mut o, &mut v); n += o.a.len() + o.b.len() + o.a.len(); }
+    v.push(1);
+    { let mut o: Vec<&Vec<i64>> = Vec::new(); keep(&mut o, &mut v); n += o[0].len(); }
+    { let mut o: Vec<&Vec<i64>> = Vec::new(); share(&mut o, &v); n += v.len() + o[0].len(); }
+    (n * 2 + v.len() + 7) as i64
+}
