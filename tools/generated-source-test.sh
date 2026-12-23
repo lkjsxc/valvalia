@@ -159,8 +159,10 @@ grep -Fq 'T: crate::RenamedMarker' "$fixture/source/main.vva"
 cat > "$fixture/field.json" <<'JSON'
 {"version":1,"operations":[{"op":"rename","id":"Record::field:record_field","name":"renamed_record_field"}]}
 JSON
-# This authored associated-call receiver has no exact typed field evidence yet.
-refuse E_EDIT_REFERENCES "$fixture/field.json"
+# `Record::default()` types its receiver, so the authored field use is renamed too.
+edit "$fixture/field.json"
+grep -Fq 'struct Record { renamed_record_field: ' "$fixture/source/main.vva"
+grep -Fq 'record.renamed_record_field.value' "$fixture/source/main.vva"
 cat > "$fixture/spare-field.json" <<'JSON'
 {"version":1,"operations":[{"op":"rename","id":"Spare::field:origin_fixture_marker","name":"renamed_origin_fixture_marker"}]}
 JSON

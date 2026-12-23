@@ -343,6 +343,8 @@ impl Infer<'_, '_> {
                 *slot = Some((candidate, *method, environment.clone()));
             }
         }
+        if selected.is_none() && fallback.is_some()
+            && self.provided_before_library(receiver, head_view, name, scope, span)? { return Ok(false); }
         let Some((candidate, method, mut environment)) = selected.or(fallback) else {
             return Ok(false);
         };
@@ -356,6 +358,25 @@ impl Infer<'_, '_> {
         self.method_application_header((candidate, method, expression),
             type_args, arguments, result, environment, span)?;
         Ok(true)
+    }
+
+    /// A provided method of a program's trait also comes before a library
+    /// fallback. The selector lowers it; its header adds no equation here.
+    fn provided_before_library(&mut self, receiver: Variable, head: Option<&str>, name: &str,
+        scope: a::ModuleId, span: a::Span) -> Result<bool> {
+        for candidate in self.implementations.provided_candidates_by_head(self.source, head, name, true) {
+            let implementation = self.source.impls[candidate].clone();
+            if implementation.methods.iter().any(|method| self.source.functions[*method].name == name)
+                || super::super::methods::library_fallback(self.source, candidate, name) { continue; }
+            let Some(ty) = implementation.trait_ty else { continue; };
+            let a::Type::Path(path) = &self.source.types[ty].kind else { continue; };
+            let Some(declaration) = path.declaration else { continue; };
+            if !self.names.trait_in_scope(scope, declaration, span) { continue; }
+            if !matches!(self.implementation_environment(candidate, receiver)?, projection_equations::Match::No) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// A selected source header contributes bindings to its exact application.

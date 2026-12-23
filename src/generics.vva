@@ -2283,7 +2283,7 @@ impl ImplementationIndex {
         self.provided_candidates_by_head(source, Self::receiver_head(types, applications, ty), name, true)
     }
 
-    fn provided_candidates_by_head(
+    pub(crate) fn provided_candidates_by_head(
         &self, source: &Program, head: Option<&str>, name: &str, receiver: bool,
     ) -> Vec<usize> {
         let mut candidates = BTreeSet::new();

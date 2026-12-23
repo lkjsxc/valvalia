@@ -2993,7 +2993,7 @@ source_file("json.vva", Some("//! JSON string bytes used by the emitter's trap m
         record(source_case_at("invalid_sequence_source_mutation_keeps_the_library_diagnostic_0000", "vector_traits_probe.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
-sequence_mutation("result.push(source[index].clone());", "result.push(true);"),
+sequence_mutation("self.push(values[index].clone());", "self.push(true);"),
 source_file("$std/buffer.vva", None),
 source_file("$std/timers.vva", None),
 source_file("$std/json.vva", None),
@@ -5006,7 +5006,7 @@ source_file("vector_traits_probe.vva", Some("\npub fn clone_probe()->i64 {\n    
         record(source_case("production_sequence_mutations_change_vector_artifacts_and_behavior_0004", "vector_traits_probe.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
-sequence_mutation("result.push(source[index].clone());", "result.push(source[0].clone());"),
+sequence_mutation("self.push(values[index].clone());", "self.push(values[0].clone());"),
 source_file("$std/buffer.vva", None),
 source_file("$std/timers.vva", None),
 source_file("$std/json.vva", None),

@@ -42,8 +42,8 @@ limited to one row must fail before any rule consumes it.
 
 | Root | Parent → candidate | Local equal | Modified / added / removed | Affected | Unaffected | Unknown |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| main | 164 → 165 | 156 | 6 / 3 / 2 | 11 | 154 | 0 |
-| revision | 793 → 798 | 776 | 15 / 7 / 2 | 29 | 769 | 0 |
+| main | 168 → 169 | 160 | 6 / 3 / 2 | 11 | 158 | 0 |
+| revision | 797 → 802 | 780 | 15 / 7 / 2 | 29 | 773 | 0 |
 
 The compiler instantiates concrete methods with authored contracts even
 when the program never calls them. Both roots include `Duration::from_mins`,
