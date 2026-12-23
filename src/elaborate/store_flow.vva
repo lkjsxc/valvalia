@@ -453,7 +453,9 @@ impl<'a> Flow<'a> {
     /// The reference that a borrowed place is reached through.
     fn lender(&self, place: &ir::Place) -> Option<Vec<ir::Projection>> {
         let path = selector(self.types, self.function, place);
-        for end in (0usize..path.len()).rev() {
+        let mut end = path.len();
+        while end > 0usize {
+            end -= 1usize;
             if path[end] != ir::Projection::Deref { continue; }
             let ty = crate::check::projected_type(self.types, self.function.locals[place.local].ty, &path[..end])?;
             if matches!(self.types[ty].kind, ir::TypeKind::Ref { .. }) { return Some(path[..end].to_vec()); }

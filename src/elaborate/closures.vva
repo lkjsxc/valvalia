@@ -540,8 +540,11 @@ impl Compiler<'_> {
                 ir::Op::Return { src: output }], declaration.span),
         }, declaration.span)?;
         // The entry copies its target's contract, so it also needs its fallback.
-        if let Some(fallback) = self.return_fallbacks.get(&target).cloned() {
-            let mut leaves: Vec<ir::ReturnLeaf> = fallback;
+        let fallback: Option<Vec<ir::ReturnLeaf>> = match self.return_fallbacks.get(&target) {
+            Some(leaves) => Some(leaves.clone()),
+            None => None,
+        };
+        if let Some(mut leaves) = fallback {
             behind_receiver(&mut leaves);
             self.return_fallbacks.insert(function, leaves);
         }
@@ -1063,7 +1066,10 @@ impl Compiler<'_> {
         Ok(Some(ir::ReturnSource::Leaves(forwarded_leaves(leaves, receiver)?)))
     }
     fn forward_fallback(&mut self, function: usize, receiver: &ir::Place, wrapper: usize) -> Result<()> {
-        let Some(leaves) = self.return_fallbacks.get(&function).cloned() else { return Ok(()); };
+        let leaves: Vec<ir::ReturnLeaf> = match self.return_fallbacks.get(&function) {
+            Some(leaves) => leaves.clone(),
+            None => return Ok(()),
+        };
         self.return_fallbacks.insert(wrapper, forwarded_leaves(leaves, receiver)?);
         Ok(())
     }

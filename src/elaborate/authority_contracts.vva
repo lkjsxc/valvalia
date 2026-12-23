@@ -72,7 +72,11 @@ impl Compiler<'_> {
             return_source: signature.return_source, test: false, locals, body });
         if self.return_inference.contains(&target) {
             self.return_inference.insert(index);
-            if let Some(fallback) = self.return_fallbacks.get(&target).cloned() { self.return_fallbacks.insert(index, fallback); }
+            let fallback: Option<Vec<ir::ReturnLeaf>> = match self.return_fallbacks.get(&target) {
+                Some(leaves) => Some(leaves.clone()),
+                None => None,
+            };
+            if let Some(fallback) = fallback { self.return_fallbacks.insert(index, fallback); }
         }
         Ok(index)
     }
