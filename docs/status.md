@@ -164,6 +164,15 @@
   [Bits](../tests/conformance/pass/integer_bits.vva) ·
   [arithmetic](../tests/conformance/pass/integer_extended_signed.vva).
 
+- The library gains what ordinary programs reached for most in the Meeting 20
+  census: iterator `cycle`, `try_fold`, `unzip`, two-type `chain` and `rev`
+  through adapters; lossless `From`; slice methods on arrays; array `map` and
+  `std::array::from_fn`; Unicode casing and classes; every libm-style f64 and f32
+  method; `from_str_radix`; lending `iter_mut` and `values_mut`.
+  [Cases](../tests/conformance/library_slice4/) ·
+  [float witness](../tools/float-functions-witness.sh). Adapters on `iter_mut` and
+  user iterators as the argument of `zip` or `chain` remain open.
+
 ## Next
 
 Group remaining unproved implications by sequent digest after bounded
