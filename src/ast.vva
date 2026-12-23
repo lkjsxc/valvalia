@@ -697,6 +697,9 @@ impl Default for BuildConfiguration {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Program {
     pub configuration: BuildConfiguration,
+    /// Every library file read equals the embedded text, which bootstrap passes
+    /// through check-library. False keeps complete library validation.
+    pub library_unchanged: bool,
     /// Selected, authored crate attributes, with their complete wrapper extents.
     pub no_std: Vec<(ModuleId, Span)>,
     pub macro_input: Option<Box<Program>>,
