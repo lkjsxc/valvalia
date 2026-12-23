@@ -484,11 +484,23 @@ pub(super) fn write(
     Ok(())
 }
 
+// A live link to the exclusive result that covers `loan`. A result that may be
+// absent, or that is one part of a split, does not hold the whole loan.
+fn continued(returned: &[Loan], loan: &Loan) -> Option<Parent> {
+    if !loan.mutable { return None; }
+    for result in returned {
+        if result.mutable && !result.holder.projections.iter().any(|step| matches!(step, Projection::VariantField(_, _)))
+            && loan.sources.iter().all(|inner| result.sources.iter().any(|outer| bound_covers(outer, inner))) {
+            return Some(Parent { holder: result.holder.clone(), retired: None, definite: true, only: Vec::new() });
+        }
+    }
+    None
+}
 // Resolve every input against one pre-call snapshot (not against earlier
 // stores). The same selection gives the body's allowed source set at entry.
 fn transfers(
     state: &State, types: &[Type], function: &Function, callee: &Function, args: &[usize],
-    instruction: usize, line: usize,
+    returned: &[Loan], instruction: usize, line: usize,
 ) -> Result<Vec<(Place, Loan)>, Diagnostic> {
     let mut result = Vec::new();
     let Some(ReturnSource::Leaves(leaves)) = &callee.return_source else { return Ok(result); };
@@ -501,8 +513,14 @@ fn transfers(
                 let from = Place { local: args[input.index], projections: input.projections.clone() };
                 let value = carried_provenance(state, types, function, &from, &place, line)?;
                 for mut loan in value.loans {
-                    // A stored view of an exclusive argument keeps the loan the call ended.
-                    retire_exclusive(&mut loan, &from, instruction);
+                    // A stored view of an exclusive argument keeps the loan the call
+                    // ended. An exclusive result that covers that loan continues it:
+                    // no write passes the result while the view lives, and its end
+                    // leaves the same footprint.
+                    match continued(returned, &loan) {
+                        Some(heir) => inherit_parent(&mut loan.parents, &heir),
+                        None => retire_exclusive(&mut loan, &from, instruction),
+                    }
                     if let Some(old) = &selected { join(&mut loan, old); }
                     selected = Some(loan);
                 }
@@ -525,7 +543,8 @@ pub(super) fn entry_stores(state: &mut State, types: &[Type], function: &Functio
     if !has_stores(&function.return_source) { return Ok(()); }
     let mut args = Vec::new();
     for i in 0..function.params { args.push(i); }
-    for (place, loan) in transfers(state, types, function, function, &args, 0, 1)? {
+    let returned: Vec<Loan> = Vec::new();
+    for (place, loan) in transfers(state, types, function, function, &args, &returned, 0, 1)? {
         for address in addresses(state, types, function, &place, 1)? {
             if !matches!(address.root, Root::Parameter(_)) {
                 return Err(error(1, "E_BORROW", "store-leaf requires parameter storage"));
@@ -537,10 +556,10 @@ pub(super) fn entry_stores(state: &mut State, types: &[Type], function: &Functio
 }
 pub(super) fn call(
     state: &mut State, types: &[Type], function: &Function, callee: &Function, args: &[usize],
-    instruction: usize, line: usize,
+    returned: &[Loan], instruction: usize, line: usize,
 ) -> Result<(), Diagnostic> {
     if !has_stores(&callee.return_source) { return Ok(()); }
-    for (place, loan) in transfers(state, types, function, callee, args, instruction, line)? {
+    for (place, loan) in transfers(state, types, function, callee, args, returned, instruction, line)? {
         write(state, types, function, &place, &loan, line)?;
     }
     Ok(())

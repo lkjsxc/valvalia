@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0503"}
+// The result ended, but the stored view still keeps the owner exclusively lent.
+struct Slot<'a> { r: &'a i64 }
+fn both<'a>(v: &'a mut (i64, i64), o: &mut Slot<'a>) -> &'a mut i64 { o.r = &v.0; &mut v.1 }
+pub fn probe() -> i64 { let k = 1i64; let mut v = (3i64, 4i64); let mut o = Slot { r: &k }; { let r = both(&mut v, &mut o); let _a = *r; } let b = v.0; b + *o.r }
