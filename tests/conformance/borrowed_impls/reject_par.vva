@@ -1,5 +1,4 @@
 // expect: reject E_BORROW
-// witness: {}
 // Views built in both arms outlive their text.
 trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
 impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
