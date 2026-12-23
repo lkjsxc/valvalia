@@ -1,0 +1,10 @@
+// expect: reject E_TYPE 8
+// A value of another width.
+use std::antivalue::{Be, Draft};
+pub fn probe() -> usize {
+    let mut packet = Draft::new();
+    let (len, hole) = packet.later::<Be<u32>>();
+    packet.place(len);
+    hole.fill(&mut packet, Be(7u16));
+    packet.finish().unwrap().len()
+}

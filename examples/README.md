@@ -11,6 +11,16 @@ target/valvalia run examples/hello.vva
 target/valvalia run examples/hello.vva --engine interpreter
 ```
 
+## A length before its body
+
+[`antivalue.vva`](antivalue.vva) writes a packet's length and checksum before the
+body, then fills both. Leaving out a `fill`, or filling twice, is refused.
+
+```sh
+target/valvalia run examples/antivalue.vva
+target/valvalia run examples/antivalue.vva --engine interpreter
+```
+
 ## Document revision
 
 [`document_tree`](document_tree/main.vva) revises a garden work plan in place.

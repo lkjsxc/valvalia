@@ -1,0 +1,9 @@
+// expect: reject E_OBLIGATION
+// A hole that is never filled.
+use std::antivalue::{Be, Draft};
+pub fn probe() -> usize {
+    let mut packet = Draft::new();
+    let (len, hole) = packet.later::<Be<u32>>();
+    packet.place(len);
+    packet.finish().unwrap().len()
+}

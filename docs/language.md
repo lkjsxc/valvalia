@@ -2277,6 +2277,47 @@ Programs that use the library's Unicode tables carry Unicode data, so whoever di
 them must include the Unicode License V3 text from [NOTICE](../NOTICE).
 [Cases](../tests/conformance/library_regex/).
 
+### Values placed before they are known
+
+`std::antivalue` writes a length or checksum before it exists. `Draft::later` gives
+a `Later<T>`, which marks places in the output, and a `Hole<T>`, which must be
+filled exactly once:
+
+```rust
+use std::antivalue::{Be, Draft};
+let mut packet = Draft::new();
+let (len, hole) = packet.later::<Be<u32>>();
+packet.place(len);
+let start = packet.len();
+packet.write(body);
+let size = (packet.len() - start) as u32;
+hole.fill(&mut packet, Be(size));
+let bytes = packet.finish().unwrap();
+```
+
+| Part | Behavior |
+| --- | --- |
+| Values | `Be<T>` and `Le<T>` for u8 to u128. Implement `Field` (`width` and `encode`) for another fixed-width encoding. |
+| `Later<T>` | Copy: store it, pass it on, or place it several times. It holds no number, so using it as one is `E_TYPE`. |
+| `Hole<T>` | Linear. A normal return without filling it is `E_OBLIGATION`, a second fill is `E_MOVE`, another draft is `E_BRAND`. |
+| `give_up` | Ends a hole without a value, for an error path. `finish` then returns None. |
+| `finish` | All bytes not yet taken, or None while a hole is open. |
+| `take_settled` | The bytes before the first open place, for any file, socket or other writer. The draft keeps the rest, so a length at the front keeps everything behind it in memory. |
+
+Holes can wait in a `Vec` if a `while let Some(hole) = holes.pop()` loop empties it;
+a vector that may still hold one is `E_OBLIGATION`. An `Option`, tuple or sealed struct
+can hold one too; an ordinary struct, a `Box` or a closure cannot. Each turn of a loop can make its
+own pair. Where [brands](#branded-arena-handles) lose track, such as holes of two
+drafts in one `Vec`, filling through the wrong draft panics while running. Placing a
+`Later` after its hole was filled also panics.
+
+A trap ends the program with its holes unfilled, as for every
+[linear value](#linear-values-and-normal-return-obligations). Bytes from `take_settled`
+may have left by then; they never include an open place.
+
+The module is loaded only for programs that spell `antivalue`.
+[Example](../examples/antivalue.vva) · [Cases](../tests/conformance/library_antivalue/).
+
 ### Checked interior mutation
 
 `std::cell::Cell<T>` and `std::cell::RefCell<T>` (also under `core::cell`) are

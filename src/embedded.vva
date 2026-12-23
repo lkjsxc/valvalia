@@ -5,6 +5,7 @@ pub fn library(path: &str) -> Option<Vec<u8>> {
         "$std/prelude.vva" => include_str!("../library/prelude.vva"),
         "$std/sequence.vva" => include_str!("../library/sequence.vva"),
         "$std/arena.vva" => include_str!("../library/arena.vva"),
+        "$std/antivalue.vva" => include_str!("../library/antivalue.vva"),
         "$std/process_model.vva" => include_str!("../library/process_model.vva"),
         "$std/buffer.vva" => include_str!("../library/buffer.vva"),
         "$std/timers.vva" => include_str!("../library/timers.vva"),

@@ -1,0 +1,30 @@
+// The length and the checksum are written before the body exists. `later` gives a
+// `Later`, which marks a place, and a `Hole`, which must be filled exactly once.
+use std::antivalue::{Be, Draft};
+
+fn write_packet(out: &mut Draft, body: &[u32]) {
+    let (len, len_hole) = out.later::<Be<u32>>();
+    let (sum, sum_hole) = out.later::<Be<u32>>();
+    out.place(len);
+    out.place(sum);
+    let start = out.len();
+    let mut total = 0u32;
+    for word in body { out.put(Be(*word)); total = total.wrapping_add(*word); }
+    let size = (out.len() - start) as u32;
+    out.place(len); // the length again, as a trailer
+    len_hole.fill(out, Be(size));
+    sum_hole.fill(out, Be(total));
+}
+
+fn main(mut world: World) {
+    let mut out = world.stdout();
+    let mut packet = Draft::new();
+    write_packet(&mut packet, &[1u32, 2u32, 3u32]);
+    let bytes = packet.finish().unwrap();
+    let mut hex = String::new();
+    for i in 0..bytes.len() {
+        if i % 4 == 0 && i > 0 { hex.push(' '); }
+        hex.push_str(&format!("{:02x}", bytes[i]));
+    }
+    out.write(format!("{} bytes: {hex}\n", bytes.len()).as_bytes());
+}

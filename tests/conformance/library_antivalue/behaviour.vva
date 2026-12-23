@@ -1,0 +1,85 @@
+// expect: value 0
+use std::antivalue::{Be, Draft, Field, Hole, Later, Le};
+
+struct Decimal(usize);
+impl Field for Decimal {
+    fn width() -> usize { 6usize }
+    fn encode(&self, out: &mut [u8]) {
+        let mut n = self.0;
+        for i in 0usize..6usize { out[5usize - i] = 48u8 + (n % 10usize) as u8; n = n / 10usize; }
+    }
+}
+struct Header { kind: u8, len: Later<Be<u32>> }
+fn write_header(out: &mut Draft, header: &Header) { out.put(Be(header.kind)); out.place(header.len); }
+fn close(out: &mut Draft, hole: Hole<Be<u32>>, start: usize) {
+    let size = (out.len() - start) as u32;
+    hole.fill(out, Be(size));
+}
+fn guarded(out: &mut Draft, fails: bool) -> Result<(), i64> {
+    let (len, hole) = out.later::<Le<u16>>();
+    out.place(len);
+    if fails { hole.give_up(out); return Err(5i64); }
+    hole.fill(out, Le(258u16));
+    Ok(())
+}
+fn differs(got: Option<Vec<u8>>, want: &[u8]) -> usize {
+    match got { Some(bytes) => if bytes.as_slice() == want { 0usize } else { 1usize }, None => 1usize }
+}
+pub fn probe() -> usize {
+    let mut bad = 0usize;
+    // Stored in a struct, passed through functions, after bytes that already exist.
+    let mut packet = Draft::after(vec![9u8]);
+    let (len, hole) = packet.later::<Be<u32>>();
+    write_header(&mut packet, &Header { kind: 3u8, len });
+    let start = packet.len();
+    packet.write(b"xyz");
+    close(&mut packet, hole, start);
+    bad += differs(packet.finish(), &[9u8, 3u8, 0u8, 0u8, 0u8, 3u8, 120u8, 121u8, 122u8]);
+    // A new pair in each turn of a loop.
+    let mut packet = Draft::new();
+    for n in 1u8..4u8 {
+        let (len, hole) = packet.later::<Le<u16>>();
+        packet.place(len);
+        let start = packet.len();
+        for i in 0u8..n { packet.put(Be(i)); }
+        let size = (packet.len() - start) as u16;
+        hole.fill(&mut packet, Le(size));
+    }
+    bad += differs(packet.finish(), &[1u8, 0u8, 0u8, 2u8, 0u8, 0u8, 1u8, 3u8, 0u8, 0u8, 1u8, 2u8]);
+    // Holes kept in a Vec and filled from the last to the first.
+    let mut packet = Draft::new();
+    let mut holes: Vec<Hole<Be<u8>>> = Vec::new();
+    for _ in 0..3 { let (n, hole) = packet.later::<Be<u8>>(); packet.place(n); holes.push(hole); }
+    let mut n = 7u8;
+    while let Some(hole) = holes.pop() { hole.fill(&mut packet, Be(n)); n += 1u8; }
+    bad += differs(packet.finish(), &[9u8, 8u8, 7u8]);
+    // Handing settled bytes to a writer in pieces; a value placed twice.
+    let mut packet = Draft::new();
+    packet.write(b"ab");
+    let (first, first_hole) = packet.later::<Be<u16>>();
+    let (second, second_hole) = packet.later::<Le<u16>>();
+    packet.place(first);
+    packet.write(b"c");
+    packet.place(second);
+    packet.place(first);
+    bad += differs(Some(packet.take_settled()), b"ab");
+    first_hole.fill(&mut packet, Be(258u16));
+    bad += differs(Some(packet.take_settled()), &[1u8, 2u8, 99u8]);
+    if packet.len() != 9usize || packet.open() != 1usize { bad += 1usize; }
+    second_hole.fill(&mut packet, Le(258u16));
+    bad += differs(packet.finish(), &[2u8, 1u8, 1u8, 2u8]);
+    // An authored encoding.
+    let mut packet = Draft::new();
+    let (len, hole) = packet.later::<Decimal>();
+    packet.write(b"size=");
+    packet.place(len);
+    hole.fill(&mut packet, Decimal(35usize));
+    bad += differs(packet.finish(), b"size=000035");
+    // An error path: the draft keeps its settled bytes and never finishes.
+    let mut packet = Draft::new();
+    packet.write(b"a");
+    if guarded(&mut packet, false).is_err() || guarded(&mut packet, true).is_ok() { bad += 1usize; }
+    bad += differs(Some(packet.take_settled()), &[97u8, 2u8, 1u8]);
+    if packet.finish().is_some() { bad += 1usize; }
+    bad
+}
