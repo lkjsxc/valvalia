@@ -1,0 +1,562 @@
+//! The syntax of std::regex, read once for both times.
+//! One body becomes a const function over a byte array and an ordinary function
+//! over a slice, so a pattern accepted by the compiler is accepted by the program.
+use crate::regex_unicode::{class_named, DIGIT, SCRIPTS, SPACE, WORD, KEY_GC, KEY_CATEGORY, KEY_SC, KEY_SCRIPT, ALNUM, ALPHA, ASCII, BLANK, CNTRL, DIGITS, GRAPH, LOWER, PRINT, PUNCT, SPACES, UPPER, WORD_NAME, XDIGIT, BRACED_START, BRACED_END, BRACED_HALF_START, BRACED_HALF_END};
+
+/// Flags in force at a token.
+pub(crate) const CASELESS: u32 = 1;
+pub(crate) const LINES: u32 = 2;
+pub(crate) const DOTALL: u32 = 4;
+pub(crate) const LAZY: u32 = 8;
+pub(crate) const VERBOSE: u32 = 16;
+pub(crate) const UNICODE: u32 = 32;
+
+/// Token kinds. LITERAL a; BYTE a; DOT a = also newline; LOOK a; PERL and PROPERTY
+/// a = class, b = negated; OPEN a = group or 0; NAME a..b in the pattern, before its
+/// OPEN; REPEAT a..=b, greedy in the flags as not LAZY; CLASS_OPEN b = negated;
+/// RANGE a..=b; POSIX a = name, b = negated; OPERATOR a = 1 and, 2 less, 3 either.
+pub(crate) const LITERAL: u32 = 1;
+pub(crate) const BYTE: u32 = 2;
+pub(crate) const DOT: u32 = 3;
+pub(crate) const LOOK: u32 = 4;
+pub(crate) const PERL: u32 = 5;
+pub(crate) const PROPERTY: u32 = 6;
+pub(crate) const OPEN: u32 = 7;
+pub(crate) const NAME: u32 = 8;
+pub(crate) const CLOSE: u32 = 9;
+pub(crate) const ALTERNATE: u32 = 10;
+pub(crate) const REPEAT: u32 = 11;
+pub(crate) const CLASS_OPEN: u32 = 12;
+pub(crate) const CLASS_CLOSE: u32 = 13;
+pub(crate) const RANGE: u32 = 14;
+pub(crate) const POSIX: u32 = 15;
+pub(crate) const OPERATOR: u32 = 16;
+pub(crate) const ENDLESS: u32 = 0xffffffff;
+
+/// Positions a pattern can ask about. The word family adds WORDS for Unicode words.
+pub(crate) const TEXT_START: u32 = 0;
+pub(crate) const TEXT_END: u32 = 1;
+pub(crate) const LINE_START: u32 = 2;
+pub(crate) const LINE_END: u32 = 3;
+pub(crate) const BOUNDARY: u32 = 4;
+pub(crate) const INSIDE: u32 = 5;
+pub(crate) const WORD_START: u32 = 6;
+pub(crate) const WORD_END: u32 = 7;
+pub(crate) const HALF_START: u32 = 8;
+pub(crate) const HALF_END: u32 = 9;
+pub(crate) const WORDS: u32 = 6;
+
+/// A pattern compiles to at most this many steps.
+pub(crate) const LIMIT: u64 = 65536;
+const DEEPEST: usize = 100;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Token { pub(crate) kind: u32, pub(crate) a: u32, pub(crate) b: u32, pub(crate) flags: u32 }
+
+/// What reading a pattern found: 0 or the reason and place of the refusal.
+#[derive(Clone, Copy)]
+pub(crate) struct Scan { pub(crate) code: u32, pub(crate) place: usize, pub(crate) groups: usize }
+
+macro_rules! reasons {
+    ($($name:ident = $code:literal => $text:literal,)*) => {
+        $(pub(crate) const $name: u32 = $code;)*
+        pub(crate) fn reason(code: u32) -> &'static str { match code { $($code => $text,)* _ => "" } }
+        const fn refuse(code: u32) -> usize { match code { $($code => panic!($text),)* _ => 0usize } }
+    };
+}
+reasons! {
+    ENCODING = 1 => "regex: the pattern is not UTF-8",
+    TRAILING = 2 => "regex: a backslash ends the pattern",
+    ESCAPE = 3 => "regex: unknown escape",
+    REFERENCE = 4 => "regex: backreferences are refused because they rule out linear time",
+    LOOKAROUND = 5 => "regex: lookaround is refused because it rules out this linear-time search",
+    ATOMIC = 6 => "regex: atomic groups are refused, this search never backtracks",
+    GROUP = 7 => "regex: unknown group, expected (?:, (?flags), (?P<name> or (?<name>",
+    UNCLOSED = 8 => "regex: this group is never closed",
+    UNOPENED = 9 => "regex: this parenthesis closes no group",
+    NAMING = 10 => "regex: a group name is letters, digits, _ and . and starts with a letter or _",
+    REPEATED = 11 => "regex: this group name is used twice",
+    MANY = 12 => "regex: more than 100 named groups",
+    FLAG = 13 => "regex: unknown, repeated or missing flag, expected some of i m s U u x",
+    CARRIAGE = 14 => "regex: flag R (CRLF lines) is not supported",
+    NOTHING = 15 => "regex: nothing to repeat here",
+    COUNT = 16 => "regex: expected {n}, {n,} or {n,m}",
+    ORDER = 17 => "regex: this repetition has its bounds in the wrong order",
+    LARGE = 18 => "regex: the pattern is too large, the limit is 65536 steps and 4194304 for steps times groups",
+    NESTED = 19 => "regex: nested deeper than 100",
+    SET = 20 => "regex: this class is never closed",
+    SPAN = 21 => "regex: this range has its ends in the wrong order",
+    ENDS = 22 => "regex: a range needs single characters at both ends",
+    POSITION = 23 => "regex: a position such as \\b has no meaning inside a class",
+    POSIX_NAME = 24 => "regex: unknown [:name:] class",
+    PROPERTY_NAME = 25 => "regex: unknown Unicode property",
+    HEX = 26 => "regex: expected a Unicode scalar as \\xHH, \\uHHHH, \\UHHHHHHHH or \\x{H}",
+    ASCII_ONLY = 27 => "regex: this needs Unicode mode, which (?-u) turned off",
+    BYTES_ONLY = 28 => "regex: this can match invalid UTF-8, use std::regex::bytes",
+}
+
+pub(crate) const fn name_start() -> u64 { 0xcbf29ce484222325 }
+pub(crate) const fn name_step(hash: u64, byte: u32) -> u64 {
+    (((hash ^ byte as u64) as u128 * 0x100000001b3u128) & 0xffffffffffffffffu128) as u64
+}
+/// Number of a POSIX name, or 0. regex_program.vva lists the members in this order.
+const fn posix_named(hash: u64) -> u32 {
+    if hash == ALNUM { 1 } else if hash == ALPHA { 2 } else if hash == ASCII { 3 } else if hash == BLANK { 4 }
+    else if hash == CNTRL { 5 } else if hash == DIGITS { 6 } else if hash == GRAPH { 7 } else if hash == LOWER { 8 }
+    else if hash == PRINT { 9 } else if hash == PUNCT { 10 } else if hash == SPACES { 11 } else if hash == UPPER { 12 }
+    else if hash == WORD_NAME { 13 } else if hash == XDIGIT { 14 } else { 0 }
+}
+const fn blank(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 32 || c == 0x85 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)
+        || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000
+}
+const fn letter(c: u32) -> bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
+const fn decimal(c: u32) -> bool { c >= 48 && c <= 57 }
+const fn lowered(c: u32) -> u32 { if c >= 65 && c <= 90 { c + 32 } else { c } }
+const fn hex(c: u32) -> u32 {
+    if decimal(c) { c - 48 } else if lowered(c) >= 97 && lowered(c) <= 102 { lowered(c) - 87 } else { 16 }
+}
+const fn scalar(c: u32) -> bool { c < 0xd800 || (c > 0xdfff && c <= 0x10ffff) }
+const fn flag(c: u32) -> u32 {
+    if c == 105 { CASELESS } else if c == 109 { LINES } else if c == 115 { DOTALL } else if c == 85 { LAZY }
+    else if c == 120 { VERBOSE } else if c == 117 { UNICODE } else { 0 }
+}
+/// The scalar of a one-letter escape, or 0.
+const fn control(e: u32) -> u32 {
+    if e == 97 { 7 } else if e == 102 { 12 } else if e == 116 { 9 } else if e == 110 { 10 }
+    else if e == 114 { 13 } else if e == 118 { 11 } else { 0 }
+}
+/// The position a letter or angle escape names, or 99.
+const fn position(e: u32) -> u32 {
+    if e == 65 { TEXT_START } else if e == 122 { TEXT_END } else if e == 98 { BOUNDARY } else if e == 66 { INSIDE }
+    else if e == 60 { WORD_START } else if e == 62 { WORD_END } else { 99 }
+}
+const fn braced(hash: u64) -> u32 {
+    if hash == BRACED_START { WORD_START } else if hash == BRACED_END { WORD_END }
+    else if hash == BRACED_HALF_START { HALF_START } else if hash == BRACED_HALF_END { HALF_END } else { 99 }
+}
+
+const fn count_array<const N: usize>(_text: &[u8; N]) -> usize { N }
+fn count_slice(text: &[u8]) -> usize { text.len() }
+const fn skip_token(out: usize, _kind: u32, _a: u32, _b: u32, _flags: u32) -> usize { out }
+fn push_token(mut out: Vec<Token>, kind: u32, a: u32, b: u32, flags: u32) -> Vec<Token> {
+    out.push(Token { kind, a, b, flags });
+    out
+}
+
+// One const function per macro call: the compiler judges a const body by the span
+// of its macro call, so two in one call would answer for each other.
+macro_rules! spacer {
+    ([$($quality:tt)*] $space:ident, [$($generic:tt)*], $text:ty, $count:ident) => {
+        /// The next byte that verbose mode does not skip.
+        $($quality)* fn $space $($generic)* (text: $text, from: usize, flags: u32) -> usize {
+            let count = $count(text);
+            let mut at = from;
+            if flags & VERBOSE == 0 { return at; }
+            let mut comment = false;
+            while at < count {
+                let byte = text[at] as u32;
+                if comment { if byte == 10 { comment = false; } }
+                else if byte == 35 { comment = true; }
+                else if byte < 128 { if !blank(byte) { return at; } }
+                else if at + 1 < count && byte == 0xc2 {
+                    if !blank(text[at + 1] as u32) { return at; }
+                    at += 1;
+                } else if at + 2 < count && byte >= 0xe1 && byte <= 0xe3 {
+                    if !blank((byte & 15) << 12 | (text[at + 1] as u32 & 63) << 6 | (text[at + 2] as u32 & 63)) { return at; }
+                    at += 2;
+                } else { return at; }
+                at += 1;
+            }
+            at
+        }
+    };
+}
+spacer! { [const] space_array, [<const N: usize>], &[u8; N], count_array }
+spacer! { [] space_slice, [], &[u8], count_slice }
+
+macro_rules! scanner {
+    ([$($quality:tt)*] $name:ident, $space:ident, [$($generic:tt)*], $text:ty, $count:ident, $out:ty, $new:expr, $put:ident) => {
+        pub(crate) $($quality)* fn $name $($generic)* (text: $text, begin: u32, bytes: bool) -> (Scan, $out) {
+            let count = $count(text);
+            let mut out = $new;
+            let mut flags = begin;
+            let mut kept_flags = [0u32; 101];
+            let mut kept_cost = [0u64; 101];
+            let mut opened = [0usize; 101];
+            let mut names = [0u64; 101];
+            let mut named = 0usize;
+            let mut depth = 0usize;
+            let mut groups = 1usize;
+            let mut total = 0u64;
+            let mut atom = 0u64;
+            let mut able = false;
+            let mut repeats = 0u32;
+            let mut class = 0usize;
+            let mut class_at = 0usize;
+            let mut ranging = false;
+            let mut low = 0u32;
+            let mut code = 0u32;
+            let mut place = 0usize;
+            let mut at = $space(text, 0usize, flags);
+            while at < count && code == 0 {
+                let start = at;
+                place = start;
+                let mut c = text[at] as u32;
+                at += 1;
+                if c >= 128 {
+                    let mut more = if c >= 0xf0 { 3u32 } else if c >= 0xe0 { 2u32 } else { 1u32 };
+                    let least = if more == 3 { 0x10000u32 } else if more == 2 { 0x800u32 } else { 0x80u32 };
+                    if c < 0xc2 || c > 0xf4 { code = ENCODING; continue; }
+                    c = c & (0x3f >> more);
+                    while more > 0 && at < count && text[at] >= 0x80 && text[at] <= 0xbf {
+                        c = c << 6 | (text[at] as u32 & 63);
+                        at += 1;
+                        more -= 1;
+                    }
+                    if more > 0 || c < least || !scalar(c) { code = ENCODING; continue; }
+                }
+                let unicode = flags & UNICODE != 0;
+                let mut kind = LITERAL;
+                let mut a = c;
+                let mut b = 0u32;
+                if c == 92 {
+                    if at == count { code = TRAILING; continue; }
+                    let e = text[at] as u32;
+                    at += 1;
+                    if e >= 128 { code = ESCAPE; continue; }
+                    if decimal(e) || e == 107 { code = REFERENCE; continue; }
+                    if e == 120 || e == 117 || e == 85 {
+                        let mut value = 0u32;
+                        let mut digits = 0u32;
+                        at = $space(text, at, flags);
+                        let open = at < count && text[at] == 123;
+                        let wanted = if e == 120 { 2u32 } else if e == 117 { 4u32 } else { 8u32 };
+                        if open { at = $space(text, at + 1, flags); }
+                        while at < count && hex(text[at] as u32) < 16 && (open || digits < wanted) && value < 0x1000000 {
+                            value = value * 16 + hex(text[at] as u32);
+                            digits += 1;
+                            at = $space(text, at + 1, if open || digits < wanted { flags } else { 0u32 });
+                        }
+                        if open {
+                            if at == count || text[at] != 125 || digits == 0 { code = HEX; continue; }
+                            at += 1;
+                        } else if digits != wanted { code = HEX; continue; }
+                        if !scalar(value) { code = HEX; continue; }
+                        a = value;
+                        if !unicode && !open && e == 120 && value >= 128 {
+                            if !bytes { code = BYTES_ONLY; continue; }
+                            kind = BYTE;
+                        }
+                    } else if e == 112 || e == 80 {
+                        if !unicode { code = ASCII_ONLY; continue; }
+                        if e == 80 { b = 1; }
+                        at = $space(text, at, flags);
+                        if at == count { code = PROPERTY_NAME; continue; }
+                        let mut hash = name_start();
+                        let mut key = 0u64;
+                        if text[at] == 123 {
+                            at += 1;
+                            while at < count && text[at] != 125 {
+                                let byte = text[at] as u32;
+                                if key == 0 && byte == 33 && at + 1 < count && text[at + 1] == 61 {
+                                    b = 1 - b;
+                                } else if key == 0 && (byte == 61 || byte == 58) {
+                                    key = hash;
+                                    hash = name_start();
+                                } else if byte != 32 && byte != 45 && byte != 95 {
+                                    hash = name_step(hash, lowered(byte));
+                                }
+                                at += 1;
+                            }
+                            if at == count { code = PROPERTY_NAME; continue; }
+                        } else { hash = name_step(hash, lowered(text[at] as u32)); }
+                        at += 1;
+                        let id = class_named(hash);
+                        let known = if key == 0 { true }
+                            else if key == KEY_GC || key == KEY_CATEGORY { id < SCRIPTS }
+                            else if key == KEY_SC || key == KEY_SCRIPT { id >= SCRIPTS }
+                            else { false };
+                        if id == 0 || !known { code = PROPERTY_NAME; continue; }
+                        kind = PROPERTY;
+                        a = id as u32;
+                    } else if lowered(e) == 100 || lowered(e) == 115 || lowered(e) == 119 {
+                        kind = PERL;
+                        a = (if lowered(e) == 100 { DIGIT } else if lowered(e) == 115 { SPACE } else { WORD }) as u32;
+                        b = if e < 97 { 1u32 } else { 0u32 };
+                        if b == 1 && !unicode && !bytes { code = BYTES_ONLY; continue; }
+                    } else if position(e) != 99 {
+                        if class > 0 { code = POSITION; continue; }
+                        kind = LOOK;
+                        a = position(e);
+                        if e == 98 && at + 1 < count && text[at] == 123 && letter(text[at + 1] as u32) {
+                            let mut hash = name_start();
+                            at += 1;
+                            while at < count && text[at] != 125 { hash = name_step(hash, text[at] as u32); at += 1; }
+                            a = braced(hash);
+                            if at == count || a == 99 { code = ESCAPE; continue; }
+                            at += 1;
+                        }
+                        if a >= BOUNDARY && unicode { a += WORDS; }
+                    } else if control(e) != 0 { a = control(e); }
+                    else if letter(e) { code = ESCAPE; continue; }
+                    else { a = e; }
+                } else if ranging {
+                    // Any other character ends the range, special or not.
+                } else if class > 0 {
+                    let twice = at < count && text[at] as u32 == c;
+                    if c == 93 {
+                        class -= 1;
+                        out = $put(out, CLASS_CLOSE, 0u32, 0u32, flags);
+                        if class == 0 { atom = 1; able = true; repeats = 0; }
+                        at = $space(text, at, flags);
+                        continue;
+                    }
+                    if twice && (c == 38 || c == 45 || c == 126) {
+                        out = $put(out, OPERATOR, if c == 38 { 1u32 } else if c == 45 { 2u32 } else { 3u32 }, 0u32, flags);
+                        at = $space(text, at + 1, flags);
+                        continue;
+                    }
+                    if c == 91 && at < count && text[at] == 58 {
+                        let mut end = at + 1;
+                        if end < count && text[end] == 94 { b = 1; end += 1; }
+                        let mut hash = name_start();
+                        while end < count && letter(text[end] as u32) { hash = name_step(hash, text[end] as u32); end += 1; }
+                        if end + 1 < count && text[end] == 58 && text[end + 1] == 93 {
+                            a = posix_named(hash);
+                            if a == 0 { code = POSIX_NAME; continue; }
+                            if b == 1 && !unicode && !bytes { code = BYTES_ONLY; continue; }
+                            out = $put(out, POSIX, a, b, flags);
+                            at = $space(text, end + 2, flags);
+                            continue;
+                        }
+                        b = 0;
+                    }
+                    if c == 91 { kind = CLASS_OPEN; }
+                } else if c == 91 {
+                    kind = CLASS_OPEN;
+                    class_at = start;
+                    total += atom;
+                    atom = 0;
+                } else if c == 40 {
+                    let before = flags;
+                    let mut group = 0u32;
+                    let mut set_only = false;
+                    at = $space(text, at, flags);
+                    if at < count && text[at] == 63 {
+                        let mut next = if at + 1 < count { text[at + 1] as u32 } else { 0u32 };
+                        let mut after = if at + 2 < count { text[at + 2] as u32 } else { 0u32 };
+                        if next == 80 && after != 60 { code = REFERENCE; continue; }
+                        if next == 80 { at += 1; next = 60; after = 0; }
+                        if next == 61 || next == 33 || (next == 60 && (after == 61 || after == 33)) { code = LOOKAROUND; continue; }
+                        if next == 62 { code = ATOMIC; continue; }
+                        at += 1;
+                        if next == 60 {
+                            at += 1;
+                            let first = at;
+                            let mut hash = name_start();
+                            while at < count && text[at] != 62 && code == 0 {
+                                let byte = text[at] as u32;
+                                let inner = decimal(byte) || byte == 46 || byte == 91 || byte == 93;
+                                if !(letter(byte) || byte == 95 || byte >= 128 || (inner && at > first)) { code = NAMING; place = at; }
+                                hash = name_step(hash, byte);
+                                at += 1;
+                            }
+                            if code == 0 && (at == count || at == first) { code = NAMING; place = first; }
+                            if code != 0 { continue; }
+                            let mut other = 0usize;
+                            while other < named { if names[other] == hash { code = REPEATED; place = first; } other += 1; }
+                            if named == DEEPEST { code = MANY; }
+                            if code != 0 { continue; }
+                            names[named] = hash;
+                            named += 1;
+                            out = $put(out, NAME, first as u32, at as u32, flags);
+                            at += 1;
+                            group = groups as u32;
+                            groups += 1;
+                        } else {
+                            let first = at;
+                            let mut seen = 0u32;
+                            let mut minus = false;
+                            let mut last = 0u32;
+                            while at < count && text[at] != 58 && text[at] != 41 && code == 0 {
+                                last = text[at] as u32;
+                                let bit = flag(last);
+                                if last == 82 { code = CARRIAGE; }
+                                else if last == 45 { if minus { code = FLAG; } minus = true; }
+                                else if bit == 0 { code = if at == first { GROUP } else { FLAG }; }
+                                else if seen & bit != 0 { code = FLAG; }
+                                else {
+                                    seen = seen | bit;
+                                    flags = if minus { flags & (63 ^ bit) } else { flags | bit };
+                                }
+                                if code != 0 { place = at; }
+                                at += 1;
+                            }
+                            if code != 0 { continue; }
+                            if at == count { code = UNCLOSED; continue; }
+                            set_only = text[at] == 41;
+                            if last == 45 || (set_only && at == first) { code = FLAG; continue; }
+                            at += 1;
+                        }
+                    } else {
+                        group = groups as u32;
+                        groups += 1;
+                    }
+                    able = false;
+                    if set_only {
+                        total += atom;
+                        atom = 0;
+                    } else {
+                        if depth == DEEPEST { code = NESTED; continue; }
+                        kept_flags[depth] = before;
+                        kept_cost[depth] = total + atom;
+                        opened[depth] = start;
+                        depth += 1;
+                        total = 0;
+                        atom = 0;
+                        out = $put(out, OPEN, group, 0u32, flags);
+                    }
+                    at = $space(text, at, flags);
+                    continue;
+                } else if c == 41 {
+                    if depth == 0 { code = UNOPENED; continue; }
+                    depth -= 1;
+                    atom += total + 2;
+                    total = kept_cost[depth];
+                    flags = kept_flags[depth];
+                    able = true;
+                    repeats = 0;
+                    out = $put(out, CLOSE, 0u32, 0u32, flags);
+                    if total + atom > LIMIT { code = LARGE; continue; }
+                    at = $space(text, at, flags);
+                    continue;
+                } else if c == 124 {
+                    total += atom + 1;
+                    atom = 0;
+                    able = false;
+                    out = $put(out, ALTERNATE, 0u32, 0u32, flags);
+                    at = $space(text, at, flags);
+                    continue;
+                } else if c == 42 || c == 43 || c == 63 || c == 123 {
+                    if !able { code = NOTHING; continue; }
+                    let mut least = if c == 43 { 1u32 } else { 0u32 };
+                    let mut most = if c == 63 { 1u32 } else { ENDLESS };
+                    if c == 123 {
+                        let mut part = 0u32;
+                        let mut value = 0u64;
+                        let mut digits = 0u32;
+                        let mut done = false;
+                        at = $space(text, at, flags);
+                        while at < count && !done && code == 0 {
+                            let byte = text[at] as u32;
+                            if decimal(byte) {
+                                digits += 1;
+                                value = value * 10 + (byte - 48) as u64;
+                                if value > LIMIT { code = LARGE; }
+                            } else if byte == 44 && part == 0 && digits > 0 {
+                                least = value as u32;
+                                part = 1;
+                                value = 0;
+                                digits = 0;
+                            } else if byte == 125 && (digits > 0 || part == 1) {
+                                if part == 0 { least = value as u32; }
+                                if digits > 0 { most = value as u32; }
+                                done = true;
+                            } else { code = COUNT; }
+                            at = $space(text, at + 1, flags);
+                        }
+                        if code != 0 { continue; }
+                        if !done { code = COUNT; continue; }
+                        if least > most { code = ORDER; continue; }
+                    }
+                    let mut style = flags;
+                    if at < count && text[at] == 63 { style = style ^ LAZY; at += 1; }
+                    let copies = if most == ENDLESS { least } else { most };
+                    atom = atom * (if copies == 0 { 1u64 } else { copies as u64 }) + copies as u64 + 2;
+                    repeats += 1;
+                    if repeats > 100 { code = NESTED; continue; }
+                    if total + atom > LIMIT { code = LARGE; continue; }
+                    out = $put(out, REPEAT, least, most, style);
+                    at = $space(text, at, flags);
+                    continue;
+                } else if c == 46 {
+                    if !unicode && !bytes { code = BYTES_ONLY; continue; }
+                    kind = DOT;
+                    a = if flags & DOTALL != 0 { 1u32 } else { 0u32 };
+                } else if c == 94 {
+                    kind = LOOK;
+                    a = if flags & LINES != 0 { LINE_START } else { TEXT_START };
+                } else if c == 36 {
+                    kind = LOOK;
+                    a = if flags & LINES != 0 { LINE_END } else { TEXT_END };
+                }
+                if kind == CLASS_OPEN {
+                    if class + depth >= DEEPEST { code = NESTED; continue; }
+                    at = $space(text, at, flags);
+                    if at < count && text[at] == 94 {
+                        b = 1;
+                        at = $space(text, at + 1, flags);
+                        if !unicode && !bytes { code = BYTES_ONLY; continue; }
+                    }
+                    class += 1;
+                    out = $put(out, CLASS_OPEN, 0u32, b, flags);
+                    let first = at;
+                    while at < count && text[at] == 45 {
+                        out = $put(out, RANGE, 45u32, 45u32, flags);
+                        at = $space(text, at + 1, flags);
+                    }
+                    if at == first && at < count && text[at] == 93 {
+                        out = $put(out, RANGE, 93u32, 93u32, flags);
+                        at = $space(text, at + 1, flags);
+                    }
+                    continue;
+                }
+                at = $space(text, at, flags);
+                if class == 0 {
+                    out = $put(out, kind, a, b, flags);
+                    total += atom;
+                    atom = 1;
+                    able = true;
+                    repeats = 0;
+                    if total + atom > LIMIT { code = LARGE; }
+                    continue;
+                }
+                let mut dash = false;
+                if !ranging && at < count && text[at] == 45 {
+                    let next = $space(text, at + 1, flags);
+                    dash = next < count && text[next] != 93 && text[next] != 45;
+                    if dash { at = next; }
+                }
+                if kind == PERL || kind == PROPERTY {
+                    if ranging || dash { code = ENDS; continue; }
+                    out = $put(out, kind, a, b, flags);
+                    continue;
+                }
+                if !unicode && kind == LITERAL && a >= 128 { code = ASCII_ONLY; continue; }
+                if dash { low = a; ranging = true; }
+                else {
+                    if !ranging { low = a; }
+                    if low > a { code = SPAN; continue; }
+                    out = $put(out, RANGE, low, a, flags);
+                    ranging = false;
+                }
+            }
+            if code == 0 && class > 0 { code = SET; place = class_at; }
+            if code == 0 && depth > 0 { code = UNCLOSED; place = opened[depth - 1]; }
+            // Captures keep two places for each group at each step.
+            if code == 0 && (total + atom) * groups as u64 > LIMIT * 64 { code = LARGE; place = 0; }
+            (Scan { code, place, groups }, out)
+        }
+    };
+}
+scanner! { [const] check, space_array, [<const N: usize>], &[u8; N], count_array, usize, 0usize, skip_token }
+scanner! { [] scan, space_slice, [], &[u8], count_slice, Vec<Token>, Vec::<Token>::new(), push_token }
+
+/// The number of groups of a valid pattern, the whole match included; a wrong
+/// pattern stops the compiler with its reason.
+pub(crate) const fn groups_of<const N: usize>(text: &[u8; N], begin: u32, bytes: bool) -> usize {
+    let (found, _) = check(text, begin, bytes);
+    refuse(found.code);
+    found.groups
+}

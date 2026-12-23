@@ -1,0 +1,812 @@
+//! From the tokens of std::regex to its programs.
+//! A program does not work on bytes. The scalars a pattern can tell apart become a
+//! few symbols, one step takes one symbol, and a Unicode class is one step.
+use crate::prelude::Option::{self, None, Some};
+use crate::BTreeMap;
+use crate::regex_syntax::{Token, Scan, scan, CASELESS, UNICODE, ENDLESS, LARGE, LAZY,
+    LITERAL, BYTE, DOT, LOOK, PERL, PROPERTY, OPEN, NAME, CLOSE, ALTERNATE, REPEAT, CLASS_OPEN, CLASS_CLOSE,
+    RANGE, POSIX, OPERATOR, TEXT_START, LINE_START, LINE_END, BOUNDARY, INSIDE, WORD_START, WORD_END,
+    HALF_START, HALF_END, WORDS};
+use crate::regex_unicode::{RUNS, STARTS, FOLDS, WORD, DIGIT};
+
+const TOP: u32 = 0x10ffff;
+const LAST_BYTE: u32 = 255;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Range { low: u32, high: u32 }
+
+/// Sorted, apart from each other: the form every other function here expects.
+fn tidy(mut ranges: Vec<Range>) -> Vec<Range> {
+    let mut ordered = true;
+    let mut at = 1usize;
+    while at < ranges.len() {
+        if ranges[at].low <= ranges[at - 1].high + 1 { ordered = false; break; }
+        at += 1;
+    }
+    if ordered { return ranges; }
+    ranges.sort_unstable_by_key(|range| range.low);
+    let mut out: Vec<Range> = Vec::new();
+    for range in ranges {
+        let count = out.len();
+        if count > 0 && range.low <= out[count - 1].high + 1 {
+            if range.high > out[count - 1].high { out[count - 1].high = range.high; }
+        } else { out.push(range); }
+    }
+    out
+}
+fn negate(ranges: &[Range], top: u32) -> Vec<Range> {
+    let mut out: Vec<Range> = Vec::new();
+    let mut from = 0u32;
+    for range in ranges {
+        if range.low > from { out.push(Range { low: from, high: range.low - 1 }); }
+        from = range.high + 1;
+    }
+    if from <= top { out.push(Range { low: from, high: top }); }
+    out
+}
+fn intersect(left: &[Range], right: &[Range]) -> Vec<Range> {
+    let mut out: Vec<Range> = Vec::new();
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < left.len() && j < right.len() {
+        let a = left[i];
+        let b = right[j];
+        let low = if a.low > b.low { a.low } else { b.low };
+        let high = if a.high < b.high { a.high } else { b.high };
+        if low <= high { out.push(Range { low, high }); }
+        if a.high < b.high { i += 1; } else { j += 1; }
+    }
+    out
+}
+fn holds(ranges: &[Range], scalar: u32) -> bool {
+    let mut from = 0usize;
+    let mut to = ranges.len();
+    while from < to {
+        let middle = (from + to) / 2;
+        if ranges[middle].high < scalar { from = middle + 1; } else { to = middle; }
+    }
+    from < ranges.len() && ranges[from].low <= scalar
+}
+/// One number of a generated table and the place after it.
+fn number(table: &[u8], from: usize) -> (u32, usize) {
+    let mut value = 0u32;
+    let mut shift = 0u32;
+    let mut at = from;
+    loop {
+        let byte = table[at] as u32;
+        let code = byte - (if byte > 92 { 36u32 } else { 35u32 });
+        value = value | (code & 31) << shift;
+        shift += 5;
+        at += 1;
+        if code < 32 { return (value, at); }
+    }
+}
+fn class_start(class: usize) -> usize {
+    let mut at = (class - 1) * 6;
+    let end = at + 6;
+    let mut value = 0usize;
+    while at < end { value = value * 10 + (STARTS[at] - 48u8) as usize; at += 1; }
+    value
+}
+fn unicode_class(class: usize) -> Vec<Range> {
+    let mut out: Vec<Range> = Vec::new();
+    let mut at = class_start(class);
+    let end = class_start(class + 1);
+    let mut previous = 0u32;
+    while at < end {
+        let (gap, middle) = number(RUNS, at);
+        let (more, after) = number(RUNS, middle);
+        let low = previous + gap;
+        previous = low + more;
+        out.push(Range { low, high: previous });
+        at = after;
+    }
+    out
+}
+fn pairs(bounds: &[u8]) -> Vec<Range> {
+    let mut out: Vec<Range> = Vec::new();
+    let mut at = 0usize;
+    while at < bounds.len() {
+        out.push(Range { low: bounds[at] as u32, high: bounds[at + 1] as u32 });
+        at += 2;
+    }
+    out
+}
+/// The POSIX names in the order regex_syntax.vva numbers them, then \w, \d and \s in ASCII.
+fn ascii_class(class: u32) -> Vec<Range> {
+    match class {
+        1 => pairs(b"09AZaz"), 2 => pairs(b"AZaz"), 3 => pairs(b"\x00\x7f"), 4 => pairs(b"\t\t  "),
+        5 => pairs(b"\x00\x1f\x7f\x7f"), 6 => pairs(b"09"), 7 => pairs(b"!~"), 8 => pairs(b"az"), 9 => pairs(b" ~"),
+        10 => pairs(b"!/:@[`{~"), 11 => pairs(b"\t\r  "), 12 => pairs(b"AZ"), 13 => pairs(b"09AZ__az"),
+        _ => pairs(b"09AFaf"),
+    }
+}
+fn perl_class(class: usize, unicode: bool) -> Vec<Range> {
+    if unicode { unicode_class(class) }
+    else if class == WORD { ascii_class(13) } else if class == DIGIT { ascii_class(6) } else { ascii_class(11) }
+}
+/// Adds every scalar with the same simple case folding.
+fn fold(ranges: Vec<Range>, unicode: bool) -> Vec<Range> {
+    let mut out: Vec<Range> = Vec::new();
+    let mut wide = false;
+    for range in ranges.iter() {
+        if range.high >= 128 { wide = true; }
+        let upper = intersect(&[*range], &[Range { low: 65, high: 90 }]);
+        for part in upper { out.push(Range { low: part.low + 32, high: part.high + 32 }); }
+        let lower = intersect(&[*range], &[Range { low: 97, high: 122 }]);
+        for part in lower { out.push(Range { low: part.low - 32, high: part.high - 32 }); }
+    }
+    if unicode {
+        if holds(&ranges, 75) || holds(&ranges, 107) { out.push(Range { low: 0x212a, high: 0x212a }); }
+        if holds(&ranges, 83) || holds(&ranges, 115) { out.push(Range { low: 0x17f, high: 0x17f }); }
+    }
+    if unicode && wide {
+        let mut at = 0usize;
+        let mut first = 0u32;
+        while at < FOLDS.len() {
+            let (delta, second) = number(FOLDS, at);
+            let (shape, third) = number(FOLDS, second);
+            let (change, after) = number(FOLDS, third);
+            at = after;
+            first += delta;
+            let stride = (shape & 1) + 1;
+            let last = first + (shape >> 1) * stride;
+            let distance = change >> 1;
+            let hit = intersect(&ranges, &[Range { low: first, high: last }]);
+            for part in hit {
+                let mut low = part.low;
+                if stride == 2 && (low - first) & 1 == 1 { low += 1; }
+                while low <= part.high {
+                    let high = if stride == 1 { part.high } else { low };
+                    if change & 1 == 1 { out.push(Range { low: low - distance, high: high - distance }); }
+                    else { out.push(Range { low: low + distance, high: high + distance }); }
+                    low = high + stride;
+                }
+            }
+        }
+    }
+    for range in ranges { out.push(range); }
+    tidy(out)
+}
+
+/// A node of the syntax tree. TAKES a = set; ASKS a = position; GROUPS a = number,
+/// c = child; ALL and ANY_OF children a..b; TIMES a..=b of child c, lazy.
+const NOTHING: u32 = 0;
+const TAKES: u32 = 1;
+const ASKS: u32 = 2;
+const GROUPS: u32 = 3;
+const ALL: u32 = 4;
+const ANY_OF: u32 = 5;
+const TIMES: u32 = 6;
+#[derive(Clone, Copy)]
+struct Node { kind: u32, a: u32, b: u32, c: u32, lazy: bool, empty: bool, bound: bool }
+
+#[derive(Clone, Copy)]
+struct Frame { group: u32, items: usize, branches: usize }
+#[derive(Clone, Copy)]
+struct Span { from: usize, to: usize }
+
+struct Tree {
+    nodes: Vec<Node>,
+    children: Vec<u32>,
+    ranges: Vec<Range>,
+    sets: Vec<Span>,
+    raw: Vec<bool>,
+    singles: BTreeMap<u32, u32>,
+    /// Sets of named classes, which have hundreds of ranges, by `class_key`.
+    classes: BTreeMap<u32, u32>,
+    high_bytes: bool,
+    names: Vec<Option<String>>,
+}
+impl Tree {
+    fn node(&mut self, node: Node) -> u32 {
+        self.nodes.push(node);
+        (self.nodes.len() - 1) as u32
+    }
+    /// A step that takes one of these scalars, or bytes for raw.
+    fn takes(&mut self, ranges: &[Range], raw: bool) -> u32 {
+        let count = ranges.len();
+        let high = count > 0 && ranges[count - 1].high >= 128;
+        let raw = raw && high;
+        let single = count == 1 && ranges[0].low == ranges[0].high && !raw;
+        let mut set = self.sets.len() as u32;
+        if raw { self.high_bytes = true; }
+        let known = if single { self.singles.get(&ranges[0].low).copied() } else { None };
+        match known {
+            Some(old) => { set = old; }
+            None => {
+                let from = self.ranges.len();
+                for range in ranges { self.ranges.push(*range); }
+                self.sets.push(Span { from, to: from + count });
+                self.raw.push(raw);
+                if single { self.singles.insert(ranges[0].low, set); }
+            }
+        }
+        self.node(Node { kind: TAKES, a: set, b: 0, c: 0, lazy: false, empty: false, bound: false })
+    }
+    fn list(&mut self, kind: u32, items: &mut Vec<u32>, from: usize) -> u32 {
+        if items.len() == from + 1 { return items.pop().unwrap(); }
+        let mut empty = kind == ALL;
+        let mut bound = kind == ANY_OF;
+        let start = self.children.len() as u32;
+        let mut at = from;
+        while at < items.len() {
+            let child = self.nodes[items[at] as usize];
+            if kind == ALL {
+                empty = empty && child.empty;
+                if at == from { bound = child.bound; }
+            } else {
+                empty = empty || child.empty;
+                bound = bound && child.bound;
+            }
+            self.children.push(items[at]);
+            at += 1;
+        }
+        items.truncate(from);
+        let end = self.children.len() as u32;
+        let kind = if start == end { NOTHING } else { kind };
+        self.node(Node { kind, a: start, b: end, c: 0, lazy: false, empty, bound })
+    }
+}
+
+/// The set of the bracketed class whose opening token is at `from`, and the place after it.
+fn bracketed(tokens: &[Token], from: usize) -> (Vec<Range>, usize) {
+    let flags = tokens[from].flags;
+    let unicode = flags & UNICODE != 0;
+    let caseless = flags & CASELESS != 0;
+    let top = if unicode { TOP } else { LAST_BYTE };
+    let mut left: Vec<Range> = Vec::new();
+    let mut operator = 0u32;
+    let mut current: Vec<Range> = Vec::new();
+    let mut at = from + 1;
+    loop {
+        let token = tokens[at];
+        let kind = token.kind;
+        let mut item: Vec<Range> = Vec::new();
+        if kind == CLASS_OPEN {
+            let (inner, after) = bracketed(tokens, at);
+            item = inner;
+            at = after;
+        } else {
+            at += 1;
+            if kind == RANGE { current.push(Range { low: token.a, high: token.b }); continue; }
+            if kind == POSIX { item = ascii_class(token.a); }
+            else if kind == PERL { item = perl_class(token.a as usize, unicode); }
+            else if kind == PROPERTY {
+                item = unicode_class(token.a as usize);
+                if caseless { item = fold(item, true); }
+            }
+            if token.b == 1 && (kind == POSIX || kind == PERL || kind == PROPERTY) { item = negate(&item, top); }
+        }
+        if kind != OPERATOR && kind != CLASS_CLOSE {
+            for range in item { current.push(range); }
+            continue;
+        }
+        current = tidy(current);
+        if caseless { current = fold(current, unicode); }
+        if operator == 1 { current = intersect(&left, &current); }
+        else if operator == 2 { current = intersect(&left, &negate(&current, top)); }
+        else if operator == 3 {
+            let mut either = intersect(&left, &negate(&current, top));
+            for range in intersect(&current, &negate(&left, top)) { either.push(range); }
+            current = tidy(either);
+        }
+        if kind == CLASS_CLOSE {
+            if caseless && operator != 0 { current = fold(current, unicode); }
+            if tokens[from].b == 1 { current = negate(&current, top); }
+            return (current, at);
+        }
+        left = current;
+        current = Vec::new();
+        operator = token.a;
+    }
+}
+
+fn class_key(class: u32, negated: bool, unicode: bool, folded: bool) -> u32 {
+    class * 8 + (if negated { 4u32 } else { 0u32 }) + (if unicode { 2u32 } else { 0u32 }) + (if folded { 1u32 } else { 0u32 })
+}
+fn grow(pattern: &[u8], tokens: &[Token], groups: usize) -> (Tree, u32) {
+    let mut names: Vec<Option<String>> = Vec::new();
+    while names.len() < groups { names.push(None); }
+    let mut tree = Tree { nodes: Vec::new(), children: Vec::new(), ranges: Vec::new(), sets: Vec::new(), raw: Vec::new(),
+        singles: BTreeMap::new(), classes: BTreeMap::new(), high_bytes: false, names };
+    let mut frames: Vec<Frame> = Vec::new();
+    let mut items: Vec<u32> = Vec::new();
+    let mut branches: Vec<u32> = Vec::new();
+    let mut frame = Frame { group: 0, items: 0, branches: 0 };
+    let mut at = 0usize;
+    loop {
+        let ended = at == tokens.len();
+        let token = if ended { Token { kind: CLOSE, a: 0, b: 0, flags: 0 } } else { tokens[at] };
+        let kind = token.kind;
+        let unicode = token.flags & UNICODE != 0;
+        let caseless = token.flags & CASELESS != 0;
+        at += 1;
+        if kind == LITERAL {
+            let one = [Range { low: token.a, high: token.a }];
+            let added = if caseless { let both = fold(vec![one[0]], unicode); tree.takes(&both, false) } else { tree.takes(&one, false) };
+            items.push(added);
+        } else if kind == BYTE {
+            items.push(tree.takes(&[Range { low: token.a, high: token.a }], true));
+        } else if kind == DOT {
+            let top = if unicode { TOP } else { LAST_BYTE };
+            let added = if token.a == 1 { tree.takes(&[Range { low: 0, high: top }], !unicode) }
+                else { tree.takes(&[Range { low: 0, high: 9 }, Range { low: 11, high: top }], !unicode) };
+            items.push(added);
+        } else if kind == LOOK {
+            items.push(tree.node(Node { kind: ASKS, a: token.a, b: 0, c: 0, lazy: false, empty: true, bound: token.a == TEXT_START }));
+        } else if kind == PERL || kind == PROPERTY {
+            let folded = kind == PROPERTY && caseless;
+            let key = class_key(token.a, token.b == 1, unicode, folded);
+            match tree.classes.get(&key).copied() {
+                Some(set) => { items.push(tree.node(Node { kind: TAKES, a: set, b: 0, c: 0, lazy: false, empty: false, bound: false })); }
+                None => {
+                    let mut set = if kind == PERL { perl_class(token.a as usize, unicode) } else { unicode_class(token.a as usize) };
+                    if folded { set = fold(set, true); }
+                    if token.b == 1 { set = negate(&set, if unicode { TOP } else { LAST_BYTE }); }
+                    let added = tree.takes(&set, !unicode);
+                    tree.classes.insert(key, tree.nodes[added as usize].a);
+                    items.push(added);
+                }
+            }
+        } else if kind == CLASS_OPEN {
+            let (set, after) = bracketed(tokens, at - 1);
+            at = after;
+            items.push(tree.takes(&set, !unicode));
+        } else if kind == NAME {
+            let mut name = String::new();
+            name.push_str(crate::str::from_utf8(&pattern[token.a as usize..token.b as usize]).unwrap());
+            tree.names[tokens[at].a as usize] = Some(name);
+        } else if kind == OPEN {
+            frames.push(frame);
+            frame = Frame { group: token.a, items: items.len(), branches: branches.len() };
+        } else if kind == ALTERNATE {
+            branches.push(tree.list(ALL, &mut items, frame.items));
+        } else if kind == REPEAT {
+            let child = items.pop().unwrap();
+            let inner = tree.nodes[child as usize];
+            items.push(tree.node(Node { kind: TIMES, a: token.a, b: token.b, c: child, lazy: token.flags & LAZY != 0,
+                empty: token.a == 0 || inner.empty, bound: token.a > 0 && inner.bound }));
+        } else {
+            let mut whole = tree.list(ALL, &mut items, frame.items);
+            if branches.len() > frame.branches {
+                branches.push(whole);
+                whole = tree.list(ANY_OF, &mut branches, frame.branches);
+            }
+            if ended { return (tree, whole); }
+            if frame.group > 0 {
+                let inner = tree.nodes[whole as usize];
+                whole = tree.node(Node { kind: GROUPS, a: frame.group, b: 0, c: whole, lazy: false, empty: inner.empty, bound: inner.bound });
+            }
+            items.push(whole);
+            frame = frames.pop().unwrap();
+        }
+    }
+}
+
+/// Steps. ONE a = symbol; SOME a = set; EVERY takes any symbol; b = next.
+/// FORK tries a before b; ASK a = position; KEEP a = slot; b = next; DONE.
+pub(crate) const ONE: u32 = 0;
+pub(crate) const SOME: u32 = 1;
+pub(crate) const EVERY: u32 = 2;
+pub(crate) const FORK: u32 = 3;
+pub(crate) const ASK: u32 = 4;
+pub(crate) const KEEP: u32 = 5;
+pub(crate) const DONE: u32 = 6;
+#[derive(Clone, Copy)]
+pub(crate) struct Step { pub(crate) kind: u32, pub(crate) a: u32, pub(crate) b: u32 }
+
+/// Steps with their entries: `start` for a search from one place, `roam` for any place.
+pub(crate) struct Program { pub(crate) steps: Vec<Step>, pub(crate) start: u32, pub(crate) roam: u32 }
+
+/// What stands beside a position.
+pub(crate) const EDGE: u32 = 1;
+pub(crate) const LINE: u32 = 2;
+pub(crate) const WORDY: u32 = 4;
+pub(crate) const ASCII_WORDY: u32 = 8;
+pub(crate) const BROKEN: u32 = 16;
+
+/// Whether a position holds between these neighbours.
+pub(crate) fn stands(look: u32, before: u32, after: u32) -> bool {
+    if look == TEXT_START { return before & EDGE != 0; }
+    if look < LINE_START { return after & EDGE != 0; }
+    if look == LINE_START { return before & (EDGE | LINE) != 0; }
+    if look == LINE_END { return after & (EDGE | LINE) != 0; }
+    let unicode = look > HALF_END;
+    let look = if unicode { look - WORDS } else { look };
+    let word = if unicode { WORDY } else { ASCII_WORDY };
+    let left = before & word != 0;
+    let right = after & word != 0;
+    if look == BOUNDARY { left != right }
+    else if look == INSIDE { left == right && (!unicode || (before | after) & BROKEN == 0) }
+    else if look == WORD_START { !left && right }
+    else if look == WORD_END { left && !right }
+    else if look == HALF_START { !left && (!unicode || before & BROKEN == 0) }
+    else { !right && (!unicode || after & BROKEN == 0) }
+}
+
+/// How text becomes symbols. Symbols count up from 0; then come one for a byte that
+/// is no text, one for the end and one that stands for every scalar outside ASCII.
+pub(crate) struct Alphabet {
+    pub(crate) bytes: bool,
+    /// The symbol of each byte. In text, one of a longer scalar has the last symbol.
+    pub(crate) near: [u32; 256],
+    cuts: Vec<u32>,
+    symbols: Vec<u32>,
+    pub(crate) traits: Vec<u32>,
+    pub(crate) broken: u32,
+    pub(crate) end: u32,
+    /// The length of a table row, a power of two above every symbol.
+    pub(crate) width: usize,
+    members: Vec<u32>,
+    sets: Vec<Span>,
+}
+impl Alphabet {
+    fn cut(&self, scalar: u32) -> usize {
+        let mut from = 0usize;
+        let mut to = self.cuts.len();
+        while to - from > 1 {
+            let middle = (from + to) / 2;
+            if self.cuts[middle] <= scalar { from = middle; } else { to = middle; }
+        }
+        from
+    }
+    pub(crate) fn symbol(&self, scalar: u32) -> u32 { self.symbols[self.cut(scalar)] }
+    /// Whether this set has this symbol.
+    pub(crate) fn has(&self, set: u32, symbol: u32) -> bool {
+        let span = self.sets[set as usize];
+        let mut from = span.from;
+        let mut to = span.to;
+        while from < to {
+            let middle = (from + to) / 2;
+            let value = self.members[middle];
+            if value == symbol { return true; }
+            if value < symbol { from = middle + 1; } else { to = middle; }
+        }
+        false
+    }
+}
+/// Symbols for these sets: two scalars share one when no set tells them apart.
+fn alphabet(ranges: &[Range], sets: &[Span], asked: &[bool], bytes: bool) -> Alphabet {
+    let mut cuts = vec![0u32];
+    for range in ranges { cuts.push(range.low); cuts.push(range.high + 1); }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out = Alphabet { bytes, near: [0u32; 256], cuts, symbols: Vec::new(), traits: Vec::new(), broken: 0, end: 0,
+        width: 0, members: Vec::new(), sets: Vec::new() };
+    let pieces = out.cuts.len();
+    let mut symbols = vec![0u32; pieces];
+    // A set moves its scalars from each symbol they have to a new one.
+    let mut moved = vec![0u32];
+    let mut turn = vec![0usize];
+    let mut round = 1usize;
+    for span in sets {
+        let mut at = span.from;
+        while at < span.to {
+            let mut piece = out.cut(ranges[at].low);
+            while piece < pieces && out.cuts[piece] <= ranges[at].high {
+                let old = symbols[piece] as usize;
+                if turn[old] != round {
+                    turn[old] = round;
+                    moved[old] = moved.len() as u32;
+                    moved.push(0);
+                    turn.push(0);
+                }
+                symbols[piece] = moved[old];
+                piece += 1;
+            }
+            at += 1;
+        }
+        round += 1;
+    }
+    let mut order = vec![0u32; moved.len()];
+    let mut count = 0u32;
+    let mut witness: Vec<u32> = Vec::new();
+    let mut piece = 0usize;
+    while piece < pieces {
+        let old = symbols[piece] as usize;
+        if order[old] == 0 {
+            count += 1;
+            order[old] = count;
+            witness.push(out.cuts[piece]);
+        }
+        symbols[piece] = order[old] - 1;
+        piece += 1;
+    }
+    out.symbols = symbols;
+    for span in sets {
+        let from = out.members.len();
+        let mut found: Vec<u32> = Vec::new();
+        let mut at = span.from;
+        while at < span.to {
+            let mut piece = out.cut(ranges[at].low);
+            while piece < pieces && out.cuts[piece] <= ranges[at].high {
+                found.push(out.symbols[piece]);
+                piece += 1;
+            }
+            at += 1;
+        }
+        found.sort_unstable();
+        found.dedup();
+        for symbol in found { out.members.push(symbol); }
+        out.sets.push(Span { from, to: out.members.len() });
+    }
+    out.broken = count;
+    out.end = count + 1;
+    out.width = (count as usize + 3).next_power_of_two();
+    let ascii = ascii_class(13);
+    let word = if asked[1] { unicode_class(WORD) } else { Vec::new() };
+    for scalar in witness {
+        let mut traits = 0u32;
+        if asked[0] && scalar == 10 { traits = traits | LINE; }
+        if asked[1] && !bytes && holds(&word, scalar) { traits = traits | WORDY; }
+        if asked[2] && holds(&ascii, scalar) { traits = traits | ASCII_WORDY; }
+        out.traits.push(traits);
+    }
+    out.traits.push(if asked[1] { BROKEN } else { 0u32 });
+    out.traits.push(EDGE);
+    out.traits.push(0);
+    let mut byte = 0u32;
+    while byte < 256 {
+        let symbol = if byte < 128 || bytes { out.symbol(byte) } else { count + 2 };
+        out.near[byte as usize] = symbol;
+        byte += 1;
+    }
+    out
+}
+
+struct Writer<'t> {
+    tree: &'t Tree,
+    steps: Vec<Step>,
+    /// The sets of steps that take bytes, for programs over bytes.
+    byte_ranges: Vec<Range>,
+    byte_sets: Vec<Span>,
+    bytes: bool,
+    backward: bool,
+    full: bool,
+}
+impl<'t> Writer<'t> {
+    fn step(&mut self, kind: u32, a: u32, b: u32) -> u32 {
+        if self.steps.len() >= STEPS { self.full = true; return 0; }
+        self.steps.push(Step { kind, a, b });
+        (self.steps.len() - 1) as u32
+    }
+    fn fork(&mut self, first: u32, second: u32, lazy: bool) -> u32 {
+        if lazy { self.step(FORK, second, first) } else { self.step(FORK, first, second) }
+    }
+    fn byte_step(&mut self, low: u32, high: u32, next: u32) -> u32 {
+        let from = self.byte_ranges.len();
+        self.byte_ranges.push(Range { low, high });
+        self.byte_sets.push(Span { from, to: from + 1 });
+        let set = (self.byte_sets.len() - 1) as u32;
+        self.step(SOME, set, next)
+    }
+    /// The encodings of low..=high, all of one length and contiguous in every byte.
+    fn encoded(&mut self, low: u32, high: u32, length: u32, next: u32) -> u32 {
+        let lead = if length == 2 { 0xc0u32 } else if length == 3 { 0xe0u32 } else { 0xf0u32 };
+        let mut entry = next;
+        let mut part = 0u32;
+        while part < length {
+            let place = if self.backward { length - 1 - part } else { part };
+            let shift = place * 6;
+            let top = place == length - 1;
+            let a = if top { lead | low >> shift } else { 0x80 | (low >> shift & 63) };
+            let b = if top { lead | high >> shift } else { 0x80 | (high >> shift & 63) };
+            entry = self.byte_step(a, b, entry);
+            part += 1;
+        }
+        entry
+    }
+    /// A set of scalars in a program over bytes: one branch for each run of encodings.
+    fn scalars(&mut self, span: Span, next: u32) -> u32 {
+        let from = self.byte_ranges.len();
+        let mut at = span.from;
+        let mut wide: Vec<Range> = Vec::new();
+        while at < span.to {
+            let range = self.tree.ranges[at];
+            if range.low < 128 { self.byte_ranges.push(Range { low: range.low, high: if range.high < 127 { range.high } else { 127u32 } }); }
+            if range.high >= 128 { wide.push(range); }
+            at += 1;
+        }
+        let limits = [Range { low: 0x80, high: 0x7ff }, Range { low: 0x800, high: 0xd7ff }, Range { low: 0xe000, high: 0xffff },
+            Range { low: 0x10000, high: TOP }];
+        self.byte_sets.push(Span { from, to: self.byte_ranges.len() });
+        let set = (self.byte_sets.len() - 1) as u32;
+        let mut entry = self.step(SOME, set, next);
+        for range in intersect(&wide, &limits) {
+            let length = if range.high < 0x800 { 2u32 } else if range.high < 0x10000 { 3u32 } else { 4u32 };
+            let mut low = range.low;
+            while low <= range.high && !self.full {
+                // Widen while low starts a full block of trailing bytes and the block fits.
+                let mut high = low | 63;
+                let mut block = 63u32;
+                if low & 63 != 0 || range.high < high { if range.high < high { high = range.high; } }
+                else {
+                    let mut wider = 0xfffu32;
+                    let mut level = 2u32;
+                    loop {
+                        let blocks = (range.high + 1) / (block + 1) * (block + 1) - 1;
+                        let same = if level == length { TOP } else { low | wider };
+                        high = if blocks < same { blocks } else { same };
+                        if level == length || low & wider != 0 || range.high < (low | wider) { break; }
+                        block = wider;
+                        wider = wider << 6 | 63;
+                        level += 1;
+                    }
+                }
+                let branch = self.encoded(low, high, length, next);
+                entry = self.step(FORK, branch, entry);
+                low = high + 1;
+            }
+        }
+        entry
+    }
+    /// The entry of this node when `next` follows it.
+    fn write(&mut self, node: u32, next: u32) -> u32 {
+        if self.full { return 0; }
+        let node = self.tree.nodes[node as usize];
+        if node.kind == TAKES {
+            let span = self.tree.sets[node.a as usize];
+            if !self.bytes { return self.step(SOME, node.a, next); }
+            if !self.tree.raw[node.a as usize] { return self.scalars(span, next); }
+            let from = self.byte_ranges.len();
+            let mut at = span.from;
+            while at < span.to { self.byte_ranges.push(self.tree.ranges[at]); at += 1; }
+            self.byte_sets.push(Span { from, to: self.byte_ranges.len() });
+            let set = (self.byte_sets.len() - 1) as u32;
+            return self.step(SOME, set, next);
+        }
+        if node.kind == ASKS { return self.step(ASK, node.a, next); }
+        if node.kind == GROUPS {
+            if self.backward { return self.write(node.c, next); }
+            let after = self.step(KEEP, node.a * 2 + 1, next);
+            let inner = self.write(node.c, after);
+            return self.step(KEEP, node.a * 2, inner);
+        }
+        if node.kind == ALL {
+            let mut entry = next;
+            let count = node.b - node.a;
+            let mut at = 0u32;
+            while at < count {
+                let place = if self.backward { node.a + at } else { node.b - 1 - at };
+                let child = self.tree.children[place as usize];
+                entry = self.write(child, entry);
+                at += 1;
+            }
+            return entry;
+        }
+        if node.kind == ANY_OF {
+            let mut at = node.b - 1;
+            let child = self.tree.children[at as usize];
+            let mut entry = self.write(child, next);
+            while at > node.a {
+                at -= 1;
+                let child = self.tree.children[at as usize];
+                let first = self.write(child, next);
+                entry = self.step(FORK, first, entry);
+            }
+            return entry;
+        }
+        if node.kind == NOTHING { return next; }
+        let mut entry = next;
+        let mut least = node.a;
+        if node.b == ENDLESS {
+            // An empty turn may end a loop but not skip it, so x* is (x+)? when x can be empty.
+            let hollow = self.tree.nodes[node.c as usize].empty;
+            let again = self.fork(next, next, node.lazy);
+            let body = self.write(node.c, again);
+            if self.full { return 0; }
+            if node.lazy { self.steps[again as usize].b = body; } else { self.steps[again as usize].a = body; }
+            if least > 0 { entry = body; least -= 1; }
+            else if hollow { entry = self.fork(body, next, node.lazy); }
+            else { entry = again; }
+        } else {
+            let mut spare = node.b - node.a;
+            while spare > 0 && !self.full {
+                let body = self.write(node.c, entry);
+                entry = self.fork(body, next, node.lazy);
+                spare -= 1;
+            }
+        }
+        while least > 0 && !self.full { entry = self.write(node.c, entry); least -= 1; }
+        entry
+    }
+    fn program(&mut self, root: u32, bound: bool) -> Program {
+        let done = self.step(DONE, 0, 0);
+        let start = self.write(root, done);
+        let mut roam = start;
+        if !self.backward && !bound {
+            roam = self.step(FORK, start, 0);
+            let every = self.step(EVERY, 0, roam);
+            if !self.full { self.steps[roam as usize].b = every; }
+        }
+        Program { steps: crate::mem::take(&mut self.steps), start, roam }
+    }
+}
+/// The most steps of one program over bytes, where a class can take many.
+const STEPS: usize = 1048576;
+
+/// Everything a search needs that does not change.
+pub(crate) struct Plan {
+    pub(crate) forward: Program,
+    pub(crate) backward: Program,
+    pub(crate) alphabet: Alphabet,
+    pub(crate) names: Vec<Option<String>>,
+    pub(crate) groups: usize,
+    /// It asks about positions, about Unicode words, and only starts where text starts.
+    pub(crate) asks: bool,
+    pub(crate) words: bool,
+    pub(crate) bound: bool,
+    word: Vec<Range>,
+}
+impl Plan {
+    /// What a scalar, or a byte that is no text, is for the positions beside it.
+    pub(crate) fn beside(&self, scalar: u32, byte: u8) -> u32 {
+        let mut out = if scalar > TOP { BROKEN } else if holds(&self.word, scalar) { WORDY } else { 0u32 };
+        if byte == 10 { out = out | LINE; }
+        if (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95 { out = out | ASCII_WORDY; }
+        out
+    }
+}
+
+/// The kind of each step that takes one symbol becomes ONE.
+fn settle(program: &mut Program, alphabet: &Alphabet) {
+    let mut at = 0usize;
+    while at < program.steps.len() {
+        let step = program.steps[at];
+        if step.kind == SOME {
+            let span = alphabet.sets[step.a as usize];
+            if span.to == span.from + 1 { program.steps[at] = Step { kind: ONE, a: alphabet.members[span.from], b: step.b }; }
+        }
+        at += 1;
+    }
+}
+
+pub(crate) fn plan(pattern: &[u8], flags: u32, bytes: bool) -> Result<Plan, Scan> {
+    let (found, tokens) = scan(pattern, flags, bytes);
+    if found.code != 0 { return Err(found); }
+    let mut asked = vec![false, false, false];
+    for token in tokens.iter() {
+        if token.kind == LOOK {
+            if token.a > HALF_END { asked[1] = true; }
+            else if token.a >= BOUNDARY { asked[2] = true; }
+            else if token.a >= LINE_START { asked[0] = true; }
+        }
+    }
+    let (mut tree, root) = grow(pattern, &tokens, found.groups);
+    let node = tree.nodes[root as usize];
+    // Text takes whole scalars. A match of nothing between any two bytes does not.
+    let over_bytes = bytes && (tree.high_bytes || node.empty);
+    let mut asks = false;
+    for token in tokens.iter() { if token.kind == LOOK { asks = true; } }
+    let (mut forward, mut backward, mut ranges, mut sets, full) = {
+        let mut writer = Writer { tree: &tree, steps: Vec::new(), byte_ranges: Vec::new(), byte_sets: Vec::new(), bytes: over_bytes,
+            backward: false, full: false };
+        let forward = writer.program(root, node.bound);
+        writer.backward = true;
+        let backward = writer.program(root, node.bound);
+        (forward, backward, writer.byte_ranges, writer.byte_sets, writer.full)
+    };
+    if full { return Err(Scan { code: LARGE, place: 0, groups: found.groups }); }
+    if !over_bytes {
+        ranges = crate::mem::take(&mut tree.ranges);
+        sets = crate::mem::take(&mut tree.sets);
+    }
+    let mut extra: Vec<Vec<Range>> = Vec::new();
+    if asked[0] { extra.push(vec![Range { low: 10, high: 10 }]); }
+    // A \w or \W in the pattern already tells words from the rest.
+    let word_known = tree.classes.contains_key(&class_key(WORD as u32, false, true, false))
+        || tree.classes.contains_key(&class_key(WORD as u32, true, true, false));
+    if asked[1] && !over_bytes && !word_known { extra.push(unicode_class(WORD)); }
+    if asked[2] { extra.push(ascii_class(13)); }
+    for set in extra {
+        let from = ranges.len();
+        for range in set { ranges.push(range); }
+        sets.push(Span { from, to: ranges.len() });
+    }
+    let alphabet = alphabet(&ranges, &sets, &asked, over_bytes);
+    settle(&mut forward, &alphabet);
+    settle(&mut backward, &alphabet);
+    let word = if asked[1] && over_bytes { unicode_class(WORD) } else { Vec::new() };
+    Ok(Plan { word, forward, backward, alphabet, names: tree.names, groups: found.groups, asks, words: asked[1], bound: node.bound })
+}

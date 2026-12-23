@@ -1,0 +1,173 @@
+// expect: value 0
+// The thirteen programs of probe rounds 126 to 129 that needed a regex library, with the
+// vectors and boundary cases of their reports. Each check adds its own bit when it fails.
+use std::regex::{Match, Regex, RegexBuilder};
+
+fn re(pattern: &str) -> Regex { Regex::new(pattern).unwrap() }
+fn chars(text: &str, at: usize) -> usize { text[..at].chars().count() }
+fn byte_of(text: &str, index: usize) -> usize {
+    match text.char_indices().nth(index) { Some((at, _)) => at, None => text.len() }
+}
+fn span(text: &str, m: Option<Match<'_>>) -> String {
+    match m { Some(m) => format!("{}-{}", chars(text, m.start()), chars(text, m.end())), None => "_".to_string() }
+}
+
+/// Spans of successive matches; an empty match may follow a longer one, as in Python.
+fn spans(pattern: &str, text: &str) -> String {
+    let re = re(pattern);
+    let mut out = String::new();
+    let mut at = 0usize;
+    let mut empty_at = text.len() + 1;
+    while at <= text.len() {
+        let m = match re.find_at(text, at) { Some(m) => m, None => { break; } };
+        if m.is_empty() && m.end() == empty_at { at = byte_of(text, chars(text, at) + 1) + (if at == text.len() { 1usize } else { 0usize }); continue; }
+        out.push_str(&format!("{} ", span(text, Some(m))));
+        if m.is_empty() { empty_at = m.end(); }
+        at = m.end();
+    }
+    out
+}
+/// Occurrences of a word right after a match of a pattern: a group in place of lookbehind.
+fn after(before: &str, word: &str, text: &str) -> String {
+    let re = re(&format!("(?:{})({})", before, std::regex::escape(word)));
+    let mut out = String::new();
+    let mut at = 0usize;
+    while let Some(c) = re.captures_at(text, at) {
+        out.push_str(&format!("{} ", span(text, c.get(1))));
+        at = c.get(1).unwrap().start();
+    }
+    out
+}
+fn name_indices(pattern: &str) -> String {
+    let re = re(pattern);
+    let mut out = String::new();
+    let mut index = 0usize;
+    for name in re.capture_names() {
+        if let Some(name) = name { out.push_str(&format!("{}={} ", name, index)); }
+        index += 1;
+    }
+    out
+}
+fn ascii_caseless(pattern: &str, text: &str) -> String {
+    let re = RegexBuilder::new(pattern).case_insensitive(true).unicode(false).build().unwrap();
+    let mut out = String::new();
+    for m in re.find_iter(text) { out.push_str(m.as_str()); out.push(' '); }
+    out
+}
+/// The group that closed last: of those that end last, the outermost.
+fn last_group(pattern: &str, text: &str) -> usize {
+    let re = re(pattern);
+    let c = match re.captures(text) { Some(c) => c, None => { return 0; } };
+    let mut best = 0usize;
+    let mut end = 0usize;
+    for i in 1usize..c.len() {
+        if let Some(m) = c.get(i) { if best == 0 || m.end() > end { best = i; end = m.end(); } }
+    }
+    best
+}
+fn overlapping(pattern: &str, text: &str) -> String {
+    let re = re(pattern);
+    let mut out = String::new();
+    let mut at = 0usize;
+    while let Some(m) = re.find_at(text, at) {
+        let index = chars(text, m.start());
+        out.push_str(&format!("{} ", index));
+        at = byte_of(text, index + 1);
+    }
+    out
+}
+fn named_pairs(pattern: &str, text: &str, default: &str) -> String {
+    let re = re(pattern);
+    let c = match re.captures(text) { Some(c) => c, None => { return "null".to_string(); } };
+    let mut names: Vec<String> = Vec::new();
+    for name in re.capture_names() { if let Some(name) = name { names.push(name.to_string()); } }
+    names.sort();
+    let mut out = String::new();
+    for name in names.iter() {
+        let value = match c.name(name) { Some(m) => m.as_str(), None => default };
+        out.push_str(&format!("{}={} ", name, value));
+    }
+    out
+}
+fn group_spans(pattern: &str, text: &str) -> String {
+    let re = re(pattern);
+    let c = match re.captures(text) { Some(c) => c, None => { return "null".to_string(); } };
+    let mut out = String::new();
+    for i in 0usize..c.len() { out.push_str(&span(text, c.get(i))); out.push(' '); }
+    out
+}
+fn group_texts(pattern: &str, text: &str) -> String {
+    let re = re(pattern);
+    let mut out = String::new();
+    for c in re.captures_iter(text) {
+        for i in 1usize..c.len() { if let Some(m) = c.get(i) { out.push_str(m.as_str()); } out.push(','); }
+        out.push(' ');
+    }
+    out
+}
+fn split_keeping(pattern: &str, text: &str, cap: usize) -> String {
+    let re = re(pattern);
+    let mut out = String::new();
+    let mut from = 0usize;
+    let mut count = 0usize;
+    for c in re.captures_iter(text) {
+        if cap > 0 && count == cap { break; }
+        count += 1;
+        let whole = c.get(0).unwrap();
+        out.push_str(&format!("[{}]", &text[from..whole.start()]));
+        for i in 1usize..c.len() { if let Some(m) = c.get(i) { out.push_str(&format!("[{}]", m.as_str())); } }
+        from = whole.end();
+    }
+    out.push_str(&format!("[{}]", &text[from..]));
+    out
+}
+fn substitute(pattern: &str, with: &str, text: &str, limit: usize) -> String {
+    let re = re(pattern);
+    let mut count = 0usize;
+    for _ in re.find_iter(text) { if limit == 0 || count < limit { count += 1; } }
+    format!("{} {}", re.replacen_literal(text, limit, with).into_owned(), count)
+}
+/// A template with \1 for a group; the library's own templates write $1.
+fn expand(pattern: &str, text: &str, template: &str) -> String {
+    let re = re(pattern);
+    let c = match re.captures(text) { Some(c) => c, None => { return "null".to_string(); } };
+    let group = Regex::new(r"\\(\d)").unwrap();
+    let dollars = template.replace("$", "$$");
+    let ours = group.replace_all(&dollars, "$${$1}");
+    let mut out = String::new();
+    c.expand(&*ours, &mut out);
+    out
+}
+fn bounded(pattern: &str, text: &str, from: usize, to: usize) -> String {
+    let end = byte_of(text, to);
+    let shown = &text[..end];
+    let re = re(pattern);
+    let found = re.find_at(shown, byte_of(text, from));
+    span(shown, found)
+}
+
+fn wrong(bit: u32, got: String, want: &str) -> u32 { if got.as_str() == want { 0 } else { 1u32 << bit } }
+pub fn probe() -> u32 {
+    let mut bad = 0u32;
+    bad = bad | wrong(0, spans("a*", "ba"), "0-0 1-2 2-2 ") | wrong(0, spans("b*", ""), "0-0 ");
+    bad = bad | wrong(1, after("[ab]", "x", "ax bx cx"), "1-2 4-5 ") | wrong(1, after("a[bc]", "xy", "abxy acxy bxy"), "2-4 7-9 ");
+    bad = bad | wrong(2, name_indices("(a)(?P<q>b)(?P<p>c)"), "q=2 p=3 ") | wrong(2, name_indices("(?:x)(?P<y>z)(a)(?P<q>b)"), "y=1 q=3 ");
+    bad = bad | wrong(3, ascii_caseless("[a-z]+", "A \u{212a} k \u{130} z"), "A k z ") | wrong(3, ascii_caseless("[a-z]+", "ÉAB9\u{212a}zZ!"), "AB zZ ");
+    if last_group("((a)(b))", "ab") != 1 || last_group("(é)(b)?", "é") != 1 || last_group("(x)", "y") != 0 || last_group("a", "a") != 0 { bad = bad | 16; }
+    bad = bad | wrong(5, overlapping("aba", "ababa"), "0 2 ") | wrong(5, overlapping("é.", "ééa"), "0 1 ") | wrong(5, overlapping("a", ""), "");
+    bad = bad | wrong(6, named_pairs("(?P<q>a)?(?P<p>b)", "b", "-"), "p=b q=- ") | wrong(6, named_pairs("(?P<a>é)?(?P<z>b)", "éb", "_"), "a=é z=b ")
+        | wrong(6, named_pairs("(?P<x>a)", "b", "-"), "null");
+    bad = bad | wrong(7, group_spans("(a)?(b)", "b"), "0-1 _ 0-1 ") | wrong(7, group_spans("([éx])?(b)", "éb"), "0-2 0-1 1-2 ")
+        | wrong(7, group_spans("(a)(b)", "c"), "null");
+    bad = bad | wrong(8, group_texts("([ab])(x)?", "ax b"), "a,x, b,, ") | wrong(8, group_texts("([éb])(x)?", "é bxx"), "é,, b,x, ")
+        | wrong(8, group_texts("(a)(b)", "no"), "");
+    bad = bad | wrong(9, split_keeping("(,|;)", "a,b;c", 1), "[a][,][b;c]") | wrong(9, split_keeping("(é|;)", "éa;;", 0), "[][é][a][;][][;][]")
+        | wrong(9, split_keeping("(,|;)", "abc", 2), "[abc]");
+    bad = bad | wrong(10, substitute("a+", "X", "aa b aaa", 1), "X b aaa 1") | wrong(10, substitute("é+", "!", "é a éé", 0), "! a ! 2")
+        | wrong(10, substitute("ab", "Q", "zababa", 0), "zQQa 2") | wrong(10, substitute("a+", "X", "bbb", 0), "bbb 0");
+    bad = bad | wrong(11, expand("(a)?(b)", "b", r"\2-\1"), "b-") | wrong(11, expand("(ab)?(é)", "abé", r"\1/\2"), "ab/é")
+        | wrong(11, expand("(ab)?(é)", "zé", r"\2/\1"), "é/") | wrong(11, expand("(a)(b)", "a", r"\1"), "null");
+    bad = bad | wrong(12, bounded("^a", "xa", 1, 2), "_") | wrong(12, bounded("^é+", "ééa", 0, 1), "0-1")
+        | wrong(12, bounded("a+", "xaaa", 1, 3), "1-3") | wrong(12, bounded("ab", "xab", 1, 2), "_");
+    bad
+}

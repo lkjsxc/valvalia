@@ -1,0 +1,17 @@
+// expect: value 0
+// Bytes that are no text: scalars match only where they are encoded, (?-u) sees each byte.
+use std::regex::bytes::Regex;
+fn spans(pattern: &str, text: &[u8]) -> String {
+    let mut out = String::new();
+    for m in Regex::new(pattern).unwrap().find_iter(text) { out.push_str(&format!("{}-{} ", m.start(), m.end())); }
+    out
+}
+fn differs(got: String, want: &str) -> usize { if got.as_str() == want { 0 } else { 1 } }
+pub fn probe() -> usize {
+    differs(spans("(?s).", b"a\xff\xc3\xa9\xed\xa0\x80"), "0-1 2-4 ")
+        + differs(spans("(?s-u).", b"\xff\xc3\xa9"), "0-1 1-2 2-3 ")
+        + differs(spans("[^a]", b"a\xe2\x82\xac\x80b"), "1-4 5-6 ")
+        + differs(spans("(?-u:\\xff)é", b"\xc3\xa9\xff\xc3\xa9"), "2-5 ")
+        + differs(spans("", b"\xc3\xa9"), "0-0 1-1 2-2 ")
+        + differs(String::from_utf8(Regex::new("(a)(b)?").unwrap().replace_all(b"xaab".as_slice(), b"<$2$1>".as_slice()).into_owned()).unwrap(), "x<a><ba>")
+}

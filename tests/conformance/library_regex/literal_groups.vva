@@ -1,0 +1,25 @@
+// expect: value 0
+// A pattern in the program is checked by the compiler, and its groups are an array the
+// compiler knows the length of. std cannot export the macro yet, so a program writes it.
+use std::regex::Literal;
+macro_rules! regex {
+    ($pattern:literal) => {{ const GROUPS: usize = std::regex::groups($pattern); Literal::<GROUPS> { pattern: $pattern } }};
+}
+macro_rules! bytes_regex {
+    ($pattern:literal) => {{ const GROUPS: usize = std::regex::bytes::groups($pattern); std::regex::bytes::Literal::<GROUPS> { pattern: $pattern } }};
+}
+fn year_and_month(text: &str) -> Option<(usize, usize)> {
+    let date = regex!(b"([0-9]{4})-([0-9]{2})(?:-([0-9]{2}))?").compile();
+    let [_, year, month, day] = date.groups(text)?;
+    if day.is_some() { return None; }
+    Some((year.unwrap().as_str().parse::<usize>().unwrap(), month.unwrap().as_str().parse::<usize>().unwrap()))
+}
+pub fn probe() -> usize {
+    let mut bad = 0usize;
+    if year_and_month("since 2026-12.") != Some((2026, 12)) { bad += 1; }
+    if year_and_month("since 2026-12-23.").is_some() || year_and_month("never").is_some() { bad += 2; }
+    let raw = bytes_regex!(b"(?-u:\\xff)(a+)").compile();
+    let [whole, letters] = raw.groups(b"\x00\xffaa".as_slice()).unwrap();
+    if whole.unwrap().start() != 1 || letters.unwrap().as_bytes().len() != 2 { bad += 4; }
+    bad
+}

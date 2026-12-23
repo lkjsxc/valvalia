@@ -1,0 +1,15 @@
+// expect: value 0
+// Patterns that take a backtracking search exponential time.
+use std::regex::Regex;
+pub fn probe() -> usize {
+    let mut bad = 0usize;
+    let mut text = "a".repeat(300);
+    if Regex::new("(a*)*b").unwrap().is_match(&text) { bad += 1; }
+    if Regex::new("(?:a|aa)+$").unwrap().find(&text).unwrap().end() != 300 { bad += 2; }
+    if Regex::new("(a?){40}a{40}c").unwrap().captures(&text).is_some() { bad += 4; }
+    text.push('!');
+    if Regex::new("^(?:a+)+$").unwrap().is_match(&text) { bad += 8; }
+    let c = Regex::new("(a|ab)(bcd|c)?(d*)").unwrap();
+    if c.captures("abcd").unwrap().get(2).unwrap().end() != 4 { bad += 16; }
+    bad
+}

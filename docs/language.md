@@ -2240,6 +2240,41 @@ and view restrictions. The qualified intrinsic `std::vec::Vec<T>` path keeps
 its existing behavior; importing the intrinsic `Vec` with a use alias remains
 a located refusal.
 
+### Regular expressions
+
+`std::regex` has the syntax and results of Rust's `regex` crate 1.x: the leftmost
+match, with alternatives in written order. `Regex` works on `str` and
+`std::regex::bytes::Regex` on `[u8]`.
+
+| Part | Behavior | Limit or difference |
+| --- | --- | --- |
+| Compile | `Regex::new(pattern)` and `RegexBuilder` with `case_insensitive`, `multi_line`, `dot_matches_new_line`, `swap_greed`, `ignore_whitespace` and `unicode`. `Error` gives `reason()` and the byte `position()` in the pattern. | At most 65,536 steps, 100 levels and 100 named groups. |
+| Search | `is_match`, `find`, `find_iter`, `captures`, `captures_iter`, and `_at` forms that start later but still see the text before. | `find_iter` over patterns such as `a[^z]*z\|a` is quadratic, as in Rust. |
+| Groups | `Captures::get(1)`, `name("year")`, `expand`; `capture_names` and `captures_len` on the pattern. | No indexing by `caps[1]`. A group inside `x{0}` still counts; Rust omits it when no later group follows. |
+| Replace, split | `replace`, `replace_all`, `replacen` with `$1`, `${name}` and `$$`; `replacen_literal`; `replace_all_with` for a closure; `split`, `splitn`. | A closure has its own method, since one trait cannot cover both text and closures here. |
+| Refused | Backreferences, lookaround and atomic groups, each with its reason; CRLF mode `(?R)`; `(?-u)` parts that match invalid UTF-8 in a `str` pattern. | A group in place of lookaround covers many uses. |
+| Unicode | 17.0.0: general categories, scripts, `Alphabetic`, `Lowercase`, `Uppercase`, `White_Space`, `Any`, `Assigned`, `ASCII`; `\w`, `\d`, `\s`, `\b` and simple case folding. | No script extensions, blocks, ages or segmentation properties. |
+
+A pattern in the program can be checked by the compiler. A wrong one is `E_CONST_EVAL`
+at the constant, with the reason. The number of groups becomes part of the type, so
+taking a match apart into the wrong number of groups is `E_TYPE`:
+
+```rust
+use std::regex::Literal;
+macro_rules! regex {
+    ($p:literal) => {{ const GROUPS: usize = std::regex::groups($p); Literal::<GROUPS> { pattern: $p } }};
+}
+let date = regex!(b"([0-9]{4})-([0-9]{2})").compile();
+if let Some([_, year, month]) = date.groups("2026-12") { /* year, month: Option<Match> */ }
+```
+
+One search takes time proportional to the pattern's steps times the text for every
+pattern. A `Regex` fills up to 2 MiB with automaton states for each direction, plus one
+state, and up to 4.5 MiB for text outside ASCII; vectors can reserve twice that. It holds a `RefCell`, so give each
+worker its own. The module is loaded only for programs that spell `regex`. Tables come
+from [the generator](../tools/regex-unicode.py).
+[Cases](../tests/conformance/library_regex/).
+
 ### Checked interior mutation
 
 `std::cell::Cell<T>` and `std::cell::RefCell<T>` (also under `core::cell`) are

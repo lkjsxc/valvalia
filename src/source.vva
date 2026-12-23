@@ -665,6 +665,7 @@ pub(crate) fn load_report_with_parser<F: FnMut(&str) -> std::result::Result<Opti
     let mut directories: BTreeMap<ModuleId, String> = BTreeMap::new();
     let mut loaded: BTreeMap<ModuleId, String> = BTreeMap::new();
     let mut next_module = 0;
+    let mut names_regex = false;
     while let Some((path, scope, owner, alternate)) = pending.pop() {
         let text = match read_source(read, &path, Span::default()) {
             Ok(Some(text)) => text,
@@ -717,6 +718,7 @@ pub(crate) fn load_report_with_parser<F: FnMut(&str) -> std::result::Result<Opti
             continue;
         }
         loaded.insert(scope, path.clone());
+        if !path.starts_with("$std/") && text.contains("regex") { names_regex = true; }
         let file = program.files.len();
         program.files.push(SourceFile {
             path: path.clone(),
@@ -817,6 +819,26 @@ pub(crate) fn load_report_with_parser<F: FnMut(&str) -> std::result::Result<Opti
                     Ok(None)=>{},
                     Err(error)=>diagnostics.push(error),
                 }
+            }
+        }
+        // std::regex has large tables, and the library is read after every other file.
+        // A program that never spells the name cannot use it, so only others load it.
+        if names_regex && scope == 1 && path == "$std/lib.vva" {
+            match read_source(read, "$std/regex.vva", Span::default()) {
+                Ok(Some(_)) => {
+                    let mut declared = false;
+                    for module in &program.modules {
+                        if module.name == "regex" && program.scopes[module.scope].parent == Some(scope) { declared = true; }
+                    }
+                    if !declared {
+                        let extra = syntax::parse_file_report(
+                            &mut program, "pub mod regex; mod regex_syntax; mod regex_unicode; mod regex_program; mod regex_search;", file, scope,
+                        );
+                        for item in extra.items { items.push(item); }
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => diagnostics.push(error),
             }
         }
         let mut command_declared = false;

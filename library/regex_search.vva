@@ -1,0 +1,575 @@
+//! The two machines of std::regex. Both read each symbol of the text once.
+//! The automaton finds where a match ends and then, backwards, where it starts. It
+//! builds its states as the text needs them, in a table of bounded size. The threads
+//! find the groups of a match, and matches that depend on Unicode words between raw bytes.
+use crate::prelude::Option::{self, None, Some};
+use crate::regex_program::{Plan, Program, Alphabet, Step, stands, ONE, SOME, EVERY, FORK, ASK, KEEP, DONE,
+    EDGE};
+
+pub(crate) const UNKNOWN: u32 = 0xffffffff;
+/// Set on states the loop must look at: a match ended before the last symbol, or DEAD.
+const NOTED: u32 = 0x80000000;
+const DEAD: u32 = 0x80000000;
+/// The most memory for the states of one direction, in words of four bytes. One more
+/// state may pass it before the table is emptied.
+const ROOM: usize = 524288;
+
+/// The scalar at `at` and its length, or no scalar and 1 when the bytes are no text.
+fn decode(text: &[u8], at: usize) -> (u32, usize) {
+    let first = text[at] as u32;
+    if first < 128 { return (first, 1); }
+    let length = if first >= 0xf0 { 4usize } else if first >= 0xe0 { 3usize } else { 2usize };
+    if first < 0xc2 || first > 0xf4 || at + length > text.len() { return (UNKNOWN, 1); }
+    let mut scalar = first & (0x7f >> length as u32);
+    let mut next = at + 1;
+    while next < at + length {
+        let byte = text[next] as u32;
+        if byte & 0xc0 != 0x80 { return (UNKNOWN, 1); }
+        scalar = scalar << 6 | (byte & 63);
+        next += 1;
+    }
+    let least = if length == 4 { 0x10000u32 } else if length == 3 { 0x800u32 } else { 0x80u32 };
+    if scalar < least || scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff) { return (UNKNOWN, 1); }
+    (scalar, length)
+}
+/// The scalar that ends at `end` and its length.
+fn decode_before(text: &[u8], end: usize) -> (u32, usize) {
+    let mut start = end - 1;
+    let mut length = 1usize;
+    while length < 4 && start > 0 && text[start] & 0xc0u8 == 0x80u8 { start -= 1; length += 1; }
+    let (scalar, found) = decode(text, start);
+    if found == length { (scalar, length) } else { (UNKNOWN, 1) }
+}
+
+/// Symbols of scalars outside ASCII, sixty-four at a time as the text needs them.
+struct Pages { index: Vec<u32>, symbols: Vec<u32> }
+impl Pages {
+    fn new() -> Pages { Pages { index: Vec::new(), symbols: Vec::new() } }
+    fn symbol(&mut self, alphabet: &Alphabet, scalar: u32) -> u32 {
+        if scalar == UNKNOWN { return alphabet.broken; }
+        let page = (scalar >> 6) as usize;
+        if self.index.len() <= page { self.index.resize(page + 1, 0u32); }
+        if self.index[page] == 0 {
+            let from = self.symbols.len() as u32;
+            let mut at = scalar & 0xffffffc0;
+            let end = at + 64;
+            while at < end { self.symbols.push(alphabet.symbol(at)); at += 1; }
+            self.index[page] = from + 1;
+        }
+        self.symbols[(self.index[page] - 1 + (scalar & 63)) as usize]
+    }
+    fn after(&mut self, alphabet: &Alphabet, text: &[u8], at: usize) -> (u32, usize) {
+        let near = alphabet.near[text[at] as usize];
+        if alphabet.bytes || text[at] < 128u8 { return (near, 1); }
+        let (scalar, length) = decode(text, at);
+        (self.symbol(alphabet, scalar), length)
+    }
+    fn before(&mut self, alphabet: &Alphabet, text: &[u8], end: usize) -> (u32, usize) {
+        let near = alphabet.near[text[end - 1] as usize];
+        if alphabet.bytes || text[end - 1] < 128u8 { return (near, 1); }
+        let (scalar, length) = decode_before(text, end);
+        (self.symbol(alphabet, scalar), length)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct State { from: usize, to: usize, beside: u32 }
+
+/// States of one direction. A state is the steps still alive, best first, with what
+/// stood beside the last symbol. A row of the table holds the next state for each symbol.
+/// When the program asks about positions, a state keeps the steps right after the last
+/// symbol instead: what they reach, and in which order, needs both neighbours.
+struct Automaton {
+    all: bool,
+    table: Vec<u32>,
+    states: Vec<State>,
+    alive: Vec<u32>,
+    slots: Vec<u32>,
+    starts: Vec<u32>,
+    marks: Vec<u32>,
+    mark: u32,
+    stack: Vec<u32>,
+    settled: Vec<u32>,
+    fresh: Vec<u32>,
+}
+impl Automaton {
+    fn new(all: bool) -> Automaton {
+        Automaton { all, table: Vec::new(), states: Vec::new(), alive: Vec::new(), slots: Vec::new(), starts: Vec::new(),
+            marks: Vec::new(), mark: 0, stack: Vec::new(), settled: Vec::new(), fresh: Vec::new() }
+    }
+    fn clear(&mut self, width: usize) {
+        self.table.clear();
+        self.states.clear();
+        self.alive.clear();
+        self.slots.clear();
+        self.slots.resize(1024, 0u32);
+        self.starts.clear();
+        self.starts.resize(32, UNKNOWN);
+        // Two states have nothing alive: DEAD, and the one just after a match.
+        self.states.push(State { from: 0, to: 0, beside: 0 });
+        self.states.push(State { from: 0, to: 0, beside: 0 });
+        self.table.resize(width * 2, UNKNOWN);
+    }
+    fn turn(&mut self, steps: usize) {
+        if self.marks.len() < steps { self.marks.resize(steps, 0u32); }
+        if self.mark == UNKNOWN {
+            self.marks.clear();
+            self.marks.resize(steps, 0u32);
+            self.mark = 0;
+        }
+        self.mark += 1;
+    }
+    /// Adds every step reachable from `entry` without a symbol to `settled`, or to `fresh`
+    /// for the next state. True when a match hides the rest.
+    fn reach(&mut self, program: &Program, entry: u32, now: bool, before: u32, after: u32) -> bool {
+        self.stack.push(entry);
+        while let Some(place) = self.stack.pop() {
+            let mut at = place;
+            loop {
+                if self.marks[at as usize] == self.mark { break; }
+                self.marks[at as usize] = self.mark;
+                let step = program.steps[at as usize];
+                if step.kind == FORK {
+                    self.stack.push(step.b);
+                    at = step.a;
+                } else if step.kind == KEEP { at = step.b; }
+                else if step.kind == ASK {
+                    if !stands(step.a, before, after) { break; }
+                    at = step.b;
+                } else {
+                    if now { self.settled.push(at); } else { self.fresh.push(at); }
+                    if step.kind == DONE && !self.all { self.stack.clear(); return true; }
+                    break;
+                }
+            }
+        }
+        false
+    }
+    /// The state with the steps in `fresh`.
+    fn enter(&mut self, width: usize, beside: u32, matched: bool) -> u32 {
+        let note = if matched { NOTED } else { 0u32 };
+        let count = self.fresh.len();
+        if count == 0 { return if matched { width as u32 | NOTED } else { DEAD }; }
+        let mut hash = 0x9e3779b9u32 ^ beside;
+        for step in self.fresh.iter() { hash = (hash ^ *step).wrapping_mul(0x01000193u32); hash = hash ^ hash >> 15; }
+        let mut slot = hash as usize & (self.slots.len() - 1);
+        while self.slots[slot] != 0 {
+            let index = self.slots[slot] as usize;
+            let state = self.states[index];
+            if state.beside == beside && state.to - state.from == count {
+                let mut same = 0usize;
+                while same < count && self.alive[state.from + same] == self.fresh[same] { same += 1; }
+                if same == count { return (index * width) as u32 | note; }
+            }
+            slot = (slot + 1) & (self.slots.len() - 1);
+        }
+        let index = self.states.len();
+        self.slots[slot] = index as u32;
+        let from = self.alive.len();
+        for step in self.fresh.iter() { self.alive.push(*step); }
+        self.states.push(State { from, to: from + count, beside });
+        let rows = self.table.len() + width;
+        self.table.resize(rows, UNKNOWN);
+        if self.states.len() * 2 > self.slots.len() { self.rehash(); }
+        (index * width) as u32 | note
+    }
+    fn rehash(&mut self) {
+        let size = self.slots.len() * 2;
+        self.slots.clear();
+        self.slots.resize(size, 0u32);
+        let mut index = 2usize;
+        while index < self.states.len() {
+            let state = self.states[index];
+            let mut hash = 0x9e3779b9u32 ^ state.beside;
+            let mut at = state.from;
+            while at < state.to { hash = (hash ^ self.alive[at]).wrapping_mul(0x01000193u32); hash = hash ^ hash >> 15; at += 1; }
+            let mut slot = hash as usize & (size - 1);
+            while self.slots[slot] != 0 { slot = (slot + 1) & (size - 1); }
+            self.slots[slot] = index as u32;
+            index += 1;
+        }
+    }
+    fn begin(&mut self, program: &Program, entry: u32, width: usize, beside: u32, asks: bool) -> u32 {
+        if self.states.is_empty() { self.clear(width); }
+        let known = self.starts[beside as usize];
+        if known != UNKNOWN { return known; }
+        self.turn(program.steps.len());
+        self.fresh.clear();
+        if asks { self.fresh.push(entry); } else { self.reach(program, entry, false, 0, 0); }
+        let state = self.enter(width, beside, false);
+        self.starts[beside as usize] = state;
+        state
+    }
+    /// The state after `symbol`, built now and kept in the table.
+    fn advance(&mut self, program: &Program, alphabet: &Alphabet, from: u32, symbol: u32, asks: bool, reverse: bool) -> u32 {
+        let width = alphabet.width;
+        let state = self.states[from as usize / width];
+        let traits = if asks { alphabet.traits[symbol as usize] } else { 0u32 };
+        self.settled.clear();
+        if asks {
+            self.turn(program.steps.len());
+            let mut at = state.from;
+            while at < state.to {
+                let entry = self.alive[at];
+                let hidden = if reverse { self.reach(program, entry, true, traits, state.beside) }
+                    else { self.reach(program, entry, true, state.beside, traits) };
+                if hidden { break; }
+                at += 1;
+            }
+        } else {
+            let mut at = state.from;
+            while at < state.to { self.settled.push(self.alive[at]); at += 1; }
+        }
+        self.turn(program.steps.len());
+        self.fresh.clear();
+        let mut matched = false;
+        let mut at = 0usize;
+        while at < self.settled.len() {
+            let step = program.steps[self.settled[at] as usize];
+            at += 1;
+            if step.kind == DONE {
+                matched = true;
+                if self.all { continue; }
+                break;
+            }
+            if !takes(alphabet, step, symbol) { continue; }
+            if !asks { if self.reach(program, step.b, false, 0, 0) { break; } }
+            else if self.marks[step.b as usize] != self.mark {
+                self.marks[step.b as usize] = self.mark;
+                self.fresh.push(step.b);
+            }
+        }
+        // Each state also has its bounds and its places in `slots`: up to ten words.
+        if self.table.len() + self.alive.len() + self.states.len() * 10 > ROOM {
+            self.clear(width);
+            return self.enter(width, traits, matched);
+        }
+        let next = self.enter(width, traits, matched);
+        self.table[(from | symbol) as usize] = next;
+        next
+    }
+}
+fn takes(alphabet: &Alphabet, step: Step, symbol: u32) -> bool {
+    if step.kind == ONE { step.a == symbol }
+    else if step.kind == SOME { symbol < alphabet.broken && alphabet.has(step.a, symbol) }
+    else { symbol != alphabet.end }
+}
+
+/// Threads of one place in the text: their steps, best first, and their groups.
+struct Crowd { steps: Vec<u32>, slots: Vec<usize> }
+pub(crate) const UNSET: usize = 0xffffffffffffffff;
+
+/// Pairs of a step and a place up to which groups are found by `retrace`.
+const WINDOW: usize = 262144;
+
+/// Everything a search needs that does change.
+pub(crate) struct Memory {
+    pages: Pages,
+    ahead: Automaton,
+    back: Automaton,
+    here: Crowd,
+    next: Crowd,
+    marks: Vec<u32>,
+    mark: u32,
+    jobs: Vec<Job>,
+    tried: Vec<u32>,
+    /// Two places for each group of the last match.
+    pub(crate) found: Vec<usize>,
+}
+/// Go on at a step, for `retrace` at the place `old`, or give a slot its old place back.
+#[derive(Clone, Copy)]
+struct Job { step: u32, slot: usize, old: usize }
+
+impl Memory {
+    pub(crate) fn new() -> Memory {
+        Memory { pages: Pages::new(), ahead: Automaton::new(false), back: Automaton::new(true),
+            here: Crowd { steps: Vec::new(), slots: Vec::new() }, next: Crowd { steps: Vec::new(), slots: Vec::new() },
+            marks: Vec::new(), mark: 0, jobs: Vec::new(), tried: Vec::new(), found: Vec::new() }
+    }
+    fn beside_before(&mut self, plan: &Plan, text: &[u8], at: usize) -> u32 {
+        if !plan.asks { return 0; }
+        if at == 0 { return EDGE; }
+        let (symbol, _) = self.pages.before(&plan.alphabet, text, at);
+        plan.alphabet.traits[symbol as usize]
+    }
+    fn beside_after(&mut self, plan: &Plan, text: &[u8], at: usize) -> u32 {
+        if !plan.asks { return 0; }
+        if at == text.len() { return EDGE; }
+        let (symbol, _) = self.pages.after(&plan.alphabet, text, at);
+        plan.alphabet.traits[symbol as usize]
+    }
+    /// Where the best match from `from` on ends, or where any does when `soon`.
+    fn end(&mut self, plan: &Plan, text: &[u8], from: usize, soon: bool) -> Option<usize> {
+        let alphabet = &plan.alphabet;
+        let program = &plan.forward;
+        let beside = self.beside_before(plan, text, from);
+        let mut state = self.ahead.begin(program, program.roam, alphabet.width, beside, plan.asks);
+        let mut last: Option<usize> = None;
+        let mut at = from;
+        let count = text.len();
+        loop {
+            {
+                // Known states need no look until one is noted. This loop reads most text.
+                let table = self.ahead.table.as_slice();
+                let near = &alphabet.near;
+                while at < count {
+                    let next = table[(state | near[text[at] as usize]) as usize];
+                    if next >= NOTED { break; }
+                    state = next;
+                    at += 1;
+                }
+            }
+            let mut symbol = alphabet.end;
+            let mut length = 1usize;
+            if at < count {
+                let (found, long) = self.pages.after(alphabet, text, at);
+                symbol = found;
+                length = long;
+            }
+            let mut next = self.ahead.table[(state | symbol) as usize];
+            if next == UNKNOWN { next = self.ahead.advance(program, alphabet, state, symbol, plan.asks, false); }
+            if next >= NOTED {
+                if next == DEAD { return last; }
+                last = Some(at);
+                if soon { return last; }
+                next = next ^ NOTED;
+            }
+            if at == count { return last; }
+            state = next;
+            at += length;
+        }
+    }
+    /// The first place from `from` on where a match that ends at `end` starts.
+    fn start(&mut self, plan: &Plan, text: &[u8], from: usize, end: usize) -> usize {
+        let alphabet = &plan.alphabet;
+        let program = &plan.backward;
+        let beside = self.beside_after(plan, text, end);
+        let mut state = self.back.begin(program, program.start, alphabet.width, beside, plan.asks);
+        let mut last = end;
+        let mut at = end;
+        loop {
+            let mut symbol = alphabet.end;
+            let mut length = 1usize;
+            if at > 0 {
+                let (found, long) = self.pages.before(alphabet, text, at);
+                symbol = found;
+                length = long;
+            }
+            let mut next = self.back.table[(state | symbol) as usize];
+            if next == UNKNOWN { next = self.back.advance(program, alphabet, state, symbol, plan.asks, true); }
+            if next >= NOTED {
+                if next == DEAD { return last; }
+                last = at;
+                next = next ^ NOTED;
+            }
+            if at <= from { return last; }
+            state = next;
+            at -= length;
+        }
+    }
+    pub(crate) fn matches(&mut self, plan: &Plan, text: &[u8], from: usize) -> bool {
+        if plan.bound && from > 0 { return false; }
+        if plan.words && plan.alphabet.bytes { return self.threads(plan, text, from, false, true); }
+        self.end(plan, text, from, true).is_some()
+    }
+    /// The best match from `from` on.
+    pub(crate) fn find(&mut self, plan: &Plan, text: &[u8], from: usize) -> Option<(usize, usize)> {
+        if plan.bound && from > 0 { return None; }
+        if plan.words && plan.alphabet.bytes {
+            if self.threads(plan, text, from, false, false) { return Some((self.found[0], self.found[1])); }
+            return None;
+        }
+        let end = match self.end(plan, text, from, false) { Some(end) => end, None => { return None; } };
+        let start = if plan.bound { 0usize } else { self.start(plan, text, from, end) };
+        Some((start, end))
+    }
+    /// The best match from `from` on with its groups in `found`.
+    pub(crate) fn capture(&mut self, plan: &Plan, text: &[u8], from: usize) -> bool {
+        if plan.words && plan.alphabet.bytes { return !(plan.bound && from > 0) && self.threads(plan, text, from, false, false); }
+        let (start, end) = match self.find(plan, text, from) { Some(both) => both, None => { return false; } };
+        if plan.groups > 1 {
+            if (end - start + 1) * plan.forward.steps.len() <= WINDOW { return self.retrace(plan, text, start, end); }
+            return self.threads(plan, text, start, true, false);
+        }
+        self.found.clear();
+        self.found.push(start);
+        self.found.push(end);
+        true
+    }
+    /// The groups of the match from `start` to `end` by trying the best way first. No step
+    /// is tried twice at one place, so this too is linear; it needs a bit for each pair.
+    fn retrace(&mut self, plan: &Plan, text: &[u8], start: usize, end: usize) -> bool {
+        let program = &plan.forward;
+        let alphabet = &plan.alphabet;
+        let count = program.steps.len();
+        let words = ((end - start + 1) * count + 31) / 32;
+        self.tried.clear();
+        self.tried.resize(words, 0u32);
+        self.found.clear();
+        self.found.resize(plan.groups * 2, UNSET);
+        self.found[0] = start;
+        self.found[1] = end;
+        self.jobs.clear();
+        self.jobs.push(Job { step: program.start, slot: UNSET, old: start });
+        while let Some(job) = self.jobs.pop() {
+            if job.slot != UNSET { self.found[job.slot] = job.old; continue; }
+            let mut place = job.step;
+            let mut at = job.old;
+            loop {
+                let pair = (at - start) * count + place as usize;
+                let bit = 1u32 << (pair as u32 & 31);
+                let word = self.tried[pair >> 5];
+                if word & bit != 0 { break; }
+                self.tried[pair >> 5] = word | bit;
+                let step = program.steps[place as usize];
+                if step.kind == FORK {
+                    self.jobs.push(Job { step: step.b, slot: UNSET, old: at });
+                    place = step.a;
+                } else if step.kind == KEEP {
+                    let slot = step.a as usize;
+                    self.jobs.push(Job { step: 0, slot, old: self.found[slot] });
+                    self.found[slot] = at;
+                    place = step.b;
+                } else if step.kind == ASK {
+                    let (before, after) = self.sides(plan, text, at);
+                    if !stands(step.a, before, after) { break; }
+                    place = step.b;
+                } else if step.kind == DONE {
+                    if at == end { return true; }
+                    break;
+                } else {
+                    if at == end { break; }
+                    let near = alphabet.near[text[at] as usize];
+                    if near <= alphabet.broken {
+                        if !takes(alphabet, step, near) { break; }
+                        at += 1;
+                    } else {
+                        let (symbol, length) = self.pages.after(alphabet, text, at);
+                        if !takes(alphabet, step, symbol) { break; }
+                        at += length;
+                    }
+                    place = step.b;
+                }
+            }
+        }
+        false
+    }
+    /// What stands beside a place for the threads, which can also see Unicode words in bytes.
+    fn sides(&mut self, plan: &Plan, text: &[u8], at: usize) -> (u32, u32) {
+        if !plan.asks { return (0, 0); }
+        if !(plan.words && plan.alphabet.bytes) {
+            return (self.beside_before(plan, text, at), self.beside_after(plan, text, at));
+        }
+        let before = if at == 0 { EDGE } else {
+            let (scalar, _) = decode_before(text, at);
+            plan.beside(scalar, text[at - 1])
+        };
+        let after = if at == text.len() { EDGE } else {
+            let (scalar, _) = decode(text, at);
+            plan.beside(scalar, text[at])
+        };
+        (before, after)
+    }
+    /// Runs all threads side by side; `fixed` starts them at `from` only.
+    fn threads(&mut self, plan: &Plan, text: &[u8], from: usize, fixed: bool, soon: bool) -> bool {
+        let program = &plan.forward;
+        let alphabet = &plan.alphabet;
+        let width = plan.groups * 2;
+        let mut scratch = vec![UNSET; width];
+        self.found.clear();
+        self.here.steps.clear();
+        self.here.slots.clear();
+        if self.marks.len() < program.steps.len() { self.marks.resize(program.steps.len(), 0u32); }
+        let mut at = from;
+        let mut done = false;
+        let mut sides = self.sides(plan, text, at);
+        self.turn();
+        loop {
+            // The marks still hold the threads already here, so a new one comes last.
+            if !done && (at == from || !(fixed || plan.bound)) {
+                scratch.fill(UNSET);
+                scratch[0] = at;
+                self.swap();
+                self.follow(program, program.start, at, sides, &mut scratch);
+                self.swap();
+            }
+            if self.here.steps.is_empty() && (done || fixed || plan.bound) { return done; }
+            let mut symbol = alphabet.end;
+            let mut length = 1usize;
+            if at < text.len() {
+                let (found, long) = self.pages.after(alphabet, text, at);
+                symbol = found;
+                length = long;
+            }
+            self.turn();
+            self.next.steps.clear();
+            self.next.slots.clear();
+            if at < text.len() { sides = self.sides(plan, text, at + length); }
+            let mut thread = 0usize;
+            while thread < self.here.steps.len() {
+                let step = program.steps[self.here.steps[thread] as usize];
+                let base = thread * width;
+                thread += 1;
+                if step.kind == DONE {
+                    done = true;
+                    self.found.clear();
+                    let mut slot = 0usize;
+                    while slot < width { self.found.push(self.here.slots[base + slot]); slot += 1; }
+                    self.found[1] = at;
+                    if soon { return true; }
+                    break;
+                }
+                if takes(alphabet, step, symbol) {
+                    let mut slot = 0usize;
+                    while slot < width { scratch[slot] = self.here.slots[base + slot]; slot += 1; }
+                    self.follow(program, step.b, at + length, sides, &mut scratch);
+                }
+            }
+            if at == text.len() { return done; }
+            self.swap();
+            at += length;
+        }
+    }
+    fn swap(&mut self) {
+        let here = crate::mem::replace(&mut self.here, Crowd { steps: Vec::new(), slots: Vec::new() });
+        self.here = crate::mem::replace(&mut self.next, here);
+    }
+    fn turn(&mut self) {
+        if self.mark == UNKNOWN {
+            let count = self.marks.len();
+            self.marks.clear();
+            self.marks.resize(count, 0u32);
+            self.mark = 0;
+        }
+        self.mark += 1;
+    }
+    /// Adds the threads reachable from `entry` without a symbol to `next`.
+    fn follow(&mut self, program: &Program, entry: u32, at: usize, sides: (u32, u32), scratch: &mut Vec<usize>) {
+        self.jobs.push(Job { step: entry, slot: UNSET, old: 0 });
+        while let Some(job) = self.jobs.pop() {
+            if job.slot != UNSET { scratch[job.slot] = job.old; continue; }
+            let mut place = job.step;
+            loop {
+                if self.marks[place as usize] == self.mark { break; }
+                self.marks[place as usize] = self.mark;
+                let step = program.steps[place as usize];
+                if step.kind == FORK {
+                    self.jobs.push(Job { step: step.b, slot: UNSET, old: 0 });
+                    place = step.a;
+                } else if step.kind == KEEP {
+                    let slot = step.a as usize;
+                    self.jobs.push(Job { step: 0, slot, old: scratch[slot] });
+                    scratch[slot] = at;
+                    place = step.b;
+                } else if step.kind == ASK {
+                    if !stands(step.a, sides.0, sides.1) { break; }
+                    place = step.b;
+                } else {
+                    self.next.steps.push(place);
+                    for value in scratch.iter() { self.next.slots.push(*value); }
+                    break;
+                }
+            }
+        }
+    }
+}
