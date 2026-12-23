@@ -173,6 +173,23 @@ historical frozen compiler. None changes the cryptographic implementation.
 
 | Relocate authored expression, pattern and block suffixes | Pinned 315-file compiler, four structural edits: parsed files 87 to 1 per edit, load/parse mean 1.578 to 1.301 s (-17.6%); wall 62.087 to 65.662 s under changing shared load. Exact full-Program differential control passes. | Keep bounded parse reuse only; no end-to-end speedup or shifted frontend replay claimed. Other arena bases remain exact. |
 
+## One name catalog with indexed imports (2026-12-23)
+
+Self-hosted compilers built by the stored seed with `--inline-limit 64` check the compiler source of
+`8f790251` without a store. Counts are user instructions of the whole check, so host load does not change them.
+
+| Compiler | Instructions | Name resolution |
+| --- | --- | --- |
+| `8f790251` | 5,089 G | 29.5 s |
+| `112d0f1c` | 6,223 G | 67.9 s |
+| `112d0f1c` with this change | 3,184 G | 2.6 s |
+
+Every macro path lookup rescanned all imports and searched the modules by name, so one catalog cost
+quadratic time. Constant evaluation had added a second catalog to resolution. Imports are now indexed by
+owner and alias, and resolution lists the constant uses with the catalog it has. Kept. Exit status and
+output are equal before and after on all 5,552 `.vva` files in `tests`, `examples` and `library`.
+A check still builds seven catalogs, most of them after resolution.
+
 ## Declaration-relative width replay (2026-12-01)
 
 Keep the raw nonbody partition, file/module/function owner identity, exact
