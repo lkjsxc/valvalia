@@ -1,0 +1,30 @@
+// expect: value 0
+// An exclusive reference reborrows as the shared key of a generic lookup.
+use std::collections::{BTreeMap, HashMap};
+struct Field { ty: usize }
+fn renumber(fields: &mut [Field], ordered: &BTreeMap<usize, usize>, hashed: &HashMap<usize, usize>) {
+    for index in 0..fields.len() {
+        let ty = &mut fields[index].ty;
+        *ty = *ordered.get(ty).unwrap();
+        *ty = *hashed.get(ty).unwrap();
+        *ty += 1;
+    }
+}
+pub fn probe() -> i32 {
+    let mut ordered: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut hashed: HashMap<usize, usize> = HashMap::new();
+    ordered.insert(3, 4);
+    hashed.insert(4, 5);
+    let mut fields = [Field { ty: 3 }];
+    renumber(&mut fields, &ordered, &hashed);
+    if fields[0].ty != 6 { return 1; }
+    let mut name = "k".to_string();
+    let mut names: HashMap<String, i32> = HashMap::new();
+    names.insert("k".to_string(), 7);
+    let key = &mut name;
+    if names.get(key) != Some(&7) || !names.contains_key(key) { return 2; }
+    key.push('x');
+    if names.get(key).is_some() { return 3; }
+    if name != "kx" { return 4; }
+    0
+}

@@ -1,0 +1,3 @@
+// expect: trap R0004
+use std::collections::BTreeMap;
+pub fn probe() -> i32 { let map: BTreeMap<String, i32> = BTreeMap::new(); map["a"] }

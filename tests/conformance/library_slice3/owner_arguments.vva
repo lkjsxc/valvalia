@@ -1,0 +1,15 @@
+// expect: value 0
+// Arguments written on the owner type its associated function's parameters.
+struct Pair<A, B> { left: A, right: B }
+impl<A, B> Pair<A, B> {
+    fn of(left: A, right: B) -> Self { Pair { left, right } }
+    fn swap(self) -> Pair<B, A> { Pair { left: self.right, right: self.left } }
+}
+fn wrap<T>(value: T) -> Pair<T, u8> { Pair::<T, u8>::of(value, 200) }
+pub fn probe() -> i32 {
+    let pair = Pair::<u8, i64>::of(1, 5_000_000_000);
+    let swapped = pair.swap();
+    if swapped.left != 5_000_000_000 || swapped.right != 1 { return 1; }
+    if wrap("a").right != 200 { return 2; }
+    0
+}

@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// A key with a written type is never changed to the map's key type.
+use std::collections::BTreeMap;
+pub fn probe() -> bool {
+    let seen = BTreeMap::<i64, usize>::new();
+    seen.contains_key(&1i32)
+}

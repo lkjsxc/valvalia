@@ -1,0 +1,2 @@
+// expect: trap R0005
+pub fn probe() -> i32 { let mut own = [0u8; 2]; own.copy_from_slice(b"three"); 0 }

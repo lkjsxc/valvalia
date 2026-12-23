@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+struct One<T> { value: T }
+impl<T> One<T> { fn of(value: T) -> Self { One { value } } }
+pub fn probe() -> bool { One::<u8>::of(true).value }

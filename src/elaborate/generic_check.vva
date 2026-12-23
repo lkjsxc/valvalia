@@ -2095,6 +2095,48 @@ impl super::Builder<'_, '_> {
         self.source_method_with_application(target, base, instance, types, args, span, BTreeMap::new(), None, region)
     }
 
+    /// Evaluate one written argument. As in a function call, a declared reference
+    /// parameter is a coercion site even while its referent is still generic.
+    fn method_argument(
+        &mut self,
+        argument: usize,
+        ty: a::TypeId,
+        application: &BTreeMap<String, usize>,
+        substitutions: &mut BTreeMap<String, usize>,
+    ) -> Result<usize> {
+        let mut expected = self.compiler.resolve(ty, substitutions).ok();
+        let written = expected.is_none() && self.declared_reference_shape(ty, substitutions);
+        if written {
+            let mut preview = substitutions.clone();
+            for (name, value) in application {
+                preview.insert(name.clone(), *value);
+            }
+            expected = self.compiler.resolve(ty, &preview).ok();
+            // Without a solved application the operand's own type names the
+            // referent. A mismatch keeps the ordinary diagnostic below.
+            if expected.is_none() {
+                let inferred = self.inferred.expressions.get(&argument).copied();
+                let actual = match inferred {
+                    Some(actual) => Some(actual),
+                    None => self.hint(argument),
+                };
+                if let Some(actual) = actual {
+                    if self.compiler.infer_argument_bindings(ty, actual, &mut preview)? {
+                        expected = self.compiler.resolve(ty, &preview).ok();
+                    }
+                }
+            }
+        }
+        let mut value = self.expr(argument, expected)?;
+        self.infer_argument(argument, ty, value.1, substitutions)?;
+        if written {
+            let parameter = self.compiler.resolve(ty, substitutions).ok();
+            let span = self.compiler.source.exprs[argument].span;
+            value = self.coerce_value(value, parameter, span)?;
+        }
+        Ok(value.0)
+    }
+
     pub(super) fn source_method_with_application(
         &mut self,
         target: &ir::Place,
@@ -2154,10 +2196,7 @@ impl super::Builder<'_, '_> {
         let mut values = vec![receiver.0];
         for index in 0..args.len() {
             let ty = definition.params[index + 1].ty;
-            let expected = self.compiler.resolve(ty, &substitutions).ok();
-            let value = self.expr(args[index], expected)?;
-            self.infer_argument(args[index], ty, value.1, &mut substitutions)?;
-            values.push(value.0);
+            values.push(self.method_argument(args[index], ty, &application, &mut substitutions)?);
         }
         // The solved application proves candidate eligibility, but does not
         // turn an inferred reference argument into an authored coercion site.
@@ -2300,12 +2339,10 @@ impl super::Builder<'_, '_> {
             _ => self.read(target.clone(), span.line)?,
         };
         let mut values = vec![receiver.0];
+        let solved: BTreeMap<String, usize> = BTreeMap::new();
         for index in 0..args.len() {
             let ty = function.params[index + 1].ty;
-            let expected = self.compiler.resolve(ty, &substitutions).ok();
-            let value = self.expr(args[index], expected)?;
-            self.infer_argument(args[index], ty, value.1, &mut substitutions)?;
-            values.push(value.0);
+            values.push(self.method_argument(args[index], ty, &solved, &mut substitutions)?);
         }
         let called = self.compiler.instantiate(index, substitutions.clone())?;
         self.compiler.contracts.as_mut().unwrap().methods.insert(

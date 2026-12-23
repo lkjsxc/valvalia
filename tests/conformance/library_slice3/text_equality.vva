@@ -1,0 +1,27 @@
+// expect: value 0
+// String and str compare in either order, also when one side's type is found late.
+struct Local { name: String }
+fn named(locals: &[Local], values: &Vec<String>) -> usize {
+    let mut found = 0;
+    for local in locals.iter() {
+        for index in 0..values.len() {
+            let value = values[index].clone();
+            if let Some(at) = value.find('=') {
+                if local.name == value[..at] { found += 1; }
+                if value[..at] != local.name { found += 10; }
+            }
+        }
+    }
+    found
+}
+fn same(owned: &String, text: &str) -> bool { *owned == *text && *text == *owned }
+pub fn probe() -> i32 {
+    let locals = [Local { name: "dir".to_string() }];
+    let values = vec!["dir=a".to_string(), "file=b".to_string(), "plain".to_string()];
+    if named(&locals, &values) != 11 { return 1; }
+    if !same(&"k".to_string(), "k") || same(&"k".to_string(), "j") { return 2; }
+    let left = "ab=c".to_string();
+    let right = left.clone();
+    if left.clone()[..2] != right[..2] || left.clone() != right.clone() { return 3; }
+    0
+}

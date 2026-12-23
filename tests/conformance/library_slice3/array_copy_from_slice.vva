@@ -1,0 +1,10 @@
+// expect: value 11
+// The receiver is evaluated once; a temporary array is a valid receiver.
+fn bytes(calls: &mut i32) -> [u8; 2] { *calls += 1; [0u8; 2] }
+pub fn probe() -> i32 {
+    let mut own = [0u8; 2];
+    own.copy_from_slice(b"ok");
+    let mut calls = 0i32;
+    bytes(&mut calls).copy_from_slice(b"ok");
+    if own == [111u8, 107] { calls * 10 + 1 } else { 0 }
+}

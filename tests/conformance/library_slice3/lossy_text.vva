@@ -1,0 +1,15 @@
+// expect: value 0
+// Each maximal invalid part becomes one replacement character.
+fn same(bytes: &[u8], text: &str) -> bool { let found = String::from_utf8_lossy(bytes); &*found == text }
+pub fn probe() -> i32 {
+    if !same(b"ab", "ab") || !same(b"", "") { return 1; }
+    if !same(&[97u8, 0xff, 98], "a\u{fffd}b") { return 2; }
+    if !same(&[0xe2u8, 0x82, 65], "\u{fffd}A") { return 3; }
+    if !same(&[0xe0u8, 0x80, 65], "\u{fffd}\u{fffd}A") { return 4; }
+    if !same(&[0xedu8, 0xa0, 0x80], "\u{fffd}\u{fffd}\u{fffd}") { return 5; }
+    if !same(&[0xf0u8, 0x9f, 0x98], "\u{fffd}") { return 6; }
+    if !same(&[0xf4u8, 0x90, 0x80, 0x80], "\u{fffd}\u{fffd}\u{fffd}\u{fffd}") { return 7; }
+    if !same(&[0xf0u8, 0x9f, 0x98, 0x80, 0xc0], "\u{1f600}\u{fffd}") { return 8; }
+    if String::from_utf8_lossy(b"ab").into_owned() != "ab" { return 9; }
+    0
+}

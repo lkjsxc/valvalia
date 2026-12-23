@@ -371,10 +371,10 @@ impl<'a, K, V, S> ValuesMut<'a, K, V, S> {
     }
 }
 
-// A private adapter gives reference keys a uniform type parameter without
+// This adapter, shared with BTreeMap, gives reference keys a uniform type parameter without
 // adding overlapping blanket implementations to the existing public Deref.
 // Borrow still supplies the stored-key lookup and its ordinary obligations.
-trait IndexKey {
+pub trait IndexKey {
     type Target: ?Sized;
     fn key(&self) -> &Self::Target;
 }

@@ -1,7 +1,20 @@
 //! Borrowing conversions preserve the lifetime of the borrowed receiver.
-pub trait Borrow<T: ?Sized> { fn borrow(&self) -> &T; }
+pub trait Borrow<T: ?Sized> {
+    fn borrow(&self) -> &T;
+    /// Order this value's borrowed form against a key: negative, zero or positive.
+    fn order_borrowed(&self, key: &T) -> i32 where T: Ord {
+        let stored = self.borrow();
+        if *stored < *key { -1i32 } else if *stored > *key { 1i32 } else { 0i32 }
+    }
+}
 pub trait BorrowMut<T: ?Sized> { fn borrow_mut(&mut self) -> &mut T; }
-impl<T: ?Sized> Borrow<T> for T { fn borrow(&self) -> &T { self } }
+impl<T: ?Sized> Borrow<T> for T {
+    fn borrow(&self) -> &T { self }
+    // No view leaves this call, so a map inside a must-consume owner can use it.
+    fn order_borrowed(&self, key: &T) -> i32 where T: Ord {
+        if *self < *key { -1i32 } else if *self > *key { 1i32 } else { 0i32 }
+    }
+}
 impl<T: ?Sized> BorrowMut<T> for T { fn borrow_mut(&mut self) -> &mut T { self } }
 
 /// Produce an owned value whose shared borrow preserves this value.

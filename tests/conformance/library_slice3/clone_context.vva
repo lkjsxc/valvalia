@@ -1,0 +1,53 @@
+// expect: value 0
+// A clone fixes the element or key type of the collection that receives it.
+use std::collections::{BTreeMap, HashMap};
+#[derive(Clone, PartialEq)]
+struct Named { name: String }
+#[derive(Clone)]
+struct Own { code: i32 }
+impl Own { fn clone(&self) -> i32 { self.code } }
+fn copies(path: &[usize]) -> usize {
+    let mut out = Vec::new();
+    for index in 0..path.len() { out.push(path[index].clone()); }
+    out.len()
+}
+fn texts(path: &[String]) -> bool {
+    let mut out = Vec::new();
+    for text in path { out.push(text.clone()); }
+    out[0].as_str() == "a"
+}
+fn keyed(items: &[Named]) -> bool {
+    let mut ordered = BTreeMap::new();
+    let mut hashed = HashMap::new();
+    for (index, item) in items.iter().enumerate() {
+        ordered.insert(item.name.clone(), index);
+        hashed.insert(item.name.clone(), index);
+    }
+    ordered.get(&items[1].name) == Some(&1) && hashed.get(&items[1].name) == Some(&1)
+}
+pub fn probe() -> i32 {
+    if copies(&[4, 5]) != 2 { return 1; }
+    if !texts(&["a".to_string()]) { return 2; }
+    let items = [Named { name: "a".to_string() }, Named { name: "b".to_string() }];
+    if !keyed(&items) { return 3; }
+    let mut structs = Vec::new();
+    structs.push(items[0].clone());
+    if structs[0] != items[0] { return 4; }
+    let nested = vec![vec![1u8], vec![2u8, 3u8]];
+    let mut rows = Vec::new();
+    for row in &nested { rows.push(row.clone()); }
+    if rows[1].len() != 2 { return 5; }
+    let pair: (u8, String) = (1u8, "p".to_string());
+    let mut pairs = Vec::new();
+    pairs.push(pair.clone());
+    if pairs[0].1 != pair.1 { return 6; }
+    let mut arrays = Vec::new();
+    arrays.push([1u8, 2u8].clone());
+    if arrays[0][1] != 2 { return 7; }
+    // An inherent method named clone keeps its own result type.
+    let own = Own { code: 9 };
+    let mut codes = Vec::new();
+    codes.push(own.clone());
+    if codes[0] != 9 { return 8; }
+    0
+}

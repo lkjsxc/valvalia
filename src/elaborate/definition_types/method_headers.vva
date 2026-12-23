@@ -555,3 +555,33 @@ impl Infer<'_, '_> {
         Ok(true)
     }
 }
+
+impl Infer<'_, '_> {
+    /// The builtin Clone of a scalar, a builtin container or a deriving nominal
+    /// returns its receiver's type. A written `clone` that could cover the
+    /// receiver leaves the choice to the ordinary selector.
+    pub(super) fn builtin_clone(&mut self, receiver: Variable, shape: &Shape) -> Result<bool> {
+        let head = self.shape_head(receiver);
+        let head_view = match &head {
+            Some(head) => Some(head.as_str()),
+            None => None,
+        };
+        let cloned = match shape {
+            Shape::Atom(name) => name != "str",
+            Shape::Vec(_) | Shape::Array(_, _) | Shape::Tuple(_) => true,
+            Shape::Nominal(_, _) => match head_view {
+                Some(name) => self.implementations.derives(name, "Clone"),
+                None => false,
+            },
+            _ => false,
+        };
+        if !cloned { return Ok(false); }
+        for candidate in self.implementations.method_candidates_by_head(head_view, "clone") {
+            match self.implementation_environment(candidate, receiver)? {
+                projection_equations::Match::No => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+}

@@ -1,0 +1,12 @@
+// expect: value 0
+pub fn probe() -> i32 {
+    let line: &[u8] = b"ab\n";
+    if !line.ends_with(b"\n") || !line.ends_with(b"") || !line.ends_with(b"ab\n") { return 1; }
+    if line.ends_with(b"b") || line.ends_with(b"xab\n") { return 2; }
+    if !vec![1i32, 2, 3].ends_with(&[2, 3]) { return 3; }
+    let names = vec!["a".to_string(), "b".to_string()];
+    if names.join(" ") != "a b" || vec!["x", "y"].join(", ") != "x, y" { return 4; }
+    let none: Vec<String> = Vec::new();
+    if none.join("-") != "" { return 5; }
+    0
+}

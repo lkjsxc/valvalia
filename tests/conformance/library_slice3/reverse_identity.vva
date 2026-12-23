@@ -1,0 +1,13 @@
+// expect: value 0
+use std::cmp::{Reverse as Desc, Ordering};
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+struct Reverse<T>(T);
+pub fn probe() -> i32 {
+    if !(Reverse(1i32) < Reverse(2)) { return 1; }
+    if Reverse(1i32).cmp(&Reverse(2)) != Ordering::Less { return 2; }
+    if !(Desc(1i32) > Desc(2)) { return 3; }
+    if Desc(1i32).cmp(&Desc(2)) != Ordering::Greater { return 4; }
+    if !(Desc(Reverse(1i32)) > Desc(Reverse(2))) { return 5; }
+    if !(Reverse(Desc(1i32)) > Reverse(Desc(2))) { return 6; }
+    0
+}

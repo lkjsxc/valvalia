@@ -1,0 +1,3 @@
+// expect: value 3
+// A shared borrow of an array iterates its elements in place.
+pub fn probe() -> u64 { let values = [1u64, 2u64]; let mut sum = 0u64; for value in &values { sum += *value; } sum }

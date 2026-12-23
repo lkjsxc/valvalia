@@ -1261,7 +1261,9 @@ can do the same for `None`.
 Complete Rust inference is not promised. [Inference case](../tests/reference/inference.vva).
 
 A solved type is not a coercion site: Some(r), inferred generic fields and identity(r) move unconstrained mutable r; reuse is E_MOVE.
-Explicit Option<&mut T>, view-field or result expectations can authorize a reborrow; pass &mut *argument for repeated generic mutable arguments. Aliases/nesting preserve this distinction.
+Explicit Option<&mut T>, view-field or result expectations can authorize a reborrow, and so does a parameter written
+`&mut T`, in a [method](../tests/conformance/library_slice3/method_argument_reborrow.vva) as in a function.
+Pass &mut *argument repeatedly to a parameter written `T`. Aliases/nesting preserve this distinction.
 
 Traits specify methods/associated types; implementations must be unique. Signatures, prerequisites, supertraits and instantiated arguments check.
 An inherent implementation belongs to the nominal type's defining crate. Any
@@ -2042,8 +2044,8 @@ caller executes both arms in order.
 | Option<&T>/Option<&mut T> | copied uses Copy without Clone; cloned invokes Clone once for Some, never None. | Owned clones may be independent, but nested views retain external origins. |
 | Vec/slice access | is_empty/get/first/last and mutable slice counterparts; invalid get returns None, including usize::MAX. contains borrows query/elements and uses eq in order without copying/consuming. | Returned references retain collection footprints. |
 | Collection copying/equality | extend_from_slice/to_vec clone in order; empty input does no clones. Vec Clone requires Clone; equality requires only PartialEq, checks length then element ==, and Vec ne negates the whole result. Nested types/floats/custom implementations follow selected traits. | Inherent clone/ne cannot replace generic contracts. Arrays use array[..].to_vec(); helper signatures and element constraints check independently. |
-| Slice/Vec helpers | starts_with borrows. copy_from_slice needs Copy and equal lengths, with array receivers written as array[..].copy_from_slice(source). Predicate split retains empty groups at delimiters. clear/truncate destroy removed elements forward. `Vec::remove` transfers the indexed element, shifts the tail in order and traps if the index is out of bounds. Stable sort/sort_by_key, retain and remove use ordinary checked source. sort_by_key requires only an ordered key, and keeps equal-key elements in their input order. | Further primitive conversions, general FromIterator destinations and exclusive iter_mut need their own contracts. |
-| Ordered maps/sets | BTreeMap uses an indexed AVL arena/free slots with logarithmic lookup/insertion/removal; BTreeSet reuses it. Sorted shared/owned iteration, map keys/values/first_key_value/last_key_value/pop_first/pop_last/retain, `entry` (or_insert, or_insert_with, or_default, and_modify, occupied and vacant entries), `range` over any RangeBounds (an inverted range or equal excluded bounds panic, as in Rust) and set first/pop_first. Clear/drop and partially consumed iterators destroy in key order; Clone/Default/equality ignore arena shape. | Entirely source algorithms over existing storage, not new trusted primitives. |
+| Slice/Vec helpers | starts_with borrows. copy_from_slice needs Copy and equal lengths, including array receivers. ends_with and join also accept Vec. Predicate split retains empty groups at delimiters. clear/truncate destroy removed elements forward. `Vec::remove` transfers the indexed element, shifts the tail in order and traps if the index is out of bounds. Stable sort/sort_by_key, retain and remove use ordinary checked source. sort_by_key requires only an ordered key, and keeps equal-key elements in their input order. | Further primitive conversions, general FromIterator destinations and exclusive iter_mut need their own contracts. |
+| Ordered maps/sets | BTreeMap uses an indexed AVL arena/free slots with logarithmic lookup/insertion/removal; BTreeSet reuses it. Sorted shared/owned iteration, map keys/values/first_key_value/last_key_value/pop_first/pop_last/retain, `entry` (or_insert, or_insert_with, or_default, and_modify, occupied and vacant entries), indexing and lookup by any Borrow form of the key (indexing panics when it is absent), `range` over any RangeBounds (an inverted range or equal excluded bounds panic, as in Rust) and set first/pop_first. Clear/drop and partially consumed iterators destroy in key order; Clone/Default/equality ignore arena shape. | Entirely source algorithms over existing storage, not new trusted primitives. |
 | Generational arenas | `std::arena::Arena<T, Kind>::new()` mints a nonzero execution-local incarnation; Copy value handles retain the nominal Kind, incarnation, slot and generation. get/get_mut lend temporary checked views, remove moves the value, and each lookup/removal validates all three runtime coordinates; removal increments the generation or retires an exhausted slot. | Distinct Kind is rejected statically. Inferred [brands](#branded-arena-handles) refuse proven foreign uses with E_BRAND. A runtime mismatch returns None or false. IDs and handles are execution-local. Generic field privacy is source-checked. [Million-node specimen](../examples/object_graph/README.md). |
 
 ### Heap and stable key ordering
@@ -2370,7 +2372,7 @@ can keep or return one from `for field in &self.fields`
 ([case](../tests/conformance/pass/method_loop_returns_view.vva)).
 IntoIterator for &mut Vec<T> is absent: evaluate the collection once, then use
 an index loop that advances before borrowing each element, so continue still
-progresses. Borrowed arrays use &values[..] for shared slice iteration.
+progresses. A shared borrow of an array iterates its elements.
 Fixed arrays use the standard by-value implementation; Copy arrays remain
 usable afterward, and affine arrays transfer their elements to the iterator.
 

@@ -1,7 +1,7 @@
 //! An AVL tree owns entries in an indexed arena. No references live in nodes.
 //! Searches, insertion and removal take logarithmic tree height; vacant slots
 //! are reused. Shared cursors follow parent links in key order.
-use crate::Option;
+use crate::{Option, borrow::Borrow};
 use crate::iter::Iterator;
 
 #[derive(Clone)]
@@ -270,24 +270,30 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
             Option::None => unreachable!(),
         }
     }
-    fn find_node(&self, key: &IR) -> usize {
+    // A borrowed key form must order exactly as the stored keys do.
+    fn find_node<Q: Ord + ?Sized>(&self, key: &Q) -> usize where IR: Borrow<Q> {
         let mut index = self.root;
         while index != 0 {
-            let ordering = self.compare_key(index, key);
-            if ordering < 0 {
-                index = self.nodes[index].left;
-            } else if ordering > 0 {
-                index = self.nodes[index].right;
-            } else {
-                return index;
+            match &self.nodes[index].entry {
+                Option::Some(entry) => {
+                    let ordering = <IR as Borrow<Q>>::order_borrowed(&entry.key, key);
+                    if ordering > 0 {
+                        index = self.nodes[index].left;
+                    } else if ordering < 0 {
+                        index = self.nodes[index].right;
+                    } else {
+                        return index;
+                    }
+                }
+                Option::None => unreachable!(),
             }
         }
         0
     }
-    pub fn contains_key(&self, key: &IR) -> bool {
+    pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool where IR: Borrow<Q> {
         self.find_node(key) != 0
     }
-    pub fn get(&self, key: &IR) -> Option<&V> {
+    pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V> where IR: Borrow<Q> {
         let index = self.find_node(key);
         if index == 0 {
             Option::None
@@ -298,7 +304,7 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
             }
         }
     }
-    pub fn get_mut(&mut self, key: &IR) -> Option<&mut V> {
+    pub fn get_mut<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<&mut V> where IR: Borrow<Q> {
         let index = self.find_node(key);
         if index == 0 {
             Option::None
@@ -408,7 +414,7 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
         };
         Range { map: self, next, end }
     }
-    pub fn remove(&mut self, key: &IR) -> Option<V> {
+    pub fn remove<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<V> where IR: Borrow<Q> {
         let index = self.find_node(key);
         if index == 0 {
             Option::None
@@ -552,6 +558,13 @@ impl<'a, IR, V> crate::iter::IntoIterator for Iter<'a, IR, V> {
     type IntoIter = Self;
     fn into_iter(self) -> Self {
         self
+    }
+}
+impl<IR: Ord, V, I: crate::hash_map::IndexKey> crate::ops::Index<I> for BTreeMap<IR, V>
+where IR: Borrow<<I as crate::hash_map::IndexKey>::Target>, <I as crate::hash_map::IndexKey>::Target: Ord {
+    type Output = V;
+    fn index(&self, index: I) -> &V {
+        match self.get(index.key()) { Option::Some(value) => value, Option::None => panic!("no entry found for key") }
     }
 }
 impl<'a, IR, V> crate::iter::IntoIterator for &'a BTreeMap<IR, V> {

@@ -11,12 +11,8 @@ pub fn run(world: &mut World, executable: &File, directory: &mut Directory,
     config: &Config, report: &mut Report) -> Result<(), String> {
     let mut values: Vec<ValueRequest> = Vec::new();
     let cases = vec![
-        case("array-copy-edit.vva", include_str!("../tests/diagnostics/array_copy_from_slice.vva"), "probe", "111\n", "array.copy_from_slice requires a mutable slice receiver"),
         case("byte-branches-edit.vva", include_str!("../tests/diagnostics/conditional_byte_slices.vva"), "probe", "4\n", "conditional byte strings have different array lengths"),
         case("reborrow-edit.vva", include_str!("../tests/diagnostics/mutable_generic_reborrow.vva"), "probe", "2\n", "generic mutable argument action is moved"),
-        case("array-copy-once.vva", r#"fn bytes(calls: &mut usize) -> [u8; 2] { *calls += 1usize; [0u8; 2] }
-pub fn probe() -> usize { let mut calls = 0usize; bytes(&mut calls).copy_from_slice(b"ok"); calls }
-"#, "probe", "1\n", "array.copy_from_slice requires a mutable slice receiver"),
         case("byte-branches-once.vva", r#"fn length(bytes: &[u8]) -> usize { bytes.len() }
 pub fn probe() -> usize {
     let mut calls = 0usize;

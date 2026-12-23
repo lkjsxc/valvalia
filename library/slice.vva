@@ -26,6 +26,14 @@ impl<T: Borrow<str>> Join<str> for [T] {
     }
 }
 
+impl<T: Borrow<str>> Join<str> for Vec<T> {
+    type Output = String;
+
+    fn join(&self, separator: &str) -> String {
+        <[T] as Join<str>>::join(self.as_slice(), separator)
+    }
+}
+
 impl<T: Borrow<str>, const N: usize> Join<str> for [T; N] {
     type Output = String;
 

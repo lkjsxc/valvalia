@@ -1,0 +1,37 @@
+// expect: value 0
+// A popped element fixes the types that later lines infer from it.
+use std::collections::BTreeMap;
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Step { Field(usize), Each }
+struct Place { local: usize, steps: Vec<Step> }
+enum Work { Visit(Place), Leave(usize) }
+fn routes(first: Place, known: &BTreeMap<Vec<Step>, usize>) -> usize {
+    let mut pending = vec![Work::Leave(7), Work::Visit(first)];
+    let mut total = 0usize;
+    while let Some(work) = pending.pop() {
+        let place = match work {
+            Work::Leave(count) => { total += count; continue; }
+            Work::Visit(place) => place,
+        };
+        let mut prefix = Vec::new();
+        for cut in 0..=place.steps.len() {
+            if cut != 0 { prefix.push(place.steps[cut - 1].clone()); }
+            let Some(found) = known.get(&prefix) else { continue; };
+            total += *found + place.local;
+        }
+    }
+    total
+}
+pub fn probe() -> i32 {
+    let mut known: BTreeMap<Vec<Step>, usize> = BTreeMap::new();
+    known.insert(vec![Step::Field(1)], 10);
+    known.insert(vec![Step::Field(1), Step::Each], 20);
+    let place = Place { local: 100, steps: vec![Step::Field(1), Step::Each] };
+    if routes(place, &known) != 237 { return 1; }
+    let mut numbers = vec![3u8, 4u8];
+    let last = numbers.pop();
+    let mut seen = Vec::new();
+    seen.push(last);
+    if seen[0] != Some(4u8) || numbers.pop() != Some(3u8) || numbers.pop().is_some() { return 2; }
+    0
+}

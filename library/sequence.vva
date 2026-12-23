@@ -382,6 +382,7 @@ impl<T: Clone> SliceClone<T> for [T] {
 
 pub trait SequencePrefix<T: PartialEq> {
     fn starts_with(&self, prefix: &[T]) -> bool;
+    fn ends_with(&self, suffix: &[T]) -> bool;
 }
 impl<T: PartialEq> SequencePrefix<T> for [T] {
     fn starts_with(&self, prefix: &[T]) -> bool {
@@ -396,6 +397,9 @@ impl<T: PartialEq> SequencePrefix<T> for [T] {
             index += 1;
         }
         true
+    }
+    fn ends_with(&self, suffix: &[T]) -> bool {
+        suffix.len() <= self.len() && self[self.len() - suffix.len()..].starts_with(suffix)
     }
 }
 impl<T: PartialEq> SequencePrefix<T> for Vec<T> {
@@ -412,6 +416,9 @@ impl<T: PartialEq> SequencePrefix<T> for Vec<T> {
         }
         true
     }
+    fn ends_with(&self, suffix: &[T]) -> bool {
+        <[T] as SequencePrefix<T>>::ends_with(self.as_slice(), suffix)
+    }
 }
 
 pub trait SliceCopy<T: Copy> {
@@ -425,6 +432,11 @@ impl<T: Copy> SliceCopy<T> for [T] {
             self[index] = source[index];
             index += 1;
         }
+    }
+}
+impl<T: Copy, const N: usize> SliceCopy<T> for [T; N] {
+    fn copy_from_slice(&mut self, source: &[T]) {
+        self[..].copy_from_slice(source);
     }
 }
 

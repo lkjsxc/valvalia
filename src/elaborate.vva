@@ -4978,7 +4978,7 @@ impl Builder<'_, '_> {
         let function = self
             .compiler
             .instantiate_call(index, sub.clone())
-            .map_err(|problem| self.iterator_diagnostic(index, args, &values, span, problem))?;
+            .map_err(|problem| at_use_site(problem, span))?;
         let mut regional: Option<(usize, crate::generics::trait_regions::Argument)> = None;
         if associated.is_some() {
             if let Some(generic_check::MethodSelection {

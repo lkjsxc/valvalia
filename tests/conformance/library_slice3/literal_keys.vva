@@ -1,0 +1,34 @@
+// expect: value 0
+// An untyped integer in a key takes the map's key type, whether the map's own
+// type is written on the variable or on the constructor.
+use std::collections::{BTreeMap, HashMap};
+fn ordered() -> usize {
+    let mut seen = BTreeMap::<i64, usize>::new();
+    if let Some(position) = seen.get(&1) { return *position; }
+    seen.insert(1, 7);
+    if !seen.contains_key(&1) || seen[&1] != 7 { return 1; }
+    if let Some(value) = seen.get_mut(&1) { *value = 8; }
+    if seen.remove(&1) != Some(8) || seen.get(&1).is_some() { return 2; }
+    0
+}
+fn hashed() -> usize {
+    let mut seen = HashMap::<u64, usize>::new();
+    seen.insert(1, 7);
+    if seen.get(&1) != Some(&7) || seen[&1] != 7 || seen.contains_key(&2) { return 1; }
+    0
+}
+fn composite() -> usize {
+    let mut cells: BTreeMap<(i64, u8), usize> = BTreeMap::new();
+    cells.insert((1, 2), 3);
+    if cells.get(&(1, 2)) != Some(&3) || cells.contains_key(&(2, 1)) { return 1; }
+    let mut maybe: HashMap<Option<i64>, usize> = HashMap::new();
+    maybe.insert(Some(1), 4);
+    if !maybe.contains_key(&Some(1)) || maybe.contains_key(&Some(2)) { return 2; }
+    0
+}
+pub fn probe() -> i32 {
+    if ordered() != 0 { return 1; }
+    if hashed() != 0 { return 2; }
+    if composite() != 0 { return 3; }
+    0
+}

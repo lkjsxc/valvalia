@@ -379,6 +379,35 @@ impl<'a, P: Pattern> IntoIterator for Split<'a, P> {
     }
 }
 
+/// The byte position and text of each match, left to right without overlap.
+/// An empty pattern matches at every character boundary.
+pub struct MatchIndices<'a, P> {
+    value: &'a str,
+    pattern: P,
+    start: usize,
+}
+impl<'a, P: Pattern> Iterator for MatchIndices<'a, P> {
+    type Item = (usize, &'a str);
+    fn next(&mut self) -> Option<(usize, &'a str)> {
+        let length = self.pattern.byte_len();
+        let bytes = self.value.as_bytes();
+        let mut position = self.start;
+        while position <= bytes.len() && length <= bytes.len() - position {
+            if self.value.is_char_boundary(position) && self.pattern.matches_at(bytes, position) {
+                self.start = position + if length == 0 { 1 } else { length };
+                return Option::Some((position, &self.value[position..position + length]));
+            }
+            position += 1;
+        }
+        self.start = bytes.len() + 1;
+        Option::None
+    }
+}
+impl<'a, P: Pattern> IntoIterator for MatchIndices<'a, P> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
+}
+
 /// A borrowing iterator over nonempty words separated by ASCII whitespace.
 #[derive(Clone)]
 pub struct SplitAsciiWhitespace<'a> {
@@ -666,6 +695,7 @@ pub trait TextView {
     fn split<'a, P: Pattern>(&'a self, pattern: P) -> Split<'a, P>;
     fn split_at<'a>(&'a self, middle: usize) -> (&'a str, &'a str);
     fn split_at_checked<'a>(&'a self, middle: usize) -> Option<(&'a str, &'a str)>;
+    fn match_indices<'a, P: Pattern>(&'a self, pattern: P) -> MatchIndices<'a, P>;
     fn parse<T: FromStr>(&self) -> Result<T, T::Err>;
     fn strip_suffix<'a, P: Pattern>(&'a self, suffix: P) -> Option<&'a str>;
     fn rsplit_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)>;
@@ -730,6 +760,9 @@ impl TextView for str {
     }
     fn split_at_checked<'a>(&'a self, middle: usize) -> Option<(&'a str, &'a str)> {
         if self.is_char_boundary(middle) { Option::Some(self.split_at(middle)) } else { Option::None }
+    }
+    fn match_indices<'a, P: Pattern>(&'a self, pattern: P) -> MatchIndices<'a, P> {
+        MatchIndices { value: self, pattern, start: 0 }
     }
     fn parse<T: FromStr>(&self) -> Result<T, T::Err> { T::from_str(self) }
     fn strip_suffix<'a, P: Pattern>(&'a self, suffix: P) -> Option<&'a str> {
@@ -815,6 +848,7 @@ impl TextView for String {
     fn split<'a, P: Pattern>(&'a self, pattern: P) -> Split<'a, P> { self.as_str().split(pattern) }
     fn split_at<'a>(&'a self, middle: usize) -> (&'a str, &'a str) { self.as_str().split_at(middle) }
     fn split_at_checked<'a>(&'a self, middle: usize) -> Option<(&'a str, &'a str)> { self.as_str().split_at_checked(middle) }
+    fn match_indices<'a, P: Pattern>(&'a self, pattern: P) -> MatchIndices<'a, P> { self.as_str().match_indices(pattern) }
     fn parse<T: FromStr>(&self) -> Result<T, T::Err> { T::from_str(self.as_str()) }
     fn strip_suffix<'a, P: Pattern>(&'a self, suffix: P) -> Option<&'a str> { self.as_str().strip_suffix(suffix) }
     fn rsplit_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)> { self.as_str().rsplit_once(pattern) }

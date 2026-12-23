@@ -1,20 +1,21 @@
-//! Apply array-view edits before either execution route; str.trim (Unicode White_Space) runs directly.
-use super::{command, contains, diagnostic_edits, display_bytes, invoke, path, run_values, write, Config, Report, ValueRequest};
+//! Borrowed-array iteration and str.trim (Unicode White_Space) on both execution routes.
+use super::{path, run_values, write, Config, Report, ValueRequest};
 
-struct Case { name: String, source: String, entry: String, expected: String, rule: String }
-fn case(name: &str, source: &str, entry: &str, expected: &str, rule: &str) -> Case {
+struct Case { name: String, source: String, entry: String, expected: String }
+fn case(name: &str, source: &str, entry: &str, expected: &str) -> Case {
     Case { name: name.to_string(), source: source.to_string(), entry: entry.to_string(),
-        expected: expected.to_string(), rule: rule.to_string() }
+        expected: expected.to_string() }
 }
 
 pub fn run(world: &mut World, executable: &File, directory: &mut Directory,
     config: &Config, report: &mut Report) -> Result<(), String> {
     let mut values: Vec<ValueRequest> = Vec::new();
-    let array = include_str!("../tests/diagnostics/borrowed_array_iteration.vva");
+    let array = include_str!("../tests/conformance/library_slice3/borrowed_array_iteration.vva");
     let trim = include_str!("../tests/diagnostics/str_trim.vva");
+    // Borrowed arrays iterate once, in order, before their elements are destroyed.
     let cases = vec![
-        case("array-shared-edit.vva", array, "probe", "3\n", "borrowed-array iteration has no applicable IntoIterator implementation"),
-        case("array-once-edit.vva", r#"fn values(calls: &mut usize) -> [u8; 3] { *calls += 1usize; [1u8, 2u8, 3u8] }
+        case("array-shared.vva", array, "probe", "3\n"),
+        case("array-once.vva", r#"fn values(calls: &mut usize) -> [u8; 3] { *calls += 1usize; [1u8, 2u8, 3u8] }
 pub fn probe() -> usize {
     let mut calls = 0usize;
     let mut total = 0usize;
@@ -25,22 +26,22 @@ pub fn probe() -> usize {
     }
     calls * 10usize + total
 }
-"#, "probe", "12\n", "borrowed-array iteration has no applicable IntoIterator implementation"),
-        case("array-grouped-edit.vva", r#"pub fn probe() -> usize {
+"#, "probe", "12\n"),
+        case("array-grouped.vva", r#"pub fn probe() -> usize {
     let values = [1usize, 2usize];
     let mut total = 0usize;
     for value in &(values) { total += *value; }
     total
 }
-"#, "probe", "3\n", "borrowed-array iteration has no applicable IntoIterator implementation"),
-        case("array-empty-edit.vva", r#"pub fn probe() -> usize {
+"#, "probe", "3\n"),
+        case("array-empty.vva", r#"pub fn probe() -> usize {
     let values: [u8; 0] = [];
     let mut total = 0usize;
     for value in &values { total += *value as usize; }
     total
 }
-"#, "probe", "0\n", "borrowed-array iteration has no applicable IntoIterator implementation"),
-        case("array-drop-edit.vva", r#"struct Item { output: Stdout, tag: u8 }
+"#, "probe", "0\n"),
+        case("array-drop.vva", r#"struct Item { output: Stdout, tag: u8 }
 impl Drop for Item { fn drop(&mut self) { self.output.write(&[self.tag]); } }
 pub fn main(mut world: World) {
     let values = [
@@ -52,17 +53,10 @@ pub fn main(mut world: World) {
     drop(values);
     world.stdout().write(b"\n");
 }
-"#, "main", "12R12\n", "borrowed-array iteration has no applicable IntoIterator implementation"),
+"#, "main", "12R12\n"),
     ];
     for item in cases {
         write(directory, &item.name, item.source.as_bytes())?;
-        let rejected = invoke(world, executable, &command(config, "check", &item.name), b"")?;
-        report.require(rejected.status == 1 && contains(&rejected.errors, item.rule.as_bytes())
-            && contains(&rejected.errors, b"docs/language.md"),
-            format!("array/trim edit omitted its construct, rule or reference: {}", display_bytes(&rejected.errors)));
-        let rewritten = diagnostic_edits::apply(&item.source, &rejected.errors, &path(config, &item.name))
-            .map_err(|error: String| -> String { format!("{}: {error}; diagnostic {}", item.name, display_bytes(&rejected.errors)) })?;
-        write(directory, &item.name, rewritten.as_bytes())?;
         values.push(ValueRequest { name: item.name.clone(), entry: item.entry.clone(), expected: item.expected.clone() });
     }
     // trim follows Rust's char::is_whitespace: ASCII controls 9..13, NBSP and EM SPACE are trimmed.
@@ -90,21 +84,6 @@ pub fn probe() -> usize { " x ".trim().len() }
     for (name, source, expected) in trims {
         write(directory, &name, source.as_bytes())?;
         values.push(ValueRequest { name, entry: "probe".to_string(), expected });
-    }
-    let negatives: Vec<(String, String, String)> = vec![
-        ("array-custom-protocol.vva".to_string(),
-            format!("{array}\nstruct Other;\nimpl Iterator for Other {{ type Item = u8; fn next(&mut self) -> Option<u8> {{ None }} }}\nimpl IntoIterator for Other {{ type IntoIter = Other; fn into_iter(self) -> Other {{ self }} }}\n"),
-            "borrowed-array iteration".to_string()),
-        ("array-custom-index.vva".to_string(),
-            format!("{array}\ntrait Index {{ fn index(&self) -> &u8; }}\nstruct Other {{ value: u8 }}\nimpl Index for Other {{ fn index(&self) -> &u8 {{ &self.value }} }}\n"),
-            "borrowed-array iteration".to_string()),
-    ];
-    for (name, source, reason) in negatives {
-        write(directory, &name, source.as_bytes())?;
-        let rejected = invoke(world, executable, &command(config, "check", &name), b"")?;
-        report.require(rejected.status == 1 && contains(&rejected.errors, reason.as_bytes())
-            && !contains(&rejected.errors, b"VALVALIA_EDITS "),
-            format!("unsafe array/trim rewrite or unrelated rejection for {name}: {}", display_bytes(&rejected.errors)));
     }
     // std::str::trim_ascii stays ASCII-only and preserves Unicode spaces.
     let explicit = r#"pub fn probe() -> usize {

@@ -536,6 +536,11 @@ enum Obligation {
         result: Variable,
         span: a::Span,
     },
+    Equality {
+        left: Variable,
+        right: Variable,
+        span: a::Span,
+    },
     Unary {
         source: Variable,
         result: Variable,
@@ -1012,6 +1017,8 @@ impl Infer<'_, '_> {
         {
             return Ok(());
         }
+        // String and str compare without being one type.
+        if self.text_value(left, span) && self.text_value(right, span) { return Ok(()); }
         self.unify(left, right, span)
             .map_err(|problem| context(problem, "equality operand types differ"))
     }
@@ -2085,8 +2092,14 @@ impl Infer<'_, '_> {
                 } else if op == "==" || op == "!=" {
                     // Method selection may return a reference. Pattern bindings
                     // still need immediate equality context to infer their types.
+                    // Another pending operand can still be text of the other form.
+                    let left_open = self.shape(left).is_none() && self.pending_operation(left);
+                    let right_open = self.shape(right).is_none() && self.pending_operation(right);
                     if self.pending_method(left) || self.pending_method(right) {
                         self.pending_equalities.push((left, right, span));
+                    } else if left_open && right_open || left_open && self.text_value(right, span)
+                        || right_open && self.text_value(left, span) {
+                        self.obligation(Obligation::Equality { left, right, span });
                     } else {
                         self.equality(left, right, span)?;
                     }
@@ -2742,6 +2755,17 @@ impl Infer<'_, '_> {
                     }
                 }
             }
+            Obligation::Equality { left, right, span } => {
+                let left_open = self.shape(left).is_none();
+                let right_open = self.shape(right).is_none();
+                if left_open && right_open || left_open && self.text_value(right, span)
+                    || right_open && self.text_value(left, span) {
+                    if left_open { self.watch(left, id); }
+                    if right_open { self.watch(right, id); }
+                    return Ok(false);
+                }
+                self.equality(left, right, span)?;
+            }
             Obligation::Unary {
                 source,
                 result,
@@ -2965,6 +2989,10 @@ impl Infer<'_, '_> {
                     self.unify(result, output, span)?;
                     return Ok(true);
                 }
+                if name == "clone" && arguments.is_empty() && self.builtin_clone(base, &shape)? {
+                    self.unify(result, base, span)?;
+                    return Ok(true);
+                }
                 match (name.as_str(), shape) {
                     ("wrapping_add" | "wrapping_sub" | "wrapping_mul", Shape::Atom(atom))
                         if integer_name(&atom) && arguments.len() == 1 =>
@@ -3012,6 +3040,12 @@ impl Infer<'_, '_> {
                         let unit = self.atom("()");
                         self.unify(result, unit, span)?;
                     }
+                    ("pop", Shape::Vec(inner)) if arguments.is_empty() => {
+                        let Ok(path) = self.names.library_type("prelude", "Option", span) else { return Ok(false); };
+                        let Some(option) = path.declaration else { return Ok(false); };
+                        let output = self.shaped(Shape::Nominal(option, vec![inner]));
+                        self.unify(result, output, span)?;
+                    }
                     ("as_slice" | "as_mut_slice", Shape::Vec(inner) | Shape::Array(inner, _))
                         if arguments.is_empty() =>
                     {
@@ -3058,6 +3092,31 @@ impl Infer<'_, '_> {
         }
         Ok(true)
     }
+    /// Whether the known type is String or str. The two compare with each other
+    /// without being one type.
+    /// A program without the library's string module has no String.
+    fn text_value(&self, value: Variable, span: a::Span) -> bool {
+        match self.shape(value) {
+            Some(Shape::Atom(name)) => name == "str",
+            Some(Shape::Nominal(declaration, _)) => match self.names.library_type("string", "String", span) {
+                Ok(path) => path.declaration == Some(declaration),
+                Err(_) => false,
+            },
+            _ => false,
+        }
+    }
+    /// Operands whose producers never gave a type keep the old rule: they are equal.
+    fn settle_equalities(&mut self, text: bool) -> Result<()> {
+        for id in 0..self.obligations.len() {
+            if let Some(Obligation::Equality { left, right, span }) = self.obligations[id].clone() {
+                if !text && (self.text_value(left, span) || self.text_value(right, span)) { continue; }
+                self.obligations[id] = None;
+                self.equality(left, right, span)?;
+                self.solve()?;
+            }
+        }
+        Ok(())
+    }
     fn solve(&mut self) -> Result<()> {
         let mut next = 0;
         while next < self.queue.len() {
@@ -3070,6 +3129,7 @@ impl Infer<'_, '_> {
                     | Obligation::PatternTest { .. }
                     | Obligation::Pattern { .. }
                     | Obligation::Coercion { .. }
+                    | Obligation::Equality { .. }
                     | Obligation::Callable {
                         produced: false, ..
                     } => None,
@@ -3108,17 +3168,45 @@ impl Infer<'_, '_> {
         self.queue.clear();
         Ok(())
     }
-    // Borrow's reflexive integer implementation supplies context only while a
-    // literal is still untyped. Explicit types, other borrow candidates and
+    /// The query is the receiver's own type written with untyped integer
+    /// literals: equal structure, and every open leaf is a literal at an integer.
+    fn integer_literal_form(&self, receiver: Variable, query: Variable) -> bool {
+        let mut pending = vec![(receiver, query)];
+        let mut open = false;
+        while let Some((known, written)) = pending.pop() {
+            let known = self.definition.root(known);
+            let written = self.definition.root(written);
+            if known == written { continue; }
+            match (self.shape(known), self.shape(written)) {
+                (Some(Shape::Atom(name)), None)
+                    if integer_name(&name) && self.definition.nodes[written].integer => { open = true; }
+                (Some(Shape::Atom(left)), Some(Shape::Atom(right))) if left == right => {}
+                (Some(Shape::Tuple(left)), Some(Shape::Tuple(right))) if left.len() == right.len() => {
+                    for index in 0..left.len() { pending.push((left[index], right[index])); }
+                }
+                (Some(Shape::Nominal(left, known)), Some(Shape::Nominal(right, written)))
+                    if left == right && known.len() == written.len() => {
+                    for index in 0..known.len() { pending.push((known[index], written[index])); }
+                }
+                _ => return false,
+            }
+        }
+        open
+    }
+
+    // Borrow's reflexive implementation supplies context only while a literal
+    // in the key is still untyped. Explicit types, other borrow candidates and
     // the normal implementation proof remain authoritative.
     fn infer_integer_borrow(&mut self, receiver: Variable, query: Variable,
         owner: usize, span: a::Span) -> Result<()> {
-        let Some(Shape::Atom(name)) = self.shape(receiver) else { return Ok(()); };
-        let root = self.root(query);
-        if !integer_name(&name) || self.shape(query).is_some()
-            || !self.definition.nodes[root].integer { return Ok(()); }
+        if !self.integer_literal_form(receiver, query) { return Ok(()); }
+        let head = self.shape_head(receiver);
+        let head_view = match &head {
+            Some(head) => Some(head.as_str()),
+            None => None,
+        };
         let mut selected = None;
-        for candidate in self.implementations.trait_candidates_by_head(owner, Some(name.as_str())) {
+        for candidate in self.implementations.trait_candidates_by_head(owner, head_view) {
             match self.implementation_environment(candidate, receiver)? {
                 projection_equations::Match::No => {}
                 projection_equations::Match::Deferred => return Ok(()),
@@ -3165,7 +3253,13 @@ impl Infer<'_, '_> {
         self.solve()?;
         for index in 0..self.pending_equalities.len() {
             let (left, right, span) = self.pending_equalities[index];
-            self.equality(left, right, span)?;
+            // Text against a type that is still open waits for its producer.
+            if self.shape(left).is_none() && self.text_value(right, span)
+                || self.shape(right).is_none() && self.text_value(left, span) {
+                self.obligation(Obligation::Equality { left, right, span });
+            } else {
+                self.equality(left, right, span)?;
+            }
             self.solve()?;
         }
         // Question marks whose errors never became known keep the old rule:
@@ -3177,6 +3271,7 @@ impl Infer<'_, '_> {
             }
         }
         self.solve()?;
+        self.settle_equalities(false)?;
         // If no surrounding constraint selects a reference coercion, infer the
         // intact referent. Each choice can wake ordinary constraints and another
         // coercion; process those before choosing the next unresolved fallback.
@@ -3197,6 +3292,7 @@ impl Infer<'_, '_> {
                 }
             }
         }
+        self.settle_equalities(true)?;
         self.infer_integer_borrow_queries()?;
         // Preserve the existing usize context for unresolved builtin indices.
         // A known nominal receiver keeps ordinary integer/trait inference.

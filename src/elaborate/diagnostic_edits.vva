@@ -26,16 +26,6 @@ impl Builder<'_, '_> {
             (types.is_empty(), args.len())
         };
         let receiver_span = self.compiler.source.exprs[receiver].span;
-        if name == "copy_from_slice" && no_types && argument_count == 1usize {
-            if let ir::TypeKind::Array { inner, .. } = self.compiler.types[base].kind {
-                if self.compiler.satisfies_identity(inner, &TraitIdentity::Builtin("Copy".to_string())) {
-                    let mut problem = err(span, "E_UNSUPPORTED",
-                        "array.copy_from_slice requires a mutable slice receiver and Copy elements; help: write bytes[..].copy_from_slice(source) (docs/language.md, Source library)");
-                    problem.edits = receiver_edits(receiver_span, "[..]");
-                    return Some(problem);
-                }
-            }
-        }
         if argument_count != 0usize { return None; }
         if name == "to_vec" && no_types {
             if let ir::TypeKind::Array { inner, .. } = self.compiler.types[base].kind {
@@ -173,42 +163,6 @@ impl Builder<'_, '_> {
             end: span.end,
             replacement: format!("[{value}; 0]"),
         });
-        problem
-    }
-
-    pub(super) fn iterator_diagnostic(
-        &self,
-        target: usize,
-        arguments: &[usize],
-        values: &[usize],
-        span: a::Span,
-        problem: a::Diagnostic,
-    ) -> a::Diagnostic {
-        let problem = super::at_use_site(problem, span);
-        if problem.code != "E_TRAIT"
-            || problem.message != "associated projection needs its declared implementation witness"
-            || arguments.len() != 1usize || values.len() != 1usize
-            || self.compiler.names.library_function("iter", "__valvalia_into_iter", span).ok() != Some(target)
-        {
-            return problem;
-        }
-        let ty = self.ty(values[0]);
-        let shared_array = match self.compiler.types[ty].kind {
-            ir::TypeKind::Ref { mutable: false, inner } => matches!(self.compiler.types[inner].kind, ir::TypeKind::Array { .. }),
-            _ => false,
-        };
-        if shared_array {
-            let mut revised = err(span, "E_TRAIT",
-                "borrowed-array iteration has no applicable IntoIterator implementation for &[T; N]; help: iterate the existing array as a shared slice with &values[..] (docs/language.md, Source library)");
-            let a::Expr::Borrow { mutable: false, value } = self.compiler.source.exprs[arguments[0]].kind else { return revised; };
-            for function in &self.compiler.source.functions {
-                if !function.module.starts_with("$std")
-                    && matches!(function.name.as_str(), "into_iter" | "next" | "index" | "index_mut" | "deref" | "deref_mut")
-                { return revised; }
-            }
-            revised.edits = receiver_edits(self.compiler.source.exprs[value].span, "[..]");
-            return revised;
-        }
         problem
     }
 }

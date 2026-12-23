@@ -49,6 +49,12 @@ impl<'a, T> IntoIterator for &'a [T] {
         shared(self)
     }
 }
+impl<'a, T, const N: usize> IntoIterator for &'a [T; N] {
+    type IntoIter = Iter<'a, T>;
+    fn into_iter(self) -> Iter<'a, T> {
+        shared(self.as_slice())
+    }
+}
 impl<'a, T> IntoIterator for &'a Vec<T> {
     type IntoIter = Iter<'a, T>;
     fn into_iter(self) -> Iter<'a, T> {

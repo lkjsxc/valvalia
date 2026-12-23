@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// Text of either form still does not compare with another type.
+pub fn probe() -> bool {
+    let left = "ab".to_string();
+    left.clone()[..1] == 7i32
+}

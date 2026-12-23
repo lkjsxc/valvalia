@@ -1,0 +1,16 @@
+// expect: value 0
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let mut map: BTreeMap<String, i32> = BTreeMap::new();
+    for (name, value) in [("c", 3), ("a", 1), ("b", 2)] { map.insert(name.to_string(), value); }
+    let key = "b".to_string();
+    if map["a"] != 1 || map[&key] != 2 || map[key.as_str()] != 2 { return 1; }
+    if map.get("c") != Some(&3) || map.get(&key) != Some(&2) || map.contains_key("d") { return 2; }
+    if let Some(value) = map.get_mut("a") { *value += 9; }
+    if map["a"] != 10 { return 3; }
+    if map.remove("a") != Some(10) || map.remove("a") != None || map.len() != 2 { return 4; }
+    let mut numbers: BTreeMap<u32, i32> = BTreeMap::new();
+    numbers.insert(7, 70);
+    if numbers[&7] != 70 || numbers.get(&8) != None { return 5; }
+    0
+}
