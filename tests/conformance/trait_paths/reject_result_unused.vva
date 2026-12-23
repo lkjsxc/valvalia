@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// Checked where it is written, although nothing calls it.
+trait Text<'a> { fn text(&self) -> &'a str; }
+fn show<'a, 'b, T: Text<'a>>(value: T, other: &'b str) -> &'b str { value.text() }
+pub fn probe() -> i32 { 0 }

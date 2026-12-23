@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+fn keep<'a, 'b>(row: &[&'b str], first: &'a str) -> &'a str {
+    let mut best = first;
+    for part in row { best = *part; }
+    best
+}
+pub fn probe() -> i32 { keep(&["a"], "b").len() as i32 }

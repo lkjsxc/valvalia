@@ -1456,6 +1456,9 @@ impl<I: Iterator> IntoIterator for Items<I> {
     fn into_iter(self) -> I { self.0 }
 }
 
+impl<T, const N: usize> crate::convert::From<[T; N]> for Vec<T> {
+    fn from(values: [T; N]) -> Vec<T> { Vec::from_array(values) }
+}
 impl<T> FromIterator<T> for Vec<T> {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
         collect(values.into_iter())

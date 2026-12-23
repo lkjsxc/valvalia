@@ -3969,8 +3969,8 @@ impl Builder<'_, '_> {
             }
             a::Expr::Match { value, arms } => {
                 if let Some(authored) = crate::resolve::iteration::collection_loop(self.compiler.source, id) {
-                    if self.exclusive_sequence(authored.iterable) {
-                        return self.exclusive_loop(&authored, node.span);
+                    if self.lent_sequence(authored.iterable) {
+                        return self.lent_loop(&authored, node.span);
                     }
                 }
                 self.match_expr(value, &arms, context, node.span)
@@ -4469,56 +4469,93 @@ impl Builder<'_, '_> {
         self.counted_loop((counter, finish, inclusive), None, (name, t, mutable), body, label, line)?;
         Ok(self.unit(line))
     }
-    /// Whether a loop iterates `&mut` Vec, slice or array. Inference normally
-    /// knows; otherwise only the written place decides.
-    fn exclusive_sequence(&mut self, iterable: usize) -> bool {
+    /// Whether a loop lends its elements straight from a Vec, slice or array:
+    /// every `&mut` sequence, and a shared one whose elements hold borrows of
+    /// their own. An `Iterator` value cannot carry an exclusive element loan,
+    /// nor how long a borrow inside a shared element lasts. Inference normally
+    /// knows the type; otherwise only the written place decides.
+    fn lent_sequence(&mut self, iterable: usize) -> bool {
+        if let Some(receiver) = self.iterated_receiver(iterable) {
+            let inferred = self.inferred.expressions.get(&receiver).copied();
+            let known = match inferred {
+                Some(ty) => Some(ty),
+                None => self.hint(receiver),
+            };
+            let Some(mut ty) = known else { return false; };
+            while let Some(inner) = self.compiler.pointee(ty) { ty = inner; }
+            return self.lent_from(ty, false).is_some();
+        }
         let inferred = self.inferred.expressions.get(&iterable).copied();
         let known = match inferred {
             Some(ty) => Some(ty),
             None => self.hint(iterable),
         };
-        if let Some(ty) = known { return self.exclusive_element(ty).is_some(); }
-        let a::Expr::Borrow { mutable: true, value } = self.compiler.source.exprs[iterable].kind else { return false; };
+        if let Some(ty) = known { return self.lent_element(ty).is_some(); }
+        let a::Expr::Borrow { mutable, value } = self.compiler.source.exprs[iterable].kind else { return false; };
         match self.hint(value) {
-            Some(ty) => self.sequence_element(ty).is_some(),
+            Some(ty) => self.lent_from(ty, mutable).is_some(),
             None => false,
         }
     }
-    fn sequence_element(&self, ty: usize) -> Option<usize> {
-        match self.compiler.types[ty].kind {
+    fn lent_from(&self, sequence: usize, mutable: bool) -> Option<usize> {
+        let element = match self.compiler.types[sequence].kind {
             ir::TypeKind::Vec { inner } | ir::TypeKind::Array { inner, .. }
-            | ir::TypeKind::Slice { inner, .. } => Some(inner),
-            _ => None,
-        }
+            | ir::TypeKind::Slice { inner, .. } => inner,
+            _ => return None,
+        };
+        if mutable || self.compiler.has_view(element) { Some(element) } else { None }
     }
-    fn exclusive_element(&self, ty: usize) -> Option<usize> {
+    /// The element type of a lent sequence, and whether its loans are exclusive.
+    fn lent_element(&self, ty: usize) -> Option<(usize, bool)> {
         match self.compiler.types[ty].kind {
-            ir::TypeKind::Ref { inner, mutable: true } => self.sequence_element(inner),
-            ir::TypeKind::Struct { .. } => self.exclusive_view(ty),
+            ir::TypeKind::Ref { inner, mutable } => self.lent_from(inner, mutable).map(|element| (element, mutable)),
+            ir::TypeKind::Struct { .. } => self.lent_view(ty),
             _ => None,
         }
     }
     /// The element of the library's `slice::IterMut`, whose only field is the
     /// exclusive slice that is left, or None after the end.
-    fn exclusive_view(&self, ty: usize) -> Option<usize> {
+    fn lent_view(&self, ty: usize) -> Option<(usize, bool)> {
         let (_, arguments) = self.compiler.applications.get(&ty)?;
         let declaration = self.compiler.nominal_declaration(ty)?;
         let library = self.compiler.names.library_type("slice", "IterMut", a::Span::default()).ok()?;
-        if arguments.len() == 1 && library.declaration == Some(declaration) { Some(arguments[0]) } else { None }
+        if arguments.len() == 1 && library.declaration == Some(declaration) { Some((arguments[0], true)) } else { None }
     }
-    /// `for PATTERN in &mut SEQUENCE`: evaluate the exclusive view once, then
-    /// count its elements and lend each one for a single round.
-    fn exclusive_loop(&mut self, authored: &crate::resolve::iteration::CollectionLoop,
+    /// `for x in xs.iter()` with the library's `iter` visits what `&xs` does.
+    fn iterated_receiver(&self, iterable: usize) -> Option<usize> {
+        let a::Expr::Method { receiver, name, args, .. } = &self.compiler.source.exprs[iterable].kind else { return None; };
+        if name != "iter" || !args.is_empty() { return None; }
+        let application = self.inferred.method_applications.get(&iterable)?;
+        let bound = self.compiler.source.impls[application.implementation].trait_ty?;
+        let a::Type::Path(path) = &self.compiler.source.types[bound].kind else { return None; };
+        let library = self.compiler.names.library_type("iter", "IterSource", a::Span::default()).ok()?;
+        if path.declaration.is_some() && path.declaration == library.declaration { Some(*receiver) } else { None }
+    }
+    /// `for PATTERN in SEQUENCE`: evaluate the borrowed sequence once, then
+    /// count its elements and lend each one.
+    fn lent_loop(&mut self, authored: &crate::resolve::iteration::CollectionLoop,
         span: a::Span) -> Result<(usize, usize)> {
         let line = span.line;
         let start = self.live.len();
         let bindings = self.bindings.len();
-        let (mut value, mut ty) = self.expr(authored.iterable, None)?;
-        let element = self.exclusive_element(ty).ok_or_else(||
-            err(span, "E_TYPE", "mutable iteration requires an exclusive Vec, slice or array"))?;
+        let (mut value, mut ty) = match self.iterated_receiver(authored.iterable) {
+            Some(receiver) => {
+                let mut place = self.project_addressable(receiver, false, true)?;
+                let mut reached = place_type(&self.compiler.types, self.function, &place)
+                    .ok_or_else(|| err(span, "E_TYPE", "invalid iteration receiver"))?;
+                while let Some(inner) = self.compiler.pointee(reached) {
+                    place.projections.push(ir::Projection::Deref);
+                    reached = inner;
+                }
+                self.borrow(place, false, line)?
+            }
+            None => self.expr(authored.iterable, None)?,
+        };
+        let (element, mutable) = self.lent_element(ty).ok_or_else(||
+            err(span, "E_TYPE", "iteration requires a borrowed Vec, slice or array"))?;
         // `iter_mut()` holds what is left in an Option. Only its Some arm loops.
         let mut arm = None;
-        if self.exclusive_view(ty).is_some() {
+        if self.lent_view(ty).is_some() {
             let (left, option) = self.read(ir::Place { local: value, projections: vec![ir::Projection::Field(0)] }, line)?;
             let ir::TypeKind::Enum { variants, .. } = self.compiler.types[option].kind.clone() else { unreachable!() };
             let some = variants.iter().position(|variant: &ir::Variant| variant.name == "Some").unwrap();
@@ -4544,8 +4581,8 @@ impl Builder<'_, '_> {
         self.emit(ir::Op::Intrinsic { dst: length, name: ir::IntrinsicOp::VecLen, args: vec![input] }, line);
         self.emit(ir::Op::Assign { place: ir::Place::local(counter), src: first }, line);
         self.emit(ir::Op::Assign { place: ir::Place::local(finish), src: length }, line);
-        let item = self.compiler.reference(element, true);
-        self.counted_loop((counter, finish, false), Some(sequence), (authored.item.clone(), item, false),
+        let item = self.compiler.reference(element, mutable);
+        self.counted_loop((counter, finish, false), Some((sequence, mutable)), (authored.item.clone(), item, false),
             authored.body, authored.label.clone(), line)?;
         self.bindings.truncate(bindings);
         if let Some((before, first)) = arm {
@@ -4561,8 +4598,8 @@ impl Builder<'_, '_> {
         Ok(self.unit(line))
     }
     /// Run `body` once per counter value. Its binding is the counter itself,
-    /// or a fresh exclusive loan of that element of `sequence`.
-    fn counted_loop(&mut self, range: (usize, usize, bool), sequence: Option<ir::Place>,
+    /// or a loan of that element of `sequence`, exclusive if so marked.
+    fn counted_loop(&mut self, range: (usize, usize, bool), sequence: Option<(ir::Place, bool)>,
         item: (String, usize, bool), body: usize, label: Option<String>, line: usize) -> Result<()> {
         let (counter, finish, inclusive) = range;
         let (name, t, mutable) = item;
@@ -4604,9 +4641,9 @@ impl Builder<'_, '_> {
         self.emit(ir::Op::End, line);
         self.restore(&state);
         let mut current = self.read(ir::Place::local(counter), line)?.0;
-        if let Some(mut element) = sequence {
+        if let Some((mut element, exclusive)) = sequence {
             element.projections.push(ir::Projection::Index(current));
-            current = self.borrow(element, true, line)?.0;
+            current = self.borrow(element, exclusive, line)?.0;
         }
         self.emit(
             ir::Op::Assign {
@@ -5057,7 +5094,13 @@ impl Builder<'_, '_> {
         let mut initial_sub = BTreeMap::new();
         let mut associated = None;
         let mut associated_arguments = false;
-        if let Some(qualification) = &path.qualification {
+        let trait_call = self.inferred_trait_call(&path, callee, span)?;
+        if let Some(instance) = trait_call {
+            associated = Some(instance.source);
+            initial_sub = instance.substitutions;
+            associated_arguments = path.qualification.is_none()
+                && !qualified_paths::trait_path_arguments(self.compiler.source, &path).1.is_empty();
+        } else if let Some(qualification) = &path.qualification {
             let receiver = self.compiler.resolve(qualification.receiver, &self.sub)?;
             let instance = if qualification.trait_ty.is_some() {
                 self.compiler.qualified_method(receiver, qualification, &path.name, callee, span, &self.sub)?
@@ -5111,6 +5154,10 @@ impl Builder<'_, '_> {
                         }
                     }
                 }
+            }
+            if omitted && target_type.is_none() {
+                // Inference found the arguments of an owner such as `Vec::from(values)`.
+                target_type = self.inferred.owner_calls.get(&callee).map(|call| call.receiver);
             }
             if let Some(t) = target_type {
                 if let Some(instance) = self.associated_receiver(t, method, callee, args, false, span)? {

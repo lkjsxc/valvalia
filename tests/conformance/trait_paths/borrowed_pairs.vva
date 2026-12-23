@@ -1,0 +1,27 @@
+// expect: value 0
+// A borrowed key and a borrowed value in one collection keep their own lifetimes.
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque};
+fn pairs(words: &[&str]) -> i32 {
+    let mut map = HashMap::from([(words[0], words[1]), (words[1], words[0]), (words[0], words[2])]);
+    if map.len() != 2 || map.get(words[0]) != Some(&"c") || map.insert(words[0], words[1]) != Some("c") { return 1; }
+    let tree = BTreeMap::from([(words[0], words[1]), (words[0], words[2])]);
+    if tree.len() != 1 || tree.get(words[0]) != Some(&"c") { return 2; }
+    let hashed = HashSet::from([(words[0], words[1]), (words[0], words[1])]);
+    let ordered = BTreeSet::from([(words[1], words[0]), (words[0], words[1])]);
+    if hashed.len() != 1 || ordered.into_iter().next().unwrap().0 != "a" { return 3; }
+    let mut queue = VecDeque::from([(words[0], words[1]), (words[2], words[1])]);
+    let mut heap = BinaryHeap::from([(words[0], words[1]), (words[2], words[1])]);
+    if queue.pop_front().unwrap().0 != "a" || heap.pop().unwrap().0 != "c" { return 4; }
+    0
+}
+pub fn probe() -> i32 {
+    let mut names = HashMap::new();
+    names.insert("one", "eins");
+    names.insert("two", "zwei");
+    names.insert("one", "uno");
+    let collected: HashMap<&str, &str> = [("a", "b")].into_iter().collect();
+    if names["one"] != "uno" || names.len() != 2 || collected["a"] != "b" { return 5; }
+    let text = String::from("a b c");
+    let words: Vec<&str> = text.split(' ').collect();
+    pairs(&words)
+}

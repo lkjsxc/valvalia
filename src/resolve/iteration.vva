@@ -47,7 +47,7 @@ pub struct CollectionLoop {
 
 /// Recognize this module's own expansion. Source text cannot spell the `$for:`
 /// binding, so an authored match never takes this route. Elaboration uses it
-/// for exclusive sequences, whose element loans no `Iterator` value can carry.
+/// for sequences whose elements it lends directly.
 pub fn collection_loop(program: &Program, id: ExprId) -> Option<CollectionLoop> {
     let Expr::Match { value, arms } = &program.exprs[id].kind else { return None; };
     if arms.len() != 1usize { return None; }

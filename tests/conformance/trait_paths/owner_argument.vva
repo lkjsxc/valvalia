@@ -1,0 +1,21 @@
+// expect: value 0
+// Only the trait's argument tells what the implementation's own parameters are.
+struct Total { sum: i64 }
+trait Load<A> { fn load(from: A) -> Self; }
+impl<T: Into<i64>> Load<Vec<T>> for Total {
+    fn load(from: Vec<T>) -> Self { let mut sum = 0; for item in from { sum += item.into(); } Total { sum } }
+}
+struct Size { count: usize }
+impl<T, const N: usize> Load<[T; N]> for Size { fn load(from: [T; N]) -> Self { Size { count: N } } }
+struct Bag<T> { items: Vec<T>, count: usize }
+impl<T, const N: usize> From<[T; N]> for Bag<T> { fn from(items: [T; N]) -> Self { Bag { items: Vec::from(items), count: N } } }
+impl<T> From<Vec<T>> for Bag<T> { fn from(items: Vec<T>) -> Self { Bag { items, count: 100 } } }
+fn size<T, const N: usize>(from: [T; N]) -> usize { Size::load(from).count }
+pub fn probe() -> i32 {
+    if Total::load(vec![1i32, 2]).sum != 3 || Total::load(vec![7u8]).sum != 7 { return 1; }
+    if Size::load([1u8, 2, 3]).count != 3 || Size::load(["a"]).count != 1 || size([0i64; 4]) != 4 { return 2; }
+    let bag = Bag::from([1i64, 2]);
+    let other = Bag::from(vec!["x"]);
+    if bag.count != 2 || bag.items[1] != 2 || other.count != 100 || other.items[0] != "x" { return 3; }
+    0
+}

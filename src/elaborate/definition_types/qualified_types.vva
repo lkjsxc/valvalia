@@ -29,13 +29,13 @@ impl Infer<'_, '_> {
         value
     }
 
-    pub(super) fn qualified_header(&mut self, path: &a::Path, arguments: &[Variable], scope: a::ModuleId, span: a::Span) -> Result<Variable> {
+    pub(super) fn qualified_header(&mut self, callee: a::ExprId, path: &a::Path, arguments: &[Variable], scope: a::ModuleId, span: a::Span) -> Result<Variable> {
         let qualification = path.qualification.as_ref().unwrap();
         let outer = self.environment.clone();
         let receiver = self.source_type(qualification.receiver, &outer)?;
         let Some(trait_ty) = qualification.trait_ty else {
             let result = self.operation_type();
-            self.obligation(Obligation::Associated { receiver, name: path.name.clone(),
+            self.obligation(Obligation::Associated { callee, receiver, name: path.name.clone(),
                 types: path.args.clone(), scope, arguments: arguments.to_vec(), result, span });
             return Ok(result);
         };
@@ -44,22 +44,73 @@ impl Infer<'_, '_> {
         };
         let Some(declaration) = bound.declaration else { return Ok(self.blocked()); };
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(self.blocked()); };
-        let Some((_, trait_arguments, mut environment)) = self.trait_application(receiver, &bound, &outer)? else { return Ok(self.blocked()); };
-        let definition = self.source.traits[owner].clone();
-        let mut method = None;
-        for index in &definition.methods {
-            if self.source.functions[*index].name == path.name { method = Some(*index); break; }
-        }
-        let Some(method) = method else { return Ok(self.blocked()); };
+        let Some((_, trait_arguments, environment)) = self.trait_application(receiver, &bound, &outer)? else { return Ok(self.blocked()); };
+        let Some(method) = self.trait_member(owner, &path.name) else { return Ok(self.blocked()); };
         let mut equations = outer.clone();
         self.trait_equations(receiver, "Self", trait_ty, &mut equations, false)?;
         self.binding_equations(receiver, trait_ty, &outer, false)?;
-        for associated in &definition.associated {
-            if !associated.generics.is_empty() { continue; }
-            let value = self.qualified_projection(receiver, declaration, &trait_arguments, &associated.name, span);
-            environment.insert(format!("Self::{}", associated.name), value);
+        if super::super::qualified_paths::written_hole(self.source, qualification.receiver)
+            || super::super::qualified_paths::written_hole(self.source, trait_ty) {
+            self.definition.owner_calls.insert(callee, OwnerCall { selected: None, receiver, arguments: trait_arguments.clone() });
         }
-        self.header_signature(method, &path.args, arguments, environment, 0, span)
+        self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, &path.args), arguments, span)
+    }
+
+    /// `Trait::member(..)` is `<_ as Trait<_>>::member(..)`: the arguments, the
+    /// result and the surrounding constraints determine the implementing type.
+    pub(super) fn trait_path_header(&mut self, callee: a::ExprId, path: &a::Path, arguments: &[Variable],
+        span: a::Span) -> Result<Option<Variable>> {
+        let Some((declaration, owner, member)) = super::super::qualified_paths::trait_path(self.source, path) else { return Ok(None); };
+        let Some(method) = self.trait_member(owner, &member) else { return Ok(None); };
+        let definition = self.source.traits[owner].clone();
+        let (written, types) = super::super::qualified_paths::trait_path_arguments(self.source, path);
+        if definition.generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime || parameter.constant)
+            || (!written.is_empty() && written.len() != definition.generics.len()) { return Ok(None); }
+        let outer = self.environment.clone();
+        let receiver = self.unknown();
+        let mut environment = BTreeMap::new();
+        environment.insert("Self".to_string(), receiver);
+        environment.insert(format!("$family::trait:{owner}"), receiver);
+        let mut trait_arguments = Vec::new();
+        for index in 0..definition.generics.len() {
+            let value = match written.get(index) {
+                Some(ty) => self.source_type(*ty, &outer)?,
+                None => self.unknown(),
+            };
+            trait_arguments.push(value);
+            environment.insert(definition.generics[index].name.clone(), value);
+        }
+        if !trait_arguments.is_empty() || !definition.associated.is_empty() {
+            self.obligation(Obligation::Predicate { receiver, owner, arguments: trait_arguments.clone(), span });
+        }
+        for parent in &definition.bounds {
+            let mut equations = environment.clone();
+            self.trait_equations(receiver, "Self", *parent, &mut equations, false)?;
+            self.binding_equations(receiver, *parent, &environment, false)?;
+        }
+        self.definition.owner_calls.insert(callee, OwnerCall { selected: None, receiver, arguments: trait_arguments.clone() });
+        Ok(Some(self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, &types), arguments, span)?))
+    }
+
+    fn trait_member(&self, owner: usize, name: &str) -> Option<usize> {
+        for index in &self.source.traits[owner].methods {
+            if self.source.functions[*index].name == name { return Some(*index); }
+        }
+        None
+    }
+
+    fn trait_member_header(&mut self, receiver: Variable, declaration: a::DeclarationId, trait_arguments: &[Variable],
+        environment: BTreeMap<String, Variable>, selected: (usize, &Vec<a::TypeId>), arguments: &[Variable], span: a::Span) -> Result<Variable> {
+        let mut environment = environment;
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(self.blocked()); };
+        let associated = self.source.traits[owner].associated.clone();
+        for item in &associated {
+            if !item.generics.is_empty() { continue; }
+            let value = self.qualified_projection(receiver, declaration, trait_arguments, &item.name, span);
+            environment.insert(format!("Self::{}", item.name), value);
+        }
+        let (method, types) = selected;
+        self.header_signature(method, types, arguments, environment, 0, span)
     }
 
     pub(super) fn associated_bound_headers(
@@ -117,9 +168,9 @@ impl Infer<'_, '_> {
         types: &[a::TypeId],
         arguments: &[Variable],
         result: Variable,
-        location: (usize, a::ModuleId, a::Span),
+        location: (usize, a::ExprId, a::ModuleId, a::Span),
     ) -> Result<bool> {
-        let (id, scope, span) = location;
+        let (id, callee, scope, span) = location;
         let Some(shape) = self.shape(receiver) else {
             self.watch(receiver, id);
             return Ok(false);
@@ -171,6 +222,7 @@ impl Infer<'_, '_> {
         let mut candidates: Vec<(usize, usize, BTreeMap<String, Variable>)> = Vec::new();
         let mut inherent: Vec<(usize, usize, BTreeMap<String, Variable>)> = Vec::new();
         let mut provided: Vec<(usize, usize, BTreeMap<String, Variable>)> = Vec::new();
+        let mut deferred = false;
         for candidate in implementations {
             let implementation = self.source.impls[candidate].clone();
             let trait_declaration = implementation.trait_ty.and_then(|ty| match &self.source.types[ty].kind {
@@ -183,7 +235,13 @@ impl Infer<'_, '_> {
             }
             let environment = match self.implementation_environment(candidate, receiver)? {
                 projection_equations::Match::No => continue,
-                projection_equations::Match::Deferred => { self.watch_shape(receiver, id); return Ok(false); }
+                projection_equations::Match::Deferred => {
+                    if implementation.trait_ty.is_none() || canonical { self.watch_shape(receiver, id); return Ok(false); }
+                    // `HashMap::from(array)` leaves the hasher open, which the
+                    // implementation then fixes through the shared trait header.
+                    deferred = true;
+                    BTreeMap::new()
+                }
                 projection_equations::Match::Yes(environment) => environment,
             };
             if let Some(method) = crate::generics::implementation_method(self.source, candidate, name) {
@@ -200,18 +258,37 @@ impl Infer<'_, '_> {
                 else { candidates.push((candidate, method, environment.clone())); }
             }
         }
-        if !inherent.is_empty() { candidates = inherent; }
-        else if !provided.is_empty() { candidates = provided; }
+        if !inherent.is_empty() { candidates = inherent; deferred = false; }
+        else if !provided.is_empty() { candidates = provided; deferred = false; }
         else if let Shape::Atom(primitive) = &shape {
             if super::super::primitive_methods::member(primitive, name).is_some() {
                 return Ok(false);
             }
         }
 
-        if candidates.len() > 1 && self.shared_self_result(&candidates, name) {
-            // Selection still waits for the arguments; only the result is known.
-            self.unify(result, receiver, span)?;
+        if candidates.len() > 1 || (deferred && !candidates.is_empty()) {
+            // Implementations of one trait share its declared header. The
+            // arguments then select among them, as in `<Owner as Trait<_>>::member(..)`.
+            if let Some((declaration, owner, method)) = self.shared_trait_member(&candidates, name) {
+                let mut environment = BTreeMap::new();
+                environment.insert("Self".to_string(), receiver);
+                environment.insert(format!("$family::trait:{owner}"), receiver);
+                let mut trait_arguments = Vec::new();
+                let parameters = self.source.traits[owner].generics.clone();
+                for parameter in &parameters {
+                    let value = self.unknown();
+                    trait_arguments.push(value);
+                    environment.insert(parameter.name.clone(), value);
+                }
+                self.obligation(Obligation::Predicate { receiver, owner, arguments: trait_arguments.clone(), span });
+                self.definition.owner_calls.insert(callee, OwnerCall { selected: Some(owner), receiver, arguments: trait_arguments.clone() });
+                let types = types.to_vec();
+                let output = self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, &types), arguments, span)?;
+                self.unify(result, output, span)?;
+                return Ok(true);
+            }
         }
+        if deferred { self.watch_shape(receiver, id); return Ok(false); }
         if candidates.len() != 1 { return Ok(false); }
         let (candidate, method, mut environment) = candidates.pop().unwrap();
         let implementation = self.source.impls[candidate].clone();
@@ -220,15 +297,30 @@ impl Infer<'_, '_> {
         if let Some(bound) = implementation.trait_ty {
             self.trait_equations(receiver, "Self", bound, &mut environment, false)?;
             self.binding_equations(receiver, bound, &environment, false)?;
+            // `impl<T> From<Vec<T>> for Total`: only the trait's arguments give T.
+            let mut open = false;
+            for parameter in &implementation.generics {
+                if !parameter.lifetime
+                    && !crate::generics::const_arguments::target_uses(self.source, implementation.target, &parameter.name) { open = true; }
+            }
+            if open {
+                if let a::Type::Path(path) = self.source.types[bound].kind.clone() {
+                    if let Some(a::Item::Trait(owner)) = path.declaration.map(|id| self.source.declarations[id].item) {
+                        let mut trait_arguments = Vec::new();
+                        for argument in &path.args { trait_arguments.push(self.source_type(*argument, &environment)?); }
+                        self.definition.owner_calls.insert(callee, OwnerCall { selected: Some(owner), receiver, arguments: trait_arguments });
+                    }
+                }
+            }
         }
         let output = self.header_signature(method, types, arguments, environment, 0, span)?;
         self.unify(result, output, span)?;
         Ok(true)
     }
 
-    /// Implementations of one trait share its declared header, so a result
-    /// written `Self` is the receiver whichever of them is selected.
-    fn shared_self_result(&self, candidates: &[(usize, usize, BTreeMap<String, Variable>)], name: &str) -> bool {
+    /// The one trait whose implementations supply every candidate.
+    fn shared_trait_member(&self, candidates: &[(usize, usize, BTreeMap<String, Variable>)], name: &str)
+        -> Option<(a::DeclarationId, usize, usize)> {
         let mut shared: Option<a::DeclarationId> = None;
         for (candidate, _, _) in candidates {
             let declaration = match self.source.impls[*candidate].trait_ty {
@@ -238,19 +330,14 @@ impl Infer<'_, '_> {
                 },
                 None => None,
             };
-            if declaration.is_none() || (shared.is_some() && shared != declaration) { return false; }
+            if declaration.is_none() || (shared.is_some() && shared != declaration) { return None; }
             shared = declaration;
         }
-        let Some(declaration) = shared else { return false; };
-        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return false; };
-        for method in &self.source.traits[owner].methods {
-            let function = &self.source.functions[*method];
-            if function.name == name {
-                return matches!(&self.source.types[function.result].kind, a::Type::Path(path)
-                    if path.declaration.is_none() && path.name == "Self" && path.args.is_empty());
-            }
-        }
-        false
+        let declaration = shared?;
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return None; };
+        if self.source.traits[owner].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime || parameter.constant) { return None; }
+        let method = self.trait_member(owner, name)?;
+        Some((declaration, owner, method))
     }
 
     pub(super) fn predicate_equations(

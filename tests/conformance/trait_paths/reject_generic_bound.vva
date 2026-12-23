@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+fn make<T>() -> T { Default::default() }
+pub fn probe() -> i32 { make() }

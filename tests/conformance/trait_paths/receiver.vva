@@ -1,0 +1,36 @@
+// expect: value 0
+// The arguments can determine the implementing type and the trait's arguments.
+use std::ops::Add;
+use std::str::FromStr;
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Meters(i64);
+impl Add for Meters { type Output = Meters; fn add(self, other: Meters) -> Meters { Meters(self.0 + other.0) } }
+impl From<i64> for Meters { fn from(value: i64) -> Meters { Meters(value) } }
+trait Area { fn area(&self) -> i64; fn twice(&self) -> i64 { self.area() * 2 } fn grow(&mut self, by: i64); fn into_side(self) -> i64; }
+struct Square(i64);
+impl Area for Square {
+    fn area(&self) -> i64 { self.0 * self.0 }
+    fn grow(&mut self, by: i64) { self.0 += by; }
+    fn into_side(self) -> i64 { self.0 }
+}
+// A same-spelled inherent member does not hide the trait's.
+impl Square { fn area(&self) -> i64 { -1 } }
+fn total<T: Area>(items: &[T]) -> i64 { let mut sum = 0; for item in items { sum += Area::area(item); } sum }
+fn sum<T: Add<Output = T> + Copy>(a: T, b: T) -> T { Add::add(a, b) }
+pub fn probe() -> i32 {
+    let mut square = Square(3);
+    if Area::area(&square) != 9 || square.area() != -1 || Area::twice(&square) != 18 { return 1; }
+    Area::grow(&mut square, 1);
+    if total(&[Square(1), Square(2)]) != 5 { return 2; }
+    if Area::into_side(square) != 4 { return 3; }
+    if Add::add(Meters(1), Meters(2)) != Meters(3) || sum(Meters(4), Meters(5)) != Meters(9) { return 4; }
+    let meters: Meters = From::from(5i64);
+    let wide: i64 = Into::into(5i32);
+    if meters != Meters(5) || wide != 5 { return 5; }
+    let parsed: Result<i32, _> = FromStr::from_str("12");
+    if parsed != Ok(12i32) { return 6; }
+    let mut numbers = vec![1i32, 2].into_iter();
+    if Iterator::next(&mut numbers) != Some(1i32) || Iterator::next(&mut numbers) != Some(2i32) { return 7; }
+    if ToString::to_string(&7i32) != "7" { return 8; }
+    0
+}

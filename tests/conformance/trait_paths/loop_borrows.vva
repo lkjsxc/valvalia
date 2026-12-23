@@ -1,0 +1,59 @@
+// expect: value 0
+// witness: {}
+// A loop over a shared sequence keeps how long a borrow inside an element lasts.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn cells<'a, T: Cell<'a>>(row: &[&'a str]) -> Vec<T> {
+    let mut out = Vec::new();
+    for part in row { out.push(T::parse(*part)); }
+    out
+}
+fn owned<'a, T: Cell<'a>>(row: &Vec<&'a str>) -> Vec<T> {
+    let mut out = Vec::new();
+    for part in row.iter() { if part.is_empty() { continue; } out.push(T::parse(part)); }
+    out
+}
+fn fixed<'a>(row: &[&'a str; 3], first: &'a str) -> &'a str {
+    let mut best = first;
+    for &part in row { if part.len() > best.len() { best = part; } }
+    best
+}
+fn pairs<'a>(row: &[(&'a str, i32)], wanted: i32) -> Option<&'a str> {
+    for (text, number) in row { if *number == wanted { return Some(*text); } }
+    None
+}
+fn grid<'a>(rows: &[Vec<&'a str>]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    'rows: for row in rows {
+        for part in row { if *part == "stop" { break 'rows; } out.push(*part); }
+    }
+    out
+}
+fn longest<'l, 'a>(row: &'l [&'a str]) -> &'l &'a str {
+    let mut best = &row[0];
+    for part in row { if part.len() > best.len() { best = part; } }
+    best
+}
+fn find<'l, 'a>(row: &'l Vec<&'a str>, wanted: usize) -> Option<&'l &'a str> {
+    for part in row { if part.len() == wanted { return Some(part); } }
+    None
+}
+pub fn probe() -> i32 {
+    let text = String::from("abc,de,,fghi");
+    let row: Vec<&str> = text.split(',').collect();
+    let kept: Vec<&str> = cells(&row);
+    let sizes: Vec<u64> = owned(&row);
+    let best = { let some = [row[0], row[3], row[1]]; fixed(&some, row[2]) };
+    if kept != vec!["abc", "de", "", "fghi"] || sizes != vec![3u64, 2, 4] || best != "fghi" { return 1; }
+    let found = { let row = vec![(&text[0..1], 1), (&text[1..2], 2)]; pairs(&row, 2) };
+    if found != Some("b") { return 2; }
+    let flat = { let rows = vec![vec![&text[0..3]], vec![&text[4..6], "stop", "x"], vec!["y"]]; grid(&rows) };
+    if flat != vec!["abc", "de"] { return 3; }
+    let mut count = 0;
+    for word in &["a", "bc"] { count += word.len(); }
+    if count != 3 { return 4; }
+    let words = vec!["a", "bcd", "ef"];
+    if *longest(&words) != "bcd" || find(&words, 2) != Some(&"ef") || find(&words, 7).is_some() { return 5; }
+    0
+}

@@ -1,0 +1,6 @@
+// expect: reject E_GENERIC
+// witness: {"rustCode":"E0207"}
+struct Bag { size: usize }
+trait Fill<T> { fn fill(value: T) -> Self; }
+impl<const N: usize> Fill<i32> for Bag { fn fill(value: i32) -> Self { Bag { size: N } } }
+pub fn probe() -> i32 { 0 }

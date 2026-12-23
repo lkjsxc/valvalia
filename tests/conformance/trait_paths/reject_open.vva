@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0790"}
+trait Size { fn size() -> i32; }
+impl Size for u8 { fn size() -> i32 { 1 } }
+pub fn probe() -> i32 { Size::size() }

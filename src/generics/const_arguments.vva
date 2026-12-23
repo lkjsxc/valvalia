@@ -113,7 +113,7 @@ pub(crate) fn declared(source: &a::Program, span: a::Span, name: &str) -> bool {
     false
 }
 
-fn target_uses(source: &a::Program, target: a::TypeId, name: &str) -> bool {
+pub(crate) fn target_uses(source: &a::Program, target: a::TypeId, name: &str) -> bool {
     let mut pending = vec![target];
     while let Some(id) = pending.pop() {
         match &source.types[id].kind {
@@ -227,8 +227,12 @@ fn validate_uses(source: &a::Program) -> Result<(), a::Diagnostic> {
             return Err(a::Diagnostic::new(implementation.span, "E_GENERIC", "an inherent const implementation requires a nominal receiver"));
         }
         for parameter in &implementation.generics {
-            if parameter.constant && !target_uses(source, implementation.target, &parameter.name) {
-                return Err(a::Diagnostic::new(parameter.span, "E_GENERIC", "const implementation parameter is not constrained by its receiver"));
+            // As in Rust, the trait's own arguments constrain a parameter too:
+            // `impl<T, const N: usize> From<[T; N]> for List<T>`.
+            let constrained = target_uses(source, implementation.target, &parameter.name)
+                || implementation.trait_ty.is_some_and(|bound| target_uses(source, bound, &parameter.name));
+            if parameter.constant && !constrained {
+                return Err(a::Diagnostic::new(parameter.span, "E_GENERIC", "const implementation parameter is not constrained by its receiver or trait arguments"));
             }
         }
     }

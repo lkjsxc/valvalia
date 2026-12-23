@@ -1810,11 +1810,26 @@ family, and checked body changes run through ordinary admission.
 [chained calls](../tests/conformance/pass/qualified_chain_where.vva),
 [qualified equality bounds](../tests/conformance/pass/qualified_equality_where.vva).
 
+A call can leave out the type that implements the trait. `Default::default()`,
+`From::from(value)` and `<_ as Trait>::make()` take it
+[from the arguments](../tests/conformance/trait_paths/receiver.vva) or
+[from where the result goes](../tests/conformance/trait_paths/context.vva):
+an annotation, a parameter, a field or the function's result. `_` also stands for
+[part of a type or of the trait's arguments](../tests/conformance/trait_paths/placeholder.vva),
+as in `<Vec<_> as From<_>>::from(values)`. If nothing fixes the type, the call
+[needs an annotation](../tests/conformance/trait_paths/reject_open.vva). The chosen
+type must [implement the trait](../tests/conformance/trait_paths/reject_bound.vva).
+Such a path is only a call: naming the function as a value is refused, and so is
+a call on a bound whose inferred trait arguments hold borrows.
+
 Const `usize` parameters are supported on structs, enums, free functions,
-inherent functions and implementation blocks whose receiver contains each const
-parameter. Nominal applications retain the defining declaration and every const
-argument, even when a parameter does not affect storage. Constructors infer
-standalone dimensions from their fields or accept explicit arguments, such as
+inherent functions and implementation blocks whose receiver or trait arguments
+contain each const parameter, as in
+`impl<T, const N: usize> From<[T; N]> for Vec<T>`. Every standard collection
+[converts from an array](../tests/conformance/trait_paths/arrays.vva) this way,
+also one of [borrowed keys and values](../tests/conformance/trait_paths/borrowed_pairs.vva).
+Nominal applications retain the defining declaration and every const argument,
+even when a parameter does not affect storage. Constructors infer standalone dimensions from their fields or accept explicit arguments, such as
 `Matrix::<2, 3> { rows: [[1i64, 2, 3], [4, 5, 6]] }`.
 Const parameters can appear as array lengths, repeat counts, ordinary `usize`
 expressions and explicit function/method arguments. Calls infer const values
@@ -2192,9 +2207,17 @@ borrow for `'a`. A call through the bound therefore needs an argument that
 lives for `'a`, and a local does not. The caller's value keeps the loan
 through returns, containers, closures, `par` arms and stores behind `&mut`.
 A closure parameter without a written type takes the lifetime that its use
-needs, also through `trim` or a subrange. A generic body that returns such a
-borrow under an unrelated lifetime, or hands a closure a value that is too
-short, is reported only where a borrowing type is supplied.
+needs, also through `trim` or a subrange. A generic body that hands a closure a
+value that is too short is reported only where a borrowing type is supplied.
+The result of a call through the bound lasts for the lifetimes the bound names,
+so it [cannot be returned under another](../tests/conformance/trait_paths/reject_result_other.vva),
+even in a function that nothing calls. Through a closure, `let g = || t.one(); g()`,
+that is reported only where the function is used. An implementation must
+[agree with its supertrait's](../tests/conformance/trait_paths/reject_supertrait.vva)
+on the lifetime. Not every disagreement is reported at the implementation: not for a
+supertrait with type parameters or written as `where Self: Trait<'a>`, nor where only
+a bound or an array length relates the two. A call that would read a dead value
+through one is still refused.
 
 The lifetimes in the signature are the contract of such a call:
 
@@ -2833,6 +2856,12 @@ supported. An element view belongs to the collection, not to the loop, so a meth
 can keep or return one from `for field in &self.fields`
 ([case](../tests/conformance/pass/method_loop_returns_view.vva)).
 A shared borrow of an array iterates its elements.
+
+When the elements of a shared Vec, slice or array hold borrows of their own, the
+loop lends them by index as the `&mut` loop below does. So
+`for part in row { out.push(T::parse(*part)); }` over `row: &[&'a str]`
+[keeps `'a`](../tests/conformance/trait_paths/loop_borrows.vva), which can outlast
+the row. Calling `next` on an iterator over such elements by hand still loses it.
 
 `for x in &mut xs` lends each element of a Vec, slice or array in turn. Any
 expression of type `&mut Vec<T>`, `&mut [T]` or `&mut [T; N]` works, including a

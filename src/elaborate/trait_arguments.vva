@@ -174,6 +174,14 @@ impl super::Builder<'_, '_> {
             let instruction = self.function.body.len() - 1usize;
             self.require_input(instruction, requirement);
         }
+        let instruction = self.function.body.len() - 1usize;
+        let ir::Op::Call { dst, .. } = self.function.body[instruction].op else { return; };
+        let created = (self.function.body[instruction].line, self.function.body[instruction].column);
+        for (projections, region) in self.compiler.trait_lifetime_results(called, method, receiver) {
+            let invariant = crate::check::scoped::invariant_path(&self.compiler.types, self.ty(dst), &projections);
+            self.scoped_body.annotations.bindings.push(crate::check::scoped::Annotation {
+                place: ir::Place { local: dst, projections }, region, created, invariant });
+        }
     }
 }
 
@@ -209,6 +217,23 @@ impl Compiler<'_> {
             }
         }
         requirements
+    }
+
+    /// The borrows in the result of such a method last for the lifetimes the
+    /// bound names, and for no other, as if the result were bound with them
+    /// written out.
+    fn trait_lifetime_results(&self, called: usize, method: usize, receiver: Option<usize>)
+        -> Vec<(Vec<ir::Projection>, crate::check::scoped::Region)> {
+        let mut results = Vec::new();
+        let (Some(contracts), Some(receiver)) = (&self.contracts, receiver) else { return results; };
+        let a::FunctionOwner::Trait(owner) = self.source.function_owner(a::FunctionId { index: method })
+            else { return results; };
+        let Some(regions) = contracts.trait_lifetimes.get(&(receiver, owner.index)) else { return results; };
+        for leaf in self.region_leaves(method, self.source.functions[method].result, self.functions[called].result) {
+            let super::origins::Label::Lifetime(name) = &leaf.label else { continue; };
+            if let Some(region) = regions.get(name) { results.push((leaf.path.clone(), region.clone())); }
+        }
+        results
     }
 
     /// Record the lifetimes of the bounds a definition assumes for its rigid types.

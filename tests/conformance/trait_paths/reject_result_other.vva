@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The bound promises 'x for `one`, whatever an implementation would return.
+trait Two<'x, 'y> { fn one(&self) -> &'x str; fn two(&self) -> &'y str; }
+
+struct Pair<'a, 'b> { a: &'a str, b: &'b str }
+impl<'a, 'b> Two<'b, 'a> for Pair<'a, 'b> {
+    fn one(&self) -> &'b str { self.b }
+    fn two(&self) -> &'a str { self.a }
+}
+fn show<'x, 'y, T: Two<'x, 'y>>(pair: &T) -> &'y str { pair.one() }
+pub fn probe() -> i32 { let pair = Pair { a: "k", b: "b" }; show(&pair).len() as i32 }
