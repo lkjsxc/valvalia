@@ -1,0 +1,17 @@
+// expect: reject E_MOVE
+// witness: {"rustCode":"E0382"}
+// The closure took the whole array, so no element remains outside it.
+use std::cell::Cell;
+struct D<'a> { log: &'a Cell<i64>, tag: i64 }
+impl<'a> Drop for D<'a> { fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.tag); } }
+impl<'a> PartialEq for D<'a> { fn eq(&self, other: &Self) -> bool { self.tag == other.tag } }
+fn d<'a>(log: &'a Cell<i64>, tag: i64) -> D<'a> { D { log, tag } }
+fn note(log: &Cell<i64>, tag: i64) { log.set(log.get() * 10 + tag); }
+pub fn probe() -> i64 {
+    let log = Cell::new(0i64);
+    let p = [d(&log, 1), d(&log, 2)];
+    let f = || { let [_, b] = p; };
+    f();
+    let [a, _] = p;
+    a.tag
+}

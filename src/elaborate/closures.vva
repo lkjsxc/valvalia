@@ -1629,10 +1629,15 @@ impl Builder<'_, '_> {
             let source = place.local - param_count;
             let mut projections = Vec::new();
             for projection in &place.projections {
-                if matches!(
+                // An array is captured whole: a constant element is a field in
+                // the IR, but separating it would change when the rest drops.
+                let prefix = ir::Place { local: place.local, projections: projections.clone() };
+                let in_array = place_type(&self.compiler.types, &function, &prefix)
+                    .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Array { .. }));
+                if in_array || matches!(
                     projection,
                     ir::Projection::Index(_) | ir::Projection::VariantField(_, _)
-                ) || (moved && matches!(projection, ir::Projection::Deref))
+                ) || ((moved || mode == Kind::Once) && matches!(projection, ir::Projection::Deref))
                 {
                     break;
                 }

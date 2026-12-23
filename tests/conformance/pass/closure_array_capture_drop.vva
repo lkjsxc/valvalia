@@ -1,0 +1,70 @@
+// expect: value 42
+// witness: {}
+// Moving one element captures the whole array, and moving through a Box captures
+// the Box, so everything left over drops with the closure.
+use std::cell::Cell;
+struct D<'a> { log: &'a Cell<i64>, tag: i64 }
+impl<'a> Drop for D<'a> { fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.tag); } }
+impl<'a> PartialEq for D<'a> { fn eq(&self, other: &Self) -> bool { self.tag == other.tag } }
+fn d<'a>(log: &'a Cell<i64>, tag: i64) -> D<'a> { D { log, tag } }
+fn note(log: &Cell<i64>, tag: i64) { log.set(log.get() * 10 + tag); }
+fn uncalled() -> i64 {
+    let log = Cell::new(0i64);
+    let l = &log;
+    {
+        let p = [d(&log, 1), d(&log, 2), d(&log, 3)];
+        { let f = move || { let [_, b, _] = p; note(l, 7); }; note(&log, 4); }
+        note(&log, 8);
+    }
+    log.get()
+}
+fn called() -> i64 {
+    let log = Cell::new(0i64);
+    {
+        let p = [d(&log, 1), d(&log, 2), d(&log, 3)];
+        let f = || { let [_, b, _] = p; note(&log, 7); };
+        f();
+        note(&log, 8);
+    }
+    log.get()
+}
+fn matched() -> i64 {
+    let log = Cell::new(0i64);
+    let l = &log;
+    {
+        let p = [d(&log, 1), d(&log, 2), d(&log, 3)];
+        let f = move || { match p { [_, b, _] => note(l, 7) } };
+        f();
+        note(&log, 8);
+    }
+    log.get()
+}
+struct H<'a> { r: [D<'a>; 3] }
+fn field() -> i64 {
+    let log = Cell::new(0i64);
+    let l = &log;
+    {
+        let h = H { r: [d(&log, 1), d(&log, 2), d(&log, 3)] };
+        { let f = move || { let [_, b, _] = h.r; note(l, 7); }; note(&log, 4); }
+        note(&log, 8);
+    }
+    log.get()
+}
+fn boxed() -> i64 {
+    let log = Cell::new(0i64);
+    {
+        let p = Box::new((d(&log, 1), d(&log, 2)));
+        let f = || { let (_, b) = *p; note(&log, 7); };
+        f();
+        note(&log, 8);
+    }
+    log.get()
+}
+pub fn probe() -> i64 {
+    assert!(uncalled() == 41238);
+    assert!(called() == 72318);
+    assert!(matched() == 72318);
+    assert!(field() == 41238);
+    assert!(boxed() == 7218);
+    42
+}
