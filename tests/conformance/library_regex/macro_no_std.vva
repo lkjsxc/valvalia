@@ -1,0 +1,4 @@
+// expect: reject E_UNSUPPORTED_MACRO 4
+// std is not in scope of a no_std crate.
+#![no_std]
+pub fn probe() -> usize { std::regex!(b"a").pattern.len() }

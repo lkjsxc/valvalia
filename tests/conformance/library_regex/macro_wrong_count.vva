@@ -1,0 +1,5 @@
+// expect: reject E_TYPE 4
+// One group and the whole match are two values, not three.
+pub fn probe() -> usize {
+    match std::regex!(b"(a)").compile().groups("a") { Some([_, _x, _y]) => 1, None => 0 }
+}

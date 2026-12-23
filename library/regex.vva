@@ -359,3 +359,15 @@ pub mod bytes {
         pub fn as_bytes(&self) -> &'t [u8] { &self.text[self.start..self.end] }
     }
 }
+
+/// A pattern the compiler checks: `std::regex!(b"([0-9]{4})-([0-9]{2})").compile()`. A wrong
+/// pattern is a compile error, and the number of groups is part of the type.
+#[macro_export]
+macro_rules! regex {
+    ($pattern:literal) => {{ const GROUPS: usize = $crate::regex::groups($pattern); $crate::regex::Literal::<GROUPS> { pattern: $pattern } }};
+}
+/// The same for `std::regex::bytes`, which searches `[u8]`.
+#[macro_export]
+macro_rules! bytes_regex {
+    ($pattern:literal) => {{ const GROUPS: usize = $crate::regex::bytes::groups($pattern); $crate::regex::bytes::Literal::<GROUPS> { pattern: $pattern } }};
+}

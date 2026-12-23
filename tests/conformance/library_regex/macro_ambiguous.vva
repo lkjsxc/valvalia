@@ -1,0 +1,4 @@
+// expect: reject E_NAME 4
+// An outer definition and a closer import are ambiguous, as for every macro import.
+macro_rules! regex { ($p:literal) => { 5usize }; }
+pub fn probe() -> usize { use std::regex; regex!(b"a") }

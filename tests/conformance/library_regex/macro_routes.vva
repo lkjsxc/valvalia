@@ -1,0 +1,54 @@
+// expect: value 0
+// regex! is exported at the root of std. Every way to name it reaches the same macro.
+extern crate std as library;
+const DATE: usize = 38;
+type Text = str;
+fn place(found: Option<[Option<std::regex::Match>; 3]>) -> usize {
+    match found { Some([_, year, month]) => year.unwrap().start() * 10 + month.unwrap().start(), None => 0 }
+}
+macro_rules! date { () => { std::regex!(b"([0-9]{4})-([0-9]{2})").compile() }; }
+mod imported {
+    // One use binds the module and the macro.
+    use std::regex;
+    pub fn at(text: &str) -> usize {
+        let plain = regex::Regex::new("[0-9]{4}").unwrap();
+        let date = regex!(b"([0-9]{4})-([0-9]{2})").compile();
+        if plain.is_match(text) { crate::place(date.groups(text)) } else { 0 }
+    }
+}
+mod grouped {
+    use std::{collections::HashMap, regex as pattern};
+    pub fn at(text: &str) -> usize {
+        let _names: HashMap<i64, i64> = HashMap::new();
+        crate::place(pattern!(b"([0-9]{4})-([0-9]{2})").compile().groups(text))
+    }
+}
+mod globbed {
+    // This glob also brings the module str, so the text type needs another name.
+    use std::*;
+    pub fn at(text: &crate::Text) -> usize { crate::place(regex!(b"([0-9]{4})-([0-9]{2})").compile().groups(text)) }
+}
+mod facade { pub use std::regex as pattern; }
+mod nested { pub fn at(text: &str) -> usize { crate::place(date!().groups(text)) } }
+mod own_name {
+    // The export adds no prelude name, so a program's own regex! is untouched.
+    macro_rules! regex { ($p:literal) => { 38usize }; }
+    pub fn at() -> usize { regex!(b"(") }
+}
+pub fn probe() -> usize {
+    let text = "on 2026-12.";
+    let mut bad = 0usize;
+    if place(std::regex!(b"([0-9]{4})-([0-9]{2})").compile().groups(text)) != DATE { bad += 1; }
+    if place(::std::regex!(b"([0-9]{4})-([0-9]{2})").compile().groups(text)) != DATE { bad += 2; }
+    if place(library::regex!(b"([0-9]{4})-([0-9]{2})").compile().groups(text)) != DATE { bad += 4; }
+    if place(facade::pattern!(b"([0-9]{4})-([0-9]{2})").compile().groups(text)) != DATE { bad += 8; }
+    if imported::at(text) != DATE { bad += 16; }
+    if grouped::at(text) != DATE { bad += 32; }
+    if globbed::at(text) != DATE { bad += 64; }
+    if nested::at(text) != DATE { bad += 128; }
+    if own_name::at() != DATE { bad += 256; }
+    let raw = std::bytes_regex!(b"(?-u:\\xff)(a+)").compile();
+    let [whole, letters] = raw.groups(b"\x00\xffaa".as_slice()).unwrap();
+    if whole.unwrap().start() != 1 || letters.unwrap().as_bytes().len() != 2 { bad += 512; }
+    bad
+}
