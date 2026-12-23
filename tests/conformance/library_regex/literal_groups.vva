@@ -1,6 +1,6 @@
 // expect: value 0
 // A pattern in the program is checked by the compiler, and its groups are an array the
-// compiler knows the length of. std cannot export the macro yet, so a program writes it.
+// compiler knows the length of. std::regex! does this; here a program writes it out.
 use std::regex::Literal;
 macro_rules! regex {
     ($pattern:literal) => {{ const GROUPS: usize = std::regex::groups($pattern); Literal::<GROUPS> { pattern: $pattern } }};

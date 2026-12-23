@@ -1,0 +1,3 @@
+// expect: reject E_UNSUPPORTED_MACRO 3
+// The macro is not in the prelude.
+pub fn probe() -> usize { regex!(b"a").pattern.len() }

@@ -901,6 +901,10 @@ impl<'a> Resolver<'a> {
             at = 1;
         } else if parts[0] == "$std" {
             let Some(root) = self.modules.get(&"$std".to_string()) else { return Ok(None); };
+            // $crate in a library macro reaches the same intrinsics as std does.
+            if parts.len() > 1usize {
+                if let Some(intrinsic) = library_intrinsic("$std", &join_parts(&parts[1usize..])) { return Ok(Some(intrinsic)); }
+            }
             current = *root;
             at = 1;
             rooted = true;

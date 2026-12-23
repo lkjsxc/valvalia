@@ -1,0 +1,4 @@
+// expect: reject E_UNSUPPORTED_MACRO 4
+// A module named std hides the library, as in ordinary paths.
+mod std { pub fn regex() -> usize { 1 } }
+pub fn probe() -> usize { std::regex!(b"a").pattern.len() + std::regex() }

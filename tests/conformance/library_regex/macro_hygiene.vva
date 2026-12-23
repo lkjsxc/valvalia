@@ -1,0 +1,16 @@
+// expect: value 38
+// Names of the program do not reach into the macro, not even its own module std.
+use ::std::regex as pattern;
+mod std { pub fn groups() -> usize { 7 } }
+mod regex { pub fn groups() -> usize { 7 } }
+const GROUPS: usize = 99;
+struct Literal { pattern: usize }
+fn groups(_p: usize) -> usize { GROUPS }
+pub fn probe() -> usize {
+    let own = Literal { pattern: 1 };
+    if groups(own.pattern) != 99 || std::groups() + regex::groups() != 14 { return 0; }
+    match pattern!(b"([0-9]{4})-([0-9]{2})").compile().groups("on 2026-12.") {
+        Some([_, year, month]) => year.unwrap().start() * 10 + month.unwrap().start(),
+        None => 0,
+    }
+}

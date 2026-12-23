@@ -1,0 +1,3 @@
+// expect: reject E_UNSUPPORTED_MACRO 3
+// Exported macros live at the root of std, not in the module that defines them.
+pub fn probe() -> usize { std::regex::regex!(b"a").pattern.len() }

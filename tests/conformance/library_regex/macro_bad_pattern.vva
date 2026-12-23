@@ -1,0 +1,3 @@
+// expect: reject E_CONST_EVAL 3
+// A wrong pattern stops the compiler at the call.
+pub fn probe() -> usize { std::regex!(b"(a").pattern.len() }

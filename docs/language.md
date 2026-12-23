@@ -2260,13 +2260,13 @@ at the constant, with the reason. The number of groups becomes part of the type,
 taking a match apart into the wrong number of groups is `E_TYPE`:
 
 ```rust
-use std::regex::Literal;
-macro_rules! regex {
-    ($p:literal) => {{ const GROUPS: usize = std::regex::groups($p); Literal::<GROUPS> { pattern: $p } }};
-}
+use std::regex;
 let date = regex!(b"([0-9]{4})-([0-9]{2})").compile();
 if let Some([_, year, month]) = date.groups("2026-12") { /* year, month: Option<Match> */ }
 ```
+
+`std::bytes_regex!` does the same for `[u8]`. Both macros stand at the root of `std` and are
+never in scope without a path or an import. `use std::regex;` binds the module and the macro.
 
 One search takes time proportional to the pattern's steps times the text for every
 pattern. A `Regex` fills up to 2 MiB with automaton states for each direction, plus one
@@ -4113,6 +4113,11 @@ macros through source-module scope; exported qualified calls and
 ownership, generic, capability and effect obligations use the normal frontend
 and independent IR checker. Expansion adds no runtime operation or checker
 privilege.
+
+A `#[macro_export]` macro of the source library is `std::NAME!`. Paths, aliases, groups, globs,
+reexports and `extern crate std as NAME` reach it; `core::NAME!`, `std::module::NAME!` and an
+unqualified call without an import refuse. A module named `std` hides the library, and `no_std`
+crates need `extern crate std`. Library templates name library items through `$crate`.
 
 Ordinary Rust-2021-shaped macro imports and reexports bind existing source
 macros without copying their definitions. A textual definition can be exposed

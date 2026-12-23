@@ -1,0 +1,3 @@
+// expect: reject E_UNSUPPORTED_MACRO 3
+// A library macro without macro_export stays private.
+pub fn probe() -> usize { let _ = std::regex::groups(b"a"); std::regular_expressions!(); 0 }

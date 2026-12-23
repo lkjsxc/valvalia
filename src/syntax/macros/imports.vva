@@ -5,7 +5,12 @@ use super::{builtin_macro, error};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, PartialEq, Eq)]
-enum Target { Macro(usize), Module(usize), Other(String) }
+enum Target {
+    Macro(usize), Module(usize),
+    /// The source library's crate root, seen from outside: only exported macros continue from it.
+    Library(usize),
+    Other(String),
+}
 #[derive(Clone)]
 struct Binding {
     weak: bool,
@@ -402,6 +407,29 @@ impl<'a> Lookup<'a> {
         let index = selected_provider(self.program, module, name)?;
         self.program.macro_providers[index].root
     }
+    /// The library root when `name` is std for this module: implicitly, or through an extern crate item.
+    fn library(&self, from: ModuleId, name: &str) -> Option<ModuleId> {
+        let root = self.program.scopes[from].crate_root;
+        let known = name == "std" && !self.program.core_prelude(from)
+            || self.program.uses.iter().any(|import| import.library_crate == Some(LibraryCrate::Std)
+                && import.alias == name && import.block.is_none() && import.module == self.program.scopes[root].path);
+        if known { self.library_root() } else { None }
+    }
+    fn library_root(&self) -> Option<ModuleId> {
+        if self.program.scopes.get(1usize).is_some_and(|scope| scope.path == "$std") { Some(1usize) } else { None }
+    }
+    fn library_crate(&self, root: ModuleId) -> Binding {
+        Binding { weak: false, target: Target::Library(root), scope: root, public: Visibility::Public }
+    }
+    fn library_macro(&self, root: ModuleId, name: &str) -> Option<Binding> {
+        let Some(id) = exported(self.program, root, name) else { return None; };
+        Some(Binding { weak: false, target: Target::Macro(id), scope: root, public: Visibility::Public })
+    }
+    /// What follows std in a path. Library modules are left to ordinary resolution.
+    fn library_path(&self, root: ModuleId, rest: &[String], macros: bool) -> Option<Binding> {
+        if rest.is_empty() && !macros { return Some(self.library_crate(root)); }
+        if rest.len() == 1usize && macros { self.library_macro(root, &rest[0]) } else { None }
+    }
     fn path(&mut self, owner: usize, path: &str, macros: bool, span: Span) -> Result<Option<Binding>, Diagnostic> {
         let mut parts: Vec<String> = Vec::new();
         for part in path.split("::") { parts.push(part.to_string()); }
@@ -423,7 +451,10 @@ impl<'a> Lookup<'a> {
             }
             "" => {
                 if parts.len() < 2usize { return Ok(None); }
-                let Some(root) = self.external(from, &parts[1]) else { return Ok(None); };
+                let Some(root) = self.external(from, &parts[1]) else {
+                    let Some(root) = self.library(from, &parts[1]) else { return Ok(None); };
+                    return Ok(self.library_path(root, &parts[2usize..], macros));
+                };
                 current = root; at = 2usize; rooted = true;
             }
             _ => {
@@ -451,6 +482,7 @@ impl<'a> Lookup<'a> {
                 }
                 self.access(&binding, from, span)?;
                 if parts.len() == 1usize { return Ok(Some(binding)); }
+                if let Target::Library(root) = binding.target { return Ok(self.library_path(root, &parts[1usize..], macros)); }
                 let Target::Module(target) = binding.target else { return Ok(None); };
                 current = target; at = 1usize;
             } else if let Some(root) = self.external(from, &parts[0]) {
@@ -460,6 +492,8 @@ impl<'a> Lookup<'a> {
                     });
                 }
                 current = root; at = 1usize;
+            } else if let Some(root) = self.library(from, &parts[0]) {
+                return Ok(self.library_path(root, &parts[1usize..], macros));
             } else { return Ok(None); }
         }
         while at < parts.len() {
@@ -467,6 +501,7 @@ impl<'a> Lookup<'a> {
             let Some(binding) = self.slot(current, &parts[at], macros && last, span)? else { return Ok(None); };
             self.access(&binding, from, span)?;
             if last { return Ok(Some(binding)); }
+            if let Target::Library(root) = binding.target { return Ok(self.library_path(root, &parts[at + 1usize..], macros)); }
             let Target::Module(target) = binding.target else { return Ok(None); };
             current = target; at += 1usize;
         }
@@ -484,9 +519,18 @@ impl<'a> Lookup<'a> {
         if macros && import.type_only { return Ok(None); }
         let owner = self.imports.owners[index];
         let scope = self.module(owner);
-        let source = if import.glob {
+        let source = if import.library_crate == Some(LibraryCrate::Std) {
+            if macros { return Ok(None); }
+            let Some(root) = self.library_root() else { return Ok(None); };
+            self.library_crate(root)
+        } else if import.glob {
             let Some(binding) = self.path(owner, &import.path, false, import.span)? else { return Ok(None); };
-            let Target::Module(target) = binding.target else { return Ok(None); };
+            let Target::Module(target) = binding.target else {
+                let Target::Library(root) = binding.target else { return Ok(None); };
+                if !macros { return Ok(None); }
+                let Some(source) = self.library_macro(root, name) else { return Ok(None); };
+                return Ok(Some(Binding { weak: true, target: source.target, scope, public: import.public }));
+            };
             // A glob never imports itself, and private members are simply absent.
             if target == owner { return Ok(None); }
             let Some(binding) = self.slot(target, name, macros, import.span)? else { return Ok(None); };
@@ -517,6 +561,8 @@ pub(crate) fn external_shadow(program: &Program, imports: &ImportIndex, owner: u
     -> Result<Option<bool>, Diagnostic> {
     let mut lookup = Lookup::new(program, imports);
     let Some((binding, _)) = lookup.lexical(owner, name, false, span)? else { return Ok(None); };
+    // An import of std is the library itself, not something that hides it.
+    if matches!(binding.target, Target::Library(_)) { return Ok(None); }
     if let Some(index) = selected_provider(program, lookup.module(owner), name) {
         if let Target::Module(root) = binding.target {
             if program.macro_providers[index].root == Some(root) { return Ok(None); }
