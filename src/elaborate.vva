@@ -3212,6 +3212,7 @@ impl Builder<'_, '_> {
     }
     /// The Deref calls that lead from a declared type to `want`, or to a type
     /// whose view is `want`. None when no chain of implementations gets there.
+    /// An array is not such a type: as in Rust, unsizing does not follow a call.
     fn dereference_calls(&mut self, from: usize, want: usize, span: a::Span) -> Result<Option<Vec<usize>>> {
         let path = self.compiler.names.library_type("ops", "Deref", span)?;
         let Some(declaration) = path.declaration else { return Ok(None); };
@@ -3232,8 +3233,7 @@ impl Builder<'_, '_> {
             let viewed = match self.compiler.types[want].kind {
                 ir::TypeKind::Str => self.library_string(next, span),
                 ir::TypeKind::Slice { inner, .. } => !self.compiler.applications.contains_key(&next)
-                    && matches!(self.compiler.types[next].kind,
-                        ir::TypeKind::Vec { inner: element } | ir::TypeKind::Array { inner: element, .. } if element == inner),
+                    && matches!(self.compiler.types[next].kind, ir::TypeKind::Vec { inner: element } if element == inner),
                 _ => false,
             };
             if viewed { return Ok(Some(calls)); }

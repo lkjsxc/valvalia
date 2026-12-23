@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+use std::ops::Deref;
+struct Held { list: [u32; 3] }
+impl Deref for Held { type Target = [u32; 3]; fn deref(&self) -> &[u32; 3] { &self.list } }
+fn count(list: &[u32]) -> usize { list.len() }
+fn main() -> usize { count(&Held { list: [1, 2, 3] }) }
