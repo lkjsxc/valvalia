@@ -516,18 +516,22 @@ pub trait VecClear<T> {
 }
 impl<T> VecClear<T> for Vec<T> {
     fn clear(&mut self) {
-        self.retain(|_| false);
+        self.truncate(0);
     }
+    /// Work is proportional to the removed tail. Owners are destroyed in their
+    /// original order: popping them into a second vector reverses them, and the
+    /// first removed owner needs no slot there.
     fn truncate(&mut self, length: usize) {
         if length >= self.len() {
             return;
         }
-        let mut index = 0usize;
-        self.retain(|_| {
-            let keep = index < length;
-            index += 1;
-            keep
-        });
+        let first = length + 1;
+        let mut removed: Vec<T> = Vec::new();
+        while self.len() > first {
+            if let Option::Some(value) = self.pop() { removed.push(value); }
+        }
+        let _ = self.pop();
+        while removed.pop().is_some() {}
     }
 }
 

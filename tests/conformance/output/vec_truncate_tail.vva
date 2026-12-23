@@ -1,0 +1,26 @@
+// expect: output 03020104
+// Shortening a long vector costs its removed tail, not its whole length.
+struct Mark {
+    out: Stdout,
+    byte: u8,
+}
+impl Drop for Mark {
+    fn drop(&mut self) {
+        self.out.write(&[self.byte]);
+    }
+}
+pub fn main(mut world: World) {
+    let mut long: Vec<u8> = Vec::new();
+    while long.len() < 20_000 { long.push(1u8); }
+    while long.len() > 10_000 {
+        let shorter = long.len() - 1;
+        long.truncate(shorter);
+    }
+    assert!(long[9_999] == 1u8);
+    long.clear();
+    assert!(long.is_empty());
+    let mut marks: Vec<Mark> = Vec::new();
+    for byte in [4u8, 3u8, 2u8, 1u8] { marks.push(Mark { out: world.stdout(), byte }); }
+    marks.truncate(1);
+    marks.clear();
+}
