@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustAccept":false}
+// The struct leaves the item type open.
+struct G<I: Iterator> { source: I }
+impl<I: Iterator<Item = i64>> Drop for G<I> { fn drop(&mut self) {} }
+pub fn probe() -> i64 { 1 }

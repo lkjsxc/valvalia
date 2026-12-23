@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT 7
+// witness: {"rustAccept":false}
+// The struct declares only the supertrait.
+trait Base { fn id(&self) -> i64; }
+trait More: Base {}
+struct G<T: Base> { value: T }
+impl<T: More> Drop for G<T> { fn drop(&mut self) { self.value.id(); } }
+pub fn probe() -> i64 { 1 }
