@@ -226,7 +226,7 @@ fn the_library_check_loads_modules_mounted_on_demand() {
         if path == "case/check.vva" { Ok(Some(source::LIBRARY_CHECK_ROOT.as_bytes().to_vec())) } else { Ok(crate::embedded::library(path)) }
     });
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-    for name in vec!["regex", "regex_syntax", "regex_unicode", "regex_program", "regex_search"] {
+    for name in vec!["regex", "regex_syntax", "regex_unicode", "regex_program", "regex_search", "antivalue"] {
         let path = format!("$std/{name}.vva");
         assert!(report.program.files.iter().any(|file| file.path == path), "{path}");
     }

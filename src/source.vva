@@ -433,7 +433,7 @@ pub fn load<F: FnMut(&str) -> std::result::Result<Option<Vec<u8>>, String>>(
 
 /// The program check-library checks. It must name every module mounted only for
 /// programs that name it: other commands rely on check-library's proofs of them.
-pub(crate) const LIBRARY_CHECK_ROOT: &str = "// Loads std::regex.\nfn main() {}";
+pub(crate) const LIBRARY_CHECK_ROOT: &str = "// Loads std::regex and std::antivalue.\nfn main() {}";
 
 /// Load every independently discoverable file even after source errors. File
 /// reads and parsing use the same path rules as ordinary compilation.
