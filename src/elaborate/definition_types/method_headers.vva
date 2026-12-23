@@ -206,15 +206,17 @@ impl Infer<'_, '_> {
             !parameter.lifetime && !parameter.constant && parameter.name == path.name)
     }
 
-    /// A blanket implementation cannot apply to a nominal or sequence receiver
-    /// that neither derives nor implements a trait that the blanket requires, so
-    /// `Vec::last` does not compete with `Iterator::last`. Only written heads
-    /// are compared: an unproved prerequisite never excludes a candidate.
+    /// A blanket implementation cannot apply to a nominal, sequence or scalar
+    /// receiver that neither derives nor implements a trait that the blanket
+    /// requires, so `Vec::last` does not compete with `Iterator::last`, nor
+    /// `usize::min` with `Iterator::min`. Only written heads are compared: an
+    /// unproved prerequisite never excludes a candidate.
     fn blanket_excluded(&mut self, index: usize, receiver: Variable) -> Result<bool> {
         if !self.universal_trait_receiver(index) { return Ok(false); }
         let nominal = match self.shape(receiver) {
             Some(Shape::Nominal(_, _)) => true,
             Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _)) => false,
+            Some(Shape::Atom(name)) if integer_name(&name) || matches!(name.as_str(), "f32" | "f64" | "bool" | "char") => false,
             _ => return Ok(false),
         };
         let head = self.shape_head(receiver);

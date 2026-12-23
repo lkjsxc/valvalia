@@ -1,0 +1,2 @@
+// expect: reject E_MOVE
+pub fn probe() -> usize { let mut v = vec![1u8]; let mut w = vec![2u8]; (v, w) = (v, v); v.len() }

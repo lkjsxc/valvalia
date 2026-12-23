@@ -1,0 +1,2 @@
+// expect: reject E_NAME
+pub fn probe() -> usize { format!("{:nope$}", 1.5).len() }

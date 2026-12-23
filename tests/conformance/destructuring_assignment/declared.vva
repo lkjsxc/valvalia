@@ -1,0 +1,7 @@
+// expect: value 12
+// A tuple assignment initialises declared bindings.
+pub fn probe() -> usize {
+    let a: usize; let b: usize;
+    (a, b) = (5usize, 7usize);
+    a + b
+}

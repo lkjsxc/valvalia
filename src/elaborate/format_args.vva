@@ -78,6 +78,14 @@ impl Generated<'_, '_> {
         let ty = self.compiler.reference(self.function.locals[formatter].ty, true);
         let dst = self.local(ty); self.emit(ir::Op::Borrow { dst, place: ir::Place::local(formatter), mutable: true }); dst
     }
+    /// A width or precision read through the environment's argument reference.
+    fn count(&mut self, index: &str, argument_types: &[usize]) -> Result<usize> {
+        let index = super::text_format::count_index(index, argument_types.iter().copied(), self.span)?;
+        let dst = self.local(ir::U64);
+        self.emit(ir::Op::Read { dst, place: ir::Place { local: 0, projections: vec![ir::Projection::Deref,
+            ir::Projection::Field(index), ir::Projection::Deref] }, moving: false });
+        Ok(dst)
+    }
     fn render(&mut self, text: &str, argument_types: &[usize]) -> Result<()> {
         let formatter = self.call("__valvalia_nested", BTreeMap::new(), vec![1])?;
         let result = self.call("__valvalia_success", BTreeMap::new(), Vec::new())?;
@@ -97,15 +105,22 @@ impl Generated<'_, '_> {
                     let index = argument.as_str().parse::<usize>().map_err(|_| err(self.span, "E_FORMAT", "format argument was not normalized"))?;
                     let ty = *argument_types.get(index).ok_or_else(|| err(self.span, "E_FORMAT", "format argument is out of bounds"))?;
                     let receiver = self.borrow(formatter);
-                    let width = self.integer(ir::U64, specification.width as i64);
+                    let width = match &specification.width_argument {
+                        Some(index) => self.count(index, argument_types)?,
+                        None => self.integer(ir::U64, specification.width as i64),
+                    };
                     let flags = self.integer(ir::U8, specification.flags as i64);
                     let character = *self.compiler.type_names.get(&"char".to_string()).unwrap();
                     let fill = self.integer(character, specification.fill as i64);
                     let unit = self.call("__valvalia_settings", BTreeMap::new(), vec![receiver, width, flags, fill])?;
                     self.emit(ir::Op::Drop { place: ir::Place::local(unit) });
-                    if let Some(precision) = specification.precision {
+                    let precision = match (&specification.precision_argument, specification.precision) {
+                        (Some(index), _) => Some(self.count(index, argument_types)?),
+                        (None, Some(precision)) => Some(self.integer(ir::U64, precision as i64)),
+                        (None, None) => None,
+                    };
+                    if let Some(precision) = precision {
                         let receiver = self.borrow(formatter);
-                        let precision = self.integer(ir::U64, precision as i64);
                         let unit = self.call("__valvalia_precision", BTreeMap::new(), vec![receiver, precision])?;
                         self.emit(ir::Op::Drop { place: ir::Place::local(unit) });
                     }

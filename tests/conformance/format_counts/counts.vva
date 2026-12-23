@@ -1,0 +1,32 @@
+// expect: value 0
+// Width and precision come from a name, an index or the next argument.
+use std::fmt;
+struct P(usize);
+impl fmt::Display for P { fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { let w = self.0; write!(f, "<{:>w$}|{:.*}>", 7, 2, "abcdef") } }
+fn deferred(a: fmt::Arguments) -> String { std::fmt::format(a) }
+pub fn probe() -> usize {
+    let width = 6usize; let b = 5u32; let prec = 2usize; let x = 3.14159f64;
+    if format!("{:0width$b}", b) != "000101" { return 1; }
+    if format!("{b:width$}|{b:<width$}|{b:^width$}|{b:*^+width$}") != "     5|5     |  5   |**+5**" { return 2; }
+    if format!("{:1$}", "ab", 4) != "ab  " { return 3; }
+    if format!("{:>1$}{0}", "ab", width) != "    abab" { return 4; }
+    if format!("{:.*}", 3, x) != "3.142" { return 5; }
+    if format!("{:.*} {}", 1, x, 9) != "3.1 9" { return 6; }
+    if format!("{x:.prec$}|{x:width$.prec$}|{x:.prec$}") != "3.14|  3.14|3.14" { return 7; }
+    if format!("{:w$.p$}", x, w = 8, p = 3) != "   3.142" { return 8; }
+    if format!("{:00$}", 7usize) != "0000007" { return 9; }
+    if format!("{:0$}", 4usize) != "   4" { return 10; }
+    if format!("{:8.prec$}|", "abcdef") != "ab      |" { return 11; }
+    if format!("{:#0width$x}", 255) != "0x00ff" { return 12; }
+    if format!("{:?<width$?}", Some(1)) != "Some(1?????)" || format!("{:width$?}", 1) != "     1" { return 13; }
+    if format!("{}", P(4)) != "<   7|ab>" { return 14; }
+    if deferred(format_args!("{:>width$}{:.*}", "a", 1, "xyz")) != "     ax" { return 15; }
+    let mut s = String::new();
+    { use std::fmt::Write; write!(s, "{:>1$}", 'c', prec).unwrap(); }
+    if s != " c" { return 16; }
+    let pad = |n: &str, k: usize| format!("{n:<k$}.");
+    if pad("ab", 3) != "ab ." { return 17; }
+    if format!("{:x$}", 1, x = 3) != "  1" { return 18; }
+    let z = 0usize; if format!("{:z$}{:.z$}", 12, "abc") != "12" { return 19; }
+    0
+}

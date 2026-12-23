@@ -1,0 +1,2 @@
+// expect: reject E_FORMAT
+pub fn probe() -> usize { format!("{:1$}", 1).len() }

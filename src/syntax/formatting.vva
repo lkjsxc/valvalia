@@ -8,6 +8,37 @@ pub(crate) struct Specification {
     pub fill: char,
     pub precision: Option<usize>,
     pub method: String,
+    /// Width and precision read from an argument: an index, a name, or nothing
+    /// for the next positional argument (`.*`).
+    pub width_argument: Option<String>,
+    pub precision_argument: Option<String>,
+    /// Spelling around the two counts.
+    before: String,
+    after: String,
+}
+impl Specification {
+    /// The same specification with its counts read from these argument indices.
+    pub(crate) fn spell(&self, width: Option<usize>, precision: Option<usize>) -> String {
+        let mut text = self.before.clone();
+        if let Some(index) = width { text.push_str(&format!("{index}$")); }
+        else if self.flags & 32 != 0 { text.push_str(&format!("{}", self.width)); }
+        if let Some(index) = precision { text.push_str(&format!(".{index}$")); }
+        else if let Some(value) = self.precision { text.push_str(&format!(".{value}")); }
+        text.push_str(&self.after);
+        text
+    }
+}
+/// A count taken from an argument: an index or name directly followed by `$`.
+fn counted(chars: &[char], at: usize) -> Option<(String, usize)> {
+    let mut name = String::new();
+    let mut end = at;
+    while let Some(value) = chars.get(end) {
+        if !value.is_ascii_alphanumeric() && *value != '_' { break; }
+        name.push(*value);
+        end += 1;
+    }
+    if end == at || chars.get(end) != Some(&'$') { return None; }
+    Some((name, end + 1))
 }
 #[derive(Clone)]
 pub(crate) enum Part {
@@ -33,6 +64,10 @@ fn specification(text: &str, span: Span) -> Result<Specification, Diagnostic> {
         fill: ' ',
         precision: None,
         method: "display".to_string(),
+        width_argument: None,
+        precision_argument: None,
+        before: String::new(),
+        after: String::new(),
     };
     let alignment = |value| match value {
         '<' => 8u8,
@@ -58,11 +93,18 @@ fn specification(text: &str, span: Span) -> Result<Specification, Diagnostic> {
         result.flags |= 2;
         at += 1;
     }
-    if chars.get(at) == Some(&'0') {
+    if chars.get(at) == Some(&'0') && chars.get(at + 1) != Some(&'$') {
         result.flags |= 4;
         at += 1;
     }
-    while let Some(value) = chars.get(at) {
+    for ch in &chars[..at] { result.before.push(*ch); }
+    if let Some((name, end)) = counted(&chars, at) {
+        result.flags |= 32;
+        result.width_argument = Some(name);
+        at = end;
+    }
+    while result.width_argument.is_none() {
+        let Some(value) = chars.get(at) else { break; };
         if !value.is_ascii_digit() {
             break;
         }
@@ -74,7 +116,14 @@ fn specification(text: &str, span: Span) -> Result<Specification, Diagnostic> {
             .ok_or_else(|| invalid(span, "format width does not fit usize"))?;
         at += 1;
     }
-    if chars.get(at) == Some(&'.') && chars.get(at + 1).is_some_and(|value| value.is_ascii_digit()) {
+    let precision = if chars.get(at) == Some(&'.') { counted(&chars, at + 1) } else { None };
+    if let Some((name, end)) = precision {
+        result.precision_argument = Some(name);
+        at = end;
+    } else if chars.get(at) == Some(&'.') && chars.get(at + 1) == Some(&'*') {
+        result.precision_argument = Some(String::new());
+        at += 2;
+    } else if chars.get(at) == Some(&'.') && chars.get(at + 1).is_some_and(|value| value.is_ascii_digit()) {
         at += 1;
         let mut precision = 0usize;
         while let Some(value) = chars.get(at) {
@@ -89,6 +138,7 @@ fn specification(text: &str, span: Span) -> Result<Specification, Diagnostic> {
         }
         result.precision = Some(precision);
     }
+    for ch in &chars[at..] { result.after.push(*ch); }
     if at < chars.len() {
         result.method = match chars[at] {
             'x' => "lower_hex",
@@ -108,7 +158,7 @@ fn specification(text: &str, span: Span) -> Result<Specification, Diagnostic> {
         return Err(Diagnostic::new(
             span,
             "E_UNSUPPORTED",
-            "dynamic format widths and precision are not implemented yet",
+            "format specification requires a source formatting contract not implemented yet",
         ));
     }
     Ok(result)

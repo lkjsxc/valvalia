@@ -1,0 +1,36 @@
+// expect: value 0
+// The right side is evaluated once, then each place takes its part from left to right.
+struct P { x: usize, y: Vec<u8> }
+struct W(usize, usize);
+fn pair() -> (usize, Vec<u8>) { (7, vec![1, 2, 3]) }
+pub fn probe() -> usize {
+    let mut a = 1usize; let mut b = 2usize; let mut c = 3usize;
+    (a, (b, c)) = (c, (a, b));
+    if a != 3 || b != 1 || c != 2 { return 1; }
+    let mut p = P { x: 0, y: vec![] };
+    (p.x, p.y) = pair();
+    if p.x != 7 || p.y.len() != 3 { return 2; }
+    (_, p.y) = pair();
+    (p.x, ..) = (9usize, 1u8, 2u8);
+    if p.x != 9 { return 3; }
+    let mut v = vec![1usize, 2, 3]; let i = 0usize;
+    (v[i], v[i + 1]) = (v[i + 1], v[i]);
+    if v[0] != 2 || v[1] != 1 { return 4; }
+    [a, b] = [b, a];
+    if a != 1 || b != 3 { return 5; }
+    W(a, b) = W(10, 20);
+    if a != 10 || b != 20 { return 6; }
+    let mut q = vec![0u8];
+    P { x: a, y: q } = P { x: 5, y: vec![4, 4] };
+    if a != 5 || q.len() != 2 { return 7; }
+    _ = pair();
+    let mut r: Vec<u64> = vec![1]; let mut n: u8 = 0;
+    (r, n) = (vec![], 200);
+    if r.len() != 0 || n != 200 { return 8; }
+    let mut f = 1u64; let mut g = 1u64; let mut k = 0;
+    while k < 10 { (f, g) = (g, f + g); k += 1; }
+    if f != 89 { return 9; }
+    let m = &mut p; (m.x, a) = (a, m.x);
+    if p.x != 5 || a != 9 { return 10; }
+    0
+}

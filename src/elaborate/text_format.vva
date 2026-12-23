@@ -3,6 +3,13 @@
 use super::{Builder, Result, a, err, ir, place_type};
 use crate::syntax::formatting::{self, Part, Specification};
 use std::collections::BTreeMap;
+/// The normalized argument index of a width or precision, which must be usize.
+pub(super) fn count_index(index: &str, mut types: impl Iterator<Item = usize>, span: a::Span) -> Result<usize> {
+    let index = index.parse::<usize>().map_err(|_| err(span, "E_FORMAT", "format argument was not normalized"))?;
+    let ty = types.nth(index).ok_or_else(|| err(span, "E_FORMAT", "format argument is out of bounds"))?;
+    if ty != ir::U64 { return Err(err(span, "E_TYPE", "a format width or precision argument must be usize")); }
+    Ok(index)
+}
 impl Builder<'_, '_> {
     // This is source-only literal expansion. No dynamic argument is evaluated,
     // and the ordinary checker still admits the resulting static Trap.
@@ -219,14 +226,29 @@ impl Builder<'_, '_> {
         let reference = self.borrow(place, false, span.line)?.0;
         Ok((reference, ty))
     }
+    fn format_count(&mut self, index: &str, arguments: &[(usize, usize)], span: a::Span) -> Result<usize> {
+        let index = count_index(index, arguments.iter().map(|argument| argument.1), span)?;
+        let mut place = ir::Place::local(arguments[index].0);
+        place.projections.push(ir::Projection::Deref);
+        Ok(self.read(place, span.line)?.0)
+    }
     fn format_settings(
         &mut self,
         formatter: usize,
         specification: &Specification,
+        arguments: &[(usize, usize)],
         span: a::Span,
     ) -> Result<()> {
+        let width = match &specification.width_argument {
+            Some(index) => self.format_count(index, arguments, span)?,
+            None => self.format_constant(ir::U64, specification.width as i64, span.line),
+        };
+        let precision = match (&specification.precision_argument, specification.precision) {
+            (Some(index), _) => Some(self.format_count(index, arguments, span)?),
+            (None, Some(precision)) => Some(self.format_constant(ir::U64, precision as i64, span.line)),
+            (None, None) => None,
+        };
         let receiver = self.borrow(ir::Place::local(formatter), true, span.line)?.0;
-        let width = self.format_constant(ir::U64, specification.width as i64, span.line);
         let flags = self.format_constant(ir::U8, specification.flags as i64, span.line);
         let character = *self.compiler.type_names.get(&"char".to_string()).unwrap();
         let fill = self.format_constant(character, specification.fill as i64, span.line);
@@ -240,9 +262,8 @@ impl Builder<'_, '_> {
             )?
             .0;
         self.cleanup_place(ir::Place::local(unit), span.line);
-        if let Some(precision) = specification.precision {
+        if let Some(precision) = precision {
             let receiver = self.borrow(ir::Place::local(formatter), true, span.line)?.0;
-            let precision = self.format_constant(ir::U64, precision as i64, span.line);
             let unit = self
                 .source_library_call(
                     "fmt",
@@ -386,7 +407,7 @@ impl Builder<'_, '_> {
                     let Some(&(reference, ty)) = arguments.get(index) else {
                         return Err(err(span, "E_FORMAT", "format argument is out of bounds"));
                     };
-                    self.format_settings(formatter, &specification, span)?;
+                    self.format_settings(formatter, &specification, &arguments, span)?;
                     let receiver = self.borrow(ir::Place::local(formatter), true, span.line)?.0;
                     let value = self.read(ir::Place::local(reference), span.line)?.0;
                     let mut substitutions = BTreeMap::new();

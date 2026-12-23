@@ -1,0 +1,8 @@
+// expect: value 0
+// A type that implements Iterator keeps Iterator::min.
+struct Counter(usize);
+impl Iterator for Counter { type Item = usize; fn next(&mut self) -> Option<usize> { if self.0 == 0 { None } else { self.0 -= 1; Some(self.0 + 3) } } }
+pub fn probe() -> usize {
+    let all: Vec<Option<usize>> = vec![2usize, 5].iter().map(|n| Counter(*n).min()).collect();
+    if all[0] == Some(3) && all[1] == Some(3) { 0 } else { 1 }
+}

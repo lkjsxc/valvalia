@@ -2684,9 +2684,11 @@ impl Infer<'_, '_> {
                     }
                     self.shaped(Shape::Vec(element))
                 } else {
-                    for arg in args {
-                        self.expr(arg)?;
+                    let mut values = Vec::new();
+                    for arg in &args {
+                        values.push(self.expr(*arg)?);
                     }
+                    self.format_counts(&name, &args, &values, span)?;
                     if name == "panic" || name == "unreachable" {
                         self.shaped(Shape::Never)
                     } else if name == "format" {
@@ -3239,6 +3241,24 @@ impl Infer<'_, '_> {
             }
         }
         Ok(true)
+    }
+    /// Arguments that give a format width or precision are usize or refer to one.
+    fn format_counts(&mut self, name: &str, args: &[a::ExprId], values: &[Variable], span: a::Span) -> Result<()> {
+        let first = if matches!(name, "format" | "format_args") { 0usize }
+            else if matches!(name, "write" | "writeln") { 1usize } else { return Ok(()); };
+        let Some(literal) = args.get(first) else { return Ok(()); };
+        let a::Expr::String(text) = &self.source.exprs[*literal].kind else { return Ok(()); };
+        for part in crate::syntax::formatting::parse(text, span)? {
+            let crate::syntax::formatting::Part::Value { specification, .. } = part else { continue; };
+            for count in [specification.width_argument, specification.precision_argument] {
+                let Some(index) = count.and_then(|index| index.parse::<usize>().ok()) else { continue; };
+                let Some(mut value) = values.get(first + 1 + index).copied() else { continue; };
+                while let Some(Shape::Ref(_, inner)) = self.shape(value) { value = inner; }
+                let size = self.atom("usize");
+                self.coerce(value, size, span)?;
+            }
+        }
+        Ok(())
     }
     /// Whether the known type is String or str. The two compare with each other
     /// without being one type.

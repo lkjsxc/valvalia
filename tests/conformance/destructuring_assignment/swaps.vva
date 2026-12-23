@@ -1,0 +1,13 @@
+// expect: value 0
+// Swaps of views and numbers, also as a match arm.
+fn longest<'a>(mut a: &'a str, mut b: &'a str) -> &'a str { if a.len() < b.len() { (a, b) = (b, a); } if b.len() > a.len() { b } else { a } }
+fn gcd(mut a: u64, mut b: u64) -> u64 { while b != 0 { (a, b) = (b, a % b); } a }
+pub fn probe() -> usize {
+    if longest("ab", "abc") != "abc" { return 1; }
+    if gcd(48, 18) != 6 { return 2; }
+    let mut lo = 0usize; let mut hi = 10usize;
+    let step = |x: usize| (x, x + 1);
+    match lo { 0 => (lo, hi) = step(4), _ => {} }
+    if lo != 4 || hi != 5 { return 3; }
+    0
+}

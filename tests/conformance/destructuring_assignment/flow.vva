@@ -1,0 +1,32 @@
+// expect: value 0
+// Assignments in closures, methods, loops, tails and after a move.
+struct Range { low: usize, high: usize, seen: Vec<usize> }
+impl Range {
+    fn split(&mut self, at: usize) { (self.low, self.high) = (at, self.high + 1); self.seen.push(at); }
+    fn take(&mut self) -> Vec<usize> { let out: Vec<usize>; (out, self.seen) = (std::mem::take(&mut self.seen), vec![9]); out }
+}
+fn grow(mut v: Vec<usize>) -> Vec<usize> { v.push(v.len()); v }
+pub fn probe() -> usize {
+    let mut r = Range { low: 0, high: 10, seen: vec![] };
+    r.split(3); r.split(4);
+    if r.low != 4 || r.high != 12 { return 1; }
+    let taken = r.take();
+    if taken.len() != 2 || r.seen[0] != 9 { return 2; }
+    let mut v = vec![5usize]; let mut n = 0usize;
+    for _ in 0..3 { (v, n) = (grow(v), n + 1); }
+    if v.len() != 4 || n != 3 { return 3; }
+    let mut a = 1usize; let mut b = 2usize;
+    { let mut turn = || (a, b) = (b, a); turn(); turn(); turn(); }
+    if a != 2 || b != 1 { return 4; }
+    let unit = { (a, b) = (b, a) };
+    let () = unit;
+    if n == 3 { (a, b) = (7, 8) } else { (b, a) = (7, 8) }
+    if a != 7 || b != 8 { return 5; }
+    let moved = v; (v, a) = (vec![1], moved.len());
+    if v.len() != 1 || a != 4 { return 6; }
+    let mut calls = 0usize; let mut slots = [0usize; 3];
+    let mut next = || { calls += 1; calls - 1 };
+    (slots[next()], slots[next()]) = (5, 6);
+    if slots[0] != 5 || slots[1] != 6 { return 7; }
+    0
+}

@@ -1122,6 +1122,13 @@ pub(crate) fn lint_attribute(name: &str) -> bool {
     matches!(name, "allow" | "warn" | "deny" | "forbid" | "expect")
 }
 
+struct FormatIndices {
+    offset: usize,
+    count: usize,
+    named: std::collections::BTreeMap<String, usize>,
+    used: Vec<bool>,
+    automatic: usize,
+}
 enum FormatOrigin { Literal(usize), Expansion, Other }
 
 enum BlockPart {
@@ -4860,6 +4867,10 @@ impl Parser {
                 continue;
             }
             let right = self.expr_bp(if prec == 1 { 1 } else { prec + 1 }, allow_struct)?;
+            if op == "=" && self.destructures(left) {
+                left = self.destructuring_assignment(left, right, span)?;
+                continue;
+            }
             let kind = if prec == 1 {
                 Expr::Assign {
                     op,
@@ -4872,6 +4883,72 @@ impl Parser {
             left = self.add_finished_expr(kind, span);
         }
         Ok(left)
+    }
+    fn destructures(&self, target: ExprId) -> bool {
+        match &self.program.exprs[target].kind {
+            Expr::Tuple(_) | Expr::Array(_) | Expr::Struct { .. } => true,
+            Expr::Call { callee, .. } => matches!(&self.program.exprs[*callee].kind, Expr::Path(_)),
+            Expr::Path(path) => path.name == "_",
+            _ => false,
+        }
+    }
+    // `(a, b) = value` is `{ let (x, y) = value; a = x; b = y; }`. The right side is
+    // evaluated once, each place is evaluated at its own assignment, and what no
+    // place has taken is dropped with the block.
+    fn destructuring_assignment(&mut self, target: ExprId, value: ExprId, span: Span) -> Result<ExprId, Diagnostic> {
+        let whole = self.finish_span(span);
+        let right = self.program.exprs[value].span;
+        // The generated reads follow the initializer in source order.
+        let read = Span { start: right.end, end: right.end, ..right };
+        let mut assignments = Vec::new();
+        let pattern = self.assigned_pattern(target, read, &mut assignments)?;
+        let mut statements = vec![Stmt::Let { pattern, ty: None, value: Some(value), span: Span { end: right.end, ..span } }];
+        statements.append(&mut assignments);
+        let block = self.program.blocks.len();
+        self.program.blocks.push(Block { scope: self.scope, parent: self.block, statements, tail: None, span: whole });
+        Ok(self.add_expr(Expr::Block(block), whole))
+    }
+    fn assigned_pattern(&mut self, target: ExprId, read: Span, assignments: &mut Vec<Stmt>) -> Result<PatternId, Diagnostic> {
+        let span = self.program.exprs[target].span;
+        let kind = self.program.exprs[target].kind.clone();
+        let pattern = match kind {
+            Expr::Tuple(values) => Pattern::Tuple(self.assigned_patterns(values, read, assignments)?),
+            Expr::Array(values) => Pattern::Slice(self.assigned_patterns(values, read, assignments)?),
+            Expr::Call { callee, args } => {
+                let Expr::Path(path) = self.program.exprs[callee].kind.clone() else {
+                    return Err(Diagnostic::new(span, "E_PARSE", "invalid left side of an assignment"));
+                };
+                self.program.exprs[callee].kind = Expr::Tuple(Vec::new());
+                Pattern::Variant { path, fields: self.assigned_patterns(args, read, assignments)? }
+            }
+            Expr::Struct { path, fields, base } => {
+                if base.is_some() {
+                    return Err(Diagnostic::new(span, "E_PARSE", "a base value cannot stand on the left side of an assignment"));
+                }
+                let mut patterns = Vec::new();
+                for (name, value) in fields { patterns.push((name, self.assigned_pattern(value, read, assignments)?)); }
+                Pattern::Struct { path, fields: patterns, rest: false }
+            }
+            Expr::Range { start: None, end: None, inclusive: false } => Pattern::Rest,
+            Expr::Path(path) if path.name == "_" => Pattern::Wild,
+            _ => {
+                // The name is taken from the identity of the path that reads it.
+                let name = format!("$let_else{}", self.program.exprs.len());
+                let value = self.add_expr(Expr::Path(Path { qualification: None, bindings: Vec::new(),
+                    declaration: None, name: name.clone(), args: Vec::new() }), read);
+                let assignment = self.add_expr(Expr::Assign { op: "=".to_string(), place: target, value }, span);
+                assignments.push(Stmt::Expr { value: assignment, semicolon: true });
+                return Ok(self.add_pattern(Pattern::Bind { name, mutable: false, by_ref: false, ref_mut: false }, span));
+            }
+        };
+        // Only the pattern keeps the structure of the left side.
+        self.program.exprs[target].kind = Expr::Tuple(Vec::new());
+        Ok(self.add_pattern(pattern, span))
+    }
+    fn assigned_patterns(&mut self, targets: Vec<ExprId>, read: Span, assignments: &mut Vec<Stmt>) -> Result<Vec<PatternId>, Diagnostic> {
+        let mut patterns = Vec::new();
+        for target in targets { patterns.push(self.assigned_pattern(target, read, assignments)?); }
+        Ok(patterns)
     }
     fn expr_list(&mut self, end: &str) -> Result<Vec<ExprId>, Diagnostic> {
         let mut values = Vec::new();
@@ -5624,92 +5701,37 @@ impl Parser {
                 ));
             }
         }
-        let mut used = vec![false; count];
-        let mut automatic = 0usize;
+        let mut indices = FormatIndices { offset, count, named, used: vec![false; count], automatic: 0 };
         let mut normalized = String::new();
         for part in &parts {
             match part {
                 formatting::Part::Text(text) => {
                     normalized.push_str(&text.replace('{', "{{").replace('}', "}}"));
                 }
-                formatting::Part::Value {
-                    argument, spelling, ..
-                } => {
-                    let index = if argument.is_empty() {
-                        let index = automatic;
-                        automatic += 1;
-                        if index >= count {
-                            return Err(Diagnostic::new(
-                                span,
-                                "E_FORMAT",
-                                "format argument index is out of bounds",
-                            ));
-                        }
-                        index
-                    } else if argument
-                        .as_str()
-                        .bytes()
-                        .all(|value| value.is_ascii_digit())
-                    {
-                        let index = argument.as_str().parse::<usize>().map_err(|_| {
-                            Diagnostic::new(
-                                span,
-                                "E_FORMAT",
-                                "format argument index does not fit usize",
-                            )
-                        })?;
-                        if index >= count {
-                            return Err(Diagnostic::new(
-                                span,
-                                "E_FORMAT",
-                                "format argument index is out of bounds",
-                            ));
-                        }
-                        index
-                    } else {
-                        let existing = named.get(argument).copied();
-                        if let Some(index) = existing {
-                            index
-                        } else {
-                            let FormatOrigin::Literal(format_context) = &format_origin else {
-                                return Err(Diagnostic::new(span, "E_FORMAT", "macro-produced format strings require explicit named arguments"));
-                            };
-                            let index = args.len() - offset;
-                            let value = self.add_expr(
-                                Expr::Path(Path {
-                                    qualification: None, bindings: Vec::new(),
-                                    declaration: None,
-                                    name: crate::ast::macros::local_name(argument, *format_context),
-                                    args: Vec::new(),
-                                }),
-                                span,
-                            );
-                            args.push(value);
-                            named.insert(argument.clone(), index);
-                            index
-                        }
+                formatting::Part::Value { argument, spelling, specification } => {
+                    // `.*` takes its precision before the value it applies to.
+                    let precision = match &specification.precision_argument {
+                        Some(name) => Some(self.format_index(name, &mut indices, args, &format_origin, span)?),
+                        None => None,
                     };
-                    if index >= args.len() - offset {
-                        return Err(Diagnostic::new(
-                            span,
-                            "E_FORMAT",
-                            "format argument index is out of bounds",
-                        ));
-                    }
-                    if index < count {
-                        used[index] = true;
-                    }
+                    let index = self.format_index(argument, &mut indices, args, &format_origin, span)?;
+                    let width = match &specification.width_argument {
+                        Some(name) => Some(self.format_index(name, &mut indices, args, &format_origin, span)?),
+                        None => None,
+                    };
+                    let spelling = if width.is_some() || precision.is_some() { specification.spell(width, precision) }
+                        else { spelling.clone() };
                     normalized.push('{');
                     normalized.push_str(&format!("{index}"));
                     if !spelling.is_empty() {
                         normalized.push(':');
-                        normalized.push_str(spelling);
+                        normalized.push_str(&spelling);
                     }
                     normalized.push('}');
                 }
             }
         }
-        if used.iter().any(|used| !*used) {
+        if indices.used.iter().any(|used| !*used) {
             return Err(Diagnostic::new(
                 span,
                 "E_FORMAT",
@@ -5721,6 +5743,72 @@ impl Parser {
         }
         args[format_index] = self.add_expr(Expr::String(normalized), span);
         Ok(())
+    }
+    /// The position of an index, a name or the next positional argument. A name
+    /// that no argument has is captured from the scope.
+    fn format_index(&mut self, argument: &str, indices: &mut FormatIndices, args: &mut Vec<ExprId>,
+        format_origin: &FormatOrigin, span: Span) -> Result<usize, Diagnostic> {
+        let index = if argument.is_empty() {
+            let index = indices.automatic;
+            indices.automatic += 1;
+            if index >= indices.count {
+                return Err(Diagnostic::new(
+                    span,
+                    "E_FORMAT",
+                    "format argument index is out of bounds",
+                ));
+            }
+            index
+        } else if argument.bytes().all(|value| value.is_ascii_digit()) {
+            let index = argument.parse::<usize>().map_err(|_| {
+                Diagnostic::new(
+                    span,
+                    "E_FORMAT",
+                    "format argument index does not fit usize",
+                )
+            })?;
+            if index >= indices.count {
+                return Err(Diagnostic::new(
+                    span,
+                    "E_FORMAT",
+                    "format argument index is out of bounds",
+                ));
+            }
+            index
+        } else {
+            let existing = indices.named.get(argument).copied();
+            if let Some(index) = existing {
+                index
+            } else {
+                let FormatOrigin::Literal(format_context) = format_origin else {
+                    return Err(Diagnostic::new(span, "E_FORMAT", "macro-produced format strings require explicit named arguments"));
+                };
+                let index = args.len() - indices.offset;
+                let value = self.add_expr(
+                    Expr::Path(Path {
+                        qualification: None, bindings: Vec::new(),
+                        declaration: None,
+                        name: crate::ast::macros::local_name(argument, *format_context),
+                        args: Vec::new(),
+                    }),
+                    span,
+                );
+                args.push(value);
+                indices.named.insert(argument.to_string(), index);
+                index
+            }
+        };
+        if index >= args.len() - indices.offset {
+            return Err(Diagnostic::new(
+                span,
+                "E_FORMAT",
+                "format argument index is out of bounds",
+            ));
+        }
+        if index < indices.count {
+            indices.used[index] = true;
+        }
+        Ok(index)
     }
     fn macro_pattern_pending(&self, pattern: PatternId) -> bool {
         let mut pending = vec![pattern];

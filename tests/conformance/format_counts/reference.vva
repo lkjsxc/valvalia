@@ -1,0 +1,2 @@
+// expect: value 4
+pub fn probe() -> usize { let q = 4usize; let w = &q; format!("{:w$}", 1).len() }

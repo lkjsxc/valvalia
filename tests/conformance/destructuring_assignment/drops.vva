@@ -1,0 +1,34 @@
+// expect: value 0
+// Replaced, skipped and never assigned values are each dropped once, in rustc's order.
+use std::cell::RefCell;
+struct D<'a>(&'a RefCell<String>, char);
+impl<'a> Drop for D<'a> { fn drop(&mut self) { self.0.borrow_mut().push(self.1); } }
+fn early<'a>(log: &'a RefCell<String>, a: &mut D<'a>, b: &mut D<'a>, stop: bool) -> Option<()> {
+    let none: Option<D<'a>> = if stop { None } else { Some(D(log, 'z')) };
+    (*a, *b) = (D(log, 'y'), none?);
+    Some(())
+}
+fn steps(log: &RefCell<String>) {
+    let mut a = D(log, 'a'); let mut b = D(log, 'b');
+    (a, b) = (b, a);
+    log.borrow_mut().push('|');
+    (a, _, b) = (D(log, '1'), D(log, '2'), D(log, '3'));
+    log.borrow_mut().push('|');
+    (a, _) = (D(log, '4'), D(log, '5'));
+    log.borrow_mut().push('|');
+    _ = D(log, '6');
+    log.borrow_mut().push('|');
+    early(log, &mut a, &mut b, true);
+    log.borrow_mut().push('|');
+    early(log, &mut a, &mut b, false);
+    log.borrow_mut().push('|');
+    let kept = (D(log, '7'), D(log, '8'));
+    (_, a) = kept;
+    log.borrow_mut().push('|');
+}
+pub fn probe() -> usize {
+    let log = RefCell::new(String::new());
+    steps(&log);
+    let text = log.borrow().clone();
+    if text.as_str() == "|2ba|51|6|y|43|y|7z8" { 0 } else { text.find("|6").unwrap_or(99) * 100 + text.len() }
+}

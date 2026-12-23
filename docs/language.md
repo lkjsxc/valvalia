@@ -20,6 +20,9 @@ Programs both compilers accept behave the same. [Status](status.md) records gaps
 Expressions execute left to right; logical operators short circuit. Assignment
 and primitive compound assignment evaluate RHS before destination/index expressions,
 then compound assignment reads the old value. Each operand executes once.
+`(a, b) = (b, a)` evaluates the right side once, then assigns from left to right.
+Tuples, arrays, structs, `_` and `..` nest on the left; a struct needs every field.
+[Assignment cases](../tests/conformance/destructuring_assignment/).
 A `[T; 0]` binding gives `[]` its element type. An expected `&[T]` or an
 explicit `&[] as &[T]` supplies the same context for a borrowed empty array.
 Without an element type the binding is rejected. Where `&str` is expected,
@@ -1329,6 +1332,8 @@ An empty `vec![]`, `Vec::new()` or `Vec::with_capacity(n)` also takes a
 [reference element](../tests/conformance/late_vectors/) from a later use.
 A later [`Some` assignment](../tests/diagnostics/option_constructor_inference.vva)
 can do the same for `None`.
+`min`, `max` and `clamp` on a number type a
+[closure result](../tests/conformance/scalar_order/); on a reference they do not yet.
 Complete Rust inference is not promised. [Inference case](../tests/reference/inference.vva).
 
 A solved type is not a coercion site: Some(r), inferred generic fields and identity(r) move unconstrained mutable r; reuse is E_MOVE.
@@ -2157,7 +2162,7 @@ caller executes both arms in order.
 | str::from_utf8 | Checked runtime validation returns source Result<&str, Utf8Error>, borrowing original bytes. Utf8Error is an opaque marker. | No unchecked conversion or error-position/length API. |
 | Text methods | Prefix/suffix, contains/find/rfind, ASCII case/comparison, repeat/replace, bytes/chars, LF/CRLF lines, strip_prefix/strip_suffix, split_once/rsplit_once, split and splitn (including empty patterns), is_char_boundary, trim_start_matches/trim_end_matches. `trim`, `trim_start`, `trim_end` and `split_whitespace` use Unicode White_Space, as `char::is_whitespace` and Rust do. `str::split_ascii_whitespace` borrows nonempty UTF-8 words from either end and splits only on bytes 9, 10, 12, 13 and 32. A needle is text, a char, or a function or closure from `char` to `bool` that sees each char once per search ([cases](../tests/conformance/text_patterns/)). Char arrays and slices are not needles. Integer decimal parse covers twelve types with validity/range checks; `ParseIntError` (also `std::num`) has Rust's `kind()`, `IntErrorKind`, Display text and derived Debug. An owned String offers every one of these views directly; each result borrows the String exactly as the `value.as_str()` form would. | General Unicode case conversion is unsupported. std::str::trim_ascii(value) strips bytes 9..13 and 32 (unlike Rust's method, it includes vertical tab 11), preserving Unicode spaces. Borrowed iterators retain owners. |
 | Character helpers | UTF-8/UTF-16 lengths, ASCII predicates/case, Unicode whitespace/control, to_digit and to_string. | Operate on Unicode scalars, never arbitrary code points. |
-| Formatting | Arguments evaluate once in order; macros call source String/Formatter traits. Display, Debug ?/#?, x/X/b/o, positional/named/captured arguments, escaped braces, fixed width, Unicode fill, alignment, sign/prefix/zero padding. Explicit zero width remains distinguishable. A literal precision `{:.N}` formats floats exactly and truncates text. Every Display value has `to_string()`. | write!/writeln! target String (Write in scope) or Formatter; arbitrary Write sinks, x?/X? debug modes and dynamic width/precision remain unsupported. Errors stop later formatting; format! traps on failure. |
+| Formatting | Arguments evaluate once in order; macros call source String/Formatter traits. Display, Debug ?/#?, x/X/b/o, positional/named/captured arguments, escaped braces, width and precision written or taken from an argument (`{:w$}`, `{:.*}`), Unicode fill, alignment, sign/prefix/zero padding. Explicit zero width remains distinguishable. A literal precision `{:.N}` formats floats exactly and truncates text. Every Display value has `to_string()`. | write!/writeln! target String (Write in scope) or Formatter; arbitrary Write sinks, and x?/X? debug modes remain unsupported. Errors stop later formatting; format! traps on failure. |
 | Debug | The declared std::fmt::Debug trait formats integers, f32, f64, bool, char, str/String, references, Box, slices/arrays/Vec, BTreeMap/BTreeSet, HashMap/HashSet, Option/Result, unit and tuples of one through twelve fields. Source DebugStruct/DebugTuple/DebugList/DebugMap/DebugSet builders preserve field order, child options, lazy alternate indentation and partial output on errors; all support finish_non_exhaustive. Map key/value sequencing is checked, and an error suppresses later child formatting. Collection Debug requires Debug bounds without Ord. derive(Debug) generates ordinary checked struct/enum implementations, including generic field obligations before use. | Unicode escaping follows the library's Unicode 17.0.0 table. Builders retain the formatter's exclusive loan, not their entry arguments. No byte inspection, reflection intrinsic or opaque formatting authority is added. Iterator-based entries remain absent. |
 | Option/Result | Canonical source declarations and re-exports; conditional derives, views, owned and/or/transpose and selected map/default combinators. Eager arguments evaluate before call, lazy callbacks only on selected variants; unused captures/payloads still clean up normally. | Some nested receiver expressions need annotations. Option::expect and Result::expect with a string-literal message trap at the call site with that message (Result omits its error payload); another message expression is evaluated and the trap keeps fixed library text. Result::unwrap omits its dynamic error payload and reports the callee site; all sites retain their source path and line. To retain errno and the operation site, use an already granted output writer: `match operation() { Ok(value) => value, Err(errno) => { output.write(format!("operation: errno {errno}\n").as_bytes()); panic!("operation failed") } }`. |
 | Option extras | xor, zip/unzip, flatten, replace/insert/get_or_insert, is_some_and/is_none_or, ok_or/ok_or_else. None predicates yield false/true respectively. filter borrows the payload then keeps/drops the owner. | Returned views preserve selected input/factory origins. |
@@ -2443,7 +2448,7 @@ A formatted value cannot return a descriptor borrowing its local environment.
 Display and Debug render the same deferred text through ordinary source traits.
 `std::fmt::format`, `std::fmt::write` for String, and String/Formatter
 `write_fmt` accept Arguments. The supported format specifications are the same
-as format!/write!: fixed width and the existing display/debug/radix options.
+as format!/write!: width, precision and the existing display/debug/radix options.
 Errors stop later formatting, while format! traps on a formatting error. Rendering
 may allocate through the existing String implementation. Formatting encoding
 remains in source, with no byte inspection, output capability or ambient effect.
@@ -2473,8 +2478,9 @@ arguments. Its declared result conservatively carries the Arguments input
 lifetime, rather than Rust's static result lifetime: static nominal reference
 fields are outside the current source contract. An attempted static extraction
 therefore remains a located refusal. Arguments are not Send, Sync or Data;
-arbitrary Write sinks and dynamic width/precision (`{:.*}`, `{:.name$}`)
-retain their existing boundaries. A literal precision applies to floats and
+arbitrary Write sinks retain their existing boundary. A
+[width or precision argument](../tests/conformance/format_counts/) is a `usize` or
+a reference to one. A precision applies to floats and
 truncates text to that many characters; integers ignore it, as in Rust.
 
 Option/Result also provide map, map_or/map_or_else, and_then/or_else/unwrap_or_else;

@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// An assigned view keeps its owner borrowed.
+pub fn probe() -> usize {
+    let first = String::from("a");
+    let mut a = first.as_str(); let mut n = 0usize;
+    { let inner = String::from("bc"); (a, n) = (inner.as_str(), 1); }
+    a.len() + n
+}

@@ -1,0 +1,20 @@
+// expect: value 0
+// min, max and clamp of a number give a closure its result type.
+use std::collections::BTreeMap;
+fn common(x: &BTreeMap<String, usize>, y: &BTreeMap<String, usize>) -> usize {
+    x.iter().map(|(s, c)| (*c).min(y.get(s).copied().unwrap_or(0))).sum::<usize>()
+}
+pub fn probe() -> usize {
+    let mut x = BTreeMap::new(); x.insert("a".to_string(), 2usize); x.insert("b".to_string(), 1usize);
+    let mut y = BTreeMap::new(); y.insert("a".to_string(), 3usize);
+    if common(&x, &y) != 2 { return 1; }
+    let v = vec![2usize, 1];
+    if v.iter().map(|&c| c.max(2)).sum::<usize>() != 4 { return 2; }
+    if v.iter().map(|c| (*c).clamp(3, 4)).fold(0usize, |a, b| a + b) != 6 { return 3; }
+    if v.iter().map(|c| (*c as f64).min(1.5)).sum::<f64>() != 2.5 { return 4; }
+    let least = |a: usize, b| a.min(b);
+    if least(2, 7) + least(9, 3) != 5 { return 5; }
+    let (low, high): (Option<usize>, Option<usize>) = (v.iter().copied().min(), v.iter().copied().max());
+    if low != Some(1) || high != Some(2) { return 6; }
+    0
+}
