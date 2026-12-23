@@ -1,0 +1,12 @@
+// expect: value 32
+// The nearest label of that name wins, and an unused label changes nothing.
+pub fn probe() -> u64 {
+    let mut outer = 0u64;
+    let mut inner = 0u64;
+    'a: while outer < 3u64 {
+        outer += 1u64;
+        'a: loop { inner += 1u64; if inner % 2u64 == 0u64 { break 'a; } }
+    }
+    'unused: loop { break; }
+    inner * 5u64 + outer - 1u64
+}

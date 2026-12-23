@@ -1,0 +1,24 @@
+// expect: value 7
+// witness: {}
+// Comparing a stored reference types the map value that only a clone supplies.
+use std::collections::BTreeMap;
+enum Op { Image { name: String, bytes: Vec<u8> }, Other }
+struct Row { op: Op, ty: usize }
+fn check(rows: &Vec<Row>) -> bool {
+    let mut objects = BTreeMap::new();
+    for row in rows {
+        let Op::Image { name, bytes } = &row.op else { continue; };
+        let inner = row.ty;
+        if let Some((ty, value)) = objects.get(name) {
+            if *ty != inner || value != bytes { return false; }
+            continue;
+        }
+        objects.insert(name.clone(), (inner, bytes.clone()));
+    }
+    !objects.is_empty()
+}
+pub fn probe() -> usize {
+    let rows = vec![Row { op: Op::Image { name: String::from("a"), bytes: vec![1u8] }, ty: 1 }, Row { op: Op::Other, ty: 1 },
+        Row { op: Op::Image { name: String::from("a"), bytes: vec![1u8] }, ty: 1 }];
+    if check(&rows) { 7 } else { 0 }
+}

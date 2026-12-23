@@ -93,9 +93,9 @@ impl Operator {
         matches!(self, Self::AddAssign | Self::SubAssign | Self::MulAssign | Self::DivAssign | Self::RemAssign | Self::BitOrAssign | Self::BitAndAssign | Self::BitXorAssign | Self::ShlAssign | Self::ShrAssign)
     }
     pub(super) fn unary(&self) -> bool { matches!(self, Self::Neg | Self::Not) }
-    pub(super) fn rhs_parameter(&self) -> bool { matches!(self, Self::Add | Self::AddAssign | Self::Shl | Self::Shr | Self::Div | Self::Index) }
-    /// Only these operators accept a borrowed RHS such as `String + &str`.
-    pub(super) fn regional_rhs(&self) -> bool { matches!(self, Self::Add | Self::AddAssign) }
+    pub(super) fn rhs_parameter(&self) -> bool { !self.unary() }
+    /// Binary and compound operators accept a borrowed RHS such as `String + &str`.
+    pub(super) fn regional_rhs(&self) -> bool { !self.unary() && *self != Self::Index }
     pub(super) fn shift(&self) -> bool { matches!(self, Self::Shl | Self::Shr | Self::ShlAssign | Self::ShrAssign) }
 }
 

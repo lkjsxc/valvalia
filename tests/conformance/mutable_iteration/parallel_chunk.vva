@@ -1,0 +1,7 @@
+// expect: value 45
+// A parallel chunk visitor writes its mutable slice directly.
+pub fn probe() -> usize {
+    let mut xs = vec![0usize; 10];
+    std::slice::par_chunks_mut(&mut xs[..], 3, |start: usize, out: &mut [usize]| { let mut i = start; for x in out { *x = i; i += 1; } });
+    let mut s = 0; for x in &xs { s += *x; } s
+}

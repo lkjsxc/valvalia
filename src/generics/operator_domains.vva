@@ -1,6 +1,7 @@
 //! Primitive operator domains retain their intrinsic owner, including the
 //! shared-reference forwarding recognized by primitive expression lowering.
 use super::{BTreeMap, BTreeSet, Diagnostic, Impl, Item, Program, Term, TraitIdentity, Type, TypeId};
+use crate::names::binary_trait;
 
 // Follow the resolved receiver head through declaration-scoped alias frames.
 // Approximate coherence term names cannot distinguish a primitive from a root
@@ -78,12 +79,7 @@ fn operator(source: &Program, identity: &TraitIdentity) -> Option<usize> {
     let TraitIdentity::Declared(owner) = identity else { return None; };
     let declaration = &source.traits[*owner];
     if declaration.module != "$std::ops" { return None; }
-    if !matches!(declaration.name.as_str(),
-        "Add" | "Sub" | "Mul" | "Div" | "Rem" | "BitOr" | "BitAnd" | "BitXor" | "Shl" | "Shr"
-        | "AddAssign" | "SubAssign" | "MulAssign" | "DivAssign" | "RemAssign"
-        | "BitOrAssign" | "BitAndAssign" | "BitXorAssign" | "ShlAssign" | "ShrAssign" | "Neg" | "Not") {
-        return None;
-    }
+    if !binary_trait(&declaration.name) && !matches!(declaration.name.as_str(), "Neg" | "Not") { return None; }
     Some(*owner)
 }
 
@@ -93,7 +89,7 @@ pub(super) fn validate(source: &Program, implementation: &Impl, identity: &Trait
     if !primitive_operand(source, implementation, implementation.target) { return Ok(()); }
     // Existing explicit RHS contracts permit a nominal RHS on a primitive LHS,
     // such as Shl<Count> for u64. They do not reopen the all-primitive domain.
-    if matches!(source.traits[owner].name.as_str(), "Add" | "AddAssign" | "Div" | "Shl" | "Shr") {
+    if binary_trait(&source.traits[owner].name) {
         let Some(trait_ty) = implementation.trait_ty else { return Ok(()); };
         let Type::Path(path) = &source.types[trait_ty].kind else { return Ok(()); };
         if let Some(rhs) = path.args.first() {
@@ -135,7 +131,7 @@ pub(super) fn disjoint(source: &Program, left: &Impl, right: &Impl, identity: &T
 
 pub(super) fn coherence_bound(source: &Program, identity: &TraitIdentity, bound: usize, terms: &mut Vec<Term>) -> usize {
     let Some(owner) = operator(source, identity) else { return bound; };
-    if source.traits[owner].name != "Add" { return bound; }
+    if !binary_trait(&source.traits[owner].name) { return bound; }
     // A defaulted reference Self and an independently quantified reference
     // both apply when their regions coincide.
     let rhs = {

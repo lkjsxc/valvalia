@@ -1835,6 +1835,7 @@ impl Compiler<'_> {
             definite_live: live.clone(),
             live,
             loops: Vec::new(),
+            label: None,
             reachable: true,
         };
         let result_ty = builder.function.result;
@@ -1990,7 +1991,9 @@ impl ExpressionContext {
     }
 }
 struct LoopScope {
+    /// Pattern search and labeled blocks: an unlabeled jump passes over them.
     synthetic: bool,
+    label: Option<String>,
     start: usize,
     range: Option<(usize, usize, bool)>,
     result: Option<usize>,
@@ -2026,6 +2029,8 @@ struct Builder<'a, 'b> {
     definite_live: Facts,
     written: Facts,
     loops: Vec<LoopScope>,
+    /// The label written on the expression about to be elaborated.
+    label: Option<String>,
     reachable: bool,
 }
 impl Builder<'_, '_> {
@@ -3740,22 +3745,43 @@ impl Builder<'_, '_> {
                 );
                 Ok((dst, ty))
             }
-            a::Expr::Block(block) => self.block_with_context(block, context),
+            a::Expr::Labeled { label, value } => {
+                self.label = Some(label);
+                self.expr_with_inference(value, context.expected, context.inferred)
+            }
+            a::Expr::Block(block) => match self.label.take() {
+                Some(label) => self.labeled_block(block, label, context, node.span),
+                None => self.block_with_context(block, context),
+            },
             a::Expr::If {
                 condition,
                 then_block,
                 otherwise,
             } => self.if_expr(condition, then_block, otherwise, context, line),
             a::Expr::While { condition, body } => {
-                self.while_expr(Some(condition), body, ExpressionContext::default(), line)
+                let label = self.label.take();
+                self.while_expr(Some(condition), body, label, ExpressionContext::default(), line)
             }
-            a::Expr::Loop { body } => self.while_expr(None, body, context, line),
+            a::Expr::Loop { body } => {
+                let label = self.label.take();
+                self.while_expr(None, body, label, context, line)
+            }
             a::Expr::For {
                 pattern,
                 iterator,
                 body,
-            } => self.for_expr(pattern, iterator, body, line),
-            a::Expr::Match { value, arms } => self.match_expr(value, &arms, context, node.span),
+            } => {
+                let label = self.label.take();
+                self.for_expr(pattern, iterator, body, label, line)
+            }
+            a::Expr::Match { value, arms } => {
+                if let Some(authored) = crate::resolve::iteration::collection_loop(self.compiler.source, id) {
+                    if self.exclusive_sequence(authored.iterable) {
+                        return self.exclusive_loop(&authored, node.span);
+                    }
+                }
+                self.match_expr(value, &arms, context, node.span)
+            }
             a::Expr::Return(value) => {
                 let result = if let Some(v) = value {
                     self.return_value(v)?
@@ -3767,52 +3793,37 @@ impl Builder<'_, '_> {
                 Ok(result)
             }
             a::Expr::Break(value) => {
-                let index = match self.last_loop() {
+                let label = self.label.take();
+                let index = match self.jump_target(label) {
                     Some(index) => index,
                     None => return Err(err(node.span, "E_TYPE", "break outside loop")),
                 };
                 let scope = &self.loops[index];
-                let (start, result, typed, declared) = (
-                    scope.start,
-                    scope.result,
-                    scope.result_typed,
-                    scope.result_expected,
-                );
-                if let Some(result) = result {
+                let (result, typed, declared) = (scope.result, scope.result_typed, scope.result_expected);
+                let value = if let Some(result) = result {
                     let value = if let Some(value) = value {
                         let inferred = if typed { Some(self.ty(result)) } else { None };
                         self.expr_with_inference(value, declared, inferred)?
                     } else {
                         self.unit(line)
                     };
-                    if typed && self.ty(result) != value.1 && self.reachable {
-                        return Err(err(node.span, "E_TYPE", "break result type differs"));
-                    }
-                    if !typed {
-                        self.function.locals[result].ty = value.1;
-                        self.loops[index].result_typed = true;
-                    }
-                    self.emit(
-                        ir::Op::Assign {
-                            place: ir::Place::local(result),
-                            src: value.0,
-                        },
-                        line,
-                    );
+                    Some(value)
                 } else if value.is_some() {
                     return Err(err(node.span, "E_TYPE", "only loop accepts a break value"));
-                }
-                self.cleanup(start, result, line);
-                self.loop_transfer(index, false, line);
+                } else {
+                    None
+                };
+                self.leave_loop(index, value, node.span)?;
                 Ok(self.unit(line))
             }
             a::Expr::Continue => {
-                let index = match self.last_loop() {
+                let label = self.label.take();
+                let index = match self.jump_target(label) {
                     Some(index) => index,
                     None => return Err(err(node.span, "E_TYPE", "continue outside loop")),
                 };
                 let start = self.loops[index].start;
-                self.advance_range(line)?;
+                self.advance_range(index, line)?;
                 self.cleanup(start, None, line);
                 self.loop_transfer(index, true, line);
                 Ok(self.unit(line))
@@ -4004,15 +4015,81 @@ impl Builder<'_, '_> {
         self.reachable = first_reachable || second_reachable;
         Ok((result, self.ty(result)))
     }
-    fn last_loop(&self) -> Option<usize> {
+    /// The loop or labeled block that a jump leaves or repeats.
+    fn jump_target(&self, label: Option<String>) -> Option<usize> {
         let mut index = self.loops.len();
         while index > 0 {
             index -= 1;
-            if !self.loops[index].synthetic {
-                return Some(index);
-            }
+            let found = if label.is_some() { self.loops[index].label == label } else { !self.loops[index].synthetic };
+            if found { return Some(index); }
         }
         None
+    }
+    /// Store the result of loop `index`, if it has one, and break out of it.
+    fn leave_loop(&mut self, index: usize, value: Option<(usize, usize)>, span: a::Span) -> Result<()> {
+        let result = self.loops[index].result;
+        if let (Some(result), Some(value)) = (result, value) {
+            let typed = self.loops[index].result_typed;
+            if typed && self.ty(result) != value.1 && self.reachable {
+                return Err(err(span, "E_TYPE", "break result type differs"));
+            }
+            if !typed {
+                self.function.locals[result].ty = value.1;
+                self.loops[index].result_typed = true;
+            }
+            self.emit(
+                ir::Op::Assign {
+                    place: ir::Place::local(result),
+                    src: value.0,
+                },
+                span.line,
+            );
+        }
+        let start = self.loops[index].start;
+        self.cleanup(start, result, span.line);
+        self.loop_transfer(index, false, span.line);
+        Ok(())
+    }
+    /// A labeled block is a loop whose only round ends by breaking.
+    fn labeled_block(&mut self, block: usize, label: String, context: ExpressionContext,
+        span: a::Span) -> Result<(usize, usize)> {
+        let line = span.line;
+        let expected = context.ty();
+        let result = self.local(expected.unwrap_or(ir::UNIT), "$block", true);
+        let start = self.live.len();
+        let entry = self.snapshot();
+        self.loops.push(LoopScope {
+            synthetic: true,
+            label: Some(label),
+            start,
+            range: None,
+            result: Some(result),
+            result_typed: expected.is_some(),
+            result_expected: context.expected,
+            exits: Vec::new(),
+        });
+        self.emit(ir::Op::Loop, line);
+        let value = self.block_with_context(block, context)?;
+        if self.reachable {
+            let index = self.loops.len() - 1usize;
+            self.leave_loop(index, Some(value), span)?;
+        }
+        self.emit(ir::Op::End, line);
+        self.finish_loop(&entry);
+        Ok((result, self.ty(result)))
+    }
+    /// Continue after the innermost loop with the joined state of its exits.
+    fn finish_loop(&mut self, entry: &Snapshot) {
+        let scope = self.loops.pop().unwrap();
+        if let Some(exit) = scope.exits.first() {
+            self.restore(exit);
+            for other in &scope.exits[1..] {
+                self.merge_carriers(other);
+            }
+        } else {
+            self.restore(entry);
+            self.reachable = false;
+        }
     }
     fn loop_transfer(&mut self, index: usize, continuing: bool, line: usize) {
         let depth = self.loops.len() - index - 1;
@@ -4024,10 +4101,7 @@ impl Builder<'_, '_> {
         };
         self.emit(op, line);
     }
-    fn advance_range(&mut self, line: usize) -> Result<()> {
-        let Some(index) = self.last_loop() else {
-            return Ok(());
-        };
+    fn advance_range(&mut self, index: usize, line: usize) -> Result<()> {
         let (start, range) = (self.loops[index].start, self.loops[index].range);
         if let Some((counter, finish, inclusive)) = range {
             if inclusive {
@@ -4084,6 +4158,7 @@ impl Builder<'_, '_> {
         &mut self,
         condition: Option<usize>,
         body: usize,
+        label: Option<String>,
         context: ExpressionContext,
         line: usize,
     ) -> Result<(usize, usize)> {
@@ -4097,6 +4172,7 @@ impl Builder<'_, '_> {
         let entry = self.snapshot();
         self.loops.push(LoopScope {
             synthetic: false,
+            label,
             start,
             range: None,
             result,
@@ -4133,16 +4209,7 @@ impl Builder<'_, '_> {
             self.emit(ir::Op::Continue, line);
         }
         self.emit(ir::Op::End, line);
-        let scope = self.loops.pop().unwrap();
-        if let Some(exit) = scope.exits.first() {
-            self.restore(exit);
-            for other in &scope.exits[1..] {
-                self.merge_carriers(other);
-            }
-        } else {
-            self.restore(&entry);
-            self.reachable = false;
-        }
+        self.finish_loop(&entry);
         Ok(if let Some(result) = result {
             (result, self.ty(result))
         } else {
@@ -4154,6 +4221,7 @@ impl Builder<'_, '_> {
         pattern: usize,
         iterator: usize,
         body: usize,
+        label: Option<String>,
         line: usize,
     ) -> Result<(usize, usize)> {
         let range = self.compiler.source.exprs[iterator].clone();
@@ -4195,6 +4263,73 @@ impl Builder<'_, '_> {
             },
             line,
         );
+        self.counted_loop((counter, finish, inclusive), None, (name, t, mutable), body, label, line)?;
+        Ok(self.unit(line))
+    }
+    /// Whether a loop iterates `&mut` Vec, slice or array. Inference normally
+    /// knows; otherwise only the written place decides.
+    fn exclusive_sequence(&mut self, iterable: usize) -> bool {
+        let inferred = self.inferred.expressions.get(&iterable).copied();
+        let known = match inferred {
+            Some(ty) => Some(ty),
+            None => self.hint(iterable),
+        };
+        if let Some(ty) = known { return self.exclusive_element(ty).is_some(); }
+        let a::Expr::Borrow { mutable: true, value } = self.compiler.source.exprs[iterable].kind else { return false; };
+        match self.hint(value) {
+            Some(ty) => self.sequence_element(ty).is_some(),
+            None => false,
+        }
+    }
+    fn sequence_element(&self, ty: usize) -> Option<usize> {
+        match self.compiler.types[ty].kind {
+            ir::TypeKind::Vec { inner } | ir::TypeKind::Array { inner, .. }
+            | ir::TypeKind::Slice { inner, .. } => Some(inner),
+            _ => None,
+        }
+    }
+    fn exclusive_element(&self, ty: usize) -> Option<usize> {
+        match self.compiler.types[ty].kind {
+            ir::TypeKind::Ref { inner, mutable: true } => self.sequence_element(inner),
+            _ => None,
+        }
+    }
+    /// `for PATTERN in &mut SEQUENCE`: evaluate the exclusive view once, then
+    /// count its elements and lend each one for a single round.
+    fn exclusive_loop(&mut self, authored: &crate::resolve::iteration::CollectionLoop,
+        span: a::Span) -> Result<(usize, usize)> {
+        let line = span.line;
+        let start = self.live.len();
+        let bindings = self.bindings.len();
+        let (value, ty) = self.expr(authored.iterable, None)?;
+        let element = self.exclusive_element(ty).ok_or_else(||
+            err(span, "E_TYPE", "mutable iteration requires an exclusive Vec, slice or array"))?;
+        let view = self.local(ty, &authored.iterator, false);
+        self.emit(ir::Op::Assign { place: ir::Place::local(view), src: value }, line);
+        self.bindings.push((authored.iterator.clone(), view));
+        let sequence = ir::Place { local: view, projections: vec![ir::Projection::Deref] };
+        let counter = self.local(ir::U64, "$counter", true);
+        let zero = self.temp(ir::U64);
+        self.emit(ir::Op::Int { dst: zero, value: 0 }, line);
+        self.emit(ir::Op::Assign { place: ir::Place::local(counter), src: zero }, line);
+        let finish = self.local(ir::U64, "$end", false);
+        let input = self.borrow(sequence.clone(), false, line)?.0;
+        let length = self.temp(ir::U64);
+        self.emit(ir::Op::Intrinsic { dst: length, name: ir::IntrinsicOp::VecLen, args: vec![input] }, line);
+        self.emit(ir::Op::Assign { place: ir::Place::local(finish), src: length }, line);
+        let item = self.compiler.reference(element, true);
+        self.counted_loop((counter, finish, false), Some(sequence), (authored.item.clone(), item, false),
+            authored.body, authored.label.clone(), line)?;
+        self.bindings.truncate(bindings);
+        self.cleanup(start, None, line);
+        Ok(self.unit(line))
+    }
+    /// Run `body` once per counter value. Its binding is the counter itself,
+    /// or a fresh exclusive loan of that element of `sequence`.
+    fn counted_loop(&mut self, range: (usize, usize, bool), sequence: Option<ir::Place>,
+        item: (String, usize, bool), body: usize, label: Option<String>, line: usize) -> Result<()> {
+        let (counter, finish, inclusive) = range;
+        let (name, t, mutable) = item;
         let bindings = self.bindings.len();
         let first = self.live.len();
         let binding = self.local(t, &name, mutable);
@@ -4202,6 +4337,7 @@ impl Builder<'_, '_> {
         let state = self.snapshot();
         self.loops.push(LoopScope {
             synthetic: false,
+            label,
             start: first,
             range: Some((counter, finish, inclusive)),
             result: None,
@@ -4231,7 +4367,11 @@ impl Builder<'_, '_> {
         self.emit(ir::Op::Break, line);
         self.emit(ir::Op::End, line);
         self.restore(&state);
-        let current = self.read(ir::Place::local(counter), line)?.0;
+        let mut current = self.read(ir::Place::local(counter), line)?.0;
+        if let Some(mut element) = sequence {
+            element.projections.push(ir::Projection::Index(current));
+            current = self.borrow(element, true, line)?.0;
+        }
         self.emit(
             ir::Op::Assign {
                 place: ir::Place::local(binding),
@@ -4241,21 +4381,13 @@ impl Builder<'_, '_> {
         );
         let _ = self.block(body, None)?;
         if self.reachable {
-            self.advance_range(line)?;
+            let index = self.loops.len() - 1usize;
+            self.advance_range(index, line)?;
             self.cleanup(first, None, line);
             self.emit(ir::Op::Continue, line);
         }
         self.emit(ir::Op::End, line);
-        let scope = self.loops.pop().unwrap();
-        if let Some(exit) = scope.exits.first() {
-            self.restore(exit);
-            for other in &scope.exits[1..] {
-                self.merge_carriers(other);
-            }
-        } else {
-            self.restore(&state);
-            self.reachable = false;
-        }
+        self.finish_loop(&state);
         self.bindings.truncate(bindings);
         self.emit(
             ir::Op::Drop {
@@ -4269,7 +4401,7 @@ impl Builder<'_, '_> {
             },
             line,
         );
-        Ok(self.unit(line))
+        Ok(())
     }
     fn variant(
         &mut self,

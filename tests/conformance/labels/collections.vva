@@ -1,0 +1,34 @@
+// expect: value 1003591743
+// A for loop over an iterator, a Vec view and an exclusive view keeps its label.
+pub fn probe() -> u64 {
+    let rows = vec![vec![1u64, 2u64], vec![3u64, 40u64], vec![5u64, 6u64]];
+    let mut sum = 0u64;
+    'shared: for row in &rows {
+        for value in row {
+            if *value > 9u64 { continue 'shared; }
+            sum += *value;
+            if sum > 14u64 { break 'shared; }
+        }
+    }
+    let mut cells = vec![1u64, 2u64, 4u64, 9u64];
+    'exclusive: for cell in &mut cells {
+        for step in vec![1u64, 2u64, 3u64] {
+            *cell += step;
+            if *cell == 3u64 { continue 'exclusive; }
+            if *cell == 5u64 { break 'exclusive; }
+        }
+        *cell = 100u64;
+    }
+    let mut stack = vec![1u64, 2u64, 3u64, 4u64];
+    let mut popped = 0u64;
+    'drain: while let Some(top) = stack.pop() {
+        loop {
+            popped = popped * 10u64 + top;
+            if top == 3u64 { break 'drain; }
+            continue 'drain;
+        }
+    }
+    let mut shown = 0u64;
+    for cell in &cells { shown = shown * 10u64 + *cell; }
+    shown * 10000u64 + sum * 100u64 + popped
+}

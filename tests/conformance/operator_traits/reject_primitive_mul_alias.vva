@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// A primitive pair still belongs to the library, whatever the operator.
+use std::ops::Mul;
+type Real = f64;
+impl Mul<Real> for i64 { type Output = f64; fn mul(self, rhs: Real) -> f64 { rhs } }
+pub fn probe() -> i64 { 42 }

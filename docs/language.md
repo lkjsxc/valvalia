@@ -240,15 +240,15 @@ The source operator family in `std::ops` provides these contracts:
 
 | Syntax | Trait | RHS and result |
 | --- | --- | --- |
-| `+` | `Add<Rhs = Self>` | RHS defaults to the left operand's type. The result is associated `Output`. |
-| `- * % \| & ^` | `Sub Mul Rem BitOr BitAnd BitXor` | RHS is `Self`; result is associated `Output`. |
-| `/ << >>` | `Div<Rhs> Shl<Rhs> Shr<Rhs>` | Explicit RHS type; result is associated `Output`. |
+| `+ - * / % \| & ^ << >>` | `Add Sub Mul Div Rem BitOr BitAnd BitXor Shl Shr`, each `<Rhs = Self>` | RHS defaults to the left operand's type. The result is associated `Output`. |
 | Unary `- !` | `Neg Not` | Associated `Output`; it need not equal `Self`. |
-| `+= -= *= /= %= \|= &= ^= <<= >>=` | Corresponding `*Assign` traits | Exclusive `&mut Self`, a `Self` RHS and unit result. |
+| `+= -= *= /= %= \|= &= ^= <<= >>=` | Corresponding `*Assign<Rhs = Self>` traits | Exclusive `&mut Self`, an RHS that defaults to `Self`, and a unit result. |
 
 A user type may implement these ordinary traits. For example,
 `fn total<T: Add<Output = T>>(left: T, right: T) -> T { left + right }`
 uses the exact `Add` implementation selected for `T`.
+`impl Mul<f64> for V` makes `v * 2.0` work, and `impl Mul<V> for f64` makes
+`2.0 * v` work ([vector case](../tests/conformance/operator_traits/scaled_vector.vva)).
 An `impl Add<Meters> for Feet` can coexist with `impl Add for Feet` and
 declare its own `Output`. The operands select the application. In
 [`-(a + b)`](../tests/conformance/operator_traits/nested_output.vva), the
@@ -263,9 +263,8 @@ checked calls. A generic definition's trait recipe survives specialization even 
 unrelated type arguments happen to be equal in one instance.
 
 Binary operator calls evaluate their left operand before the right operand.
-`AddAssign<Rhs = Self>` takes an explicit RHS like `Add`, so `String` implements
-`+` and `+=` for `&str` and `&String`; both standard operators may take a
-borrowed RHS. Source-trait compound assignment evaluates the destination expression before
+`String` implements `+` and `+=` for `&str` and `&String`; every binary and
+compound operator may take a borrowed RHS. Source-trait compound assignment evaluates the destination expression before
 the RHS and retains its ordinary exclusive receiver borrow, including when a
 generic body later specializes to a primitive type. The independent checker
 still verifies the call, moves, borrows, and destruction. Operator query edges
@@ -281,8 +280,8 @@ implementations cover addition, subtraction, multiplication, division,
 remainder, their assignments and negation.
 Boolean implementations cover bitwise operations, their assignments and `Not`.
 Integer `Neg` implementations cover the signed types; `Not` covers all integer types.
-Bare `Div`, `Shl` and `Shr` require a positional RHS argument. Each
-assignment operation requires its own implementation with a `Self` RHS.
+Each assignment operation requires its own implementation; `Mul<f64>` does not
+imply `MulAssign<f64>`.
 A shared reference can be `Self`, as in `impl Add for &Number`.
 An explicit borrowed RHS can carry its own region, as in
 `impl<'left, 'right> Add<&'right Meters> for &'left Feet`. The implementation
@@ -524,8 +523,8 @@ loop stands outside the fields' scope, as for a
 [foreign sealed record](../tests/conformance/comptime/foreign_sealed.vva).
 Only structs have fields to visit. A loop can also name a concrete record, as in
 `Header.fields()`, and loops nest under distinct names. `break` and `continue`
-cannot leave a field loop, whose copies are not iterations; `return` can leave
-the function. Methods cannot take compile-time types yet. One program is limited
+cannot leave a field loop, whose copies are not iterations, even by naming an
+outer label; `return` can leave the function. Methods cannot take compile-time types yet. One program is limited
 to 4,096 copied functions, 1,048,576 copied expressions and type arguments 64
 levels deep.
 
@@ -609,6 +608,14 @@ argument coercions settle takes the enclosing error type. This also constrains
 the result of a closure supplying the error, as in `input.map_err(|_| format!("bad"))?`.
 Generic applications of one
 nominal type (`W<A>` into `W<B>`) are still unified, not converted.
+
+`'name:` labels a loop, while, for or block, and `break 'name`, `break 'name value`
+and `continue 'name` leave or repeat that target from any depth. Values follow the
+unlabeled rule: only a loop or a labeled block takes one. The nearest label of that name wins.
+A closure starts a new scope, so its body cannot name an outer label, and a label
+written in a macro is separate from its caller's. Directly inside a labeled block or a
+while condition, a jump needs a label; continue cannot name a block. Every owner between
+the jump and its target is dropped once. [Label cases](../tests/conformance/labels/).
 Loop break values unify across exits. continue advances a for iterator; an inclusive
 maximum endpoint does not overflow. Struct update evaluates explicit fields in
 written order, then its base once, transferring only the remaining fields.
@@ -1732,7 +1739,7 @@ them. Rigid verification types/functions never reach execution.
 | Trait operation | Meaning and lowering | Rejection or rewrite |
 | --- | --- | --- |
 | Clone / PartialEq methods | Typed receiver/argument/result contracts; Copy provides Clone evidence and Eq provides PartialEq. Explicit builtin nominal implementations validate required methods, modes and arity. | Ambiguous builtin/source methods reject. Same-spelled user traits are distinct. |
-| == / != | Evaluate operands once left-to-right. Read scalar left before RHS effects; borrow nominal owners. Same-type references compare referents. Explicit ne executes, otherwise negate eq. | Inherent methods/user PartialEq spellings do not replace the selected builtin contract. |
+| == / != | Evaluate operands once left-to-right. Read scalar left before RHS effects; borrow nominal owners. Same-type references compare referents. Beside a String, an operand of still unknown type may be text; it is read as String only when nothing else types it. Explicit ne executes, otherwise negate eq. | Inherent methods/user PartialEq spellings do not replace the selected builtin contract. |
 | Copy/Clone/PartialEq/Eq/PartialOrd/Ord derives | Validate structural fields, supertraits, conditional generic assumptions and coherence even when unused. Generated monomorphic functions use ordinary IR checking and memoized identities. | Duplicate/overlapping implementations and invalid fields reject. Other unsupported derives report E_UNSUPPORTED. |
 | Clone derive | Visit fields in order, selecting builtin traits rather than inherent methods. Nongeneric Copy nominal derives copy wholesale, including lifetime-only declarations; type-generic derives call field Clone even if a specialization is Copy. Explicit Clone still wins. | Default view-bearing clone_from needs a mutation contract. |
 | Equality derive | Compare tags and short-circuit active fields in declaration order, including tuples/arrays/nested Vec/boxed recursion. Eq has no method. | Fields need the proper selected evidence. |
@@ -2374,9 +2381,17 @@ Shared Vec/slice/map/set and owned Vec/Option/map/set/fixed-array iteration are
 supported. An element view belongs to the collection, not to the loop, so a method
 can keep or return one from `for field in &self.fields`
 ([case](../tests/conformance/pass/method_loop_returns_view.vva)).
-IntoIterator for &mut Vec<T> is absent: evaluate the collection once, then use
-an index loop that advances before borrowing each element, so continue still
-progresses. A shared borrow of an array iterates its elements.
+A shared borrow of an array iterates its elements.
+
+`for x in &mut xs` lends each element of a Vec, slice or array in turn. Any
+expression of type `&mut Vec<T>`, `&mut [T]` or `&mut [T; N]` works, including a
+`&mut [T]` parameter written as `for x in xs`, which moves it. The view is evaluated
+once. Each round holds one fresh exclusive element loan, so the owner cannot be
+used in the body and no element reference outlives its round; Rust permits the
+latter. It lowers to a counted index loop in ordinary checked IR and adds no
+IntoIterator implementation: a generic `I: IntoIterator` parameter still refuses
+these types, and there is no `iter_mut()` yet. A nominal type's own implementation for `&mut Type`
+is used as written. [Mutable iteration cases](../tests/conformance/mutable_iteration/).
 Fixed arrays use the standard by-value implementation; Copy arrays remain
 usable afterward, and affine arrays transfer their elements to the iterator.
 
@@ -3840,8 +3855,8 @@ constructor path. Opaque expressions can still match unused pattern captures.
 A `lifetime` capture consumes one lifetime token, including `'static` or `'_`,
 and remains transparent through nested calls and `tt` forwarding: literal
 lifetime arms can inspect it. Unused captures need no lifetime binding; emitted
-occurrences follow ordinary lifetime and borrow rules, including the existing
-labeled-loop refusal. Repetition lookahead uses the same token classification as
+occurrences follow ordinary lifetime and borrow rules, and one can name a loop
+label, which keeps the capture's context. Repetition lookahead uses the same token classification as
 capture matching. A `block` capture parses one braced block and can be forwarded
 as a block, expression or token tree. Each use materializes a fresh block,
 including in positions that require a block such as an `if` body.

@@ -1,0 +1,31 @@
+// expect: value 15
+// witness: {}
+// String compares with str and &str too, so it does not fix an open operand.
+fn position(cursor: &str, count: usize) -> usize {
+    let mut fields = cursor.split(':');
+    if fields.next() != Some("4") { return 100; }
+    let Some(ordinal) = fields.next() else { return 101; };
+    let value = match ordinal.parse::<usize>() {
+        Ok(value) => value,
+        Err(_) => return 102,
+    };
+    if value > count || format!("{value}") != ordinal { return 103; }
+    value
+}
+fn bound(text: Option<&str>) -> usize {
+    let Some(text) = text else { return 104; };
+    let owned = String::from("3");
+    if owned == text { 1 } else { 0 }
+}
+fn inferred() -> usize {
+    let text = Some("3");
+    let Some(text) = text else { return 105; };
+    let owned = String::from("3");
+    if owned == text && text == owned { 2 } else { 0 }
+}
+pub fn probe() -> usize {
+    let canonical = position("4:12", 20);
+    let padded = position("4:012", 20);
+    if padded != 103 { return 106; }
+    canonical + bound(Some("3")) + inferred()
+}

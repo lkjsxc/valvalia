@@ -568,6 +568,7 @@ impl Builder<'_, '_> {
         let entry = self.snapshot();
         self.loops.push(LoopScope {
             synthetic: true,
+            label: None,
             start,
             range: None,
             result: None,

@@ -1,0 +1,24 @@
+// expect: value 45
+// A value can leave an outer loop; a labeled block ends with its tail or a break.
+fn search(xs: &[i64]) -> i64 {
+    'search: loop {
+        let mut at = 0usize;
+        loop {
+            if at == xs.len() { break 'search -1i64; }
+            if xs[at] > 30i64 { break 'search xs[at]; }
+            at += 1usize;
+        }
+    }
+}
+fn classify(x: i64) -> i64 {
+    'pick: {
+        if x < 0i64 { break 'pick 1i64; }
+        for divisor in 2i64..5i64 {
+            if x % divisor == 0i64 { break 'pick divisor; }
+        }
+        x
+    }
+}
+pub fn probe() -> i64 {
+    search(&[1i64, 31i64, 32i64]) + search(&[1i64]) + classify(-4i64) + classify(9i64) + classify(7i64) + classify(8i64) + 2i64
+}

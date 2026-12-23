@@ -1,0 +1,7 @@
+// expect: value 4
+// A while condition can leave its own labeled loop.
+pub fn probe() -> u64 {
+    let mut n = 0u64;
+    'w: while { n += 1u64; if n == 4u64 { break 'w; } true } {}
+    n
+}

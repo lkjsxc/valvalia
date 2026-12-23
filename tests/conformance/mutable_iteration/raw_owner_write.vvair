@@ -1,0 +1,84 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# Forged: a round writes the owner beneath the live sequence loan.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "u64" int 64 unsigned
+type "isize" int 64 signed
+type "u16" int 16 unsigned
+type "u32" int 32 unsigned
+type "i8" int 8 signed
+type "i16" int 16 signed
+type "char" char
+type "storage" array 4 2
+type "owner loan" ref mut 14
+type "element loan" ref mut 4
+type "slice" slice shared 4
+type "length view" ref shared 14
+fn "probe" 0 4
+local "one" 4 let
+local "two" 4 let
+local "literal" 14 let
+local "owner" 14 mut
+local "sequence" 15 let
+local "counter" 4 mut
+local "view" 18 let
+local "finish" 4 let
+local "at" 4 let
+local "end" 4 let
+local "done" 1 let
+local "slot" 4 let
+local "item" 16 let
+local "step" 4 let
+local "old" 4 let
+local "new" 4 let
+local "current" 4 let
+local "next" 4 let
+local "zero" 4 let
+local "result" 4 let
+local "extra" 4 let
+@1:1 int 0 1
+@1:1 int 1 2
+@1:1 array 2 0 1
+@1:1 assign 2 3
+@2:1 borrow 4 mut 3
+@2:1 int 18 0
+@2:1 assign 18 5
+@2:1 borrow 6 shared 4 deref
+@2:1 intrinsic 7 "vec_len" 6
+@3:1 loop
+@3:1 read 8 copy 5
+@3:1 read 9 copy 7
+@3:1 binary 10 ">=" 8 9
+@3:1 if 10
+@3:1 break
+@3:1 end
+@4:1 read 11 copy 5
+@4:1 borrow 12 mut 4 deref index 11
+@5:1 int 13 10
+@5:1 read 14 copy 12 deref
+@5:1 binary 15 "+" 14 13
+@5:1 assign 15 12 deref
+@6:1 drop 12
+@6:1 assign 13 3 index 11
+@7:1 read 16 copy 5
+@7:1 int 13 1
+@7:1 binary 17 "+" 16 13
+@7:1 assign 17 5
+@7:1 drop 11
+@8:1 continue
+@8:1 end
+@9:1 drop 4
+@9:1 drop 5
+@9:1 drop 7
+@9:1 int 18 1
+@9:1 read 19 copy 3 index 18
+@9:1 drop 18
+@9:1 drop 3
+@9:1 return 19
+endfn

@@ -54,22 +54,68 @@ impl Infer<'_, '_> {
         true
     }
 
+    /// With one scalar operand and one whose type no constraint determined,
+    /// read the operator as the primitive one. This precedes numeric defaults,
+    /// so literal chains still take a later result's type. It follows every
+    /// ordinary constraint, so `|v| v * 2.0` can select `impl Mul<f64> for V`.
+    /// Shift counts have their own width and never equate the operands.
+    pub(super) fn settle_scalar_operands(&mut self) -> Result<bool> {
+        let mut changed = false;
+        for id in 0..self.obligations.len() {
+            let Some(Obligation::Operator { operation, left_value, right_value, span, .. }) = self.obligations[id].clone()
+                else { continue; };
+            if !operation.regional_rhs() || operation.compound() || operation.shift() { continue; }
+            let left_open = self.shape(left_value).is_none();
+            let right_open = self.shape(right_value).is_none();
+            if (self.numeric_scalar(left_value) && right_open) || (self.numeric_scalar(right_value) && left_open) {
+                self.unify(left_value, right_value, span)?;
+                self.solve()?;
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// `2.0 * v`: a known nominal right operand selects the scalar type of an
+    /// untyped literal through the one implementation that accepts both.
+    fn select_literal_receiver(&mut self, id: usize, operation: Operator, left: Variable,
+        right: Variable, span: a::Span) -> Result<bool> {
+        let mut operand = right;
+        while let Some(Shape::Ref(_, inner)) = self.shape(operand) { operand = inner; }
+        if self.shape(operand).is_none() || self.numeric_scalar(operand) { return Ok(false); }
+        let Ok((_, owner)) = contracts::declaration(self.source, self.names, operation, span) else { return Ok(false); };
+        let float = self.definition.nodes[self.definition.root(left)].float;
+        let names = if float { "f64 f32" } else { "i32 i64 u8 u16 u32 u64 u128 usize i8 i16 i128 isize" };
+        let mut selected: Option<Variable> = None;
+        for name in names.split(' ') {
+            let receiver = self.atom(name);
+            for index in self.implementations.trait_candidates_by_head(owner, Some(name)) {
+                let projection_equations::Match::Yes(environment) = self.implementation_environment(index, receiver)?
+                    else { continue; };
+                let bound = self.source.impls[index].trait_ty.unwrap();
+                let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
+                let Some((_, arguments, _)) = self.trait_application(receiver, &path, &environment)? else { continue; };
+                if !self.operator_arguments_match(operation, right, &arguments) { continue; }
+                if selected.is_some() {
+                    self.ambiguous_operators.insert(id, span);
+                    return Ok(false);
+                }
+                selected = Some(receiver);
+            }
+        }
+        let Some(receiver) = selected else { return Ok(false); };
+        self.unify(left, receiver, span)?;
+        Ok(true)
+    }
+
     pub(super) fn solve_operator(&mut self, id: usize, operation: Operator,
         left: Variable, right: Variable, left_value: Variable, right_value: Variable,
         result: Variable, span: a::Span) -> Result<bool> {
-        if operation == Operator::Add { self.ambiguous_operators.remove(&id); }
+        if operation.regional_rhs() { self.ambiguous_operators.remove(&id); }
         let primitive_left = self.numeric_scalar(left_value);
         let primitive_right = self.numeric_scalar(right_value);
-        // A Self-RHS primitive operator equates both values as soon as either
-        // input is known. Waiting for both would default literal chains before
-        // a later method result or return context can constrain their type.
-        // Explicit-RHS traits must still permit a scalar/nominal combination.
-        let self_rhs_binary = (!operation.rhs_parameter() || operation == Operator::Add)
-            && !operation.unary() && !operation.compound();
-        let left_open = self.shape(left_value).is_none();
         let right_open = self.shape(right_value).is_none();
-        if operation != Operator::Index && ((primitive_left && primitive_right)
-            || (self_rhs_binary && ((primitive_left && right_open) || (primitive_right && left_open)))) {
+        if operation != Operator::Index && primitive_left && primitive_right {
             if !operation.shift() {
                 self.unify(left_value, right_value, span)?;
             }
@@ -83,10 +129,13 @@ impl Infer<'_, '_> {
         // Retry only after one of these actual input equations changes.
         self.watch_shape(left, id); self.watch_shape(right, id);
         self.watch_shape(left_value, id); self.watch_shape(right_value, id);
-        // A primitive shift count may still resolve to any integer or to
-        // a user-defined RHS. Wait for it before considering Shl<usize>,
-        // Shr<usize> or the Self-RHS assignment traits.
-        if self.shape(left).is_none() || (operation.shift() && primitive_left && right_open) {
+        if self.shape(left).is_none() && primitive_left && !operation.unary() && !operation.compound()
+            && !self.select_literal_receiver(id, operation, left, right, span)? { return Ok(false); }
+        // The other operand of a scalar may still resolve to a reference, to a
+        // user-defined RHS or, for a shift, to any integer. Wait for it before
+        // considering the library's own scalar implementations.
+        if self.shape(left).is_none() || (primitive_left && right_open
+            && (operation.shift() || !operation.compound())) {
             return Ok(false);
         }
         let (declaration, owner) = match contracts::declaration(self.source, self.names, operation, span) {
@@ -99,7 +148,7 @@ impl Infer<'_, '_> {
             if path.declaration != Some(declaration) || !self.operator_arguments_match(operation, right, &arguments) { continue; }
             if let Some(previous) = &selected {
                 if self.same_trait_arguments(previous, &arguments) { continue; }
-                if operation == Operator::Add { self.ambiguous_operators.insert(id, span); }
+                if operation.regional_rhs() { self.ambiguous_operators.insert(id, span); }
                 return Ok(false);
             }
             selected = Some(arguments);
@@ -122,7 +171,7 @@ impl Infer<'_, '_> {
                 let Some((_, arguments, _)) = self.trait_application(left, &path, &environment)? else { continue; };
                 if !self.operator_arguments_match(operation, right, &arguments) { continue; }
                 if candidate.is_some() {
-                    if operation == Operator::Add { self.ambiguous_operators.insert(id, span); }
+                    if operation.regional_rhs() { self.ambiguous_operators.insert(id, span); }
                     return Ok(false);
                 }
                 candidate = Some((index, environment, arguments));

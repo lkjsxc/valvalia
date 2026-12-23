@@ -624,9 +624,45 @@ struct Infer<'a, 'b> {
     queued: Vec<bool>,
     field_types: BTreeMap<a::DeclarationId, BTreeMap<String, a::TypeId>>,
     variant_fields: BTreeMap<a::DeclarationId, BTreeMap<String, Vec<a::Field>>>,
-    loops: Vec<(Variable, bool, bool)>,
+    loops: Vec<JumpTarget>,
+    /// The label written on the expression about to be visited.
+    label: Option<String>,
+}
+/// A loop or labeled block that an enclosed break or continue can name.
+struct JumpTarget {
+    label: Option<String>,
+    result: Variable,
+    takes_value: bool,
+    block: bool,
+    /// Its condition is being inferred; only a labeled jump reaches it there.
+    condition: bool,
+    has_break: bool,
 }
 impl Infer<'_, '_> {
+    fn enter(&mut self, label: Option<String>, result: Variable, takes_value: bool, block: bool) {
+        self.loops.push(JumpTarget { label, result, takes_value, block, condition: false, has_break: false });
+    }
+    /// Closures start with no targets, so no jump leaves its own body.
+    fn jump_target(&self, label: Option<String>, jump: &str, span: a::Span) -> Result<Option<usize>> {
+        let mut index = self.loops.len();
+        if let Some(label) = label {
+            while index > 0usize {
+                index -= 1usize;
+                if self.loops[index].label.as_ref() == Some(&label) { return Ok(Some(index)); }
+            }
+            return Err(err(span, "E_NAME", &format!("no enclosing loop or block in this function or closure has the label {}",
+                a::macros::source_name(&label))));
+        }
+        if index == 0usize { return Ok(None); }
+        index -= 1usize;
+        if self.loops[index].block {
+            return Err(err(span, "E_CONTROL", &format!("{jump} directly inside a labeled block needs a label")));
+        }
+        if self.loops[index].condition {
+            return Err(err(span, "E_CONTROL", &format!("{jump} inside a while condition needs a label")));
+        }
+        Ok(Some(index))
+    }
     fn fresh(&mut self, shape: Option<Shape>, integer: bool, blocked: bool) -> Variable {
         let id = self.definition.nodes.len();
         self.definition.nodes.push(Node {
@@ -1065,6 +1101,17 @@ impl Infer<'_, '_> {
         }
         false
     }
+    /// Whether `view` refers to str or a slice and `owner` to another known type.
+    fn owner_beside_view(&self, owner: Variable, view: Variable) -> bool {
+        let (Some(Shape::Ref(_, owner)), Some(Shape::Ref(_, view))) = (self.shape(owner), self.shape(view))
+            else { return false; };
+        match (self.shape(owner), self.shape(view)) {
+            (Some(owner), Some(Shape::Slice(_))) => !matches!(owner, Shape::Slice(_)),
+            (Some(Shape::Atom(owner)), Some(Shape::Atom(view))) => view == "str" && owner != "str",
+            (Some(_), Some(Shape::Atom(view))) => view == "str",
+            _ => false,
+        }
+    }
     fn coercion_operation_pending(&self, from: Variable, to: Variable) -> bool {
         if self.pending_operation(from) || self.pending_operation(to) { return true; }
         // An unsized borrowed view must wait for the source's owned referent.
@@ -1166,15 +1213,8 @@ impl Infer<'_, '_> {
             _ => false,
         };
         if text {
-            if let Some(Shape::Nominal(declaration, _)) = self.shape(from) {
-                if self
-                    .names
-                    .library_type("string", "String", span)?
-                    .declaration
-                    == Some(declaration)
-                {
-                    return Ok(());
-                }
+            if let Some(source) = self.shape(from) {
+                if self.owned_string(&source, span) { return Ok(()); }
             }
         }
         if let Some(Shape::Slice(element)) = self.shape(to) {
@@ -2405,7 +2445,21 @@ impl Infer<'_, '_> {
                 }
                 value
             }
-            a::Expr::Block(block) => self.block(block)?,
+            a::Expr::Labeled { label, value } => {
+                self.label = Some(label);
+                self.expr(value)?
+            }
+            a::Expr::Block(block) => match self.label.take() {
+                Some(label) => {
+                    let result = self.unknown();
+                    self.enter(Some(label), result, true, true);
+                    let value = self.block(block)?;
+                    self.coerce(value, result, span)?;
+                    let has_break = self.loops.pop().unwrap().has_break;
+                    if self.never(value) && !has_break { value } else { result }
+                }
+                None => self.block(block)?,
+            },
             a::Expr::If {
                 condition,
                 then_block,
@@ -2420,24 +2474,33 @@ impl Infer<'_, '_> {
                 } else {
                     self.atom("()")
                 };
-                self.coerce(first, second, span)?;
+                if self.owner_beside_view(second, first) {
+                    // The second branch lends its String or Vec as the first one's view.
+                    self.coerce(second, first, span)?;
+                } else {
+                    self.coerce(first, second, span)?;
+                }
                 if self.never(first) { second } else { first }
             }
             a::Expr::While { condition, body } => {
+                let label = self.label.take();
+                let unit = self.atom("()");
+                self.enter(label, unit, false, false);
+                self.loops.last_mut().unwrap().condition = true;
                 let condition = self.expr(condition)?;
                 let boolean = self.atom("bool");
                 self.unify(condition, boolean, span)?;
-                let unit = self.atom("()");
-                self.loops.push((unit, false, false));
+                self.loops.last_mut().unwrap().condition = false;
                 self.block(body)?;
                 self.loops.pop();
                 unit
             }
             a::Expr::Loop { body } => {
+                let label = self.label.take();
                 let result = self.unknown();
-                self.loops.push((result, true, false));
+                self.enter(label, result, true, false);
                 self.block(body)?;
-                let (_, _, has_break) = self.loops.pop().unwrap();
+                let has_break = self.loops.pop().unwrap().has_break;
                 if has_break {
                     result
                 } else {
@@ -2449,6 +2512,7 @@ impl Infer<'_, '_> {
                 iterator,
                 body,
             } => {
+                let label = self.label.take();
                 let bindings = self.bindings.len();
                 let item = if let a::Expr::Range { start, end, .. } =
                     self.source.exprs[iterator].kind.clone()
@@ -2469,7 +2533,7 @@ impl Infer<'_, '_> {
                 };
                 self.bind_pattern(pattern, item, true)?;
                 let unit = self.atom("()");
-                self.loops.push((unit, false, false));
+                self.enter(label, unit, false, false);
                 self.block(body)?;
                 self.loops.pop();
                 self.bindings.truncate(bindings);
@@ -2509,10 +2573,12 @@ impl Infer<'_, '_> {
                 self.shaped(Shape::Never)
             }
             a::Expr::Break(value) => {
-                let Some(&(result, allow_value, _)) = self.loops.last() else {
+                let label = self.label.take();
+                let Some(target) = self.jump_target(label, "break", span)? else {
                     return Err(err(span, "E_CONTROL", "break outside a loop"));
                 };
-                if value.is_some() && !allow_value {
+                let result = self.loops[target].result;
+                if value.is_some() && !self.loops[target].takes_value {
                     return Err(err(
                         span,
                         "E_TYPE",
@@ -2525,10 +2591,18 @@ impl Infer<'_, '_> {
                     self.atom("()")
                 };
                 self.coerce(value, result, span)?;
-                self.loops.last_mut().unwrap().2 = true;
+                self.loops[target].has_break = true;
                 self.shaped(Shape::Never)
             }
-            a::Expr::Continue => self.shaped(Shape::Never),
+            a::Expr::Continue => {
+                let label = self.label.take();
+                if let Some(target) = self.jump_target(label, "continue", span)? {
+                    if self.loops[target].block {
+                        return Err(err(span, "E_CONTROL", "continue requires a loop, but this label names a block"));
+                    }
+                }
+                self.shaped(Shape::Never)
+            }
             a::Expr::Macro {
                 name,
                 args,
@@ -2570,6 +2644,12 @@ impl Infer<'_, '_> {
                     }
                     if name == "panic" || name == "unreachable" {
                         self.shaped(Shape::Never)
+                    } else if name == "format" {
+                        let string = self.names.library_type("string", "String", span)?;
+                        let Some(declaration) = string.declaration else {
+                            return Err(err(span, "E_TYPE", "format! requires the source-library String"));
+                        };
+                        self.shaped(Shape::Nominal(declaration, Vec::new()))
                     } else {
                         self.blocked()
                     }
@@ -2607,6 +2687,11 @@ impl Infer<'_, '_> {
         };
         self.definition.expressions.insert(id, value);
         Ok(value)
+    }
+    fn owned_string(&self, shape: &Shape, span: a::Span) -> bool {
+        let Shape::Nominal(declaration, _) = shape else { return false; };
+        let Ok(string) = self.names.library_type("string", "String", span) else { return false; };
+        string.declaration == Some(*declaration)
     }
     fn solve_obligation(&mut self, id: usize, obligation: Obligation) -> Result<bool> {
         match obligation {
@@ -3318,6 +3403,7 @@ impl Infer<'_, '_> {
         self.settle_equalities(false)?;
         self.settle_coercions()?;
         self.settle_equalities(true)?;
+        while self.settle_scalar_operands()? { self.settle_coercions()?; }
         self.infer_integer_borrow_queries()?;
         // Preserve the existing usize context for unresolved builtin indices.
         // A known nominal receiver keeps ordinary integer/trait inference.
@@ -3359,7 +3445,7 @@ impl Infer<'_, '_> {
             }
         }
         if let Some(span) = self.ambiguous_operators.values().next() {
-            return Err(err(*span, "E_TRAIT", "ambiguous operator RHS type; annotate the right operand"));
+            return Err(err(*span, "E_TRAIT", "ambiguous operator operand type; annotate the untyped operand"));
         }
         // All known source constraints get a chance to propagate before numeric
         // defaults. A blocked operation supplies no guessed method signature.
@@ -3429,6 +3515,7 @@ pub(super) fn infer(
         field_types: BTreeMap::new(),
         variant_fields: BTreeMap::new(),
         loops: Vec::new(),
+        label: None,
     };
     match source.function_owner(a::FunctionId { index }) {
         a::FunctionOwner::Implementation(owner) => {
@@ -3596,6 +3683,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             field_types: BTreeMap::new(),
             variant_fields: BTreeMap::new(),
             loops: Vec::new(),
+            label: None,
         };
         let subject = inference.operation_type();
         assert!(inference.pattern_pending(pattern, subject));

@@ -1,0 +1,4 @@
+// expect: reject E_MOVE
+// Iterating the view itself consumes it, as in Rust.
+fn twice(xs: &mut Vec<usize>) { for x in xs { *x += 1; } for x in xs { *x += 1; } }
+pub fn probe() -> usize { let mut xs = vec![1usize]; twice(&mut xs); xs[0] }

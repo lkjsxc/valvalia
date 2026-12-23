@@ -2,7 +2,7 @@
 //! The executable IR checker still checks concrete function and witness types.
 mod bound_solver;
 mod signature_bounds;
-mod operator_domains;
+pub(crate) mod operator_domains;
 mod associated_bindings;
 mod type_families;
 pub(crate) mod defaults;
@@ -1267,7 +1267,8 @@ impl Analysis<'_> {
                         | Expr::Cast { value, .. }
                         | Expr::Field { value, .. }
                         | Expr::Try(value)
-                        | Expr::Diverge(value) => kids.push(*value),
+                        | Expr::Diverge(value)
+                        | Expr::Labeled { value, .. } => kids.push(*value),
                         Expr::Binary { left, right, .. } => {
                             kids.push(*left);
                             kids.push(*right);
@@ -1541,6 +1542,7 @@ impl Analysis<'_> {
                             *blocks.get(then_block).unwrap_or(&0)
                         }
                         Expr::Binary { left, .. } => *exprs.get(left).unwrap(),
+                        Expr::Labeled { value, .. } => *exprs.get(value).unwrap(),
                         Expr::Return(Some(e)) | Expr::Break(Some(e)) => *exprs.get(e).unwrap(),
                         Expr::Struct { path, .. } => {
                             let mut ts = Vec::new();

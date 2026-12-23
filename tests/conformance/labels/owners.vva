@@ -1,0 +1,28 @@
+// expect: value 321
+// Every owner between the jump and its target is released once.
+struct Count<'a> { log: &'a std::cell::Cell<u64>, by: u64 }
+impl Drop for Count<'_> {
+    fn drop(&mut self) { self.log.set(self.log.get() + self.by); }
+}
+pub fn probe() -> u64 {
+    let log = std::cell::Cell::new(0u64);
+    'outer: for round in 0u64..3u64 {
+        let _hundred = Count { log: &log, by: 100u64 };
+        loop {
+            let _ten = Count { log: &log, by: 10u64 };
+            if round == 1u64 { continue 'outer; }
+            let _one = Count { log: &log, by: 1u64 };
+            if round == 2u64 { break 'outer; }
+            break;
+        }
+        log.set(log.get() - 1u64);
+    }
+    let text = 'made: {
+        let owned = "abc".to_string();
+        if log.get() == 0u64 { break 'made owned; }
+        let mut longer = owned;
+        longer.push('d');
+        longer
+    };
+    log.get() - 14u64 + text.len() as u64
+}

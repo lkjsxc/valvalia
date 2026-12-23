@@ -1,0 +1,12 @@
+// expect: value 2356
+// Vec, a mutable slice parameter, an exclusive range and an array.
+fn bump(xs: &mut [usize]) { let mut i = 0usize; for x in xs { *x += i; i += 1; } }
+pub fn probe() -> usize {
+    let mut xs = vec![1usize, 2, 3];
+    for x in &mut xs { *x += 1; }
+    bump(&mut xs[1..]);
+    let mut a = [4usize, 5];
+    let mut first = true;
+    for x in &mut a { if first { first = false; continue; } *x += 1; }
+    xs[0] * 1000 + xs[1] * 100 + xs[2] * 10 + a[1]
+}

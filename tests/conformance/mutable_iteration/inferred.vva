@@ -1,0 +1,13 @@
+// expect: value 33
+// Element types come from later use, and empty sequences run no round.
+pub fn probe() -> usize {
+    let mut xs = Vec::new();
+    for x in &mut xs { *x += 1; }
+    xs.push(1usize);
+    xs.push(2);
+    let mut apply = |v: &mut Vec<usize>, by: usize| { for x in v { *x *= by; } };
+    apply(&mut xs, 11);
+    let mut none: [usize; 0] = [];
+    for x in &mut none { *x = 1; }
+    xs[0] + xs[1]
+}

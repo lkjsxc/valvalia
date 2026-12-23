@@ -1,0 +1,40 @@
+// expect: value 13133134
+// Either branch may be the owned String or Vec that coerces to a view.
+fn show(text: &str) -> usize { text.len() }
+fn formatted(first: bool, s: &str) -> usize {
+    let made = format!("ab{}", 1usize);
+    show(if first { s } else { &made })
+}
+fn declared(first: bool, s: &str) -> usize {
+    let made: String = "ab1".to_string();
+    let text: &str = if first { s } else { &made };
+    show(text)
+}
+fn swapped(first: bool, s: &str) -> usize {
+    let made: String = "ab1".to_string();
+    show(if first { &made } else { s })
+}
+fn unannotated(first: bool, s: &str) -> usize {
+    let made: String = "ab1".to_string();
+    let text = if first { s } else { &made };
+    text.len()
+}
+// Two owned branches keep their type, so a later &str use does not change it.
+fn owned(first: bool, names: &std::collections::BTreeSet<String>) -> usize {
+    let (a, b) = ("ab".to_string(), "abc".to_string());
+    let selected = if first { &a } else { &b };
+    if names.contains(selected) { 0usize } else { show(selected) }
+}
+fn slice(first: bool, xs: &[u8]) -> usize {
+    let made: Vec<u8> = vec![1u8, 2u8];
+    let bytes = if first { xs } else { &made };
+    bytes.len()
+}
+pub fn probe() -> usize {
+    let mut shown = formatted(true, "x") * 10usize + formatted(false, "x");
+    shown = shown * 100usize + declared(true, "x") * 10usize + declared(false, "x");
+    shown = shown * 100usize + swapped(true, "x") * 10usize + swapped(false, "x");
+    shown = shown * 10usize + unannotated(false, "x");
+    let names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    shown * 10usize + owned(true, &names) + slice(false, &[7u8])
+}

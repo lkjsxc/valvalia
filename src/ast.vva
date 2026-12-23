@@ -516,6 +516,12 @@ pub enum Expr {
     Try(ExprId),
     /// A source obligation introduced by let-else expansion.
     Diverge(ExprId),
+    /// `label` names the loop or block `value`, or is the target of the break
+    /// or continue `value`. It keeps the syntax context of its written token.
+    Labeled {
+        label: String,
+        value: ExprId,
+    },
     Range {
         start: Option<ExprId>,
         end: Option<ExprId>,

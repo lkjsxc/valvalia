@@ -23,7 +23,8 @@ fn expression_edges(program: &Program, mut pending: Vec<ExprId>, mut blocks: Vec
                 }
                 Expr::Repeat { value, count } => { pending.push(*value); pending.push(*count); }
                 Expr::Unary { value, .. } | Expr::Borrow { value, .. } | Expr::Cast { value, .. }
-                | Expr::Field { value, .. } | Expr::Try(value) | Expr::Diverge(value) => pending.push(*value),
+                | Expr::Field { value, .. } | Expr::Try(value) | Expr::Diverge(value)
+                | Expr::Labeled { value, .. } => pending.push(*value),
                 Expr::Binary { left, right, .. } => { pending.push(*left); pending.push(*right); }
                 Expr::Assign { place, value, .. } => { pending.push(*place); pending.push(*value); }
                 Expr::Index { value, index } => { pending.push(*value); pending.push(*index); }

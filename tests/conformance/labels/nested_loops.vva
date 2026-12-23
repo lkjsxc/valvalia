@@ -1,0 +1,27 @@
+// expect: value 1206
+// Labeled jumps reach every loop form through every other one.
+fn first_pair(xs: &[u64], target: u64) -> u64 {
+    let mut found = 0u64;
+    'rows: for i in 0usize..xs.len() {
+        for j in 0usize..xs.len() {
+            if j == i { continue 'rows; }
+            if xs[i] + xs[j] == target { found = xs[i] * 100u64 + xs[j]; break 'rows; }
+        }
+    }
+    found
+}
+fn counted() -> u64 {
+    let mut steps = 0u64;
+    'inclusive: for i in 1u64..=3u64 {
+        let mut round = 0u64;
+        while round < 5u64 {
+            round += 1u64;
+            steps += 1u64;
+            if round == i { continue 'inclusive; }
+        }
+    }
+    steps
+}
+pub fn probe() -> u64 {
+    first_pair(&[3u64, 5u64, 12u64, 9u64], 17u64) + counted() - 6u64 + 1u64
+}

@@ -22,23 +22,7 @@ pub fn run(
 ) -> Result<(), String> {
     let mut values: Vec<ValueRequest> = Vec::new();
     let cases = vec![
-        case("mutable-vec-edit.vva", include_str!("../tests/diagnostics/mutable_vec_iteration.vva"), "probe", "2\n", "mutable Vec iteration requires IntoIterator"),
         case("mutable-receiver-edit.vva", include_str!("../tests/diagnostics/mutable_receiver_argument.vva"), "probe", "", "mutable method receiver is borrowed before its arguments"),
-        case("mutable-vec-once.vva", r#"// π: fresh names and offsets also preserve UTF-8 comments.
-pub fn probe() -> u64 {
-    let __valvalia_collection_0 = 7u64;
-    let __valvalia_index_0 = 8u64;
-    let __valvalia_current_0 = 9u64;
-    let mut calls = 0u64;
-    let mut sum = 0u64;
-    for value in &mut { calls += 1u64; vec![1u64, 2u64, 3u64, 4u64] } {
-        if *value == 2u64 { continue; }
-        *value += 10u64;
-        sum += *value;
-        if *value == 13u64 { break; }
-    }
-    calls * 1000u64 + sum + __valvalia_collection_0 + __valvalia_index_0 + __valvalia_current_0
-}"#, "probe", "1048\n", "mutable Vec iteration requires IntoIterator"),
         case("mutable-receiver-hygiene.vva", r#"struct State { started: u64 }
 impl State {
     fn set(&mut self, value: u64) { self.started = value + 1u64; }
@@ -93,11 +77,6 @@ pub fn probe() {
     for _value in &mut values {}
 }
 "#.to_string()),
-        ("mutable-vec-shadow.vva".to_string(), r#"pub fn probe() {
-    let mut values = vec![1u64];
-    { let mut values = vec![2u64]; for value in &mut values { *value += 1u64; } }
-}
-"#.to_string()),
         ("mutable-receiver-computed.vva".to_string(), r#"struct State { started: usize }
 impl State {
     fn set(&mut self, value: usize) { self.started = value; }
@@ -105,10 +84,6 @@ impl State {
 }
 pub fn probe() { let mut state = State { started: 1usize }; state.update(); }
 "#.to_string()),
-        ("mutable-vec-pattern.vva".to_string(), r#"pub fn probe() {
-    let mut values = vec![(1u64, 2u64)];
-    for (first, second) in &mut values { *first += *second; }
-}
 "#.to_string()),
     ];
     for (name, source) in unchanged {
