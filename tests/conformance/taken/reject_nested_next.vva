@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// The same limit as reject_nested_loops.vva, with both iterators driven by hand.
+pub fn probe() -> usize {
+    let mut grid = vec![vec![1usize, 2], vec![3usize]];
+    let mut rows = grid.iter_mut();
+    while let Some(row) = rows.next() {
+        let mut cells = row.iter_mut();
+        while let Some(cell) = cells.next() { *cell += 1; }
+    }
+    grid[0][0]
+}
+// diagnostic: 8:32: E_BORROW cells.rest::Some.0 conflicts with exclusive borrow held by rows.rest::Some.0 (created at 5:20)

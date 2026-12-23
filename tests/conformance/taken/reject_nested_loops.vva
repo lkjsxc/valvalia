@@ -1,9 +1,10 @@
 // expect: reject E_BORROW
 // A loop that advances one part of a split forgets which part it holds, so the inner
-// iterator meets the outer one. `split_at_mut` has the same limit. rustc accepts this.
+// iterator meets the outer one. `split_at_mut` has the same limit. A direct `for` counts
+// instead (nested_loops.vva), but a loop through an adapter does not. rustc accepts this.
 pub fn probe() -> usize {
     let mut grid = vec![vec![1usize, 2], vec![3usize]];
-    for row in grid.iter_mut() { for cell in row.iter_mut() { *cell += 1; } }
+    for (i, row) in grid.iter_mut().enumerate() { for (j, cell) in row.iter_mut().enumerate() { *cell += i + j; } }
     grid[0][0]
 }
-// diagnostic: 6:34: E_BORROW $for:14:iterator.rest::Some.0 conflicts with exclusive borrow held by $for:15:iterator.rest::Some.0 (created at 6:5)
+// diagnostic: 7:51: E_BORROW $for:18:iterator.iterator.rest::Some.0 conflicts with exclusive borrow held by $for:19:iterator.iterator.rest::Some.0 (created at 7:21)

@@ -1,9 +1,10 @@
-// expect: value 14
-// An item is iterated in turn, through `&mut` on one of the two levels.
+// expect: value 19
+// An item is iterated in turn: `iter_mut` on both levels, or `&mut` on one of them.
 pub fn probe() -> usize {
     let mut grid = vec![vec![1usize, 2], vec![3usize]];
     for row in &mut grid { for cell in row.iter_mut() { *cell += 1; } }
     for row in grid.iter_mut() { for cell in &mut *row { *cell += 1; } }
+    for row in grid.iter_mut() { row.push(0); for cell in row.iter_mut() { *cell += 1; } }
     let mut sum = 2usize;
     for row in &grid { for cell in row { sum += *cell; } }
     sum
