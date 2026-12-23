@@ -2929,6 +2929,17 @@ fn check_intrinsic(
     let output = |ty: usize| lane_slice(ty, true, TypeKind::F32);
     let half = TypeKind::Int { bits: 16, signed: false };
     let single = |ty: usize| matches!(types[ty].kind, TypeKind::F32);
+    // Bulk operations duplicate element bytes. Only primitive scalars have no
+    // provenance, cleanup, obligation or representation that this could forge.
+    let plain = |ty: usize| matches!(types[ty].kind, TypeKind::Bool | TypeKind::Char
+        | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64);
+    let plain_slice = |ty: usize, exclusive: bool| match types[ty].kind {
+        TypeKind::Ref { inner, mutable } if mutable == exclusive => match types[inner].kind {
+            TypeKind::Slice { inner: element, mutable: false } if plain(element) => Some(element),
+            _ => None,
+        },
+        _ => None,
+    };
     let valid = match name {
         IntrinsicOp::I32DotU8I8 | IntrinsicOp::I32DotI8I8 => ts.len() == 2
             && matches!(types[dt].kind, TypeKind::Int { bits: 32, signed: true })
@@ -3040,6 +3051,22 @@ fn check_intrinsic(
                     }
                     _ => false,
                 }
+        }
+        // Appends exactly args[2] copies of args[1].
+        IntrinsicOp::VecFill => {
+            ts.len() == 3 && dt == UNIT && ts[2] == U64 && plain(ts[1])
+                && match types[ts[0]].kind {
+                    TypeKind::Ref { inner: container, mutable: true } =>
+                        matches!(types[container].kind, TypeKind::Vec { inner } if inner == ts[1]),
+                    _ => false,
+                }
+        }
+        // Overwrites the common prefix. The exclusive loan excludes the source.
+        IntrinsicOp::SliceCopy => {
+            ts.len() == 2 && dt == UNIT && match (plain_slice(ts[0], true), plain_slice(ts[1], false)) {
+                (Some(target), Some(source)) => target == source,
+                _ => false,
+            }
         }
         IntrinsicOp::VecPop => {
             ts.len() == 1
@@ -3301,7 +3328,8 @@ fn seal_instruction(program: &Program, f: &Function, denied: &[bool], inst: &Ins
             // nominal payload or reveals a field of the element.
             IntrinsicOp::Replace | IntrinsicOp::Clone | IntrinsicOp::ArrayRepeat
             | IntrinsicOp::BoxNew | IntrinsicOp::VecNew | IntrinsicOp::VecLen
-            | IntrinsicOp::VecPush | IntrinsicOp::CellNew | IntrinsicOp::CellIntoInner
+            | IntrinsicOp::VecPush | IntrinsicOp::VecFill | IntrinsicOp::SliceCopy
+            | IntrinsicOp::CellNew | IntrinsicOp::CellIntoInner
             | IntrinsicOp::CellGet | IntrinsicOp::CellReplace => Ok(()),
             // These construct the destination envelope around existing elements,
             // element loans or a builtin guard.

@@ -1,12 +1,36 @@
 //! Vec operations are ordinary source over checked element access.
 use crate::prelude::Option;
-pub fn __valvalia_vec_clone<T: Clone>(source: &Vec<T>) -> Vec<T> {
-    let mut result: Vec<T> = Vec::new();
+/// True exactly for primitive scalars, whose instance the compiler supplies.
+fn __valvalia_scalar<T>() -> bool {
+    false
+}
+
+/// Append `count` clones. Primitive scalars use one checked bulk operation.
+/// Other elements clone count-1 times and move the original into the last slot.
+fn __valvalia_vec_fill<T: Clone>(target: &mut Vec<T>, value: T, count: usize) {
+    if count == 0 {
+        return;
+    }
+    let mut remaining = count - 1;
+    while remaining > 0 {
+        target.push(value.clone());
+        remaining = remaining - 1;
+    }
+    target.push(value);
+}
+
+/// Overwrite the common prefix in source order, in bulk for primitive scalars.
+fn __valvalia_slice_copy<T: Clone>(target: &mut [T], source: &[T]) {
     let mut index: usize = 0;
-    while index < source.len() {
-        result.push(source[index].clone());
+    while index < target.len() && index < source.len() {
+        target[index] = source[index].clone();
         index = index + 1;
     }
+}
+
+pub fn __valvalia_vec_clone<T: Clone>(source: &Vec<T>) -> Vec<T> {
+    let mut result: Vec<T> = Vec::new();
+    result.extend_from_slice(source);
     result
 }
 
@@ -25,20 +49,11 @@ pub fn __valvalia_vec_equal<T: PartialEq>(left: &Vec<T>, right: &Vec<T>) -> bool
     true
 }
 
-// Clone the first count-1 elements and move the original into the last slot.
 // The element expression is evaluated even when count is zero.
 #[ensures(result.len() == count)]
 pub fn __valvalia_vec_repeat<T: Clone>(value: T, count: usize) -> Vec<T> {
     let mut result: Vec<T> = Vec::new();
-    if count == 0 {
-        return result;
-    }
-    let mut remaining = count - 1;
-    while remaining > 0 {
-        result.push(value.clone());
-        remaining = remaining - 1;
-    }
-    result.push(value);
+    __valvalia_vec_fill(&mut result, value, count);
     result
 }
 
@@ -116,6 +131,13 @@ pub trait VecExtend<T: Clone> {
 
 impl<T: Clone> VecExtend<T> for Vec<T> {
     fn extend_from_slice(&mut self, values: &[T]) {
+        // The bulk operations have a start-up cost that a short append never repays.
+        if values.len() >= 32 && __valvalia_scalar::<T>() {
+            let start = self.len();
+            __valvalia_vec_fill(self, values[0].clone(), values.len());
+            __valvalia_slice_copy(&mut self[start..], values);
+            return;
+        }
         let mut index: usize = 0;
         while index < values.len() {
             self.push(values[index].clone());
@@ -371,11 +393,7 @@ pub trait SliceClone<T: Clone> {
 impl<T: Clone> SliceClone<T> for [T] {
     fn to_vec(&self) -> Vec<T> {
         let mut result: Vec<T> = Vec::new();
-        let mut index = 0usize;
-        while index < self.len() {
-            result.push(self[index].clone());
-            index += 1;
-        }
+        result.extend_from_slice(self);
         result
     }
 }
@@ -427,11 +445,7 @@ pub trait SliceCopy<T: Copy> {
 impl<T: Copy> SliceCopy<T> for [T] {
     fn copy_from_slice(&mut self, source: &[T]) {
         assert!(self.len() == source.len());
-        let mut index = 0usize;
-        while index < self.len() {
-            self[index] = source[index];
-            index += 1;
-        }
+        __valvalia_slice_copy(self, source);
     }
 }
 impl<T: Copy, const N: usize> SliceCopy<T> for [T; N] {

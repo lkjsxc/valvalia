@@ -1,4 +1,4 @@
-owner src/native.vva shared efaa4fda83a4f273e4cffc6b52aa63c92446a801a17160722a1b9b793032b50c
+owner src/native.vva shared baccaf56b30842e3b89888fe873bd76e875f1215be64fbc02f11ee0b7c0dee53
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -197,6 +197,12 @@ src/native.vva prepare_program
   read_region::emit(&muta,p)
   .bytes.push(0)
   .bytes.extend_from_slice(&data)
+owner src/native/bulk.vva shared ead6c931656ef0a870920840898f7fb94f348bdffc0ec66a1b5a3d3e2f48a362
+src/native/bulk.vva vec_fill
+  .call(self.runtime.reallocate)
+  .raw(&[0xf3,0xa4])
+src/native/bulk.vva slice_copy
+  .raw(&[0xf3,0xa4])
 owner src/native/cache.vva fragment/link 737a2e30be7a15b833e872c4b5523bafeede50d9a4671286a6058637fdbcd433
 src/native/cache.vva encode
   VVACODE4
@@ -313,7 +319,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared 64b0a250779b7910d74ec4cd2a88f5b99eb6b224d14f66ee48ed1a6cf34a3b7a
+owner src/native/intrinsics.vva shared 359aa7f61882a5ff9f28f336df3400149bc5acfbd93ca66117eaa15c21dd2615
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)

@@ -1,0 +1,6 @@
+// expect: trap R0006
+// Two bytes for each element exceed the address space.
+fn main() -> i64 {
+    let values = vec![0u16; 18446744073709551615usize];
+    values.len() as i64
+}

@@ -1,0 +1,75 @@
+//! Bulk copies of primitive scalar elements. Each operation validates its
+//! operands independently of the checker before changing any cell.
+use super::*;
+
+impl<H: Host> Interpreter<'_, H> {
+    fn plain_width(&self, ty: usize) -> Result<u64, RunError> {
+        match self.kind(ty)? {
+            TypeKind::Bool => Ok(1),
+            TypeKind::Char | TypeKind::F32 => Ok(4),
+            TypeKind::F64 => Ok(8),
+            TypeKind::Int { bits, .. } => Ok(*bits as u64 / 8),
+            _ => Err(self.invalid("bulk element is not a primitive scalar")),
+        }
+    }
+
+    fn plain_slice(&self, view: &Access) -> Result<usize, RunError> {
+        let TypeKind::Slice { inner, mutable: false } = self.kind(view.ty)? else {
+            return Err(self.invalid("slice_copy operand is not a slice"));
+        };
+        self.plain_width(*inner)?;
+        Ok(*inner)
+    }
+
+    pub(super) fn vec_fill(&mut self, values: &[(usize, Value)], result: usize) -> Result<Value, RunError> {
+        if values.len() != 3 || result != ir::UNIT || values[2].0 != ir::U64 {
+            return Err(self.invalid("invalid vec_fill signature"));
+        }
+        let view = self.intrinsic_reference(values, 0)?;
+        let element = values[1].0;
+        let width = self.plain_width(element)?;
+        if !view.writable || !matches!(self.kind(view.ty)?, TypeKind::Vec { inner } if *inner == element) {
+            return Err(self.invalid("invalid vec_fill target"));
+        }
+        let Value::Bits(count) = values[2].1 else { return Err(self.invalid("expected a fill count")); };
+        self.access(&view, true, true)?;
+        let start = self.sequence(&view)?.len();
+        let fits = match (start as u64).checked_add(count) {
+            Some(length) => length.checked_mul(width).is_some(),
+            None => false,
+        };
+        if !fits { return Err(self.trap(6, "Vec capacity overflow")); }
+        for offset in 0..count as usize {
+            let child = self.allocate(element, Some(values[1].1.clone()), false)?;
+            self.set_parent(child, Some(view.cell));
+            self.cells[child.index].parent_index = start + offset;
+            self.sequence_push(view.cell, child)?;
+        }
+        Ok(Value::Unit)
+    }
+
+    pub(super) fn slice_copy(&mut self, values: &[(usize, Value)], result: usize) -> Result<Value, RunError> {
+        if values.len() != 2 || result != ir::UNIT {
+            return Err(self.invalid("invalid slice_copy signature"));
+        }
+        let target = self.intrinsic_reference(values, 0)?;
+        let source = self.intrinsic_reference(values, 1)?;
+        let element = self.plain_slice(&target)?;
+        if self.plain_slice(&source)? != element || !target.writable || source.writable {
+            return Err(self.invalid("invalid slice_copy views"));
+        }
+        self.access(&target, true, true)?;
+        self.access(&source, false, true)?;
+        let count = self.sequence(&target)?.len().min(self.sequence(&source)?.len());
+        for index in 0..count {
+            let from = self.sequence(&source)?[index];
+            let value = self.value(from)?.clone();
+            let to = self.sequence(&target)?[index];
+            if self.cell(from)?.ty != element || self.cell(to)?.ty != element {
+                return Err(self.invalid("wrong slice element type"));
+            }
+            self.cells[to.index].value = Some(value);
+        }
+        Ok(Value::Unit)
+    }
+}

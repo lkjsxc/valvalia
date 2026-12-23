@@ -1,0 +1,31 @@
+// expect: value 42
+// Other elements keep one observable clone each, in order.
+use std::cell::Cell;
+struct Counted<'a> { id: i64, clones: &'a Cell<i64> }
+impl Clone for Counted<'_> {
+    fn clone(&self) -> Self {
+        self.clones.set(self.clones.get() * 3 + self.id);
+        Counted { id: self.id, clones: self.clones }
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+struct Pair { a: u8, b: u64 }
+
+fn main() -> i64 {
+    let clones = Cell::new(0i64);
+    let first = vec![Counted { id: 1, clones: &clones }; 3];
+    assert!(first.len() == 3 && clones.get() == 4);
+    let mut both = vec![Counted { id: 2, clones: &clones }];
+    clones.set(0);
+    both.extend_from_slice(&first[1..]);
+    assert!(both.len() == 3 && both[0].id == 2 && both[2].id == 1 && clones.get() == 4);
+    let pairs = vec![Pair { a: 3, b: 9 }; 5];
+    let mut target = [Pair { a: 0, b: 0 }; 5];
+    target[..].copy_from_slice(&pairs);
+    assert!(target[4] == pairs[0] && pairs[..].to_vec().len() == 5);
+    let texts = vec!["ab".to_string(); 2];
+    assert!(texts.clone()[1] == "ab");
+    let units = vec![(); 7];
+    assert!(units.clone().len() == 7);
+    42
+}

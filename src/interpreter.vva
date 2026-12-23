@@ -6,6 +6,7 @@ mod callable;
 mod dyn_objects;
 mod cells;
 mod scalar;
+mod bulk;
 mod simd;
 mod spec_contracts;
 pub(crate) mod spec_value;
@@ -2544,6 +2545,7 @@ impl<H: Host> Interpreter<'_, H> {
                 self.require_representation(frame.function, destination.ty)?,
             ir::IntrinsicOp::Replace | ir::IntrinsicOp::Clone | ir::IntrinsicOp::BoxNew
             | ir::IntrinsicOp::VecNew | ir::IntrinsicOp::VecLen | ir::IntrinsicOp::VecPush
+            | ir::IntrinsicOp::VecFill | ir::IntrinsicOp::SliceCopy
             | ir::IntrinsicOp::CellNew | ir::IntrinsicOp::CellIntoInner | ir::IntrinsicOp::CellGet
             | ir::IntrinsicOp::CellReplace => {}
             _ => self.require_initializer(frame.function, destination.ty)?,
@@ -2702,6 +2704,8 @@ impl<H: Host> Interpreter<'_, H> {
                 self.sequence_push(access.cell, child)?;
                 Value::Unit
             }
+            ir::IntrinsicOp::VecFill => self.vec_fill(&values, destination.ty)?,
+            ir::IntrinsicOp::SliceCopy => self.slice_copy(&values, destination.ty)?,
             ir::IntrinsicOp::VecPop if values.len() == 1 => {
                 let access = self.intrinsic_reference(&values, 0)?;
                 if !access.writable {

@@ -7908,7 +7908,7 @@ source_file("builtin_contracts.vva", Some("\nfn copied<T:Clone>(value:&T)->T{val
         record(source_case("weakened_library_helpers_cannot_grant_missing_element_contracts_0000", "vector_traits_probe.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
-sequence_mutation("pub fn __valvalia_vec_clone<T: Clone>(source: &Vec<T>) -> Vec<T> {\n    let mut result: Vec<T> = Vec::new();\n    let mut index: usize = 0;\n    while index < source.len() {\n        result.push(source[index].clone());\n        index = index + 1;\n    }\n    result\n}", "pub fn __valvalia_vec_clone<T>(_source:&Vec<T>)->Vec<T>{Vec::new()}"),
+sequence_mutation("pub fn __valvalia_vec_clone<T: Clone>(source: &Vec<T>) -> Vec<T> {\n    let mut result: Vec<T> = Vec::new();\n    result.extend_from_slice(source);\n    result\n}", "pub fn __valvalia_vec_clone<T>(_source:&Vec<T>)->Vec<T>{Vec::new()}"),
 source_file("$std/buffer.vva", None),
 source_file("$std/timers.vva", None),
 source_file("$std/json.vva", None),
@@ -7962,7 +7962,7 @@ source_file("vector_traits_probe.vva", Some("struct Item;fn probe()->bool{let va
         record(source_case("weakened_library_helpers_cannot_grant_missing_element_contracts_0002", "vector_traits_probe.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
-sequence_mutation("pub fn __valvalia_vec_clone<T: Clone>(source: &Vec<T>) -> Vec<T> {\n    let mut result: Vec<T> = Vec::new();\n    let mut index: usize = 0;\n    while index < source.len() {\n        result.push(source[index].clone());\n        index = index + 1;\n    }\n    result\n}", "pub fn __valvalia_vec_clone<T:Clone>(_source:&Vec<T>)->bool{true}"),
+sequence_mutation("pub fn __valvalia_vec_clone<T: Clone>(source: &Vec<T>) -> Vec<T> {\n    let mut result: Vec<T> = Vec::new();\n    result.extend_from_slice(source);\n    result\n}", "pub fn __valvalia_vec_clone<T:Clone>(_source:&Vec<T>)->bool{true}"),
 source_file("$std/buffer.vva", None),
 source_file("$std/timers.vva", None),
 source_file("$std/json.vva", None),

@@ -1,0 +1,53 @@
+valvalia-ir 1
+# expect: reject E_TYPE
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "u64" int 64 unsigned
+type "isize" int 64 signed
+type "u16" int 16 unsigned
+type "u32" int 32 unsigned
+type "i8" int 8 signed
+type "i16" int 16 signed
+type "char" char
+type "u128" int 128 unsigned
+type "i128" int 128 signed
+type "f32" f32
+type "Vec<u8>" vec 5
+type "&mut Vec<u8>" ref mut 17
+type "[u8]" slice shared 5
+type "&mut [u8]" ref mut 19
+type "&[u8]" ref shared 19
+type "[u8;2]" array 5 2
+type "&mut [u8;2]" ref mut 22
+type "&[u8;2]" ref shared 22
+type "&Vec<u8>" ref shared 17
+type "[i8]" slice shared 11
+type "&[i8]" ref shared 26
+type "Pair" struct copy "a" 5 "b" 5
+type "Vec<Pair>" vec 28
+type "&mut Vec<Pair>" ref mut 29
+type "[Pair]" slice shared 28
+type "&mut [Pair]" ref mut 31
+type "&[Pair]" ref shared 31
+type "&u8" ref shared 5
+type "Vec<&u8>" vec 34
+type "&mut Vec<&u8>" ref mut 35
+fn "main" 0 3
+local "$" 3 let
+@1:1 int 0 0
+@2:1 return 0
+endfn
+fn "forged" 2 0
+local "p0" 23 let
+local "p1" 24 let
+local "$" 0 let
+local "$" 0 let
+@1:1 intrinsic 2 "slice_copy" 0 1
+@2:1 unit 3
+@3:1 return 3
+endfn

@@ -103,7 +103,25 @@ impl Compiler<'_> {
             return None;
         }
         let source = &self.source.functions[instance.source];
-        let name = match super::qualified(&source.module, &source.name).as_str() {
+        let name = super::qualified(&source.module, &source.name);
+        let bulk = matches!(name.as_str(), "$std::sequence::__valvalia_vec_fill"
+            | "$std::sequence::__valvalia_slice_copy");
+        let query = name.as_str() == "$std::sequence::__valvalia_scalar";
+        if bulk || query {
+            let mut scalar = instance.substitutions.len() == 1;
+            for (_, ty) in &instance.substitutions {
+                scalar = scalar && matches!(self.types[*ty].kind, ir::TypeKind::Bool | ir::TypeKind::Char
+                    | ir::TypeKind::Int { .. } | ir::TypeKind::F32 | ir::TypeKind::F64);
+            }
+            // Every other element type compiles the declared source body.
+            if !scalar { return None; }
+        }
+        let name = match name.as_str() {
+            // The source body answers false.
+            "$std::sequence::__valvalia_scalar" => return Some(self.primitive_body(index, source.span,
+                |dst: usize, _: Vec<usize>| ir::Op::Int { dst, value: 1 })),
+            "$std::sequence::__valvalia_vec_fill" => ir::IntrinsicOp::VecFill,
+            "$std::sequence::__valvalia_slice_copy" => ir::IntrinsicOp::SliceCopy,
             "$std::cell::__valvalia_cell_new" | "$std::cell::__valvalia_refcell_new" => {
                 ir::IntrinsicOp::CellNew
             }
@@ -128,6 +146,11 @@ impl Compiler<'_> {
             }
             _ => return None,
         };
+        Some(self.primitive_body(index, source.span,
+            |dst: usize, args: Vec<usize>| ir::Op::Intrinsic { dst, name, args }))
+    }
+
+    fn primitive_body<F: Fn(usize, Vec<usize>) -> ir::Op>(&self, index: usize, span: a::Span, operation: F) -> ir::Function {
         let mut function = self.functions[index].clone();
         let dst = function.locals.len();
         let result = function.result;
@@ -141,17 +164,17 @@ impl Compiler<'_> {
             args.push(parameter);
         }
         function.body.push(ir::Instruction {
-            op: ir::Op::Intrinsic { dst, name, args },
+            op: operation(dst, args),
             file: None,
-            line: source.span.line,
-            column: source.span.column,
+            line: span.line,
+            column: span.column,
         });
         function.body.push(ir::Instruction {
             op: ir::Op::Return { src: dst },
             file: None,
-            line: source.span.line,
-            column: source.span.column,
+            line: span.line,
+            column: span.column,
         });
-        Some(function)
+        function
     }
 }

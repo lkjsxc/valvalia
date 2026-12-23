@@ -419,7 +419,8 @@ pub(super) fn observe(body: &mut Body, program: &Program, facts: &TypeFacts, fun
             opaque_use(body, facts, types, function, state, *callee, line)?;
             for value in args { opaque_use(body, facts, types, function, state, *value, line)?; }
         }
-        Op::Intrinsic { name: IntrinsicOp::VecPush, args, .. } =>
+        // The remaining operands are scalars or a shared scalar view.
+        Op::Intrinsic { name: IntrinsicOp::VecPush | IntrinsicOp::VecFill | IntrinsicOp::SliceCopy, args, .. } =>
             place_effect(body, facts, types, function, state, &receiver(args[0]), Kind::Write, line)?,
         Op::Intrinsic { name: IntrinsicOp::Replace, dst, args } => {
             let place = receiver(args[0]);

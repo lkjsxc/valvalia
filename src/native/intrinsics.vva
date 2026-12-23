@@ -967,6 +967,8 @@ impl Body<'_> {
             }
             IntrinsicOp::VecPush => self.intrinsic_vec_push(dst, args),
             IntrinsicOp::VecPop => self.intrinsic_vec_pop(dst, args)?,
+            IntrinsicOp::VecFill => self.vec_fill(dst, args),
+            IntrinsicOp::SliceCopy => self.slice_copy(dst, args)?,
             IntrinsicOp::SplitAtMut => {
                 let slice = match self.program.types[self.ty(args[0])].kind {
                     TypeKind::Ref { inner, .. } => inner,

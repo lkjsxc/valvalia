@@ -449,6 +449,8 @@ pub enum IntrinsicOp {
     WorldUnixListen,
     ArenaIncarnation,
     WorldOpenExecutable,
+    VecFill,
+    SliceCopy,
     F32Dot,
     F32Axpy,
     F32Scale,
@@ -466,7 +468,7 @@ impl IntrinsicOp {
     pub fn pure(self) -> bool {
         matches!(self, Self::CharFromU32 | Self::F32FromBits | Self::F32ToBits | Self::F64FromBits | Self::F64ToBits
             | Self::ArrayRepeat | Self::StrLen | Self::StrAsBytes | Self::StrFromUtf8
-            | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::DisjointMut | Self::SplitAtMut
+            | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::VecFill | Self::SliceCopy | Self::DisjointMut | Self::SplitAtMut
             | Self::Replace | Self::BoxNew | Self::Cast | Self::Clone
             | Self::CellNew | Self::CellIntoInner | Self::CellGet | Self::CellReplace
             | Self::RefCellTryBorrow | Self::RefCellTryBorrowMut | Self::ArenaIncarnation
@@ -491,6 +493,8 @@ impl IntrinsicOp {
             "vec_len" => Some(IntrinsicOp::VecLen),
             "vec_push" => Some(IntrinsicOp::VecPush),
             "vec_pop" => Some(IntrinsicOp::VecPop),
+            "vec_fill" => Some(IntrinsicOp::VecFill),
+            "slice_copy" => Some(IntrinsicOp::SliceCopy),
             "split_at_mut" => Some(IntrinsicOp::SplitAtMut),
             "disjoint_mut" => Some(IntrinsicOp::DisjointMut),
             "replace" => Some(IntrinsicOp::Replace),
@@ -639,6 +643,8 @@ impl IntrinsicOp {
             IntrinsicOp::VecLen => "vec_len",
             IntrinsicOp::VecPush => "vec_push",
             IntrinsicOp::VecPop => "vec_pop",
+            IntrinsicOp::VecFill => "vec_fill",
+            IntrinsicOp::SliceCopy => "slice_copy",
             IntrinsicOp::SplitAtMut => "split_at_mut",
             IntrinsicOp::DisjointMut => "disjoint_mut",
             IntrinsicOp::Replace => "replace",

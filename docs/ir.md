@@ -189,7 +189,7 @@ operations even though they are not intrinsic instructions.
 The capability-free intrinsic set is `char_from_u32`, `f32_from_bits`,
 `f32_to_bits`, `f64_from_bits`, `f64_to_bits`, `array_repeat`, `str_len`,
 `str_as_bytes`, `str_from_utf8`, `assert`, `vec_new`, `vec_len`, `vec_push`,
-`vec_pop`, `disjoint_mut`, `split_at_mut`, `replace`, `box_new`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
+`vec_pop`, `vec_fill`, `slice_copy`, `disjoint_mut`, `split_at_mut`, `replace`, `box_new`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
 `cell_get`, `cell_replace`, `refcell_try_borrow`, `refcell_try_borrow_mut`,
 `arena_incarnation` and the [dense slice operations](#dense-slice-intrinsics).
 Their native and interpreter implementations have no user allocator or trap
@@ -570,6 +570,8 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | --- | --- |
 | `array_repeat` | Copy one element into a declared array of length at least two. |
 | `vec_new vec_len vec_push vec_pop` | Typed array/slice/vector length and vector ownership operations; mutation requires an exclusive vector reference. |
+| `vec_fill` | `(&mut Vec<T>, T, usize) -> ()` for a primitive scalar T: append that many copies. Exceeding the representable extent traps R0006 before any write. |
+| `slice_copy` | `(&mut [T], &[T]) -> ()` for a primitive scalar T: overwrite the common prefix and preserve the suffix. The exclusive loan excludes overlap. |
 | `split_at_mut` | Consume `(&mut [T], usize)` for sized T and return a non-Copy two-field struct. Each field has the input slice reference type. Check the cut against the length before lending either half. |
 | `disjoint_mut` | Consume `(&mut [T], usize, usize)` and return a non-Copy two-field struct containing the same `&mut T` type in each field; T must be sized. Both indices must differ and be in bounds, otherwise R0003. The checker mints owner-bound sibling loans; no serialized partition identity is accepted. |
 | `box_new` | Consume one value into Box of that exact type. |
@@ -1219,6 +1221,7 @@ At each reachable instruction the
 checker resolves descriptor origins and records writes, extraction of the
 affine value at a place, removal of storage strictly inside a place, and
 escaping aliases. `vec_push` writes and consumes its receiver descriptor.
+`vec_fill` and `slice_copy` do the same with their first operand.
 `vec_pop` also removes from inside its receiver. Copies and releasing a
 descriptor leave the owner live. A protected loan is one whose referent is the
 payload of an owner or a part of it. Its aliases may not escape, and the

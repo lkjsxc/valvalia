@@ -47,6 +47,7 @@ pub(crate) mod uefi;
 pub mod profiling;
 mod registers;
 mod scalar;
+mod bulk;
 mod simd;
 mod spec_contracts;
 mod wide;
@@ -362,7 +363,7 @@ pub(super) fn copy_contract(
             }
             Op::Intrinsic { name, args, .. } if subsite == 0 => {
                 let (ty, source, destination) = match name {
-                    IntrinsicOp::VecPush if args.len() == 2 => (
+                    IntrinsicOp::VecPush | IntrinsicOp::VecFill if args.len() >= 2 => (
                         body.locals.get(args[1])?.ty, COPY_ROLE_LOCAL, COPY_ROLE_VEC_ELEMENT),
                     IntrinsicOp::VecPop if args.len() == 1 => {
                         let reference = body.locals.get(args[0])?.ty;
