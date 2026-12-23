@@ -31,7 +31,7 @@ inductive Op where
   | callArg (src : Nat)
   | ret (src : Option Nat)
   | trap | nop
-  | replacePayload | intrinsicToken | nestedToken | borrowToken | dynToken | copyToken
+  | replacePayload | intrinsicToken | nestedToken | lentPayload | dynToken | copyToken
   deriving Repr, DecidableEq
 
 private def moved (s : State) (src dst : Nat) : State :=
@@ -63,7 +63,7 @@ def step (s : State) : Op → Option State
   | .ret (some x) =>
     if x ∈ s.whole ∧ (without s.whole x).isEmpty ∧ s.shell.isEmpty then some {} else none
   | .trap | .nop => some s
-  | .replacePayload | .intrinsicToken | .nestedToken | .borrowToken | .dynToken | .copyToken => none
+  | .replacePayload | .intrinsicToken | .nestedToken | .lentPayload | .dynToken | .copyToken => none
 
 /-- Follow one particular token. Equal type, a fresh constructor and tokens in
 other locals cannot stand in for it. A whole local move changes its identity's
