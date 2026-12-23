@@ -389,7 +389,11 @@ admission and execution, and retain refusal controls for diagnostic changes.
 - Keep frontend, checker, backend, interpreter, CLI, library and runtime in one static
  executable. Stages pass checked IR in memory. Text IR remains for exports, .vvair inputs,
  tests and mutation.
-- Check every user body and demanded library body. `check-library` checks every library body.
+- Check every user body and demanded library body. `check-library` checks every library body, including
+ modules such as `std::regex` that load only for programs that name them.
+ It also proves the library's own implementation contracts and generic call flow. Other commands
+ repeat those two proofs only when a library file differs from the embedded text. Coherence always
+ compares authored implementations with the library's.
 - Bootstrap without Rust or Node. Preserve two consecutive byte-identical current-emitter
  generations, bridging a stale emitter when needed. Refresh the stored seed after
  source/emitter changes in a separate compiler-owned commit. Keep source within the stored

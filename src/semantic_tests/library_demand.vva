@@ -190,6 +190,48 @@ fn optional_command_library_is_closed_and_fully_checked() {
     }
 }
 
+/// Only the driver marks a library as equal to the embedded text. The mark leaves
+/// out what check-library proved, never a check that authored source can affect.
+fn an_unchanged_library_keeps_every_authored_check() {
+    let library = "pub trait Parent { fn parent(&self) -> i64; } pub trait Child: Parent { fn child(&self) -> i64; } \
+        pub struct Item { pub value: i64 } impl Child for Item { fn child(&self) -> i64 { self.value } } \
+        pub trait Shape { fn area(&self) -> i64; } impl Shape for i64 { fn area(&self) -> i64 { 1 } }";
+    let growing = "pub fn grow<T>(value: T) { grow::<Vec<T>>(vec![value]); }";
+    let cases = vec![
+        // The library's own faults need complete validation.
+        ("fn main() {}", library, "E_TRAIT", ""),
+        ("fn main() {}", growing, "E_RECURSION", ""),
+        // Authored faults do not.
+        ("struct Own {} impl std::Child for Own { fn child(&self) -> i64 { 1 } } fn main() {}", library, "E_TRAIT", "E_TRAIT"),
+        ("struct Own {} impl std::Shape for Own { fn area(&self) -> bool { true } } fn main() {}", library, "E_TRAIT", "E_TRAIT"),
+        ("impl std::Shape for i64 { fn area(&self) -> i64 { 2 } } fn main() {}", library, "E_TRAIT", "E_TRAIT"),
+        ("fn own<T>(value: T) { own::<Vec<T>>(vec![value]); } fn main() {}", "", "E_RECURSION", "E_RECURSION"),
+    ];
+    for (user, library, changed, unchanged) in cases {
+        for (mark, expected) in vec![(false, changed), (true, unchanged)] {
+            let mut resolved = crate::elaborate::resolve(&parsed(user, library)).unwrap();
+            resolved.library_unchanged = mark;
+            let code = match crate::generics::validate(&resolved) {
+                Ok(()) => String::new(),
+                Err(problem) => problem.code,
+            };
+            assert_eq!(code.as_str(), expected, "{user}");
+        }
+    }
+}
+
+/// Modules mounted on demand are part of what the unchanged-library mark trusts.
+fn the_library_check_loads_modules_mounted_on_demand() {
+    let report = source::load_report("case/check.vva", Some("$std/lib.vva"), &mut |path: &str| -> Result<Option<Vec<u8>>, String> {
+        if path == "case/check.vva" { Ok(Some(source::LIBRARY_CHECK_ROOT.as_bytes().to_vec())) } else { Ok(crate::embedded::library(path)) }
+    });
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    for name in vec!["regex", "regex_syntax", "regex_unicode", "regex_program", "regex_search"] {
+        let path = format!("$std/{name}.vva");
+        assert!(report.program.files.iter().any(|file| file.path == path), "{path}");
+    }
+}
+
 pub fn run() -> usize {
     every_unused_user_body_is_checked();
     unused_library_bodies_are_checked_by_the_full_library_mode();
@@ -199,5 +241,7 @@ pub fn run() -> usize {
     unused_library_destructors_are_deferred_with_other_bodies();
     unused_library_layouts_still_obey_the_header_rules();
     optional_command_library_is_closed_and_fully_checked();
-    8usize
+    an_unchanged_library_keeps_every_authored_check();
+    the_library_check_loads_modules_mounted_on_demand();
+    10usize
 }

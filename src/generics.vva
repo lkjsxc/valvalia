@@ -1679,7 +1679,10 @@ fn finite(source: &Program) -> Result<(), Diagnostic> {
         analysis.nodes.push(nodes);
     }
     for i in 0..source.functions.len() {
-        if !analysis.nodes[i].is_empty() {
+        // Library source cannot name an authored function, so no recursive
+        // component that reaches one passes through a library body.
+        if !analysis.nodes[i].is_empty()
+            && !library_established(source, &source.functions[i].module) {
             analysis.function(i);
         }
     }
@@ -1727,6 +1730,13 @@ fn trait_applications(source: &Program) -> Result<(), Diagnostic> {
         }
     }
     Ok(())
+}
+
+/// Whether check-library already established this module's own implementation
+/// contracts and generic call flow. Neither depends on authored source.
+/// Coherence still compares every pair: an authored implementation can overlap.
+fn library_established(source: &Program, module: &str) -> bool {
+    source.library_unchanged && (module == "$std" || module.starts_with("$std::"))
 }
 
 pub fn validate(source: &Program) -> Result<(), Diagnostic> {
@@ -3430,6 +3440,7 @@ fn implementation_projection_terms(
 fn signatures(source: &Program) -> Result<(), Diagnostic> {
     let implementations = ImplementationIndex::new(source)?;
     for (implementation_index, implementation) in source.impls.iter().enumerate() {
+        if library_established(source, &implementation.module) { continue; }
         let trait_id = match implementation.trait_ty {
             Some(id) => id,
             None => continue,

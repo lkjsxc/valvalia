@@ -1,0 +1,24 @@
+valvalia-ir 1
+# expect: reject E_IR
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "File" file
+fn "store" 2 0
+local "held" 7 mut
+local "next" 7 let
+local "done" 0 let
+@2 assign 1 0
+@3 unit 2
+@4 drop 0
+@5 return 2
+endfn
+fn "probe" 0 3
+local "result" 3 let
+@9 int 0 42
+@9 return 0
+endfn
