@@ -1,0 +1,3 @@
+// expect: reject E_STAGE
+mod m { pub struct R { pub a: u8, b: u8 } }
+fn main() -> u8 { let r = m::R { comptime for f in m::R.fields() { f: 1 } }; r.a }

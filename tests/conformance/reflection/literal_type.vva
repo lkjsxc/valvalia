@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+struct R { a: u8, b: bool }
+fn main() -> u8 { let r = R { comptime for f in R.fields() { f: 1u8 } }; r.a }

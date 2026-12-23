@@ -504,6 +504,33 @@ fn read<comptime T: type>(bytes: &[u8]) -> T {
 let header = read::<Header>(&file);
 ```
 
+A record literal takes a field loop too, so building a record needs neither
+`Default` nor a count of its fields:
+
+```rust
+fn read<comptime T: type>(b: &[u8], at: &mut usize) -> Option<T> {
+    Some(T { comptime for f in T.fields() { f: f.ty::read(b, at)? } })
+}
+```
+
+The loop writes `f: value` for its own field and nothing else. The copies are
+ordinary field values in declaration order, so the rules of a record literal
+hold: each field exactly once, and no record before the last value exists. When
+a value leaves early through `?` or `return`, the values already built drop in
+reverse order. Named fields may stand beside the loop.
+
+When fields arrive in another order, `comptime T.map_fields(|f| value)` makes a
+record with one slot for each field. A slot has the field's name and the type of
+its own value:
+
+```rust
+let mut slots = comptime T.map_fields(|f| None::<f.ty>);
+comptime for f in T.fields() {
+    if name == f.name { slots.(f) = Some(f.ty::parse(text)?); }
+}
+Some(T { comptime for f in T.fields() { f: slots.(f)? } })
+```
+
 A `const fn` may take the type as its first argument instead, which suits an
 array length:
 

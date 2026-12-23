@@ -6,7 +6,7 @@ use super::{Namespace, Resolver, Result, last_name, visible};
 use crate::ast::*;
 use crate::ast::macros::source_name;
 
-use crate::syntax::comptime::{FIELD, FIELD_TYPE, FIELDS};
+use crate::syntax::comptime::{FIELD, FIELD_TYPE, FIELDS, SLOTS, VALUES};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const INSTANCE: &str = "$instance:";
@@ -22,7 +22,12 @@ fn problem(span: Span, message: &str) -> Diagnostic {
 }
 
 pub(crate) fn is_field_loop(program: &Program, iterator: ExprId) -> bool {
-    matches!(&program.exprs[iterator].kind, Expr::Path(path) if path.name == FIELDS)
+    matches!(&program.exprs[iterator].kind, Expr::Path(path) if path.name == FIELDS || path.name == VALUES)
+}
+
+/// Whether a program has records whose field types come from a body.
+pub(crate) fn has_slots(program: &Program) -> bool {
+    program.structs.iter().any(|record| record.name.starts_with(SLOTS))
 }
 
 /// Last path segments that can select a template, including import aliases.
@@ -87,6 +92,8 @@ struct Expansion<'a> {
     envs: Vec<Env>,
     work: Vec<(Node, usize)>,
     instances: BTreeMap<(usize, String), usize>,
+    /// The slot record of each visited record.
+    slots: BTreeMap<usize, usize>,
     /// Last path segments that can select a template, including import aliases.
     candidates: BTreeSet<String>,
     limit: usize,
@@ -109,9 +116,16 @@ pub(super) fn expand(source: &Program) -> Result<Program> {
         }
     }
     let mut unused: BTreeSet<ExprId> = BTreeSet::new();
+    for (id, node) in source.exprs.iter().enumerate() {
+        let Expr::For { iterator, .. } = &node.kind else { continue; };
+        if matches!(&source.exprs[*iterator].kind, Expr::Path(path) if path.name == VALUES) {
+            unused.insert(id);
+            unused.insert(*iterator);
+        }
+    }
     for body in dead { for id in walk::block_expressions(source, body) { unused.insert(id); } }
     let mut expansion = Expansion { names: &names, p: source.clone(), envs: vec![Env::default()], work: Vec::new(),
-        instances: BTreeMap::new(), candidates: candidates(source), limit: source.exprs.len() + NODE_LIMIT };
+        instances: BTreeMap::new(), slots: BTreeMap::new(), candidates: candidates(source), limit: source.exprs.len() + NODE_LIMIT };
     expansion.p.copies = Copies { first_expression: source.exprs.len(), first_pattern: source.patterns.len(), ..Copies::default() };
     for id in 0usize..source.exprs.len() {
         if !unused.contains(&id) { expansion.in_place(id)?; }
@@ -178,6 +192,16 @@ impl Expansion<'_> {
             Expr::For { pattern, iterator, body } if is_field_loop(&self.p, iterator) => {
                 let kind = self.field_loop(pattern, iterator, body, site, 0usize)?;
                 self.p.exprs[id].kind = kind;
+            }
+            Expr::Struct { path, fields, base } if fields.iter().any(|(name, _)| name.starts_with(FIELD)) => {
+                let mut values = Vec::new();
+                let mut path = path;
+                for (name, value) in fields {
+                    if !name.starts_with(FIELD) { values.push((name, value)); continue; }
+                    let owner = self.field_values(value, site, 0usize, &mut values)?;
+                    if path.name == SLOTS { path = self.slot_path(owner); }
+                }
+                self.p.exprs[id].kind = Expr::Struct { path, fields: values, base };
             }
             _ => {}
         }
@@ -780,6 +804,58 @@ impl Expansion<'_> {
         Ok(Expr::Block(block))
     }
 
+    /// Copy the value of each field into a record literal. Return the record.
+    /// The literal's own rules demand every field exactly once.
+    fn field_values(&mut self, id: ExprId, site: Site, env: usize, values: &mut Vec<(String, ExprId)>) -> Result<usize> {
+        let Expr::For { pattern, iterator, body } = self.p.exprs[id].kind.clone() else { return Err(problem(site.span, "a field value needs its loop")); };
+        let Pattern::Bind { name: binder, .. } = self.p.patterns[pattern].kind.clone() else {
+            return Err(problem(site.span, "a field loop binds one name"));
+        };
+        let Expr::Path(path) = self.p.exprs[iterator].kind.clone() else { return Err(problem(site.span, "a field loop visits a record type")); };
+        self.exits(body)?;
+        let head = self.expr_site(iterator);
+        let ty = self.closed(path.qualification.unwrap().receiver, env, 0usize)?;
+        let (owner, _) = self.record(ty, head.span)?;
+        let value = self.p.blocks[body].tail.unwrap();
+        for field in self.record_fields(ty, head)? {
+            let name = field.name.clone();
+            let mut inner = self.envs[env].clone();
+            inner.fields.insert(binder.clone(), field);
+            let at = self.envs.len();
+            self.envs.push(inner);
+            values.push((name, self.expr(value, at)));
+        }
+        Ok(owner)
+    }
+
+    /// One ordinary generic record serves every slot type of a visited record.
+    fn slot_path(&mut self, owner: usize) -> Path {
+        let found = self.slots.get(&owner).copied();
+        let index = match found {
+            Some(index) => index,
+            None => {
+                let source = self.p.structs[owner].clone();
+                let site = Site { scope: super::module(&self.p, &source.module), block: None, span: source.span };
+                let mut generics = Vec::new();
+                let mut fields = Vec::new();
+                for (at, field) in source.fields.iter().enumerate() {
+                    let name = format!("$slot{at}");
+                    let ty = self.named_type(&name, Vec::new(), site);
+                    generics.push(GenericParam { name, bounds: Vec::new(), default: None, lifetime: false,
+                        constant: false, implicit: false, span: source.span });
+                    fields.push(crate::ast::Field { name: field.name.clone(), ty, public: Visibility::Public, span: field.span });
+                }
+                let index = self.p.structs.len();
+                self.p.structs.push(Struct { name: format!("{SLOTS}:{}", source.name), module: source.module, generics,
+                    predicates: Vec::new(), fields, tuple: false, unit: false, attrs: Vec::new(),
+                    public: Visibility::Public, span: source.span });
+                self.slots.insert(owner, index);
+                index
+            }
+        };
+        Path { name: format!("{RECORD}{index}"), declaration: None, qualification: None, args: Vec::new(), bindings: Vec::new() }
+    }
+
     /// The copies are not iterations, so a loop exit would leave an outer loop.
     fn exits(&self, body: BlockId) -> Result<()> {
         let all = walk::block_expressions(&self.p, body);
@@ -864,9 +940,14 @@ impl Expansion<'_> {
                 Expr::Field { value: self.expr(value, env), name }
             }
             Expr::Struct { path, fields, base } => {
-                let path = self.record_path(path, site, env)?;
+                let slots = path.name == SLOTS;
+                let mut path = if slots { path } else { self.record_path(path, site, env)? };
                 let mut values = Vec::new();
-                for (name, value) in fields { values.push((name, self.expr(value, env))); }
+                for (name, value) in fields {
+                    if !name.starts_with(FIELD) { values.push((name, self.expr(value, env))); continue; }
+                    let owner = self.field_values(value, site, env, &mut values)?;
+                    if slots { path = self.slot_path(owner); }
+                }
                 Expr::Struct { path, fields: values, base: self.maybe(base, env) }
             }
             Expr::Tuple(values) => Expr::Tuple(self.exprs(&values, env)),

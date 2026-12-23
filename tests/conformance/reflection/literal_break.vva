@@ -1,0 +1,3 @@
+// expect: reject E_STAGE
+struct R { a: u8, b: u8 }
+fn main() -> u8 { loop { let r = R { comptime for f in R.fields() { f: break } }; return r.a; } 0 }

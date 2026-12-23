@@ -4946,6 +4946,7 @@ impl Parser {
             return self.prefix(allow_struct);
         }
         if let Some(value) = self.field_value()? { return Ok(value); }
+        if let Some(value) = self.field_slots()? { return Ok(value); }
         if self.suspend_ahead() { return self.suspend_value(); }
         if self.probing && self.is("async") {
             let mut next = self.at + 1usize;
@@ -5512,6 +5513,11 @@ impl Parser {
             let mut base = None;
             while !self.is("}") {
                 self.field_lints()?;
+                if let Some(values) = self.literal_fields()? {
+                    fields.push(values);
+                    self.take(",");
+                    continue;
+                }
                 if self.take("..") {
                     base = Some(self.expr(true)?);
                     self.take(",");

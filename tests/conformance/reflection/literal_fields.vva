@@ -1,0 +1,25 @@
+// expect: value 42
+// A literal writes every field from its loop, with no Default and no count.
+struct Word { a: u8, b: u16 }
+struct Text { name: String, size: usize }
+trait Read: Sized { fn read(bytes: &[u8], at: &mut usize) -> Option<Self>; }
+impl Read for u8 { fn read(b: &[u8], at: &mut usize) -> Option<u8> { let v = b.get(*at).copied()?; *at += 1; Some(v) } }
+impl Read for u16 { fn read(b: &[u8], at: &mut usize) -> Option<u16> { Some(u8::read(b, at)? as u16 | (u8::read(b, at)? as u16) << 8) } }
+impl Read for usize { fn read(b: &[u8], at: &mut usize) -> Option<usize> { Some(u8::read(b, at)? as usize) } }
+impl Read for String { fn read(b: &[u8], at: &mut usize) -> Option<String> { let n = u8::read(b, at)?; let mut s = String::new(); for _ in 0u8..n { s.push('x'); } Some(s) } }
+fn read<comptime T: type>(b: &[u8], at: &mut usize) -> Option<T> {
+    Some(T { comptime for f in T.fields() { f: f.ty::read(b, at)? } })
+}
+fn half<comptime T: type>(n: u16) -> T { T { a: 7, comptime for f in Rest.fields() { f: n } } }
+struct Rest { b: u16 }
+pub fn probe() -> usize {
+    let bytes = [1u8, 2, 1, 3, 9];
+    let mut at = 0usize;
+    let word = read::<Word>(&bytes, &mut at).unwrap();
+    let text = read::<Text>(&bytes, &mut at).unwrap();
+    let short = read::<Word>(&bytes, &mut at).is_none();
+    let plain = Word { comptime for f in Word.fields() { f: f.name.len() as f.ty } };
+    let some = half::<Word>(5);
+    (word.a == 1 && word.b == 258) as usize * 10 + text.name.len() + text.size + short as usize
+        + (plain.a as usize + plain.b as usize) + some.a as usize + some.b as usize + at
+}

@@ -1,0 +1,3 @@
+// expect: reject E_MOVE
+struct R { a: String }
+fn main() -> usize { let s = comptime R.map_fields(|f| String::new()); let x = R { comptime for f in R.fields() { f: s.(f) } }; let y = s.a; x.a.len() + y.len() }

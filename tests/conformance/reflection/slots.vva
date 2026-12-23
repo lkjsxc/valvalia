@@ -1,0 +1,38 @@
+// expect: value 42
+// Fields arrive in any order. The record exists only when each slot is full.
+struct Order { id: u64, name: String, note: Option<String> }
+trait Field: Sized { fn parse(s: &str) -> Option<Self>; fn absent() -> Option<Self> { None } }
+impl Field for u64 { fn parse(s: &str) -> Option<u64> { s.parse().ok() } }
+impl Field for String { fn parse(s: &str) -> Option<String> { Some(s.to_string()) } }
+impl Field for Option<String> {
+    fn parse(s: &str) -> Option<Option<String>> { Some(Some(s.to_string())) }
+    fn absent() -> Option<Option<String>> { Some(None) }
+}
+#[derive(PartialEq)]
+enum Fault { Unknown, Bad, Missing(String) }
+fn record<comptime T: type>(pairs: &[(&str, &str)]) -> Result<T, Fault> {
+    let mut slots = comptime T.map_fields(|f| None::<f.ty>);
+    for (key, text) in pairs {
+        let mut known = false;
+        comptime for f in T.fields() {
+            if *key == f.name {
+                slots.(f) = Some(match f.ty::parse(text) { Some(v) => v, None => return Err(Fault::Bad) });
+                known = true;
+            }
+        }
+        if !known { return Err(Fault::Unknown); }
+    }
+    Ok(T { comptime for f in T.fields() {
+        f: match slots.(f).or_else(|| f.ty::absent()) { Some(v) => v, None => return Err(Fault::Missing(f.name.to_string())) }
+    } })
+}
+struct One { id: u64 }
+pub fn probe() -> usize {
+    let full = record::<Order>(&[("name", "abc"), ("id", "30")]).ok().unwrap();
+    let note = record::<Order>(&[("note", "xy"), ("name", ""), ("id", "1")]).ok().unwrap();
+    let mut n = full.id as usize + full.name.len() + full.note.is_none() as usize + note.note.unwrap().len();
+    n += (record::<Order>(&[("id", "4")]).err() == Some(Fault::Missing("name".to_string()))) as usize;
+    n += (record::<Order>(&[("name", "q"), ("id", "z")]).err() == Some(Fault::Bad)) as usize;
+    n += (record::<Order>(&[("name", "q"), ("no", "z")]).err() == Some(Fault::Unknown)) as usize;
+    n + record::<One>(&[("id", "3")]).ok().unwrap().id as usize
+}

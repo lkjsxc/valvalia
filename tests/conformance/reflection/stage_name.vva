@@ -1,0 +1,3 @@
+// expect: value 6
+// comptime is no keyword outside its own forms.
+pub fn probe() -> usize { let mut comptime = Vec::new(); comptime.push(5usize); let n = comptime.len(); { let comptime = n; comptime as usize + 5 } }

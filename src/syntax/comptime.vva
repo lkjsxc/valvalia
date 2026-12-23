@@ -49,11 +49,15 @@ impl Parser {
 }
 
 use crate::ast::macros::local_name;
-use super::{BlockPart, GenericParam, Pattern, QualifiedPath, Stmt, TokenKind};
+use super::{Block, BlockPart, GenericParam, Pattern, QualifiedPath, Stmt, TokenKind};
 
 /// A field loop stays one ordinary for over this reserved member of its record
 /// type until resolution knows the record.
 pub(crate) const FIELDS: &str = "$fields";
+/// The same member where each copy is one field's value in a record literal.
+pub(crate) const VALUES: &str = "$values";
+/// A literal of the record that has one slot for each visited field.
+pub(crate) const SLOTS: &str = "$slots";
 /// Prefixes for a name or width value, a field place and a field type.
 pub(crate) const FIELD: &str = "$field:";
 pub(crate) const FIELD_TYPE: &str = "$ty:";
@@ -110,6 +114,73 @@ impl Parser {
         self.fields.pop();
         let value = self.add_finished_expr(Expr::For { pattern, iterator, body: body? }, span);
         Ok(BlockPart::Statement(Stmt::Expr { value, semicolon: true }))
+    }
+
+    fn field_values(&mut self, span: Span, binder: String, site: Span, receiver: TypeId, member_span: Span,
+        end: &str) -> Result<(String, ExprId), Diagnostic> {
+        if self.fields.contains(&binder) {
+            return Err(Diagnostic::new(site, "E_STAGE", "a nested field loop needs another name"));
+        }
+        let pattern = self.add_finished_pattern(Pattern::Bind { name: binder.clone(), mutable: false,
+            by_ref: false, ref_mut: false }, site);
+        let mut path = plain(VALUES.to_string());
+        path.qualification = Some(QualifiedPath { receiver, trait_ty: None, member_span });
+        let iterator = self.add_finished_expr(Expr::Path(path), site);
+        self.fields.push(binder.clone());
+        let value = self.expr(true);
+        self.fields.pop();
+        let value = value?;
+        self.take(",");
+        self.expect(end)?;
+        let extent = self.program.exprs[value].span;
+        let body = self.program.blocks.len();
+        self.program.blocks.push(Block { scope: self.scope, parent: self.block, statements: Vec::new(), tail: Some(value), span: extent });
+        Ok((format!("{FIELD}{binder}"), self.add_finished_expr(Expr::For { pattern, iterator, body }, span)))
+    }
+
+    /// `comptime for f in T.fields() { f: value }` inside a record literal.
+    pub(super) fn literal_fields(&mut self) -> Result<Option<(String, ExprId)>, Diagnostic> {
+        if !self.is("comptime") || self.tokens[self.at + 1usize].text != "for" { return Ok(None); }
+        let span = self.token().span;
+        self.at += 2usize;
+        let site = self.token().span;
+        let context = self.token().context;
+        let binder = local_name(&self.ident()?, context);
+        self.expect("in")?;
+        let receiver = self.ty()?;
+        self.expect(".")?;
+        let member_span = self.token().span;
+        self.expect("fields")?;
+        self.expect("(")?;
+        self.expect(")")?;
+        self.expect("{")?;
+        let at = self.token().span;
+        if self.field_name(self.at) != binder || self.tokens[self.at + 1usize].text != ":" {
+            return Err(Diagnostic::new(at, "E_STAGE", "a field loop in a record literal writes its own field, as in f: value"));
+        }
+        self.at += 2usize;
+        Ok(Some(self.field_values(span, binder, site, receiver, member_span, "}")?))
+    }
+
+    /// `comptime T.map_fields(|f| value)`: a record with one slot for each field.
+    pub(super) fn field_slots(&mut self) -> Result<Option<ExprId>, Diagnostic> {
+        // A local may be named comptime, so look for the start of T.map_fields.
+        if !self.stage_parameter_ahead() || !self.tokens.get(self.at + 2usize)
+            .is_some_and(|token| matches!(token.text.as_str(), "." | "::" | "<")) { return Ok(None); }
+        let span = self.token().span;
+        self.expect("comptime")?;
+        let receiver = self.ty()?;
+        self.expect(".")?;
+        let member_span = self.token().span;
+        self.expect("map_fields")?;
+        self.expect("(")?;
+        self.expect("|")?;
+        let site = self.token().span;
+        let context = self.token().context;
+        let binder = local_name(&self.ident()?, context);
+        self.expect("|")?;
+        let fields = vec![self.field_values(span, binder, site, receiver, member_span, ")")?];
+        Ok(Some(self.add_finished_expr(Expr::Struct { path: plain(SLOTS.to_string()), fields, base: None }, span)))
     }
 
     fn field_ahead(&self, at: usize) -> bool {

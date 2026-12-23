@@ -137,6 +137,8 @@ fn fingerprint_impl(source: &a::Program, inputs: &[(String, Vec<u8>)], included_
     if source.impl_traits.values().any(|form| form.result.is_some()) { return None; }
     // A continuation's fields come from a body in the same way.
     if super::suspend::used(source) { return None; }
+    // A slot record is added for a body, outside the shape of its file.
+    if crate::resolve::reflection::has_slots(source) { return None; }
     // This delta catalog does not serialize the source-to-interface/witness
     // maps. Re-elaborate dyn sources so changed bodies cannot reuse stale slots.
     if source.types.iter().any(|node| matches!(node.kind, a::Type::Dyn(_))) { return None; }

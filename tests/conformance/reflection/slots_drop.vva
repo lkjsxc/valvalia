@@ -1,0 +1,46 @@
+// expect: value 0
+// A missing field, a failing reader and an early return drop what was built,
+// once each and in Rust's order, and nothing else.
+use std::cell::RefCell;
+struct Part<'a> { log: &'a RefCell<Vec<u8>>, id: u8 }
+impl<'a> Drop for Part<'a> { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+struct Three<'a> { a: Part<'a>, b: Part<'a>, c: Part<'a> }
+fn part<'a>(log: &'a RefCell<Vec<u8>>, at: &mut u8, stop: u8) -> Option<Part<'a>> {
+    *at += 1;
+    if *at == stop { return None; }
+    Some(Part { log, id: *at })
+}
+fn direct<'a>(log: &'a RefCell<Vec<u8>>, stop: u8) -> Option<Three<'a>> {
+    let mut at = 0u8;
+    Some(Three { comptime for f in Three.fields() { f: part(log, &mut at, stop)? } })
+}
+fn slotted<'a>(log: &'a RefCell<Vec<u8>>, order: &[u8]) -> Option<Three<'a>> {
+    let mut slots = comptime Three.map_fields(|f| None::<f.ty>);
+    for (i, want) in order.iter().enumerate() {
+        let mut n = 0u8;
+        comptime for f in Three.fields() {
+            if n == *want { slots.(f) = Some(Part { log, id: 10 + i as u8 }); }
+            n += 1;
+        }
+    }
+    Some(Three { comptime for f in Three.fields() { f: slots.(f)? } })
+}
+fn seen(log: &RefCell<Vec<u8>>, want: &[u8]) -> usize {
+    let same = log.borrow().as_slice() == want;
+    log.borrow_mut().clear();
+    !same as usize
+}
+pub fn probe() -> usize {
+    let log = RefCell::new(Vec::new());
+    let mut bad = 0usize;
+    { let v = direct(&log, 9).unwrap(); bad += seen(&log, &[]); bad += (v.b.id != 2) as usize; }
+    bad += seen(&log, &[1, 2, 3]);
+    bad += direct(&log, 1).is_some() as usize; bad += seen(&log, &[]);
+    bad += direct(&log, 3).is_some() as usize; bad += seen(&log, &[2, 1]);
+    { let v = slotted(&log, &[2, 0, 1]).unwrap(); bad += seen(&log, &[]); bad += (v.c.id != 10) as usize; }
+    bad += seen(&log, &[11, 12, 10]);
+    bad += slotted(&log, &[0, 2]).is_some() as usize; bad += seen(&log, &[10, 11]);
+    { let _v = slotted(&log, &[0, 0, 1, 2]).unwrap(); bad += seen(&log, &[10]); }
+    bad += seen(&log, &[11, 12, 13]);
+    bad
+}
