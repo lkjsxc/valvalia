@@ -60,11 +60,11 @@ impl Body {
             constructions.insert(point, all);
         }
         self.constructions = constructions;
-        let mut calls: BTreeMap<usize, Requirement> = BTreeMap::new();
-        for (at, requirement) in std::mem::replace(&mut self.calls, BTreeMap::new()) {
+        let mut calls: BTreeMap<usize, Vec<Requirement>> = BTreeMap::new();
+        for (at, requirements) in std::mem::replace(&mut self.calls, BTreeMap::new()) {
             let at = moved.operations[at];
             assert!(matches!(body[at].op, ir::Op::Call { .. }), "a lifetime requirement left its call");
-            calls.insert(at, requirement);
+            calls.insert(at, requirements);
         }
         self.calls = calls;
     }
