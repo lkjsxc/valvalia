@@ -366,8 +366,11 @@ impl Infer<'_, '_> {
         scope: a::ModuleId, span: a::Span) -> Result<bool> {
         for candidate in self.implementations.provided_candidates_by_head(self.source, head, name, true) {
             let implementation = self.source.impls[candidate].clone();
-            if implementation.methods.iter().any(|method| self.source.functions[*method].name == name)
-                || super::super::methods::library_fallback(self.source, candidate, name) { continue; }
+            let mut defined = super::super::methods::library_fallback(self.source, candidate, name);
+            for method in &implementation.methods {
+                if self.source.functions[*method].name == name { defined = true; }
+            }
+            if defined { continue; }
             let Some(ty) = implementation.trait_ty else { continue; };
             let a::Type::Path(path) = &self.source.types[ty].kind else { continue; };
             let Some(declaration) = path.declaration else { continue; };
