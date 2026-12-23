@@ -164,21 +164,27 @@ impl Compiler<'_> {
     fn settle_destructors(&mut self) {
         for at in 0usize..self.destructors.len() {
             let id = self.destructors[at].1;
-            let function = &self.functions[id];
-            if !ir::has_stores(&function.return_source) { continue; }
-            let Some(ir::ReturnSource::Leaves(leaves)) = &function.return_source else { continue; };
-            let mut kept: Vec<ir::ReturnLeaf> = Vec::new();
-            for leaf in leaves {
-                if self.outlives_owner(function.locals[0].ty, &leaf.projections) { continue; }
-                let mut leaf = leaf.clone();
-                if let ir::LeafOrigin::Inputs { inputs, .. } = &mut leaf.origin {
-                    inputs.retain(|input| !input.projections.is_empty());
-                    if inputs.is_empty() { continue; }
-                }
-                kept.push(leaf);
-            }
+            let Some(kept) = self.settled_leaves(id) else { continue; };
             self.functions[id].return_source = if kept.is_empty() { None } else { Some(ir::ReturnSource::Leaves(kept)) };
         }
+    }
+
+    /// The leaves that a destructor with stores may keep.
+    fn settled_leaves(&self, id: usize) -> Option<Vec<ir::ReturnLeaf>> {
+        let function = &self.functions[id];
+        if !ir::has_stores(&function.return_source) { return None; }
+        let Some(ir::ReturnSource::Leaves(leaves)) = &function.return_source else { return None; };
+        let mut kept: Vec<ir::ReturnLeaf> = Vec::new();
+        for leaf in leaves {
+            if self.outlives_owner(function.locals[0].ty, &leaf.projections) { continue; }
+            let mut leaf: ir::ReturnLeaf = leaf.clone();
+            if let ir::LeafOrigin::Inputs { inputs, .. } = &mut leaf.origin {
+                inputs.retain(|input: &ir::InputLeaf| !input.projections.is_empty());
+                if inputs.is_empty() { continue; }
+            }
+            kept.push(leaf);
+        }
+        Some(kept)
     }
 
     fn wrapped_stores(&self, caller: usize, callee: usize, source: Option<usize>) -> Option<ir::ReturnSource> {
