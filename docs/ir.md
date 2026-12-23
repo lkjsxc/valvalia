@@ -467,6 +467,9 @@ absent slot or its known ancestor; it cannot project through an absent or
 inexactly aliased owner. Exact-slot assignment restores its initialized state.
 Custom-Drop ancestors still forbid partial movement.
 
+The independent interpreter raises `M_USE_AFTER_MOVE` when a value is moved while
+one of its parts is absent. Only cleanup may take such a value.
+
 A whole-array read, transfer, borrow or call requires all slots initialized.
 Structural `drop`/`drop-if` of the original owner destroys only remaining
 initialized slots, in declaration order. Branch joins retain possible and
