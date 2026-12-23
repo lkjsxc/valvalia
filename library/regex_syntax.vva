@@ -1,7 +1,7 @@
 //! The syntax of std::regex, read once for both times.
 //! One body becomes a const function over a byte array and an ordinary function
 //! over a slice, so a pattern accepted by the compiler is accepted by the program.
-use crate::regex_unicode::{class_named, DIGIT, SCRIPTS, SPACE, WORD};
+use crate::regex_unicode::{class_named, DIGIT, SCRIPTS, SPACE, WORD, KEY_GC, KEY_CATEGORY, KEY_SC, KEY_SCRIPT, ALNUM, ALPHA, ASCII, BLANK, CNTRL, DIGITS, GRAPH, LOWER, PRINT, PUNCT, SPACES, UPPER, WORD_NAME, XDIGIT, BRACED_START, BRACED_END, BRACED_HALF_START, BRACED_HALF_END};
 
 /// Flags in force at a token.
 pub(crate) const CASELESS: u32 = 1;
@@ -99,30 +99,6 @@ pub(crate) const fn name_start() -> u64 { 0xcbf29ce484222325 }
 pub(crate) const fn name_step(hash: u64, byte: u32) -> u64 {
     (((hash ^ byte as u64) as u128 * 0x100000001b3u128) & 0xffffffffffffffffu128) as u64
 }
-const fn name_hash<const N: usize>(name: &[u8; N]) -> u64 {
-    let mut hash = name_start();
-    let mut at = 0usize;
-    while at < N { hash = name_step(hash, name[at] as u32); at += 1; }
-    hash
-}
-const KEY_GC: u64 = name_hash(b"gc");
-const KEY_CATEGORY: u64 = name_hash(b"generalcategory");
-const KEY_SC: u64 = name_hash(b"sc");
-const KEY_SCRIPT: u64 = name_hash(b"script");
-const ALNUM: u64 = name_hash(b"alnum");
-const ALPHA: u64 = name_hash(b"alpha");
-const ASCII: u64 = name_hash(b"ascii");
-const BLANK: u64 = name_hash(b"blank");
-const CNTRL: u64 = name_hash(b"cntrl");
-const DIGITS: u64 = name_hash(b"digit");
-const GRAPH: u64 = name_hash(b"graph");
-const LOWER: u64 = name_hash(b"lower");
-const PRINT: u64 = name_hash(b"print");
-const PUNCT: u64 = name_hash(b"punct");
-const SPACES: u64 = name_hash(b"space");
-const UPPER: u64 = name_hash(b"upper");
-const WORD_NAME: u64 = name_hash(b"word");
-const XDIGIT: u64 = name_hash(b"xdigit");
 /// Number of a POSIX name, or 0. regex_program.vva lists the members in this order.
 const fn posix_named(hash: u64) -> u32 {
     if hash == ALNUM { 1 } else if hash == ALPHA { 2 } else if hash == ASCII { 3 } else if hash == BLANK { 4 }
@@ -155,10 +131,6 @@ const fn position(e: u32) -> u32 {
     if e == 65 { TEXT_START } else if e == 122 { TEXT_END } else if e == 98 { BOUNDARY } else if e == 66 { INSIDE }
     else if e == 60 { WORD_START } else if e == 62 { WORD_END } else { 99 }
 }
-const BRACED_START: u64 = name_hash(b"start");
-const BRACED_END: u64 = name_hash(b"end");
-const BRACED_HALF_START: u64 = name_hash(b"start-half");
-const BRACED_HALF_END: u64 = name_hash(b"end-half");
 const fn braced(hash: u64) -> u32 {
     if hash == BRACED_START { WORD_START } else if hash == BRACED_END { WORD_END }
     else if hash == BRACED_HALF_START { HALF_START } else if hash == BRACED_HALF_END { HALF_END } else { 99 }

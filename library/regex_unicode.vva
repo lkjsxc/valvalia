@@ -16,6 +16,30 @@ pub(crate) const SPACE: usize = 3usize;
 /// The first script; categories and binary properties come before it.
 pub(crate) const SCRIPTS: usize = 46usize;
 
+/// Hashes of the other names a pattern can have.
+pub(crate) const KEY_GC: u64 = 0x8953507b53f603fu64;
+pub(crate) const KEY_CATEGORY: u64 = 0x24580f0b8a80554fu64;
+pub(crate) const KEY_SC: u64 = 0x8d92d07b5791f73u64;
+pub(crate) const KEY_SCRIPT: u64 = 0xacfc82293c04634au64;
+pub(crate) const ALNUM: u64 = 0x7c2bcfbb7e6cf2e0u64;
+pub(crate) const ALPHA: u64 = 0x8ac625bb85ed202bu64;
+pub(crate) const ASCII: u64 = 0x3f5401bc741d9310u64;
+pub(crate) const BLANK: u64 = 0x4b31e8abbc4aafc1u64;
+pub(crate) const CNTRL: u64 = 0x5c0c2187cbcb108eu64;
+pub(crate) const DIGITS: u64 = 0x94bf689966a0c436u64;
+pub(crate) const GRAPH: u64 = 0x32ec982977fe5287u64;
+pub(crate) const LOWER: u64 = 0x8c9e09b72e913bdau64;
+pub(crate) const PRINT: u64 = 0x2f0792248c7d6068u64;
+pub(crate) const PUNCT: u64 = 0xc2d3750c5c33b497u64;
+pub(crate) const SPACES: u64 = 0x436cf28ab247e3e5u64;
+pub(crate) const UPPER: u64 = 0xd23bb0589f3278e7u64;
+pub(crate) const WORD_NAME: u64 = 0x7058fcf636683f3du64;
+pub(crate) const XDIGIT: u64 = 0x59c53214a60eac0u64;
+pub(crate) const BRACED_START: u64 = 0xee5d97ad45ad251fu64;
+pub(crate) const BRACED_END: u64 = 0xc2f00318f053500au64;
+pub(crate) const BRACED_HALF_START: u64 = 0xb8affcc81247d283u64;
+pub(crate) const BRACED_HALF_END: u64 = 0x398ec79c448d3c44u64;
+
 /// The class with this name hash, or 0. Names hash with 64-bit FNV-1a after
 /// removing spaces, underscores and hyphens and lowering ASCII letters.
 pub(crate) const fn class_named(hash: u64) -> usize {

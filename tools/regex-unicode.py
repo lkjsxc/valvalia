@@ -22,6 +22,15 @@ DERIVED = ["Alphabetic", "Lowercase", "Uppercase"]
 ALIASES = {"Alphabetic": ["alpha"], "Lowercase": ["lower"], "Uppercase": ["upper"],
            "White_Space": ["space"]}
 
+# Other names in patterns. A constant computed in the library costs each compilation
+# about as much as the rest of this module, so their hashes are written out too.
+HASHED = {"KEY_GC": "gc", "KEY_CATEGORY": "generalcategory", "KEY_SC": "sc", "KEY_SCRIPT": "script",
+          "ALNUM": "alnum", "ALPHA": "alpha", "ASCII": "ascii", "BLANK": "blank",
+          "CNTRL": "cntrl", "DIGITS": "digit", "GRAPH": "graph", "LOWER": "lower",
+          "PRINT": "print", "PUNCT": "punct", "SPACES": "space", "UPPER": "upper",
+          "WORD_NAME": "word", "XDIGIT": "xdigit", "BRACED_START": "start", "BRACED_END": "end",
+          "BRACED_HALF_START": "start-half", "BRACED_HALF_END": "end-half"}
+
 
 def rows(text):
     for line in text.splitlines():
@@ -205,6 +214,9 @@ pub(crate) const DIGIT: usize = 2usize;
 pub(crate) const SPACE: usize = 3usize;
 /// The first script; categories and binary properties come before it.
 pub(crate) const SCRIPTS: usize = {next(i for i, name in enumerate(order) if name.startswith("sc=")) + 1}usize;
+
+/// Hashes of the other names a pattern can have.
+{chr(10).join(f'pub(crate) const {name}: u64 = {fnv(text):#x}u64;' for name, text in HASHED.items())}
 
 /// The class with this name hash, or 0. Names hash with 64-bit FNV-1a after
 /// removing spaces, underscores and hyphens and lowering ASCII letters.
