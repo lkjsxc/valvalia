@@ -1,5 +1,4 @@
 // expect: value 32
-// witness: {}
 // Both arms build views through the bound.
 trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
 impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }

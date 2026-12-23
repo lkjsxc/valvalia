@@ -1,0 +1,10 @@
+// expect: value 9
+// witness: {}
+// The same where the loop leaves in the middle of a turn.
+pub fn probe() -> i64 {
+    let mut count = 0i64; let name = String::from("abc");
+    let counter = &mut count;
+    let mut step = move || { *counter += name.len() as i64; *counter };
+    loop { if step() > 8i64 { break; } }
+    count
+}

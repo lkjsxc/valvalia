@@ -1,0 +1,11 @@
+// expect: value 3
+// witness: {}
+// The loop consumes the closure on one path only.
+fn once(step: impl FnOnce()) { step(); }
+pub fn probe() -> i64 {
+    let mut count = 0i64; let name = String::from("abc");
+    let counter = &mut count;
+    let step = move || { *counter += name.len() as i64; };
+    loop { once(step); break; }
+    count
+}
