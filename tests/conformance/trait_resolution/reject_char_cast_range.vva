@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+pub fn probe() -> char {
+    256 as char
+}

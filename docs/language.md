@@ -13,7 +13,7 @@ Programs both compilers accept behave the same. [Status](status.md) records gaps
 | Integer operators | Checked arithmetic, with the 128-bit source debug-mode policy below; wrapping_add/sub/mul operate modulo the receiver width. Source checked_add/sub/mul/div/rem return Option for all twelve integer types. Checked division and remainder return None for a zero divisor or signed minimum divided by -1. Operands execute once, receiver before argument. | Checked overflow traps R0001. Wrapping/checked methods require matching operand types. |
 | Shifts | Ordinary and compound shifts accept independently typed integer counts. Checked shifts validate sign and width before narrowing; release shifts involving a 128-bit operand mask the count as described below. | Invalid checked counts trap R0001. |
 | Primitive references | Arithmetic, bitwise and unary operators forward one shared reference to a scalar. | Further indirection requires explicit dereferencing. |
-| bool and char | Distinct types; char is a four-byte Unicode scalar, ordered by scalar value. Cast char to integers or u8 to char; char::from_u32 returns Option. | Surrogates/values above U+10FFFF reject; other integer-to-char casts and character arithmetic reject. Use from_u32. |
+| bool and char | Distinct types; char is a four-byte Unicode scalar, ordered by scalar value. Cast char to integers or u8 to char. A direct unsuffixed integer literal cast to char infers u8. char::from_u32 returns Option. | Surrogates/values above U+10FFFF reject; other integer-to-char casts and character arithmetic reject. Use from_u32. |
 | f32 and f64 | Exact decimal rounding selects the written suffix or contextual float type. The fallback is f64. Finite literals include decimal forms with an empty fractional part, such as `1.`. Arithmetic canonicalizes NaNs. Negation flips the sign bit. | Overflowing literals reject. Construct special representations with `from_bits`. |
 | Float `from_bits` and `to_bits` | Preserve every bit, including signed zero, signaling state and NaN payloads, through checked `u32`/f32 and `u64`/f64 operations. | Incorrect argument types or counts reject. Numeric conversion uses `as`. |
 
@@ -605,7 +605,9 @@ function's error type. The conversion applies only when both error types are kno
 with different heads (two nominal types or scalars) and the From implementation is
 proved at the `?`; otherwise the types must be equal. An associated error type such
 as `<u8 as FromStr>::Err` is normalized first; an error type still unknown when
-inference settles is taken as equal. Generic applications of one
+argument coercions settle takes the enclosing error type. This also constrains
+the result of a closure supplying the error, as in `input.map_err(|_| format!("bad"))?`.
+Generic applications of one
 nominal type (`W<A>` into `W<B>`) are still unified, not converted.
 Loop break values unify across exits. continue advances a for iterator; an inclusive
 maximum endpoint does not overflow. Struct update evaluates explicit fields in
@@ -1253,7 +1255,9 @@ unsized alias defaults also retain located `E_UNSUPPORTED` boundaries.
 [Default argument cases](../tests/conformance/pass/type_defaults_nominal.vva).
 
 Definition checking solves structural constraints over lexical binding/expression identities using rigid generic parameters and declared assumptions; specialization uses the checked plan.
-Assignments/returns, signatures, composite literals, fields, aliases, projections and scalar patterns check. Expected types flow inward; unsuffixed integers default after known constraints propagate.
+Assignments/returns, signatures, composite literals, fields, aliases, projections and scalar patterns check. Expected types flow inward. Equality assertions constrain both operands just as
+`==` and `!=` do, including generic arguments such as `Some(4)` compared with an
+`Option<u32>`. Unsuffixed integers default after known constraints propagate.
 Unequal byte-string branches passed to &[u8] need &b"..."[..] views. A later `insert("key".to_string())` supplies the element type of
 [`BTreeSet::new()`](../tests/diagnostics/set_constructor_inference.vva).
 A later [`Some` assignment](../tests/diagnostics/option_constructor_inference.vva)

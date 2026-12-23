@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+fn value() -> Option<u8> { Some(4) }
+pub fn probe() { assert_ne!(value(), Some(256)); }

@@ -1,0 +1,24 @@
+// expect: value 42
+// witness: {}
+fn parse(text: &str) -> Result<u32, String> {
+    let value: u32 = text.parse().map_err(|_| format!("bad {text}"))?;
+    Ok(value + 1)
+}
+fn parse_explicit(text: &str) -> Result<u32, String> {
+    let value = text.parse::<u32>().map_err(|_| format!("bad {text}"))?;
+    Ok(value + 1)
+}
+fn fail<E, F: FnOnce() -> E>(make: F) -> Result<u32, E> { Err(make()) }
+fn other(text: &str) -> Result<u32, String> {
+    Ok(fail(|| format!("failed {text}"))?)
+}
+fn borrowed() -> Result<u32, String> {
+    Ok(fail(|| "borrowed")?)
+}
+pub fn probe() -> u32 {
+    assert_eq!(parse("x").unwrap_err().as_str(), "bad x");
+    assert_eq!(parse_explicit("z").unwrap_err().as_str(), "bad z");
+    assert_eq!(other("test").unwrap_err().as_str(), "failed test");
+    assert_eq!(borrowed().unwrap_err().as_str(), "borrowed");
+    parse("20").unwrap() + parse_explicit("20").unwrap()
+}

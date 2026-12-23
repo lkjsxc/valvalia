@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0277"}
+pub fn probe() -> Result<u32, String> {
+    let input: Result<u32, u8> = Err(1);
+    Ok(input.map_err(|_| false)?)
+}
