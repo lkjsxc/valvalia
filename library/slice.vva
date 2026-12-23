@@ -2,7 +2,7 @@
 pub use crate::iter::Iter;
 
 use crate::{Option, String, borrow::Borrow};
-use crate::iter::{DoubleEndedIterator, ExactSizeIterator, IntoIterator, Iterator};
+use crate::iter::{DoubleEndedIterator, ExactSizeIterator, Iterator};
 
 /// Join a sequence using a borrowed separator.
 pub trait Join<Separator: ?Sized> {
@@ -224,10 +224,6 @@ impl<'a, T> ExactSizeIterator for IterMut<'a, T> {
     fn len(&self) -> usize {
         match &self.rest { Option::Some(rest) => rest.len(), Option::None => 0 }
     }
-}
-impl<'a, T> IntoIterator for IterMut<'a, T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
 }
 pub trait SliceIterMut<T> {
     fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T>;

@@ -11,7 +11,6 @@ impl<I: Iterator> Iterator for Numbered<I> {
         Some((index, value))
     }
 }
-impl<I: Iterator> IntoIterator for Numbered<I> { type IntoIter = Self; fn into_iter(self) -> Self { self } }
 pub fn probe() -> usize {
     let mut v = vec![1usize, 2, 3];
     for (i, x) in (Numbered { iterator: v.iter_mut(), index: 0 }) { *x += i * 10; }
