@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0507"}
+// Comparison borrows the capture, but passing it by value still consumes it.
+fn same(left: &String, right: String) -> bool { *left == right }
+fn twice<F: Fn(&String) -> bool>(call: F, text: &String) -> bool { call(text) && call(text) }
+pub fn probe() -> bool {
+    let wanted = "a".to_string();
+    let text = "a".to_string();
+    twice(|value: &String| -> bool { *value == wanted && same(value, wanted) }, &text)
+}

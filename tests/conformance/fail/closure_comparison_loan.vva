@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// The comparison's capture is a loan for as long as the closure can run.
+pub fn probe() -> bool {
+    let mut wanted = "a".to_string();
+    let text = "a".to_string();
+    let matches = |value: &String| -> bool { *value == wanted };
+    wanted.push('b');
+    matches(&text)
+}

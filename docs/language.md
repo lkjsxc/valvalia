@@ -2058,6 +2058,9 @@ Private annotations cannot be declared in text IR or change its acceptance/meani
 
 Closures lower to environment structs plus ordinary functions. Body operations
 select captures by source binding identity/order, including disjoint fields.
+A use that only inspects its operand borrows the capture: comparison, `match`,
+destructuring and struct update move only what they bind or copy out
+([cases](../tests/conformance/pass/closure_captures_inspected.vva)).
 Owned captures move; shared/mutable captures use loans; unique immutable access to
 a captured mutable-reference descriptor retains exclusivity. Capture destruction
 uses capture order, with projections of one root in field order. Last-use cleanup
@@ -2526,8 +2529,8 @@ preserve order. [Borrowed items](../tests/conformance/container_views/collect_li
 in a Vec keep their source borrowed while the views are live.
 String accepts `char`. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
 discard duplicates. `BTreeSet::from_iter` also infers the set element type
-from its input. HashMap accepts key-value pairs and keeps the last value
-for a repeated key. Each destination implements `FromIterator<Item>` for
+from its input. HashMap and [BTreeMap](../tests/conformance/pass/collect_ordered_map.vva)
+accept key-value pairs and keep the last value for a repeated key. Each destination implements `FromIterator<Item>` for
 the item it accepts. A [custom destination](../tests/conformance/trait_resolution/collect_borrowed.vva)
 can consume borrowed items without storing them. The iterator itself only
 needs `Iterator`. The free function `std::iter::collect`

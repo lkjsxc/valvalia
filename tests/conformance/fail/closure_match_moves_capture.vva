@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0507"}
+// A by-value pattern takes the payload out of the captured owner.
+fn twice<F: Fn() -> usize>(call: F) -> usize { call() + call() }
+pub fn probe() -> usize {
+    let value: Option<String> = Some("ab".to_string());
+    twice(|| -> usize { match value { Some(text) => text.len(), None => 0usize } })
+}

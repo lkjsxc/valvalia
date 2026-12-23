@@ -2522,6 +2522,19 @@ impl Builder<'_, '_> {
             _ => None,
         }
     }
+    /// Whether an expression denotes storage that can be inspected in place.
+    /// A captured variable has no binding inside its closure, only an alias.
+    pub(super) fn names_place(&self, id: usize) -> bool {
+        match &self.compiler.source.exprs[id].kind {
+            a::Expr::Path(path) => path.qualification.is_none()
+                && (self.capture_aliases.contains_key(&id)
+                    || self.binding(&path.name).is_some()
+                    || self.guard_binding(&path.name).is_some()),
+            a::Expr::Field { .. } | a::Expr::Index { .. } => true,
+            a::Expr::Unary { op, .. } => op == "*",
+            _ => false,
+        }
+    }
     fn place(&mut self, id: usize) -> Result<ir::Place> {
         self.place_with_mutability(id, false)
     }
@@ -2682,16 +2695,7 @@ impl Builder<'_, '_> {
         self.project_addressable(id, mutable, false)
     }
     fn project_addressable(&mut self, id: usize, mutable: bool, borrowing: bool) -> Result<ir::Place> {
-        let place = match &self.compiler.source.exprs[id].kind {
-            a::Expr::Path(path) => {
-                path.qualification.is_none() && (self.capture_aliases.contains_key(&id)
-                    || self.binding(&path.name).is_some()
-                    || self.guard_binding(&path.name).is_some())
-            }
-            a::Expr::Field { .. } | a::Expr::Index { .. } => true,
-            a::Expr::Unary { op, .. } => op == "*",
-            _ => false,
-        };
+        let place = self.names_place(id);
         if place {
             self.project_place(id, mutable, borrowing)
         } else if let Some(place) = self.image_place(id, mutable)? {
@@ -3018,16 +3022,7 @@ impl Builder<'_, '_> {
         let reference_context = expected.is_some_and(|target| {
             matches!(self.compiler.types[target].kind, ir::TypeKind::Ref { .. })
         });
-        let place_expression = match &self.compiler.source.exprs[id].kind {
-            a::Expr::Path(path) => {
-                self.capture_aliases.contains_key(&id)
-                    || self.binding(&path.name).is_some()
-                    || self.guard_binding(&path.name).is_some()
-            }
-            a::Expr::Field { .. } | a::Expr::Index { .. } => true,
-            a::Expr::Unary { op, .. } => op == "*",
-            _ => false,
-        };
+        let place_expression = self.names_place(id);
         let value = if reference_context && place_expression {
             // A declared reference context reborrows a mutable reference held
             // in any checked place. Resolve the projection only once: an index
@@ -3445,16 +3440,7 @@ impl Builder<'_, '_> {
                 self.read(place, line)
             }
             a::Expr::Borrow { mutable, value } => {
-                let is_place = match &self.compiler.source.exprs[value].kind {
-                    a::Expr::Path(path) => {
-                        self.capture_aliases.contains_key(&value)
-                            || self.binding(&path.name).is_some()
-                            || self.guard_binding(&path.name).is_some()
-                    }
-                    a::Expr::Field { .. } | a::Expr::Index { .. } => true,
-                    a::Expr::Unary { op, .. } => op == "*",
-                    _ => false,
-                };
+                let is_place = self.names_place(value);
                 let place = if is_place {
                     self.project_place(value, mutable, true)?
                 } else if let Some(place) = self.image_place(value, mutable)? {
@@ -5751,12 +5737,7 @@ impl Builder<'_, '_> {
             ordered[field] = Some(value);
         }
         let base_place = if let Some(base) = base {
-            let existing = match &self.compiler.source.exprs[base].kind {
-                a::Expr::Path(path) => self.binding(&path.name).is_some(),
-                a::Expr::Field { .. } | a::Expr::Index { .. } => true,
-                a::Expr::Unary { op, .. } => op == "*",
-                _ => false,
-            };
+            let existing = self.names_place(base);
             let place = if existing {
                 self.place(base)?
             } else {
@@ -5950,14 +5931,7 @@ impl Builder<'_, '_> {
     ) -> Result<(usize, usize)> {
         let expected = context.ty();
         let hint = self.hint(value).or_else(|| self.pattern_hint(arms));
-        let existing = match &self.compiler.source.exprs[value].kind {
-            a::Expr::Path(path) => {
-                self.binding(&path.name).is_some() || self.guard_binding(&path.name).is_some()
-            }
-            a::Expr::Field { .. } | a::Expr::Index { .. } => true,
-            a::Expr::Unary { op, .. } => op == "*",
-            _ => false,
-        };
+        let existing = self.names_place(value);
         let original = if existing { self.place(value)? } else {
             let (local, _) = self.expr(value, hint)?;
             self.function.locals[local].mutable = true;

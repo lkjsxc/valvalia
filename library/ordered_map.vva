@@ -618,6 +618,14 @@ impl<IR, V> crate::prelude::Default for BTreeMap<IR, V> {
     }
 }
 
+// A repeated key keeps its last value, as repeated insertion does.
+impl<IR: Ord, V> crate::iter::FromIterator<(IR, V)> for BTreeMap<IR, V> {
+    fn from_iter<I: crate::iter::IntoIterator>(values: I) -> Self where I::IntoIter: crate::iter::Iterator<Item = (IR, V)> {
+        let mut map = BTreeMap::new();
+        for (key, value) in values { map.insert(key, value); }
+        map
+    }
+}
 impl<IR: Ord, V: PartialEq> PartialEq for BTreeMap<IR, V> {
     fn eq(&self, other: &Self) -> bool {
         if self.len() != other.len() {

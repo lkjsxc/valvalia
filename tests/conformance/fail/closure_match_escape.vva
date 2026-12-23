@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0373"}
+// Matching borrows the local, so the closure cannot outlive its block.
+fn keep<F: Fn() -> usize>(call: F) -> F { call }
+pub fn probe() -> usize {
+    let call = {
+        let value: Option<String> = Some("ab".to_string());
+        keep(|| -> usize { match value { Some(ref text) => text.len(), None => 0usize } })
+    };
+    call()
+}
