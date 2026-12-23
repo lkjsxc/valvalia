@@ -1,0 +1,13 @@
+// expect: value 21
+// The same where the referent holds a dynamic object.
+trait T { fn go(&self) -> usize; }
+struct U { n: usize }
+impl T for U { fn go(&self) -> usize { self.n } }
+struct H { b: Box<dyn T>, k: usize }
+struct S<'a> { r: Option<&'a mut H>, v: usize }
+fn f<'b, 'a>(p: &'b mut S<'a>) -> usize {
+    let old = std::mem::replace(p, S { r: None, v: 13 });
+    p.v = 14;
+    match old.r { Some(r) => { r.k += 1; r.k + r.b.go() + p.v } None => 0 }
+}
+pub fn probe() -> usize { let mut h = H { b: Box::new(U { n: 5 }), k: 1 }; let mut s = S { r: Some(&mut h), v: 2 }; f(&mut s) }

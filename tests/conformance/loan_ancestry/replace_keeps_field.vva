@@ -1,0 +1,10 @@
+// expect: value 18
+// The same where the node is a field of what the address reaches.
+struct Node<'a> { next: Option<&'a mut Node<'a>>, v: usize }
+struct L<'a> { head: Node<'a>, n: usize }
+fn f<'b, 'a>(l: &'b mut L<'a>) -> usize {
+    let old = std::mem::replace(&mut l.head, Node { next: None, v: 13 });
+    l.head.v += 1;
+    match old.next { Some(n) => { n.v += 1; n.v + l.head.v } None => 0 }
+}
+pub fn probe() -> usize { let mut c = Node { next: None, v: 3 }; let mut l = L { head: Node { next: Some(&mut c), v: 1 }, n: 0 }; f(&mut l) }

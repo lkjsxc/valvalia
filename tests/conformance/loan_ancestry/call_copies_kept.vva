@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// The copied view keeps its own referent borrowed after the call.
+struct S<'a> { r: &'a usize, k: usize }
+struct H<'a> { s: S<'a>, k: usize }
+fn g<'b, 'a>(h: &'b mut H<'a>) -> &'b mut S<'a> { &mut h.s }
+fn get<'b, 'a>(s: &'b mut S<'a>) -> &'a usize { s.k += 1; s.r }
+pub fn probe() -> usize { let mut x = 5; let mut h = H { s: S { r: &x, k: 1 }, k: 1 }; let p = get(g(&mut h)); x = 6; *p }

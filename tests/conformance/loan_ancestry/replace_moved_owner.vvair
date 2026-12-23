@@ -1,0 +1,68 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# The old value borrows from the new one, which replace moves; the owner came back to life when its local was refilled.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "E" ref mut 4
+type "OE" enum move
+variant "None"
+variant "Some" "0" 7
+endtype
+type "Bx" box 4
+type "T" struct move "own" 9 "view" 8
+type "mT" ref mut 10
+fn "g" 1 7
+return-leaf 0 bound 0
+local "a" 11 mut
+local "b" 7 mut
+@1 borrow 1 mut 0 deref field 0 deref
+@2 drop 0
+@3 return 1
+endfn
+fn "probe" 0 4
+local "t8" 10 mut
+local "t9" 10 mut
+local "old" 10 mut
+local "m" 11 mut
+local "e" 7 mut
+local "o" 8 mut
+local "b" 9 mut
+local "n" 4 mut
+local "c" 1 mut
+local "w" 7 mut
+local "r" 4 mut
+local "t7" 10 mut
+@1 int 7 1
+@2 intrinsic 6 "box_new" 7
+@3 variant 5 0
+@4 struct 0 6 5
+@5 borrow 3 mut 0
+@6 call 4 0 3
+@7 int 7 2
+@8 intrinsic 6 "box_new" 7
+@9 variant 5 1 4
+@10 struct 1 6 5
+@11 borrow 3 mut 1
+@12 intrinsic 2 "replace" 3 0
+@13 drop 1
+@14 int 7 77
+@15 intrinsic 6 "box_new" 7
+@16 variant 5 0
+@17 struct 0 6 5
+@18 tag-test-place 8 1 2 field 1
+@19 if 8
+@20 else
+@21 trap "none"
+@22 end
+@23 int 7 9
+@24 assign 7 2 field 1 variant 1 0 deref
+@25 drop 2
+@26 read 10 copy 0 field 0 deref
+@27 drop 0
+@28 return 10
+endfn

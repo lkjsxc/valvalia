@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// A view that a call makes from its argument still freezes what the argument reached.
+struct S<'a> { r: &'a usize, k: usize }
+struct H<'a> { s: S<'a>, k: usize }
+fn g<'b, 'a>(h: &'b mut H<'a>) -> &'b mut S<'a> { &mut h.s }
+fn own<'b, 'a>(s: &'b mut S<'a>) -> &'b usize { s.k += 1; &s.k }
+pub fn probe() -> usize { let x = 5; let mut h = H { s: S { r: &x, k: 1 }, k: 1 }; let p = own(g(&mut h)); h.s.k = 9; *p }

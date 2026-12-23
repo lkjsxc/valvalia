@@ -1,0 +1,16 @@
+// expect: value 17
+// The old value has left: only what its view reaches stays borrowed, not the rest of the node.
+struct Node<'a> { next: Option<&'a mut Node<'a>>, v: usize }
+
+fn f<'b, 'a>(p: &'b mut Node<'a>) -> usize {
+    let old = std::mem::replace(p, Node { next: None, v: 13 });
+    p.v = 14;
+    match old.next { Some(n) => { n.v += 1; n.v + p.v } None => 0 }
+}
+
+pub fn probe() -> usize {
+    let mut c = Node { next: None, v: 3 };
+    let mut b = Node { next: Some(&mut c), v: 2 };
+    let mut a = Node { next: Some(&mut b), v: 1 };
+    f(&mut a)
+}

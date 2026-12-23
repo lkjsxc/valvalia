@@ -1,0 +1,15 @@
+// expect: value 16
+// The same behind a view that left its own slot.
+struct S<'a> { r: Option<&'a mut usize>, v: usize }
+struct M<'a> { s: Option<&'a mut S<'a>>, v: usize }
+fn f<'b, 'a>(p: &'b mut M<'a>) -> usize {
+    match std::mem::replace(&mut p.s, None) {
+        Some(q) => {
+            let old = std::mem::replace(&mut *q, S { r: None, v: 13 });
+            q.v = 14;
+            match old.r { Some(r) => { *r += 1; *r + q.v } None => 0 }
+        }
+        None => 0,
+    }
+}
+pub fn probe() -> usize { let mut x = 1; let mut s = S { r: Some(&mut x), v: 2 }; let mut m = M { s: Some(&mut s), v: 0 }; f(&mut m) }

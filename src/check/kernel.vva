@@ -591,6 +591,49 @@ fn retire_parent(parents: &mut [Parent], loan: &Loan, instruction: usize) {
         }
     }
 }
+// The loan `old` ends while `loan` lives on.
+fn end_link(loan: &mut Loan, old: &Loan, instruction: usize) {
+    if old.mutable || overlaps_sources(&old.sources, &loan.sources) {
+        retire_parent(&mut loan.parents, old, instruction);
+    } else {
+        // The child reached a referent outside this shared loan through a
+        // copied shared reference. Its own loan protects that referent; the
+        // ended holder's storage no longer matters to it. A borrow makes no
+        // such link: a shared borrow form takes the footprint of each shared
+        // reference on its path or is refused (`resolve_shared_borrow`), and
+        // an exclusive one cannot pass a shared reference.
+        drop_parent(&mut loan.parents, &old.holder);
+    }
+}
+// The operands end with this instruction. A loan that it carries out is not in
+// the table yet, so removing the operands would leave its links to them live,
+// and a later loan of a reused operand would pass for the one that ended.
+// Only an exclusive loan keeps what the operand reached: a shared view is held
+// by its own loan, and a call that made it from an exclusive loan has already
+// added that footprint (`retire_exclusive`). A view that was only copied out of
+// the operand leaves the rest of its storage free.
+fn end_operands(state: &State, operands: &[usize], carried: &mut [Loan]) {
+    for local in operands {
+        for holder in state.loans.for_holder(*local) {
+            let old = state.loans.get(&holder).unwrap().clone();
+            for index in 0..carried.len() {
+                if carried[index].mutable {
+                    end_link(&mut carried[index], &old, state.loans.instruction);
+                } else {
+                    drop_parent(&mut carried[index].parents, &holder);
+                }
+            }
+        }
+    }
+}
+// `replace` moves the old value out from behind its address. A view in it was
+// not made from the address: its own loan names what it reaches. So the link to
+// the address goes, and the rest of the storage is free again.
+fn leave_address(state: &State, address: usize, carried: &mut [Loan]) {
+    for holder in state.loans.for_holder(address) {
+        for index in 0..carried.len() { drop_parent(&mut carried[index].parents, &holder); }
+    }
+}
 // A call may return a shared view of what it received exclusively. The view
 // still descends from that exclusive loan, which the call has ended. Views
 // that one call takes from one argument name the same loan and may be read
@@ -988,19 +1031,7 @@ impl Loans {
                 let old = self.remove(&holder).unwrap();
                 for child in self.descendants(holder.local) {
                     let mut loan = self.remove(&child).unwrap();
-                    if old.mutable || overlaps_sources(&old.sources, &loan.sources) {
-                        retire_parent(&mut loan.parents, &old, self.instruction);
-                    } else {
-                        // The child reached a referent outside this shared
-                        // loan through a copied shared reference. Its own
-                        // loan protects that referent; the ended holder's
-                        // storage no longer matters to it. A borrow makes
-                        // no such link: a shared borrow form takes the
-                        // footprint of each shared reference on its path or
-                        // is refused (`resolve_shared_borrow`), and an
-                        // exclusive one cannot pass a shared reference.
-                        drop_parent(&mut loan.parents, &old.holder);
-                    }
+                    end_link(&mut loan, &old, self.instruction);
                     self.push(loan);
                 }
             }
@@ -4680,7 +4711,7 @@ fn check_function_body(
             Op::DynCall { dst, callee, slot, args } => {
                 let formal = dyn_objects::call_signature(program, function, *callee, *slot, line)?;
                 let mut inputs = vec![*callee]; inputs.extend_from_slice(args);
-                let (retained, returned) = {
+                let (retained, mut returned) = {
                     let call = scoped::CallContext { state: &state, function, types, instruction: instruction_index, args: &inputs };
                     let retained = input_regions.before_call(scope, &call)?;
                     let mut returned = if matches!(formal.return_source, Some(ReturnSource::Leaves(_))) {
@@ -4691,6 +4722,7 @@ fn check_function_body(
                     (retained, returned)
                 };
                 call_borrows(&mut state, types, function, &inputs, line)?;
+                end_operands(&state, &inputs, &mut returned.loans);
                 consume_all(&mut state, types, function, &inputs, line)?;
                 put(&mut state, *dst, line)?;
                 retained.install(&mut state);
@@ -4726,7 +4758,7 @@ fn check_function_body(
                     call_borrows(&mut state, types, function, args, line)?;
                     taken = slots::call(&mut state, types, function, callee, args, *dst, instruction_index, line)?;
                 }
-                let returned = {
+                let mut returned = {
                     let call = scoped::CallContext {
                         state: &state,
                         function,
@@ -4865,6 +4897,7 @@ fn check_function_body(
                 };
                 if !takes { call_borrows(&mut state, types, function, args, line)?; }
                 classes::call(&mut state, types, function, &program.functions[*called], args, &returned.loans, instruction_index, line)?;
+                end_operands(&state, args, &mut returned.loans);
                 consume_all(&mut state, types, function, args, line)?;
                 put(&mut state, *dst, line)?;
                 retained.install(&mut state);
@@ -4989,8 +5022,9 @@ fn check_function_body(
                 } else if *name == IntrinsicOp::VecPop && state.views.at(function.locals[*dst].ty) {
                     let from = Place { local: args[0], projections: vec![Projection::Deref, Projection::Each] };
                     let to = Place { local: *dst, projections: vec![Projection::VariantField(1, 0)] };
-                    let carried = carried_provenance(&state, types, function, &from, &to, line)?;
+                    let mut carried = carried_provenance(&state, types, function, &from, &to, line)?;
                     call_borrows(&mut state, types, function, args, line)?;
+                    end_operands(&state, args, &mut carried.loans);
                     consume(&mut state, types, function, args[0], line)?;
                     put(&mut state, *dst, line)?;
                     install_provenance(&mut state, carried);
@@ -5033,9 +5067,10 @@ fn check_function_body(
                             Vec::new()
                         },
                     };
-                    let returned =
+                    let mut returned =
                         carried_provenance(&state, types, function, &source, &destination, line)?;
                     call_borrows(&mut state, types, function, args, line)?;
+                    end_operands(&state, args, &mut returned.loans);
                     consume(&mut state, types, function, args[0], line)?;
                     put(&mut state, *dst, line)?;
                     install_provenance(&mut state, returned);
@@ -5087,7 +5122,11 @@ fn check_function_body(
                         None
                     };
                     call_borrows(&mut state, types, function, args, line)?;
+                    if *name == IntrinsicOp::Replace { leave_address(&state, args[0], &mut returned.loans); }
                     if let Some((source, mut value, tag)) = incoming {
+                        // The old value may borrow the new one. Its loans leave the
+                        // table below, so the move is checked against them here.
+                        access(&mut state, types, function, &source, true, 0, line)?;
                         remap_parents(&mut state, &stored, &destination);
                         remap_carried(&mut returned.loans, &stored, &destination);
                         remap_carried(&mut value.loans, &stored, &destination);
@@ -5097,6 +5136,8 @@ fn check_function_body(
                         remap_parents(&mut state, &source, &stored);
                         remap_carried(&mut value.loans, &source, &stored);
                         remap_carried(&mut returned.loans, &source, &stored);
+                        end_operands(&state, args, &mut value.loans);
+                        end_operands(&state, args, &mut returned.loans);
                         consume_all(&mut state, types, function, args, line)?;
                         slots::commit(&mut state, entering);
                         if !weak && resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
@@ -5110,6 +5151,7 @@ fn check_function_body(
                             }
                         }
                     } else {
+                        end_operands(&state, args, &mut returned.loans);
                         consume_all(&mut state, types, function, args, line)?;
                     }
                     put(&mut state, *dst, line)?;

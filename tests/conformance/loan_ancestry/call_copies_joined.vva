@@ -1,0 +1,6 @@
+// expect: value 45
+// The same where the call lends one of two values.
+struct S<'a> { r: &'a usize, k: usize }
+fn pick<'b, 'a>(a: &'b mut S<'a>, b: &'b mut S<'a>, c: bool) -> &'b mut S<'a> { if c { a } else { b } }
+fn get<'b, 'a>(s: &'b mut S<'a>) -> &'a usize { s.k += 1; s.r }
+pub fn probe() -> usize { let x = 5; let y = 6; let mut a = S { r: &x, k: 1 }; let mut b = S { r: &y, k: 2 }; let p = get(pick(&mut a, &mut b, true)); let n = a.k + b.k; *p + n * 10 }

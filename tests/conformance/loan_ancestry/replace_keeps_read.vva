@@ -1,0 +1,16 @@
+// expect: value 29
+// The rest of the node can also be read while the old view lives.
+struct Node<'a> { next: Option<&'a mut Node<'a>>, v: usize }
+
+fn f<'b, 'a>(p: &'b mut Node<'a>) -> usize {
+    let old = std::mem::replace(p, Node { next: None, v: 13 });
+    let s = p.v;
+    match old.next { Some(n) => { n.v += 1; n.v + s + p.v } None => 0 }
+}
+
+pub fn probe() -> usize {
+    let mut c = Node { next: None, v: 3 };
+    let mut b = Node { next: Some(&mut c), v: 2 };
+    let mut a = Node { next: Some(&mut b), v: 1 };
+    f(&mut a)
+}
