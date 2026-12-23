@@ -260,7 +260,6 @@ impl<I: Iterator> IntoIterator for Chain<I> {
 
 pub trait IteratorExt<I: Iterator> {
     fn count(self) -> usize;
-    fn collect<B: CollectItem<Item = I::Item> + CollectFrom>(self) -> B;
     fn enumerate(self) -> Enumerate<I>;
     fn take(self, remaining: usize) -> Take<I>;
     fn skip(self, remaining: usize) -> Skip<I>;
@@ -285,15 +284,10 @@ pub trait IteratorExt<I: Iterator> {
     fn min_by_key<K: Ord, F: FnMut(&I::Item) -> K>(self, key: F) -> Option<I::Item>;
     fn max_by_key<K: Ord, F: FnMut(&I::Item) -> K>(self, key: F) -> Option<I::Item>;
     fn position<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize>;
-    fn sum<S>(self) -> S where I::Item: SumItem<S>;
-    fn product<P>(self) -> P where I::Item: ProductItem<P>;
 }
 impl<I: Iterator> IteratorExt<I> for I {
     fn count(self) -> usize {
         count(self)
-    }
-    fn collect<B: CollectItem<Item = I::Item> + CollectFrom>(self) -> B {
-        <B as CollectFrom>::collect_from(self)
     }
     fn enumerate(self) -> Enumerate<I> {
         enumerate(self)
@@ -366,12 +360,6 @@ impl<I: Iterator> IteratorExt<I> for I {
     }
     fn position<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize> {
         position(self, predicate)
-    }
-    fn sum<S>(self) -> S where I::Item: SumItem<S> {
-        <I::Item as SumItem<S>>::sum_items(self)
-    }
-    fn product<P>(self) -> P where I::Item: ProductItem<P> {
-        <I::Item as ProductItem<P>>::product_items(self)
     }
 }
 
@@ -907,336 +895,177 @@ pub trait Product<A = Self> {
     fn product<I: Iterator<Item = A>>(values: I) -> Self;
 }
 
-// `Iterator::sum` selects its result through the item type. Rust writes the
-// borrowed case as `impl<'a> Sum<&'a u64> for u64`; a reference in a trait
-// argument is limited to nongeneric required methods (language.md, regional
-// trait arguments), so borrowed items name their lifetime in Self instead.
-// Owned items reach every `Sum<T> for T`, including user implementations.
-// A blanket over every `Sum<A>` would overlap the borrowed impls, because
-// coherence does not prove that `u64: Sum<&u64>` is absent; a `Sum<A>` for
-// another item type remains callable as `S::sum(values)`.
-pub trait SumItem<S> {
-    fn sum_items<I: Iterator<Item = Self>>(values: I) -> S;
+// Element is the iterator's associated type. Naming it explicitly keeps
+// borrowed items generic while dispatching on the requested result type.
+pub trait IteratorAggregate<Element, I: Iterator<Item = Element>> {
+    fn collect<B: FromIterator<Element>>(self) -> B;
+    fn sum<S: Sum<Element>>(self) -> S;
+    fn product<P: Product<Element>>(self) -> P;
 }
-pub trait ProductItem<P> {
-    fn product_items<I: Iterator<Item = Self>>(values: I) -> P;
-}
-impl<T: Sum<T>> SumItem<T> for T {
-    fn sum_items<I: Iterator<Item = T>>(values: I) -> T {
-        T::sum(values)
+impl<Element, I: Iterator<Item = Element>> IteratorAggregate<Element, I> for I {
+    fn collect<B: FromIterator<Element>>(self) -> B {
+        <B as FromIterator<Element>>::from_iter(Items(self))
     }
-}
-impl<T: Product<T>> ProductItem<T> for T {
-    fn product_items<I: Iterator<Item = T>>(values: I) -> T {
-        T::product(values)
+    fn sum<S: Sum<Element>>(self) -> S {
+        <S as Sum<Element>>::sum(self)
+    }
+    fn product<P: Product<Element>>(self) -> P {
+        <P as Product<Element>>::product(self)
     }
 }
 
-// Items combine left to right with the ordinary checked operator, so integer
-// overflow traps as in Rust with overflow checks. Float sums start from -0.0,
-// Rust's identity since 1.83: an empty or all -0.0 sum stays -0.0.
-fn add_values<T: Add<Output = T>, I: Iterator<Item = T>>(mut values: I, mut total: T) -> T {
-    while let Some(value) = values.next() {
-        total = total + value;
-    }
+// Primitive accumulators accept an owned number or a shared borrow of
+// the same number. Both pass a value to the ordinary checked operator.
+trait NumericInput<T> { fn into_number(self) -> T; }
+impl<T> NumericInput<T> for T { fn into_number(self) -> T { self } }
+impl<'a, T: Copy> NumericInput<T> for &'a T { fn into_number(self) -> T { *self } }
+
+fn add_values<T: Add<Output = T>, A: NumericInput<T>, I: Iterator<Item = A>>(mut values: I, mut total: T) -> T {
+    while let Some(value) = values.next() { total = total + value.into_number(); }
     total
 }
-fn add_copies<'a, T: Copy + Add<Output = T>, I: Iterator<Item = &'a T>>(mut values: I, mut total: T) -> T {
-    while let Some(value) = values.next() {
-        total = total + *value;
-    }
+fn multiply_values<T: Mul<Output = T>, A: NumericInput<T>, I: Iterator<Item = A>>(mut values: I, mut total: T) -> T {
+    while let Some(value) = values.next() { total = total * value.into_number(); }
     total
 }
-fn multiply_values<T: Mul<Output = T>, I: Iterator<Item = T>>(mut values: I, mut total: T) -> T {
-    while let Some(value) = values.next() {
-        total = total * value;
-    }
-    total
-}
-fn multiply_copies<'a, T: Copy + Mul<Output = T>, I: Iterator<Item = &'a T>>(mut values: I, mut total: T) -> T {
-    while let Some(value) = values.next() {
-        total = total * *value;
-    }
-    total
-}
-impl Sum for i8 {
-    fn sum<I: Iterator<Item = i8>>(values: I) -> i8 {
+impl<A: NumericInput<i8>> Sum<A> for i8 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> i8 {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<i8> for &'a i8 {
-    fn sum_items<I: Iterator<Item = &'a i8>>(values: I) -> i8 {
-        add_copies(values, 0)
-    }
-}
-impl Product for i8 {
-    fn product<I: Iterator<Item = i8>>(values: I) -> i8 {
+impl<A: NumericInput<i8>> Product<A> for i8 {
+    fn product<I: Iterator<Item = A>>(values: I) -> i8 {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<i8> for &'a i8 {
-    fn product_items<I: Iterator<Item = &'a i8>>(values: I) -> i8 {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for i16 {
-    fn sum<I: Iterator<Item = i16>>(values: I) -> i16 {
+impl<A: NumericInput<i16>> Sum<A> for i16 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> i16 {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<i16> for &'a i16 {
-    fn sum_items<I: Iterator<Item = &'a i16>>(values: I) -> i16 {
-        add_copies(values, 0)
-    }
-}
-impl Product for i16 {
-    fn product<I: Iterator<Item = i16>>(values: I) -> i16 {
+impl<A: NumericInput<i16>> Product<A> for i16 {
+    fn product<I: Iterator<Item = A>>(values: I) -> i16 {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<i16> for &'a i16 {
-    fn product_items<I: Iterator<Item = &'a i16>>(values: I) -> i16 {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for i32 {
-    fn sum<I: Iterator<Item = i32>>(values: I) -> i32 {
+impl<A: NumericInput<i32>> Sum<A> for i32 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> i32 {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<i32> for &'a i32 {
-    fn sum_items<I: Iterator<Item = &'a i32>>(values: I) -> i32 {
-        add_copies(values, 0)
-    }
-}
-impl Product for i32 {
-    fn product<I: Iterator<Item = i32>>(values: I) -> i32 {
+impl<A: NumericInput<i32>> Product<A> for i32 {
+    fn product<I: Iterator<Item = A>>(values: I) -> i32 {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<i32> for &'a i32 {
-    fn product_items<I: Iterator<Item = &'a i32>>(values: I) -> i32 {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for i64 {
-    fn sum<I: Iterator<Item = i64>>(values: I) -> i64 {
+impl<A: NumericInput<i64>> Sum<A> for i64 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> i64 {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<i64> for &'a i64 {
-    fn sum_items<I: Iterator<Item = &'a i64>>(values: I) -> i64 {
-        add_copies(values, 0)
-    }
-}
-impl Product for i64 {
-    fn product<I: Iterator<Item = i64>>(values: I) -> i64 {
+impl<A: NumericInput<i64>> Product<A> for i64 {
+    fn product<I: Iterator<Item = A>>(values: I) -> i64 {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<i64> for &'a i64 {
-    fn product_items<I: Iterator<Item = &'a i64>>(values: I) -> i64 {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for i128 {
-    fn sum<I: Iterator<Item = i128>>(values: I) -> i128 {
+impl<A: NumericInput<i128>> Sum<A> for i128 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> i128 {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<i128> for &'a i128 {
-    fn sum_items<I: Iterator<Item = &'a i128>>(values: I) -> i128 {
-        add_copies(values, 0)
-    }
-}
-impl Product for i128 {
-    fn product<I: Iterator<Item = i128>>(values: I) -> i128 {
+impl<A: NumericInput<i128>> Product<A> for i128 {
+    fn product<I: Iterator<Item = A>>(values: I) -> i128 {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<i128> for &'a i128 {
-    fn product_items<I: Iterator<Item = &'a i128>>(values: I) -> i128 {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for isize {
-    fn sum<I: Iterator<Item = isize>>(values: I) -> isize {
+impl<A: NumericInput<isize>> Sum<A> for isize {
+    fn sum<I: Iterator<Item = A>>(values: I) -> isize {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<isize> for &'a isize {
-    fn sum_items<I: Iterator<Item = &'a isize>>(values: I) -> isize {
-        add_copies(values, 0)
-    }
-}
-impl Product for isize {
-    fn product<I: Iterator<Item = isize>>(values: I) -> isize {
+impl<A: NumericInput<isize>> Product<A> for isize {
+    fn product<I: Iterator<Item = A>>(values: I) -> isize {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<isize> for &'a isize {
-    fn product_items<I: Iterator<Item = &'a isize>>(values: I) -> isize {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for u8 {
-    fn sum<I: Iterator<Item = u8>>(values: I) -> u8 {
+impl<A: NumericInput<u8>> Sum<A> for u8 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> u8 {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<u8> for &'a u8 {
-    fn sum_items<I: Iterator<Item = &'a u8>>(values: I) -> u8 {
-        add_copies(values, 0)
-    }
-}
-impl Product for u8 {
-    fn product<I: Iterator<Item = u8>>(values: I) -> u8 {
+impl<A: NumericInput<u8>> Product<A> for u8 {
+    fn product<I: Iterator<Item = A>>(values: I) -> u8 {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<u8> for &'a u8 {
-    fn product_items<I: Iterator<Item = &'a u8>>(values: I) -> u8 {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for u16 {
-    fn sum<I: Iterator<Item = u16>>(values: I) -> u16 {
+impl<A: NumericInput<u16>> Sum<A> for u16 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> u16 {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<u16> for &'a u16 {
-    fn sum_items<I: Iterator<Item = &'a u16>>(values: I) -> u16 {
-        add_copies(values, 0)
-    }
-}
-impl Product for u16 {
-    fn product<I: Iterator<Item = u16>>(values: I) -> u16 {
+impl<A: NumericInput<u16>> Product<A> for u16 {
+    fn product<I: Iterator<Item = A>>(values: I) -> u16 {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<u16> for &'a u16 {
-    fn product_items<I: Iterator<Item = &'a u16>>(values: I) -> u16 {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for u32 {
-    fn sum<I: Iterator<Item = u32>>(values: I) -> u32 {
+impl<A: NumericInput<u32>> Sum<A> for u32 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> u32 {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<u32> for &'a u32 {
-    fn sum_items<I: Iterator<Item = &'a u32>>(values: I) -> u32 {
-        add_copies(values, 0)
-    }
-}
-impl Product for u32 {
-    fn product<I: Iterator<Item = u32>>(values: I) -> u32 {
+impl<A: NumericInput<u32>> Product<A> for u32 {
+    fn product<I: Iterator<Item = A>>(values: I) -> u32 {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<u32> for &'a u32 {
-    fn product_items<I: Iterator<Item = &'a u32>>(values: I) -> u32 {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for u64 {
-    fn sum<I: Iterator<Item = u64>>(values: I) -> u64 {
+impl<A: NumericInput<u64>> Sum<A> for u64 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> u64 {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<u64> for &'a u64 {
-    fn sum_items<I: Iterator<Item = &'a u64>>(values: I) -> u64 {
-        add_copies(values, 0)
-    }
-}
-impl Product for u64 {
-    fn product<I: Iterator<Item = u64>>(values: I) -> u64 {
+impl<A: NumericInput<u64>> Product<A> for u64 {
+    fn product<I: Iterator<Item = A>>(values: I) -> u64 {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<u64> for &'a u64 {
-    fn product_items<I: Iterator<Item = &'a u64>>(values: I) -> u64 {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for u128 {
-    fn sum<I: Iterator<Item = u128>>(values: I) -> u128 {
+impl<A: NumericInput<u128>> Sum<A> for u128 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> u128 {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<u128> for &'a u128 {
-    fn sum_items<I: Iterator<Item = &'a u128>>(values: I) -> u128 {
-        add_copies(values, 0)
-    }
-}
-impl Product for u128 {
-    fn product<I: Iterator<Item = u128>>(values: I) -> u128 {
+impl<A: NumericInput<u128>> Product<A> for u128 {
+    fn product<I: Iterator<Item = A>>(values: I) -> u128 {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<u128> for &'a u128 {
-    fn product_items<I: Iterator<Item = &'a u128>>(values: I) -> u128 {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for usize {
-    fn sum<I: Iterator<Item = usize>>(values: I) -> usize {
+impl<A: NumericInput<usize>> Sum<A> for usize {
+    fn sum<I: Iterator<Item = A>>(values: I) -> usize {
         add_values(values, 0)
     }
 }
-impl<'a> SumItem<usize> for &'a usize {
-    fn sum_items<I: Iterator<Item = &'a usize>>(values: I) -> usize {
-        add_copies(values, 0)
-    }
-}
-impl Product for usize {
-    fn product<I: Iterator<Item = usize>>(values: I) -> usize {
+impl<A: NumericInput<usize>> Product<A> for usize {
+    fn product<I: Iterator<Item = A>>(values: I) -> usize {
         multiply_values(values, 1)
     }
 }
-impl<'a> ProductItem<usize> for &'a usize {
-    fn product_items<I: Iterator<Item = &'a usize>>(values: I) -> usize {
-        multiply_copies(values, 1)
-    }
-}
-impl Sum for f32 {
-    fn sum<I: Iterator<Item = f32>>(values: I) -> f32 {
+impl<A: NumericInput<f32>> Sum<A> for f32 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> f32 {
         add_values(values, -0.0)
     }
 }
-impl<'a> SumItem<f32> for &'a f32 {
-    fn sum_items<I: Iterator<Item = &'a f32>>(values: I) -> f32 {
-        add_copies(values, -0.0)
-    }
-}
-impl Product for f32 {
-    fn product<I: Iterator<Item = f32>>(values: I) -> f32 {
+impl<A: NumericInput<f32>> Product<A> for f32 {
+    fn product<I: Iterator<Item = A>>(values: I) -> f32 {
         multiply_values(values, 1.0)
     }
 }
-impl<'a> ProductItem<f32> for &'a f32 {
-    fn product_items<I: Iterator<Item = &'a f32>>(values: I) -> f32 {
-        multiply_copies(values, 1.0)
-    }
-}
-impl Sum for f64 {
-    fn sum<I: Iterator<Item = f64>>(values: I) -> f64 {
+impl<A: NumericInput<f64>> Sum<A> for f64 {
+    fn sum<I: Iterator<Item = A>>(values: I) -> f64 {
         add_values(values, -0.0)
     }
 }
-impl<'a> SumItem<f64> for &'a f64 {
-    fn sum_items<I: Iterator<Item = &'a f64>>(values: I) -> f64 {
-        add_copies(values, -0.0)
-    }
-}
-impl Product for f64 {
-    fn product<I: Iterator<Item = f64>>(values: I) -> f64 {
+impl<A: NumericInput<f64>> Product<A> for f64 {
+    fn product<I: Iterator<Item = A>>(values: I) -> f64 {
         multiply_values(values, 1.0)
-    }
-}
-impl<'a> ProductItem<f64> for &'a f64 {
-    fn product_items<I: Iterator<Item = &'a f64>>(values: I) -> f64 {
-        multiply_copies(values, 1.0)
     }
 }
 
@@ -1248,22 +1077,6 @@ pub trait Extend<A> {
     fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = A>;
 }
 
-/// The destination determines the item type even for an unsuffixed range.
-pub trait CollectItem {
-    type Item;
-}
-
-// Resolve the element through the destination before dispatching FromIterator.
-// A positional I::Item projection cannot identify witnesses for borrowed items.
-trait CollectFrom: CollectItem {
-    fn collect_from<I: Iterator<Item = Self::Item>>(values: I) -> Self;
-}
-impl<T, B: CollectItem<Item = T> + FromIterator<T>> CollectFrom for B {
-    fn collect_from<I: Iterator<Item = Self::Item>>(values: I) -> Self {
-        <B as FromIterator<T>>::from_iter(Items(values))
-    }
-}
-
 // An Iterator can be collected without implementing IntoIterator itself.
 struct Items<I>(I);
 impl<I: Iterator> IntoIterator for Items<I> {
@@ -1271,18 +1084,12 @@ impl<I: Iterator> IntoIterator for Items<I> {
     fn into_iter(self) -> I { self.0 }
 }
 
-impl<T> CollectItem for Vec<T> {
-    type Item = T;
-}
 impl<T> FromIterator<T> for Vec<T> {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
         collect(values.into_iter())
     }
 }
 
-impl CollectItem for String {
-    type Item = char;
-}
 impl FromIterator<char> for String {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = char> {
         let mut result = String::new();

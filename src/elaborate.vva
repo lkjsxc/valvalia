@@ -3032,7 +3032,7 @@ impl Builder<'_, '_> {
                     span,
                 } => {
                     let expected = match ty {
-                        Some(t) => Some(self.compiler.resolve(t, &self.sub)?),
+                        Some(t) => Some(self.compiler.body_type(t, &self.sub, Some(&self.inferred.holes))?),
                         None => {
                             // A bare vector constructor can take the expected
                             // type of a block that returns this binding.
@@ -3372,6 +3372,13 @@ impl Builder<'_, '_> {
         )?;
         let dst = self.integer_bits(value, ty, span.line);
         Ok((dst, ty))
+    }
+    fn tuple_field_type(&self, ty: Option<usize>, index: usize) -> Option<usize> {
+        let ty = ty?;
+        match &self.compiler.types[ty].kind {
+            ir::TypeKind::Struct { fields, .. } => Some(fields.get(index)?.ty),
+            _ => None,
+        }
     }
     fn expr_inner(&mut self, id: usize, context: ExpressionContext) -> Result<(usize, usize)> {
         let expected = context
@@ -3822,12 +3829,8 @@ impl Builder<'_, '_> {
                 let mut fields = Vec::new();
                 let mut values = Vec::new();
                 for (i, item) in items.iter().enumerate() {
-                    let field_type = |ty: usize| match &self.compiler.types[ty].kind {
-                        ir::TypeKind::Struct { fields, .. } => fields.get(i).map(|field| field.ty),
-                        _ => None,
-                    };
-                    let declared = context.expected.and_then(field_type);
-                    let inferred = context.inferred.and_then(field_type);
+                    let declared = self.tuple_field_type(context.expected, i);
+                    let inferred = self.tuple_field_type(context.inferred, i);
                     let v = if parallel {
                         let arm = self.compiler.source.exprs[*item].clone();
                         let a::Expr::Call { callee, args } = arm.kind else {
@@ -4812,7 +4815,8 @@ impl Builder<'_, '_> {
                 && self.compiler.source.value_argument_lists.get(&path.args[0])
                     .is_some_and(|arguments| arguments.1);
             let receiver_arguments = if associated_arguments { Vec::new() } else { path.args.clone() };
-            let target_type = if receiver_arguments.is_empty()
+            let omitted = receiver_arguments.is_empty();
+            let mut target_type = if omitted
                 && expected.is_some_and(|t| {
                     self.compiler
                         .applications
@@ -4834,8 +4838,22 @@ impl Builder<'_, '_> {
                     )
                     .ok()
             };
+            let mut inferred_method = None;
+            if omitted && target_type.is_none() {
+                if let Some(application) = self.inferred.method_applications.get(&expression) {
+                    if let Some(receiver) = application.arguments.get(&"Self".to_string()) {
+                        if self.compiler.applications.get(receiver).is_some_and(|(name, _)| name == owner) {
+                            target_type = Some(*receiver);
+                            inferred_method = Some(application.method);
+                        }
+                    }
+                }
+            }
             if let Some(t) = target_type {
                 if let Some(instance) = self.associated_receiver(t, method, callee, args, false, span)? {
+                    if inferred_method.is_some_and(|method| method != instance.source) {
+                        return Err(err(span, "E_TYPE", "inferred associated function differs from the selected method"));
+                    }
                     associated = Some(instance.source);
                     initial_sub = instance.substitutions;
                 }
@@ -4881,7 +4899,7 @@ impl Builder<'_, '_> {
             for i in 0..generic.len() {
                 sub.insert(
                     target.generics[generic[i]].name.clone(),
-                    self.compiler.generic_argument(path.args[i], target.generics[generic[i]].constant, &self.sub)?,
+                    self.compiler.generic_argument(path.args[i], target.generics[generic[i]].constant, Some(&self.inferred.holes), &self.sub)?,
                 );
             }
         }

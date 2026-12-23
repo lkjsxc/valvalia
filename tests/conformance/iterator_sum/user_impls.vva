@@ -1,6 +1,6 @@
 // expect: value 0
 // User types implement std::iter::Sum and Product; generic callers reach them through bounds.
-// A Sum<A> whose item type differs from Self is called directly as S::sum.
+// A Sum<A> whose item type differs from Self works through both a qualified call and the iterator method.
 use std::iter::{Product, Sum};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -46,5 +46,8 @@ pub fn probe() -> i64 {
     let counted = <Count as Sum<u8>>::sum(vec![9u8, 9, 9].into_iter());
     if counted.0 != 3 { return 6; }
     if <u16 as Sum>::sum(vec![1u16, 2].into_iter()) != 3 { return 7; }
+    let other: Count = vec![9u8, 8].into_iter().sum();
+    if other.0 != 2 { return 8; }
+    if vec![4u8].into_iter().sum::<Count>().0 != 1 { return 9; }
     0
 }

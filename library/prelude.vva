@@ -3,7 +3,7 @@ pub use crate::convert::{AsRef, From, Into};
 pub use crate::borrow::ToOwned;
 pub use crate::string::ToString;
 pub use crate::integer::{ByteAscii, CheckedArithmetic, SaturatingArithmetic, ScalarOrder};
-pub use crate::iter::{FromIterator, Extend, DoubleEndedIterator, DoubleEndedIteratorExt, ExactSizeIterator, IntoIterator, IterSource, Iterator, IteratorExt};
+pub use crate::iter::{FromIterator, Extend, DoubleEndedIterator, DoubleEndedIteratorExt, ExactSizeIterator, IntoIterator, IterSource, Iterator, IteratorAggregate, IteratorExt};
 pub use crate::sequence::{
     SequencePrefix, SliceClone, SliceCopy, SliceSplitSource, VecAccess, VecAccessMut, VecClear,
     VecContains, VecExtend, VecMutate, VecRemove, VecSort, VecSortByKey,

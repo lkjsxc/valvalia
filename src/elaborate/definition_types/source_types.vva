@@ -77,7 +77,15 @@ impl Infer<'_, '_> {
         while let Some(work) = pending.pop() {
             match work {
                 Work::Source { id, environment } => match self.source.types[id].kind.clone() {
-                    a::Type::Infer => values.push(self.unknown()),
+                    a::Type::Infer => {
+                        let variable = self.unknown();
+                        // The parser assigns generic arguments their own type
+                        // IDs. Never share a solution via the common sentinel.
+                        if id != 0 && environment == 0 {
+                            self.definition.holes.push((id, variable));
+                        }
+                        values.push(variable);
+                    }
                     a::Type::Never => values.push(self.shaped(Shape::Never)),
                     a::Type::Dyn(_) => {
                         let owner = crate::generics::dyn_traits::owner(self.source, id)?;

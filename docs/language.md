@@ -1445,7 +1445,20 @@ Generic parameter bounds and projected-target `where` bounds establish their
 ordinary trait identities and collect sibling equality equations before resolving
 right-hand sides. Reordering those written constraints does not change their
 meaning. Targets that normalize to concrete types must satisfy their full bounds.
-A unique structurally compatible implementation may contribute conditional equations, never proof. Selection checks prerequisites without specializing unresolved caller types to fit.
+Once the receiver head or a numeric literal class is known, a unique compatible
+implementation constrains the receiver, positional arguments and associated
+types in either direction. Competing headers wait for more context. An
+unconstrained result type cannot be inferred by enumerating implementations.
+The ordinary trait proof still checks every prerequisite.
+[Argument inference](../tests/conformance/trait_resolution/predicate_arguments.vva),
+[competing arguments](../tests/conformance/trait_resolution/reject_predicate_ambiguous.vva),
+[unknown receiver](../tests/conformance/trait_resolution/reject_unknown_self.vva).
+Explicit arguments on an [owner or method](../tests/conformance/trait_resolution/owner_method_arguments.vva)
+constrain that declaration's parameters in source order.
+A call can use [`_` for a type argument](../tests/conformance/pass/type_argument_inference.vva)
+when the arguments or result determine the type. An explicit
+[const argument](../tests/conformance/fail/const_generic_argument_infer_boundary.vva)
+still requires a value. Omit the argument list to infer a dimension from an array.
 Associated callable inputs can use declared trait evidence regardless of generic parameter order. Missing/ambiguous/incompatible bounds reject.
 Projections require checked child witnesses, and pending/cyclic nonstructural goals are not proofs.
 Conflicting, unknown, ambiguous or incompatible member bindings reject at the binding. Equalities on ordinary types or implementation trait headers reject.
@@ -2366,6 +2379,11 @@ compare ordered keys extracted from borrowed items. All six consume the iterator
 return `None` for empty input and otherwise return the selected item. Ties keep
 the first minimum and the last maximum.
 
+For slices and Vec, [`get`](../tests/conformance/pass/iterator_predicates.vva)
+accepts a `usize` index or a `start..` suffix. The index must be less than
+the length. A suffix starting at the length returns an empty shared slice.
+Either form returns `None` past its upper bound.
+
 Slices and Vec provide [`partition_point`](../tests/conformance/pass/slice_partition_point.vva).
 Given a true prefix followed by a false suffix, binary search returns the length
 of the prefix. The elements need no ordering.
@@ -2376,16 +2394,18 @@ of the prefix. The elements need no ordering.
 The result type or an explicit argument such as `collect::<Vec<char>>()`
 selects the destination for `collect`. This includes the type of a
 [field being assigned](../tests/conformance/trait_resolution/collect_mapped_assignment.vva)
-after evaluating a mapped iterator. Write the element type in an explicit
-method argument. [Vec and String](../tests/conformance/pass/iterator_collect_text.vva)
+after evaluating a mapped iterator. The iterator item can supply the missing
+element type in [`Vec<_>`](../tests/conformance/pass/iterator_predicates.vva).
+[Vec and String](../tests/conformance/pass/iterator_collect_text.vva)
 preserve order. [Borrowed items](../tests/conformance/container_views/collect_lines.vva)
 in a Vec keep their source borrowed while the views are live.
 String accepts `char`. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
 discard duplicates. `BTreeSet::from_iter` also infers the set element type
 from its input. HashMap accepts key-value pairs and keeps the last value
-for a repeated key. Each destination implements `std::iter::CollectItem` with
-the corresponding `Item` and `FromIterator<Item>` for construction. The
-iterator itself only needs `Iterator`. The free function `std::iter::collect`
+for a repeated key. Each destination implements `FromIterator<Item>` for
+the item it accepts. A [custom destination](../tests/conformance/trait_resolution/collect_borrowed.vva)
+can consume borrowed items without storing them. The iterator itself only
+needs `Iterator`. The free function `std::iter::collect`
 returns a Vec.
 
 Range values call ordinary source constructors in std::range, with each written endpoint evaluated once. Range, RangeFrom and RangeInclusive implement source Iterator/IntoIterator for all twelve integer types; advancing uses the selected scalar arithmetic policy, and an inclusive maximum is returned once before exhaustion without incrementing past it. Range indexing keeps its existing borrowed-view rules, and directly bounded numeric for ranges keep their endpoint semantics. [Consumer cases](../tests/reference/iterator_consumers.vva).
@@ -2402,9 +2422,10 @@ on and wrap with them off. For modular arithmetic, use `fold` with
 The result type is selected by turbofish or by an expected type.
 `std::iter::Sum` and `Product` are implemented for all twelve integer types,
 f32 and f64, over owned and borrowed items. Empty input gives 0 and 1, and
-float sums start from -0.0 as in Rust 1.97. User types implement `Sum` and
-`Product` for their own item type. A `Sum<A>` for a different
-item type is called as `S::sum(values)`. Borrowed implementations such as
+float sums start from -0.0 as in Rust 1.97. The result can differ
+from the item type. For example, `impl Sum<u8> for Count` supports both
+`values.sum::<Count>()` and `<Count as Sum<u8>>::sum(values)` for an
+iterator of bytes. Borrowed implementations such as
 `impl<'a> Sum<&'a M> for M` refuse under the regional trait argument rule, and an
 unsuffixed integer range such as `(1..6).sum::<i64>()` still defaults its item to
 i32 before the bound is solved; write `1i64..6`. [Sum cases](../tests/conformance/iterator_sum/).

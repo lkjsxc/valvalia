@@ -1,7 +1,6 @@
 // expect: value 42
-use std::iter::{CollectItem, FromIterator};
+use std::iter::FromIterator;
 struct Total(i64);
-impl CollectItem for Total { type Item = i64; }
 impl FromIterator<i64> for Total {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = i64> {
         let mut total = 0i64;

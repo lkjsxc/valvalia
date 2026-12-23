@@ -42,10 +42,28 @@ pub fn __valvalia_vec_repeat<T: Clone>(value: T, count: usize) -> Vec<T> {
     result
 }
 
+/// Shared indexing selects a single element or a borrowed suffix.
+pub trait SliceIndex<T> {
+    type Output: ?Sized;
+    fn lookup<'a>(self, items: &'a [T]) -> Option<&'a Self::Output>;
+}
+impl<T> SliceIndex<T> for usize {
+    type Output = T;
+    fn lookup<'a>(self, items: &'a [T]) -> Option<&'a T> {
+        if self < items.len() { Option::Some(&items[self]) } else { Option::None }
+    }
+}
+impl<T> SliceIndex<T> for crate::range::RangeFrom<usize> {
+    type Output = [T];
+    fn lookup<'a>(self, items: &'a [T]) -> Option<&'a [T]> {
+        if self.start <= items.len() { Option::Some(&items[self.start..]) } else { Option::None }
+    }
+}
+
 /// Shared inspection does not require an element equality or copying contract.
 pub trait VecAccess<T> {
     fn is_empty(&self) -> bool;
-    fn get<'a>(&'a self, index: usize) -> Option<&'a T>;
+    fn get<'a, I: SliceIndex<T>>(&'a self, index: I) -> Option<&'a I::Output>;
     fn first<'a>(&'a self) -> Option<&'a T>;
     fn last<'a>(&'a self) -> Option<&'a T>;
 }
@@ -54,12 +72,8 @@ impl<T> VecAccess<T> for Vec<T> {
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    fn get<'a>(&'a self, index: usize) -> Option<&'a T> {
-        if index < self.len() {
-            Option::Some(&self[index])
-        } else {
-            Option::None
-        }
+    fn get<'a, I: SliceIndex<T>>(&'a self, index: I) -> Option<&'a I::Output> {
+        index.lookup(self.as_slice())
     }
     fn first<'a>(&'a self) -> Option<&'a T> {
         if self.len() == 0 {
@@ -274,12 +288,8 @@ impl<T> VecAccess<T> for [T] {
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    fn get<'a>(&'a self, index: usize) -> Option<&'a T> {
-        if index < self.len() {
-            Option::Some(&self[index])
-        } else {
-            Option::None
-        }
+    fn get<'a, I: SliceIndex<T>>(&'a self, index: I) -> Option<&'a I::Output> {
+        index.lookup(self)
     }
     fn first<'a>(&'a self) -> Option<&'a T> {
         if self.len() == 0 {

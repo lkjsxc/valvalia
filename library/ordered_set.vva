@@ -102,9 +102,6 @@ impl<T> crate::iter::IntoIterator for BTreeSet<T> {
     }
 }
 
-impl<T> crate::iter::CollectItem for BTreeSet<T> {
-    type Item = T;
-}
 impl<T: Ord> crate::iter::FromIterator<T> for BTreeSet<T> {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
         let mut result = Self::new();

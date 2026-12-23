@@ -106,9 +106,6 @@ impl<'a, T: Hash + Eq, S: BuildHasher> Iterator for SymmetricDifference<'a, T, S
     fn next(&mut self) -> Option<&'a T> { match self.first.next() { Some(value) => Some(value), None => self.rest.next() } }
 }
 impl<'a, T: Hash + Eq, S: BuildHasher> IntoIterator for SymmetricDifference<'a, T, S> { type IntoIter = Self; fn into_iter(self) -> Self { self } }
-impl<T, S> crate::iter::CollectItem for HashSet<T, S> {
-    type Item = T;
-}
 impl<T: Eq + Hash, S: BuildHasher + crate::prelude::Default> crate::iter::FromIterator<T> for HashSet<T, S> {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
         let mut result = Self::default();
