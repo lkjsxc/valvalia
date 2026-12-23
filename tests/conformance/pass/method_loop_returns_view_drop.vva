@@ -1,0 +1,23 @@
+// expect: output 5631320a
+// witness: {}
+// The owner drops its elements in order after the returned view was read.
+struct Item { key: String, value: String, output: Stdout, tag: u8 }
+impl Drop for Item { fn drop(&mut self) { self.output.write(&[self.tag]); } }
+struct Table { fields: Vec<Item> }
+impl Table {
+    fn get(&self, key: &str) -> Option<&String> {
+        for item in &self.fields {
+            if item.key.as_str() == key { return Some(&item.value); }
+        }
+        None
+    }
+}
+pub fn main(mut world: World) {
+    let table = Table { fields: vec![
+        Item { key: "skip".to_string(), value: "X".to_string(), output: world.stdout(), tag: b'1' },
+        Item { key: "key".to_string(), value: "V".to_string(), output: world.stdout(), tag: b'2' }
+    ] };
+    { let found = table.get("key").unwrap(); world.stdout().write(found.as_bytes()); }
+    drop(table);
+    world.stdout().write(b"\n");
+}

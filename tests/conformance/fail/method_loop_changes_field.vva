@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+struct Table { fields: Vec<u32> }
+impl Table {
+    fn grow(&mut self) { for field in &self.fields { self.fields.push(*field); } }
+}
+pub fn probe() -> usize { let mut table = Table { fields: vec![1u32] }; table.grow(); table.fields.len() }

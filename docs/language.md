@@ -2365,10 +2365,9 @@ binds each item with an irrefutable let. Non-unit bodies/refutable patterns reje
 break/continue/return/exhaustion preserve item/iterator cleanup. Numeric ranges
 share binding machinery. No iteration IR operation or nominal-name shortcut exists.
 Shared Vec/slice/map/set and owned Vec/Option/map/set/fixed-array iteration are
-supported. Returning an element view can retain the loop iterator temporary;
-for an immutable self field of canonical Vec type, index self.FIELD directly
-and advance before the original body, preserving continue and order. Custom
-iteration/index/deref or iterator cleanup needs its own proof.
+supported. An element view belongs to the collection, not to the loop, so a method
+can keep or return one from `for field in &self.fields`
+([case](../tests/conformance/pass/method_loop_returns_view.vva)).
 IntoIterator for &mut Vec<T> is absent: evaluate the collection once, then use
 an index loop that advances before borrowing each element, so continue still
 progresses. Borrowed arrays use &values[..] for shared slice iteration.

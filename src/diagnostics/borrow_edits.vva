@@ -67,7 +67,7 @@ fn unused(program: &a::Program, candidate: &str) -> bool {
     true
 }
 
-pub(super) fn fresh(program: &a::Program, stem: &str) -> String {
+fn fresh(program: &a::Program, stem: &str) -> String {
     let mut index = 0usize;
     loop {
         let name = format!("__valvalia_{stem}_{index}");
@@ -144,7 +144,7 @@ fn pure_place(program: &a::Program, expression: usize) -> bool {
 // Transparent parentheses are absent from some AST spans. Only replace a call
 // or wrap a postfix chain when its byte extents prove the delimiters are intact.
 // Less regular spacing still receives the explanation, without an unsafe edit.
-pub(super) fn tight_place(program: &a::Program, expression: usize) -> bool {
+fn tight_place(program: &a::Program, expression: usize) -> bool {
     let mut at = expression;
     loop {
         let node = &program.exprs[at];

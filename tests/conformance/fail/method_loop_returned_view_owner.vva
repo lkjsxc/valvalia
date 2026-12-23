@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// The view keeps the owner borrowed after the loop that found it.
+struct Table { fields: Vec<String> }
+impl Table {
+    fn first(&self) -> Option<&String> { for field in &self.fields { return Some(field); } None }
+}
+pub fn probe() -> usize {
+    let mut table = Table { fields: vec!["a".to_string()] };
+    let found = table.first();
+    table.fields.clear();
+    found.unwrap().len()
+}

@@ -129,11 +129,6 @@ fn repeated_reborrow(program: &a::Program, problem: &Diagnostic) -> Option<(Stri
 fn advice(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edit>)> {
     if problem.code == "E_TYPE" { return branch_slices(program, problem); }
     if problem.code == "E_MOVE" { return repeated_reborrow(program, problem); }
-    if problem.code == "E_BORROW" {
-        if problem.message.contains("$for:") && problem.message.contains(":iterator conflicts") {
-            return Some(("returned element view is tied to the loop iterator temporary; help: index the owning input directly when returning a view, preserving the selected iterator's order (docs/language.md, Source library)".to_string(), Vec::new()));
-        }
-    }
     if problem.code == "E_UNSUPPORTED" && problem.message.contains("static lifetime constraints") {
         for item in &program.structs {
             for field in &item.fields {

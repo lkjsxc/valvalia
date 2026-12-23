@@ -4,7 +4,6 @@ mod static_view_edit_tests;
 mod diagnostic_edits;
 mod borrow_edit_tests;
 mod consumer_edit_tests;
-mod iterator_edit_tests;
 mod runtime_diagnostic_tests;
 mod residual_witness;
 mod array_trim_edit_tests;
@@ -639,7 +638,6 @@ fn diagnostics(
     array_trim_edit_tests::run(world, executable, directory, config, report)?;
     borrow_edit_tests::run(world, executable, directory, config, report)?;
     consumer_edit_tests::run(world, executable, directory, config, report)?;
-    iterator_edit_tests::run(world, executable, directory, config, report)?;
     runtime_diagnostic_tests::run(world, executable, directory, config, report)?;
     write(directory, "recovered.vva", b"fn broken() { let = 1; } fn probe() -> i64 { 42 }")?;
     write(directory, "independent.vva", b"fn first() -> i64 { true }\nfn second() -> bool { 1i64 }\n")?;

@@ -1,0 +1,38 @@
+// expect: value 42
+// A view returned from a loop over a field belongs to the owner, not to the loop.
+struct Table { fields: Vec<(String, String)> }
+impl Table {
+    fn get(&self, key: &str, seen: &mut usize) -> Option<&String> {
+        let index = 77usize;
+        let current = 88usize;
+        for field in &self.fields {
+            *seen += 1usize;
+            assert!(index == 77usize);
+            assert!(current == 88usize);
+            if field.0.as_str() == "skip" { continue; }
+            if field.0.as_str() == "stop" { break; }
+            if field.0.as_str() == key { return Some(&field.1); }
+        }
+        None
+    }
+}
+pub fn probe() -> usize {
+    let table = Table { fields: vec![
+        ("skip".to_string(), "ignored".to_string()),
+        ("key".to_string(), "first".to_string()),
+        ("key".to_string(), "second".to_string()),
+        ("stop".to_string(), "end".to_string()),
+        ("late".to_string(), "hidden".to_string())
+    ] };
+    let mut seen = 0usize;
+    { let found = table.get("key", &mut seen).unwrap(); assert!(found.as_str() == "first"); }
+    assert!(seen == 2usize);
+    seen = 0usize;
+    { let found = table.get("late", &mut seen); assert!(found.is_none()); }
+    assert!(seen == 4usize);
+    let empty = Table { fields: Vec::new() };
+    seen = 0usize;
+    { let found = empty.get("key", &mut seen); assert!(found.is_none()); }
+    assert!(seen == 0usize);
+    42usize
+}
