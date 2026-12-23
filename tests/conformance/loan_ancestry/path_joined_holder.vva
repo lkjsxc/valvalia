@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// A view taken through a holder keeps the owner borrowed.
+pub fn probe() -> usize {
+    let mut a = String::from("a");
+    let b = String::from("b");
+    let r: &str = { let h = Some(&a); match h { Some(p) => &p[..], None => &b[..] } };
+    a.push('z');
+    r.len()
+}

@@ -1529,7 +1529,6 @@ impl Builder<'_, '_> {
             test: false,
         };
         let live = Facts::filled(function.locals.len(), true);
-        let references = Facts::new(live.len());
         let bindings = Bindings::from_locals(&function.locals[1..param_count], 1);
         let mut scoped_body: super::scoped_locals::Body;
         {
@@ -1552,10 +1551,6 @@ impl Builder<'_, '_> {
                 active_expression: None,
                 const_calls: BTreeMap::new(),
                 const_constructors: BTreeSet::new(),
-                reference_updates: references.clone(),
-                reference_schedules: BTreeMap::new(),
-                evaluation: None,
-                references,
                 carriers: BTreeMap::new(),
                 dependents: BTreeMap::new(),
                 assignment_types: BTreeMap::new(),
@@ -1599,6 +1594,7 @@ impl Builder<'_, '_> {
                 builder.cleanup(0, Some(result.0), span.line);
                 builder.emit(ir::Op::Return { src: result.0 }, span.line);
             }
+            builder.end_loans()?;
             scoped_body = std::mem::replace(
                 &mut builder.scoped_body,
                 super::scoped_locals::Body::default(),

@@ -1,0 +1,9 @@
+// expect: value 3
+// A use before the else does not keep the loan in the else.
+fn grow(k: &mut String) -> bool { k.push('x'); k.len() > 5usize }
+pub fn probe() -> usize {
+    let a = false;
+    let mut n = String::from("ab");
+    let k = &mut n;
+    if a { k.push('c'); 5usize } else if grow(k) || n.len() == 3usize { n.len() } else { 0usize }
+}

@@ -1,72 +1,16 @@
-//! Scheduling metadata for early reference cleanup. These storage dependencies
-//! keep a reference descriptor alive while another live value points into it.
-//! They do not prove lifetime validity: every emitted operation still passes IR.
+//! Which storage each local can point into. Lowering uses this to order lexical
+//! cleanup, and loan_ends to keep a holder while another live value needs it.
+//! It proves no lifetime: every emitted operation still passes the IR check.
 use super::{Builder, Snapshot, ir, place_type};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type Dependencies = BTreeMap<usize, BTreeSet<usize>>;
 
-#[derive(Default)]
-pub(super) struct ReferenceSchedule {
-    pub(super) deadlines: BTreeMap<usize, BTreeSet<usize>>,
-    pub(super) pending: BTreeSet<usize>,
-}
-
-/// The statement or tail under construction in the innermost block, in source
-/// offsets. Absent where code can run again within it, such as a loop condition.
-#[derive(Clone, Copy)]
-pub(super) struct Evaluation {
-    pub(super) locals: usize,
-    pub(super) block: usize,
-    pub(super) statement: usize,
-    pub(super) begin: usize,
-    pub(super) end: usize,
-}
-
-/// How many of the ascending positions lie before the limit.
-pub(super) fn uses_before(positions: &[usize], limit: usize) -> usize {
-    let mut at = 0;
-    let mut end = positions.len();
-    while at < end {
-        let middle = at + (end - at) / 2;
-        if positions[middle] < limit { at = middle + 1; } else { end = middle; }
-    }
-    at
-}
+/// Where a value that an operation stores can take its references from.
+pub(super) enum Source { Storage(ir::Place), Value(ir::Place) }
+pub(super) struct Flow { target: ir::Place, sources: Vec<Source> }
 
 impl Builder<'_, '_> {
-    /// A condition or left operand has become a plain bool. End the references
-    /// of this block that only it still used, before control flow divides. A use
-    /// elsewhere in the statement keeps its reference: evaluation order can
-    /// differ from lexical order, as for an assignment's destination.
-    pub(super) fn end_operand_borrows(&mut self, operand: usize, next: usize, line: usize) {
-        let Some(evaluation) = self.evaluation else { return; };
-        if !self.reachable { return; }
-        let (begin, end, first, next) = match &self.compiler.expanded_order {
-            Some(order) => match (order.remaining(evaluation.block, evaluation.statement), order.operand(operand)) {
-                (Some((begin, end)), Some((first, next))) => (begin, end, first, next),
-                _ => return,
-            },
-            None => (evaluation.begin, evaluation.end, self.compiler.source.exprs[operand].span.start, next),
-        };
-        let mut unused = BTreeSet::new();
-        for local in super::live_indices(&self.references, evaluation.locals) {
-            if self.compiler.closure_reference_fields(self.ty(local)).is_empty() && !self.ends_silently(local) { continue; }
-            let name = &self.function.locals[local].name;
-            let positions = match &self.compiler.expanded_order {
-                Some(order) => order.uses.get(name),
-                None => self.compiler.uses.get(&(self.file, name.clone())),
-            };
-            if let Some(positions) = positions {
-                let from = uses_before(positions, begin);
-                let to = uses_before(positions, end);
-                if from < to && (positions[from] < first || positions[to - 1] >= next) { continue; }
-            }
-            unused.insert(local);
-        }
-        self.drop_unused_references(unused, line);
-    }
-
     fn storage_dependencies(&self, place: &ir::Place) -> BTreeSet<usize> {
         let mut storage = BTreeSet::new();
         storage.insert(place.local);
@@ -86,13 +30,22 @@ impl Builder<'_, '_> {
         storage
     }
 
-    fn value_dependencies(&self, place: &ir::Place) -> BTreeSet<usize> {
-        let Some(ty) = place_type(&self.compiler.types, self.function, place) else {
-            return BTreeSet::new();
-        };
-        if !self.carries_references(ty) {
-            return BTreeSet::new();
+    /// A borrow points into the last storage of its path. Where the path crosses
+    /// more than one reference, the checker also keeps the storage in between.
+    fn borrow_dependencies(&self, place: &ir::Place) -> BTreeSet<usize> {
+        let mut found = self.storage_dependencies(place);
+        let mut crossed = 0usize;
+        for (at, projection) in place.projections.iter().enumerate() {
+            if !matches!(projection, ir::Projection::Deref) { continue; }
+            crossed += 1usize;
+            if crossed == 1usize { continue; }
+            let prefix = ir::Place { local: place.local, projections: place.projections[..at].to_vec() };
+            for local in self.storage_dependencies(&prefix) { found.insert(local); }
         }
+        found
+    }
+
+    fn value_dependencies(&self, place: &ir::Place) -> BTreeSet<usize> {
         // The reference may be a bounded result that lies behind another one
         // stored in this storage. The checker then keeps the storage as well.
         let crossed = place.projections.iter().any(|step| matches!(step, ir::Projection::Deref));
@@ -150,176 +103,148 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn store_dependencies(&mut self, place: &ir::Place, dependencies: BTreeSet<usize>) {
-        if place.projections.is_empty() {
-            self.set_dependencies(place.local, dependencies);
-        } else {
-            // Field writes preserve dependencies of the other fields. This
-            // scheduling approximation may keep carriers longer; IR checks the
-            // exact projected loans and moves independently.
-            for local in self.storage_dependencies(place) {
-                let mut parents = self
-                    .carriers
-                    .get(&local)
-                    .cloned()
-                    .unwrap_or(BTreeSet::new());
-                for dependency in &dependencies {
-                    parents.insert(*dependency);
-                }
-                self.set_dependencies(local, parents);
-            }
+    fn value(&self, place: ir::Place, sources: &mut Vec<Source>) {
+        if place_type(&self.compiler.types, self.function, &place).is_some_and(|ty| self.carries_references(ty)) {
+            sources.push(Source::Value(place));
         }
     }
 
-    pub(super) fn record_carriers(&mut self, operation: &ir::Op) {
-        match operation {
-            ir::Op::Bind { dst, environment, .. } | ir::Op::DynBind { dst, source: environment, .. } => {
-                let dependencies = self.remove_dependencies(*environment).unwrap_or(BTreeSet::new());
-                self.set_dependencies(*dst, dependencies);
-            }
-            ir::Op::DynCall { dst, callee, slot, args } => {
-                let ir::TypeKind::Ref { inner, .. } = self.compiler.types[self.ty(*callee)].kind else { unreachable!() };
-                let kind = self.compiler.types[inner].kind.clone();
-                let ir::TypeKind::Dyn { slots, .. } = kind else { unreachable!() };
-                let contract = slots[*slot].return_source.clone();
-                let mut inputs = vec![*callee]; inputs.extend_from_slice(args);
-                let mut dependencies = BTreeSet::new();
-                match contract {
-                    Some(ir::ReturnSource::Parameter { index, projections }) => {
-                        dependencies = self.value_dependencies(&ir::Place { local: inputs[index], projections });
+    /// Sources for each leaf of a declared result, and for the storage behind
+    /// each parameter that the contract says the call writes.
+    fn contract(&self, contract: &Option<ir::ReturnSource>, inputs: &[usize], dst: usize, flows: &mut Vec<Flow>) {
+        let mut sources = Vec::new();
+        match contract {
+            Some(ir::ReturnSource::Parameter { index, projections }) =>
+                self.value(ir::Place { local: inputs[*index], projections: projections.clone() }, &mut sources),
+            Some(ir::ReturnSource::Leaves(leaves)) => {
+                for leaf in leaves {
+                    let ir::LeafOrigin::Inputs { inputs: origins, .. } = &leaf.origin else { continue; };
+                    let mut stored = Vec::new();
+                    for origin in origins {
+                        let place = ir::Place { local: inputs[origin.index], projections: origin.projections.clone() };
+                        self.value(place, if leaf.store.is_some() { &mut stored } else { &mut sources });
                     }
-                    Some(ir::ReturnSource::Leaves(leaves)) => {
-                        for leaf in leaves {
-                            if leaf.store.is_some() { continue; }
-                            if let ir::LeafOrigin::Inputs { inputs: origins, .. } = leaf.origin {
-                                for origin in origins {
-                                    for parent in self.value_dependencies(&ir::Place {
-                                        local: inputs[origin.index], projections: origin.projections,
-                                    }) { dependencies.insert(parent); }
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-                for input in inputs { self.remove_dependencies(input); }
-                self.set_dependencies(*dst, dependencies);
-            }
-            ir::Op::Invoke { dst, callee, args } => {
-                self.remove_dependencies(*callee);
-                for arg in args { self.remove_dependencies(*arg); }
-                self.remove_dependencies(*dst);
-            }
-            ir::Op::Borrow { dst, place, .. }
-            | ir::Op::SliceBorrow { dst, place, .. }
-            | ir::Op::ViewRange { dst, place, .. } => {
-                let dependencies = self.storage_dependencies(place);
-                self.set_dependencies(*dst, dependencies);
-            }
-            ir::Op::Read { dst, place, moving } => {
-                let dependencies = self.value_dependencies(place);
-                if *moving && place.projections.is_empty() {
-                    self.remove_dependencies(place.local);
-                }
-                self.set_dependencies(*dst, dependencies);
-            }
-            ir::Op::Assign { place, src } => {
-                let dependencies = self.carriers.get(src).cloned().unwrap_or(BTreeSet::new());
-                self.remove_dependencies(*src);
-                self.store_dependencies(place, dependencies);
-            }
-            ir::Op::Struct { dst, fields }
-            | ir::Op::Variant { dst, fields, .. }
-            | ir::Op::Array {
-                dst,
-                elements: fields,
-            } => {
-                let mut dependencies = BTreeSet::new();
-                for field in fields {
-                    if let Some(parents) = self.remove_dependencies(*field) {
-                        for parent in parents {
-                            dependencies.insert(parent);
-                        }
+                    if let Some(index) = leaf.store {
+                        let target = ir::Place { local: inputs[index], projections: vec![ir::Projection::Deref] };
+                        if !stored.is_empty() { flows.push(Flow { target, sources: stored }); }
                     }
                 }
-                self.set_dependencies(*dst, dependencies);
-            }
-            ir::Op::Call {
-                dst,
-                function,
-                args,
-            } => {
-                let dependencies = match &self.compiler.functions[*function].return_source {
-                    Some(ir::ReturnSource::Parameter { index, projections }) => self
-                        .value_dependencies(&ir::Place {
-                            local: args[*index],
-                            projections: projections.clone(),
-                        }),
-                    Some(ir::ReturnSource::Leaves(leaves)) => {
-                        let mut dependencies = BTreeSet::new();
-                        for leaf in leaves {
-                            if leaf.store.is_some() { continue; }
-                            if let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin {
-                                for input in inputs {
-                                    for parent in self.value_dependencies(&ir::Place {
-                                        local: args[input.index],
-                                        projections: input.projections.clone(),
-                                    }) {
-                                        dependencies.insert(parent);
-                                    }
-                                }
-                            }
-                        }
-                        dependencies
-                    }
-                    _ => BTreeSet::new(),
-                };
-                for argument in args {
-                    self.remove_dependencies(*argument);
-                }
-                self.set_dependencies(*dst, dependencies);
-            }
-            ir::Op::Intrinsic { dst, name, args } => {
-                let mut dependencies = BTreeSet::new();
-                if *name == ir::IntrinsicOp::Replace || *name == ir::IntrinsicOp::Clone {
-                    let source = ir::Place {
-                        local: args[0],
-                        projections: vec![ir::Projection::Deref],
-                    };
-                    dependencies = self.value_dependencies(&source);
-                    if *name == ir::IntrinsicOp::Replace {
-                        let incoming = self
-                            .carriers
-                            .get(&args[1])
-                            .cloned()
-                            .unwrap_or(BTreeSet::new());
-                        let destinations = self.storage_dependencies(&source);
-                        for destination in destinations {
-                            self.set_dependencies(destination, incoming.clone());
-                        }
-                    }
-                } else if self.carries_references(self.ty(*dst)) {
-                    for argument in args {
-                        if let Some(parents) = self.carriers.get(argument) {
-                            for parent in parents {
-                                dependencies.insert(*parent);
-                            }
-                        }
-                    }
-                }
-                for argument in args {
-                    self.remove_dependencies(*argument);
-                }
-                self.set_dependencies(*dst, dependencies);
-            }
-            ir::Op::Drop { place } | ir::Op::DropIf { place } if place.projections.is_empty() => {
-                self.remove_dependencies(place.local);
-            }
-            ir::Op::Return { src } => {
-                self.remove_dependencies(*src);
             }
             _ => {}
         }
+        if !sources.is_empty() { flows.push(Flow { target: ir::Place::local(dst), sources }); }
+    }
+
+    /// Every reference that an operation copies into other storage.
+    pub(super) fn flows(&self, operation: &ir::Op) -> Vec<Flow> {
+        let mut flows = Vec::new();
+        let mut sources = Vec::new();
+        let target = match operation {
+            ir::Op::Bind { dst, environment: source, .. } | ir::Op::DynBind { dst, source, .. } => {
+                sources.push(Source::Value(ir::Place::local(*source)));
+                ir::Place::local(*dst)
+            }
+            ir::Op::DynCall { dst, callee, slot, args } => {
+                let ir::TypeKind::Ref { inner, .. } = self.compiler.types[self.ty(*callee)].kind else { unreachable!() };
+                let ir::TypeKind::Dyn { slots, .. } = &self.compiler.types[inner].kind else { unreachable!() };
+                let mut inputs = vec![*callee];
+                inputs.extend_from_slice(args);
+                self.contract(&slots[*slot].return_source, &inputs, *dst, &mut flows);
+                return flows;
+            }
+            ir::Op::Call { dst, function, args } => {
+                self.contract(&self.compiler.functions[*function].return_source, args, *dst, &mut flows);
+                return flows;
+            }
+            ir::Op::Borrow { dst, place, .. } | ir::Op::SliceBorrow { dst, place, .. } | ir::Op::ViewRange { dst, place, .. } => {
+                sources.push(Source::Storage(place.clone()));
+                ir::Place::local(*dst)
+            }
+            ir::Op::Read { dst, place, .. } => {
+                self.value(place.clone(), &mut sources);
+                ir::Place::local(*dst)
+            }
+            ir::Op::Assign { place, src } => {
+                self.value(ir::Place::local(*src), &mut sources);
+                place.clone()
+            }
+            ir::Op::Struct { dst, fields } | ir::Op::Variant { dst, fields, .. } | ir::Op::Array { dst, elements: fields } => {
+                for field in fields { self.value(ir::Place::local(*field), &mut sources); }
+                ir::Place::local(*dst)
+            }
+            ir::Op::Intrinsic { dst, name, args } => {
+                if *name == ir::IntrinsicOp::Replace || *name == ir::IntrinsicOp::Clone {
+                    let target = ir::Place { local: args[0], projections: vec![ir::Projection::Deref] };
+                    self.value(target.clone(), &mut sources);
+                    if *name == ir::IntrinsicOp::Replace {
+                        let mut incoming = Vec::new();
+                        self.value(ir::Place::local(args[1]), &mut incoming);
+                        if !incoming.is_empty() { flows.push(Flow { target, sources: incoming }); }
+                    }
+                } else {
+                    // An operation such as push keeps the view in the container
+                    // that its first argument names.
+                    if !args.is_empty() && matches!(self.compiler.types[self.ty(args[0])].kind, ir::TypeKind::Ref { mutable: true, .. }) {
+                        let mut stored = Vec::new();
+                        for argument in &args[1..] { self.value(ir::Place::local(*argument), &mut stored); }
+                        let target = ir::Place { local: args[0], projections: vec![ir::Projection::Deref] };
+                        if !stored.is_empty() { flows.push(Flow { target, sources: stored }); }
+                    }
+                    if self.carries_references(self.ty(*dst)) {
+                        for argument in args { self.value(ir::Place::local(*argument), &mut sources); }
+                    }
+                }
+                ir::Place::local(*dst)
+            }
+            _ => return flows,
+        };
+        if !sources.is_empty() { flows.push(Flow { target, sources }); }
+        flows
+    }
+
+    fn resolve_flow(&self, flow: &Flow) -> (BTreeSet<usize>, BTreeSet<usize>) {
+        let mut found = BTreeSet::new();
+        for source in &flow.sources {
+            let part = match source {
+                Source::Storage(place) => self.borrow_dependencies(place),
+                Source::Value(place) => self.value_dependencies(place),
+            };
+            for local in part { found.insert(local); }
+        }
+        (self.storage_dependencies(&flow.target), found)
+    }
+
+    /// Record a flow beside what is known, and say whether it added anything.
+    pub(super) fn add_flow(&mut self, flow: &Flow) -> bool {
+        let (targets, found) = self.resolve_flow(flow);
+        self.add_parents(&targets, &found)
+    }
+    fn add_parents(&mut self, targets: &BTreeSet<usize>, found: &BTreeSet<usize>) -> bool {
+        let mut changed = false;
+        for local in targets {
+            let mut parents = self.carriers.get(local).cloned().unwrap_or(BTreeSet::new());
+            let before = parents.len();
+            for parent in found { parents.insert(*parent); }
+            if parents.len() != before {
+                self.set_dependencies(*local, parents);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub(super) fn record_carriers(&mut self, operation: &ir::Op) {
+        let mut resolved = Vec::new();
+        for flow in self.flows(operation) { resolved.push(self.resolve_flow(&flow)); }
+        let mut gone = Vec::new();
+        super::loan_ends::consumed(operation, &mut gone);
+        match operation {
+            ir::Op::Drop { place } | ir::Op::DropIf { place } | ir::Op::Assign { place, .. }
+                if place.projections.is_empty() => gone.push(place.local),
+            _ => {}
+        }
+        for local in gone { self.remove_dependencies(local); }
+        for (targets, found) in resolved { self.add_parents(&targets, &found); }
     }
 
     pub(super) fn merge_carriers(&mut self, state: &Snapshot) {
@@ -328,9 +253,6 @@ impl Builder<'_, '_> {
         self.live = self.live.union(&state.live);
         self.definite_live = self.definite_live.intersection(&state.definite_live);
         self.written = self.written.union(&state.written);
-        let changed = self.references.symmetric_difference(&state.references);
-        self.reference_updates = self.reference_updates.union(&changed);
-        self.references = self.references.union(&state.references);
         for (local, parents) in &state.carriers {
             if state.live.at(*local) {
                 let mut combined = self.carriers.get(local).cloned().unwrap_or(BTreeSet::new());
@@ -340,131 +262,5 @@ impl Builder<'_, '_> {
                 self.set_dependencies(*local, combined);
             }
         }
-    }
-
-    /// Hidden temporaries whose destruction only ends loans: a match scrutinee,
-    /// its slice argument or iterator, or an operand that a `let` extended.
-    pub(super) fn hidden_holders(&mut self, start: usize) -> BTreeSet<usize> {
-        let mut holders = BTreeSet::new();
-        for local in super::live_indices(&self.live, start) {
-            let temporary = {
-                let name = &self.function.locals[local].name;
-                name.starts_with('$') && self.binding(name) != Some(local)
-            };
-            if temporary && self.ends_silently(local) { holders.insert(local); }
-        }
-        holders
-    }
-
-    /// Destruction runs no code and frees nothing, so it can move to the last use.
-    pub(super) fn ends_silently(&mut self, local: usize) -> bool {
-        let ty = self.ty(local);
-        !self.capture_locals.contains(&local) && self.carries_references(ty) && self.compiler.const_drop_trivial(ty)
-    }
-
-    /// Return only the proposed locals protected by an outside dependent.
-    pub(super) fn drop_unused_references(&mut self, proposed: BTreeSet<usize>, line: usize) -> BTreeSet<usize> {
-        let mut candidates = BTreeSet::new();
-        for local in proposed { if self.live.at(local) { candidates.insert(local); } }
-        if candidates.is_empty() {
-            return candidates;
-        }
-        // Reverse edges limit this query to the proposed descriptors. A live
-        // value outside the set protects its carriers and their ancestors.
-        let mut pending = Vec::new();
-        for local in &candidates {
-            if let Some(children) = self.dependents.get(local) {
-                for child in children {
-                    if self.live.at(*child) && !candidates.contains(child) {
-                        pending.push(*local);
-                        break;
-                    }
-                }
-            }
-        }
-        let mut needed: BTreeSet<usize> = BTreeSet::new();
-        while let Some(local) = pending.pop() {
-            if needed.insert(local) {
-                if let Some(parents) = self.carriers.get(&local) {
-                    for parent in parents {
-                        pending.push(*parent);
-                    }
-                }
-            }
-        }
-        let mut remaining = BTreeSet::new();
-        let mut protected = BTreeSet::new();
-        for local in candidates {
-            if needed.contains(&local) {
-                protected.insert(local);
-            } else {
-                remaining.insert(local);
-            }
-        }
-        candidates = remaining;
-
-        // Destroy a dead dependent before its carrier, including when a later
-        // assignment made an older binding depend on a newer descriptor.
-        let mut dependents: BTreeMap<usize, usize> = BTreeMap::new();
-        for local in &candidates {
-            dependents.insert(*local, 0);
-        }
-        for local in &candidates {
-            if let Some(parents) = self.carriers.get(local) {
-                for parent in parents {
-                    if let Some(count) = dependents.get_mut(parent) {
-                        *count += 1;
-                    }
-                }
-            }
-        }
-        // Inverting the key lets the ordinary ascending cursor select the
-        // greatest local first, retaining the original cleanup priority.
-        let mut ready: BTreeSet<usize> = BTreeSet::new();
-        for (local, count) in &dependents {
-            if *count == 0 {
-                ready.insert(!*local);
-            }
-        }
-        while let Some(key) = ready.pop_first() {
-            let local = !key;
-            let parents = self
-                .carriers
-                .get(&local)
-                .cloned()
-                .unwrap_or(BTreeSet::new());
-            let fields = self.compiler.closure_reference_fields(self.ty(local));
-            if fields.is_empty() {
-                self.cleanup_place(ir::Place::local(local), line);
-            } else {
-                // Release only capture descriptors after the final call. Owned
-                // fields retain their lexical destructor point and drop order.
-                for field in fields {
-                    self.emit(
-                        ir::Op::DropIf {
-                            place: ir::Place {
-                                local,
-                                projections: vec![ir::Projection::Field(field)],
-                            },
-                        },
-                        line,
-                    );
-                }
-                self.references.set(local, false);
-                self.reference_updates.set(local, false);
-                self.remove_dependencies(local);
-            }
-            for parent in parents {
-                if let Some(count) = dependents.get_mut(&parent) {
-                    *count -= 1;
-                    if *count == 0 {
-                        ready.insert(!parent);
-                    }
-                }
-            }
-        }
-        // A dependency cycle has no early-drop order. Leave it to ordinary
-        // scope cleanup and the IR check rather than inventing a lifetime rule.
-        protected
     }
 }

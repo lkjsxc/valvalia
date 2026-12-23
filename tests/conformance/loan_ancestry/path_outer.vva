@@ -1,0 +1,9 @@
+// expect: value 1
+// A loan of an outer block ends inside an inner one.
+fn grow(k: &mut String) -> bool { k.push('x'); k.len() > 5usize }
+pub fn probe() -> usize {
+    let mut n = String::from("ab");
+    let k = &mut n;
+    let r = { grow(k) || n.len() == 3usize };
+    if r { 1usize } else { 0usize }
+}

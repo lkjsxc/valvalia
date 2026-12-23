@@ -1,0 +1,564 @@
+//! Ends each silent holder of a reference after its last use on every path.
+//! A finished body is walked backward to find what later code still needs, then
+//! forward to place the drops. Lowering has already settled names, macros and
+//! evaluation order. This decides only where optional drops go: the IR check
+//! still judges every drop and every access.
+use super::{array_drop_order, ir, live_indices, Builder, Facts, Result};
+use ir::Op;
+use std::collections::BTreeMap;
+
+/// Destruction of the whole value ends loans and nothing else.
+const WHOLE: u8 = 1u8;
+/// A closure that also owns values: only its captured references end early.
+const CAPTURES: u8 = 2u8;
+
+/// Locals that an operation reads, borrows, writes through or consumes.
+fn mentions(op: &Op, out: &mut Vec<usize>) {
+    if let Some(place) = place(op) {
+        if !matches!(op, Op::Assign { .. }) || !place.projections.is_empty() { out.push(place.local); }
+        for projection in &place.projections {
+            if let ir::Projection::Index(local) = projection { out.push(*local); }
+        }
+    }
+    if let Op::Discriminant { src, .. } = op { out.push(*src); }
+    consumed(op, out);
+}
+
+fn place(op: &Op) -> Option<&ir::Place> {
+    match op {
+        Op::Read { place, .. } | Op::Borrow { place, .. } | Op::SliceBorrow { place, .. }
+            | Op::ViewRange { place, .. } | Op::Assign { place, .. } | Op::Drop { place }
+            | Op::DropIf { place } | Op::TagTest { place, .. } => Some(place),
+        _ => None,
+    }
+}
+
+/// Operands whose storage is absent after the operation.
+pub(super) fn consumed(op: &Op, out: &mut Vec<usize>) {
+    match op {
+        Op::Read { place, moving: true, .. } if place.projections.is_empty() => out.push(place.local),
+        Op::ViewRange { start, end, .. } => { out.push(*start); out.push(*end); }
+        Op::Assign { src, .. } | Op::Unary { src, .. } | Op::Return { src } => out.push(*src),
+        Op::Binary { left, right, .. } => { out.push(*left); out.push(*right); }
+        Op::Bind { environment, .. } => out.push(*environment),
+        Op::DynBind { source, .. } => out.push(*source),
+        Op::Invoke { callee, args, .. } | Op::DynCall { callee, args, .. } => {
+            out.push(*callee);
+            out.extend_from_slice(args);
+        }
+        Op::Call { args, .. } | Op::Intrinsic { args, .. } => out.extend_from_slice(args),
+        Op::Struct { fields, .. } | Op::Variant { fields, .. } | Op::Array { elements: fields, .. } =>
+            out.extend_from_slice(fields),
+        Op::If { condition } => out.push(*condition),
+        _ => {}
+    }
+}
+
+/// The local whose whole value the operation makes.
+fn defined(op: &Op) -> Option<usize> {
+    match op {
+        Op::Text { dst, .. } | Op::ImageRef { dst, .. } | Op::Int { dst, .. } | Op::Float { dst, .. }
+            | Op::Unit { dst } | Op::Read { dst, .. } | Op::Borrow { dst, .. } | Op::SliceBorrow { dst, .. }
+            | Op::ViewRange { dst, .. } | Op::Array { dst, .. } | Op::Unary { dst, .. } | Op::Binary { dst, .. }
+            | Op::Call { dst, .. } | Op::Bind { dst, .. } | Op::Invoke { dst, .. } | Op::DynBind { dst, .. }
+            | Op::DynCall { dst, .. } | Op::Struct { dst, .. } | Op::Variant { dst, .. }
+            | Op::Discriminant { dst, .. } | Op::TagTest { dst, .. } | Op::Intrinsic { dst, .. } => Some(*dst),
+        Op::Assign { place, .. } if place.projections.is_empty() => Some(place.local),
+        _ => None,
+    }
+}
+
+fn whole_drop(op: &Op) -> Option<usize> {
+    match op {
+        Op::Drop { place } | Op::DropIf { place } if place.projections.is_empty() => Some(place.local),
+        _ => None,
+    }
+}
+
+/// What later code needs. A local is needed while a later use of it is live or
+/// while a needed local points into its storage; the count holds both reasons.
+struct Needs<'a> {
+    parents: &'a BTreeMap<usize, Vec<usize>>,
+    live: Facts,
+    needed: Facts,
+    count: Vec<usize>,
+}
+impl Needs<'_> {
+    /// Add a use, and list the locals that were not needed until now.
+    fn add(&mut self, local: usize, fresh: &mut Vec<usize>) {
+        if self.live.at(local) { return; }
+        self.live.set(local, true);
+        let mut pending = vec![local];
+        while let Some(local) = pending.pop() {
+            self.count[local] += 1usize;
+            if self.count[local] != 1usize { continue; }
+            fresh.push(local);
+            self.needed.set(local, true);
+            if let Some(parents) = self.parents.get(&local) { pending.extend_from_slice(parents); }
+        }
+    }
+    fn remove(&mut self, local: usize) {
+        if !self.live.at(local) { return; }
+        self.live.set(local, false);
+        let mut pending = vec![local];
+        while let Some(local) = pending.pop() {
+            self.count[local] -= 1usize;
+            if self.count[local] != 0usize { continue; }
+            self.needed.set(local, false);
+            if let Some(parents) = self.parents.get(&local) { pending.extend_from_slice(parents); }
+        }
+    }
+    fn enter(&mut self, live: &Facts) {
+        let mut ignored = Vec::new();
+        for local in live_indices(&self.live.symmetric_difference(live), 0usize) {
+            if live.at(local) { self.add(local, &mut ignored); } else { self.remove(local); }
+        }
+    }
+    /// Join another path, and list what only that path needs.
+    fn join(&mut self, live: &Facts) -> Vec<usize> {
+        let mut fresh = Vec::new();
+        for local in live_indices(live, 0usize) { self.add(local, &mut fresh); }
+        fresh
+    }
+}
+
+/// An enclosing construct, seen from its end.
+struct Region {
+    open: usize,
+    repeats: bool,
+    after: Facts,
+    /// The `else`, what its arm needs at the start, and whether it only traps.
+    other: Option<(usize, Facts, bool)>,
+}
+
+struct Ends {
+    /// Locals to end after each operation; for `If` and `Else`, as the arm starts.
+    after: Vec<Vec<usize>>,
+    /// Locals that only a lifetime check just before the operation still needed.
+    before: Vec<Vec<usize>>,
+    /// What each loop needs at its start.
+    heads: BTreeMap<usize, Facts>,
+}
+
+/// The matching end of each `if` and `loop`, and the reverse.
+fn pairs(body: &[ir::Instruction]) -> Vec<usize> {
+    let mut pairs = vec![0usize; body.len()];
+    let mut open = Vec::new();
+    for (at, instruction) in body.iter().enumerate() {
+        match instruction.op {
+            Op::If { .. } | Op::Loop => open.push(at),
+            Op::End => {
+                let start = open.pop().expect("lowering closes what it opens");
+                pairs[start] = at;
+                pairs[at] = start;
+            }
+            _ => {}
+        }
+    }
+    pairs
+}
+
+/// The number of inner loops that a jump skips.
+fn depth(op: &Op) -> usize {
+    match op { Op::BreakTo { depth } | Op::ContinueTo { depth } => *depth, _ => 0usize }
+}
+
+/// The backward walk.
+struct Finder<'a> {
+    body: &'a [ir::Instruction],
+    kinds: &'a [u8],
+    tracked: &'a Facts,
+    pairs: Vec<usize>,
+    needs: Needs<'a>,
+    regions: Vec<Region>,
+    ends: Ends,
+    /// The code from here to the end of its arm makes constants and traps. It
+    /// reads nothing, so nothing has to end in it. Checked arithmetic and
+    /// indexing have such an arm each.
+    traps: bool,
+}
+impl Finder<'_> {
+    fn close(&mut self, at: usize) {
+        let open = self.pairs[at];
+        let repeats = matches!(self.body[open].op, Op::Loop);
+        if !self.regions.last().is_some_and(|region: &Region| region.open == open) {
+            // The check joins what a local may point into on any path. So
+            // storage that is needed after a join is needed on each path to
+            // it, even where that path stores another view.
+            let after = self.needs.needed.clone();
+            self.needs.enter(&after);
+            self.regions.push(Region { open, repeats, after, other: None });
+        }
+        if repeats {
+            let head = self.ends.heads.get(&open).cloned().unwrap_or(Facts::new(self.kinds.len()));
+            self.needs.enter(&head);
+            self.ends.heads.insert(open, head);
+        }
+    }
+    fn other_arm(&mut self, at: usize) {
+        let mut region = self.regions.pop().expect("an else has an end");
+        region.other = Some((at, self.needs.live.clone(), self.traps));
+        self.needs.enter(&region.after);
+        self.regions.push(region);
+    }
+    /// What ends as the first arm starts. The other arm's list is stored.
+    fn branch(&mut self, at: usize) -> Vec<usize> {
+        let region = self.regions.pop().expect("an if has an end");
+        let first = self.needs.live.clone();
+        // Without an `else`, the other path starts after the end.
+        let (edge, second, quiet) = match region.other {
+            Some(other) => other,
+            None => (self.pairs[at], region.after, false),
+        };
+        let dying = self.needs.join(&second);
+        self.needs.enter(&second);
+        let missing = self.needs.join(&first);
+        self.ends.after[edge] = if quiet { Vec::new() } else { missing };
+        if self.traps { Vec::new() } else { dying }
+    }
+    /// Whether another turn needs more than the end of the loop assumed.
+    fn repeat(&mut self, at: usize) -> bool {
+        let head = self.ends.heads.remove(&at).expect("a loop has an end");
+        let joined = head.union(&self.needs.needed);
+        let grown = joined != head;
+        self.ends.heads.insert(at, joined);
+        if !grown { self.regions.pop(); }
+        grown
+    }
+    fn jump(&mut self, at: usize) {
+        let mut skipped = depth(&self.body[at].op);
+        let mut index = self.regions.len() - 1usize;
+        while !self.regions[index].repeats || skipped != 0usize {
+            if self.regions[index].repeats { skipped -= 1usize; }
+            index -= 1usize;
+        }
+        let target = if matches!(self.body[at].op, Op::Break | Op::BreakTo { .. }) { self.regions[index].after.clone() }
+            else { self.ends.heads.get(&self.regions[index].open).unwrap().clone() };
+        self.needs.enter(&target);
+    }
+    fn control(&mut self, at: usize) -> Vec<usize> {
+        match &self.body[at].op {
+            Op::End => self.close(at),
+            Op::Else => self.other_arm(at),
+            Op::If { .. } => return self.branch(at),
+            Op::Break | Op::BreakTo { .. } | Op::Continue | Op::ContinueTo { .. } => self.jump(at),
+            Op::Return { .. } | Op::Trap { .. } => {
+                let nothing = Facts::new(self.kinds.len());
+                self.needs.enter(&nothing);
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+    fn add(&mut self, locals: &[usize], fresh: &mut Vec<usize>) {
+        for local in locals { if self.tracked.at(*local) { self.needs.add(*local, fresh); } }
+    }
+    fn operation(&mut self, at: usize, dying: &mut Vec<usize>) {
+        let op = &self.body[at].op;
+        self.traps = match op {
+            Op::Trap { .. } => true,
+            Op::Int { .. } | Op::Text { .. } | Op::Unit { .. } | Op::Float { .. } => self.traps,
+            _ => false,
+        };
+        // The scope's own drop of a silent local is optional, so it is no use.
+        if !whole_drop(op).is_some_and(|local| self.kinds[local] != 0u8) {
+            let mut uses = Vec::new();
+            mentions(op, &mut uses);
+            self.add(&uses, dying);
+        }
+        if let Some(local) = defined(op) {
+            if self.tracked.at(local) {
+                if self.needs.count[local] == 0usize { dying.push(local); }
+                self.needs.remove(local);
+            }
+        }
+    }
+}
+
+fn find_ends(body: &[ir::Instruction], kinds: &[u8], tracked: &Facts,
+    parents: &BTreeMap<usize, Vec<usize>>, checks: &BTreeMap<usize, Vec<usize>>) -> Ends {
+    let needs = Needs { parents, live: Facts::new(kinds.len()), needed: Facts::new(kinds.len()), count: vec![0usize; kinds.len()] };
+    let ends = Ends { after: vec![Vec::new(); body.len()], before: vec![Vec::new(); body.len()], heads: BTreeMap::new() };
+    let mut finder = Finder { body, kinds, tracked, pairs: pairs(body), needs, regions: Vec::new(), ends, traps: false };
+    let mut next = body.len();
+    while next > 0usize {
+        let at = next - 1usize;
+        next = at;
+        if matches!(body[at].op, Op::Loop) && finder.repeat(at) {
+            next = finder.pairs[at] + 1usize;
+            continue;
+        }
+        let mut dying = finder.control(at);
+        finder.operation(at, &mut dying);
+        if !matches!(body[at].op, Op::End | Op::Else) { finder.ends.after[at] = dying; }
+        // A lifetime annotation is a use: a loan that ended before its check
+        // would leave the check with nothing to test.
+        if let Some(locals) = checks.get(&at) {
+            let mut checked = Vec::new();
+            finder.add(locals, &mut checked);
+            finder.ends.before[at] = checked;
+        }
+    }
+    finder.ends
+}
+
+/// Which locals hold a value, on some path and on every path.
+#[derive(Clone)]
+struct Held { some: Facts, every: Facts }
+impl Held {
+    fn set(&mut self, local: usize, held: bool) {
+        self.some.set(local, held);
+        self.every.set(local, held);
+    }
+}
+fn join(state: Option<Held>, other: Option<Held>) -> Option<Held> {
+    match (state, other) {
+        (Some(a), Some(b)) => Some(Held { some: a.some.union(&b.some), every: a.every.intersection(&b.every) }),
+        (Some(a), None) => Some(a),
+        (None, other) => other,
+    }
+}
+struct Frame { repeats: bool, entry: Option<Held>, exits: Option<Held> }
+
+/// Where a pass moved the operations of a body and the points between them.
+pub(super) struct Moved { pub(super) points: Vec<usize>, pub(super) operations: Vec<usize> }
+
+/// The forward walk: places the ends, and drops only what a path still holds.
+struct Placer<'a> {
+    kinds: &'a [u8],
+    parents: &'a BTreeMap<usize, Vec<usize>>,
+    captures: &'a BTreeMap<usize, Vec<usize>>,
+    ends: &'a Ends,
+    /// What each loop body can empty: not certain to be held at its start.
+    emptied: BTreeMap<usize, Vec<usize>>,
+    state: Option<Held>,
+    frames: Vec<Frame>,
+    body: Vec<ir::Instruction>,
+}
+impl Placer<'_> {
+    fn push(&mut self, op: Op, at: &ir::Instruction) {
+        self.body.push(ir::Instruction { op, file: at.file, line: at.line, column: at.column });
+    }
+    /// The next of the dead locals that no other one points into.
+    fn ready(&self, waiting: &[usize]) -> Option<usize> {
+        for (index, local) in waiting.iter().enumerate() {
+            let used = waiting.iter().any(|other: &usize| self.parents.get(other)
+                .is_some_and(|parents: &Vec<usize>| parents.contains(local)));
+            if !used { return Some(index); }
+        }
+        None
+    }
+    fn end(&mut self, locals: &[usize], at: &ir::Instruction) {
+        let mut waiting = Vec::new();
+        for local in locals {
+            let held = self.state.as_ref().is_some_and(|held: &Held| held.some.at(*local));
+            if held && self.kinds[*local] != 0u8 && !waiting.contains(local) { waiting.push(*local); }
+        }
+        // Locals that point into each other have no order and stay until their
+        // scope ends.
+        while let Some(index) = self.ready(&waiting) {
+            let local = waiting.remove(index);
+            self.end_one(local, at);
+        }
+    }
+    fn end_one(&mut self, local: usize, at: &ir::Instruction) {
+        let certain = self.state.as_ref().is_some_and(|held: &Held| held.every.at(local));
+        if self.kinds[local] == WHOLE {
+            let place = ir::Place::local(local);
+            self.push(if certain { Op::Drop { place } } else { Op::DropIf { place } }, at);
+            if let Some(held) = &mut self.state { held.set(local, false); }
+        } else if certain {
+            // The owned captures keep their place in the scope's drop order.
+            let fields = self.captures.get(&local).unwrap().clone();
+            for field in fields {
+                self.push(Op::DropIf { place: ir::Place { local, projections: vec![ir::Projection::Field(field)] } }, at);
+            }
+        }
+    }
+    /// The scope's own drop, if a path still holds the local.
+    fn keep(&self, op: &Op) -> Option<Op> {
+        if let (Some(held), Some(local)) = (&self.state, whole_drop(op)) {
+            if self.kinds[local] == WHOLE {
+                if !held.some.at(local) { return None; }
+                let place = ir::Place::local(local);
+                return Some(if held.every.at(local) { Op::Drop { place } } else { Op::DropIf { place } });
+            }
+        }
+        Some(op.clone())
+    }
+    fn control(&mut self, at: usize, op: &Op) {
+        match op {
+            Op::If { .. } => {
+                let entry = self.state.clone();
+                self.frames.push(Frame { repeats: false, entry, exits: None });
+            }
+            Op::Else => {
+                let mut frame = self.frames.pop().unwrap();
+                frame.exits = std::mem::replace(&mut self.state, frame.entry);
+                frame.entry = None;
+                self.frames.push(frame);
+            }
+            Op::Loop => {
+                if let Some(held) = &mut self.state {
+                    held.some = held.some.union(self.ends.heads.get(&at).unwrap());
+                    for local in self.emptied.get(&at).unwrap() { held.every.set(*local, false); }
+                }
+                self.frames.push(Frame { repeats: true, entry: None, exits: None });
+            }
+            Op::End => {
+                let frame = self.frames.pop().unwrap();
+                let state = std::mem::replace(&mut self.state, None);
+                self.state = if frame.repeats { frame.exits } else { join(join(state, frame.exits), frame.entry) };
+            }
+            Op::Break | Op::BreakTo { .. } => self.leave(depth(op)),
+            Op::Continue | Op::ContinueTo { .. } | Op::Return { .. } | Op::Trap { .. } => self.state = None,
+            _ => {}
+        }
+    }
+    fn leave(&mut self, mut skipped: usize) {
+        let mut index = self.frames.len() - 1usize;
+        while !self.frames[index].repeats || skipped != 0usize {
+            if self.frames[index].repeats { skipped -= 1usize; }
+            index -= 1usize;
+        }
+        let state = std::mem::replace(&mut self.state, None);
+        let exits = std::mem::replace(&mut self.frames[index].exits, None);
+        self.frames[index].exits = join(exits, state);
+    }
+    fn update(&mut self, op: &Op) {
+        let Some(held) = &mut self.state else { return; };
+        let mut gone = Vec::new();
+        consumed(op, &mut gone);
+        if let Some(local) = whole_drop(op) { gone.push(local); }
+        for local in &gone { held.set(*local, false); }
+        if let Op::Assign { place, .. } = op { held.set(place.local, true); }
+        if let Some(local) = defined(op) { held.set(local, true); }
+    }
+    /// A fork reads the two calls that follow it as one operation.
+    fn forks(&self) -> bool {
+        let count = self.body.len();
+        matches!(self.body[count - 1usize].op, Op::Par)
+            || count > 1usize && matches!(self.body[count - 2usize].op, Op::Par)
+    }
+}
+
+fn emptied(body: &[ir::Instruction], ends: &Ends) -> BTreeMap<usize, Vec<usize>> {
+    let mut emptied: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut open: Vec<usize> = Vec::new();
+    for (at, instruction) in body.iter().enumerate() {
+        match instruction.op {
+            Op::If { .. } | Op::Loop => {
+                open.push(at);
+                emptied.insert(at, Vec::new());
+            }
+            Op::End => {
+                // An inner region's list also counts for the one around it.
+                let inner = emptied.get(&open.pop().unwrap()).unwrap().clone();
+                if let Some(outer) = open.last() { emptied.get_mut(outer).unwrap().extend_from_slice(&inner); }
+            }
+            _ => {}
+        }
+        let Some(region) = open.last() else { continue; };
+        let gone = emptied.get_mut(region).unwrap();
+        consumed(&instruction.op, gone);
+        if let Some(local) = whole_drop(&instruction.op) { gone.push(local); }
+        gone.extend_from_slice(&ends.after[at]);
+        gone.extend_from_slice(&ends.before[at]);
+    }
+    emptied
+}
+
+fn place_ends(body: Vec<ir::Instruction>, params: usize, mut placer: Placer<'_>) -> (Vec<ir::Instruction>, Moved) {
+    let ends = placer.ends;
+    placer.emptied = emptied(&body, ends);
+    let mut entry = Held { some: Facts::new(placer.kinds.len()), every: Facts::new(placer.kinds.len()) };
+    for local in 0usize..params { entry.set(local, true); }
+    placer.state = Some(entry);
+    let mut moved = Moved { points: Vec::new(), operations: Vec::new() };
+    let mut late: Vec<usize> = Vec::new();
+    for (at, instruction) in body.into_iter().enumerate() {
+        moved.points.push(placer.body.len());
+        placer.end(&ends.before[at], &instruction);
+        moved.operations.push(placer.body.len());
+        let Some(op) = placer.keep(&instruction.op) else { continue; };
+        placer.push(op, &instruction);
+        placer.control(at, &instruction.op);
+        placer.update(&instruction.op);
+        late.extend_from_slice(&ends.after[at]);
+        if placer.forks() { continue; }
+        placer.end(&late, &instruction);
+        late.clear();
+    }
+    (placer.body, moved)
+}
+
+impl Builder<'_, '_> {
+    /// Finish a lowered body: decide where each silent holder ends.
+    pub(super) fn end_loans(&mut self) -> Result<()> {
+        array_drop_order::refuse_optional_drop(&self.compiler.types, self.function)?;
+        let count = self.function.locals.len();
+        let mut assigned = Facts::new(count);
+        for instruction in &self.function.body {
+            if let Some(local) = defined(&instruction.op) { assigned.set(local, true); }
+        }
+        let mut known: BTreeMap<usize, u8> = BTreeMap::new();
+        let mut kinds = vec![0u8; count];
+        let mut captures: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut any = false;
+        for local in 0usize..count {
+            // A parameter's own referent has no other name here, so its loan
+            // can only matter after the program gives it another value.
+            if self.capture_locals.contains(&local) || !assigned.at(local) { continue; }
+            let ty = self.ty(local);
+            let seen = known.get(&ty).copied();
+            let kind = match seen {
+                Some(kind) => kind,
+                None => {
+                    let kind = if self.carries_references(ty) && self.compiler.const_drop_trivial(ty) { WHOLE }
+                        else if !self.compiler.closure_reference_fields(ty).is_empty() { CAPTURES } else { 0u8 };
+                    known.insert(ty, kind);
+                    kind
+                }
+            };
+            if kind == CAPTURES { captures.insert(local, self.compiler.closure_reference_fields(ty)); }
+            any |= kind != 0u8;
+            kinds[local] = kind;
+        }
+        if !any { return Ok(()); }
+        let parents = self.storage_parents(&kinds);
+        let mut tracked = Facts::new(count);
+        for local in 0usize..count {
+            if kinds[local] != 0u8 || parents.contains_key(&local) { tracked.set(local, true); }
+        }
+        let checks = self.scoped_body.checked_locals();
+        let body = std::mem::replace(&mut self.function.body, Vec::new());
+        let ends = find_ends(&body, &kinds, &tracked, &parents, &checks);
+        let placer = Placer { kinds: &kinds, parents: &parents, captures: &captures, ends: &ends,
+            emptied: BTreeMap::new(), state: None, frames: Vec::new(), body: Vec::new() };
+        let (body, moved) = place_ends(body, self.function.params, placer);
+        self.function.body = body;
+        self.scoped_body.move_positions(&moved, &self.function.body);
+        Ok(())
+    }
+
+    /// Which silent locals each local can point into, over the whole body. An
+    /// order-free union can only keep a loan longer than one path needs.
+    fn storage_parents(&mut self, kinds: &[u8]) -> BTreeMap<usize, Vec<usize>> {
+        self.carriers = BTreeMap::new();
+        self.dependents = BTreeMap::new();
+        let mut flows = Vec::new();
+        for instruction in &self.function.body { flows.append(&mut self.flows(&instruction.op)); }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for flow in &flows { if self.add_flow(flow) { changed = true; } }
+        }
+        let mut parents = BTreeMap::new();
+        for (local, all) in &self.carriers {
+            let mut silent = Vec::new();
+            for parent in all { if kinds[*parent] != 0u8 && parent != local { silent.push(*parent); } }
+            if !silent.is_empty() { parents.insert(*local, silent); }
+        }
+        parents
+    }
+}

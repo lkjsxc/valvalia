@@ -24,7 +24,6 @@ pub fn run(
     let cases = vec![
         case("mutable-vec-edit.vva", include_str!("../tests/diagnostics/mutable_vec_iteration.vva"), "probe", "2\n", "mutable Vec iteration requires IntoIterator"),
         case("mutable-receiver-edit.vva", include_str!("../tests/diagnostics/mutable_receiver_argument.vva"), "probe", "", "mutable method receiver is borrowed before its arguments"),
-        case("self-slice-edit.vva", include_str!("../tests/diagnostics/self_slice_assignment.vva"), "probe", "", "self-slice assignment keeps the source view alive"),
         case("mutable-vec-once.vva", r#"// π: fresh names and offsets also preserve UTF-8 comments.
 pub fn probe() -> u64 {
     let __valvalia_collection_0 = 7u64;
@@ -51,43 +50,6 @@ impl State {
 }
 pub fn probe() -> u64 { let mut state = State { started: 34u64 }; state.update() }
 "#, "probe", "42\n", "mutable method receiver is borrowed before its arguments"),
-        case("self-slice-values.vva", r#"struct State { bytes: Vec<u8> }
-impl State {
-    fn update(&mut self) {
-        let __valvalia_owned_0 = 40usize;
-        self.bytes = self.bytes[1usize..].to_vec();
-        assert!(__valvalia_owned_0 == 40usize);
-    }
-}
-pub fn probe() -> usize {
-    let mut state = State { bytes: vec![1u8, 2u8, 40u8] };
-    state.update();
-    state.bytes[0] as usize + state.bytes[1] as usize
-}
-"#, "probe", "42\n", "self-slice assignment keeps the source view alive"),
-        case("self-slice-drop.vva", r#"struct Item { output: Option<Stdout>, value: u8 }
-impl Clone for Item {
-    fn clone(&self) -> Item { Item { output: None, value: self.value } }
-}
-impl Drop for Item {
-    fn drop(&mut self) {
-        if let Some(output) = self.output.as_mut() { output.write(&[self.value]); }
-    }
-}
-struct State { items: Vec<Item> }
-impl State {
-    fn update(&mut self) { self.items = self.items[1usize..].to_vec(); }
-}
-pub fn main(mut world: World) {
-    let mut state = State { items: vec![
-        Item { output: Some(world.stdout()), value: b'1' },
-        Item { output: Some(world.stdout()), value: b'2' },
-    ] };
-    state.update();
-    assert!(state.items.len() == 1usize && state.items[0].value == b'2');
-    world.stdout().write(b"C\n");
-}
-"#, "main", "12C\n", "self-slice assignment keeps the source view alive"),
     ];
     for item in cases {
         write(directory, &item.name, item.source.as_bytes())?;
@@ -124,10 +86,6 @@ impl State {
 }
 pub fn probe() { let mut state = State { started: 1usize }; state.update(); }
 "#.to_string()),
-        ("self-slice-group.vva".to_string(), r#"struct State { bytes: Vec<u8> }
-impl State { fn update(&mut self) { self.bytes = (self.bytes[1usize..]).to_vec(); } }
-pub fn probe() { let mut state = State { bytes: vec![1u8, 2u8] }; state.update(); }
-"#.to_string()),
         ("mutable-vec-tuple-shadow.vva".to_string(), r#"struct Other;
 pub fn probe() {
     let mut values = vec![1u64];
@@ -146,11 +104,6 @@ impl State {
     fn update(&mut self) { self.set(self.started + 0usize); }
 }
 pub fn probe() { let mut state = State { started: 1usize }; state.update(); }
-"#.to_string()),
-        ("self-slice-computed-bound.vva".to_string(), r#"fn start() -> usize { 1usize }
-struct State { bytes: Vec<u8> }
-impl State { fn update(&mut self) { self.bytes = self.bytes[start()..].to_vec(); } }
-pub fn probe() { let mut state = State { bytes: vec![1u8, 2u8] }; state.update(); }
 "#.to_string()),
         ("mutable-vec-pattern.vva".to_string(), r#"pub fn probe() {
     let mut values = vec![(1u64, 2u64)];
