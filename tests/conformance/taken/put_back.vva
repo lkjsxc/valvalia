@@ -1,0 +1,13 @@
+// expect: value 1
+// The whole view returns to its slot.
+struct M<'a> { rest: Option<&'a mut [usize]> }
+fn f<'a>(it: &mut M<'a>) {
+    let r = std::mem::replace(&mut it.rest, None);
+    it.rest = r;
+}
+pub fn probe() -> usize {
+    let mut v = [1usize, 2];
+    let mut m = M { rest: Some(&mut v) };
+    f(&mut m);
+    match m.rest { Some(s) => s[0], None => 0 }
+}

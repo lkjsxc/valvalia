@@ -175,31 +175,36 @@ fn behind_receiver(leaves: &mut Vec<ir::ReturnLeaf>) {
         if let ir::LeafOrigin::Inputs { inputs, .. } = &mut leaves[leaf_index].origin {
             for input_index in 0usize..inputs.len() { inputs[input_index].index += 1; }
         }
+        if let ir::LeafOrigin::Taken(input) = &mut leaves[leaf_index].origin { input.index += 1; }
     }
 }
 
 fn forwarded_leaves(original: Vec<ir::ReturnLeaf>, receiver: &ir::Place) -> Result<Vec<ir::ReturnLeaf>> {
     let mut leaves = original;
     for leaf_index in 0..leaves.len() {
-        if let ir::LeafOrigin::Inputs { inputs, .. } = &mut leaves[leaf_index].origin {
-            for input_index in 0..inputs.len() {
-                let input = &mut inputs[input_index];
-                if input.index == 0 {
-                    if input.projections.first() != Some(&ir::Projection::Deref) {
-                        return Err(err(
-                            a::Span::default(),
-                            "E_BORROW",
-                            "borrowed callable forwarder needs a receiver reference selector",
-                        ));
-                    }
-                    let mut projections = receiver.projections.clone();
-                    projections.extend_from_slice(&input.projections[1..]);
-                    input.projections = projections;
-                }
+        match &mut leaves[leaf_index].origin {
+            ir::LeafOrigin::Inputs { inputs, .. } => {
+                for input_index in 0..inputs.len() { forward_input(&mut inputs[input_index], receiver)?; }
             }
+            ir::LeafOrigin::Taken(input) => forward_input(input, receiver)?,
+            ir::LeafOrigin::Static => {}
         }
     }
     Ok(leaves)
+}
+fn forward_input(input: &mut ir::InputLeaf, receiver: &ir::Place) -> Result<()> {
+    if input.index != 0 { return Ok(()); }
+    if input.projections.first() != Some(&ir::Projection::Deref) {
+        return Err(err(
+            a::Span::default(),
+            "E_BORROW",
+            "borrowed callable forwarder needs a receiver reference selector",
+        ));
+    }
+    let mut projections = receiver.projections.clone();
+    projections.extend_from_slice(&input.projections[1..]);
+    input.projections = projections;
+    Ok(())
 }
 
 fn function_item_name(source: usize, application: &[usize]) -> String {

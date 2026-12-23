@@ -1,0 +1,26 @@
+// expect: value 33
+// A cursor over an owned list takes the value and keeps the rest.
+struct Node { value: usize, next: Option<Box<Node>> }
+struct Cursor<'a> { at: Option<&'a mut Node> }
+impl<'a> Iterator for Cursor<'a> {
+    type Item = &'a mut usize;
+    fn next(&mut self) -> Option<&'a mut usize> {
+        let node = self.at.take()?;
+        let rest: Option<&'a mut Node> = match &mut node.next { Some(next) => Some(&mut **next), None => None };
+        let value = &mut node.value;
+        self.at = rest;
+        Some(value)
+    }
+}
+pub fn probe() -> usize {
+    let mut list = Node { value: 1, next: Some(Box::new(Node { value: 2, next: None })) };
+    let mut c = Cursor { at: Some(&mut list) };
+    let a = c.next().unwrap();
+    let b = c.next().unwrap();
+    *a += 10;
+    *b += 20;
+    let mut sum = 0usize;
+    let mut c = Cursor { at: Some(&mut list) };
+    while let Some(x) = c.next() { sum += *x; }
+    sum
+}

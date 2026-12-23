@@ -4498,8 +4498,8 @@ impl Builder<'_, '_> {
             _ => None,
         }
     }
-    /// The element of the library's `slice::IterMut`: an exclusive slice, then
-    /// the first and the end index of what is left of it.
+    /// The element of the library's `slice::IterMut`, whose only field is the
+    /// exclusive slice that is left, or None after the end.
     fn exclusive_view(&self, ty: usize) -> Option<usize> {
         let (_, arguments) = self.compiler.applications.get(&ty)?;
         let declaration = self.compiler.nominal_declaration(ty)?;
@@ -4516,13 +4516,18 @@ impl Builder<'_, '_> {
         let (mut value, mut ty) = self.expr(authored.iterable, None)?;
         let element = self.exclusive_element(ty).ok_or_else(||
             err(span, "E_TYPE", "mutable iteration requires an exclusive Vec, slice or array"))?;
-        let mut bounds = None;
+        // `iter_mut()` holds what is left in an Option. Only its Some arm loops.
+        let mut arm = None;
         if self.exclusive_view(ty).is_some() {
-            let owner = value;
-            let first = self.read(ir::Place { local: owner, projections: vec![ir::Projection::Field(1)] }, line)?.0;
-            let end = self.read(ir::Place { local: owner, projections: vec![ir::Projection::Field(2)] }, line)?.0;
-            bounds = Some((first, end));
-            let view = self.read(ir::Place { local: owner, projections: vec![ir::Projection::Field(0)] }, line)?;
+            let (left, option) = self.read(ir::Place { local: value, projections: vec![ir::Projection::Field(0)] }, line)?;
+            let ir::TypeKind::Enum { variants, .. } = self.compiler.types[option].kind.clone() else { unreachable!() };
+            let some = variants.iter().position(|variant: &ir::Variant| variant.name == "Some").unwrap();
+            let condition = self.temp(ir::BOOL);
+            self.emit(ir::Op::TagTest { dst: condition, place: ir::Place::local(left), variant: some }, line);
+            self.emit(ir::Op::If { condition }, line);
+            arm = Some((self.snapshot(), self.live.len()));
+            let view = self.read(ir::Place { local: left, projections: vec![ir::Projection::VariantField(some, 0)] }, line)?;
+            self.emit(ir::Op::DropIf { place: ir::Place::local(left) }, line);
             value = view.0;
             ty = view.1;
         }
@@ -4532,23 +4537,26 @@ impl Builder<'_, '_> {
         let sequence = ir::Place { local: view, projections: vec![ir::Projection::Deref] };
         let counter = self.local(ir::U64, "$counter", true);
         let finish = self.local(ir::U64, "$end", false);
-        let (first, length) = match bounds {
-            Some(bounds) => bounds,
-            None => {
-                let zero = self.temp(ir::U64);
-                self.emit(ir::Op::Int { dst: zero, value: 0 }, line);
-                let input = self.borrow(sequence.clone(), false, line)?.0;
-                let length = self.temp(ir::U64);
-                self.emit(ir::Op::Intrinsic { dst: length, name: ir::IntrinsicOp::VecLen, args: vec![input] }, line);
-                (zero, length)
-            }
-        };
+        let first = self.temp(ir::U64);
+        self.emit(ir::Op::Int { dst: first, value: 0 }, line);
+        let input = self.borrow(sequence.clone(), false, line)?.0;
+        let length = self.temp(ir::U64);
+        self.emit(ir::Op::Intrinsic { dst: length, name: ir::IntrinsicOp::VecLen, args: vec![input] }, line);
         self.emit(ir::Op::Assign { place: ir::Place::local(counter), src: first }, line);
         self.emit(ir::Op::Assign { place: ir::Place::local(finish), src: length }, line);
         let item = self.compiler.reference(element, true);
         self.counted_loop((counter, finish, false), Some(sequence), (authored.item.clone(), item, false),
             authored.body, authored.label.clone(), line)?;
         self.bindings.truncate(bindings);
+        if let Some((before, first)) = arm {
+            let reached = self.reachable;
+            if reached { self.cleanup(first, None, line); }
+            let looped = self.snapshot();
+            self.emit(ir::Op::Else, line);
+            self.restore(&before);
+            self.emit(ir::Op::End, line);
+            if reached { self.merge_carriers(&looped); }
+        }
         self.cleanup(start, None, line);
         Ok(self.unit(line))
     }

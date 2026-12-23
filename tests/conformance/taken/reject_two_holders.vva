@@ -1,0 +1,26 @@
+// expect: reject E_BORROW
+// The iterator is one of two.
+struct M<'a> { rest: Option<&'a mut [usize]> }
+impl<'a> Iterator for M<'a> {
+    type Item = &'a mut usize;
+    fn next(&mut self) -> Option<&'a mut usize> {
+        let r = self.rest.take()?;
+        if r.is_empty() { return None; }
+        let (h, t) = r.split_at_mut(1);
+        self.rest = Some(t);
+        Some(&mut h[0])
+    }
+}
+fn pick(n: usize) -> bool { n > 100 }
+pub fn probe() -> usize {
+    let mut v1 = [1usize, 2];
+    let mut it1 = M { rest: Some(&mut v1) };
+    let x: &mut usize;
+    {
+        let mut v2 = [7usize, 8];
+        let mut it2 = M { rest: Some(&mut v2) };
+        let r = if pick(3) { &mut it1 } else { &mut it2 };
+        x = r.next().unwrap();
+    }
+    *x
+}

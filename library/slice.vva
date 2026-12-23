@@ -2,6 +2,7 @@
 pub use crate::iter::Iter;
 
 use crate::{Option, String, borrow::Borrow};
+use crate::iter::{DoubleEndedIterator, ExactSizeIterator, IntoIterator, Iterator};
 
 /// Join a sequence using a borrowed separator.
 pub trait Join<Separator: ?Sized> {
@@ -195,31 +196,44 @@ pub fn par_map_reduce<T, R, M: Fn(usize, &[T]) -> R, C: Fn(R, R) -> R>(
     Some(reduce_chunks::<T, R, M, C>(items, size, 0, &map, &combine))
 }
 
-/// Lends each element in turn. The element borrows the iterator for one step,
-/// so this is not an Iterator and its adapters are not available.
-pub struct IterMut<'a, T> { slice: &'a mut [T], front: usize, back: usize }
-impl<'a, T> IterMut<'a, T> {
-    pub fn next(&mut self) -> Option<&mut T> {
-        if self.front == self.back { return Option::None; }
-        let index = self.front;
-        self.front += 1;
-        Option::Some(&mut self.slice[index])
+/// Exclusive iteration. The iterator holds the elements that it has not handed
+/// out, and gives up one element at a time, so items can live side by side.
+/// A direct `for` moves what is left out of it and counts through that slice.
+pub struct IterMut<'a, T> { rest: Option<&'a mut [T]> }
+impl<'a, T> Iterator for IterMut<'a, T> {
+    type Item = &'a mut T;
+    fn next(&mut self) -> Option<&'a mut T> {
+        let rest = self.rest.take()?;
+        if rest.is_empty() { return Option::None; }
+        let (first, tail) = rest.split_at_mut(1);
+        self.rest = Option::Some(tail);
+        Option::Some(&mut first[0])
     }
-    pub fn next_back(&mut self) -> Option<&mut T> {
-        if self.front == self.back { return Option::None; }
-        self.back -= 1;
-        Option::Some(&mut self.slice[self.back])
+}
+impl<'a, T> DoubleEndedIterator for IterMut<'a, T> {
+    fn next_back(&mut self) -> Option<&'a mut T> {
+        let rest = self.rest.take()?;
+        let count = rest.len();
+        if count == 0 { return Option::None; }
+        let (head, last) = rest.split_at_mut(count - 1);
+        self.rest = Option::Some(head);
+        Option::Some(&mut last[0])
     }
-    pub fn len(&self) -> usize { self.back - self.front }
-    pub fn for_each<F: FnMut(&mut T)>(mut self, mut function: F) {
-        while let Option::Some(item) = self.next() { function(item); }
+}
+impl<'a, T> ExactSizeIterator for IterMut<'a, T> {
+    fn len(&self) -> usize {
+        match &self.rest { Option::Some(rest) => rest.len(), Option::None => 0 }
     }
+}
+impl<'a, T> IntoIterator for IterMut<'a, T> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
 }
 pub trait SliceIterMut<T> {
     fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T>;
 }
 impl<T> SliceIterMut<T> for [T] {
-    fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T> { let back = self.len(); IterMut { slice: self, front: 0, back } }
+    fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T> { IterMut { rest: Option::Some(self) } }
 }
 impl<T> SliceIterMut<T> for Vec<T> {
     fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T> { self.as_mut_slice().iter_mut() }

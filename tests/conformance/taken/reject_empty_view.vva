@@ -1,0 +1,20 @@
+// expect: reject E_BORROW
+// An empty exclusive array is a view of a temporary, not of nothing.
+struct IterMut<'a> { rest: &'a mut [u32] }
+impl<'a> IterMut<'a> {
+    fn next(&mut self) -> Option<&'a mut u32> {
+        let rest = std::mem::replace(&mut self.rest, &mut []);
+        if rest.is_empty() { return None; }
+        let (first, tail) = rest.split_at_mut(1);
+        self.rest = tail;
+        Some(&mut first[0])
+    }
+}
+pub fn probe() -> u32 {
+    let mut v = [1u32, 2, 3];
+    let mut it = IterMut { rest: &mut v };
+    let a = it.next().unwrap();
+    let b = it.next().unwrap();
+    *a += 10; *b += 20;
+    v[0] + v[1]
+}

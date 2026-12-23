@@ -1,0 +1,26 @@
+// expect: reject E_BORROW
+// The list is linked by exclusive views, so the slot would name another node.
+struct Node<'a, 'k> { key: &'k usize, next: Option<&'a mut Node<'a, 'k>> }
+struct Cur<'a, 'k> { at: Option<&'a mut Node<'a, 'k>> }
+fn advance<'a, 'k>(c: &mut Cur<'a, 'k>) {
+    let node = std::mem::replace(&mut c.at, None);
+    let nx: Option<&'a mut Node<'a, 'k>> = match node {
+        Some(r) => std::mem::replace(&mut r.next, None),
+        None => None,
+    };
+    c.at = nx;
+}
+pub fn probe() -> usize {
+    let mut kk1 = 1usize; let mut kk2 = 2usize;
+    let mut n2 = Node { key: &kk2, next: None };
+    let mut n1 = Node { key: &kk1, next: Some(&mut n2) };
+    let k: &usize = {
+        let mut cur = Cur { at: Some(&mut n1) };
+        advance(&mut cur);
+        match &cur.at { Some(n) => n.key, None => &kk1 }
+    };
+    n1.next = None;
+    n2.key = &kk1;
+    kk2 = 7;
+    *k + kk2
+}

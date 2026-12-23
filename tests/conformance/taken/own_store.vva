@@ -1,0 +1,24 @@
+// expect: value 23
+// One contract holds a taken item and a stored view of the same receiver.
+struct M<'a, 'b> { rest: Option<&'a mut [usize]>, names: &'b [usize], last: &'b [usize] }
+impl<'a, 'b> M<'a, 'b> {
+    fn next(&mut self) -> Option<&'a mut usize> {
+        self.last = &self.names[1..];
+        let r = self.rest.take()?;
+        if r.is_empty() { return None; }
+        let (h, t) = r.split_at_mut(1);
+        self.rest = Some(t);
+        Some(&mut h[0])
+    }
+}
+pub fn probe() -> usize {
+    let names = [5usize, 7];
+    let mut v = [1usize, 2, 3];
+    let mut m = M { rest: Some(&mut v), names: &names, last: &names };
+    let a = m.next().unwrap();
+    let b = m.next().unwrap();
+    *a += 10;
+    *b += 3;
+    let last = m.last[0];
+    v[0] + v[1] + last
+}

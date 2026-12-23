@@ -1,0 +1,30 @@
+// expect: value 39
+// An adapter takes the item out of the slot of the iterator that it holds.
+struct M<'a> { rest: Option<&'a mut [usize]> }
+impl<'a> Iterator for M<'a> {
+    type Item = &'a mut usize;
+    fn next(&mut self) -> Option<&'a mut usize> {
+        let r = self.rest.take()?;
+        if r.is_empty() { return None; }
+        let (h, t) = r.split_at_mut(1);
+        self.rest = Some(t);
+        Some(&mut h[0])
+    }
+}
+struct Enumerate<I> { iterator: I, index: usize }
+impl<I: Iterator> Iterator for Enumerate<I> {
+    type Item = (usize, I::Item);
+    fn next(&mut self) -> Option<(usize, I::Item)> {
+        let value = self.iterator.next()?;
+        let index = self.index;
+        self.index = index + 1;
+        Some((index, value))
+    }
+}
+pub fn probe() -> usize {
+    let mut v = [1usize, 2, 3];
+    let mut s = 0usize;
+    let mut e = Enumerate { iterator: M { rest: Some(&mut v) }, index: 0 };
+    while let Some((i, x)) = e.next() { *x += 10; s += *x + i; }
+    s
+}

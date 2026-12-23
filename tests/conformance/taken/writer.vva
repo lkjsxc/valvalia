@@ -1,0 +1,18 @@
+// expect: value 16
+// A slot moves on without a result.
+struct Writer<'a> { buf: Option<&'a mut [u8]> }
+impl<'a> Writer<'a> {
+    fn put(&mut self, b: u8) {
+        let buf = self.buf.take().unwrap();
+        let (h, t) = buf.split_at_mut(1);
+        h[0] = b;
+        self.buf = Some(t);
+    }
+}
+pub fn probe() -> u8 {
+    let mut v = [0u8, 0, 0];
+    let mut w = Writer { buf: Some(&mut v) };
+    w.put(7);
+    w.put(9);
+    v[0] + v[1]
+}

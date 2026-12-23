@@ -1,0 +1,20 @@
+// expect: reject E_BORROW
+// A shared view of the item stays in another field.
+struct M<'a> { rest: Option<&'a mut [u32]>, last: &'a u32 }
+static ZERO: u32 = 0;
+impl<'a> M<'a> {
+    fn next(&mut self) -> Option<&'a mut u32> {
+        let r = self.rest.take()?;
+        let (h, t) = r.split_at_mut(1);
+        self.rest = Some(t);
+        self.last = &h[0];
+        Some(&mut h[0])
+    }
+}
+pub fn probe() -> u32 {
+    let mut v = [1u32, 2];
+    let mut it = M { rest: Some(&mut v), last: &ZERO };
+    let x = it.next().unwrap();
+    *x = 9;
+    *x + *it.last
+}

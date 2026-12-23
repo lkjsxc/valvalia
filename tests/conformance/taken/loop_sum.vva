@@ -1,0 +1,20 @@
+// expect: value 36
+// Each item ends before the next pass.
+struct M<'a> { rest: Option<&'a mut [usize]> }
+impl<'a> Iterator for M<'a> {
+    type Item = &'a mut usize;
+    fn next(&mut self) -> Option<&'a mut usize> {
+        let r = self.rest.take()?;
+        if r.is_empty() { return None; }
+        let (h, t) = r.split_at_mut(1);
+        self.rest = Some(t);
+        Some(&mut h[0])
+    }
+}
+fn sum(v: &mut [usize]) -> usize {
+    let mut m = M { rest: Some(v) };
+    let mut s = 0usize;
+    while let Some(x) = m.next() { *x += 10; s += *x; }
+    s
+}
+pub fn probe() -> usize { let mut v = [1usize, 2, 3]; sum(&mut v) }

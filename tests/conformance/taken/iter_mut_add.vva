@@ -1,0 +1,22 @@
+// expect: value 33
+// The same with other values.
+struct M<'a> { rest: Option<&'a mut [usize]> }
+impl<'a> Iterator for M<'a> {
+    type Item = &'a mut usize;
+    fn next(&mut self) -> Option<&'a mut usize> {
+        let r = self.rest.take()?;
+        if r.is_empty() { return None; }
+        let (h, t) = r.split_at_mut(1);
+        self.rest = Some(t);
+        Some(&mut h[0])
+    }
+}
+pub fn probe() -> usize {
+    let mut v = [1usize, 2, 3];
+    let mut m = M { rest: Some(&mut v) };
+    let a = m.next().unwrap();
+    let b = m.next().unwrap();
+    *a += 10;
+    *b += 20;
+    v[0] + v[1]
+}

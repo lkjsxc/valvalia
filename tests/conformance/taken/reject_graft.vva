@@ -1,0 +1,18 @@
+// expect: reject E_BORROW
+// A view of another owner enters the slot.
+struct M<'a> { rest: Option<&'a mut [u32]> }
+impl<'a> M<'a> {
+    fn graft(&mut self, other: &'a mut [u32]) -> Option<&'a mut u32> {
+        let (h, t) = other.split_at_mut(1);
+        self.rest = Some(t);
+        Some(&mut h[0])
+    }
+}
+pub fn probe() -> u32 {
+    let mut v = [1u32, 2];
+    let mut w = [5u32, 6];
+    let mut it = M { rest: Some(&mut v) };
+    let x = it.graft(&mut w).unwrap();
+    w[0] = 9;
+    *x
+}

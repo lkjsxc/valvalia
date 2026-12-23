@@ -1,0 +1,17 @@
+// expect: value 6
+// The same steps on a local iterator.
+struct M<'a> { rest: Option<&'a mut [usize]> }
+pub fn probe() -> usize {
+    let mut v = [1usize, 2, 3];
+    let mut m = M { rest: Some(&mut v) };
+    let r = m.rest.take().unwrap();
+    let (h, t) = r.split_at_mut(1);
+    m.rest = Some(t);
+    let a = &mut h[0];
+    let r2 = m.rest.take().unwrap();
+    let (h2, t2) = r2.split_at_mut(1);
+    m.rest = Some(t2);
+    let b = &mut h2[0];
+    *a += *b; *b += 1;
+    v[0] + v[1]
+}

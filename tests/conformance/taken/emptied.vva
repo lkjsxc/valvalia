@@ -1,0 +1,6 @@
+// expect: check
+// The slot is emptied before its view returns, so this is sound.
+struct M<'a> { rest: Option<&'a mut [usize]> }
+impl<'a> M<'a> { fn two(&mut self) -> Option<&'a mut [usize]> {
+        let r = self.rest.take()?; let (h, t) = r.split_at_mut(1); self.rest = Some(h); let _ = t; let again = self.rest.take()?; self.rest = None; Some(again) } }
+pub fn probe() -> usize { 0 }

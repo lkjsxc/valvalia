@@ -1,0 +1,17 @@
+// expect: value 36
+// The same loop on a local iterator.
+struct M<'a> { rest: Option<&'a mut [usize]> }
+pub fn probe() -> usize {
+    let mut v = [1usize, 2, 3];
+    let mut m = M { rest: Some(&mut v) };
+    let mut s = 0usize;
+    loop {
+        let r = match m.rest.take() { Some(r) => r, None => break };
+        if r.is_empty() { break; }
+        let (h, t) = r.split_at_mut(1);
+        m.rest = Some(t);
+        h[0] += 10;
+        s += h[0];
+    }
+    s
+}

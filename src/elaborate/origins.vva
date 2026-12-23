@@ -1053,8 +1053,10 @@ impl Compiler<'_> {
                     }
                     let candidates = selected;
                     if candidates.is_empty() {
-                        if leaf.mutable { return Ok(None); }
-                        ir::LeafOrigin::Static
+                        if leaf.mutable {
+                            let Some(slot) = self.taken_slot(source_index, source, locals, label) else { return Ok(None); };
+                            ir::LeafOrigin::Taken(slot)
+                        } else { ir::LeafOrigin::Static }
                     } else {
                         ir::LeafOrigin::Inputs { inputs: candidates, exact }
                     }
@@ -1066,6 +1068,28 @@ impl Compiler<'_> {
             });
         }
         Ok(Some(mappings))
+    }
+
+    /// The one place behind an exclusive input that holds an exclusive view of
+    /// this region. The result can take that view, or a part of it. A trait can
+    /// produce its associated type from a view that the owner holds.
+    fn taken_slot(&self, source_index: usize, source: &a::Function, locals: &[ir::Local], output: &Label) -> Option<ir::InputLeaf> {
+        let mut named: Vec<ir::InputLeaf> = Vec::new();
+        let mut owned: Vec<ir::InputLeaf> = Vec::new();
+        for (index, parameter) in source.params.iter().enumerate() {
+            for leaf in self.signature_leaf_inventory(source, source_index, parameter.ty, locals[index].ty, LeafPurpose::Regions) {
+                if !leaf.borrowed || !leaf.mutable || !leaf.mutable_storage { continue; }
+                let input = ir::InputLeaf { index, projections: leaf.path };
+                if self.return_label_matches(source_index, &leaf.label, output) { named.push(input); continue; }
+                if let (Label::Parameter(owner, _), Label::Associated(name, _)) = (&leaf.label, output) {
+                    if name.as_str().starts_with(&format!("{owner}::")) { owned.push(input); }
+                }
+            }
+        }
+        let mut slots = if named.is_empty() { owned } else { named };
+        if slots.len() != 1usize { return None; }
+        let slot = slots.pop()?;
+        if crate::check::takes(&self.types, locals, source.params.len(), &slot) { Some(slot) } else { None }
     }
 
     fn callable_produced_labels(
@@ -1167,6 +1191,7 @@ impl Compiler<'_> {
         }
         let families = self.families(source_index);
         let mut widened = false;
+        let mut taken = false;
         let mut mappings = Vec::new();
         let mut fallback: Vec<ir::ReturnLeaf> = Vec::new();
         for leaf in outputs {
@@ -1193,7 +1218,13 @@ impl Compiler<'_> {
                     }
                 }
                 let elided = matches!(leaf.label, Label::Elided { .. });
-                if !matching.is_empty() && !produced.contains(&leaf.label) && !derived && !elided {
+                let slot = if leaf.mutable && matching.is_empty() && !elided {
+                    self.taken_slot(source_index, source, locals, &leaf.label)
+                } else { None };
+                if let Some(slot) = slot {
+                    taken = true;
+                    ir::LeafOrigin::Taken(slot)
+                } else if !matching.is_empty() && !produced.contains(&leaf.label) && !derived && !elided {
                     ir::LeafOrigin::Inputs {
                         inputs: matching,
                         exact: family,
@@ -1246,6 +1277,6 @@ impl Compiler<'_> {
                 origin,
             });
         }
-        if widened { Some((mappings, fallback)) } else { None }
+        if widened || taken { Some((mappings, fallback)) } else { None }
     }
 }

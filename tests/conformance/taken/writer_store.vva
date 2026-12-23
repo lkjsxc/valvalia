@@ -1,0 +1,21 @@
+// expect: value 19
+// The same beside a declared store of a shared view.
+struct Writer<'a> { buf: Option<&'a mut [u8]> }
+impl<'a> Writer<'a> {
+    fn put<'b>(&mut self, seen: &mut Vec<&'b u8>, b: &'b u8) {
+        seen.push(b);
+        let buf = self.buf.take().unwrap();
+        let (h, t) = buf.split_at_mut(1);
+        h[0] = *b;
+        self.buf = Some(t);
+    }
+}
+pub fn probe() -> u8 {
+    let mut v = [0u8, 0, 0];
+    let (x, y) = (7u8, 9u8);
+    let mut seen: Vec<&u8> = Vec::new();
+    let mut w = Writer { buf: Some(&mut v) };
+    w.put(&mut seen, &x);
+    w.put(&mut seen, &y);
+    v[0] + v[1] + seen.len() as u8 + 1
+}

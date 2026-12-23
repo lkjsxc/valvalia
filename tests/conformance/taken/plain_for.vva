@@ -1,0 +1,19 @@
+// expect: value 12
+// A plain for loop over exclusive items.
+struct M<'a> { rest: Option<&'a mut [usize]> }
+impl<'a> Iterator for M<'a> {
+    type Item = &'a mut usize;
+    fn next(&mut self) -> Option<&'a mut usize> {
+        let r = self.rest.take()?;
+        if r.is_empty() { return None; }
+        let (h, t) = r.split_at_mut(1);
+        self.rest = Some(t);
+        Some(&mut h[0])
+    }
+}
+impl<'a> IntoIterator for M<'a> { type IntoIter = Self; fn into_iter(self) -> Self { self } }
+pub fn probe() -> usize {
+    let mut v = [1usize, 2, 3];
+    for x in (M { rest: Some(&mut v) }) { *x *= 2; }
+    v[0] + v[1] + v[2]
+}

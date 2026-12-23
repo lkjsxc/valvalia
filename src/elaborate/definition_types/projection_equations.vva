@@ -541,9 +541,6 @@ impl Infer<'_, '_> {
                 None => { self.watch(sequence, id); return Ok(false); }
                 _ => return Ok(false),
             },
-            // `iter_mut()` names the same exclusive view.
-            Some(Shape::Nominal(declaration, arguments)) if arguments.len() == 1
-                && self.names.library_type("slice", "IterMut", span).ok().and_then(|path| path.declaration) == Some(declaration) => arguments[0],
             _ => return Ok(false),
         };
         if owner.name == "IntoIterator" {

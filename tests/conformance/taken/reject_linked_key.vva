@@ -1,0 +1,24 @@
+// expect: reject E_BORROW
+// The same with a declared result.
+struct Node<'a, 'k> { key: &'k usize, next: Option<&'a mut Node<'a, 'k>> }
+struct Cur<'a, 'k> { at: Option<&'a mut Node<'a, 'k>> }
+fn step_key<'a, 'k>(c: &mut Cur<'a, 'k>) -> (Option<&'a mut Node<'a, 'k>>, &'k usize) {
+    let r = std::mem::replace(&mut c.at, None).unwrap();
+    let nx = std::mem::replace(&mut r.next, None).unwrap();
+    c.at = Some(nx);
+    let k: &'k usize = match &c.at { Some(n) => n.key, None => panic!("empty") };
+    (None, k)
+}
+pub fn probe() -> usize {
+    let mut kk1 = 1usize; let mut kk2 = 2usize;
+    let mut n2 = Node { key: &kk2, next: None };
+    let mut n1 = Node { key: &kk1, next: Some(&mut n2) };
+    let k: &usize = {
+        let mut cur = Cur { at: Some(&mut n1) };
+        step_key(&mut cur).1
+    };
+    n1.next = None;
+    n2.key = &kk1;
+    kk2 = 7;
+    *k + kk2
+}

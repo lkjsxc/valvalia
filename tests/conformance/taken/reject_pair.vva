@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// A key and a value of one entry leave together.
+struct Pair { key: u32, value: u32 }
+struct M<'a> { rest: Option<&'a mut [Pair]> }
+impl<'a> M<'a> { fn next(&mut self) -> Option<(&'a u32, &'a mut u32)> {
+    let r = self.rest.take()?; if r.is_empty() { return None; }
+    let (h, t) = r.split_at_mut(1); self.rest = Some(t);
+    let e = &mut h[0]; Some((&e.key, &mut e.value)) } }
+pub fn probe() -> u32 { let mut v = [Pair { key: 1, value: 2 }]; let mut m = M { rest: Some(&mut v) };
+    let (k, x) = m.next().unwrap(); *x += *k; v[0].value }

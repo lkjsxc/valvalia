@@ -1658,6 +1658,10 @@ pub(crate) fn reference_paths(types: &[Type], ty: usize) -> Vec<(Vec<Projection>
 pub fn is_view(types: &[Type], ty: usize) -> bool {
     classes::any_view(types, ty)
 }
+/// Whether a result can take the exclusive view that this input selects.
+pub(crate) fn takes(types: &[Type], locals: &[Local], params: usize, input: &InputLeaf) -> bool {
+    slots::takes(types, locals, params, input)
+}
 pub(crate) fn class_path(types: &[Type], ty: usize, path: &[Projection]) -> Option<Vec<Projection>> {
     classes::class_path(types, ty, path)
 }
@@ -4680,10 +4684,8 @@ fn check_function_body(
                     let call = scoped::CallContext { state: &state, function, types, instruction: instruction_index, args: &inputs };
                     let retained = input_regions.before_call(scope, &call)?;
                     let mut returned = if matches!(formal.return_source, Some(ReturnSource::Leaves(_))) {
-                        {
-                        let none = Provenance { loans: Vec::new(), absent: Vec::new() };
-                        mapped_call_provenance(&state, types, function, &formal, &inputs, *dst, none, line, instruction_index)?
-                    }
+                        mapped_call_provenance(&state, types, function, &formal, &inputs, *dst,
+                            Provenance { loans: Vec::new(), absent: Vec::new() }, line, instruction_index)?
                     } else { Provenance { loans: Vec::new(), absent: Vec::new() } };
                     retained.permit_results(&call, &formal, &mut returned)?;
                     (retained, returned)

@@ -181,7 +181,11 @@ impl super::Builder<'_, '_> {
 fn leaf_sources(leaves: &[ir::ReturnLeaf], view: &ir::Place, args: &[usize], sources: &mut Vec<ir::Place>) {
     for leaf in leaves {
         if leaf.store.is_some() || leaf.projections != view.projections { continue; }
-        let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin else { continue; };
+        let inputs: Vec<ir::InputLeaf> = match &leaf.origin {
+            ir::LeafOrigin::Inputs { inputs, .. } => inputs.clone(),
+            ir::LeafOrigin::Taken(input) => vec![input.clone()],
+            ir::LeafOrigin::Static => continue,
+        };
         for input in inputs {
             sources.push(ir::Place { local: args[input.index], projections: input.projections.clone() });
         }

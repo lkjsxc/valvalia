@@ -55,6 +55,13 @@ fn selected(types: &[Type], function: &Function, input: &InputLeaf) -> Option<Or
     let address = Origin { root: Root::Parameter(input.index), projections };
     if slot(types, function, &address) { Some(address) } else { None }
 }
+pub(super) fn takes(types: &[Type], locals: &[Local], params: usize, input: &InputLeaf) -> bool {
+    let function = Function {
+        requires: Vec::new(), ensures: Vec::new(), authority: None, file: 0, name: String::new(), params,
+        locals: locals.to_vec(), result: UNIT, return_source: None, body: Vec::new(), test: false,
+    };
+    selected(types, &function, input).is_some()
+}
 /// The slot at `path` below one exact place. A place with a cut was reached
 /// through a view that left, and no record describes its slots.
 fn below(types: &[Type], function: &Function, resolved: &ResolvedOrigin, path: &[Projection]) -> Option<Origin> {

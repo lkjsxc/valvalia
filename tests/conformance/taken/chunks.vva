@@ -1,0 +1,25 @@
+// expect: value 45
+// Each item is a run of elements.
+struct Chunks<'a> { rest: Option<&'a mut [usize]>, size: usize }
+impl<'a> Iterator for Chunks<'a> {
+    type Item = &'a mut [usize];
+    fn next(&mut self) -> Option<&'a mut [usize]> {
+        let r = self.rest.take()?;
+        if r.is_empty() { return None; }
+        let size = if r.len() < self.size { r.len() } else { self.size };
+        let (h, t) = r.split_at_mut(size);
+        self.rest = Some(t);
+        Some(h)
+    }
+}
+pub fn probe() -> usize {
+    let mut v = [1usize, 2, 3, 4, 5];
+    let mut c = Chunks { rest: Some(&mut v), size: 2 };
+    let a = c.next().unwrap();
+    let b = c.next().unwrap();
+    a[1] += 10;
+    b[0] += 20;
+    let last = c.next().unwrap();
+    last[0] += a.len() * 0;
+    v[0] + v[1] + v[2] + v[3] + v[4]
+}

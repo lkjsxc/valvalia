@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// Two iterators exchange their views.
+struct M<'a> { rest: Option<&'a mut [u32]> }
+fn cross<'a>(a: &mut M<'a>, b: &mut M<'a>) {
+    let ra = a.rest.take();
+    let rb = b.rest.take();
+    a.rest = rb;
+    b.rest = ra;
+}
+pub fn probe() -> u32 {
+    let mut v1 = [1u32, 2];
+    let mut it1 = M { rest: Some(&mut v1) };
+    { let mut v2 = [7u32, 8]; let mut it2 = M { rest: Some(&mut v2) }; cross(&mut it1, &mut it2); }
+    it1.rest.take().unwrap()[0]
+}

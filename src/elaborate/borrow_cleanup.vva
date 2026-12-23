@@ -134,7 +134,11 @@ impl Builder<'_, '_> {
     }
     fn leaves(&self, leaves: &[ir::ReturnLeaf], inputs: &[usize], sources: &mut Vec<Source>, flows: &mut Vec<Flow>) {
         for leaf in leaves {
-            let ir::LeafOrigin::Inputs { inputs: origins, .. } = &leaf.origin else { continue; };
+            let origins: Vec<ir::InputLeaf> = match &leaf.origin {
+                ir::LeafOrigin::Inputs { inputs, .. } => inputs.clone(),
+                ir::LeafOrigin::Taken(input) => vec![input.clone()],
+                ir::LeafOrigin::Static => continue,
+            };
             let mut stored = Vec::new();
             for origin in origins {
                 let place = ir::Place { local: inputs[origin.index], projections: origin.projections.clone() };

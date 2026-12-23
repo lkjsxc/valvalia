@@ -1,0 +1,17 @@
+// expect: reject E_BORROW
+// A join of the view that left with a view through the slot.
+struct M<'a> { rest: Option<&'a mut [usize]> }
+fn id<'a>(x: &'a mut [usize]) -> &'a mut [usize] { x }
+fn bump(it: &mut M) { match &mut it.rest { Some(r) => { r[0] += 1; } None => {} } }
+fn delta<'a>(it: &mut M<'a>, c: bool) -> usize {
+    let p: &mut [usize] = if c {
+        id(std::mem::replace(&mut it.rest, None).unwrap())
+    } else {
+        match &mut it.rest { Some(r) => &mut **r, None => panic!("empty") }
+    };
+    let before = p[0];
+    bump(it);
+    let after = p[0];
+    after - before
+}
+pub fn probe() -> usize { let mut v = [1usize, 2]; let mut m = M { rest: Some(&mut v) }; delta(&mut m, false) }

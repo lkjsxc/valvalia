@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// The item is a view through the slot, which keeps all of it.
+struct M<'a> { rest: &'a mut [usize] }
+impl<'a> M<'a> { fn next(&mut self) -> Option<&'a mut usize> { Some(&mut self.rest[0]) } }
+pub fn probe() -> usize {
+    let mut v = [1usize, 2, 3];
+    let mut m = M { rest: &mut v };
+    let a = m.next().unwrap();
+    let b = m.next().unwrap();
+    *a += 10;
+    *b += 20;
+    v[0]
+}
