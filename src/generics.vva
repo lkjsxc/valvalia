@@ -7,7 +7,6 @@ mod associated_bindings;
 mod type_families;
 pub(crate) mod defaults;
 mod const_functions;
-pub(crate) use const_functions::{const_data_constructor, constant_call};
 pub(crate) mod const_arguments;
 pub(crate) mod dimensions;
 mod sized_bounds;

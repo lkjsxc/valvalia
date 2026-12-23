@@ -2,7 +2,7 @@
 use super::{a, err, ir, Compiler, Result, TypeKey};
 use crate::generics::const_arguments::{self as const_generics, Value};
 use crate::resolve::constants;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 impl Compiler<'_> {
     pub(super) fn constant(&mut self, count: usize) -> usize {
@@ -445,18 +445,9 @@ fn entry(program: &mut a::Program, index: usize) {
     program.function_owners.push(a::FunctionOwner::Free);
 }
 
-fn fold(program: &mut a::Program) -> Result<()> {
-    let (mut pending, mut called) = {
-        let names = crate::resolve::Resolver::new(program)?;
-        let pending = constants::uses(program, &names)?;
-        let mut called = BTreeSet::new();
-        for (index, constant) in program.constants.iter().enumerate() {
-            if constant.owner.is_none() && !constant.image_storage {
-                if let Ok(Some(_)) = crate::generics::constant_call(program, &names, index) { called.insert(index); }
-            }
-        }
-        (pending, called)
-    };
+fn fold(program: &mut a::Program, demand: constants::Demand) -> Result<()> {
+    let mut pending = demand.uses;
+    let mut called = demand.called;
     if pending.is_empty() && called.is_empty() { return Ok(()); }
     crate::generics::constant_cycles(program)?;
     let mut known: BTreeMap<usize, usize> = BTreeMap::new();
@@ -519,8 +510,9 @@ fn fold(program: &mut a::Program) -> Result<()> {
 /// Resolve names, then evaluate the named constants that lengths and const
 /// arguments use. The compiler reads only programs resolved this way.
 pub fn resolve(source: &a::Program) -> Result<a::Program> {
-    let mut program = crate::resolve::resolve(source)?;
-    if !source.resolved { fold(&mut program)?; }
+    if source.resolved { return Ok(source.clone()); }
+    let (mut program, demand) = crate::resolve::resolve_demand(source)?;
+    fold(&mut program, demand)?;
     Ok(program)
 }
 

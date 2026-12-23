@@ -2,7 +2,7 @@
 use crate::ast::*;
 use crate::resolve::{region, visible};
 use super::{builtin_macro, error};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, PartialEq, Eq)]
 enum Target { Macro(usize), Module(usize), Other(String) }
@@ -13,8 +13,41 @@ struct Binding {
     scope: ModuleId,
     public: Visibility,
 }
+/// The imports of each lexical owner, in source order. An owner is a module, or
+/// a block numbered after all modules. Every lookup in one program shares it.
+pub(crate) struct ImportIndex {
+    owners: Vec<usize>,
+    named: BTreeMap<(usize, String), Vec<usize>>,
+    globs: BTreeMap<usize, Vec<usize>>,
+}
+impl ImportIndex {
+    pub(crate) fn new(program: &Program) -> Self {
+        let mut modules: BTreeMap<String, ModuleId> = BTreeMap::new();
+        for (id, scope) in program.scopes.iter().enumerate() {
+            if !modules.contains_key(&scope.path) { modules.insert(scope.path.clone(), id); }
+        }
+        let mut result = Self { owners: Vec::new(), named: BTreeMap::new(), globs: BTreeMap::new() };
+        for (index, import) in program.uses.iter().enumerate() {
+            let owner = match import.block {
+                Some(block) => program.scopes.len() + block,
+                None => modules.get(&import.module).copied().unwrap_or(0usize),
+            };
+            result.owners.push(owner);
+            if import.glob {
+                if !result.globs.contains_key(&owner) { result.globs.insert(owner, Vec::new()); }
+                result.globs.get_mut(&owner).unwrap().push(index);
+            } else if import.alias != "_" {
+                let key = (owner, import.alias.clone());
+                if !result.named.contains_key(&key) { result.named.insert(key.clone(), Vec::new()); }
+                result.named.get_mut(&key).unwrap().push(index);
+            }
+        }
+        result
+    }
+}
 struct Lookup<'a> {
     program: &'a Program,
+    imports: &'a ImportIndex,
     active: BTreeSet<(usize, bool, String)>,
 }
 fn generated_binding(program: &Program, item: Item) -> bool {
@@ -186,7 +219,7 @@ pub(crate) fn selected_provider(program: &Program, module: ModuleId, name: &str)
 }
 
 impl<'a> Lookup<'a> {
-    fn new(program: &'a Program) -> Self { Self { program, active: BTreeSet::new() } }
+    fn new(program: &'a Program, imports: &'a ImportIndex) -> Self { Self { program, imports, active: BTreeSet::new() } }
     fn module(&self, owner: usize) -> ModuleId {
         if owner < self.program.scopes.len() { owner }
         else { self.program.blocks[owner - self.program.scopes.len()].scope }
@@ -200,10 +233,6 @@ impl<'a> Lookup<'a> {
             let block = &self.program.blocks[owner - self.program.scopes.len()];
             Some(self.owner(block.scope, block.parent))
         }
-    }
-    fn import_owner(&self, index: usize) -> usize {
-        let import = &self.program.uses[index];
-        self.owner(crate::resolve::module(self.program, &import.module), import.block)
     }
     fn access(&self, binding: &Binding, from: ModuleId, span: Span) -> Result<(), Diagnostic> {
         if visible(self.program, binding.scope, binding.public, from) { Ok(()) }
@@ -269,10 +298,10 @@ impl<'a> Lookup<'a> {
     fn slot(&mut self, owner: usize, name: &str, macros: bool, span: Span) -> Result<Option<Binding>, Diagnostic> {
         let mut selected = self.direct(owner, name, macros);
         let mut explicit = selected.is_some();
-        for index in 0usize..self.program.uses.len() {
-            let import = &self.program.uses[index];
-            if import.glob || import.alias != name || import.alias == "_" || self.import_owner(index) != owner { continue; }
-            if let Some(binding) = self.import(index, name, macros)? {
+        let imports = self.imports;
+        if let Some(named) = imports.named.get(&(owner, name.to_string())) {
+            for index in named {
+                let Some(binding) = self.import(*index, name, macros)? else { continue; };
                 if explicit {
                     if macros { return Err(error(span, "E_NAME", &format!("duplicate macro import {name}"))); }
                     if selected.as_ref().is_some_and(|prior| prior.target != binding.target) {
@@ -282,9 +311,9 @@ impl<'a> Lookup<'a> {
             }
         }
         if explicit { return Ok(selected); }
-        for index in 0usize..self.program.uses.len() {
-            if !self.program.uses[index].glob || self.import_owner(index) != owner { continue; }
-            if let Some(binding) = self.import(index, name, macros)? {
+        if let Some(globs) = imports.globs.get(&owner) {
+            for index in globs {
+                let Some(binding) = self.import(*index, name, macros)? else { continue; };
                 if let Some(prior) = &selected {
                     if prior.target != binding.target {
                         return Err(error(span, "E_NAME", &format!("ambiguous macro path {name}")));
@@ -453,7 +482,7 @@ impl<'a> Lookup<'a> {
     fn import_inner(&mut self, index: usize, name: &str, macros: bool) -> Result<Option<Binding>, Diagnostic> {
         let import = self.program.uses[index].clone();
         if macros && import.type_only { return Ok(None); }
-        let owner = self.import_owner(index);
+        let owner = self.imports.owners[index];
         let scope = self.module(owner);
         let source = if import.glob {
             let Some(binding) = self.path(owner, &import.path, false, import.span)? else { return Ok(None); };
@@ -484,9 +513,9 @@ impl<'a> Lookup<'a> {
 
 /// Inspect hoisted ordinary type/module shadows before an incremental resolver
 /// import pass can install an external fallback. This probe never grants a binding.
-pub(crate) fn external_shadow(program: &Program, owner: usize, name: &str, span: Span)
+pub(crate) fn external_shadow(program: &Program, imports: &ImportIndex, owner: usize, name: &str, span: Span)
     -> Result<Option<bool>, Diagnostic> {
-    let mut lookup = Lookup::new(program);
+    let mut lookup = Lookup::new(program, imports);
     let Some((binding, _)) = lookup.lexical(owner, name, false, span)? else { return Ok(None); };
     if let Some(index) = selected_provider(program, lookup.module(owner), name) {
         if let Target::Module(root) = binding.target {
@@ -497,17 +526,17 @@ pub(crate) fn external_shadow(program: &Program, owner: usize, name: &str, span:
 }
 
 /// Ordinary resolution still imports both ordinary namespaces independently.
-pub(crate) fn imported(program: &Program, index: usize) -> Result<bool, Diagnostic> {
+pub(crate) fn imported(program: &Program, imports: &ImportIndex, index: usize) -> Result<bool, Diagnostic> {
     if program.macro_definitions.is_empty() { return Ok(false); }
     let import = &program.uses[index];
     if import.glob || import.type_only { return Ok(false); }
-    let mut lookup = Lookup::new(program);
+    let mut lookup = Lookup::new(program, imports);
     let found = lookup.import(index, &import.alias, true)?.is_some();
     if found && builtin_macro(&import.alias) {
         return Err(error(import.span, "E_UNSUPPORTED_MACRO", "imports using built-in macro names are not implemented"));
     }
     if found && import.alias != "_" {
-        let owner = lookup.import_owner(index);
+        let owner = lookup.imports.owners[index];
         lookup.slot(owner, &import.alias, true, import.span)?;
     }
     Ok(found)
@@ -516,7 +545,8 @@ pub(crate) fn imported(program: &Program, index: usize) -> Result<bool, Diagnost
 /// Preserve authored declarative bindings named include, including hoisted imports.
 /// A lookup error belongs to ordinary expansion and never grants a source read.
 pub(crate) fn unbound_source_builtin(program: &Program, invocation: &MacroInvocation, name: &str, span: Span) -> bool {
-    let mut lookup = Lookup::new(program);
+    let imports = ImportIndex::new(program);
+    let mut lookup = Lookup::new(program, &imports);
     let owner = lookup.owner(invocation.scope, invocation.block);
     matches!(lookup.unqualified(owner, name, TextSite { span, ..TextSite::invocation(invocation) }), Ok(None))
 }
@@ -526,7 +556,8 @@ pub(crate) fn unbound_include(program: &Program, invocation: &MacroInvocation) -
 }
 
 pub(super) fn resolve(program: &Program, invocation: &MacroInvocation) -> Result<usize, Diagnostic> {
-    let mut lookup = Lookup::new(program);
+    let imports = ImportIndex::new(program);
+    let mut lookup = Lookup::new(program, &imports);
     // Captured fragments can have a different textual scope from their parse destination.
     let block = invocation.block.filter(|id| program.blocks[*id].scope == invocation.scope);
     let owner = lookup.owner(invocation.scope, block);
