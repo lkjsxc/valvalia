@@ -235,78 +235,65 @@ fn guarded_frame(a: &mut Assembler, p: platform::Platform, bytes: u64, site: Opt
     a.open_frame(bytes);
     a.scope_kind(kind);
 }
+/// Largest copy that keeps every loaded byte in registers.
+const DIRECT_COPY: u64 = 256;
+/// Copy at most DIRECT_COPY bytes. Every load precedes every store, so the
+/// extents may overlap. Uses A, C, D, R11 and the vector registers, never a base.
+fn copy_direct(a: &mut Assembler, to: u8, to_offset: i64, from: u8, from_offset: i64, bytes: u64) {
+    if bytes == 0 { return; }
+    let kind = a.scope_kind(KIND_COPY);
+    // Word copies of small headers keep forwarding from the stores that built them.
+    let chunks = if bytes <= 32 { 0u64 } else { bytes / 16 };
+    let scratch = [A, C, D, R11];
+    for storing in [false, true] {
+        for chunk in 0..chunks {
+            let at = chunk as i64 * 16;
+            if storing { a.store128(to, to_offset + at, chunk as u8); }
+            else { a.load128(chunk as u8, from, from_offset + at); }
+        }
+        let mut offset = chunks * 16;
+        let mut width = 8u64;
+        let mut index = 0usize;
+        while offset < bytes {
+            if bytes - offset < width {
+                // One word that overlaps the last one ends an odd length. The
+                // pieces of any length then fit the four registers.
+                if bytes > 8 { offset = bytes - 8; } else { width /= 2; continue; }
+            }
+            if storing { a.store_width(to, to_offset + offset as i64, scratch[index], width as u8); }
+            else { a.load_width(scratch[index], from, from_offset + offset as i64, width as u8, false); }
+            offset += width;
+            index += 1;
+        }
+    }
+    a.scope_kind(kind);
+}
+/// Copy from SI to DI.
 fn copy_bytes(a: &mut Assembler, _p: platform::Platform, bytes: u64) {
-    if bytes == 0 {
+    if bytes <= DIRECT_COPY {
+        copy_direct(a, DI, 0, SI, 0, bytes);
         return;
     }
     let kind = a.scope_kind(KIND_COPY);
-    if bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8 {
-        a.load_width(A, SI, 0, bytes as u8, false);
-        a.store_width(DI, 0, A, bytes as u8);
-    } else if bytes == 16 || bytes == 24 || bytes == 32 {
-        for word in 0..bytes / 8 {
-            a.load(R8 + word as u8, SI, word as i64 * 8);
-        }
-        for word in 0..bytes / 8 {
-            a.store(DI, word as i64 * 8, R8 + word as u8);
-        }
-    } else if bytes <= 128 {
-        // Every load precedes every store, preserving memmove semantics even
-        // when projected aggregates overlap. x86-64 supplies SSE2 unconditionally.
-        let chunks = bytes / 16;
-        for chunk in 0..chunks {
-            a.load128(chunk as u8, SI, chunk as i64 * 16);
-        }
-        let mut remaining = bytes % 16;
-        let mut offset = chunks * 16;
-        let mut register = R8;
-        let mut width = 8u8;
-        while width != 0 {
-            if remaining >= width as u64 {
-                a.load_width(register, SI, offset as i64, width, false);
-                offset += width as u64;
-                remaining -= width as u64;
-                register += 1;
-            }
-            width /= 2;
-        }
-        for chunk in 0..chunks {
-            a.store128(DI, chunk as i64 * 16, chunk as u8);
-        }
-        remaining = bytes % 16;
-        offset = chunks * 16;
-        register = R8;
-        let mut width = 8u8;
-        while width != 0 {
-            if remaining >= width as u64 {
-                a.store_width(DI, offset as i64, register, width);
-                offset += width as u64;
-                remaining -= width as u64;
-                register += 1;
-            }
-            width /= 2;
-        }
-    } else {
-        let forward = a.label();
-        let done = a.label();
-        a.compare(DI, SI);
-        a.condition(6, forward);
-        a.mov(A, SI);
-        a.immediate(C, bytes);
-        a.rr(0x01, A, C, true);
-        a.compare(DI, A);
-        a.condition(3, forward);
-        a.rr(0x01, DI, C, true);
-        a.rr(0x01, SI, C, true);
-        a.lea(DI, DI, -1);
-        a.lea(SI, SI, -1);
-        a.raw(&[0xfd, 0xf3, 0xa4, 0xfc]);
-        a.jump(done);
-        a.bind(forward);
-        a.immediate(C, bytes);
-        a.raw(&[0xfc, 0xf3, 0xa4]);
-        a.bind(done);
-    }
+    let forward = a.label();
+    let done = a.label();
+    a.compare(DI, SI);
+    a.condition(6, forward);
+    a.mov(A, SI);
+    a.immediate(C, bytes);
+    a.rr(0x01, A, C, true);
+    a.compare(DI, A);
+    a.condition(3, forward);
+    a.rr(0x01, DI, C, true);
+    a.rr(0x01, SI, C, true);
+    a.lea(DI, DI, -1);
+    a.lea(SI, SI, -1);
+    a.raw(&[0xfd, 0xf3, 0xa4, 0xfc]);
+    a.jump(done);
+    a.bind(forward);
+    a.immediate(C, bytes);
+    a.raw(&[0xfc, 0xf3, 0xa4]);
+    a.bind(done);
     a.scope_kind(kind);
 }
 
@@ -422,6 +409,12 @@ fn epilogue(a: &mut Assembler) {
     a.ret();
     a.scope_kind(kind);
 }
+/// Code that ordinary execution does not reach, emitted after the function.
+enum Cold {
+    Trap { label: Label, site: Span, code: u64 },
+    /// Replace a NaN result by the one canonical NaN.
+    Nan { label: Label, back: Label, single: bool, xmm: u8 },
+}
 enum Control {
     Conditional {
         otherwise: Label,
@@ -446,6 +439,9 @@ struct Body<'a> {
     // The slot holds the address of storage owned by the caller.
     indirect: Vec<bool>,
     registers: Vec<Option<u8>>,
+    /// Locals that always hold one known scalar. They have no storage.
+    constants: Vec<Option<u64>>,
+    cold: Vec<Cold>,
     scratch: Vec<i64>,
     partial_scratch: Vec<i64>,
     ownership: Ownership,
@@ -473,6 +469,8 @@ impl<'a> Body<'a> {
         let storage = self.layout.storage(self.ty(local));
         if storage.bytes == 0 {
             self.a.immediate(register, 0);
+        } else if let Some(value) = self.constants[local] {
+            self.a.immediate(register, value);
         } else if let Some(assigned) = self.registers[local] {
             self.a.mov(register, assigned);
         } else {
@@ -485,6 +483,17 @@ impl<'a> Body<'a> {
             );
         }
     }
+    /// The register that holds this scalar, or `scratch` after reading it.
+    fn operand(&mut self, local: usize, scratch: u8) -> u8 {
+        if let Some(assigned) = self.registers[local] { return assigned; }
+        self.read(local, scratch);
+        scratch
+    }
+    /// A constant that an instruction can hold, sign-extended from 32 bits.
+    fn small(&self, local: usize) -> Option<i64> {
+        let value = self.constants[local]? as i64;
+        if value >= -2147483648i64 && value <= 2147483647i64 { Some(value) } else { None }
+    }
     fn read_word(&mut self, local: usize, word: usize, register: u8) {
         if self.indirect[local] {
             self.a.load(register, BP, self.slots[local]);
@@ -496,7 +505,7 @@ impl<'a> Body<'a> {
     }
     fn write(&mut self, local: usize, register: u8) {
         let storage = self.layout.storage(self.ty(local));
-        if storage.bytes != 0 {
+        if storage.bytes != 0 && self.constants[local].is_none() {
             if let Some(assigned) = self.registers[local] {
                 self.a.mov(assigned, register);
                 self.a
@@ -521,6 +530,13 @@ impl<'a> Body<'a> {
     fn mark(&mut self, local: usize) {
         self.ownership.change(self.a, &Place::local(local), true);
     }
+    /// Where a local is stored. An indirect local loads its address to `register`.
+    fn local_memory(&mut self, local: usize, register: u8) -> (u8, i64) {
+        if self.indirect[local] {
+            self.a.load(register, BP, self.slots[local]);
+            (register, 0)
+        } else { (BP, self.slots[local]) }
+    }
     fn local_address(&mut self, local: usize, register: u8) {
         if self.indirect[local] { self.a.load(register, BP, self.slots[local]); }
         else { self.a.lea(register, BP, self.slots[local]); }
@@ -535,11 +551,42 @@ impl<'a> Body<'a> {
     }
     fn trap_if(&mut self, condition: u8, code: u64) {
         let kind = self.a.scope_kind(KIND_CHECK);
-        let valid = self.a.label();
-        self.a.condition(condition ^ 1, valid);
-        self.trap(code);
-        self.a.bind(valid);
+        let mut target = None;
+        // Consecutive checks of one operation often report the same trap.
+        if let Some(Cold::Trap { label, site, code: last }) = self.cold.last() {
+            if *last == code && site.file == self.site.file && site.line == self.site.line
+                && site.column == self.site.column { target = Some(*label); }
+        }
+        let target = match target {
+            Some(label) => label,
+            None => {
+                let label = self.a.label();
+                self.cold.push(Cold::Trap { label, site: self.site, code });
+                label
+            }
+        };
+        self.a.condition(condition, target);
         self.a.scope_kind(kind);
+    }
+    fn finish_cold(&mut self) {
+        let mut at = 0usize;
+        while at < self.cold.len() {
+            match self.cold[at] {
+                Cold::Trap { label, site, code } => {
+                    self.site = site;
+                    self.a.location(site.file, site.line, site.column);
+                    self.a.bind(label);
+                    self.trap(code);
+                }
+                Cold::Nan { label, back, single, xmm } => {
+                    self.a.bind(label);
+                    self.a.immediate(A, if single { 0x7fc0_0000 } else { 0x7ff8_0000_0000_0000 });
+                    self.a.mov_to_xmm(xmm, A);
+                    self.a.jump(back);
+                }
+            }
+            at += 1;
+        }
     }
     fn check_compare(&mut self, left: u8, right: u8, condition: u8, code: u64) {
         let kind = self.a.scope_kind(KIND_CHECK);
@@ -553,23 +600,27 @@ impl<'a> Body<'a> {
         self.trap_if(condition, code);
         self.a.scope_kind(kind);
     }
-    // Small inline copies read every source word before writing any destination;
-    // larger copies use inline directional rep movsb. Registers are caller-saved.
+    // Small copies read every source byte before writing any destination;
+    // larger ones use directional rep movsb. Registers are caller-saved.
     fn copy_value(&mut self, destination: u8, source: u8, ty: usize, subsite: usize) {
+        self.copy_between((destination, 0), (source, 0), ty, subsite);
+    }
+    fn copy_between(&mut self, destination: (u8, i64), source: (u8, i64), ty: usize, subsite: usize) {
         let bytes = self.layout.storage(ty).bytes;
-        if destination == SI && source == DI {
-            self.a.mov(R8, DI);
-            self.a.mov(DI, SI);
-            self.a.mov(SI, R8);
-        } else if source == DI {
-            self.a.mov(SI, DI);
-            self.a.mov(DI, destination);
-        } else {
-            self.a.mov(DI, destination);
-            self.a.mov(SI, source);
+        let direct = bytes <= DIRECT_COPY;
+        if !direct {
+            if source.0 == DI {
+                self.a.lea(R11, DI, source.1);
+                self.a.lea(DI, destination.0, destination.1);
+                self.a.mov(SI, R11);
+            } else {
+                self.a.lea(DI, destination.0, destination.1);
+                self.a.lea(SI, source.0, source.1);
+            }
         }
         let start = if self.a.copy_sites_enabled() { self.a.bytes.len() } else { 0usize };
-        copy_bytes(self.a, self.platform, bytes);
+        if direct { copy_direct(self.a, destination.0, destination.1, source.0, source.1, bytes); }
+        else { copy_bytes(self.a, self.platform, bytes); }
         if self.a.copy_sites_enabled() {
             record_copy(self.a, self.program, self.function_index, self.instruction_index, subsite, start, bytes);
         }
@@ -600,28 +651,33 @@ impl<'a> Body<'a> {
                 self.mark(destination);
             } else {
                 self.read(source, A);
-                self.write(destination, A);
+                self.write_normalized(destination, A);
             }
         } else {
-            self.local_address(destination, DI);
-            self.local_address(source, SI);
-            self.copy_value(DI, SI, ty, 0usize);
+            let to = self.local_memory(destination, DI);
+            let from = self.local_memory(source, SI);
+            self.copy_between(to, from, ty, 0usize);
             self.mark(destination);
         }
     }
     fn copy_from_local(&mut self, destination: u8, source: usize, ty: usize, subsite: usize) {
+        self.store_local((destination, 0), source, ty, subsite);
+    }
+    fn store_local(&mut self, destination: (u8, i64), source: usize, ty: usize, subsite: usize) {
         let bytes = self.layout.storage(ty).bytes;
-        let scalar = self.layout.storage(ty).scalar;
         if bytes == 0 {
             return;
         }
-        if scalar {
-            self.read(source, A);
-            self.a
-                .store_width(destination, 0, A, self.layout.storage(ty).bytes as u8);
+        if self.layout.storage(ty).scalar {
+            if let Some(value) = self.small(source) {
+                self.a.store_constant(destination.0, destination.1, value, bytes as u8);
+            } else {
+                let register = self.operand(source, A);
+                self.a.store_width(destination.0, destination.1, register, bytes as u8);
+            }
         } else {
-            self.local_address(source, SI);
-            self.copy_value(destination, SI, ty, subsite);
+            let from = self.local_memory(source, SI);
+            self.copy_between(destination, from, ty, subsite);
         }
     }
     fn drop_at(&mut self, ty: usize, address: u8) {
@@ -633,21 +689,40 @@ impl<'a> Body<'a> {
             self.a.call(self.drops[ty]);
         }
     }
-    // Address selection uses RAX, RCX, R10 and R11. For an unsized place the
-    // accompanying count is retained in scratch[7].
     fn place_address(&mut self, place: &Place, register: u8) -> Result<usize, Diagnostic> {
+        let (ty, base, offset) = self.place_memory(place)?;
+        if offset == 0 { self.a.mov(register, base); } else { self.a.lea(register, base, offset); }
+        Ok(ty)
+    }
+    /// Move a constant distance. Form the address when an access that starts
+    /// there might no longer reach its last word with a 32-bit displacement.
+    fn displaced(&mut self, base: u8, offset: i64, more: u64) -> (u8, i64) {
+        let total = offset + more as i64;
+        if total <= 2147479552i64 { return (base, total); }
+        self.a.lea(R10, base, offset);
+        self.a.lea(R10, R10, more as i64);
+        (R10, 0)
+    }
+    /// Select a place as a base register and a constant distance. Uses only A,
+    /// R10 and R11. An unsized place leaves its count in scratch[7].
+    fn place_memory(&mut self, place: &Place) -> Result<(usize, u8, i64), Diagnostic> {
         let mut ty = self.ty(place.local);
-        self.local_address(place.local, R10);
-        for projection in &place.projections {
-            match projection {
+        let mut at = 0usize;
+        let (mut base, mut offset) = self.local_memory(place.local, R10);
+        // The index register once the bounds of a borrowed slice are checked.
+        let mut checked: Option<u8> = None;
+        while at < place.projections.len() {
+            match &place.projections[at] {
                 Projection::Each | Projection::Knot(_) => unreachable!(),
                 Projection::Deref => {
                     // A guard holds its cell's address; the payload follows
                     // the borrow word at the cell's checked field offset.
                     if let Some((cell, payload, _)) = ir::guard_target(&self.program.types, ty) {
-                        self.a.load(R10, R10, 0);
-                        self.a.lea(R10, R10, self.layout.field_offset(cell, None, 0) as i64);
+                        self.a.load(R10, base, offset);
+                        base = R10;
+                        offset = self.layout.field_offset(cell, None, 0) as i64;
                         ty = payload;
+                        at += 1;
                         continue;
                     }
                     let inner = match self.program.types[ty].kind {
@@ -658,53 +733,81 @@ impl<'a> Body<'a> {
                         self.program.types[inner].kind,
                         TypeKind::Slice { .. } | TypeKind::Str | TypeKind::Function { .. } | TypeKind::Dyn { .. }
                     ) {
-                        self.a.load(R11, R10, 8);
+                        let index = match place.projections.get(at + 1) {
+                            Some(Projection::Index(index)) => Some(*index),
+                            _ => None,
+                        };
+                        match index {
+                            Some(index) => checked = Some(self.check_index(index, base, offset + 8)),
+                            None => self.a.load(R11, base, offset + 8),
+                        }
                     }
-                    self.a.load(R10, R10, 0);
+                    self.a.load(R10, base, offset);
+                    base = R10;
+                    offset = 0;
                     ty = inner;
                 }
                 Projection::Field(field) => {
-                    let (inner, offset) = match &self.program.types[ty].kind {
+                    let (inner, more) = match &self.program.types[ty].kind {
                         TypeKind::Struct { fields, .. } =>
                             (fields[*field].ty, self.layout.field_offset(ty, None, *field)),
                         TypeKind::Array { inner, .. } =>
                             (*inner, *field as u64 * self.layout.stride(*inner)),
                         _ => return Err(self.problem("checked field has no aggregate")),
                     };
-                    self.a.lea(R10, R10, offset as i64);
+                    let moved = self.displaced(base, offset, more);
+                    base = moved.0;
+                    offset = moved.1;
                     ty = inner;
                 }
                 Projection::VariantField(variant, field) => {
-                    let offset = self.layout.field_offset(ty, Some(*variant), *field);
+                    let more = self.layout.field_offset(ty, Some(*variant), *field);
                     let inner = match &self.program.types[ty].kind {
                         TypeKind::Enum { variants, .. } => variants[*variant].fields[*field].ty,
                         _ => return Err(self.problem("checked variant field has no enum")),
                     };
-                    self.a.lea(R10, R10, offset as i64);
+                    let moved = self.displaced(base, offset, more);
+                    base = moved.0;
+                    offset = moved.1;
                     ty = inner;
                 }
                 Projection::Index(index) => {
-                    let inner = match self.program.types[ty].kind {
+                    let (inner, register) = match self.program.types[ty].kind {
                         TypeKind::Array { inner, len } => {
-                            self.a.immediate(R11, len as u64);
-                            inner
+                            let register = self.operand(*index, A);
+                            if len as u64 <= 2147483647u64 { self.a.constant_op(7, register, len as i64, true); }
+                            else { self.a.immediate(R11, len as u64); self.a.compare(register, R11); }
+                            self.trap_if(3, 3);
+                            (inner, register)
                         }
                         TypeKind::Vec { inner } => {
-                            self.a.load(R11, R10, 8);
-                            self.a.load(R10, R10, 0);
-                            inner
+                            let register = self.check_index(*index, base, offset + 8);
+                            self.a.load(R10, base, offset);
+                            base = R10;
+                            offset = 0;
+                            (inner, register)
                         }
-                        TypeKind::Slice { inner, .. } => inner,
+                        TypeKind::Slice { inner, .. } => match checked {
+                            Some(register) => (inner, register),
+                            None => return Err(self.problem("checked slice index has no bounds")),
+                        },
                         _ => return Err(self.problem("checked index has no collection")),
                     };
-                    self.read(*index, A);
-                    self.check_compare(A, R11, 3, 3);
-                    self.a.immediate(C, self.layout.stride(inner));
-                    self.a.imul(A, C);
-                    self.a.rr(0x01, R10, A, true);
+                    checked = None;
+                    let stride = self.layout.stride(inner);
+                    if stride == 1 || stride == 2 || stride == 4 || stride == 8 {
+                        self.a.lea_index(R10, base, register, stride as u8, offset);
+                    } else {
+                        if stride <= 2147483647u64 { self.a.multiply_constant(A, register, stride as i64); }
+                        else { self.a.immediate(R11, stride); self.a.mov(A, register); self.a.imul(A, R11); }
+                        self.a.lea_index(R10, base, A, 1, offset);
+                    }
+                    base = R10;
+                    offset = 0;
                     ty = inner;
                 }
             }
+            at += 1;
         }
         if matches!(
             self.program.types[ty].kind,
@@ -712,10 +815,14 @@ impl<'a> Body<'a> {
         ) {
             self.a.store(BP, self.scratch[7], R11);
         }
-        if register != R10 {
-            self.a.mov(register, R10);
-        }
-        Ok(ty)
+        Ok((ty, base, offset))
+    }
+    /// Check an index against a count in memory. Returns the index register.
+    fn check_index(&mut self, index: usize, base: u8, count: i64) -> u8 {
+        let register = self.operand(index, A);
+        self.a.compare_memory(register, base, count);
+        self.trap_if(3, 3);
+        register
     }
     fn consume_inputs(&mut self, op: &Op) {
         match op {
@@ -1069,13 +1176,13 @@ impl<'a> Body<'a> {
                     self.a.immediate(A, *value as u64);
                     self.a.immediate(D, if *value < 0 { !0u64 } else { 0u64 });
                     self.wide_write(*dst, A, D);
-                } else {
+                } else if self.constants[*dst].is_none() {
                     let register = self.registers[*dst].unwrap_or(A);
                     self.a.immediate(register, *value as u64);
                     self.write(*dst, register);
                 }
             }
-            Op::Float { dst, bits } => {
+            Op::Float { dst, bits } => if self.constants[*dst].is_none() {
                 let register = self.registers[*dst].unwrap_or(A);
                 self.a.immediate(register, *bits);
                 self.write(*dst, register);
@@ -1111,7 +1218,7 @@ impl<'a> Body<'a> {
                     self.copy_local(*dst, place.local);
                     return Ok(());
                 }
-                let ty = self.place_address(place, SI)?;
+                let (ty, base, offset) = self.place_memory(place)?;
                 let scalar = self.layout.storage(ty).scalar;
                 if self.layout.storage(ty).bytes == 0 {
                     self.mark(*dst);
@@ -1120,11 +1227,11 @@ impl<'a> Body<'a> {
                     let signed = self.layout.storage(ty).signed;
                     // load_width already sign- or zero-extends the checked scalar type.
                     let register = self.registers[*dst].unwrap_or(A);
-                    self.a.load_width(register, SI, 0, bytes, signed);
+                    self.a.load_width(register, base, offset, bytes, signed);
                     self.write_normalized(*dst, register);
                 } else {
-                    self.local_address(*dst, DI);
-                    self.copy_value(DI, SI, ty, 0usize);
+                    let to = self.local_memory(*dst, DI);
+                    self.copy_between(to, (base, offset), ty, 0usize);
                     self.mark(*dst);
                 }
             }
@@ -1166,17 +1273,8 @@ impl<'a> Body<'a> {
                     self.ownership.change(self.a, place, true);
                     return Ok(());
                 }
-                let ty = self.place_address(place, DI)?;
-                let scalar = self.layout.storage(ty).scalar;
-                if self.layout.storage(ty).bytes == 0 {
-                } else if scalar {
-                    self.read(*src, A);
-                    self.a
-                        .store_width(DI, 0, A, self.layout.storage(ty).bytes as u8);
-                } else {
-                    self.local_address(*src, SI);
-                    self.copy_value(DI, SI, ty, 0usize);
-                }
+                let (ty, base, offset) = self.place_memory(place)?;
+                self.store_local((base, offset), *src, ty, 0usize);
                 self.ownership.change(self.a, place, true);
             }
             Op::Drop { place } | Op::DropIf { place } => self.drop_place(place)?,
@@ -1239,10 +1337,9 @@ impl<'a> Body<'a> {
                     _ => return Err(self.problem("checked array constructor has no array")),
                 };
                 for index in 0..elements.len() {
-                    self.local_address(*dst, DI);
-                    self.a
-                        .lea(DI, DI, (index as u64 * self.layout.stride(inner)) as i64);
-                    self.copy_from_local(DI, elements[index], inner, index);
+                    let (base, offset) = self.local_memory(*dst, DI);
+                    let to = offset + (index as u64 * self.layout.stride(inner)) as i64;
+                    self.store_local((base, to), elements[index], inner, index);
                 }
                 self.mark(*dst);
             }
@@ -1253,15 +1350,14 @@ impl<'a> Body<'a> {
                 };
                 let ty = self.ty(*dst);
                 if let Some(variant) = variant {
-                    self.a.immediate(A, variant as u64);
-                    self.write_word(*dst, 0, A);
+                    let (base, offset) = self.local_memory(*dst, DI);
+                    self.a.store_constant(base, offset, variant as i64, 8);
                 }
                 for index in 0..fields.len() {
-                    self.local_address(*dst, DI);
-                    self.a
-                        .lea(DI, DI, self.layout.field_offset(ty, variant, index) as i64);
+                    let (base, offset) = self.local_memory(*dst, DI);
+                    let to = offset + self.layout.field_offset(ty, variant, index) as i64;
                     let field_ty = self.ty(fields[index]);
-                    self.copy_from_local(DI, fields[index], field_ty, index);
+                    self.store_local((base, to), fields[index], field_ty, index);
                 }
                 self.mark(*dst);
             }
@@ -1274,22 +1370,16 @@ impl<'a> Body<'a> {
                 place,
                 variant,
             } => {
-                let ty = self.place_address(place, A)?;
-                if matches!(self.program.types[ty].kind, TypeKind::Ref { .. }) {
-                    self.a.load(A, A, 0);
-                }
-                self.a.load(A, A, 0);
-                self.a.immediate(C, *variant as u64);
-                self.a.compare(A, C);
+                self.tag_test(place, *variant)?;
                 self.a.setcc(A, 4);
-                self.write(*dst, A);
+                self.write_normalized(*dst, A);
             }
             Op::Intrinsic { dst, name, args } => self.intrinsic(*dst, *name, args)?,
             Op::If { condition } => {
                 let otherwise = self.a.label();
                 let end = self.a.label();
-                self.read(*condition, A);
-                self.a.test(A, true);
+                let register = self.operand(*condition, A);
+                self.a.test(register, true);
                 self.a.condition(4, otherwise);
                 self.controls.push(Control::Conditional {
                     otherwise,
@@ -1398,6 +1488,48 @@ impl<'a> Body<'a> {
         Ok(())
     }
 }
+impl Body<'_> {
+    /// Compare the tag of an enum in memory with a variant.
+    fn tag_test(&mut self, place: &Place, variant: usize) -> Result<(), Diagnostic> {
+        let (ty, mut base, mut offset) = self.place_memory(place)?;
+        if matches!(self.program.types[ty].kind, TypeKind::Ref { .. }) {
+            self.a.load(R10, base, offset);
+            base = R10;
+            offset = 0;
+        }
+        self.a.compare_word(base, offset, variant as i64);
+        Ok(())
+    }
+    /// Branch on the flags of a test whose only use is the `if` after it. The
+    /// checker makes the `if` consume its condition, so the bool is not stored.
+    fn tested_branch(&mut self, test: &ir::Instruction, branch: &ir::Instruction, at: usize) -> Result<bool, Diagnostic> {
+        let Op::If { condition } = branch.op else { return Ok(false); };
+        if test.op.destination() != Some(condition) { return Ok(false); }
+        let comparable = match &test.op {
+            Op::TagTest { .. } => true,
+            Op::Binary { op, left, .. } => self.comparable(*op, *left),
+            _ => false,
+        };
+        if !comparable { return Ok(false); }
+        if self.a.copy_sites_enabled() { self.instruction_index = at; }
+        self.site = Span {
+            file: test.file.unwrap_or(self.function.file) + self.source_base,
+            start: 0, end: 0, line: test.line, column: test.column,
+        };
+        self.a.location(self.site.file, self.site.line, self.site.column);
+        self.consume_inputs(&test.op);
+        let holds = match &test.op {
+            Op::TagTest { place, variant, .. } => { self.tag_test(place, *variant)?; 4u8 }
+            Op::Binary { op, left, right, .. } => self.compare_scalars(*op, *left, *right),
+            _ => return Ok(false),
+        };
+        let otherwise = self.a.label();
+        let end = self.a.label();
+        self.a.condition(holds ^ 1, otherwise);
+        self.controls.push(Control::Conditional { otherwise, end, has_else: false });
+        Ok(true)
+    }
+}
 struct Selection<'a> {
     program: &'a Program,
     layout: &'a Layouts,
@@ -1431,6 +1563,7 @@ fn emit_function(
     for index in 0..function.locals.len() {
         let storage = layout.storage(function.locals[index].ty);
         slots.push(if registers.locals[index].is_some() || storage.bytes == 0
+            || registers.constants[index].is_some()
             || registers.storage[index] != index || indirect[index] {
             0
         } else {
@@ -1545,6 +1678,8 @@ fn emit_function(
         slots,
         indirect,
         registers: registers.locals,
+        constants: registers.constants,
+        cold: Vec::new(),
         scratch,
         partial_scratch,
         ownership,
@@ -1570,6 +1705,9 @@ fn emit_function(
         } else if let Some((source, destination, count, bits)) = scalar::rotation(program, function, at) {
             body.emit_rotation(&function.body[at + 6usize], source, destination, count, bits);
             at += 7usize;
+        } else if at + 1 < function.body.len()
+            && body.tested_branch(&function.body[at], &function.body[at + 1], at)? {
+            at += 2usize;
         } else {
             body.emit(&function.body[at], at)?;
             at += 1usize;
@@ -1582,6 +1720,7 @@ fn emit_function(
     }
     epilogue(body.a);
     body.a.scope_kind(return_kind);
+    body.finish_cold();
     Ok(())
 }
 fn emit_primitive(a: &mut Assembler, p: platform::Platform, label: Label, primitive: Primitive, site: Span) {

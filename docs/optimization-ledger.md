@@ -386,6 +386,61 @@ of CPU time, which is within noise. That output shrank from 75,780,725 to
 75,096,693 bytes. Peak memory was 2.35 and 2.37 GB. The rewrite itself, with the
 tests, took 8.9 s of elapsed time, up from 6.3 s.
 
+## Shorter native code for scalars, copies and checks (2026-12-24)
+
+The emitter used to load both operands of every operation into fixed registers,
+form the address of every place in a register, and jump over a trap call after
+every check. It now does less work for the same checked IR:
+
+- A check is one branch that is not taken. The trap call, with its own source
+  position, and the replacement of a NaN result sit after the function body.
+- A comparison that an `if` consumes sets the flags for one branch.
+- A local with one definition that is a constant has no register and no slot.
+  Instructions hold its value where it fits in 32 bits.
+- Loads, stores and copies use a base register and a distance. An index is
+  scaled by the address where the element size allows it.
+- Copies up to 256 bytes go through registers, every load before every store.
+  The limit was 128. `mem::replace` swaps words, not bytes.
+- An unsigned division by a constant power of two is a shift or a mask.
+
+No checker or interpreter rule changed. User instructions of one run on devmain
+against the compiler before the enum test change, with identical output bytes:
+
+| Program | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| particle fluid | 4.50 G | 2.53 G | −43.7% |
+| order report | 23.64 G | 17.69 G | −25.2% |
+| SAT solver, 150 variables | 9.22 G | 4.62 G | −49.9% |
+| SAT solver, 200 variables | 45.04 G | 22.11 G | −50.9% |
+| script interpreter | 6.05 G | 4.09 G | −32.4% |
+| ordered store | 1.44 G | 0.90 G | −37.4% |
+| state explorer | 19.44 G | 13.91 G | −28.4% |
+
+Minimum user plus system time of four interleaved rounds (60 for the ordered
+store), four processes at a time on devmain, load about 50:
+
+| Program | Before | After | Change | Rust -O | Before / Rust | After / Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| particle fluid | 0.394 s | 0.304 s | −23% | 0.096 s | 4.1 | 3.2 |
+| order report | 2.283 s | 1.576 s | −31% | 0.159 s | 14 | 9.9 |
+| SAT solver, 150 variables | 0.710 s | 0.516 s | −27% | 0.066 s | 11 | 7.8 |
+| SAT solver, 200 variables | 4.248 s | 2.460 s | −42% | 0.304 s | 14 | 8.1 |
+| script interpreter | 0.606 s | 0.450 s | −26% | 0.143 s | 4.2 | 3.1 |
+| ordered store | 0.071 s | 0.055 s | −23% | 0.008 s | 9 | 7 |
+| state explorer | 1.772 s | 1.304 s | −26% | none | | |
+
+The six executables shrank from 1,565,344 to 1,279,782 bytes.
+
+The compiler itself gains too. Two self-built compilers, before and after, built
+the same source side by side on devmain: 549.6 s became 353.0 s of user time
+(−36%), with a peak of 3.76 GB against 3.86 GB. The compiler built with inline
+limit 64 shrank from 75,096,693 to 63,435,521 bytes.
+
+Random programs compared native code with the interpreter: every operator, width
+and edge value, and checked IR over mixed aggregates, enums, references and
+slices. They found no difference. UEFI images now use the vector registers for
+copies too. No emulator was at hand, so only the hosted check runs those.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux

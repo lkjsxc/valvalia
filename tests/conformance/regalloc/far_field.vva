@@ -1,0 +1,5 @@
+// expect: value 1
+// The field starts so far into its type that its second word is out of reach.
+struct H { a: [u8; 2147483640], w: Vec<u8> }
+fn g(h: &H, i: usize) -> u8 { h.w[i] }
+pub fn probe() -> u8 { let v: Vec<H> = Vec::new(); if v.len() > 0 { g(&v[0], 0) } else { 1 } }

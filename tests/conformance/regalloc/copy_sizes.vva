@@ -1,0 +1,553 @@
+// expect: value 39784217852
+// Copies and swaps of every awkward size, in place and beside live neighbours.
+fn mix(hash: u64, value: u64) -> u64 { (hash % 1000000007) * 31 + value }
+#[derive(Clone, Copy)]
+struct S1 { first: u8, bytes: [u8; 1], last: u8 }
+fn sum_1(bytes: &[u8; 1]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 1 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_1(seed: u8) -> u64 {
+    let mut one = S1 { first: 201, bytes: [0; 1], last: 202 };
+    let mut at = 0usize;
+    while at < 1 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[0] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_1(&one.bytes), sum_1(&two.bytes));
+    hash = mix(mix(hash, sum_1(&pair[0].bytes)), sum_1(&pair[1].bytes));
+    hash = mix(hash, sum_1(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S2 { first: u8, bytes: [u8; 2], last: u8 }
+fn sum_2(bytes: &[u8; 2]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 2 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_2(seed: u8) -> u64 {
+    let mut one = S2 { first: 201, bytes: [0; 2], last: 202 };
+    let mut at = 0usize;
+    while at < 2 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[1] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_2(&one.bytes), sum_2(&two.bytes));
+    hash = mix(mix(hash, sum_2(&pair[0].bytes)), sum_2(&pair[1].bytes));
+    hash = mix(hash, sum_2(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S3 { first: u8, bytes: [u8; 3], last: u8 }
+fn sum_3(bytes: &[u8; 3]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 3 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_3(seed: u8) -> u64 {
+    let mut one = S3 { first: 201, bytes: [0; 3], last: 202 };
+    let mut at = 0usize;
+    while at < 3 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[2] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_3(&one.bytes), sum_3(&two.bytes));
+    hash = mix(mix(hash, sum_3(&pair[0].bytes)), sum_3(&pair[1].bytes));
+    hash = mix(hash, sum_3(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S5 { first: u8, bytes: [u8; 5], last: u8 }
+fn sum_5(bytes: &[u8; 5]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 5 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_5(seed: u8) -> u64 {
+    let mut one = S5 { first: 201, bytes: [0; 5], last: 202 };
+    let mut at = 0usize;
+    while at < 5 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[4] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_5(&one.bytes), sum_5(&two.bytes));
+    hash = mix(mix(hash, sum_5(&pair[0].bytes)), sum_5(&pair[1].bytes));
+    hash = mix(hash, sum_5(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S7 { first: u8, bytes: [u8; 7], last: u8 }
+fn sum_7(bytes: &[u8; 7]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 7 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_7(seed: u8) -> u64 {
+    let mut one = S7 { first: 201, bytes: [0; 7], last: 202 };
+    let mut at = 0usize;
+    while at < 7 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[6] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_7(&one.bytes), sum_7(&two.bytes));
+    hash = mix(mix(hash, sum_7(&pair[0].bytes)), sum_7(&pair[1].bytes));
+    hash = mix(hash, sum_7(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S8 { first: u8, bytes: [u8; 8], last: u8 }
+fn sum_8(bytes: &[u8; 8]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 8 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_8(seed: u8) -> u64 {
+    let mut one = S8 { first: 201, bytes: [0; 8], last: 202 };
+    let mut at = 0usize;
+    while at < 8 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[7] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_8(&one.bytes), sum_8(&two.bytes));
+    hash = mix(mix(hash, sum_8(&pair[0].bytes)), sum_8(&pair[1].bytes));
+    hash = mix(hash, sum_8(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S9 { first: u8, bytes: [u8; 9], last: u8 }
+fn sum_9(bytes: &[u8; 9]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 9 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_9(seed: u8) -> u64 {
+    let mut one = S9 { first: 201, bytes: [0; 9], last: 202 };
+    let mut at = 0usize;
+    while at < 9 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[8] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_9(&one.bytes), sum_9(&two.bytes));
+    hash = mix(mix(hash, sum_9(&pair[0].bytes)), sum_9(&pair[1].bytes));
+    hash = mix(hash, sum_9(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S12 { first: u8, bytes: [u8; 12], last: u8 }
+fn sum_12(bytes: &[u8; 12]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 12 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_12(seed: u8) -> u64 {
+    let mut one = S12 { first: 201, bytes: [0; 12], last: 202 };
+    let mut at = 0usize;
+    while at < 12 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[11] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_12(&one.bytes), sum_12(&two.bytes));
+    hash = mix(mix(hash, sum_12(&pair[0].bytes)), sum_12(&pair[1].bytes));
+    hash = mix(hash, sum_12(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S15 { first: u8, bytes: [u8; 15], last: u8 }
+fn sum_15(bytes: &[u8; 15]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 15 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_15(seed: u8) -> u64 {
+    let mut one = S15 { first: 201, bytes: [0; 15], last: 202 };
+    let mut at = 0usize;
+    while at < 15 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[14] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_15(&one.bytes), sum_15(&two.bytes));
+    hash = mix(mix(hash, sum_15(&pair[0].bytes)), sum_15(&pair[1].bytes));
+    hash = mix(hash, sum_15(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S16 { first: u8, bytes: [u8; 16], last: u8 }
+fn sum_16(bytes: &[u8; 16]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 16 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_16(seed: u8) -> u64 {
+    let mut one = S16 { first: 201, bytes: [0; 16], last: 202 };
+    let mut at = 0usize;
+    while at < 16 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[15] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_16(&one.bytes), sum_16(&two.bytes));
+    hash = mix(mix(hash, sum_16(&pair[0].bytes)), sum_16(&pair[1].bytes));
+    hash = mix(hash, sum_16(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S17 { first: u8, bytes: [u8; 17], last: u8 }
+fn sum_17(bytes: &[u8; 17]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 17 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_17(seed: u8) -> u64 {
+    let mut one = S17 { first: 201, bytes: [0; 17], last: 202 };
+    let mut at = 0usize;
+    while at < 17 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[16] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_17(&one.bytes), sum_17(&two.bytes));
+    hash = mix(mix(hash, sum_17(&pair[0].bytes)), sum_17(&pair[1].bytes));
+    hash = mix(hash, sum_17(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S24 { first: u8, bytes: [u8; 24], last: u8 }
+fn sum_24(bytes: &[u8; 24]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 24 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_24(seed: u8) -> u64 {
+    let mut one = S24 { first: 201, bytes: [0; 24], last: 202 };
+    let mut at = 0usize;
+    while at < 24 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[23] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_24(&one.bytes), sum_24(&two.bytes));
+    hash = mix(mix(hash, sum_24(&pair[0].bytes)), sum_24(&pair[1].bytes));
+    hash = mix(hash, sum_24(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S31 { first: u8, bytes: [u8; 31], last: u8 }
+fn sum_31(bytes: &[u8; 31]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 31 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_31(seed: u8) -> u64 {
+    let mut one = S31 { first: 201, bytes: [0; 31], last: 202 };
+    let mut at = 0usize;
+    while at < 31 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[30] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_31(&one.bytes), sum_31(&two.bytes));
+    hash = mix(mix(hash, sum_31(&pair[0].bytes)), sum_31(&pair[1].bytes));
+    hash = mix(hash, sum_31(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S32 { first: u8, bytes: [u8; 32], last: u8 }
+fn sum_32(bytes: &[u8; 32]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 32 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_32(seed: u8) -> u64 {
+    let mut one = S32 { first: 201, bytes: [0; 32], last: 202 };
+    let mut at = 0usize;
+    while at < 32 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[31] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_32(&one.bytes), sum_32(&two.bytes));
+    hash = mix(mix(hash, sum_32(&pair[0].bytes)), sum_32(&pair[1].bytes));
+    hash = mix(hash, sum_32(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S33 { first: u8, bytes: [u8; 33], last: u8 }
+fn sum_33(bytes: &[u8; 33]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 33 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_33(seed: u8) -> u64 {
+    let mut one = S33 { first: 201, bytes: [0; 33], last: 202 };
+    let mut at = 0usize;
+    while at < 33 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[32] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_33(&one.bytes), sum_33(&two.bytes));
+    hash = mix(mix(hash, sum_33(&pair[0].bytes)), sum_33(&pair[1].bytes));
+    hash = mix(hash, sum_33(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S40 { first: u8, bytes: [u8; 40], last: u8 }
+fn sum_40(bytes: &[u8; 40]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 40 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_40(seed: u8) -> u64 {
+    let mut one = S40 { first: 201, bytes: [0; 40], last: 202 };
+    let mut at = 0usize;
+    while at < 40 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[39] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_40(&one.bytes), sum_40(&two.bytes));
+    hash = mix(mix(hash, sum_40(&pair[0].bytes)), sum_40(&pair[1].bytes));
+    hash = mix(hash, sum_40(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S63 { first: u8, bytes: [u8; 63], last: u8 }
+fn sum_63(bytes: &[u8; 63]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 63 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_63(seed: u8) -> u64 {
+    let mut one = S63 { first: 201, bytes: [0; 63], last: 202 };
+    let mut at = 0usize;
+    while at < 63 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[62] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_63(&one.bytes), sum_63(&two.bytes));
+    hash = mix(mix(hash, sum_63(&pair[0].bytes)), sum_63(&pair[1].bytes));
+    hash = mix(hash, sum_63(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S64 { first: u8, bytes: [u8; 64], last: u8 }
+fn sum_64(bytes: &[u8; 64]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 64 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_64(seed: u8) -> u64 {
+    let mut one = S64 { first: 201, bytes: [0; 64], last: 202 };
+    let mut at = 0usize;
+    while at < 64 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[63] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_64(&one.bytes), sum_64(&two.bytes));
+    hash = mix(mix(hash, sum_64(&pair[0].bytes)), sum_64(&pair[1].bytes));
+    hash = mix(hash, sum_64(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S65 { first: u8, bytes: [u8; 65], last: u8 }
+fn sum_65(bytes: &[u8; 65]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 65 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_65(seed: u8) -> u64 {
+    let mut one = S65 { first: 201, bytes: [0; 65], last: 202 };
+    let mut at = 0usize;
+    while at < 65 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[64] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_65(&one.bytes), sum_65(&two.bytes));
+    hash = mix(mix(hash, sum_65(&pair[0].bytes)), sum_65(&pair[1].bytes));
+    hash = mix(hash, sum_65(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S127 { first: u8, bytes: [u8; 127], last: u8 }
+fn sum_127(bytes: &[u8; 127]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 127 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_127(seed: u8) -> u64 {
+    let mut one = S127 { first: 201, bytes: [0; 127], last: 202 };
+    let mut at = 0usize;
+    while at < 127 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[126] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_127(&one.bytes), sum_127(&two.bytes));
+    hash = mix(mix(hash, sum_127(&pair[0].bytes)), sum_127(&pair[1].bytes));
+    hash = mix(hash, sum_127(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S128 { first: u8, bytes: [u8; 128], last: u8 }
+fn sum_128(bytes: &[u8; 128]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 128 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_128(seed: u8) -> u64 {
+    let mut one = S128 { first: 201, bytes: [0; 128], last: 202 };
+    let mut at = 0usize;
+    while at < 128 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[127] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_128(&one.bytes), sum_128(&two.bytes));
+    hash = mix(mix(hash, sum_128(&pair[0].bytes)), sum_128(&pair[1].bytes));
+    hash = mix(hash, sum_128(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S129 { first: u8, bytes: [u8; 129], last: u8 }
+fn sum_129(bytes: &[u8; 129]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 129 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_129(seed: u8) -> u64 {
+    let mut one = S129 { first: 201, bytes: [0; 129], last: 202 };
+    let mut at = 0usize;
+    while at < 129 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[128] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_129(&one.bytes), sum_129(&two.bytes));
+    hash = mix(mix(hash, sum_129(&pair[0].bytes)), sum_129(&pair[1].bytes));
+    hash = mix(hash, sum_129(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S255 { first: u8, bytes: [u8; 255], last: u8 }
+fn sum_255(bytes: &[u8; 255]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 255 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_255(seed: u8) -> u64 {
+    let mut one = S255 { first: 201, bytes: [0; 255], last: 202 };
+    let mut at = 0usize;
+    while at < 255 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[254] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_255(&one.bytes), sum_255(&two.bytes));
+    hash = mix(mix(hash, sum_255(&pair[0].bytes)), sum_255(&pair[1].bytes));
+    hash = mix(hash, sum_255(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S256 { first: u8, bytes: [u8; 256], last: u8 }
+fn sum_256(bytes: &[u8; 256]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 256 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_256(seed: u8) -> u64 {
+    let mut one = S256 { first: 201, bytes: [0; 256], last: 202 };
+    let mut at = 0usize;
+    while at < 256 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[255] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_256(&one.bytes), sum_256(&two.bytes));
+    hash = mix(mix(hash, sum_256(&pair[0].bytes)), sum_256(&pair[1].bytes));
+    hash = mix(hash, sum_256(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S257 { first: u8, bytes: [u8; 257], last: u8 }
+fn sum_257(bytes: &[u8; 257]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 257 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_257(seed: u8) -> u64 {
+    let mut one = S257 { first: 201, bytes: [0; 257], last: 202 };
+    let mut at = 0usize;
+    while at < 257 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[256] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_257(&one.bytes), sum_257(&two.bytes));
+    hash = mix(mix(hash, sum_257(&pair[0].bytes)), sum_257(&pair[1].bytes));
+    hash = mix(hash, sum_257(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+#[derive(Clone, Copy)]
+struct S300 { first: u8, bytes: [u8; 300], last: u8 }
+fn sum_300(bytes: &[u8; 300]) -> u64 { let mut hash = 7u64; let mut at = 0usize; while at < 300 { hash = mix(hash, bytes[at] as u64); at += 1; } hash }
+fn copy_300(seed: u8) -> u64 {
+    let mut one = S300 { first: 201, bytes: [0; 300], last: 202 };
+    let mut at = 0usize;
+    while at < 300 { one.bytes[at] = ((at * 7 + seed as usize) % 251) as u8; at += 1; }
+    let mut two = one;
+    two.bytes[299] = 99; two.bytes[0] = 98;
+    let mut pair = [one, two];
+    pair[0].bytes = pair[1].bytes;
+    let old = std::mem::replace(&mut pair[1].bytes, one.bytes);
+    one.bytes = std::mem::replace(&mut two.bytes, one.bytes);
+    let mut hash = mix(sum_300(&one.bytes), sum_300(&two.bytes));
+    hash = mix(mix(hash, sum_300(&pair[0].bytes)), sum_300(&pair[1].bytes));
+    hash = mix(hash, sum_300(&old));
+    assert!(pair[0].first == 201 && pair[1].first == 201 && pair[0].last == 202 && pair[1].last == 202);
+    assert!(one.first == 201 && two.first == 201 && one.last == 202 && two.last == 202);
+    hash
+}
+fn main() -> u64 {
+    let mut hash = 1u64;
+    hash = mix(hash, copy_1(1));
+    hash = mix(hash, copy_2(2));
+    hash = mix(hash, copy_3(3));
+    hash = mix(hash, copy_5(5));
+    hash = mix(hash, copy_7(0));
+    hash = mix(hash, copy_8(1));
+    hash = mix(hash, copy_9(2));
+    hash = mix(hash, copy_12(5));
+    hash = mix(hash, copy_15(1));
+    hash = mix(hash, copy_16(2));
+    hash = mix(hash, copy_17(3));
+    hash = mix(hash, copy_24(3));
+    hash = mix(hash, copy_31(3));
+    hash = mix(hash, copy_32(4));
+    hash = mix(hash, copy_33(5));
+    hash = mix(hash, copy_40(5));
+    hash = mix(hash, copy_63(0));
+    hash = mix(hash, copy_64(1));
+    hash = mix(hash, copy_65(2));
+    hash = mix(hash, copy_127(1));
+    hash = mix(hash, copy_128(2));
+    hash = mix(hash, copy_129(3));
+    hash = mix(hash, copy_255(3));
+    hash = mix(hash, copy_256(4));
+    hash = mix(hash, copy_257(5));
+    hash = mix(hash, copy_300(6));
+    hash
+}

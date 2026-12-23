@@ -42,6 +42,8 @@ impl Intervals {
 
 pub(super) struct Registers {
     pub locals: Vec<Option<u8>>,
+    /// Scalars whose only definition is a constant, as a normalized word.
+    pub constants: Vec<Option<u64>>,
     pub saved: Vec<u8>,
     pub storage: Vec<usize>,
     /// Aggregates kept in storage owned by the caller.
@@ -245,10 +247,12 @@ impl Registers {
             };
             blocked.push(blocked[index] + if scalar && !wide { 0 } else { 1 });
         }
+        let constants = constants(program, function, layout, &spans.address);
         let mut order = Vec::new();
         for local in 0..count {
             let ty = function.locals[local].ty;
             if spans.first[local] != !0usize
+                && constants[local].is_none()
                 && !spans.address[local]
                 && layout.storage(ty).scalar
                 && !matches!(program.types[ty].kind, TypeKind::Unit)
@@ -266,7 +270,7 @@ impl Registers {
         for local in 0..count {
             if storage[local] < function.params { indirect[local] = borrowed[storage[local]]; }
         }
-        let mut result = Self { locals: vec![None; count], saved: Vec::new(), storage, indirect };
+        let mut result = Self { locals: vec![None; count], constants, saved: Vec::new(), storage, indirect };
         for (first, local) in order {
             let begin = first / 2 + first % 2;
             let end = (spans.last[local] / 2 + 1).min(function.body.len());
@@ -289,4 +293,33 @@ impl Registers {
         }
         result
     }
+}
+/// Every operation consumes its operands, so a local with one definition holds
+/// that value at every read, in any iteration.
+fn constants(program: &Program, function: &Function, layout: &Layouts, address: &[bool]) -> Vec<Option<u64>> {
+    let mut writes = vec![0usize; function.locals.len()];
+    let mut values = vec![None; function.locals.len()];
+    for local in 0..function.params { writes[local] = 1; }
+    for instruction in &function.body {
+        if let Some(local) = instruction.op.destination() { writes[local] += 1; }
+        match &instruction.op {
+            Op::Assign { place, .. } => writes[place.local] += 1,
+            Op::Int { dst, value } => {
+                let ty = function.locals[*dst].ty;
+                let storage = layout.storage(ty);
+                if storage.scalar && !matches!(program.types[ty].kind, TypeKind::Int { bits: 128, .. }) {
+                    let bits = storage.bytes * 8;
+                    values[*dst] = if bits == 0 { None } else if bits == 64 { Some(*value as u64) }
+                        else if storage.signed { Some((((*value as u64) << (64 - bits)) as i64 >> (64 - bits)) as u64) }
+                        else { Some(*value as u64 & ((1u64 << bits) - 1)) };
+                }
+            }
+            Op::Float { dst, bits } => values[*dst] = Some(*bits),
+            _ => {}
+        }
+    }
+    for local in 0..values.len() {
+        if writes[local] != 1 || address[local] { values[local] = None; }
+    }
+    values
 }

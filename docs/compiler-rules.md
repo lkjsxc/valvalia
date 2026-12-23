@@ -349,6 +349,9 @@ admission and execution, and retain refusal controls for diagnostic changes.
  it. These rely on the checker: a call consumes its arguments, an argument cannot still be viewed,
  and a destination holds no value and has no view. Keep the refusals in
  `tests/conformance/regalloc` when changing the plan.
+- Emit trap calls and NaN replacement after the function body and restore the site of each trap
+ there. Give a local whose only definition is a constant no storage: read it through `operand`,
+ `read` or `small`, never through its slot. Copies clobber RAX, RCX, RDX, R11 and XMM0 to XMM15.
 - Keep aggregates and vector elements inline. Represent views by addresses or address/count
  pairs. Use machine-stack frames and retain bounds, arithmetic, division, UTF-8, tag and stack
  checks.

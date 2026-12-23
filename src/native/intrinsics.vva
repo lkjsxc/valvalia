@@ -791,8 +791,31 @@ impl Body<'_> {
             self.write(dst, A);
             return;
         }
-        // Swap a byte at a time so dst may reuse the consumed replacement local.
+        // Swap piece by piece so dst may reuse the consumed replacement local.
         self.read(args[0], R8);
+        if bytes <= DIRECT_COPY {
+            let new = self.local_memory(args[1], R9);
+            let old = self.local_memory(dst, DI);
+            let mut offset = 0i64;
+            let mut width = if bytes <= 32 { 8i64 } else { 16i64 };
+            while offset < bytes as i64 {
+                if bytes as i64 - offset < width { width /= 2; continue; }
+                if width == 16 {
+                    self.a.load128(0, R8, offset);
+                    self.a.load128(1, new.0, new.1 + offset);
+                    self.a.store128(old.0, old.1 + offset, 0);
+                    self.a.store128(R8, offset, 1);
+                } else {
+                    self.a.load_width(A, R8, offset, width as u8, false);
+                    self.a.load_width(C, new.0, new.1 + offset, width as u8, false);
+                    self.a.store_width(old.0, old.1 + offset, A, width as u8);
+                    self.a.store_width(R8, offset, C, width as u8);
+                }
+                offset += width;
+            }
+            self.mark(dst);
+            return;
+        }
         self.local_address(args[1], R9);
         self.local_address(dst, R10);
         let bytes = self.layout.storage(self.ty(dst)).bytes;

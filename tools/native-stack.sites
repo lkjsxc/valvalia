@@ -1,4 +1,4 @@
-owner src/native.vva shared dbe0059bbdc079e7d7388ea2b7288ffe69d06e484e14944a793235637fd44943
+owner src/native.vva shared 2ab370d2172d88512a0b64bcf76443ea468962e3dceb442d51da6b37c3f7e6cd
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -45,11 +45,15 @@ src/native.vva guarded_frame
   a.open_frame(bytes);
   a.scope_kind(kind);
   }
+  const DIRECT_COPY: u64 = 256;
 src/native.vva copy_bytes
   .raw(&[0xfd,0xf3,0xa4,0xfc])
   .raw(&[0xfc,0xf3,0xa4])
 src/native.vva epilogue
   .restore_frame()
+src/native.vva finish_cold
+  .bind(label)
+  .bind(label)
 src/native.vva drop_at
   .call(self.drops[ty])
 src/native.vva invoke
@@ -319,7 +323,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared c59922ad4287d8ccb339163ddad3c1c49eae641b455e4d00cdc11309b60a95cc
+owner src/native/intrinsics.vva shared 2b700fecd72ca4fe15500c3a63e8cce94372ac25de07bad47a3adf8f32dd5186
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -637,8 +641,8 @@ src/native/records.vva decode_node
 src/native/records.vva decode_value
   .word()
 owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02334f258a68bb85b9eacd9db9
-owner src/native/registers.vva shared 4cf51f13fba0f10a4b41d29754a03645460b2015fed5580451e37845a6584c59
-owner src/native/scalar.vva shared 764d0704c08b4e9a9e74df3ddd7e0b9cd8af96c10b11f9993334a6088691f09d
+owner src/native/registers.vva shared aa3cde1f11614e6e5e6aacad24aabbf3c3bdd87d14763fa8e82dc8350c21981e
+owner src/native/scalar.vva shared 2555a05c9c7f81d65ba54a6ea50377ebefb567f36bfa8fde1c05d7dce681b22b
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
 owner src/native/spec_contracts.vva shared efcdac7400189a382fc27c4c56291145336553aa0823c342443a636100148c8c
@@ -938,7 +942,7 @@ src/native/workers.vva emit
   byte_io(a,p,ready,true)
   file_io(a,p,ready,false)
   file_io(a,p,ready,true)
-owner src/x86.vva encoder 47967e45bb78bde14e7a64f5ce8c97548fc0e4115f90a6dfad6c9d9cfa4fba75
+owner src/x86.vva encoder f4d18c6037cc56c59c51c023462f330db849675a9570521c06e144274e46cbdf
 src/x86.vva raw_bytes
   .bytes.extend_from_slice(bytes)
 src/x86.vva append_fragment
@@ -1072,6 +1076,44 @@ src/x86.vva store_width
 src/x86.vva lea
   .output(reg)
   .memory(&[0x8d],reg,base,offset,true)
+src/x86.vva lea_index
+  .output(reg)
+  .bytes.push(0x48|(((reg>>3)&1)<<2)|(((index>>3)&1)<<1)|((base>>3)&1))
+  .raw_bytes(&[0x8d,(mode<<6)|((reg&7)<<3)|4,(shift<<6)|((index&7)<<3)|(base&7)])
+  .word(offsetasu64,1)
+  .word(offsetasu64,4)
+src/x86.vva compare_memory
+  .memory(&[0x3b],left,base,offset,true)
+src/x86.vva constant_op
+  .output(reg)
+src/x86.vva constant_operand
+  .raw_bytes(&[0x83,mode])
+  .word(valueasu64,1)
+  .raw_bytes(&[0x81,mode])
+  .word(valueasu64,4)
+src/x86.vva multiply_constant
+  .output(dst)
+  .raw_bytes(&[0x69,0xc0|((dst&7)<<3)|(src&7)])
+  .word(valueasu64,4)
+src/x86.vva store_constant
+  .memory(&[0xc6],0,base,offset,false)
+  .word(valueasu64,1)
+  .bytes.push(0x66)
+  .memory(&[0xc7],0,base,offset,false)
+  .word(valueasu64,2)
+  .memory(&[0xc7],0,base,offset,false)
+  .word(valueasu64,4)
+  .memory(&[0xc7],0,base,offset,true)
+  .word(valueasu64,4)
+src/x86.vva compare_word
+  .memory(&[0x81],7,base,offset,true)
+  .word(valueasu64,4)
+src/x86.vva load_float
+  .bytes.push(ifsingle{0x66}else{0xf3})
+  .memory(&[0x0f,ifsingle{0x6e}else{0x7e}],xmm,base,offset,false)
+src/x86.vva store_float
+  .bytes.push(0x66)
+  .memory(&[0x0f,ifsingle{0x7e}else{0xd6}],xmm,base,offset,false)
 src/x86.vva shift
   .output(reg)
   .raw_bytes(&[0xc1,0xc0|((kind&7)<<3)|(reg&7),count])

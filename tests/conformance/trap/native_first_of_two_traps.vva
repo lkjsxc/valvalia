@@ -1,0 +1,23 @@
+// expect: trap R0001
+// stdout:
+// The addition on line 11 overflows before the index on line 12 is out of
+// range. Traps share code at the end of the function, but keep their own line.
+struct Row { base: i32, cells: [i32; 4] }
+fn pick(row: &Row, at: usize, more: i32) -> i32 {
+    let mut total = 0i32;
+    let mut turn = 0usize;
+    while turn < 3 {
+        if row.cells[turn] == 2147483647 {
+            total = row.base + more;
+            total = total + row.cells[at];
+        }
+        turn += 1;
+    }
+    total / (more - 5)
+}
+pub fn probe() -> i32 {
+    let row = Row { base: 2147483640, cells: [1, 2147483647, 3, 4] };
+    let safe = pick(&row, 3, 3);
+    assert!(safe == 0 - 1073741823);
+    pick(&row, 4, 8)
+}
