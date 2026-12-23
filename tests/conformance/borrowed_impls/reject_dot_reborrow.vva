@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0499"}
+// Two live results of reborrowed calls conflict.
+trait Give<'a> { fn give(self) -> &'a mut i64; }
+impl<'a> Give<'a> for &'a mut i64 { fn give(self) -> &'a mut i64 { self } }
+pub fn probe() -> i64 { let mut x = 1i64; let r = &mut x; let a = r.give(); let b = r.give(); *a += 1; *b += 1; *a }

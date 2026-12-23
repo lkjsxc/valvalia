@@ -1,0 +1,6 @@
+// expect: value 233
+// witness: {}
+// On &str the inherent len precedes a by-value trait method; on &&str the trait does.
+trait A { fn len(self) -> usize; }
+impl A for &str { fn len(self) -> usize { 7 } }
+pub fn probe() -> i64 { let r = "abc"; let rr = &r; let s = String::from("ab"); (r.len() * 10 + rr.len()) as i64 + s.len() as i64 * 100 }

@@ -1,0 +1,6 @@
+// expect: value 14
+// witness: {}
+// A trait method named like a compiler-supplied one keeps its rank on &&str.
+trait A { fn len(&self) -> usize; fn twice(&self) -> usize; }
+impl<'a> A for &'a str { fn len(&self) -> usize { 7 } fn twice(&self) -> usize { self.len() * 2 } }
+pub fn probe() -> i64 { "abc".twice() as i64 }

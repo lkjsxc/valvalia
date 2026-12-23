@@ -13,9 +13,26 @@ pub(super) fn authored(source: &a::Program, implementation: usize) -> bool {
     crate::generics::authored_reference(source, &source.impls[implementation])
 }
 
-/// Methods the compiler supplies for a type take `&self` and stay inherent.
-pub(super) fn supplied(kind: methods::Receiver, name: &str) -> bool {
-    methods::direct(kind, name).is_some() || BuiltinMethod::named(name).is_some()
+/// How the compiler ranks a method that it supplies for a type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Supplied {
+    /// Ordinary lookup keeps the name for every receiver form.
+    Always,
+    /// An inherent method of the type, taken in this form.
+    Inherent(Receiver),
+    Never,
+}
+
+pub(super) fn supplied(kind: methods::Receiver, name: &str) -> Supplied {
+    if BuiltinMethod::named(name).is_some() { return Supplied::Always; }
+    match methods::direct(kind, name) {
+        None => Supplied::Never,
+        Some(methods::Direct::Text | methods::Direct::Length) => Supplied::Inherent(Receiver::Shared),
+        Some(methods::Direct::Slice) if name == "as_slice" => Supplied::Inherent(Receiver::Shared),
+        Some(methods::Direct::Slice | methods::Direct::Push | methods::Direct::Pop
+            | methods::Direct::SplitAtMut | methods::Direct::Disjoint) => Supplied::Inherent(Receiver::Mutable),
+        _ => Supplied::Always,
+    }
 }
 
 impl Builder<'_, '_> {
@@ -78,7 +95,8 @@ impl Builder<'_, '_> {
         }
         let kind = if self.compiler.applications.contains_key(&base) { methods::Receiver::Other }
             else { methods::receiver(&self.compiler.types[base].kind) };
-        if supplied(kind, name) { return Ok(None); }
+        let builtin = supplied(kind, name);
+        if builtin == Supplied::Always { return Ok(None); }
         let mut variants: Vec<(usize, usize, Option<bool>)> = Vec::new();
         for depth in 0..owners.len() {
             if depth < references.len() { variants.push((owners[depth], depth, None)); }
@@ -116,11 +134,20 @@ impl Builder<'_, '_> {
                 match previous {
                     Some(previous) if previous < rank => {}
                     Some(previous) if previous == rank => ambiguous = true,
-                    _ => { selected = Some((rank, depth, autoref, target)); ambiguous = false; }
+                    _ => {
+                        // An exclusive reference taken by value is reborrowed.
+                        let reborrowed = form == Receiver::Value && autoref.is_none() && references[depth];
+                        selected = Some(if reborrowed { (rank, depth + 1usize, Some(true), target) }
+                            else { (rank, depth, autoref, target) });
+                        ambiguous = false;
+                    }
                 }
             }
         }
         let Some((rank, depth, autoref, target)) = selected else { return Ok(None); };
+        if let Supplied::Inherent(form) = builtin {
+            if adapted_rank(&references, references.len(), None, form).is_some_and(|earlier| earlier <= rank) { return Ok(None); }
+        }
         if let Some((earlier, inherent)) = self.referent_rank(base, &references, name, expression, span)? {
             if earlier < rank || earlier == rank && inherent { return Ok(None); }
             ambiguous = ambiguous || earlier == rank;

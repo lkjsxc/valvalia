@@ -606,11 +606,16 @@ impl Compiler<'_> {
     }
 
     /// `T: Trait<'x>` lets a T hold borrows for 'x, and lets a T supply them.
+    /// Two parameters applied to one lifetime can therefore supply each other.
     fn applied_lifetime(&self, applications: &[crate::generics::trait_lifetimes::Application],
         input: &Label, output: &Label) -> bool {
         let (family, lifetime) = match (input, output) {
             (Label::Parameter(name, _) | Label::Associated(name, _), Label::Lifetime(lifetime))
             | (Label::Lifetime(lifetime), Label::Parameter(name, _) | Label::Associated(name, _)) => (name, lifetime),
+            (Label::Parameter(from, _) | Label::Associated(from, _), Label::Parameter(to, _) | Label::Associated(to, _)) => {
+                let available = crate::generics::trait_lifetimes::regions(applications, from.as_str());
+                return crate::generics::trait_lifetimes::regions(applications, to.as_str()).iter().any(|name| available.contains(name));
+            }
             _ => return false,
         };
         crate::generics::trait_lifetimes::regions(applications, family.as_str()).contains(lifetime)
@@ -633,9 +638,20 @@ impl Compiler<'_> {
             (Label::Lifetime(long), Label::Lifetime(short)) =>
                 self.declared_outlives(source_index, long, short),
             (Label::Parameter(name, _), Label::Lifetime(short)) =>
-                self.declared_type_outlives(source_index, name, short),
+                self.declared_type_outlives(source_index, name, short)
+                    || self.applied_outlives(source_index, name, short, true),
+            (Label::Associated(name, _), Label::Lifetime(short)) => self.applied_outlives(source_index, name, short, true),
+            (Label::Lifetime(long), Label::Parameter(name, _) | Label::Associated(name, _)) =>
+                self.applied_outlives(source_index, name, long, false),
             _ => false,
         }
+    }
+
+    /// Whether a lifetime applied to the family outlives the named one, or the reverse.
+    fn applied_outlives(&self, source_index: usize, family: &str, name: &str, outer: bool) -> bool {
+        let applications = crate::generics::trait_lifetimes::applications(self.source, source_index);
+        crate::generics::trait_lifetimes::regions(&applications, family).iter().any(|applied|
+            if outer { self.declared_outlives(source_index, applied, name) } else { self.declared_outlives(source_index, name, applied) })
     }
 
     pub(super) fn lending_callable_leaf(&self, bound: a::TypeId, arguments: &[usize], result: usize)

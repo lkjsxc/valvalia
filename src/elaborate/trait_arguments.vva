@@ -101,28 +101,69 @@ impl super::Builder<'_, '_> {
         for (instruction, requirements) in &self.scoped_body.calls {
             let ir::Op::Call { args, .. } = &self.function.body[*instruction].op else { continue; };
             for requirement in requirements {
-                if !requirement.projections.is_empty() { continue; }
-                let mut local = args[requirement.argument];
+                let mut views = vec![ir::Place { local: args[requirement.argument], projections: requirement.projections.clone() }];
                 let mut before = *instruction;
-                // Follow whole copies and reborrows back to the parameter.
-                while before > 0usize && !(1usize..parameters + 1usize).contains(&local) {
+                while before > 0usize {
                     before -= 1usize;
-                    match &self.function.body[before].op {
-                        ir::Op::Read { dst, place, .. } if *dst == local && place.projections.is_empty() => local = place.local,
-                        ir::Op::Borrow { dst, place, .. } if *dst == local
-                            && place.projections.len() == 1usize && place.projections[0usize] == ir::Projection::Deref => local = place.local,
-                        ir::Op::Assign { place, src } if place.local == local && place.projections.is_empty() => local = *src,
-                        _ => {}
-                    }
+                    self.view_sources(&self.function.body[before].op, &mut views);
                 }
-                if !(1usize..parameters + 1usize).contains(&local)
-                    || !matches!(self.compiler.types[self.function.locals[local].ty].kind, ir::TypeKind::Ref { .. })
-                    || self.scoped_body.parameters.iter().chain(found.iter()).any(|known| known.place.local == local) { continue; }
-                found.push(crate::check::scoped::Annotation { place: ir::Place::local(local), region: requirement.region.clone(),
-                    created: (self.function.body[*instruction].line, self.function.body[*instruction].column), invariant: false });
+                for view in views {
+                    if !(1usize..parameters + 1usize).contains(&view.local)
+                        || !super::place_type(&self.compiler.types, &self.function, &view)
+                            .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. }))
+                        || self.scoped_body.parameters.iter().chain(found.iter()).any(|known| known.place == view) { continue; }
+                    found.push(crate::check::scoped::Annotation { place: view, region: requirement.region.clone(),
+                        created: (self.function.body[*instruction].line, self.function.body[*instruction].column), invariant: false });
+                }
             }
         }
         self.scoped_body.parameters.extend_from_slice(&found);
+    }
+
+    /// Add the references that one instruction derives the tracked views from:
+    /// copies, reborrows, subranges and views that a call returns.
+    fn view_sources(&self, op: &ir::Op, views: &mut Vec<ir::Place>) {
+        let mut sources: Vec<ir::Place> = Vec::new();
+        for view in views.iter() {
+            match op {
+                ir::Op::Read { dst, place, .. } if *dst == view.local => {
+                    let mut source = place.clone();
+                    source.projections.extend_from_slice(&view.projections);
+                    sources.push(source);
+                }
+                ir::Op::Assign { place, src } if place.local == view.local && view.projections.starts_with(&place.projections) =>
+                    sources.push(ir::Place { local: *src, projections: view.projections[place.projections.len()..].to_vec() }),
+                ir::Op::Borrow { dst, place, mutable } | ir::Op::SliceBorrow { dst, place, mutable }
+                    | ir::Op::ViewRange { dst, place, mutable, .. } if *dst == view.local && view.projections.is_empty() => {
+                    // A shared view lasts as long as the innermost reference
+                    // it passes through, an exclusive one as the outermost.
+                    let mut reference: Option<usize> = None;
+                    for (position, projection) in place.projections.iter().enumerate() {
+                        if *projection == ir::Projection::Deref && (!*mutable || reference.is_none()) { reference = Some(position); }
+                    }
+                    if let Some(position) = reference {
+                        sources.push(ir::Place { local: place.local, projections: place.projections[..position].to_vec() });
+                    }
+                }
+                ir::Op::Call { dst, function, args } if *dst == view.local => match &self.compiler.functions[*function].return_source {
+                    Some(ir::ReturnSource::Leaves(leaves)) => for leaf in leaves {
+                        if leaf.store.is_some() || leaf.projections != view.projections { continue; }
+                        let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin else { continue; };
+                        for input in inputs {
+                            sources.push(ir::Place { local: args[input.index], projections: input.projections.clone() });
+                        }
+                    },
+                    Some(ir::ReturnSource::Parameter { index, projections }) => {
+                        let mut source = ir::Place { local: args[*index], projections: projections.clone() };
+                        source.projections.extend_from_slice(&view.projections);
+                        sources.push(source);
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        for source in sources { if !views.contains(&source) { views.push(source); } }
     }
 
     /// A method of `T: Trait<'x>` takes exactly the borrows its signature

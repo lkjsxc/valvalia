@@ -1,0 +1,7 @@
+// expect: value 5
+// witness: {}
+// The reborrowed receiver keeps the full lifetime.
+trait Give<'a> { fn give(self) -> &'a mut i64; }
+impl<'a> Give<'a> for &'a mut i64 { fn give(self) -> &'a mut i64 { self } }
+fn f<'a>(r: &'a mut i64) -> &'a mut i64 { r.give() }
+pub fn probe() -> i64 { let mut x = 1i64; { let r = f(&mut x); *r += 4; } x }

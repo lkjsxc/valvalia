@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0521"}
+// A subrange of a short argument is as short.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn apply<R, F: Fn(&str) -> R>(f: F) -> R { let l = String::from("abc"); f(&l) }
+fn go<'a, T: Cell<'a>>(t: &'a str) -> T { apply(|p| T::parse(&p[1..])) }
+pub fn probe() -> i64 { let v: &str = go("x"); v.len() as i64 }

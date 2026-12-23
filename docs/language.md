@@ -1537,7 +1537,7 @@ implementation may remain a located refusal.
 Associated and concrete type predicates apply to functions, nominal types, aliases,
 traits and implementations. A method implementation cannot strengthen its declared
 predicate. Invalid concrete predicates and missing trait/member evidence reject
-at the source form. Trait lifetime/const arguments, generic associated families,
+at the source form. Trait const arguments, generic associated families,
 standalone qualified function values, builtin-trait qualification and recursive
 where assumptions requiring a lazy contract remain located refusals. These forms add no checked-IR
 operation or trusted trait proof. Queries preserve the written qualified type and
@@ -1895,13 +1895,19 @@ In a generic body `T: Cell<'a>` means that a `T` built through the bound may
 borrow for `'a`. A call through the bound therefore needs an argument that
 lives for `'a`, and a local does not. The caller's value keeps the loan
 through returns, containers, closures, `par` arms and stores behind `&mut`.
-An uninstantiated generic body that returns such a borrow under an unrelated
-lifetime is reported where a borrowing type is supplied.
+A closure parameter without a written type takes the lifetime that its use
+needs, also through `trim` or a subrange. A generic body that returns such a
+borrow under an unrelated lifetime, or hands a closure a value that is too
+short, is reported only where a borrowing type is supplied.
 
 A dot call tries the receiver type, then `&`, then `&mut`, and repeats this
 after each dereference. An implementation for `&T` thus wins over one for
-`T` when a by-value method is called on a reference. Two traits at the same step are
+`T` when a by-value method is called on a reference. A `&mut` receiver taken by
+value is reborrowed, so it stays usable. Two traits at the same step are
 ambiguous (`E_TRAIT`).
+
+`String`, `Vec`, arrays and `Box` do not dereference to reach an implementation
+for `&str`, `&[T]` or `&T`; write `text.as_str().read()`.
 
 These forms are refused with their location: `'static` as a trait argument,
 bounds between trait lifetimes, `for<'x> T: Cell<'x>`, two applications of one

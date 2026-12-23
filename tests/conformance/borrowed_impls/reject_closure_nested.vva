@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A closure views elements of a local Vec.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn go<'a, T: Cell<'a>>(t: &'a str) -> Vec<T> { let l = vec![String::from("ab")]; l.iter().map(|p| T::parse(p)).collect() }
+pub fn probe() -> i64 { let v: Vec<&str> = go("abc,dd"); v[0].len() as i64 }

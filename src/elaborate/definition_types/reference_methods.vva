@@ -2,7 +2,7 @@
 //! written for a reference. The ordinary selector repeats the choice and proves it.
 use super::*;
 use super::super::primitive_methods::{Receiver, adapted_rank, candidates};
-use super::super::reference_methods::{authored, supplied};
+use super::super::reference_methods::{Supplied, authored, supplied};
 
 impl Infer<'_, '_> {
     fn receiver_form(&mut self, method: usize, owner: Variable, environment: &BTreeMap<String, Variable>) -> Option<Receiver> {
@@ -28,7 +28,8 @@ impl Infer<'_, '_> {
             references.push(mutable); owners.push(inner); base = inner;
         }
         let Some(shape) = self.shape(base) else { self.watch(base, id); return Ok(Some(false)); };
-        if supplied(shape.primitive(), name) { return Ok(None); }
+        let builtin = supplied(shape.primitive(), name);
+        if builtin == Supplied::Always { return Ok(None); }
         let mut variants: Vec<(Variable, usize, Option<bool>)> = Vec::new();
         for depth in 0..owners.len() {
             if depth < references.len() { variants.push((owners[depth], depth, None)); }
@@ -65,6 +66,7 @@ impl Infer<'_, '_> {
         let Some((rank, candidate, method, mut environment)) = selected else { return Ok(None); };
         // Any method of the referent at an earlier or equal form keeps ordinary lookup.
         let mut found = Vec::new();
+        if let Supplied::Inherent(form) = builtin { found.push(form); }
         for (target, bound, _, _) in self.trait_headers.clone() {
             if self.definition.root(target) != self.definition.root(base) { continue; }
             let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
