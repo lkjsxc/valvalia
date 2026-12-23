@@ -4789,7 +4789,7 @@ fn check_function_body(
                     (retained, returned)
                 };
                 call_borrows(&mut state, types, function, args, line)?;
-                classes::call(&mut state, types, function, &program.functions[*called], args, instruction_index, line)?;
+                classes::call(&mut state, types, function, &program.functions[*called], args, &returned.loans, instruction_index, line)?;
                 consume_all(&mut state, types, function, args, line)?;
                 put(&mut state, *dst, line)?;
                 retained.install(&mut state);

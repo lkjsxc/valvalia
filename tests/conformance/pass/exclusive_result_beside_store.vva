@@ -1,0 +1,17 @@
+// expect: value 49
+// witness: {}
+// The exclusive result and the stored view descend from one ended loan.
+struct Slot<'a> { r: &'a i64 }
+struct Holder<'v> { value: &'v mut &'v i64 }
+fn both<'a>(v: &'a mut (i64, i64), o: &mut Slot<'a>) -> &'a mut i64 { o.r = &v.0; &mut v.1 }
+fn hold<'l>(value: &'l mut &'l i64) -> Holder<'l> { Holder { value } }
+pub fn probe() -> i64 {
+    let k = 1i64;
+    let mut v = (3i64, 4i64);
+    let mut o = Slot { r: &k };
+    let a = { let r = both(&mut v, &mut o); *r };
+    let value = 42i64;
+    let mut reference = &value;
+    let h = hold(&mut reference);
+    a + *o.r + **h.value
+}
