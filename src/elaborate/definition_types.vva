@@ -2414,8 +2414,15 @@ impl Infer<'_, '_> {
                 } else {
                     self.atom("()")
                 };
-                self.coerce(first, second, span)?;
-                if self.never(first) { second } else { first }
+                if self.never(first) { self.coerce(first, second, span)?; second }
+                else if matches!(self.shape(first), Some(Shape::Ref(..) | Shape::Box(_)))
+                    && matches!(self.shape(second), Some(Shape::Ref(..) | Shape::Box(_))) {
+                    // Join like match arms: either branch may need the coercion.
+                    let result = self.unknown();
+                    self.coerce(first, result, span)?;
+                    self.coerce(second, result, span)?;
+                    result
+                } else { self.coerce(first, second, span)?; first }
             }
             a::Expr::While { condition, body } => {
                 let label = self.label.take();

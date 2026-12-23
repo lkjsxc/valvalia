@@ -1,0 +1,27 @@
+// expect: value 1313313
+// Either branch may be the owned String that coerces to &str.
+fn show(text: &str) -> usize { text.len() }
+fn formatted(first: bool, s: &str) -> usize {
+    let made = format!("ab{}", 1usize);
+    show(if first { s } else { &made })
+}
+fn declared(first: bool, s: &str) -> usize {
+    let made: String = "ab1".to_string();
+    let text: &str = if first { s } else { &made };
+    show(text)
+}
+fn swapped(first: bool, s: &str) -> usize {
+    let made: String = "ab1".to_string();
+    show(if first { &made } else { s })
+}
+fn unannotated(first: bool, s: &str) -> usize {
+    let made: String = "ab1".to_string();
+    let text = if first { s } else { &made };
+    text.len()
+}
+pub fn probe() -> usize {
+    let mut shown = formatted(true, "x") * 10usize + formatted(false, "x");
+    shown = shown * 100usize + declared(true, "x") * 10usize + declared(false, "x");
+    shown = shown * 100usize + swapped(true, "x") * 10usize + swapped(false, "x");
+    shown * 10usize + unannotated(false, "x")
+}

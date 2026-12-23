@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+fn show(text: &str) -> usize { text.len() }
+pub fn probe() -> usize { let n = 5u8; show(if n == 5u8 { "a" } else { &n }) }
