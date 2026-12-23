@@ -3,7 +3,7 @@
 //! forward to place the drops. Lowering has already settled names, macros and
 //! evaluation order. This decides only where optional drops go: the IR check
 //! still judges every drop and every access.
-use super::{array_drop_order, ir, live_indices, Builder, Facts, Result};
+use super::{array_drop_order, borrow_cleanup::Dependencies, ir, live_indices, Builder, Facts, Result};
 use ir::Op;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -138,6 +138,47 @@ pub(super) fn shared(left: &BTreeSet<usize>, right: &BTreeSet<usize>) -> BTreeSe
 /// locals that every arm borrowed it through.
 type Joins = BTreeMap<usize, Vec<(usize, Vec<usize>)>>;
 
+/// What the forward walk knows where control meets.
+struct Meets {
+    joins: Joins,
+    /// At each start of a loop and each end, what some locals point into on the
+    /// paths to it, where that is less than in the whole body.
+    narrowed: BTreeMap<usize, Dependencies>,
+}
+
+/// Join what two paths know. A local that only one of them narrows can point
+/// into anything that the whole body gives it.
+fn join_narrowed(left: &Dependencies, right: &Dependencies) -> Dependencies {
+    let mut joined = BTreeMap::new();
+    for (local, parents) in left {
+        let Some(others) = right.get(local) else { continue; };
+        let mut all = parents.clone();
+        for parent in others { all.insert(*parent); }
+        joined.insert(*local, all);
+    }
+    joined
+}
+
+/// The locals that each loop defines, by the loop's start.
+fn loop_writes(body: &[ir::Instruction]) -> BTreeMap<usize, BTreeSet<usize>> {
+    let mut writes = BTreeMap::new();
+    let mut open: Vec<(usize, bool, BTreeSet<usize>)> = Vec::new();
+    for (at, instruction) in body.iter().enumerate() {
+        match instruction.op {
+            Op::If { .. } => open.push((at, false, BTreeSet::new())),
+            Op::Loop => open.push((at, true, BTreeSet::new())),
+            Op::End => {
+                let (start, repeats, written) = open.pop().unwrap();
+                if let Some(outer) = open.last_mut() { for local in &written { outer.2.insert(*local); } }
+                if repeats { writes.insert(start, written); }
+            }
+            _ => {}
+        }
+        if let (Some(local), Some(region)) = (defined(&instruction.op), open.last_mut()) { region.2.insert(local); }
+    }
+    writes
+}
+
 /// Join the views of two arms and record what `at` has to hold.
 fn join_views(at: usize, left: Option<Views>, right: Option<Views>, joins: &mut Joins) -> Option<Views> {
     let (left, right) = match (left, right) {
@@ -179,7 +220,15 @@ struct Ends {
     /// Locals that only a lifetime check just before the operation still needed.
     before: Vec<Vec<usize>>,
     /// What each loop needs at its start.
-    heads: BTreeMap<usize, Facts>,
+    heads: BTreeMap<usize, Head>,
+}
+
+#[derive(Clone)]
+struct Head {
+    /// All storage that a needed local can point into anywhere in the body.
+    needed: Facts,
+    /// The part that it can point into here.
+    kept: Facts,
 }
 
 /// The matching end of each `if` and `loop`, and the reverse.
@@ -212,7 +261,7 @@ struct Finder<'a> {
     tracked: &'a Facts,
     pairs: Vec<usize>,
     needs: Needs<'a>,
-    joins: &'a Joins,
+    meets: &'a Meets,
     /// Where the other path of each `if` starts: its `else` or its end.
     edges: BTreeMap<usize, usize>,
     /// Each `if` and `else` whose arm only traps.
@@ -231,8 +280,9 @@ impl Finder<'_> {
         if !self.regions.last().is_some_and(|region: &Region| region.open == open) {
             // The check joins what a local may point into on any path. So
             // storage that is needed after a join is needed on each path to
-            // it, even where that path stores another view.
-            let mut after = self.needs.needed.clone();
+            // it, even where that path stores another view. What no path to
+            // the join left in a needed local does not count.
+            let mut after = self.kept(at);
             self.needs.enter(&after);
             let held = self.hold(at);
             for local in &held { after.set(*local, true); }
@@ -240,10 +290,29 @@ impl Finder<'_> {
             self.regions.push(Region { open, repeats, after, other: None });
         }
         if repeats {
-            let head = self.ends.heads.get(&open).cloned().unwrap_or(Facts::new(self.kinds.len()));
-            self.needs.enter(&head);
+            let nothing = Facts::new(self.kinds.len());
+            let head = self.ends.heads.get(&open).cloned().unwrap_or(Head { needed: nothing.clone(), kept: nothing });
+            self.needs.enter(&head.kept);
             self.ends.heads.insert(open, head);
         }
+    }
+    /// The live locals here and all the storage that they can point into, given
+    /// the paths that lead here.
+    fn kept(&self, at: usize) -> Facts {
+        let meets = self.meets;
+        let Some(narrowed) = meets.narrowed.get(&at) else { return self.needs.needed.clone(); };
+        let mut kept = self.needs.live.clone();
+        let mut pending = live_indices(&kept, 0usize);
+        while let Some(local) = pending.pop() {
+            let Some(parents) = self.needs.parents.get(&local) else { continue; };
+            let known = narrowed.get(&local);
+            for parent in parents {
+                if kept.at(*parent) || known.is_some_and(|known: &BTreeSet<usize>| !known.contains(parent)) { continue; }
+                kept.set(*parent, true);
+                pending.push(*parent);
+            }
+        }
+        kept
     }
     /// A view that each arm borrowed through one reference descends from one
     /// loan. If that reference ended in each arm, the joined view would name
@@ -251,8 +320,8 @@ impl Finder<'_> {
     /// reference ends after the join. The view keeps its loan until there.
     fn hold(&mut self, at: usize) -> Vec<usize> {
         let mut held = Vec::new();
-        let joins = self.joins;
-        if let Some(views) = joins.get(&at) {
+        let meets = self.meets;
+        if let Some(views) = meets.joins.get(&at) {
             for (local, through) in views {
                 if self.needs.needed.at(*local) { self.add(through, &mut held); }
             }
@@ -320,9 +389,10 @@ impl Finder<'_> {
     /// Whether another turn needs more than the end of the loop assumed.
     fn repeat(&mut self, at: usize) -> bool {
         let head = self.ends.heads.remove(&at).expect("a loop has an end");
-        let joined = head.union(&self.needs.needed);
-        let grown = joined != head;
-        self.ends.heads.insert(at, joined);
+        let needed = head.needed.union(&self.needs.needed);
+        let kept = head.kept.union(&self.kept(at));
+        let grown = needed != head.needed || kept != head.kept;
+        self.ends.heads.insert(at, Head { needed, kept });
         if !grown { self.regions.pop(); }
         grown
     }
@@ -334,7 +404,7 @@ impl Finder<'_> {
             index -= 1usize;
         }
         let target = if matches!(self.body[at].op, Op::Break | Op::BreakTo { .. }) { self.regions[index].after.clone() }
-            else { self.ends.heads.get(&self.regions[index].open).unwrap().clone() };
+            else { self.ends.heads.get(&self.regions[index].open).unwrap().kept.clone() };
         self.needs.enter(&target);
     }
     fn control(&mut self, at: usize) -> Vec<usize> {
@@ -377,10 +447,10 @@ impl Finder<'_> {
 }
 
 fn find_ends(body: &[ir::Instruction], kinds: &[u8], tracked: &Facts,
-    parents: &BTreeMap<usize, Vec<usize>>, joins: &Joins, checks: &BTreeMap<usize, Vec<usize>>) -> Ends {
+    parents: &BTreeMap<usize, Vec<usize>>, meets: &Meets, checks: &BTreeMap<usize, Vec<usize>>) -> Ends {
     let needs = Needs { parents, live: Facts::new(kinds.len()), needed: Facts::new(kinds.len()), count: vec![0usize; kinds.len()] };
     let ends = Ends { after: vec![Vec::new(); body.len()], before: vec![Vec::new(); body.len()], heads: BTreeMap::new() };
-    let mut finder = Finder { body, kinds, tracked, pairs: pairs(body), needs, joins, edges: BTreeMap::new(), quiet: BTreeSet::new(), regions: Vec::new(), ends, traps: false };
+    let mut finder = Finder { body, kinds, tracked, pairs: pairs(body), needs, meets, edges: BTreeMap::new(), quiet: BTreeSet::new(), regions: Vec::new(), ends, traps: false };
     let mut next = body.len();
     while next > 0usize {
         let at = next - 1usize;
@@ -501,7 +571,7 @@ impl Placer<'_> {
             }
             Op::Loop => {
                 if let Some(held) = &mut self.state {
-                    held.some = held.some.union(self.ends.heads.get(&at).unwrap());
+                    held.some = held.some.union(&self.ends.heads.get(&at).unwrap().needed);
                     for local in self.emptied.get(&at).unwrap() { held.every.set(*local, false); }
                 }
                 self.frames.push(Frame { repeats: true, entry: None, exits: None });
@@ -626,15 +696,15 @@ impl Builder<'_, '_> {
             kinds[local] = kind;
         }
         if !any { return Ok(()); }
-        let parents = self.storage_parents(&kinds);
+        let (parents, written) = self.storage_parents(&kinds);
         let mut tracked = Facts::new(count);
         for local in 0usize..count {
             if kinds[local] != 0u8 || parents.contains_key(&local) { tracked.set(local, true); }
         }
         let checks = self.scoped_body.checked_locals();
         let body = std::mem::replace(&mut self.function.body, Vec::new());
-        let joins = self.joined_views(&body, &kinds);
-        let ends = find_ends(&body, &kinds, &tracked, &parents, &joins, &checks);
+        let meets = self.meets(&body, &kinds, &written);
+        let ends = find_ends(&body, &kinds, &tracked, &parents, &meets, &checks);
         let placer = Placer { kinds: &kinds, parents: &parents, captures: &captures, ends: &ends,
             emptied: BTreeMap::new(), state: None, frames: Vec::new(), body: Vec::new() };
         let (body, moved) = place_ends(body, self.function.params, placer);
@@ -644,41 +714,58 @@ impl Builder<'_, '_> {
     }
 
     /// The views that the arms of an `if` borrow through the same reference on
-    /// every path. Nothing is kept across the start or the end of a loop, so a
-    /// view may be missed there. A missed view only ends its reference early.
-    fn joined_views(&self, body: &[ir::Instruction], kinds: &[u8]) -> Joins {
-        let mut joins = BTreeMap::new();
+    /// every path, and what each local can point into where control meets. No
+    /// view is kept across the start or the end of a loop, so one may be missed
+    /// there. A missed view only ends its reference early. What a loop writes
+    /// can point into all that the whole body gives it, at both its ends.
+    fn meets(&mut self, body: &[ir::Instruction], kinds: &[u8], written: &BTreeSet<usize>) -> Meets {
+        let mut meets = Meets { joins: BTreeMap::new(), narrowed: BTreeMap::new() };
+        let writes = loop_writes(body);
         let mut views: Option<Views> = Some(BTreeMap::new());
-        // For an `if`, the views at its start, then those at the end of its
-        // first arm. A loop has none.
-        let mut open: Vec<Option<Option<Views>>> = Vec::new();
+        // For an `if`, what is known at its start, then at the end of its first
+        // arm. For a loop, what no turn of it changes.
+        let mut open: Vec<(Option<Option<Views>>, Dependencies)> = Vec::new();
         for (at, instruction) in body.iter().enumerate() {
             let op = &instruction.op;
             match op {
-                Op::If { .. } => open.push(Some(views.clone())),
+                Op::If { .. } => open.push((Some(views.clone()), self.narrowed.clone())),
                 Op::Else => {
-                    let entry = open.pop().unwrap().unwrap();
-                    open.push(Some(std::mem::replace(&mut views, entry)));
+                    let (entry, narrowed) = open.pop().unwrap();
+                    let first = std::mem::replace(&mut views, entry.unwrap());
+                    open.push((Some(first), std::mem::replace(&mut self.narrowed, narrowed)));
                 }
-                Op::Loop => { open.push(None); views = Some(BTreeMap::new()); }
+                Op::Loop => {
+                    for local in written { self.narrowed.remove(local); }
+                    for local in writes.get(&at).unwrap() { self.narrowed.remove(local); }
+                    open.push((None, self.narrowed.clone()));
+                    views = Some(BTreeMap::new());
+                }
                 Op::End => {
                     let last = std::mem::replace(&mut views, None);
-                    views = match open.pop().unwrap() {
-                        Some(other) => join_views(at, other, last, &mut joins),
-                        None => Some(BTreeMap::new()),
+                    let (other, narrowed) = open.pop().unwrap();
+                    views = match other {
+                        Some(other) => {
+                            if last.is_none() { self.narrowed = narrowed; }
+                            else if other.is_some() { self.narrowed = join_narrowed(&narrowed, &self.narrowed); }
+                            join_views(at, other, last, &mut meets.joins)
+                        }
+                        None => { self.narrowed = narrowed; Some(BTreeMap::new()) }
                     };
                 }
                 Op::Break | Op::BreakTo { .. } | Op::Continue | Op::ContinueTo { .. }
                     | Op::Return { .. } | Op::Trap { .. } => views = None,
                 _ => {}
             }
+            if matches!(op, Op::Loop | Op::End) && !self.narrowed.is_empty() { meets.narrowed.insert(at, self.narrowed.clone()); }
             let Some(known) = &mut views else { continue; };
+            let flows = self.flows(op);
             let mut made = Vec::new();
-            for flow in self.flows(op) { if let Some(view) = self.through(&flow, known) { made.push(view); } }
+            for flow in &flows { if let Some(view) = self.through(flow, known) { made.push(view); } }
             let mut gone = Vec::new();
             consumed(op, &mut gone);
             if let Some(local) = whole_drop(op) { gone.push(local); }
             if let Some(local) = defined(op) { gone.push(local); }
+            self.narrow(&flows, defined(op), &gone);
             for local in &gone {
                 known.remove(local);
                 // The local no longer holds what these views came through.
@@ -692,12 +779,14 @@ impl Builder<'_, '_> {
                 if !through.is_empty() { known.insert(local, View { made: at, through }); }
             }
         }
-        joins
+        self.narrowed = BTreeMap::new();
+        meets
     }
 
     /// Which silent locals each local can point into, over the whole body. An
-    /// order-free union can only keep a loan longer than one path needs.
-    fn storage_parents(&mut self, kinds: &[u8]) -> BTreeMap<usize, Vec<usize>> {
+    /// order-free union can only keep a loan longer than one path needs. Also the
+    /// locals that some operation writes through a path.
+    fn storage_parents(&mut self, kinds: &[u8]) -> (BTreeMap<usize, Vec<usize>>, BTreeSet<usize>) {
         self.carriers = BTreeMap::new();
         self.dependents = BTreeMap::new();
         let mut flows = Vec::new();
@@ -713,6 +802,7 @@ impl Builder<'_, '_> {
             for parent in all { if kinds[*parent] != 0u8 && parent != local { silent.push(*parent); } }
             if !silent.is_empty() { parents.insert(*local, silent); }
         }
-        parents
+        let written = self.written_through(&flows);
+        (parents, written)
     }
 }

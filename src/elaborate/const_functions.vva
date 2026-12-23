@@ -50,7 +50,7 @@ impl Compiler<'_> {
                 active_span: constant.span, active_expression: None, const_calls: BTreeMap::new(),
                 const_constructors: BTreeSet::new(),
                 carriers: BTreeMap::new(),
-                dependents: BTreeMap::new(), assignment_types: BTreeMap::new(), range_borrows: BTreeMap::new(),
+                dependents: BTreeMap::new(), narrowed: BTreeMap::new(), assignment_types: BTreeMap::new(), range_borrows: BTreeMap::new(),
                 inferred: definition_types::Types::default(), live: super::Facts::new(0),
                 definite_live: super::Facts::new(0), written: super::Facts::new(0), loops: Vec::new(), label: None, reachable: true,
             };

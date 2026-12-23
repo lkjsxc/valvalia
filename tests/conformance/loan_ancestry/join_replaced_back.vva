@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 9
+// One arm replaces the reference and then restores it.
+pub fn probe() -> i64 {
+    let mut value = 7i64; let spare = 9i64;
+    let first = &value; let second = &spare;
+    let mut carrier = &first;
+    let before = **carrier;
+    if before == 7i64 { carrier = &second; } else { carrier = &second; carrier = &first; }
+    value = 33i64;
+    before + **carrier + value
+}
