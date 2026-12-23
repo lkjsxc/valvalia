@@ -1,0 +1,8 @@
+// expect: value 1
+// The guard of the left operand is released before the right operand asks for the cell.
+use std::cell::RefCell;
+pub fn probe() -> i64 {
+    let c = RefCell::new(1i64);
+    if *c.borrow_mut() == 2i64 || c.try_borrow().is_ok() { return 1i64; }
+    2i64
+}
