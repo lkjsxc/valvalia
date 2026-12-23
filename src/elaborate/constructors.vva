@@ -47,6 +47,7 @@ impl Builder<'_, '_> {
         }
         let value = self.expr_with_inference(expression, expected, hint)?;
         self.infer_argument(expression, declared, value.1, context)?;
+        self.require_static(declared, value.0, self.compiler.source.exprs[expression].span);
         Ok(value)
     }
 

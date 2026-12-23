@@ -1,0 +1,3 @@
+// expect: reject E_BORROW
+struct N { name: &'static str }
+fn main() -> usize { let s = String::from("ab"); let n = N { name: s.as_str() }; n.name.len() }

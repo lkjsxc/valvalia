@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+fn f(name: &'static str) -> usize { name.len() }
+fn g(s: &str) -> usize { f(s) }
+fn main() -> usize { g("a") }

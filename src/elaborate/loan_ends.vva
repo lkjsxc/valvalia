@@ -55,7 +55,7 @@ pub(super) fn consumed(op: &Op, out: &mut Vec<usize>) {
 }
 
 /// The local whose whole value the operation makes.
-fn defined(op: &Op) -> Option<usize> {
+pub(super) fn defined(op: &Op) -> Option<usize> {
     match op {
         Op::Text { dst, .. } | Op::ImageRef { dst, .. } | Op::Int { dst, .. } | Op::Float { dst, .. }
             | Op::Unit { dst } | Op::Read { dst, .. } | Op::Borrow { dst, .. } | Op::SliceBorrow { dst, .. }

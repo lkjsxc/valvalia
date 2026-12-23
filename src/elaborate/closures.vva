@@ -1541,6 +1541,7 @@ impl Builder<'_, '_> {
                 return_annotated: declared_result.is_some(),
                 scoped_body: super::scoped_locals::Body::default(),
                 typed_bindings: Vec::new(),
+                static_values: Vec::new(),
                 sub: entry.substitutions.clone(),
                 bindings,
                 guard_aliases: BTreeMap::new(),
@@ -1596,6 +1597,7 @@ impl Builder<'_, '_> {
                 builder.cleanup(0, Some(result.0), span.line);
                 builder.emit(ir::Op::Return { src: result.0 }, span.line);
             }
+            builder.check_static_values(false)?;
             builder.end_loans()?;
             scoped_body = std::mem::replace(
                 &mut builder.scoped_body,

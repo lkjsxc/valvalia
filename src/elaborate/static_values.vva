@@ -1,0 +1,168 @@
+//! A field or parameter declared `&'static T` promises a value that lives in
+//! the program image. The checker tracks where every view really comes from, so
+//! this rule guards the promise of the source language, not memory. Follow each
+//! definition of the value in the lowered body to image data, to another such
+//! declaration or to a call that returns one. Anything else is refused.
+use super::{Builder, Compiler, Result, a, err, ir};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Only a whole declared type counts. A nested 'static stays refused.
+pub(super) fn declared(source: &a::Program, ty: a::TypeId) -> bool {
+    matches!(&source.types[ty].kind, a::Type::Ref { mutable: false, lifetime, .. } if lifetime == "'static")
+}
+
+enum Value { Image, Place(ir::Place), View(ir::Place), Call(usize), Other }
+
+struct Trace<'t> {
+    compiler: &'t Compiler<'t>,
+    function: &'t ir::Function,
+    parameters: BTreeSet<usize>,
+    values: BTreeMap<usize, Vec<Value>>,
+    seen: BTreeSet<(usize, bool)>,
+}
+
+impl Compiler<'_> {
+    fn static_field(&self, owner: usize, step: &ir::Projection) -> bool {
+        let Some(declaration) = self.nominal_declaration(owner) else { return false; };
+        let ty = match (self.source.declarations[declaration].item, step) {
+            (a::Item::Struct(index), ir::Projection::Field(at)) => self.source.structs[index].fields.get(*at).map(|field: &a::Field| field.ty),
+            (a::Item::Enum(index), ir::Projection::VariantField(tag, at)) => match self.source.enums[index].variants.get(*tag) {
+                Some(variant) => variant.fields.get(*at).map(|field: &a::Field| field.ty),
+                None => None,
+            },
+            _ => None,
+        };
+        match ty { Some(ty) => declared(self.source, ty), None => false }
+    }
+
+    /// Whether the place is itself a field declared `&'static T`.
+    fn static_place(&self, function: &ir::Function, place: &ir::Place) -> bool {
+        let Some(last) = place.projections.last() else { return false; };
+        let mut prefix = place.projections.clone();
+        prefix.pop();
+        let owner = ir::Place { local: place.local, projections: prefix };
+        match crate::check::place_type(&self.types, function, &owner) {
+            Some(ty) => self.static_field(ty, last),
+            None => false,
+        }
+    }
+}
+
+impl Trace<'_> {
+    /// Whether the reference stored in a place, or in what it views, is static.
+    fn place(&mut self, place: &ir::Place) -> bool {
+        if self.compiler.static_place(self.function, place) { return true; }
+        if place.projections.is_empty() { return self.local(place.local, false); }
+        place.projections.len() == 1usize && place.projections[0] == ir::Projection::Deref && self.local(place.local, true)
+    }
+
+    fn local(&mut self, local: usize, behind: bool) -> bool {
+        if !behind && self.parameters.contains(&local) { return true; }
+        // A loop returns to a value that is already being followed.
+        if !self.seen.insert((local, behind)) { return true; }
+        let Some(values) = self.values.remove(&local) else { return false; };
+        let mut result = !values.is_empty();
+        for value in &values {
+            let known = match value {
+                Value::Image => !behind,
+                Value::Call(function) => !behind && self.compiler.static_results.contains(function),
+                Value::Place(place) if behind => {
+                    let mut target = place.clone();
+                    target.projections.push(ir::Projection::Deref);
+                    self.place(&target)
+                }
+                Value::Place(place) => self.place(place),
+                Value::View(place) if behind => self.place(place),
+                // Part of what a static reference views is static too.
+                Value::View(place) => {
+                    let mut target = place.clone();
+                    let mut found = false;
+                    while let Some(step) = target.projections.pop() {
+                        if step == ir::Projection::Deref { found = self.place(&target); break; }
+                    }
+                    found
+                }
+                Value::Other => false,
+            };
+            if !known { result = false; }
+        }
+        self.values.insert(local, values);
+        result
+    }
+}
+
+impl Builder<'_, '_> {
+    /// Note a value for `check_static_values`, which sees the finished body.
+    pub(super) fn require_static(&mut self, declared_as: a::TypeId, value: usize, span: a::Span) {
+        if declared(self.compiler.source, declared_as) { self.static_values.push((value, span)); }
+    }
+
+    /// `&[]` of bytes is `b""`: image data that outlives every caller.
+    pub(super) fn empty_bytes(&mut self, value: a::ExprId, expected: Option<usize>, line: usize) -> Option<(usize, usize)> {
+        if !matches!(&self.compiler.source.exprs[value].kind, a::Expr::Array(elements) if elements.is_empty()) { return None; }
+        let ir::TypeKind::Ref { inner, mutable: false } = self.compiler.types[expected?].kind else { return None; };
+        let bytes = match self.compiler.types[inner].kind {
+            ir::TypeKind::Slice { inner, .. } | ir::TypeKind::Array { inner, len: 0 } => inner == ir::U8,
+            _ => false,
+        };
+        if !bytes { return None; }
+        let array = self.compiler.intern(String::new(), ir::TypeKind::Array { inner: ir::U8, len: 0 });
+        let ty = self.compiler.reference(array, false);
+        let dst = self.temp(ty);
+        self.emit(ir::Op::Text { dst, bytes: Vec::new() }, line);
+        Some((dst, ty))
+    }
+
+    fn promised(&self, parameters: &BTreeSet<usize>, place: &ir::Place) -> bool {
+        place.projections.is_empty() && parameters.contains(&place.local) || self.compiler.static_place(self.function, place)
+    }
+
+    /// A closure body has its own parameters, so it passes none.
+    pub(super) fn check_static_values(&self, own_parameters: bool) -> Result<()> {
+        let mut parameters = BTreeSet::new();
+        if let Some(index) = self.source_function {
+            if own_parameters {
+                for (at, parameter) in self.compiler.source.functions[index].params.iter().enumerate() {
+                    if declared(self.compiler.source, parameter.ty) { parameters.insert(at); }
+                }
+            }
+        }
+        let mut wanted = self.static_values.clone();
+        let mut values: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
+        for instruction in &self.function.body {
+            let (local, value) = match &instruction.op {
+                ir::Op::Text { dst, .. } | ir::Op::ImageRef { dst, .. } => (*dst, Value::Image),
+                ir::Op::Read { dst, place, .. } => (*dst, Value::Place(place.clone())),
+                ir::Op::Borrow { dst, place, mutable } | ir::Op::SliceBorrow { dst, place, mutable }
+                | ir::Op::ViewRange { dst, place, mutable, .. } => {
+                    if *mutable && self.promised(&parameters, place) {
+                        return Err(err(a::Span { file: instruction.file.unwrap_or(self.file), line: instruction.line,
+                            column: instruction.column, ..self.active_span }, "E_UNSUPPORTED",
+                            "a field or parameter declared &'static cannot be borrowed mutably, assign it instead"));
+                    }
+                    (*dst, if *mutable { Value::Other } else { Value::View(place.clone()) })
+                }
+                ir::Op::Call { dst, function, .. } => (*dst, Value::Call(*function)),
+                ir::Op::Assign { place, src } => {
+                    if self.promised(&parameters, place) {
+                        wanted.push((*src, a::Span { file: instruction.file.unwrap_or(self.file), line: instruction.line,
+                            column: instruction.column, ..self.active_span }));
+                    }
+                    if !place.projections.is_empty() { continue; }
+                    (place.local, Value::Place(ir::Place::local(*src)))
+                }
+                op => match super::loan_ends::defined(op) { Some(dst) => (dst, Value::Other), None => continue },
+            };
+            values.entry(local).or_insert(Vec::new()).push(value);
+        }
+        if wanted.is_empty() { return Ok(()); }
+        let mut trace = Trace { compiler: &*self.compiler, function: &*self.function, parameters, values, seen: BTreeSet::new() };
+        for (value, span) in wanted {
+            trace.seen = BTreeSet::new();
+            if !trace.local(value, false) {
+                return Err(err(span, "E_BORROW", "a value declared &'static must come from a literal, a static item or another &'static value"));
+            }
+        }
+        Ok(())
+    }
+}

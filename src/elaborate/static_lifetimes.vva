@@ -27,6 +27,10 @@ fn children(kind: &a::Type, pending: &mut Vec<usize>) {
     }
 }
 
+fn whole(source: &a::Program, ty: usize, allowed: &mut Vec<bool>) {
+    if super::static_values::declared(source, ty) { allowed[ty] = true; }
+}
+
 /// Every syntactic annotation is visited, including unreachable bodies and unused
 /// definitions. Alias and associated-type definitions have their own type nodes.
 pub(super) fn annotations(source: &a::Program) -> Result<()> {
@@ -52,6 +56,12 @@ pub(super) fn annotations(source: &a::Program) -> Result<()> {
         }
         children(&source.types[id].kind, &mut pending);
     }
+    // static_values follows what enters a field or parameter declared so.
+    for record in &source.structs { for field in &record.fields { whole(source, field.ty, &mut outputs); } }
+    for item in &source.enums {
+        for variant in &item.variants { for field in &variant.fields { whole(source, field.ty, &mut outputs); } }
+    }
+    for function in &source.functions { for parameter in &function.params { whole(source, parameter.ty, &mut outputs); } }
     for (id, node) in source.types.iter().enumerate() {
         if explicit_static(&node.kind) && !outputs[id]
             && !matches!(node.trait_region, Some(a::TraitRegion::Static)) {

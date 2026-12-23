@@ -858,9 +858,6 @@ impl Compiler<'_> {
         if outputs.is_empty()
             || outputs
                 .iter()
-                .all(|leaf| matches!(leaf.label, Label::Static))
-            || outputs
-                .iter()
                 .any(|leaf| matches!(leaf.label, Label::Unknown | Label::Elided { .. }))
         {
             return Ok(None);
@@ -884,10 +881,15 @@ impl Compiler<'_> {
                 );
             }
         }
+        // A static input is an ordinary view to the checker, so a static output
+        // may come from one. Without one the whole result is image data.
+        let from_static = inputs.contains_key(&Label::Static);
+        if !from_static && super::static_lifetimes::has_static(self.source, source.result)
+            && outputs.iter().all(|leaf| matches!(leaf.label, Label::Static)) { return Ok(None); }
         let mut mappings = Vec::new();
         for leaf in outputs {
             let origin = match &leaf.label {
-                Label::Static => ir::LeafOrigin::Static,
+                Label::Static if !from_static => ir::LeafOrigin::Static,
                 Label::Unknown | Label::Elided { .. } => return Ok(None),
                 label => {
                     let exact = matches!(label, Label::Parameter(_, _) | Label::Associated(_, _))

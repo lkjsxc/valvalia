@@ -51,6 +51,7 @@ mod sequences;
 pub mod semantic;
 mod static_lifetimes;
 mod static_range;
+mod static_values;
 mod spec_discharge;
 mod projection_labels;
 mod store_flow;
@@ -172,6 +173,8 @@ struct Compiler<'a> {
     opaque: opaque::Catalog,
     suspend: suspend::Catalog,
     scoped_bodies: BTreeMap<usize, scoped_locals::Body>,
+    /// Functions whose declared result is a whole `&'static T`.
+    static_results: BTreeSet<usize>,
     trait_proofs: Option<trait_proofs::Session>,
     return_inference: BTreeSet<usize>,
     associated_queries: associated_types::Queries,
@@ -1017,6 +1020,7 @@ impl<'a> Compiler<'a> {
             opaque: opaque::Catalog::default(),
             suspend: suspend::Catalog::default(),
             scoped_bodies: BTreeMap::new(),
+            static_results: BTreeSet::new(),
             trait_proofs: None,
             return_inference: BTreeSet::new(),
             associated_queries: associated_types::Queries::default(),
@@ -1782,6 +1786,7 @@ impl Compiler<'_> {
             return_annotated: true,
             scoped_body: scoped_locals::Body::default(),
             typed_bindings: Vec::new(),
+            static_values: Vec::new(),
             sub: instance.substitutions.clone(),
             bindings,
             guard_aliases: BTreeMap::new(),
@@ -1837,6 +1842,7 @@ impl Compiler<'_> {
             builder.cleanup(0, Some(result.0), source.span.line);
             builder.emit(ir::Op::Return { src: result.0 }, source.span.line);
         }
+        builder.check_static_values(true)?;
         builder.end_loans()?;
         let mut body = std::mem::replace(&mut builder.scoped_body, scoped_locals::Body::default());
         let const_calls = std::mem::replace(&mut builder.const_calls, BTreeMap::new());
@@ -1976,6 +1982,7 @@ struct Builder<'a, 'b> {
     return_annotated: bool,
     scoped_body: scoped_locals::Body,
     typed_bindings: Vec<crate::check::scoped::Annotation>,
+    static_values: Vec<(usize, a::Span)>,
     sub: BTreeMap<String, usize>,
     bindings: Bindings,
     guard_aliases: BTreeMap<String, (usize, ir::Place)>,
@@ -3448,6 +3455,9 @@ impl Builder<'_, '_> {
                 self.read(place, line)
             }
             a::Expr::Borrow { mutable, value } => {
+                if !mutable {
+                    if let Some(empty) = self.empty_bytes(value, expected, line) { return Ok(empty); }
+                }
                 let is_place = self.names_place(value);
                 let place = if is_place {
                     self.project_place(value, mutable, true)?
@@ -4918,6 +4928,7 @@ impl Builder<'_, '_> {
             let parameter = self.compiler.resolve(declared, &sub).ok();
             let argument_span = self.compiler.source.exprs[args[i]].span;
             let value = self.coerce_value(value, parameter, argument_span)?;
+            self.require_static(declared, value.0, argument_span);
             values.push(value.0);
         }
         if let Some(inferred) = context.inferred {
@@ -4930,6 +4941,7 @@ impl Builder<'_, '_> {
             .compiler
             .instantiate_call(index, sub.clone())
             .map_err(|problem| at_use_site(problem, span))?;
+        if static_values::declared(self.compiler.source, target.result) { self.compiler.static_results.insert(function); }
         let mut regional: Option<(usize, crate::generics::trait_regions::Argument)> = None;
         if associated.is_some() {
             if let Some(generic_check::MethodSelection {

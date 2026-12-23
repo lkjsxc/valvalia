@@ -1,0 +1,22 @@
+// expect: value 23
+#[derive(Debug, Clone, PartialEq)]
+enum Fault { Expected(&'static str), Number }
+struct Error { at: usize, fault: Fault }
+struct Named { name: &'static str, n: usize }
+const LABEL: &str = "label";
+fn fail(at: usize, fault: Fault) -> Error { Error { at, fault } }
+fn need(s: &str, token: &'static str) -> Result<usize, Error> { if s.starts_with(token) { Ok(token.len()) } else { Err(fail(3, Fault::Expected(token))) } }
+fn name(v: &Named) -> &'static str { v.name }
+fn text(e: &Error) -> String { match &e.fault { Fault::Expected(t) => format!("want {t}"), Fault::Number => "n".to_string() } }
+fn pick(b: bool) -> Named { let name = if b { "yes" } else { LABEL }; Named { name, n: 1 } }
+fn none<'a>() -> &'a [u8] { &[] }
+pub fn probe() -> usize {
+    let e = need("abc", "{").err().unwrap();
+    let mut v = pick(false);
+    let again = Named { name: name(&v), ..v };
+    v.name = "xy";
+    let all = vec![pick(true), Named { name: again.name, n: v.n }];
+    let mut total = 0usize; for x in &all { total += x.name.len() + x.n; }
+    text(&e).len() + e.at + total + v.name.len() + none().len() + (e.fault == Fault::Number) as usize + need("{", "{").ok().unwrap()
+        + again.n
+}

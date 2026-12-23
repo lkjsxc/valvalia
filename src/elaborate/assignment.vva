@@ -161,6 +161,7 @@ impl Builder<'_, '_> {
                 return_annotated: self.return_annotated,
                 scoped_body: super::scoped_locals::Body::default(),
                 typed_bindings: Vec::new(),
+                static_values: Vec::new(),
                 sub: self.sub.clone(),
                 bindings,
                 guard_aliases,
