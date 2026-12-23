@@ -1,0 +1,6 @@
+// expect: trap R0003 5
+trait Ask { fn a(&mut self) -> usize; }
+fn f<A: Ask>(ops: &mut A, v: Vec<usize>) -> usize {
+  let i = ops.a();
+  v[i] }
+fn main() -> usize { match suspend f(_, vec![1]) { Ask::a(k) => match k.resume(5) { Done(n) => n, _ => 0 }, Done(n) => n } }

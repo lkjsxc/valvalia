@@ -1,0 +1,46 @@
+// expect: value 12122
+use std::collections::VecDeque;
+trait Credit { fn chunk(&mut self, id: i32, sent: usize) -> usize; }
+fn upload<C: Credit>(net: &mut C, id: i32, data: Vec<u8>) -> i32 {
+    let mut sent = 0;
+    let mut sum = 0;
+    while sent < data.len() {
+        let room = net.chunk(id, sent);
+        let end = (sent + room).min(data.len());
+        for byte in &data[sent..end] { sum += *byte as i32; }
+        sent = end;
+    }
+    sum
+}
+struct Server { turns: VecDeque<suspend upload>, order: i32, total: i32 }
+impl Server {
+    fn run(&mut self, stop: bool) {
+        while let Some(turn) = self.turns.pop_front() {
+            match turn {
+                Credit::chunk(id, _sent, k) => {
+                    self.order = self.order * 10 + id;
+                    if stop && id == 1 { drop(k); } else { self.turns.push_back(k.resume(2)); }
+                }
+                Done(sum) => { self.total += sum; }
+            }
+        }
+    }
+}
+fn serve(stop: bool) -> (i32, i32) {
+    let mut server = Server { turns: VecDeque::new(), order: 0, total: 0 };
+    server.turns.push_back(suspend upload(_, 1, vec![1u8, 2, 3]));
+    server.turns.push_back(suspend upload(_, 2, vec![4u8, 5, 6, 7, 8]));
+    server.run(stop);
+    (server.order, server.total)
+}
+struct Two { asked: usize }
+impl Credit for Two {
+    fn chunk(&mut self, _id: i32, sent: usize) -> usize { assert_eq!(sent, self.asked); self.asked += 2; 2 }
+}
+fn main() -> i32 {
+    assert_eq!(upload(&mut Two { asked: 0 }, 1, vec![1u8, 2, 3]), 6);
+    assert_eq!(serve(true), (1222, 30));
+    let (order, total) = serve(false);
+    assert_eq!(total, 36);
+    order
+}

@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// The second turn still borrows what the first one did.
+trait Ask { fn a(&mut self) -> usize; }
+fn f<A: Ask>(ops: &mut A, x: &mut Vec<usize>) -> usize { let n = ops.a(); let m = ops.a(); x.push(n + m); x.len() }
+fn main() -> usize { let mut x = vec![1usize]; let t = suspend f(_, &mut x); let Ask::a(k) = t else { return 0; }; let u = k.resume(1); x.push(3); match u { Ask::a(k) => match k.resume(1) { Done(m) => m, _ => 0 }, Done(m) => m } }

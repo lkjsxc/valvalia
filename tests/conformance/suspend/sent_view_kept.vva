@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// An exclusive view from a request keeps the loan after its turn is dropped.
+trait Io { fn fill(&mut self, into: &mut Vec<u8>); fn stop(&mut self); }
+fn f<I: Io>(io: &mut I, buf: &mut Vec<u8>) -> usize { io.stop(); io.fill(buf); 1 }
+fn main() -> usize { let mut b = Vec::new(); let v = match suspend f(_, &mut b) { Io::stop(k) => match k.resume(()) { Io::fill(v, k) => { drop(k); v } _ => return 0 }, _ => return 0 }; b.push(1u8); v.push(2u8); 1 }

@@ -79,6 +79,9 @@
   hold `&str` and be read field by field. The
   [trades program](../examples/programs/trades.vva) does so.
   [Cases](../tests/conformance/borrowed_impls/)
+- [Suspended functions](language.md#suspended-functions) pause at each call of an
+  operation and go on with its reply. A turn is an owned value with a type.
+  [Two uploads in one thread](../tests/conformance/suspend/uploads.vva)
 - [Named constants and length expressions](language.md#named-constants-and-length-expressions)
   such as `[T; N + 1]` work as array lengths, repeat counts and const arguments.
   A scalar constant can call a const fn.

@@ -1,0 +1,5 @@
+// expect: value 3
+trait Ask { fn a(&mut self) -> usize; }
+struct Out<'a> { to: &'a mut Vec<usize>, tag: &'a str }
+fn f<'a, A: Ask>(ops: &mut A, out: Out<'a>) -> usize { let n = ops.a(); out.to.push(n); let m = ops.a(); out.to.push(m); out.tag.len() }
+fn main() -> usize { let mut v = Vec::new(); let mut t = suspend f(_, Out { to: &mut v, tag: "a" }); let n = loop { t = match t { Ask::a(k) => k.resume(4), Done(n) => break n }; }; n + v.len() }

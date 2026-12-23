@@ -1,0 +1,7 @@
+// expect: reject E_OBLIGATION
+// Dropping the turn would lose the token it holds.
+linear struct Token { n: Box<usize> }
+impl Token { fn new(n: usize) -> Token { Token { n: Box::new(n) } } fn finish(self) -> usize { let n = self.n; *n } }
+trait Ask { fn a(&mut self) -> usize; }
+fn f<A: Ask>(ops: &mut A) -> usize { let t = Token::new(3); let x = ops.a(); x + t.finish() }
+fn main() -> usize { match suspend f(_) { Ask::a(k) => { drop(k); 1 } Done(n) => n } }

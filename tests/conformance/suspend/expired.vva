@@ -1,0 +1,32 @@
+// expect: value 1
+trait Timer { fn now(&mut self) -> usize; fn note(&mut self, late: bool); }
+fn expired<T: Timer>(timer: &mut T, budget: usize) -> bool {
+    let until = timer.now() + budget;
+    let late = timer.now() >= until;
+    timer.note(late);
+    late
+}
+struct Script { times: Vec<usize>, noted: Option<bool> }
+impl Timer for Script {
+    fn now(&mut self) -> usize { self.times.remove(0) }
+    fn note(&mut self, late: bool) { self.noted = Some(late); }
+}
+fn drive(budget: usize, mut script: Script) -> (bool, Option<bool>) {
+    let mut turn = suspend expired(_, budget);
+    loop {
+        turn = match turn {
+            Timer::now(k) => k.resume(script.now()),
+            Timer::note(late, k) => k.resume(script.note(late)),
+            Done(late) => return (late, script.noted),
+        };
+    }
+}
+fn both(now: usize) -> bool {
+    let mut script = Script { times: vec![100, now], noted: None };
+    let direct = expired(&mut script, 25);
+    let (late, noted) = drive(25, Script { times: vec![100, now], noted: None });
+    assert_eq!(late, direct);
+    assert_eq!(noted, script.noted);
+    direct
+}
+fn main() -> i32 { assert!(!both(124)); assert!(both(125)); 1 }

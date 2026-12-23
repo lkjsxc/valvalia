@@ -1,0 +1,4 @@
+// expect: value 7
+trait Ask { fn number(&mut self, n: i32) -> i32; }
+fn add<A: Ask>(ops: &mut A, start: i32) -> i32 { let a = ops.number(start); a + 1 }
+fn main() -> i32 { match suspend add(_, 5) { Ask::number(n, k) => match k.resume(n + 1) { Done(v) => v, _ => 0 }, Done(_) => 1 } }

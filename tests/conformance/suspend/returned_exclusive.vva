@@ -1,0 +1,4 @@
+// expect: value 3
+trait Ask { fn a(&mut self) -> bool; }
+fn f<'a, A: Ask>(ops: &mut A, x: &'a mut Vec<usize>) -> &'a mut Vec<usize> { ops.a(); x }
+fn main() -> usize { let mut x = vec![1usize]; { let r = match suspend f(_, &mut x) { Ask::a(k) => match k.resume(true) { Done(r) => r, _ => return 0 }, Done(r) => r }; r.push(2); } x.push(1); x.len() }

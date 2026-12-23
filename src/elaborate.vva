@@ -37,6 +37,7 @@ mod reference_methods;
 pub(crate) mod numeric_operators;
 mod operators;
 mod opaque;
+mod suspend;
 mod const_arguments;
 pub use const_arguments::resolve;
 mod origins;
@@ -169,6 +170,7 @@ struct Compiler<'a> {
     closures: closures::Catalog,
     formats: format_args::Catalog,
     opaque: opaque::Catalog,
+    suspend: suspend::Catalog,
     scoped_bodies: BTreeMap<usize, scoped_locals::Body>,
     trait_proofs: Option<trait_proofs::Session>,
     return_inference: BTreeSet<usize>,
@@ -1013,6 +1015,7 @@ impl<'a> Compiler<'a> {
             closures: closures::Catalog::default(),
             formats: format_args::Catalog::default(),
             opaque: opaque::Catalog::default(),
+            suspend: suspend::Catalog::default(),
             scoped_bodies: BTreeMap::new(),
             trait_proofs: None,
             return_inference: BTreeSet::new(),
@@ -1352,6 +1355,9 @@ impl Compiler<'_> {
     ) -> Result<(Option<ir::ReturnSource>, bool)> {
         if !self.has_view(result) {
             return Ok((None, false));
+        }
+        if let Some((leaves, infer)) = self.suspended_contract(source, locals, result, substitutions) {
+            return Ok((Some(ir::ReturnSource::Leaves(leaves)), infer));
         }
         if let Some(leaves) = self.disjoint_return_contract(source_index, source, locals, result)? {
             return Ok((Some(ir::ReturnSource::Leaves(leaves)), false));
@@ -1747,6 +1753,7 @@ impl Compiler<'_> {
         if let Some(function) = self.library_primitive(index, instance) {
             return Ok(function);
         }
+        if let Some(function) = self.suspended_body(index, instance) { return Ok(function); }
         let definition = match self.definition_types.remove(&instance.source) {
             Some(definition) => definition,
             None => definition_types::infer(

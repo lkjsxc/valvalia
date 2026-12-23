@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// The turn borrows its argument until it ends.
+trait Net { fn now(&mut self) -> usize; fn put(&mut self, text: &str) -> usize; fn give(&mut self, text: String) -> usize; }
+fn f<N: Net>(net: &mut N, text: &str) -> usize { net.now() + text.len() }
+fn main() -> usize { let mut s = String::from("ab"); let turn = suspend f(_, &s); s.push_str("c"); match turn { Net::now(k) => { k.resume(1); 0 } _ => 1 } }

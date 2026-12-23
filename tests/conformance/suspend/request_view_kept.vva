@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// A view from a request borrows the caller's owner after the turn is gone.
+trait Io { fn put(&mut self, t: &str); }
+fn f<I: Io>(io: &mut I, s: &str) { io.put(s); }
+fn main() -> usize { let mut s = String::from("ab"); let v = match suspend f(_, &s) { Io::put(t, k) => { drop(k); t } Done(_) => "" }; s.clear(); v.len() }

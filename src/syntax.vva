@@ -4,6 +4,7 @@ mod debug;
 mod hash;
 pub(crate) mod parse_cache;
 pub(crate) mod comptime;
+pub(crate) mod suspend;
 pub(crate) mod footprint;
 pub(crate) mod integer_literals;
 pub(crate) mod macros;
@@ -3135,11 +3136,14 @@ impl Parser {
                         if self.is("dyn") || self.is("*") || self.is("for") {
                             return Err(self.unsupported(&self.token().text));
                         }
+                        let suspended = self.suspend_ahead();
+                        if suspended { self.at += 1usize; }
                         let absolute = self.take("::");
                         let mut name = self.ident()?;
                         if absolute {
                             name = format!("::{name}");
                         }
+                        if suspended { name = format!("{}{name}", suspend::SUSPEND); }
                         frames.push(TypeFrame::Path {
                             span,
                             path: Path {
@@ -4942,6 +4946,7 @@ impl Parser {
             return self.prefix(allow_struct);
         }
         if let Some(value) = self.field_value()? { return Ok(value); }
+        if self.suspend_ahead() { return self.suspend_value(); }
         if self.probing && self.is("async") {
             let mut next = self.at + 1usize;
             if self.tokens.get(next).is_some_and(|token| token.text == "move") { next += 1usize; }

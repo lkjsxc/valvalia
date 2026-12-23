@@ -1,0 +1,15 @@
+// expect: value 9
+trait Count { fn next(&mut self, at: usize) -> usize; }
+fn sum<C: Count>(ops: &mut C, data: &[u8]) -> usize {
+    let mut at = 0;
+    let mut total = 0;
+    while at < data.len() { total += data[at] as usize; at += ops.next(at); }
+    total
+}
+fn main() -> usize {
+    let mut data = vec![4u8, 5];
+    let mut turn = suspend sum(_, &data);
+    let total = loop { turn = match turn { Count::next(_, k) => k.resume(1), Done(total) => break total }; };
+    data.clear();
+    total
+}

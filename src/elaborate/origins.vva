@@ -226,6 +226,18 @@ impl Compiler<'_> {
                     continue;
                 }
             };
+            // A continuation holds views of the one region its turn names.
+            if let Some(name) = self.suspended_region(syntax) {
+                let label = lifetime(&environments, environment, &name, syntax, 0);
+                for (relative, mutable, nested) in self.view_leaves(concrete) {
+                    if nested && purpose == LeafPurpose::Outputs || borrowed && mutable && purpose != LeafPurpose::Regions { continue; }
+                    let mut leaf_path = path.clone();
+                    leaf_path.extend_from_slice(&relative);
+                    result.push(Leaf { borrowed: borrowed || nested, mutable_storage: access == BorrowAccess::Mutable,
+                        path: leaf_path, label: label.clone(), transport: false, mutable });
+                }
+                continue;
+            }
             match (&self.source.types[syntax].kind, &self.types[concrete].kind) {
                 (
                     a::Type::Ref {

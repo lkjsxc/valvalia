@@ -1,0 +1,5 @@
+// expect: value 10
+trait Out { fn item(&mut self, n: usize); }
+fn walk<O: Out>(out: &mut O, stack: &mut Vec<usize>) { while let Some(n) = stack.pop() { if n > 2 { stack.push(n - 2); } out.item(n); } }
+fn main() -> usize { let mut s = vec![4usize, 3]; let mut total = 0; let mut t = suspend walk(_, &mut s);
+ loop { t = match t { Out::item(n, k) => { total += n; k.resume(()) } Done(()) => break }; } assert_eq!(s.len(), 0); total }

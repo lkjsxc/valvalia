@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// Turns of two functions are different types.
+trait Ask { fn a(&mut self) -> usize; }
+fn f<A: Ask>(ops: &mut A, n: usize) -> usize { ops.a() + n }
+fn g<A: Ask>(ops: &mut A, n: usize) -> usize { ops.a() * n }
+fn main() -> usize { let mut t = suspend f(_, 1); t = suspend g(_, 1); 0 }

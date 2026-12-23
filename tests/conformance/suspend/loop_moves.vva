@@ -1,0 +1,7 @@
+// expect: value 1
+trait Ask { fn a(&mut self, v: Vec<u8>) -> Vec<u8>; }
+fn f<A: Ask>(ops: &mut A, mut v: Vec<u8>) -> usize { for i in 0..4u8 { v.push(i); v = ops.a(v); } let w = ops.a(v); w.len() }
+struct D { n: u8 }
+impl Ask for D { fn a(&mut self, mut v: Vec<u8>) -> Vec<u8> { v.push(9); v } }
+fn main() -> usize { let want = f(&mut D { n: 0 }, vec![7u8]); let mut t = suspend f(_, vec![7u8]); let mut d = D { n: 0 };
+ loop { t = match t { Ask::a(v, k) => k.resume(d.a(v)), Done(n) => { assert_eq!(n, want); return 1; } }; } }

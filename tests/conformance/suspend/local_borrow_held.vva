@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// A local cannot stay borrowed across a request.
+trait Net { fn now(&mut self) -> usize; fn put(&mut self, text: &str) -> usize; fn give(&mut self, text: String) -> usize; }
+fn f<N: Net>(net: &mut N) -> usize { let s = String::from("ab"); let r = &s; let n = net.now(); n + r.len() }
+fn main() -> usize { match suspend f(_) { Net::now(k) => { k.resume(1); 0 } _ => 1 } }

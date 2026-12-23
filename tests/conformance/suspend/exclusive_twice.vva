@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// The request and the continuation would both change the buffer.
+trait Io { fn fill(&mut self, into: &mut Vec<u8>) -> usize; }
+fn f<I: Io>(io: &mut I, buf: &mut Vec<u8>) -> usize { let n = io.fill(buf); buf.push(1u8); n + buf.len() }
+fn main() -> usize { let mut b = vec![0u8]; let mut keep = 0;
+ match suspend f(_, &mut b) { Io::fill(v, k) => { let t = k.resume(0); v.push(9u8); match t { Done(n) => n, _ => keep } } Done(_) => 1 } }

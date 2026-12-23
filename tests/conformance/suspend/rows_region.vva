@@ -1,0 +1,26 @@
+// expect: value 1
+// Merge two sorted logs. `rows` is an ordinary parser that pushes; the merge needs to pull from two at once.
+trait Row<T> { fn row(&mut self, at: u32, text: T); }
+fn rows<'a, R: Row<&'a str>>(out: &mut R, log: &'a str) {
+    let mut last = 0;
+    for line in log.lines() {
+        if line.starts_with('#') { continue; }
+        if let Some((at, text)) = line.split_once(' ') {
+            if let Ok(at) = at.parse::<u32>() { last = at; }
+            out.row(last, text);
+        }
+    }
+}
+fn merge(a: &str, b: &str) -> String {
+    let mut both = (suspend rows(_, a), suspend rows(_, b));
+    let mut out = String::new();
+    loop {
+        both = match both {
+            (Done(()), Done(())) => return out,
+            (Row::row(i, s, k), Row::row(j, t, m)) if i <= j => { out.push_str(s); (k.resume(()), Row::row(j, t, m)) }
+            (Row::row(_, s, k), Done(())) => { out.push_str(s); (k.resume(()), Done(())) }
+            (l, Row::row(_, t, m)) => { out.push_str(t); (l, m.resume(())) }
+        };
+    }
+}
+fn main() -> usize { let s = merge("1 a\n#\n4 d\n? e", "2 b\n3 c\n9 f"); if s == "abcdef" { 1 } else { 0 } }

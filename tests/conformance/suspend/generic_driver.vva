@@ -1,0 +1,5 @@
+// expect: value 8
+trait Ask<T> { fn a(&mut self, t: T) -> T; }
+fn f<T: Clone, A: Ask<T>>(ops: &mut A, t: T) -> (T, T) { let x = ops.a(t.clone()); let y = ops.a(x.clone()); (x, y) }
+fn drive<T: Clone>(t: T, u: T) -> (T, T) { let mut turn = suspend f(_, t); loop { turn = match turn { Ask::a(_, k) => k.resume(u.clone()), Done(p) => return p }; } }
+fn main() -> usize { let (a, b) = drive(1usize, 2); let (c, d) = drive("a".to_string(), "bc".to_string()); a + b + c.len() + d.len() }

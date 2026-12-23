@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// The second turn still borrows the shared argument.
+trait Ask { fn a(&mut self, n: usize) -> usize; }
+fn f<A: Ask>(ops: &mut A, to: &mut Vec<usize>, tag: &str) -> usize { to.push(ops.a(1)); to.push(ops.a(2)); tag.len() }
+fn main() -> usize { let mut v = Vec::new(); let mut s = String::from("a"); let t = suspend f(_, &mut v, &s); let Ask::a(_, k) = t else { return 0; }; let t = k.resume(1); s.push_str("b"); match t { Ask::a(_, k) => match k.resume(1) { Done(n) => n, _ => 0 }, Done(n) => n } }

@@ -2975,6 +2975,67 @@ slot. [Llama matrix multiplication](../examples/llama/math.vva) passes
 two shared slices and splits only the output rows.
 [Execution checks](../tools/par-test.sh)
 
+## Suspended functions
+
+A function that takes its operations as `ops: &mut C`, with one trait bound on
+`C`, can also run in turns. `suspend f(_, args)` runs `f` up to its first call
+of an operation and returns a turn. Nothing about `f` changes, and a direct
+call with a value that implements the trait still works.
+
+```rust
+trait Ask { fn number(&mut self, n: i32) -> i32; }
+fn add<A: Ask>(ops: &mut A, start: i32) -> i32 { let a = ops.number(start); a + 1 }
+
+fn main() -> i32 {
+    let mut turn = suspend add(_, 5);
+    loop {
+        turn = match turn {
+            Ask::number(n, k) => k.resume(n + 1),
+            Done(value) => return value,
+        };
+    }
+}
+```
+
+| Form | Meaning |
+|---|---|
+| `suspend f(_, args)` | start `f`; the arguments are evaluated and moved or borrowed as in a call |
+| `suspend f` | the type of its turns, for fields, signatures and containers |
+| `suspend f<'a, T>` | the same with its region and the type arguments of `f`, without the operations type |
+| `Trait::op(args, k)` | a turn that waits for the reply to one operation |
+| `k.resume(reply)` | go on to the next turn; this consumes `k` |
+| `Done(value)` | a turn whose function has returned |
+
+A turn is an ordinary owned value. It can wait in a
+[queue inside a struct](../tests/conformance/suspend/interleave.vva), and
+[two uploads](../tests/conformance/suspend/uploads.vva) can share one thread
+while each is written as straight-line code. Dropping a turn or its `k` cancels
+the function there: its live locals are dropped in the same order as when it
+[returns at that point](../tests/conformance/suspend/cancel.vva). A turn that
+holds a [linear value](#linear-values-and-normal-return-obligations) cannot be
+dropped, so its function has to be resumed until it settles the value.
+
+A turn borrows what its arguments borrow, for as long as it or a view from one
+of its requests lives. All regions of `f` become the one region of the turn. A
+local cannot stay borrowed across a request, and a request cannot carry a view
+of a local, because the local moves into the continuation. Read an owned value
+or an index again after the reply instead. A value that was moved in part or on
+only some paths must be moved or dropped completely before the next request. A
+request can carry an [exclusive view](../tests/conformance/suspend/exclusive_request.vva)
+of an argument if the function does not use that argument again. If the
+function never calls an operation that takes an exclusive view, match that view
+[with `_`](../tests/conformance/suspend/exclusive_uncalled.vva). When `f` has
+several exclusive arguments of one type and passes one of them to an operation,
+its turns can be refused, above all in a loop.
+
+The operations parameter can only be called. Passing it to a helper or storing
+it is refused, and `f` cannot hold a turn of itself. `f` must be a free
+function without contracts. Its trait can have type parameters but no
+supertraits, associated items or generic operations, and a reply cannot borrow
+from the receiver or the arguments. A declared item named `Done` in scope keeps
+its own meaning. A program that uses `suspend` is elaborated in full after each
+edit. [Examples and refusals](../tests/conformance/suspend/)
+
 ## Declared authority ceilings
 
 A function can bound the host operations that it and every callee may reach:

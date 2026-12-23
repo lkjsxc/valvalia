@@ -1,0 +1,15 @@
+// expect: value 3
+trait Ask { fn more(&mut self) -> bool; }
+fn count<T: Clone, A: Ask>(ops: &mut A, item: T, into: &mut Vec<T>) -> usize {
+    while ops.more() { into.push(item.clone()); }
+    into.len()
+}
+fn step<'a>(turn: suspend count<'a, String>, more: bool) -> suspend count<'a, String> {
+    match turn { Ask::more(k) => k.resume(more), Done(n) => Done(n) }
+}
+fn main() -> usize {
+    let mut out = Vec::new();
+    let mut turn = suspend count(_, "x".to_string(), &mut out);
+    turn = step(turn, true); turn = step(turn, true); turn = step(turn, true);
+    match step(turn, false) { Done(n) => n, _ => 0 }
+}

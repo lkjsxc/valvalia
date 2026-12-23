@@ -1,0 +1,5 @@
+// expect: reject E_SUSPEND
+// A closure would store the operations.
+trait Ask { fn a(&mut self) -> usize; }
+fn f<A: Ask>(ops: &mut A, n: usize) -> usize { let mut c = || ops.a(); c() + n }
+fn main() -> usize { match suspend f(_, 1) { Ask::a(k) => 1, Done(n) => n } }

@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// loop_absent_view.vva, but `b` changes while `r` still holds a view of it.
+enum Turn<'a> { Row(&'a str, &'a str), Done }
+fn next<'a>(rest: &'a str) -> Turn<'a> { match rest.split_once(' ') { Some((w, r)) => Turn::Row(w, r), None => Turn::Done } }
+fn go(a: &str, b: &mut String) -> usize { let mut l = next(a); let mut r = next(b); let mut n = 0;
+    loop { match l { Turn::Done => match r { Turn::Done => return n, Turn::Row(w, k) => { n += w.len(); l = Turn::Done; r = next(k); } },
+      Turn::Row(w, k) => { n += w.len(); b.push('x'); l = next(k); } } } }
+pub fn probe() -> usize { let mut b = String::from("ddd "); go("a bb c ", &mut b) }

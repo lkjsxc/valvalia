@@ -1,0 +1,51 @@
+// expect: value 1
+// Every drop is recorded. Stopping at request n must equal a direct call that returns there.
+use std::cell::RefCell;
+struct Note<'l> { log: &'l RefCell<String>, mark: char }
+impl<'l> Drop for Note<'l> { fn drop(&mut self) { self.log.borrow_mut().push(self.mark); } }
+fn note<'l>(log: &'l RefCell<String>, mark: char) -> Note<'l> { Note { log, mark } }
+trait Ask { fn ask(&mut self, step: usize) -> bool; }
+fn body<'l, A: Ask>(ops: &mut A, log: &'l RefCell<String>, given: Note<'l>) -> usize {
+    let _a = note(log, 'a');
+    if !ops.ask(1) { return 1; }
+    let _b = note(log, 'b');
+    for turn in 0..2usize {
+        let _c = note(log, if turn == 0 { 'c' } else { 'd' });
+        if !ops.ask(2 + turn) { return 2 + turn; }
+    }
+    let moved = given;
+    if !ops.ask(4) { return 4; }
+    drop(moved);
+    let _e = note(log, 'e');
+    if !ops.ask(5) { return 5; }
+    0
+}
+struct Until { stop: usize }
+impl Ask for Until { fn ask(&mut self, step: usize) -> bool { step != self.stop } }
+fn direct(stop: usize) -> String {
+    let log = RefCell::new(String::new());
+    body(&mut Until { stop }, &log, note(&log, 'g'));
+    log.into_inner()
+}
+fn turns(stop: usize, abandon: bool) -> String {
+    let log = RefCell::new(String::new());
+    let mut turn = suspend body(_, &log, note(&log, 'g'));
+    loop {
+        turn = match turn {
+            Ask::ask(step, k) => {
+                if step == stop && abandon { drop(k); break; }
+                k.resume(step != stop)
+            }
+            Done(_) => break,
+        };
+    }
+    log.into_inner()
+}
+fn main() -> i32 {
+    for stop in 0..6usize {
+        let expected = direct(stop);
+        assert_eq!(turns(stop, false), expected);
+        assert_eq!(turns(stop, true), expected);
+    }
+    1
+}
