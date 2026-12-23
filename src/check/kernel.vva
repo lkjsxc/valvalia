@@ -365,17 +365,19 @@ fn place_step(types: &[Type], function: &Function, ty: usize, projection: &Proje
     Some(ty)
 }
 
-fn heap_type(kind: &TypeKind) -> bool {
-    matches!(
+/// Whether overwriting a live value of this type could skip a cleanup. Every
+/// kind not known to need none counts, so a new kind is refused until listed.
+fn owns_cleanup(kind: &TypeKind) -> bool {
+    !matches!(
         kind,
-        TypeKind::Struct { .. }
-            | TypeKind::Enum { .. }
-            | TypeKind::Vec { .. }
-            | TypeKind::Array { .. }
-            | TypeKind::Box { .. }
-            | TypeKind::Cell { .. }
-            | TypeKind::RefCell { .. }
-            | TypeKind::Guard { .. }
+        TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::Int { .. }
+            | TypeKind::F32
+            | TypeKind::F64
+            | TypeKind::Ref { .. }
+            | TypeKind::Slice { .. }
     )
 }
 
@@ -4438,7 +4440,7 @@ fn check_function_body(
                 if !absent && facts.linear.at(pt) {
                     return Err(error(line, "E_OBLIGATION", "cannot replace storage carrying a must-consume obligation"));
                 }
-                if !absent && heap_type(&types[pt].kind) {
+                if !absent && owns_cleanup(&types[pt].kind) {
                     return Err(error(
                         line,
                         "E_IR",
