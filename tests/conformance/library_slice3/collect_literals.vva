@@ -1,0 +1,12 @@
+// expect: value 0
+// The destination fixes the type of unsuffixed literals.
+use std::collections::HashMap;
+fn main() -> i64 {
+    let numbers: Vec<u64> = (0..3).collect();
+    assert!(numbers[2] == 2);
+    let map: HashMap<u8, i64> = (0..3).map(|n| (n, 5)).collect();
+    assert!(map.len() == 3);
+    let maybe: Option<Vec<u8>> = vec![Some(1u8), Some(2)].into_iter().collect();
+    assert!(maybe.unwrap().len() == 2);
+    0
+}

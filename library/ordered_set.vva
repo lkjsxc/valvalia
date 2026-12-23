@@ -1,5 +1,6 @@
 //! An ordered set uses the map's single ordering and storage implementation.
 use crate::BTreeMap;
+use crate::borrow::Borrow;
 use crate::iter::{IntoIterator, Iterator};
 
 #[derive(Clone)]
@@ -23,18 +24,101 @@ impl<T: Ord> BTreeSet<T> {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
-    pub fn contains(&self, value: &T) -> bool {
+    pub fn contains<Q: Ord + ?Sized>(&self, value: &Q) -> bool where T: Borrow<Q> {
         self.entries.contains_key(value)
     }
     pub fn insert(&mut self, value: T) -> bool {
         self.entries.insert(value, ()).is_none()
     }
-    pub fn remove(&mut self, value: &T) -> bool {
+    pub fn remove<Q: Ord + ?Sized>(&mut self, value: &Q) -> bool where T: Borrow<Q> {
         self.entries.remove(value).is_some()
     }
     pub fn clear(&mut self) {
         self.entries.clear();
     }
+    /// Values of this set that `other` lacks, in ascending order.
+    pub fn difference<'a>(&'a self, other: &'a BTreeSet<T>) -> Difference<'a, T> {
+        Difference { values: self.iter(), other }
+    }
+    /// Values in both sets, in ascending order, viewed in this set.
+    pub fn intersection<'a>(&'a self, other: &'a BTreeSet<T>) -> Intersection<'a, T> {
+        Intersection { values: self.iter(), other }
+    }
+    /// Values in either set, once each, in ascending order.
+    pub fn union<'a>(&'a self, other: &'a BTreeSet<T>) -> Union<'a, T> {
+        Union { both: crate::ordered_map::MergedKeys::new(&self.entries, &other.entries) }
+    }
+    /// Values in exactly one of the sets, in ascending order.
+    pub fn symmetric_difference<'a>(&'a self, other: &'a BTreeSet<T>) -> SymmetricDifference<'a, T> {
+        SymmetricDifference { both: crate::ordered_map::MergedKeys::new(&self.entries, &other.entries) }
+    }
+    pub fn is_disjoint(&self, other: &BTreeSet<T>) -> bool {
+        self.intersection(other).next().is_none()
+    }
+    pub fn is_subset(&self, other: &BTreeSet<T>) -> bool {
+        self.len() <= other.len() && self.difference(other).next().is_none()
+    }
+    pub fn is_superset(&self, other: &BTreeSet<T>) -> bool {
+        other.is_subset(self)
+    }
+}
+
+pub struct Difference<'a, T> { values: Iter<'a, T>, other: &'a BTreeSet<T> }
+impl<'a, T: Ord> crate::iter::Iterator for Difference<'a, T> {
+    type Item = &'a T;
+    fn next(&mut self) -> crate::Option<&'a T> {
+        while let crate::Option::Some(value) = self.values.next() {
+            if !self.other.contains(value) { return crate::Option::Some(value); }
+        }
+        crate::Option::None
+    }
+}
+impl<'a, T: Ord> crate::iter::IntoIterator for Difference<'a, T> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
+}
+pub struct Intersection<'a, T> { values: Iter<'a, T>, other: &'a BTreeSet<T> }
+impl<'a, T: Ord> crate::iter::Iterator for Intersection<'a, T> {
+    type Item = &'a T;
+    fn next(&mut self) -> crate::Option<&'a T> {
+        while let crate::Option::Some(value) = self.values.next() {
+            if self.other.contains(value) { return crate::Option::Some(value); }
+        }
+        crate::Option::None
+    }
+}
+impl<'a, T: Ord> crate::iter::IntoIterator for Intersection<'a, T> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
+}
+
+pub struct Union<'a, T> { both: crate::ordered_map::MergedKeys<'a, T, ()> }
+impl<'a, T: Ord> crate::iter::Iterator for Union<'a, T> {
+    type Item = &'a T;
+    fn next(&mut self) -> crate::Option<&'a T> {
+        match self.both.next() {
+            crate::Option::Some((value, _)) => crate::Option::Some(value),
+            crate::Option::None => crate::Option::None,
+        }
+    }
+}
+impl<'a, T: Ord> crate::iter::IntoIterator for Union<'a, T> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
+}
+pub struct SymmetricDifference<'a, T> { both: crate::ordered_map::MergedKeys<'a, T, ()> }
+impl<'a, T: Ord> crate::iter::Iterator for SymmetricDifference<'a, T> {
+    type Item = &'a T;
+    fn next(&mut self) -> crate::Option<&'a T> {
+        while let crate::Option::Some((value, shared)) = self.both.next() {
+            if !shared { return crate::Option::Some(value); }
+        }
+        crate::Option::None
+    }
+}
+impl<'a, T: Ord> crate::iter::IntoIterator for SymmetricDifference<'a, T> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
 }
 
 /// Set iteration shares the map's key cursor and ordering.
@@ -48,6 +132,18 @@ impl<T> BTreeSet<T> {
     }
     pub fn pop_first(&mut self) -> crate::Option<T> {
         match self.entries.pop_first() {
+            crate::Option::Some((key, _)) => crate::Option::Some(key),
+            crate::Option::None => crate::Option::None,
+        }
+    }
+    pub fn last(&self) -> crate::Option<&T> {
+        match self.entries.last_key_value() {
+            crate::Option::Some((key, _)) => crate::Option::Some(key),
+            crate::Option::None => crate::Option::None,
+        }
+    }
+    pub fn pop_last(&mut self) -> crate::Option<T> {
+        match self.entries.pop_last() {
             crate::Option::Some((key, _)) => crate::Option::Some(key),
             crate::Option::None => crate::Option::None,
         }

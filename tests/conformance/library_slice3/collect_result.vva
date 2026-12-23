@@ -1,0 +1,16 @@
+// expect: value 0
+// Result collects until the first Err and returns that error.
+fn check(n: i64) -> Result<i64, String> {
+    if n < 3 { Ok(n) } else { Err(format!("bad {n}")) }
+}
+fn main() -> i64 {
+    let good: Result<Vec<i64>, String> = (0i64..3).map(|n| check(n)).collect();
+    assert!(good.unwrap() == vec![0, 1, 2]);
+    let bad: Result<Vec<i64>, String> = (0i64..9).map(|n| check(n)).collect();
+    assert!(bad.unwrap_err() == "bad 3");
+    let text: Result<String, u8> = vec![Ok("a"), Ok("β")].into_iter().collect();
+    assert!(text.unwrap() == "aβ");
+    let stop: Result<String, u8> = vec![Ok('a'), Err(7u8), Err(8u8)].into_iter().collect();
+    assert!(stop == Err(7));
+    0
+}

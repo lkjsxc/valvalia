@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"kind":"verdict"}
+use std::collections::BTreeSet;
+pub fn probe() -> i64 {
+    let mut a: BTreeSet<i64> = BTreeSet::new();
+    a.insert(1);
+    let mut b: BTreeSet<i64> = BTreeSet::new();
+    b.insert(2);
+    let mut both = a.union(&b);
+    b.insert(3);
+    *both.next().unwrap()
+}

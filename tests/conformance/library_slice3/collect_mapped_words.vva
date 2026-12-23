@@ -1,0 +1,8 @@
+// expect: value 3
+// The destination leaves the closure result to be read from its body.
+fn main() -> i64 {
+    let line = "a b c";
+    let words: Vec<String> = line.split(' ').map(|word: &str| word.to_string()).collect();
+    assert!(words[2] == "c");
+    words.len() as i64
+}

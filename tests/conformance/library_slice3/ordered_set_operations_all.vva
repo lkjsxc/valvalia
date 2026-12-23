@@ -1,0 +1,30 @@
+// expect: value 256
+// witness: {}
+use std::collections::BTreeSet;
+fn members(bits: i32) -> BTreeSet<i32> {
+    let mut set = BTreeSet::new();
+    // Insert from the top so tree order and insertion order differ.
+    for i in 0..4 { if (bits >> (3 - i)) & 1 == 1 { set.insert(3 - i); } }
+    set
+}
+// Bits of an ascending walk, or -1 when it repeats or goes back.
+fn add(bits: i32, value: i32) -> i32 {
+    if bits < 0 || (bits >> value) != 0 { -1 } else { bits | (1 << value) }
+}
+pub fn probe() -> i64 {
+    let mut right = 0i64;
+    for x in 0..16 {
+        for y in 0..16 {
+            let a = members(x);
+            let b = members(y);
+            let mut both = 0; for v in a.intersection(&b) { both = add(both, *v); }
+            let mut only = 0; for v in a.difference(&b) { only = add(only, *v); }
+            let mut all = 0; for v in a.union(&b) { all = add(all, *v); }
+            let mut one = 0; for v in a.symmetric_difference(&b) { one = add(one, *v); }
+            if both == x & y && only == x & !y && all == x | y && one == x ^ y
+                && a.is_subset(&b) == (x & !y == 0) && a.is_superset(&b) == (y & !x == 0)
+                && a.is_disjoint(&b) == (x & y == 0) { right += 1; }
+        }
+    }
+    right
+}

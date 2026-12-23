@@ -593,6 +593,38 @@ impl<'a, IR, V> crate::iter::IntoIterator for Keys<'a, IR, V> {
     }
 }
 
+/// Keys of two maps in one ascending walk, for the ordered set operations. An
+/// item says whether both maps hold the key; the view is then the first map's.
+pub struct MergedKeys<'a, IR, V> {
+    first: &'a BTreeMap<IR, V>,
+    second: &'a BTreeMap<IR, V>,
+    left: usize,
+    right: usize,
+}
+impl<'a, IR: Ord, V> MergedKeys<'a, IR, V> {
+    pub fn new(first: &'a BTreeMap<IR, V>, second: &'a BTreeMap<IR, V>) -> MergedKeys<'a, IR, V> {
+        MergedKeys { first, second, left: first.iter().next, right: second.iter().next }
+    }
+}
+impl<'a, IR: Ord, V> crate::iter::Iterator for MergedKeys<'a, IR, V> {
+    type Item = (&'a IR, bool);
+    fn next(&mut self) -> Option<(&'a IR, bool)> {
+        let left = self.left;
+        let right = self.right;
+        if left == 0 && right == 0 { return Option::None; }
+        let order = if right == 0 { crate::cmp::Ordering::Less }
+            else if left == 0 { crate::cmp::Ordering::Greater }
+            else { self.first.key_at(left).cmp(self.second.key_at(right)) };
+        if order != crate::cmp::Ordering::Greater { self.left = self.first.successor(left); }
+        if order != crate::cmp::Ordering::Less { self.right = self.second.successor(right); }
+        if order == crate::cmp::Ordering::Greater {
+            Option::Some((self.second.key_at(right), false))
+        } else {
+            Option::Some((self.first.key_at(left), order == crate::cmp::Ordering::Equal))
+        }
+    }
+}
+
 pub struct Values<'a, IR, V> {
     inner: Iter<'a, IR, V>,
 }
