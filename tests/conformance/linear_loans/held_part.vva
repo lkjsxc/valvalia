@@ -1,0 +1,9 @@
+// expect: value 5061
+// A struct that holds the loan replaces one part of the payload.
+struct St { a: String, v: Vec<i64>, n: i64 }
+fn st(n: i64) -> St { St { a: String::from("abc"), v: vec![n], n } }
+linear struct T { s: St }
+impl T { fn new(n: i64) -> T { T { s: st(n) } } fn end(self) -> i64 { let s = self.s; s.n * 10i64 + s.v.len() as i64 } fn f(&mut self) { go(H { p: &mut self.s, k: 1i64 }); } }
+struct H<'a> { p: &'a mut St, k: i64 }
+fn go(h: H<'_>) { h.p.v = Vec::new(); }
+pub fn probe() -> i64 { let mut t = T::new(5i64); let mut o = T::new(6i64); t.f(); t.end() * 100i64 + o.end() }

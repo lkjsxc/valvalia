@@ -1,0 +1,10 @@
+// expect: reject E_OBLIGATION 6
+// A trait method replaces its receiver, which is the payload.
+struct St { a: String, v: Vec<i64>, n: i64 }
+fn st(n: i64) -> St { St { a: String::from("abc"), v: vec![n], n } }
+linear struct T { s: St }
+impl T { fn new(n: i64) -> T { T { s: st(n) } } fn end(self) -> i64 { let s = self.s; s.n } fn f(&mut self) { go(&mut self.s); } }
+trait R { fn r(&mut self); }
+impl R for St { fn r(&mut self) { *self = st(1i64); } }
+fn go<X: R>(x: &mut X) { x.r(); }
+pub fn probe() -> i64 { let mut t = T::new(5i64); let mut o = T::new(6i64); t.f(); t.end() * 10i64 + o.end() }

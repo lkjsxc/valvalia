@@ -1,0 +1,9 @@
+// expect: reject E_OBLIGATION 6
+// A payload loan is held beside a loan of a free value.
+struct St { a: String, v: Vec<i64>, n: i64 }
+fn st(n: i64) -> St { St { a: String::from("abc"), v: vec![n], n } }
+linear struct T { s: St }
+impl T { fn new(n: i64) -> T { T { s: st(n) } } fn end(self) -> i64 { let s = self.s; s.n } fn f(&mut self, z: &mut St) { let mut h = H { p: &mut self.s, q: z }; go(&mut h); } }
+struct H<'a> { p: &'a mut St, q: &'a mut St }
+fn go(h: &mut H<'_>) { *h.p = st(4i64); }
+pub fn probe() -> i64 { let mut t = T::new(5i64); let mut o = T::new(6i64); { let mut z = st(1i64); t.f(&mut z); } t.end() * 10i64 + o.end() }

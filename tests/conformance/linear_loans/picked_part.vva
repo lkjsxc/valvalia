@@ -1,0 +1,7 @@
+// expect: value 5160
+// A loop picks which token lends the replaced part.
+struct St { a: String, v: Vec<i64>, n: i64 }
+fn st(n: i64) -> St { St { a: String::from("abc"), v: vec![n], n } }
+linear struct T { s: St }
+impl T { fn new(n: i64) -> T { T { s: st(n) } } fn end(self) -> i64 { let s = self.s; s.n * 10i64 + s.v.len() as i64 } fn f(&mut self, o: &mut T, k: i64) { let mut p = &mut self.s.v; let mut i = 0i64; while i < k { i += 1i64; if i == 7i64 { p = &mut o.s.v; break; } } *p = Vec::new(); } }
+pub fn probe() -> i64 { let mut t = T::new(5i64); let mut o = T::new(6i64); t.f(&mut o, 9i64); t.end() * 100i64 + o.end() }

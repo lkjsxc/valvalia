@@ -1,0 +1,7 @@
+// expect: reject E_OBLIGATION 6
+// A helper replaces an enum payload after a variant loan ends.
+enum E { O(Vec<i64>), C(String) }
+linear struct T { e: E }
+fn close(e: &mut E) { *e = E::C(String::new()); }
+impl T { fn new() -> T { T { e: E::O(vec![1i64]) } } fn f(&mut self) { if let E::O(v) = &mut self.e { v.clear(); } close(&mut self.e); } fn end(self) -> i64 { let e = self.e; match e { E::O(v) => v.len() as i64, E::C(_) => 7i64 } } }
+pub fn probe() -> i64 { let mut t = T::new(); t.f(); t.end() }

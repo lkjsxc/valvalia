@@ -1270,6 +1270,13 @@ establish a protocol's behavioral law, trap freedom, liveness or cross-process
 rollback; those require separate evidence. Backends have no new execution
 operation.
 
+The independent interpreter applies these rules to the values it holds and
+raises `M_OBLIGATION`. An owner may be dropped only after its payload left it.
+The payload may not be dropped in place, restored after it was taken, or, unless
+it is `Copy`, replaced. A loan may not move an owner or its payload. Parts of a
+payload may change. The [forged cases](../tests/conformance/linear_loans/) run
+with the checker off through `tools/linear-owners-test.sh`.
+
 The [ownership proof and runner](../formal/check-obligation.sh) replay the
 token-bearing delivery rows and their controls with Lean 4.19.0. Set `LEAN`
 to the executable and run `bash formal/check-obligation.sh` after bootstrap.

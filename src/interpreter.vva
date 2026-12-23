@@ -365,6 +365,7 @@ pub enum InterpreterError {
     ConflictingAccess,
     InactiveVariant,
     MissingDrop,
+    LostObligation,
 }
 #[derive(Clone, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -401,6 +402,7 @@ impl RunError {
                 InterpreterError::ConflictingAccess => "M_CONFLICTING_ACCESS",
                 InterpreterError::InactiveVariant => "M_INACTIVE_VARIANT",
                 InterpreterError::MissingDrop => "M_MISSING_DROP",
+                InterpreterError::LostObligation => "M_OBLIGATION",
             }
             .to_string(),
         }
@@ -1586,6 +1588,42 @@ impl<H: Host> Interpreter<'_, H> {
         self.cell(access.cell)?;
         Ok(access)
     }
+    // These checks restate the must-consume rules on values, without using the
+    // checker's facts: an owner may be destroyed only after its payload left it,
+    // and the payload may leave only from the owner itself, never through a loan.
+    fn must_consume(&self, ty: usize) -> Result<bool, RunError> {
+        Ok(matches!(self.kind(ty)?, TypeKind::Struct { must_consume: true, .. }))
+    }
+    fn owner_payload(&self, location: Location) -> Result<bool, RunError> {
+        match self.cell(location)?.parent {
+            Some(parent) => self.must_consume(self.cell(parent)?.ty),
+            None => Ok(false),
+        }
+    }
+    fn lost_obligation(&self, message: &str) -> RunError {
+        self.error(InterpreterError::LostObligation, message)
+    }
+    fn keep_lent_owner(&self, access: &Access) -> Result<(), RunError> {
+        if !access.permissions.is_empty() && (self.must_consume(access.ty)? || self.owner_payload(access.cell)?) {
+            return Err(self.lost_obligation("a loan moved a must-consume owner or its payload"));
+        }
+        Ok(())
+    }
+    fn check_owner_drop(&self, access: &Access) -> Result<(), RunError> {
+        if self.owner_payload(access.cell)? {
+            return Err(self.lost_obligation("drop of a payload that a must-consume owner still holds"));
+        }
+        if self.must_consume(access.ty)? {
+            let discharged = match self.value(access.cell)? {
+                Value::Aggregate { fields, .. } => fields.len() == 1usize && !self.initialized(fields[0])?,
+                _ => false,
+            };
+            if !discharged {
+                return Err(self.lost_obligation("drop of a must-consume owner that still holds its payload"));
+            }
+        }
+        Ok(())
+    }
     fn take(&mut self, access: &Access) -> Result<Value, RunError> {
         self.access(access, true, true)?;
         let value = self.cells[access.cell.index].value.take().unwrap();
@@ -2192,6 +2230,7 @@ impl<H: Host> Interpreter<'_, H> {
             return Ok(());
         }
         self.access(&work.access, true, true)?;
+        self.check_owner_drop(&work.access)?;
         let destructor = match work.custom {
             CustomDrop::Static => self.destructor(work.access.ty),
             CustomDrop::Witness(witness) => self.program.dyn_witnesses[witness].drop,
@@ -2726,6 +2765,7 @@ impl<H: Host> Interpreter<'_, H> {
                 if !access.writable || access.ty != values[1].0 || access.ty != destination.ty {
                     return Err(self.invalid("invalid replacement signature"));
                 }
+                if !self.is_copy(access.ty)? { self.keep_lent_owner(&access)?; }
                 let old = self.take(&access)?;
                 let (_, replacement) = values.pop().unwrap();
                 self.put(access.cell, replacement)?;
@@ -2980,6 +3020,7 @@ impl<H: Host> Interpreter<'_, H> {
                     return Err(self.invalid("read type differs"));
                 }
                 let value = if moving {
+                    self.keep_lent_owner(&source)?;
                     self.take(&source)?
                 } else {
                     self.copy_value(&source)?
@@ -3095,6 +3136,10 @@ impl<H: Host> Interpreter<'_, H> {
                     ));
                 }
                 self.access(&destination, true, false)?;
+                if self.owner_payload(destination.cell)?
+                    && !(self.initialized(destination.cell)? && self.is_copy(destination.ty)?) {
+                    return Err(self.lost_obligation("assignment replaces or restores the payload of a must-consume owner"));
+                }
                 let (ty, value) = self.take_local(&frame, src)?;
                 if ty != destination.ty {
                     return Err(self.invalid("assignment type differs"));
