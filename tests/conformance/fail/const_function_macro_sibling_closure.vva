@@ -1,0 +1,8 @@
+// expect: reject E_UNSUPPORTED
+const fn one() -> i64 { 1 }
+macro_rules! install { () => {
+    const fn invalid(value: i64) -> i64 { let add = |x: i64| x + 1; value }
+    const fn valid(value: i64) -> i64 { value + 1 }
+} }
+install!();
+pub fn probe() -> i64 { valid(41) }

@@ -1,0 +1,11 @@
+// expect: value 42
+// witness: {}
+// A nested item's body is not part of the enclosing const body.
+fn ordinary() -> i64 { 1 }
+const fn one() -> i64 { 1 }
+const fn outer(value: i64) -> i64 {
+    fn runtime() -> i64 { ordinary() }
+    const fn inner() -> i64 { one() }
+    value + inner()
+}
+pub fn probe() -> i64 { outer(41) }
