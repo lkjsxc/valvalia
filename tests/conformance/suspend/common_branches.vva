@@ -1,0 +1,21 @@
+// expect: value 27
+// A turn becomes a common one in a branch and in a constructor.
+trait Ask { fn n(&mut self) -> usize; }
+fn a<A: Ask>(ops: &mut A) -> usize { ops.n() }
+fn b<A: Ask>(ops: &mut A) -> usize { ops.n() + ops.n() }
+struct Slot { turn: Option<suspend Ask -> usize> }
+
+fn run(turn: suspend Ask -> usize) -> usize {
+    let mut turn = turn;
+    loop { turn = match turn { Ask::n(k) => k.resume(3), Done(n) => return n }; }
+}
+fn chosen(which: usize) -> suspend Ask -> usize {
+    if which == 0 { suspend a(_) } else if which == 1 { suspend b(_) } else { return suspend a(_); }
+}
+
+fn main() -> usize {
+    let slot = Slot { turn: Some(suspend b(_)) };
+    let kept: Option<suspend Ask -> usize> = Some(suspend a(_));
+    let local: suspend Ask -> usize = if kept.is_some() { suspend b(_) } else { suspend a(_) };
+    run(chosen(0)) + run(chosen(1)) + run(chosen(2)) + run(slot.turn.unwrap()) + run(kept.unwrap()) + run(local)
+}

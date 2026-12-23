@@ -1,0 +1,5 @@
+// expect: reject E_SUSPEND
+trait Ask { fn n(&mut self) -> usize; }
+fn a<A: Ask>(ops: &mut A) -> usize { ops.n() }
+fn b<A: Ask>(ops: &mut A, turn: Option<suspend Ask -> usize>) -> usize { let r = ops.n(); drop(turn); r }
+fn main() -> usize { let _t = suspend b(_, Some(suspend a(_))); 0 }

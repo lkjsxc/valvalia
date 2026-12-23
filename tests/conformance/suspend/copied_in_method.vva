@@ -1,0 +1,36 @@
+// expect: value 6
+// A turn keeps its traits in methods, generic code, derives and other suspended functions.
+use std::collections::HashSet;
+trait Ask { fn n(&mut self) -> usize; }
+trait Other { fn m(&mut self) -> usize; }
+
+fn f<T, A: Ask>(ops: &mut A, x: T) -> T { ops.n(); x }
+fn g<A: Ask>(ops: &mut A, x: usize) -> usize { x + ops.n() }
+fn held<O: Other>(ops: &mut O, turn: suspend g) -> bool { let copy = turn.clone(); ops.m(); copy == turn }
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Named { turn: suspend g, all: Vec<suspend Ask -> usize> }
+impl Named {
+    fn again(&self) -> bool {
+        let mut seen = HashSet::new();
+        seen.insert(self.turn.clone());
+        !seen.insert(self.turn.clone()) && self.all == self.all.clone()
+    }
+}
+fn twice<T: Clone + PartialEq>(x: T) -> bool { let turn = suspend f(_, x); turn.clone() == turn }
+
+fn main() -> usize {
+    let named = Named { turn: suspend g(_, 1), all: vec![suspend g(_, 2)] };
+    let mut passed = 0;
+    if named.again() { passed += 1; }
+    if named.clone() == named { passed += 1; }
+    if twice("a".to_string()) { passed += 1; }
+    if !twice(0.0f64 / 0.0) { passed += 1; }
+    let mut seen = HashSet::new();
+    seen.insert(named.clone());
+    if seen.contains(&named) { passed += 1; }
+    if let Other::m(k) = suspend held(_, suspend g(_, 1)) {
+        if let Done(true) = k.resume(0) { passed += 1; }
+    }
+    passed
+}

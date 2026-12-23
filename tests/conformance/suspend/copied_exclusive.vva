@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// Two copies would hold one exclusive view.
+trait Ask { fn number(&mut self) -> usize; }
+fn f<A: Ask>(ops: &mut A, log: &mut Vec<usize>) { let n = ops.number(); log.push(n); }
+fn main() -> usize { let mut log = vec![0usize]; let turn = suspend f(_, &mut log); let other = turn.clone(); drop(other); 1 }

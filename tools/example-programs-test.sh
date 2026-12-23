@@ -12,7 +12,7 @@ work=$(mktemp -d "$PWD/target/example-programs.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
-expected=8 passed=0
+expected=9 passed=0
 
 # program NAME "GRANT ..." INPUT [ARGUMENT ...]
 program() {
@@ -35,6 +35,9 @@ program() {
 program concordance "input out errors" "$cases/text.txt"
 program diff "args files=$cases out" /dev/null text.txt changed.txt
 program elf "input out" "$cases/small.o"
+program explore "out" /dev/null
+grep -q '^peterson  *58 states  safe$' "$work/explore.want"
+grep -q '^crossed  *27 states  cannot finish$' "$work/explore.want"
 program formula "out" /dev/null
 program pack "args input out errors status" "$cases/text.txt" pack
 cp "$work/pack.want" "$work/packed"

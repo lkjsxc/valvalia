@@ -1,0 +1,4 @@
+// expect: reject E_SUSPEND
+// No function of this program can be in it.
+trait Ask { fn number(&mut self) -> i32; }
+fn main() -> usize { let all: Vec<suspend Ask -> i32> = Vec::new(); all.len() }

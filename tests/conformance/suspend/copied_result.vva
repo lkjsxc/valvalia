@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// The result is part of a turn too.
+struct Token { n: usize }
+trait Ask { fn n(&mut self) -> usize; }
+fn f<A: Ask>(ops: &mut A) -> Token { Token { n: ops.n() } }
+fn main() -> usize { let turn = suspend f(_); let _copy = turn.clone(); 1 }

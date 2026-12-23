@@ -1,0 +1,22 @@
+// expect: value 1
+// Each copy drops what it holds, once. `Clone` of the held value decides what a copy is.
+use std::cell::RefCell;
+struct Note<'l> { log: &'l RefCell<String>, mark: char }
+impl<'l> Drop for Note<'l> { fn drop(&mut self) { self.log.borrow_mut().push(self.mark); } }
+impl<'l> Clone for Note<'l> { fn clone(&self) -> Note<'l> { self.log.borrow_mut().push('+'); Note { log: self.log, mark: self.mark.to_ascii_uppercase() } } }
+trait Ask { fn go(&mut self); }
+fn two<'l, A: Ask>(ops: &mut A, a: Note<'l>, b: Note<'l>) { ops.go(); drop(a); ops.go(); let _keep = b; }
+fn main() -> usize {
+    let log = RefCell::new(String::new());
+    let turn = suspend two(_, Note { log: &log, mark: 'a' }, Note { log: &log, mark: 'b' });
+    let copy = turn.clone();
+    log.borrow_mut().push('|');
+    let Ask::go(k) = copy else { return 0; };
+    let next = k.resume(());
+    log.borrow_mut().push('|');
+    drop(turn);
+    log.borrow_mut().push('|');
+    drop(next);
+    assert_eq!(&*log.borrow(), "++|A|ba|B");
+    1
+}

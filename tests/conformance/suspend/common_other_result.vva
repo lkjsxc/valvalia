@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// The result is part of the common type.
+trait Ask { fn number(&mut self) -> i32; }
+fn add<A: Ask>(ops: &mut A, x: i32) -> i32 { ops.number() + x }
+fn yes<A: Ask>(ops: &mut A) -> bool { ops.number() > 0 }
+fn main() -> usize { let all: Vec<suspend Ask -> i32> = vec![suspend add(_, 1), suspend yes(_)]; all.len() }

@@ -3,7 +3,9 @@
 //! move into a continuation and the function returns. The checker sees only
 //! ordinary enums, moves and branches, and judges every loan in them.
 mod flow;
-use super::{Compiler, Instance, PendingFunction, Result, a, err, ir};
+mod helpers;
+mod obstacle;
+use super::{Builder, Compiler, Instance, PendingFunction, Result, a, err, ir};
 use crate::optimizer::{reads, remap};
 use flow::{Flow, Step};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +17,8 @@ pub(super) struct Catalog {
     split: BTreeMap<Key, Split>,
     /// Continuation types whose fields are not known yet.
     active: BTreeSet<usize>,
+    /// The functions that make a common turn: what each takes and returns.
+    joined: Option<Vec<(usize, usize, usize)>>,
 }
 
 struct Site {
@@ -72,6 +76,32 @@ pub(super) fn attribute(attrs: &[a::Attribute]) -> Option<(usize, Option<usize>)
 
 pub(super) fn used(source: &a::Program) -> bool {
     source.structs.iter().any(|definition| attribute(&definition.attrs).is_some())
+}
+
+/// The generated enum of all turns.
+pub(super) fn turn_type(source: &a::Program, declaration: a::DeclarationId) -> bool {
+    match source.declarations[declaration].item { a::Item::Enum(index) => source.enums[index].name == "$Turn", _ => false }
+}
+
+/// What a message says for a generated turn type.
+pub(super) fn shown(name: &str) -> Option<String> {
+    let at = name.find('$')?;
+    let mut parts = name[at..].split(':');
+    Some(match parts.next()? {
+        "$k" => format!("a turn of {}", parts.next()?),
+        "$held" => "a common turn".to_string(),
+        _ => return None,
+    })
+}
+
+/// Whether a value of this type may still become a common turn.
+pub(super) fn joins(source: &a::Program, declaration: a::DeclarationId) -> bool {
+    turn_type(source, declaration) && source.enums.iter().any(|definition| definition.name.starts_with("$held:"))
+}
+
+/// The continuation enum of `suspend Trait -> R`.
+pub(super) fn common_continuation(source: &a::Program, declaration: a::DeclarationId) -> bool {
+    match source.declarations[declaration].item { a::Item::Enum(index) => source.enums[index].name.starts_with("$held:"), _ => false }
 }
 
 fn within(outer: &ir::Place, inner: &ir::Place) -> bool {
@@ -399,6 +429,27 @@ fn apart(left: &[ir::Projection], right: &[ir::Projection]) -> bool {
 }
 
 impl Compiler<'_> {
+    /// How the source writes this turn type.
+    pub(super) fn shown_turn(&self, ty: usize) -> Option<String> {
+        if !turn_type(self.source, self.nominal_declaration(ty)?) { return None; }
+        let (_, args) = self.applications.get(&ty)?;
+        let (request, held) = self.applications.get(args.first()?)?;
+        let owner = &request[request.find("$request:")? + 9usize..];
+        if let Some((name, _)) = held.last().and_then(|last| self.applications.get(last)) {
+            if let Some(at) = name.find("$k:") {
+                let name = &name[at + 3usize..];
+                return Some(format!("suspend {}", &name[..name.find(':')?]));
+            }
+        }
+        Some(format!("suspend {owner} -> {}", self.display_type(*args.get(1usize)?)))
+    }
+
+    /// Whether a value of type `given` becomes a common turn of type `target`.
+    pub(super) fn turn_joins(&self, given: usize, target: usize) -> bool {
+        let turn = |ty: usize| -> bool { self.nominal_declaration(ty).is_some_and(|owner| joins(self.source, owner)) };
+        given != target && turn(given) && turn(target)
+    }
+
     fn suspended_key(&self, source: usize, substitutions: &BTreeMap<String, usize>) -> Key {
         let mut args = Vec::new();
         for parameter in &self.source.functions[source].generics {
@@ -462,14 +513,10 @@ impl Compiler<'_> {
         }
         self.prepare_opaque_definition(source)?;
         let index = self.instantiate(source, substitutions)?;
-        let mut selected: Option<Instance> = None;
-        for (function, pending) in &self.pending_functions {
-            if *function != index { continue; }
-            if let PendingFunction::Source(instance) = pending { selected = Some(instance.clone()); }
-        }
-        let function = self.compile_function(index, &selected.unwrap())?;
-        self.functions[index] = function.clone();
-        self.opaque.compiled.insert(index);
+        let Some((_, compiled)) = self.compiled_source(index)? else { unreachable!() };
+        let mut chain = vec![index];
+        let mut known: BTreeMap<usize, ir::Function> = BTreeMap::new();
+        let function = self.expand_helpers(compiled, asked, &mut chain, &mut known)?;
         for local in &function.locals {
             if self.reaches_active(local.ty) {
                 return Err(err(span, "E_SUSPEND", "a suspended function cannot hold its own turn"));
@@ -487,6 +534,43 @@ impl Compiler<'_> {
             pending.extend_from_slice(&self.parts(ty));
         }
         false
+    }
+
+    /// A common type lists its functions before their locals are known, so a
+    /// function that holds its own turn through one is found here. The generic
+    /// verifier sees the declared placeholder, which holds the parameters.
+    pub(super) fn holds_itself(&self, index: usize, instance: &Instance) -> Result<()> {
+        let Some((source, _)) = attribute(&self.source.functions[instance.source].attrs) else { return Ok(()); };
+        let key = self.suspended_key(source, &instance.substitutions);
+        let mut pending: Vec<usize> = Vec::new();
+        if let (true, Some(split)) = (self.contracts.is_none(), self.suspend.split.get(&key)) {
+            for local in &split.function.locals { pending.push(local.ty); }
+        }
+        // The continuations are the last field of each request.
+        for request in self.parts(self.functions[index].result) {
+            let ir::TypeKind::Enum { variants, .. } = &self.types[request].kind else { continue; };
+            for variant in variants {
+                let Some(last) = variant.fields.last() else { continue; };
+                if self.waiting_source(last.ty) == Some(source) { pending.extend_from_slice(&self.parts(last.ty)); }
+            }
+        }
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            if self.waiting_source(ty) == Some(source) && self.applications.get(&ty).is_some_and(|(_, args)| *args == key.1) {
+                return Err(err(self.source.functions[source].span, "E_SUSPEND",
+                    "a suspended function cannot hold its own turn, also not in the common type of its turns"));
+            }
+            pending.extend_from_slice(&self.parts(ty));
+        }
+        Ok(())
+    }
+
+    /// The function that waits in a continuation of this type.
+    fn waiting_source(&self, ty: usize) -> Option<usize> {
+        let a::Item::Struct(index) = self.source.declarations[self.nominal_declaration(ty)?].item else { return None; };
+        let (source, operation) = attribute(&self.source.structs[index].attrs)?;
+        if operation.is_some() { Some(source) } else { None }
     }
 
     /// Types stored in a value of this type, including behind owners.
@@ -955,6 +1039,36 @@ impl Compiler<'_> {
             if let Some(ir::Projection::VariantField(held, _)) = path.get(2usize) { if *held == *variant { return false; } }
         }
         true
+    }
+}
+
+impl Builder<'_, '_> {
+    /// A turn of one function where `suspend Trait -> R` is expected.
+    pub(super) fn turn_coercion(&mut self, value: (usize, usize), target: usize, span: a::Span) -> Result<Option<(usize, usize)>> {
+        let turn = |ty: usize| -> bool {
+            self.compiler.nominal_declaration(ty).is_some_and(|owner| turn_type(self.compiler.source, owner))
+        };
+        if !turn(value.1) || !turn(target) { return Ok(None); }
+        if self.compiler.suspend.joined.is_none() {
+            let mut joined = Vec::new();
+            for index in 0usize..self.compiler.source.functions.len() {
+                if !self.compiler.source.functions[index].attrs.iter().any(|attribute| attribute.name == "$joined") { continue; }
+                let function = self.compiler.instantiate(index, BTreeMap::new())?;
+                joined.push((self.compiler.functions[function].locals[1usize].ty, self.compiler.functions[function].result, function));
+            }
+            self.compiler.suspend.joined = Some(joined);
+        }
+        let mut selected: Option<usize> = None;
+        for (given, result, function) in self.compiler.suspend.joined.as_ref().unwrap() {
+            if *given == value.1 && *result == target { selected = Some(*function); }
+        }
+        let Some(function) = selected else { return Ok(None); };
+        let dst = self.temp(target);
+        let slot = self.compiler.functions[function].locals[0usize].ty;
+        let empty = self.temp(slot);
+        self.emit(ir::Op::Variant { dst: empty, variant: 0usize, fields: Vec::new() }, span.line);
+        self.emit(ir::Op::Call { dst, function, args: vec![empty, value.0] }, span.line);
+        Ok(Some((dst, target)))
     }
 }
 

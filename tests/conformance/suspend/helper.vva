@@ -1,6 +1,6 @@
-// expect: reject E_SUSPEND
-// Only the function itself can make requests.
-trait Net { fn now(&mut self) -> usize; fn put(&mut self, text: &str) -> usize; fn give(&mut self, text: String) -> usize; }
-fn h<N: Net>(net: &mut N) -> usize { net.now() }
-fn f<N: Net>(net: &mut N) -> usize { h(net) + 1 }
-fn main() -> usize { match suspend f(_) { Net::now(k) => { k.resume(1); 0 } _ => 1 } }
+// expect: value 9
+// A helper makes requests for the function that calls it.
+trait Ask { fn number(&mut self) -> i32; }
+fn twice<A: Ask>(ops: &mut A) -> i32 { ops.number() * 2 }
+fn add<A: Ask>(ops: &mut A) -> i32 { twice(ops) + 1 }
+fn main() -> i32 { match suspend add(_) { Ask::number(k) => match k.resume(4) { Done(n) => n, _ => 0 }, Done(n) => n } }

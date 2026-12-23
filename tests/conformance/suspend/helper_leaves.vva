@@ -1,0 +1,9 @@
+// expect: value 6
+// A later argument can leave the caller while a local is already lent.
+trait Ask { fn ask(&mut self, n: usize) -> usize; }
+fn h<A: Ask>(ops: &mut A, c: &mut usize, y: usize) -> usize { let r = ops.ask(y); *c += r; *c }
+fn f<A: Ask>(ops: &mut A, x: Option<usize>) -> usize { let mut v = vec![1usize, 2]; h(ops, &mut v[1], match x { None => return 0, Some(y) => y }) }
+fn main() -> usize {
+    assert!(matches!(suspend f(_, None), Done(0)));
+    match suspend f(_, Some(3)) { Ask::ask(n, k) => match k.resume(n + 1) { Done(n) => n, _ => 0 }, Done(_) => 1 }
+}

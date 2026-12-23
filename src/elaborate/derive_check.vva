@@ -9,6 +9,9 @@ pub(super) fn validate(compiler: &mut Compiler<'_>) -> Result<()> {
     implementation_contracts(compiler)?;
     for declaration in 0..compiler.source.declarations.len() {
         let item = compiler.source.declarations[declaration].clone();
+        // A generated turn type has each trait only where its fields do.
+        let own = match item.name.rfind("::") { Some(at) => at + 2usize, None => 0usize };
+        if item.name[own..].starts_with('$') { continue; }
         let (parameters, attrs, fields) = match item.item {
             a::Item::Struct(index) => {
                 let definition = &compiler.source.structs[index];

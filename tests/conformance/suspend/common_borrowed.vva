@@ -1,0 +1,22 @@
+// expect: value 7
+// A common turn borrows what its functions borrow, under one region.
+use std::cell::RefCell;
+trait Io<T> { fn put(&mut self, text: &str, extra: T) -> usize; }
+fn once<I: Io<u8>>(io: &mut I, text: &str) -> usize { io.put(text, 1) }
+fn twice<I: Io<u8>>(io: &mut I, text: &str, log: &RefCell<Vec<usize>>) -> usize { let n = io.put(text, 2); log.borrow_mut().push(n); n + io.put(&text[1..], 3) }
+struct Queue<'a> { waiting: Vec<suspend Io<'a, u8> -> usize> }
+fn main() -> usize {
+    let text = String::from("abc");
+    let log = RefCell::new(Vec::new());
+    let mut total = 0;
+    {
+        let mut queue = Queue { waiting: Vec::new() };
+        queue.waiting.push(suspend once(_, &text));
+        queue.waiting.push(suspend twice(_, &text, &log));
+        while let Some(turn) = queue.waiting.pop() {
+            match turn { Io::put(t, extra, k) => { let n = t.len(); assert!(extra > 0); queue.waiting.push(k.resume(n)); } Done(n) => total += n }
+        }
+    }
+    assert_eq!(total, 8);
+    total - log.borrow().len()
+}

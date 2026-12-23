@@ -2,15 +2,18 @@
 //! type, one request enum per operations trait, one continuation per operation
 //! and a start function. Their bodies only fix the types here. The elaborator
 //! fills them from the checked body of the function itself.
+mod common;
+mod copies;
 use super::{FunctionId, FunctionOwner, Namespace, Resolver, Result};
 use crate::ast::*;
-use crate::syntax::suspend::SUSPEND;
+use crate::syntax::suspend::{COMMON, SUSPEND};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Reserved item names. The rest is an arena index, then an optional member.
 const TURN: &str = "$turn:";
 const REQUEST: &str = "$request:";
 const START: &str = "$start:";
+const HELD: &str = "$held:";
 const REGION: &str = "'$s";
 /// Type nodes 0 and 1 are the shared omitted type and unit.
 const UNIT: usize = 1;
@@ -23,20 +26,22 @@ fn plain(name: String, args: Vec<TypeId>) -> Path {
 
 pub(super) fn needed(program: &Program) -> bool {
     program.exprs.iter().any(|node| matches!(&node.kind, Expr::Path(path) if path.name.starts_with(SUSPEND)))
-        || program.types.iter().any(|node| matches!(&node.kind, Type::Path(path) if path.name.starts_with(SUSPEND)))
+        || program.types.iter().any(|node| matches!(&node.kind, Type::Path(path)
+            if path.name.starts_with(SUSPEND) || path.name.starts_with(COMMON)))
 }
 
 /// The item a reserved path names, and the member written after it.
 pub(super) fn reserved(name: &str) -> Option<(Item, String)> {
     let (rest, kind) = if let Some(rest) = name.strip_prefix(TURN) { (rest, 0usize) }
         else if let Some(rest) = name.strip_prefix(REQUEST) { (rest, 1usize) }
+        else if let Some(rest) = name.strip_prefix(HELD) { (rest, 3usize) }
         else { (name.strip_prefix(START)?, 2usize) };
     let (index, member) = match rest.find("::") {
         Some(at) => (&rest[..at], rest[at..].to_string()),
         None => (rest, String::new()),
     };
     let index = index.parse::<usize>().ok()?;
-    let item = match kind { 0usize => Item::Alias(index), 1usize => Item::Enum(index), _ => Item::Function(index) };
+    let item = match kind { 0usize => Item::Alias(index), 1usize => Item::Enum(index), 3usize => Item::Struct(index), _ => Item::Function(index) };
     Some((item, member))
 }
 
@@ -56,6 +61,10 @@ struct Expansion<'a> {
     slot: Option<usize>,
     requests: BTreeMap<usize, usize>,
     done: BTreeMap<usize, Suspended>,
+    /// The suspended functions that a common type can hold.
+    members: Vec<common::Member>,
+    /// The key of each common type, by its alias.
+    commons: BTreeMap<usize, String>,
 }
 
 /// The operations parameter of a suspended function.
@@ -64,7 +73,7 @@ struct Operations { generic: String, declaration: usize, bound: TypeId, args: Ve
 pub(super) fn expand(source: &Program) -> Result<Program> {
     let names = Resolver::new(source)?;
     let mut expansion = Expansion { names: &names, p: source.clone(), turn: None, slot: None,
-        requests: BTreeMap::new(), done: BTreeMap::new() };
+        requests: BTreeMap::new(), done: BTreeMap::new(), members: Vec::new(), commons: BTreeMap::new() };
     for id in 0usize..source.types.len() {
         let node = source.types[id].clone();
         let Type::Path(mut path) = node.kind else { continue; };
@@ -83,6 +92,17 @@ pub(super) fn expand(source: &Program) -> Result<Program> {
         path.name = format!("{START}{}", item.start);
         expansion.p.exprs[id].kind = Expr::Path(path);
     }
+    // A generated item copied some of these types before their turns were known.
+    for id in source.types.len()..expansion.p.types.len() {
+        let node = expansion.p.types[id].clone();
+        let Type::Path(mut path) = node.kind else { continue; };
+        let Some(name) = written(&path.name) else { continue; };
+        let scope = match node.block { Some(block) => source.scopes.len() + block, None => node.scope };
+        let item = expansion.function(&name, scope, node.span)?;
+        path.name = format!("{TURN}{}", item.alias);
+        expansion.p.types[id].kind = Type::Path(path);
+    }
+    expansion.common()?;
     // `_` fills the slot of the operations with a value that holds nothing.
     for id in 0usize..source.exprs.len() {
         let node = source.exprs[id].clone();
@@ -192,8 +212,9 @@ impl Expansion<'_> {
         let index = self.p.enums.len();
         self.p.enums.push(Enum { name: "$Turn".to_string(), module: module.to_string(),
             generics: vec![Self::parameter("$Q", span), Self::parameter("$R", span)], predicates: Vec::new(),
-            variants, attrs: Vec::new(), public: Visibility::Public, span });
+            variants, attrs: vec![Self::copied(span)], public: Visibility::Public, span });
         self.turn = Some(index);
+        self.hashed(Item::Enum(index));
         index
     }
 
@@ -233,6 +254,7 @@ impl Expansion<'_> {
         if !owner.bounds.is_empty() || !owner.associated.is_empty() || !owner.constants.is_empty() {
             return Err(problem(owner.span, "a suspended trait has only operations"));
         }
+        if owner.methods.is_empty() { return Err(problem(owner.span, "a suspended trait has at least one operation")); }
         let scope = self.names.scope(&owner.module);
         let mut generics = vec![Self::parameter(REGION, owner.span)];
         for parameter in &owner.generics { if !parameter.lifetime { generics.push(parameter.clone()); } }
@@ -254,8 +276,9 @@ impl Expansion<'_> {
         }
         let id = self.p.enums.len();
         self.p.enums.push(Enum { name: format!("$request:{}", owner.name), module: owner.module.clone(), generics,
-            predicates: Vec::new(), variants, attrs: Vec::new(), public: owner.public, span: owner.span });
+            predicates: Vec::new(), variants, attrs: vec![Self::copied(owner.span)], public: owner.public, span: owner.span });
         self.requests.insert(index, id);
+        self.hashed(Item::Enum(id));
         Ok(id)
     }
 
@@ -382,7 +405,9 @@ impl Expansion<'_> {
             let id = self.p.structs.len();
             self.p.structs.push(Struct { name: name.clone(), module: function.module.clone(), generics: generics.clone(),
                 predicates: Vec::new(), fields, tuple: true, unit: false, public: function.public, span: site,
-                attrs: vec![Attribute { name: "$suspended".to_string(), args: vec![format!("{index}"), format!("{at}")], span: site }] });
+                attrs: vec![Attribute { name: "$suspended".to_string(), args: vec![format!("{index}"), format!("{at}")], span: site },
+                    Self::copied(site)] });
+            self.hashed(Item::Struct(id));
             let ty = self.named(&name, arguments.clone(), scope, site);
             continuations.push((id, ty));
             selected.push(ty);
@@ -418,6 +443,16 @@ impl Expansion<'_> {
                 target: ty, trait_ty: None, methods: vec![resume], associated: Vec::new(), constants: Vec::new(),
                 span: site, authored: None });
         }
+        if generics.len() == 1usize {
+            let mut held = Vec::new();
+            for (id, _) in &continuations { held.push(*id); }
+            let mut args = Vec::new();
+            for argument in &operations.args {
+                if !matches!(&self.p.types[*argument].kind, Type::Path(path) if path.name.starts_with('\'')) { args.push(*argument); }
+            }
+            self.members.push(common::Member { function: index, alias, declaration: operations.declaration, args,
+                result: function.result, continuations: held });
+        }
         let item = Suspended { alias, start };
         self.done.insert(index, item.clone());
         Ok(item)
@@ -442,9 +477,13 @@ impl Expansion<'_> {
             arguments.push(self.named(&parameter.name, Vec::new(), scope, site));
             declared_types.push(parameter);
         }
+        // The placeholder of a continuation holds this type, and must not lose
+        // a trait because of it where the generic verifier looks.
+        let id = self.p.structs.len();
         self.p.structs.push(Struct { name: name.clone(), module: function.module.clone(), generics: declared_types.clone(),
             predicates: Vec::new(), fields: Vec::new(), tuple: false, unit: true, public: function.public, span: site,
-            attrs: Vec::new() });
+            attrs: vec![Self::copied(site)] });
+        self.hashed(Item::Struct(id));
         let target = self.named(&name, arguments, scope, site);
         let mut declared: BTreeSet<String> = BTreeSet::new();
         for parameter in &owner.generics { if parameter.lifetime { declared.insert(parameter.name.clone()); } }

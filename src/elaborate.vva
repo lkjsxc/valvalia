@@ -1772,7 +1772,9 @@ impl Compiler<'_> {
         if let Some(function) = self.library_primitive(index, instance) {
             return Ok(function);
         }
+        self.holds_itself(index, instance)?;
         if let Some(function) = self.suspended_body(index, instance) { return Ok(function); }
+        if let Some(function) = self.turn_hash(index, instance)? { return Ok(function); }
         let definition = match self.definition_types.remove(&instance.source) {
             Some(definition) => definition,
             None => definition_types::infer(
@@ -3097,6 +3099,7 @@ impl Builder<'_, '_> {
             if target != value.1 {
                 if let Some(converted) = self.dyn_coercion(value, target, span)? { return Ok(converted); }
             if let Some(value) = self.callable_coercion(value, target, span)? { return Ok(value); }
+                if let Some(value) = self.turn_coercion(value, target, span)? { return Ok(value); }
                 if let (
                     ir::TypeKind::Ref {
                         inner: want,

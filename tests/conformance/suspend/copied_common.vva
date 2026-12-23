@@ -1,0 +1,30 @@
+// expect: value 1
+// A state that holds common turns can be a key, also through a generic function.
+use std::collections::HashMap;
+use std::hash::Hash;
+trait Ask { fn number(&mut self, at: usize) -> usize; }
+fn once<A: Ask>(ops: &mut A, at: usize) -> usize { ops.number(at) }
+fn twice<A: Ask>(ops: &mut A, at: usize) -> usize { ops.number(at) + ops.number(at + 1) }
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct State<T> { turns: Vec<T>, answers: usize }
+fn count<T: Clone + Eq + Hash>(states: &[State<T>]) -> usize {
+    let mut seen: HashMap<State<T>, usize> = HashMap::new();
+    for state in states { let n = seen.get(state).copied().unwrap_or(0); seen.insert(state.clone(), n + 1); }
+    seen.len()
+}
+fn main() -> usize {
+    let turns: Vec<suspend Ask -> usize> = vec![suspend once(_, 1), suspend twice(_, 1), suspend twice(_, 0)];
+    let start = State { turns, answers: 0 };
+    let mut states = vec![start.clone(), start.clone()];
+    for i in 0..3usize {
+        let mut next = start.clone();
+        next.turns[i] = match next.turns[i].clone() { Ask::number(at, k) => k.resume(at), Done(n) => Done(n) };
+        states.push(next);
+    }
+    let mut last = states[4].clone();
+    last.turns[2] = match last.turns[2].clone() { Ask::number(at, k) => k.resume(at), Done(n) => Done(n) };
+    assert!(last.turns[2] == Done(1));
+    states.push(last);
+    assert_eq!(count(&states), 5);
+    1
+}

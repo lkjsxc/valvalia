@@ -1,0 +1,36 @@
+// expect: value 1
+// `suspend Trait -> R` holds the turns of different functions in one place.
+trait Ask { fn number(&mut self, at: usize) -> i32; fn stop(&mut self) -> bool; }
+fn add<A: Ask>(ops: &mut A, x: i32) -> i32 { ops.number(0) + x }
+fn sub<A: Ask>(ops: &mut A, x: i32) -> i32 { let mut left = 100; while !ops.stop() { left -= ops.number(1) + x; } left }
+fn none<A: Ask>(_ops: &mut A, name: String) -> i32 { name.len() as i32 }
+type Number = i32;
+struct Waiting { turn: Option<suspend Ask -> i32>, answers: usize }
+fn step(turn: suspend Ask -> Number, waiting: &mut Waiting) {
+    waiting.turn = Some(match turn {
+        Ask::number(at, k) => { waiting.answers += 1; k.resume(at as i32 + 4) }
+        Ask::stop(k) => { waiting.answers += 1; k.resume(waiting.answers > 5) }
+        Done(n) => Done(n),
+    });
+}
+fn run(turn: suspend Ask -> i32) -> i32 {
+    let mut waiting = Waiting { turn: Some(turn), answers: 0 };
+    loop {
+        let Some(turn) = waiting.turn.take() else { return -1; };
+        if let Done(n) = turn { return n; }
+        step(turn, &mut waiting);
+    }
+}
+fn chosen(which: usize) -> suspend Ask -> i32 {
+    if which == 0 { return suspend add(_, 2); }
+    match which { 1 => suspend sub(_, 3), _ => suspend none(_, "abc".to_string()) }
+}
+fn main() -> usize {
+    let all: Vec<suspend Ask -> i32> = vec![suspend add(_, 1), suspend sub(_, 1), suspend none(_, "four".to_string())];
+    assert_eq!(all.len(), 3);
+    let mut results = Vec::new();
+    for turn in all { results.push(run(turn)); }
+    for which in 0..3usize { results.push(run(chosen(which))); }
+    assert_eq!(results, vec![5, 82, 4, 6, 76, 3]);
+    1
+}

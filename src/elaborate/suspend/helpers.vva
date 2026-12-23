@@ -1,0 +1,427 @@
+//! A helper that takes the operations becomes part of the body that calls it,
+//! so its requests pause that body. A view of a place that the caller lends for
+//! the call is replaced by the place itself: the owner can then move into a
+//! continuation while the helper waits. The checker judges the result.
+use super::{Compiler, Instance, PendingFunction, Result, Use, a, err, ir, operations_use};
+use crate::optimizer::{reads, remap};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A body with its helpers in place has at most this many instructions.
+const EXPANDED: usize = 1048576usize;
+
+/// What a caller lends: the place, whether the view is a slice of it, the
+/// function that views a String as text and what it takes, and whether the view is
+/// exclusive.
+#[derive(Clone)]
+struct Loan { place: ir::Place, slice: bool, text: Option<usize>, owner: usize, mutable: bool }
+
+#[derive(Default)]
+struct Call { helper: Option<ir::Function>, loans: Vec<Option<Loan>> }
+
+fn at(from: &ir::Instruction, op: ir::Op) -> ir::Instruction {
+    ir::Instruction { op, file: from.file, line: from.line, column: from.column }
+}
+
+/// Whether `op` can give `local` another value or end it. A place inside it
+/// keeps its meaning otherwise.
+fn replaces(op: &ir::Op, local: usize) -> bool {
+    if op.destination() == Some(local) { return true; }
+    match op {
+        ir::Op::Assign { place, .. } | ir::Op::Drop { place } | ir::Op::DropIf { place }
+        | ir::Op::Read { place, moving: true, .. } => place.local == local,
+        ir::Op::Borrow { .. } | ir::Op::SliceBorrow { .. } | ir::Op::ViewRange { .. } | ir::Op::Read { .. }
+        | ir::Op::TagTest { .. } => false,
+        _ => super::taken(op).contains(&local),
+    }
+}
+
+/// The instruction in the same block that gives `local` its value before `end`.
+fn defined(body: &[ir::Instruction], end: usize, local: usize) -> Option<usize> {
+    let mut at = end;
+    let mut depth = 0usize;
+    while at > 0usize {
+        at -= 1usize;
+        let op = &body[at].op;
+        match op {
+            ir::Op::End => depth += 1usize,
+            ir::Op::If { .. } | ir::Op::Loop => { if depth == 0usize { return None; } depth -= 1usize; }
+            ir::Op::Else => { if depth == 0usize { return None; } }
+            _ => {}
+        }
+        if depth == 0usize && op.destination() == Some(local) {
+            return if kept(body, at, end, local) { Some(at) } else { None };
+        }
+    }
+    None
+}
+
+/// Whether `local` keeps its value from `from` to `end`. Code that only runs
+/// on the way out of their block does not count: it never reaches `end`.
+fn kept(body: &[ir::Instruction], from: usize, end: usize, local: usize) -> bool {
+    let mut skipped: BTreeSet<usize> = BTreeSet::new();
+    for exit in leaving(body, from, end) {
+        let mut at = exit;
+        let mut depth = 0usize;
+        while at > from + 1usize {
+            at -= 1usize;
+            match &body[at].op {
+                ir::Op::End => depth += 1usize,
+                ir::Op::If { .. } | ir::Op::Loop => { if depth == 0usize { break; } depth -= 1usize; }
+                ir::Op::Else => { if depth == 0usize { break; } }
+                // This jump can stay inside, so what comes before it counts.
+                ir::Op::Break | ir::Op::BreakTo { .. } | ir::Op::Continue | ir::Op::ContinueTo { .. } => break,
+                _ => {}
+            }
+            skipped.insert(at);
+        }
+    }
+    for at in from + 1usize..end {
+        if !skipped.contains(&at) && replaces(&body[at].op, local) { return false; }
+    }
+    true
+}
+
+/// The instructions between `from` and `end` that leave the block of both.
+fn leaving(body: &[ir::Instruction], from: usize, end: usize) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut open: Vec<bool> = Vec::new();
+    for at in from..end {
+        let depth = match &body[at].op {
+            ir::Op::Loop => { open.push(true); continue; }
+            ir::Op::If { .. } => { open.push(false); continue; }
+            ir::Op::End => { open.pop(); continue; }
+            ir::Op::Return { .. } => { found.push(at); continue; }
+            ir::Op::Break | ir::Op::Continue => 0usize,
+            ir::Op::BreakTo { depth } | ir::Op::ContinueTo { depth } => *depth,
+            _ => continue,
+        };
+        if depth >= open.iter().filter(|repeated: &&bool| **repeated).count() { found.push(at); }
+    }
+    found
+}
+
+/// Instructions to add before a position, and after the call at a position.
+#[derive(Default)]
+struct Added { before: BTreeMap<usize, Vec<ir::Instruction>>, after: BTreeMap<usize, Vec<ir::Instruction>> }
+
+/// The types, and the functions that lend a String where `&str` is expected.
+struct Known<'a> { types: &'a Vec<ir::Type>, text: Vec<usize> }
+
+/// The place that `local` views at `end`, through views made only for this call.
+/// Each index is copied where the view is made, because it may end before the
+/// call. The copy ends after the call, or where control leaves before it.
+fn lent(function: &mut ir::Function, call: usize, end: usize, local: usize, known: &Known<'_>, added: &mut Added) -> Option<Loan> {
+    let from = defined(&function.body, end, local)?;
+    if let ir::Op::Call { function: target, args, .. } = function.body[from].op.clone() {
+        if !known.text.contains(&target) { return None; }
+        let given = args[0usize];
+        let mut loan = lent(function, call, from, given, known, added)?;
+        if loan.slice || loan.text.is_some() || !kept(&function.body, from, end, loan.place.local) { return None; }
+        if loan.mutable { return None; }
+        loan.text = Some(target);
+        loan.owner = function.locals[given].ty;
+        return Some(loan);
+    }
+    let mut loan = match &function.body[from].op {
+        // A copy of a shared view lends what that view looks at.
+        ir::Op::Read { place, moving: false, .. } if place.projections.is_empty()
+            && matches!(known.types[function.locals[local].ty].kind, ir::TypeKind::Ref { mutable: false, .. }) =>
+            Loan { place: ir::Place { local: place.local, projections: vec![ir::Projection::Deref] }, slice: false,
+                text: None, owner: ir::UNIT, mutable: false },
+        ir::Op::Borrow { place, mutable, .. } => Loan { place: place.clone(), slice: false, text: None, owner: ir::UNIT, mutable: *mutable },
+        ir::Op::SliceBorrow { place, mutable, .. } => Loan { place: place.clone(), slice: true, text: None, owner: ir::UNIT, mutable: *mutable },
+        _ => return None,
+    };
+    let source = function.body[from].clone();
+    let through = matches!(loan.place.projections.first(), Some(ir::Projection::Deref));
+    if through {
+        if let Some(outer) = lent(function, call, from, loan.place.local, known, added) {
+            let rest = loan.place.projections[1usize..].to_vec();
+            if outer.slice {
+                if rest.is_empty() { loan.slice = true; }
+                else if !matches!(rest[0usize], ir::Projection::Index(_)) { return None; }
+            }
+            if outer.text.is_some() {
+                if !rest.is_empty() || loan.slice { return None; }
+                loan.text = outer.text;
+                loan.owner = outer.owner;
+            }
+            let mut place = outer.place;
+            place.projections.extend_from_slice(&rest);
+            loan.place = place;
+        }
+    }
+    if !kept(&function.body, from, end, loan.place.local) { return None; }
+    for step in 0usize..loan.place.projections.len() {
+        let ir::Projection::Index(index) = loan.place.projections[step] else { continue; };
+        let copy = function.locals.len();
+        function.locals.push(ir::Local { name: "$".to_string(), ty: function.locals[index].ty, mutable: false });
+        for exit in leaving(&function.body, from, call) {
+            let ended = at(&function.body[exit], ir::Op::Drop { place: ir::Place::local(copy) });
+            added.before.entry(exit).or_default().push(ended);
+        }
+        added.before.entry(from).or_default().push(at(&source,
+            ir::Op::Read { dst: copy, place: ir::Place::local(index), moving: false }));
+        let ended = at(&function.body[call], ir::Op::Drop { place: ir::Place::local(copy) });
+        added.after.entry(call).or_default().push(ended);
+        loan.place.projections[step] = ir::Projection::Index(copy);
+    }
+    Some(loan)
+}
+
+/// Whether every use of this parameter looks through it or copies it.
+fn replaceable(helper: &ir::Function, param: usize, loan: &Loan) -> bool {
+    let slice = loan.slice;
+    for instruction in &helper.body {
+        let op = &instruction.op;
+        if op.destination() == Some(param) { return false; }
+        // Text is viewed again for each use, so only the view itself must stay.
+        if loan.text.is_some() {
+            if let ir::Op::Assign { place, .. } | ir::Op::Borrow { place, mutable: true, .. } = op {
+                if place.local == param { return false; }
+            }
+            if let ir::Op::Borrow { place, .. } = op {
+                if place.local == param && place.projections.is_empty() { return false; }
+            }
+            continue;
+        }
+        if !reads(op, param) { continue; }
+        let place = match op {
+            ir::Op::Drop { place } | ir::Op::DropIf { place } => {
+                if place.local == param && place.projections.is_empty() { continue; }
+                place
+            }
+            ir::Op::Read { place, .. } => {
+                if place.local == param && place.projections.is_empty() { continue; }
+                place
+            }
+            ir::Op::Borrow { place, .. } | ir::Op::ViewRange { place, .. } => {
+                if slice && place.local == param && place.projections.len() == 1usize { continue; }
+                place
+            }
+            ir::Op::SliceBorrow { place, .. } | ir::Op::TagTest { place, .. } | ir::Op::Assign { place, .. } => place,
+            // Every other operation takes the view itself, and gets a new one.
+            _ => continue,
+        };
+        if place.local != param { continue; }
+        if !matches!(place.projections.first(), Some(ir::Projection::Deref)) { return false; }
+        if slice && !matches!(place.projections.get(1usize), Some(ir::Projection::Index(_))) { return false; }
+    }
+    true
+}
+
+impl Loan {
+    fn view(&self, dst: usize) -> ir::Op {
+        let place = self.place.clone();
+        if self.slice { ir::Op::SliceBorrow { dst, place, mutable: self.mutable } }
+        else { ir::Op::Borrow { dst, place, mutable: self.mutable } }
+    }
+}
+
+/// Give `dst` a new view of what is lent.
+fn viewed(function: &mut ir::Function, body: &mut Vec<ir::Instruction>, from: &ir::Instruction, loan: &Loan, dst: usize) {
+    let Some(target) = loan.text else { body.push(at(from, loan.view(dst))); return; };
+    let owner = function.locals.len();
+    function.locals.push(ir::Local { name: "$".to_string(), ty: loan.owner, mutable: false });
+    body.push(at(from, loan.view(owner)));
+    body.push(at(from, ir::Op::Call { dst, function: target, args: vec![owner] }));
+}
+
+/// Replace what a parameter views by the lent place.
+fn direct(place: &mut ir::Place, loans: &BTreeMap<usize, Loan>) -> bool {
+    let Some(loan) = loans.get(&place.local) else { return false; };
+    let mut projections = loan.place.projections.clone();
+    projections.extend_from_slice(&place.projections[1usize..]);
+    let whole = place.projections.len() == 1usize;
+    *place = ir::Place { local: loan.place.local, projections };
+    loan.slice && whole
+}
+
+/// Append `helper` in place of a call. `loans` holds the lent parameters.
+fn append(function: &mut ir::Function, body: &mut Vec<ir::Instruction>, call: &ir::Instruction, helper: &ir::Function,
+    args: &[usize], dst: usize, given: &[Option<Loan>]) {
+    let mut mapping = Vec::new();
+    let mut loans: BTreeMap<usize, Loan> = BTreeMap::new();
+    for (index, local) in helper.locals.iter().enumerate() {
+        mapping.push(function.locals.len());
+        function.locals.push(local.clone());
+        if index >= helper.params { continue; }
+        if let Some(loan) = &given[index] {
+            loans.insert(mapping[index], loan.clone());
+            body.push(at(call, ir::Op::Drop { place: ir::Place::local(args[index]) }));
+        } else {
+            body.push(at(call, ir::Op::Read { dst: mapping[index], place: ir::Place::local(args[index]), moving: true }));
+        }
+    }
+    let mut returns = 0usize;
+    for instruction in &helper.body { if let ir::Op::Return { .. } = instruction.op { returns += 1usize; } }
+    let last = helper.body.last().map(|instruction: &ir::Instruction| &instruction.op);
+    let straight = returns == 1usize && matches!(last, Some(ir::Op::Return { .. }));
+    if !straight { body.push(at(call, ir::Op::Loop)); }
+    let mut open: Vec<bool> = Vec::new();
+    for source in &helper.body {
+        let mut instruction = source.clone();
+        instruction.file = Some(source.file.unwrap_or(helper.file));
+        match &source.op {
+            ir::Op::Loop => open.push(true),
+            ir::Op::If { .. } => open.push(false),
+            ir::Op::End => { open.pop(); }
+            _ => {}
+        }
+        let mut op = remap(&source.op, &mapping);
+        let mut ended: Vec<usize> = Vec::new();
+        let mut views: Vec<ir::Instruction> = Vec::new();
+        // A view that an operation takes is made again just before it.
+        for param in 0usize..helper.params {
+            let Some(loan) = loans.get(&mapping[param]) else { continue; };
+            let taken = super::taken(&source.op).contains(&param);
+            if !taken {
+                // Text has no place of its own, so any other use gets a view too.
+                if loan.text.is_none() || !reads(&source.op, param) { continue; }
+                match &source.op {
+                    ir::Op::Drop { place } | ir::Op::DropIf { place } | ir::Op::Read { place, .. }
+                        if place.projections.is_empty() => continue,
+                    _ => {}
+                }
+            }
+            let view = function.locals.len();
+            function.locals.push(ir::Local { name: "$".to_string(), ty: helper.locals[param].ty, mutable: false });
+            viewed(function, body, &instruction, loan, view);
+            let mut renamed: Vec<usize> = Vec::new();
+            for local in 0usize..function.locals.len() { renamed.push(if local == mapping[param] { view } else { local }); }
+            op = remap(&op, &renamed);
+            if !taken { ended.push(view); }
+        }
+        op = match op {
+            ir::Op::Drop { place } | ir::Op::DropIf { place }
+                if place.projections.is_empty() && loans.contains_key(&place.local) => continue,
+            ir::Op::Read { dst, place, .. } if place.projections.is_empty() && loans.contains_key(&place.local) => {
+                viewed(function, body, &instruction, loans.get(&place.local).unwrap(), dst);
+                continue;
+            }
+            ir::Op::Read { dst, mut place, moving } => { direct(&mut place, &loans); ir::Op::Read { dst, place, moving } }
+            ir::Op::Borrow { dst, mut place, mutable } => {
+                if direct(&mut place, &loans) { ir::Op::SliceBorrow { dst, place, mutable } }
+                else { ir::Op::Borrow { dst, place, mutable } }
+            }
+            ir::Op::SliceBorrow { dst, mut place, mutable } => { direct(&mut place, &loans); ir::Op::SliceBorrow { dst, place, mutable } }
+            ir::Op::ViewRange { dst, mut place, start, end, inclusive, mutable } => {
+                direct(&mut place, &loans);
+                ir::Op::ViewRange { dst, place, start, end, inclusive, mutable }
+            }
+            ir::Op::Assign { mut place, src } => { direct(&mut place, &loans); ir::Op::Assign { place, src } }
+            ir::Op::Drop { mut place } => { direct(&mut place, &loans); ir::Op::Drop { place } }
+            ir::Op::DropIf { mut place } => { direct(&mut place, &loans); ir::Op::DropIf { place } }
+            ir::Op::TagTest { dst, mut place, variant } => { direct(&mut place, &loans); ir::Op::TagTest { dst, place, variant } }
+            ir::Op::Return { src } => {
+                body.push(at(&instruction, ir::Op::Read { dst, place: ir::Place::local(src), moving: true }));
+                if straight { continue; }
+                ir::Op::BreakTo { depth: open.iter().filter(|repeated: &&bool| **repeated).count() }
+            }
+            op => op,
+        };
+        for view in &ended { views.push(at(&instruction, ir::Op::Drop { place: ir::Place::local(*view) })); }
+        instruction.op = op;
+        body.push(instruction);
+        body.extend_from_slice(&views);
+    }
+    if !straight { body.push(at(call, ir::Op::End)); }
+}
+
+impl Compiler<'_> {
+    /// The checked body of a function that has a source.
+    pub(super) fn compiled_source(&mut self, index: usize) -> Result<Option<(usize, ir::Function)>> {
+        let mut selected: Option<Instance> = None;
+        for (function, pending) in &self.pending_functions {
+            if *function != index { continue; }
+            if let PendingFunction::Source(instance) = pending { selected = Some(instance.clone()); }
+        }
+        let Some(instance) = selected else { return Ok(None); };
+        if !self.opaque.compiled.contains(&index) {
+            let function = self.compile_function(index, &instance)?;
+            self.functions[index] = function;
+            self.opaque.compiled.insert(index);
+        }
+        Ok(Some((instance.source, self.functions[index].clone())))
+    }
+
+    fn text_views(&self) -> Vec<usize> {
+        let mut found = Vec::new();
+        let Ok(source) = self.names.library_function("string", "__valvalia_as_str", a::Span::default()) else { return found; };
+        for (index, pending) in &self.pending_functions {
+            if let PendingFunction::Source(instance) = pending { if instance.source == source { found.push(*index); } }
+        }
+        found
+    }
+
+    /// `function` with every helper that takes the operations in place.
+    /// `chain` holds the functions whose bodies are being completed.
+    pub(super) fn expand_helpers(&mut self, function: ir::Function, asked: usize, chain: &mut Vec<usize>,
+        known: &mut BTreeMap<usize, ir::Function>) -> Result<ir::Function> {
+        let mut function = function;
+        let mut operations: Vec<bool> = Vec::new();
+        for local in &function.locals { operations.push(self.holds_operations(local.ty, asked)); }
+        let mut calls: BTreeMap<usize, Call> = BTreeMap::new();
+        for position in 0usize..function.body.len() {
+            let ir::Op::Call { function: target, args, .. } = &function.body[position].op else { continue; };
+            let target = *target;
+            if !args.iter().any(|argument| operations[*argument]) || self.asked_operation(target).is_some() { continue; }
+            let instruction = function.body[position].clone();
+            if chain.contains(&target) {
+                return Err(self.at(&function, &instruction,
+                    "a suspended function cannot call itself with its operations, directly or through a helper; use a loop"));
+            }
+            let mut helper: Option<ir::Function> = known.get(&target).cloned();
+            if helper.is_none() {
+                let Some((source, compiled)) = self.compiled_source(target)? else { continue; };
+                for attribute in &self.source.functions[source].attrs {
+                    if matches!(attribute.name.as_str(), "requires" | "ensures" | "authority") {
+                        return Err(self.at(&function, &instruction,
+                            "a helper with a contract cannot take the operations of a suspended function yet"));
+                    }
+                }
+                chain.push(target);
+                let expanded = self.expand_helpers(compiled, asked, chain, known)?;
+                chain.pop();
+                known.insert(target, expanded.clone());
+                helper = Some(expanded);
+            }
+            calls.insert(position, Call { helper, loans: Vec::new() });
+        }
+        if calls.is_empty() { return Ok(function); }
+        let mut added = Added::default();
+        let lending = Known { types: &self.types, text: self.text_views() };
+        for position in 0usize..function.body.len() {
+            let Some(call) = calls.get_mut(&position) else { continue; };
+            let ir::Op::Call { args, .. } = function.body[position].op.clone() else { continue; };
+            let helper = call.helper.as_ref().unwrap();
+            let mut loans: Vec<Option<Loan>> = Vec::new();
+            for (index, argument) in args.iter().enumerate() {
+                let mut loan: Option<Loan> = None;
+                if !operations[*argument] { loan = lent(&mut function, position, position, *argument, &lending, &mut added); }
+                loans.push(loan.filter(|loan: &Loan| replaceable(helper, index, loan)));
+            }
+            call.loans = loans;
+        }
+        let source = std::mem::replace(&mut function.body, Vec::new());
+        let mut body: Vec<ir::Instruction> = Vec::new();
+        for (position, instruction) in source.iter().enumerate() {
+            if let Some(copies) = added.before.get(&position) { body.extend_from_slice(copies); }
+            let (Some(call), ir::Op::Call { dst, args, .. }) = (calls.get(&position), &instruction.op) else {
+                body.push(instruction.clone());
+                continue;
+            };
+            append(&mut function, &mut body, instruction, call.helper.as_ref().unwrap(), args, *dst, &call.loans);
+            if let Some(ended) = added.after.get(&position) { body.extend_from_slice(ended); }
+            if body.len() > EXPANDED {
+                let mut span = a::Span::default();
+                span.file = instruction.file.unwrap_or(function.file);
+                span.line = instruction.line;
+                span.column = instruction.column;
+                return Err(err(span, "E_SUSPEND", "the helpers of this suspended function are too large in one body"));
+            }
+        }
+        function.body = body;
+        Ok(function)
+    }
+}

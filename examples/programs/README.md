@@ -1,6 +1,6 @@
-# Eight programs
+# Nine programs
 
-Each file is one complete program. All but `elf` use a width supplied by `--grant threads=N`, which never changes the
+Each file is one complete program. All but `elf` and `explore` use a width supplied by `--grant threads=N`, which never changes the
 output.
 
 | Program | What it does | Features it leans on |
@@ -12,6 +12,7 @@ output.
 | [pack](pack.vva) | LZ block compressor and checked decoder | Compile-time link width and header layout, parallel chunks, `split_at_mut` |
 | [elf](elf.vva) | Largest symbols and section totals of an ELF file | Record layouts decoded by field at compile time, symbol names borrowed from the file |
 | [concordance](concordance.vva) | Every word of a text with its lines | Maps keyed by borrowed words, returned from recursive `par` |
+| [explore](explore.vva) | Run small concurrent algorithms under every schedule, print the shortest failure | Threads as [suspended functions](../../docs/language.md#suspended-functions) whose turns are copied, compared and hashed |
 | [trades](trades.vva) | CSV trades summarized by symbol | A record with `&str` fields read by reflection, maps keyed by borrowed cells, recursive `par` with located errors |
 
 ```sh

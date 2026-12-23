@@ -977,6 +977,8 @@ enum TypeFrame {
         path: Path,
         position: TypePathPosition,
     },
+    /// `suspend Trait ->` waits for the result of the functions it names.
+    SuspendResult { span: Span, path: Path },
     Arguments {
         span: Span,
         path: Path,
@@ -3447,8 +3449,19 @@ impl Parser {
                             self.dimension_atoms(&mut path.name, ")")?;
                             if self.take(".") { path.name.push('.'); path.name.push_str(&self.ident()?); }
                         }
+                        if path.name.starts_with(suspend::SUSPEND) && self.take("->") {
+                            frames.push(TypeFrame::SuspendResult { span, path });
+                            frames.push(TypeFrame::Parse);
+                            continue;
+                        }
                         value = self.add_finished_type(Type::Path(path), span);
                     }
+                }
+                TypeFrame::SuspendResult { span, mut path } => {
+                    let owner = path.name[suspend::SUSPEND.len()..].to_string();
+                    path.name = format!("{}{owner}", suspend::COMMON);
+                    path.args.push(value);
+                    value = self.add_finished_type(Type::Path(path), span);
                 }
                 TypeFrame::Arguments {
                     span,

@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// The turn holds an owner that has no Clone.
+struct Ticket { number: usize }
+trait Ask { fn number(&mut self) -> usize; }
+fn f<A: Ask>(ops: &mut A, ticket: Ticket) -> usize { let n = ops.number(); ticket.number + n }
+fn main() -> usize { let turn = suspend f(_, Ticket { number: 1 }); let other = turn.clone(); drop(other); 1 }

@@ -3177,6 +3177,7 @@ fn main() -> i32 {
 |---|---|
 | `suspend f(_, args)` | start `f`; the arguments are evaluated and moved or borrowed as in a call |
 | `suspend f` | the type of its turns, for fields, signatures and containers |
+| `suspend Trait -> R` | the common type of the turns with these operations and this result |
 | `suspend f<'a, T>` | the same with its region and the type arguments of `f`, without the operations type |
 | `Trait::op(args, k)` | a turn that waits for the reply to one operation |
 | `k.resume(reply)` | go on to the next turn; this consumes `k` |
@@ -3204,9 +3205,45 @@ function never calls an operation that takes an exclusive view, match that view
 several exclusive arguments of one type and passes one of them to an operation,
 its turns can be refused, above all in a loop.
 
-The operations parameter can only be called. Passing it to a helper or storing
-it is refused, and `f` cannot hold a turn of itself. `f` must be a free
-function without contracts. Its trait can have type parameters but no
+`f` can pass its operations on to [helpers](../tests/conformance/suspend/helpers.vva),
+which take them as `f` does, in any argument position. A helper becomes part of
+the body of `f`, so its requests are requests of `f`, and a local that `f` lends
+to it with `&` or `&mut` can wait in the continuation with everything else. A
+function that reaches itself this way
+[is refused](../tests/conformance/suspend/helper_recursive.vva), and so is a
+helper with a contract. A `String` lent as `&str`
+[can wait too](../tests/conformance/suspend/helper_text.vva). A helper cannot
+hold a slice range, or another view that it was not lent as a plain `&place` or
+`&mut place` of a local, across a request. The operations cannot be stored.
+
+`suspend Trait -> R` is [one type](../tests/conformance/suspend/common.vva) for
+the turns of all functions that the program suspends with these operations and
+this result, for example in `Vec<suspend Ask -> i32>`. A turn of one function
+becomes a common turn where that type is expected. Write the trait's type
+arguments, and its region if the turns borrow, as in
+`suspend Io<'a, u8> -> usize`. Functions with type parameters of their own are
+not part of it, and a turn inside a tuple does not become a common one. If
+[one of the functions](../tests/conformance/suspend/common_exclusive.vva) holds
+an exclusive view, the common turn does too, and cannot wait in a `Vec`. If a
+request also carries an exclusive view, a loop over common turns can be refused.
+
+A turn is `Clone`, `PartialEq`, `Eq` or `Hash` when everything it can hold is,
+so a program can [try each reply on a copy](../tests/conformance/suspend/copied.vva)
+and skip states it has seen. Equal turns wait at the same request with equal
+locals. A plain value that is no longer needed does not count, but one that is
+still to be dropped, such as a `String`, does. A copy clones what the
+turn holds and runs on by itself. A turn that holds
+[an owner without `Clone`](../tests/conformance/suspend/copied_owner.vva)
+cannot be copied, nor can the turns of a function that takes
+[an exclusive view](../tests/conformance/suspend/copied_exclusive.vva).
+What counts is every request of `f`, not only the one at which it waits, and
+what every operation of the trait carries, also one that `f` never calls. In a
+generic function or a method, every argument of `f` counts too.
+
+`f` cannot hold a turn of itself, nor
+[a common turn](../tests/conformance/suspend/common_holds_itself.vva) that could
+be one. `f` must be a free
+function without contracts. Its trait has at least one operation and can have type parameters but no
 supertraits, associated items or generic operations, and a reply cannot borrow
 from the receiver or the arguments. A declared item named `Done` in scope keeps
 its own meaning. A program that uses `suspend` is elaborated in full after each
