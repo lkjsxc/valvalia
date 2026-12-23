@@ -53,10 +53,33 @@ fn defined(body: &[ir::Instruction], end: usize, local: usize) -> Option<usize> 
     None
 }
 
+/// The instructions between `from` and `end` that leave the block of both.
+fn leaving(body: &[ir::Instruction], from: usize, end: usize) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut open: Vec<bool> = Vec::new();
+    for at in from..end {
+        let depth = match &body[at].op {
+            ir::Op::Loop => { open.push(true); continue; }
+            ir::Op::If { .. } => { open.push(false); continue; }
+            ir::Op::End => { open.pop(); continue; }
+            ir::Op::Return { .. } => { found.push(at); continue; }
+            ir::Op::Break | ir::Op::Continue => 0usize,
+            ir::Op::BreakTo { depth } | ir::Op::ContinueTo { depth } => *depth,
+            _ => continue,
+        };
+        if depth >= open.iter().filter(|repeated: &&bool| **repeated).count() { found.push(at); }
+    }
+    found
+}
+
+/// Instructions to add before a position, and after the call at a position.
+#[derive(Default)]
+struct Added { before: BTreeMap<usize, Vec<ir::Instruction>>, after: BTreeMap<usize, Vec<ir::Instruction>> }
+
 /// The place that `local` views at `end`, through views made only for this call.
-/// Each index is copied where the view is made, because it may end before the call.
-fn lent(function: &mut ir::Function, end: usize, local: usize, inserted: &mut BTreeMap<usize, Vec<ir::Instruction>>)
-    -> Option<Loan> {
+/// Each index is copied where the view is made, because it may end before the
+/// call. The copy ends after the call, or where control leaves before it.
+fn lent(function: &mut ir::Function, call: usize, end: usize, local: usize, added: &mut Added) -> Option<Loan> {
     let from = defined(&function.body, end, local)?;
     let mut loan = match &function.body[from].op {
         ir::Op::Borrow { place, mutable, .. } => Loan { place: place.clone(), slice: false, mutable: *mutable },
@@ -65,7 +88,7 @@ fn lent(function: &mut ir::Function, end: usize, local: usize, inserted: &mut BT
     };
     let source = function.body[from].clone();
     if let Some(ir::Projection::Deref) = loan.place.projections.first() {
-        if let Some(outer) = lent(function, from, loan.place.local, inserted) {
+        if let Some(outer) = lent(function, call, from, loan.place.local, added) {
             let rest = loan.place.projections[1usize..].to_vec();
             if outer.slice {
                 if rest.is_empty() { loan.slice = true; }
@@ -83,8 +106,14 @@ fn lent(function: &mut ir::Function, end: usize, local: usize, inserted: &mut BT
         let ir::Projection::Index(index) = loan.place.projections[step] else { continue; };
         let copy = function.locals.len();
         function.locals.push(ir::Local { name: "$".to_string(), ty: function.locals[index].ty, mutable: false });
-        inserted.entry(from).or_default().push(at(&source,
+        for exit in leaving(&function.body, from, call) {
+            let ended = at(&function.body[exit], ir::Op::Drop { place: ir::Place::local(copy) });
+            added.before.entry(exit).or_default().push(ended);
+        }
+        added.before.entry(from).or_default().push(at(&source,
             ir::Op::Read { dst: copy, place: ir::Place::local(index), moving: false }));
+        let ended = at(&function.body[call], ir::Op::Drop { place: ir::Place::local(copy) });
+        added.after.entry(call).or_default().push(ended);
         loan.place.projections[step] = ir::Projection::Index(copy);
     }
     Some(loan)
@@ -265,7 +294,7 @@ impl Compiler<'_> {
             calls.insert(position, Call { helper, loans: Vec::new() });
         }
         if calls.is_empty() { return Ok(function); }
-        let mut inserted: BTreeMap<usize, Vec<ir::Instruction>> = BTreeMap::new();
+        let mut added = Added::default();
         for position in 0usize..function.body.len() {
             let Some(call) = calls.get_mut(&position) else { continue; };
             let ir::Op::Call { args, .. } = function.body[position].op.clone() else { continue; };
@@ -273,7 +302,7 @@ impl Compiler<'_> {
             let mut loans: Vec<Option<Loan>> = Vec::new();
             for (index, argument) in args.iter().enumerate() {
                 let mut loan: Option<Loan> = None;
-                if !operations[*argument] { loan = lent(&mut function, position, *argument, &mut inserted); }
+                if !operations[*argument] { loan = lent(&mut function, position, position, *argument, &mut added); }
                 loans.push(loan.filter(|loan: &Loan| replaceable(helper, index, loan.slice)));
             }
             call.loans = loans;
@@ -281,12 +310,13 @@ impl Compiler<'_> {
         let source = std::mem::replace(&mut function.body, Vec::new());
         let mut body: Vec<ir::Instruction> = Vec::new();
         for (position, instruction) in source.iter().enumerate() {
-            if let Some(copies) = inserted.get(&position) { body.extend_from_slice(copies); }
+            if let Some(copies) = added.before.get(&position) { body.extend_from_slice(copies); }
             let (Some(call), ir::Op::Call { dst, args, .. }) = (calls.get(&position), &instruction.op) else {
                 body.push(instruction.clone());
                 continue;
             };
             append(&mut function, &mut body, instruction, call.helper.as_ref().unwrap(), args, *dst, &call.loans);
+            if let Some(ended) = added.after.get(&position) { body.extend_from_slice(ended); }
             if body.len() > EXPANDED {
                 let mut span = a::Span::default();
                 span.file = instruction.file.unwrap_or(function.file);

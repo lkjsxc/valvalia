@@ -82,6 +82,11 @@ pub(super) fn turn_type(source: &a::Program, declaration: a::DeclarationId) -> b
     match source.declarations[declaration].item { a::Item::Enum(index) => source.enums[index].name == "$Turn", _ => false }
 }
 
+/// Whether a value of this type may still become a common turn.
+pub(super) fn joins(source: &a::Program, declaration: a::DeclarationId) -> bool {
+    turn_type(source, declaration) && source.enums.iter().any(|definition| definition.name.starts_with("$held:"))
+}
+
 /// The continuation enum of `suspend Trait -> R`.
 pub(super) fn common_continuation(source: &a::Program, declaration: a::DeclarationId) -> bool {
     match source.declarations[declaration].item { a::Item::Enum(index) => source.enums[index].name.starts_with("$held:"), _ => false }

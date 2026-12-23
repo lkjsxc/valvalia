@@ -1142,6 +1142,8 @@ impl Infer<'_, '_> {
                 // map_err (for example) supplies String and its ordinary coercion.
                 self.shape(source).is_none() || self.shape(target).is_none()
             }
+            // The place may be declared to hold the turns of several functions.
+            (Some(Shape::Nominal(owner, _)), None) => super::suspend::joins(self.source, owner),
             _ => false,
         }
     }

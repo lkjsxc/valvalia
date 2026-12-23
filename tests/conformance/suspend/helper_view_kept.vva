@@ -3,4 +3,4 @@
 trait Ask { fn number(&mut self) -> usize; }
 fn first<'a, A: Ask>(ops: &mut A, items: &'a Vec<usize>) -> &'a usize { let at = ops.number(); &items[at] }
 fn f<A: Ask>(ops: &mut A) -> usize { let items = vec![1usize, 2]; let one = first(ops, &items); let n = ops.number(); *one + n }
-fn main() -> usize { match suspend f(_) { Ask::number(k) => { drop(k); 1 } Done(n) => n } }
+fn main() -> usize { match suspend f(_) { Ask::number(k) => match k.resume(0) { Ask::number(k) => { drop(k); 1 } Done(n) => n }, Done(n) => n } }
