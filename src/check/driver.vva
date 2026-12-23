@@ -3235,13 +3235,16 @@ fn compile_snapshot(
     let embedded = track_store && options.library_directory.is_none() && !options.no_library
         && options.macro_providers.is_empty();
     let start_hits = prefix.hits;
+    let mut library_unchanged = options.command != "check-library";
     let mut loaded = source::load_report_with_parser(&root, standard, &options.macro_providers, options.configuration, &mut |path: &str| {
         let result = if options.command == "check-library" && path == "$toolchain/library-check.vva" {
             Ok(Some("fn main() {}".as_bytes().to_vec()))
         } else if path.starts_with("$std/") {
             match library.as_mut() {
                 Some(directory) => {
-                    memo.read_source(directory, options.library_directory.as_ref().unwrap(), &path[5..], stats, track_store, &mut remaining)
+                    let read = memo.read_source(directory, options.library_directory.as_ref().unwrap(), &path[5..], stats, track_store, &mut remaining);
+                    if library_unchanged && !matches!(&read, Ok(text) if *text == embedded::library(path)) { library_unchanged = false; }
+                    read
                 },
                 None => Ok(embedded::library(path)),
             }
@@ -3320,6 +3323,7 @@ fn compile_snapshot(
         }
     }
     memo.store = parse_store;
+    loaded.program.library_unchanged = library_unchanged;
     stats.count("parse_files_parsed", parsed_files);
     stats.count("parse_files_reused", reused_files);
     stats.count("parse_files_memo", memo_hits);
