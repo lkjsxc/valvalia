@@ -298,14 +298,7 @@ impl Builder<'_, '_> {
             self.typed_bindings.clear();
             return result;
         }
-        let existing = match &self.compiler.source.exprs[expression].kind {
-            a::Expr::Path(path) => {
-                self.binding(&path.name).is_some() || self.guard_binding(&path.name).is_some()
-            }
-            a::Expr::Field { .. } | a::Expr::Index { .. } => true,
-            a::Expr::Unary { op, .. } => op == "*",
-            _ => false,
-        };
+        let existing = self.names_place(expression);
         let place = if existing {
             self.place(expression)?
         } else {

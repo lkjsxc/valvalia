@@ -1,0 +1,66 @@
+// expect: value 42
+// witness: {}
+// Comparing, matching, destructuring and struct update inspect a captured
+// owner where it is stored. The closure can run again, and the owner stays usable.
+use std::collections::BTreeSet;
+
+enum Mode { Exact(String), Any, Longer { than: usize } }
+
+#[derive(Clone, PartialEq)]
+struct Limits { name: String, low: i64, high: i64 }
+
+fn twice<F: Fn(i64) -> i64>(call: F) -> i64 { call(1) + call(2) }
+
+fn compared() -> usize {
+    let rows = vec![("b".to_string(), 2i64), ("a".to_string(), 1i64), ("b".to_string(), 3i64)];
+    let text = "b".to_string();
+    let lengths = vec![1usize, 2usize];
+    let same = rows.iter().filter(|row: &&(String, i64)| row.0 == text).count();
+    let reversed = rows.iter().filter(|row: &&(String, i64)| text != row.0).count();
+    let ordered = rows.iter().filter(|row: &&(String, i64)| row.0 < text).count();
+    let groups = vec![vec![1usize, 2usize], vec![2usize]];
+    let equal = groups.iter().filter(|group: &&Vec<usize>| **group == lengths).count();
+    let nested = groups.iter().filter(|group: &&Vec<usize>|
+        group.iter().any(|_: &usize| rows.iter().any(|row: &(String, i64)| row.0 == text))).count();
+    assert!(text == "b" && lengths.len() == 2);
+    same * 10000 + reversed * 1000 + ordered * 100 + equal * 10 + nested
+}
+
+fn matched(mode: Mode) -> usize {
+    let words = vec!["aa".to_string(), "b".to_string(), "aaa".to_string()];
+    let accept = |word: &String| -> bool {
+        match mode {
+            Mode::Any => true,
+            Mode::Exact(ref wanted) => word == wanted,
+            Mode::Longer { than } => word.len() > than,
+        }
+    };
+    let found = words.iter().filter(|word: &&String| accept(*word)).count();
+    let kept = match mode { Mode::Any => 1usize, _ => 0usize };
+    found * 10 + kept
+}
+
+fn updated() -> i64 {
+    let limits = Limits { name: "x".to_string(), low: 3, high: 9 };
+    let total = twice(|step| {
+        let next = Limits { name: "y".to_string(), low: step, ..limits };
+        let Limits { low, .. } = limits;
+        next.high - next.low + low
+    });
+    assert!(limits.name == "x");
+    total
+}
+
+fn asserted() -> i64 {
+    let expected = BTreeSet::<i64>::from_iter(vec![1i64]);
+    twice(|step| { assert_eq!(expected, BTreeSet::<i64>::from_iter(vec![1i64])); step })
+}
+
+pub fn probe() -> i64 {
+    assert!(compared() == 21112);
+    assert!(matched(Mode::Any) == 31);
+    assert!(matched(Mode::Exact("b".to_string())) == 10);
+    assert!(matched(Mode::Longer { than: 1 }) == 20);
+    assert!(updated() == 21);
+    asserted() + 39
+}

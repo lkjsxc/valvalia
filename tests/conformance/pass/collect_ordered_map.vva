@@ -1,0 +1,27 @@
+// expect: value 42
+// witness: {}
+use std::collections::{BTreeMap, BTreeSet};
+
+struct Index { by_name: BTreeMap<String, i64> }
+
+fn lengths(words: &Vec<String>) -> BTreeMap<String, usize> {
+    words.iter().map(|word: &String| (word.clone(), word.len())).collect()
+}
+
+pub fn probe() -> i64 {
+    // A later pair replaces an earlier value for the same key, in key order.
+    let pairs = vec![(3i64, "c".to_string()), (1i64, "a".to_string()), (3i64, "z".to_string())];
+    let map: BTreeMap<i64, String> = pairs.into_iter().collect();
+    assert!(map.len() == 2 && map[&1i64] == "a" && map[&3i64] == "z");
+    let keys: Vec<i64> = map.keys().map(|key: &i64| *key).collect();
+    assert!(keys == vec![1i64, 3i64]);
+    let words = vec!["bb".to_string(), "a".to_string()];
+    let sizes = lengths(&words);
+    assert!(sizes["bb"] == 2 && sizes["a"] == 1);
+    let index = Index { by_name: words.into_iter().map(|word: String| (word, 20i64)).collect() };
+    let names = index.by_name.keys().map(|name: &String| name.clone()).collect::<BTreeSet<String>>();
+    assert!(names.contains(&"a".to_string()));
+    let empty = Vec::<(i64, i64)>::new().into_iter().collect::<BTreeMap<_, _>>();
+    assert!(empty.is_empty());
+    index.by_name.values().map(|value: &i64| *value).sum::<i64>() + 2
+}

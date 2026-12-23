@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0373"}
+// Matching borrows the local, so the closure cannot leave its function.
+fn reader() -> impl Fn() -> usize {
+    let value: Option<String> = Some("ab".to_string());
+    || -> usize { match value { Some(ref text) => text.len(), None => 0usize } }
+}
+pub fn probe() -> usize { reader()() }
