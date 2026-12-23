@@ -162,6 +162,7 @@ pub fn link_provider_with_packages(name: &str, mut client: ir::Program, provider
         for i in 0usize..value.requires.len() { value.requires[i].file += file_base; }
         for i in 0usize..value.ensures.len() { value.ensures[i].file += file_base; }
         value.result = types[value.result].unwrap();
+        if !ir::map_contract(&mut value.return_source, &types) { return Err(problem("a returned-view contract names a type outside its unit")); }
         for i in 0usize..value.locals.len() { value.locals[i].ty = types[value.locals[i].ty].unwrap(); }
         for i in 0usize..value.body.len() {
             let row = &mut value.body[i];

@@ -283,6 +283,9 @@ fn mapped(mapping: &[Option<usize>], index: usize) -> Result<usize, Diagnostic> 
         _ => Err(problem("import omits a referenced type or function")),
     }
 }
+fn map_contract(source: &mut Option<ir::ReturnSource>, types: &[Option<usize>]) -> Result<(), Diagnostic> {
+    if ir::map_contract(source, types) { Ok(()) } else { Err(problem("import omits a type of a returned-view contract")) }
+}
 fn mapping(
     pairs: &[(usize, usize)], source_count: usize, target_count: usize,
 ) -> Result<Vec<Option<usize>>, Diagnostic> {
@@ -305,6 +308,7 @@ pub(crate) fn mapped_type(value: &ir::Type, types: &[Option<usize>]) -> Result<i
                 let slot = &mut slots[at];
                 for index in 0usize..slot.params.len() { slot.params[index] = mapped(types, slot.params[index])?; }
                 slot.result = mapped(types, slot.result)?;
+                map_contract(&mut slot.return_source, types)?;
             }
         }
         ir::TypeKind::Function { params, result, .. } => {
@@ -334,8 +338,10 @@ pub(crate) fn mapped_type(value: &ir::Type, types: &[Option<usize>]) -> Result<i
 fn same_signature(
     imported: &ir::Function, candidate: &ir::Function, types: &[Option<usize>],
 ) -> Result<bool, Diagnostic> {
+    let mut contract = imported.return_source.clone();
+    map_contract(&mut contract, types)?;
     if imported.name != candidate.name || imported.params != candidate.params
-        || imported.test != candidate.test || imported.return_source != candidate.return_source
+        || imported.test != candidate.test || contract != candidate.return_source
         || !ir::same_authority(&imported.authority, &candidate.authority)
         || !ir::same_spec_clauses(&imported.requires, &candidate.requires)
         || !ir::same_spec_clauses(&imported.ensures, &candidate.ensures)

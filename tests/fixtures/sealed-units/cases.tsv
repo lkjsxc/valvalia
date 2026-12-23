@@ -22,3 +22,4 @@ views origin_leaves 1
 views origin_shorthand 1
 views whole_view_relay 0
 views whole_view_repack 30
+recursive_views	recursive_views_client	0

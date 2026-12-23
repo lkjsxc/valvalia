@@ -117,6 +117,7 @@ pub(super) fn project(
     for source in &function_order {
         let mut function = program.functions[*source].clone();
         function.result = super::mapped(&type_map, function.result)?;
+        super::map_contract(&mut function.return_source, &type_map)?;
         for index in 0usize..function.locals.len() { function.locals[index].ty = super::mapped(&type_map, function.locals[index].ty)?; }
         if !program.sources.is_empty() {
             function.file = *named_sources.get(&program.sources[function.file]).expect("selected source has an index");
@@ -233,7 +234,8 @@ fn check_instruction_type_indices(op: &ir::Op) {
 }
 
 // The proof checks this compacted Program. Every instruction uses local,
-// function or witness indices; none contains a standalone type index.
+// function or witness indices; none contains a standalone type index. A
+// contract does, but only of types on the way to a view in the signature.
 // Keep the primitive prefix, every function's complete local/result row,
 // registered destructors and every dynamic witness, even unused ones.
 pub(super) fn compact_body(mut program: ir::Program, facts: &super::super::TypeFacts)
@@ -282,6 +284,7 @@ pub(super) fn compact_body(mut program: ir::Program, facts: &super::super::TypeF
     for at in 0usize..program.functions.len() {
         let f = &mut program.functions[at];
         f.result = super::mapped(&remap, f.result)?;
+        super::map_contract(&mut f.return_source, &remap)?;
         for local in 0usize..f.locals.len() { f.locals[local].ty = super::mapped(&remap, f.locals[local].ty)?; }
     }
     for at in 0usize..program.destructors.len() {

@@ -1,0 +1,192 @@
+valvalia-ir 1
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Unused" struct copy
+type "&usize" ref shared 4
+type "M" struct move "view" 8 "kids" 12
+type "N" struct move "view" 8 "kids" 11
+type "Vec<M>" vec 9
+type "Vec<N>" vec 10
+type "&mut M" ref mut 9
+type "&M" ref shared 9
+type "&mut Vec<N>" ref mut 12
+fn "tree::a_set" 2 0
+store-leaf 0 deref knot 10 field 0 from 1
+local "m" 13 let
+local "v" 8 let
+endfn
+fn "tree::b_make" 2 9
+return-leaf 0 knot 9 field 0 bound 0
+return-leaf 0 knot 10 field 0 bound 1
+local "x" 8 let
+local "y" 8 let
+endfn
+fn "tree::c_view" 1 8
+return-leaf 0 bound 0 deref knot 10 field 0
+local "m" 14 let
+endfn
+fn "stored" 0 4
+local "$" 4 let
+local "zero" 4 let
+local "$" 4 let
+local "n" 4 let
+local "$" 8 let
+local "$" 11 let
+local "$" 10 let
+local "kid" 10 let
+local "$" 8 let
+local "$" 10 let
+local "$vec" 12 mut
+local "$" 15 let
+local "$" 0 let
+local "$" 9 let
+local "m" 9 mut
+local "$" 13 let
+local "$" 8 let
+local "$" 0 let
+local "$" 4 let
+local "$" 8 let
+local "r" 8 let
+local "$" 9 let
+local "$" 0 let
+local "$" 4 let
+@7:16 int 0 0
+@7:1 assign 0 1
+@7:32 int 2 14
+@7:1 assign 2 3
+@8:25 borrow 4 shared 1
+@8:38 intrinsic 5 "vec_new"
+@8:15 struct 6 4 5
+@8:1 assign 6 7
+@9:27 borrow 8 shared 1
+@9:45 read 9 move 7
+@9:40 intrinsic 10 "vec_new"
+@9:40 borrow 11 mut 10
+@9:40 intrinsic 12 "vec_push" 11 9
+@9:40 drop 12
+@9:17 struct 13 8 10
+@9:1 assign 13 14
+@10:11 borrow 15 mut 14
+@10:19 borrow 16 shared 3
+@10:5 call 17 0 15 16
+@6:5 drop 17
+@11:28 int 18 0
+@11:21 read 19 copy 14 field 1 index 18 field 0
+@11:1 assign 19 20
+@11:1 drop 18
+@12:10 read 21 move 14
+@12:5 drop 21
+@12:5 unit 22
+@6:5 drop 22
+@13:5 read 23 copy 20 deref
+@13:5 drop 20
+@6:5 drop 3
+@6:5 drop 1
+@6:5 return 23
+endfn
+fn "made" 0 4
+local "$" 4 let
+local "zero" 4 let
+local "$" 4 let
+local "n" 4 let
+local "$" 8 let
+local "$" 8 let
+local "$" 9 let
+local "m" 9 let
+local "$" 4 let
+local "$" 8 let
+local "r" 8 let
+local "$" 9 let
+local "$" 0 let
+local "$" 4 let
+@16:16 int 0 0
+@16:1 assign 0 1
+@16:32 int 2 14
+@16:1 assign 2 3
+@17:20 borrow 4 shared 1
+@17:27 borrow 5 shared 3
+@17:13 call 6 1 4 5
+@17:1 assign 6 7
+@18:28 int 8 0
+@18:21 read 9 copy 7 field 1 index 8 field 0
+@18:1 assign 9 10
+@18:1 drop 8
+@19:10 read 11 move 7
+@19:5 drop 11
+@19:5 unit 12
+@15:5 drop 12
+@20:5 read 13 copy 10 deref
+@20:5 drop 10
+@15:5 drop 3
+@15:5 drop 1
+@15:5 return 13
+endfn
+fn "viewed" 0 4
+local "$" 4 let
+local "zero" 4 let
+local "$" 4 let
+local "n" 4 let
+local "$" 8 let
+local "$" 11 let
+local "$" 10 let
+local "kid" 10 let
+local "$" 8 let
+local "$" 10 let
+local "$vec" 12 mut
+local "$" 15 let
+local "$" 0 let
+local "$" 9 let
+local "m" 9 let
+local "$" 14 let
+local "$" 8 let
+local "r" 8 let
+local "$" 9 let
+local "$" 0 let
+local "$" 4 let
+@23:16 int 0 0
+@23:1 assign 0 1
+@23:32 int 2 14
+@23:1 assign 2 3
+@24:25 borrow 4 shared 3
+@24:35 intrinsic 5 "vec_new"
+@24:15 struct 6 4 5
+@24:1 assign 6 7
+@25:23 borrow 8 shared 1
+@25:41 read 9 move 7
+@25:36 intrinsic 10 "vec_new"
+@25:36 borrow 11 mut 10
+@25:36 intrinsic 12 "vec_push" 11 9
+@25:36 drop 12
+@25:13 struct 13 8 10
+@25:1 assign 13 14
+@26:20 borrow 15 shared 14
+@26:13 call 16 2 15
+@26:1 assign 16 17
+@27:10 read 18 move 14
+@27:5 drop 18
+@27:5 unit 19
+@22:5 drop 19
+@28:5 read 20 copy 17 deref
+@28:5 drop 17
+@22:5 drop 3
+@22:5 drop 1
+@22:5 return 20
+endfn
+fn "probe" 0 4
+local "$" 4 let
+local "$" 4 let
+local "$" 4 let
+local "$" 4 let
+local "$" 4 let
+@30:27 call 0 3
+@30:38 call 1 4
+@30:27 binary 2 "+" 0 1
+@30:47 call 3 5
+@30:27 binary 4 "+" 2 3
+@30:5 return 4
+endfn

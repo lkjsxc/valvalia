@@ -968,6 +968,34 @@ pub enum ReturnSource {
     },
     Static,
 }
+/// A contract names types as well: every `knot` selector of a leaf or an input.
+/// Renumber them with the types of the signature. False if one has no number.
+pub fn map_contract(source: &mut Option<ReturnSource>, types: &[Option<usize>]) -> bool {
+    match source {
+        Some(ReturnSource::Leaves(leaves)) => {
+            for at in 0usize..leaves.len() {
+                let leaf = &mut leaves[at];
+                if !map_selector(&mut leaf.projections, types) { return false; }
+                if let LeafOrigin::Inputs { inputs, .. } = &mut leaf.origin {
+                    for input in 0usize..inputs.len() {
+                        if !map_selector(&mut inputs[input].projections, types) { return false; }
+                    }
+                }
+            }
+            true
+        }
+        Some(ReturnSource::Parameter { projections, .. }) => map_selector(projections, types),
+        Some(ReturnSource::Static) | None => true,
+    }
+}
+fn map_selector(path: &mut Vec<Projection>, types: &[Option<usize>]) -> bool {
+    for at in 0usize..path.len() {
+        let Projection::Knot(ty) = path[at].clone() else { continue; };
+        let Some(Some(mapped)) = types.get(ty) else { return false; };
+        path[at] = Projection::Knot(*mapped);
+    }
+    true
+}
 pub fn has_stores(source: &Option<ReturnSource>) -> bool {
     matches!(source, Some(ReturnSource::Leaves(leaves)) if leaves.iter().any(|leaf| leaf.store.is_some()))
 }

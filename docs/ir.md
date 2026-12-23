@@ -875,6 +875,9 @@ path under an owner. Class paths follow fields, variants and box dereferences.
 literal slots. The owned type graph stops at references. Within a recursive
 strongly connected component, ignore all internal edges and prefix each
 exit with `knot TYPE`, where TYPE is the index of the type the edge leaves.
+Renumbering a type table renumbers these too: a unit interface and each unit
+that imports it have their own type order, and admission compares the contracts
+after mapping one onto the other.
 Thus embedding a subtree cannot give the same exit a fresh holder.
 These two steps occur only in selectors and checker records. Binary projection
 tags 4 and 5 encode `each` and `knot TYPE` respectively.

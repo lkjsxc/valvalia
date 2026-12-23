@@ -248,7 +248,82 @@ fn auth_mutations() -> usize {
 pub fn run() -> usize {
     checked_imports_and_local_mutants() + destructor_and_return_contracts()
         + private_changes_keep_public_identity() + inherited_effects_and_drop_layout() + auth_mutations() + shared_destructor_imports()
-        + restoration_semantic_spans() + sealed_type_bindings() + mutation_summaries()
+        + restoration_semantic_spans() + sealed_type_bindings() + mutation_summaries() + contract_type_indices()
+}
+
+// A returned-view contract names types by number, and every unit has its own
+// numbers: the provider's 9 is N, the consumer's 9 is M and its 10 is N.
+fn contract_type_indices() -> usize {
+    let mut source = crate::ir_text::read(include_str!(
+        "../tests/fixtures/sealed-units/recursive_views.vvair")).unwrap();
+    // A foreign seal makes the consumer check its compacted projection too.
+    let seal = ir::Type { seal_members: None, name: "Seal".to_string(), kind: ir::TypeKind::Struct {
+        sealed: true, must_consume: false, fields: Vec::new(), copy: true } };
+    source.types.push(seal.clone());
+    let origin = units::check_unit("tree", "tree-v1", source, &no_imports()).unwrap();
+    let interface = origin.interface();
+    assert_restoration(interface);
+    let ir::Projection::Knot(owner) = knot(&interface.program().functions[0usize]) else { panic!("store selector"); };
+    assert_eq!(interface.program().types[owner].name, "N");
+    let mut candidate = crate::ir_text::read(include_str!(
+        "../tests/fixtures/sealed-units/recursive_views_client.vvair")).unwrap();
+    candidate.types.push(seal);
+    let mut types = Vec::new();
+    for (target, ty) in candidate.types.iter().enumerate() {
+        if let Some(source) = interface.program().types.iter().position(|value| value.name == ty.name) { types.push((source, target)); }
+    }
+    let import = Import { interface: interface.clone(), types, functions: vec![(0usize, 0usize), (1usize, 1usize), (2usize, 2usize)] };
+    let exports = [3usize, 4usize, 5usize];
+    let (unit, _) = units::check_unit_with_receipt("user", "user-v1", candidate.clone(),
+        &[copied(&import)], &exports, &[0usize; 0], None).unwrap();
+    // The projection drops `Unused`, so its numbers differ once more.
+    assert!(!unit.interface().admission_identity().is_empty());
+    let (_, reused) = units::check_unit_with_receipt("user", "user-v1", candidate.clone(),
+        &[copied(&import)], &exports, &[0usize; 0], Some(unit.interface())).unwrap();
+    assert!(reused);
+    let mut exchanged = Vec::new();
+    for at in 0usize..candidate.types.len() { exchanged.push(Some(at)); }
+    exchanged[9usize] = Some(10usize); exchanged[10usize] = Some(9usize);
+    for function in 0usize..3usize {
+        let mut changed = candidate.clone();
+        assert!(ir::map_contract(&mut changed.functions[function].return_source, &exchanged));
+        assert_eq!(refusal(changed, copied(&import)), "E_UNIT");
+        // Write the integer while a copy of the view that the call stored or
+        // returned is live. Its last read and four rows of cleanup follow.
+        let mut changed = candidate.clone();
+        let caller = &mut changed.functions[function + 3usize];
+        caller.locals[3usize].mutable = true;
+        let nine = caller.locals.len();
+        caller.locals.push(local("nine", 4usize));
+        let at = caller.body.len() - 5usize;
+        caller.body.insert(at, ir::Instruction { file: None, line: 1usize, column: 1usize,
+            op: ir::Op::Assign { place: ir::Place::local(3usize), src: nine } });
+        caller.body.insert(at, ir::Instruction { file: None, line: 1usize, column: 1usize,
+            op: ir::Op::Int { dst: nine, value: 9 } });
+        assert_eq!(refusal(changed, copied(&import)), "E_BORROW");
+    }
+    // Dynamic slots refuse such selectors today, but a slot is mapped alike.
+    let slot = ir::DynSlot { requires: Vec::new(), ensures: Vec::new(), authority: Vec::new(), name: "make".to_string(),
+        mutable: false, params: Vec::new(), result: 9usize, return_source: candidate.functions[1usize].return_source.clone() };
+    let object = ir::Type { seal_members: None, name: "dyn Tree".to_string(),
+        kind: ir::TypeKind::Dyn { slots: vec![slot], drop_authority: Vec::new() } };
+    let mapped = units::mapped_type(&object, &exchanged).unwrap();
+    let ir::TypeKind::Dyn { slots, .. } = &mapped.kind else { panic!("dynamic type"); };
+    let Some(ir::ReturnSource::Leaves(leaves)) = &slots[0usize].return_source else { panic!("slot contract"); };
+    assert!(leaves[0usize].projections[0usize] == ir::Projection::Knot(10usize));
+    exchanged[9usize] = None;
+    assert!(units::mapped_type(&object, &exchanged).is_err());
+    7usize
+}
+fn copied(import: &Import) -> Import {
+    Import { interface: import.interface.clone(), types: import.types.clone(), functions: import.functions.clone() }
+}
+fn refusal(candidate: ir::Program, import: Import) -> String {
+    units::check_unit("user", "user-v1", candidate, &[import]).err().unwrap()[0usize].code.to_string()
+}
+fn knot(function: &ir::Function) -> ir::Projection {
+    let Some(ir::ReturnSource::Leaves(leaves)) = &function.return_source else { panic!("leaf contract"); };
+    leaves[0usize].projections[1usize].clone()
 }
 
 fn mutation_summaries() -> usize {

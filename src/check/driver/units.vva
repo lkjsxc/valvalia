@@ -386,7 +386,9 @@ fn imports(
             for local in &function.locals[..function.params] { pending.push(local.ty); }
         }
         let mut type_pairs = Vec::new();
+        let mut type_map = vec![None; header.types.len()];
         for (source, target) in mapped_types {
+            type_map[source] = Some(target);
             program.types[target].seal_members = None;
             type_pairs.push((source, target));
         }
@@ -395,7 +397,9 @@ fn imports(
             // A declaration-only producer cannot infer the returned-view
             // relation from its nonexecuting placeholder. The callee's admitted
             // contract is the input to the independent caller body check.
-            program.functions[target].return_source = header.functions[source].return_source.clone();
+            let mut contract = header.functions[source].return_source.clone();
+            if !ir::map_contract(&mut contract, &type_map) { return Err(problem("a returned-view contract names a type that was not instantiated")); }
+            program.functions[target].return_source = contract;
             program.functions[target].body.clear();
             let count = program.functions[target].params;
             while program.functions[target].locals.len() > count { program.functions[target].locals.pop(); }
