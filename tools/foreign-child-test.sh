@@ -82,7 +82,8 @@ for engine in standalone native interpreter; do
     if [[ "$engine" = standalone ]]; then command=("$work/acquire")
     else command=("$compiler" run "$fixture" --entry acquire --library-dir library --no-store --grant "tool=$work/image-fifo" --grant _errors --engine "$engine")
     fi
-    if timeout --kill-after=1s 5s "${command[@]}" >"$work/output" 2>"$work/error"; then
+    # The limit only catches a blocked open. It includes a compile, which a slow runner can stretch past 5 s.
+    if timeout --kill-after=1s 60s "${command[@]}" >"$work/output" 2>"$work/error"; then
         printf 'FIFO executable grant was admitted\n' >&2; exit 1
     fi
     test "$(wc -l < "$work/error")" == 1
