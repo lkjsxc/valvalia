@@ -560,7 +560,11 @@ impl Compiler<'_> {
     /// declared `&'static T` beside it keeps its own source.
     pub(super) fn with_static_fields(&self, source_index: usize, source: &a::Function, locals: &[ir::Local],
         result: usize, contract: Option<ir::ReturnSource>) -> Option<ir::ReturnSource> {
-        let Some(ir::ReturnSource::Parameter { index, projections }) = &contract else { return contract; };
+        let mut elided: Option<(usize, Vec<ir::Projection>)> = None;
+        if let Some(ir::ReturnSource::Parameter { index, projections }) = &contract {
+            elided = Some((*index, projections.clone()));
+        }
+        let Some((input, projections)) = elided else { return contract; };
         let mut fixed = Vec::new();
         for leaf in self.signature_leaves(source, source_index, source.result, result, false) {
             if matches!(leaf.label, Label::Static) { fixed.push(leaf.path); }
@@ -572,10 +576,10 @@ impl Compiler<'_> {
                 if matches!(leaf.label, Label::Static) { inputs.push(ir::InputLeaf { index, projections: leaf.path }); }
             }
         }
-        let mut leaves = self.parameter_leaves(locals, result, *index, projections);
-        for leaf in &mut leaves {
-            if !fixed.contains(&leaf.projections) { continue; }
-            leaf.origin = if inputs.is_empty() { ir::LeafOrigin::Static } else {
+        let mut leaves = self.parameter_leaves(locals, result, input, &projections);
+        for at in 0..leaves.len() {
+            if !fixed.contains(&leaves[at].projections) { continue; }
+            leaves[at].origin = if inputs.is_empty() { ir::LeafOrigin::Static } else {
                 ir::LeafOrigin::Inputs { inputs: inputs.clone(), exact: false }
             };
         }

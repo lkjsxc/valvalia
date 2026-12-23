@@ -5776,7 +5776,7 @@ impl Parser {
             }
             index
         } else {
-            let existing = indices.named.get(argument).copied();
+            let existing = indices.named.get(&argument.to_string()).copied();
             if let Some(index) = existing {
                 index
             } else {

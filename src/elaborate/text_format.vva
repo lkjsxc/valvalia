@@ -4,10 +4,10 @@ use super::{Builder, Result, a, err, ir, place_type};
 use crate::syntax::formatting::{self, Part, Specification};
 use std::collections::BTreeMap;
 /// The normalized argument index of a width or precision, which must be usize.
-pub(super) fn count_index(index: &str, mut types: impl Iterator<Item = usize>, span: a::Span) -> Result<usize> {
+pub(super) fn count_index(index: &str, types: &[usize], span: a::Span) -> Result<usize> {
     let index = index.parse::<usize>().map_err(|_| err(span, "E_FORMAT", "format argument was not normalized"))?;
-    let ty = types.nth(index).ok_or_else(|| err(span, "E_FORMAT", "format argument is out of bounds"))?;
-    if ty != ir::U64 { return Err(err(span, "E_TYPE", "a format width or precision argument must be usize")); }
+    if index >= types.len() { return Err(err(span, "E_FORMAT", "format argument is out of bounds")); }
+    if types[index] != ir::U64 { return Err(err(span, "E_TYPE", "a format width or precision argument must be usize")); }
     Ok(index)
 }
 impl Builder<'_, '_> {
@@ -227,7 +227,8 @@ impl Builder<'_, '_> {
         Ok((reference, ty))
     }
     fn format_count(&mut self, index: &str, arguments: &[(usize, usize)], span: a::Span) -> Result<usize> {
-        let index = count_index(index, arguments.iter().map(|argument| argument.1), span)?;
+        let types: Vec<usize> = arguments.iter().map(|argument| argument.1).collect();
+        let index = count_index(index, &types, span)?;
         let mut place = ir::Place::local(arguments[index].0);
         place.projections.push(ir::Projection::Deref);
         Ok(self.read(place, span.line)?.0)

@@ -80,7 +80,7 @@ impl Generated<'_, '_> {
     }
     /// A width or precision read through the environment's argument reference.
     fn count(&mut self, index: &str, argument_types: &[usize]) -> Result<usize> {
-        let index = super::text_format::count_index(index, argument_types.iter().copied(), self.span)?;
+        let index = super::text_format::count_index(index, argument_types, self.span)?;
         let dst = self.local(ir::U64);
         self.emit(ir::Op::Read { dst, place: ir::Place { local: 0, projections: vec![ir::Projection::Deref,
             ir::Projection::Field(index), ir::Projection::Deref] }, moving: false });

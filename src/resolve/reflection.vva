@@ -25,6 +25,14 @@ pub(crate) fn is_field_loop(program: &Program, iterator: ExprId) -> bool {
     matches!(&program.exprs[iterator].kind, Expr::Path(path) if path.name == FIELDS || path.name == VALUES)
 }
 
+/// Whether a record literal still has a reflected part to write out.
+fn has_field_values(fields: &Vec<(String, ExprId)>) -> bool {
+    for (name, _) in fields {
+        if name.starts_with(FIELD) { return true; }
+    }
+    false
+}
+
 /// Whether a program has records whose field types come from a body.
 pub(crate) fn has_slots(program: &Program) -> bool {
     program.structs.iter().any(|record| record.name.starts_with(SLOTS))
@@ -193,7 +201,7 @@ impl Expansion<'_> {
                 let kind = self.field_loop(pattern, iterator, body, site, 0usize)?;
                 self.p.exprs[id].kind = kind;
             }
-            Expr::Struct { path, fields, base } if fields.iter().any(|(name, _)| name.starts_with(FIELD)) => {
+            Expr::Struct { path, fields, base } if has_field_values(&fields) => {
                 let mut values = Vec::new();
                 let mut path = path;
                 for (name, value) in fields {
