@@ -3,7 +3,8 @@
 //! move into a continuation and the function returns. The checker sees only
 //! ordinary enums, moves and branches, and judges every loan in them.
 mod flow;
-use super::{Compiler, Instance, PendingFunction, Result, a, err, ir};
+mod helpers;
+use super::{Builder, Compiler, Instance, PendingFunction, Result, a, err, ir};
 use crate::optimizer::{reads, remap};
 use flow::{Flow, Step};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,8 @@ pub(super) struct Catalog {
     split: BTreeMap<Key, Split>,
     /// Continuation types whose fields are not known yet.
     active: BTreeSet<usize>,
+    /// The functions that make a common turn: what each takes and returns.
+    joined: Option<Vec<(usize, usize, usize)>>,
 }
 
 struct Site {
@@ -72,6 +75,16 @@ pub(super) fn attribute(attrs: &[a::Attribute]) -> Option<(usize, Option<usize>)
 
 pub(super) fn used(source: &a::Program) -> bool {
     source.structs.iter().any(|definition| attribute(&definition.attrs).is_some())
+}
+
+/// The generated enum of all turns.
+pub(super) fn turn_type(source: &a::Program, declaration: a::DeclarationId) -> bool {
+    match source.declarations[declaration].item { a::Item::Enum(index) => source.enums[index].name == "$Turn", _ => false }
+}
+
+/// The continuation enum of `suspend Trait -> R`.
+pub(super) fn common_continuation(source: &a::Program, declaration: a::DeclarationId) -> bool {
+    match source.declarations[declaration].item { a::Item::Enum(index) => source.enums[index].name.starts_with("$held:"), _ => false }
 }
 
 fn within(outer: &ir::Place, inner: &ir::Place) -> bool {
@@ -462,14 +475,10 @@ impl Compiler<'_> {
         }
         self.prepare_opaque_definition(source)?;
         let index = self.instantiate(source, substitutions)?;
-        let mut selected: Option<Instance> = None;
-        for (function, pending) in &self.pending_functions {
-            if *function != index { continue; }
-            if let PendingFunction::Source(instance) = pending { selected = Some(instance.clone()); }
-        }
-        let function = self.compile_function(index, &selected.unwrap())?;
-        self.functions[index] = function.clone();
-        self.opaque.compiled.insert(index);
+        let Some((_, compiled)) = self.compiled_source(index)? else { unreachable!() };
+        let mut chain = vec![index];
+        let mut known: BTreeMap<usize, ir::Function> = BTreeMap::new();
+        let function = self.expand_helpers(compiled, asked, &mut chain, &mut known)?;
         for local in &function.locals {
             if self.reaches_active(local.ty) {
                 return Err(err(span, "E_SUSPEND", "a suspended function cannot hold its own turn"));
@@ -955,6 +964,33 @@ impl Compiler<'_> {
             if let Some(ir::Projection::VariantField(held, _)) = path.get(2usize) { if *held == *variant { return false; } }
         }
         true
+    }
+}
+
+impl Builder<'_, '_> {
+    /// A turn of one function where `suspend Trait -> R` is expected.
+    pub(super) fn turn_coercion(&mut self, value: (usize, usize), target: usize, span: a::Span) -> Result<Option<(usize, usize)>> {
+        let turn = |ty: usize| -> bool {
+            self.compiler.nominal_declaration(ty).is_some_and(|owner| turn_type(self.compiler.source, owner))
+        };
+        if !turn(value.1) || !turn(target) { return Ok(None); }
+        if self.compiler.suspend.joined.is_none() {
+            let mut joined = Vec::new();
+            for index in 0usize..self.compiler.source.functions.len() {
+                if !self.compiler.source.functions[index].attrs.iter().any(|attribute| attribute.name == "$joined") { continue; }
+                let function = self.compiler.instantiate(index, BTreeMap::new())?;
+                joined.push((self.compiler.functions[function].locals[0usize].ty, self.compiler.functions[function].result, function));
+            }
+            self.compiler.suspend.joined = Some(joined);
+        }
+        let mut selected: Option<usize> = None;
+        for (given, result, function) in self.compiler.suspend.joined.as_ref().unwrap() {
+            if *given == value.1 && *result == target { selected = Some(*function); }
+        }
+        let Some(function) = selected else { return Ok(None); };
+        let dst = self.temp(target);
+        self.emit(ir::Op::Call { dst, function, args: vec![value.0] }, span.line);
+        Ok(Some((dst, target)))
     }
 }
 

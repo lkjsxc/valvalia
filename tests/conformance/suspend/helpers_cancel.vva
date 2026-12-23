@@ -1,0 +1,55 @@
+// expect: value 1
+// Stopping inside a helper drops its locals, then its parameters, then its caller's.
+use std::cell::RefCell;
+struct Note<'l> { log: &'l RefCell<String>, mark: char }
+impl<'l> Drop for Note<'l> { fn drop(&mut self) { self.log.borrow_mut().push(self.mark); } }
+fn note<'l>(log: &'l RefCell<String>, mark: char) -> Note<'l> { Note { log, mark } }
+trait Ask { fn ask(&mut self, step: usize) -> bool; }
+fn inner<'l, A: Ask>(ops: &mut A, log: &'l RefCell<String>, first: Note<'l>, second: Note<'l>) -> Option<Note<'l>> {
+    let _x = note(log, 'x');
+    if !ops.ask(1) { return None; }
+    let _y = note(log, 'y');
+    drop(second);
+    if !ops.ask(2) { return None; }
+    Some(first)
+}
+fn body<'l, A: Ask>(ops: &mut A, log: &'l RefCell<String>, given: Note<'l>) -> usize {
+    let _a = note(log, 'a');
+    let Some(_kept) = inner(ops, log, given, note(log, 's')) else { return 1; };
+    let _b = note(log, 'b');
+    if !ops.ask(3) { return 3; }
+    for turn in 0..2usize {
+        let _c = note(log, 'c');
+        let Some(_again) = inner(ops, log, note(log, 'm'), note(log, 'n')) else { return 4 + turn; };
+    }
+    0
+}
+struct Until { left: usize }
+impl Ask for Until { fn ask(&mut self, _step: usize) -> bool { if self.left == 0 { return false; } self.left -= 1; true } }
+fn direct(stop: usize) -> String {
+    let log = RefCell::new(String::new());
+    body(&mut Until { left: stop }, &log, note(&log, 'g'));
+    log.into_inner()
+}
+fn turns(stop: usize, abandon: bool) -> String {
+    let log = RefCell::new(String::new());
+    let mut turn = suspend body(_, &log, note(&log, 'g'));
+    let mut left = stop;
+    loop {
+        turn = match turn {
+            Ask::ask(_, k) => {
+                if left == 0 { if abandon { drop(k); break; } k.resume(false) } else { left -= 1; k.resume(true) }
+            }
+            Done(_) => break,
+        };
+    }
+    log.into_inner()
+}
+fn main() -> i32 {
+    for stop in 0..9usize {
+        let expected = direct(stop);
+        assert_eq!(turns(stop, false), expected);
+        assert_eq!(turns(stop, true), expected);
+    }
+    1
+}

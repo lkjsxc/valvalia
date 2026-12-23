@@ -1,0 +1,7 @@
+// expect: reject E_SUSPEND
+// The helper's precondition would be lost with its call.
+trait Ask { fn number(&mut self) -> usize; }
+#[requires(n > 0)]
+fn some<A: Ask>(ops: &mut A, n: usize) -> usize { ops.number() + n }
+fn f<A: Ask>(ops: &mut A, n: usize) -> usize { some(ops, n) }
+fn main() -> usize { match suspend f(_, 2) { Ask::number(k) => { drop(k); 1 } Done(n) => n } }

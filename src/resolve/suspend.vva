@@ -2,15 +2,17 @@
 //! type, one request enum per operations trait, one continuation per operation
 //! and a start function. Their bodies only fix the types here. The elaborator
 //! fills them from the checked body of the function itself.
+mod common;
 use super::{FunctionId, FunctionOwner, Namespace, Resolver, Result};
 use crate::ast::*;
-use crate::syntax::suspend::SUSPEND;
+use crate::syntax::suspend::{COMMON, SUSPEND};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Reserved item names. The rest is an arena index, then an optional member.
 const TURN: &str = "$turn:";
 const REQUEST: &str = "$request:";
 const START: &str = "$start:";
+const HELD: &str = "$held:";
 const REGION: &str = "'$s";
 /// Type nodes 0 and 1 are the shared omitted type and unit.
 const UNIT: usize = 1;
@@ -23,20 +25,22 @@ fn plain(name: String, args: Vec<TypeId>) -> Path {
 
 pub(super) fn needed(program: &Program) -> bool {
     program.exprs.iter().any(|node| matches!(&node.kind, Expr::Path(path) if path.name.starts_with(SUSPEND)))
-        || program.types.iter().any(|node| matches!(&node.kind, Type::Path(path) if path.name.starts_with(SUSPEND)))
+        || program.types.iter().any(|node| matches!(&node.kind, Type::Path(path)
+            if path.name.starts_with(SUSPEND) || path.name.starts_with(COMMON)))
 }
 
 /// The item a reserved path names, and the member written after it.
 pub(super) fn reserved(name: &str) -> Option<(Item, String)> {
     let (rest, kind) = if let Some(rest) = name.strip_prefix(TURN) { (rest, 0usize) }
         else if let Some(rest) = name.strip_prefix(REQUEST) { (rest, 1usize) }
+        else if let Some(rest) = name.strip_prefix(HELD) { (rest, 3usize) }
         else { (name.strip_prefix(START)?, 2usize) };
     let (index, member) = match rest.find("::") {
         Some(at) => (&rest[..at], rest[at..].to_string()),
         None => (rest, String::new()),
     };
     let index = index.parse::<usize>().ok()?;
-    let item = match kind { 0usize => Item::Alias(index), 1usize => Item::Enum(index), _ => Item::Function(index) };
+    let item = match kind { 0usize => Item::Alias(index), 1usize => Item::Enum(index), 3usize => Item::Struct(index), _ => Item::Function(index) };
     Some((item, member))
 }
 
@@ -56,6 +60,8 @@ struct Expansion<'a> {
     slot: Option<usize>,
     requests: BTreeMap<usize, usize>,
     done: BTreeMap<usize, Suspended>,
+    /// The suspended functions that a common type can hold.
+    members: Vec<common::Member>,
 }
 
 /// The operations parameter of a suspended function.
@@ -64,7 +70,7 @@ struct Operations { generic: String, declaration: usize, bound: TypeId, args: Ve
 pub(super) fn expand(source: &Program) -> Result<Program> {
     let names = Resolver::new(source)?;
     let mut expansion = Expansion { names: &names, p: source.clone(), turn: None, slot: None,
-        requests: BTreeMap::new(), done: BTreeMap::new() };
+        requests: BTreeMap::new(), done: BTreeMap::new(), members: Vec::new() };
     for id in 0usize..source.types.len() {
         let node = source.types[id].clone();
         let Type::Path(mut path) = node.kind else { continue; };
@@ -83,6 +89,7 @@ pub(super) fn expand(source: &Program) -> Result<Program> {
         path.name = format!("{START}{}", item.start);
         expansion.p.exprs[id].kind = Expr::Path(path);
     }
+    expansion.common(source)?;
     // `_` fills the slot of the operations with a value that holds nothing.
     for id in 0usize..source.exprs.len() {
         let node = source.exprs[id].clone();
@@ -417,6 +424,16 @@ impl Expansion<'_> {
             self.p.impls.push(Impl { module: function.module.clone(), generics: generics.clone(), predicates: Vec::new(),
                 target: ty, trait_ty: None, methods: vec![resume], associated: Vec::new(), constants: Vec::new(),
                 span: site, authored: None });
+        }
+        if generics.len() == 1usize {
+            let mut held = Vec::new();
+            for (id, _) in &continuations { held.push(*id); }
+            let mut args = Vec::new();
+            for argument in &operations.args {
+                if !matches!(&self.p.types[*argument].kind, Type::Path(path) if path.name.starts_with('\'')) { args.push(*argument); }
+            }
+            self.members.push(common::Member { function: index, alias, declaration: operations.declaration, args,
+                result: function.result, continuations: held });
         }
         let item = Suspended { alias, start };
         self.done.insert(index, item.clone());

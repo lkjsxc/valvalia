@@ -3,6 +3,8 @@
 use super::{Diagnostic, Expr, ExprId, Parser, Path, TokenKind};
 
 pub(crate) const SUSPEND: &str = "$suspend:";
+/// `suspend Trait<args> -> R`. The result is the last argument of the path.
+pub(crate) const COMMON: &str = "$suspends:";
 
 impl Parser {
     /// `suspend` is a word only before a path, so it remains a usable name.

@@ -1170,7 +1170,28 @@ impl Infer<'_, '_> {
             } // IR/type checking diagnoses an invalid mutable coercion.
             return self.coerce_referents(from, to, span);
         }
+        if self.common_turn(from, to, span)? { return Ok(()); }
         self.unify(from, to, span)
+    }
+    /// One function's turn can become a common turn. Only the continuations
+    /// differ; what they carry beside them is the same.
+    fn common_turn(&mut self, from: Variable, to: Variable, span: a::Span) -> Result<bool> {
+        let (Some(Shape::Nominal(owner, given)), Some(Shape::Nominal(target, wanted))) = (self.shape(from), self.shape(to)) else {
+            return Ok(false);
+        };
+        if owner != target || !super::suspend::turn_type(self.source, owner) { return Ok(false); }
+        let (Some(Shape::Nominal(asked, held)), Some(Shape::Nominal(expected, common))) =
+            (self.shape(given[0usize]), self.shape(wanted[0usize])) else { return Ok(false); };
+        if asked != expected || held.len() != common.len() { return Ok(false); }
+        let mut joined = false;
+        for (one, other) in held.iter().zip(common.iter()) {
+            if let (Some(Shape::Nominal(one, _)), Some(Shape::Nominal(other, _))) = (self.shape(*one), self.shape(*other)) {
+                joined |= one != other && super::suspend::common_continuation(self.source, other);
+            }
+        }
+        if !joined { return Ok(false); }
+        self.unify(given[1usize], wanted[1usize], span)?;
+        Ok(true)
     }
     fn finish_operation(&mut self, variable: Variable) {
         let root = self.root(variable);

@@ -3075,6 +3075,7 @@ impl Builder<'_, '_> {
             if target != value.1 {
                 if let Some(converted) = self.dyn_coercion(value, target, span)? { return Ok(converted); }
             if let Some(value) = self.callable_coercion(value, target, span)? { return Ok(value); }
+                if let Some(value) = self.turn_coercion(value, target, span)? { return Ok(value); }
                 if let (
                     ir::TypeKind::Ref {
                         inner: want,

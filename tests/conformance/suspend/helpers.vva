@@ -1,0 +1,62 @@
+// expect: value 1
+// Helpers take the operations and lend locals of their caller. Every answer
+// script gives the same result and the same trace as a direct call.
+trait Net { fn now(&mut self, at: usize) -> usize; fn put(&mut self, n: usize) -> bool; }
+struct Log { sum: usize, seen: Vec<usize>, last: Option<usize>, cells: [usize; 3] }
+fn wait<N: Net>(net: &mut N, until: usize) -> usize {
+    let mut turns = 0;
+    loop { let now = net.now(turns); if now >= until { return turns; } turns += 1; if turns > 5 { break; } }
+    100
+}
+fn record<N: Net>(net: &mut N, log: &mut Log, n: usize) -> bool {
+    log.sum += n;
+    log.seen.push(n);
+    if !net.put(log.sum) { log.last = None; return false; }
+    if let Some(last) = &mut log.last { *last += n; }
+    log.sum += wait(net, n);
+    true
+}
+fn bump<N: Net>(net: &mut N, cell: &mut usize) { *cell += 1; let more = net.now(*cell); *cell += more; }
+fn total<N: Net>(items: &[usize], net: &mut N) -> usize {
+    let mut sum = 0;
+    for at in 0..items.len() { sum += items[at] * net.now(at); }
+    sum + items.len()
+}
+fn session<N: Net>(net: &mut N, items: Vec<usize>) -> (usize, Vec<usize>) {
+    let mut log = Log { sum: 0, seen: Vec::new(), last: Some(1), cells: [0; 3] };
+    let mut good = 0;
+    for item in items { if record(net, &mut log, item) { good += 1; } else { log.last = Some(9); } }
+    let mut at = 0;
+    while at < 3 { bump(net, &mut log.cells[at]); at += 1; }
+    let sum = total(&log.seen, net);
+    log.seen.push(sum); log.seen.push(good); log.seen.push(log.sum); log.seen.push(log.cells[0] + log.cells[1] * 10 + log.cells[2] * 100);
+    (log.last.unwrap_or(0), log.seen)
+}
+struct Script { step: usize, seed: usize, trace: Vec<usize> }
+impl Net for Script {
+    fn now(&mut self, at: usize) -> usize { self.step += 1; self.trace.push(at); (self.step * self.seed) % 7 }
+    fn put(&mut self, n: usize) -> bool { self.step += 1; self.trace.push(1000 + n); (self.step + self.seed) % 3 != 0 }
+}
+fn turns(seed: usize, items: Vec<usize>) -> ((usize, Vec<usize>), Vec<usize>) {
+    let mut script = Script { step: 0, seed, trace: Vec::new() };
+    let mut turn = suspend session(_, items);
+    loop {
+        turn = match turn {
+            Net::now(at, k) => k.resume(script.now(at)),
+            Net::put(n, k) => k.resume(script.put(n)),
+            Done(out) => return (out, script.trace),
+        };
+    }
+}
+fn main() -> usize {
+    for seed in 1..6usize {
+        let items = vec![seed, 3, 2 * seed, 4];
+        let mut script = Script { step: 0, seed, trace: Vec::new() };
+        let direct = session(&mut script, items.clone());
+        let (out, trace) = turns(seed, items);
+        assert_eq!(out.0, direct.0);
+        assert_eq!(out.1, direct.1);
+        assert_eq!(trace, script.trace);
+    }
+    1
+}

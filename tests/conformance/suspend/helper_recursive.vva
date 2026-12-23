@@ -1,0 +1,6 @@
+// expect: reject E_SUSPEND
+// A turn has a fixed size, so a helper cannot come back to itself.
+trait Ask { fn number(&mut self) -> i32; }
+fn even<A: Ask>(ops: &mut A, n: i32) -> i32 { if n == 0 { ops.number() } else { odd(ops, n - 1) } }
+fn odd<A: Ask>(ops: &mut A, n: i32) -> i32 { if n == 0 { 0 } else { even(ops, n - 1) } }
+fn main() -> i32 { match suspend even(_, 2) { Ask::number(k) => { drop(k); 1 } Done(n) => n } }

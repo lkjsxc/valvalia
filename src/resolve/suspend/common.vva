@@ -1,0 +1,286 @@
+//! `suspend Trait -> R` is one type for the turns of every function that the
+//! program suspends with these operations and this result. Its continuation of
+//! an operation is an enum over those functions. All of it is ordinary source,
+//! so the usual rules judge what a common turn borrows.
+use super::{Expansion, REGION, REQUEST, TURN, UNIT, plain, problem};
+use super::super::{Namespace, Result};
+use crate::ast::*;
+use crate::syntax::suspend::COMMON;
+use std::collections::BTreeMap;
+
+/// What `suspend Trait<args> -> result` says once its names are resolved.
+struct Written { declaration: usize, args: Vec<TypeId>, result: TypeId, region: Option<TypeId> }
+
+/// A function whose turns can become common ones.
+#[derive(Clone)]
+pub(super) struct Member { pub function: usize, pub alias: usize, pub declaration: usize, pub args: Vec<TypeId>,
+    pub result: TypeId, pub continuations: Vec<usize> }
+
+pub(super) fn written(name: &str) -> Option<String> {
+    if name.starts_with(COMMON) { Some(name[COMMON.len()..].to_string()) } else { None }
+}
+
+fn region(program: &Program, id: TypeId) -> bool {
+    matches!(&program.types[id].kind, Type::Path(path) if path.name.starts_with('\''))
+}
+
+impl Expansion<'_> {
+    /// Replace each common type in the source after every suspended function is known.
+    pub(super) fn common(&mut self, source: &Program) -> Result<()> {
+        let mut found: BTreeMap<String, usize> = BTreeMap::new();
+        for id in 0usize..source.types.len() {
+            let node = source.types[id].clone();
+            let Type::Path(path) = &node.kind else { continue; };
+            let Some(name) = written(&path.name) else { continue; };
+            let scope = match node.block { Some(block) => source.scopes.len() + block, None => node.scope };
+            let written = self.common_parts(&name, path, scope, node.span)?;
+            let key = self.common_key(&written)?;
+            let known = found.get(&key).copied();
+            let alias = match known {
+                Some(alias) => alias,
+                None => {
+                    let alias = self.common_type(&written, &key, node.span)?;
+                    found.insert(key, alias);
+                    alias
+                }
+            };
+            let mut args = Vec::new();
+            if let Some(region) = written.region { args.push(region); }
+            self.p.types[id].kind = Type::Path(plain(format!("{TURN}{alias}"), args));
+        }
+        Ok(())
+    }
+
+    fn common_parts(&self, name: &str, path: &Path, scope: ModuleId, span: Span) -> Result<Written> {
+        let found = self.names.path(scope, name, Namespace::Type, span, true)?;
+        let mut declaration: Option<usize> = None;
+        if let Some(binding) = found.and_then(|found: super::super::Resolved| found.binding) {
+            if let Item::Trait(index) = self.names.declarations[binding.declaration].item { declaration = Some(index); }
+        }
+        let Some(declaration) = declaration else { return Err(problem(span, "suspend Trait -> R names a trait of operations")); };
+        let mut args = Vec::new();
+        let mut selected: Option<TypeId> = None;
+        for argument in &path.args[..path.args.len() - 1usize] {
+            if !region(&self.p, *argument) { args.push(*argument); }
+            else if selected.is_some() { return Err(problem(span, "all regions of a turn are one region")); }
+            else { selected = Some(*argument); }
+        }
+        let mut expected = 0usize;
+        for parameter in &self.p.traits[declaration].generics { if !parameter.lifetime { expected += 1usize; } }
+        if args.len() != expected || !path.bindings.is_empty() {
+            return Err(problem(span, "write every type argument of the operations trait"));
+        }
+        Ok(Written { declaration, args, result: path.args[path.args.len() - 1usize], region: selected })
+    }
+
+    fn common_key(&self, written: &Written) -> Result<String> {
+        let mut key = format!("{}", written.declaration);
+        for argument in &written.args { key.push(','); key.push_str(&self.type_key(*argument, &BTreeMap::new())?); }
+        key.push_str("->");
+        key.push_str(&self.type_key(written.result, &BTreeMap::new())?);
+        Ok(key)
+    }
+
+    /// One spelling for each type, with aliases replaced and regions left out.
+    fn type_key(&self, id: TypeId, given: &BTreeMap<String, String>) -> Result<String> {
+        if id <= UNIT { return Ok("()".to_string()); }
+        let node = &self.p.types[id];
+        Ok(match &node.kind {
+            Type::Path(path) => {
+                if path.name.starts_with('\'') { return Ok("'".to_string()); }
+                if path.args.is_empty() { if let Some(text) = given.get(&path.name) { return Ok(text.clone()); } }
+                let refusal = "the common type of turns names only declared types";
+                if path.qualification.is_some() || !path.bindings.is_empty() { return Err(problem(node.span, refusal)); }
+                if let Some(text) = self.p.constant_arguments.get(&id) { return Ok(text.clone()); }
+                let mut args = Vec::new();
+                for argument in &path.args {
+                    if !region(&self.p, *argument) { args.push(self.type_key(*argument, given)?); }
+                }
+                let scope = match node.block { Some(block) => self.names.program.scopes.len() + block, None => node.scope };
+                let mut name = path.name.clone();
+                if super::super::suspend::reserved(&name).is_none() {
+                    let Some(found) = self.names.path(scope, &path.name, Namespace::Type, node.span, true)? else {
+                        return Err(problem(node.span, refusal));
+                    };
+                    name = found.name.clone();
+                    if let Some(binding) = found.binding {
+                        if let Item::Alias(index) = self.names.declarations[binding.declaration].item {
+                            let alias = &self.p.aliases[index];
+                            let mut inner: BTreeMap<String, String> = BTreeMap::new();
+                            let mut at = 0usize;
+                            for parameter in &alias.generics {
+                                if parameter.lifetime { continue; }
+                                let Some(text) = args.get(at) else { return Err(problem(node.span, refusal)); };
+                                inner.insert(parameter.name.clone(), text.clone());
+                                at += 1usize;
+                            }
+                            return self.type_key(alias.ty, &inner);
+                        }
+                        name = format!("#{}", binding.declaration);
+                    }
+                }
+                format!("{name}<{}>", args.join(","))
+            }
+            Type::Ref { mutable, inner, .. } => format!("&{}{}", if *mutable { "mut " } else { "" }, self.type_key(*inner, given)?),
+            Type::Slice(inner) => format!("[{}]", self.type_key(*inner, given)?),
+            Type::Array { inner, len } => format!("[{};{len}]", self.type_key(*inner, given)?),
+            Type::Tuple(parts) => {
+                if parts.is_empty() { return Ok("()".to_string()); }
+                let mut texts = Vec::new();
+                for part in parts { texts.push(self.type_key(*part, given)?); }
+                format!("({},)", texts.join(","))
+            }
+            _ => return Err(problem(node.span, "this type cannot cross a suspension yet")),
+        })
+    }
+
+    fn value(&mut self, kind: Expr, scope: ModuleId, span: Span) -> ExprId {
+        self.p.exprs.push(ExprNode { scope, block: None, span, kind });
+        self.p.exprs.len() - 1usize
+    }
+    fn local(&mut self, name: &str, scope: ModuleId, span: Span) -> ExprId {
+        self.value(Expr::Path(plain(name.to_string(), Vec::new())), scope, span)
+    }
+    fn built(&mut self, name: String, args: Vec<ExprId>, scope: ModuleId, span: Span) -> ExprId {
+        let callee = self.value(Expr::Path(plain(name, Vec::new())), scope, span);
+        self.value(Expr::Call { callee, args }, scope, span)
+    }
+    fn pattern(&mut self, kind: Pattern, scope: ModuleId, span: Span) -> PatternId {
+        self.p.patterns.push(PatternNode { scope, block: None, kind, span });
+        self.p.patterns.len() - 1usize
+    }
+    fn bound(&mut self, name: &str, scope: ModuleId, span: Span) -> PatternId {
+        self.pattern(Pattern::Bind { name: name.to_string(), mutable: false, by_ref: false, ref_mut: false }, scope, span)
+    }
+    fn finish(&mut self, value: ExprId, scope: ModuleId, span: Span) -> BlockId {
+        self.p.blocks.push(Block { scope, parent: None, statements: Vec::new(), tail: Some(value), span });
+        self.p.blocks.len() - 1usize
+    }
+
+    fn common_type(&mut self, written: &Written, key: &str, span: Span) -> Result<usize> {
+        let mut members: Vec<Member> = Vec::new();
+        for member in self.members.clone() {
+            let theirs = Written { declaration: member.declaration, args: member.args.clone(), result: member.result, region: None };
+            if self.common_key(&theirs)? == key { members.push(member); }
+        }
+        if members.is_empty() {
+            return Err(problem(span, "no function without type parameters is suspended with these operations and this result"));
+        }
+        let owner = self.p.traits[written.declaration].clone();
+        let request = self.request(written.declaration)?;
+        let module = self.p.functions[members[0usize].function].module.clone();
+        let scope = self.names.scope(&module);
+        let number = self.p.aliases.len();
+        let turn = self.turn.unwrap();
+        let mut selected = vec![self.named(REGION, Vec::new(), scope, span)];
+        let mut map: BTreeMap<String, TypeId> = BTreeMap::new();
+        let mut at = 0usize;
+        for parameter in &owner.generics {
+            if parameter.lifetime { continue; }
+            let ty = self.copy(written.args[at], &BTreeMap::new())?;
+            map.insert(parameter.name.clone(), ty);
+            selected.push(ty);
+            at += 1usize;
+        }
+        let mut held: Vec<usize> = Vec::new();
+        let mut held_types: Vec<TypeId> = Vec::new();
+        for operation in 0usize..owner.methods.len() {
+            let mut variants = Vec::new();
+            for (position, member) in members.iter().enumerate() {
+                let own = self.named(REGION, Vec::new(), scope, span);
+                let ty = self.named(&format!("{}{}", super::HELD, member.continuations[operation]), vec![own], scope, span);
+                variants.push(Variant { name: format!("F{position}"), style: VariantStyle::Tuple, discriminant: None, span,
+                    fields: vec![Field { name: "0".to_string(), ty, public: Visibility::Public, span }] });
+            }
+            let id = self.p.enums.len();
+            self.p.enums.push(Enum { name: format!("$held:{number}:{operation}"), module: module.clone(),
+                generics: vec![Self::parameter(REGION, span)], predicates: Vec::new(), variants, attrs: Vec::new(),
+                public: Visibility::Public, span });
+            let own = self.named(REGION, Vec::new(), scope, span);
+            let ty = self.named(&format!("{REQUEST}{id}"), vec![own], scope, span);
+            held.push(id);
+            held_types.push(ty);
+            selected.push(ty);
+        }
+        let requests = self.named(&format!("{REQUEST}{request}"), selected, scope, span);
+        let result = self.copy(written.result, &BTreeMap::new())?;
+        let target = self.named(&format!("{REQUEST}{turn}"), vec![requests, result], scope, span);
+        self.p.aliases.push(Alias { name: format!("$common:{number}"), module: module.clone(),
+            generics: vec![Self::parameter(REGION, span)], predicates: Vec::new(), ty: target, public: Visibility::Public, span });
+
+        let mut joins: Vec<usize> = Vec::new();
+        for (position, member) in members.iter().enumerate() {
+            joins.push(self.join(member, position, &owner, request, &held, target, &module, number, span));
+        }
+        for (operation, method) in owner.methods.iter().enumerate() {
+            let subject = self.local("self", scope, span);
+            let mut arms = Vec::new();
+            for position in 0usize..members.len() {
+                let bound = self.bound("$k", scope, span);
+                let pattern = self.pattern(Pattern::Variant { path: plain(format!("{REQUEST}{}::F{position}", held[operation]), Vec::new()),
+                    fields: vec![bound] }, scope, span);
+                let receiver = self.local("$k", scope, span);
+                let reply = self.local("$reply", scope, span);
+                let next = self.value(Expr::Method { receiver, name: "resume".to_string(), types: Vec::new(), args: vec![reply] }, scope, span);
+                let value = self.built(format!("{}{}", super::START, joins[position]), vec![next], scope, span);
+                arms.push(Arm { pattern, guard: None, value, span });
+            }
+            let value = self.value(Expr::Match { value: subject, arms }, scope, span);
+            let body = self.finish(value, scope, span);
+            let declared = self.p.functions[*method].result;
+            let reply = self.copy(declared, &map)?;
+            let resume = Function { const_qualified: false, type_results: Vec::new(), comptime: Vec::new(), template: None,
+                name: "resume".to_string(), module: module.clone(), generics: Vec::new(), predicates: Vec::new(),
+                outlives: Vec::new(), result: target, body: Some(body), public: Visibility::Public, span, attrs: Vec::new(),
+                params: vec![Param { name: "self".to_string(), ty: held_types[operation], mutable: false, span },
+                    Param { name: "$reply".to_string(), ty: reply, mutable: false, span }] };
+            let resume = self.define(resume);
+            self.p.impls.push(Impl { module: module.clone(), generics: vec![Self::parameter(REGION, span)], predicates: Vec::new(),
+                target: held_types[operation], trait_ty: None, methods: vec![resume], associated: Vec::new(),
+                constants: Vec::new(), span, authored: None });
+        }
+        Ok(number)
+    }
+
+    /// Turns one function's turn into a common one, without running it.
+    fn join(&mut self, member: &Member, position: usize, owner: &Trait, request: usize, held: &[usize], target: TypeId,
+        module: &str, number: usize, span: Span) -> usize {
+        let scope = self.names.scope(module);
+        let turn = self.turn.unwrap();
+        let own = self.named(REGION, Vec::new(), scope, span);
+        let given = self.named(&format!("{TURN}{}", member.alias), vec![own], scope, span);
+        let mut arms = Vec::new();
+        for (operation, method) in owner.methods.iter().enumerate() {
+            let carried = self.p.functions[*method].params.len() - 1usize;
+            let name = self.p.functions[*method].name.clone();
+            let mut fields = Vec::new();
+            let mut values = Vec::new();
+            for argument in 0usize..carried {
+                fields.push(self.bound(&format!("$a{argument}"), scope, span));
+                values.push(self.local(&format!("$a{argument}"), scope, span));
+            }
+            fields.push(self.bound("$k", scope, span));
+            let waiting = self.local("$k", scope, span);
+            values.push(self.built(format!("{REQUEST}{}::F{position}", held[operation]), vec![waiting], scope, span));
+            let inner = self.pattern(Pattern::Variant { path: plain(format!("{REQUEST}{request}::{name}"), Vec::new()), fields }, scope, span);
+            let pattern = self.pattern(Pattern::Variant { path: plain(format!("{REQUEST}{turn}::Request"), Vec::new()),
+                fields: vec![inner] }, scope, span);
+            let asked = self.built(format!("{REQUEST}{request}::{name}"), values, scope, span);
+            let value = self.built(format!("{REQUEST}{turn}::Request"), vec![asked], scope, span);
+            arms.push(Arm { pattern, guard: None, value, span });
+        }
+        let bound = self.bound("$r", scope, span);
+        let pattern = self.pattern(Pattern::Variant { path: plain(format!("{REQUEST}{turn}::Done"), Vec::new()), fields: vec![bound] }, scope, span);
+        let ended = self.local("$r", scope, span);
+        let value = self.built(format!("{REQUEST}{turn}::Done"), vec![ended], scope, span);
+        arms.push(Arm { pattern, guard: None, value, span });
+        let subject = self.local("$turn", scope, span);
+        let value = self.value(Expr::Match { value: subject, arms }, scope, span);
+        let body = self.finish(value, scope, span);
+        self.define(Function { const_qualified: false, type_results: Vec::new(), comptime: Vec::new(), template: None,
+            name: format!("$join:{number}:{position}"), module: module.to_string(), generics: vec![Self::parameter(REGION, span)],
+            predicates: Vec::new(), outlives: Vec::new(), result: target, body: Some(body), public: Visibility::Public, span,
+            params: vec![Param { name: "$turn".to_string(), ty: given, mutable: false, span }],
+            attrs: vec![Attribute { name: "$joined".to_string(), args: Vec::new(), span }] })
+    }
+}

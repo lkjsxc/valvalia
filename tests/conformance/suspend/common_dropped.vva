@@ -1,0 +1,24 @@
+// expect: value 1
+// A common turn drops what the function still held, once.
+use std::cell::RefCell;
+struct Note<'l> { log: &'l RefCell<String>, mark: char }
+impl<'l> Drop for Note<'l> { fn drop(&mut self) { self.log.borrow_mut().push(self.mark); } }
+trait Ask { fn go(&mut self); }
+fn one<'l, A: Ask>(ops: &mut A, a: Note<'l>, b: Note<'l>) { ops.go(); drop(a); ops.go(); let _keep = b; }
+fn two<'l, A: Ask>(ops: &mut A, a: Note<'l>) { let _a = a; ops.go(); }
+fn main() -> usize {
+    let log = RefCell::new(String::new());
+    for stop in 0..4usize {
+        let mut turns: Vec<suspend Ask -> ()> = vec![suspend one(_, Note { log: &log, mark: 'a' }, Note { log: &log, mark: 'b' }), suspend two(_, Note { log: &log, mark: 'c' })];
+        for _ in 0..stop {
+            let mut next: Vec<suspend Ask -> ()> = Vec::new();
+            for turn in turns { match turn { Ask::go(k) => next.push(k.resume(())), Done(()) => {} } }
+            turns = next;
+        }
+        log.borrow_mut().push('.');
+        drop(turns);
+        log.borrow_mut().push('|');
+    }
+    assert_eq!(&*log.borrow(), ".bac|ac.b|acb.|acb.|");
+    1
+}
