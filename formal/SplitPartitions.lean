@@ -210,7 +210,8 @@ theorem checker_witness {p q : Path}
 
 abbrev Live := List Path
 
--- All paths in live represent loans OR retained scoped effects, including
+-- All paths in live represent loans, retained scoped effects, or sources still
+-- lent through a view stored in a parameter (the checker's `lent`), including
 -- descendants that carry a site after its original loan has been dropped.
 def Occurs (live : Live) (e : Edge) : Prop := ∃ p ∈ live, e ∈ p
 
