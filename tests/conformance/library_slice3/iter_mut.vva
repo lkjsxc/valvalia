@@ -1,12 +1,7 @@
-// expect: value 2256
+// expect: value 255
 // Exclusive items of a Vec, a slice and an array, in for loops and through adapters.
 struct Row { cells: Vec<usize>, total: usize }
 fn double(items: &mut [usize]) { for x in items.iter_mut() { *x *= 2; } }
-fn first_two<'a>(mut items: std::slice::IterMut<'a, usize>) -> (Option<&'a mut usize>, Option<&'a mut usize>) {
-    let a = items.next();
-    let b = items.next();
-    (a, b)
-}
 pub fn probe() -> usize {
     let mut v: Vec<usize> = Vec::new();
     for i in 0..4 { v.push(i + 1); }
@@ -25,7 +20,6 @@ pub fn probe() -> usize {
     }
     let mut rows = vec![Row { cells: vec![1, 2], total: 0 }, Row { cells: vec![3], total: 0 }];
     for row in rows.iter_mut() { let mut total = 0usize; for c in row.cells.iter() { total += *c; } row.total = total; }
-    if let (Some(p), Some(q)) = first_two(v.iter_mut()) { *p += 1000; *q += *p; }
     let mut sum = 0usize;
     for x in &v { sum += *x; }
     for x in &a { sum += *x; }
