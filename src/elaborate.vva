@@ -33,6 +33,7 @@ mod integers;
 mod image_data;
 mod methods;
 mod primitive_methods;
+mod reference_methods;
 pub(crate) mod numeric_operators;
 mod operators;
 mod opaque;
@@ -4972,6 +4973,7 @@ impl Builder<'_, '_> {
             }
         }
         let region = match &regional { Some((_, region)) => Some(region.clone()), None => None };
+        let receiver = sub.get(&"Self".to_string()).copied();
         self.compiler.record_static_contract(function, index, sub, region);
         for (position, value) in values.iter().enumerate() {
             let expected = self.compiler.functions[function].locals[position].ty;
@@ -4999,12 +5001,14 @@ impl Builder<'_, '_> {
         let dst = self.temp(ty);
         let call = ir::Op::Call { dst, function, args: values };
         if let Some(arms) = deferred {
-            if regional.is_some() {
+            if regional.is_some()
+                || !self.compiler.trait_lifetime_requirements(function, index, receiver).is_empty() {
                 return Err(err(span, "E_UNSUPPORTED", "par requires direct functions without trait input regions"));
             }
             arms.push((call, span));
         } else {
             self.emit(call, line);
+            self.record_trait_lifetimes(function, index, receiver);
         }
         if let Some((owner, region)) = regional {
             self.record_trait_input_region(owner, Some(&region), &target.name);
@@ -5216,6 +5220,9 @@ impl Builder<'_, '_> {
         };
         if selection.is_none() {
             selection = self.primitive_method_selection(base, name, expression, span)?;
+            if selection.is_none() {
+                selection = self.reference_method_selection(base, name, expression, span)?;
+            }
             if let Some(selected) = &selection {
                 if let generic_check::MethodTarget::Source(index) = selected.target {
                     if let Some(evidence) = self.compiler.semantic_evidence.as_mut() { evidence.method(expression, index); }

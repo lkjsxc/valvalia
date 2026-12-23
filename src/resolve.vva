@@ -3,6 +3,7 @@ mod associated_constants;
 mod block_items;
 pub(crate) mod constants;
 mod higher_ranked;
+mod trait_lifetimes;
 pub(crate) mod trait_regions;
 mod trait_constants;
 mod import_scopes;
@@ -1586,6 +1587,7 @@ fn resolve_names(source: &Program) -> Result<Program> {
         .function_owners
         .expect("unresolved source has indexed owners");
     result.resolved = true;
+    trait_lifetimes::separate(&mut result)?;
     trait_regions::annotate(&mut result)?;
     Ok(result)
 }

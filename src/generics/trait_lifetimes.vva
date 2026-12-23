@@ -1,0 +1,212 @@
+//! Lifetime evidence of declared trait applications. Coherence and selection
+//! never read it; signatures, return contracts and call obligations do.
+use super::*;
+
+/// One bound `subject: Trait<'x>`, with the trait's own lifetime names mapped
+/// to the lifetimes named where the bound is written.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Application {
+    pub(crate) subject: String,
+    pub(crate) owner: usize,
+    pub(crate) lifetimes: BTreeMap<String, String>,
+}
+
+fn application(source: &Program, bound: TypeId, names: &BTreeMap<String, String>)
+    -> Option<(usize, BTreeMap<String, String>)> {
+    let Type::Path(path) = &source.types[bound].kind else { return None; };
+    let TraitIdentity::Declared(owner) = bound_identity(source, path) else { return None; };
+    let mut lifetimes = BTreeMap::new();
+    if let Some(written) = source.trait_applications.get(&bound) {
+        for (parameter, name) in source.trait_lifetime_parameters(owner).iter().zip(written) {
+            lifetimes.insert(parameter.name.clone(), names.get(name).unwrap_or(name).clone());
+        }
+    }
+    Some((owner, lifetimes))
+}
+
+fn collect(source: &Program, subject: &str, bounds: &[TypeId], names: &BTreeMap<String, String>,
+    result: &mut Vec<Application>) {
+    let mut pending = Vec::new();
+    for bound in bounds {
+        if let Some(found) = application(source, *bound, names) { pending.push(found); }
+    }
+    let mut seen: BTreeSet<(usize, Vec<String>)> = BTreeSet::new();
+    while let Some((owner, lifetimes)) = pending.pop() {
+        let mut key = Vec::new();
+        for name in lifetimes.values() { key.push(name.clone()); }
+        if !seen.insert((owner, key)) { continue; }
+        for parent in &source.traits[owner].bounds {
+            if let Some(found) = application(source, *parent, &lifetimes) { pending.push(found); }
+        }
+        if lifetimes.is_empty() { continue; }
+        let found = Application { subject: subject.to_string(), owner, lifetimes };
+        if !result.contains(&found) { result.push(found); }
+    }
+}
+
+fn predicates(source: &Program, predicates: &[WherePredicate], result: &mut Vec<Application>) {
+    for predicate in predicates {
+        if let Type::Path(path) = &source.types[predicate.target].kind {
+            if path.qualification.is_none() && path.declaration.is_none() && path.args.is_empty() {
+                collect(source, path.name.as_str(), &predicate.bounds, &BTreeMap::new(), result);
+            }
+        }
+    }
+}
+
+fn parameters(source: &Program, parameters: &[GenericParam], result: &mut Vec<Application>) {
+    for parameter in parameters {
+        if !parameter.lifetime {
+            collect(source, parameter.name.as_str(), &parameter.bounds, &BTreeMap::new(), result);
+        }
+    }
+}
+
+/// Every lifetime application a function may assume, including those of its
+/// implementation or trait and the supertraits of each.
+pub(crate) fn applications(source: &Program, function: usize) -> Vec<Application> {
+    let mut result = Vec::new();
+    if source.trait_lifetimes.is_empty() { return result; }
+    parameters(source, &source.functions[function].generics, &mut result);
+    predicates(source, &source.functions[function].predicates, &mut result);
+    match source.function_owner(FunctionId { index: function }) {
+        FunctionOwner::Free => {}
+        FunctionOwner::Implementation(owner) => {
+            parameters(source, &source.impls[owner.index].generics, &mut result);
+            predicates(source, &source.impls[owner.index].predicates, &mut result);
+        }
+        FunctionOwner::Trait(owner) => {
+            let declaration = &source.traits[owner.index];
+            let mut lifetimes = BTreeMap::new();
+            for parameter in source.trait_lifetime_parameters(owner.index) {
+                lifetimes.insert(parameter.name.clone(), parameter.name.clone());
+            }
+            collect(source, "Self", &declaration.bounds, &BTreeMap::new(), &mut result);
+            if !lifetimes.is_empty() {
+                result.push(Application { subject: "Self".to_string(), owner: owner.index, lifetimes });
+            }
+            parameters(source, &declaration.generics, &mut result);
+            predicates(source, &declaration.predicates, &mut result);
+        }
+    }
+    result
+}
+
+pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
+    if source.trait_lifetimes.is_empty() { return Ok(()); }
+    for index in 0usize..source.functions.len() {
+        let found = applications(source, index);
+        for (position, first) in found.iter().enumerate() {
+            for second in &found[position + 1usize..] {
+                if first.subject == second.subject && first.owner == second.owner {
+                    return Err(Diagnostic::new(source.functions[index].span, "E_UNSUPPORTED",
+                        "one type parameter with two lifetime applications of the same trait is not implemented"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The lifetimes a type parameter's or projection's values may borrow for.
+pub(crate) fn regions(applications: &[Application], subject: &str) -> BTreeSet<String> {
+    let owner: &str = match subject.split_once("::") { Some((owner, _)) => owner, None => subject };
+    let mut result = BTreeSet::new();
+    for application in applications {
+        if application.subject.as_str() == subject || application.subject.as_str() == owner {
+            for name in application.lifetimes.values() { result.insert(name.clone()); }
+        }
+    }
+    result
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Region {
+    Static,
+    /// Declared by the implementation, after trait lifetimes are substituted.
+    Header(String),
+    /// Declared by the method, by position, or left to elision.
+    Method(usize),
+    Elided,
+}
+
+struct Side<'a> {
+    source: &'a Program,
+    method: &'a Function,
+    header: &'a [GenericParam],
+    names: BTreeMap<String, String>,
+}
+
+impl Side<'_> {
+    fn region(&self, name: &str) -> Region {
+        if name == "'static" { return Region::Static; }
+        for (index, parameter) in self.method.generics.iter().enumerate() {
+            if parameter.lifetime && parameter.name.as_str() == name { return Region::Method(index); }
+        }
+        if let Some(name) = self.names.get(&name.to_string()) {
+            return if name == "'_" { Region::Header("'_".to_string()) } else { Region::Header(name.clone()) };
+        }
+        if self.header.iter().any(|parameter: &GenericParam| parameter.lifetime && parameter.name.as_str() == name) {
+            return Region::Header(name.to_string());
+        }
+        Region::Elided
+    }
+
+    /// Lifetimes in written order, or None where the two sides may be spelled
+    /// through different types and only the body check compares them.
+    fn regions(&self, root: TypeId, target: Option<TypeId>) -> Vec<Region> {
+        let mut result = Vec::new();
+        let mut pending = vec![(root, false)];
+        while let Some((ty, substituted)) = pending.pop() {
+            match &self.source.types[ty].kind {
+                Type::Ref { lifetime, .. } => result.push(self.region(lifetime.as_str())),
+                Type::Path(path) if path.name.starts_with('\'') => result.push(self.region(path.name.as_str())),
+                Type::Path(path) if !substituted && path.declaration.is_none() && path.qualification.is_none()
+                    && path.name == "Self" => {
+                    if let Some(target) = target { pending.push((target, true)); continue; }
+                }
+                _ => {}
+            }
+            let children = type_children(self.source, ty);
+            for child in children.iter().rev() { pending.push((*child, substituted)); }
+        }
+        result
+    }
+}
+
+/// An implementation method may ask less of its inputs than the trait does and
+/// may not ask more. Its result keeps the trait's lifetime.
+pub(super) fn method_signature(source: &Program, implementation: &Impl, header: TypeId, owner: usize,
+    actual: &Function, expected: &Function) -> Result<(), Diagnostic> {
+    let mut names = BTreeMap::new();
+    if let Some(written) = source.trait_applications.get(&header) {
+        for (parameter, name) in source.trait_lifetime_parameters(owner).iter().zip(written) {
+            names.insert(parameter.name.clone(), name.clone());
+        }
+    }
+    let found = Side { source, method: actual, header: &implementation.generics, names: BTreeMap::new() };
+    let promised = Side { source, method: expected, header: &implementation.generics, names };
+    let target = Some(implementation.target);
+    for (position, parameter) in actual.params.iter().enumerate() {
+        let actual = found.regions(parameter.ty, target);
+        let expected = promised.regions(expected.params[position].ty, target);
+        if actual.len() != expected.len() { continue; }
+        for (actual, expected) in actual.iter().zip(&expected) {
+            if matches!(actual, Region::Header(_)) && actual != expected {
+                return Err(Diagnostic::new(parameter.span, "E_TRAIT",
+                    "implementation method input lifetime differs from trait signature"));
+            }
+        }
+    }
+    let actual_result = found.regions(actual.result, target);
+    let expected_result = promised.regions(expected.result, target);
+    if actual_result.len() != expected_result.len() { return Ok(()); }
+    for (actual_region, expected_region) in actual_result.iter().zip(&expected_result) {
+        let header = matches!(actual_region, Region::Header(_)) || matches!(expected_region, Region::Header(_));
+        if header && actual_region != expected_region && *actual_region != Region::Static {
+            return Err(Diagnostic::new(actual.span, "E_TRAIT",
+                "implementation method result lifetime differs from trait signature"));
+        }
+    }
+    Ok(())
+}

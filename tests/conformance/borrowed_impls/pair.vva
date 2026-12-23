@@ -1,0 +1,9 @@
+// expect: value 32
+// witness: {}
+// A record reads one borrowed and one plain field.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+struct Pair<'a> { a: &'a str, b: u64 }
+impl<'a> Cell<'a> for Pair<'a> { fn parse(text: &'a str) -> Self { let (x, y) = text.split_once(',').unwrap(); Pair { a: <&str as Cell>::parse(x), b: u64::parse(y) } } }
+pub fn probe() -> i64 { let s = String::from("abc,de"); let p = Pair::parse(&s); (p.a.len() * 10) as i64 + p.b as i64 }

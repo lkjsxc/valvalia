@@ -1,0 +1,6 @@
+// expect: value 6
+// witness: {}
+// An implementation for &mut is reached by a dot call.
+trait Bump { fn bump(self); }
+impl<'a> Bump for &'a mut i64 { fn bump(self) { *self += 1; } }
+pub fn probe() -> i64 { let mut v = 5i64; { let x = &mut v; x.bump(); } v }

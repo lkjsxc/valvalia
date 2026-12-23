@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A container keeps the view after its owner is gone.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+pub fn probe() -> i64 { let mut out: Vec<&str> = Vec::new(); { let s = String::from("abc"); out.push(<&str as Cell>::parse(&s)); } out[0].len() as i64 }

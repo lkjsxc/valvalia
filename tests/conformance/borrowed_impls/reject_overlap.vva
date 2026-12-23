@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0119"}
+// &T covers &str.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+impl<'a, T> Cell<'a> for &'a T { fn parse(_: &'a str) -> Self { loop {} } }
+impl<'a, 'b, T> Cell<'a> for &'b T { fn parse(_: &'a str) -> Self { loop {} } }
+pub fn probe() -> i64 { 0 }

@@ -75,6 +75,10 @@
 - [Field reflection](language.md#field-reflection) lets one function read or
   write every record. `f.name`, `f.ty` and `value.(f)` work for any struct whose
   fields are in scope. [Cases](../tests/conformance/reflection/)
+- [Traits for borrowed types](language.md#traits-for-borrowed-types) let a record
+  hold `&str` and be read field by field. The
+  [trades program](../examples/programs/trades.vva) does so.
+  [Cases](../tests/conformance/borrowed_impls/)
 - [Named constants and length expressions](language.md#named-constants-and-length-expressions)
   such as `[T; N + 1]` work as array lengths, repeat counts and const arguments.
   A scalar constant can call a const fn.

@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// A borrow handed out by the trait is not static.
+trait Text<'a> { fn text(&self) -> &'a str; }
+struct Name<'a> { t: &'a str }
+impl<'a> Text<'a> for Name<'a> { fn text(&self) -> &'a str { self.t } }
+fn show<'a, T: Text<'a>>(v: T) -> &'static str { v.text() }
+pub fn probe() -> i64 { show(Name { t: "abc" }).len() as i64 }

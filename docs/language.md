@@ -1305,7 +1305,8 @@ its later `&str` argument coercion. The original diagnostic bodies now have
 positive [closure-context](../tests/conformance/pass/generic_option_closure_context.vva)
 and [loop-element](../tests/conformance/pass/vec_loop_element_inference.vva) witnesses.
 [Prerequisite witness case](../tests/conformance/pass/trait_equality_witness.vva).
-Trait lifetime/const parameters remain separate located source boundaries. Written reference arguments, arguments through
+Trait const parameters remain a separate located source boundary, and
+[trait lifetimes](#traits-for-borrowed-types) select nothing. Written reference arguments, arguments through
 lifetime-parameterized nominal types/aliases, and projections that normalize to
 views require a region-aware witness identity and are refused. The existing
 region-erased IR type identity cannot prove that two written lifetimes denote the
@@ -1868,6 +1869,45 @@ results and associated members. Supertraits, implementation prerequisites
 requiring region substitution, tied receiver regions, nested or shared binders,
 and higher-ranked outlives predicates remain located refusals.
 [Regional trait cases](../tests/conformance/trait_regions).
+
+### Traits for borrowed types
+
+A trait can name lifetimes, and an implementation can target a borrowed type:
+`&'a str`, `&'a [T]`, `&'a T`, `&'a mut T` or a struct that holds one.
+
+```rust
+trait Cell<'a>: Sized { fn read(cell: &'a str) -> Option<Self>; }
+impl<'a> Cell<'a> for &'a str { fn read(cell: &'a str) -> Option<&'a str> { Some(cell) } }
+impl<'a> Cell<'a> for u64 { fn read(cell: &'a str) -> Option<u64> { cell.parse().ok() } }
+
+fn first<'a, T: Cell<'a>>(line: &'a str) -> Option<T> { T::read(line.split(',').next()?) }
+```
+
+Such implementations serve direct calls, generic bounds, supertraits and
+[field reflection](#field-reflection), so a record can keep `&str` fields.
+The [trades program](../examples/programs/trades.vva) reads one.
+
+Lifetimes never choose an implementation. Two that differ only in lifetimes
+overlap, as do `&T` and `&str`, or `T` and any reference. An implementation must
+accept every input its trait accepts and may not ask for a lifetime of its own.
+
+In a generic body `T: Cell<'a>` means that a `T` built through the bound may
+borrow for `'a`. A call through the bound therefore needs an argument that
+lives for `'a`, and a local does not. The caller's value keeps the loan
+through returns, containers, closures, `par` arms and stores behind `&mut`.
+An uninstantiated generic body that returns such a borrow under an unrelated
+lifetime is reported where a borrowing type is supplied.
+
+A dot call tries the receiver type, then `&`, then `&mut`, and repeats this
+after each dereference. An implementation for `&T` thus wins over one for
+`T` when a by-value method is called on a reference. Two traits at the same step are
+ambiguous (`E_TRAIT`).
+
+These forms are refused with their location: `'static` as a trait argument,
+bounds between trait lifetimes, `for<'x> T: Cell<'x>`, two applications of one
+trait to one parameter, `dyn` and returned `impl Trait` with a trait lifetime,
+and results that depend on a borrowed trait argument, as in `From<&'a str>`.
+[Borrowed implementation cases](../tests/conformance/borrowed_impls).
 
 Named lifetime predicates such as `where 'long: 'short + 'other` on free
 functions and inherent methods use the same region edges as inline lifetime

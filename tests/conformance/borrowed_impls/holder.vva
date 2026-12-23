@@ -1,0 +1,7 @@
+// expect: value 3
+// witness: {}
+// A struct that holds a borrow implements the same trait.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+struct Name<'a> { text: &'a str }
+impl<'a> Cell<'a> for Name<'a> { fn parse(text: &'a str) -> Self { Name { text } } }
+pub fn probe() -> i64 { let s = String::from("abc"); let v = Name::parse(&s); v.text.len() as i64 }

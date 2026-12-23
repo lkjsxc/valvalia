@@ -1,0 +1,7 @@
+// expect: value 3
+// witness: {}
+// A generic bound selects the implementation for &str.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+fn get<'a, T: Cell<'a>>(text: &'a str) -> T { T::parse(text) }
+pub fn probe() -> i64 { let s = String::from("abc"); let v: &str = get(&s); v.len() as i64 }

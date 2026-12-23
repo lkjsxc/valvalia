@@ -1,0 +1,9 @@
+// expect: value 9
+// witness: {}
+// A trait method hands out the borrow that its implementer holds.
+trait Text<'a> { fn text(&self) -> &'a str; }
+struct Name<'a> { t: &'a str }
+impl<'a> Text<'a> for Name<'a> { fn text(&self) -> &'a str { self.t } }
+fn show<'a, T: Text<'a>>(v: &T) -> &'a str { v.text() }
+fn take<'a, T: Text<'a>>(v: T) -> &'a str { v.text() }
+pub fn probe() -> i64 { let s = String::from("abc"); let r: &str; { let n = Name { t: &s }; r = show(&n); } r.len() as i64 + take(Name { t: &s }).len() as i64 + Name { t: &s }.text().len() as i64 }

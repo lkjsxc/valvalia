@@ -1,0 +1,7 @@
+// expect: value 21
+// witness: {}
+// With both implemented, &T wins over T for a by-value receiver on a reference.
+trait Tr { fn f(self) -> i64; }
+impl Tr for i64 { fn f(self) -> i64 { 1 } }
+impl<'a> Tr for &'a i64 { fn f(self) -> i64 { 2 } }
+pub fn probe() -> i64 { let v = 5i64; let x = &v; x.f() * 10 + v.f() }

@@ -1,0 +1,6 @@
+// expect: value 3
+// witness: {}
+// A provided method returns Self from the trait lifetime.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; fn first(text: &'a str) -> Self { let cut = text.find(',').unwrap(); Self::parse(&text[..cut]) } }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+pub fn probe() -> i64 { let s = String::from("abc,d"); let v = <&str as Cell>::first(&s); v.len() as i64 }

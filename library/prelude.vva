@@ -500,6 +500,10 @@ impl<T> Default for Option<T> {
         Option::None
     }
 }
+impl<'a> Default for &'a str {
+    fn default() -> &'a str { "" }
+}
+
 impl Default for crate::string::String {
     fn default() -> crate::string::String {
         crate::string::String::new()

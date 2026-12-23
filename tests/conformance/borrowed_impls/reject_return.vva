@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0515"}
+// A view of a local cannot be returned as static.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+fn bad() -> &'static str { let s = String::from("abc"); <&str as Cell>::parse(&s) }
+pub fn probe() -> i64 { bad().len() as i64 }

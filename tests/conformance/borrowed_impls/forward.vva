@@ -1,0 +1,9 @@
+// expect: value 6
+// witness: {}
+// A generic caller passes its own bound on, for a borrowed and a plain type.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn get<'a, T: Cell<'a>>(text: &'a str) -> T { T::parse(text) }
+fn outer<'b, T: Cell<'b>>(text: &'b str) -> T { get::<T>(text) }
+pub fn probe() -> i64 { let s = String::from("abc"); let v: &str = outer(&s); let n: u64 = outer(&s); v.len() as i64 + n as i64 }

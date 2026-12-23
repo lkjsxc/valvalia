@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A closure carries the view out of its owner.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+pub fn probe() -> i64 { let f = { let s = String::from("abc"); let v = <&str as Cell>::parse(&s); move || v.len() }; f() as i64 }

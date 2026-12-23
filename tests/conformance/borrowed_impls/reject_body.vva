@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// An implementation returns a borrow of the wrong lifetime.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a, 'b> Cell<'a> for &'b str { fn parse(text: &'a str) -> Self { text } }
+pub fn probe() -> i64 { 0 }

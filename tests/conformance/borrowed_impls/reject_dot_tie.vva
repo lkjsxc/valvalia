@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0034"}
+// Two traits apply at the same receiver form.
+trait A { fn f(&self) -> i64; }
+trait B { fn f(self) -> i64; }
+impl A for i64 { fn f(&self) -> i64 { 1 } }
+impl<'a> B for &'a i64 { fn f(self) -> i64 { 2 } }
+pub fn probe() -> i64 { let v = 5i64; (&v).f() }

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A dot call on &str keeps the loan.
+trait First<'a> { fn first(self) -> &'a str; }
+impl<'a> First<'a> for &'a str { fn first(self) -> &'a str { self } }
+pub fn probe() -> i64 { let v: &str = { let s = String::from("abc"); s.as_str().first() }; v.len() as i64 }

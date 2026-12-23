@@ -1,0 +1,131 @@
+//! Dot calls that reach an implementation written for a reference, such as
+//! `impl Trait for &str`. Rust tries the receiver's own type, then a borrow of
+//! it, then what it points to. The shared rank orders those forms, so an
+//! implementation for `&T` is weighed against the methods of `T` itself.
+//! Library implementations for references forward to their referent, so every
+//! form gives the same meaning and ordinary lookup keeps choosing among them.
+use super::{Builder, Result, a, err, ir, methods};
+use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
+use super::primitive_methods::{Receiver, adapted_rank, candidates};
+use std::collections::BTreeMap;
+
+pub(super) fn authored(source: &a::Program, implementation: usize) -> bool {
+    crate::generics::authored_reference(source, &source.impls[implementation])
+}
+
+/// Methods the compiler supplies for a type take `&self` and stay inherent.
+pub(super) fn supplied(kind: methods::Receiver, name: &str) -> bool {
+    methods::direct(kind, name).is_some() || BuiltinMethod::named(name).is_some()
+}
+
+impl Builder<'_, '_> {
+    fn receiver_form(&mut self, method: usize, owner: usize, substitutions: &BTreeMap<String, usize>) -> Option<Receiver> {
+        let parameter = self.compiler.source.functions[method].params.first()?.clone();
+        if parameter.name != "self" { return None; }
+        let first = self.compiler.resolve(parameter.ty, substitutions).ok()?;
+        if first == owner { return Some(Receiver::Value); }
+        match self.compiler.types[first].kind {
+            ir::TypeKind::Ref { inner, mutable } if inner == owner =>
+                Some(if mutable { Receiver::Mutable } else { Receiver::Shared }),
+            _ => None,
+        }
+    }
+
+    /// The earliest form at which the referent's own methods apply, and
+    /// whether an inherent method is among them.
+    fn referent_rank(&mut self, base: usize, references: &[bool], name: &str, expression: a::ExprId,
+        span: a::Span) -> Result<Option<(usize, bool)>> {
+        let mut best: Option<(usize, bool)> = None;
+        let mut found = Vec::new();
+        for witness in self.compiler.declared_methods(base, name)? {
+            if let Some(form) = self.receiver_form(witness.method, base, &witness.substitutions) { found.push((form, false)); }
+        }
+        let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
+            &self.compiler.types, &self.compiler.applications, base, name);
+        for index in implementations {
+            if authored(self.compiler.source, index) { continue; }
+            let implementation = self.compiler.source.impls[index].clone();
+            let mut substitutions = BTreeMap::new();
+            if !self.infer_type_matches(implementation.target, base, &mut substitutions)? { continue; }
+            substitutions.insert("Self".to_string(), base);
+            if self.compiler.resolve(implementation.target, &substitutions).ok() != Some(base)
+                || !self.trait_available(&implementation, base, span) { continue; }
+            let Some(method) = crate::generics::implementation_method(self.compiler.source, index, name) else { continue; };
+            let Some(form) = self.receiver_form(method, base, &substitutions) else { continue; };
+            if !self.complete_method_application(expression, index, method, &mut substitutions)
+                || self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }
+            found.push((form, implementation.trait_ty.is_none()));
+        }
+        for (form, inherent) in found {
+            let Some(rank) = adapted_rank(references, references.len(), None, form) else { continue; };
+            best = match best {
+                Some((previous, kind)) if previous < rank => Some((previous, kind)),
+                Some((previous, kind)) if previous == rank => Some((previous, kind || inherent)),
+                _ => Some((rank, inherent)),
+            };
+        }
+        Ok(best)
+    }
+
+    pub(super) fn reference_method_selection(&mut self, original: usize, name: &str, expression: a::ExprId,
+        span: a::Span) -> Result<Option<MethodSelection>> {
+        if !self.compiler.implementations.reference_method(name) { return Ok(None); }
+        let mut owners = vec![original];
+        let mut references = Vec::new();
+        let mut base = original;
+        while let ir::TypeKind::Ref { inner, mutable } = self.compiler.types[base].kind {
+            references.push(mutable); owners.push(inner); base = inner;
+        }
+        let kind = if self.compiler.applications.contains_key(&base) { methods::Receiver::Other }
+            else { methods::receiver(&self.compiler.types[base].kind) };
+        if supplied(kind, name) { return Ok(None); }
+        let mut variants: Vec<(usize, usize, Option<bool>)> = Vec::new();
+        for depth in 0..owners.len() {
+            if depth < references.len() { variants.push((owners[depth], depth, None)); }
+            for mutable in [false, true] {
+                // The IR has no exclusive view of text or of a callable.
+                if mutable && matches!(self.compiler.types[owners[depth]].kind,
+                    ir::TypeKind::Str | ir::TypeKind::Function { .. }) { continue; }
+                let borrowed = self.compiler.reference(owners[depth], mutable);
+                if !owners.contains(&borrowed) { variants.push((borrowed, depth, Some(mutable))); }
+            }
+        }
+        let mut selected: Option<(usize, usize, Option<bool>, MethodTarget)> = None;
+        let mut ambiguous = false;
+        for (owner, depth, autoref) in variants {
+            for index in candidates(self.compiler.source, &self.compiler.implementations, None, name) {
+                if !authored(self.compiler.source, index) { continue; }
+                let implementation = self.compiler.source.impls[index].clone();
+                let mut substitutions = BTreeMap::new();
+                if !self.infer_type_matches(implementation.target, owner, &mut substitutions)? { continue; }
+                substitutions.insert("Self".to_string(), owner);
+                if self.compiler.resolve(implementation.target, &substitutions).ok() != Some(owner)
+                    || !self.trait_available(&implementation, owner, span) { continue; }
+                let Some(method) = crate::generics::implementation_method(self.compiler.source, index, name) else { continue; };
+                let Some(form) = self.receiver_form(method, owner, &substitutions) else { continue; };
+                let Some(rank) = adapted_rank(&references, depth, autoref, form) else { continue; };
+                if !self.complete_method_application(expression, index, method, &mut substitutions)
+                    || self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }
+                let target = if matches!(self.compiler.source.function_owner(a::FunctionId { index: method }), a::FunctionOwner::Trait(_)) {
+                    let bound = implementation.trait_ty.unwrap();
+                    let a::Type::Path(path) = self.compiler.source.types[bound].kind.clone() else { unreachable!() };
+                    let identity = self.compiler.trait_identity(owner, &path, &substitutions, span)?;
+                    self.compiler.bound_method_target(&identity, &self.sub, span)?
+                } else { MethodTarget::Source(method) };
+                let previous = match &selected { Some((previous, _, _, _)) => Some(*previous), None => None };
+                match previous {
+                    Some(previous) if previous < rank => {}
+                    Some(previous) if previous == rank => ambiguous = true,
+                    _ => { selected = Some((rank, depth, autoref, target)); ambiguous = false; }
+                }
+            }
+        }
+        let Some((rank, depth, autoref, target)) = selected else { return Ok(None); };
+        if let Some((earlier, inherent)) = self.referent_rank(base, &references, name, expression, span)? {
+            if earlier < rank || earlier == rank && inherent { return Ok(None); }
+            ambiguous = ambiguous || earlier == rank;
+        }
+        if ambiguous { return Err(err(span, "E_TRAIT", &format!("method {name} is ambiguous between traits of the receiver and its reference"))); }
+        Ok(Some(MethodSelection { autoref, dereferences: depth, target }))
+    }
+}

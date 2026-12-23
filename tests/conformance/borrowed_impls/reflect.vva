@@ -1,0 +1,10 @@
+// expect: value 324
+// witness: {}
+// A reader over reflected fields fills a record that borrows its line.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+#[derive(Default)]
+struct Row<'a> { name: &'a str, size: u64, note: &'a str }
+fn row<'a, comptime T: type>(line: &'a str) -> Option<T> { let mut out = T::default(); let mut cells = line.split(','); comptime for f in T.fields() { let Some(cell) = cells.next() else { return None; }; out.(f) = f.ty::parse(cell); } Some(out) }
+pub fn probe() -> i64 { let s = String::from("abc,de,fghi"); let r = row::<Row>(&s).unwrap(); (r.name.len() * 100 + r.note.len()) as i64 + r.size as i64 * 10 }

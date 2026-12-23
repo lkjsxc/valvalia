@@ -1,0 +1,144 @@
+//! Lifetime arguments of trait applications. Like the lifetimes of a nominal
+//! type they select nothing: implementations are chosen and compared without
+//! them. Each application keeps its written arguments as evidence for the
+//! signature contracts and the call obligations of definition checking.
+use crate::ast::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Site {
+    /// The trait named by an implementation.
+    Header(usize),
+    /// A bound of a function, or of a method's implementation or trait.
+    Function(usize),
+    Implementation(usize),
+    Trait(usize),
+}
+
+fn lifetime_name<'a>(source: &'a Program, ty: TypeId) -> Option<&'a str> {
+    match &source.types[ty].kind {
+        Type::Path(path) if path.name.starts_with('\'') => Some(path.name.as_str()),
+        _ => None,
+    }
+}
+
+fn unsupported(span: Span, message: &str) -> Diagnostic {
+    Diagnostic::new(span, "E_UNSUPPORTED", message)
+}
+
+fn insert_bounds(sites: &mut BTreeMap<TypeId, Site>, site: Site,
+    parameters: &[GenericParam], predicates: &[WherePredicate]) {
+    for parameter in parameters {
+        for bound in &parameter.bounds { sites.insert(*bound, site); }
+    }
+    for predicate in predicates {
+        for bound in &predicate.bounds { sites.insert(*bound, site); }
+    }
+}
+
+fn sites(source: &Program) -> BTreeMap<TypeId, Site> {
+    let mut sites = BTreeMap::new();
+    for (index, function) in source.functions.iter().enumerate() {
+        insert_bounds(&mut sites, Site::Function(index), &function.generics, &function.predicates);
+    }
+    for (index, implementation) in source.impls.iter().enumerate() {
+        insert_bounds(&mut sites, Site::Implementation(index), &implementation.generics, &implementation.predicates);
+        if let Some(ty) = implementation.trait_ty { sites.insert(ty, Site::Header(index)); }
+    }
+    for (index, declaration) in source.traits.iter().enumerate() {
+        insert_bounds(&mut sites, Site::Trait(index), &declaration.generics, &declaration.predicates);
+        for bound in &declaration.bounds { sites.insert(*bound, Site::Trait(index)); }
+        for member in &declaration.associated {
+            for bound in &member.bounds { sites.insert(*bound, Site::Trait(index)); }
+        }
+    }
+    sites
+}
+
+fn declares(source: &Program, site: Site, name: &str) -> bool {
+    let named = |parameters: &[GenericParam]| -> bool {
+        parameters.iter().any(|parameter: &GenericParam| parameter.lifetime && parameter.name.as_str() == name)
+    };
+    match site {
+        Site::Header(index) | Site::Implementation(index) => named(&source.impls[index].generics),
+        Site::Trait(index) => named(source.trait_lifetime_parameters(index)),
+        Site::Function(index) => named(&source.functions[index].generics)
+            || match source.function_owner(FunctionId { index }) {
+                FunctionOwner::Implementation(owner) => named(&source.impls[owner.index].generics),
+                FunctionOwner::Trait(owner) => named(source.trait_lifetime_parameters(owner.index)),
+                FunctionOwner::Free => false,
+            },
+    }
+}
+
+pub(super) fn separate(source: &mut Program) -> Result<(), Diagnostic> {
+    for index in 0usize..source.traits.len() {
+        if !source.traits[index].generics.iter().any(|parameter| parameter.lifetime) { continue; }
+        let mut lifetimes = Vec::new();
+        let mut others = Vec::new();
+        for parameter in source.traits[index].generics.clone() {
+            if !parameter.lifetime { others.push(parameter); continue; }
+            if !parameter.bounds.is_empty() {
+                return Err(unsupported(parameter.span, "bounds between trait lifetime parameters are not implemented"));
+            }
+            lifetimes.push(parameter);
+        }
+        source.traits[index].generics = others;
+        source.trait_lifetimes.insert(index, lifetimes);
+    }
+    let sites = sites(source);
+    let mut objects: BTreeSet<TypeId> = BTreeSet::new();
+    for node in &source.types {
+        if let Type::Dyn(bounds) = &node.kind { for bound in bounds { objects.insert(*bound); } }
+    }
+    for form in source.impl_traits.values() {
+        if form.result.is_some() { for bound in &form.bounds { objects.insert(*bound); } }
+    }
+    let mut applications: Vec<(TypeId, Vec<String>, Vec<TypeId>)> = Vec::new();
+    for id in 0usize..source.types.len() {
+        let node = &source.types[id];
+        let Type::Path(path) = &node.kind else { continue; };
+        if path.qualification.is_some() { continue; }
+        let Some(declaration) = path.declaration else { continue; };
+        let Item::Trait(owner) = source.declarations[declaration].item else { continue; };
+        let mut written = Vec::new();
+        let mut others = Vec::new();
+        for argument in &path.args {
+            if let Some(name) = lifetime_name(source, *argument) { written.push((name.to_string(), *argument)); }
+            else { others.push(*argument); }
+        }
+        let count = source.trait_lifetime_parameters(owner).len();
+        if count == 0usize && written.is_empty() { continue; }
+        if objects.contains(&id) {
+            return Err(unsupported(node.span, "dyn and returned impl traits with lifetime parameters are not implemented"));
+        }
+        let site = sites.get(&id).copied();
+        // An expression can leave a trait's lifetimes to its arguments.
+        if written.len() != count && !(written.is_empty() && site.is_none()) {
+            return Err(Diagnostic::new(node.span, "E_TRAIT", "trait lifetime argument count differs"));
+        }
+        let mut names = Vec::new();
+        for (name, argument) in written {
+            let span = source.types[argument].span;
+            if name == "'static" {
+                return Err(unsupported(span, "static trait lifetime arguments are not implemented"));
+            }
+            if let Some(site) = site {
+                if name == "'_" {
+                    if !matches!(site, Site::Header(_)) {
+                        return Err(Diagnostic::new(span, "E_TRAIT", "a trait bound needs a named lifetime"));
+                    }
+                } else if !declares(source, site, &name) {
+                    return Err(Diagnostic::new(span, "E_TRAIT", "undeclared trait argument lifetime"));
+                }
+            }
+            names.push(name);
+        }
+        applications.push((id, names, others));
+    }
+    for (id, names, others) in applications {
+        if let Type::Path(path) = &mut source.types[id].kind { path.args = others; }
+        if !names.is_empty() { source.trait_applications.insert(id, names); }
+    }
+    Ok(())
+}

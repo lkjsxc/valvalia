@@ -1591,6 +1591,7 @@ impl Builder<'_, '_> {
                 builder.bind_pattern_plan(&plan, root, ir::Place::local(index + 1), span.line)?;
             }
             let result = builder.return_value(body)?;
+            builder.infer_parameter_regions(params.len());
             if builder.reachable {
                 if result.1 != entry.signature.result {
                     return Err(err(span, "E_TYPE", "closure result type differs"));

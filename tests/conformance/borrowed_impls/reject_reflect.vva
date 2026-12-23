@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {}
+// A record filled by reflection outlives its line.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+#[derive(Default)]
+struct Row<'a> { name: &'a str, size: u64 }
+fn row<'a, comptime T: type>(line: &'a str) -> T { let mut out = T::default(); comptime for f in T.fields() { out.(f) = f.ty::parse(line); } out }
+pub fn probe() -> i64 { let r: Row; { let s = String::from("abc"); r = row::<Row>(&s); } r.name.len() as i64 }

@@ -1,0 +1,8 @@
+// expect: value 3
+// witness: {}
+// A value built through the bound may replace one behind &mut.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+impl<'a> Cell<'a> for u64 { fn parse(text: &'a str) -> Self { text.len() as u64 } }
+fn fill<'a, T: Cell<'a>>(slot: &mut T, text: &'a str) { *slot = T::parse(text); }
+pub fn probe() -> i64 { let s = String::from("abc"); let mut v = "z"; fill(&mut v, &s); v.len() as i64 }

@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {}
+// Views built in both arms outlive their text.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+fn one<'a>(text: &'a str) -> &'a str { <&str as Cell>::parse(text) }
+pub fn probe() -> i64 { let (a, b) = { let s = String::from("abc"); par { one(&s), one(&s) } }; (a.len() + b.len()) as i64 }

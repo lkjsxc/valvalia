@@ -1,0 +1,7 @@
+// expect: value 32
+// witness: {}
+// A field and a literal of type &str call a trait method.
+trait First<'a> { fn first(self) -> &'a str; }
+impl<'a> First<'a> for &'a str { fn first(self) -> &'a str { self.split(',').next().unwrap() } }
+struct Row<'a> { line: &'a str }
+pub fn probe() -> i64 { let s = String::from("abc,d"); let r = Row { line: &s }; let v: &str = r.line.first(); (v.len() * 10 + "ab,c".first().len()) as i64 }

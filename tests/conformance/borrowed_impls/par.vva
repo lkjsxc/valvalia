@@ -1,0 +1,7 @@
+// expect: value 32
+// witness: {}
+// Both arms build views through the bound.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+fn one<'a, T: Cell<'a>>(text: &'a str) -> T { T::parse(text) }
+pub fn probe() -> i64 { let s = String::from("abc"); let (a, b): (&str, &str) = par { one::<&str>(&s), one::<&str>(&s[1..]) }; (a.len() * 10 + b.len()) as i64 }

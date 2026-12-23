@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A borrow handed out by the trait outlives its owner.
+trait Text<'a> { fn text(&self) -> &'a str; }
+struct Name<'a> { t: &'a str }
+impl<'a> Text<'a> for Name<'a> { fn text(&self) -> &'a str { self.t } }
+fn show<'a, T: Text<'a>>(v: T) -> &'a str { v.text() }
+pub fn probe() -> i64 { let r: &str; { let s = String::from("abc"); r = show(Name { t: &s }); } r.len() as i64 }
