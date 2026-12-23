@@ -537,6 +537,51 @@ impl Compiler<'_> {
     }
 
     /// Append store leaves to a result contract, restating it leaf by leaf.
+    fn parameter_leaves(&self, locals: &[ir::Local], result: usize, index: usize, projections: &[ir::Projection]) -> Vec<ir::ReturnLeaf> {
+        let mut ty = locals[index].ty;
+        for _ in projections {
+            if let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind { ty = inner; }
+        }
+        let mut from = Vec::new();
+        for (path, _) in crate::check::reference_paths(&self.types, ty) {
+            let mut selector = projections.to_vec();
+            selector.extend_from_slice(&path);
+            from.push(ir::InputLeaf { index, projections: selector });
+        }
+        let mut leaves = Vec::new();
+        for (path, _) in crate::check::reference_paths(&self.types, result) {
+            leaves.push(ir::ReturnLeaf { store: None, separated: false, projections: path,
+                origin: ir::LeafOrigin::Inputs { inputs: from.clone(), exact: false } });
+        }
+        leaves
+    }
+
+    /// Elision names one input for the elided part of a result. A field
+    /// declared `&'static T` beside it keeps its own source.
+    pub(super) fn with_static_fields(&self, source_index: usize, source: &a::Function, locals: &[ir::Local],
+        result: usize, contract: Option<ir::ReturnSource>) -> Option<ir::ReturnSource> {
+        let Some(ir::ReturnSource::Parameter { index, projections }) = &contract else { return contract; };
+        let mut fixed = Vec::new();
+        for leaf in self.signature_leaves(source, source_index, source.result, result, false) {
+            if matches!(leaf.label, Label::Static) { fixed.push(leaf.path); }
+        }
+        if fixed.is_empty() { return contract; }
+        let mut inputs = Vec::new();
+        for (index, parameter) in source.params.iter().enumerate() {
+            for leaf in self.signature_leaves(source, source_index, parameter.ty, locals[index].ty, true) {
+                if matches!(leaf.label, Label::Static) { inputs.push(ir::InputLeaf { index, projections: leaf.path }); }
+            }
+        }
+        let mut leaves = self.parameter_leaves(locals, result, *index, projections);
+        for leaf in &mut leaves {
+            if !fixed.contains(&leaf.projections) { continue; }
+            leaf.origin = if inputs.is_empty() { ir::LeafOrigin::Static } else {
+                ir::LeafOrigin::Inputs { inputs: inputs.clone(), exact: false }
+            };
+        }
+        Some(ir::ReturnSource::Leaves(leaves))
+    }
+
     pub(super) fn with_stores(
         &self, locals: &[ir::Local], result: usize, previous: Option<ir::ReturnSource>, stores: Vec<ir::ReturnLeaf>,
     ) -> Option<ir::ReturnSource> {
@@ -550,22 +595,7 @@ impl Compiler<'_> {
                     leaves.push(ir::ReturnLeaf { store: None, separated: false, projections: path, origin: ir::LeafOrigin::Static });
                 }
             }
-            Some(ir::ReturnSource::Parameter { index, projections }) => {
-                let mut ty = locals[index].ty;
-                for _ in &projections {
-                    if let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind { ty = inner; }
-                }
-                let mut from = Vec::new();
-                for (path, _) in crate::check::reference_paths(&self.types, ty) {
-                    let mut selector = projections.clone();
-                    selector.extend_from_slice(&path);
-                    from.push(ir::InputLeaf { index, projections: selector });
-                }
-                for (path, _) in crate::check::reference_paths(&self.types, result) {
-                    leaves.push(ir::ReturnLeaf { store: None, separated: false, projections: path,
-                        origin: ir::LeafOrigin::Inputs { inputs: from.clone(), exact: false } });
-                }
-            }
+            Some(ir::ReturnSource::Parameter { index, projections }) => leaves = self.parameter_leaves(locals, result, index, &projections),
         }
         // A destination occurs once, so a later claim widens the earlier one.
         for store in stores {

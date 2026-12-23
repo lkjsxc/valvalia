@@ -1351,6 +1351,7 @@ impl Compiler<'_> {
         substitutions: &BTreeMap<String, usize>,
     ) -> Result<(Option<ir::ReturnSource>, bool)> {
         let (previous, infer) = self.result_contract(source_index, source, locals, result, substitutions)?;
+        let previous = self.with_static_fields(source_index, source, locals, result, previous);
         Ok((self.store_contract(source_index, source, locals, result, previous), infer))
     }
     fn result_contract(
