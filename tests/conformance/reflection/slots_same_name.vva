@@ -1,0 +1,4 @@
+// expect: value 0
+fn a() { struct R { x: u8 } let s = comptime R.map_fields(|f| 0u8); }
+fn b() { struct R { x: u8 } let s = comptime R.map_fields(|f| 0u8); }
+pub fn probe() -> usize { a(); b(); 0 }

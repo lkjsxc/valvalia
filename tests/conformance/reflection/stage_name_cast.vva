@@ -1,0 +1,3 @@
+// expect: value 3
+trait Tr { type X; } struct K; impl Tr for K { type X = usize; }
+pub fn probe() -> usize { let comptime = 3u8; comptime as <K as Tr>::X }

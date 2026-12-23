@@ -1,0 +1,3 @@
+// expect: value 4
+macro_rules! k { ($e:expr) => { 1usize }; (comptime $a:ident . $b:ident) => { 4usize } }
+pub fn probe() -> usize { k!(comptime a.b) }

@@ -845,8 +845,9 @@ impl Expansion<'_> {
                         constant: false, implicit: false, span: source.span });
                     fields.push(crate::ast::Field { name: field.name.clone(), ty, public: Visibility::Public, span: field.span });
                 }
+                // Local records of one module can share a name.
                 let index = self.p.structs.len();
-                self.p.structs.push(Struct { name: format!("{SLOTS}:{}", source.name), module: source.module, generics,
+                self.p.structs.push(Struct { name: format!("{SLOTS}:{}:{owner}", source.name), module: source.module, generics,
                     predicates: Vec::new(), fields, tuple: false, unit: false, attrs: Vec::new(),
                     public: Visibility::Public, span: source.span });
                 self.slots.insert(owner, index);

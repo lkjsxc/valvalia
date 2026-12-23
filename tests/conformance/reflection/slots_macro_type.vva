@@ -1,0 +1,4 @@
+// expect: value 2
+struct R { a: u8 }
+macro_rules! mk { ($t:ty) => { (comptime $t.map_fields(|f| 2usize)) } }
+pub fn probe() -> usize { mk!(R).a }

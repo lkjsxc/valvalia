@@ -162,11 +162,41 @@ impl Parser {
         Ok(Some(self.field_values(span, binder, site, receiver, member_span, "}")?))
     }
 
+    /// A local may be named comptime, so only a whole `TYPE.map_fields(` counts.
+    fn slots_ahead(&self) -> bool {
+        let mut at = self.at + 1usize;
+        let mut depth = 0usize;
+        while let Some(token) = self.tokens.get(at) {
+            let text = token.text.as_str();
+            if token.kind == TokenKind::End { return false; }
+            if depth == 0usize && text == "." {
+                return at > self.at + 1usize && self.tokens.get(at + 1usize).is_some_and(|next| next.text == "map_fields")
+                    && self.tokens.get(at + 2usize).is_some_and(|next| next.text == "(");
+            }
+            match text {
+                "<" | "(" | "[" if token.kind == TokenKind::Symbol => depth += 1usize,
+                ">" | ")" | "]" if token.kind == TokenKind::Symbol => {
+                    if depth == 0usize { return false; }
+                    depth -= 1usize;
+                }
+                ">>" if token.kind == TokenKind::Symbol => {
+                    if depth < 2usize { return false; }
+                    depth -= 2usize;
+                }
+                "{" | "}" => return false,
+                "::" => {}
+                "as" if depth == 0usize => return false,
+                _ if depth == 0usize && !matches!(token.kind, TokenKind::Ident | TokenKind::Type(_) | TokenKind::Path(_)) => return false,
+                _ => {}
+            }
+            at += 1usize;
+        }
+        false
+    }
+
     /// `comptime T.map_fields(|f| value)`: a record with one slot for each field.
     pub(super) fn field_slots(&mut self) -> Result<Option<ExprId>, Diagnostic> {
-        // A local may be named comptime, so look for the start of T.map_fields.
-        if !self.stage_parameter_ahead() || !self.tokens.get(self.at + 2usize)
-            .is_some_and(|token| matches!(token.text.as_str(), "." | "::" | "<")) { return Ok(None); }
+        if !self.is("comptime") || !self.slots_ahead() { return Ok(None); }
         let span = self.token().span;
         self.expect("comptime")?;
         let receiver = self.ty()?;
