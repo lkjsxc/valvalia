@@ -174,6 +174,7 @@ macro_rules! regular_expressions {
             }
             pub fn find<'t>(&self, text: &'t $text) -> Option<Match<'t>> { self.find_at(text, 0) }
             /// The first match from `from` on. What stands before `from` still counts for `^` and `\b`.
+            /// In text, `from` must be a character boundary.
             pub fn find_at<'t>(&self, text: &'t $text, from: usize) -> Option<Match<'t>> {
                 let found = self.memory.borrow_mut().find(&self.plan, $bytes(text), from);
                 match found { Some((start, end)) => Some(Match { text, start, end }), None => None }
