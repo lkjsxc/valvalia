@@ -203,6 +203,8 @@ pub(crate) static FOLDS: &[u8] = b"{folding}";
 pub(crate) const WORD: usize = 1usize;
 pub(crate) const DIGIT: usize = 2usize;
 pub(crate) const SPACE: usize = 3usize;
+/// The first script; categories and binary properties come before it.
+pub(crate) const SCRIPTS: usize = {next(i for i, name in enumerate(order) if name.startswith("sc=")) + 1}usize;
 
 /// The class with this name hash, or 0. Names hash with 64-bit FNV-1a after
 /// removing spaces, underscores and hyphens and lowering ASCII letters.
