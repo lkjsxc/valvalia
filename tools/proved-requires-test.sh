@@ -2,7 +2,9 @@
 # Differential direct-call proof and runtime guard controls.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ $# == 1 ]] || { echo "usage: $0 COMPILER" >&2; exit 2; }
+part=${2:-all}
+# The gate runs the guard variants as their own suite. Each variant writes its own source.
+[[ $# -ge 1 && $# -le 2 && $part =~ ^(all|guards|direct)$ ]] || { echo "usage: $0 COMPILER [guards | direct]" >&2; exit 2; }
 compiler=$(realpath "$1")
 library=$PWD/library
 fixture=$PWD/tests/fixtures/proved_requires.vva
@@ -34,6 +36,7 @@ routes=0
 guard_cases=0
 absent_cases=0
 for variant in positive upper upper-redirect upper-false below mutable address computed unproved forged-provider forged-requires weak dyn-good dyn-bad guard-true guard-false guard-reversed-true guard-reversed-false guard-stronger guard-merge guard-copy guard-loop guard-mutable guard-loan guard-capture guard-one-merge guard-prior-iteration guard-implicit-backedge guard-post-loop guard-inverted guard-other guard-signed guard-narrow guard-wrapped guard-declared guard-strict guard-bounds guard-projected ; do
+    if [[ $part == guards && $variant != guard-* || $part == direct && $variant == guard-* ]]; then continue; fi
     cp "$fixture" "$work/source/main.vva"
     trap_code=R0009
     query_id=main
@@ -139,6 +142,8 @@ for variant in positive upper upper-redirect upper-false below mutable address c
     cmp "$work/native.out" "$work/interpreter.out" || fail "$variant engine output disagreement"
     cmp "$work/native.err" "$work/interpreter.err" || fail "$variant engine diagnostic disagreement"
 done
+echo "ok proved requires ($part): $routes engine routes, $guard_cases guard cases, $absent_cases proof-absence cases, no callee-wide/dyn proof, runtime guards retained"
+other_checks() {
 for variant in lawful redirected-constructor redirected-getter unsealed; do
     cp tests/fixtures/proved_requires_sealed.vva "$work/source/main.vva"
     trap_line=
@@ -175,7 +180,6 @@ for engine in native interpreter; do
     [[ ! -s "$work/core.err" ]] || fail "raw checker $engine stderr"
 done
 cat "$work/core.out"
-echo "ok proved requires: $routes engine routes, two direct proofs, $guard_cases guard cases, $absent_cases proof-absence cases, no callee-wide/dyn proof, runtime guards retained"
 # Use separate authenticated stores so the first warm indexed build must
 # project fresh proof facts from reused checked admission, not a cached image.
 mkdir "$work/reuse-cold" "$work/reuse-warm"
@@ -257,3 +261,5 @@ grep -Fq 'checked=2 reused=0' "$work/unit-weakened.out" || fail 'weakened interf
 "$work/unit-weakened" > "$work/unit-weakened.value" 2> "$work/build.err" || fail 'weakened unit image execution'
 cmp -s "$work/unit-cold.value" "$work/unit-weakened.value" && [[ ! -s "$work/build.err" ]] || fail 'weakened unit image value'
 echo 'ok proved requires reuse: fresh cold/warm indexed proofs and image identical; authenticated units 2 checked -> 2 reused; weakened interface rechecked both; both whole engines agree'
+}
+if [[ $part != guards ]]; then other_checks; fi
