@@ -108,10 +108,13 @@ impl super::Builder<'_, '_> {
                     self.view_sources(&self.function.body[before].op, &mut views);
                 }
                 for view in views {
-                    if view.local == 0usize || view.local > parameters
-                        || !super::place_type(&self.compiler.types, self.function, &view)
-                            .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. }))
-                        || self.scoped_body.parameters.iter().chain(found.iter()).any(|known| known.place == view) { continue; }
+                    if view.local == 0usize || view.local > parameters { continue; }
+                    let Some(ty) = super::place_type(&self.compiler.types, self.function, &view) else { continue; };
+                    if !matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. }) { continue; }
+                    let mut annotated = false;
+                    for known in &self.scoped_body.parameters { annotated = annotated || known.place == view; }
+                    for known in &found { annotated = annotated || known.place == view; }
+                    if annotated { continue; }
                     found.push(crate::check::scoped::Annotation { place: view, region: requirement.region.clone(),
                         created: (self.function.body[*instruction].line, self.function.body[*instruction].column), invariant: false });
                 }
