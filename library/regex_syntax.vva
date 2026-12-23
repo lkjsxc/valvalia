@@ -59,7 +59,7 @@ pub(crate) struct Scan { pub(crate) code: u32, pub(crate) place: usize, pub(crat
 
 macro_rules! reasons {
     ($($name:ident = $code:literal => $text:literal,)*) => {
-        $(const $name: u32 = $code;)*
+        $(pub(crate) const $name: u32 = $code;)*
         pub(crate) fn reason(code: u32) -> &'static str { match code { $($code => $text,)* _ => "" } }
         const fn refuse(code: u32) -> usize { match code { $($code => panic!($text),)* _ => 0usize } }
     };
@@ -82,7 +82,7 @@ reasons! {
     NOTHING = 15 => "regex: nothing to repeat here",
     COUNT = 16 => "regex: expected {n}, {n,} or {n,m}",
     ORDER = 17 => "regex: this repetition has its bounds in the wrong order",
-    LARGE = 18 => "regex: the pattern needs more than 65536 steps",
+    LARGE = 18 => "regex: the pattern is too large, the limit is 65536 steps and 4194304 for steps times groups",
     NESTED = 19 => "regex: nested deeper than 100",
     SET = 20 => "regex: this class is never closed",
     SPAN = 21 => "regex: this range has its ends in the wrong order",
@@ -572,6 +572,8 @@ macro_rules! scanner {
             }
             if code == 0 && class > 0 { code = SET; place = class_at; }
             if code == 0 && depth > 0 { code = UNCLOSED; place = opened[depth - 1]; }
+            // Captures keep two places for each group at each step.
+            if code == 0 && (total + atom) * groups as u64 > LIMIT * 64 { code = LARGE; place = 0; }
             (Scan { code, place, groups }, out)
         }
     };
