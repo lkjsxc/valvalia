@@ -91,9 +91,17 @@ fn flip(input: &mut super::BoundDependencyInput, field: usize) {
         1 => { let value = !f.linear.at(at); f.linear.set(at, value); }
         2 => { let value = !f.linear_access.at(at); f.linear_access.set(at, value); }
         3 => { let value = !f.opaque_linear.at(at); f.opaque_linear.set(at, value); }
-        4 => f.destructors[at] = !f.destructors[at],
+        4 => { let value = !f.linear_payload.at(at); f.linear_payload.set(at, value); }
+        5 => f.destructors[at] = !f.destructors[at],
         _ => f.release_shells[at] = !f.release_shells[at],
     }
+}
+// Inner's i64 can lie in a token's payload while Inner is a visible token.
+fn flip_payload(input: &mut super::BoundDependencyInput) {
+    let body = input.projection.as_mut().unwrap();
+    let at = body.slots.iter().position(|slot| slot.source == ir::I64).unwrap();
+    let value = !body.facts.linear_payload.at(at);
+    body.facts.linear_payload.set(at, value);
 }
 fn ownership() {
     let plain = provider("owner", nested(false, false));
@@ -102,7 +110,7 @@ fn ownership() {
     let mut input = bound(&p, plain.interface());
     let mut keys = vec![encoding::admission_key(&input)];
     assert!(keys[0].as_str() == prior.admission_identity());
-    for field in 0usize..6usize {
+    for field in 0usize..7usize {
         flip(&mut input, field);
         let key = encoding::admission_key(&input);
         assert!(!keys.contains(&key));
@@ -116,11 +124,13 @@ fn ownership() {
     let changed = accepted(&q, linear.interface(), Some(&prior), false);
     flip(&mut input, 1);
     flip(&mut input, 2);
+    flip_payload(&mut input);
     assert!(encoding::admission_key(&input).as_str() == changed.admission_identity());
     let opaque = provider("owner", nested(true, true));
     let r = client(opaque.interface());
     let last = accepted(&r, opaque.interface(), Some(&changed), false);
     flip(&mut input, 3);
+    flip_payload(&mut input);
     assert!(encoding::admission_key(&input).as_str() == last.admission_identity());
 
     // N01. A reexport keeps the original seal. Equal spelling and shape from
