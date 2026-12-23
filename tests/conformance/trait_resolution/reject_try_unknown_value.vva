@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+fn fail<T, E, F: FnOnce() -> E>(make: F) -> Result<Option<T>, E> { Err(make()) }
+pub fn probe() -> Result<u32, String> {
+    let _unknown = fail(|| format!("failed"))?;
+    Ok(42)
+}

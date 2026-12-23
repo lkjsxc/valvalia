@@ -2688,12 +2688,6 @@ impl Infer<'_, '_> {
                                 _ => false,
                             }
                         }
-                        None if text_output => {
-                            // Argument coercions can still resolve the error to
-                            // &str. Do not force it to String before they run.
-                            self.watch(arguments[1], id);
-                            return Ok(false);
-                        }
                         _ => false,
                     };
                     // An error type still unknown or an unnormalized projection
@@ -3132,17 +3126,7 @@ impl Infer<'_, '_> {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<DefinitionTypes> {
-        self.solve()?;
-        // Question marks whose errors never became known keep the old rule:
-        // the error types are equal.
-        for id in 0..self.obligations.len() {
-            if matches!(self.obligations[id], Some(Obligation::Try { .. })) {
-                self.settled_tries.insert(id);
-                self.enqueue(id);
-            }
-        }
-        self.solve()?;
+    fn settle_coercions(&mut self) -> Result<()> {
         // If no surrounding constraint selects a reference coercion, infer the
         // intact referent. Each choice can wake ordinary constraints and another
         // coercion; process those before choosing the next unresolved fallback.
@@ -3163,6 +3147,23 @@ impl Infer<'_, '_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<DefinitionTypes> {
+        self.solve()?;
+        // A borrowed argument can still determine the source error of a
+        // question mark (for example, &str converting to String). Only give
+        // an unresolved error the enclosing result's type after that choice.
+        self.settle_coercions()?;
+        for id in 0..self.obligations.len() {
+            if matches!(self.obligations[id], Some(Obligation::Try { .. })) {
+                self.settled_tries.insert(id);
+                self.enqueue(id);
+            }
+        }
+        self.solve()?;
+        self.settle_coercions()?;
         self.infer_integer_borrow_queries()?;
         // Preserve the existing usize context for unresolved builtin indices.
         // A known nominal receiver keeps ordinary integer/trait inference.

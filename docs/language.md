@@ -605,7 +605,9 @@ function's error type. The conversion applies only when both error types are kno
 with different heads (two nominal types or scalars) and the From implementation is
 proved at the `?`; otherwise the types must be equal. An associated error type such
 as `<u8 as FromStr>::Err` is normalized first; an error type still unknown when
-inference settles is taken as equal. Generic applications of one
+argument coercions settle takes the enclosing error type. This also constrains
+the result of a closure supplying the error, as in `input.map_err(|_| format!("bad"))?`.
+Generic applications of one
 nominal type (`W<A>` into `W<B>`) are still unified, not converted.
 Loop break values unify across exits. continue advances a for iterator; an inclusive
 maximum endpoint does not overflow. Struct update evaluates explicit fields in
