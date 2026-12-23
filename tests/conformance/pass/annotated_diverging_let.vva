@@ -1,0 +1,12 @@
+// expect: value 9
+// The binding keeps its declared type in code that never runs. Rust agrees.
+struct T { a: u64 }
+fn push(v: &mut Vec<T>) -> u64 { let got: T = return 1; v.push(got); 2 }
+fn field() -> u64 { let got: T = return 2; got.a }
+fn word(v: &mut Vec<u64>) -> u64 { let got: u64 = return 3; v.push(got); 4 }
+fn pair() -> u64 { let (a, _b): (u64, T) = return 3; a }
+fn probe() -> u64 {
+    let mut v: Vec<T> = Vec::new();
+    let mut w: Vec<u64> = Vec::new();
+    push(&mut v) + field() + word(&mut w) + pair() + v.len() as u64 + w.len() as u64
+}

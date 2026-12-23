@@ -248,6 +248,14 @@ impl Builder<'_, '_> {
         self.restore(&succeeded);
         Ok(Some((result, payload)))
     }
+    /// An initializer that never finishes leaves no value. The code after it is
+    /// still checked, against the type the binding declares.
+    fn declared_value(&mut self, value: (usize, usize), expected: Option<usize>) -> (usize, usize) {
+        match expected {
+            Some(ty) if !self.reachable && ty != value.1 => (self.local(ty, "$never", false), ty),
+            _ => value,
+        }
+    }
     pub(super) fn pattern_initializer(
         &mut self,
         pattern: usize,
@@ -286,6 +294,7 @@ impl Builder<'_, '_> {
                     err(source.patterns[pattern].span, "E_TYPE", &problem.message)
                 } else { problem }
             })?;
+            let value = self.declared_value(value, expected);
             if self.reachable {
                 if let Some(expected) = expected {
                     if expected != value.1 {
@@ -302,7 +311,8 @@ impl Builder<'_, '_> {
         let place = if existing {
             self.place(expression)?
         } else {
-            ir::Place::local(self.expr(expression, expected)?.0)
+            let value = self.expr(expression, expected)?;
+            ir::Place::local(self.declared_value(value, expected).0)
         };
         let ty =
             super::place_type(&self.compiler.types, self.function, &place).ok_or_else(|| {
