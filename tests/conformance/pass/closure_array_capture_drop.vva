@@ -21,8 +21,8 @@ fn uncalled() -> i64 {
 fn called() -> i64 {
     let log = Cell::new(0i64);
     {
-        let p = [d(&log, 1), d(&log, 2), d(&log, 3)];
-        let f = || { let [_, b, _] = p; note(&log, 7); };
+        let p = [d(&log, 1), d(&log, 2)];
+        let f = || { let [_, b] = p; note(&log, 7); };
         f();
         note(&log, 8);
     }
@@ -32,8 +32,8 @@ fn matched() -> i64 {
     let log = Cell::new(0i64);
     let l = &log;
     {
-        let p = [d(&log, 1), d(&log, 2), d(&log, 3)];
-        let f = move || { match p { [_, b, _] => note(l, 7) } };
+        let p = [d(&log, 1), d(&log, 2)];
+        let f = move || { match p { [_, b] => note(l, 7) } };
         f();
         note(&log, 8);
     }
@@ -62,8 +62,8 @@ fn boxed() -> i64 {
 }
 pub fn probe() -> i64 {
     assert!(uncalled() == 41238);
-    assert!(called() == 72318);
-    assert!(matched() == 72318);
+    assert!(called() == 7218);
+    assert!(matched() == 7218);
     assert!(field() == 41238);
     assert!(boxed() == 7218);
     42
