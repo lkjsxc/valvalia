@@ -1,0 +1,11 @@
+// expect: value 0
+use std::collections::VecDeque;
+pub fn probe() -> i32 {
+    let q = VecDeque::from(vec![1i64, 2]);
+    if q.len() != 2 || q[1] != 2 { return 1; }
+    let s: VecDeque<u8> = VecDeque::from(vec![]);
+    if !s.is_empty() { return 3; }
+    let t: VecDeque<i32> = vec![4, 5].into();
+    if t[0] != 4 { return 4; }
+    0
+}

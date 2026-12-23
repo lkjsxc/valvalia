@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustAccept":false}
+// The field type relates the lifetimes the other way round.
+struct I<'a, 'b: 'a> { x: &'a i64, y: &'b i64 } struct G<'a, 'b> { i: I<'b, 'a> }
+impl<'a, 'b: 'a> Drop for G<'a, 'b> { fn drop(&mut self) {} }
+pub fn probe() -> i64 { 1 }

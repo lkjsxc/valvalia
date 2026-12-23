@@ -1,0 +1,13 @@
+// expect: value 5
+// A destructor may store a view in the value that ends with it.
+struct Peek<I: Iterator> { iter: I, peeked: Option<<I as Iterator>::Item> }
+impl<I: Iterator> Peek<I> { fn fill(&mut self) { self.peeked = self.iter.next(); } }
+struct Last<'v, 'a> { peek: Peek<std::slice::Iter<'a, usize>>, seen: &'v mut usize }
+impl<'v, 'a> Drop for Last<'v, 'a> {
+    fn drop(&mut self) { self.peek.fill(); if let Some(item) = self.peek.peeked { *self.seen = *item; } }
+}
+pub fn probe() -> usize {
+    let items = vec![5usize, 6usize]; let mut seen = 0usize;
+    { let last = Last { peek: Peek { iter: items.iter(), peeked: None }, seen: &mut seen }; }
+    seen
+}

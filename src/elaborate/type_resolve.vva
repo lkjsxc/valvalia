@@ -60,7 +60,7 @@ enum Work {
         fields: usize,
         span: a::Span,
     },
-    Function { params: usize, authority: Vec<String>, span: a::Span },
+    Function { params: usize, form: a::CallableForm, span: a::Span },
     Struct {
         id: usize,
         source: usize,
@@ -110,14 +110,21 @@ impl Resolution {
 }
 
 impl Compiler<'_> {
-    pub(super) fn borrowed_callable_type(
-        &mut self, params: Vec<usize>, result: usize, authority: Vec<String>, span: a::Span,
+    pub(super) fn callable_type(
+        &mut self, params: Vec<usize>, result: usize, form: a::CallableForm, span: a::Span,
     ) -> Result<usize> {
         for parameter in &params { self.require_source_sized(*parameter, span)?; }
         self.require_source_sized(result, span)?;
         if self.has_view(result) {
-            return Err(err(span, "E_TYPE", "borrowed callable requires sized parameters and an owned result"));
+            return Err(match form {
+                a::CallableForm::Pointer(_) => err(span, "E_TYPE", "borrowed callable requires sized parameters and an owned result"),
+                a::CallableForm::Object(_) => err(span, "E_UNSUPPORTED", "dyn closures returning views are not implemented yet"),
+            });
         }
+        let authority = match form {
+            a::CallableForm::Pointer(authority) => authority,
+            a::CallableForm::Object(kind) => return Ok(self.closure_object(&kind, params, result)),
+        };
         Ok(self.intern(String::new(), ir::TypeKind::Function { params, result, authority }))
     }
 
@@ -270,8 +277,8 @@ impl Compiler<'_> {
                                 });
                             }
                         }
-                        a::Type::Function { params, result, authority } => {
-                            work.pending.push(Work::Function { params: params.len(), authority: authority.clone(), span: node.span });
+                        a::Type::Function { params, result, form } => {
+                            work.pending.push(Work::Function { params: params.len(), form: form.clone(), span: node.span });
                             work.pending.push(Work::Source { id: *result, environment });
                             let mut index = params.len();
                             while index != 0usize {
@@ -460,10 +467,10 @@ impl Compiler<'_> {
                     let id = self.intern(String::new(), ir::TypeKind::Struct { sealed: false, must_consume: false, fields, copy });
                     work.values.push(id);
                 }
-                Work::Function { params, authority, span } => {
+                Work::Function { params, form, span } => {
                     let result = work.values.pop().expect("callable result");
                     let parameters = work.take_values(params);
-                    let ty = self.borrowed_callable_type(parameters, result, authority, span)?;
+                    let ty = self.callable_type(parameters, result, form, span)?;
                     work.values.push(ty);
                 }
                 Work::Struct {

@@ -195,7 +195,7 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
                 row.observed.insert(Origin::local(args[1usize]));
             }
         }
-        Op::Intrinsic { name: IntrinsicOp::VecPush | IntrinsicOp::VecPop
+        Op::Intrinsic { name: IntrinsicOp::VecPush | IntrinsicOp::VecPop | IntrinsicOp::VecFill | IntrinsicOp::SliceCopy
             | IntrinsicOp::CellReplace | IntrinsicOp::RefCellTryBorrow | IntrinsicOp::RefCellTryBorrowMut, args, .. } => {
             effect(ownership, &Place { local: args[0usize], projections: vec![Projection::Deref] }, Kind::Write, &mut row);
             row.write = None;

@@ -104,8 +104,8 @@ impl DefinitionTypes {
             }
             Shape::Opaque(ty, _, _) => super::super::semantic::identity_type_name(source, ty),
             Shape::Projected(_, _) | Shape::Closure(_, _) | Shape::FunctionItem(_, _) => return None,
-            Shape::Function(params, _, authority) => {
-                super::super::semantic::callable_type_name(&values[..params.len()], &values[params.len()], &authority)
+            Shape::Function(params, _, form) => {
+                super::super::semantic::callable_type_name(&values[..params.len()], &values[params.len()], &form)
             }
             Shape::Vec(_) => format!("Vec<{}>", values[0]),
             Shape::Box(_) => format!("Box<{}>", values[0]),

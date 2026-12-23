@@ -525,10 +525,6 @@ impl<'a, IR, V> crate::iter::Iterator for Range<'a, IR, V> {
         Option::Some((map.key_at(index), map.value_at(index)))
     }
 }
-impl<'a, IR, V> crate::iter::IntoIterator for Range<'a, IR, V> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
-}
 
 impl<IR, V> Drop for BTreeMap<IR, V> {
     fn drop(&mut self) {
@@ -552,12 +548,6 @@ impl<'a, IR, V> crate::iter::Iterator for Iter<'a, IR, V> {
             Option::Some(entry) => Option::Some((&entry.key, &entry.value)),
             Option::None => unreachable!(),
         }
-    }
-}
-impl<'a, IR, V> crate::iter::IntoIterator for Iter<'a, IR, V> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
     }
 }
 impl<IR: Ord, V, I: crate::hash_map::IndexKey> crate::ops::Index<I> for BTreeMap<IR, V>
@@ -584,12 +574,6 @@ impl<'a, IR, V> crate::iter::Iterator for Keys<'a, IR, V> {
             Option::Some((key, _)) => Option::Some(key),
             Option::None => Option::None,
         }
-    }
-}
-impl<'a, IR, V> crate::iter::IntoIterator for Keys<'a, IR, V> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
     }
 }
 
@@ -637,12 +621,6 @@ impl<'a, IR, V> crate::iter::Iterator for Values<'a, IR, V> {
         }
     }
 }
-impl<'a, IR, V> crate::iter::IntoIterator for Values<'a, IR, V> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
 impl<IR, V> crate::prelude::Default for BTreeMap<IR, V> {
     fn default() -> BTreeMap<IR, V> {
@@ -656,6 +634,19 @@ impl<IR: Ord, V> crate::iter::FromIterator<(IR, V)> for BTreeMap<IR, V> {
         let mut map = BTreeMap::new();
         for (key, value) in values { map.insert(key, value); }
         map
+    }
+}
+impl<IR: Ord, V> BTreeMap<IR, V> {
+    // An implementation cannot yet take a length from its trait argument alone,
+    // so this is an inherent function and `.into()` does not reach it.
+    pub fn from<const N: usize>(entries: [(IR, V); N]) -> Self { Self::from_iter(entries) }
+    pub fn from_iter<I: crate::iter::IntoIterator>(entries: I) -> Self where I::IntoIter: crate::iter::Iterator<Item = (IR, V)> {
+        <Self as crate::iter::FromIterator<(IR, V)>>::from_iter(entries)
+    }
+}
+impl<IR: Ord, V> crate::iter::Extend<(IR, V)> for BTreeMap<IR, V> {
+    fn extend<I: crate::iter::IntoIterator>(&mut self, values: I) where I::IntoIter: crate::iter::Iterator<Item = (IR, V)> {
+        for (key, value) in values { self.insert(key, value); }
     }
 }
 impl<IR: Ord, V: PartialEq> PartialEq for BTreeMap<IR, V> {
@@ -698,16 +689,38 @@ impl<IR, V> crate::iter::Iterator for IntoIter<IR, V> {
         Option::Some((entry.key, entry.value))
     }
 }
-impl<IR, V> crate::iter::IntoIterator for IntoIter<IR, V> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 impl<IR, V> crate::iter::IntoIterator for BTreeMap<IR, V> {
     type IntoIter = IntoIter<IR, V>;
     fn into_iter(self) -> IntoIter<IR, V> {
         let next = self.first_node(self.root);
         IntoIter { map: self, next }
+    }
+}
+
+/// Lending views in key order, like HashMap's: each step borrows the iterator.
+pub struct IterMut<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, next: usize }
+pub struct ValuesMut<'a, IR, V> { inner: IterMut<'a, IR, V> }
+impl<IR, V> BTreeMap<IR, V> {
+    pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, IR, V> { let next = self.first_node(self.root); IterMut { map: self, next } }
+    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, IR, V> { ValuesMut { inner: self.iter_mut() } }
+}
+impl<'a, IR, V> IterMut<'a, IR, V> {
+    pub fn for_each<F: FnMut((&IR, &mut V))>(mut self, mut function: F) {
+        while self.next != 0 {
+            let index = self.next;
+            self.next = self.map.successor(index);
+            if let Option::Some(entry) = &mut self.map.nodes[index].entry { function((&entry.key, &mut entry.value)); }
+        }
+    }
+}
+impl<'a, IR, V> ValuesMut<'a, IR, V> {
+    pub fn next(&mut self) -> Option<&mut V> {
+        let index = self.inner.next;
+        if index == 0 { return Option::None; }
+        self.inner.next = self.inner.map.successor(index);
+        Option::Some(self.inner.map.value_mut(index))
+    }
+    pub fn for_each<F: FnMut(&mut V)>(mut self, mut function: F) {
+        while let Option::Some(value) = self.next() { function(value); }
     }
 }

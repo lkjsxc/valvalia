@@ -1,0 +1,9 @@
+// expect: reject E_TYPE
+// Two groups and the whole match are three values, not two.
+use std::regex::Literal;
+const GROUPS: usize = std::regex::groups(b"(a)(b)");
+pub fn probe() -> usize {
+    let pattern = Literal::<GROUPS> { pattern: b"(a)(b)" }.compile();
+    let [whole, first] = pattern.groups("ab").unwrap();
+    whole.unwrap().len() + first.unwrap().len()
+}

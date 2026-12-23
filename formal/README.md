@@ -448,9 +448,9 @@ incarnations. Retiring all paths allows reuse; retaining a descendant prevents i
 
 The proof assumes successful runtime index checks, faithful owner and path
 provenance, minting only at the intrinsic (sides 0/1), empty paths for other
-origins, caller-local path transport and complete tracking of live loans and
-retained effects. It proves preservation under the modeled guarded acquisition
-and retention transitions, not correspondence of the full production checker,
+origins, caller-local path transport and complete tracking of live loans,
+retained effects and sources lent through a parameter. It proves preservation
+under the modeled guarded acquisition and retention transitions, not correspondence of the full production checker,
 control flow, interpreter or machine code. The runner checks warnings as errors,
 audits the acceptance theorems and controls, and detects drift in the modeled
 source rule.

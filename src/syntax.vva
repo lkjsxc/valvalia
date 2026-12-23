@@ -3031,8 +3031,33 @@ impl Parser {
                 path.args = vec![tuple, result];
                 self.add_finished_type(Type::Path(path), span)
             }
-            None => self.add_finished_type(Type::Function { params, result, authority }, span),
+            None => self.add_finished_type(Type::Function { params, result, form: CallableForm::Pointer(authority) }, span),
         }
+    }
+
+    /// `dyn Fn(A) -> R` is a callable type; every other `dyn` names one declared trait.
+    fn object_type(&mut self, span: Span, bounds: Vec<TypeId>) -> Result<TypeId, Diagnostic> {
+        let mut callable = None;
+        for bound in &bounds {
+            let node = &self.program.types[*bound];
+            let Type::Path(path) = &node.kind else { continue; };
+            if !matches!(path.name.as_str(), "Fn" | "FnMut" | "FnOnce") || path.args.len() != 2usize { continue; }
+            let Type::Tuple(params) = &self.program.types[path.args[0]].kind else { continue; };
+            if node.higher_ranked.is_some() {
+                return Err(Diagnostic::new(node.span, "E_UNSUPPORTED", "dyn closures with a written lifetime binder are not implemented yet"));
+            }
+            callable = Some(Type::Function { params: params.clone(), result: path.args[1],
+                form: CallableForm::Object(path.name.clone()) });
+        }
+        let Some(callable) = callable else { return Ok(self.add_finished_type(Type::Dyn(bounds), span)); };
+        for bound in &bounds {
+            // An owned payload never holds a view, so `+ 'static` adds nothing.
+            let node = &self.program.types[*bound];
+            if !matches!(&node.kind, Type::Path(path) if path.name == "'static" || path.args.len() == 2usize) {
+                return Err(Diagnostic::new(node.span, "E_UNSUPPORTED", "dyn closures with additional trait or lifetime bounds are not implemented yet"));
+            }
+        }
+        Ok(self.add_finished_type(callable, span))
     }
 
     // Type parsing returns arena indices between explicit continuation frames.
@@ -3189,7 +3214,7 @@ impl Parser {
                         }
                         bounds.push(value);
                         if !self.take("+") {
-                            value = if object { self.add_finished_type(Type::Dyn(bounds), span) }
+                            value = if object { self.object_type(span, bounds)? }
                                 else { self.impl_trait_type(span, bounds) };
                             continue;
                         }
@@ -3206,7 +3231,7 @@ impl Parser {
                         if self.take("+") {
                             frames.push(TypeFrame::ImplTrait { object, span, bounds, pending: false });
                         } else {
-                            value = if object { self.add_finished_type(Type::Dyn(bounds), span) }
+                            value = if object { self.object_type(span, bounds)? }
                                 else { self.impl_trait_type(span, bounds) };
                         }
                     } else {

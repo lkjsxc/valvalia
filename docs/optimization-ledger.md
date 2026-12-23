@@ -248,6 +248,99 @@ gcc's `-fopt-info-vec` reports the llama2.c matmul loop (run.c:224) vectorized
 at `-O3` and `-O3 -march=native` but not at `-O2`, and all three builds produce
 the same text. valvalia emits scalar code with per-element checks.
 
+## Hardware square root (2026-12-23)
+
+`f64::sqrt` was an integer root over u128 and `f32::sqrt` a binary search over
+bit patterns. Both are now the checked `f32_sqrt` and `f64_sqrt` operations,
+emitted as SQRTSS and SQRTSD followed by the usual NaN canonicalization. The
+interpreter keeps an integer rule, so the engines stay independent.
+
+Minimum user plus system time of five one-thread runs on devmain, load about 45,
+at inline limit 0. Output bytes were identical in every row.
+
+| Program | Before | After | Rust -O |
+| --- | ---: | ---: | ---: |
+| particle fluid, 400 particles, 150 steps | 2.930 s | 0.711 s | 0.120 s |
+
+Five other programs that take no square root stayed within run-to-run noise.
+Native results matched the software root on 12,000,000 random inputs and on every
+exponent, zero, subnormal, infinity, negative and NaN case.
+
+## Aggregates in the caller's storage (2026-12-23)
+
+In the profiles of six ordinary programs, copies of returned structs led the
+copy samples (39 to 52%), then copies of by-value parameters (17 to 23%). Now
+a returned local is built in the caller's result storage. An unwritten by-value
+parameter is read from the caller's storage. A copy of a value that is never
+written again shares it. Every borrowed or uncertain case is still copied.
+
+User instructions of one run at inline limit 0, counted by the kernel on
+devmain. Output bytes were identical in every row.
+
+| Program | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| particle fluid | 6.69 G | 6.11 G | −8.7% |
+| order report | 28.83 G | 26.93 G | −6.6% |
+| SAT solver, 150 variables | 12.51 G | 11.54 G | −7.8% |
+| SAT solver, 200 variables | 61.38 G | 56.61 G | −7.8% |
+| script interpreter | 6.83 G | 6.47 G | −5.3% |
+| ordered store | 1.62 G | 1.58 G | −2.5% |
+| state explorer | 21.04 G | 20.69 G | −1.7% |
+
+Cycles fell more than instructions, because one repeated-move instruction copies
+many words, but the host was busy and the cycle counts vary by several percent.
+The six executables shrank from 1,614,496 to 1,540,768 bytes. Random IR programs
+matched the interpreter in 4,650 cases. The same generator found 10 differences
+in 274 programs when the check for a result over an argument was removed.
+
+## Inlining in ordinary builds (2026-12-23)
+
+`build` now inlines bodies of at most 32 IR operations when no limit is given,
+through the same rechecked candidate as `--inline-limit`. Commands that run,
+test or reduce keep zero, so both forms stay under test. User instructions of
+one run on devmain, with identical output bytes:
+
+| Program | Limit 0 | Limit 32 | Change |
+| --- | ---: | ---: | ---: |
+| particle fluid | 6.11 G | 4.50 G | −26.4% |
+| order report | 26.93 G | 23.64 G | −12.2% |
+| SAT solver, 150 variables | 11.54 G | 9.22 G | −20.1% |
+| SAT solver, 200 variables | 56.61 G | 45.04 G | −20.4% |
+| script interpreter | 6.47 G | 6.05 G | −6.5% |
+| ordered store | 1.58 G | 1.44 G | −8.9% |
+| state explorer | 20.69 G | 19.44 G | −6.0% |
+
+The six executables grew from 1,540,768 to 1,577,632 bytes. Building them took
+2.4% fewer compiler instructions (241.1 to 235.3 G), although the changed bodies
+are checked again.
+
+## Six programs after the three changes (2026-12-23)
+
+The square root, the caller's storage and ordinary inlining together. Minimum
+user plus system time of four interleaved rounds (60 for the ordered store),
+four processes at a time on CPUs 24 to 31 of devmain, load about 43. "Before"
+is the compiler without the three changes at its old default, "after" is an
+ordinary `build` now. Output bytes were identical.
+
+| Program | Before | After | Change | Rust -O | Before / Rust | After / Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| particle fluid | 2.612 s | 0.353 s | −86% | 0.094 s | 28 | 3.8 |
+| order report | 2.773 s | 1.991 s | −28% | 0.164 s | 17 | 12 |
+| SAT solver, 150 variables | 1.177 s | 0.681 s | −42% | 0.061 s | 19 | 11 |
+| SAT solver, 200 variables | 6.066 s | 3.882 s | −36% | 0.274 s | 22 | 14 |
+| script interpreter | 0.603 s | 0.488 s | −19% | 0.128 s | 4.7 | 3.8 |
+| ordered store | 0.088 s | 0.072 s | −18% | 0.007 s | 12 | 10 |
+| state explorer | 1.716 s | 1.477 s | −14% | none | | |
+
+The Rust state explorer answers a stronger question in fewer states, so its time
+is not comparable.
+
+The compiler's own build did not get slower. The compiler before and after the
+square root and storage changes, each emitted at inline limit 64, built the same
+source at limit 0 side by side: 3,683.7 to 3,653.4 G user instructions and 419.6
+to 417.0 s of CPU time, which is within noise. The output shrank from 53,709,377
+to 50,928,193 bytes. Peak memory was 2.50 and 2.58 GB.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux

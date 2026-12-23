@@ -1,0 +1,23 @@
+// expect: value 1263
+// witness: {}
+trait Program {
+    fn get(&self) -> i64;
+    fn first(&self) -> i64;
+    fn swap(&mut self, a: usize, b: usize) -> i64;
+    fn is_empty(&self) -> i64 { 200 }
+}
+impl<const N: usize> Program for [i64; N] {
+    fn get(&self) -> i64 { 1000 }
+    fn first(&self) -> i64 { 50 }
+    fn swap(&mut self, a: usize, b: usize) -> i64 { self[a] = b as i64; self[a] }
+}
+pub fn probe() -> i64 {
+    let mut items = [3i64, 1, 2];
+    items.sort();
+    let last = match items.last() { Some(value) => *value, None => 0 };
+    let words = ["a", "b"];
+    let word = match words.get(1) { Some(value) => value.len() as i64, None => 0 };
+    let moved = items.swap(0, 2);
+    let doubled = items.map(|value| value * 2);
+    items.get() + items.first() + items.is_empty() + last + word + moved + doubled[0] + items.to_vec()[0] + 1
+}

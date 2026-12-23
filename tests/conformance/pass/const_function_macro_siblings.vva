@@ -1,0 +1,14 @@
+// expect: value 42
+// witness: {}
+// Every item of one expansion carries the invocation's span.
+struct Number { value: i64 }
+macro_rules! install { () => {
+    const fn one() -> i64 { 1 }
+    const fn wrap(value: i64) -> Number { Number { value } }
+    const fn first(value: i64) -> i64 { value + one() }
+    const fn second(value: i64) -> i64 { first(value) + one() }
+    impl Number { const fn next(&self) -> i64 { self.value + one() } }
+    fn runtime(value: i64) -> i64 { let add = |x: i64| x + 1; add(value) }
+} }
+install!();
+pub fn probe() -> i64 { runtime(wrap(second(38)).next()) }

@@ -1,0 +1,3 @@
+// expect: value 60
+fn each(xs: &[i32], f: &mut dyn FnMut(i32)) { for x in xs { f(*x); } }
+fn main() -> i32 { let mut sum = 0; each(&[10, 20, 30], &mut |x| sum += x); sum }

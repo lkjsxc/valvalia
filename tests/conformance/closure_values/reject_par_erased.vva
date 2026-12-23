@@ -1,0 +1,7 @@
+// expect: reject E_AUTHORITY
+fn arm(f: &dyn Fn(i32) -> i32, x: i32) -> i32 { f(x) }
+fn main() -> i32 {
+    let f: Box<dyn Fn(i32) -> i32> = Box::new(|x| x + 1);
+    let (a, b) = par { arm(&*f, 1), arm(&*f, 2) };
+    a + b
+}

@@ -503,7 +503,7 @@ pub fn main(mut world: World) { scenario(&mut world, false); scenario(&mut world
         // Former rewrite cases now run directly. Check evaluation count,
         // capture cleanup and the scope of return and ? in the closures.
         if matches!(name.as_str(), "split-edit.vva" | "split-custom-count-explicit.vva" | "split-once.vva"
-            | "parse-π.vva" | "string-edit.vva" | "string-once.vva"
+            | "parse-π.vva" | "string-edit.vva" | "string-once.vva" | "array-edit.vva" | "quote\"-π.vva"
             | "set-module-edit.vva" | "set-block-edit.vva"
             | "map-edit.vva" | "map-once.vva" | "map-captures.vva" | "map-return.vva" | "map-question.vva") {
             run_value(world, executable, config, report, &name, &entry, &expected)?;

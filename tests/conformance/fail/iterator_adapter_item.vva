@@ -1,4 +1,4 @@
-// expect: reject E_TYPE
+// expect: reject E_TRAIT
 // witness: {"rustCode":"E0271"}
 pub fn probe() -> i64 {
     let left = vec![42i64];

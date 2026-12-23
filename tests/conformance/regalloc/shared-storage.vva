@@ -1,0 +1,59 @@
+// expect: value 0
+// Results are built in the caller's storage, arguments are read there, and
+// copies of unwritten values share it. No order of writes may show through.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct P { a: i64, b: i64, c: i64 }
+struct Own { v: Vec<i64>, n: i64 }
+impl Drop for Own { fn drop(&mut self) { self.n = -1; } }
+
+fn turn(p: P) -> P { P { a: p.b, b: p.c, c: p.a } }
+fn late(p: P) -> P { let mut out = P { a: 0, b: 0, c: 0 }; out.a = p.c; out.b = p.a; out.c = p.b; out }
+fn through(p: &P) -> P { let mut out = P { a: 0, b: 0, c: 0 }; out.a = p.c; out.b = p.a; out.c = p.b; out }
+fn viewed(p: P) -> P { let r = &p; let mut out = P { a: 9, b: 9, c: 9 }; out.b = r.a; out.c = r.b; out.a = r.c; out }
+fn kept(p: P) -> (P, P) { let q = p; let mut m = p; m.a += 100; (q, m) }
+fn choose(p: P, n: i64) -> P {
+    if n == 0 { return p; }
+    let first = P { a: n, b: n, c: n };
+    let r = &first;
+    if n == 1 { let second = P { a: r.a + p.a, b: r.b + p.b, c: r.c + p.c }; return second; }
+    let mut i = 0;
+    let mut sum = P { a: 0, b: 0, c: 0 };
+    while i < n {
+        let step = P { a: sum.a + i, b: sum.b + first.b, c: sum.c + p.c };
+        if step.a > 40 { return step; }
+        sum = step;
+        i += 1;
+    }
+    sum
+}
+fn change(mut p: P) -> P { p.a = p.a * 2; p }
+fn grow(o: Own) -> Own { let mut v = o.v.clone(); v.push(o.n); Own { v, n: o.n + 1 } }
+fn nested(n: i64) -> Result<Option<P>, String> {
+    if n < 0 { return Err(format!("bad {n}")); }
+    if n == 0 { return Ok(None); }
+    let p = turn(turn(P { a: n, b: n + 1, c: n + 2 }));
+    match nested(n - 1)? { Some(q) => Ok(Some(P { a: p.a + q.a, b: p.b + q.b, c: p.c + q.c })), None => Ok(Some(p)) }
+}
+fn text(s: &str, n: usize) -> (&str, &str) { let t = s; let head = &t[..n]; let tail = &s[n..]; (head, tail) }
+fn wide(a: u128, b: u128) -> u128 { let c = a; let d = c + b; if d > 10 { return d - a; } d }
+
+// Printed by Rust 1.97 for the same source.
+const EXPECTED: &str = r#"P { a: 2, b: 3, c: 1 } 8 4 P { a: 4, b: 3, c: 1 }(P { a: 4, b: 3, c: 1 }, P { a: 104, b: 3, c: 1 }) P { a: 3, b: 1, c: 4 } 12 6 P { a: 7, b: 2, c: 5 }(P { a: 6, b: 1, c: 4 }, P { a: 106, b: 1, c: 4 }) P { a: 1, b: 4, c: 6 } 4 2 P { a: 1, b: 4, c: 12 }(P { a: 2, b: 4, c: 6 }, P { a: 102, b: 4, c: 6 }) P { a: 4, b: 6, c: 2 } 16 8 P { a: 3, b: 9, c: 6 }(P { a: 8, b: 6, c: 2 }, P { a: 108, b: 6, c: 2 }) P { a: 2, b: 3, c: 4 } P { a: 36, b: 81, c: 27 } P { a: 45, b: 1000, c: 30 } [1, 5, 6, 7] 8 Ok(Some(P { a: 18, b: 10, c: 14 })) Ok(None) Err("bad -1") ("hello", " world") 8 3"#;
+pub fn probe() -> i32 {
+    let mut out = String::new();
+    let p = P { a: 1, b: 2, c: 3 };
+    let mut x = p;
+    for i in 0..4 {
+        x = turn(x); x = late(x); x = through(&x); x = viewed(x);
+        out += &format!("{x:?} "); x = change(x);
+        let y = change(x); out += &format!("{} {} ", y.a, x.a);
+        out += &format!("{:?}{:?} ", choose(x, i), kept(x));
+    }
+    out += &format!("{:?} {:?} {:?} ", choose(p, 1), choose(p, 9), choose(p, 100));
+    let mut o = Own { v: vec![1], n: 5 };
+    for _ in 0..3 { o = grow(o); }
+    out += &format!("{:?} {} ", o.v, o.n);
+    out += &format!("{:?} {:?} {:?} ", nested(4), nested(0), nested(-1));
+    out += &format!("{:?} {} {}", text("hello world", 5), wide(7, 8), wide(1, 2));
+    if out == EXPECTED { 0 } else { 1 }
+}

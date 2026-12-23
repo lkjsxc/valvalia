@@ -82,6 +82,17 @@ pub(super) fn class_path(types: &[Type], mut ty: usize, path: &[Projection]) -> 
     Some(result)
 }
 
+// Whether a path from an owner passes a reference stored in it. What lies
+// behind that reference is still there when the owner is gone.
+pub(super) fn leaves_owner(types: &[Type], mut ty: usize, path: &[Projection]) -> bool {
+    for projection in path {
+        if matches!(types[ty].kind, TypeKind::Ref { .. }) { return true; }
+        let Some(next) = step(types, ty, projection) else { return true; };
+        ty = next;
+    }
+    false
+}
+
 pub(super) fn paths(types: &[Type], root: usize) -> Vec<(Vec<Projection>, bool)> {
     let mut pending: Vec<(usize, Vec<Projection>)> = vec![(root, Vec::new())];
     let mut visited: BTreeSet<(usize, Vec<Projection>)> = BTreeSet::new();

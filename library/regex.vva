@@ -1,0 +1,361 @@
+//! Regular expressions in linear time.
+//!
+//! The syntax and the results are those of Rust's regex crate 1.x: the leftmost match,
+//! alternatives in the order they are written. One search reads the text at most three
+//! times, so its time is at most the pattern's steps times the length of the text for
+//! every pattern. Walking over all matches repeats searches, and a pattern that must read
+//! to the end before it settles for a short match, such as `a[^z]*z|a`, makes that
+//! quadratic, as in Rust. Backreferences and lookaround have no such bound and are refused.
+use crate::prelude::Option::{self, None, Some};
+use crate::cell::RefCell;
+use crate::iter::Iterator;
+use crate::borrow::Cow;
+use crate::regex_syntax::{groups_of, reason, CASELESS, LINES, DOTALL, LAZY, VERBOSE, UNICODE};
+use crate::regex_program::{Plan, plan};
+use crate::regex_search::{Memory, UNSET};
+
+/// Why a pattern was refused and the byte of the pattern where.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Error { code: u32, place: usize }
+impl Error {
+    pub fn position(&self) -> usize { self.place }
+    pub fn reason(&self) -> &'static str { reason(self.code) }
+}
+impl crate::fmt::Display for Error {
+    fn fmt(&self, f: &mut crate::fmt::Formatter) -> crate::fmt::Result { write!(f, "{} at byte {}", reason(self.code), self.place) }
+}
+impl crate::fmt::Debug for Error {
+    fn fmt(&self, f: &mut crate::fmt::Formatter) -> crate::fmt::Result { write!(f, "Error({} at byte {})", reason(self.code), self.place) }
+}
+
+/// The number of groups of a text pattern, the whole match included. In a constant, a
+/// wrong pattern is a compile error: `const DATE: usize = std::regex::groups(b"(\\d+)-(\\d+)");`
+pub const fn groups<const N: usize>(pattern: &[u8; N]) -> usize { groups_of(pattern, UNICODE, false) }
+
+/// The text with every character that means something in a pattern escaped.
+pub fn escape(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        let meta = match c {
+            '\\' | '.' | '+' | '*' | '?' | '(' | ')' | '|' | '[' | ']' | '{' | '}' | '^' | '$' | '#' | '&' | '-' | '~' => true,
+            _ => false,
+        };
+        if meta { out.push('\\'); }
+        out.push(c);
+    }
+    out
+}
+
+fn text_bytes<'t>(text: &'t str) -> &'t [u8] { text.as_bytes() }
+fn text_step(text: &str, at: usize) -> usize {
+    let bytes = text.as_bytes();
+    if at >= bytes.len() || bytes[at] < 128u8 { 1 } else if bytes[at] >= 0xf0u8 { 4 } else if bytes[at] >= 0xe0u8 { 3 } else { 2 }
+}
+fn text_add(out: &mut String, part: &str) { out.push_str(part); }
+fn plain_bytes<'t>(text: &'t [u8]) -> &'t [u8] { text }
+fn plain_step(_text: &[u8], _at: usize) -> usize { 1 }
+fn plain_add(out: &mut Vec<u8>, part: &[u8]) { out.extend_from_slice(part); }
+
+/// The name or number after a `$` at `at`, as its bounds and the place after it.
+fn reference(template: &[u8], at: usize) -> Option<(usize, usize, usize)> {
+    if at >= template.len() { return None; }
+    if template[at] == 123u8 {
+        let mut end = at + 1;
+        while end < template.len() && template[end] != 125u8 { end += 1; }
+        if end == template.len() { return None; }
+        return Some((at + 1, end, end + 1));
+    }
+    let mut end = at;
+    while end < template.len() && (template[end].is_ascii_alphanumeric() || template[end] == 95u8) { end += 1; }
+    if end == at { None } else { Some((at, end, end)) }
+}
+/// The group a template or a caller names, by number or by name.
+fn group_of(plan: &Plan, name: &[u8]) -> Option<usize> {
+    let mut number = 0usize;
+    let mut digits = !name.is_empty();
+    for byte in name.iter() {
+        if *byte < 48u8 || *byte > 57u8 || number > 100000000usize { digits = false; break; }
+        number = number * 10 + (*byte - 48u8) as usize;
+    }
+    if digits { return if number < plan.groups { Some(number) } else { None }; }
+    named(plan, name)
+}
+fn named(plan: &Plan, name: &[u8]) -> Option<usize> {
+    let mut at = 0usize;
+    while at < plan.names.len() {
+        if let Some(known) = &plan.names[at] { if known.as_bytes() == name { return Some(at); } }
+        at += 1;
+    }
+    None
+}
+
+macro_rules! regular_expressions {
+    ($text:ty, $owned:ty, $new:expr, $bytes:ident, $step:ident, $add:ident, $raw:literal) => {
+        /// One match: where it is in the text it was found in.
+        #[derive(Clone, Copy)]
+        pub struct Match<'t> { text: &'t $text, start: usize, end: usize }
+        impl<'t> Match<'t> {
+            pub fn start(&self) -> usize { self.start }
+            pub fn end(&self) -> usize { self.end }
+            pub fn len(&self) -> usize { self.end - self.start }
+            pub fn is_empty(&self) -> bool { self.start == self.end }
+            pub fn range(&self) -> crate::range::Range<usize> { self.start..self.end }
+        }
+
+        /// The groups of one match. Group 0 is the whole match.
+        pub struct Captures<'r, 't> { plan: &'r Plan, text: &'t $text, places: Vec<usize> }
+        impl<'r, 't> Captures<'r, 't> {
+            pub fn len(&self) -> usize { self.plan.groups }
+            /// Group `index`, or nothing when it took no part in the match.
+            pub fn get(&self, index: usize) -> Option<Match<'t>> {
+                if index >= self.plan.groups || self.places[index * 2] == UNSET || self.places[index * 2 + 1] == UNSET { return None; }
+                Some(Match { text: self.text, start: self.places[index * 2], end: self.places[index * 2 + 1] })
+            }
+            pub fn name(&self, name: &str) -> Option<Match<'t>> {
+                match named(self.plan, name.as_bytes()) { Some(index) => self.get(index), None => None }
+            }
+            /// Adds the template to `out`: `$1`, `$name` and `${name}` become groups, `$$` a dollar.
+            pub fn expand(&self, template: &$text, out: &mut $owned) {
+                let bytes = $bytes(template);
+                let mut from = 0usize;
+                let mut at = 0usize;
+                while at < bytes.len() {
+                    if bytes[at] != 36u8 { at += 1; continue; }
+                    $add(out, &template[from..at]);
+                    from = at;
+                    at += 1;
+                    if at < bytes.len() && bytes[at] == 36u8 { from = at; at += 1; continue; }
+                    if let Some((low, high, after)) = reference(bytes, at) {
+                        if let Some(index) = group_of(self.plan, &bytes[low..high]) {
+                            if let Some(group) = self.get(index) { $add(out, &self.text[group.start..group.end]); }
+                        }
+                        from = after;
+                        at = after;
+                    }
+                }
+                $add(out, &template[from..]);
+            }
+        }
+
+        /// Options for a pattern. Each can also be set inside it, as in `(?i)`.
+        pub struct RegexBuilder { pattern: String, flags: u32 }
+        impl RegexBuilder {
+            pub fn new(pattern: &str) -> RegexBuilder { RegexBuilder { pattern: pattern.to_string(), flags: UNICODE } }
+            fn set(self, flag: u32, on: bool) -> RegexBuilder {
+                let flags = if on { self.flags | flag } else { self.flags & (63 ^ flag) };
+                RegexBuilder { pattern: self.pattern, flags }
+            }
+            pub fn case_insensitive(self, on: bool) -> RegexBuilder { self.set(CASELESS, on) }
+            pub fn multi_line(self, on: bool) -> RegexBuilder { self.set(LINES, on) }
+            pub fn dot_matches_new_line(self, on: bool) -> RegexBuilder { self.set(DOTALL, on) }
+            pub fn swap_greed(self, on: bool) -> RegexBuilder { self.set(LAZY, on) }
+            pub fn ignore_whitespace(self, on: bool) -> RegexBuilder { self.set(VERBOSE, on) }
+            pub fn unicode(self, on: bool) -> RegexBuilder { self.set(UNICODE, on) }
+            pub fn build(self) -> Result<Regex, Error> {
+                match plan(self.pattern.as_bytes(), self.flags, $raw) {
+                    Ok(plan) => Ok(Regex { pattern: self.pattern, plan, memory: RefCell::new(Memory::new()) }),
+                    Err(found) => Err(Error { code: found.code, place: found.place }),
+                }
+            }
+        }
+
+        /// A pattern ready to search. It keeps what searches learn, so compile it once.
+        pub struct Regex { pattern: String, plan: Plan, memory: RefCell<Memory> }
+        impl Regex {
+            pub fn new(pattern: &str) -> Result<Regex, Error> { RegexBuilder::new(pattern).build() }
+            pub fn as_str(&self) -> &str { self.pattern.as_str() }
+            pub fn captures_len(&self) -> usize { self.plan.groups }
+            /// The name of each group in order; nothing for one without a name.
+            pub fn capture_names<'r>(&'r self) -> CaptureNames<'r> { CaptureNames { plan: &self.plan, at: 0 } }
+
+            pub fn is_match(&self, text: &$text) -> bool { self.is_match_at(text, 0) }
+            pub fn is_match_at(&self, text: &$text, from: usize) -> bool {
+                self.memory.borrow_mut().matches(&self.plan, $bytes(text), from)
+            }
+            pub fn find<'t>(&self, text: &'t $text) -> Option<Match<'t>> { self.find_at(text, 0) }
+            /// The first match from `from` on. What stands before `from` still counts for `^` and `\b`.
+            /// In text, `from` must be a character boundary.
+            pub fn find_at<'t>(&self, text: &'t $text, from: usize) -> Option<Match<'t>> {
+                let found = self.memory.borrow_mut().find(&self.plan, $bytes(text), from);
+                match found { Some((start, end)) => Some(Match { text, start, end }), None => None }
+            }
+            pub fn find_iter<'r, 't>(&'r self, text: &'t $text) -> Matches<'r, 't> { Matches { regex: self, text, at: 0, last: UNSET } }
+            pub fn captures<'r, 't>(&'r self, text: &'t $text) -> Option<Captures<'r, 't>> { self.captures_at(text, 0) }
+            pub fn captures_at<'r, 't>(&'r self, text: &'t $text, from: usize) -> Option<Captures<'r, 't>> {
+                let mut memory = self.memory.borrow_mut();
+                if !memory.capture(&self.plan, $bytes(text), from) { return None; }
+                let mut places: Vec<usize> = Vec::new();
+                for place in memory.found.iter() { places.push(*place); }
+                Some(Captures { plan: &self.plan, text, places })
+            }
+            pub fn captures_iter<'r, 't>(&'r self, text: &'t $text) -> CaptureMatches<'r, 't> {
+                CaptureMatches { regex: self, text, at: 0, last: UNSET }
+            }
+            /// The text between matches.
+            pub fn split<'r, 't>(&'r self, text: &'t $text) -> Split<'r, 't> { Split { matches: self.find_iter(text), from: 0, left: UNSET } }
+            /// At most `limit` parts, the last one with the rest of the text.
+            pub fn splitn<'r, 't>(&'r self, text: &'t $text, limit: usize) -> Split<'r, 't> {
+                Split { matches: self.find_iter(text), from: 0, left: limit }
+            }
+
+            pub fn replace<'t>(&self, text: &'t $text, template: &$text) -> Cow<'t, $text> { self.replacen(text, 1, template) }
+            pub fn replace_all<'t>(&self, text: &'t $text, template: &$text) -> Cow<'t, $text> { self.replacen(text, 0, template) }
+            /// Replaces the first `limit` matches, or all for 0. The template is as in `Captures::expand`.
+            pub fn replacen<'t>(&self, text: &'t $text, limit: usize, template: &$text) -> Cow<'t, $text> {
+                self.rewrite(text, limit, |found: &Captures<'_, '_>, out: &mut $owned| { found.expand(template, out); })
+            }
+            /// Replaces the first `limit` matches, or all for 0, with this text as it is.
+            pub fn replacen_literal<'t>(&self, text: &'t $text, limit: usize, with: &$text) -> Cow<'t, $text> {
+                let mut out: $owned = $new;
+                let mut from = 0usize;
+                let mut count = 0usize;
+                let mut matches = self.find_iter(text);
+                while limit == 0 || count < limit {
+                    match matches.next() {
+                        Some(found) => {
+                            $add(&mut out, &text[from..found.start]);
+                            $add(&mut out, with);
+                            from = found.end;
+                            count += 1;
+                        }
+                        None => { break; }
+                    }
+                }
+                if count == 0 { return Cow::Borrowed(text); }
+                $add(&mut out, &text[from..]);
+                Cow::Owned(out)
+            }
+            pub fn replace_all_with<'t, F: FnMut(&Captures<'_, '_>) -> $owned>(&self, text: &'t $text, mut with: F) -> Cow<'t, $text> {
+                self.rewrite(text, 0, |found: &Captures<'_, '_>, out: &mut $owned| { let part = with(found); $add(out, &part); })
+            }
+            fn rewrite<'t, F: FnMut(&Captures<'_, '_>, &mut $owned)>(&self, text: &'t $text, limit: usize, mut with: F) -> Cow<'t, $text> {
+                let mut out: $owned = $new;
+                let mut from = 0usize;
+                let mut count = 0usize;
+                let mut matches = self.captures_iter(text);
+                while limit == 0 || count < limit {
+                    match matches.next() {
+                        Some(found) => {
+                            $add(&mut out, &text[from..found.places[0]]);
+                            with(&found, &mut out);
+                            from = found.places[1];
+                            count += 1;
+                        }
+                        None => { break; }
+                    }
+                }
+                if count == 0 { return Cow::Borrowed(text); }
+                $add(&mut out, &text[from..]);
+                Cow::Owned(out)
+            }
+        }
+
+        pub struct Matches<'r, 't> { regex: &'r Regex, text: &'t $text, at: usize, last: usize }
+        impl<'r, 't> Iterator for Matches<'r, 't> {
+            type Item = Match<'t>;
+            fn next(&mut self) -> Option<Match<'t>> {
+                while self.at <= self.text.len() {
+                    let found = match self.regex.find_at(self.text, self.at) { Some(found) => found, None => { break; } };
+                    // An empty match may not touch the one before it.
+                    if found.start == found.end && found.end == self.last { self.at = found.end + $step(self.text, found.end); continue; }
+                    self.at = found.end;
+                    self.last = found.end;
+                    return Some(found);
+                }
+                self.at = UNSET;
+                None
+            }
+        }
+        pub struct CaptureMatches<'r, 't> { regex: &'r Regex, text: &'t $text, at: usize, last: usize }
+        impl<'r, 't> Iterator for CaptureMatches<'r, 't> {
+            type Item = Captures<'r, 't>;
+            fn next(&mut self) -> Option<Captures<'r, 't>> {
+                while self.at <= self.text.len() {
+                    let found = match self.regex.captures_at(self.text, self.at) { Some(found) => found, None => { break; } };
+                    let end = found.places[1];
+                    if found.places[0] == end && end == self.last { self.at = end + $step(self.text, end); continue; }
+                    self.at = end;
+                    self.last = end;
+                    return Some(found);
+                }
+                self.at = UNSET;
+                None
+            }
+        }
+        pub struct Split<'r, 't> { matches: Matches<'r, 't>, from: usize, left: usize }
+        impl<'r, 't> Iterator for Split<'r, 't> {
+            type Item = &'t $text;
+            fn next(&mut self) -> Option<&'t $text> {
+                if self.left == 0 || self.from > self.matches.text.len() { return None; }
+                self.left -= 1;
+                let text = self.matches.text;
+                let from = self.from;
+                if self.left > 0 {
+                    if let Some(found) = self.matches.next() {
+                        self.from = found.end;
+                        return Some(&text[from..found.start]);
+                    }
+                }
+                self.from = UNSET;
+                Some(&text[from..])
+            }
+        }
+        pub struct CaptureNames<'r> { plan: &'r Plan, at: usize }
+        impl<'r> Iterator for CaptureNames<'r> {
+            type Item = Option<&'r str>;
+            fn next(&mut self) -> Option<Option<&'r str>> {
+                if self.at >= self.plan.names.len() { return None; }
+                self.at += 1;
+                match &self.plan.names[self.at - 1] { Some(name) => Some(Some(name.as_str())), None => Some(None) }
+            }
+        }
+
+        /// A pattern written in the program. `G` is its number of groups, so the compiler
+        /// checks how many a program takes apart.
+        pub struct Literal<'p, const G: usize> { pub pattern: &'p [u8] }
+        impl<'p, const G: usize> Literal<'p, G> {
+            pub fn compile(&self) -> Pattern<G> {
+                let text = crate::str::from_utf8(self.pattern).unwrap();
+                let regex = Regex::new(text).unwrap();
+                if regex.plan.groups != G { panic!("regex: Literal has another number of groups than its pattern"); }
+                Pattern { regex }
+            }
+        }
+        pub struct Pattern<const G: usize> { regex: Regex }
+        impl<const G: usize> Pattern<G> {
+            pub fn regex(&self) -> &Regex { &self.regex }
+            pub fn is_match(&self, text: &$text) -> bool { self.regex.is_match(text) }
+            pub fn find<'t>(&self, text: &'t $text) -> Option<Match<'t>> { self.regex.find(text) }
+            /// Every group of the first match, the whole match first.
+            pub fn groups<'t>(&self, text: &'t $text) -> Option<[Option<Match<'t>>; G]> { self.groups_at(text, 0) }
+            pub fn groups_at<'t>(&self, text: &'t $text, from: usize) -> Option<[Option<Match<'t>>; G]> {
+                let mut memory = self.regex.memory.borrow_mut();
+                if !memory.capture(&self.regex.plan, $bytes(text), from) { return None; }
+                let mut out: [Option<Match<'t>>; G] = [None; G];
+                let mut at = 0usize;
+                while at < G {
+                    let start = memory.found[at * 2];
+                    let end = memory.found[at * 2 + 1];
+                    if start != UNSET && end != UNSET { out[at] = Some(Match { text, start, end }); }
+                    at += 1;
+                }
+                Some(out)
+            }
+        }
+    };
+}
+regular_expressions! { str, String, String::new(), text_bytes, text_step, text_add, false }
+impl<'t> Match<'t> {
+    pub fn as_str(&self) -> &'t str { &self.text[self.start..self.end] }
+}
+
+/// The same for text that may hold any bytes. `(?-u)` turns to bytes inside a pattern.
+pub mod bytes {
+    use super::*;
+    /// As `std::regex::groups`, for a pattern over bytes.
+    pub const fn groups<const N: usize>(pattern: &[u8; N]) -> usize { groups_of(pattern, UNICODE, true) }
+    regular_expressions! { [u8], Vec<u8>, Vec::new(), plain_bytes, plain_step, plain_add, true }
+    impl<'t> Match<'t> {
+        pub fn as_bytes(&self) -> &'t [u8] { &self.text[self.start..self.end] }
+    }
+}

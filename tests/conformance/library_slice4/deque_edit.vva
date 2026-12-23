@@ -1,0 +1,46 @@
+// expect: value 0
+use std::collections::VecDeque;
+// Every rotation of the buffer, every position, against a Vec.
+fn filled(size: usize, turn: usize) -> VecDeque<String> {
+    let mut deque = VecDeque::<String>::new();
+    let mut index = 0usize;
+    while index < turn { deque.push_back("x".to_string()); index += 1; }
+    index = 0;
+    while index < size { deque.push_back(index.to_string()); if index < turn { deque.pop_front(); } index += 1; }
+    while deque.len() > size { deque.pop_front(); }
+    deque
+}
+fn same(deque: &VecDeque<String>, model: &Vec<String>) -> bool {
+    if deque.len() != model.len() { return false; }
+    let mut index = 0usize;
+    while index < model.len() { if deque[index] != model[index] { return false; } index += 1; }
+    true
+}
+pub fn probe() -> i32 {
+    let mut size = 0usize;
+    while size < 6 {
+        let mut turn = 0usize;
+        while turn < 5 {
+            let mut at = 0usize;
+            while at <= size {
+                let mut deque = filled(size, turn);
+                let mut model: Vec<String> = deque.iter().cloned().collect();
+                deque.insert(at, "new".to_string());
+                model.insert(at, "new".to_string());
+                if !same(&deque, &model) { return 1; }
+                let mut gone = 0usize;
+                while gone <= size {
+                    let mut left = deque.clone();
+                    let mut rest = model.clone();
+                    if left.remove(gone) != Some(rest.remove(gone)) || !same(&left, &rest) { return 2; }
+                    gone += 1;
+                }
+                if deque.remove(size + 1).is_some() || deque.remove(usize::MAX).is_some() || deque.len() != size + 1 { return 3; }
+                at += 1;
+            }
+            turn += 1;
+        }
+        size += 1;
+    }
+    0
+}

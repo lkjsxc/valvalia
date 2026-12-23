@@ -1,0 +1,31 @@
+// expect: value 0
+fn total(xs: &[u8]) -> Option<u8> { xs.iter().try_fold(0u8, |sum: u8, x: &u8| sum.checked_add(*x)) }
+fn parse(words: &[&str]) -> Result<Vec<i32>, String> {
+    words.iter().try_fold(Vec::new(), |mut out: Vec<i32>, word: &&str| {
+        match word.parse::<i32>() {
+            Ok(value) => { out.push(value); Ok(out) }
+            Err(_) => Err(format!("bad {}", word)),
+        }
+    })
+}
+pub fn probe() -> i32 {
+    if total(&[100, 100, 55]) != Some(255) || total(&[100, 100, 56]) != None || total(&[]) != Some(0) { return 1; }
+    if parse(&["1", "-2"]) != Ok(vec![1, -2]) { return 2; }
+    if parse(&["1", "x", "y"]) != Err(String::from("bad x")) { return 3; }
+    // The iterator continues after the item that stopped it.
+    let xs = [1i64, 2, 3, 4];
+    let mut it = xs.iter();
+    let stopped = it.try_fold(0i64, |sum: i64, x: &i64| if *x == 2 { None } else { Some(sum + *x) });
+    if stopped.is_some() || it.next() != Some(&3) { return 4; }
+    let mut visited = 0i64;
+    let walked = (1i64..10).try_for_each(|x: i64| { visited = x; if x < 4 { Ok(()) } else { Err(x * 2) } });
+    if walked != Err(8) || visited != 4 { return 5; }
+    if xs.iter().try_for_each(|_| Some(())) != Some(()) { return 6; }
+    let from = xs.iter().rfold(0i64, |sum: i64, x: &i64| sum * 10 + *x);
+    if from != 4321 || xs.iter().rfind(|x: &&i64| **x % 2 == 1) != Some(&3) { return 7; }
+    let (ids, names): (Vec<i64>, Vec<String>) = vec![(1i64, String::from("a")), (2, String::from("b"))].into_iter().unzip();
+    if ids != vec![1i64, 2] || names[1] != "b" { return 8; }
+    let (left, right): (Vec<usize>, Vec<usize>) = [(1usize, 2usize), (3, 4)].iter().copied().unzip();
+    if left != vec![1usize, 3] || right != vec![2usize, 4] { return 9; }
+    0
+}

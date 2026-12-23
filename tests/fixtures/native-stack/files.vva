@@ -6,8 +6,10 @@ fn warm(n: usize) -> i64 {
 }
 
 // Seventh argument requires padding and a separate outgoing return word.
+// The body is too long for `build` to inline by default, so the call remains.
 fn many(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) -> i64 {
-    a + b + c + d + e + f + g
+    let total = a + b + c + d + e + f + g;
+    total + total - (a + b + c + d + e + f + g)
 }
 
 fn files(root: &mut Directory) {

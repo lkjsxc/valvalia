@@ -42,10 +42,11 @@ printf "%s  %s\n" 86632139ceb7670b3d4cfc28d849ffacfec13ee0f08dee4cce79c4fae8ce40
 
 # The byte oracle covers half dot, FMA and narrowing. Exercise all eight
 # fallbacks, including full f32 dot and the unequal-prefix cases, as well.
+# Inlining small bodies copies their selectors, so the image holds 28.
 "$compiler" build tests/conformance/f32/simd.vva --no-store -o "$work/prefixes"
-force_scalar "$work/prefixes" 8
+force_scalar "$work/prefixes" 28
 "$work/prefixes.scalar"
-printf 'ok SIMD 314368 bytes on interpreter, native and forced scalar, 8 scalar selectors\n'
+printf 'ok SIMD 314368 bytes on interpreter, native and forced scalar, 28 scalar selectors\n'
 
 # The same emitted IR feeds the interpreter and Linux ELF. The scalar
 # reference and both per-call block count digests come from simd-witness.py.

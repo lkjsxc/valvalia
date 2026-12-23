@@ -144,6 +144,7 @@ fn prerequisites(
     let head = term_head(terms, ty);
     let mut selected = None;
     for candidate in candidates.matching(optional_name(&head)) {
+        if selected.is_some() && index.is_conversion(candidate) { break; }
         let implementation = &source.impls[candidate];
         let Some(trait_ty) = implementation.trait_ty else {
             continue;
@@ -383,6 +384,7 @@ pub(super) fn inherited_projection_terms(source: &Program, index: &Implementatio
     let head = term_head(terms, receiver);
     let mut selected: Option<BTreeMap<String, usize>> = None;
     for candidate in candidates.matching(optional_name(&head)) {
+        if selected.is_some() && index.is_conversion(candidate) { break; }
         let implementation = &source.impls[candidate];
         let Some(trait_type) = implementation.trait_ty else { continue; };
         // Signature terms erase regions, so matching these terms cannot prove

@@ -1,0 +1,17 @@
+// expect: value 26
+// A closure argument settles the method's own type parameter before it is erased.
+struct Work { step: u32 }
+impl Work {
+    fn boxed<T>(&self, work: Box<dyn Fn(u32) -> T>) -> T { work(self.step) }
+    fn shared<T>(&self, work: &dyn Fn(u32) -> T) -> T { work(self.step) }
+    fn each<T>(&self, work: &mut dyn FnMut(u32) -> T) -> T { work(self.step); work(self.step) }
+    fn test<T>(&self, value: T, work: Box<dyn Fn(T) -> bool>) -> bool { work(value) }
+}
+fn free<T>(work: Box<dyn Fn(u32) -> T>) -> T { work(2) }
+fn main() -> u64 {
+    let work = Work { step: 1 };
+    let mut calls = 0u64;
+    let high = work.test(3u8, Box::new(|x| x > 2));
+    work.boxed(Box::new(|a| a as u64)) + work.shared(&|a| a as u64 + 2) + work.each(&mut |a| { calls += 5; calls + a as u64 - 1 })
+        + free(Box::new(|a| a as u64)) + if high { 10 } else { 0 }
+}

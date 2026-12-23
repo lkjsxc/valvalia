@@ -136,8 +136,7 @@ structure Row where
   site : Site
   instruction : RowOp
 
-/-- Validate canonical place tokens even for a row that will be refused by
-the projected-loan guard. Index projections reference a local slot. -/
+/-- Validate canonical place tokens of a projected loan. Index projections reference a local slot. -/
 private def projections (slots : Nat) : Tokens → Result Unit
   | [] => pure ()
   | "deref" :: rest => projections slots rest
@@ -165,17 +164,25 @@ private def operation (calls : List (Nat × (Nat × List Nat)))
   | ["int",d,_] | ["unit",d] => ordinary [d]
   | "borrow" :: d :: "mut" :: s :: place | "slice-borrow" :: d :: "mut" :: s :: place =>
     if tagged (← slot s) && !place.isEmpty then
-      let _ ← slot d
+      -- Lending a part leaves the token in place. The rows below refuse the
+      -- uses of a loan that could settle or exchange the payload.
       projections locals.size place
-      return .exec .borrowToken
+      return ← ordinary [d]
     require (ws.head? == some "borrow" && place == ["deref"])
     ordinary [d,s]
   | "view-range" :: d :: "mut" :: bound :: a :: b :: s :: place =>
     require (bound == "exclusive" || bound == "inclusive")
-    let _ ← [d,a,b].mapM slot
     require (tagged (← slot s) && !place.isEmpty)
     projections locals.size place
-    return .exec .borrowToken
+    ordinary [d,a,b]
+  | ["assign",s,d,"deref"] =>
+    let _ ← slot d
+    require (ty (← slot s) == 25)
+    return .exec .lentPayload
+  | ["read",d,"move",s,"deref"] =>
+    let _ ← slot s
+    require (ty (← slot d) == 25)
+    return .exec .lentPayload
   | ["read",d,"move",s,"field","0"] =>
     let i ← slot s
     require (tagged i && ty (← slot d) == 25)
@@ -265,14 +272,16 @@ private def unmarkedTail (rows : List String) : Result Unit := do
       let (_, _ :: ret :: _) ← named "fn" line | throw .format
       require ((← nat ret) != 24)
     else
-      require (begins line "@" || begins line "return-leaf ")
+      -- A `requires` row states a scalar precondition and moves no value.
+      require (begins line "@" || begins line "return-leaf " || begins line "requires ")
 
-private def signature (blocks : List (List String)) (id : Nat) (name : String)
-    (arity result : Nat) : Result (List String) := do
-  let block ← lift? blocks[id]?
-  let h ← lift? block.head?
-  require (h == s!"fn \"{name}\" {arity} {result}")
-  return block
+/-- A function's number is its position in the file, which moves when the
+library gains functions. Exactly one block may carry the expected header. -/
+private def signature (blocks : List (List String)) (name : String)
+    (arity result : Nat) : Result (Nat × List String) := do
+  let header := s!"fn \"{name}\" {arity} {result}"
+  let [(block,id)] := blocks.zipIdx.filter (·.1.head? == some header) | throw .format
+  return (id,block)
 
 private def pendingName (name origin : String) (source : Nat) : String :=
   s!"{name}$origin_{origin}$f{source}<$family::implementation:1$origin_50656e64696e67=t24;Self=t24;>"
@@ -283,27 +292,28 @@ private def bodies (rows : List String) : Result (Body × Body × Option Body ×
   require (!sources.isEmpty)
   let (types, fns) := rest.span (fun s => !begins s "fn ")
   let members ← typeTable types
-  require (members == [4,5] || members == [4,5,6])
   let blocks ← functionBlocks fns
-  let rollback := members == [4,5,6]
-  let completeId := if rollback then 6 else 5
-  let deliver ← signature blocks 0 "deliver" 6 1
+  let rollback := members.length == 3
+  let (deliverId,deliver) ← signature blocks "deliver" 6 1
   let receive := "receive$origin_526563697069656e743a3a72656365697665$f0<$family::implementation:0$origin_526563697069656e74=t22;Self=t22;>"
-  let _ ← signature blocks 3 receive 4 0
-  let make ← signature blocks 4 (pendingName "new" "50656e64696e673a3a6e6577" 2) 1 24
-  let complete ← signature blocks completeId (pendingName "complete" "50656e64696e673a3a636f6d706c657465" 3) 3 0
-  let mut calls := [(3,(0,[26,20,3,5])),(4,(24,[3])),(completeId,(0,[24,26,20]))]
+  let (receiveId,_) ← signature blocks receive 4 0
+  let (makeId,make) ← signature blocks (pendingName "new" "50656e64696e673a3a6e6577" 2) 1 24
+  let (completeId,complete) ← signature blocks (pendingName "complete" "50656e64696e673a3a636f6d706c657465" 3) 3 0
+  let mut calls := [(receiveId,(0,[26,20,3,5])),(makeId,(24,[3])),(completeId,(0,[24,26,20]))]
   let mut compensate := none
+  let mut expected := [makeId,completeId]
   if rollback then
     let name := "rollback$origin_526563697069656e743a3a726f6c6c6261636b$f1<$family::implementation:0$origin_526563697069656e74=t22;Self=t22;>"
-    let _ ← signature blocks 23 name 2 0
-    calls := (5,(0,[24,26])) :: (23,(0,[26,3])) :: calls
-    let block ← signature blocks 5 (pendingName "compensate" "50656e64696e673a3a636f6d70656e73617465" 4) 2 0
-    compensate := some (← function 5 [24,26] calls block)
+    let (rollbackId,_) ← signature blocks name 2 0
+    let (compensateId,block) ← signature blocks (pendingName "compensate" "50656e64696e673a3a636f6d70656e73617465" 4) 2 0
+    calls := (compensateId,(0,[24,26])) :: (rollbackId,(0,[26,3])) :: calls
+    compensate := some (← function compensateId [24,26] calls block)
+    expected := [makeId,compensateId,completeId]
+  require (members == expected)
   for (block,id) in blocks.zipIdx do
-    if id != 0 && !members.contains id then unmarkedTail block
-  return (← function 0 [1,3,20,20,26,26] calls deliver,
-    ← function 4 [3] calls make, compensate, ← function completeId [24,26,20] calls complete)
+    if id != deliverId && !members.contains id then unmarkedTail block
+  return (← function deliverId [1,3,20,20,26,26] calls deliver,
+    ← function makeId [3] calls make, compensate, ← function completeId [24,26,20] calls complete)
 
 abbrev Located := Site × Op
 abbrev Path := State × List Located

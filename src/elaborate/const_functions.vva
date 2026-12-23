@@ -180,12 +180,16 @@ impl Compiler<'_> {
             }
         }
         let body = match declaration.body {
-            Some(body) => self.source.blocks[body].span,
+            Some(body) => body,
             None => return Err(err(span, "E_TYPE", "const fn requires a body")),
         };
-        for (expression_id, expression) in self.source.exprs.iter().enumerate() {
+        // Items from one macro call share its span, and nested items lie inside
+        // this one. Only expression edges say which calls this body owns.
+        let mut owned = a::walk::block_expressions(self.source, body);
+        owned.sort();
+        for expression_id in owned {
+            let expression = &self.source.exprs[expression_id];
             let site = expression.span;
-            if site.file != body.file || site.start < body.start || site.end > body.end { continue; }
             if matches!(expression.kind, a::Expr::Closure { .. } | a::Expr::Try(_)) {
                 return Err(err(site, "E_UNSUPPORTED",
                     "closures and try expressions in const fn require a separate const contract"));

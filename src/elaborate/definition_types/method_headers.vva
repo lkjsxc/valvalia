@@ -345,6 +345,8 @@ impl Infer<'_, '_> {
                 *slot = Some((candidate, *method, environment.clone()));
             }
         }
+        if selected.is_none() && fallback.is_some()
+            && self.provided_before_library(receiver, head_view, name, scope, span)? { return Ok(false); }
         let Some((candidate, method, mut environment)) = selected.or(fallback) else {
             return Ok(false);
         };
@@ -358,6 +360,28 @@ impl Infer<'_, '_> {
         self.method_application_header((candidate, method, expression),
             type_args, arguments, result, environment, span)?;
         Ok(true)
+    }
+
+    /// A provided method of a program's trait also comes before a library
+    /// fallback. The selector lowers it; its header adds no equation here.
+    fn provided_before_library(&mut self, receiver: Variable, head: Option<&str>, name: &str,
+        scope: a::ModuleId, span: a::Span) -> Result<bool> {
+        for candidate in self.implementations.provided_candidates_by_head(self.source, head, name, true) {
+            let implementation = self.source.impls[candidate].clone();
+            let mut defined = super::super::methods::library_fallback(self.source, candidate, name);
+            for method in &implementation.methods {
+                if self.source.functions[*method].name == name { defined = true; }
+            }
+            if defined { continue; }
+            let Some(ty) = implementation.trait_ty else { continue; };
+            let a::Type::Path(path) = &self.source.types[ty].kind else { continue; };
+            let Some(declaration) = path.declaration else { continue; };
+            if !self.names.trait_in_scope(scope, declaration, span) { continue; }
+            if !matches!(self.implementation_environment(candidate, receiver)?, projection_equations::Match::No) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// A selected source header contributes bindings to its exact application.
@@ -521,6 +545,45 @@ impl Infer<'_, '_> {
             0,
             span,
         )?))
+    }
+
+    /// `u64::from(x)` or `Name::from(x)` without an inherent method of that
+    /// name: the traits of a primitive or non-generic owner can type the call.
+    /// The result stays blocked, as before, when they do not decide it.
+    pub(super) fn trait_owner_header(
+        &mut self,
+        path: &a::Path,
+        arguments: &[Variable],
+        scope: a::ModuleId,
+        span: a::Span,
+    ) -> Variable {
+        let result = self.blocked();
+        let Some(separator) = path.name.rfind("::") else { return result; };
+        let owner = &path.name.as_str()[..separator];
+        let name = &path.name.as_str()[separator + 2..];
+        let receiver = match path.declaration {
+            Some(declaration) => {
+                if !matches!(self.source.declarations[declaration].item, a::Item::Struct(_) | a::Item::Enum(_))
+                    || !super::parameters(self.source, declaration).is_empty() {
+                    return result;
+                }
+                for index in self.implementations.method_candidates_by_head(Some(owner), name) {
+                    let implementation = &self.source.impls[index];
+                    if implementation.trait_ty.is_none()
+                        && crate::generics::implementation_method(self.source, index, name).is_some() {
+                        return result;
+                    }
+                }
+                self.shaped(Shape::Nominal(declaration, Vec::new()))
+            }
+            None => {
+                if !matches!(owner, "bool" | "char" | "f32" | "f64") && !integer_name(owner) { return result; }
+                self.atom(owner)
+            }
+        };
+        self.obligation(Obligation::Associated { receiver, name: name.to_string(), types: path.args.clone(), scope,
+            arguments: arguments.to_vec(), result, span });
+        result
     }
 }
 

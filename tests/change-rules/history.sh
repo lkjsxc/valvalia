@@ -11,8 +11,16 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/history-rules.XXXXXX")
 completed=0
 expected=61
+# Stop a background check and what it started; the hosted image has no procps.
+kill_tree() {
+    local child
+    for child in $(cat /proc/"$1"/task/*/children 2>/dev/null); do kill_tree "$child"; done
+    [[ $1 == "$$" ]] || kill "$1" 2>/dev/null || true
+}
 cleanup() {
     local code=$?
+    kill_tree "$$"
+    wait 2>/dev/null || true
     if ((code == 0 && completed == expected)); then
         rm -rf "$work"
         echo "ok history change rules expected=$expected completed=$completed results=$completed complete"
@@ -155,14 +163,30 @@ put_tree() {
     call "$data/put" "$writer-revision" put --grant input --grant tree="$2" --grant requests="$work/empty" <<< "$1"
     printf 'revision %s\n' "$3" | cmp - "$data/put"
 }
-probe() {
-    local v
+# Run one command per version, two at a time: the gate charges this suite two
+# workers. Both finish before a failure ends the suite.
+paired() {
+    local v pids=()
     for v in "${versions[@]}"; do
-        local flags=()
-        if [[ $v == clock || $v == unused ]]; then flags+=(--grant clock); fi
-        call "$data/$v-$1" "$v-revision" verify_birth_v1 "${flags[@]}" </dev/null
+        "$@" "$v" &
+        pids+=("$!")
+        if ((${#pids[@]} == 2)); then join "${pids[@]}"; pids=(); fi
     done
+    join "${pids[@]}"
 }
+join() {
+    local pid failed=0
+    for pid in "$@"; do wait "$pid" || failed=1; done
+    ((failed == 0))
+}
+# The verifiers hold only a read-only root and write their own reply files.
+verify_birth() {
+    local flags=()
+    if [[ $2 == clock || $2 == unused ]]; then flags+=(--grant clock); fi
+    call "$data/$2-$1" "$2-revision" verify_birth_v1 "${flags[@]}" </dev/null
+}
+verify_legacy() { call "$data/$1-legacy" "$1-revision" verify </dev/null; }
+probe() { paired verify_birth "$1"; }
 observe() {
     local writer=$1 data=$work/$engine-$1 state=$work/$engine-$1/root v
     local versions=(before)
@@ -206,9 +230,7 @@ observe() {
         cmp "$data/repair-birth" "$data/silent-birth"
         printf 'verified 2 %s\n' "${birth#written 1 }" | cmp - "$data/silent-suffix"
     fi
-    for v in "${versions[@]}"; do
-        call "$data/$v-legacy" "$v-revision" verify </dev/null
-    done
+    paired verify_legacy
     # Roll back the head by one record and retry. Keep the old inode live
     # without creating a second name for the log.
     cp "$state/head" "$data/final"
@@ -284,15 +306,15 @@ fi
 replay() {
     local old=$work/interpreter-$1/$2 program=$3 entry=$4 expected=$5 rc=0
     "$compiler" run "$work/$program.vvair" --engine interpreter --no-store --entry "$entry" \
-        --replay "$old.trace" </dev/null > "$work/out" 2> "$work/err" || rc=$?
+        --replay "$old.trace" </dev/null > "$lane/out" 2> "$lane/err" || rc=$?
     if [[ $expected == accept ]]; then
-        [[ $rc == 0 ]] || { cat "$work/err" >&2; return 1; }
-        cmp "$old" "$work/out"
-        cmp "$old.err" "$work/err"
+        [[ $rc == 0 ]] || { cat "$lane/err" >&2; return 1; }
+        cmp "$old" "$lane/out"
+        cmp "$old.err" "$lane/err"
     else
-        [[ $rc == 1 && ! -s $work/out ]]
-        grep -E "^E_TRACE call $expected arguments differ at byte [0-9]+$" "$work/err" ||
-            { cat "$work/err" >&2; return 1; }
+        [[ $rc == 1 && ! -s $lane/out ]]
+        grep -E "^E_TRACE call $expected arguments differ at byte [0-9]+$" "$lane/err" ||
+            { cat "$lane/err" >&2; return 1; }
     fi
     # Derive the prediction independently from the complete note. Compare
     # every verdict with the direct grant-free replay above, including skips.
@@ -303,14 +325,14 @@ replay() {
     fi
     rc=0
     "$compiler" certificate "$work/$program.vvair" --against "$parent" --no-store \
-        --format note-json --limit 10000 --replay "$old.trace" > "$cert" 2> "$work/problem" || rc=$?
+        --format note-json --limit 10000 --replay "$old.trace" > "$cert" 2> "$lane/problem" || rc=$?
     if [[ $verdict == refused ]]; then
         [[ $rc == 1 ]]
-        cmp "$work/err" "$work/problem"
+        cmp "$lane/err" "$lane/problem"
     else
-        [[ $rc == 0 && ! -s $work/problem ]]
+        [[ $rc == 0 && ! -s $lane/problem ]]
     fi
-    jq -e --arg entry "$entry" --arg verdict "$verdict" --rawfile reason "$work/problem" '
+    jq -e --arg entry "$entry" --arg verdict "$verdict" --rawfile reason "$lane/problem" '
         [.changes[] | select(.kind=="instance" and .before!="absent") | .identity] as $d |
         .counts.omitted==0 and (.replay |
           .entry==$entry and .verdict==$verdict and .problem==($reason|rtrimstr("\n")) and
@@ -322,17 +344,27 @@ replay() {
     echo "trace $2 -> $program $entry $expected certificate=$verdict"
     completed=$((completed+1))
 }
-replay before before-invalid repair-revision verify_birth_v1 accept
-replay before before-suffix repair-revision verify_birth_v1 '88 write_stdout'
-replay repair repair-suffix refactor-revision verify_birth_v1 accept
-replay repair repair-invalid refactor-revision verify_birth_v1 accept
-replay repair repair-legacy refactor-revision verify accept
-replay repair repair-suffix clock-revision verify_birth_v1 '0 entry'
-replay repair repair-suffix unused-revision verify_birth_v1 '0 entry'
-replay repair init main_grant-main main '0 entry'
+# These replays run beside the remaining checks, with their own output files.
+replays() {
+    local lane=$work/replays
+    mkdir "$lane"
+    completed=0
+    replay before before-invalid repair-revision verify_birth_v1 accept
+    replay before before-suffix repair-revision verify_birth_v1 '88 write_stdout'
+    replay repair repair-suffix refactor-revision verify_birth_v1 accept
+    replay repair repair-invalid refactor-revision verify_birth_v1 accept
+    replay repair repair-legacy refactor-revision verify accept
+    replay repair repair-suffix clock-revision verify_birth_v1 '0 entry'
+    replay repair repair-suffix unused-revision verify_birth_v1 '0 entry'
+    replay repair init main_grant-main main '0 entry'
+    replay repair repair-invalid blind-revision verify_birth_v1 '84 write_stdout'
+    replay repair repair-legacy stale-revision verify '82 write_stdout'
+    echo "$completed" > "$lane/completed"
+}
+replays > "$work/replays.log" 2>&1 &
+replays_pid=$!
+lane=$work
 replay repair repair-suffix silent-revision verify_birth_v1 '88 write_stdout'
-replay repair repair-invalid blind-revision verify_birth_v1 '84 write_stdout'
-replay repair repair-legacy stale-revision verify '82 write_stdout'
 
 # Removing precisely the executed verify_records edit predicts preservation
 # for the stale tip. The direct call-88 refusal must falsify that prediction.
@@ -427,3 +459,8 @@ rc=0
 [[ $rc == 1 && ! -s $work/again ]]
 grep -Fx 'E_TRACE integrity check failed' "$work/errors"
 completed=$((completed+1))
+status=0
+wait "$replays_pid" || status=$?
+cat "$work/replays.log"
+((status == 0))
+completed=$((completed + $(< "$work/replays/completed")))

@@ -41,7 +41,8 @@ def hostNames : List String :=
 def nonhostNames : List String :=
   ["arena_incarnation", "array_repeat", "assert", "box_new", "cast", "cell_get",
    "cell_into_inner", "cell_new", "cell_replace", "char_from_u32", "clone", "disjoint_mut",
-   "f32_from_bits", "f32_to_bits", "f64_from_bits", "f64_to_bits", "refcell_try_borrow",
+   "f32_from_bits", "f32_sqrt", "f32_to_bits", "f64_from_bits", "f64_sqrt", "f64_to_bits",
+   "refcell_try_borrow",
    "refcell_try_borrow_mut", "replace", "str_as_bytes", "str_from_utf8", "str_len", "vec_len",
    "vec_new", "vec_pop", "vec_push"]
 

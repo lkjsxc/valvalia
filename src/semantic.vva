@@ -91,6 +91,22 @@ struct SourceText {
     text: String,
     digest: String,
     tokens: Vec<syntax::SemanticToken>,
+    /// Authored macro invocations, which hold every span of what they expand to.
+    invocations: Vec<(usize, usize)>,
+}
+impl SourceText {
+    /// Expansion keeps the place of each argument token and gives template tokens the place of the
+    /// invocation, so a generated item can end, or open its body, before it starts. Its place is
+    /// then the whole invocation. Authored items never run backwards.
+    fn anchor(&self, span: a::Span, body: Option<(usize, usize)>) -> Option<a::Span> {
+        let mut first = if span.start < span.end { span.start } else { span.end };
+        let last = if span.start < span.end { span.end } else { span.start };
+        if let Some((begin, _)) = body { if begin < first { first = begin; } }
+        for (start, end) in &self.invocations {
+            if *start <= first && last <= *end { return Some(a::Span { start: *start, end: *end, ..span }); }
+        }
+        None
+    }
 }
 fn word(out: &mut Vec<u8>, value: usize) {
     for shift in 0usize..8usize { out.push((value >> (shift * 8usize)) as u8); }
@@ -363,9 +379,11 @@ fn append_evidence(
         return Err(format!("E_IDENTITY duplicate source identity {}", quote(&identity)));
     }
     let file = &files[span.file];
-    if span.start > span.end || span.end > file.text.len() {
-        return Err(format!("E_IDENTITY invalid source span for {}", quote(&identity)));
-    }
+    let backwards = span.start > span.end || match body { Some((begin, _)) => begin < span.start, None => false };
+    let anchor = if backwards { file.anchor(span, body) } else { Some(span) };
+    let Some(span) = anchor else { return Err(format!("E_IDENTITY invalid source span for {}", quote(&identity))); };
+    if span.end > file.text.len() { return Err(format!("E_IDENTITY invalid source span for {}", quote(&identity))); }
+    let body = if backwards { None } else { body };
     let start = if attributes { preceding(&file.tokens, span.start) } else { span.start };
     let mut signature_end = match body { Some((begin, _)) => begin, None => span.end };
     if matches!(kind, "module" | "trait" | "implementation") {
@@ -847,7 +865,10 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         let raw = &inputs[*index].1;
         let text = String::from_utf8(raw.clone()).map_err(|_| -> String { "E_IDENTITY source is not UTF-8".to_string() })?;
         let tokens = syntax::semantic_tokens(&text).map_err(|problem| problem.message)?;
-        files.push(SourceText { path: file.path.clone(), digest: sha256::hex_digest(raw), text, tokens });
+        files.push(SourceText { path: file.path.clone(), digest: sha256::hex_digest(raw), text, tokens, invocations: Vec::new() });
+    }
+    for invocation in &program.macro_invocations {
+        if invocation.parent.is_none() { files[invocation.span.file].invocations.push((invocation.span.start, invocation.span.end)); }
     }
     let mut result = Catalog {
         configuration: program.configuration,

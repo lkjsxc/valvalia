@@ -6,6 +6,7 @@ mod callable;
 mod dyn_objects;
 mod cells;
 mod scalar;
+mod bulk;
 mod simd;
 mod spec_contracts;
 pub(crate) mod spec_value;
@@ -562,6 +563,8 @@ struct Cell {
     parent: Option<Location>,
     parent_index: usize,
     immutable: bool,
+    /// A part was moved or dropped here. It may have been filled again since.
+    hollow: bool,
 }
 struct Loan {
     extent: Span,
@@ -1012,6 +1015,7 @@ impl<H: Host> Interpreter<'_, H> {
                 cell.value = value;
                 cell.empty = Empty::Never;
                 cell.immutable = immutable;
+                cell.hollow = false;
                 index
             }
             None => {
@@ -1027,6 +1031,7 @@ impl<H: Host> Interpreter<'_, H> {
                     parent: None,
                     parent_index: 0,
                     immutable,
+                    hollow: false,
                 });
                 index
             }
@@ -1073,6 +1078,8 @@ impl<H: Host> Interpreter<'_, H> {
             self.cell(child)?;
             self.set_parent(child, Some(location));
             self.cells[child.index].parent_index = index;
+            // A part may arrive with a hole of its own, as a popped element does.
+            if self.cells[child.index].hollow { self.cells[location.index].hollow = true; self.mark_hollow(location); }
             index += 1;
         }
     }
@@ -1633,9 +1640,34 @@ impl<H: Host> Interpreter<'_, H> {
         }
         Ok(value)
     }
+    // Cleanup alone may take a value whose parts already left. Every other move
+    // hands the value on as whole, so a missing part would drop twice natively.
+    fn take_whole(&mut self, access: &Access) -> Result<Value, RunError> {
+        if self.cells[access.cell.index].hollow {
+            let mut pending = vec![access.cell];
+            while let Some(location) = pending.pop() {
+                self.cells[location.index].hollow = false;
+                for child in Self::children(self.value(location)?) {
+                    if !self.initialized(child)? {
+                        return Err(self.error(InterpreterError::UseAfterMove,
+                            "moved a value after one of its parts was moved or dropped"));
+                    }
+                    if self.cells[child.index].hollow { pending.push(child); }
+                }
+            }
+        }
+        self.take(access)
+    }
+    fn mark_hollow(&mut self, part: Location) {
+        let mut next = self.cells[part.index].parent;
+        while let Some(owner) = next {
+            self.cells[owner.index].hollow = true;
+            next = self.cells[owner.index].parent;
+        }
+    }
     fn take_local(&mut self, frame: &Frame, local: usize) -> Result<(usize, Value), RunError> {
         let access = self.local(frame, local)?;
-        Ok((access.ty, self.take(&access)?))
+        Ok((access.ty, self.take_whole(&access)?))
     }
     fn element_types(&self, values: &[Location], expected: usize) -> bool {
         for value in values {
@@ -2262,6 +2294,7 @@ impl<H: Host> Interpreter<'_, H> {
             return Ok(());
         }
         let value = self.take(&work.access)?;
+        self.mark_hollow(work.access.cell);
         self.cells[work.access.cell.index].empty = Empty::Dropped;
         let mut children = Self::children(&value);
         let mut child_drop = CustomDrop::Static;
@@ -2512,6 +2545,7 @@ impl<H: Host> Interpreter<'_, H> {
                 self.require_representation(frame.function, destination.ty)?,
             ir::IntrinsicOp::Replace | ir::IntrinsicOp::Clone | ir::IntrinsicOp::BoxNew
             | ir::IntrinsicOp::VecNew | ir::IntrinsicOp::VecLen | ir::IntrinsicOp::VecPush
+            | ir::IntrinsicOp::VecFill | ir::IntrinsicOp::SliceCopy
             | ir::IntrinsicOp::CellNew | ir::IntrinsicOp::CellIntoInner | ir::IntrinsicOp::CellGet
             | ir::IntrinsicOp::CellReplace => {}
             _ => self.require_initializer(frame.function, destination.ty)?,
@@ -2548,6 +2582,17 @@ impl<H: Host> Interpreter<'_, H> {
                     return Err(self.invalid("floating bitcast requires scalar bits"));
                 };
                 Value::Bits(bits)
+            }
+            ir::IntrinsicOp::F32Sqrt | ir::IntrinsicOp::F64Sqrt if values.len() == 1 => {
+                let single = name == ir::IntrinsicOp::F32Sqrt;
+                let kind = if single { TypeKind::F32 } else { TypeKind::F64 };
+                if *self.kind(values[0].0)? != kind || *self.kind(destination.ty)? != kind {
+                    return Err(self.invalid("square root signature differs"));
+                }
+                let Value::Bits(bits) = values[0].1 else {
+                    return Err(self.invalid("square root requires scalar bits"));
+                };
+                Value::Bits(scalar::square_root(bits, single))
             }
             ir::IntrinsicOp::Assert if values.len() == 1 => {
                 if values[0].0 != ir::BOOL {
@@ -2670,6 +2715,8 @@ impl<H: Host> Interpreter<'_, H> {
                 self.sequence_push(access.cell, child)?;
                 Value::Unit
             }
+            ir::IntrinsicOp::VecFill => self.vec_fill(&values, destination.ty)?,
+            ir::IntrinsicOp::SliceCopy => self.slice_copy(&values, destination.ty)?,
             ir::IntrinsicOp::VecPop if values.len() == 1 => {
                 let access = self.intrinsic_reference(&values, 0)?;
                 if !access.writable {
@@ -2766,7 +2813,7 @@ impl<H: Host> Interpreter<'_, H> {
                     return Err(self.invalid("invalid replacement signature"));
                 }
                 if !self.is_copy(access.ty)? { self.keep_lent_owner(&access)?; }
-                let old = self.take(&access)?;
+                let old = self.take_whole(&access)?;
                 let (_, replacement) = values.pop().unwrap();
                 self.put(access.cell, replacement)?;
                 old
@@ -3021,7 +3068,9 @@ impl<H: Host> Interpreter<'_, H> {
                 }
                 let value = if moving {
                     self.keep_lent_owner(&source)?;
-                    self.take(&source)?
+                    let value = self.take_whole(&source)?;
+                    self.mark_hollow(source.cell);
+                    value
                 } else {
                     self.copy_value(&source)?
                 };

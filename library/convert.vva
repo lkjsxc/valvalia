@@ -100,3 +100,121 @@ impl From<u8> for f32 {
 impl From<f32> for f64 {
     fn from(value: f32) -> f64 { value as f64 }
 }
+
+// The other lossless scalar conversions of Rust.
+impl From<bool> for u8 {
+    fn from(value: bool) -> u8 { value as u8 }
+}
+impl From<bool> for u16 {
+    fn from(value: bool) -> u16 { value as u16 }
+}
+impl From<bool> for u32 {
+    fn from(value: bool) -> u32 { value as u32 }
+}
+impl From<bool> for u64 {
+    fn from(value: bool) -> u64 { value as u64 }
+}
+impl From<bool> for usize {
+    fn from(value: bool) -> usize { value as usize }
+}
+impl From<bool> for i8 {
+    fn from(value: bool) -> i8 { value as i8 }
+}
+impl From<bool> for i16 {
+    fn from(value: bool) -> i16 { value as i16 }
+}
+impl From<bool> for i32 {
+    fn from(value: bool) -> i32 { value as i32 }
+}
+impl From<bool> for i64 {
+    fn from(value: bool) -> i64 { value as i64 }
+}
+impl From<bool> for isize {
+    fn from(value: bool) -> isize { value as isize }
+}
+impl From<bool> for f32 {
+    fn from(value: bool) -> f32 { if value { 1.0f32 } else { 0.0f32 } }
+}
+impl From<bool> for f64 {
+    fn from(value: bool) -> f64 { if value { 1.0f64 } else { 0.0f64 } }
+}
+impl From<u8> for char {
+    fn from(value: u8) -> char { value as char }
+}
+impl From<u16> for u32 {
+    fn from(value: u16) -> u32 { value as u32 }
+}
+impl From<u16> for u64 {
+    fn from(value: u16) -> u64 { value as u64 }
+}
+impl From<u16> for usize {
+    fn from(value: u16) -> usize { value as usize }
+}
+impl From<u16> for i32 {
+    fn from(value: u16) -> i32 { value as i32 }
+}
+impl From<u16> for i64 {
+    fn from(value: u16) -> i64 { value as i64 }
+}
+impl From<u16> for f32 {
+    fn from(value: u16) -> f32 { value as f32 }
+}
+impl From<u16> for f64 {
+    fn from(value: u16) -> f64 { value as f64 }
+}
+impl From<u32> for u64 {
+    fn from(value: u32) -> u64 { value as u64 }
+}
+impl From<u32> for i64 {
+    fn from(value: u32) -> i64 { value as i64 }
+}
+impl From<u32> for f64 {
+    fn from(value: u32) -> f64 { value as f64 }
+}
+impl From<i8> for i16 {
+    fn from(value: i8) -> i16 { value as i16 }
+}
+impl From<i8> for i32 {
+    fn from(value: i8) -> i32 { value as i32 }
+}
+impl From<i8> for i64 {
+    fn from(value: i8) -> i64 { value as i64 }
+}
+impl From<i8> for isize {
+    fn from(value: i8) -> isize { value as isize }
+}
+impl From<i8> for f32 {
+    fn from(value: i8) -> f32 { value as f32 }
+}
+impl From<i8> for f64 {
+    fn from(value: i8) -> f64 { value as f64 }
+}
+impl From<i16> for i32 {
+    fn from(value: i16) -> i32 { value as i32 }
+}
+impl From<i16> for i64 {
+    fn from(value: i16) -> i64 { value as i64 }
+}
+impl From<i16> for isize {
+    fn from(value: i16) -> isize { value as isize }
+}
+impl From<i16> for f32 {
+    fn from(value: i16) -> f32 { value as f32 }
+}
+impl From<i16> for f64 {
+    fn from(value: i16) -> f64 { value as f64 }
+}
+impl From<i32> for i64 {
+    fn from(value: i32) -> i64 { value as i64 }
+}
+impl From<i32> for f64 {
+    fn from(value: i32) -> f64 { value as f64 }
+}
+impl From<char> for u32 {
+    fn from(value: char) -> u32 { value as u32 }
+}
+impl From<char> for u64 {
+    fn from(value: char) -> u64 { value as u64 }
+}
+
+impl<T> AsRef<T> for Box<T> { fn as_ref(&self) -> &T { &**self } }

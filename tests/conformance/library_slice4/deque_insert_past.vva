@@ -1,0 +1,8 @@
+// expect: trap R0004
+use std::collections::VecDeque;
+pub fn probe() -> i32 {
+    let mut deque = VecDeque::<i32>::new();
+    deque.push_back(1);
+    deque.insert(2, 5);
+    0
+}

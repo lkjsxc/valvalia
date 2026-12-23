@@ -1,0 +1,23 @@
+// expect: value 0
+fn stripes(colors: &[&str]) -> String {
+    let mut text = String::new();
+    for (_, color) in (0usize..3).zip(colors.iter().cycle()) { text.push_str(color); text.push(' '); }
+    text
+}
+pub fn probe() -> i32 {
+    let xs = [1i64, 2, 3];
+    let seven: Vec<i64> = xs.iter().copied().cycle().take(7).collect();
+    if seven != vec![1i64, 2, 3, 1, 2, 3, 1] { return 1; }
+    // An empty iterator stays empty instead of looping.
+    let none: &[i64] = &[];
+    if none.iter().cycle().next().is_some() { return 2; }
+    // The repeated part is what was left when cycle was called.
+    let mut rest = xs.iter();
+    rest.next();
+    let later: Vec<i64> = rest.cycle().take(5).copied().collect();
+    if later != vec![2i64, 3, 2, 3, 2] { return 3; }
+    if stripes(&["red", "blue"]) != "red blue red " { return 4; }
+    let text: String = "ab".chars().cycle().skip(1).take(4).collect();
+    if text != "baba" { return 5; }
+    0
+}

@@ -1,0 +1,16 @@
+// expect: value 0
+// Each refusal names its reason and the byte of the pattern where it is.
+use std::regex::Regex;
+fn at(pattern: &str, place: usize, part: &str) -> usize {
+    match Regex::new(pattern) {
+        Ok(_) => 1,
+        Err(error) => if error.position() == place && error.reason().contains(part) { 0 } else { 1 },
+    }
+}
+pub fn probe() -> usize {
+    at("ab(c", 2, "never closed") + at("a)", 1, "closes no group") + at("(?=a)", 0, "lookaround") + at("a(?<!b)", 1, "lookaround")
+        + at("(a)\\1", 3, "backreferences") + at("(?P=n)", 0, "backreferences") + at("(?>a)", 0, "atomic") + at("é*[z-a]", 6, "wrong order")
+        + at("*", 0, "nothing to repeat") + at("a{2,1}", 1, "wrong order") + at("(a{1000}){1000}", 9, "too large") + at("[a", 0, "never closed")
+        + at("\\p{Klingon}", 0, "unknown Unicode property") + at("(?P<n>a)(?P<n>b)", 12, "used twice") + at("(?-u:\\xff)", 5, "std::regex::bytes")
+        + at("\\q", 0, "unknown escape") + at("(?z)", 2, "unknown group")
+}

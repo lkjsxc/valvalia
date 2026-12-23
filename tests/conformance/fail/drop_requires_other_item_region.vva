@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustAccept":false}
+// The item type names a lifetime that the declaration does not.
+trait H { type X; } struct G<'a, 'b, T: H<X = &'a i64>> { x: &'a i64, y: &'b i64, t: T }
+impl<'a, 'b, T: H<X = &'b i64>> Drop for G<'a, 'b, T> { fn drop(&mut self) {} }
+pub fn probe() -> i64 { 1 }

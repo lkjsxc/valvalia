@@ -1,7 +1,7 @@
 //! The concrete shared slice iterator is the ordinary source iterator.
 pub use crate::iter::Iter;
 
-use crate::{String, borrow::Borrow};
+use crate::{Option, String, borrow::Borrow};
 
 /// Join a sequence using a borrowed separator.
 pub trait Join<Separator: ?Sized> {
@@ -111,4 +111,37 @@ pub fn par_map_reduce<T, R, M: Fn(usize, &[T]) -> R, C: Fn(R, R) -> R>(
     assert!(size != 0);
     if items.is_empty() { return None; }
     Some(reduce_chunks::<T, R, M, C>(items, size, 0, &map, &combine))
+}
+
+/// Lends each element in turn. The element borrows the iterator for one step,
+/// so this is not an Iterator and its adapters are not available.
+pub struct IterMut<'a, T> { slice: &'a mut [T], front: usize, back: usize }
+impl<'a, T> IterMut<'a, T> {
+    pub fn next(&mut self) -> Option<&mut T> {
+        if self.front == self.back { return Option::None; }
+        let index = self.front;
+        self.front += 1;
+        Option::Some(&mut self.slice[index])
+    }
+    pub fn next_back(&mut self) -> Option<&mut T> {
+        if self.front == self.back { return Option::None; }
+        self.back -= 1;
+        Option::Some(&mut self.slice[self.back])
+    }
+    pub fn len(&self) -> usize { self.back - self.front }
+    pub fn for_each<F: FnMut(&mut T)>(mut self, mut function: F) {
+        while let Option::Some(item) = self.next() { function(item); }
+    }
+}
+pub trait SliceIterMut<T> {
+    fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T>;
+}
+impl<T> SliceIterMut<T> for [T] {
+    fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T> { let back = self.len(); IterMut { slice: self, front: 0, back } }
+}
+impl<T> SliceIterMut<T> for Vec<T> {
+    fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T> { self.as_mut_slice().iter_mut() }
+}
+impl<T, const N: usize> SliceIterMut<T> for [T; N] {
+    fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T> { self.as_mut_slice().iter_mut() }
 }

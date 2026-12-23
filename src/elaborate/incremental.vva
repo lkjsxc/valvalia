@@ -141,7 +141,8 @@ fn fingerprint_impl(source: &a::Program, inputs: &[(String, Vec<u8>)], included_
     if crate::resolve::reflection::has_slots(source) { return None; }
     // This delta catalog does not serialize the source-to-interface/witness
     // maps. Re-elaborate dyn sources so changed bodies cannot reuse stale slots.
-    if source.types.iter().any(|node| matches!(node.kind, a::Type::Dyn(_))) { return None; }
+    if source.types.iter().any(|node| matches!(node.kind, a::Type::Dyn(_)
+        | a::Type::Function { form: a::CallableForm::Object(_), .. })) { return None; }
     // Expansion contexts/captures are not part of this delta-checkpoint schema.
     // Fresh source admission preserves hygiene and provenance after every macro edit.
     if !source.macro_expansions.is_empty() { return None; }
@@ -323,6 +324,9 @@ fn key(out: &mut Vec<u8>, value: &TypeKey) {
             word(out, 38); words(out, params); word(out, *result); word(out, authority.len());
             for operation in authority { bytes(out, operation.as_bytes()); }
         }
+        TypeKey::ClosureObject(kind, params, result) => {
+            word(out, 41); bytes(out, kind.as_bytes()); words(out, params); word(out, *result);
+        }
         TypeKey::Tuple(values) => { word(out, 3); words(out, values); }
         TypeKey::Vec(inner) => { word(out, 4); word(out, *inner); }
         TypeKey::Box(inner) => { word(out, 5); word(out, *inner); }
@@ -359,6 +363,7 @@ fn take_key(input: &mut Reader<'_>) -> Option<TypeKey> {
         36 => TypeKey::TcpPort,
         37 => TypeKey::TemporaryFiles,
         40 => TypeKey::Threads,
+        41 => TypeKey::ClosureObject(input.text()?, take_words(input)?, input.word()?),
         38 => {
             let params = take_words(input)?; let result = input.word()?;
             let count = input.count()?; let mut authority = Vec::new();

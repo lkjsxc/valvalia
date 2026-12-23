@@ -1,0 +1,8 @@
+// expect: value 123
+fn main() -> i32 {
+    let mut n = 0;
+    let mut next: Box<dyn FnMut() -> i32> = Box::new(move || { n += 1; n });
+    let a = next();
+    let b = next();
+    a * 100 + b * 10 + next()
+}

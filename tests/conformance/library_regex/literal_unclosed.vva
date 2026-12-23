@@ -1,0 +1,4 @@
+// expect: reject E_CONST_EVAL 3
+// A wrong pattern stops the compiler at the constant that names it.
+const WORDS: usize = std::regex::groups(b"(a|b");
+pub fn probe() -> usize { WORDS }

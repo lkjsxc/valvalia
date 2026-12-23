@@ -1,0 +1,2 @@
+// expect: reject E_MOVE
+fn main() -> i32 { let v = vec![1]; let f: Box<dyn FnOnce() -> usize> = Box::new(move || { let w = v; w.len() }); f(); f() as i32 }

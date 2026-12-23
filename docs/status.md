@@ -24,6 +24,9 @@
   matched all 65,536 binary16 dot inputs and 8,704 each of fused operations
   and narrowings on the interpreter and both native paths.
   [Dot benchmark](optimization-ledger.md#dense-slice-operations-2026-12-22)
+- [`std::regex`](language.md#regular-expressions) searches in linear time with the
+  syntax and results of Rust's `regex` crate. A pattern in the program is checked by
+  the compiler, and its number of groups is part of its type.
 - valvalia checks both the [change](structure.md#change-notes) and the program (council Post 314520).
 - [Paired gate tests](../bench/gate-cost/README.md) ran all 10,538 requests
   fresh. Conformance and generated cases used 44.5% less CPU across both
@@ -59,6 +62,8 @@
 - [World pipes and Unix listeners](language.md#world-and-capabilities) run on both engines.
 - Borrowed and owned dyn passed five IR refusals and 24 Rust drop-order comparisons.
   [Trait objects](language.md#owned-trait-objects)
+- Boxed and borrowed `dyn Fn`, `dyn FnMut` and `dyn FnOnce` matched Rust in 121 drop-order
+  selections. [Closures as values](language.md#closures-as-values)
 - Checked calls allow helper appends to `?Drop` batches and refuse payload
   extraction or alias escape. [IR](ir.md#linear-structs-and-containers)
 - Sealed derives link from defining units. Local generics check membership.
@@ -163,6 +168,15 @@
   providers; Rust 1.97 agrees with debug assertions on and off.
   [Bits](../tests/conformance/pass/integer_bits.vva) ·
   [arithmetic](../tests/conformance/pass/integer_extended_signed.vva).
+
+- The library gains what ordinary programs reached for most in the Meeting 20
+  census: iterator `cycle`, `try_fold`, `unzip`, two-type `chain` and `rev`
+  through adapters; lossless `From`; slice methods on arrays; array `map` and
+  `std::array::from_fn`; Unicode casing and classes; every libm-style f64 and f32
+  method; `from_str_radix`; lending `iter_mut` and `values_mut`.
+  [Cases](../tests/conformance/library_slice4/) ·
+  [float witness](../tools/float-functions-witness.sh). Adapters on `iter_mut` and
+  user iterators as the argument of `zip` or `chain` remain open.
 
 ## Next
 

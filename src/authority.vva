@@ -142,6 +142,8 @@ fn effect(op: IntrinsicOp) -> bool {
             | IntrinsicOp::F32ToBits
             | IntrinsicOp::F64FromBits
             | IntrinsicOp::F64ToBits
+            | IntrinsicOp::F32Sqrt
+            | IntrinsicOp::F64Sqrt
             | IntrinsicOp::ArrayRepeat
             | IntrinsicOp::StrLen
             | IntrinsicOp::StrAsBytes
@@ -151,6 +153,8 @@ fn effect(op: IntrinsicOp) -> bool {
             | IntrinsicOp::VecLen
             | IntrinsicOp::VecPush
             | IntrinsicOp::VecPop
+            | IntrinsicOp::VecFill
+            | IntrinsicOp::SliceCopy
             | IntrinsicOp::DisjointMut | IntrinsicOp::SplitAtMut
             | IntrinsicOp::Replace
             | IntrinsicOp::BoxNew

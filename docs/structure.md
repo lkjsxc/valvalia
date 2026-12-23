@@ -267,6 +267,8 @@ capture topology and all caller reference targets. Mixed transactions also prove
 the preserving subset separately. Rule flips refuse even when checked IR is
 identical. Refusals use `E_EDIT_REFERENCES` at the captured token, with a capture
 role, target or rule reason, and leave source, generation and pending state intact.
+An item built from macro arguments in another order than they were written has no
+span of its own; its place is the [whole call](../tools/macro-argument-place-test.sh).
 [Statement controls](../tools/macro-statement-test.sh) cover pure and mixed
 transactions, parameter captures, generated binding epochs and hand-expanded IR twins.
 

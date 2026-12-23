@@ -265,7 +265,7 @@ theorem cyclic_ceiling :
   decide +kernel
 
 theorem bad_vocabulary :
-    hostNames.length = 105 ∧ nonhostNames.length = 26 ∧ cleanupNames.length = 12 ∧
+    hostNames.length = 105 ∧ nonhostNames.length = 28 ∧ cleanupNames.length = 12 ∧
     decodeRow [("stdout_write", true), ("vec_len", false)] = some [out, len] ∧
     decodeRow [("", true)] = none ∧ decodeRow [("unrecognized", false)] = none ∧
     decodeRow [("vec_len", true)] = none ∧ decodeRow [("stdout_write", false)] = none ∧

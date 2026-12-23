@@ -37,14 +37,19 @@ conformance_cases() {
 conformance_remaining() {
     # Match test_runner.discover's visible children, so a new directory or
     # top-level case runs here without being listed. Paths stay as written.
-    local child count=0
+    # Names starting a-l took 55% of the time in run 51314797495; the late
+    # half is everything else, so each child is in exactly one half.
+    local child half count=0
     for child in tests/conformance/*; do
         case "$child" in tests/conformance/pass|tests/conformance/fail) continue ;; esac
         [[ -d $child || $child == *.vva || $child == *.vvair ]] || continue
+        half=late
+        case "${child##*/}" in [abcdefghijkl]*) half=early ;; esac
+        [[ $half == "$1" ]] || continue
         conformance_cases "$child" || return 1
         count=$((count + 1))
     done
-    ((count > 0)) || { echo 'no remaining conformance inputs' >&2; return 1; }
+    ((count > 0)) || { echo "no $1 conformance inputs" >&2; return 1; }
 }
 gate_parallel_suites() {
     # Start the macro suites before other workers queue. Each uses one worker and
@@ -95,7 +100,12 @@ gate_parallel_suites() {
     parallel_step 1 paired-calls timeout --kill-after=10s "${check_timeout[600]}" sh tools/par-test.sh "$check_binary"
     parallel_step 1 authority-ceiling timeout --kill-after=10s "${check_timeout[600]}" bash tools/authority-ceiling-test.sh "$check_binary"
     parallel_step 1 transport-contracts timeout --kill-after=10s "${check_timeout[1200]}" bash tools/transport-test.sh "$check_binary"
-    parallel_step 2 specification-contracts timeout --kill-after=10s "${check_timeout[1800]}" bash tools/spec-contracts-test.sh "$check_binary"
+    # Together these five cover what spec-contracts-test.sh runs without a part.
+    parallel_step 1 specification-contracts timeout --kill-after=10s "${check_timeout[1800]}" bash tools/spec-contracts-test.sh "$check_binary" fixtures
+    parallel_step 1 specification-units timeout --kill-after=10s "${check_timeout[1800]}" bash tools/spec-contracts-test.sh "$check_binary" units
+    parallel_step 1 specification-proofs timeout --kill-after=10s "${check_timeout[1800]}" bash tools/spec-contracts-test.sh "$check_binary" proofs
+    parallel_step 1 specification-guards timeout --kill-after=10s "${check_timeout[1800]}" bash tools/proved-requires-test.sh "$check_binary" guards
+    parallel_step 1 specification-requires timeout --kill-after=10s "${check_timeout[1800]}" bash tools/proved-requires-test.sh "$check_binary" direct
     parallel_step 1 proved-bounds timeout --kill-after=10s "${check_timeout[900]}" bash tools/proved-bounds-test.sh "$check_binary"
     parallel_step 1 proved-bounds-reuse timeout --kill-after=10s "${check_timeout[600]}" bash tools/proved-bounds-reuse-test.sh "$check_binary"
     parallel_step 1 trait-authority timeout --kill-after=10s "${check_timeout[900]}" bash tools/trait-authority-test.sh "$check_binary"
@@ -121,6 +131,7 @@ gate_parallel_suites() {
     parallel_step 1 core-facade timeout --kill-after=10s "${check_timeout[600]}" bash tools/core-facade-test.sh "$check_binary"
     parallel_step 1 query-signature timeout --kill-after=10s "${check_timeout[600]}" bash tools/query-signature-test.sh "$check_binary"
     parallel_step 1 generated-source timeout --kill-after=10s "${check_timeout[600]}" bash tools/generated-source-test.sh "$check_binary"
+    parallel_step 1 macro-argument-places timeout --kill-after=10s "${check_timeout[300]}" bash tools/macro-argument-place-test.sh "$check_binary"
     parallel_step 1 partial-check timeout --kill-after=10s "${check_timeout[1500]}" bash tools/partial-check-test.sh "$check_binary"
     parallel_step 1 fragment-integrity timeout --kill-after=10s "${check_timeout[600]}" bash tools/fragment-integrity-test.sh "$check_binary"
     parallel_step 1 match-footprint timeout --kill-after=10s "${check_timeout[600]}" bash tools/match-footprint-test.sh "$check_binary"
@@ -183,7 +194,7 @@ gate_parallel_suites() {
     parallel_step 1 history timeout --kill-after=10s "${check_timeout[600]}" sh tools/history-test.sh --compiler "$check_binary"
     parallel_step 1 history-revision timeout --kill-after=10s "${check_timeout[900]}" sh tools/history-revision-test.sh --compiler "$check_binary"
     # Each verifier now replays the fork and legacy checks on both engines.
-    parallel_step 1 history-change-rules timeout --kill-after=10s "${check_timeout[1800]}" bash tests/change-rules/history.sh "$check_binary"
+    parallel_step 2 history-change-rules timeout --kill-after=10s "${check_timeout[1800]}" bash tests/change-rules/history.sh "$check_binary"
     # Both engines run four checked replays per successful sibling join.
     parallel_step 1 history-request timeout --kill-after=10s "${check_timeout[2700]}" sh tools/history-request-test.sh --compiler "$check_binary"
     parallel_step 2 stop timeout --kill-after=10s "${check_timeout[600]}" sh tools/http-stop.sh --compiler "$check_binary"
@@ -212,7 +223,8 @@ gate_parallel_suites() {
     parallel_step 1 concrete-unit-policy timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-unit-policy-test.sh "$check_binary"
     parallel_step 2 runtime-admission timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-admission-test.sh "$check_binary"
     parallel_step 4 pool-publication timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-publication-test.sh --compiler "$check_binary"
-    parallel_step "$check_suite_jobs" conformance conformance_remaining
+    parallel_step "$check_suite_jobs" conformance conformance_remaining early
+    parallel_step "$check_suite_jobs" conformance-late conformance_remaining late
     parallel_step "$check_suite_jobs" conformance-pass conformance_cases tests/conformance/pass
     parallel_step "$check_suite_jobs" conformance-fail conformance_cases tests/conformance/fail
     parallel_step 1 lending-callables timeout --kill-after=10s "${check_timeout[600]}" bash tools/lending-callables-test.sh "$check_binary"

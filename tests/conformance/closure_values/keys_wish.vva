@@ -1,0 +1,20 @@
+// expect: value 87
+// A key map: each binding is a closure over its own configuration.
+struct Doc { text: String, at: usize }
+struct Keys { on: Vec<(u8, Box<dyn Fn(&mut Doc)>)> }
+impl Keys {
+    fn bind(&mut self, key: u8, act: impl Fn(&mut Doc)) { self.on.push((key, Box::new(act))); }
+    fn press(&self, doc: &mut Doc, key: u8) -> bool {
+        for (k, act) in self.on.iter() { if *k == key { act(doc); return true; } }
+        false
+    }
+}
+fn main() -> usize {
+    let tab = 4;
+    let mut keys = Keys { on: Vec::new() };
+    keys.bind(b'i', move |d| { for _ in 0..tab { d.text.push(' '); } d.at += tab; });
+    keys.bind(b'h', |d| d.at = d.at.saturating_sub(1));
+    let mut doc = Doc { text: String::new(), at: 0 };
+    for key in &b"iih?"[..] { keys.press(&mut doc, *key); }
+    doc.text.len() * 10 + doc.at
+}

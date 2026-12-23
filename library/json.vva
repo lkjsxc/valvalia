@@ -6,6 +6,7 @@ use crate::{BTreeSet, CheckedArithmetic, Option, Result, String};
 use crate::option::Option::{None, Some};
 use crate::result::Result::{Err, Ok};
 
+#[derive(Clone)]
 pub enum Value {
     Null,
     Bool(bool),
@@ -38,6 +39,16 @@ impl Value {
             let mut index = 0usize;
             while index < fields.len() {
                 if fields[index].0.as_str() == key { return Some(&fields[index].1); }
+                index += 1usize;
+            }
+        }
+        None
+    }
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        if let Value::Object(fields) = self {
+            let mut index = 0usize;
+            while index < fields.len() {
+                if fields[index].0.as_str() == key { return Some(&mut fields[index].1); }
                 index += 1usize;
             }
         }

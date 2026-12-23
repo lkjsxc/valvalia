@@ -292,6 +292,7 @@ impl Infer<'_, '_> {
                     receiver, owner: index, arguments: arguments.clone(), span,
                 });
             }
+            if rigid { self.declared_bounds.push((receiver, bound)); }
             self.trait_headers.push((receiver, bound, arguments, declared.clone()));
             for parent in &definition.bounds { pending.push((*parent, declared.clone())); }
         }
@@ -404,7 +405,7 @@ impl Infer<'_, '_> {
                     }
                 }
                 (Some(Shape::Function(ap, ar, aa)), Some(Shape::Function(bp, br, ba)))
-                    if ap.len() == bp.len() && aa.as_slice() == ba.as_slice() => {
+                    if ap.len() == bp.len() && aa == ba => {
                     for index in 0..ap.len() { pending.push((ap[index], bp[index])); }
                     pending.push((ar, br));
                 }
@@ -470,6 +471,7 @@ impl Infer<'_, '_> {
         for candidate in self.implementations.trait_candidates_by_head(owner, head_view) {
             if self.implementations.callable_blanket(candidate) != callable
                 && self.implementations.accepts_callables(owner) { continue; }
+            if selected.is_some() && self.implementations.is_conversion(candidate) { break; }
             let needs_equations = match self.implementation_application_environment(candidate, receiver, Some(arguments))? {
                 Match::No => continue,
                 Match::Yes(_) => false,
@@ -531,12 +533,17 @@ impl Infer<'_, '_> {
     /// the body is constructed.
     fn exclusive_iteration(&mut self, id: usize, receiver: Variable, trait_index: usize,
         result: Variable, span: a::Span) -> Result<bool> {
-        let Some(Shape::Ref(true, sequence)) = self.shape(receiver) else { return Ok(false); };
         let owner = &self.source.traits[trait_index];
         if owner.module != "$std::iter" { return Ok(false); }
-        let element = match self.shape(sequence) {
-            Some(Shape::Vec(element) | Shape::Slice(element) | Shape::Array(element, _)) => element,
-            None => { self.watch(sequence, id); return Ok(false); }
+        let element = match self.shape(receiver) {
+            Some(Shape::Ref(true, sequence)) => match self.shape(sequence) {
+                Some(Shape::Vec(element) | Shape::Slice(element) | Shape::Array(element, _)) => element,
+                None => { self.watch(sequence, id); return Ok(false); }
+                _ => return Ok(false),
+            },
+            // `iter_mut()` names the same exclusive view.
+            Some(Shape::Nominal(declaration, arguments)) if arguments.len() == 1
+                && self.names.library_type("slice", "IterMut", span).ok().and_then(|path| path.declaration) == Some(declaration) => arguments[0],
             _ => return Ok(false),
         };
         if owner.name == "IntoIterator" {
@@ -566,11 +573,19 @@ impl Infer<'_, '_> {
         if matches!(shape, Shape::Rigid(_) | Shape::Opaque(..)) {
             // Joining the receiver with a declared parameter has already joined
             // the corresponding projection slot; no concrete impl is guessed.
-            return Ok(matches!(self.shape(result), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _))));
+            if matches!(self.shape(result), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _))) { return Ok(true); }
         }
         let a::Item::Trait(trait_index) = self.source.declarations[declaration].item else {
             return Ok(false);
         };
+        if matches!(shape, Shape::Rigid(_) | Shape::Opaque(..)) {
+            // A parameter that is only an Iterator converts to itself.
+            if !self.implementations.converts(trait_index)
+                || self.iteration_header(receiver, "IntoIterator", span)?
+                || !self.iteration_header(receiver, "Iterator", span)? { return Ok(false); }
+            self.unify(result, receiver, span)?;
+            return Ok(true);
+        }
         let count = self.source.traits[trait_index].generics.len();
         if trait_arguments.len() < count { return Ok(false); }
         let family_arguments = &trait_arguments[count..];
@@ -585,6 +600,10 @@ impl Infer<'_, '_> {
             .trait_candidates_by_head(trait_index, head_view);
         let mut selected = None;
         for candidate in candidates {
+            if self.implementations.is_conversion(candidate) {
+                if selected.is_some() || matches!(self.shape(result), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _))) { break; }
+                if self.exclusive_iteration(id, receiver, trait_index, result, span)? { return Ok(true); }
+            }
             match self.implementation_application_environment(candidate, receiver, Some(trait_arguments))? {
                 Match::No => {}
                 Match::Deferred => {

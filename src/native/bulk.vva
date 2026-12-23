@@ -1,0 +1,112 @@
+//! Bulk copies of primitive scalar elements. The direction flag is clear
+//! between operations, and rep movsb changes only RCX, RSI and RDI.
+use super::*;
+
+// Later rounds repeat a source prefix of at most this size plus one round,
+// so a long fill keeps reading from the nearest cache.
+const FILL_WINDOW: u64 = 16384;
+
+impl Body<'_> {
+    /// Append args[2] copies of args[1]. Growth at least doubles the capacity,
+    /// as in vec_push, so repeated appends stay linear. The length changes only
+    /// after every new element is initialized.
+    pub(super) fn vec_fill(&mut self, dst: usize, args: &[usize]) {
+        let element = self.ty(args[1]);
+        let stride = self.layout.stride(element);
+        let ready = self.a.label();
+        let done = self.a.label();
+        self.read(args[2], A);
+        self.a.test(A, true);
+        self.a.condition(4, done);
+        self.a.store(BP, self.scratch[2], A);
+        self.read(args[0], R8);
+        self.a.store(BP, self.scratch[0], R8);
+        self.a.load(R9, R8, 8);
+        self.a.store(BP, self.scratch[1], R9);
+        self.a.rr(0x01, A, R9, true);
+        self.trap_if(2, 6); // carry
+        self.a.store(BP, self.scratch[3], A);
+        self.a.load(R9, R8, 16);
+        self.a.compare(A, R9);
+        self.a.condition(6, ready);
+        // max(needed, 2 * capacity, 4). A wrapped double is still replaced by needed.
+        self.a.shift(R9, 4, 1);
+        self.a.compare(A, R9);
+        self.a.cmov(A, R9, 2);
+        self.a.immediate(C, 4);
+        self.a.compare(A, C);
+        self.a.cmov(A, C, 2);
+        self.a.store(BP, self.scratch[4], A);
+        self.a.immediate(C, stride);
+        self.a.mul(C);
+        self.check_test(D, true, 5, 6);
+        self.a.mov(SI, A);
+        self.a.load(DI, R8, 0);
+        self.a.call(self.runtime.reallocate);
+        self.a.load(R8, BP, self.scratch[0]);
+        self.a.store(R8, 0, A);
+        self.a.load(C, BP, self.scratch[4]);
+        self.a.store(R8, 16, C);
+        self.a.bind(ready);
+        // Write one element, then copy the initialized prefix after itself.
+        self.a.load(A, BP, self.scratch[1]);
+        self.a.immediate(C, stride);
+        self.a.imul(A, C);
+        self.a.load(DI, R8, 0);
+        self.a.rr(0x01, DI, A, true);
+        self.a.store(BP, self.scratch[1], DI);
+        self.copy_from_local(DI, args[1], element, 0usize);
+        self.a.load(R10, BP, self.scratch[1]);
+        self.a.load(D, BP, self.scratch[2]);
+        self.a.immediate(C, stride);
+        self.a.imul(D, C);
+        self.a.lea(D, D, -(stride as i64));
+        self.a.lea(DI, R10, stride as i64);
+        self.a.mov(R9, C);
+        self.a.immediate(A, FILL_WINDOW);
+        let again = self.a.label();
+        let filled = self.a.label();
+        self.a.bind(again);
+        self.a.test(D, true);
+        self.a.condition(4, filled);
+        self.a.mov(C, R9);
+        self.a.compare(C, D);
+        self.a.cmov(C, D, 7);
+        self.a.rr(0x29, D, C, true);
+        self.a.mov(SI, R10);
+        self.a.raw(&[0xf3, 0xa4]);
+        self.a.compare(R9, A);
+        self.a.condition(3, again);
+        self.a.shift(R9, 4, 1);
+        self.a.jump(again);
+        self.a.bind(filled);
+        self.a.load(R8, BP, self.scratch[0]);
+        self.a.load(A, BP, self.scratch[3]);
+        self.a.store(R8, 8, A);
+        self.a.bind(done);
+        self.mark(dst);
+    }
+
+    /// Copy the common prefix of args[1] over args[0].
+    pub(super) fn slice_copy(&mut self, dst: usize, args: &[usize]) -> Result<(), Diagnostic> {
+        let slice = match self.program.types[self.ty(args[0])].kind {
+            TypeKind::Ref { inner, .. } => inner,
+            _ => return Err(self.problem("slice_copy target is not a reference")),
+        };
+        let stride = match self.program.types[slice].kind {
+            TypeKind::Slice { inner, .. } => self.layout.stride(inner),
+            _ => return Err(self.problem("slice_copy target is not a slice")),
+        };
+        self.read_word(args[0], 1, C);
+        self.read_word(args[1], 1, A);
+        self.a.compare(C, A);
+        self.a.cmov(C, A, 7);
+        self.a.immediate(A, stride);
+        self.a.imul(C, A);
+        self.read_word(args[0], 0, DI);
+        self.read_word(args[1], 0, SI);
+        self.a.raw(&[0xf3, 0xa4]);
+        self.mark(dst);
+        Ok(())
+    }
+}

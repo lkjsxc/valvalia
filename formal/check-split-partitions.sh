@@ -11,13 +11,15 @@ esac
 # This is a correspondence review trigger, not a proof of source translation.
 digest=$(
     {
-        awk '/^fn disjoint_partitions\(/,/^}/; /^fn overlaps_sources\(/,/^}/; /^                if \*name == IntrinsicOp::DisjointMut \|\| \*name == IntrinsicOp::SplitAtMut \{/,/^                } else if /' src/check/kernel.vva
+        awk '/^fn disjoint_partitions\(/,/^}/; /^fn overlaps_sources\(/,/^}/; /^fn consume_all\(/,/^}/' src/check/kernel.vva
+        # The branch starts and ends on an "else if" line, so a range would stop at once.
+        awk '/^                } else if / { on = /IntrinsicOp::DisjointMut \|\| \*name == IntrinsicOp::SplitAtMut \{/ } on' src/check/kernel.vva
         awk '/^    pub\(super\) fn has_partition\(/,/^    }/' src/check/kernel/scoped.vva
         awk '/^pub\(super\) fn fresh_site\(/,/^}/' src/check/kernel/separation.vva
     } | sha256sum
 )
 case "$digest" in
-    "37452496c7498414111de71751d199dc2c719783e1e53988206382905c26369c  -") ;;
+    "efe7f326d4e4849c0a9fa257bd40d0badcadbff7e5baa78aa285dcf8b3f06167  -") ;;
     *) echo "modeled partition rules changed; review correspondence before replay" >&2; exit 1 ;;
 esac
 

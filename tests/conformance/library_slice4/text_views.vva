@@ -1,0 +1,33 @@
+// expect: value 0
+pub fn probe() -> i32 {
+    let units: Vec<u16> = "a€😀".encode_utf16().collect();
+    if units != vec![97u16, 8364, 55357, 56832] { return 1; }
+    let text = "aé!";
+    if text.get(0..1) != Some("a") || text.get(1..2).is_some() || text.get(1..3) != Some("é") || text.get(3..9).is_some() { return 2; }
+    if text.get(3..) != Some("!") || text.get(..=2) != Some("aé") || text.get(..) != Some(text) || text.get(4..).map(|t: &str| t.len()) != Some(0) { return 3; }
+    let kept: Vec<&str> = "a\nb\n\nc".split_inclusive('\n').collect();
+    if kept != vec!["a\n", "b\n", "\n", "c"] { return 4; }
+    if "a\n".split_inclusive('\n').count() != 1 || "".split_inclusive('\n').count() != 0 { return 5; }
+    let ended: Vec<&str> = "a;b;".split_terminator(';').collect();
+    let open: Vec<&str> = ";a;;b".split_terminator(';').collect();
+    if ended != vec!["a", "b"] || open != vec!["", "a", "", "b"] || "".split_terminator(';').count() != 0 { return 6; }
+    let mut line = String::from("one two");
+    line.replace_range(0..3, "1");
+    line.replace_range(2.., "zwei");
+    if line != "1 zwei" { return 7; }
+    line.replace_range(1..1, "é");
+    line.replace_range(..=0, "");
+    if line != "é zwei" { return 8; }
+    let turned: String = "héy".chars().rev().collect();
+    if turned != "yéh" { return 9; }
+    let marks: Vec<(usize, char)> = "aéb".char_indices().rev().collect();
+    if marks != vec![(3usize, 'b'), (1, 'é'), (0, 'a')] { return 10; }
+    let mut ends = "aéb".chars();
+    if ends.next_back() != Some('b') || ends.next() != Some('a') || ends.next_back() != Some('é') || ends.next().is_some() || ends.next_back().is_some() { return 11; }
+    if "abc".bytes().rev().map(|b: u8| b as u32).sum::<u32>() != 294 || "abc".bytes().len() != 3 { return 12; }
+    let owned = String::from("Ab");
+    if owned.to_uppercase() != "AB" || owned.to_lowercase() != "ab" || owned.get(1..) != Some("b") { return 13; }
+    let palindrome = |s: &str| s.chars().zip(s.chars().rev()).all(|(a, b)| a == b);
+    if !palindrome("racecar") || palindrome("ab") { return 14; }
+    0
+}

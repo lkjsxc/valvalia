@@ -131,8 +131,10 @@ toward zero and keeps the dividend's sign, including zero. A finite dividend
 modulo infinity is unchanged. A zero divisor, infinite dividend or NaN input
 gives canonical NaN. [Remainder cases](../tests/conformance/float_text/remainder.vva)
 
-The f64 methods `ln`, `exp`, `atan2`, `sin`, `cos`, `asin`, `acos` and `log10` use
-checked source derived from fdlibm. Both engines give identical bits.
+Every libm-style method of Rust's f64 and f32 is checked source: `exp`, `exp2`,
+`exp_m1`, `ln`, `ln_1p`, `log`, `log2`, `log10`, `powf`, `hypot`, `cbrt`, `sin`,
+`cos`, `sin_cos`, `tan`, `asin`, `acos`, `atan`, `atan2` and the six hyperbolic
+functions. Both engines give identical bits. The f32 methods round the f64 result.
 Sine and cosine share a fixed-point reduction by π/2 through `f64::MAX`.
 Infinite angles and inverse arguments outside [-1, 1] give canonical NaN.
 Sine and arcsine preserve signed zero. Both zeros have `log10` of negative
@@ -140,10 +142,17 @@ infinity, negative values give NaN and `1.0f64.log10()` is positive zero.
 
 The [accuracy witness](../tools/float-math-witness.sh) compares each result
 word on both engines and checks a one-ulp tolerance against the host Rust
-math library. For example, `1.0f64.exp()` is 2.7182818284590455, one unit
+math library, two for `log10`, whose shared formula is less exact. For example, `1.0f64.exp()` is 2.7182818284590455, one unit
 above `E`. Remainder, zero signs and infinities must match exactly. The
-remaining platform math methods (including `powf` and `tan`), these eight
-on f32, and `to_int_unchecked` retain the inherent-member refusal.
+[function witness](../tools/float-functions-witness.sh) measures 23 functions on
+each type against 70-digit references and reports how often each equals host Rust.
+Over 125,614 results (seeds 11 and 23) every function stays within 1.5 ulp or
+within Rust's own largest error on the same inputs. `exp`, `exp2`, `ln`, `log2`,
+`powf`, `hypot` and `cbrt` on f64 stay below 0.53 ulp and equal Rust in at least
+99.7% of cases. The largest errors are those of Rust's own formulas: `atanh`
+near ±1 (9.5 ulp), `tanh` (1.8), `log10` (1.6) and `acosh` (1.5). The f32 methods
+stay within 0.5001 ulp except `atanh` (1.6, Rust's formula).
+`to_int_unchecked` retains the inherent-member refusal.
 
 Text conversion is exact. `Display` prints the shortest decimal that reads back
 to the same value, in fixed notation; `Debug` keeps `.0` on whole numbers and
@@ -227,7 +236,9 @@ but changes rounding, so a wider implementation must preserve this order.
 
 `std::convert::{From<T>, Into<T>}` are ordinary source traits. Identity `From<T>`
 and the blanket `Into<U> for T where U: From<T>` retain the exact applied input
-type. Lossless `u8` conversions cover the wider integer types and both floats.
+type. Every lossless conversion Rust declares between the fixed-width integers,
+bool and the floats is available, with `char` to u32/u64/u128 and `u8` to char
+([cases](../tests/conformance/library_slice4/conversions.vva)).
 `From<f32> for f64` widens exactly for finite values.
 For `u128`, `From` accepts bool, char and u8/u16/u32/u64; for `i128`, it
 accepts bool, u8/u16/u32/u64 and i8/i16/i32/i64. Identity conversion remains
@@ -909,7 +920,11 @@ Partial moves can be reinitialized. Custom Drop excludes Copy/partial moves,
 runs before owned fields and executes on normal early return/break. Source cannot
 call Drop directly. One Drop implementation covers every application of its struct
 or enum, also when named through an alias. Concrete or repeated arguments and
-non-nominal targets are refused. Ordinary structural drops destroy fields/elements in
+non-nominal targets are refused. So is an implementation with a bound, `Sized`
+requirement or lifetime relation that does not follow from the declaration:
+write `struct G<T: Copy>` before `impl<T: Copy> Drop for G<T>`. The check does not
+derive every consequence of a declaration; leave out a redundant bound it refuses.
+Ordinary structural drops destroy fields/elements in
 declaration order and skip moved fields. For a definitely present fixed-array
 owner with possible partial moves, source lowering partitions the array around moved
 slots and drops those partitions from right to left (while intact ranges drop
@@ -953,6 +968,14 @@ transport. A single borrowed receiver does not implicitly authorize exchanges
 between its own different reference fields. See [word splitting](../tests/conformance/container_views/words.vva),
 [map entries](../tests/conformance/container_views/map_before_text.vva) and
 [recursive storage](../tests/conformance/container_views/recursive_expr.vva).
+
+A destructor may store a view in the value it ends
+([case](../tests/conformance/container_views/drop_inside.vva)), but not behind a
+reference in that value: the code that drops it would not learn of the new borrow
+([refusal](../tests/conformance/container_views/drop_outside.vva)). rustc accepts
+the second form if the source outlives the storage. It may not lend one field to
+another either, because the fields are destroyed one by one afterwards
+([refusal](../tests/conformance/container_views/drop_lends_itself.vva)).
 
 Whole-array/Vec slices, view aggregates and implicit mutable reborrows are supported.
 Declared &[T]/&mut [T] arguments can infer T from array/Vec references, including
@@ -1051,7 +1074,9 @@ one structurally matching implementation fixes unresolved integer literals in
 that implementation's trait arguments before numeric defaults, so `drain(..2)`
 reads `2` as usize. Slices and Vec share `split_at`, `chunks`, `chunks_exact`,
 `windows` and the `binary_search` family, which follows Rust 1.97's probe order,
-so duplicates return the same index. In-place slice permutation (`swap`,
+so duplicates return the same index. `chunks_exact(size)` returns
+[`ChunksExact`](../tests/conformance/library_slice4/chunks_exact_rest.vva), whose
+`remainder()` is the tail that fills no chunk. In-place slice permutation (`swap`,
 `reverse`, `fill`, `sort`, `sort_by`, `sort_by_key` and the unstable names)
 cannot vacate a slot: it clones each moved element once and requires
 `T: Clone` until a checked slot exchange exists. `chunks_exact_mut` and
@@ -1873,6 +1898,35 @@ promises. Every owning witness is checked even when unused, and borrowing an
 owner does not charge its cleanup promise. `Rc<dyn Trait>` and downcasting
 remain outside the supported forms.
 
+### Closures as values
+
+`dyn Fn(A) -> R`, `dyn FnMut(A) -> R` and `dyn FnOnce(A) -> R` erase a closure or
+a named function. `Box<dyn Fn(A) -> R>` owns it, so it can sit in a struct field
+or a `Vec`, and `&dyn Fn(A) -> R` or `&mut dyn FnMut(A) -> R` borrows it:
+
+```rust
+struct Rule { name: String, test: Box<dyn Fn(&Line) -> bool> }
+rules.push(Rule { name, test: Box::new(move |line| line.size > limit) });
+if (rule.test)(line) { }
+```
+
+The expected type gives the closure its parameter types. A closure can fill a
+less demanding type, for example an `Fn` closure in `dyn FnMut`. An erased
+closure also satisfies a callable bound, so it can be passed to `map`.
+Calling a `Box<dyn FnOnce>` consumes the box. `struct Rule<F: Fn(A) -> R>` keeps
+the closure's own type and needs no box.
+
+The type is a [trait interface](#owned-trait-objects) with one method, and the
+closure's captures are its payload. The checked IR has no separate form for it.
+Captured values drop once, in Rust's order. A closure that consumes its captures
+is moved into a second allocation when it becomes `Box<dyn FnOnce>`.
+
+A boxed closure cannot hold a borrow, even where Rust would accept it with a
+lifetime: use `move` and owned captures. Calls and drops of erased closures
+promise no host operations, results contain no views, and an erased closure
+cannot be called in a `par` arm. A `Box::new(|x| ...)` whose type is not written as
+`Box<dyn Fn>` cannot be called directly yet. [Cases](../tests/conformance/closure_values/)
+
 ## Declared regions and closures
 
 Fixed callable input regions create private definition-verification obligations.
@@ -2160,16 +2214,18 @@ caller executes both arms in order.
 | --- | --- | --- |
 | Text/String | Literals are immutable module-long UTF-8 views; str is unsized and shared. len counts bytes; is_empty/as_bytes/to_string preserve origins. String privately owns Vec bytes; Clone/clone_from copy valid bytes and reuse target capacity; equality compares length/bytes. | Bare/mutable text rejects. String offers its str methods (parse, split, trim, chars, ...) directly, borrowing as text.as_str() does. as_str currently revalidates UTF-8. |
 | str::from_utf8 | Checked runtime validation returns source Result<&str, Utf8Error>, borrowing original bytes. Utf8Error is an opaque marker. | No unchecked conversion or error-position/length API. |
-| Text methods | Prefix/suffix, contains/find/rfind, ASCII case/comparison, repeat/replace, bytes/chars, LF/CRLF lines, strip_prefix/strip_suffix, split_once/rsplit_once, split and splitn (including empty patterns), is_char_boundary, trim_start_matches/trim_end_matches. `trim`, `trim_start`, `trim_end` and `split_whitespace` use Unicode White_Space, as `char::is_whitespace` and Rust do. `str::split_ascii_whitespace` borrows nonempty UTF-8 words from either end and splits only on bytes 9, 10, 12, 13 and 32. A needle is text, a char, or a function or closure from `char` to `bool` that sees each char once per search ([cases](../tests/conformance/text_patterns/)). Char arrays and slices are not needles. Integer decimal parse covers twelve types with validity/range checks; `ParseIntError` (also `std::num`) has Rust's `kind()`, `IntErrorKind`, Display text and derived Debug. An owned String offers every one of these views directly; each result borrows the String exactly as the `value.as_str()` form would. | General Unicode case conversion is unsupported. std::str::trim_ascii(value) strips bytes 9..13 and 32 (unlike Rust's method, it includes vertical tab 11), preserving Unicode spaces. Borrowed iterators retain owners. |
-| Character helpers | UTF-8/UTF-16 lengths, ASCII predicates/case, Unicode whitespace/control, to_digit and to_string. | Operate on Unicode scalars, never arbitrary code points. |
+| Text methods | Prefix/suffix, contains/find/rfind, ASCII case/comparison, repeat/replace, bytes/chars, LF/CRLF lines, strip_prefix/strip_suffix, split_once/rsplit_once, split and splitn (including empty patterns), is_char_boundary, trim_start_matches/trim_end_matches. `trim`, `trim_start`, `trim_end` and `split_whitespace` use Unicode White_Space, as `char::is_whitespace` and Rust do. `str::split_ascii_whitespace` borrows nonempty UTF-8 words from either end and splits only on bytes 9, 10, 12, 13 and 32. A needle is text, a char, or a function or closure from `char` to `bool` that sees each char once per search ([cases](../tests/conformance/text_patterns/)). Char arrays and slices are not needles. `String::extend` takes the characters, text or strings that it collects. Integer decimal parse covers twelve types with validity/range checks; `ParseIntError` (also `std::num`) has Rust's `kind()`, `IntErrorKind`, Display text and derived Debug. An owned String offers every one of these views directly; each result borrows the String exactly as the `value.as_str()` form would. | `to_uppercase` and `to_lowercase` apply the full Unicode 17.0.0 mappings, with expansions and the final sigma rule. `get` takes any usize byte range and returns None off a boundary; `encode_utf16`, `split_inclusive`, `split_terminator` and `String::replace_range` follow Rust. Locale-specific casing is unsupported. std::str::trim_ascii(value) strips bytes 9..13 and 32 (unlike Rust's method, it includes vertical tab 11), preserving Unicode spaces. Borrowed iterators retain owners. |
+| Named comparison | `partial_cmp` on every type with `<` and `==` returns None when neither value is less, greater or equal, as with NaN ([cases](../tests/conformance/library_slice4/partial_comparison.vva)). `cmp` also compares unsized text. | A `&&T` argument does not coerce to `&T`, so `iter().max_by(\|a, b\| a.partial_cmp(b).unwrap())` refuses; use `.iter().copied()` or `sort_by`. |
+| Character helpers | UTF-8/UTF-16 lengths, ASCII predicates/case, Unicode whitespace/control, is_alphabetic/is_numeric/is_alphanumeric/is_lowercase/is_uppercase and to_uppercase/to_lowercase (iterators of one to three scalars) from Unicode 17.0.0 tables, to_digit and to_string. | Operate on Unicode scalars, never arbitrary code points. |
 | Formatting | Arguments evaluate once in order; macros call source String/Formatter traits. Display, Debug ?/#?, x/X/b/o, positional/named/captured arguments, escaped braces, width and precision written or taken from an argument (`{:w$}`, `{:.*}`), Unicode fill, alignment, sign/prefix/zero padding. Explicit zero width remains distinguishable. A literal precision `{:.N}` formats floats exactly and truncates text. Every Display value has `to_string()`. | write!/writeln! target String (Write in scope) or Formatter; arbitrary Write sinks, and x?/X? debug modes remain unsupported. Errors stop later formatting; format! traps on failure. |
 | Debug | The declared std::fmt::Debug trait formats integers, f32, f64, bool, char, str/String, references, Box, slices/arrays/Vec, BTreeMap/BTreeSet, HashMap/HashSet, Option/Result, unit and tuples of one through twelve fields. Source DebugStruct/DebugTuple/DebugList/DebugMap/DebugSet builders preserve field order, child options, lazy alternate indentation and partial output on errors; all support finish_non_exhaustive. Map key/value sequencing is checked, and an error suppresses later child formatting. Collection Debug requires Debug bounds without Ord. derive(Debug) generates ordinary checked struct/enum implementations, including generic field obligations before use. | Unicode escaping follows the library's Unicode 17.0.0 table. Builders retain the formatter's exclusive loan, not their entry arguments. No byte inspection, reflection intrinsic or opaque formatting authority is added. Iterator-based entries remain absent. |
 | Option/Result | Canonical source declarations and re-exports; conditional derives, views, owned and/or/transpose and selected map/default combinators. Eager arguments evaluate before call, lazy callbacks only on selected variants; unused captures/payloads still clean up normally. | Some nested receiver expressions need annotations. Option::expect and Result::expect with a string-literal message trap at the call site with that message (Result omits its error payload); another message expression is evaluated and the trap keeps fixed library text. Result::unwrap omits its dynamic error payload and reports the callee site; all sites retain their source path and line. To retain errno and the operation site, use an already granted output writer: `match operation() { Ok(value) => value, Err(errno) => { output.write(format!("operation: errno {errno}\n").as_bytes()); panic!("operation failed") } }`. |
 | Option extras | xor, zip/unzip, flatten, replace/insert/get_or_insert, is_some_and/is_none_or, ok_or/ok_or_else. None predicates yield false/true respectively. filter borrows the payload then keeps/drops the owner. | Returned views preserve selected input/factory origins. |
 | Option<&T>/Option<&mut T> | copied uses Copy without Clone; cloned invokes Clone once for Some, never None. | Owned clones may be independent, but nested views retain external origins. |
 | Vec/slice access | is_empty/get/first/last and mutable slice counterparts; invalid get returns None, including usize::MAX. contains borrows query/elements and uses eq in order without copying/consuming. | Returned references retain collection footprints. |
-| Collection copying/equality | extend_from_slice/to_vec clone in order; empty input does no clones. Vec Clone requires Clone; equality requires only PartialEq, checks length then element ==, and Vec ne negates the whole result. Nested types/floats/custom implementations follow selected traits. | Inherent clone/ne cannot replace generic contracts. Arrays use array[..].to_vec(); helper signatures and element constraints check independently. |
-| Slice/Vec helpers | starts_with borrows. copy_from_slice needs Copy and equal lengths, including array receivers. ends_with and join also accept Vec. Predicate split retains empty groups at delimiters. clear/truncate destroy removed elements forward. `Vec::remove` transfers the indexed element, shifts the tail in order and traps if the index is out of bounds. Stable sort/sort_by_key, retain and remove use ordinary checked source. sort_by_key requires only an ordered key, and keeps equal-key elements in their input order. | Further primitive conversions, general FromIterator destinations and exclusive iter_mut need their own contracts. |
+| Collection copying/equality | extend_from_slice/to_vec clone in order; empty input does no clones. `vec![value; n]`, clone, to_vec, extend_from_slice and copy_from_slice handle [primitive scalar elements in bulk](../tests/conformance/bulk/scalars.vva). Vec Clone requires Clone; equality requires only PartialEq, checks length then element ==, and Vec ne negates the whole result. Nested types/floats/custom implementations follow selected traits. | Inherent clone/ne cannot replace generic contracts. Helper signatures and element constraints check independently. |
+| Slice/Vec helpers | starts_with borrows. copy_from_slice needs Copy and equal lengths, including array receivers. ends_with and join also accept Vec. Predicate split retains empty groups at delimiters. clear/truncate destroy removed elements forward. `Vec::remove` transfers the indexed element, shifts the tail in order and traps if the index is out of bounds. Stable sort/sort_by_key, retain and remove use ordinary checked source. sort_by_key requires only an ordered key, and keeps equal-key elements in their input order. | Array forms of `From` are inherent `from` functions on the four map and set types, so `.into()` does not reach them. `concat` and Iterator's `eq` are absent. |
+| Arrays | `map` and [`std::array::from_fn`](../tests/conformance/library_slice4/array_map.vva) build an array in index order and move owners; `Default` needs a Default element. Slice methods (to_vec, windows, chunks, sort family, binary_search, first/last, split_first/split_last, strip_prefix/strip_suffix, rotate_left/rotate_right, get with any usize range) apply to arrays directly. | Built through a Vec, so `map` allocates. |
 | Ordered maps/sets | BTreeMap uses an indexed AVL arena/free slots with logarithmic lookup/insertion/removal; BTreeSet reuses it. Sorted shared/owned iteration, map keys/values/first_key_value/last_key_value/pop_first/pop_last/retain, `entry` (or_insert, or_insert_with, or_default, and_modify, occupied and vacant entries), indexing and lookup by any Borrow form of the key (indexing panics when it is absent), `range` over any RangeBounds (an inverted range or equal excluded bounds panic, as in Rust) and set first/last/pop_first/pop_last. Set `contains` and `remove` take any Borrow form of the value. [union, intersection, difference and symmetric_difference](../tests/conformance/library_slice3/ordered_set_operations.vva) are lazy, ascending views of both sets, which stay borrowed; is_subset, is_superset and is_disjoint compare whole sets. Clear/drop and partially consumed iterators destroy in key order; Clone/Default/equality ignore arena shape. | Entirely source algorithms over existing storage, not new trusted primitives. |
 | Generational arenas | `std::arena::Arena<T, Kind>::new()` mints a nonzero execution-local incarnation; Copy value handles retain the nominal Kind, incarnation, slot and generation. get/get_mut lend temporary checked views, remove moves the value, and each lookup/removal validates all three runtime coordinates; removal increments the generation or retires an exhausted slot. | Distinct Kind is rejected statically. Inferred [brands](#branded-arena-handles) refuse proven foreign uses with E_BRAND. A runtime mismatch returns None or false. IDs and handles are execution-local. Generic field privacy is source-checked. [Million-node specimen](../examples/object_graph/README.md). |
 
@@ -2241,13 +2297,53 @@ drop the remaining payloads in forward order.
 
 `std::collections::VecDeque` is an ordinary ring over `Vec<Option<T>>` with
 front/back push and pop, checked access, reserve/capacity, clear, truncate,
-append, `rotate_left`/`rotate_right` (panicking past the length), `Index<usize>`,
-shared and owning iteration, Clone, Default and conversion from Vec.
+append, [`insert` and `remove`](../tests/conformance/library_slice4/deque_edit.vva)
+at any position (moving the shorter side; `insert` panics past the length and
+`remove` returns None), `rotate_left`/`rotate_right` (panicking past the length), `Index<usize>`,
+shared and owning iteration, Clone, Default and conversion from Vec, also as
+`VecDeque::from(vec)`.
 Growth and wraparound preserve logical order. Truncate and cleanup destroy
 removed elements in forward logical order. It shares the existing heap-element
 and view restrictions. The qualified intrinsic `std::vec::Vec<T>` path keeps
 its existing behavior; importing the intrinsic `Vec` with a use alias remains
 a located refusal.
+
+### Regular expressions
+
+`std::regex` has the syntax and results of Rust's `regex` crate 1.x: the leftmost
+match, with alternatives in written order. `Regex` works on `str` and
+`std::regex::bytes::Regex` on `[u8]`.
+
+| Part | Behavior | Limit or difference |
+| --- | --- | --- |
+| Compile | `Regex::new(pattern)` and `RegexBuilder` with `case_insensitive`, `multi_line`, `dot_matches_new_line`, `swap_greed`, `ignore_whitespace` and `unicode`. `Error` gives `reason()` and the byte `position()` in the pattern. | At most 65,536 steps, 100 levels and 100 named groups. |
+| Search | `is_match`, `find`, `find_iter`, `captures`, `captures_iter`, and `_at` forms that start later but still see the text before. | `find_iter` over patterns such as `a[^z]*z\|a` is quadratic, as in Rust. |
+| Groups | `Captures::get(1)`, `name("year")`, `expand`; `capture_names` and `captures_len` on the pattern. | No indexing by `caps[1]`. A group inside `x{0}` still counts; Rust omits it when no later group follows. |
+| Replace, split | `replace`, `replace_all`, `replacen` with `$1`, `${name}` and `$$`; `replacen_literal`; `replace_all_with` for a closure; `split`, `splitn`. | A closure has its own method, since one trait cannot cover both text and closures here. |
+| Refused | Backreferences, lookaround and atomic groups, each with its reason; CRLF mode `(?R)`; `(?-u)` parts that match invalid UTF-8 in a `str` pattern. | A group in place of lookaround covers many uses. |
+| Unicode | 17.0.0: general categories, scripts, `Alphabetic`, `Lowercase`, `Uppercase`, `White_Space`, `Any`, `Assigned`, `ASCII`; `\w`, `\d`, `\s`, `\b` and simple case folding. | No script extensions, blocks, ages or segmentation properties. |
+
+A pattern in the program can be checked by the compiler. A wrong one is `E_CONST_EVAL`
+at the constant, with the reason. The number of groups becomes part of the type, so
+taking a match apart into the wrong number of groups is `E_TYPE`:
+
+```rust
+use std::regex::Literal;
+macro_rules! regex {
+    ($p:literal) => {{ const GROUPS: usize = std::regex::groups($p); Literal::<GROUPS> { pattern: $p } }};
+}
+let date = regex!(b"([0-9]{4})-([0-9]{2})").compile();
+if let Some([_, year, month]) = date.groups("2026-12") { /* year, month: Option<Match> */ }
+```
+
+One search takes time proportional to the pattern's steps times the text for every
+pattern. A `Regex` fills up to 2 MiB with automaton states for each direction, plus one
+state, and up to 4.5 MiB for text outside ASCII; vectors can reserve twice that. It holds a `RefCell`, so give each
+worker its own. The module is loaded only for programs that spell `regex`. Tables come
+from [the generator](../tools/regex-unicode.py).
+Programs that use the library's Unicode tables carry Unicode data, so whoever distributes
+them must include the Unicode License V3 text from [NOTICE](../NOTICE).
+[Cases](../tests/conformance/library_regex/).
 
 ### Checked interior mutation
 
@@ -2493,9 +2589,15 @@ ASCII helpers and min/max are ordinary source conveniences, not general trait ev
 [Formatting case](../tests/reference/formatting.vva).
 
 Iteration resolves source `Iterator::Item`, `next` and `IntoIterator` evidence.
-An explicit `IntoIterator` conversion takes precedence. A value with an
-`Iterator` implementation or bound can also be used directly in a
-[`for` loop](../tests/conformance/trait_resolution/direct_iterator.vva).
+Every `Iterator` is an `IntoIterator` that converts to itself, including a user
+type and a parameter with only an `Iterator` bound
+([case](../tests/conformance/library_slice4/iterator_converts.vva)). The library
+states this once, as `impl<I: Iterator> IntoIterator for I`. Selection considers
+that header last, so sequences keep their own conversions, and a type with both an
+`Iterator` and an `IntoIterator` implementation is
+[refused as an overlap](../tests/conformance/trait_resolution/reject_iterator_conversion.vva).
+An iterator can also start a
+[`for` loop](../tests/conformance/trait_resolution/direct_iterator.vva) directly.
 A method named `next` alone supplies no such evidence.
 Collection for holds iterable temporaries in an outer match, loops over next and
 binds each item with an irrefutable let. Non-unit bodies/refutable patterns reject;
@@ -2516,14 +2618,20 @@ when that ends the previous loan. The [owner stays borrowed](../tests/conformanc
 while the saved reference remains live. A loop that [only sometimes replaces it](../tests/conformance/mutable_iteration/element_kept_sometimes.vva)
 is still refused, even though Rust accepts it.
 It lowers to a counted index loop in ordinary checked IR and adds no
-IntoIterator implementation: a generic `I: IntoIterator` parameter still refuses
-these types, and there is no `iter_mut()` yet. A nominal type's own implementation for `&mut Type`
+Iterator implementation: a generic `I: IntoIterator` parameter still refuses
+these types. `iter_mut()` on Vec, slices and arrays gives a lending view with
+`next`, `next_back`, `len` and `for_each`, and `for` accepts it directly; it is
+not an Iterator, so `iter_mut().enumerate()` and other adapters refuse
+([cases](../tests/conformance/library_slice4/iter_mut.vva)). A nominal type's own implementation for `&mut Type`
 is used as written. [Mutable iteration cases](../tests/conformance/mutable_iteration/).
 Fixed arrays use the standard by-value implementation; Copy arrays remain
 usable afterward, and affine arrays transfer their elements to the iterator.
 
-enumerate/skip/take/zip are source adapters; chain currently needs identical
-iterator types to prove Item equality. map/filter/filter_map/inspect store the
+enumerate/skip/take/zip/chain/cycle are source adapters. chain takes any
+IntoIterator with the same Item, including an array or an Option. cycle needs a
+cloneable iterator. try_fold and try_for_each stop at the first None or Err. `rev`
+works through map, filter, filter_map, chain, take, skip, zip, chars, char_indices
+and bytes. map/filter/filter_map/inspect store the
 iterator/callable. filter/inspect borrow fresh items; map/filter_map transfer them.
 [`take_while`](../tests/conformance/pass/iterator_take_while.vva) borrows each
 item for the predicate and yields the original item while it passes. The first
@@ -2707,7 +2815,9 @@ f32 members come from the checked source library listed under
 source CheckedArithmetic, IntegerBits, SaturatingArithmetic, ByteAscii, EuclidArithmetic
 (`div_euclid`, `rem_euclid` and their checked forms) and IntegerBytes1/2/4/8/16
 (`to_le_bytes`, `to_be_bytes`, `to_ne_bytes` and the matching `from_*_bytes`;
-usize and isize use the 64-bit little-endian target) declarations provide
+usize and isize use the 64-bit little-endian target), IntegerPower, IntegerRadix
+(`from_str_radix`, which panics for a radix outside 2 to 36) and
+UnsignedIntegerOffsets (`checked_`/`saturating_`/`wrapping_add_signed`) declarations provide
 implemented behavior; a same-spelled user trait cannot become one of those
 providers. No arithmetic body or checked-IR operation is added by lookup. These source providers also
 admit type-qualified calls such as `i32::checked_add(40, 2)` and
