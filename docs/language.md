@@ -62,14 +62,21 @@ base-ten integer logarithms. Overflowing methods return the modular result and
 an overflow flag. Checked shifts take a `u32` amount, return `None` at or above
 the receiver width, and otherwise retain the receiver's usual shift bits.
 Euclidean remainder is nonnegative; zero divisors and the signed minimum with
-divisor minus one still trap. Logarithms require a positive value and round down.
+divisor minus one still trap. Logarithms require a positive value and round down;
+`checked_ilog2` and `checked_ilog10` return `None` for zero and negative values.
+`checked_neg` returns `None` when the result does not fit, so an unsigned type
+negates only zero. `wrapping_neg` is modular, and `wrapping_shl` reduces its
+`u32` amount modulo the receiver width.
 
 Signed integers expose `abs`; the signed minimum traps with debug assertions on
-and returns itself with them off. Unsigned integers expose `isqrt` (rounded down),
+and returns itself with them off. `wrapping_abs` always returns that minimum
+unchanged; `saturating_abs` and `saturating_neg` return the maximum for it.
+Unsigned integers expose `isqrt` (rounded down),
 `is_power_of_two` and `next_power_of_two`. Zero is not a power of two, but its
 next power of two is one. A next-power result outside the receiver width traps
-with debug assertions on and returns zero with them off. All use ordinary
-checked source-library providers.
+with debug assertions on and returns zero with them off;
+`checked_next_power_of_two` returns `None` instead. All use ordinary checked
+source-library providers. [Edge cases](../tests/conformance/library_slice4/integer_edges.vva)
 
 ### Wide integers
 

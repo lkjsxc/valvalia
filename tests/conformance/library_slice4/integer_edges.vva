@@ -1,0 +1,36 @@
+// expect: value 0
+// Negation, absolute value, masked shifts and partial logarithms at every width's edges.
+macro_rules! every {
+    ($t:ident, $log:expr, $digits:expr) => {
+        if 0 as $t != (0 as $t).wrapping_neg() || $t::MIN.wrapping_neg() != $t::MIN { return 1; }
+        if (0 as $t).checked_neg() != Some(0) || $t::MIN.checked_neg() != (if $t::MIN == 0 { Some(0) } else { None }) { return 2; }
+        if (1 as $t).wrapping_shl($t::BITS) != 1 || (1 as $t).wrapping_shl($t::BITS + 1) != 2 || $t::MAX.wrapping_shl(u32::MAX) != (1 as $t) << ($t::BITS - 1) { return 3; }
+        if (0 as $t).checked_ilog2().is_some() || (1 as $t).checked_ilog2() != Some(0) || $t::MAX.checked_ilog2() != Some($log) { return 4; }
+        if (0 as $t).checked_ilog10().is_some() || (9 as $t).checked_ilog10() != Some(0) || (10 as $t).checked_ilog10() != Some(1) || $t::MAX.checked_ilog10() != Some($digits) { return 5; }
+    };
+}
+macro_rules! signed {
+    ($t:ident) => {
+        if $t::MAX.wrapping_neg() != $t::MIN + 1 || $t::MAX.checked_neg() != Some($t::MIN + 1) || (-5 as $t).checked_neg() != Some(5) { return 6; }
+        if $t::MIN.wrapping_abs() != $t::MIN || (-5 as $t).wrapping_abs() != 5 || $t::MAX.wrapping_abs() != $t::MAX { return 7; }
+        if $t::MIN.saturating_abs() != $t::MAX || (-5 as $t).saturating_abs() != 5 || (0 as $t).saturating_abs() != 0 { return 8; }
+        if $t::MIN.saturating_neg() != $t::MAX || $t::MAX.saturating_neg() != $t::MIN + 1 || (-5 as $t).saturating_neg() != 5 { return 9; }
+        if $t::MIN.checked_ilog2().is_some() || (-1 as $t).checked_ilog10().is_some() { return 10; }
+    };
+}
+macro_rules! unsigned {
+    ($t:ident) => {
+        let top = (1 as $t) << ($t::BITS - 1);
+        if (1 as $t).wrapping_neg() != $t::MAX || $t::MAX.wrapping_neg() != 1 || (1 as $t).checked_neg().is_some() { return 11; }
+        if (0 as $t).checked_next_power_of_two() != Some(1) || (5 as $t).checked_next_power_of_two() != Some(8) { return 12; }
+        if top.checked_next_power_of_two() != Some(top) || (top + 1).checked_next_power_of_two().is_some() || $t::MAX.checked_next_power_of_two().is_some() { return 13; }
+    };
+}
+pub fn probe() -> i32 {
+    every!(i8, 6, 2); every!(i16, 14, 4); every!(i32, 30, 9); every!(i64, 62, 18); every!(i128, 126, 38); every!(isize, 62, 18);
+    every!(u8, 7, 2); every!(u16, 15, 4); every!(u32, 31, 9); every!(u64, 63, 19); every!(u128, 127, 38); every!(usize, 63, 19);
+    signed!(i8); signed!(i16); signed!(i32); signed!(i64); signed!(i128); signed!(isize);
+    unsigned!(u8); unsigned!(u16); unsigned!(u32); unsigned!(u64); unsigned!(u128); unsigned!(usize);
+    if u32::wrapping_shl(1, 33) != 2 || i32::checked_neg(7) != Some(-7) { return 14; }
+    0
+}

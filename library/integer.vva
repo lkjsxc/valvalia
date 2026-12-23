@@ -1321,6 +1321,11 @@ pub trait IntegerArithmetic: Sized {
     fn checked_shr(self, count: u32) -> Option<Self>;
     fn ilog2(self) -> u32;
     fn ilog10(self) -> u32;
+    fn checked_ilog2(self) -> Option<u32>;
+    fn checked_ilog10(self) -> Option<u32>;
+    fn checked_neg(self) -> Option<Self>;
+    fn wrapping_neg(self) -> Self;
+    fn wrapping_shl(self, count: u32) -> Self;
 }
 
 impl IntegerArithmetic for u8 {
@@ -1346,6 +1351,17 @@ impl IntegerArithmetic for u8 {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<u8> {
+        if self == 0 { Some(self) } else { None }
+    }
+    fn wrapping_neg(self) -> u8 { (0u8).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> u8 { self << (count & 7u32) }
 }
 
 impl IntegerArithmetic for u16 {
@@ -1371,6 +1387,17 @@ impl IntegerArithmetic for u16 {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<u16> {
+        if self == 0 { Some(self) } else { None }
+    }
+    fn wrapping_neg(self) -> u16 { (0u16).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> u16 { self << (count & 15u32) }
 }
 
 impl IntegerArithmetic for u32 {
@@ -1396,6 +1423,17 @@ impl IntegerArithmetic for u32 {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<u32> {
+        if self == 0 { Some(self) } else { None }
+    }
+    fn wrapping_neg(self) -> u32 { (0u32).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> u32 { self << (count & 31u32) }
 }
 
 impl IntegerArithmetic for u64 {
@@ -1421,6 +1459,17 @@ impl IntegerArithmetic for u64 {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<u64> {
+        if self == 0 { Some(self) } else { None }
+    }
+    fn wrapping_neg(self) -> u64 { (0u64).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> u64 { self << (count & 63u32) }
 }
 
 impl IntegerArithmetic for u128 {
@@ -1446,6 +1495,17 @@ impl IntegerArithmetic for u128 {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<u128> {
+        if self == 0 { Some(self) } else { None }
+    }
+    fn wrapping_neg(self) -> u128 { (0u128).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> u128 { self << (count & 127u32) }
 }
 
 impl IntegerArithmetic for usize {
@@ -1471,6 +1531,17 @@ impl IntegerArithmetic for usize {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<usize> {
+        if self == 0 { Some(self) } else { None }
+    }
+    fn wrapping_neg(self) -> usize { (0usize).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> usize { self << (count & 63u32) }
 }
 
 impl IntegerArithmetic for i8 {
@@ -1496,6 +1567,17 @@ impl IntegerArithmetic for i8 {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<i8> {
+        if self == __valvalia_i8_min { None } else { Some(-self) }
+    }
+    fn wrapping_neg(self) -> i8 { (0i8).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> i8 { self << (count & 7u32) }
 }
 
 impl IntegerArithmetic for i16 {
@@ -1521,6 +1603,17 @@ impl IntegerArithmetic for i16 {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<i16> {
+        if self == __valvalia_i16_min { None } else { Some(-self) }
+    }
+    fn wrapping_neg(self) -> i16 { (0i16).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> i16 { self << (count & 15u32) }
 }
 
 impl IntegerArithmetic for i32 {
@@ -1546,6 +1639,17 @@ impl IntegerArithmetic for i32 {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<i32> {
+        if self == __valvalia_i32_min { None } else { Some(-self) }
+    }
+    fn wrapping_neg(self) -> i32 { (0i32).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> i32 { self << (count & 31u32) }
 }
 
 impl IntegerArithmetic for i64 {
@@ -1571,6 +1675,17 @@ impl IntegerArithmetic for i64 {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<i64> {
+        if self == __valvalia_i64_min { None } else { Some(-self) }
+    }
+    fn wrapping_neg(self) -> i64 { (0i64).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> i64 { self << (count & 63u32) }
 }
 
 impl IntegerArithmetic for i128 {
@@ -1596,6 +1711,17 @@ impl IntegerArithmetic for i128 {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<i128> {
+        if self == __valvalia_i128_min { None } else { Some(-self) }
+    }
+    fn wrapping_neg(self) -> i128 { (0i128).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> i128 { self << (count & 127u32) }
 }
 
 impl IntegerArithmetic for isize {
@@ -1621,11 +1747,25 @@ impl IntegerArithmetic for isize {
         assert!(self > 0);
         integer_log(self as u128, 10u128)
     }
+    fn checked_ilog2(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog2()) } else { None }
+    }
+    fn checked_ilog10(self) -> Option<u32> {
+        if self > 0 { Some(self.ilog10()) } else { None }
+    }
+    fn checked_neg(self) -> Option<isize> {
+        if self == __valvalia_isize_min { None } else { Some(-self) }
+    }
+    fn wrapping_neg(self) -> isize { (0isize).wrapping_sub(self) }
+    fn wrapping_shl(self, count: u32) -> isize { self << (count & 63u32) }
 }
 
 /// Ordinary integer methods without new checked-IR operations.
 pub trait SignedIntegerArithmetic: Sized {
     fn abs(self) -> Self;
+    fn wrapping_abs(self) -> Self;
+    fn saturating_abs(self) -> Self;
+    fn saturating_neg(self) -> Self;
 }
 
 impl SignedIntegerArithmetic for i8 {
@@ -1634,6 +1774,15 @@ impl SignedIntegerArithmetic for i8 {
             if cfg!(debug_assertions) { assert!(self != __valvalia_i8_min); }
             (0i8).wrapping_sub(self)
         } else { self }
+    }
+    fn wrapping_abs(self) -> i8 {
+        if self < 0 { (0i8).wrapping_sub(self) } else { self }
+    }
+    fn saturating_abs(self) -> i8 {
+        if self == __valvalia_i8_min { __valvalia_i8_max } else if self < 0 { -self } else { self }
+    }
+    fn saturating_neg(self) -> i8 {
+        if self == __valvalia_i8_min { __valvalia_i8_max } else { -self }
     }
 }
 
@@ -1644,6 +1793,15 @@ impl SignedIntegerArithmetic for i16 {
             (0i16).wrapping_sub(self)
         } else { self }
     }
+    fn wrapping_abs(self) -> i16 {
+        if self < 0 { (0i16).wrapping_sub(self) } else { self }
+    }
+    fn saturating_abs(self) -> i16 {
+        if self == __valvalia_i16_min { __valvalia_i16_max } else if self < 0 { -self } else { self }
+    }
+    fn saturating_neg(self) -> i16 {
+        if self == __valvalia_i16_min { __valvalia_i16_max } else { -self }
+    }
 }
 
 impl SignedIntegerArithmetic for i32 {
@@ -1652,6 +1810,15 @@ impl SignedIntegerArithmetic for i32 {
             if cfg!(debug_assertions) { assert!(self != __valvalia_i32_min); }
             (0i32).wrapping_sub(self)
         } else { self }
+    }
+    fn wrapping_abs(self) -> i32 {
+        if self < 0 { (0i32).wrapping_sub(self) } else { self }
+    }
+    fn saturating_abs(self) -> i32 {
+        if self == __valvalia_i32_min { __valvalia_i32_max } else if self < 0 { -self } else { self }
+    }
+    fn saturating_neg(self) -> i32 {
+        if self == __valvalia_i32_min { __valvalia_i32_max } else { -self }
     }
 }
 
@@ -1662,6 +1829,15 @@ impl SignedIntegerArithmetic for i64 {
             (0i64).wrapping_sub(self)
         } else { self }
     }
+    fn wrapping_abs(self) -> i64 {
+        if self < 0 { (0i64).wrapping_sub(self) } else { self }
+    }
+    fn saturating_abs(self) -> i64 {
+        if self == __valvalia_i64_min { __valvalia_i64_max } else if self < 0 { -self } else { self }
+    }
+    fn saturating_neg(self) -> i64 {
+        if self == __valvalia_i64_min { __valvalia_i64_max } else { -self }
+    }
 }
 
 impl SignedIntegerArithmetic for i128 {
@@ -1670,6 +1846,15 @@ impl SignedIntegerArithmetic for i128 {
             if cfg!(debug_assertions) { assert!(self != __valvalia_i128_min); }
             (0i128).wrapping_sub(self)
         } else { self }
+    }
+    fn wrapping_abs(self) -> i128 {
+        if self < 0 { (0i128).wrapping_sub(self) } else { self }
+    }
+    fn saturating_abs(self) -> i128 {
+        if self == __valvalia_i128_min { __valvalia_i128_max } else if self < 0 { -self } else { self }
+    }
+    fn saturating_neg(self) -> i128 {
+        if self == __valvalia_i128_min { __valvalia_i128_max } else { -self }
     }
 }
 
@@ -1680,6 +1865,15 @@ impl SignedIntegerArithmetic for isize {
             (0isize).wrapping_sub(self)
         } else { self }
     }
+    fn wrapping_abs(self) -> isize {
+        if self < 0 { (0isize).wrapping_sub(self) } else { self }
+    }
+    fn saturating_abs(self) -> isize {
+        if self == __valvalia_isize_min { __valvalia_isize_max } else if self < 0 { -self } else { self }
+    }
+    fn saturating_neg(self) -> isize {
+        if self == __valvalia_isize_min { __valvalia_isize_max } else { -self }
+    }
 }
 
 /// Ordinary integer methods without new checked-IR operations.
@@ -1687,6 +1881,7 @@ pub trait UnsignedIntegerArithmetic: Sized {
     fn isqrt(self) -> Self;
     fn is_power_of_two(self) -> bool;
     fn next_power_of_two(self) -> Self;
+    fn checked_next_power_of_two(self) -> Option<Self>;
 }
 
 impl UnsignedIntegerArithmetic for u8 {
@@ -1704,6 +1899,9 @@ impl UnsignedIntegerArithmetic for u8 {
         let mut power = 1u8;
         while power < self { power <<= 1u32; }
         power
+    }
+    fn checked_next_power_of_two(self) -> Option<u8> {
+        if self > (__valvalia_u8_max >> 1u32) + 1 { None } else { Some(self.next_power_of_two()) }
     }
 }
 
@@ -1723,6 +1921,9 @@ impl UnsignedIntegerArithmetic for u16 {
         while power < self { power <<= 1u32; }
         power
     }
+    fn checked_next_power_of_two(self) -> Option<u16> {
+        if self > (__valvalia_u16_max >> 1u32) + 1 { None } else { Some(self.next_power_of_two()) }
+    }
 }
 
 impl UnsignedIntegerArithmetic for u32 {
@@ -1740,6 +1941,9 @@ impl UnsignedIntegerArithmetic for u32 {
         let mut power = 1u32;
         while power < self { power <<= 1u32; }
         power
+    }
+    fn checked_next_power_of_two(self) -> Option<u32> {
+        if self > (__valvalia_u32_max >> 1u32) + 1 { None } else { Some(self.next_power_of_two()) }
     }
 }
 
@@ -1759,6 +1963,9 @@ impl UnsignedIntegerArithmetic for u64 {
         while power < self { power <<= 1u32; }
         power
     }
+    fn checked_next_power_of_two(self) -> Option<u64> {
+        if self > (__valvalia_u64_max >> 1u32) + 1 { None } else { Some(self.next_power_of_two()) }
+    }
 }
 
 impl UnsignedIntegerArithmetic for u128 {
@@ -1777,6 +1984,9 @@ impl UnsignedIntegerArithmetic for u128 {
         while power < self { power <<= 1u32; }
         power
     }
+    fn checked_next_power_of_two(self) -> Option<u128> {
+        if self > (__valvalia_u128_max >> 1u32) + 1 { None } else { Some(self.next_power_of_two()) }
+    }
 }
 
 impl UnsignedIntegerArithmetic for usize {
@@ -1794,6 +2004,9 @@ impl UnsignedIntegerArithmetic for usize {
         let mut power = 1usize;
         while power < self { power <<= 1u32; }
         power
+    }
+    fn checked_next_power_of_two(self) -> Option<usize> {
+        if self > (__valvalia_usize_max >> 1u32) + 1 { None } else { Some(self.next_power_of_two()) }
     }
 }
 

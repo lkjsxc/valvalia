@@ -124,11 +124,14 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
         }));
     }
     if integer(primitive) && matches!(name, "overflowing_add" | "overflowing_sub"
-        | "checked_shl" | "checked_shr" | "ilog2" | "ilog10")
+        | "checked_shl" | "checked_shr" | "ilog2" | "ilog10" | "checked_ilog2" | "checked_ilog10"
+        | "checked_neg" | "wrapping_neg" | "wrapping_shl")
     { return Some(("integer", "IntegerArithmetic")); }
-    if integer(primitive) && primitive.starts_with("i") && name == "abs"
+    if integer(primitive) && primitive.starts_with("i")
+        && matches!(name, "abs" | "wrapping_abs" | "saturating_abs" | "saturating_neg")
     { return Some(("integer", "SignedIntegerArithmetic")); }
-    if integer(primitive) && primitive.starts_with("u") && matches!(name, "isqrt" | "is_power_of_two" | "next_power_of_two")
+    if integer(primitive) && primitive.starts_with("u") && matches!(name,
+        "isqrt" | "is_power_of_two" | "next_power_of_two" | "checked_next_power_of_two")
     { return Some(("integer", "UnsignedIntegerArithmetic")); }
     if integer(primitive) && name == "abs_diff" { return Some(("integer", "IntegerDistance")); }
     if integer(primitive) && matches!(name, "pow" | "checked_pow" | "saturating_pow") { return Some(("integer", "IntegerPower")); }
