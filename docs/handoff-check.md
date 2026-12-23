@@ -99,10 +99,13 @@ semantic-query/refactor checks above make that failure visible before integratio
 The specification-contracts suite covers total scalar/length predicates, unsigned
 widths, view snapshots and return descriptors, boundary traps on both engines,
 raw forged IR and authenticated imports, unit reuse and
-invalidation, and contract query/meaning facts. It runs in both the handoff and
-full gate through `tools/spec-contracts-test.sh`. It is charged two gate workers and uses
-exactly two: the proved-requires lane runs beside the fixture loops, and the
-core, units and proof lanes then run one at a time. The optional witness runs
+invalidation, and contract query/meaning facts. The handoff runs it whole through
+`tools/spec-contracts-test.sh`. It is charged two workers and uses exactly two:
+the proved-requires lane runs beside the fixture loops, and the core, units and
+proof lanes then run one at a time. The full gate runs the same cases as five
+one-worker suites: specification-contracts (fixture loops), specification-units,
+specification-proofs (core and proofs), specification-requires and
+specification-guards. The optional witness runs
 the eight f32 programs under `VALVALIA_WITNESS_JOBS` (one to four, default one;
 hosted CI sets four on its dedicated runner) after all Rust and IR setup.
 `tools/parallel-suites-test.sh` checks both budgets with stub workers, and checks

@@ -34,9 +34,9 @@ for suite in http history-change-rules llama world f32; do
     } > expected
     diff -u expected <(grep '^suite ' shard)
 done
-# The three conformance suites cover each visible input once. A new directory
+# The four conformance suites cover each visible input once. A new directory
 # or loose case needs no listing, and one failing directory fails its suite.
-mkdir -p tests/conformance/{pass,fail,other,.hidden}
+mkdir -p tests/conformance/{pass,fail,linear,other,.hidden}
 touch tests/conformance/{README.md,case.vva,case.vvair,.skip.vva}
 (
     source tools/gate-suites.sh
@@ -45,8 +45,9 @@ touch tests/conformance/{README.md,case.vva,case.vvair,.skip.vva}
     check_binary=compiler check_suite_jobs=4 check_reuse=() check_timeout=()
     for seconds in 270 300 600 900 1200 1500 1800 2700; do check_timeout[$seconds]=1s; done
     gate_parallel_suites | LC_ALL=C sort > roots
-    printf '%s\n' tests/conformance/{case.vva,case.vvair,fail,other,pass} | diff -u - roots
-    if fail_on=tests/conformance/case.vva conformance_remaining > /dev/null; then exit 1; fi
+    printf '%s\n' tests/conformance/{case.vva,case.vvair,fail,linear,other,pass} | diff -u - roots
+    if fail_on=tests/conformance/case.vva conformance_remaining early > /dev/null; then exit 1; fi
+    if fail_on=tests/conformance/other conformance_remaining late > /dev/null; then exit 1; fi
 )
 # Matrix/listing must not create a store or run any suite.
 [[ ! -e target ]]

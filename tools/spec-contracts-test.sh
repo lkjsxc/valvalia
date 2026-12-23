@@ -2,7 +2,9 @@
 # Total specification predicates, runtime contracts, independent IR and units.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ $# == 1 ]] || { printf 'usage: %s COMPILER\n' "$0" >&2; exit 2; }
+part=${2:-all}
+# The gate runs these three parts and proved-requires-test.sh as separate suites.
+[[ $# -ge 1 && $# -le 2 && $part =~ ^(all|fixtures|units|proofs)$ ]] || { printf 'usage: %s COMPILER [fixtures | units | proofs]\n' "$0" >&2; exit 2; }
 compiler=$(realpath "$1")
 library=$PWD/library
 fixtures=$PWD/tests/fixtures
@@ -36,7 +38,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 fail() { printf 'spec-contracts: %s\n' "$*" >&2; exit 1; }
-# The suite is charged two gate workers (tools/gate-suites.sh, handoff-check.sh)
+# Without a part the suite is charged two workers (tools/handoff-check.sh)
 # and uses exactly two: the longest independent section (proved requires) runs
 # as a lane beside this shell, which runs the fixture loops and then the other
 # lanes one at a time. Each lane owns its files and its log; logs print in a
@@ -82,8 +84,8 @@ proofs_lane() {
     bash tools/proved-bound-test.sh "$compiler"
     bash tools/signed-result-range-test.sh "$compiler"
 }
-lane requires bash tools/proved-requires-test.sh "$compiler"
 values=0 traps=0 refusals=0
+fixture_checks() {
 for name in values extra owned lengths generic methods methods_views traits containers arith; do
     for debug in on off; do
         for inline in 0 64; do
@@ -239,14 +241,20 @@ SOURCE
     refusals=$((refusals + 1))
 done
 
+}
+run_lane() {
+    lane "$@"
+    join_lane $((${#lanes[@]} - 1))
+}
+if [[ $part == all ]]; then lane requires bash tools/proved-requires-test.sh "$compiler"; fi
+if [[ $part == all || $part == fixtures ]]; then fixture_checks; fi
 # This worker: the remaining lanes, one at a time, while proved requires runs.
-lane core core_lane
-join_lane 1
-lane units bash tools/spec-contracts-units-test.sh "$compiler"
-join_lane 2
-lane proofs proofs_lane
-join_lane 3
-join_lane 0
-for name in core requires units proofs; do cat "$work/lane-$name.log"; done
+if [[ $part == all || $part == proofs ]]; then run_lane core core_lane; fi
+if [[ $part == all || $part == units ]]; then run_lane units bash tools/spec-contracts-units-test.sh "$compiler"; fi
+if [[ $part == all || $part == proofs ]]; then run_lane proofs proofs_lane; fi
+if [[ $part == all ]]; then join_lane 0; fi
+for name in core requires units proofs; do
+    if [[ -e $work/lane-$name.log ]]; then cat "$work/lane-$name.log"; fi
+done
 elapsed=$(awk -v start="$started" -v end="$(date +%s%N)" 'BEGIN { printf "%.3f", (end-start)/1000000000 }')
-printf 'ok specification contracts: %s values, %s located traps, %s source refusals, raw IR and units (%ss)\n' "$values" "$traps" "$refusals" "$elapsed"
+printf 'ok specification contracts (%s): %s values, %s located traps, %s source refusals (%ss)\n' "$part" "$values" "$traps" "$refusals" "$elapsed"
