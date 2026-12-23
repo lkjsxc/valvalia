@@ -1,0 +1,40 @@
+// expect: value 42
+// witness: {}
+// A keyed default runs once, for a vacant entry only; insert_entry returns the occupied entry.
+use std::collections::BTreeMap;
+use std::collections::btree_map::{Entry, OccupiedEntry};
+fn stored<'a>(map: &'a mut BTreeMap<String, i64>, key: &str, value: i64) -> &'a mut i64 {
+    map.entry(key.to_string()).insert_entry(value).into_mut()
+}
+fn vacant<'a>(map: &'a mut BTreeMap<i64, i64>, key: i64) -> OccupiedEntry<'a, i64, i64> {
+    match map.entry(key) { Entry::Vacant(entry) => entry.insert_entry(key * 2), Entry::Occupied(_) => panic!("occupied") }
+}
+pub fn probe() -> i64 {
+    let mut map: BTreeMap<String, i64> = BTreeMap::new();
+    let mut calls = 0i64;
+    *map.entry("four".to_string()).or_insert_with_key(|key| { calls += 1; key.len() as i64 }) += 1;
+    *map.entry("four".to_string()).or_insert_with_key(|key| { calls += 100; key.len() as i64 }) += 1;
+    assert_eq!(calls, 1);
+    assert_eq!(*map.get("four").unwrap(), 6);
+    *stored(&mut map, "four", 9) += 1;
+    *stored(&mut map, "new", 20) += 1;
+    assert_eq!(map.len(), 2);
+    assert_eq!(*map.get("four").unwrap(), 10);
+    let mut entry = map.entry("new".to_string()).insert_entry(30);
+    assert_eq!(entry.key().as_str(), "new");
+    assert_eq!(entry.insert(31), 30);
+    *entry.get_mut() += 1;
+    assert_eq!(entry.remove(), 32);
+    assert_eq!(map.len(), 1);
+    // The returned entry names its own element after growth, rebalancing and reuse.
+    let mut numbers: BTreeMap<i64, i64> = BTreeMap::new();
+    for step in 0i64..64 {
+        let key = step * 37 % 64;
+        let entry = vacant(&mut numbers, key);
+        assert_eq!((*entry.key(), *entry.get()), (key, key * 2));
+        if key % 3 == 0 { assert_eq!(entry.remove_entry(), (key, key * 2)); }
+    }
+    assert_eq!(numbers.len(), 42);
+    for key in 0i64..64 { assert_eq!(numbers.get(&key).copied(), if key % 3 == 0 { None } else { Some(key * 2) }); }
+    numbers.len() as i64
+}

@@ -481,6 +481,12 @@ impl<'a, IR: Ord, V> Entry<'a, IR, V> {
     pub fn or_insert_with<F: FnOnce() -> V>(self, create: F) -> &'a mut V {
         match self { Entry::Occupied(entry) => entry.into_mut(), Entry::Vacant(entry) => entry.insert(create()) }
     }
+    pub fn or_insert_with_key<F: FnOnce(&IR) -> V>(self, create: F) -> &'a mut V {
+        match self { Entry::Occupied(entry) => entry.into_mut(), Entry::Vacant(entry) => { let value = create(entry.key()); entry.insert(value) } }
+    }
+    pub fn insert_entry(self, value: V) -> OccupiedEntry<'a, IR, V> {
+        match self { Entry::Occupied(mut entry) => { entry.insert(value); entry }, Entry::Vacant(entry) => entry.insert_entry(value) }
+    }
     pub fn or_default(self) -> &'a mut V where V: crate::prelude::Default {
         match self { Entry::Occupied(entry) => entry.into_mut(), Entry::Vacant(entry) => entry.insert(V::default()) }
     }
@@ -505,6 +511,11 @@ impl<'a, IR: Ord, V> VacantEntry<'a, IR, V> {
         let VacantEntry { map, key } = self;
         let index = map.insert_absent(key, value);
         map.value_mut(index)
+    }
+    pub fn insert_entry(self, value: V) -> OccupiedEntry<'a, IR, V> {
+        let VacantEntry { map, key } = self;
+        let index = map.insert_absent(key, value);
+        OccupiedEntry { map, index }
     }
 }
 

@@ -1,0 +1,25 @@
+// expect: output 2d322d312d2d2d342d33
+// witness: {}
+// Each value writes its id when dropped; - separates the steps.
+use std::collections::BTreeMap;
+struct Mark { out: Stdout, id: u8 }
+impl Drop for Mark { fn drop(&mut self) { self.out.write(&[self.id]); } }
+fn mark(world: &mut World, id: u8) -> Mark { Mark { out: world.stdout(), id } }
+fn step(world: &mut World) { world.stdout().write(b"-"); }
+pub fn main(mut world: World) {
+    let mut map: BTreeMap<i64, Mark> = BTreeMap::new();
+    let made = mark(&mut world, b'1');
+    map.entry(1).or_insert_with_key(move |_| made);
+    step(&mut world);
+    let unused = mark(&mut world, b'2');
+    map.entry(1).or_insert_with_key(move |_| unused);
+    step(&mut world);
+    let entry = map.entry(1).insert_entry(mark(&mut world, b'3'));
+    step(&mut world);
+    drop(entry);
+    step(&mut world);
+    let entry = map.entry(2).insert_entry(mark(&mut world, b'4'));
+    step(&mut world);
+    drop(entry.remove_entry());
+    step(&mut world);
+}
