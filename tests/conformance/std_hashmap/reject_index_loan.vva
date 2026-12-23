@@ -7,4 +7,4 @@ pub fn probe() -> i64 {
     map.clear();
     *value
 }
-// exact: $SOURCE:7:5: E_BORROW map conflicts with shared borrow held by $ (created at 6:17)
+// exact: $SOURCE:7:5: E_BORROW map conflicts with shared borrow held by value (created at 6:17)
