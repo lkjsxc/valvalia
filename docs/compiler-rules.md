@@ -411,7 +411,10 @@ admission and execution, and retain refusal controls for diagnostic changes.
  bundles.
 - Keep public native fragment-integrity controls required and the full interpreter/Rust
  comparison matrix in witness/. Keep Cargo, bridge and the rustc shim there.
-- Bootstrap the native gate with an empty store and without Cargo, rustc or Node. Some shell
+- Bootstrap once per hosted check run and hand the compiler only to jobs of that run, checked
+ against the SHA-256 in the bootstrap job's output before it runs. Never take it from a cache,
+ another run or a pull request. Releases bootstrap independently.
+- Start each native gate runner with an empty store and without Cargo, rustc or Node. Some shell
  fixtures still invoke Perl.
 - Require the native and required real-program host-tool jobs on the same exact-commit attempt
  for releases. The required host-tool job runs without Node. Node remains in the advisory

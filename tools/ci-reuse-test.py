@@ -38,6 +38,7 @@ def matrix(script):
 runs = dict(total_count=2, workflow_runs=[run("check", 1), run("witness", 2)])
 check = jobs(1, {
     "gate-plan": ["Test branch qualification"],
+    "bootstrap": ["Build from the seed and prove the fixed point"],
     "gate": ["Require the partition and every native shard"],
     "real-program-host-tools": ["Checked Git projection and production probe", "Beyond-Rust census verdicts"],
     **{f"gate-shard ({shard})": ["Native gate"] for shard in matrix("tools/check.sh")},
@@ -89,6 +90,12 @@ class Qualification(unittest.TestCase):
         data["jobs"][-1] = data["jobs"][0]
         self.assertIsNone(self.verify(native=data))
         self.assertIsNone(self.verify(native=dict(check, total_count=101)))
+
+    def test_bootstrap(self):
+        for change in (dict(conclusion="failure"), dict(conclusion="skipped"), dict(steps=[]), dict(run_id=2)):
+            data = deepcopy(check)
+            next(job for job in data["jobs"] if job["name"] == "bootstrap").update(change)
+            self.assertIsNone(self.verify(native=data), change)
 
     def test_witness_job_and_step(self):
         for index in range(len(witness["jobs"])):

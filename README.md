@@ -199,6 +199,20 @@ includes a generated-traffic harness with memory measurement and CPU profiling.
 - [Direction](docs/direction.md): the ordered development course.
 
 The native gate bootstraps from the stored seed and runs without Rust or Node.
+A hosted [check](.github/workflows/check.yml) does this once per run. Its
+`bootstrap` job builds from the seed, proves the fixed point and passes the
+compiler's SHA-256 to the native shards and the host-tool job as a job output.
+Each of them [checks that digest](tools/bootstrap-shared.sh), and a digest of
+the source, library and seed, before it runs the file. If the bootstrap job
+fails, no shard starts and `gate` fails.
+
+This trusts one runner's build, and GitHub's artifact and job outputs, for every
+shard. Before, each shard relied only on the build it had made itself, so a
+faulty runner could mislead one shard and now it could mislead them all. The compiler never comes from a cache,
+another run or a pull request. The release, the change certificate and the Rust
+witness each still bootstrap on their own runner, so a published compiler never
+comes from the shared file. A local `tools/check.sh` bootstraps itself.
+
 Some unrelated gate shell fixtures still invoke Perl.
 Census, reranking, probe observations and Git projection run as checked valvalia
 in the native gate. The projector uses a small C host bridge for Linux file identity,
@@ -248,7 +262,7 @@ harness imports, generated tables and whitespace. The
 on a short linear branch against main. Reviewed prose needs only planning and
 whitespace checks. Edits to the listed HTTP docs, World test, history change
 rules, llama modules or f32 fixtures run their owning native suite with the
-ordinary preflight and seed bootstrap. These changes have no host-tool or
+ordinary preflight and the run's seed bootstrap. These changes have no host-tool or
 Rust comparison inputs. Other changes, including compiler, runtime, proof,
 policy, mixed or uncertain changes, retain full coverage. Tags and merge
 groups always run the full native and host gates. Select `full`
@@ -268,7 +282,7 @@ the main push for the landing result.
 
 On a fast-forward, `main` [verifies branch results](tools/ci-reuse.py) for
 the identical commit. Reuse requires a full check and witness on the same
-branch, including every partition and the host tools. Each workflow must
+branch, including the bootstrap, every partition and the host tools. Each workflow must
 have passed in one attempt. The main job summaries identify the source
 runs and attempts. Missing, focused or inconclusive evidence runs the
 full checks again. The witness remains advisory. Releases still verify
@@ -276,7 +290,8 @@ both required jobs on the main push and reproduce the compiler from seed.
 
 Exercise selection, reuse and partitioning with
 `python3 tools/ci-change-scope-test.py`, `python3 -I tools/ci-reuse-test.py`,
-`bash tools/gate-plan-test.sh` and `bash witness/plan-test.sh` (requires jq).
+`bash tools/gate-plan-test.sh`, `bash tools/bootstrap-shared-test.sh` and
+`bash witness/plan-test.sh` (requires jq).
 
 Rust is an optional witness under `witness/`. `bash witness/check.sh` compares
 compiler bytes and marked source cases using Rust, with a native coordinator.

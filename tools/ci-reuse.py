@@ -31,6 +31,7 @@ def requirements(workflow):
     if workflow == "check":
         jobs = {
             "gate-plan": {"Test branch qualification"},
+            "bootstrap": {"Build from the seed and prove the fixed point"},
             "gate": {"Require the partition and every native shard"},
             "real-program-host-tools": {"Checked Git projection and production probe",
                                         "Beyond-Rust census verdicts"},

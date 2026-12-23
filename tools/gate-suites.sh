@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The canonical gate inventory. Each declaration is executed by the normal
 # scheduler, or enumerated by the plan validator without executing its command.
-# These three shared preflight steps protect every independently seeded runner.
+# These three shared preflight steps protect every runner.
 gate_before_bootstrap() {
     shared_step driver-roots sh tools/check-roots.sh
     shared_step harness-closure sh tools/harness-closure.sh
@@ -10,6 +10,10 @@ gate_before_bootstrap() {
     if [[ ${VALVALIA_BOOTSTRAP_HANDOFF+x} ]]; then
         shared_step bootstrap bash tools/bootstrap-handoff.sh verify "$VALVALIA_BOOTSTRAP_HANDOFF" "${VALVALIA_STORE_KEY:-}" "${VALVALIA_STORE:-}"
         unset VALVALIA_BOOTSTRAP_HANDOFF
+    elif [[ ${VALVALIA_BOOTSTRAP_SHARED+x} ]]; then
+        # Hosted shards take the compiler that this run's bootstrap job proved.
+        shared_step bootstrap bash tools/bootstrap-shared.sh verify "$VALVALIA_BOOTSTRAP_SHARED"
+        unset VALVALIA_BOOTSTRAP_SHARED
     else
         shared_step bootstrap timeout --kill-after=10s "${check_timeout[600]}" sh tools/bootstrap.sh
     fi
@@ -26,14 +30,32 @@ gate_prepare() {
     serial_step closed-build timeout --kill-after=10s "${check_timeout[600]}" bash tools/closed-semantics.sh "$check_binary" build
     serial_step generate generate
 }
+conformance_cases() {
+    # Each request feeds the default and inline-64 routes from one source snapshot.
+    bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[1800]}" "$check_binary" test "$1" --stats --jobs "$check_suite_jobs" --also-default --inline-limit 64 "${check_reuse[@]}"
+}
+conformance_remaining() {
+    # Match test_runner.discover's visible children, so a new directory or
+    # top-level case runs here without being listed. Paths stay as written.
+    local child count=0
+    for child in tests/conformance/*; do
+        case "$child" in tests/conformance/pass|tests/conformance/fail) continue ;; esac
+        [[ -d $child || $child == *.vva || $child == *.vvair ]] || continue
+        conformance_cases "$child" || return 1
+        count=$((count + 1))
+    done
+    ((count > 0)) || { echo 'no remaining conformance inputs' >&2; return 1; }
+}
 gate_parallel_suites() {
     # Start the macro suites before other workers queue. Each uses one worker and
     # has the existing watchdog. The native suite still runs the full aggregate.
     parallel_step 1 macro-origins-native macro_origin_step --native
+    parallel_step 1 macro-origins-edits macro_origin_step --native-edits
     parallel_step 1 macro-origins-expression macro_origin_step --interpreter expression_origins
     parallel_step 1 macro-origins-statement macro_origin_step --interpreter statement_origins
     parallel_step 1 macro-origins-type-fragment-lexical macro_origin_type_fragment_lexical
-    parallel_step 1 macro-pattern-edits timeout --kill-after=10s "${check_timeout[1800]}" bash tools/macro-pattern-edit-test.sh "$check_binary"
+    parallel_step 1 macro-pattern-edits timeout --kill-after=10s "${check_timeout[1800]}" bash tools/macro-pattern-edit-test.sh "$check_binary" captures
+    parallel_step 1 macro-pattern-bindings timeout --kill-after=10s "${check_timeout[1800]}" bash tools/macro-pattern-edit-test.sh "$check_binary" bindings
     parallel_step 1 macro-pattern-recovery timeout --kill-after=10s "${check_timeout[600]}" bash tools/macro-pattern-recovery-test.sh "$check_binary"
     parallel_step 2 macro-pattern-parity timeout --kill-after=10s "${check_timeout[600]}" env VALVALIA_MACRO_PATTERN_JOBS=2 bash tools/macro-pattern-parity.sh "$check_binary"
     parallel_step 1 closed-semantics timeout --kill-after=10s "${check_timeout[600]}" bash tools/closed-semantics.sh "$check_binary" run
@@ -190,8 +212,9 @@ gate_parallel_suites() {
     parallel_step 1 concrete-unit-policy timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-unit-policy-test.sh "$check_binary"
     parallel_step 2 runtime-admission timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-admission-test.sh "$check_binary"
     parallel_step 4 pool-publication timeout --kill-after=10s "${check_timeout[600]}" bash tools/programs-publication-test.sh --compiler "$check_binary"
-    # Each request feeds the default and inline-64 routes from one source snapshot.
-    parallel_step "$check_suite_jobs" conformance bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[1800]}" "$check_binary" test tests/conformance --stats --jobs "$check_suite_jobs" --also-default --inline-limit 64 "${check_reuse[@]}"
+    parallel_step "$check_suite_jobs" conformance conformance_remaining
+    parallel_step "$check_suite_jobs" conformance-pass conformance_cases tests/conformance/pass
+    parallel_step "$check_suite_jobs" conformance-fail conformance_cases tests/conformance/fail
     parallel_step 1 lending-callables timeout --kill-after=10s "${check_timeout[600]}" bash tools/lending-callables-test.sh "$check_binary"
     parallel_step "$check_suite_jobs" generated bash tools/gate-worker-profile.sh timeout --kill-after=10s "${check_timeout[600]}" "$check_binary" test target/gate/generated --stats --jobs "$check_suite_jobs" --also-default --inline-limit 64 "${check_reuse[@]}"
     parallel_step "$check_suite_jobs" semantic-structure timeout --kill-after=10s "${check_timeout[600]}" bash tools/closed-semantics.sh "$check_binary" structure

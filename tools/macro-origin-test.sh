@@ -2,11 +2,11 @@
 # Declarative expansions expose replayed facts and refuse invented edit spans.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-usage() { printf 'usage: %s [compiler [--native | --interpreter scope]]\n' "$0" >&2; exit 2; }
+usage() { printf 'usage: %s [compiler [--native | --native-edits | --interpreter scope]]\n' "$0" >&2; exit 2; }
 mode=${2:-all}
 entry=${3:-main}
 case "$mode:$#" in
-    all:[01]|--native:2) ;;
+    all:[01]|--native:2|--native-edits:2) ;;
     --interpreter:3)
         case "$entry" in
             expression_origins) cases=45 ;;
@@ -121,6 +121,7 @@ refuse() {
 epoch() {
     sed -n 's/.*derived-epoch=\([0-9a-f]*\).*/\1/p' "$1" | head -1
 }
+source_queries() {
 phase source-queries
 cat > "$fixture/project/main.vva" <<'SOURCE'
 macro_rules! make {
@@ -305,6 +306,8 @@ if "$compiler" check "$fixture/forged-view.vvair" --no-store > "$fixture/forged-
 fi
 grep -Eq 'E_BORROW|E_RETURN' "$fixture/forged-error" || fail 'independent return-origin refusal missing'
 
+}
+
 # Local identities include their current token-body epoch; always obtain them
 # from the indexed source instead of constructing an identity across edits.
 raw_binding() {
@@ -323,6 +326,7 @@ raw_body_digest() {
     query meta 'value@main' > "$fixture/raw-body-meta"
     sed -n 's/.* body=\([0-9a-f]*\) .*/\1/p' "$fixture/raw-body-meta"
 }
+raw_identifier_edits() {
 phase raw-identifier-edits
 cat > "$fixture/project/main.vva" <<'SOURCE'
 mod r#type { pub fn r#fn() -> i64 { 42i64 } }
@@ -426,6 +430,12 @@ query meta 'macro-definition:1:read' > "$fixture/generated-definition-meta"
 grep -Fq 'expansion=macro-rules source-projection=false span=invocation-anchor' "$fixture/generated-definition-meta" \
     || fail 'generated macro definition lost its producing expansion'
 
+}
+
+# The two halves share no project state. The gate runs them as separate suites.
+if [[ $mode != --native-edits ]]; then source_queries; fi
+if [[ $mode != --native ]]; then raw_identifier_edits; fi
+if [[ $mode == --native-edits ]]; then exit; fi
 phase contract-build
 prepare_contracts
 "$compiler" build "${contracts[@]}" -o "$fixture/contracts-image" > "$fixture/contracts-out" 2> "$fixture/contracts-error" || { cat "$fixture/contracts-error" >&2; fail 'origin contract build'; }

@@ -3,6 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 compiler=$(realpath "${1:-target/valvalia}")
+part=${2:-all}
+# The gate runs the two halves as separate suites. They share no project state.
+[[ $# -le 2 && $part =~ ^(all|captures|bindings)$ ]] || { printf 'usage: %s [compiler [captures | bindings]]\n' "$0" >&2; exit 2; }
 root=$PWD
 mkdir -p target
 work=$(mktemp -d "$root/target/macro-pattern-edits.XXXXXX")
@@ -99,6 +102,7 @@ epoch() {
     [[ ${#digest} == 64 ]] || fail 'missing generated epoch'
     printf '%s' "$digest"
 }
+capture_edits() {
 load ident
 publish
 identity=$(binding value@main value)
@@ -159,6 +163,8 @@ for case_name in pat nested_capture parameter let_else let_else_pat mixed_captur
         value 42
     fi
 done
+}
+binding_edits() {
 load at_binding_spans tests/conformance/macro_patterns/at_binding_spans.vva
 for binding_case in 'by_value value r#value mut renamed_value 2' 'by_reference shared shared ref renamed_shared 1' 'by_mut_reference editable editable ref_mut renamed_editable 2'; do
     read -r owner old spelling mode renamed uses <<< "$binding_case"
@@ -234,4 +240,7 @@ after=$(epoch macro-expansion:1)
 [[ $before != "$after" && $before_identity != "$identity" ]] || fail 'let-else binding epoch ignored sibling pattern producer change'
 checks=$((checks + 1))
 value 42
-printf 'ok macro-pattern edits: %s checks; exact caller ident/pat/header/let-else/mut/ref/ref-mut-@ queries and renames; template/duplicate/rule/field-role refusals; body rollback; nested and mixed-export epochs; native/interpreter values\n' "$checks"
+}
+if [[ $part != bindings ]]; then capture_edits; fi
+if [[ $part != captures ]]; then binding_edits; fi
+printf 'ok macro-pattern edits (%s): %s checks; exact caller ident/pat/header/let-else/mut/ref/ref-mut-@ queries and renames; template/duplicate/rule/field-role refusals; body rollback; nested and mixed-export epochs; native/interpreter values\n' "$part" "$checks"
