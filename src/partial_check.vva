@@ -2666,8 +2666,8 @@ fn complete_library(program: &a::Program, plan: &Plan) -> bool {
         || (plan.applied_contracts && program.scopes.iter().any(|scope| scope.path == "$std"))
 }
 fn replay(source: &SourceReport, original: &a::Program, selected: &[usize],
-    plans: &[Option<Plan>], library: Option<&Result<derives::Support, String>>) -> Result<a::Program, String> {
-    let support = if selected.iter().any(|index| complete_library(original, plans[*index].as_ref().unwrap())) {
+    plans: &[Option<Plan>], library: Option<&Result<derives::Support, String>>, whole_library: bool) -> Result<a::Program, String> {
+    let support = if whole_library {
         match library {
             Some(Ok(value)) => Some(value),
             Some(Err(reason)) => return Err(reason.clone()),
@@ -3182,9 +3182,9 @@ fn analyze_mode(source: &SourceReport, measurement: bool) -> Report {
         let mut record = Record { function: index, status: "blocked".to_string(), failure: None, dependencies };
         match closure(index, &plans, &refused, &first) {
             Err(failure) => record.failure = Some(failure),
-            Ok(selected) => match replay(source, &program, &selected, &plans, None) {
+            Ok(selected) => match replay(source, &program, &selected, &plans, None, false) {
                 Err(reason) => record.failure = Some(complete_context(&first, &reason)),
-                Ok(projected) => match crate::frontend::check_item_replay(&projected) {
+                Ok(projected) => match crate::frontend::check_item_replay(&projected, true) {
                     Ok(_) => record.status = "checked".to_string(),
                     Err(problem) => {
                         let problem = located(&program, problem);
@@ -3247,6 +3247,13 @@ fn analyze_mode(source: &SourceReport, measurement: bool) -> Report {
     let derive_library = if needs_library {
         Some(derives::library(source, &program))
     } else { None };
+    // Every replay with library support holds the same library source, so its
+    // bodies need one full check. The first such replay makes it, as before. If
+    // that replay is refused, the library alone settles the question. Then a
+    // replay needs the ordinary program route: its own bodies and the library
+    // bodies they use. A refused library keeps every replay on the full check.
+    let mut library_attempted = false;
+    let mut library_checked: Option<bool> = None;
     for record_index in 0usize..records.len() {
         let record = &mut records[record_index];
         if record.status != "blocked" { continue; }
@@ -3261,7 +3268,18 @@ fn analyze_mode(source: &SourceReport, measurement: bool) -> Report {
                     .unwrap_or("complete context required: no complete nominal closure".to_string()), false)),
             Ok(selected) => match inspector.container_closure_audit(&selected, &nominal_plans) {
                 Err(failure) => Err((failure.reason, true)),
-                Ok(audit) => match replay(source, &program, &selected, &nominal_plans, derive_library.as_ref()) {
+                Ok(audit) => {
+                    let whole_library = selected.iter().any(|index: &usize|
+                        complete_library(&program, nominal_plans[*index].as_ref().unwrap()));
+                    if whole_library && library_attempted && library_checked.is_none() {
+                        let alone = match replay(source, &program, &[0usize; 0], &nominal_plans, derive_library.as_ref(), true) {
+                            Ok(projected) => crate::frontend::check_item_replay(&projected, true).is_ok(),
+                            Err(_) => false,
+                        };
+                        library_checked = Some(alone);
+                    }
+                    let all_library = !(whole_library && library_checked == Some(true));
+                    match replay(source, &program, &selected, &nominal_plans, derive_library.as_ref(), whole_library) {
                     Err(reason) => Err((format!("complete context required: {reason}"), true)),
                     Ok(projected) => {
                         let checked = if audit {
@@ -3272,11 +3290,16 @@ fn analyze_mode(source: &SourceReport, measurement: bool) -> Report {
                                     roots.push(candidate);
                                 }
                             }
-                            crate::frontend::check_container_item_replay(&projected, &roots)
-                        } else { crate::frontend::check_item_replay(&projected) };
+                            crate::frontend::check_container_item_replay(&projected, &roots, all_library)
+                        } else { crate::frontend::check_item_replay(&projected, all_library) };
+                        if whole_library && library_checked.is_none() {
+                            library_attempted = true;
+                            if checked.is_ok() { library_checked = Some(true); }
+                        }
                         checked.map_err(|problem: a::Diagnostic| -> (String, bool) {
                             (format!("complete context required: nominal replay validation refused: {} {}", problem.code, problem.message), true)
                         })
+                    }
                     }
                 },
             },

@@ -20,9 +20,10 @@ pub fn check_source(program: &Program) -> Result<CheckedProgram, Diagnostic> {
 }
 
 /// A partial item replay explicitly selects every library body in its closure.
-/// Rigid definition checking must visit those bodies even without a concrete call.
-pub(crate) fn check_item_replay(program: &Program) -> Result<(), Diagnostic> {
-    let inferred = elaborate::infer_resolved_report_all_library(program)
+/// Rigid definition checking must visit those bodies even without a concrete call,
+/// unless the caller has already checked the same library source in full.
+pub(crate) fn check_item_replay(program: &Program, all_library: bool) -> Result<(), Diagnostic> {
+    let inferred = elaborate::infer_resolved_report_with_capture(program, all_library, true)
         .map_err(|problems| locate(program, elaborate::first_problem(problems)))?;
     let meaning = elaborate::lower_definitions(inferred)
         .map_err(|problems| locate(program, elaborate::first_problem(problems)))?;
@@ -32,8 +33,8 @@ pub(crate) fn check_item_replay(program: &Program) -> Result<(), Diagnostic> {
 
 /// An opaque competing producer requires a further diagnostic construction
 /// footprint. Complete ordinary definition and IR checks always run first.
-pub(crate) fn check_container_item_replay(program: &Program, roots: &[usize]) -> Result<(), Diagnostic> {
-    let inferred = elaborate::infer_resolved_report_all_library(program)
+pub(crate) fn check_container_item_replay(program: &Program, roots: &[usize], all_library: bool) -> Result<(), Diagnostic> {
+    let inferred = elaborate::infer_resolved_report_with_capture(program, all_library, true)
         .map_err(|problems| locate(program, elaborate::first_problem(problems)))?;
     let (meaning, footprint, selections) = elaborate::lower_container_definitions(inferred)
         .map_err(|problems| locate(program, elaborate::first_problem(problems)))?;
