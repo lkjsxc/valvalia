@@ -1951,6 +1951,7 @@ impl super::Builder<'_, '_> {
         index: usize,
         types: &[usize],
         args: &[usize],
+        result_hint: Option<usize>,
         span: a::Span,
     ) -> Result<(usize, usize)> {
         let owner = match self.compiler.source.function_owner(a::FunctionId { index }) {
@@ -1995,6 +1996,7 @@ impl super::Builder<'_, '_> {
             args,
             span,
             substitutions,
+            result_hint,
             None,
         )
     }
@@ -2027,15 +2029,29 @@ impl super::Builder<'_, '_> {
         self.witnessed_method(target, base, &identity, expression, types, args)
     }
 
-    pub(super) fn complete_method_application(&self, expression: a::ExprId,
+    pub(super) fn complete_method_application(&mut self, expression: a::ExprId,
         implementation: usize, method: usize, substitutions: &mut BTreeMap<String, usize>) -> bool {
-        let Some(application) = self.inferred.method_applications.get(&expression) else { return true; };
-        if application.implementation != implementation || application.method != method { return true; }
         let mut completed = substitutions.clone();
-        for (name, value) in &application.arguments {
-            if let Some(previous) = completed.insert(name.clone(), *value) {
-                if previous != *value { return false; }
+        if let Some(application) = self.inferred.method_applications.get(&expression) {
+            if application.implementation == implementation && application.method == method {
+                for (name, value) in &application.arguments {
+                    if let Some(previous) = completed.insert(name.clone(), *value) {
+                        if previous != *value { return false; }
+                    }
+                }
             }
+        }
+        // A mapped or opaque receiver may only reveal its item after operand
+        // evaluation. Recover missing impl parameters before checking bounds.
+        let mut missing = false;
+        for parameter in &self.compiler.source.impls[implementation].generics {
+            if !parameter.lifetime && !completed.contains_key(&parameter.name) {
+                missing = true;
+                break;
+            }
+        }
+        if missing && self.compiler.infer_implementation_arguments(implementation, &mut completed).is_err() {
+            return false;
         }
         *substitutions = completed;
         true
@@ -2051,7 +2067,7 @@ impl super::Builder<'_, '_> {
         span: a::Span,
         region: Option<crate::generics::trait_regions::Argument>,
     ) -> Result<(usize, usize)> {
-        self.source_method_with_application(target, base, instance, types, args, span, BTreeMap::new(), region)
+        self.source_method_with_application(target, base, instance, types, args, span, BTreeMap::new(), None, region)
     }
 
     pub(super) fn source_method_with_application(
@@ -2063,6 +2079,7 @@ impl super::Builder<'_, '_> {
         args: &[usize],
         span: a::Span,
         application: BTreeMap<String, usize>,
+        result_hint: Option<usize>,
         region: Option<crate::generics::trait_regions::Argument>,
     ) -> Result<(usize, usize)> {
         let index = instance.source;
@@ -2076,7 +2093,7 @@ impl super::Builder<'_, '_> {
                 return Err(err(span, "E_TYPE", "wrong generic method argument count"));
             }
             for index in 0..parameters.len() {
-                let ty = self.compiler.generic_argument(types[index], definition.generics[parameters[index]].constant, &self.sub)?;
+                let ty = self.compiler.generic_argument(types[index], definition.generics[parameters[index]].constant, Some(&self.inferred.holes), &self.sub)?;
                 substitutions.insert(definition.generics[parameters[index]].name.clone(), ty);
             }
         }
@@ -2124,6 +2141,16 @@ impl super::Builder<'_, '_> {
         for (name, value) in application {
             if let Some(previous) = substitutions.insert(name, value) {
                 if previous != value { return Err(err(span, "E_TYPE", "method arguments differ from the inferred implementation application")); }
+            }
+        }
+        // A receiver known only after evaluation can leave a method without
+        // a graph application. Match its selected result against the caller's
+        // type after evaluating operands, so no new reborrow site is created.
+        if let Some(result) = result_hint {
+            if definition.generics.iter().any(|parameter: &a::GenericParam| -> bool {
+                !parameter.lifetime && !substitutions.contains_key(&parameter.name)
+            }) {
+                self.infer_type_matches(definition.result, result, &mut substitutions)?;
             }
         }
         let called = self
@@ -2229,7 +2256,7 @@ impl super::Builder<'_, '_> {
                 return Err(err(span, "E_TYPE", "wrong generic method argument count"));
             }
             for index in 0..parameters.len() {
-                let ty = self.compiler.generic_argument(types[index], function.generics[parameters[index]].constant, &self.sub)?;
+                let ty = self.compiler.generic_argument(types[index], function.generics[parameters[index]].constant, Some(&self.inferred.holes), &self.sub)?;
                 substitutions.insert(function.generics[parameters[index]].name.clone(), ty);
             }
         }

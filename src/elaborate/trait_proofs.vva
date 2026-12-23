@@ -32,30 +32,38 @@ impl Compiler<'_> {
         goal: &Goal,
         mut witness: ImplementationWitness,
     ) -> Result<ImplementationWitness> {
-        let implementation = self.source.impls[witness.implementation].clone();
         witness.substitutions.insert("Self".to_string(), goal.ty);
         witness.substitutions.insert(format!("$family::implementation:{}", witness.implementation), goal.ty);
+        self.infer_implementation_arguments(witness.implementation, &mut witness.substitutions)?;
+        Ok(witness)
+    }
+
+    // A caller may already know the concrete receiver before every argument
+    // of its impl. Only proved prerequisites contribute associated values.
+    pub(super) fn infer_implementation_arguments(&mut self, index: usize,
+        substitutions: &mut BTreeMap<String, usize>) -> Result<()> {
+        let implementation = self.source.impls[index].clone();
         loop {
-            let before = witness.substitutions.len();
-            self.prepare_callable_arguments(&implementation.generics, &mut witness.substitutions)?;
+            let before = substitutions.len();
+            self.prepare_callable_arguments(&implementation.generics, substitutions)?;
             for parameter in &implementation.generics {
-                let receiver = match witness.substitutions.get(&parameter.name) {
+                let receiver = match substitutions.get(&parameter.name) {
                     Some(receiver) => *receiver,
                     None => continue,
                 };
                 for bound in &parameter.bounds {
-                    self.infer_bound_equalities(receiver, *bound, &mut witness.substitutions)?;
+                    self.infer_bound_equalities(receiver, *bound, substitutions)?;
                 }
             }
             for predicate in &implementation.predicates {
-                let Some(receiver) = self.resolve_if_known(predicate.target, &witness.substitutions)? else { continue; };
+                let Some(receiver) = self.resolve_if_known(predicate.target, substitutions)? else { continue; };
                 for bound in &predicate.bounds {
-                    self.infer_bound_equalities(receiver, *bound, &mut witness.substitutions)?;
+                    self.infer_bound_equalities(receiver, *bound, substitutions)?;
                 }
             }
-            if witness.substitutions.len() == before { break; }
+            if substitutions.len() == before { break; }
         }
-        Ok(witness)
+        Ok(())
     }
 
     fn validate_implementation(

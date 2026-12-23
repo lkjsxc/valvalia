@@ -131,7 +131,7 @@ impl Compiler<'_> {
         if arguments.len() != count {
             return Err(err(span, "E_TYPE", "instantiated nominal arguments differ from the declaration"));
         }
-        self.resolve_work(Work::Instantiated { declaration, arguments, span }, &BTreeMap::new())
+        self.resolve_work(Work::Instantiated { declaration, arguments, span }, &BTreeMap::new(), None)
     }
 
     pub(super) fn resolve(
@@ -139,7 +139,12 @@ impl Compiler<'_> {
         id: a::TypeId,
         sub: &BTreeMap<String, usize>,
     ) -> Result<usize> {
-        self.resolve_work(Work::Source { id, environment: 0 }, sub)
+        self.body_type(id, sub, None)
+    }
+
+    pub(super) fn body_type(&mut self, id: a::TypeId, sub: &BTreeMap<String, usize>,
+        holes: Option<&BTreeMap<a::TypeId, usize>>) -> Result<usize> {
+        self.resolve_work(Work::Source { id, environment: 0 }, sub, holes)
     }
 
     pub(super) fn named_type(
@@ -155,12 +160,14 @@ impl Compiler<'_> {
                 span,
             },
             sub,
+            None,
         )
     }
 
-    fn resolve_work(&mut self, start: Work, sub: &BTreeMap<String, usize>) -> Result<usize> {
+    fn resolve_work(&mut self, start: Work, sub: &BTreeMap<String, usize>,
+        holes: Option<&BTreeMap<a::TypeId, usize>>) -> Result<usize> {
         self.associated_queries.resolution_depth += 1;
-        let result = self.resolve_frames(start, sub);
+        let result = self.resolve_frames(start, sub, holes);
         self.associated_queries.resolution_depth -= 1;
         if self.associated_queries.resolution_depth == 0 && self.associated_queries.refresh_copy {
             if result.is_ok() { self.refresh_associated_tuple_copy(); }
@@ -169,7 +176,8 @@ impl Compiler<'_> {
         result
     }
 
-    fn resolve_frames(&mut self, start: Work, sub: &BTreeMap<String, usize>) -> Result<usize> {
+    fn resolve_frames(&mut self, start: Work, sub: &BTreeMap<String, usize>,
+        holes: Option<&BTreeMap<a::TypeId, usize>>) -> Result<usize> {
         let mut work = Resolution::new(start, sub);
         while let Some(frame) = work.pending.pop() {
             match frame {
@@ -199,7 +207,16 @@ impl Compiler<'_> {
                     match &node.kind {
                         a::Type::Dyn(_) => unreachable!(),
                         a::Type::Infer => {
-                            return Err(err(node.span, "E_TYPE", "type needs an annotation"));
+                            // Substitute only the written hole. Validate the
+                            // enclosing type and its arguments as usual.
+                            let ty = match holes {
+                                Some(known) if environment == 0 => known.get(&id).copied(),
+                                _ => None,
+                            };
+                            let Some(ty) = ty else {
+                                return Err(err(node.span, "E_TYPE", "type needs an annotation"));
+                            };
+                            work.values.push(ty);
                         }
                         a::Type::Path(path) => work.pending.push(Work::Named {
                             path: path.clone(),
@@ -262,7 +279,7 @@ impl Compiler<'_> {
                     }
                 }
                 Work::Constant { id, environment } => {
-                    let value = self.generic_argument(id, true, &work.environments[environment])?;
+                    let value = self.generic_argument(id, true, None, &work.environments[environment])?;
                     work.values.push(value);
                 }
                 Work::Remember { id, environment } => {
