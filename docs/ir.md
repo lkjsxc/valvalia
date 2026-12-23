@@ -949,7 +949,7 @@ parents. The caller goes on naming the lent referent and reads the views stored
 behind it by their classes. So the referent's type, or a slice's element type, must
 not reach itself through a reference, a cell or an erased type: the same type there
 is another object whose views the caller does not name. A stored exclusive view
-needs its exact entry referent.
+follows the rule for [taken views](#taken-views).
 
 An access that reads the stored reference reads its storage, and
 conflicts with a loan over that
@@ -1545,6 +1545,7 @@ return-leaf 0 [RESULT_PROJECTION ...] exact INPUT [or INPUT ...]
 return-leaf 0 [RESULT_PROJECTION ...] bound INPUT [or INPUT ...]
 return-leaf 0 [RESULT_PROJECTION ...] disjoint INPUT
 return-leaf 0 [RESULT_PROJECTION ...] static
+return-leaf 0 [RESULT_PROJECTION ...] taken INPUT
 ```
 
 An INPUT is a parameter index followed by projections selecting its stored
@@ -1553,6 +1554,46 @@ once. `exact` preserves the selected referent; `bound` permits a descendant.
 `static` permits immutable module-lifetime storage. A call transports the
 actual arguments' provenance through the declared contract. A local owner or
 temporary reference carrier cannot become an escaping view's origin.
+
+### Taken views
+
+`taken` says that an exclusive result leaf is part of the exclusive view that
+its input selected on entry, and that the input no longer holds that part. The
+caller can then use the result beside the input:
+
+```text
+fn next 1 Option<&mut T>
+return-leaf 0 variant 1 0 taken 0 deref field 0 variant 1 0
+```
+
+The input is one slot: a path from an exclusive parameter to a `&mut` leaf,
+through exclusive references, struct fields and enum fields only. No type on the
+path contains itself. The slot's referent, or its element type, must not reach
+itself through a reference, a cell or an erased type. Two selected slots are
+equal, or neither is a prefix of the other. The leaf is no store and no
+`disjoint` leaf. Binary origin tag 5 precedes the parameter index and selector.
+
+The slot has no holder in the body, so the checker records its content. At entry
+this is the referent named by the slot, with the cut after its last dereference.
+
+- **Leave.** `replace` moves the content of a slot into its result. The result
+  no longer belongs to the storage that holds the slot.
+- **Enter.** An assignment or `replace` is the only way for an exclusive view
+  into storage behind a parameter. The target must be a slot, and the view must be
+  part of that slot's entry referent. The view must also be free: it has no live
+  parent, and no live loan descends from it or overlaps it. The slot keeps no
+  loan that a later use of such a view would meet.
+- **Return.** Each taken leaf is part of its slot's entry referent, has no live
+  parent, and is separate from the slot's content and from other taken leaves.
+- **Call.** The input must resolve to one exact holder: a local leaf or a slot of
+  the caller. The holder's loan is divided at the call's instruction position.
+  The holder keeps side zero, and each taken leaf gets a side of its own. This
+  happens before any other leaf of the contract is resolved.
+
+A path through a slot keeps its name without a cut and overlaps every view that
+left the slot. The cut is part of the identity of a source, so no join merges the
+two names. The contract needs a direct call: dynamic slots, witnesses and callable
+binding refuse it. [Accepted, refused and forged cases](../tests/conformance/taken/).
 
 ### Disjoint returned pairs
 

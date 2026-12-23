@@ -2392,7 +2392,7 @@ caller executes both arms in order.
 | Option/Result | Canonical source declarations and re-exports; conditional derives, views, owned and/or/transpose and selected map/default combinators. Eager arguments evaluate before call, lazy callbacks only on selected variants; unused captures/payloads still clean up normally. | Some nested receiver expressions need annotations. Option::expect, Result::expect and Result::expect_err with a string-literal message trap at the call site with that message (Result omits its other payload); another message expression is evaluated and the trap keeps fixed library text. Result::unwrap omits its dynamic error payload and reports the callee site; all sites retain their source path and line. To retain errno and the operation site, use an already granted output writer: `match operation() { Ok(value) => value, Err(errno) => { output.write(format!("operation: errno {errno}\n").as_bytes()); panic!("operation failed") } }`. |
 | Option extras | xor, zip/unzip, flatten, replace/insert/get_or_insert/get_or_insert_default, take_if, is_some_and/is_none_or, ok_or/ok_or_else. None predicates yield false/true respectively. filter borrows the payload then keeps/drops the owner. take_if lends it exclusively, and a change stays when the predicate answers false. | Returned views preserve selected input/factory origins. as_slice/as_mut_slice are absent: a slice borrows array or Vec storage, never a single value. |
 | Option<&T>/Option<&mut T> | copied uses Copy without Clone; cloned invokes Clone once for Some, never None. | Owned clones may be independent, but nested views retain external origins. |
-| Vec/slice access | is_empty/get/first/last and mutable slice counterparts; invalid get returns None, including usize::MAX. contains borrows query/elements and uses eq in order without copying/consuming. | Returned references retain collection footprints. |
+| Vec/slice access | is_empty/get/first/last and mutable slice counterparts; `iter_mut` on a Vec, slice or array; invalid get returns None, including usize::MAX. contains borrows query/elements and uses eq in order without copying/consuming. | Returned references retain collection footprints. |
 | Collection copying/equality | extend_from_slice/to_vec clone in order; empty input does no clones. `vec![value; n]`, clone, to_vec, extend_from_slice and copy_from_slice handle [primitive scalar elements in bulk](../tests/conformance/bulk/scalars.vva). Vec Clone requires Clone; equality requires only PartialEq, checks length then element ==, and Vec ne negates the whole result. Nested types/floats/custom implementations follow selected traits. | Inherent clone/ne cannot replace generic contracts. Helper signatures and element constraints check independently. |
 | Slice/Vec helpers | starts_with borrows. copy_from_slice needs Copy and equal lengths, including array and Vec receivers. ends_with and join also accept Vec. get_mut takes the same ranges as get. [`fill_with`, `pop_if`, `repeat`, `sort_by_cached_key` and `concat`](../tests/conformance/library_slice4/slice_owners.vva) follow Rust; sort_by_cached_key calls its key once per element, in order. [`extract_if`](../tests/conformance/library_slice4/slice_extract.vva) is lazy and linear, and leaves unvisited elements in place. `trim_ascii`, `trim_ascii_start` and `trim_ascii_end` work on bytes. concat joins rows (Vec, array or slice) or text; join also puts one element between Vec rows. Predicate split retains empty groups at delimiters. clear/truncate destroy removed elements forward. `Vec::remove` transfers the indexed element, shifts the tail in order and traps if the index is out of bounds. Stable sort/sort_by_key, retain and remove use ordinary checked source. sort_by_key requires only an ordered key, and keeps equal-key elements in their input order. | Array forms of `From` are inherent `from` functions on the four map and set types, so `.into()` does not reach them. Iterator's `eq` and a slice as the separator of `join` are absent. extract_if refuses elements that hold references. `into_boxed_slice` is absent, as `Box<[T]>` is. `select_nth_unstable`, `split_first_mut`, `split_last_mut` and `split_at_mut_checked` are absent: the checker refuses a call that returns two mutable views inside an Option, or the three views of select_nth_unstable. |
 | Arrays | `map` and [`std::array::from_fn`](../tests/conformance/library_slice4/array_map.vva) build an array in index order and move owners; `Default` needs a Default element. Slice methods (to_vec, windows, chunks, sort family, binary_search, first/last, split_first/split_last, strip_prefix/strip_suffix, rotate_left/rotate_right, get with any usize range) apply to arrays directly. | Built through a Vec, so `map` allocates. |
@@ -2844,11 +2844,34 @@ while the saved reference remains live. A loop that [only sometimes replaces it]
 is still refused, even though Rust accepts it.
 It lowers to a counted index loop in ordinary checked IR and adds no
 Iterator implementation: a generic `I: IntoIterator` parameter still refuses
-these types. `iter_mut()` on Vec, slices and arrays gives a lending view with
-`next`, `next_back`, `len` and `for_each`, and `for` accepts it directly; it is
-not an Iterator, so `iter_mut().enumerate()` and other adapters refuse
-([cases](../tests/conformance/library_slice4/iter_mut.vva)). A nominal type's own implementation for `&mut Type`
+these types. A nominal type's own implementation for `&mut Type`
 is used as written. [Mutable iteration cases](../tests/conformance/mutable_iteration/).
+
+`iter_mut()` on a Vec, slice or array gives an `Iterator` with `Item = &'a mut T`.
+Its items can live side by side, and adapters such as `enumerate` pass them on.
+It also has `next_back` and `len`. A `for` directly over it lowers to the same
+counted loop as `for x in &mut xs`, so such loops
+[nest](../tests/conformance/library_slice4/iter_mut.vva).
+You can write such an iterator yourself. Keep the rest in a field of type
+`Option<&'a mut [T]>`, take it, split it, and put one part back:
+
+```rust
+fn next(&mut self) -> Option<&'a mut T> {
+    let rest = self.rest.take()?;
+    if rest.is_empty() { return None; }
+    let (first, tail) = rest.split_at_mut(1);
+    self.rest = Some(tail);
+    Some(&mut first[0])
+}
+```
+
+The compiler checks that the item and the field share nothing. The field must hold
+part of the view that it held before, and no local view may still reach that part.
+Some programs that Rust accepts are refused: an item kept across a pass of the
+loop, a field of type `&'a mut [T]` refilled with `&mut []`, a key and a value of
+one entry as two views, and elements that hold a trait object, a callable or a
+reference to their own type.
+[Accepted and refused cases](../tests/conformance/taken/).
 Fixed arrays use the standard by-value implementation; Copy arrays remain
 usable afterward, and affine arrays transfer their elements to the iterator.
 

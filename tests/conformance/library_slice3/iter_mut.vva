@@ -1,0 +1,33 @@
+// expect: value 2256
+// Exclusive items of a Vec, a slice and an array, in for loops and through adapters.
+struct Row { cells: Vec<usize>, total: usize }
+fn double(items: &mut [usize]) { for x in items.iter_mut() { *x *= 2; } }
+fn first_two<'a>(mut items: std::iter::IterMut<'a, usize>) -> (Option<&'a mut usize>, Option<&'a mut usize>) {
+    let a = items.next();
+    let b = items.next();
+    (a, b)
+}
+pub fn probe() -> usize {
+    let mut v: Vec<usize> = Vec::new();
+    for i in 0..4 { v.push(i + 1); }
+    for (i, x) in v.iter_mut().enumerate() { *x += i * 10; }
+    double(&mut v[1..]);
+    let mut a = [1usize, 2, 3];
+    for x in a.iter_mut() { *x += 1; }
+    {
+        let mut items = a.iter_mut();
+        let x = items.next().unwrap();
+        let y = items.next().unwrap();
+        let old = *x;
+        *x = *y;
+        *y = old;
+        *y += 100;
+    }
+    let mut rows = vec![Row { cells: vec![1, 2], total: 0 }, Row { cells: vec![3], total: 0 }];
+    for row in rows.iter_mut() { for c in row.cells.iter() { row.total += *c; } }
+    if let (Some(p), Some(q)) = first_two(v.iter_mut()) { *p += 1000; *q += *p; }
+    let mut sum = 0usize;
+    for x in &v { sum += *x; }
+    for x in &a { sum += *x; }
+    sum + rows[0].total * rows[1].total - rows.len()
+}
