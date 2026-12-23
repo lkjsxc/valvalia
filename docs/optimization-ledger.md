@@ -393,3 +393,33 @@ Keep the recursive example as a control for owned results and nested joins.
 Run `python3 bench/chunks.py target/valvalia` in a checkout containing both
 baseline commits. The [driver](../bench/chunks.py) reads the old sources
 from Git and builds all variants with the same compiler.
+
+## Unchanged library proofs (2026-12-24)
+
+Growing the library raised the cost of checking an empty program by 13%,
+because every check proved all library implementation contracts and walked
+the generic call flow of all library bodies. Bootstrap already runs
+`check-library`, which proves both. Other commands now repeat these two
+proofs only when a library file differs from the embedded text.
+
+User instructions in billions for one cold `check --no-store` on a shared
+Linux x86-64 host. Before is `f6e3b7fe`, after is `f47880d7`, built by the same
+compiler at inline limit 64. Both read the same library.
+
+| Program | Before | After |
+| --- | ---: | ---: |
+| Empty | 29.54 | 26.14 |
+| Empty, embedded library | 29.45 | 25.85 |
+| [Hello](../examples/hello.vva) | 29.55 | 26.15 |
+| [Deque mutation](../tests/conformance/std_collections/deque_mutation.vva) | 30.00 | 26.60 |
+| [Reversed iterators](../tests/conformance/std_collections/rev_composition.vva) | 30.39 | 27.01 |
+| [f32 library](../tests/conformance/f32/library.vva) | 30.60 | 27.24 |
+
+The compiler and library before that growth, `12c0cc3a`, took 26.03 on the
+empty program. Each cell is one run. Elapsed time was not measured. Four altered
+libraries with a missing supertrait, a wrong method type, a growing generic
+call and an overlapping implementation give the same diagnostics as before,
+both from `check-library` and from checking an empty program.
+
+Keep. Comparing an explicit `--library-dir` with the embedded text costs about
+0.4 of the saving.
