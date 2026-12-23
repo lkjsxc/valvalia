@@ -1,0 +1,5 @@
+// expect: reject E_SUSPEND
+// The rest of the pair would have no whole value to move.
+trait Net { fn now(&mut self) -> usize; fn put(&mut self, text: &str) -> usize; fn give(&mut self, text: String) -> usize; }
+fn f<N: Net>(net: &mut N, pair: (String, String)) -> usize { let a = pair.0; let n = net.now(); n + a.len() }
+fn main() -> usize { match suspend f(_, (String::new(), String::new())) { Net::now(k) => { k.resume(1); 0 } _ => 1 } }

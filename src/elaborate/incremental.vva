@@ -135,6 +135,8 @@ fn fingerprint_impl(source: &a::Program, inputs: &[(String, Vec<u8>)], included_
     // current delta catalog saves fixed signatures, so these inputs take the
     // normal source-bound path until opaque dependencies have their own format.
     if source.impl_traits.values().any(|form| form.result.is_some()) { return None; }
+    // A continuation's fields come from a body in the same way.
+    if super::suspend::used(source) { return None; }
     // This delta catalog does not serialize the source-to-interface/witness
     // maps. Re-elaborate dyn sources so changed bodies cannot reuse stale slots.
     if source.types.iter().any(|node| matches!(node.kind, a::Type::Dyn(_))) { return None; }

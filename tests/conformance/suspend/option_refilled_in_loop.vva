@@ -1,0 +1,5 @@
+// expect: value 4
+// Each round tests again what the last one put in.
+trait Ask { fn ask(&mut self) -> bool; }
+fn f<A: Ask>(ops: &mut A) -> usize { let mut o: Option<String> = None; let mut n = 0; while ops.ask() { if let Some(x) = o { n += x.len(); } ops.ask(); o = Some(String::from("ab")); } n }
+fn main() -> usize { let mut t = suspend f(_); let mut i = 0; loop { t = match t { Ask::ask(k) => { i += 1; k.resume(i < 6) } Done(n) => return n }; } }

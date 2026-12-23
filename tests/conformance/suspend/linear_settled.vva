@@ -1,0 +1,6 @@
+// expect: value 5
+linear struct Token { n: Box<usize> }
+impl Token { fn new(n: usize) -> Token { Token { n: Box::new(n) } } fn finish(self) -> usize { let n = self.n; *n } }
+trait Ask { fn a(&mut self) -> usize; }
+fn f<A: Ask>(ops: &mut A) -> usize { let t = Token::new(3); let x = t.finish(); x + ops.a() }
+fn main() -> usize { match suspend f(_) { Ask::a(k) => match k.resume(2) { Done(n) => n, _ => 0 }, Done(n) => n } }

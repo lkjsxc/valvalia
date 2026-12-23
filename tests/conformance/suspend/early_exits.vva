@@ -1,0 +1,6 @@
+// expect: value 9
+trait Ask { fn a(&mut self, n: usize) -> Result<usize, String>; }
+fn f<A: Ask>(ops: &mut A) -> Result<usize, String> { let mut n = 0;
+ loop { let mut stop = false; for i in 0..5usize { let x = ops.a(i)?; if x == 1 { continue; } if x == 3 { stop = true; break; } n += x + 1; } if stop { break; } } if n == 4 { ops.a(7)?; } Ok(n) }
+fn main() -> usize { let mut t = suspend f(_); let mut c = 0;
+ loop { t = match t { Ask::a(i, k) => { c += 1; k.resume(if i == 7 { Err("no".to_string()) } else { Ok(i) }) } Done(Ok(n)) => return n, Done(Err(s)) => return s.len() + c + 2 }; } }

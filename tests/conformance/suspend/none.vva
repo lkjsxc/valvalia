@@ -1,0 +1,4 @@
+// expect: value 4
+trait Ask { fn a(&mut self) -> usize; fn b(&mut self, n: usize) -> usize; }
+fn f<A: Ask>(ops: &mut A, n: usize) -> usize { if n > 2 { return n; } ops.a() }
+fn main() -> usize { match suspend f(_, 4) { Done(n) => n, Ask::a(_) => 0, Ask::b(_, _) => 1 } }

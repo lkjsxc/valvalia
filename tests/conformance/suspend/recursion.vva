@@ -1,0 +1,5 @@
+// expect: reject E_SUSPEND
+// A turn cannot contain itself.
+trait Net { fn now(&mut self) -> usize; fn put(&mut self, text: &str) -> usize; fn give(&mut self, text: String) -> usize; }
+fn f<N: Net>(net: &mut N, n: usize) -> usize { let inner = suspend f(_, n); drop(inner); net.now() }
+fn main() -> usize { match suspend f(_, 1) { Net::now(k) => { k.resume(1); 0 } _ => 1 } }

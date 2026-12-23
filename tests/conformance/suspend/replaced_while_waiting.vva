@@ -1,0 +1,12 @@
+// expect: value 1
+trait Ask { fn a(&mut self, n: usize) -> Option<usize>; }
+fn f<A: Ask>(ops: &mut A, mut v: Option<String>) -> usize {
+  let mut last = None; let mut n = 0;
+  for i in 0..3usize { if v.is_none() { n += 1; } let r = ops.a(i); if let Some(x) = r { n += x; last = r; } else if last.is_some() { v = None; n += last.unwrap(); } }
+  n + match v { Some(s) => s.len() * 100, None => 1 } }
+fn reply(i: usize) -> Option<usize> { if i == 1 { None } else { Some(i + 4) } }
+struct Direct { n: usize }
+impl Ask for Direct { fn a(&mut self, n: usize) -> Option<usize> { reply(n) } }
+fn turns() -> usize { let mut t = suspend f(_, Some("ab".to_string()));
+ loop { t = match t { Ask::a(i, k) => k.resume(reply(i)), Done(n) => return n }; } }
+fn main() -> usize { assert_eq!(turns(), f(&mut Direct { n: 0 }, Some("ab".to_string()))); assert_eq!(turns(), 16); 1 }

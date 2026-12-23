@@ -1,0 +1,4 @@
+// expect: value 6
+mod net { pub trait Ask { fn a(&mut self) -> usize; } pub fn f<A: Ask>(ops: &mut A, n: usize) -> usize { hidden(ops.a()) + n } fn hidden(n: usize) -> usize { n * 2 } }
+struct S { t: Option<suspend net::f> }
+fn main() -> usize { let mut s = S { t: Some(suspend net::f(_, 2)) }; match s.t.take() { Some(net::Ask::a(k)) => match k.resume(2) { Done(n) => n, _ => 0 }, _ => 1 } }

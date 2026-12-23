@@ -1,0 +1,1113 @@
+//! A suspended function is compiled once against an operations type that no
+//! value has. Each call of an operation is a request: the locals still needed
+//! move into a continuation and the function returns. The checker sees only
+//! ordinary enums, moves and branches, and judges every loan in them.
+mod flow;
+use super::{Compiler, Instance, PendingFunction, Result, a, err, ir};
+use crate::optimizer::{reads, remap};
+use flow::{Flow, Step};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Key = (usize, Vec<usize>);
+
+#[derive(Default)]
+pub(super) struct Catalog {
+    split: BTreeMap<Key, Split>,
+    /// Continuation types whose fields are not known yet.
+    active: BTreeSet<usize>,
+}
+
+struct Site {
+    /// Position of the operation in its trait.
+    operation: usize,
+    /// What the request carries, without the operations themselves.
+    args: Vec<usize>,
+    reply: usize,
+    /// Locals the rest of the body needs, latest first.
+    saved: Vec<usize>,
+    /// Locals that end here, latest first.
+    ended: Vec<usize>,
+    line: usize,
+    column: usize,
+    file: Option<usize>,
+}
+
+/// The variant of a slot or continuation that is never built.
+const NEVER: &str = "Never";
+
+/// What one generated body returns: requests by operation and continuation
+/// variant, and whether it can finish.
+struct Returned { requests: BTreeSet<(usize, usize)>, done: bool }
+
+/// An exclusive view a generated body was given, by the local of the suspended
+/// body that holds it. Several continuation variants can hold the same one.
+struct Lent { local: usize, rest: Vec<ir::Projection>, inner: usize, inputs: Vec<ir::InputLeaf> }
+
+struct Split { function: ir::Function, flow: Flow, sites: Vec<Site> }
+
+/// Ownership of one local: absent, present, or present on some paths.
+const ABSENT: u8 = 0u8;
+const PRESENT: u8 = 1u8;
+const PERHAPS: u8 = 2u8;
+
+/// One way a local can be when several paths meet: what was moved out of it,
+/// and which enum places are known to hold a variant, or not to hold it.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Shape { moved: Vec<ir::Place>, variants: Vec<(ir::Place, usize, bool)> }
+
+/// More shapes than this become one that can be whole.
+const SHAPES: usize = 64usize;
+
+/// A local without `shapes` is whole and nothing is known about it.
+#[derive(Clone)]
+struct Owned { locals: Vec<u8>, shapes: BTreeMap<usize, Vec<Shape>>, tests: BTreeMap<usize, (ir::Place, usize)> }
+
+struct Branch { entry: Option<Owned>, first: Option<Option<Owned>>, repeated: bool }
+
+pub(super) fn attribute(attrs: &[a::Attribute]) -> Option<(usize, Option<usize>)> {
+    let found = attrs.iter().find(|attribute| attribute.name == "$suspended")?;
+    let source = found.args[0].parse::<usize>().ok()?;
+    Some((source, found.args.get(1).and_then(|text| text.parse::<usize>().ok())))
+}
+
+pub(super) fn used(source: &a::Program) -> bool {
+    source.structs.iter().any(|definition| attribute(&definition.attrs).is_some())
+}
+
+fn within(outer: &ir::Place, inner: &ir::Place) -> bool {
+    outer.local == inner.local && inner.projections.starts_with(&outer.projections)
+}
+
+impl Shape {
+    /// Whether something was moved out of `place`.
+    fn touched(&self, place: &ir::Place) -> bool {
+        for gone in &self.moved { if within(place, gone) { return true; } }
+        false
+    }
+    /// Whether `place` was moved out, alone or with what holds it.
+    fn gone(&self, place: &ir::Place) -> bool {
+        for gone in &self.moved { if within(gone, place) { return true; } }
+        false
+    }
+    /// Whether anything is known about a part of `place`.
+    fn differs(&self, place: &ir::Place) -> bool {
+        for (tested, _, _) in &self.variants { if within(place, tested) { return true; } }
+        self.touched(place)
+    }
+    /// Whether the enum at `place` is known to hold this variant, or not to.
+    fn holds(&self, place: &ir::Place, variant: usize) -> Option<bool> {
+        for (tested, found, held) in &self.variants {
+            if *tested != *place { continue; }
+            if *found == variant { return Some(*held); }
+            if *held { return Some(false); }
+        }
+        for gone in &self.moved {
+            if !within(place, gone) { continue; }
+            if let Some(ir::Projection::VariantField(found, _)) = gone.projections.get(place.projections.len()) {
+                return Some(*found == variant);
+            }
+        }
+        None
+    }
+}
+
+/// The place an operation can change without replacing the whole local.
+fn changed(op: &ir::Op) -> Option<&ir::Place> {
+    match op {
+        ir::Op::Assign { place, .. } | ir::Op::Borrow { place, mutable: true, .. }
+        | ir::Op::SliceBorrow { place, mutable: true, .. } | ir::Op::ViewRange { place, mutable: true, .. } => Some(place),
+        _ => None,
+    }
+}
+
+/// Operands that an operation takes, as opposed to the places it looks at.
+fn taken(op: &ir::Op) -> Vec<usize> {
+    match op {
+        ir::Op::ViewRange { start, end, .. } => vec![*start, *end],
+        ir::Op::Array { elements: values, .. } | ir::Op::Struct { fields: values, .. }
+        | ir::Op::Variant { fields: values, .. } | ir::Op::Call { args: values, .. }
+        | ir::Op::Intrinsic { args: values, .. } => values.clone(),
+        ir::Op::Invoke { callee, args, .. } | ir::Op::DynCall { callee, args, .. } => {
+            let mut values = args.clone();
+            values.push(*callee);
+            values
+        }
+        ir::Op::Assign { src, .. } | ir::Op::Unary { src, .. } | ir::Op::Return { src }
+        | ir::Op::Bind { environment: src, .. } | ir::Op::DynBind { source: src, .. }
+        | ir::Op::If { condition: src } => vec![*src],
+        ir::Op::Binary { left, right, .. } => vec![*left, *right],
+        _ => Vec::new(),
+    }
+}
+
+impl Owned {
+    fn new(count: usize, params: usize) -> Owned {
+        let mut locals = vec![ABSENT; count];
+        for index in 0usize..params { locals[index] = PRESENT; }
+        Owned { locals, shapes: BTreeMap::new(), tests: BTreeMap::new() }
+    }
+    fn set(&mut self, local: usize, state: u8) {
+        self.locals[local] = state;
+        self.shapes.remove(&local);
+        self.tests.remove(&local);
+        self.tests.retain(|_: &usize, test: &mut (ir::Place, usize)| test.0.local != local);
+    }
+    fn shapes(&self, local: usize) -> Vec<Shape> {
+        if self.locals[local] == ABSENT { return Vec::new(); }
+        match self.shapes.get(&local) { Some(shapes) => shapes.clone(), None => vec![Shape::default()] }
+    }
+    fn apply(&mut self, op: &ir::Op) {
+        for local in taken(op) { self.set(local, ABSENT); }
+        match op {
+            ir::Op::Read { place, moving: true, .. } | ir::Op::Drop { place } | ir::Op::DropIf { place } => {
+                if place.projections.is_empty() { self.set(place.local, ABSENT); }
+                else {
+                    let mut shapes = self.shapes(place.local);
+                    for at in 0usize..shapes.len() { if !shapes[at].moved.contains(place) { shapes[at].moved.push(place.clone()); } }
+                    self.shapes.insert(place.local, shapes);
+                }
+            }
+            _ => {}
+        }
+        if let Some(place) = changed(op) {
+            let assigned = matches!(op, ir::Op::Assign { .. });
+            if assigned && place.projections.is_empty() { self.set(place.local, PRESENT); }
+            else {
+                let mut shapes = self.shapes(place.local);
+                for at in 0usize..shapes.len() {
+                    if assigned { shapes[at].moved.retain(|moved: &ir::Place| !within(place, moved)); }
+                    shapes[at].variants.retain(|known: &(ir::Place, usize, bool)| !within(place, &known.0));
+                }
+                self.shapes.insert(place.local, shapes);
+                self.tests.retain(|_: &usize, test: &mut (ir::Place, usize)| !within(place, &test.0));
+            }
+        }
+        if let Some(local) = op.destination() { self.set(local, PRESENT); }
+        if let ir::Op::TagTest { dst, place, variant } = op { self.tests.insert(*dst, (place.clone(), *variant)); }
+    }
+    /// Take one side of a test. A shape that contradicts it cannot be here.
+    fn learn(&mut self, place: &ir::Place, variant: usize, held: bool) {
+        // The index can change before the next test.
+        for step in &place.projections { if let ir::Projection::Index(_) = step { return; } }
+        let mut shapes = Vec::new();
+        for mut shape in self.shapes(place.local) {
+            match shape.holds(place, variant) {
+                Some(known) => { if known != held { continue; } }
+                None => { shape.variants.push((place.clone(), variant, held)); }
+            }
+            shapes.push(shape);
+        }
+        self.shapes.insert(place.local, shapes);
+    }
+    /// A loop can come back with another variant in what its body changes, and
+    /// with a moved part filled again. The checker makes it give back a part
+    /// that moved on every path, but it links fewer facts than the shapes do,
+    /// so any filled part counts.
+    fn forget(&mut self, place: &ir::Place) {
+        if self.locals[place.local] == ABSENT { return; }
+        let mut shapes = self.shapes(place.local);
+        let mut filled = false;
+        for at in 0usize..shapes.len() {
+            for gone in &shapes[at].moved { if within(place, gone) || within(gone, place) { filled = true; } }
+            shapes[at].variants = Vec::new();
+        }
+        if filled && !shapes.contains(&Shape::default()) { shapes.push(Shape::default()); }
+        self.shapes.insert(place.local, shapes);
+        self.tests.retain(|_: &usize, test: &mut (ir::Place, usize)| test.0.local != place.local);
+    }
+}
+
+/// One whole shape stands for all, beside one that keeps what moved in sight.
+fn bounded(shapes: Vec<Shape>) -> Vec<Shape> {
+    if shapes.len() <= SHAPES { return shapes; }
+    let mut fewer = vec![Shape::default()];
+    for shape in shapes {
+        if !shape.moved.is_empty() { fewer.push(shape); break; }
+    }
+    fewer
+}
+
+fn joined(left: Option<Owned>, right: Option<Owned>) -> Option<Owned> {
+    let Some(mut left) = left else { return right; };
+    let Some(right) = right else { return Some(left); };
+    for index in 0usize..left.locals.len() {
+        if left.shapes.contains_key(&index) || right.shapes.contains_key(&index) {
+            let mut shapes = left.shapes(index);
+            for shape in right.shapes(index) { if !shapes.contains(&shape) { shapes.push(shape); } }
+            left.shapes.insert(index, bounded(shapes));
+        }
+        if left.locals[index] != right.locals[index] { left.locals[index] = PERHAPS; }
+    }
+    left.tests.retain(|local: &usize, test: &mut (ir::Place, usize)| right.tests.get(local) == Some(&*test));
+    Some(left)
+}
+
+/// One forward pass is enough: `forget` covers what a checked loop body can change.
+struct Walk { state: Option<Owned>, branches: Vec<Branch>, exits: Vec<Option<Owned>> }
+
+impl Walk {
+    fn new(state: Owned) -> Walk { Walk { state: Some(state), branches: Vec::new(), exits: Vec::new() } }
+    fn step(&mut self, op: &ir::Op) {
+        let mut test: Option<(ir::Place, usize)> = None;
+        if let (Some(state), ir::Op::If { condition }) = (&self.state, op) { test = state.tests.get(condition).cloned(); }
+        if let (Some(state), false) = (&mut self.state, matches!(op, ir::Op::Loop)) { state.apply(op); }
+        match op {
+            ir::Op::If { .. } => {
+                let mut entry = self.state.clone();
+                if let Some((place, variant)) = &test {
+                    if let Some(state) = &mut self.state { state.learn(place, *variant, true); }
+                    if let Some(state) = &mut entry { state.learn(place, *variant, false); }
+                }
+                self.branches.push(Branch { entry, first: None, repeated: false });
+            }
+            ir::Op::Loop => {
+                self.branches.push(Branch { entry: None, first: None, repeated: true });
+                self.exits.push(None);
+            }
+            ir::Op::Else => {
+                let branch = self.branches.last_mut().unwrap();
+                branch.first = Some(std::mem::replace(&mut self.state, branch.entry.clone()));
+            }
+            ir::Op::End => {
+                let branch = self.branches.pop().unwrap();
+                self.state = if branch.repeated { self.exits.pop().unwrap() }
+                    else { joined(self.state.take(), branch.first.unwrap_or(branch.entry)) };
+            }
+            ir::Op::Break | ir::Op::BreakTo { .. } => {
+                let depth = if let ir::Op::BreakTo { depth } = op { *depth } else { 0usize };
+                let exit = self.exits.len() - 1usize - depth;
+                let earlier = self.exits[exit].take();
+                self.exits[exit] = joined(earlier, self.state.take());
+            }
+            ir::Op::Continue | ir::Op::ContinueTo { .. } | ir::Op::Return { .. } | ir::Op::Trap { .. } => self.state = None,
+            _ => {}
+        }
+    }
+}
+
+/// The start of the loop that `depth` selects, counting outward from zero.
+fn enclosing(body: &[ir::Instruction], open: &[usize], depth: usize) -> usize {
+    let mut remaining = depth;
+    for start in open.iter().rev() {
+        if !matches!(&body[*start].op, ir::Op::Loop) { continue; }
+        if remaining == 0usize { return *start; }
+        remaining -= 1usize;
+    }
+    unreachable!()
+}
+
+/// Where control can go after each instruction.
+fn successors(body: &[ir::Instruction]) -> Vec<Vec<usize>> {
+    let mut next: Vec<Vec<usize>> = vec![Vec::new(); body.len()];
+    let mut open: Vec<usize> = Vec::new();
+    let mut leaving: Vec<(usize, usize)> = Vec::new();
+    for (at, instruction) in body.iter().enumerate() {
+        match &instruction.op {
+            ir::Op::If { .. } | ir::Op::Loop => { open.push(at); next[at].push(at + 1usize); }
+            ir::Op::Else => {
+                let start = open.pop().unwrap();
+                next[start].push(at + 1usize);
+                open.push(at);
+            }
+            ir::Op::End => {
+                let start = open.pop().unwrap();
+                match &body[start].op {
+                    ir::Op::Loop => {
+                        next[at].push(start);
+                        for (from, owner) in &leaving { if *owner == start { next[*from].push(at + 1usize); } }
+                        leaving.retain(|(_, owner)| *owner != start);
+                    }
+                    ir::Op::If { .. } => { next[start].push(at + 1usize); next[at].push(at + 1usize); }
+                    _ => { next[start].push(at + 1usize); next[at].push(at + 1usize); }
+                }
+            }
+            ir::Op::Break => leaving.push((at, enclosing(body, &open, 0usize))),
+            ir::Op::BreakTo { depth } => leaving.push((at, enclosing(body, &open, *depth))),
+            ir::Op::Continue => next[at].push(enclosing(body, &open, 0usize)),
+            ir::Op::ContinueTo { depth } => next[at].push(enclosing(body, &open, *depth)),
+            ir::Op::Return { .. } | ir::Op::Trap { .. } => {}
+            _ => next[at].push(at + 1usize),
+        }
+    }
+    next
+}
+
+/// Whether the value `local` holds after `site` is read, or replaced while it
+/// is still held. The end of a plain value's scope needs no value.
+fn needed(body: &[ir::Instruction], next: &[Vec<usize>], site: usize, local: usize) -> bool {
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut pending = next[site].clone();
+    while let Some(at) = pending.pop() {
+        if at >= body.len() || !seen.insert(at) { continue; }
+        let op = &body[at].op;
+        if let ir::Op::Drop { place } | ir::Op::DropIf { place } = op {
+            if place.local == local && place.projections.is_empty() { continue; }
+        }
+        if reads(op, local) { return true; }
+        if op.destination() == Some(local) { continue; }
+        pending.extend_from_slice(&next[at]);
+    }
+    false
+}
+
+/// What an instruction does with the operations a body was given.
+enum Use { Other, Carried, Called, Escaped }
+
+fn operations_use(op: &ir::Op, operations: &[bool]) -> Use {
+    let mut used: Vec<usize> = Vec::new();
+    for local in 0usize..operations.len() {
+        if operations[local] && (reads(op, local) || op.destination() == Some(local)) { used.push(local); }
+    }
+    if used.is_empty() { return Use::Other; }
+    match op {
+        ir::Op::Read { dst, place, .. } | ir::Op::Borrow { dst, place, .. } => {
+            if operations[*dst] && operations[place.local] { Use::Carried } else { Use::Escaped }
+        }
+        ir::Op::Assign { place, src } => {
+            if operations[*src] && operations[place.local] { Use::Carried } else { Use::Escaped }
+        }
+        ir::Op::Drop { .. } | ir::Op::DropIf { .. } => Use::Carried,
+        ir::Op::Call { args, .. } => {
+            if used.len() == 1usize && !args.is_empty() && args[0usize] == used[0usize] { Use::Called } else { Use::Escaped }
+        }
+        _ => Use::Escaped,
+    }
+}
+
+/// The local that this field of a continuation holds.
+fn held_local(split: &Split, operation: usize, step: Option<&ir::Projection>) -> Option<usize> {
+    let ir::Projection::VariantField(variant, field) = step? else { return None; };
+    let mut seen = 0usize;
+    for site in &split.sites {
+        if site.operation != operation { continue; }
+        if seen == *variant { return site.saved.get(*field).copied(); }
+        seen += 1usize;
+    }
+    None
+}
+
+/// Whether two places lie in different variants of one value.
+fn apart(left: &[ir::Projection], right: &[ir::Projection]) -> bool {
+    for (one, other) in left.iter().zip(right.iter()) {
+        if one == other { continue; }
+        return match (one, other) {
+            (ir::Projection::VariantField(one, _), ir::Projection::VariantField(other, _)) => *one != *other,
+            _ => false,
+        };
+    }
+    false
+}
+
+impl Compiler<'_> {
+    fn suspended_key(&self, source: usize, substitutions: &BTreeMap<String, usize>) -> Key {
+        let mut args = Vec::new();
+        for parameter in &self.source.functions[source].generics {
+            if parameter.lifetime { continue; }
+            if let Some(ty) = substitutions.get(&parameter.name) { args.push(*ty); }
+        }
+        (source, args)
+    }
+
+    /// The continuation of one operation: a variant for each of its requests.
+    pub(super) fn suspended_kind(&mut self, id: usize, source: usize, operation: usize, args: &[usize],
+        declared: &[ir::Field], span: a::Span) -> Result<ir::TypeKind> {
+        let asked = declared[declared.len() - 1usize].ty;
+        let key: Key = (source, args.to_vec());
+        if !self.suspend.split.contains_key(&key) {
+            self.suspend.active.insert(id);
+            let split = self.split_suspended(source, args, asked, span);
+            self.suspend.active.remove(&id);
+            let split = split?;
+            self.suspend.split.insert(key.clone(), split);
+        }
+        // The contract of `resume` names this variant for an exclusive view that
+        // it does not return. Nothing builds it, so no loan comes from it.
+        let exclusive = declared[..declared.len() - 1usize].iter().any(|field| self.exclusive(field.ty));
+        let never = if exclusive { Some(self.intern(String::new(), ir::TypeKind::Ref { inner: ir::UNIT, mutable: true })) } else { None };
+        let split = self.suspend.split.get(&key).unwrap();
+        let mut variants = Vec::new();
+        for site in &split.sites {
+            if site.operation != operation { continue; }
+            let mut fields = Vec::new();
+            for local in &site.saved {
+                fields.push(ir::Field { name: format!("{}", fields.len()), ty: split.function.locals[*local].ty });
+            }
+            variants.push(ir::Variant { name: format!("At{}", variants.len()), fields });
+        }
+        if let Some(ty) = never {
+            variants.push(ir::Variant { name: NEVER.to_string(), fields: vec![ir::Field { name: "0".to_string(), ty }] });
+        }
+        Ok(ir::TypeKind::Enum { sealed: false, variants, copy: false })
+    }
+
+    fn exclusive(&self, ty: usize) -> bool {
+        crate::check::reference_paths(&self.types, ty).iter().any(|(_, mutable)| *mutable)
+    }
+
+    fn split_suspended(&mut self, source: usize, args: &[usize], asked: usize, span: a::Span) -> Result<Split> {
+        let declaration = self.source.functions[source].clone();
+        let mut substitutions = BTreeMap::new();
+        let mut given = args.iter();
+        let operations = match &self.source.types[declaration.params[0].ty].kind {
+            a::Type::Ref { inner, .. } => match &self.source.types[*inner].kind {
+                a::Type::Path(path) => path.name.clone(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        };
+        for parameter in &declaration.generics {
+            if parameter.lifetime { continue; }
+            let ty = if parameter.name == operations { asked } else { *given.next().unwrap() };
+            substitutions.insert(parameter.name.clone(), ty);
+        }
+        self.prepare_opaque_definition(source)?;
+        let index = self.instantiate(source, substitutions)?;
+        let mut selected: Option<Instance> = None;
+        for (function, pending) in &self.pending_functions {
+            if *function != index { continue; }
+            if let PendingFunction::Source(instance) = pending { selected = Some(instance.clone()); }
+        }
+        let function = self.compile_function(index, &selected.unwrap())?;
+        self.functions[index] = function.clone();
+        self.opaque.compiled.insert(index);
+        for local in &function.locals {
+            if self.reaches_active(local.ty) {
+                return Err(err(span, "E_SUSPEND", "a suspended function cannot hold its own turn"));
+            }
+        }
+        self.split_body(function, asked)
+    }
+
+    fn reaches_active(&self, root: usize) -> bool {
+        let mut pending = vec![root];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            if self.suspend.active.contains(&ty) { return true; }
+            pending.extend_from_slice(&self.parts(ty));
+        }
+        false
+    }
+
+    /// Types stored in a value of this type, including behind owners.
+    fn parts(&self, ty: usize) -> Vec<usize> {
+        let mut parts = Vec::new();
+        match &self.types[ty].kind {
+            ir::TypeKind::Struct { fields, .. } => for field in fields { parts.push(field.ty); },
+            ir::TypeKind::Enum { variants, .. } => for variant in variants {
+                for field in &variant.fields { parts.push(field.ty); }
+            },
+            ir::TypeKind::Array { inner, .. } | ir::TypeKind::Slice { inner, .. } | ir::TypeKind::Ref { inner, .. }
+            | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Cell { inner }
+            | ir::TypeKind::RefCell { inner } => parts.push(*inner),
+            _ => {}
+        }
+        parts
+    }
+
+    fn destroyed(&self, ty: usize) -> bool {
+        !self.implementations.candidates(&self.types, &self.applications, ty,
+            &crate::generics::TraitIdentity::Builtin("Drop".to_string())).is_empty()
+    }
+
+    /// Ending such a value has no effect, so it can end early.
+    fn plain(&self, root: usize) -> bool {
+        let mut pending = vec![root];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            match &self.types[ty].kind {
+                ir::TypeKind::Unit | ir::TypeKind::Bool | ir::TypeKind::Char | ir::TypeKind::Int { .. }
+                | ir::TypeKind::F32 | ir::TypeKind::F64 | ir::TypeKind::Ref { .. } | ir::TypeKind::Slice { .. } => {}
+                ir::TypeKind::Struct { must_consume: false, .. } | ir::TypeKind::Enum { .. } => {
+                    if self.destroyed(ty) { return false; }
+                    pending.extend_from_slice(&self.parts(ty));
+                }
+                ir::TypeKind::Array { inner, .. } => pending.push(*inner),
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Whether what is left of a partly moved value still has an effect at its end.
+    fn remains(&self, place: ir::Place, ty: usize, shape: &Shape) -> bool {
+        let mut pending = vec![(place, ty)];
+        while let Some((place, ty)) = pending.pop() {
+            if shape.gone(&place) || self.plain(ty) { continue; }
+            if !shape.differs(&place) { return true; }
+            match &self.types[ty].kind {
+                ir::TypeKind::Struct { fields, must_consume, .. } => {
+                    if self.destroyed(ty) || *must_consume && !shape.touched(&place) { return true; }
+                    for (index, field) in fields.iter().enumerate() {
+                        let mut part = place.clone();
+                        part.projections.push(ir::Projection::Field(index));
+                        pending.push((part, field.ty));
+                    }
+                }
+                ir::TypeKind::Enum { variants, .. } => {
+                    if self.destroyed(ty) { return true; }
+                    for (index, variant) in variants.iter().enumerate() {
+                        if shape.holds(&place, index) == Some(false) { continue; }
+                        for (field, content) in variant.fields.iter().enumerate() {
+                            let mut part = place.clone();
+                            part.projections.push(ir::Projection::VariantField(index, field));
+                            pending.push((part, content.ty));
+                        }
+                    }
+                }
+                // An empty box only returns its storage.
+                ir::TypeKind::Box { inner } => {
+                    let mut part = place.clone();
+                    part.projections.push(ir::Projection::Deref);
+                    pending.push((part, *inner));
+                }
+                _ => return true,
+            }
+        }
+        false
+    }
+
+    fn asked_operation(&self, function: usize) -> Option<usize> {
+        let mut source: Option<usize> = None;
+        for (index, pending) in &self.pending_functions {
+            if *index != function { continue; }
+            if let PendingFunction::Source(instance) = pending { source = Some(instance.source); }
+        }
+        let source = source?;
+        for attribute in &self.source.functions[source].attrs {
+            if attribute.name == "$asked" { return attribute.args[0].parse::<usize>().ok(); }
+        }
+        None
+    }
+
+    fn split_body(&self, function: ir::Function, asked: usize) -> Result<Split> {
+        let mut operations: Vec<bool> = Vec::new();
+        for local in &function.locals { operations.push(self.holds_operations(local.ty, asked)); }
+        let mut sites: Vec<Site> = Vec::new();
+        let mut requests: Vec<usize> = Vec::new();
+        let body = self.requests(&function, &operations, &mut sites, &mut requests)?;
+        let flow = Flow::new(&body, &requests);
+        let mut split = Split { function, flow, sites };
+        split.function.body = body;
+        self.divide_locals(&mut split, &requests, &operations)?;
+        Ok(split)
+    }
+
+    /// The body without the operations; each call of one is a request.
+    fn requests(&self, function: &ir::Function, operations: &[bool], sites: &mut Vec<Site>,
+        requests: &mut Vec<usize>) -> Result<Vec<ir::Instruction>> {
+        let mut body: Vec<ir::Instruction> = Vec::new();
+        for instruction in &function.body {
+            match operations_use(&instruction.op, operations) {
+                Use::Other => { body.push(instruction.clone()); continue; }
+                Use::Carried => { continue; }
+                Use::Called => {}
+                Use::Escaped => { return Err(self.escaped(function, instruction)); }
+            }
+            let ir::Op::Call { dst, function: target, args } = instruction.op.clone() else { continue; };
+            let Some(operation) = self.asked_operation(target) else { return Err(self.escaped(function, instruction)); };
+            let given: Vec<usize> = args[1usize..].to_vec();
+            let mut request = instruction.clone();
+            request.op = ir::Op::Call { dst, function: target, args: given.clone() };
+            requests.push(body.len());
+            body.push(request);
+            sites.push(Site { operation, args: given, reply: dst, saved: Vec::new(), ended: Vec::new(),
+                line: instruction.line, column: instruction.column, file: instruction.file });
+        }
+        Ok(body)
+    }
+
+    fn escaped(&self, function: &ir::Function, instruction: &ir::Instruction) -> a::Diagnostic {
+        self.at(function, instruction,
+            "the operations of a suspended function can only be called here, not passed on or stored")
+    }
+
+    fn holds_operations(&self, ty: usize, asked: usize) -> bool {
+        if ty == asked { return true; }
+        if let ir::TypeKind::Ref { inner, .. } = &self.types[ty].kind { *inner == asked } else { false }
+    }
+
+    /// Choose at each request what its continuation holds.
+    fn divide_locals(&self, split: &mut Split, requests: &[usize], operations: &[bool]) -> Result<()> {
+        let next = successors(&split.function.body);
+        let mut owned = Owned::new(split.function.locals.len(), split.function.params);
+        for (local, held) in operations.iter().enumerate() { if *held { owned.set(local, ABSENT); } }
+        let mut walk = Walk::new(owned);
+        let mut at = 0usize;
+        for index in 0usize..split.function.body.len() {
+            let requested = at < requests.len() && requests[at] == index;
+            if requested {
+                let state: Option<Owned> = walk.state.clone();
+                if let Some(state) = state {
+                    let (saved, ended) = self.divide(&split.function, &next, index, state)?;
+                    split.sites[at].saved = saved;
+                    split.sites[at].ended = ended;
+                }
+                at += 1usize;
+            }
+            let op = &split.function.body[index].op;
+            if let (Some(state), ir::Op::Loop) = (&mut walk.state, op) {
+                let mut depth = 0usize;
+                for later in &split.function.body[index..] {
+                    match &later.op {
+                        ir::Op::Loop | ir::Op::If { .. } => depth += 1usize,
+                        ir::Op::End => depth -= 1usize,
+                        op => if let Some(place) = changed(op) { state.forget(place); },
+                    }
+                    if depth == 0usize { break; }
+                }
+            }
+            walk.step(op);
+        }
+        Ok(())
+    }
+
+    fn divide(&self, function: &ir::Function, next: &[Vec<usize>], index: usize, held: Owned)
+        -> Result<(Vec<usize>, Vec<usize>)> {
+        let mut held = held;
+        let mut saved: Vec<usize> = Vec::new();
+        let mut ended: Vec<usize> = Vec::new();
+        for local in taken(&function.body[index].op) { held.set(local, ABSENT); }
+        let mut local = function.locals.len();
+        while local > 0usize {
+            local -= 1usize;
+            if held.locals[local] == ABSENT { continue; }
+            let ty = function.locals[local].ty;
+            let shapes = held.shapes(local);
+            let partly = shapes.iter().any(|shape| !shape.moved.is_empty());
+            let effect = if partly { shapes.iter().any(|shape| self.remains(ir::Place::local(local), ty, shape)) }
+                else { !self.plain(ty) };
+            if !effect && !needed(&function.body, next, index, local) { ended.push(local); continue; }
+            if !partly && held.locals[local] == PRESENT { saved.push(local); continue; }
+            let name = &function.locals[local].name;
+            let subject = if name.is_empty() || name.starts_with('$') { "a value".to_string() } else { format!("`{name}`") };
+            let part = if partly { "partly" } else { "on some paths" };
+            return Err(self.at(function, &function.body[index],
+                &format!("{subject} was moved {part} before this request; move or drop all of it first")));
+        }
+        Ok((saved, ended))
+    }
+
+    fn at(&self, function: &ir::Function, instruction: &ir::Instruction, message: &str) -> a::Diagnostic {
+        let mut span = a::Span::default();
+        span.file = instruction.file.unwrap_or(function.file);
+        span.line = instruction.line;
+        span.column = instruction.column;
+        err(span, "E_SUSPEND", message)
+    }
+
+    /// The start function runs up to the first request, and `resume` from one
+    /// request to the next.
+    pub(super) fn suspended_body(&self, index: usize, instance: &Instance) -> Option<ir::Function> {
+        if self.contracts.is_some() { return None; }
+        let (source, operation) = attribute(&self.source.functions[instance.source].attrs)?;
+        let split = self.suspend.split.get(&self.suspended_key(source, &instance.substitutions))?;
+        let mut function = self.functions[index].clone();
+        let mut output = Output { split, types: &self.types, turn: function.result, map: Vec::new(), body: Vec::new(),
+            returned: Returned { requests: BTreeSet::new(), done: false } };
+        match operation {
+            None => {
+                let span = self.source.functions[source].span;
+                output.push(ir::Instruction { op: ir::Op::Drop { place: ir::Place::local(0usize) },
+                    file: Some(span.file), line: span.line, column: span.column });
+                output.start(&mut function);
+            }
+            Some(operation) => {
+                output.resume(&mut function, operation);
+                let span = self.source.functions[source].span;
+                output.push(ir::Instruction { op: ir::Op::Trap { message: "unreachable match".to_string() },
+                    file: Some(span.file), line: span.line, column: span.column });
+            }
+        }
+        let body = std::mem::replace(&mut output.body, Vec::new());
+        function.body = body;
+        if function.return_source.is_some() {
+            let leaves = self.turn_contract(&function.locals[..function.params], function.result,
+                Some((split, operation, &output.returned)));
+            function.return_source = Some(ir::ReturnSource::Leaves(leaves));
+        }
+        Some(function)
+    }
+
+    /// The region of a continuation type, when `syntax` names one.
+    pub(super) fn suspended_region(&self, syntax: a::TypeId) -> Option<String> {
+        if self.contracts.is_some() { return None; }
+        let a::Type::Path(path) = &self.source.types[syntax].kind else { return None; };
+        let a::Item::Struct(index) = self.source.declarations[path.declaration?].item else { return None; };
+        attribute(&self.source.structs[index].attrs)?;
+        match &self.source.types[*path.args.first()?].kind {
+            a::Type::Path(region) if region.name.starts_with('\'') => Some(region.name.clone()),
+            _ => None,
+        }
+    }
+
+    /// Every stored view, and every shared view behind one, with whether it is
+    /// exclusive.
+    pub(super) fn view_leaves(&self, root: usize) -> Vec<(Vec<ir::Projection>, bool, bool)> {
+        let mut leaves = Vec::new();
+        let mut pending: Vec<(usize, Vec<ir::Projection>, Vec<usize>)> = vec![(root, Vec::new(), Vec::new())];
+        while let Some((ty, path, referents)) = pending.pop() {
+            for (relative, mutable) in crate::check::reference_paths(&self.types, ty) {
+                let mut leaf = path.clone();
+                leaf.extend_from_slice(&relative);
+                let borrowed = !referents.is_empty();
+                if borrowed && mutable { continue; }
+                leaves.push((leaf.clone(), mutable, borrowed));
+                let Some(inner) = self.referent(ty, &relative) else { continue; };
+                if !self.has_view(inner) || referents.contains(&inner) { continue; }
+                leaf.push(ir::Projection::Deref);
+                let mut referents = referents.clone();
+                referents.push(inner);
+                pending.push((inner, leaf, referents));
+            }
+        }
+        leaves
+    }
+
+    fn referent(&self, root: usize, path: &[ir::Projection]) -> Option<usize> {
+        let mut ty = root;
+        for projection in path {
+            ty = match (projection, &self.types[ty].kind) {
+                (ir::Projection::Field(field), ir::TypeKind::Struct { fields, .. }) => fields.get(*field)?.ty,
+                (ir::Projection::VariantField(variant, field), ir::TypeKind::Enum { variants, .. }) =>
+                    variants.get(*variant)?.fields.get(*field)?.ty,
+                (ir::Projection::Each, ir::TypeKind::Array { inner, .. } | ir::TypeKind::Slice { inner, .. }
+                    | ir::TypeKind::Vec { inner })
+                | (ir::Projection::Deref, ir::TypeKind::Box { inner } | ir::TypeKind::Ref { inner, .. })
+                | (_, ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner }) => *inner,
+                _ => return None,
+            };
+        }
+        if let ir::TypeKind::Ref { inner, .. } = &self.types[ty].kind { Some(*inner) } else { None }
+    }
+
+    /// A turn can hold any view it was given. The bodies then narrow this,
+    /// unless one exclusive view is all there is.
+    pub(super) fn suspended_contract(&self, source: &a::Function, locals: &[ir::Local], result: usize,
+        substitutions: &BTreeMap<String, usize>) -> Option<(Vec<ir::ReturnLeaf>, bool)> {
+        if self.contracts.is_some() { return None; }
+        let (index, operation) = attribute(&source.attrs)?;
+        let split = self.suspend.split.get(&self.suspended_key(index, substitutions));
+        let settled = match split { Some(split) => self.settled(locals, result, split, operation), None => false };
+        Some((self.turn_contract(locals, result, None), !settled))
+    }
+
+    /// What a body was given, apart from the variant that is never built.
+    fn given(&self, locals: &[ir::Local]) -> (Vec<(ir::InputLeaf, bool)>, Option<ir::InputLeaf>) {
+        let mut inputs = Vec::new();
+        let mut never: Option<ir::InputLeaf> = None;
+        for (index, local) in locals.iter().enumerate() {
+            for (projections, mutable, _) in self.view_leaves(local.ty) {
+                let unbuilt = index == 0usize && self.never(local.ty, projections.first());
+                let input = ir::InputLeaf { index, projections };
+                if unbuilt { never = Some(input); } else { inputs.push((input, mutable)); }
+            }
+        }
+        (inputs, never)
+    }
+
+    /// Whether every view here is the same exclusive one.
+    fn settled(&self, locals: &[ir::Local], result: usize, split: &Split, operation: Option<usize>) -> bool {
+        let (inputs, _) = self.given(locals);
+        if inputs.iter().any(|(_, mutable)| !*mutable) { return false; }
+        if crate::check::reference_paths(&self.types, result).iter().any(|(_, mutable)| !*mutable) { return false; }
+        self.lent(locals, &inputs, split, operation).len() == 1usize
+    }
+
+    fn turn_contract(&self, locals: &[ir::Local], result: usize, body: Option<(&Split, Option<usize>, &Returned)>)
+        -> Vec<ir::ReturnLeaf> {
+        let (inputs, never) = self.given(locals);
+        let paths = crate::check::reference_paths(&self.types, result);
+        let mut settled = false;
+        let mut named: BTreeMap<Vec<ir::Projection>, Vec<ir::InputLeaf>> = BTreeMap::new();
+        if let Some((split, operation, returned)) = body {
+            let lent = self.lent(locals, &inputs, split, operation);
+            named = self.unreturned_sources(result, &paths, split, &lent, returned);
+            settled = self.settled(locals, result, split, operation);
+        }
+        let mut leaves = Vec::new();
+        for (projections, mutable) in paths {
+            let mut matching: Vec<ir::InputLeaf> = Vec::new();
+            let mut exact = false;
+            let unreturned = self.unreturned(result, &projections, body.map(|(_, _, returned)| returned));
+            if mutable && unreturned {
+                if let Some(selected) = named.get(&projections) {
+                    matching = selected.clone();
+                    // A body that hands a view on is seen to keep it whole.
+                    exact = !settled && self.whole(locals, result, &projections, &matching);
+                }
+            } else {
+                // An exclusive view is named for its own place, so a shared one
+                // that is not returned either must not name it as well.
+                for (input, exclusive) in &inputs {
+                    let fits = if mutable { *exclusive } else { !*exclusive || !unreturned };
+                    if fits { matching.push(input.clone()); }
+                }
+            }
+            if mutable && matching.is_empty() { if let Some(input) = &never { matching.push(input.clone()); } }
+            let origin = if matching.is_empty() { ir::LeafOrigin::Static }
+                else { ir::LeafOrigin::Inputs { inputs: matching, exact } };
+            leaves.push(ir::ReturnLeaf { store: None, separated: false, projections, origin });
+        }
+        leaves
+    }
+
+    fn whole(&self, locals: &[ir::Local], result: usize, path: &[ir::Projection], inputs: &[ir::InputLeaf]) -> bool {
+        let several = |step: &ir::Projection| matches!(step, ir::Projection::Each | ir::Projection::Knot(_));
+        if path.iter().any(several) { return false; }
+        let Some(inner) = self.referent(result, path) else { return false; };
+        for input in inputs {
+            if input.projections.iter().any(several) { return false; }
+            if self.referent(locals[input.index].ty, &input.projections) != Some(inner) { return false; }
+        }
+        true
+    }
+
+    fn lent(&self, locals: &[ir::Local], inputs: &[(ir::InputLeaf, bool)], split: &Split, operation: Option<usize>) -> Vec<Lent> {
+        let mut lent: Vec<Lent> = Vec::new();
+        for (input, exclusive) in inputs {
+            if !*exclusive { continue; }
+            let (local, start) = match operation {
+                None => (input.index, 0usize),
+                Some(operation) => {
+                    if input.index != 0usize { continue; }
+                    let Some(local) = held_local(split, operation, input.projections.first()) else { continue; };
+                    (local, 1usize)
+                }
+            };
+            let rest: Vec<ir::Projection> = input.projections[start..].to_vec();
+            let Some(inner) = self.referent(locals[input.index].ty, &input.projections) else { continue; };
+            let mut at = 0usize;
+            while at < lent.len() && (lent[at].local != local || lent[at].rest != rest) { at += 1usize; }
+            if at == lent.len() { lent.push(Lent { local, rest, inner, inputs: Vec::new() }); }
+            lent[at].inputs.push(input.clone());
+        }
+        lent
+    }
+
+    /// A body returns nothing at these places, so any source is true of them.
+    /// The one a later turn will have there keeps a loop over turns stable.
+    /// Places that can be there together get different ones.
+    fn unreturned_sources(&self, turn: usize, paths: &[(Vec<ir::Projection>, bool)], split: &Split, lent: &[Lent],
+        returned: &Returned) -> BTreeMap<Vec<ir::Projection>, Vec<ir::InputLeaf>> {
+        let mut chosen: Vec<(Vec<ir::Projection>, usize)> = Vec::new();
+        for held in vec![true, false] {
+            for (path, mutable) in paths {
+                if !*mutable || !self.unreturned(turn, path, Some(returned)) { continue; }
+                if chosen.iter().any(|(known, _)| *known == *path) { continue; }
+                let mut local: Option<usize> = None;
+                if let (Some(ir::Projection::VariantField(0usize, _)), Some(ir::Projection::VariantField(operation, field)))
+                    = (path.first(), path.get(1usize)) {
+                    let ir::TypeKind::Enum { variants, .. } = &self.types[turn].kind else { continue; };
+                    let ir::TypeKind::Enum { variants, .. } = &self.types[variants[0usize].fields[0usize].ty].kind else { continue; };
+                    let continuation = &variants[*operation].fields;
+                    // An argument that this request does carry may be the same view.
+                    // Another variant of its continuation is never there with it.
+                    if returned.requests.iter().any(|(asked, _)| *asked == *operation)
+                        && (*field + 1usize != continuation.len() || self.lends(paths, *operation, continuation.len() - 1usize)) { continue; }
+                    if *field + 1usize == continuation.len() {
+                        if self.never(continuation[*field].ty, path.get(2usize)) { continue; }
+                        local = held_local(split, *operation, path.get(2usize));
+                    }
+                }
+                let Some(inner) = self.referent(turn, path) else { continue; };
+                let mut best: Option<usize> = None;
+                for (at, known) in lent.iter().enumerate() {
+                    if held {
+                        if local == Some(known.local) && path[3usize..] == known.rest[..] { best = Some(at); }
+                        continue;
+                    }
+                    if chosen.iter().any(|(other, used)| *used == at && !apart(other, path)) { continue; }
+                    if best.is_none_or(|earlier| known.inner == inner && lent[earlier].inner != inner) { best = Some(at); }
+                }
+                if let Some(at) = best { chosen.push((path.clone(), at)); }
+            }
+        }
+        let mut sources = BTreeMap::new();
+        for (path, at) in chosen { sources.insert(path, lent[at].inputs.clone()); }
+        sources
+    }
+
+    /// Whether an argument of this operation holds an exclusive view.
+    fn lends(&self, paths: &[(Vec<ir::Projection>, bool)], operation: usize, continuation: usize) -> bool {
+        paths.iter().any(|(path, mutable)| *mutable
+            && matches!(path.first(), Some(ir::Projection::VariantField(0usize, _)))
+            && matches!(path.get(1usize), Some(ir::Projection::VariantField(asked, field)) if *asked == operation && *field != continuation))
+    }
+
+    fn never(&self, ty: usize, step: Option<&ir::Projection>) -> bool {
+        match (step, &self.types[ty].kind) {
+            (Some(ir::Projection::VariantField(variant, _)), ir::TypeKind::Enum { variants, .. }) => variants[*variant].name == NEVER,
+            _ => false,
+        }
+    }
+
+    /// Whether a view at this place of a turn cannot come from this body.
+    fn unreturned(&self, turn: usize, path: &[ir::Projection], returned: Option<&Returned>) -> bool {
+        let Some(ir::Projection::VariantField(kind, _)) = path.first() else { return false; };
+        if *kind == 1usize { return returned.is_some_and(|returned| !returned.done); }
+        let Some(ir::Projection::VariantField(operation, field)) = path.get(1usize) else { return false; };
+        let ir::TypeKind::Enum { variants, .. } = &self.types[turn].kind else { return false; };
+        let ir::TypeKind::Enum { variants, .. } = &self.types[variants[0usize].fields[0usize].ty].kind else { return false; };
+        let fields = &variants[*operation].fields;
+        let continued = *field + 1usize == fields.len();
+        if continued && self.never(fields[*field].ty, path.get(2usize)) { return true; }
+        let Some(returned) = returned else { return false; };
+        for (asked, variant) in &returned.requests {
+            if *asked != *operation { continue; }
+            if !continued { return false; }
+            if let Some(ir::Projection::VariantField(held, _)) = path.get(2usize) { if *held == *variant { return false; } }
+        }
+        true
+    }
+}
+
+struct Output<'a> {
+    split: &'a Split,
+    types: &'a Vec<ir::Type>,
+    turn: usize,
+    /// Position of each local of the suspended body in this one.
+    map: Vec<usize>,
+    body: Vec<ir::Instruction>,
+    returned: Returned,
+}
+
+impl Output<'_> {
+    fn local(&self, function: &mut ir::Function, ty: usize) -> usize {
+        function.locals.push(ir::Local { name: "$".to_string(), ty, mutable: false });
+        function.locals.len() - 1usize
+    }
+    fn push(&mut self, instruction: ir::Instruction) { self.body.push(instruction); }
+    fn at(&mut self, site: &Site, op: ir::Op) {
+        self.body.push(ir::Instruction { op, file: site.file, line: site.line, column: site.column });
+    }
+
+    fn start(&mut self, function: &mut ir::Function) {
+        let source = &self.split.function;
+        // An empty slot stands where the operations were, so locals keep their places.
+        for local in 0usize..source.locals.len() {
+            self.map.push(local);
+            if local >= source.params { function.locals.push(source.locals[local].clone()); }
+            else if local > 0usize { function.locals[local].mutable = source.locals[local].mutable; }
+        }
+        let steps = self.split.flow.start();
+        self.steps(function, steps, None);
+    }
+
+    fn resume(&mut self, function: &mut ir::Function, operation: usize) {
+        let split = self.split;
+        for local in &split.function.locals {
+            self.map.push(function.locals.len());
+            function.locals.push(local.clone());
+        }
+        let mut variant = 0usize;
+        for (number, site) in split.sites.iter().enumerate() {
+            if site.operation != operation { continue; }
+            let test = self.local(function, ir::BOOL);
+            self.at(site, ir::Op::TagTest { dst: test, place: ir::Place::local(0usize), variant });
+            self.at(site, ir::Op::If { condition: test });
+            for (field, local) in site.saved.iter().enumerate() {
+                let moving = !super::is_copy(self.types, split.function.locals[*local].ty);
+                let place = ir::Place { local: 0usize, projections: vec![ir::Projection::VariantField(variant, field)] };
+                let dst = self.map[*local];
+                self.at(site, ir::Op::Read { dst, place, moving });
+            }
+            self.at(site, ir::Op::Drop { place: ir::Place::local(0usize) });
+            let dst = self.map[site.reply];
+            self.at(site, ir::Op::Read { dst, place: ir::Place::local(1usize), moving: true });
+            self.steps(function, split.flow.resume(number), Some(number));
+            self.at(site, ir::Op::End);
+            variant += 1usize;
+        }
+    }
+
+    /// `answered` is the request whose continuation gave its locals back.
+    fn steps(&mut self, function: &mut ir::Function, steps: Vec<Step>, answered: Option<usize>) {
+        let split = self.split;
+        let mut owned = Owned::new(split.function.locals.len(), 0usize);
+        match answered {
+            None => for local in 1usize..split.function.params { owned.set(local, PRESENT); },
+            Some(number) => {
+                for local in &split.sites[number].saved { owned.set(*local, PRESENT); }
+                owned.set(split.sites[number].reply, PRESENT);
+            }
+        }
+        let mut walk = Walk::new(owned);
+        // Depth of the control blocks that begin in code nothing reaches.
+        let mut skipped = 0usize;
+        for step in steps {
+            let reached = walk.state.is_some();
+            let instruction = match step {
+                Step::Site(site) => {
+                    if reached { self.request(function, &walk, site); }
+                    walk.state = None;
+                    continue;
+                }
+                Step::Op(instruction) => instruction,
+            };
+            if skipped > 0usize || !reached {
+                match &instruction.op {
+                    ir::Op::If { .. } | ir::Op::Loop => { skipped += 1usize; continue; }
+                    ir::Op::End if skipped > 0usize => { skipped -= 1usize; continue; }
+                    ir::Op::Else if skipped == 0usize => {}
+                    ir::Op::End => {}
+                    _ => continue,
+                }
+            }
+            let mut op = instruction.op.clone();
+            if let ir::Op::Drop { place } | ir::Op::DropIf { place } = &instruction.op {
+                let state = walk.state.as_ref().unwrap();
+                if place.projections.is_empty() {
+                    if state.locals[place.local] == ABSENT { continue; }
+                    if state.locals[place.local] == PERHAPS { op = ir::Op::DropIf { place: place.clone() }; }
+                }
+            }
+            walk.step(&op);
+            let mut copy = instruction.clone();
+            if let ir::Op::Return { src } = &op {
+                self.returned.done = true;
+                let turn = self.local(function, self.turn);
+                copy.op = ir::Op::Variant { dst: turn, variant: 1usize, fields: vec![self.map[*src]] };
+                self.push(copy.clone());
+                copy.op = ir::Op::Return { src: turn };
+            } else { copy.op = remap(&op, &self.map); }
+            self.push(copy);
+        }
+    }
+
+    fn request(&mut self, function: &mut ir::Function, walk: &Walk, number: usize) {
+        let split = self.split;
+        let site = &split.sites[number];
+        let state = walk.state.as_ref().unwrap();
+        for local in &site.ended {
+            let place = ir::Place::local(self.map[*local]);
+            if state.locals[*local] == PRESENT { self.at(site, ir::Op::Drop { place }); }
+            else if state.locals[*local] == PERHAPS { self.at(site, ir::Op::DropIf { place }); }
+        }
+        let (request, continuation) = self.request_types(site.operation);
+        let mut variant = 0usize;
+        for earlier in &split.sites[..number] { if earlier.operation == site.operation { variant += 1usize; } }
+        self.returned.requests.insert((site.operation, variant));
+        let held = self.local(function, continuation);
+        let mut fields = Vec::new();
+        for local in &site.saved { fields.push(self.map[*local]); }
+        self.at(site, ir::Op::Variant { dst: held, variant, fields });
+        let asked = self.local(function, request);
+        let mut fields = Vec::new();
+        for local in &site.args { fields.push(self.map[*local]); }
+        fields.push(held);
+        self.at(site, ir::Op::Variant { dst: asked, variant: site.operation, fields });
+        let turn = self.local(function, self.turn);
+        self.at(site, ir::Op::Variant { dst: turn, variant: 0usize, fields: vec![asked] });
+        self.at(site, ir::Op::Return { src: turn });
+    }
+
+    /// The request enum of the turn and the continuation of one operation.
+    fn request_types(&self, operation: usize) -> (usize, usize) {
+        let ir::TypeKind::Enum { variants, .. } = &self.types[self.turn].kind else { unreachable!() };
+        let request = variants[0usize].fields[0usize].ty;
+        let ir::TypeKind::Enum { variants, .. } = &self.types[request].kind else { unreachable!() };
+        (request, variants[operation].fields.last().unwrap().ty)
+    }
+}

@@ -1,0 +1,6 @@
+// expect: reject E_SUSPEND
+// Neither turn could have a size.
+trait Ask { fn a(&mut self) -> usize; }
+fn f<A: Ask>(ops: &mut A, n: usize) -> usize { let t = suspend g(_, n); let x = ops.a(); drop(t); x }
+fn g<A: Ask>(ops: &mut A, n: usize) -> usize { let t = suspend f(_, n); let x = ops.a(); drop(t); x }
+fn main() -> usize { match suspend f(_, 1) { Ask::a(k) => 1, Done(n) => n } }

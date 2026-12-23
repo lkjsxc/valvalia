@@ -1,0 +1,614 @@
+//! A suspended function becomes ordinary items before names resolve: one turn
+//! type, one request enum per operations trait, one continuation per operation
+//! and a start function. Their bodies only fix the types here. The elaborator
+//! fills them from the checked body of the function itself.
+use super::{FunctionId, FunctionOwner, Namespace, Resolver, Result};
+use crate::ast::*;
+use crate::syntax::suspend::SUSPEND;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Reserved item names. The rest is an arena index, then an optional member.
+const TURN: &str = "$turn:";
+const REQUEST: &str = "$request:";
+const START: &str = "$start:";
+const REGION: &str = "'$s";
+/// Type nodes 0 and 1 are the shared omitted type and unit.
+const UNIT: usize = 1;
+
+fn problem(span: Span, message: &str) -> Diagnostic { Diagnostic::new(span, "E_SUSPEND", message) }
+
+fn plain(name: String, args: Vec<TypeId>) -> Path {
+    Path { qualification: None, declaration: None, name, args, bindings: Vec::new() }
+}
+
+pub(super) fn needed(program: &Program) -> bool {
+    program.exprs.iter().any(|node| matches!(&node.kind, Expr::Path(path) if path.name.starts_with(SUSPEND)))
+        || program.types.iter().any(|node| matches!(&node.kind, Type::Path(path) if path.name.starts_with(SUSPEND)))
+}
+
+/// The item a reserved path names, and the member written after it.
+pub(super) fn reserved(name: &str) -> Option<(Item, String)> {
+    let (rest, kind) = if let Some(rest) = name.strip_prefix(TURN) { (rest, 0usize) }
+        else if let Some(rest) = name.strip_prefix(REQUEST) { (rest, 1usize) }
+        else { (name.strip_prefix(START)?, 2usize) };
+    let (index, member) = match rest.find("::") {
+        Some(at) => (&rest[..at], rest[at..].to_string()),
+        None => (rest, String::new()),
+    };
+    let index = index.parse::<usize>().ok()?;
+    let item = match kind { 0usize => Item::Alias(index), 1usize => Item::Enum(index), _ => Item::Function(index) };
+    Some((item, member))
+}
+
+/// The function name written after `suspend`.
+fn written(name: &str) -> Option<String> {
+    if name.starts_with(SUSPEND) { Some(name[SUSPEND.len()..].to_string()) } else { None }
+}
+
+/// What one suspended function generated.
+#[derive(Clone)]
+struct Suspended { alias: usize, start: usize }
+
+struct Expansion<'a> {
+    names: &'a Resolver<'a>,
+    p: Program,
+    turn: Option<usize>,
+    slot: Option<usize>,
+    requests: BTreeMap<usize, usize>,
+    done: BTreeMap<usize, Suspended>,
+}
+
+/// The operations parameter of a suspended function.
+struct Operations { generic: String, declaration: usize, bound: TypeId, args: Vec<TypeId> }
+
+pub(super) fn expand(source: &Program) -> Result<Program> {
+    let names = Resolver::new(source)?;
+    let mut expansion = Expansion { names: &names, p: source.clone(), turn: None, slot: None,
+        requests: BTreeMap::new(), done: BTreeMap::new() };
+    for id in 0usize..source.types.len() {
+        let node = source.types[id].clone();
+        let Type::Path(mut path) = node.kind else { continue; };
+        let Some(name) = written(&path.name) else { continue; };
+        let scope = match node.block { Some(block) => source.scopes.len() + block, None => node.scope };
+        let item = expansion.function(&name, scope, node.span)?;
+        path.name = format!("{TURN}{}", item.alias);
+        expansion.p.types[id].kind = Type::Path(path);
+    }
+    for id in 0usize..source.exprs.len() {
+        let node = source.exprs[id].clone();
+        let Expr::Path(mut path) = node.kind else { continue; };
+        let Some(name) = written(&path.name) else { continue; };
+        let scope = match node.block { Some(block) => source.scopes.len() + block, None => node.scope };
+        let item = expansion.function(&name, scope, node.span)?;
+        path.name = format!("{START}{}", item.start);
+        expansion.p.exprs[id].kind = Expr::Path(path);
+    }
+    // `_` fills the slot of the operations with a value that holds nothing.
+    for id in 0usize..source.exprs.len() {
+        let node = source.exprs[id].clone();
+        let Expr::Call { callee, args } = node.kind else { continue; };
+        let suspended = match &source.exprs[callee].kind { Expr::Path(path) => written(&path.name).is_some(), _ => false };
+        if !suspended { continue; }
+        let slot = expansion.slot(source.exprs[callee].span);
+        let empty = expansion.p.exprs.len();
+        expansion.p.exprs.push(ExprNode { scope: node.scope, block: node.block, span: node.span,
+            kind: Expr::Path(plain(format!("{REQUEST}{slot}::Empty"), Vec::new())) });
+        let mut given = vec![empty];
+        given.extend_from_slice(&args);
+        expansion.p.exprs[id].kind = Expr::Call { callee, args: given };
+    }
+    expansion.turns(source)?;
+    Ok(expansion.p)
+}
+
+impl Expansion<'_> {
+    fn ty(&mut self, kind: Type, scope: ModuleId, span: Span) -> TypeId {
+        let id = self.p.types.len();
+        self.p.types.push(TypeNode { scope, block: None, kind, span, higher_ranked: None,
+            lending_input: None, trait_region: None });
+        id
+    }
+    fn named(&mut self, name: &str, args: Vec<TypeId>, scope: ModuleId, span: Span) -> TypeId {
+        self.ty(Type::Path(plain(name.to_string(), args)), scope, span)
+    }
+
+    /// Copy a written type. Every borrowed region becomes the turn's own.
+    fn copy(&mut self, id: TypeId, map: &BTreeMap<String, TypeId>) -> Result<TypeId> { self.copy_in(id, map, None) }
+
+    /// `declared` limits that to a trait's own regions, so an operation keeps
+    /// the elided and generic lifetimes its trait gives it.
+    fn copy_in(&mut self, id: TypeId, map: &BTreeMap<String, TypeId>, declared: Option<&BTreeSet<String>>) -> Result<TypeId> {
+        let selected = |name: &String| name != "'static" && declared.is_none_or(|own| own.contains(name));
+        if id <= UNIT { return Ok(id); }
+        let mut node = self.p.types[id].clone();
+        if self.p.impl_traits.contains_key(&id) {
+            return Err(problem(node.span, "a suspended function names every type, not impl Trait"));
+        }
+        node.kind = match node.kind {
+            Type::Path(mut path) => {
+                if path.qualification.is_none() && path.args.is_empty() {
+                    if let Some(selected) = map.get(&path.name) { return Ok(*selected); }
+                    if path.name == "Self" {
+                        return Err(problem(node.span, "an operation that names Self cannot be suspended"));
+                    }
+                }
+                if path.name.starts_with('\'') {
+                    if selected(&path.name) { path.name = REGION.to_string(); }
+                } else {
+                    if let Some(mut qualification) = path.qualification.clone() {
+                        qualification.receiver = self.copy_in(qualification.receiver, map, declared)?;
+                        if let Some(owner) = qualification.trait_ty { qualification.trait_ty = Some(self.copy_in(owner, map, declared)?); }
+                        path.qualification = Some(qualification);
+                    }
+                    let mut args = Vec::new();
+                    for argument in &path.args { args.push(self.copy_in(*argument, map, declared)?); }
+                    path.args = args;
+                    for index in 0usize..path.bindings.len() {
+                        let value = self.copy_in(path.bindings[index].value, map, declared)?;
+                        path.bindings[index].value = value;
+                    }
+                }
+                Type::Path(path)
+            }
+            Type::Ref { mutable, lifetime, inner } => {
+                let lifetime = if selected(&lifetime) { REGION.to_string() } else { lifetime };
+                Type::Ref { mutable, lifetime, inner: self.copy_in(inner, map, declared)? }
+            }
+            Type::Slice(inner) => Type::Slice(self.copy_in(inner, map, declared)?),
+            Type::Array { inner, len } => Type::Array { inner: self.copy_in(inner, map, declared)?, len },
+            Type::Tuple(parts) => {
+                let mut copies = Vec::new();
+                for part in parts { copies.push(self.copy_in(part, map, declared)?); }
+                Type::Tuple(copies)
+            }
+            Type::Infer | Type::Never | Type::Dyn(_) | Type::Function { .. } => {
+                return Err(problem(node.span, "this type cannot cross a suspension yet"));
+            }
+        };
+        let copy = self.p.types.len();
+        self.p.types.push(node);
+        let found = self.p.constant_arguments.get(&id).cloned();
+        if let Some(text) = found { self.p.constant_arguments.insert(copy, text); }
+        let found = self.p.array_length_spans.get(&id).copied();
+        if let Some(span) = found { self.p.array_length_spans.insert(copy, span); }
+        Ok(copy)
+    }
+
+    fn parameter(name: &str, span: Span) -> GenericParam {
+        GenericParam { name: name.to_string(), bounds: Vec::new(), default: None, lifetime: name.starts_with('\''),
+            constant: false, implicit: false, span }
+    }
+
+    /// The generated turn enum has one declaration per program.
+    fn turn(&mut self, module: &str, scope: ModuleId, span: Span) -> usize {
+        if let Some(index) = self.turn { return index; }
+        let request = self.named("$Q", Vec::new(), scope, span);
+        let result = self.named("$R", Vec::new(), scope, span);
+        let mut variants = Vec::new();
+        for (name, ty) in vec![("Request".to_string(), request), ("Done".to_string(), result)] {
+            variants.push(Variant { name, style: VariantStyle::Tuple, discriminant: None, span,
+                fields: vec![Field { name: "0".to_string(), ty, public: Visibility::Public, span }] });
+        }
+        let index = self.p.enums.len();
+        self.p.enums.push(Enum { name: "$Turn".to_string(), module: module.to_string(),
+            generics: vec![Self::parameter("$Q", span), Self::parameter("$R", span)], predicates: Vec::new(),
+            variants, attrs: Vec::new(), public: Visibility::Public, span });
+        self.turn = Some(index);
+        index
+    }
+
+    /// Stands where the operations were. A result contract has to name a source
+    /// even for an exclusive view that is not sent: the variant nothing builds.
+    fn slot(&mut self, span: Span) -> usize {
+        if let Some(index) = self.slot { return index; }
+        let module = self.p.enums[self.turn.unwrap()].module.clone();
+        let scope = self.names.scope(&module);
+        let view = self.ty(Type::Ref { mutable: true, lifetime: REGION.to_string(), inner: UNIT }, scope, span);
+        let variants = vec![
+            Variant { name: "Empty".to_string(), style: VariantStyle::Unit, discriminant: None, span, fields: Vec::new() },
+            Variant { name: "Never".to_string(), style: VariantStyle::Tuple, discriminant: None, span,
+                fields: vec![Field { name: "0".to_string(), ty: view, public: Visibility::Public, span }] }];
+        let index = self.p.enums.len();
+        self.p.enums.push(Enum { name: "$Slot".to_string(), module, generics: vec![Self::parameter(REGION, span)],
+            predicates: Vec::new(), variants, attrs: Vec::new(), public: Visibility::Public, span });
+        self.slot = Some(index);
+        index
+    }
+
+    fn receiver(&self, method: usize) -> Result<()> {
+        let function = &self.p.functions[method];
+        let borrowed = function.params.first().is_some_and(|param| param.name == "self"
+            && matches!(&self.p.types[param.ty].kind, Type::Ref { .. }));
+        if !borrowed { return Err(problem(function.span, "a suspended operation takes &self or &mut self")); }
+        if function.generics.iter().any(|parameter| !parameter.lifetime) {
+            return Err(problem(function.span, "a generic operation cannot be suspended"));
+        }
+        Ok(())
+    }
+
+    /// One variant per operation: its arguments, then its continuation.
+    fn request(&mut self, index: usize) -> Result<usize> {
+        if let Some(found) = self.requests.get(&index) { return Ok(*found); }
+        let owner = self.p.traits[index].clone();
+        if !owner.bounds.is_empty() || !owner.associated.is_empty() || !owner.constants.is_empty() {
+            return Err(problem(owner.span, "a suspended trait has only operations"));
+        }
+        let scope = self.names.scope(&owner.module);
+        let mut generics = vec![Self::parameter(REGION, owner.span)];
+        for parameter in &owner.generics { if !parameter.lifetime { generics.push(parameter.clone()); } }
+        let mut variants = Vec::new();
+        for method in &owner.methods {
+            self.receiver(*method)?;
+            let function = self.p.functions[*method].clone();
+            let name = format!("$K{}", variants.len());
+            generics.push(Self::parameter(&name, owner.span));
+            let mut fields = Vec::new();
+            for param in &function.params[1usize..] {
+                let ty = self.copy(param.ty, &BTreeMap::new())?;
+                fields.push(Field { name: format!("{}", fields.len()), ty, public: Visibility::Public, span: param.span });
+            }
+            let ty = self.named(&name, Vec::new(), scope, owner.span);
+            fields.push(Field { name: format!("{}", fields.len()), ty, public: Visibility::Public, span: function.span });
+            variants.push(Variant { name: function.name.clone(), fields, style: VariantStyle::Tuple,
+                discriminant: None, span: function.span });
+        }
+        let id = self.p.enums.len();
+        self.p.enums.push(Enum { name: format!("$request:{}", owner.name), module: owner.module.clone(), generics,
+            predicates: Vec::new(), variants, attrs: Vec::new(), public: owner.public, span: owner.span });
+        self.requests.insert(index, id);
+        Ok(id)
+    }
+
+    /// `f<C: T>(ops: &mut C, ..)` names the trait whose calls are requests.
+    fn operations(&self, index: usize) -> Result<Operations> {
+        let function = &self.p.functions[index];
+        let refusal = "a suspended function starts with ops: &mut C, where C has one trait bound";
+        let Some(first) = function.params.first() else { return Err(problem(function.span, refusal)); };
+        let Type::Ref { mutable: true, inner, .. } = &self.p.types[first.ty].kind else {
+            return Err(problem(first.span, refusal));
+        };
+        let Type::Path(path) = &self.p.types[*inner].kind else { return Err(problem(first.span, refusal)); };
+        let Some(parameter) = function.generics.iter().find(|parameter| parameter.name == path.name) else {
+            return Err(problem(first.span, refusal));
+        };
+        if parameter.bounds.len() != 1usize || !function.predicates.is_empty() {
+            return Err(problem(parameter.span, refusal));
+        }
+        let bound = parameter.bounds[0];
+        let node = &self.p.types[bound];
+        let Type::Path(bound) = &node.kind else { return Err(problem(node.span, refusal)); };
+        let found = self.names.path(node.scope, &bound.name, Namespace::Type, node.span, true)?;
+        if let Some(binding) = found.and_then(|found: super::Resolved| found.binding) {
+            if let Item::Trait(declaration) = self.names.declarations[binding.declaration].item {
+                return Ok(Operations { generic: path.name.clone(), declaration, bound: parameter.bounds[0], args: bound.args.clone() });
+            }
+        }
+        Err(problem(node.span, refusal))
+    }
+
+    fn body(&mut self, scope: ModuleId, span: Span) -> BlockId {
+        let value = self.p.exprs.len();
+        self.p.exprs.push(ExprNode { scope, block: None, span,
+            kind: Expr::Macro { name: "unreachable".to_string(), args: Vec::new(), separator: ",".to_string() } });
+        let id = self.p.blocks.len();
+        self.p.blocks.push(Block { scope, parent: None, statements: Vec::new(), tail: Some(value), span });
+        id
+    }
+
+    fn define(&mut self, function: Function) -> usize {
+        self.p.functions.push(function);
+        self.p.functions.len() - 1usize
+    }
+
+    fn function(&mut self, name: &str, scope: ModuleId, span: Span) -> Result<Suspended> {
+        let found = self.names.path(scope, name, Namespace::Value, span, true)?;
+        let Some(binding) = found.and_then(|found: super::Resolved| found.binding) else {
+            return Err(Diagnostic::new(span, "E_NAME", &format!("unresolved name {name}")));
+        };
+        let Item::Function(index) = self.names.declarations[binding.declaration].item else {
+            return Err(problem(span, "suspend requires a function"));
+        };
+        if let Some(found) = self.done.get(&index) { return Ok(found.clone()); }
+        if self.names.function_owner(FunctionId { index }) != FunctionOwner::Free {
+            return Err(problem(span, "suspend requires a free function"));
+        }
+        let operations = self.operations(index)?;
+        let function = self.p.functions[index].clone();
+        let mut contracted = vec![index];
+        contracted.extend_from_slice(&self.p.traits[operations.declaration].methods);
+        for part in contracted {
+            for attribute in &self.p.functions[part].attrs {
+                if matches!(attribute.name.as_str(), "requires" | "ensures" | "authority") {
+                    return Err(problem(attribute.span, "a contract cannot be suspended yet"));
+                }
+            }
+        }
+        let owner = self.p.traits[operations.declaration].clone();
+        let request = self.request(operations.declaration)?;
+        let site = function.span;
+        let scope = self.names.scope(&function.module);
+        let turn = self.turn(&function.module, scope, site);
+
+        // Declared type parameters stay. All regions are the turn's one region.
+        let mut generics = vec![Self::parameter(REGION, site)];
+        for parameter in &function.generics {
+            if !parameter.lifetime && parameter.name != operations.generic { generics.push(parameter.clone()); }
+        }
+        let mut arguments = Vec::new();
+        for parameter in &generics { arguments.push(self.named(&parameter.name, Vec::new(), scope, site)); }
+        let mut map = BTreeMap::new();
+        let mut selected = vec![arguments[0]];
+        let mut given = Vec::new();
+        for argument in &operations.args {
+            if !matches!(&self.p.types[*argument].kind, Type::Path(path) if path.name.starts_with('\'')) { given.push(*argument); }
+        }
+        for parameter in &owner.generics {
+            if parameter.lifetime { continue; }
+            if given.is_empty() { return Err(problem(site, "write every type argument of the operations trait")); }
+            let ty = self.copy(given.remove(0usize), &BTreeMap::new())?;
+            map.insert(parameter.name.clone(), ty);
+            selected.push(ty);
+        }
+
+        let slot = self.slot(site);
+        let region = self.named(REGION, Vec::new(), scope, site);
+        let slot = self.named(&format!("{REQUEST}{slot}"), vec![region], scope, site);
+        let mut params = vec![Param { name: "$slot".to_string(), ty: slot, mutable: false, span: site }];
+        for param in &function.params[1usize..] {
+            let ty = self.copy(param.ty, &BTreeMap::new())?;
+            params.push(Param { name: param.name.clone(), ty, mutable: false, span: param.span });
+        }
+        let asked = self.asked(index, &operations, &generics, &map, scope)?;
+        let mut continuations = Vec::new();
+        for (at, method) in owner.methods.iter().enumerate() {
+            let operation = self.p.functions[*method].name.clone();
+            let mut fields = Vec::new();
+            // The placeholder owns what the start function was given, so the
+            // generic definition is verified against the same regions.
+            for param in &params[1usize..] {
+                fields.push(Field { name: format!("{}", fields.len()), ty: param.ty, public: Visibility::Private, span: site });
+            }
+            // What any request carries, then the operations type, which the
+            // elaborator reads as the last field.
+            for method in &owner.methods {
+                let carried = self.p.functions[*method].params.clone();
+                for param in &carried[1usize..] {
+                    let ty = self.copy(param.ty, &map)?;
+                    fields.push(Field { name: format!("{}", fields.len()), ty, public: Visibility::Private, span: site });
+                }
+            }
+            fields.push(Field { name: format!("{}", fields.len()), ty: asked, public: Visibility::Private, span: site });
+            let name = format!("$k:{}:{operation}", function.name);
+            let id = self.p.structs.len();
+            self.p.structs.push(Struct { name: name.clone(), module: function.module.clone(), generics: generics.clone(),
+                predicates: Vec::new(), fields, tuple: true, unit: false, public: function.public, span: site,
+                attrs: vec![Attribute { name: "$suspended".to_string(), args: vec![format!("{index}"), format!("{at}")], span: site }] });
+            let ty = self.named(&name, arguments.clone(), scope, site);
+            continuations.push((id, ty));
+            selected.push(ty);
+        }
+        let requests = self.named(&format!("{REQUEST}{request}"), selected, scope, site);
+        let result = self.copy(function.result, &BTreeMap::new())?;
+        let target = self.named(&format!("{REQUEST}{turn}"), vec![requests, result], scope, site);
+        let alias = self.p.aliases.len();
+        self.p.aliases.push(Alias { name: format!("$turn:{}", function.name), module: function.module.clone(),
+            generics: generics.clone(), predicates: Vec::new(), ty: target, public: function.public, span: site });
+
+        let start_body = self.body(scope, site);
+        let start = Function { const_qualified: false, type_results: Vec::new(), comptime: Vec::new(), template: None,
+            name: format!("$start:{}", function.name), module: function.module.clone(), generics: generics.clone(),
+            predicates: Vec::new(), outlives: Vec::new(), params, result: target, body: Some(start_body),
+            attrs: vec![Attribute { name: "$suspended".to_string(), args: vec![format!("{index}")], span: site }],
+            public: function.public, span: site };
+        let start = self.define(start);
+        for (at, method) in owner.methods.iter().enumerate() {
+            let operation = self.p.functions[*method].clone();
+            let (_, ty) = continuations[at];
+            let reply = self.copy(operation.result, &map)?;
+            let resume_body = self.body(scope, site);
+            let resume = Function { const_qualified: false, type_results: Vec::new(), comptime: Vec::new(), template: None,
+                name: "resume".to_string(), module: function.module.clone(), generics: Vec::new(), predicates: Vec::new(),
+                outlives: Vec::new(), result: target, body: Some(resume_body), public: Visibility::Public, span: site,
+                params: vec![Param { name: "self".to_string(), ty, mutable: false, span: site },
+                    Param { name: "$reply".to_string(), ty: reply, mutable: false, span: site }],
+                attrs: vec![Attribute { name: "$suspended".to_string(),
+                    args: vec![format!("{index}"), format!("{at}")], span: site }] };
+            let resume = self.define(resume);
+            self.p.impls.push(Impl { module: function.module.clone(), generics: generics.clone(), predicates: Vec::new(),
+                target: ty, trait_ty: None, methods: vec![resume], associated: Vec::new(), constants: Vec::new(),
+                span: site, authored: None });
+        }
+        let item = Suspended { alias, start };
+        self.done.insert(index, item.clone());
+        Ok(item)
+    }
+
+    /// The operations a suspended body is compiled against. No value of this
+    /// type exists: each call of one of its methods becomes a request.
+    fn asked(&mut self, index: usize, operations: &Operations, generics: &[GenericParam],
+        map: &BTreeMap<String, TypeId>, scope: ModuleId) -> Result<TypeId> {
+        let function = self.p.functions[index].clone();
+        let owner = self.p.traits[operations.declaration].clone();
+        let site = function.span;
+        let name = format!("$ask:{}", function.name);
+        // A trait argument may name a region only if its receiver names none.
+        let bounded = owner.generics.iter().any(|parameter: &GenericParam| !parameter.bounds.is_empty());
+        let mut declared_types: Vec<GenericParam> = Vec::new();
+        let mut arguments: Vec<TypeId> = Vec::new();
+        for parameter in generics {
+            if parameter.lifetime { continue; }
+            let mut parameter = parameter.clone();
+            if !bounded { parameter.bounds = Vec::new(); }
+            arguments.push(self.named(&parameter.name, Vec::new(), scope, site));
+            declared_types.push(parameter);
+        }
+        self.p.structs.push(Struct { name: name.clone(), module: function.module.clone(), generics: declared_types.clone(),
+            predicates: Vec::new(), fields: Vec::new(), tuple: false, unit: true, public: function.public, span: site,
+            attrs: Vec::new() });
+        let target = self.named(&name, arguments, scope, site);
+        let mut declared: BTreeSet<String> = BTreeSet::new();
+        for parameter in &owner.generics { if parameter.lifetime { declared.insert(parameter.name.clone()); } }
+        let mut methods = Vec::new();
+        for (at, method) in owner.methods.iter().enumerate() {
+            let operation = self.p.functions[*method].clone();
+            self.reply(&operation)?;
+            let mut params = Vec::new();
+            for (place, param) in operation.params.iter().enumerate() {
+                let ty = if place == 0usize {
+                    let Type::Ref { mutable, lifetime, .. } = self.p.types[param.ty].kind.clone() else { unreachable!() };
+                    let receiver = self.named("Self", Vec::new(), scope, param.span);
+                    self.ty(Type::Ref { mutable, lifetime, inner: receiver }, scope, param.span)
+                } else { self.copy_in(param.ty, map, Some(&declared))? };
+                params.push(Param { name: param.name.clone(), ty, mutable: false, span: param.span });
+            }
+            let result = self.copy_in(operation.result, map, Some(&declared))?;
+            let body = self.body(scope, site);
+            methods.push(self.define(Function { const_qualified: false, type_results: Vec::new(), comptime: Vec::new(),
+                template: None, name: operation.name.clone(), module: function.module.clone(),
+                generics: operation.generics.clone(), predicates: Vec::new(), outlives: Vec::new(), params, result,
+                body: Some(body), public: Visibility::Public, span: site,
+                attrs: vec![Attribute { name: "$asked".to_string(), args: vec![format!("{at}")], span: site }] }));
+        }
+        let bound = self.copy(operations.bound, &BTreeMap::new())?;
+        let mut parameters = vec![Self::parameter(REGION, site)];
+        parameters.extend_from_slice(&declared_types);
+        self.p.impls.push(Impl { module: function.module.clone(), generics: parameters, predicates: Vec::new(),
+            target, trait_ty: Some(bound), methods, associated: Vec::new(), constants: Vec::new(), span: site,
+            authored: None });
+        Ok(target)
+    }
+
+    /// The caller answers after the borrow of the operations has ended.
+    fn reply(&self, operation: &Function) -> Result<()> {
+        let mut pending = vec![operation.result];
+        while let Some(id) = pending.pop() {
+            if id <= UNIT { continue; }
+            let borrowed = |name: &String| name.is_empty() || name == "'_"
+                || operation.generics.iter().any(|parameter| parameter.name == *name);
+            let mut refused = false;
+            match &self.p.types[id].kind {
+                Type::Ref { lifetime, inner, .. } => { refused = borrowed(lifetime); pending.push(*inner); }
+                Type::Slice(inner) | Type::Array { inner, .. } => pending.push(*inner),
+                Type::Tuple(parts) => pending.extend_from_slice(parts),
+                Type::Path(path) => {
+                    refused = path.name.starts_with('\'') && borrowed(&path.name);
+                    pending.extend_from_slice(&path.args);
+                }
+                _ => {}
+            }
+            if refused {
+                return Err(problem(self.p.types[id].span, "a suspended operation cannot reply with a borrow of its receiver or arguments"));
+            }
+        }
+        Ok(())
+    }
+
+    /// `T::m(args, k)` in a pattern selects a request; `Done(x)` ends a turn.
+    fn turns(&mut self, source: &Program) -> Result<()> {
+        let Some(turn) = self.turn else { return Ok(()); };
+        let mut bound: BTreeSet<PatternId> = BTreeSet::new();
+        for id in 0usize..source.patterns.len() {
+            let node = source.patterns[id].clone();
+            let Pattern::Variant { path, fields } = node.kind else { continue; };
+            let scope = match node.block { Some(block) => source.scopes.len() + block, None => node.scope };
+            if self.finished(&path, scope, node.span)? {
+                self.p.patterns[id].kind = Pattern::Variant { path: plain(format!("{REQUEST}{turn}::Done"), Vec::new()), fields };
+                continue;
+            }
+            let Some(name) = self.operation(&path, scope, node.span)? else { continue; };
+            if let Some(last) = fields.last() { bound.insert(*last); }
+            let inner = self.p.patterns.len();
+            self.p.patterns.push(PatternNode { scope: node.scope, block: node.block, span: node.span,
+                kind: Pattern::Variant { path: plain(name, Vec::new()), fields } });
+            self.p.patterns[id].kind = Pattern::Variant { path: plain(format!("{REQUEST}{turn}::Request"), Vec::new()),
+                fields: vec![inner] };
+        }
+        let mut again: BTreeSet<ExprId> = BTreeSet::new();
+        for node in &source.exprs {
+            match &node.kind {
+                Expr::Match { arms, .. } => for arm in arms {
+                    let names = continuation_names(source, arm.pattern, &bound);
+                    if names.is_empty() { continue; }
+                    let mut roots = walk::expressions(source, arm.value);
+                    if let Some(guard) = arm.guard { roots.extend_from_slice(&walk::expressions(source, guard)); }
+                    rebuilt(source, &roots, &names, &mut again);
+                },
+                Expr::IfLet { pattern, then_block: body, .. } | Expr::WhileLet { pattern, body, .. } => {
+                    let names = continuation_names(source, *pattern, &bound);
+                    if !names.is_empty() { rebuilt(source, &walk::block_expressions(source, *body), &names, &mut again); }
+                }
+                _ => {}
+            }
+        }
+        for id in 0usize..source.exprs.len() {
+            let node = source.exprs[id].clone();
+            let Expr::Call { callee, args } = node.kind else { continue; };
+            let Expr::Path(path) = source.exprs[callee].kind.clone() else { continue; };
+            let site = &source.exprs[callee];
+            let scope = match site.block { Some(block) => source.scopes.len() + block, None => site.scope };
+            if self.finished(&path, scope, site.span)? {
+                self.p.exprs[callee].kind = Expr::Path(plain(format!("{REQUEST}{turn}::Done"), Vec::new()));
+                continue;
+            }
+            if !again.contains(&id) { continue; }
+            let Some(name) = self.operation(&path, scope, site.span)? else { continue; };
+            self.p.exprs[callee].kind = Expr::Path(plain(name, Vec::new()));
+            let inner = self.p.exprs.len();
+            self.p.exprs.push(ExprNode { scope: node.scope, block: node.block, span: node.span,
+                kind: Expr::Call { callee, args } });
+            let outer = self.p.exprs.len();
+            self.p.exprs.push(ExprNode { scope: node.scope, block: node.block, span: site.span,
+                kind: Expr::Path(plain(format!("{REQUEST}{turn}::Request"), Vec::new())) });
+            self.p.exprs[id].kind = Expr::Call { callee: outer, args: vec![inner] };
+        }
+        Ok(())
+    }
+
+    /// Any declared `Done` in scope keeps its own meaning.
+    fn finished(&self, path: &Path, scope: ModuleId, span: Span) -> Result<bool> {
+        if path.name != "Done" || path.qualification.is_some() || !path.args.is_empty() { return Ok(false); }
+        Ok(self.names.path(scope, "Done", Namespace::Value, span, true)?.is_none())
+    }
+
+    fn operation(&self, path: &Path, scope: ModuleId, span: Span) -> Result<Option<String>> {
+        if path.qualification.is_some() || !path.args.is_empty() { return Ok(None); }
+        let Some(at) = path.name.rfind("::") else { return Ok(None); };
+        let member = path.name[at + 2usize..].to_string();
+        let found = self.names.path(scope, &path.name[..at], Namespace::Type, span, true)?;
+        let Some(binding) = found.and_then(|found: super::Resolved| found.binding) else { return Ok(None); };
+        let Item::Trait(index) = self.names.declarations[binding.declaration].item else { return Ok(None); };
+        let Some(request) = self.requests.get(&index) else { return Ok(None); };
+        for variant in &self.p.enums[*request].variants {
+            if variant.name == member { return Ok(Some(format!("{REQUEST}{request}::{member}"))); }
+        }
+        Ok(None)
+    }
+}
+
+/// Names a pattern binds where a request holds its continuation.
+fn continuation_names(program: &Program, root: PatternId, bound: &BTreeSet<PatternId>) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut pending = vec![root];
+    while let Some(id) = pending.pop() {
+        match &program.patterns[id].kind {
+            Pattern::Bind { name, .. } => { if bound.contains(&id) { names.insert(name.clone()); } }
+            Pattern::Tuple(parts) | Pattern::Slice(parts) | Pattern::Or(parts)
+            | Pattern::Variant { fields: parts, .. } => pending.extend_from_slice(parts),
+            Pattern::At { inner, .. } | Pattern::Ref { inner, .. } => pending.push(*inner),
+            Pattern::Struct { fields, .. } => { for (_, value) in fields { pending.push(*value); } }
+            _ => {}
+        }
+    }
+    names
+}
+
+/// A trait call whose last argument is a continuation puts its request back.
+fn rebuilt(program: &Program, ids: &[ExprId], names: &BTreeSet<String>, again: &mut BTreeSet<ExprId>) {
+    for id in ids {
+        let Expr::Call { args, .. } = &program.exprs[*id].kind else { continue; };
+        let Some(last) = args.last() else { continue; };
+        if let Expr::Path(path) = &program.exprs[*last].kind {
+            if names.contains(&path.name) { again.insert(*id); }
+        }
+    }
+}

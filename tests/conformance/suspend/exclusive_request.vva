@@ -1,0 +1,5 @@
+// expect: value 7
+trait Io { fn fill(&mut self, into: &mut Vec<u8>) -> usize; }
+fn f<I: Io>(io: &mut I, buf: &mut Vec<u8>) -> usize { let n = io.fill(buf); n + 5 }
+fn main() -> usize { let mut b = vec![0u8];
+ match suspend f(_, &mut b) { Io::fill(v, k) => { v.push(9u8); let n = v.len(); match k.resume(n) { Done(n) => n, _ => 0 } } Done(_) => 1 } }

@@ -180,7 +180,7 @@ fn place_reads(place: &Place, local: usize) -> bool {
     }
     false
 }
-fn reads(op: &Op, local: usize) -> bool {
+pub(crate) fn reads(op: &Op, local: usize) -> bool {
     match op {
         Op::Bind { environment, .. } | Op::DynBind { source: environment, .. } => *environment == local,
         Op::Invoke { callee, args, .. } | Op::DynCall { callee, args, .. } => *callee == local || args.contains(&local),
@@ -287,7 +287,7 @@ fn place(value: &Place, mapping: &[usize]) -> Place {
     }
     Place { local: mapping[value.local], projections }
 }
-fn remap(op: &Op, mapping: &[usize]) -> Op {
+pub(crate) fn remap(op: &Op, mapping: &[usize]) -> Op {
     match op {
         Op::Text { dst, bytes } => Op::Text { dst: mapping[*dst], bytes: bytes.clone() },
         Op::ImageRef { dst, name, bytes } => Op::ImageRef { dst: mapping[*dst], name: name.clone(), bytes: bytes.clone() },

@@ -515,6 +515,11 @@ impl Compiler<'_> {
                         // the nominal key and application keep their source identity.
                         let kind = self.cell_kind(storage, &fields, span)?;
                         self.types[id].kind = kind;
+                    } else if let (true, Some((source, Some(operation)))) =
+                        (self.contracts.is_none(), super::suspend::attribute(&definition.attrs)) {
+                        // The generic verifier keeps the declared placeholder.
+                        let kind = self.suspended_kind(id, source, operation, &args, &fields, span)?;
+                        self.types[id].kind = kind;
                     } else {
                         let sealed = !must_consume && definition.attrs.iter().any(|attr| attr.name == "sealed");
                         self.types[id].kind = ir::TypeKind::Struct { sealed, must_consume, fields, copy: requested_copy && fields_copy };

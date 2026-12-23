@@ -1,0 +1,120 @@
+// expect: value 36
+// Two uploads share one thread and one server. Each is ordinary straight-line
+// code; the loop below decides which one goes on, and can drop either at any request.
+#[derive(Clone, Copy, PartialEq)]
+enum Sent { Took(usize), Busy, Lost }
+#[derive(Clone, Copy, PartialEq)]
+enum Outcome { Stored(usize), Refused, Stopped(usize), Damaged }
+
+trait Net {
+    fn open(&mut self, name: &str, size: usize) -> Option<usize>;
+    fn send(&mut self, file: usize, bytes: &[u8]) -> Sent;
+    fn wait(&mut self, ticks: usize);
+    fn close(&mut self, file: usize, sum: u32) -> bool;
+}
+
+fn upload<N: Net>(net: &mut N, name: &str, data: &[u8]) -> Outcome {
+    let Some(file) = net.open(name, data.len()) else { return Outcome::Refused; };
+    let mut at = 0;
+    let mut sum = 0u32;
+    let mut tries = 0;
+    while at < data.len() {
+        let end = (at + 4).min(data.len());
+        match net.send(file, &data[at..end]) {
+            Sent::Took(count) => {
+                for byte in &data[at..at + count] { sum = (sum * 31 + *byte as u32) % 65521; }
+                at += count;
+                tries = 0;
+            }
+            Sent::Busy if tries < 3 => { tries += 1; net.wait(tries); }
+            _ => return Outcome::Stopped(at),
+        }
+    }
+    if net.close(file, sum) { Outcome::Stored(at) } else { Outcome::Damaged }
+}
+
+struct File { name: String, bytes: Vec<u8>, closed: bool }
+struct Server { files: Vec<File>, clock: usize }
+impl Server {
+    fn new() -> Server { Server { files: Vec::new(), clock: 0 } }
+    fn sum(&self, file: usize) -> u32 {
+        let mut sum = 0u32;
+        for byte in &self.files[file].bytes { sum = (sum * 31 + *byte as u32) % 65521; }
+        sum
+    }
+}
+impl Net for Server {
+    fn open(&mut self, name: &str, size: usize) -> Option<usize> {
+        if size > 64 { return None; }
+        self.files.push(File { name: name.to_string(), bytes: Vec::new(), closed: false });
+        Some(self.files.len() - 1)
+    }
+    fn send(&mut self, file: usize, bytes: &[u8]) -> Sent {
+        self.clock += 1;
+        if self.clock % 3 == 0 { return Sent::Busy; }
+        let count = bytes.len().min(3);
+        self.files[file].bytes.extend_from_slice(&bytes[..count]);
+        Sent::Took(count)
+    }
+    fn wait(&mut self, ticks: usize) { self.clock += ticks; }
+    fn close(&mut self, file: usize, sum: u32) -> bool {
+        self.files[file].closed = true;
+        self.sum(file) == sum
+    }
+}
+
+/// Answer one request.
+fn answer<'a>(server: &mut Server, turn: suspend upload<'a>) -> suspend upload<'a> {
+    match turn {
+        Net::open(name, size, k) => k.resume(server.open(name, size)),
+        Net::send(file, bytes, k) => k.resume(server.send(file, bytes)),
+        Net::wait(ticks, k) => k.resume(server.wait(ticks)),
+        Net::close(file, sum, k) => k.resume(server.close(file, sum)),
+        Done(outcome) => Done(outcome),
+    }
+}
+
+/// Take turns until both end. `stop` drops one upload before its nth request.
+fn both(first: &[u8], second: &[u8], stop: Option<(usize, usize)>) -> (Server, Vec<Option<Outcome>>, usize) {
+    let mut server = Server::new();
+    let mut waiting = vec![Some(suspend upload(_, "first", first)), Some(suspend upload(_, "second", second))];
+    let mut ends = vec![None, None];
+    let mut asked = vec![0, 0];
+    while waiting[0].is_some() || waiting[1].is_some() {
+        for who in 0..2usize {
+            let Some(turn) = waiting[who].take() else { continue; };
+            if stop == Some((who, asked[who])) { continue; }
+            asked[who] += 1;
+            match answer(&mut server, turn) {
+                Done(outcome) => ends[who] = Some(outcome),
+                turn => waiting[who] = Some(turn),
+            }
+        }
+    }
+    (server, ends, asked[0] + asked[1])
+}
+
+fn main() -> usize {
+    let first: &[u8] = b"interleaved";
+    let second: &[u8] = b"one thread, two uploads";
+    let mut alone = Server::new();
+    assert!(upload(&mut alone, "first", first) == Outcome::Stored(11));
+    let (server, ends, requests) = both(first, second, None);
+    assert!(ends[0] == Some(Outcome::Stored(11)) && ends[1] == Some(Outcome::Stored(23)));
+    assert_eq!(&server.files[0].bytes[..], &first[..]);
+    assert_eq!(&server.files[1].bytes[..], &second[..]);
+    // Dropping one upload at any request leaves the other one whole.
+    for who in 0..2usize {
+        for at in 0..requests {
+            let (server, ends, _) = both(first, second, Some((who, at)));
+            let other = 1 - who;
+            assert!(ends[other] == Some(Outcome::Stored(if other == 0 { 11 } else { 23 })));
+            for file in &server.files {
+                let whole: &[u8] = if file.name == "first" { first } else { second };
+                assert_eq!(&file.bytes[..], &whole[..file.bytes.len()]);
+                if file.name == (if other == 0 { "first" } else { "second" }) { assert!(file.closed && file.bytes.len() == whole.len()); }
+            }
+        }
+    }
+    requests
+}

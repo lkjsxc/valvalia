@@ -1,0 +1,19 @@
+// expect: value 21
+enum Event { Text(String), Pair(String, usize), Quit }
+trait Log { fn line(&mut self, n: usize) -> usize; }
+fn run<L: Log>(log: &mut L, events: Vec<Event>) -> usize {
+    let mut total = 0;
+    for event in events {
+        match event {
+            Event::Text(text) => { let n = log.line(1); total += n * text.len(); }
+            Event::Pair(text, times) => { for _ in 0..times { total += log.line(text.len()); } }
+            Event::Quit => break,
+        }
+    }
+    total
+}
+fn main() -> usize {
+    let events = vec![Event::Text("abc".to_string()), Event::Pair("de".to_string(), 3), Event::Quit, Event::Text("z".to_string())];
+    let mut turn = suspend run(_, events);
+    loop { turn = match turn { Log::line(n, k) => k.resume(n + 2), Done(total) => return total }; }
+}

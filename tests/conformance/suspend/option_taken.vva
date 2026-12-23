@@ -1,0 +1,13 @@
+// expect: value 3
+// The path that took nothing had nothing to take.
+use std::cell::RefCell;
+struct Note<'l> { log: &'l RefCell<String>, mark: char }
+impl<'l> Drop for Note<'l> { fn drop(&mut self) { self.log.borrow_mut().push(self.mark); } }
+fn note<'l>(log: &'l RefCell<String>, mark: char) -> Note<'l> { Note { log, mark } }
+trait Ask { fn ask(&mut self) -> bool; }
+struct Dot<'l> { log: &'l RefCell<String> }
+impl<'l> Ask for Dot<'l> { fn ask(&mut self) -> bool { self.log.borrow_mut().push('.'); true } }
+fn body<'l, A: Ask>(ops: &mut A, log: &'l RefCell<String>, mode: usize) -> usize { let o = if mode == 0 { None } else { Some(note(log, 'o')) }; let mut n = 0; if let Some(x) = o { if mode == 1 { drop(x); n += 1; } } ops.ask(); n }
+fn direct(mode: usize) -> String { let log = RefCell::new(String::new()); body(&mut Dot { log: &log }, &log, mode); log.into_inner() }
+fn turns(mode: usize) -> String { let log = RefCell::new(String::new()); { let mut t = suspend body(_, &log, mode); loop { t = match t { Ask::ask(k) => { log.borrow_mut().push('.'); k.resume(true) } Done(_) => break }; } } log.into_inner() }
+fn main() -> usize { { let l = RefCell::new(String::new()); let _w = note(&l, 'w'); } let mut same = 0; for mode in 0..3usize { let a = direct(mode); let b = turns(mode); if a == b { same += 1; } } same }

@@ -1,0 +1,4 @@
+// expect: value 4
+trait Net { fn read(&mut self, into: &mut Vec<u8>) -> usize; fn size(&mut self) -> usize; }
+fn f<N: Net>(net: &mut N) -> usize { let a = net.size(); a + net.size() }
+fn main() -> usize { let mut t = suspend f(_); loop { t = match t { Net::size(k) => k.resume(2), Net::read(_, k) => k.resume(0), Done(n) => return n }; } }

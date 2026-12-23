@@ -1,0 +1,11 @@
+// expect: reject E_SUSPEND
+// Either arm took its part, but a later round can find a new value.
+trait Ask { fn ask(&mut self) -> bool; }
+fn f<A: Ask>(ops: &mut A, c: bool) -> usize {
+    let mut v: Result<String, String> = if c { Ok(String::from("a")) } else { Err(String::from("b")) };
+    match v { Ok(n) => drop(n), Err(n) => drop(n) }
+    let mut i = 0usize;
+    while i < 3 { ops.ask(); if i == 1 { v = Err(String::from("c")); } i += 1; }
+    i
+}
+fn main() -> usize { match suspend f(_, true) { Ask::ask(k) => { k.resume(true); 0 } _ => 1 } }

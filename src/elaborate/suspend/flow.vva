@@ -1,0 +1,193 @@
+//! The code that remains after a pause. A body is a tree of blocks, branches
+//! and loops. What follows a request is the rest of its block, then the rest of
+//! every enclosing block. An enclosing loop L continues as
+//!     loop X { loop Y { rest; leave Y } L; leave X }
+//! where `continue L` in the rest leaves Y and `break L` leaves X.
+use crate::ir::{Instruction, Op};
+
+#[derive(Clone)]
+pub(crate) enum Step {
+    Op(Instruction),
+    /// Pause at this request, numbered in body order.
+    Site(usize),
+}
+
+enum Node {
+    Op(Instruction),
+    Site(usize),
+    If { head: Instruction, then: usize, other: Option<usize> },
+    Loop { head: Instruction, body: usize },
+}
+
+/// Where control stands: a block, the next node in it and the loop, if any,
+/// whose body the block is.
+#[derive(Clone, Copy)]
+struct Frame { block: usize, next: usize, owner: Option<usize> }
+
+/// Emitted loop depths that `break` and `continue` of one source loop select.
+#[derive(Clone, Copy)]
+struct Target { leave: usize, again: usize, wrapped: bool }
+
+pub(crate) struct Flow {
+    nodes: Vec<Node>,
+    blocks: Vec<Vec<usize>>,
+    /// Enclosing positions of each request, outermost first.
+    sites: Vec<Vec<Frame>>,
+    end: Instruction,
+}
+
+struct Emission<'a> { flow: &'a Flow, steps: Vec<Step>, depth: usize, targets: Vec<Target> }
+
+enum Work { Block { block: usize, next: usize }, Else, Close, CloseLoop }
+
+impl Flow {
+    /// `requests` holds the body index of every request, in order.
+    pub(crate) fn new(body: &[Instruction], requests: &[usize]) -> Flow {
+        let end = Instruction { op: Op::End, file: None, line: 0usize, column: 0usize };
+        let mut flow = Flow { nodes: Vec::new(), blocks: vec![Vec::new()], sites: Vec::new(), end };
+        // The branch or loop node that each open block belongs to.
+        let mut open: Vec<Frame> = vec![Frame { block: 0usize, next: 0usize, owner: None }];
+        for (at, instruction) in body.iter().enumerate() {
+            let current = open.last().unwrap().block;
+            match &instruction.op {
+                Op::If { .. } | Op::Loop => {
+                    let inner = flow.blocks.len();
+                    flow.blocks.push(Vec::new());
+                    let node = flow.nodes.len();
+                    let repeated = matches!(&instruction.op, Op::Loop);
+                    if repeated { flow.nodes.push(Node::Loop { head: instruction.clone(), body: inner }); }
+                    else { flow.nodes.push(Node::If { head: instruction.clone(), then: inner, other: None }); }
+                    flow.blocks[current].push(node);
+                    open.last_mut().unwrap().next = flow.blocks[current].len();
+                    open.push(Frame { block: inner, next: 0usize, owner: if repeated { Some(node) } else { None } });
+                }
+                Op::Else => {
+                    open.pop();
+                    let parent = open.last().unwrap().block;
+                    let node = *flow.blocks[parent].last().unwrap();
+                    let inner = flow.blocks.len();
+                    flow.blocks.push(Vec::new());
+                    if let Node::If { other, .. } = &mut flow.nodes[node] { *other = Some(inner); }
+                    open.push(Frame { block: inner, next: 0usize, owner: None });
+                }
+                Op::End => { open.pop(); }
+                _ => {
+                    let node = flow.nodes.len();
+                    let site = requests.iter().position(|request| *request == at);
+                    match site {
+                        Some(site) => flow.nodes.push(Node::Site(site)),
+                        None => flow.nodes.push(Node::Op(instruction.clone())),
+                    }
+                    flow.blocks[current].push(node);
+                    open.last_mut().unwrap().next = flow.blocks[current].len();
+                    if site.is_some() { flow.sites.push(open.clone()); }
+                }
+            }
+        }
+        flow
+    }
+
+    /// The whole body, up to each request it can reach first.
+    pub(crate) fn start(&self) -> Vec<Step> {
+        let mut emission = Emission { flow: self, steps: Vec::new(), depth: 0usize, targets: Vec::new() };
+        emission.block(0usize, 0usize);
+        emission.steps
+    }
+
+    /// Everything after one request returned.
+    pub(crate) fn resume(&self, site: usize) -> Vec<Step> {
+        let frames = &self.sites[site];
+        let mut emission = Emission { flow: self, steps: Vec::new(), depth: 0usize, targets: Vec::new() };
+        for frame in frames {
+            let Some(owner) = frame.owner else { continue; };
+            emission.open();
+            let leave = emission.depth;
+            emission.open();
+            emission.targets.push(Target { leave, again: emission.depth, wrapped: true });
+        }
+        for frame in frames.iter().rev() {
+            emission.block(frame.block, frame.next);
+            let Some(owner) = frame.owner else { continue; };
+            emission.push(Op::Break);
+            emission.close();
+            emission.targets.pop();
+            emission.repeated(owner);
+            emission.push(Op::Break);
+            emission.close();
+        }
+        emission.steps
+    }
+}
+
+impl Emission<'_> {
+    fn push(&mut self, op: Op) {
+        let mut instruction = self.flow.end.clone();
+        instruction.op = op;
+        self.steps.push(Step::Op(instruction));
+    }
+    fn open(&mut self) { self.push(Op::Loop); self.depth += 1usize; }
+    fn close(&mut self) { self.push(Op::End); self.depth -= 1usize; }
+
+    fn repeated(&mut self, node: usize) {
+        let Node::Loop { head, body } = &self.flow.nodes[node] else { return; };
+        self.steps.push(Step::Op(head.clone()));
+        self.depth += 1usize;
+        self.targets.push(Target { leave: self.depth, again: self.depth, wrapped: false });
+        self.block(*body, 0usize);
+        self.targets.pop();
+        self.close();
+    }
+
+    /// Source nesting is unbounded, so branches and loops use a heap stack.
+    fn block(&mut self, block: usize, next: usize) {
+        let mut work = vec![Work::Block { block, next }];
+        while let Some(item) = work.pop() {
+            match item {
+                Work::Close => self.push(Op::End),
+                Work::Else => self.push(Op::Else),
+                Work::CloseLoop => { self.targets.pop(); self.close(); }
+                Work::Block { block, next } => {
+                    let Some(node) = self.flow.blocks[block].get(next).copied() else { continue; };
+                    work.push(Work::Block { block, next: next + 1usize });
+                    match &self.flow.nodes[node] {
+                        Node::Op(instruction) => self.operation(instruction),
+                        Node::Site(site) => self.steps.push(Step::Site(*site)),
+                        Node::If { head, then, other } => {
+                            self.steps.push(Step::Op(head.clone()));
+                            work.push(Work::Close);
+                            if let Some(other) = other {
+                                work.push(Work::Block { block: *other, next: 0usize });
+                                work.push(Work::Else);
+                            }
+                            work.push(Work::Block { block: *then, next: 0usize });
+                        }
+                        Node::Loop { head, body } => {
+                            self.steps.push(Step::Op(head.clone()));
+                            self.depth += 1usize;
+                            self.targets.push(Target { leave: self.depth, again: self.depth, wrapped: false });
+                            work.push(Work::CloseLoop);
+                            work.push(Work::Block { block: *body, next: 0usize });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn operation(&mut self, instruction: &Instruction) {
+        let (outward, again) = match &instruction.op {
+            Op::Break => (0usize, false),
+            Op::BreakTo { depth } => (*depth, false),
+            Op::Continue => (0usize, true),
+            Op::ContinueTo { depth } => (*depth, true),
+            _ => { self.steps.push(Step::Op(instruction.clone())); return; }
+        };
+        let target = self.targets[self.targets.len() - 1usize - outward];
+        let depth = self.depth - if again { target.again } else { target.leave };
+        let mut copy = instruction.clone();
+        copy.op = if again && !target.wrapped {
+            if depth == 0usize { Op::Continue } else { Op::ContinueTo { depth } }
+        } else if depth == 0usize { Op::Break } else { Op::BreakTo { depth } };
+        self.steps.push(Step::Op(copy));
+    }
+}

@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// The reply has the type the operation returns.
+trait Net { fn now(&mut self) -> usize; fn put(&mut self, text: &str) -> usize; fn give(&mut self, text: String) -> usize; }
+fn f<N: Net>(net: &mut N) -> usize { net.now() }
+fn main() -> usize { match suspend f(_) { Net::now(k) => { k.resume(true); 0 } _ => 1 } }

@@ -1,0 +1,6 @@
+// expect: reject E_SUSPEND
+// A call can fill the option after its test.
+trait Ask { fn ask(&mut self) -> bool; }
+fn fill(o: &mut Option<String>) { *o = Some(String::from("n")); }
+fn f<A: Ask>(ops: &mut A, c: bool) -> usize { let mut o: Option<String> = None; if c { o = Some(String::from("a")); } if let Some(x) = o { drop(x); } else { fill(&mut o); } ops.ask(); 0 }
+fn main() -> usize { match suspend f(_, true) { Ask::ask(k) => { k.resume(true); 0 } _ => 1 } }

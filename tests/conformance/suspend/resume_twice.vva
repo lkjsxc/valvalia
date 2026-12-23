@@ -1,0 +1,5 @@
+// expect: reject E_MOVE
+// A continuation is used once.
+trait Net { fn now(&mut self) -> usize; fn put(&mut self, text: &str) -> usize; fn give(&mut self, text: String) -> usize; }
+fn f<N: Net>(net: &mut N) -> usize { net.now() + net.now() }
+fn main() -> usize { match suspend f(_) { Net::now(k) => { k.resume(1); k.resume(2); 0 } _ => 1 } }

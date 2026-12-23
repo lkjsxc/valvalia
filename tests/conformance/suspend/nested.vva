@@ -1,0 +1,6 @@
+// expect: value 15
+trait Outer { fn o(&mut self, n: usize) -> usize; }
+trait Inner { fn i(&mut self) -> usize; }
+fn inner<I: Inner>(ops: &mut I) -> usize { ops.i() + ops.i() }
+fn outer<O: Outer>(ops: &mut O) -> usize { let mut t = suspend inner(_); loop { t = match t { Inner::i(k) => { let r = ops.o(1); k.resume(r) } Done(n) => return n + ops.o(2) }; } }
+fn main() -> usize { let mut t = suspend outer(_); loop { t = match t { Outer::o(n, k) => k.resume(n * 5 - if n == 2 { 5 } else { 0 }), Done(n) => return n }; } }

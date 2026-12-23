@@ -10,6 +10,7 @@ pub mod iteration;
 pub(crate) mod records;
 mod primitive_limits;
 pub(crate) mod reflection;
+mod suspend;
 mod library_crates;
 use crate::ast::*;
 use crate::names::qualified;
@@ -1138,10 +1139,14 @@ impl<'a> Resolver<'a> {
             return Ok(());
         }
         if path.name.starts_with('$') {
-            if let Some(item) = reflection::reserved(&path.name) {
+            let copied = match reflection::reserved(&path.name) {
+                Some(item) => Some((item, String::new())),
+                None => suspend::reserved(&path.name),
+            };
+            if let Some((item, member)) = copied {
                 let declaration = self.declarations.iter().position(|entry| entry.item == item)
                     .ok_or_else(|| Diagnostic::new(span, "E_NAME", "copied declaration is missing"))?;
-                path.name = self.declarations[declaration].name.clone();
+                path.name = format!("{}{member}", self.declarations[declaration].name);
                 path.declaration = Some(declaration);
                 return Ok(());
             }
@@ -1562,7 +1567,12 @@ pub fn resolve(source: &Program) -> Result<Program> {
     if source.resolved {
         return Ok(source.clone());
     }
-    if reflection::needed(source) { return resolve_names(&reflection::expand(source)?); }
+    if reflection::needed(source) { return resolve_suspended(&reflection::expand(source)?); }
+    resolve_suspended(source)
+}
+
+fn resolve_suspended(source: &Program) -> Result<Program> {
+    if suspend::needed(source) { return resolve_names(&suspend::expand(source)?); }
     resolve_names(source)
 }
 

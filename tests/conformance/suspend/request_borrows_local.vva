@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// The local would move into the continuation while the request views it.
+trait Net { fn now(&mut self) -> usize; fn put(&mut self, text: &str) -> usize; fn give(&mut self, text: String) -> usize; }
+fn f<N: Net>(net: &mut N) -> usize { let s = String::from("ab"); net.put(&s) }
+fn main() -> usize { match suspend f(_) { Net::put(t, k) => { k.resume(t.len()); 0 } _ => 1 } }

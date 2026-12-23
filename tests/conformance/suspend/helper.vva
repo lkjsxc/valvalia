@@ -1,0 +1,6 @@
+// expect: reject E_SUSPEND
+// Only the function itself can make requests.
+trait Net { fn now(&mut self) -> usize; fn put(&mut self, text: &str) -> usize; fn give(&mut self, text: String) -> usize; }
+fn h<N: Net>(net: &mut N) -> usize { net.now() }
+fn f<N: Net>(net: &mut N) -> usize { h(net) + 1 }
+fn main() -> usize { match suspend f(_) { Net::now(k) => { k.resume(1); 0 } _ => 1 } }

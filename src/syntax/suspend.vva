@@ -1,0 +1,42 @@
+//! `suspend f(_, args)` and the turn type `suspend f` stay an ordinary call and
+//! an ordinary type path over a reserved name until resolution knows `f`.
+use super::{Diagnostic, Expr, ExprId, Parser, Path, TokenKind};
+
+pub(crate) const SUSPEND: &str = "$suspend:";
+
+impl Parser {
+    /// `suspend` is a word only before a path, so it remains a usable name.
+    pub(super) fn suspend_ahead(&self) -> bool {
+        if !self.is("suspend") || self.token().kind != TokenKind::Ident { return false; }
+        let Some(next) = self.tokens.get(self.at + 1usize) else { return false; };
+        next.kind == TokenKind::Ident && !matches!(next.text.as_str(), "as" | "in" | "if" | "else" | "where")
+    }
+
+    pub(super) fn suspend_value(&mut self) -> Result<ExprId, Diagnostic> {
+        let span = self.token().span;
+        self.expect("suspend")?;
+        let site = self.token().span;
+        let mut path: Path = self.value_path()?;
+        if path.qualification.is_some() {
+            return Err(Diagnostic::new(site, "E_SUSPEND", "suspend requires a free function"));
+        }
+        path.name = format!("{SUSPEND}{}", path.name);
+        let callee = self.add_finished_expr(Expr::Path(path), site);
+        self.expect("(")?;
+        if !self.is("_") {
+            return Err(Diagnostic::new(self.token().span, "E_SUSPEND",
+                "the first argument of a suspended call is _, the operations it pauses at"));
+        }
+        self.expect("_")?;
+        let mut args = Vec::new();
+        while self.take(",") {
+            if self.is(")") { break; }
+            if self.is("_") {
+                return Err(Diagnostic::new(self.token().span, "E_SUSPEND", "only the first argument is suspended"));
+            }
+            args.push(self.expr(true)?);
+        }
+        self.expect(")")?;
+        Ok(self.add_finished_expr(Expr::Call { callee, args }, span))
+    }
+}

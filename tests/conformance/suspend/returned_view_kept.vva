@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// A view in Done keeps the loan of the argument it came from.
+trait Ask { fn a(&mut self) -> bool; }
+fn f<'a, A: Ask>(ops: &mut A, x: &'a mut Vec<usize>) -> &'a mut Vec<usize> { ops.a(); x }
+fn main() -> usize { let mut x = vec![1usize]; let r = match suspend f(_, &mut x) { Ask::a(k) => match k.resume(true) { Done(r) => r, _ => return 0 }, Done(r) => r }; x.push(1); r.push(2); 1 }
