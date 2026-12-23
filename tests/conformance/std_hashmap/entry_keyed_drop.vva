@@ -1,0 +1,29 @@
+// expect: output 2d41322d41312d2d2d62342d6133
+// witness: {}
+// Each owner writes its id when dropped; - separates the steps.
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+struct Mark { out: Stdout, id: u8 }
+impl Drop for Mark { fn drop(&mut self) { self.out.write(&[self.id]); } }
+impl PartialEq for Mark { fn eq(&self, other: &Self) -> bool { self.id % 32 == other.id % 32 } }
+impl Eq for Mark {}
+impl Hash for Mark { fn hash<H: Hasher>(&self, state: &mut H) { (self.id % 32).hash(state); } }
+fn mark(world: &mut World, id: u8) -> Mark { Mark { out: world.stdout(), id } }
+fn step(world: &mut World) { world.stdout().write(b"-"); }
+pub fn main(mut world: World) {
+    let mut map: HashMap<Mark, Mark> = HashMap::new();
+    let made = mark(&mut world, b'1');
+    map.entry(mark(&mut world, b'a')).or_insert_with_key(move |_| made);
+    step(&mut world);
+    let unused = mark(&mut world, b'2');
+    map.entry(mark(&mut world, b'A')).or_insert_with_key(move |_| unused);
+    step(&mut world);
+    let entry = map.entry(mark(&mut world, b'A')).insert_entry(mark(&mut world, b'3'));
+    step(&mut world);
+    drop(entry);
+    step(&mut world);
+    let entry = map.entry(mark(&mut world, b'b')).insert_entry(mark(&mut world, b'4'));
+    step(&mut world);
+    drop(entry.remove_entry());
+    step(&mut world);
+}

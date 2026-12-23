@@ -286,6 +286,12 @@ impl<'a, K, V, S> Entry<'a, K, V, S> {
     pub fn or_insert_with<F: FnOnce() -> V>(self, create: F) -> &'a mut V {
         match self { Entry::Occupied(entry) => entry.into_mut(), Entry::Vacant(entry) => entry.insert(create()) }
     }
+    pub fn or_insert_with_key<F: FnOnce(&K) -> V>(self, create: F) -> &'a mut V {
+        match self { Entry::Occupied(entry) => entry.into_mut(), Entry::Vacant(entry) => { let value = create(entry.key()); entry.insert(value) } }
+    }
+    pub fn insert_entry(self, value: V) -> OccupiedEntry<'a, K, V, S> {
+        match self { Entry::Occupied(mut entry) => { entry.insert(value); entry }, Entry::Vacant(entry) => entry.insert_entry(value) }
+    }
     pub fn or_default(self) -> &'a mut V where V: crate::prelude::Default { match self { Entry::Occupied(entry) => entry.into_mut(), Entry::Vacant(entry) => entry.insert(V::default()) } }
     pub fn and_modify<F: FnOnce(&mut V)>(mut self, modify: F) -> Self {
         match &mut self { Entry::Occupied(entry) => modify(entry.get_mut()), Entry::Vacant(_) => () }
@@ -308,6 +314,11 @@ impl<'a, K, V, S> VacantEntry<'a, K, V, S> {
         let VacantEntry { map, key, hash } = self;
         let index = map.append(key, value, hash);
         &mut map.pair_mut(index).value
+    }
+    pub fn insert_entry(self, value: V) -> OccupiedEntry<'a, K, V, S> {
+        let VacantEntry { map, key, hash } = self;
+        let index = map.append(key, value, hash);
+        OccupiedEntry { map, index }
     }
 }
 impl<K: Eq + Hash, V, S: BuildHasher + crate::prelude::Default> crate::iter::FromIterator<(K, V)> for HashMap<K, V, S> {
