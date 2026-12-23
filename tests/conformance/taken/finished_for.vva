@@ -1,0 +1,18 @@
+// expect: value 110
+// A direct `for` over an iterator that has already ended runs no pass, and one that
+// leaves early or returns keeps the writes it made.
+fn first_even(values: &mut [usize]) -> usize {
+    for x in values.iter_mut() { if *x % 2 == 0 { *x += 50; return *x; } *x += 1; }
+    0
+}
+pub fn probe() -> usize {
+    let mut v = vec![1usize, 2, 3];
+    let mut it = v.iter_mut();
+    while let Some(x) = it.next() { *x += 10; }
+    for x in it { *x = 1000; }
+    for x in v.iter_mut() { if *x == 12 { break; } *x += 20; }
+    let mut names = vec![String::from("a"), String::from("b")];
+    for name in names.iter_mut() { *name = String::from("cc"); }
+    let found = first_even(&mut v);
+    v[0] + v[1] + v[2] + names[0].len() + names[1].len() + found / 62 - 2
+}
