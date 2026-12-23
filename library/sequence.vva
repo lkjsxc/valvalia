@@ -621,7 +621,7 @@ impl<T> SliceSplitSource<T> for [T] {
 }
 
 /// Normalize a usize range against a length, panicking as slice indexing does.
-fn checked_range<R: crate::range::RangeBounds<usize>>(range: &R, len: usize) -> (usize, usize) {
+pub fn checked_range<R: crate::range::RangeBounds<usize>>(range: &R, len: usize) -> (usize, usize) {
     let start = match range.start_bound() {
         crate::range::Bound::Included(start) => *start,
         crate::range::Bound::Excluded(start) => *start + 1,

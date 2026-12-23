@@ -60,22 +60,66 @@ impl Pattern for char {
         if matches_bytes(value, text.as_bytes(), position) { Option::Some(text.len()) } else { Option::None }
     }
 }
+/// A pattern whose every match is one scalar, so that a search from either end
+/// finds the same matches.
+pub trait ScalarPattern {}
+impl ScalarPattern for char {}
+/// The scalar that starts at `position` and its length.
+fn scalar_at(value: &[u8], position: usize) -> Option<(char, usize)> {
+    if position >= value.len() || value[position] & 0xc0u8 == 0x80u8 { return Option::None; }
+    let mut rest = Chars { value, index: position, end: value.len() };
+    let scalar = rest.next().unwrap();
+    Option::Some((scalar, rest.index - position))
+}
+/// The start of the scalar that ends at `end`, which is not zero.
+fn scalar_start(value: &[u8], end: usize) -> usize {
+    let mut start = end - 1;
+    while value[start] & 0xc0u8 == 0x80u8 { start -= 1; }
+    start
+}
 /// A callable matches one scalar and sees each scalar at most once per search.
 impl<F: FnMut(char) -> bool> Pattern for F {
     fn byte_len(&self) -> usize { 1 }
     fn match_at(&mut self, value: &[u8], position: usize) -> Option<usize> {
-        if position >= value.len() || value[position] & 0xc0u8 == 0x80u8 { return Option::None; }
-        let mut rest = Chars { value, index: position, end: value.len() };
-        let scalar = rest.next().unwrap();
-        if self(scalar) { Option::Some(rest.index - position) } else { Option::None }
+        let (scalar, length) = scalar_at(value, position)?;
+        if self(scalar) { Option::Some(length) } else { Option::None }
     }
     fn match_before(&mut self, value: &[u8], end: usize) -> Option<usize> {
-        if end == 0 { return Option::None; }
-        let mut start = end - 1;
-        while value[start] & 0xc0u8 == 0x80u8 { start -= 1; }
-        self.match_at(value, start)
+        if end == 0 { Option::None } else { self.match_at(value, scalar_start(value, end)) }
     }
 }
+impl<F: FnMut(char) -> bool> ScalarPattern for F {}
+/// A slice or array of characters matches any one of them.
+fn listed_at(listed: &[char], value: &[u8], position: usize) -> Option<usize> {
+    let (scalar, length) = scalar_at(value, position)?;
+    let mut index = 0usize;
+    while index < listed.len() {
+        if listed[index] == scalar { return Option::Some(length); }
+        index += 1;
+    }
+    Option::None
+}
+fn listed_before(listed: &[char], value: &[u8], end: usize) -> Option<usize> {
+    if end == 0 { Option::None } else { listed_at(listed, value, scalar_start(value, end)) }
+}
+impl Pattern for &[char] {
+    fn byte_len(&self) -> usize { 1 }
+    fn match_at(&mut self, value: &[u8], position: usize) -> Option<usize> { listed_at(*self, value, position) }
+    fn match_before(&mut self, value: &[u8], end: usize) -> Option<usize> { listed_before(*self, value, end) }
+}
+impl ScalarPattern for &[char] {}
+impl<const N: usize> Pattern for [char; N] {
+    fn byte_len(&self) -> usize { 1 }
+    fn match_at(&mut self, value: &[u8], position: usize) -> Option<usize> { listed_at(&self[..], value, position) }
+    fn match_before(&mut self, value: &[u8], end: usize) -> Option<usize> { listed_before(&self[..], value, end) }
+}
+impl<const N: usize> ScalarPattern for [char; N] {}
+impl<const N: usize> Pattern for &[char; N] {
+    fn byte_len(&self) -> usize { 1 }
+    fn match_at(&mut self, value: &[u8], position: usize) -> Option<usize> { listed_at(&self[..], value, position) }
+    fn match_before(&mut self, value: &[u8], end: usize) -> Option<usize> { listed_before(&self[..], value, end) }
+}
+impl<const N: usize> ScalarPattern for &[char; N] {}
 pub fn __valvalia_starts_with<P: Pattern>(value: &str, mut pattern: P) -> bool {
     pattern.match_at(value.as_bytes(), 0usize).is_some()
 }
@@ -357,20 +401,21 @@ impl<'a> DoubleEndedIterator for CharIndices<'a> {
 pub struct Lines<'a> {
     value: &'a str,
     index: usize,
+    end: usize,
 }
 impl<'a> Iterator for Lines<'a> {
     type Item = &'a str;
     fn next(&mut self) -> Option<&'a str> {
-        if self.index == self.value.len() {
+        if self.index == self.end {
             return Option::None;
         }
         let start = self.index;
         let bytes = self.value.as_bytes();
         let mut end = start;
-        while end < bytes.len() && bytes[end] != 10u8 {
+        while end < self.end && bytes[end] != 10u8 {
             end += 1;
         }
-        if end < bytes.len() {
+        if end < self.end {
             self.index = end + 1;
             if end > start && bytes[end - 1] == 13u8 {
                 end -= 1;
@@ -381,11 +426,26 @@ impl<'a> Iterator for Lines<'a> {
         Option::Some(&self.value[start..end])
     }
 }
+impl<'a> DoubleEndedIterator for Lines<'a> {
+    fn next_back(&mut self) -> Option<&'a str> {
+        if self.index == self.end { return Option::None; }
+        let bytes = self.value.as_bytes();
+        let mut end = self.end;
+        let ended = bytes[end - 1] == 10u8;
+        if ended { end -= 1; }
+        let mut start = end;
+        while start > self.index && bytes[start - 1] != 10u8 { start -= 1; }
+        if ended && end > start && bytes[end - 1] == 13u8 { end -= 1; }
+        self.end = start;
+        Option::Some(&self.value[start..end])
+    }
+}
 
 pub struct Split<'a, P> {
     value: &'a str,
     pattern: P,
     start: usize,
+    end: usize,
     empty_started: bool,
     done: bool,
 }
@@ -415,7 +475,7 @@ impl<'a, P: Pattern> Iterator for Split<'a, P> {
             return Option::Some(&self.value[start..end]);
         }
         let mut position = start;
-        while length <= bytes.len() - position {
+        while length <= self.end - position {
             if let Option::Some(matched) = self.pattern.match_at(bytes, position) {
                 self.start = position + matched;
                 return Option::Some(&self.value[start..position]);
@@ -423,7 +483,24 @@ impl<'a, P: Pattern> Iterator for Split<'a, P> {
             position += 1;
         }
         self.done = true;
-        Option::Some(&self.value[start..])
+        Option::Some(&self.value[start..self.end])
+    }
+}
+impl<'a, P: Pattern + ScalarPattern> DoubleEndedIterator for Split<'a, P> {
+    fn next_back(&mut self) -> Option<&'a str> {
+        if self.done { return Option::None; }
+        let bytes = self.value.as_bytes();
+        let end = self.end;
+        let mut position = end;
+        while position > self.start {
+            if let Option::Some(matched) = self.pattern.match_before(bytes, position) {
+                self.end = position - matched;
+                return Option::Some(&self.value[position..end]);
+            }
+            position = scalar_start(bytes, position);
+        }
+        self.done = true;
+        Option::Some(&self.value[self.start..end])
     }
 }
 
@@ -483,6 +560,25 @@ impl<'a, P: Pattern> Iterator for RMatchIndices<'a, P> {
         }
         self.done = true;
         Option::None
+    }
+}
+
+/// The text of each match, left to right.
+pub struct Matches<'a, P> { matches: MatchIndices<'a, P> }
+impl<'a, P: Pattern> Iterator for Matches<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        let (_, part) = self.matches.next()?;
+        Option::Some(part)
+    }
+}
+/// The text of each match, right to left.
+pub struct RMatches<'a, P> { matches: RMatchIndices<'a, P> }
+impl<'a, P: Pattern> Iterator for RMatches<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        let (_, part) = self.matches.next()?;
+        Option::Some(part)
     }
 }
 
@@ -873,6 +969,9 @@ pub trait TextView {
     fn replacen<P: Pattern>(&self, pattern: P, replacement: &str, count: usize) -> String;
     fn floor_char_boundary(&self, index: usize) -> usize;
     fn ceil_char_boundary(&self, index: usize) -> usize;
+    fn matches<'a, P: Pattern>(&'a self, pattern: P) -> Matches<'a, P>;
+    fn rmatches<'a, P: Pattern>(&'a self, pattern: P) -> RMatches<'a, P>;
+    fn escape_default<'a>(&'a self) -> EscapeDefault<'a>;
 }
 impl TextView for str {
     fn bytes<'a>(&'a self) -> Bytes<'a> {
@@ -888,6 +987,7 @@ impl TextView for str {
         Lines {
             value: self,
             index: 0,
+            end: self.len(),
         }
     }
     fn strip_prefix<'a, P: Pattern>(&'a self, mut prefix: P) -> Option<&'a str> {
@@ -907,6 +1007,7 @@ impl TextView for str {
             value: self,
             pattern,
             start: 0,
+            end: self.len(),
             empty_started: false,
             done: false,
         }
@@ -939,7 +1040,7 @@ impl TextView for str {
         SplitN { split: self.split(pattern), remaining: count }
     }
     fn split_whitespace<'a>(&'a self) -> SplitWhitespace<'a> {
-        SplitWhitespace { value: self, index: 0 }
+        SplitWhitespace { value: self, index: 0, end: self.len() }
     }
     fn trim<'a>(&'a self) -> &'a str {
         self.trim_start().trim_end()
@@ -997,6 +1098,11 @@ impl TextView for str {
     }
     fn rmatch_indices<'a, P: Pattern>(&'a self, pattern: P) -> RMatchIndices<'a, P> {
         RMatchIndices { value: self, pattern, end: self.len(), done: false }
+    }
+    fn matches<'a, P: Pattern>(&'a self, pattern: P) -> Matches<'a, P> { Matches { matches: self.match_indices(pattern) } }
+    fn rmatches<'a, P: Pattern>(&'a self, pattern: P) -> RMatches<'a, P> { RMatches { matches: self.rmatch_indices(pattern) } }
+    fn escape_default<'a>(&'a self) -> EscapeDefault<'a> {
+        EscapeDefault { characters: self.chars(), code: 0, digits: 0, after: Option::None }
     }
     /// Replace the first `count` matches.
     fn replacen<P: Pattern>(&self, pattern: P, replacement: &str, count: usize) -> String {
@@ -1069,6 +1175,9 @@ impl TextView for String {
     fn replacen<P: Pattern>(&self, pattern: P, replacement: &str, count: usize) -> String { self.as_str().replacen(pattern, replacement, count) }
     fn floor_char_boundary(&self, index: usize) -> usize { self.as_str().floor_char_boundary(index) }
     fn ceil_char_boundary(&self, index: usize) -> usize { self.as_str().ceil_char_boundary(index) }
+    fn matches<'a, P: Pattern>(&'a self, pattern: P) -> Matches<'a, P> { self.as_str().matches(pattern) }
+    fn rmatches<'a, P: Pattern>(&'a self, pattern: P) -> RMatches<'a, P> { self.as_str().rmatches(pattern) }
+    fn escape_default<'a>(&'a self) -> EscapeDefault<'a> { self.as_str().escape_default() }
 }
 impl SplitAsciiWhitespaceSource for String {
     fn split_ascii_whitespace<'a>(&'a self) -> SplitAsciiWhitespace<'a> { self.as_str().split_ascii_whitespace() }
@@ -1185,6 +1294,7 @@ impl<'a, P: Pattern> Iterator for SplitN<'a, P> {
 pub struct SplitWhitespace<'a> {
     value: &'a str,
     index: usize,
+    end: usize,
 }
 impl<'a> Iterator for SplitWhitespace<'a> {
     type Item = &'a str;
@@ -1193,7 +1303,7 @@ impl<'a> Iterator for SplitWhitespace<'a> {
         let mut start = self.index;
         let mut found = false;
         let mut end = start;
-        for scalar in value[self.index..].chars() {
+        for scalar in value[self.index..self.end].chars() {
             let width = scalar.len_utf8();
             if scalar.is_whitespace() {
                 if found { break; }
@@ -1206,6 +1316,77 @@ impl<'a> Iterator for SplitWhitespace<'a> {
         }
         self.index = end;
         if found { Option::Some(&value[start..end]) } else { Option::None }
+    }
+}
+impl<'a> DoubleEndedIterator for SplitWhitespace<'a> {
+    fn next_back(&mut self) -> Option<&'a str> {
+        let value = self.value;
+        let mut end = self.end;
+        let mut found = false;
+        let mut start = end;
+        for scalar in value[self.index..self.end].chars().rev() {
+            let width = scalar.len_utf8();
+            if scalar.is_whitespace() {
+                if found { break; }
+                end -= width;
+                start = end;
+            } else {
+                found = true;
+                start -= width;
+            }
+        }
+        self.end = start;
+        if found { Option::Some(&value[start..end]) } else { Option::None }
+    }
+}
+
+/// The characters of the text with quotes, backslashes, controls and everything
+/// outside ASCII written as Rust escapes. It is an iterator and prints itself.
+#[derive(Clone)]
+pub struct EscapeDefault<'a> {
+    characters: Chars<'a>,
+    // The rest of a `\u{...}` escape: its code and the digits still to write.
+    code: u32,
+    digits: u32,
+    // A character that follows the backslash just yielded, or the closing brace.
+    after: Option<char>,
+}
+impl<'a> Iterator for EscapeDefault<'a> {
+    type Item = char;
+    fn next(&mut self) -> Option<char> {
+        if let Option::Some(next) = self.after {
+            self.after = Option::None;
+            if next == 'u' { self.after = Option::Some('{'); }
+            return Option::Some(next);
+        }
+        if self.digits > 0 {
+            self.digits -= 1;
+            let digit = ((self.code >> (4 * self.digits)) & 15u32) as u8;
+            if self.digits == 0 { self.after = Option::Some('}'); }
+            return Option::Some((if digit < 10u8 { b'0' + digit } else { b'a' - 10u8 + digit }) as char);
+        }
+        let scalar = self.characters.next()?;
+        let short = match scalar {
+            '\t' => 't',
+            '\n' => 'n',
+            '\r' => 'r',
+            '\'' | '"' | '\\' => scalar,
+            _ => {
+                if scalar >= ' ' && scalar <= '~' { return Option::Some(scalar); }
+                self.code = scalar as u32;
+                self.digits = 1;
+                while self.digits < 6 && self.code >> (4 * self.digits) != 0 { self.digits += 1; }
+                'u'
+            }
+        };
+        self.after = Option::Some(short);
+        Option::Some('\\')
+    }
+}
+impl<'a> crate::fmt::Display for EscapeDefault<'a> {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        for scalar in self.clone() { formatter.write_char(scalar)?; }
+        Result::Ok(())
     }
 }
 

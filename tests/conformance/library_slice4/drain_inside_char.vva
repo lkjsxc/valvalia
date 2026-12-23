@@ -1,0 +1,5 @@
+// expect: trap R0003
+pub fn probe() -> i32 {
+    let mut text = String::from("aé");
+    text.drain(..2).count() as i32
+}

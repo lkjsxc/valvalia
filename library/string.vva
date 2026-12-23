@@ -264,6 +264,15 @@ impl String {
         }
     }
 
+    /// Take a byte range out as characters. The String has its final text before
+    /// the first one is read. Both ends must be char boundaries.
+    pub fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<char> {
+        let (start, end) = crate::sequence::checked_range(&range, self.len());
+        let removed: Vec<char> = self.as_str()[start..end].chars().collect();
+        self.replace_range(start..end, "");
+        removed.into_iter()
+    }
+
     /// Exchange a byte range for other text. Both ends must be char boundaries.
     pub fn replace_range<R: crate::range::RangeBounds<usize>>(&mut self, range: R, with: &str) {
         let start = match range.start_bound() {

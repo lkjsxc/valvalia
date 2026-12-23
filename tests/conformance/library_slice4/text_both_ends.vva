@@ -1,0 +1,33 @@
+// expect: value 0
+// Text iterators from either end, lists of chars as patterns, matches, escapes and drain.
+pub fn probe() -> i32 {
+    if "é:🦀::a".split(':').rev().collect::<Vec<&str>>() != vec!["a", "", "🦀", "é"] || "".split(',').rev().count() != 1 { return 1; }
+    let mut parts = ",a,é,".split(',');
+    if parts.next_back() != Some("") || parts.next() != Some("") || parts.next_back() != Some("é") || parts.next() != Some("a") { return 2; }
+    if parts.next().is_some() || parts.next_back().is_some() { return 3; }
+    // The two ends meet on one piece, which is yielded once.
+    let mut last = "a,b".split(|c: char| c == ',');
+    if last.next() != Some("a") || last.next_back() != Some("b") || last.next_back().is_some() || last.next().is_some() { return 4; }
+    if "a\r\nb\r\n\nlast\n".lines().rev().collect::<Vec<&str>>() != vec!["last", "", "b", "a"] { return 5; }
+    if "\n\n".lines().rev().count() != 2 || "a\r".lines().next_back() != Some("a\r") || "\r\r\n".lines().next_back() != Some("\r") { return 6; }
+    let mut lines = "a\nb\nc".lines();
+    if lines.next() != Some("a") || lines.next_back() != Some("c") || lines.next() != Some("b") || lines.next_back().is_some() || lines.next().is_some() { return 7; }
+    let mut words = "  a\të \u{2002}b\r\nc  ".split_whitespace();
+    if words.next() != Some("a") || words.next_back() != Some("c") || words.next_back() != Some("b") || words.next() != Some("ë") || words.next_back().is_some() { return 8; }
+    let listed = [',', 'é'];
+    if "a,bécé".split(listed).collect::<Vec<&str>>() != vec!["a", "b", "c", ""] || "a,bé".rsplit(&listed).count() != 3 { return 9; }
+    if "é,a,é".trim_matches_both(&listed[..]) != "a" || "xé".find(&listed[..]) != Some(1usize) || "é".strip_suffix(listed) != Some("") { return 10; }
+    let none: Vec<char> = Vec::new();
+    if "a,b".contains(&none[..]) || "a,b".split(&none[..]).next_back() != Some("a,b") { return 11; }
+    if "aaa".matches("aa").count() != 1 || "é1é2".matches('é').collect::<Vec<&str>>() != vec!["é", "é"] || "1é2".rmatches(|c: char| c.is_numeric()).collect::<Vec<&str>>() != vec!["2", "1"] { return 12; }
+    if "a\t\r\n'\"\\~\u{7f}é🦀\0".escape_default().to_string() != "a\\t\\r\\n\\'\\\"\\\\~\\u{7f}\\u{e9}\\u{1f980}\\u{0}" { return 13; }
+    if "é!".escape_default().collect::<String>() != "\\u{e9}!" || "é!".escape_default().count() != 7 { return 14; }
+    let mut text = String::from("aé🦀b");
+    let taken: String = text.drain(1..7).collect();
+    if text != "ab" || taken != "é🦀" || text.drain(..).rev().collect::<String>() != "ba" || !text.is_empty() { return 15; }
+    0
+}
+trait TrimBoth { fn trim_matches_both<'a>(&'a self, listed: &[char]) -> &'a str; }
+impl TrimBoth for str {
+    fn trim_matches_both<'a>(&'a self, listed: &[char]) -> &'a str { self.trim_start_matches(listed).trim_end_matches(listed) }
+}

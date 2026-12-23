@@ -1,0 +1,3 @@
+// expect: reject E_TRAIT
+// Overlapping text matches depend on the end a search starts from, so Rust has no `rev` here.
+pub fn probe() -> i32 { "a::b".split("::").rev().count() as i32 }
