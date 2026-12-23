@@ -3,6 +3,7 @@
 use super::*;
 
 pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
+    let mut index: Option<ImplementationIndex> = None;
     for implementation in &source.impls {
         let Some(trait_ty) = implementation.trait_ty else { continue; };
         let Type::Path(path) = &source.types[trait_ty].kind else { continue; };
@@ -18,9 +19,9 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
         let Term::Named(name, arguments) = terms[target].clone() else {
             return Err(Diagnostic::new(implementation.span, "E_TRAIT", "Drop requires a nominal type"));
         };
-        if !nominal(source, &name) {
+        let Some(item) = nominal(source, &name) else {
             return Err(Diagnostic::new(implementation.span, "E_TRAIT", "Drop requires a nominal type"));
-        }
+        };
         // Each written '_ is one fresh region. Any further unnamed region is
         // 'static, or an alias that repeats one argument.
         let mut anonymous = 0usize;
@@ -30,7 +31,7 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
             }
         }
         let mut seen = BTreeSet::new();
-        for argument in arguments {
+        for argument in arguments.clone() {
             let general = match &terms[argument] {
                 Term::Variable(index) | Term::ConstantVariable(index) => seen.insert(*index),
                 Term::Named(name, _) if name == "lifetime" && anonymous > 0usize => { anonymous -= 1usize; true }
@@ -41,12 +42,300 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
                     "Drop implementations cannot specialize type arguments"));
             }
         }
+        if index.is_none() { index = Some(ImplementationIndex::new(source)?); }
+        environment.insert("Self".to_string(), target);
+        requirements(source, index.as_ref().unwrap(), implementation, &item, &arguments, environment, &mut terms)?;
+        let names = implementation_names(implementation, &item, &arguments, &terms);
+        regions(source, implementation, &item, &names)?;
+        lifetimes(source, implementation, &item, &names)?;
     }
     Ok(())
 }
 
-fn nominal(source: &Program, name: &str) -> bool {
-    source.structs.iter().any(|item| qualified(&item.module, &item.name) == name)
-        || source.enums.iter().any(|item| qualified(&item.module, &item.name) == name)
-        || source.declarations.iter().any(|item| item.name == name && matches!(item.item, Item::Struct(_) | Item::Enum(_)))
+/// The declaration that a Drop implementation has to cover.
+struct Nominal<'a> {
+    name: &'a str,
+    generics: &'a [GenericParam],
+    predicates: &'a [WherePredicate],
+    fields: Vec<TypeId>,
+}
+
+fn nominal<'a>(source: &'a Program, name: &str) -> Option<Nominal<'a>> {
+    for item in &source.structs {
+        if qualified(&item.module, &item.name) != name { continue; }
+        let mut fields = Vec::new();
+        for field in &item.fields { fields.push(field.ty); }
+        return Some(Nominal { name: &item.name, generics: &item.generics, predicates: &item.predicates, fields });
+    }
+    for item in &source.enums {
+        if qualified(&item.module, &item.name) != name { continue; }
+        let mut fields = Vec::new();
+        for variant in &item.variants { for field in &variant.fields { fields.push(field.ty); } }
+        return Some(Nominal { name: &item.name, generics: &item.generics, predicates: &item.predicates, fields });
+    }
+    None
+}
+
+fn narrower(span: Span, item: &Nominal) -> Diagnostic {
+    Diagnostic::new(span, "E_TRAIT",
+        &format!("Drop cannot require a bound that {} does not declare; one implementation covers every {}", item.name, item.name))
+}
+
+/// Every bound of the implementation follows from the bounds of the declaration.
+fn requirements(source: &Program, index: &ImplementationIndex, implementation: &Impl, item: &Nominal,
+    arguments: &[usize], mut actual: BTreeMap<String, usize>, terms: &mut Vec<Term>) -> Result<(), Diagnostic> {
+    let mut declared = BTreeMap::new();
+    for (parameter, argument) in item.generics.iter().zip(arguments) { declared.insert(parameter.name.clone(), *argument); }
+    parameter_projection_terms(source, item.generics, &mut declared, terms);
+    parameter_projection_terms(source, &implementation.generics, &mut actual, terms);
+    let mut known = known_bounds(source, item.generics, &declared, terms)?;
+    for bound in where_bounds(source, item.predicates, &declared, terms)? { known.push(bound); }
+    for parameter in &implementation.generics {
+        if parameter.lifetime || parameter.constant { continue; }
+        let ty = *actual.get(&parameter.name).unwrap();
+        // A parameter that admits must-consume values admits more than one that does not.
+        let linear = item.generics.iter().zip(arguments).any(|(declared, argument)|
+            sized_bounds::parameter_may_be_linear(source, declared) && equivalent(terms, *argument, ty));
+        if linear && !sized_bounds::parameter_may_be_linear(source, parameter) { return Err(narrower(parameter.span, item)); }
+        if parameter_requires_sized(source, parameter) {
+            let sized = push(terms, Term::Named("Sized".to_string(), Vec::new()));
+            if !signature_bounds::prove(source, index, terms, ty, sized, &known)? { return Err(narrower(parameter.span, item)); }
+        }
+        for bound in &parameter.bounds {
+            // Outlives bounds on types have their own located refusal.
+            if source.relaxed_bounds.contains(bound) || type_outlives::lifetime(source, *bound).is_some() { continue; }
+            let goal = bound_type(source, *bound, ty, &actual, terms)?;
+            if !signature_bounds::prove(source, index, terms, ty, goal, &known)? {
+                return Err(narrower(source.types[*bound].span, item));
+            }
+        }
+    }
+    for predicate in &implementation.predicates {
+        let ty = signature_type(source, predicate.target, &actual, terms)?;
+        for bound in &predicate.bounds {
+            if source.relaxed_bounds.contains(bound) || type_outlives::lifetime(source, *bound).is_some() { continue; }
+            let goal = bound_type(source, *bound, ty, &actual, terms)?;
+            if !signature_bounds::prove(source, index, terms, ty, goal, &known)? { return Err(narrower(predicate.span, item)); }
+        }
+    }
+    Ok(())
+}
+
+/// Parameters of the declaration, spelled as the implementation names them.
+fn implementation_names(implementation: &Impl, item: &Nominal, arguments: &[usize], terms: &[Term]) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    for (parameter, argument) in item.generics.iter().zip(arguments) {
+        if let Term::Variable(index) | Term::ConstantVariable(index) = &terms[*argument] {
+            names.insert(parameter.name.clone(), implementation.generics[*index].name.clone());
+        }
+    }
+    names
+}
+
+/// A type as written, with parameters replaced.
+fn spelled(source: &Program, ty: TypeId, names: &BTreeMap<String, String>) -> String {
+    let mut text = match &source.types[ty].kind {
+        Type::Path(path) => {
+            // A projection names its parameter before the first separator.
+            let (head, rest) = match path.name.as_str().split_once("::") {
+                Some((head, rest)) if names.contains_key(head) => (head.to_string(), format!("::{rest}")),
+                _ => (path.name.clone(), String::new()),
+            };
+            let head = names.get(&head).cloned().unwrap_or(head);
+            let mut text = format!("path {head}{rest}");
+            // Resolution keeps the lifetimes of a declared trait beside its path.
+            if let Some(written) = source.trait_applications.get(&ty) {
+                for name in written { text = format!("{text} {}", names.get(name).unwrap_or(name)); }
+            }
+            for binding in &path.bindings { text = format!("{text} {}=", binding.name); }
+            text
+        }
+        Type::Ref { lifetime, mutable, .. } => {
+            let lifetime = names.get(lifetime).cloned().unwrap_or(lifetime.clone());
+            format!("ref {lifetime} {mutable}")
+        }
+        Type::Array { .. } => "array".to_string(),
+        Type::Slice(_) => "slice".to_string(),
+        Type::Tuple(_) => "tuple".to_string(),
+        Type::Dyn(_) => "dyn".to_string(),
+        Type::Function { .. } => "fn".to_string(),
+        _ => "other".to_string(),
+    };
+    for child in type_children(source, ty) { text = format!("{text}({})", spelled(source, child, names)); }
+    text
+}
+
+fn mentions(source: &Program, first: TypeId, lifetimes: &BTreeSet<String>) -> bool {
+    let mut pending = vec![first];
+    while let Some(ty) = pending.pop() {
+        if let Some(written) = source.trait_applications.get(&ty) {
+            for name in written { if lifetimes.contains(name) { return true; } }
+        }
+        match &source.types[ty].kind {
+            Type::Ref { lifetime, .. } => if lifetimes.contains(lifetime) { return true; },
+            Type::Path(path) => if lifetimes.contains(&path.name) { return true; },
+            _ => {}
+        }
+        for child in type_children(source, ty) { pending.push(child); }
+    }
+    false
+}
+
+/// Trait proofs do not compare lifetimes. A bound that names a lifetime of the
+/// implementation must repeat a declared bound or one of its supertraits.
+fn regions(source: &Program, implementation: &Impl, item: &Nominal, names: &BTreeMap<String, String>) -> Result<(), Diagnostic> {
+    let mut lifetimes = BTreeSet::new();
+    for parameter in &implementation.generics { if parameter.lifetime { lifetimes.insert(parameter.name.clone()); } }
+    if lifetimes.is_empty() { return Ok(()); }
+    let same: BTreeMap<String, String> = BTreeMap::new();
+    let mut required: Vec<(String, TypeId)> = Vec::new();
+    for parameter in &implementation.generics {
+        if parameter.lifetime { continue; }
+        for bound in &parameter.bounds {
+            if mentions(source, *bound, &lifetimes) { required.push((format!("path {}", parameter.name), *bound)); }
+        }
+    }
+    for predicate in &implementation.predicates {
+        // One free lifetime in the target is general, as in `&'a T: Copy`.
+        // An implementation may demand that two of them are equal.
+        let mut named = 0usize;
+        for lifetime in &lifetimes {
+            let mut one = BTreeSet::new();
+            one.insert(lifetime.clone());
+            if mentions(source, predicate.target, &one) { named += 1usize; }
+        }
+        for bound in &predicate.bounds {
+            if named > 1usize || mentions(source, *bound, &lifetimes) {
+                required.push((spelled(source, predicate.target, &same), *bound));
+            }
+        }
+    }
+    if required.is_empty() { return Ok(()); }
+    let mut pending: Vec<(String, TypeId, BTreeMap<String, String>)> = Vec::new();
+    for parameter in item.generics {
+        if parameter.lifetime { continue; }
+        let Some(name) = names.get(&parameter.name) else { continue; };
+        for bound in &parameter.bounds { pending.push((format!("path {name}"), *bound, names.clone())); }
+    }
+    for predicate in item.predicates {
+        for bound in &predicate.bounds { pending.push((spelled(source, predicate.target, names), *bound, names.clone())); }
+    }
+    let mut declared: BTreeSet<(String, String)> = BTreeSet::new();
+    while let Some((receiver, bound, environment)) = pending.pop() {
+        if !declared.insert((receiver.clone(), spelled(source, bound, &environment))) { continue; }
+        let Type::Path(path) = &source.types[bound].kind else { continue; };
+        let TraitIdentity::Declared(index) = bound_identity(source, path) else { continue; };
+        let mut inner = BTreeMap::new();
+        for (parameter, argument) in source.traits[index].generics.iter().zip(&path.args) {
+            // Only a plain name can stand for a parameter inside the supertrait.
+            if let Type::Path(argument) = &source.types[*argument].kind {
+                if argument.args.is_empty() && argument.bindings.is_empty() && argument.qualification.is_none() {
+                    let name = environment.get(&argument.name).cloned().unwrap_or(argument.name.clone());
+                    inner.insert(parameter.name.clone(), name);
+                }
+            }
+        }
+        if let Some(written) = source.trait_applications.get(&bound) {
+            for (parameter, name) in source.trait_lifetime_parameters(index).iter().zip(written) {
+                inner.insert(parameter.name.clone(), environment.get(name).unwrap_or(name).clone());
+            }
+        }
+        for parent in self_supertraits(source, index) { pending.push((receiver.clone(), parent, inner.clone())); }
+    }
+    for (receiver, bound) in required {
+        // Outlives bounds on types have their own located refusal.
+        if type_outlives::lifetime(source, bound).is_some() { continue; }
+        if !declared.contains(&(receiver, spelled(source, bound, &same))) {
+            return Err(narrower(source.types[bound].span, item));
+        }
+    }
+    Ok(())
+}
+
+/// Outlives edges that hold wherever this type is well formed, in its own names.
+/// `&'a &'b T` needs 'b to outlive 'a; a named field type brings its own edges.
+fn implied(source: &Program, generics: &[GenericParam], fields: &[TypeId],
+    known: &mut BTreeMap<String, Vec<(String, String)>>) -> Vec<(String, String)> {
+    let mut edges: Vec<(String, String)> = Vec::new();
+    for parameter in generics {
+        if !parameter.lifetime { continue; }
+        for bound in &parameter.bounds {
+            if let Some(shorter) = type_outlives::lifetime(source, *bound) { edges.push((parameter.name.clone(), shorter)); }
+        }
+    }
+    let mut pending = fields.to_vec();
+    while let Some(ty) = pending.pop() {
+        match &source.types[ty].kind {
+            Type::Ref { lifetime, inner, .. } => {
+                let mut inside = vec![*inner];
+                while let Some(part) = inside.pop() {
+                    match &source.types[part].kind {
+                        Type::Ref { lifetime: longer, .. } => edges.push((longer.clone(), lifetime.clone())),
+                        Type::Path(path) if path.name.starts_with('\'') => edges.push((path.name.clone(), lifetime.clone())),
+                        _ => {}
+                    }
+                    for child in type_children(source, part) { inside.push(child); }
+                }
+            }
+            Type::Path(path) if path.args.iter().any(|argument| type_outlives::lifetime(source, *argument).is_some()) => {
+                let found = match nominal(source, &path.name) {
+                    Some(item) => Some((item.generics, item.fields)),
+                    None => source.aliases.iter().find(|alias| qualified(&alias.module, &alias.name) == path.name)
+                        .map(|alias| (alias.generics.as_slice(), vec![alias.ty])),
+                };
+                if let Some((parameters, inner)) = found {
+                    if !known.contains_key(&path.name) {
+                        // A recursive type adds nothing on its back edge.
+                        known.insert(path.name.clone(), Vec::new());
+                        let own = implied(source, parameters, &inner, known);
+                        known.insert(path.name.clone(), own);
+                    }
+                    let mut names: BTreeMap<String, String> = BTreeMap::new();
+                    names.insert("'static".to_string(), "'static".to_string());
+                    for (parameter, argument) in parameters.iter().zip(&path.args) {
+                        if let Some(name) = type_outlives::lifetime(source, *argument) { names.insert(parameter.name.clone(), name); }
+                    }
+                    for (longer, shorter) in known.get(&path.name).unwrap() {
+                        if let (Some(longer), Some(shorter)) = (names.get(longer), names.get(shorter)) {
+                            edges.push((longer.clone(), shorter.clone()));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        for child in type_children(source, ty) { pending.push(child); }
+    }
+    edges
+}
+
+/// Every outlives edge of the implementation follows from the declaration.
+fn lifetimes(source: &Program, implementation: &Impl, item: &Nominal, declared: &BTreeMap<String, String>)
+    -> Result<(), Diagnostic> {
+    if !implementation.generics.iter().any(|parameter| parameter.lifetime && !parameter.bounds.is_empty()) { return Ok(()); }
+    let mut names = declared.clone();
+    names.insert("'static".to_string(), "'static".to_string());
+    let mut known = BTreeMap::new();
+    let edges = implied(source, item.generics, &item.fields, &mut known);
+    for parameter in &implementation.generics {
+        if !parameter.lifetime { continue; }
+        for bound in &parameter.bounds {
+            let Some(shorter) = type_outlives::lifetime(source, *bound) else { continue; };
+            let mut reached = vec![parameter.name.clone()];
+            let mut next = 0usize;
+            while next < reached.len() {
+                for (longer, end) in &edges {
+                    if names.get(longer) == Some(&reached[next]) {
+                        if let Some(end) = names.get(end) { if !reached.contains(end) { reached.push(end.clone()); } }
+                    }
+                }
+                next += 1usize;
+            }
+            // 'static outlives every other lifetime.
+            if !reached.contains(&shorter) && !reached.iter().any(|name| name == "'static") {
+                return Err(narrower(source.types[*bound].span, item));
+            }
+        }
+    }
+    Ok(())
 }

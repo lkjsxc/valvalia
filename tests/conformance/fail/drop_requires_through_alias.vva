@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT 6
+// witness: {"rustAccept":false}
+// The alias swaps the parameters, so the bound lands on the free one.
+struct Pair<A: Copy, B> { left: A, right: B }
+type Swapped<A, B> = Pair<B, A>;
+impl<A: Copy, B: Copy> Drop for Swapped<A, B> { fn drop(&mut self) {} }
+pub fn probe() -> i64 { let _p = Pair { left: 1u8, right: 2u64 }; 1 }

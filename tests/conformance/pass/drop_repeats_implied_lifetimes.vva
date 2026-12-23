@@ -1,0 +1,23 @@
+// expect: value 5
+// witness: {"rustAccept":true}
+// Field types and supertraits already imply what these headers repeat.
+struct Named<'a, 'b: 'a> { x: &'a i64, y: &'b i64 }
+struct Nested<'a, 'b> { x: &'a &'b i64 }
+type Alias<'a, 'b> = &'a &'b i64;
+struct ByName<'a, 'b> { inner: Named<'a, 'b> }
+impl<'a, 'b: 'a> Drop for ByName<'a, 'b> { fn drop(&mut self) {} }
+struct ByField<'a, 'b> { inner: Option<Nested<'a, 'b>> }
+impl<'a, 'b: 'a> Drop for ByField<'a, 'b> { fn drop(&mut self) {} }
+struct ByAlias<'a, 'b> { inner: Alias<'a, 'b> }
+impl<'a, 'b: 'a> Drop for ByAlias<'a, 'b> { fn drop(&mut self) {} }
+trait Part<'a> {}
+trait Whole<'a>: Part<'a> {}
+struct Bounded<'a, T: Whole<'a>> { x: &'a i64, t: T }
+impl<'z, U: Whole<'z> + Part<'z>> Drop for Bounded<'z, U> { fn drop(&mut self) {} }
+struct Called<'a, F: Fn(&'a i64) -> &'a i64> { x: &'a i64, f: F }
+impl<'z, F: Fn(&'z i64) -> &'z i64> Drop for Called<'z, F> { fn drop(&mut self) {} }
+trait Seen {}
+impl<'a, T: ?Sized> Seen for &'a T {}
+struct Viewed<'a, T> { view: &'a T }
+impl<'a, T> Drop for Viewed<'a, T> where &'a T: Copy + Seen { fn drop(&mut self) {} }
+pub fn probe() -> i64 { let x = 5i64; let held = ByName { inner: Named { x: &x, y: &x } }; *held.inner.x }

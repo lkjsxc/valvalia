@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustAccept":false}
+// The struct admits arguments that this destructor would not cover.
+struct G<T> { value: T }
+impl<T: Copy> Drop for G<T> { fn drop(&mut self) {} }
+pub fn probe() -> i64 { let _g = G { value: 1i64 }; 1 }

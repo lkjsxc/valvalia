@@ -1,0 +1,38 @@
+// expect: value 42
+// witness: {}
+// Bounds that follow from the declaration do not narrow a destructor.
+use std::cell::Cell;
+trait Base { fn id(&self) -> i64; }
+trait More: Base {}
+impl Base for i64 { fn id(&self) -> i64 { *self } }
+impl More for i64 {}
+struct Inherited<'a, T: More> { log: &'a Cell<i64>, value: T }
+impl<'a, T: Base + More> Drop for Inherited<'a, T> { fn drop(&mut self) { self.log.set(self.log.get() + self.value.id()); } }
+struct Implied<'a, T> where T: Copy { log: &'a Cell<i64>, value: T }
+impl<'a, T: Clone> Drop for Implied<'a, T> where T: Copy { fn drop(&mut self) { let _copy = self.value; self.log.set(self.log.get() + 2); } }
+struct Pair<'a, A: Copy, B> { log: &'a Cell<i64>, left: A, right: B }
+type Swapped<'a, A, B> = Pair<'a, B, A>;
+impl<'a, A, B: Copy> Drop for Swapped<'a, A, B> { fn drop(&mut self) { self.log.set(self.log.get() + 3); } }
+struct Items<'a, I: Iterator<Item = i64>> { log: &'a Cell<i64>, source: I }
+impl<'a, I: Iterator<Item = i64>> Drop for Items<'a, I> { fn drop(&mut self) { while let Some(n) = self.source.next() { self.log.set(self.log.get() + n); } } }
+struct Declared<'a: 'b, 'b> { log: &'a Cell<i64>, other: &'b i64 }
+impl<'a: 'b, 'b> Drop for Declared<'a, 'b> { fn drop(&mut self) { self.log.set(self.log.get() + *self.other); } }
+struct Nested<'a, 'b> { log: &'a Cell<i64>, rows: &'a [&'b i64] }
+impl<'a, 'b: 'a> Drop for Nested<'a, 'b> { fn drop(&mut self) { self.log.set(self.log.get() + *self.rows[0]); } }
+struct Open<'a, T: ?Sized> { log: &'a Cell<i64>, value: &'a T }
+impl<'a, T: ?Sized> Drop for Open<'a, T> { fn drop(&mut self) { self.log.set(self.log.get() + 6); } }
+pub fn probe() -> i64 {
+    let log = Cell::new(0i64);
+    let five = 5i64;
+    let ten = 10i64;
+    {
+        let _a = Inherited { log: &log, value: 1i64 };
+        let _b = Implied { log: &log, value: 7u8 };
+        let _c = Pair { log: &log, left: 1u8, right: "x".to_string() };
+        let _d = Items { log: &log, source: vec![7i64, 8].into_iter() };
+        let _e = Declared { log: &log, other: &five };
+        let _f = Nested { log: &log, rows: &[&ten] };
+        let _g = Open { log: &log, value: "abc" };
+    }
+    log.get()
+}

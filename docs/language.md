@@ -873,7 +873,11 @@ Partial moves can be reinitialized. Custom Drop excludes Copy/partial moves,
 runs before owned fields and executes on normal early return/break. Source cannot
 call Drop directly. One Drop implementation covers every application of its struct
 or enum, also when named through an alias. Concrete or repeated arguments and
-non-nominal targets are refused. Ordinary structural drops destroy fields/elements in
+non-nominal targets are refused. So is an implementation with a bound, `Sized`
+requirement or lifetime relation that does not follow from the declaration:
+write `struct G<T: Copy>` before `impl<T: Copy> Drop for G<T>`. The check does not
+derive every consequence of a declaration; leave out a redundant bound it refuses.
+Ordinary structural drops destroy fields/elements in
 declaration order and skip moved fields. For a definitely present fixed-array
 owner with possible partial moves, source lowering partitions the array around moved
 slots and drops those partitions from right to left (while intact ranges drop

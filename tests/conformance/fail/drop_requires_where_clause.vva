@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT 6
+// witness: {"rustAccept":false}
+// A where clause narrows the implementation as an inline bound does.
+struct G<T> { value: T }
+impl<T> Drop for G<T>
+    where T: Clone { fn drop(&mut self) {} }
+pub fn probe() -> i64 { let _g = G { value: 1i64 }; 1 }

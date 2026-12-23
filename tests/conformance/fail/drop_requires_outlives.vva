@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustAccept":false}
+// No field or bound of the struct relates the two lifetimes.
+struct G<'a, 'b> { left: &'a i64, right: &'b i64 }
+impl<'a: 'b, 'b> Drop for G<'a, 'b> { fn drop(&mut self) {} }
+pub fn probe() -> i64 { let x = 1i64; let _g = G { left: &x, right: &x }; 1 }
