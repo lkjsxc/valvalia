@@ -650,8 +650,11 @@ impl Compiler<'_> {
     /// Whether a lifetime applied to the family outlives the named one, or the reverse.
     fn applied_outlives(&self, source_index: usize, family: &str, name: &str, outer: bool) -> bool {
         let applications = crate::generics::trait_lifetimes::applications(self.source, source_index);
-        crate::generics::trait_lifetimes::regions(&applications, family).iter().any(|applied|
-            if outer { self.declared_outlives(source_index, applied, name) } else { self.declared_outlives(source_index, name, applied) })
+        for applied in crate::generics::trait_lifetimes::regions(&applications, family) {
+            let (long, short): (&str, &str) = if outer { (applied.as_str(), name) } else { (name, applied.as_str()) };
+            if self.declared_outlives(source_index, long, short) { return true; }
+        }
+        false
     }
 
     pub(super) fn lending_callable_leaf(&self, bound: a::TypeId, arguments: &[usize], result: usize)

@@ -101,8 +101,8 @@ pub(super) fn separate(source: &mut Program) -> Result<(), Diagnostic> {
         if path.qualification.is_some() { continue; }
         let Some(declaration) = path.declaration else { continue; };
         let Item::Trait(owner) = source.declarations[declaration].item else { continue; };
-        let mut written = Vec::new();
-        let mut others = Vec::new();
+        let mut written: Vec<(String, TypeId)> = Vec::new();
+        let mut others: Vec<TypeId> = Vec::new();
         for argument in &path.args {
             if let Some(name) = lifetime_name(source, *argument) { written.push((name.to_string(), *argument)); }
             else { others.push(*argument); }

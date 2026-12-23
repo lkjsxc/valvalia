@@ -38,8 +38,8 @@ impl Parser {
         let mut arguments = Vec::new();
         // An expression leaves lifetimes to inference: a default borrows nothing
         // that its record's own declaration does not already name.
-        let mut inferred = Vec::new();
-        let borrowed = generics.iter().any(|parameter| parameter.lifetime);
+        let mut inferred: Vec<TypeId> = Vec::new();
+        let borrowed = generics.iter().any(|parameter: &GenericParam| parameter.lifetime);
         let mut parameter_index = 0;
         while parameter_index < generics.len() {
             let parameter = &mut generics[parameter_index];
