@@ -1,0 +1,25 @@
+// expect: value 23
+// witness: {}
+// Each pass of the loop pushes another view of the parser's own text.
+struct Parser<'a> { source: &'a str, names: Vec<&'a str> }
+impl<'a> Parser<'a> {
+    fn split(&mut self) {
+        let mut start = 0;
+        let mut at = 0;
+        while at < self.source.len() {
+            if self.source.as_bytes()[at] == b' ' {
+                let name = &self.source[start..at];
+                self.names.push(name);
+                start = at + 1;
+            }
+            at += 1;
+        }
+        self.names.push(&self.source[start..]);
+    }
+}
+pub fn probe() -> usize {
+    let text = String::from("ab cde");
+    let mut parser = Parser { source: &text, names: Vec::new() };
+    parser.split();
+    parser.names[0].len() * 10 + parser.names[1].len()
+}

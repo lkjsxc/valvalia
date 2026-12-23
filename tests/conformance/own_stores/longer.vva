@@ -1,0 +1,11 @@
+// expect: value 3
+// witness: {}
+// A view that is declared to live longer may be stored under the shorter lifetime.
+struct Pair<'a, 'b> { long: &'b str, now: &'a str }
+impl<'a, 'b: 'a> Pair<'a, 'b> { fn step(&mut self) { self.now = self.long; } }
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let mut pair = Pair { long: &text, now: "" };
+    pair.step();
+    pair.now.len()
+}

@@ -1,0 +1,73 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# The contract names another field than the one the body writes.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&usize" ref shared 4
+type "Vec" vec 7
+type "S" struct move "source" 7 "now" 7 "own" 4 "buf" 7
+type "&mut S" ref mut 9
+type "&mut now" ref mut 7
+type "&mut usize" ref mut 4
+fn "step" 1 0
+store-leaf 0 deref field 3 from 0 deref field 0
+local "self" 10 let
+local "v" 7 let
+local "slot" 11 let
+local "old" 7 let
+local "u" 0 let
+@1 read 1 copy 0 deref field 0
+@2 borrow 2 mut 0 deref field 1
+@3 intrinsic 3 "replace" 2 1
+@4 drop 3
+@5 unit 4
+@6 drop 0
+@7 return 4
+endfn
+fn "probe" 0 4
+local "$" 4 let
+local "a" 4 mut
+local "$" 4 let
+local "b" 4 let
+local "ra" 7 let
+local "now" 7 let
+local "own" 4 let
+local "c" 4 mut
+local "rc" 7 let
+local "$" 9 let
+local "s" 9 mut
+local "ref" 10 let
+local "u" 0 let
+local "r" 4 let
+local "nb" 7 let
+local "nine" 4 let
+local "seven" 4 let
+local "$" 4 let
+local "zero" 4 let
+@1 int 0 5
+@2 assign 0 1
+@3 int 2 9
+@4 assign 2 3
+@5 borrow 4 shared 1
+@6 borrow 5 shared 3
+@7 int 6 3
+@8 int 17 4
+@9 assign 17 7
+@10 borrow 8 shared 7
+@11 struct 9 4 5 6 8
+@12 assign 9 10
+@13 borrow 11 mut 10
+@14 call 12 0 11
+@15 drop 12
+@16 read 13 copy 10 field 1 deref
+@17 drop 10
+@18 drop 7
+@19 drop 3
+@20 drop 1
+@21 return 13
+endfn

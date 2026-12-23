@@ -1,0 +1,9 @@
+// expect: value 5
+// The store ends with the value, so the code that drops it need not know.
+struct Names<'v, 'a> { names: Vec<&'a str>, name: &'a str, seen: &'v mut usize }
+impl<'v, 'a> Drop for Names<'v, 'a> { fn drop(&mut self) { self.names.push(self.name); *self.seen = self.names[0].len(); } }
+pub fn probe() -> usize {
+    let text = String::from("hello"); let mut seen = 0usize;
+    { let names = Names { names: Vec::new(), name: text.as_str(), seen: &mut seen }; }
+    seen
+}

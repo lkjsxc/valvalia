@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// The store outlives the value, and a drop tells its caller nothing about it.
+struct Late<'v, 'a> { slot: &'v mut &'a usize, name: &'a usize }
+impl<'v, 'a> Drop for Late<'v, 'a> { fn drop(&mut self) { *self.slot = self.name; } }
+pub fn probe() -> usize {
+    let zero = 0usize; let mut count = 5usize; let mut last: &usize = &zero;
+    { let late = Late { slot: &mut last, name: &count }; }
+    count = 9;
+    *last
+}

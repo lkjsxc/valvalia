@@ -1,0 +1,19 @@
+// expect: value 321
+// witness: {}
+// The view passes through a tuple, a branch, an Option, a method and replace.
+struct State<'a> { source: &'a str, now: &'a str, peeked: Option<&'a str>, last: &'a str }
+impl<'a> State<'a> {
+    fn head(&self, n: usize) -> &'a str { &self.source[..n] }
+    fn step(&mut self, long: bool) {
+        let pair = (self.source, 1usize);
+        self.now = if long { pair.0 } else { "" };
+        self.peeked = Some(self.head(2));
+        let _ = std::mem::replace(&mut self.last, &self.source[2..]);
+    }
+}
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let mut state = State { source: &text, now: "", peeked: None, last: "" };
+    state.step(true);
+    state.now.len() * 100 + state.peeked.unwrap().len() * 10 + state.last.len()
+}

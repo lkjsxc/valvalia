@@ -968,15 +968,20 @@ A named lifetime can link a setter's input to a stored view. For instance,
 `fn add<'a>(v: &mut Vec<&'a str>, s: &'a str) { v.push(s); }` keeps the source
 of `s` borrowed by the caller's vector. Independent elided lifetimes do not
 authorize that store. The compiler also derives contracts for generic value
-transport. A single borrowed receiver does not implicitly authorize exchanges
-between its own different reference fields. See [word splitting](../tests/conformance/container_views/words.vva),
+transport. A method may store one shared view of its receiver in another field of
+the same or a shorter declared lifetime, as in `self.now = &self.source[a..b]` or
+`self.names.push(name)`. The body shows which fields it exchanges. The caller then
+keeps the source borrowed for as long as the stored view lives, also after
+`source` itself is replaced ([cases](../tests/conformance/own_stores/)). See
+[word splitting](../tests/conformance/container_views/words.vva),
 [map entries](../tests/conformance/container_views/map_before_text.vva) and
 [recursive storage](../tests/conformance/container_views/recursive_expr.vva).
 
 A destructor may store a view in the value it ends
 ([case](../tests/conformance/container_views/drop_inside.vva)), but not behind a
 reference in that value: the code that drops it would not learn of the new borrow
-([refusal](../tests/conformance/container_views/drop_outside.vva)). rustc accepts
+([generic](../tests/conformance/container_views/drop_outside.vva),
+[direct](../tests/conformance/own_stores/reject_destructor.vva)). rustc accepts
 the second form if the source outlives the storage. It may not lend one field to
 another either, because the fields are destroyed one by one afterwards
 ([refusal](../tests/conformance/container_views/drop_lends_itself.vva)).

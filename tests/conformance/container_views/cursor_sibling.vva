@@ -1,5 +1,5 @@
 // expect: reject E_BORROW
-// The caller keeps the two fields apart, so one cannot take the other's text.
+// After the call `left` shows the second text, so the caller may not change it.
 struct Pair<'a> { left: &'a str, right: &'a str }
 impl<'a> Pair<'a> { fn shift(&mut self) { self.left = &self.right[1..]; } }
 pub fn probe() -> usize {

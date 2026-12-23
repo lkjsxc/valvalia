@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// The same change after a store that a generic driver passed on.
+trait Step { fn step(&mut self); }
+struct Lexer<'a> { source: &'a str, now: &'a str }
+impl<'a> Step for Lexer<'a> { fn step(&mut self) { self.now = &self.source[1..]; } }
+fn drive<S: Step>(steps: &mut S) { steps.step(); }
+pub fn probe() -> usize {
+    let mut first = String::from("abc");
+    let mut lexer = Lexer { source: &first, now: "" };
+    drive(&mut lexer);
+    lexer.source = "xyz";
+    first.push_str("a longer text that moves the buffer");
+    lexer.now.len() + lexer.source.len()
+}

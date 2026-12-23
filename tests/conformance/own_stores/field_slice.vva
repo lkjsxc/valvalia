@@ -1,0 +1,13 @@
+// expect: value 1
+// witness: {}
+// A lexer keeps the current token beside the text it cuts tokens from.
+struct Lexer<'a> { source: &'a str, at: usize, now: &'a str }
+impl<'a> Lexer<'a> {
+    fn step(&mut self) -> &'a str {
+        let old = self.now;
+        self.now = &self.source[self.at..self.at + 1];
+        self.at += 1;
+        old
+    }
+}
+pub fn probe() -> usize { let mut lexer = Lexer { source: "abc", at: 0, now: "" }; lexer.step(); lexer.step().len() }

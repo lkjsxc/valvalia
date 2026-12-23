@@ -1,0 +1,14 @@
+// expect: value 21
+// witness: {}
+// A library map takes its keys from the same parser.
+use std::collections::BTreeMap;
+struct Counter<'a> { source: &'a str, seen: BTreeMap<&'a str, usize> }
+impl<'a> Counter<'a> {
+    fn count(&mut self, from: usize) { let word = &self.source[from..from + 1]; self.seen.insert(word, from); }
+}
+pub fn probe() -> usize {
+    let mut counter = Counter { source: "abc", seen: BTreeMap::new() };
+    counter.count(1);
+    counter.count(2);
+    counter.seen.len() * 10 + counter.seen["b"]
+}

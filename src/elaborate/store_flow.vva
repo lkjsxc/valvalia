@@ -1,8 +1,8 @@
 //! Store contracts that a signature implies but does not spell out. A type
 //! parameter fixed by an associated type or a callable result holds whatever
-//! its determining inputs hold. A wrapper passes on the exchanges its callees
-//! make inside one exclusive input. Both are producer claims: the ordinary
-//! checker still verifies every write and every caller against them.
+//! its determining inputs hold. A body also states the exchanges it makes
+//! inside one exclusive input, itself or through its callees. All are producer
+//! claims: the ordinary checker still verifies every write and every caller.
 use super::{Compiler, a, ir};
 use super::origins::Label;
 use std::collections::{BTreeMap, BTreeSet};
@@ -130,12 +130,15 @@ impl Compiler<'_> {
         found
     }
 
-    /// Give wrappers the exchanges that their direct calls make within one
-    /// exclusive input, such as an adapter stored in another adapter.
+    /// Give bodies the exchanges that they make within one exclusive input:
+    /// their own writes from a sibling view, and those of their direct calls.
     pub(super) fn propagate_stores(&mut self) {
         let mut callers: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
         let mut pending: BTreeSet<usize> = BTreeSet::new();
-        for (index, function) in self.functions.iter().enumerate() {
+        let mut sources: BTreeMap<usize, usize> = BTreeMap::new();
+        for ((source, _), id) in &self.instance_names { sources.insert(*id, *source); }
+        for index in 0usize..self.functions.len() {
+            let function = &self.functions[index];
             if !function.locals[..function.params].iter().any(|local: &ir::Local| -> bool {
                 matches!(self.types[local.ty].kind, ir::TypeKind::Ref { inner, mutable: true } if self.has_view(inner))
             }) { continue; }
@@ -145,12 +148,13 @@ impl Compiler<'_> {
                     callers.get_mut(&callee).unwrap().insert(index);
                 }
             }
+            if let Some(contract) = self.own_stores(index, sources.get(&index).copied()) {
+                self.functions[index].return_source = Some(contract);
+            }
         }
         for callee in callers.keys() {
             if ir::has_stores(&self.functions[*callee].return_source) { pending.insert(*callee); }
         }
-        let mut sources: BTreeMap<usize, usize> = BTreeMap::new();
-        for ((source, _), id) in &self.instance_names { sources.insert(*id, *source); }
         while let Some(callee) = pending.pop_first() {
             let Some(known) = callers.get(&callee) else { continue; };
             for caller in known {
@@ -192,35 +196,61 @@ impl Compiler<'_> {
         Some(kept)
     }
 
+    /// Exchanges a body makes itself, by assignment, replacement or push.
+    fn own_stores(&self, index: usize, source: Option<usize>) -> Option<ir::ReturnSource> {
+        let function = &self.functions[index];
+        let mut writes: Vec<(usize, Vec<ir::Projection>, usize)> = Vec::new();
+        for instruction in &function.body {
+            let (target, path, value) = match &instruction.op {
+                ir::Op::Assign { place, src } if place.projections.contains(&ir::Projection::Deref) =>
+                    (place.local, selector(&self.types, function, place), *src),
+                ir::Op::Intrinsic { name: ir::IntrinsicOp::Replace, args, .. } =>
+                    (args[0], vec![ir::Projection::Deref], args[1]),
+                ir::Op::Intrinsic { name: ir::IntrinsicOp::VecPush, args, .. } =>
+                    (args[0], vec![ir::Projection::Deref, ir::Projection::Each], args[1]),
+                _ => continue,
+            };
+            if self.has_view(function.locals[value].ty) { writes.push((target, path, value)); }
+        }
+        if writes.is_empty() { return None; }
+        let flow = Flow::new(&self.types, &self.functions, function);
+        let mut exchanges: BTreeSet<Exchange> = BTreeSet::new();
+        for (target, path, value) in writes {
+            for (leaf, mutable) in crate::check::reference_paths(&self.types, function.locals[value].ty) {
+                if mutable { continue; }
+                let mut destination = path.clone();
+                destination.extend_from_slice(&leaf);
+                flow.exchange((target, destination), (value, leaf), &mut exchanges);
+            }
+        }
+        self.exchange_contract(index, source, exchanges)
+    }
+
     fn wrapped_stores(&self, caller: usize, callee: usize, source: Option<usize>) -> Option<ir::ReturnSource> {
         let function = &self.functions[caller];
         let Some(ir::ReturnSource::Leaves(contract)) = &self.functions[callee].return_source else { return None; };
-        let referents = Referents::new(&self.types, function);
-        let mut additions: BTreeSet<(usize, Vec<ir::Projection>, Vec<ir::Projection>)> = BTreeSet::new();
+        let flow = Flow::new(&self.types, &self.functions, function);
+        let mut exchanges: BTreeSet<Exchange> = BTreeSet::new();
         for instruction in &function.body {
             let ir::Op::Call { function: target, args, .. } = &instruction.op else { continue; };
             if *target != callee { continue; }
             for leaf in contract {
                 let Some(stored) = leaf.store else { continue; };
                 let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin else { continue; };
-                for (parameter, destination) in referents.leaf(args[stored], &leaf.projections) {
-                    for input in inputs {
-                        if input.index != stored { continue; }
-                        for (other, path) in referents.leaf(args[stored], &input.projections) {
-                            if other != parameter { continue; }
-                            let ty = function.locals[parameter].ty;
-                            if let (Some(to), Some(from)) = (crate::check::class_path(&self.types, ty, &destination),
-                                crate::check::class_path(&self.types, ty, &path)) {
-                                if to != from { additions.insert((parameter, to, from)); }
-                            }
-                        }
-                    }
+                for input in inputs {
+                    flow.exchange((args[stored], leaf.projections.clone()),
+                        (args[input.index], input.projections.clone()), &mut exchanges);
                 }
             }
         }
-        if additions.is_empty() { return None; }
+        self.exchange_contract(caller, source, exchanges)
+    }
+
+    fn exchange_contract(&self, index: usize, source: Option<usize>,
+        exchanges: BTreeSet<Exchange>) -> Option<ir::ReturnSource> {
+        let function = &self.functions[index];
         let mut leaves: Vec<ir::ReturnLeaf> = Vec::new();
-        for (parameter, to, from) in additions {
+        for (parameter, to, from) in exchanges {
             if !self.exchanges(function, source, parameter, &to, &from) { continue; }
             let input = ir::InputLeaf { index: parameter, projections: from };
             if supplied(&function.return_source, parameter, &to, &input) { continue; }
@@ -239,7 +269,7 @@ impl Compiler<'_> {
             }))
     }
 
-    /// An authored signature keeps two distinct lifetimes apart.
+    /// An authored signature keeps two unrelated lifetimes apart.
     fn exchanges(&self, function: &ir::Function, source: Option<usize>, parameter: usize,
         to: &[ir::Projection], from: &[ir::Projection]) -> bool {
         // Generated forwarding functions restate their target's contract.
@@ -254,6 +284,7 @@ impl Compiler<'_> {
         if matches!(stored, Label::Unknown) || matches!(supplied, Label::Unknown) { return false; }
         if stored == supplied { return true; }
         match (&stored, &supplied) {
+            (Label::Lifetime(short), Label::Lifetime(long)) => self.declared_outlives(source, long, short),
             (Label::Parameter(left, _), Label::Parameter(right, _)) => left == right,
             (Label::Associated(left, _), Label::Associated(right, _)) => left == right,
             _ => false,
@@ -271,58 +302,162 @@ fn supplied(contract: &Option<ir::ReturnSource>, parameter: usize, to: &[ir::Pro
     false
 }
 
-/// Parameter storage that a reference local may name, read off its borrows.
-/// A missing entry only leaves the contract unextended.
-struct Referents<'a> {
-    types: &'a [ir::Type],
-    function: &'a ir::Function,
-    borrows: BTreeMap<usize, Vec<(ir::Place, bool)>>,
+/// A parameter, the view it stores into, and the sibling view that supplies it.
+type Exchange = (usize, Vec<ir::Projection>, Vec<ir::Projection>);
+
+/// A place as an origin selector: every slot of a sequence is one element.
+fn selector(types: &[ir::Type], function: &ir::Function, place: &ir::Place) -> Vec<ir::Projection> {
+    let mut result = Vec::new();
+    let mut ty = Some(function.locals[place.local].ty);
+    for projection in &place.projections {
+        let slot = matches!(projection, ir::Projection::Index(_))
+            || ty.is_some_and(|ty: usize| -> bool { matches!(types[ty].kind, ir::TypeKind::Array { .. }) });
+        let step = if slot { ir::Projection::Each } else { projection.clone() };
+        let one = [step.clone()];
+        ty = ty.and_then(|ty: usize| -> Option<usize> { crate::check::projected_type(types, ty, &one) });
+        result.push(step);
+    }
+    result
 }
-impl<'a> Referents<'a> {
-    fn new(types: &'a [ir::Type], function: &'a ir::Function) -> Self {
-        let mut borrows: BTreeMap<usize, Vec<(ir::Place, bool)>> = BTreeMap::new();
-        for instruction in &function.body {
-            let (dst, place, borrow) = match &instruction.op {
-                ir::Op::Borrow { dst, place, .. } | ir::Op::SliceBorrow { dst, place, .. }
-                    | ir::Op::ViewRange { dst, place, .. } => (*dst, place, true),
-                ir::Op::Read { dst, place, .. } => (*dst, place, false),
+
+/// The input leaves that a value's references may come from, read off the
+/// operations that define it. A missing definition only leaves a contract
+/// unextended, and an extra one only claims a source that no write uses.
+struct Flow<'a> {
+    types: &'a [ir::Type],
+    functions: &'a [ir::Function],
+    function: &'a ir::Function,
+    definitions: BTreeMap<usize, Vec<usize>>,
+}
+impl<'a> Flow<'a> {
+    fn new(types: &'a [ir::Type], functions: &'a [ir::Function], function: &'a ir::Function) -> Self {
+        let mut definitions: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (index, instruction) in function.body.iter().enumerate() {
+            let local = match &instruction.op {
+                ir::Op::Borrow { dst, .. } | ir::Op::SliceBorrow { dst, .. } | ir::Op::ViewRange { dst, .. }
+                    | ir::Op::Read { dst, .. } | ir::Op::Call { dst, .. } | ir::Op::Intrinsic { dst, .. }
+                    | ir::Op::Struct { dst, .. } | ir::Op::Variant { dst, .. } | ir::Op::Array { dst, .. } => *dst,
+                ir::Op::Assign { place, .. } => place.local,
                 _ => continue,
             };
-            if !borrows.contains_key(&dst) { borrows.insert(dst, Vec::<(ir::Place, bool)>::new()); }
-            borrows.get_mut(&dst).unwrap().push((place.clone(), borrow));
+            if !definitions.contains_key(&local) { definitions.insert(local, Vec::<usize>::new()); }
+            definitions.get_mut(&local).unwrap().push(index);
         }
-        Referents { types, function, borrows }
+        Flow { types, functions, function, definitions }
     }
 
-    fn leaf(&self, argument: usize, path: &[ir::Projection]) -> Vec<(usize, Vec<ir::Projection>)> {
+    /// Record where one stored view moves between two leaves of one parameter.
+    fn exchange(&self, target: (usize, Vec<ir::Projection>), value: (usize, Vec<ir::Projection>),
+        exchanges: &mut BTreeSet<Exchange>) {
+        let supplies = self.leaves(value);
+        for (parameter, to) in self.leaves(target) {
+            for (other, from) in &supplies {
+                let ty = self.function.locals[parameter].ty;
+                if *other != parameter || *from == to || from.is_empty() { continue; }
+                let shared = crate::check::projected_type(self.types, ty, from).is_some_and(|leaf: usize| -> bool {
+                    matches!(self.types[leaf].kind, ir::TypeKind::Ref { mutable: false, .. })
+                });
+                if shared { exchanges.insert((parameter, to.clone(), from.clone())); }
+            }
+        }
+    }
+
+    fn leaves(&self, start: (usize, Vec<ir::Projection>)) -> Vec<(usize, Vec<ir::Projection>)> {
         let mut found = Vec::new();
-        if !matches!(path.first(), Some(ir::Projection::Deref)) { return found; }
-        let mut pending: Vec<(usize, Vec<ir::Projection>)> = vec![(argument, path.to_vec())];
+        let mut pending = vec![start];
         let mut visited: BTreeSet<(usize, Vec<ir::Projection>)> = BTreeSet::new();
         while let Some((local, path)) = pending.pop() {
             // A cursor that advances in a loop lengthens its path at every
             // step; its classes are finite.
             let Some(class) = crate::check::class_path(self.types, self.function.locals[local].ty, &path) else { continue; };
-            if !visited.insert((local, class)) { continue; }
-            if local < self.function.params {
-                found.push((local, path));
-                continue;
-            }
-            let Some(places) = self.borrows.get(&local) else { continue; };
-            for (place, borrow) in places {
-                let mut next = Vec::new();
-                for step in &place.projections {
-                    next.push(match step { ir::Projection::Index(_) => ir::Projection::Each, _ => step.clone() });
-                }
-                // The referent of a borrow is the borrowed place itself.
-                let rest = if *borrow {
-                    if !matches!(path.first(), Some(ir::Projection::Deref)) { continue; }
-                    &path[1..]
-                } else { &path[..] };
-                next.extend_from_slice(rest);
-                pending.push((place.local, next));
-            }
+            if !visited.insert((local, class.clone())) { continue; }
+            if local < self.function.params { found.push((local, class.clone())); }
+            let Some(definitions) = self.definitions.get(&local) else { continue; };
+            // A class without a recursive step is the path itself, with array slots joined.
+            let path = if class.iter().any(|step| matches!(step, ir::Projection::Knot(_))) { path } else { class.clone() };
+            for index in definitions { self.step(&self.function.body[*index].op, &path, &class, &mut pending); }
         }
         found
+    }
+
+    fn step(&self, op: &ir::Op, path: &[ir::Projection], class: &[ir::Projection],
+        pending: &mut Vec<(usize, Vec<ir::Projection>)>) {
+        let rest = if path.is_empty() { path } else { &path[1..] };
+        match op {
+            ir::Op::Read { place, .. } => {
+                let mut next = selector(self.types, self.function, place);
+                next.extend_from_slice(path);
+                pending.push((place.local, next));
+            }
+            ir::Op::Assign { place, src } => {
+                let written = selector(self.types, self.function, place);
+                if path.starts_with(&written) { pending.push((*src, path[written.len()..].to_vec())); }
+            }
+            ir::Op::Borrow { place, .. } | ir::Op::SliceBorrow { place, .. } | ir::Op::ViewRange { place, .. } => {
+                if path.is_empty() {
+                    if let Some(lender) = self.lender(place) { pending.push((place.local, lender)); }
+                } else if path[0] == ir::Projection::Deref {
+                    // The referent of a borrow is the borrowed place itself.
+                    let mut next = selector(self.types, self.function, place);
+                    next.extend_from_slice(rest);
+                    pending.push((place.local, next));
+                }
+            }
+            ir::Op::Struct { fields, .. } => {
+                if let Some(ir::Projection::Field(field)) = path.first() { pending.push((fields[*field], rest.to_vec())); }
+            }
+            ir::Op::Variant { variant, fields, .. } => {
+                if let Some(ir::Projection::VariantField(tag, field)) = path.first() {
+                    if tag == variant { pending.push((fields[*field], rest.to_vec())); }
+                }
+            }
+            ir::Op::Array { elements, .. } => {
+                for element in elements { pending.push((*element, rest.to_vec())); }
+            }
+            ir::Op::Call { function, args, .. } => {
+                match &self.functions[*function].return_source {
+                    Some(ir::ReturnSource::Leaves(leaves)) => {
+                        for leaf in leaves {
+                            if leaf.store.is_some() || leaf.projections.as_slice() != class { continue; }
+                            let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin else { continue; };
+                            for input in inputs { pending.push((args[input.index], input.projections.clone())); }
+                        }
+                    }
+                    Some(ir::ReturnSource::Parameter { index, projections }) => {
+                        let Some(ty) = crate::check::projected_type(self.types, self.function.locals[args[*index]].ty,
+                            projections) else { return; };
+                        for (leaf, _) in crate::check::reference_paths(self.types, ty) {
+                            let mut next = projections.clone();
+                            next.extend_from_slice(&leaf);
+                            pending.push((args[*index], next));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ir::Op::Intrinsic { name, args, .. } => {
+                let (mut next, tail) = match name {
+                    ir::IntrinsicOp::Replace | ir::IntrinsicOp::Clone => (vec![ir::Projection::Deref], path),
+                    ir::IntrinsicOp::VecPop => (vec![ir::Projection::Deref, ir::Projection::Each], rest),
+                    ir::IntrinsicOp::BoxNew | ir::IntrinsicOp::ArrayRepeat | ir::IntrinsicOp::StrAsBytes
+                        | ir::IntrinsicOp::StrFromUtf8 => (Vec::<ir::Projection>::new(), rest),
+                    _ => return,
+                };
+                next.extend_from_slice(tail);
+                pending.push((args[0], next));
+            }
+            _ => {}
+        }
+    }
+
+    /// The reference that a borrowed place is reached through.
+    fn lender(&self, place: &ir::Place) -> Option<Vec<ir::Projection>> {
+        let path = selector(self.types, self.function, place);
+        for end in (0usize..path.len()).rev() {
+            if path[end] != ir::Projection::Deref { continue; }
+            let ty = crate::check::projected_type(self.types, self.function.locals[place.local].ty, &path[..end])?;
+            if matches!(self.types[ty].kind, ir::TypeKind::Ref { .. }) { return Some(path[..end].to_vec()); }
+        }
+        None
     }
 }

@@ -1,0 +1,11 @@
+// expect: value 32
+// witness: {}
+// The source sits in a fixed array, and the destination in another one.
+struct Table<'a> { texts: [&'a str; 2], shown: [&'a str; 2] }
+impl<'a> Table<'a> { fn step(&mut self, i: usize) { self.shown[0] = self.texts[1]; self.shown[1] = &self.texts[i][1..]; } }
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let mut table = Table { texts: [&text, &text], shown: ["", ""] };
+    table.step(0);
+    table.shown[0].len() * 10 + table.shown[1].len()
+}

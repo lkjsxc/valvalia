@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The signature keeps the two lifetimes apart.
+struct Pair<'a, 'b> { left: &'a str, right: &'b str }
+impl<'a, 'b> Pair<'a, 'b> { fn shift(&mut self) { self.right = self.left; } }
+pub fn probe() -> usize { let mut pair = Pair { left: "abc", right: "" }; pair.shift(); pair.right.len() }

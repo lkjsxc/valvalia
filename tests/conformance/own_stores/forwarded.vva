@@ -1,0 +1,16 @@
+// expect: value 212
+// witness: {}
+// A helper, an owner of the parser and a generic driver pass the store on.
+trait Step { fn step(&mut self); }
+struct Parser<'a> { source: &'a str, names: Vec<&'a str> }
+impl<'a> Parser<'a> { fn keep(&mut self, name: &'a str) { self.names.push(name); } }
+impl<'a> Step for Parser<'a> { fn step(&mut self) { let whole = self.source; self.keep(&whole[1..]); } }
+struct Outer<'a> { inner: Parser<'a>, count: usize }
+impl<'a> Step for Outer<'a> { fn step(&mut self) { self.inner.step(); self.count += 1; } }
+fn drive<S: Step>(steps: &mut S) { steps.step(); steps.step(); }
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let mut outer = Outer { inner: Parser { source: &text, names: Vec::new() }, count: 10 };
+    drive(&mut outer);
+    outer.inner.names[1].len() * 100 + outer.count
+}

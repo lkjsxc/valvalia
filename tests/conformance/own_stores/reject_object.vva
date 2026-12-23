@@ -1,0 +1,12 @@
+// expect: reject E_DYN
+// witness: {"rustAccept":true}
+// A caller of a trait object cannot learn which fields the method exchanges.
+trait Step { fn step(&mut self); }
+struct Lexer<'a> { source: &'a str, now: &'a str }
+impl<'a> Step for Lexer<'a> { fn step(&mut self) { self.now = self.source; } }
+pub fn probe() -> usize {
+    let mut lexer = Lexer { source: "abc", now: "" };
+    let steps: &mut dyn Step = &mut lexer;
+    steps.step();
+    lexer.now.len()
+}

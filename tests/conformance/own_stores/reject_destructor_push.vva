@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The same with a push: the list would keep a view of freed text.
+struct Late<'v, 'a> { list: &'v mut Vec<&'a str>, name: &'a str }
+impl<'v, 'a> Drop for Late<'v, 'a> { fn drop(&mut self) { self.list.push(self.name); } }
+pub fn probe() -> usize {
+    let mut list: Vec<&str> = Vec::new();
+    { let text = String::from("hello"); { let late = Late { list: &mut list, name: text.as_str() }; } }
+    list[0].len()
+}

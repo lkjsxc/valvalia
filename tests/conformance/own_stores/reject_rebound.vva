@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// Replacing `source` does not release the first text: a name still shows it.
+struct Parser<'a> { source: &'a str, names: Vec<&'a str> }
+impl<'a> Parser<'a> { fn declare(&mut self) { self.names.push(&self.source[..2]); } }
+pub fn probe() -> usize {
+    let mut first = String::from("abc");
+    let second = String::from("xyz");
+    let mut parser = Parser { source: &first, names: Vec::new() };
+    parser.declare();
+    parser.source = &second;
+    first.push_str("a longer text that moves the buffer");
+    parser.names[0].len() + parser.source.len()
+}
