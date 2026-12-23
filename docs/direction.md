@@ -147,7 +147,8 @@ For optimization work, weigh repeatable improvement on representative workloads
 against costs and regressions. Record the attempt and verdict in the
 [optimization ledger](optimization-ledger.md). Check other changes for material
 performance regressions in proportion to their impact. The compiler producer
-currently uses an inline limit of 64 and ordinary output defaults to zero.
+currently uses an inline limit of 64. An ordinary `build` defaults to 32, and
+`run`, `test` and other commands default to zero.
 
 ## Delivery
 

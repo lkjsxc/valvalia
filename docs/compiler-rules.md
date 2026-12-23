@@ -375,8 +375,8 @@ admission and execution, and retain refusal controls for diagnostic changes.
 - Recheck changed bodies. Exact original bodies under unchanged shared graphs retain their
  proof.
 - Lower scalar Clone to Read. Inline small acyclic bodies with `--inline-limit` and forward
- dead temporaries. Use the measured inline64 producer policy in bootstrap and the Rust
- witness. See the [13.466% result](../bench/compiler-native-inline64.md).
+ dead temporaries. An ordinary `build` defaults to 32. Use the measured inline64 producer policy
+ in bootstrap and the Rust witness. See the [13.466% result](../bench/compiler-native-inline64.md).
 - `build --profile` embeds function, operation-kind and copy-site maps and opts into
  OUTPUT.samples.PID. `--profile-ir PATH` exports the exact checked native selection. Explicit
  `--copy-sites` detail requires that companion and positive `--limit`/`--bytes` bounds.

@@ -3,6 +3,9 @@ use crate::ir::{Function, Instruction, Op, Place, Program, Projection};
 
 /// The measured default is selected separately from the transformation itself.
 pub fn default_limit() -> usize { 0 }
+/// An ordinary `build` writes a program to keep, so it inlines small bodies.
+/// Running, testing and reducing keep the uninlined body as their default.
+pub fn build_limit() -> usize { 32 }
 
 pub struct Rewrite {
     pub program: Option<Program>,
