@@ -12,6 +12,13 @@ pub(super) fn library_fallback(source: &a::Program, implementation: usize, name:
             a::Type::Path(path) if path.declaration.is_some_and(|id|
                 source.declarations[id].name == "$std::cmp::Ordering"));
     }
+    // Rust finds the slice methods of an array only after its unsized view, so
+    // a program's own trait on the array comes first. `map` belongs to the array.
+    if matches!(owner.module.as_str(), "$std::sequence" | "$std::slice") && owner.trait_ty.is_some()
+        && !matches!(name, "map" | "default")
+        && matches!(&source.types[owner.target].kind, a::Type::Array { .. }) {
+        return true;
+    }
     let expected: &str = if name == "cmp" && owner.module == "$std::integer" {
         "$std::integer::ScalarOrder"
     } else if name == "join" && owner.module == "$std::slice" {
