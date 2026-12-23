@@ -9,6 +9,8 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp "$compiler" "$stage/valvalia"
 chmod 0755 "$stage/valvalia"
+# The Unicode tables in the library may only be copied with this text.
+grep -qx "UNICODE LICENSE V3" NOTICE
 cp LICENSE NOTICE "$stage/"
 name=valvalia-x86_64-linux.tar.gz
 tar -C "$stage" -czf "$output/$name" valvalia LICENSE NOTICE
