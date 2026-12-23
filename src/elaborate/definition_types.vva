@@ -1880,6 +1880,15 @@ impl Infer<'_, '_> {
             Ok(result)
         }
     }
+    // Assertions lower to the same comparisons as == and !=. Share their
+    // type equations before defaulting literals inside generic arguments.
+    fn equal_operands(&mut self, left: Variable, right: Variable, span: a::Span) -> Result<()> {
+        if matches!(self.shape(left), Some(Shape::Ref(..))) || matches!(self.shape(right), Some(Shape::Ref(..))) {
+            return Ok(());
+        }
+        self.unify(left, right, span).map_err(|problem| context(problem, "equality operand types differ"))
+    }
+
     fn expr(&mut self, id: a::ExprId) -> Result<Variable> {
         if let Some(value) = self.definition.expressions.get(&id) {
             return Ok(*value);
@@ -2065,13 +2074,7 @@ impl Infer<'_, '_> {
                     self.unify(right, boolean, span)?;
                     boolean
                 } else if op == "==" || op == "!=" {
-                    // Equality's trait/autoderef selection is not an inference rule.
-                    if !matches!(self.shape(left), Some(Shape::Ref(..)))
-                        && !matches!(self.shape(right), Some(Shape::Ref(..)))
-                    {
-                        self.unify(left, right, span)
-                            .map_err(|problem| context(problem, "equality operand types differ"))?;
-                    }
+                    self.equal_operands(left, right, span)?;
                     self.atom("bool")
                 } else if matches!(op.as_str(), "<" | "<=" | ">" | ">=") {
                     self.unify(left, right, span)?;
@@ -2486,7 +2489,15 @@ impl Infer<'_, '_> {
                 args,
                 separator,
             } => {
-                if name == "vec" {
+                if matches!(name.as_str(), "assert_eq" | "assert_ne") && args.len() >= 2 {
+                    let left = self.expr(args[0])?;
+                    let right = self.expr(args[1])?;
+                    self.equal_operands(left, right, span)?;
+                    for index in 2..args.len() {
+                        self.expr(args[index])?;
+                    }
+                    self.atom("()")
+                } else if name == "vec" {
                     let element = self.unknown();
                     if separator == ";" {
                         if args.len() != 2 {

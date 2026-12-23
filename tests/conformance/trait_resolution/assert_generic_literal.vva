@@ -1,0 +1,15 @@
+// expect: value 42
+// witness: {}
+#[derive(Debug, PartialEq)]
+struct Pair<T>(T, T);
+fn value() -> Option<u32> { Some(4) }
+fn pair() -> Pair<u8> { Pair(3, 4) }
+fn identity<T>(x: T) -> T { x }
+pub fn probe() -> u32 {
+    assert_eq!(value(), Some(4));
+    assert_eq!(Some(4), value());
+    assert_ne!(pair(), Pair(3, 5));
+    assert_eq!(Pair(3, 4), pair());
+    assert_eq!(identity(Some(4)), value());
+    value().unwrap() + 38
+}

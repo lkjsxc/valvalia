@@ -1239,7 +1239,9 @@ unsized alias defaults also retain located `E_UNSUPPORTED` boundaries.
 [Default argument cases](../tests/conformance/pass/type_defaults_nominal.vva).
 
 Definition checking solves structural constraints over lexical binding/expression identities using rigid generic parameters and declared assumptions; specialization uses the checked plan.
-Assignments/returns, signatures, composite literals, fields, aliases, projections and scalar patterns check. Expected types flow inward; unsuffixed integers default after known constraints propagate.
+Assignments/returns, signatures, composite literals, fields, aliases, projections and scalar patterns check. Expected types flow inward. Equality assertions constrain both operands just as
+`==` and `!=` do, including generic arguments such as `Some(4)` compared with an
+`Option<u32>`. Unsuffixed integers default after known constraints propagate.
 Unequal byte-string branches passed to &[u8] need &b"..."[..] views. Generic/receiver context may require annotations: use BTreeSet::<String>::new() for owned text before later insert calls.
 Complete Rust inference is not promised. [Inference case](../tests/reference/inference.vva).
 
