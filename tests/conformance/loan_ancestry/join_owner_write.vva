@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 8
+// The joined view still descends from the loan of the whole pair.
+fn look(x: &usize) -> usize { *x }
+fn go(p: &mut (usize, usize), c: bool) -> usize {
+    let k = &mut *p;
+    let inner = if c { &mut k.0 } else { &mut k.1 };
+    let key = &*inner; let copy = key;
+    p.0 = 9usize;
+    look(copy)
+}
+pub fn probe() -> usize { let mut p = (0usize, 0usize); go(&mut p, true) }

@@ -1,0 +1,9 @@
+// expect: value 6
+// Both arms borrow through one reference, so a copy of a later view may be read beside it.
+fn look(x: &usize) -> usize { *x }
+fn go(p: &mut (usize, usize), c: bool) {
+    let k = &mut *p;
+    let inner = if c { &mut k.0 } else { &mut k.1 };
+    let key = &*inner; let copy = key; let a = look(copy); *inner = a + look(key);
+}
+pub fn probe() -> usize { let mut k = (1usize, 2usize); go(&mut k, true); go(&mut k, false); k.0 + k.1 }

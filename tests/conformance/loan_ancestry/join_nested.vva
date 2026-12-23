@@ -1,0 +1,12 @@
+// expect: value 10
+fn look(x: &usize) -> usize { *x }
+fn go(p: &mut [usize; 4], a: bool, b: bool) {
+    let k = &mut *p;
+    let inner = if a { if b { &mut k[0usize] } else { &mut k[1usize] } } else { if b { &mut k[2usize] } else { &mut k[3usize] } };
+    let key = &*inner; let copy = key; let n = look(copy); *inner = n + look(key);
+}
+pub fn probe() -> usize {
+    let mut p = [1usize, 1usize, 1usize, 1usize];
+    go(&mut p, true, true); go(&mut p, false, true); go(&mut p, true, true);
+    p[0usize] + p[1usize] + p[2usize] + p[3usize] + 2usize
+}

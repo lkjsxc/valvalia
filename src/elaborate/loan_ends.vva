@@ -5,7 +5,7 @@
 //! still judges every drop and every access.
 use super::{array_drop_order, ir, live_indices, Builder, Facts, Result};
 use ir::Op;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Destruction of the whole value ends loans and nothing else.
 const WHOLE: u8 = 1u8;
@@ -122,6 +122,48 @@ impl Needs<'_> {
     }
 }
 
+/// A view in a local: where it was made, and the locals it was borrowed
+/// through on every path.
+#[derive(Clone)]
+pub(super) struct View { made: usize, pub(super) through: BTreeSet<usize> }
+type Views = BTreeMap<usize, View>;
+
+pub(super) fn shared(left: &BTreeSet<usize>, right: &BTreeSet<usize>) -> BTreeSet<usize> {
+    let mut both = BTreeSet::new();
+    for local in left { if right.contains(local) { both.insert(*local); } }
+    both
+}
+
+/// For the end of an `if`, each view that its arms make differently, and the
+/// locals that every arm borrowed it through.
+type Joins = BTreeMap<usize, Vec<(usize, Vec<usize>)>>;
+
+/// Join the views of two arms and record what `at` has to hold.
+fn join_views(at: usize, left: Option<Views>, right: Option<Views>, joins: &mut Joins) -> Option<Views> {
+    let (left, right) = match (left, right) {
+        (Some(left), Some(right)) => (left, right),
+        (Some(views), None) | (None, Some(views)) => return Some(views),
+        (None, None) => return None,
+    };
+    let mut joined = BTreeMap::new();
+    let mut held = Vec::new();
+    for (local, view) in &left {
+        let Some(other) = right.get(local) else { continue; };
+        let through = shared(&view.through, &other.through);
+        if through.is_empty() { continue; }
+        if view.made == other.made {
+            joined.insert(*local, View { made: view.made, through });
+            continue;
+        }
+        let mut list = Vec::new();
+        for parent in &through { list.push(*parent); }
+        held.push((*local, list));
+        joined.insert(*local, View { made: at, through });
+    }
+    if !held.is_empty() { joins.insert(at, held); }
+    Some(joined)
+}
+
 /// An enclosing construct, seen from its end.
 struct Region {
     open: usize,
@@ -170,6 +212,11 @@ struct Finder<'a> {
     tracked: &'a Facts,
     pairs: Vec<usize>,
     needs: Needs<'a>,
+    joins: &'a Joins,
+    /// Where the other path of each `if` starts: its `else` or its end.
+    edges: BTreeMap<usize, usize>,
+    /// Each `if` and `else` whose arm only traps.
+    quiet: BTreeSet<usize>,
     regions: Vec<Region>,
     ends: Ends,
     /// The code from here to the end of its arm makes constants and traps. It
@@ -185,8 +232,11 @@ impl Finder<'_> {
             // The check joins what a local may point into on any path. So
             // storage that is needed after a join is needed on each path to
             // it, even where that path stores another view.
-            let after = self.needs.needed.clone();
+            let mut after = self.needs.needed.clone();
             self.needs.enter(&after);
+            let held = self.hold(at);
+            for local in &held { after.set(*local, true); }
+            self.ends.after[at] = held;
             self.regions.push(Region { open, repeats, after, other: None });
         }
         if repeats {
@@ -194,6 +244,49 @@ impl Finder<'_> {
             self.needs.enter(&head);
             self.ends.heads.insert(open, head);
         }
+    }
+    /// A view that each arm borrowed through one reference descends from one
+    /// loan. If that reference ended in each arm, the joined view would name
+    /// two ended loans, and a copy of a view of it could prove neither. So the
+    /// reference ends after the join. The view keeps its loan until there.
+    fn hold(&mut self, at: usize) -> Vec<usize> {
+        let mut held = Vec::new();
+        let joins = self.joins;
+        if let Some(views) = joins.get(&at) {
+            for (local, through) in views {
+                if self.needs.needed.at(*local) { self.add(through, &mut held); }
+            }
+        }
+        held
+    }
+    /// What the test of this `if` reads. It ends in the arms, because the
+    /// proof that an arm is unreachable needs the tested value at the branch.
+    fn tested(&self, at: usize) -> Vec<usize> {
+        let mut locals = Vec::new();
+        if self.test(at).is_some() { mentions(&self.body[at - 1usize].op, &mut locals); }
+        locals
+    }
+    fn test(&self, at: usize) -> Option<&ir::Place> {
+        if at == 0usize || at >= self.body.len() { return None; }
+        match (&self.body[at].op, &self.body[at - 1usize].op) {
+            (Op::If { condition }, Op::TagTest { dst, place, .. }) if condition == dst => Some(place),
+            _ => None,
+        }
+    }
+    /// End locals on the other path of an `if`. Where that path first tests the
+    /// same place for another variant, they end in the arms of that test: the
+    /// proof that no variant is left needs the tests side by side.
+    fn end_other(&mut self, at: usize, locals: &[usize]) {
+        let edge = *self.edges.get(&at).unwrap();
+        if self.quiet.contains(&edge) { return; }
+        let next = edge + 2usize;
+        let chained = matches!(self.body[edge].op, Op::Else) && self.test(at).is_some() && self.test(at) == self.test(next);
+        if !chained {
+            self.ends.after[edge].extend_from_slice(locals);
+            return;
+        }
+        if !self.quiet.contains(&next) { self.ends.after[next].extend_from_slice(locals); }
+        self.end_other(next, locals);
     }
     fn other_arm(&mut self, at: usize) {
         let mut region = self.regions.pop().expect("an else has an end");
@@ -210,11 +303,19 @@ impl Finder<'_> {
             Some(other) => other,
             None => (self.pairs[at], region.after, false),
         };
-        let dying = self.needs.join(&second);
+        let tested = self.tested(at);
+        let mut dying = self.needs.join(&second);
+        self.add(&tested, &mut dying);
         self.needs.enter(&second);
-        let missing = self.needs.join(&first);
-        self.ends.after[edge] = if quiet { Vec::new() } else { missing };
-        if self.traps { Vec::new() } else { dying }
+        let mut missing = self.needs.join(&first);
+        self.add(&tested, &mut missing);
+        // An `end` may already hold what its join ends.
+        if matches!(self.body[edge].op, Op::Else) { self.ends.after[edge] = Vec::new(); }
+        self.edges.insert(at, edge);
+        if quiet { self.quiet.insert(edge); }
+        if !missing.is_empty() { self.end_other(at, &missing); }
+        if self.traps { self.quiet.insert(at); return Vec::new(); }
+        dying
     }
     /// Whether another turn needs more than the end of the loop assumed.
     fn repeat(&mut self, at: usize) -> bool {
@@ -276,10 +377,10 @@ impl Finder<'_> {
 }
 
 fn find_ends(body: &[ir::Instruction], kinds: &[u8], tracked: &Facts,
-    parents: &BTreeMap<usize, Vec<usize>>, checks: &BTreeMap<usize, Vec<usize>>) -> Ends {
+    parents: &BTreeMap<usize, Vec<usize>>, joins: &Joins, checks: &BTreeMap<usize, Vec<usize>>) -> Ends {
     let needs = Needs { parents, live: Facts::new(kinds.len()), needed: Facts::new(kinds.len()), count: vec![0usize; kinds.len()] };
     let ends = Ends { after: vec![Vec::new(); body.len()], before: vec![Vec::new(); body.len()], heads: BTreeMap::new() };
-    let mut finder = Finder { body, kinds, tracked, pairs: pairs(body), needs, regions: Vec::new(), ends, traps: false };
+    let mut finder = Finder { body, kinds, tracked, pairs: pairs(body), needs, joins, edges: BTreeMap::new(), quiet: BTreeSet::new(), regions: Vec::new(), ends, traps: false };
     let mut next = body.len();
     while next > 0usize {
         let at = next - 1usize;
@@ -532,13 +633,66 @@ impl Builder<'_, '_> {
         }
         let checks = self.scoped_body.checked_locals();
         let body = std::mem::replace(&mut self.function.body, Vec::new());
-        let ends = find_ends(&body, &kinds, &tracked, &parents, &checks);
+        let joins = self.joined_views(&body, &kinds);
+        let ends = find_ends(&body, &kinds, &tracked, &parents, &joins, &checks);
         let placer = Placer { kinds: &kinds, parents: &parents, captures: &captures, ends: &ends,
             emptied: BTreeMap::new(), state: None, frames: Vec::new(), body: Vec::new() };
         let (body, moved) = place_ends(body, self.function.params, placer);
         self.function.body = body;
         self.scoped_body.move_positions(&moved, &self.function.body);
         Ok(())
+    }
+
+    /// The views that the arms of an `if` borrow through the same reference on
+    /// every path. Nothing is kept across the start or the end of a loop, so a
+    /// view may be missed there. A missed view only ends its reference early.
+    fn joined_views(&self, body: &[ir::Instruction], kinds: &[u8]) -> Joins {
+        let mut joins = BTreeMap::new();
+        let mut views: Option<Views> = Some(BTreeMap::new());
+        // For an `if`, the views at its start, then those at the end of its
+        // first arm. A loop has none.
+        let mut open: Vec<Option<Option<Views>>> = Vec::new();
+        for (at, instruction) in body.iter().enumerate() {
+            let op = &instruction.op;
+            match op {
+                Op::If { .. } => open.push(Some(views.clone())),
+                Op::Else => {
+                    let entry = open.pop().unwrap().unwrap();
+                    open.push(Some(std::mem::replace(&mut views, entry)));
+                }
+                Op::Loop => { open.push(None); views = Some(BTreeMap::new()); }
+                Op::End => {
+                    let last = std::mem::replace(&mut views, None);
+                    views = match open.pop().unwrap() {
+                        Some(other) => join_views(at, other, last, &mut joins),
+                        None => Some(BTreeMap::new()),
+                    };
+                }
+                Op::Break | Op::BreakTo { .. } | Op::Continue | Op::ContinueTo { .. }
+                    | Op::Return { .. } | Op::Trap { .. } => views = None,
+                _ => {}
+            }
+            let Some(known) = &mut views else { continue; };
+            let mut made = Vec::new();
+            for flow in self.flows(op) { if let Some(view) = self.through(&flow, known) { made.push(view); } }
+            let mut gone = Vec::new();
+            consumed(op, &mut gone);
+            if let Some(local) = whole_drop(op) { gone.push(local); }
+            if let Some(local) = defined(op) { gone.push(local); }
+            for local in &gone {
+                known.remove(local);
+                // The local no longer holds what these views came through.
+                if kinds[*local] == 0u8 { continue; }
+                let mut holders = Vec::new();
+                for (holder, view) in known.iter() { if view.through.contains(local) { holders.push(*holder); } }
+                for holder in &holders { known.get_mut(holder).unwrap().through.remove(local); }
+            }
+            for (local, mut through) in made {
+                for parent in &gone { through.remove(parent); }
+                if !through.is_empty() { known.insert(local, View { made: at, through }); }
+            }
+        }
+        joins
     }
 
     /// Which silent locals each local can point into, over the whole body. An

@@ -3027,6 +3027,10 @@ and every possible holder participates in borrow checks. Safe descriptor-only
 storage may end before descendants referring to external owners, never before
 actual loans into that storage. One pass over each lowered body places
 these early ends (`src/elaborate/loan_ends.vva`); the IR check judges them like any other drop.
+A reference that every arm of an `if` or `match` borrowed a joined view through ends once, after
+the arms, so the view descends from one ended loan. No reference ends between a tag test and
+its branch: the [residual report](ir.md#residual-instruction-report) proves the last arm unreachable from
+consecutive tests of one place.
 Exact storage identity remains separate from a conservative lifetime/alias footprint.
 
 The backend selects x86-64 directly and emits static Linux ELF. The

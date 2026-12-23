@@ -557,6 +557,34 @@ for limit in 0 64; do
 done
 cmp "$test_directory/messages-0-cold.out" "$test_directory/messages-64-cold.out"
 
+# One body that fails its recheck drops the inlining of the whole program without
+# an error. An or-pattern joins a view from its arms, and the inlined body copies it.
+cat > "$test_directory/joined.vva" <<'EOF_JOINED'
+use std::collections::BTreeMap;
+enum Node { Left { inner: usize, count: usize }, Right { inner: usize }, Empty }
+fn remap(nodes: &mut [Node], map: &BTreeMap<usize, usize>) {
+    let node = &mut nodes[1usize];
+    match node { Node::Left { inner, .. } | Node::Right { inner } => *inner = *map.get(inner).unwrap(), Node::Empty => {} }
+}
+fn main() -> i32 {
+    let mut map = BTreeMap::new();
+    map.insert(1usize, 40usize);
+    let mut nodes = vec![Node::Left { inner: 1usize, count: 2usize }, Node::Right { inner: 1usize }, Node::Empty];
+    remap(&mut nodes, &map);
+    let count = match &nodes[0usize] { Node::Left { inner, count } => *inner + *count - 1usize, _ => 0usize };
+    match &nodes[1usize] { Node::Right { inner } => (*inner + count) as i32, _ => 0 }
+}
+EOF_JOINED
+for engine in native interpreter; do
+    "$compiler" run "$test_directory/joined.vva" --library-dir library --engine "$engine" --no-store --inline-limit 64 --stats \
+        > "$test_directory/joined-$engine.out" 2> "$test_directory/joined-$engine.log"
+    test "$(cat "$test_directory/joined-$engine.out")" = 42 || fail "$engine joined view changed"
+done
+"$compiler" build "$test_directory/joined.vva" --library-dir library --no-store --inline-limit 64 --stats \
+    -o "$test_directory/joined" 2> "$test_directory/joined.log"
+(( $(field "$test_directory/joined.log" inline_accepted) == 1 &&
+   $(field "$test_directory/joined.log" inline_rejected) == 0 )) || fail "a joined view stopped inlining"
+
 # Interpreted World programs embed the selected, rechecked native self-image.
 for engine in native interpreter; do
     "$compiler" run tests/fixtures/world/self_spawn.vva --engine "$engine" --inline-limit 64 --stats \
