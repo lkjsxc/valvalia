@@ -139,6 +139,10 @@ pub fn identity_type_name(program: &a::Program, ty: usize) -> String {
     type_name_form(program, ty, true)
 }
 fn type_name_form(program: &a::Program, ty: usize, canonical: bool) -> String {
+    if let Some(level) = crate::resolve::records::classifier(program, ty) {
+        if level == "0" { return "type".to_string(); }
+        return format!("type({level})");
+    }
     if let Some(form) = program.impl_traits.get(&ty) {
         let mut out = "impl ".to_string();
         for (index, bound) in form.bounds.iter().enumerate() {
@@ -146,6 +150,9 @@ fn type_name_form(program: &a::Program, ty: usize, canonical: bool) -> String {
             out.push_str(&type_name_form(program, *bound, canonical));
         }
         return out;
+    }
+    if !canonical && !matches!(program.types[ty].kind, a::Type::Array { .. }) {
+        if let Some((_, name)) = program.array_length_constants.get(&ty) { return name.clone(); }
     }
     match &program.types[ty].kind {
         a::Type::Infer => "_".to_string(),
@@ -189,6 +196,7 @@ fn type_name_form(program: &a::Program, ty: usize, canonical: bool) -> String {
             let length = if canonical { len } else {
                 program.array_length_constants.get(&ty).map_or(len, |(_, name)| name)
             };
+            let length = if canonical { length.clone() } else { crate::dimension_syntax::display(length) };
             format!("[{}; {}]", type_name_form(program, *inner, canonical), length)
         }
         a::Type::Tuple(values) => {

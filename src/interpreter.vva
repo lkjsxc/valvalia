@@ -62,6 +62,9 @@ fn valid_connector(address: &[u8]) -> bool {
 }
 
 pub trait Host {
+    /// Observe the checked program's own function indices, including calls
+    /// that fail a precondition before the first instruction.
+    fn enter_instance(&mut self, _function: usize) {}
     /// Stop even if the program ignores the error from an interrupted call.
     fn interrupted(&self) -> bool { false }
     /// Explicit ceiling for the modeled call stack.
@@ -701,6 +704,8 @@ struct UnitOrigins {
     families: Vec<Option<ir::PackageFrame>>,
 }
 struct Interpreter<'a, H: Host> {
+    // Pure evaluation can detect recursive calls with identical scalar inputs.
+    constant_calls: Option<Vec<Option<(usize, Vec<u64>)>>>,
     origins: Option<UnitOrigins>,
     program: &'a Program,
     host: &'a mut H,
@@ -831,7 +836,9 @@ impl<H: Host> Interpreter<'_, H> {
                 self.require_representation(function, ty)?;
             }
             ty = match (step, self.kind(ty)?) {
-                (Projection::Deref, TypeKind::Ref { inner, .. }) => *inner,
+                (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner }) => *inner,
+                (Projection::Each, TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. }) => *inner,
+                (Projection::Knot(exit), _) => { self.kind(*exit)?; *exit }
                 (Projection::Field(index), TypeKind::Struct { fields, .. }) =>
                     fields.get(*index).ok_or_else(|| self.invalid("invalid origin field"))?.ty,
                 (Projection::Field(0), TypeKind::Guard { reference, .. }) => *reference,
@@ -847,7 +854,10 @@ impl<H: Host> Interpreter<'_, H> {
         match source {
             ir::ReturnSource::Leaves(leaves) => {
                 for leaf in leaves {
-                    if self.seal_permitted(id, result)? {
+                    if let Some(index) = leaf.store {
+                        let ty = params.get(index).ok_or_else(|| self.invalid("invalid store parameter"))?;
+                        self.check_origin_projection(id, *ty, &leaf.projections)?;
+                    } else if self.seal_permitted(id, result)? {
                         self.check_origin_projection(id, result, &leaf.projections)?;
                     }
                     if let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin {
@@ -1454,6 +1464,7 @@ impl<H: Host> Interpreter<'_, H> {
             }
             let value = self.value(access.cell)?;
             match projection {
+                Projection::Each | Projection::Knot(_) => return Err(self.invalid("class selector in instruction place")),
                 Projection::Deref => match (self.kind(access.ty)?, value) {
                     (TypeKind::Ref { inner, mutable }, Value::Reference(reference))
                         if *inner == reference.referent && *mutable == reference.mutable =>
@@ -2002,6 +2013,18 @@ impl<H: Host> Interpreter<'_, H> {
         args: Vec<(usize, Value)>,
         return_to: ReturnTo,
     ) -> Result<(), RunError> {
+        if self.constant_calls.is_some() {
+            if self.frames >= 256usize { return Err(self.invalid("constant evaluation exceeds 256 active calls")); }
+            let mut bits = Vec::new();
+            for (_, value) in &args {
+                if let Value::Bits(word) = value { bits.push(*word); }
+            }
+            let key = if bits.len() == args.len() { Some((function, bits)) } else { None };
+            if key.is_some() && self.constant_calls.as_ref().unwrap().contains(&key) {
+                return Err(self.invalid("cycle in constant evaluation"));
+            }
+            self.constant_calls.as_mut().unwrap().push(key);
+        }
         let (params, local_types) = self.frame_types(function)?;
         if params != args.len() || params > local_types.len() {
             return Err(self.invalid("call argument count differs"));
@@ -2012,6 +2035,7 @@ impl<H: Host> Interpreter<'_, H> {
             }
             self.validate_value(*ty, value)?;
         }
+        self.host.enter_instance(function);
         let spec_arguments = self.spec_arguments(function, &args)?;
         let requires = self.program.functions[function].requires.clone();
         self.specifications(function, &requires, &spec_arguments, None, false)?;
@@ -2118,6 +2142,7 @@ impl<H: Host> Interpreter<'_, H> {
         for local in frame.locals {
             self.release(local)?;
         }
+        if let Some(calls) = &mut self.constant_calls { calls.pop(); }
         self.frames -= 1;
         self.stack.used -= frame.charge;
         self.stack.current = frame.caller;
@@ -3426,7 +3451,7 @@ pub fn run<H: Host>(
     args: &[u64],
     host: &mut H,
 ) -> Result<RunResult, RunError> {
-    run_inner(program, entry, args, host, None, None, None, None)
+    run_inner(program, entry, args, host, None, None, None, None, false)
 }
 
 /// Execute a selected multi-unit image. The caller supplies the membership of
@@ -3437,7 +3462,7 @@ pub fn run_with_unit_origins<H: Host>(
     function_units: &[usize], type_units: &[Option<usize>],
 ) -> Result<RunResult, RunError> {
     let origins = UnitOrigins { functions: function_units.to_vec(), types: type_units.to_vec(), families: vec![None; function_units.len()] };
-    run_inner(program, entry, args, host, None, None, Some(origins), None)
+    run_inner(program, entry, args, host, None, None, Some(origins), None, false)
 }
 
 pub fn run_with_origins_and_grants<H: Host>(
@@ -3445,7 +3470,7 @@ pub fn run_with_origins_and_grants<H: Host>(
     grants: &[ir::EntryGrant], host: &mut H,
 ) -> Result<RunResult, RunError> {
     let origins = UnitOrigins { functions: functions.to_vec(), types: types.to_vec(), families: vec![None; functions.len()] };
-    run_inner(program, entry, &[0u64; 0], host, None, Some(grants), Some(origins), None)
+    run_inner(program, entry, &[0u64; 0], host, None, Some(grants), Some(origins), None, false)
 }
 
 /// Run with explicit host-provisioned capabilities. The model validates the
@@ -3457,7 +3482,7 @@ pub fn run_granted<H: Host>(
     host: &mut H,
 ) -> Result<RunResult, RunError> {
     let arguments: Vec<u64> = Vec::new();
-    run_inner(program, entry, &arguments, host, None, Some(grants), None, None)
+    run_inner(program, entry, &arguments, host, None, Some(grants), None, None, false)
 }
 
 /// Exercise the sealed source runtime against independent disjoint mappings.
@@ -3470,14 +3495,20 @@ pub fn run_runtime<H: Host>(
     memory: &mut crate::runtime_memory::Memory,
     host: &mut H,
 ) -> Result<RunResult, RunError> {
-    run_inner(program, entry, args, host, Some(RuntimeState { memory }), None, None, None)
+    run_inner(program, entry, args, host, Some(RuntimeState { memory }), None, None, None, false)
 }
 
 pub(crate) fn run_machine(program: &Program, entry: usize, model: &mut MachineModel) -> Result<Option<Scalar>, RunError> {
     let mut host: Vec<u8> = Vec::new();
-    let result = run_inner(program, entry, &[0u64; 0], &mut host, None, None, None, Some(&mut *model));
+    let result = run_inner(program, entry, &[0u64; 0], &mut host, None, None, None, Some(&mut *model), false);
     if model.idle { Ok(None) } else { result.map(|result| Some(result.value)) }
 }
+/// No grants, no implicit World and a finite amount of interpreter work.
+pub(crate) fn run_constant(program: &Program, entry: usize, args: &[u64]) -> Result<RunResult, RunError> {
+    let mut host = Vec::<u8>::new();
+    run_inner(program, entry, args, &mut host, None, None, None, None, true)
+}
+
 fn run_inner<'a, H: Host>(
     program: &'a Program,
     entry: usize,
@@ -3487,6 +3518,7 @@ fn run_inner<'a, H: Host>(
     grants: Option<&[ir::EntryGrant]>,
     origins: Option<UnitOrigins>,
     mut machine: Option<&mut MachineModel>,
+    constant: bool,
 ) -> Result<RunResult, RunError> {
     let site = Site {
         function: entry,
@@ -3501,6 +3533,7 @@ fn run_inner<'a, H: Host>(
         flow.push(None);
     }
     let mut interpreter = Interpreter {
+        constant_calls: if constant { Some(Vec::new()) } else { None },
         origins,
         program,
         has_seals: program.types.iter().any(|ty| ty.sealed()),
@@ -3768,7 +3801,15 @@ fn run_inner<'a, H: Host>(
                 }
             }
         }
-    } else if function.params == 1 && matches!(interpreter.kind(function.locals[0].ty)?, TypeKind::World) {
+    } else if constant && function.params == 1 && matches!(interpreter.kind(function.locals[0].ty)?, TypeKind::Array { .. }) {
+        // A compile-time record reducer receives only its scalar width vector.
+        let ty = function.locals[0].ty;
+        let TypeKind::Array { inner, len } = program.types[ty].kind else { unreachable!() };
+        if inner != ir::U64 || args.len() != len { return Err(interpreter.invalid("invalid constant array entry")); }
+        let mut fields = Vec::new();
+        for word in args { fields.push(interpreter.allocate(inner, Some(Value::Bits(*word)), false)?); }
+        values.push((ty, Value::Sequence(fields)));
+    } else if !constant && function.params == 1 && matches!(interpreter.kind(function.locals[0].ty)?, TypeKind::World) {
 
         if !args.is_empty() {
             return Err(interpreter.invalid("World entry takes no raw arguments"));
@@ -3794,7 +3835,12 @@ fn run_inner<'a, H: Host>(
         }
     }
     interpreter.push_frame(entry, values, ReturnTo::Entry)?;
+    let mut remaining = 65536usize;
     while let Some(work) = interpreter.work.pop() {
+        if constant {
+            if remaining == 0usize { return Err(interpreter.invalid("constant evaluation exceeds 65536 interpreter steps")); }
+            remaining -= 1usize;
+        }
         if interpreter.host.interrupted() { return Err(interpreter.invalid("host interrupted")); }
         match work {
             Work::Frame(frame) => interpreter.step(frame, &mut machine)?,
@@ -3827,6 +3873,7 @@ pub(crate) fn assert_reference_reuse() {
     };
     let mut host: Vec<u8> = Vec::new();
     let mut interpreter = Interpreter {
+        constant_calls: None,
         origins: None,
         program: &program,
         has_seals: false,
@@ -3945,12 +3992,12 @@ pub fn run_with_package_origins<H: Host>(
     functions: &[usize], types: &[Option<usize>], families: &[Option<ir::PackageFrame>],
 ) -> Result<RunResult, RunError> {
     let origins = UnitOrigins { functions: functions.to_vec(), types: types.to_vec(), families: families.to_vec() };
-    run_inner(program, entry, args, host, None, None, Some(origins), None)
+    run_inner(program, entry, args, host, None, None, Some(origins), None, false)
 }
 pub fn run_with_package_origins_and_grants<H: Host>(
     program: &Program, entry: usize, functions: &[usize], types: &[Option<usize>],
     families: &[Option<ir::PackageFrame>], grants: &[ir::EntryGrant], host: &mut H,
 ) -> Result<RunResult, RunError> {
     let origins = UnitOrigins { functions: functions.to_vec(), types: types.to_vec(), families: families.to_vec() };
-    run_inner(program, entry, &[0u64; 0], host, None, Some(grants), Some(origins), None)
+    run_inner(program, entry, &[0u64; 0], host, None, Some(grants), Some(origins), None, false)
 }

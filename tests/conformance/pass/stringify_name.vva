@@ -1,0 +1,18 @@
+// expect: value 42
+macro_rules! label { ($field:ident) => { stringify!($field) }; }
+macro_rules! column { ($field:tt) => { concat!("col_", stringify!($field)) }; }
+macro_rules! record {
+    ($name:ident { $($field:ident),* }) => {
+        struct $name { $($field: u32),* }
+        impl $name { fn header() -> String { let mut out = String::new(); $( out.push_str(stringify!($field)); out.push(';'); )* out } }
+    };
+}
+record!(Trade { price, size });
+pub fn probe() -> i64 {
+    let trade = Trade { price: 1, size: 2 };
+    assert_eq!(label!(open), "open");
+    assert_eq!(column!(high), "col_high");
+    assert_eq!(stringify!(12), "12");
+    assert_eq!(Trade::header(), "price;size;");
+    (trade.price + trade.size) as i64 * 14
+}

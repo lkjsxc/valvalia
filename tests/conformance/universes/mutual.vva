@@ -1,0 +1,6 @@
+// expect: reject E_STAGE
+comptime struct A { next: type(_) }
+comptime struct B { next: type(_) }
+const fn a() -> A { A { next: B } }
+const fn b() -> B { B { next: A } }
+pub fn probe() -> usize { 42 }

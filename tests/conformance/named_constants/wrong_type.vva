@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+const SIZE: u32 = 1 << 2;
+pub fn probe() -> usize { [0u8; SIZE].len() }

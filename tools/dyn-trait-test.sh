@@ -194,7 +194,7 @@ RUST
         done
     done
 fi
-[[ $exports == 50 && $values == 100 && $refusals == 40 && $exact == 26 && $unchecked == 7 && $owned_refusals == 5 && $drop_routes == 24 ]] || fail 'source/IR/refusal inventory differs'
+[[ $exports == 54 && $values == 108 && $refusals == 36 && $exact == 26 && $unchecked == 7 && $owned_refusals == 5 && $drop_routes == 24 ]] || fail 'source/IR/refusal inventory differs'
 elapsed=$(awk -v ns="$(($(date +%s%N)-started))" 'BEGIN {printf "%.3f", ns/1000000000}')
 printf 'ok dyn-trait: %d IR exports, %d native/interpreter IR values, %d refusals (%d exact), 23 direct IR cases, %d owned IR refusals, 7 unchecked interpreter controls, 2 cleanup ceiling refusals, %d drop-order observations, %d optional Rust suites (%s s)\n' \
     "$exports" "$values" "$refusals" "$exact" "$owned_refusals" "$drop_routes" "$rust" "$elapsed"

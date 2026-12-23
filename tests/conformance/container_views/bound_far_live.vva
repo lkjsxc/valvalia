@@ -1,0 +1,16 @@
+// expect: value 23
+// Ordinary uses of a bounded view: the array outlives the views read from it,
+// and where no other reference can hold the result the element's view is enough.
+struct In<'a> { v: &'a Vec<i64> }
+struct Out<'a> { own: In<'a>, far: &'a In<'a> }
+fn far<'x, 'a>(o: &'x Out<'a>) -> &'x In<'a> { o.far }
+fn own<'x, 'a>(o: &'x In<'a>) -> &'x In<'a> { o }
+fn main() -> i64 {
+    let v1 = vec![1i64]; let v2 = vec![2i64]; let v3 = vec![3i64];
+    let n2 = In { v: &v2 };
+    let arr = [Out { own: In { v: &v1 }, far: &n2 }];
+    let r: &Vec<i64> = far(&arr[0]).v;
+    let mut kept: &Vec<i64> = &v1;
+    { let one = [In { v: &v3 }]; kept = own(&one[0]).v; }
+    r[0] * 10 + kept[0]
+}

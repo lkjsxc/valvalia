@@ -1,0 +1,84 @@
+//! Copies of one reflected template share its authored bindings, calls and names.
+use super::*;
+use crate::elaborate::semantic::Evidence;
+
+/// What every copy so far agrees on, by authored node.
+#[derive(Default)]
+pub(super) struct Copied {
+    bindings: BTreeMap<usize, Option<String>>,
+    /// The first copy of a call owns its item.
+    calls: BTreeMap<usize, (usize, Option<String>)>,
+}
+
+/// A type is known only while every copy has the same one.
+fn agree(result: &mut Catalog, index: usize, ty: &Option<String>) -> Result<(), String> {
+    let item = &mut result.items[index];
+    match ty {
+        Some(ty) => {
+            item.type_name = display_type_evidence(ty.as_str())?;
+            item.canonical_type = ty.clone(); item.type_resolved = true;
+        }
+        None => {
+            item.type_name = "type differs between instances".to_string();
+            item.canonical_type = String::new(); item.type_resolved = false;
+        }
+    }
+    Ok(())
+}
+fn merge(previous: Option<String>, next: Option<String>) -> Option<String> {
+    if previous == next { previous } else { None }
+}
+
+impl Copied {
+    /// Give a copied binding its authored identity. False for any other pattern.
+    pub(super) fn binding(&mut self, result: &mut Catalog, program: &a::Program, evidence: &Option<Evidence>,
+        pattern: usize, identities: &mut BTreeMap<usize, String>) -> Result<bool, String> {
+        let Some(source) = program.copies.pattern(pattern) else { return Ok(false); };
+        let found = identities.get(&source).cloned();
+        let Some(identity) = found else { return Ok(true); };
+        identities.insert(pattern, identity.clone());
+        let next = evidence.as_ref().and_then(|evidence| evidence.bindings.get(&pattern)).cloned();
+        let ty = match self.bindings.get(&source) { Some(previous) => merge(previous.clone(), next), None => next };
+        self.bindings.insert(source, ty.clone());
+        let index = *result.by_identity.get(&identity).unwrap();
+        agree(result, index, &ty)?;
+        Ok(true)
+    }
+
+    /// The caller appends one item for the first copy, which this call records.
+    pub(super) fn call(&mut self, result: &mut Catalog, program: &a::Program, evidence: &Option<Evidence>,
+        expression: usize) -> Result<bool, String> {
+        let Some(source) = program.copies.expression(expression) else { return Ok(false); };
+        let next = evidence.as_ref().and_then(|evidence| evidence.expressions.get(&expression)).cloned();
+        let found = self.calls.get(&source).cloned();
+        let Some((index, previous)) = found else {
+            self.calls.insert(source, (result.items.len(), next));
+            return Ok(false);
+        };
+        let ty = merge(previous, next);
+        self.calls.insert(source, (index, ty.clone()));
+        agree(result, index, &ty)?;
+        Ok(true)
+    }
+}
+
+/// A template that nothing instantiated has no resolved names. Each one is an
+/// open use, so an edit cannot claim it found every reference.
+pub(super) fn open_templates(result: &mut Catalog, files: &[SourceText], program: &a::Program) {
+    let mut used: BTreeSet<usize> = BTreeSet::new();
+    for (_, template) in &program.reflected { used.insert(*template); }
+    for (index, function) in program.functions.iter().enumerate() {
+        let Some(body) = function.template else { continue; };
+        let owner = result.function_ids[index].clone();
+        let found = result.by_identity.get(&owner).copied();
+        if let Some(item) = found { result.items[item].references_complete = false; }
+        if used.contains(&index) { continue; }
+        let span = program.blocks[body].span;
+        for token in &files[span.file].tokens {
+            if token.kind != 0u8 || token.span.start < span.start || token.span.end > span.end { continue; }
+            result.unresolved.push(Reference { owner: owner.clone(), target: syntax::identifier_name(&token.text).to_string(),
+                file: files[span.file].path.clone(), kind: "open-template".to_string(),
+                start: token.span.start, end: token.span.end });
+        }
+    }
+}

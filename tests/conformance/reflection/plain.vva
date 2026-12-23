@@ -1,0 +1,4 @@
+// expect: reject E_STAGE
+struct Pair { a: u8, b: u16 }
+fn width<T>() -> usize { let mut n = 0usize; comptime for f in T.fields() { n += f.width; } n }
+pub fn probe() -> usize { width::<Pair>() }

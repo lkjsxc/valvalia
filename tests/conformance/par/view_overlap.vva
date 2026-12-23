@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+struct Held<'a> { view: &'a [i32] }
+fn read(h: Held) -> i32 { h.view[0] }
+fn fill(items: &mut [i32]) { items[0] = 1; }
+fn both(items: &mut [i32]) {
+    let held = Held { view: &items[..] };
+    par { read(held), fill(items) };
+}
+fn main() { let mut data = [0i32; 2]; both(&mut data); }

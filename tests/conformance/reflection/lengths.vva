@@ -1,0 +1,8 @@
+// expect: value 257
+trait Length { fn length() -> usize; }
+impl<const K: usize> Length for [u8; K] { fn length() -> usize { K } }
+fn length<comptime T: type>() -> usize { T::length() }
+mod a { pub const N: usize = 2; pub fn n() -> usize { crate::length::<[u8; N]>() } }
+mod b { pub const N: usize = 5; pub fn n() -> usize { crate::length::<[u8; N]>() } }
+fn inner() -> usize { use b::N; length::<[u8; N + 2]>() }
+pub fn probe() -> usize { a::n() * 100 + b::n() * 10 + inner() }

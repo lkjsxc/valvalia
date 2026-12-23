@@ -26,10 +26,10 @@ fixture=examples/llama/fixture
 mkdir "$work/source" "$work/parent" "$work/store" "$work/models"
 cp examples/llama/*.vva "$work/source/"
 cp "$work/source/"*.vva "$work/parent/"
-# Cover empty halves, odd row counts and each remainder of the four-row loop.
+# Cover empty input, complete and partial chunks and all four-row loop tails.
 mkdir "$work/rows"
 cp "$work/source/math.vva" tools/fixtures/llama/rows.vva "$work/rows/"
-"$compiler" test "$work/rows/rows.vva" --no-store --jobs 1
+"$compiler" test "$work/rows/rows.vva" --library-dir "$library" --no-store --jobs 1
 
 head -c 32 /dev/urandom > "$work/key"
 
@@ -40,7 +40,7 @@ cp "$fixture/tiny.bin" "$fixture/tiny-tokenizer.bin" "$work/models/"
 
 # expected-N.txt is upstream llama2.c run.c at temperature 0 with -n 0 (seq_len steps).
 prompts=('Once upon a time' $'h\xc3\xa9llo \xe2\x98\x83 Once!' '')
-grants=(--grant arguments --grant "models=$work/models" --grant clock --grant output --grant errors)
+grants=(--grant arguments --grant "models=$work/models" --grant clock --grant output --grant errors --grant threads=8)
 common=(--source-dir "$work/source" --library-dir "$library")
 store=(--store "$work/store" --store-key "$work/key")
 generate() {
@@ -66,7 +66,7 @@ cmp "$work/cold" "$work/warm" || fail 'unchanged build bytes'
     > "$work/whole.out" 2> "$work/whole.err" || fail 'whole native build'
 for case in 1 2 3; do generate "$work/whole" "$case"; done
 for case in 1 2; do
-    LLAMA_MODELS=$work/models "$compiler" run examples/llama --engine interpreter -- \
+    LLAMA_MODELS=$work/models "$compiler" run examples/llama --library-dir "$library" --engine interpreter -- \
         tiny.bin tiny-tokenizer.bin 0 "${prompts[case - 1]}" \
         > "$work/interpreted.$case" 2> "$work/interpreted.$case.timing" || fail "interpreter case $case"
     cmp "$fixture/expected-$case.txt" "$work/interpreted.$case" || fail "interpreter case $case output"
@@ -97,8 +97,19 @@ jq -e '.all_other_instances_identical and .counts.omitted == 0
     and .changes[0].kind == "instance" and .changes[0].identity == "ir:math::sin_cos_kernel"' \
     "$work/certificate.json" > /dev/null || { cat "$work/certificate.json"; fail 'certificate scope'; }
 
-# Reading the environment inside the transformer is refused by its empty ceiling.
+# Only the producer body changes. The transformer still requires signed dimensions.
 cp "$work/edited" "$work/published"
+sed -i 's/signed: i32, bytes: 4/signed: u32, bytes: 4/' "$work/source/cursor.vva"
+grep -Fq 'signed: u32, bytes: 4' "$work/source/cursor.vva" || fail 'wire type edit missing'
+if "$compiler" build-units units.vva "${common[@]}" "${store[@]}" "${grants[@]}" \
+    -o "$work/edited" > "$work/retyped.out" 2> "$work/retyped.err"; then
+    fail 'stale signed dimension after wire type edit'
+fi
+grep -F 'E_TYPE' "$work/retyped.err" | grep -Fq 'transformer.vva' || fail 'wrong wire type refusal'
+cmp "$work/published" "$work/edited" || fail 'wire type refusal overwrote published image'
+cp "$work/parent/cursor.vva" "$work/source/"
+
+# Reading the environment inside the transformer is refused by its empty ceiling.
 sed -i 's/^pub fn forward(model: &mut Model, token: usize, position: usize) {$/pub fn forward(model: \&mut Model, token: usize, position: usize, probe: \&mut Environment) {\n    let leaked = probe.get();\n    drop(leaked);/' \
     "$work/source/transformer.vva"
 grep -Fq 'let leaked = probe.get();' "$work/source/transformer.vva" || fail 'authority mutation missing'
@@ -108,4 +119,4 @@ if "$compiler" build-units units.vva "${common[@]}" "${store[@]}" "${grants[@]}"
 fi
 grep -F 'E_AUTHORITY' "$work/widened.err" | grep -Fq 'transformer.vva' || fail 'wrong authority refusal'
 cmp "$work/published" "$work/edited" || fail 'refusal overwrote published image'
-printf '%s\n' 'ok llama: five checked units and whole native match llama2.c on three prompts, interpreter on two. Both engines passed decoder cases. Only math rechecked and transformer environment read refused.'
+printf '%s\n' 'ok llama: five checked units and whole native match llama2.c on three prompts, interpreter on two. Both engines passed decoder cases. Only math rechecked on a math edit. Changed wire type and transformer environment read refused.'

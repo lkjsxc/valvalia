@@ -1,5 +1,12 @@
 //! Forward-only reads. A failed read leaves the position unchanged.
 //! Returned slices borrow the input, so the next read can proceed.
+
+// The same four bytes hold signed dimensions or unsigned lengths and f32 bits.
+comptime struct WireWord { unsigned: type, signed: type, bytes: usize }
+const fn word() -> WireWord {
+    WireWord { unsigned: u32, signed: i32, bytes: 4 }
+}
+
 pub struct Cursor<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -61,14 +68,14 @@ impl<'a> Cursor<'a> {
     }
 
     #[authority()]
-    pub fn u32_le(&mut self) -> Result<u32, String> {
-        let b = self.take(4)?;
+    pub fn u32_le(&mut self) -> Result<word().unsigned, String> {
+        let b = self.take(word().bytes)?;
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
 
     #[authority()]
-    pub fn i32_le(&mut self) -> Result<i32, String> {
-        Ok(self.u32_le()? as i32)
+    pub fn i32_le(&mut self) -> Result<word().signed, String> {
+        Ok(self.u32_le()? as word().signed)
     }
 
     #[authority()]

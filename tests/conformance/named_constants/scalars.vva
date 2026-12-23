@@ -1,0 +1,24 @@
+// expect: value 63
+const fn low() -> i8 { -128 }
+const fn negative(n: i64) -> i64 { 0 - n }
+const fn wide(n: u128) -> u128 { n << 100 }
+const fn small(n: i128) -> i128 { 0 - (n << 90) }
+const fn even(n: u32) -> bool { n % 2 == 0 }
+const fn letter(up: bool) -> char { if up { 'Q' } else { '\n' } }
+const LOW: i8 = low();
+const NEGATIVE: i64 = negative(1 << 40) - 1;
+const WIDE: u128 = wide(3);
+const SMALL: i128 = small(5);
+const EVEN: bool = even(6) && !even(7);
+const LETTER: char = letter(!EVEN);
+const MIN: i64 = negative(9223372036854775807) - 1;
+fn pick(value: i64) -> u32 { match value { NEGATIVE => 1, _ => 0 } }
+pub fn probe() -> u32 {
+    let mut score = pick(0 - 1099511627777);
+    if LOW == i8::MIN { score += 2; }
+    if WIDE >> 100 == 3 { score += 4; }
+    if SMALL == 0 - (5i128 << 90) { score += 8; }
+    if LETTER == '\n' { score += 16; }
+    if MIN == i64::MIN { score += 32; }
+    score
+}

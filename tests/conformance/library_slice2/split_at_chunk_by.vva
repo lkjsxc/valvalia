@@ -1,0 +1,17 @@
+// expect: value 0
+pub fn probe() -> i32 {
+    let (a, b) = "h\u{e9}llo".split_at(3);
+    assert_eq!(a, "h\u{e9}"); assert_eq!(b, "llo");
+    assert!("h\u{e9}llo".split_at_checked(2).is_none());
+    assert!("abc".split_at_checked(4).is_none());
+    let whole = String::from("abc");
+    let (all, rest) = whole.split_at(3);
+    assert_eq!(all, "abc"); assert!(rest.is_empty());
+    let xs = [1i32, 2, 3, 5, 6, 9];
+    let mut sizes = Vec::new();
+    for run in xs[..].chunk_by(|a, b| *a + 1 == *b) { sizes.push(run.len()); }
+    assert_eq!(sizes, vec![3usize, 2, 1]);
+    let none: Vec<i32> = Vec::new();
+    assert!(none.chunk_by(|a, b| a == b).next().is_none());
+    0
+}

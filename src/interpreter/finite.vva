@@ -54,6 +54,7 @@ pub(crate) fn invoke(program: &Program, entry: usize, argument: Argument, trace_
     let mut flow: Vec<Option<Flow>> = Vec::new();
     for _ in &program.functions { flow.push(None); }
     let mut vm = Interpreter {
+        constant_calls: None,
         origins: None, program, host: &mut host, runtime: None, cells: Vec::new(), free: Vec::new(),
         live_cells: 0usize, peak_cells: 0usize, loans: BTreeMap::new(), loans_below: Vec::new(), loan_targets: Vec::new(), next_tag: 0usize,
         arena_incarnation: 0u64, free_tags: Vec::new(), work: Vec::new(), frames: 0usize, peak_frames: 0usize, stack: StackCharge::new(), flow,

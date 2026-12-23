@@ -1,5 +1,5 @@
 // expect: value 55
-// One ordinary generic loop, including an odd tail and nested calls.
+// One ordinary generic loop, including an odd length and nested calls.
 use std::slice::par_for_each;
 fn sum(row: &[i32]) -> i32 {
     if row.len() == 1 { return row[0]; }

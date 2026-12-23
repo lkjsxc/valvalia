@@ -67,7 +67,24 @@
   all three plus Winner and Duo, six paired refusals and a destructor trap.
 - Ordered owned packages prove integer and small fieldless-enum comparisons.
   [Package checking](ir.md#checked-owned-family-packages)
+- [Compile-time records](language.md#compile-time-records) pair named types
+  with machine words. [Format and the registry](../tests/conformance/universes/)
+  returned 511 and 42 on both engines. The [llama cursor](../examples/llama/cursor.vva)
+  groups a read width and two integer types. General record consumers
+  beyond a projected cast remain open.
+- [Field reflection](language.md#field-reflection) lets one function read or
+  write every record. `f.name`, `f.ty` and `value.(f)` work for any struct whose
+  fields are in scope. [Cases](../tests/conformance/reflection/)
+- [Named constants and length expressions](language.md#named-constants-and-length-expressions)
+  such as `[T; N + 1]` work as array lengths, repeat counts and const arguments.
+  A scalar constant can call a const fn.
+  [Constants](../tests/conformance/named_constants/) ·
+  [expressions](../tests/conformance/length_expressions/)
 - Const nominal types and checked array products lower to [monomorphic IR](language.md#inference-generics-and-traits).
+- Shared views may be stored in vectors, boxes, arrays and collections.
+  [Examples and refusal cases](../tests/conformance/container_views/) cover
+  borrowed map keys, boxed trees and direct calls that store shared references.
+  Removing individual elements conservatively retains their loans.
 - Loops can keep a [shared view selected during iteration](../tests/conformance/loan_ancestry/header_word.vva).
   The checker replays earlier accesses when a new possible origin reaches the header.
 - `split_at_mut(k)` lends both halves of a Vec, array or mutable slice.
@@ -106,6 +123,9 @@
 - [Interpreter traces](language.md#interpreter-capability-traces) replay without grants.
   The history refactor reproduced three parent traces. Six rejected variants
   diverged at entry or the first changed output write.
+  [Certificate replay](structure.md#certificate-replay) checks the exact
+  parent and predicts which traces need a candidate run. A request can
+  name one intentional stdout change.
 - Checked cells preserve 112 objects and 7,352 item identities.
   [Pinned census](real-programs.md#checked-cells-in-the-pinned-census)
 - [Sealed invariants](ir.md#mutable-sealed-invariants) check owner boundaries and discharge Reader checks.

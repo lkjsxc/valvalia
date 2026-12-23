@@ -148,7 +148,7 @@ fn returning(exact: bool) -> ir::Program {
     let mut f = identity(p.types.len());
     p.types.push(reference(ir::I64, false));
     f.return_source = Some(ir::ReturnSource::Leaves(vec![ir::ReturnLeaf {
-        projections: Vec::new(), separated: false, origin: ir::LeafOrigin::Inputs {
+        store: None, projections: Vec::new(), separated: false, origin: ir::LeafOrigin::Inputs {
             inputs: vec![ir::InputLeaf { index: 0, projections: Vec::new() }], exact,
         },
     }]));

@@ -907,13 +907,6 @@ impl Builder<'_, '_> {
         );
         dst
     }
-    pub(super) fn fieldless_variant(&self, plan: &PatternPlan, id: usize) -> bool {
-        // A rest pattern such as Some(..) can omit every declared field.
-        let node = &plan.nodes[id];
-        let PatternKind::Variant { tag, .. } = &node.kind else { return false; };
-        matches!(&self.compiler.types[node.ty].kind, ir::TypeKind::Enum { variants, .. }
-            if variants[*tag].fields.is_empty())
-    }
     /// Called only after every arm passes flat_match_arm and has no guard.
     /// The branch must consume this exact predicate so the checker sees the
     /// tag witness before any payload binding.

@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// The same view is read after its owner has moved.
+struct Message { bytes: Vec<u8>, length: usize }
+fn keep(message: Message) -> usize { message.length }
+pub fn probe() -> usize {
+    let mut message = Message { bytes: vec![1u8, 2u8], length: 0usize };
+    let tail = &message.bytes[1usize..];
+    message.length = tail.len();
+    let kept = keep(message);
+    kept + tail.len()
+}

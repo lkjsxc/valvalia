@@ -226,6 +226,56 @@ fn token_at(tokens: &[syntax::SemanticToken], position: usize) -> usize {
     }
     low
 }
+/// References from the operands of a computed dimension to named constants.
+/// A call's operands start after its first bracket, a product's at once.
+fn constant_operands(result: &mut Catalog, files: &[SourceText], program: &a::Program, resolver: &resolve::Resolver<'_>,
+    owner: &str, scope: a::ModuleId, span: a::Span, start: usize) {
+    let tokens = &files[span.file].tokens;
+    let mut at = token_at(tokens, span.start);
+    let mut operands = start == span.start;
+    while at < tokens.len() && tokens[at].span.end <= span.end {
+        let token = &tokens[at];
+        if token.text == "(" || token.text == "<" { operands = true; }
+        if !operands || token.kind != 0u8 { at += 1usize; continue; }
+        let first = token.span;
+        let mut last = token.span;
+        let mut name = syntax::identifier_name(&token.text).to_string();
+        while at + 2usize < tokens.len() && tokens[at + 1usize].text == "::" && tokens[at + 2usize].kind == 0u8 {
+            at += 2usize;
+            last = tokens[at].span;
+            name.push_str("::");
+            name.push_str(syntax::identifier_name(&tokens[at].text));
+        }
+        at += 1usize;
+        let site = a::Span { file: span.file, end: last.end, ..first };
+        if crate::generics::const_arguments::declared(program, site, &name) && !resolver.block_value_imported(scope, &name, site) { continue; }
+        let path = a::Path { name, declaration: None, qualification: None, args: Vec::new(), bindings: Vec::new() };
+        let Ok(path) = resolver.value_path(scope, &path, site) else { continue; };
+        let Some(declaration) = path.declaration else { continue; };
+        if !matches!(program.declarations[declaration].item, a::Item::Constant(_)) { continue; }
+        if let Some(target) = declaration_identity(program, declaration, &result.function_ids) {
+            path_qualifications(result, files, program, resolver, owner, scope, site);
+            path_reference(result, files, owner.to_string(), target, site, "constant-operand", resolver, scope, false);
+        }
+    }
+}
+/// Every constant and const parameter in a dimension call or length expression.
+fn dimension_operands(result: &mut Catalog, files: &[SourceText], program: &a::Program, resolver: &resolve::Resolver<'_>,
+    owner: &str, scope: a::ModuleId, span: a::Span, expression: bool) {
+    constant_operands(result, files, program, resolver, owner, scope, span, if expression { span.start } else { usize::MAX });
+    let file = &files[span.file];
+    let mut at = token_at(&file.tokens, span.start);
+    let mut operands = expression;
+    while at < file.tokens.len() && file.tokens[at].span.end <= span.end {
+        let token = &file.tokens[at];
+        if token.text == "(" || token.text == "<" { operands = true; }
+        let name = syntax::identifier_name(&token.text);
+        if operands && token.kind == 0u8 && crate::generics::const_arguments::declared(program, span, name) {
+            constant_reference(result, files, owner, name, a::Span { file: span.file, ..token.span });
+        }
+        at += 1usize;
+    }
+}
 fn token_digest(tokens: &[syntax::SemanticToken], start: usize, end: usize) -> String {
     let mut out = b"valvalia-semantic-tokens-1"[..].to_vec();
     let mut at = token_at(tokens, start);
@@ -458,12 +508,24 @@ fn declaration_identity(program: &a::Program, index: usize, function_ids: &[Stri
     let declaration = program.declarations.get(index)?;
     Some(item_identity(program, declaration.item, function_ids))
 }
-fn function_signature(program: &a::Program, function: &a::Function) -> String {
+fn function_signature(program: &a::Program, id: usize) -> String {
+    let function = &program.functions[id];
+    if let Some(attr) = function.attrs.iter().find(|a| a.name == "$project") {
+        let p = &function.params[0];
+        return format!("comptime fn(comptime {}: {}) -> {}.{}", p.name, type_name(program, p.ty), p.name, attr.args[1]);
+    }
     let mut out = if function.const_qualified { "const fn".to_string() } else { "fn".to_string() };
-    if function.generics.iter().any(|parameter| parameter.constant) {
+    // A compile-time type is written where its use supplies it.
+    let mut arguments = 0usize;
+    for (_, argument) in &function.comptime { if *argument { arguments += 1usize; } }
+    if function.generics.iter().any(|parameter| parameter.constant) || function.comptime.len() > arguments {
         out.push('<');
-        for (index, parameter) in function.generics.iter().enumerate() {
-            if index != 0usize { out.push_str(", "); }
+        let mut first = true;
+        for parameter in &function.generics {
+            let staged = function.comptime.iter().find(|entry| entry.0 == parameter.name).map(|entry| entry.1);
+            if staged == Some(true) { continue; }
+            if !first { out.push_str(", "); } first = false;
+            if staged.is_some() { out.push_str(&format!("comptime {}: type", parameter.name)); continue; }
             if parameter.constant { out.push_str("const "); }
             out.push_str(&parameter.name);
             if parameter.constant { out.push_str(": usize"); }
@@ -471,11 +533,21 @@ fn function_signature(program: &a::Program, function: &a::Function) -> String {
         out.push('>');
     }
     out.push('(');
+    let mut first = true;
+    for (name, argument) in &function.comptime {
+        if !*argument { continue; }
+        if !first { out.push_str(", "); } first = false;
+        out.push_str(&format!("comptime {name}: type"));
+    }
     for (index, parameter) in function.params.iter().enumerate() {
-        if index != 0usize { out.push_str(", "); }
+        if parameter.name == "$projection" { continue; }
+        if index != 0usize || !first { out.push_str(", "); }
         out.push_str(&type_name(program, parameter.ty));
     }
-    out.push_str(") -> "); out.push_str(&type_name(program, function.result));
+    out.push_str(") -> ");
+    if let Some(owner) = program.record_results.get(&id) { out.push_str(&program.structs[*owner].name); }
+    else if function.type_results.is_empty() { out.push_str(&type_name(program, function.result)); }
+    else { out.push_str("type"); }
     for (index, predicate) in function.outlives.iter().enumerate() {
         out.push_str(if index == 0usize { " where " } else { ", " });
         out.push_str(&predicate.target.name); out.push_str(": ");
@@ -758,7 +830,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
     crate::syntax::macros::provenance::validate_inputs(program, inputs)
         .map_err(|problem| -> String { format!("E_IDENTITY_ORIGIN {}", problem.message) })?;
     let resolver = resolve::Resolver::new(program).map_err(|problem| problem.message)?;
-    let origins = origins::collect(program, &resolver)?;
+    let origins = origins::collect_with(program, &resolver, &mut |source: &a::Program| crate::elaborate::resolve(source))?;
     let mut by_path: BTreeMap<String, usize> = BTreeMap::new();
     let mut input_identity = b"valvalia-source-snapshot-2"[..].to_vec();
     word(&mut input_identity, program.configuration.debug_assertions as usize);
@@ -809,7 +881,11 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         result.module_sources.push(ModuleSource { identity, parent,
             file: program.files[loaded.file].path.clone(), alternate: loaded.alternate.clone() });
     }
-    for index in 0usize..program.functions.len() { result.function_ids.push(function_identity(program, index)); }
+    for index in 0usize..program.functions.len() {
+        // Every copy answers for its one authored template.
+        let source = program.reflected.get(&index).copied().unwrap_or(index);
+        result.function_ids.push(function_identity(program, source));
+    }
     for declaration in &program.declarations {
         let owner = item_identity(program, declaration.item, &result.function_ids);
         let (types, values) = resolve::declaration_namespaces(program, declaration.item);
@@ -823,19 +899,21 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
     }
     macro_sources::append_entries(&mut result, &files, program)?;
     for (index, value) in program.functions.iter().enumerate() {
+        if program.reflected.contains_key(&index) { continue; }
         let identity = result.function_ids[index].clone();
         let parent = match program.function_owner(a::FunctionId { index }) {
             a::FunctionOwner::Free => item_parent(program, &resolver, &result.function_ids, &value.module),
             a::FunctionOwner::Implementation(owner) => implementation_identity(program, owner.index),
             a::FunctionOwner::Trait(owner) => type_identity(&program.traits[owner.index].module, &program.traits[owner.index].name),
         };
-        let body = value.body.map(|body| (program.blocks[body].span.start, program.blocks[body].span.end));
+        let body = value.body.or(value.template).map(|body| (program.blocks[body].span.start, program.blocks[body].span.end));
         append(&mut result, &files, identity.clone(), parent, "function", &value.name,
-            value.span, body, function_signature(program, value), true)?;
+            value.span, body, function_signature(program, index), true)?;
         if let Some(structure) = origins.functions[index] {
-            generated_projection(&mut result, &files, program, &identity, structure, function_signature(program, value), true)?;
+            generated_projection(&mut result, &files, program, &identity, structure, function_signature(program, index), true)?;
         }
         for (position, parameter) in value.params.iter().enumerate() {
+            if parameter.name == "$projection" { continue; }
             if program.function_patterns.get(&index)
                 .is_some_and(|patterns| patterns.iter().any(|entry| entry.0 == position)) { continue; }
             append_typed(&mut result, &files, program, parameter_identity(&identity, &parameter.name, position), identity.clone(),
@@ -964,6 +1042,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         }
     }
     if include_references {
+        copies::open_templates(&mut result, &files, program);
         let has_constant_parameters = crate::generics::const_arguments::has_parameters(program);
         let owners = Owners::new(&result);
         let self_traits = self_trait_owners(program);
@@ -972,22 +1051,66 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         visibility_qualifications(&mut result, &files, &owners);
         // Every declaration-backed type path is a resolved reference, including aliases.
         for (type_index, node) in program.types.iter().enumerate() {
-            if program.impl_traits.contains_key(&type_index) || program.constant_arguments.contains_key(&type_index) { continue; }
-            if let Some((declaration, _)) = program.array_length_constants.get(&type_index) {
+            let dimension = if let a::Type::Array { len, .. } = &node.kind {
+                crate::dimension_syntax::call(len)
+            } else {
+                match program.constant_arguments.get(&type_index) {
+                    Some(text) => crate::dimension_syntax::call(text),
+                    None => match &node.kind {
+                        a::Type::Path(path) => crate::dimension_syntax::call(&path.name),
+                        _ => None,
+                    },
+                }
+            };
+            if let Some(call) = dimension {
+                let span = program.array_length_spans.get(&type_index).copied().unwrap_or(node.span);
+                let expression = crate::dimension_syntax::expression(&call.name).is_some();
+                if expression {
+                    if !origins.types.contains_key(&type_index) && !origins.macros.types.contains_key(&type_index) {
+                        if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
+                            dimension_operands(&mut result, &files, program, &resolver, &owner, node.scope, span, true);
+                        }
+                    }
+                    continue;
+                }
+                let path = a::Path { name: call.name, declaration: None, qualification: None, args: Vec::new(), bindings: Vec::new() };
+                if let Ok(path) = resolver.value_path(node.scope, &path, span) {
+                    if let Some(target) = value_identity(program, &path, &result.function_ids) {
+                        if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
+                            path_qualifications(&mut result, &files, program, &resolver, &owner, node.scope, span);
+                            path_reference(&mut result, &files, owner.clone(), target, span, "dimension-call", &resolver, node.scope, false);
+                            dimension_operands(&mut result, &files, program, &resolver, &owner, node.scope, span, false);
+                        }
+                    }
+                }
+                continue;
+            }
+            if program.impl_traits.contains_key(&type_index) { continue; }
+            let argument = program.constant_arguments.contains_key(&type_index);
+            if let Some((declaration, written)) = program.array_length_constants.get(&type_index) {
+                let span = program.array_length_spans.get(&type_index).copied().unwrap_or(node.span);
+                let kind = if argument { "const-argument" } else { "array-length" };
+                if written.contains('*') || written.contains('(') {
+                    if !origins.types.contains_key(&type_index) && !origins.macros.types.contains_key(&type_index) {
+                        if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
+                            constant_operands(&mut result, &files, program, &resolver, &owner, node.scope, span, span.start);
+                        }
+                    }
+                } else
                 if let Some(target) = declaration_identity(program, *declaration, &result.function_ids) {
-                    let span = *program.array_length_spans.get(&type_index).unwrap();
                     if let Some(function) = origins.types.get(&type_index) {
                         let owner = result.function_ids[*function].clone();
-                        generated_reference(&mut result, &files, &owner, Some(target), span, "array-length");
+                        generated_reference(&mut result, &files, &owner, Some(target), span, kind);
                     } else if let Some(expansion) = origins.macros.types.get(&type_index) {
                         let owner = origins::macros::expansion_identity(*expansion);
-                        generated_reference(&mut result, &files, &owner, Some(target), span, "array-length");
+                        generated_reference(&mut result, &files, &owner, Some(target), span, kind);
                     } else if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
                         path_qualifications(&mut result, &files, program, &resolver, &owner, node.scope, span);
-                        path_reference(&mut result, &files, owner, target, span, "array-length", &resolver, node.scope, false);
+                        path_reference(&mut result, &files, owner, target, span, kind, &resolver, node.scope, false);
                     }
                 }
             }
+            if argument { continue; }
             if !origins.types.contains_key(&type_index) {
                 if let Some(expansion) = origins.macros.types.get(&type_index) {
                     let owner = origins::macros::expansion_identity(*expansion);
@@ -1139,9 +1262,11 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         let mut binding_counts: BTreeMap<(String, String), usize> = BTreeMap::new();
         let mut binding_ids: BTreeMap<usize, String> = BTreeMap::new();
         let mut first_bindings: BTreeMap<(String, String), usize> = BTreeMap::new();
+        let mut copied: copies::Copied = copies::Copied::default();
         for (pattern, node) in program.patterns.iter().enumerate() {
-            if generated_patterns.contains_key(&pattern)
+            if generated_patterns.contains_key(&program.copies.pattern(pattern).unwrap_or(pattern))
                 || macro_sources::canonical_binding(program, pattern) != pattern { continue; }
+            if copied.binding(&mut result, program, evidence, pattern, &mut binding_ids)? { continue; }
             if let a::Pattern::Bind { name, .. } = &node.kind {
                 let file = &files[node.span.file];
                 if let Some(owner) = owners.get(&file.path, node.span.start, node.span.end) {
@@ -1172,8 +1297,9 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         let synthetic = macro_sources::pattern_export_values(program);
         let mut calls: BTreeMap<String, usize> = BTreeMap::new();
         for (expression, node) in program.exprs.iter().enumerate() {
-            if origins.expressions.contains_key(&expression) || origins.macros.expressions.contains_key(&expression)
-                || synthetic.contains(&expression) { continue; }
+            let source = program.copies.expression(expression).unwrap_or(expression);
+            if origins.expressions.contains_key(&source) || origins.macros.expressions.contains_key(&source)
+                || synthetic.contains(&expression) || program.copies.originals.contains(&expression) { continue; }
             let file = &files[node.span.file];
             let Some(owner) = owners.get(&file.path, node.span.start, node.span.end) else { continue; };
             let key = (file.path.clone(), node.span.start, node.span.end);
@@ -1296,7 +1422,8 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                 }
                 _ => {}
             }
-            if matches!(node.kind, a::Expr::Call { .. } | a::Expr::Method { .. }) {
+            if matches!(node.kind, a::Expr::Call { .. } | a::Expr::Method { .. })
+                && !copied.call(&mut result, program, evidence, expression)? {
                 let ordinal = calls.get(&owner).copied().unwrap_or(0usize);
                 calls.insert(owner.clone(), ordinal + 1usize);
                 let digest = match result.by_identity.get(&owner) { Some(index) => result.items[*index].body_digest.clone(), None => String::new() };
@@ -1362,6 +1489,7 @@ pub fn catalog_items(program: &a::Program, inputs: &[(String, Vec<u8>)], checked
     catalog_mode(program, inputs, checked, &None, false)
 }
 
+mod copies;
 mod origins;
 mod macro_sources;
 
@@ -1545,6 +1673,6 @@ fn generated_expression_owned(catalog: &mut Catalog, files: &[SourceText], progr
 pub(crate) fn validate_replay_origins(program: &crate::ast::Program) -> Result<(), String> {
     let resolver = crate::resolve::Resolver::new(program)
         .map_err(|problem: crate::ast::Diagnostic| -> String { problem.message })?;
-    origins::collect(program, &resolver)?;
+    origins::collect_with(program, &resolver, &mut |source: &a::Program| crate::elaborate::resolve(source))?;
     Ok(())
 }

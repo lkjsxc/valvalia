@@ -1,0 +1,10 @@
+// expect: value 26
+// A constant may depend on later ones, also through a dimension in its initializer or in a function it calls.
+const FIRST: usize = count() + [SECOND; SECOND][THIRD];
+const fn count() -> usize { let cells = [1u8; THIRD]; cells[THIRD - 1] as usize + 3 }
+const SECOND: usize = THIRD + 1;
+const THIRD: usize = 1 << 2;
+trait Size { fn size(&self) -> usize; }
+impl Size for [u8; FIRST] { fn size(&self) -> usize { FIRST } }
+impl Size for [u8; THIRD] { fn size(&self) -> usize { THIRD } }
+pub fn probe() -> usize { [0u8; FIRST].size() * 2 + [0u8; 4].size() * 2 }

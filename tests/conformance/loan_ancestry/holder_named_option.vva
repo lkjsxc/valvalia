@@ -1,0 +1,8 @@
+// expect: value 4
+pub fn probe() -> usize {
+    let mut text = String::from("ab");
+    let slot: Option<&str> = Some(&text[..]);
+    let n = match slot { Some(t) => t.len(), None => 0 };
+    text.push('x');
+    text.len() + n - 1
+}

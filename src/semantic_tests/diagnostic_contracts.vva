@@ -554,7 +554,7 @@ fn macro_provider_replays_exact_source_and_capture() {
     assert_eq!(capture.tokens[0usize].text, "40");
     assert_eq!(capture.tokens[0usize].origin.file, 0usize);
     assert_eq!(capture.tokens[0usize].context, 0usize);
-    let resolved = crate::resolve::resolve(&program).unwrap();
+    let resolved = crate::elaborate::resolve(&program).unwrap();
     syntax::macros::provenance::validate(&resolved).unwrap();
     syntax::macros::provenance::validate_inputs(&resolved, &inputs).unwrap();
     let mut changed = inputs.clone();

@@ -439,18 +439,33 @@ awk -F '\t' '
 ' "$test_directory/extents-equal_extents.report" "$test_directory/extents-one_coherent_pair.report" \
     "$test_directory/extents-one_order.report" || fail "wrong index evidence for related parameter extents"
 
+# Function numbers move when the library gains a specified method. Find the one
+# function with this source name, so the rows below cannot match another body.
+function_number() {
+    awk -v name="$2" '
+        $1=="fn" {
+            spelling=$2; gsub(/"/, "", spelling)
+            if (spelling==name || index(spelling, name "$origin_")==1) { number=count; found++ }
+            count++
+        }
+        END { if (found!=1) exit 1; print number }
+    ' "$1" || fail "no single function $2 in $1"
+}
+
 # A closed representation checks creation and every preserving writer.
 cursor_source=tests/fixtures/residual_cursor.vva
 "$compiler" ir "$cursor_source" --entry closed --no-store -o "$test_directory/cursor.vvair"
 "$compiler" residual "$test_directory/cursor.vvair" --entry closed --no-store -o "$test_directory/cursor.report"
-awk -F '\t' '
+new=$(function_number "$test_directory/cursor.vvair" new)
+take=$(function_number "$test_directory/cursor.vvair" take)
+awk -F '\t' -v new="$new" -v take="$take" '
     $1=="cursor-invariant" { type=$2; invariants++ }
     $1=="cursor-site" && $2==type {
         writes++
-        constructor+=($3==1 && $4==2)
-        transition+=($3==2 && $4==27)
+        constructor+=($3==new && $4==2)
+        transition+=($3==take && $4==27)
     }
-    $1=="site" && $2==2 && $5=="discharged" {
+    $1=="site" && $2==take && $5=="discharged" {
         before+=($3==6 && $4=="checked-arithmetic")
         after+=($3==24 && $4=="checked-arithmetic")
         range+=($3==33 && $4=="range-bounds")
@@ -475,9 +490,10 @@ SOURCE
     --no-store -o "$test_directory/unproved-cursor.vvair"
 "$compiler" residual "$test_directory/unproved-cursor.vvair" --entry closed \
     --no-store -o "$test_directory/unproved-cursor.report"
-awk -F '\t' '
+take=$(function_number "$test_directory/unproved-cursor.vvair" take)
+awk -F '\t' -v take="$take" '
     $1=="cursor-invariant" || $1=="cursor-site" { evidence++ }
-    $1=="site" && $2==3 && $5=="residual" {
+    $1=="site" && $2==take && $5=="residual" {
         before+=($3==6 && $4=="checked-arithmetic")
         after+=($3==24 && $4=="checked-arithmetic")
         range+=($3==33 && $4=="range-bounds")

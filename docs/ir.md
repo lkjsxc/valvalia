@@ -100,12 +100,44 @@ The first seven types must match this primitive prefix exactly, including names.
 | `function RESULT PARAM ... [authority OP ...]` | Unsized borrowed-call signature with an advertised host ceiling, empty when omitted. Parameters must be sized values and the result must be owned, sized and contain no views. Only shared references may carry this type. |
 | `world`, `arguments`, `environment`, `exit_status`, `stdout`, `stdin`, `stderr`, `directory`, `read_directory`, `file`, `read_file`, `foreign_command`, `foreign_session`, `image`, `channel`, `worker`, `read_region`, `null_device`, `process`, `clock`, `child`, `listener`, `connector`, `tcp_port`, `temporary_files`, `readiness`, `entropy`, `stop`, `threads` | Affine authority-bearing values. |
 
+[Computed dimensions](language.md#computed-dimensions) arrive as concrete
+array lengths. The producer runs a separately checked, capability-free call
+closure in the interpreter. The final program carries no evaluation proof or
+extra operation. Compare concrete layouts at linkage. A symbolic call
+or a matching source signature alone cannot establish layout equality.
+Reuse must account for helper bodies, reflected fields, target widths
+and the debug-assertion mode. The checker compares exact array types at each
+call, including an [accepted call](../tests/conformance/comptime/count_pass.vvair)
+and its [forged parameter](../tests/conformance/comptime/count_forged.vvair).
+
+[Compile-time types](language.md#compile-time-types) also disappear before
+execution. The isolated selector returns an ordinal into a finite list of
+source type paths. The producer resolves the selected path and checks the
+concrete program independently. A function over a `comptime T: type` becomes
+one ordinary function for each written type, and a field loop becomes normal
+member projections, calls and control flow. The
+[forged field type](../tests/conformance/reflection/field_type_forged.vvair) and
+[forged field place](../tests/conformance/reflection/field_place_forged.vvair)
+change one such copy and fail checking. For a [compile-time record](language.md#compile-time-records), the
+producer evaluates the selected constructor in a disposable checked
+function. Each type field contributes a source ordinal and each value
+field a machine word. The compiler supplies the field index and includes
+it in the evaluation key. A higher-order choice remains a source type
+until the next projection. The [forged assignment](../tests/conformance/universes/format_forged.vvair)
+changes only the destination type of a projected byte and fails checking.
+The IR has no universe, reflection instruction, type-valued local or
+special privilege for generated code. An IR consumer checks the actual
+array lengths, member types and calls without consulting the source.
+Changing the [selected field type](../tests/conformance/comptime/selector_field_forged.vvair)
+while retaining its original constructor operand fails that check.
+
 All type indices must exist. Recursive by-value layouts reject; introduce Box or
 another indirection. Unsized text cannot be stored by value or as a container
-element. Mutable text references reject. Box, Vec and owned arrays cannot
-contain views, including nested reference-bearing aggregates. Struct/enum views
+element. Mutable text references reject. Box, Vec and owned arrays may contain
+shared reference leaves, including those of nested aggregates. They exclude
+exclusive references, guards and callable references. Struct/enum views
 may live in locals, parameters and results. Cell and refcell payloads are sized
-and contain no views either; a guard is itself a view. Cells and guards are
+and contain no views. A guard is itself a view. Cells and guards are
 never Copy, and a Copy aggregate cannot contain one.
 
 The 128-bit integer types use the existing integer shape; the seven-type
@@ -818,10 +850,64 @@ that reference. Where the reference is stored in a local place, the copy takes
 that loan alone, also when the place is one of several. It keeps no link to
 the holders it was read through, shared or exclusive, so those may end, move
 or be written. The read of the path is checked once, at the copy. Where the
-reference is stored behind an inexact call bound, no loan is stored with it
+reference is outside a container class and behind an inexact call bound, no loan is stored with it
 and its referent is named inside the loans of the holders on the path. The
 copy then keeps its links to those holders: they excuse its reads, and an
 ended holder's footprint still restricts it.
+
+A **class** represents the shared references reachable by one normalized
+path under an owner. Class paths follow fields, variants and box dereferences.
+`each` represents every element of a vector, array or slice, including
+literal slots. The owned type graph stops at references. Within a recursive
+strongly connected component, ignore all internal edges and prefix each
+exit with `knot TYPE`, where TYPE is the index of the type the edge leaves.
+Thus embedding a subtree cannot give the same exit a fresh holder.
+These two steps occur only in selectors and checker records. Binary projection
+tags 4 and 5 encode `each` and `knot TYPE` respectively.
+
+A class holds the union of all possible sources, with the ordinary joined
+ancestry links and common permissions. A store loses exactness and partition
+precision. Guard-linked references cannot enter a class. An indexed read
+copies the class loan, including every compatible class below an inexact
+bound. Where the bound also reaches the referent type through a stored
+reference, the read keeps the bound itself and its links too, and a write
+through such a bound is refused. A push or replacement joins the incoming origins. A pop returns
+a copy of the loan. Removal and partial overwrites preserve the record.
+Whole-owner moves rebase the holder, and whole-owner destruction ends the
+record after cleanup. Classes may be empty. A class result selector allows
+only a bounded or static origin.
+
+Direct calls can declare writes behind exclusive parameters. A vector setter
+with destination parameter zero and source parameter one uses
+
+```text
+store-leaf 0 deref each from 1
+```
+
+A destination must be a canonical selector through exclusive parameter storage
+to a shared reference. Each destination occurs once. Use `from static` or
+`from INPUT [or INPUT ...]`, with the same selectors as a return leaf.
+Binary origin tag 4 precedes the parameter index and ordinary leaf origin.
+Store selectors participate in the checked interface even on a unit result.
+Every external write, including a nested call, must preserve the entry name,
+clear the reference or use a permitted source. The body conservatively reads
+the entry name and all permitted sources even before the first write.
+The caller resolves all inputs against one pre-call state, then joins them
+into every possible destination. This also applies to a single exact field.
+
+From such a write to the end of the body, the view's referent stays lent: the
+slot outlives the call, and no local holder records its loan. No later write,
+exclusive use or exclusive result may reach the referent, also after the slot is
+overwritten. Joins and backedges take the union. A split keeps its identity, so
+the other half stays writable. Paths into different variants of one value do not
+meet, except behind an element or a recursive step.
+[Accepted](../tests/conformance/container_views/lent.vva) and
+[refused](../tests/conformance/container_views/lent_grow.vva) cases.
+The [container cases](../tests/conformance/container_views/) exercise
+the contracts and both engines. Run
+`bash tools/container-views-test.sh target/valvalia` to compare exact
+diagnostics, round-trip emitted selectors, and test independent interpreter
+refusals on unchecked IR.
 
 A `&T` stored behind a parameter has no loan of its own either, but its
 referent has a root of its own. The root is named by the path of the reference
@@ -832,9 +918,20 @@ of the reference, and a shared borrow form that dereferences it, take the
 referent as their source and keep no link to the holders read before it.
 Three facts carry this. The caller lent the storage while the stored loan was
 live, so no exclusive borrow or write of the storage reaches the referent. A
-callee cannot replace a stored reference by one of another origin, so the
-name means the entry referent for the whole body. An access that reads the
-stored reference reads its storage, and conflicts with a loan over that
+callee may change the referent only to a part of itself, or under a checked
+store contract. The name continues to mean the entry referent and a read
+includes every declared source.
+
+A shared view may replace a stored one without a contract when each of its
+sources is static, or is the entry referent or an owned part of it, and it has no
+parents. The caller goes on naming the lent referent and reads the views stored
+behind it by their classes. So the referent's type, or a slice's element type, must
+not reach itself through a reference, a cell or an erased type: the same type there
+is another object whose views the caller does not name. A stored exclusive view
+needs its exact entry referent.
+
+An access that reads the stored reference reads its storage, and
+conflicts with a loan over that
 storage as a read through a local holder does. Only a `&T` leaves the storage
 of a parameter, a `&[T]` among them: the referent of an exclusive reference, a
 guard's payload and a cell stay inside it. The root names where a referent came from
@@ -877,23 +974,47 @@ alternative without the link gets no permission from it, unless the linked
 holder has no loan on that alternative. Any possible
 dependency still restricts changes to reference storage. See the [ancestry cases](../tests/conformance/loan_ancestry/).
 Conditional cleanup occurs where `drop-if` appears.
-A loop backedge must restore its entry initialization, move state and
-reference holders. A plain shared loan without parents or scoped permissions
-may carry different origins on successive iterations. For this join, each
-origin must name static storage or a local or parameter root followed only by
-fields or variant fields. No partition or stored-reference cut may occur.
-The header takes the union of these sources, retaining a bound when both a
-bound and its exact counterpart occur. A subset on a backedge is covered.
-Whenever the union grows, the checker discards the loop's previous exits and
+A loop backedge must restore its entry initialization and move state. Its
+reference holders join the loop entry as they join after a branch, in four parts:
+
+- **Presence.** An enum leaf may hold a view on one edge and be proven absent on
+  the other. The entry then records both, and an access must be valid with the
+  view present. The entry keeps its own loan of any kind; it adopts one from a
+  backedge only if that is shared. A leaf with neither a loan nor evidence
+  of absence on one edge refuses.
+- **Origins.** The entry takes the union, retaining a bound when both a bound and
+  its exact counterpart occur. A subset on a backedge is covered. An origin is kept
+  as it is if it has no partition and names static storage, or a local or parameter
+  root followed by fields and variant fields, at most one element, and at most one
+  dereference: that of a shared reference stored in the parameter. A longer path
+  could grow on every iteration. It becomes a bound on the storage before its
+  first other step, as in a container class, so a cursor can walk an owned
+  [list](../tests/conformance/loan_ancestry/loop_list_walk.vva) or
+  [tree](../tests/conformance/loan_ancestry/loop_tree_walk.vva). There are finitely
+  many such origins. A path through a guard is not widened.
+- **Links.** Links to live holders, and footprints of copied references, join as
+  after a branch. A link to a loan that ended must already be in the entry loan: its
+  name would mean another loan in the next iteration.
+- **Permissions.** While a generic definition is verified, a call can retain an
+  argument for a named region. A permission to use it survives where each edge
+  grants it, has no such call, or retains nothing the loan overlaps.
+
+Whenever the entry changes, the checker discards the loop's previous exits and
 rechecks the body, including accesses before the assignment. This applies to
 fallthrough and to every continue edge, including a targeted outer loop.
-The by-value layout has finitely many such paths.
+A branch on a variant that the known tag excludes, and whose views are proven
+absent, is unreachable in that pass. A loop entry often proves this for the first
+iteration only; the recheck then covers the branch.
 An ended holder's footprint that the descendant's own sources already cover,
 at the same or stronger mutability, adds no restriction and is not kept, so a
 loop that advances a view restores its entry loan. When a backedge loan
 differs from its entry loan only because exact sources became bounds, the
 entry loan widens to those bounds and the body is checked again. Exactness
 only falls. Other loan differences still refuse.
+
+A shared container class can also gain sources at a backedge. Its first
+store can introduce the class even if the sequence was empty on entry. The
+checker repeats the body and checks earlier conflicts against the union.
 
 Enum payload access requires a tag witness that still identifies the same
 storage. Replacing an enum or its witness invalidates that fact, as does replacing
@@ -1191,10 +1312,14 @@ Check all arguments in the same incoming state before consuming any. All
 argument and destination locals are distinct. The combined loan set must
 permit every move and every access. Compare the resolved origins of each
 exclusive loan with the other arm, including reborrows and partition evidence.
-Only direct inputs may be views, to plain data, slices of plain data or text.
-Plain data includes scalars, arrays, structs, enums, boxes and vectors of
-plain data. Walk the complete type graph, including unused variants. This
-excludes interior mutation, capabilities, erased interfaces and hidden views.
+An input may be an exclusive view. Inputs and results may hold shared views at
+any depth. Each result takes the origins its call's
+[return contract](#returned-views) names, and the callee's body proves them. Walk the complete type graph, including unused variants
+and the referent of every view: it consists of scalars, text, slices, arrays,
+structs, enums, boxes, vectors and shared views. This excludes a stored
+exclusive view, interior mutation, capabilities and erased interfaces.
+Every loan an input reaches joins the simultaneous set: the leaves it holds,
+then the leaves in the storage each of those addresses.
 
 The checker independently verifies the direct call and destructor closure
 against empty host authority and rejects arena incarnation, opaque bodies
@@ -1204,6 +1329,8 @@ interpreter and serial lowering execute both call records in order, stopping
 on a trap. [Control cases](../tests/conformance/par/) include otherwise
 valid serial IR with an owner and its loan, a parent and its reborrow, a
 dependent call, a missing call, a RefCell and a nonempty authority contract.
+Each `view_*` control stores a refused view one level below a direct input
+or in a result.
 
 ## Borrowed calls
 
@@ -1272,7 +1399,12 @@ slot. Returned-reference leaves may narrow their declared source alternatives,
 but cannot widen them, claim exact erased identity or obtain exclusive access
 from static/shared storage. A concrete stored-reference origin under the
 receiver is shortened to the outer borrowed-object lifetime. All bodies still
-obey the ordinary external-view-write restriction.
+obey the ordinary external-view-write restriction. A target with a
+`store-leaf` contract refuses at witness admission and at callable binding.
+Dynamic result contracts support inline leaves only. A class selector on
+a slot or its concrete target requires a direct call. A recursive selector
+requires access to every seal within the component it crosses.
+An owning dynamic binding cannot erase a concrete payload containing views.
 
 Capabilities in payloads, parameters and results retain ordinary ownership and
 returned-origin checks. Each method target's effective host authority must fit

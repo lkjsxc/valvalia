@@ -1,0 +1,24 @@
+// expect: value 312
+// Words outlive the cursor, and the end of the text is a static view.
+struct Words<'a> { rest: &'a str }
+impl<'a> Words<'a> {
+    fn next(&mut self) -> Option<&'a str> {
+        if self.rest.is_empty() { return None; }
+        let word = match self.rest.split_once(' ') {
+            Some((word, rest)) => { self.rest = rest; word }
+            None => { let word = self.rest; self.rest = ""; word }
+        };
+        Some(word)
+    }
+}
+pub fn probe() -> usize {
+    let text = String::from("abc d ef");
+    let mut out: Vec<&str> = Vec::new();
+    {
+        let mut words = Words { rest: &text };
+        while let Some(word) = words.next() { out.push(word); }
+    }
+    let mut n = 0usize;
+    for word in &out { n = n * 10 + word.len(); }
+    n
+}

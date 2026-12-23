@@ -143,14 +143,14 @@ impl<H: Host> Interpreter<'_, H> {
             Some(ir::ReturnSource::Leaves(leaves)) => leaves.clone(),
             Some(ir::ReturnSource::Static) => {
                 let mut leaves = Vec::new();
-                for (path, _) in &outputs { leaves.push(ir::ReturnLeaf { separated: false, projections: path.clone(), origin: ir::LeafOrigin::Static }); }
+                for (path, _) in &outputs { leaves.push(ir::ReturnLeaf { store: None, separated: false, projections: path.clone(), origin: ir::LeafOrigin::Static }); }
                 leaves
             }
             Some(ir::ReturnSource::Parameter { index, projections }) => {
                 let inputs = self.dyn_parameter_inputs(receiver, receiver_mutable, params, *index, projections)?;
                 let mut leaves = Vec::new();
                 for (path, _) in &outputs {
-                    leaves.push(ir::ReturnLeaf { separated: false, projections: path.clone(), origin: ir::LeafOrigin::Inputs { inputs: inputs.clone(), exact: false } });
+                    leaves.push(ir::ReturnLeaf { store: None, separated: false, projections: path.clone(), origin: ir::LeafOrigin::Inputs { inputs: inputs.clone(), exact: false } });
                 }
                 leaves
             }
@@ -284,6 +284,9 @@ impl<H: Host> Interpreter<'_, H> {
                     || !ir::same_spec_clauses(&slot.ensures, &function.ensures) {
                     return Err(self.invalid("dynamic witness specifications differ from the declared slot"));
                 }
+                if ir::has_stores(&slot.return_source) || ir::has_stores(&function.return_source) {
+                    return Err(self.invalid("store-leaf contracts require direct calls"));
+                }
                 let expected = self.dyn_contract(witness.interface, slot.mutable, &slot.params, slot.result, &slot.return_source, true)?;
                 let actual = self.dyn_contract(witness.payload, slot.mutable, &slot.params, function.result, &function.return_source, false)?;
                 if !self.dyn_contract_matches(&expected, &actual) {
@@ -331,6 +334,23 @@ impl<H: Host> Interpreter<'_, H> {
             _ => return Err(self.invalid("dynamic box binding requires a concrete owning box")),
         };
         self.dyn_box(interface, child, witness)?;
+        let mut types = vec![self.cell(child)?.ty];
+        let mut seen = BTreeSet::new();
+        while let Some(ty) = types.pop() {
+            if !seen.insert(ty) { continue; }
+            match self.kind(ty)? {
+                TypeKind::Ref { .. } | TypeKind::Guard { .. } => {
+                    return Err(self.invalid("owned dynamic binding cannot erase stored views"));
+                }
+                TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Array { inner, .. }
+                | TypeKind::Cell { inner } | TypeKind::RefCell { inner } => types.push(*inner),
+                TypeKind::Struct { fields, .. } => { for field in fields { types.push(field.ty); } }
+                TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { types.push(field.ty); } }
+                }
+                _ => {}
+            }
+        }
         let mut pending = vec![child];
         while let Some(cell) = pending.pop() { pending.extend_from_slice(&Self::children(self.value(cell)?)); }
         self.take(&source)?;

@@ -1,0 +1,4 @@
+// expect: reject E_CONST_EVAL
+const fn left(n: usize) -> usize { right(n) }
+const fn right(n: usize) -> usize { left(n) }
+pub fn probe() -> usize { [0u8; left(1)].len() }

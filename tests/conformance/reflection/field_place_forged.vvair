@@ -1,0 +1,131 @@
+valvalia-ir 1
+# expect: reject E_TYPE
+source "tests/conformance/reflection/fields.vva"
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "u64" int 64 unsigned
+type "isize" int 64 signed
+type "u16" int 16 unsigned
+type "u32" int 32 unsigned
+type "i8" int 8 signed
+type "i16" int 16 signed
+type "char" char
+type "u128" int 128 unsigned
+type "i128" int 128 signed
+type "f32" f32
+type "Pair" struct move "low" 5 "high" 9
+type "&mut t17" ref mut 17
+type "$const-value:4" struct copy
+type "[t5;4]" array 5 4
+type "&t20" ref shared 20
+fn "probe" 0 4
+local "$" 5 let
+local "$" 9 let
+local "$" 17 let
+local "pair" 17 mut
+local "$" 18 let
+local "$" 5 let
+local "$" 5 let
+local "$" 5 let
+local "$" 5 let
+local "$" 20 let
+local "$" 21 let
+local "$" 0 let
+local "$" 5 let
+local "$" 4 let
+local "$" 9 let
+local "$" 4 let
+local "$" 4 let
+@11:32 int 0 0
+@11:41 int 1 0
+@11:20 struct 2 0 1
+@11:1 assign 2 3
+@12:18 borrow 4 mut 3
+@12:31 int 5 2
+@12:36 int 6 40
+@12:40 int 7 0
+@12:43 int 8 0
+@12:30 array 9 5 6 7 8
+@12:29 borrow 10 shared 9
+@12:5 call 11 1 4 10
+@10:5 drop 11
+@10:5 drop 9
+@13:5 read 12 copy 3 field 0
+@13:5 intrinsic 13 "cast" 12
+@13:25 read 14 copy 3 field 1
+@13:25 intrinsic 15 "cast" 14
+@13:5 binary 16 "+" 13 15
+@10:5 drop 3
+@10:5 return 16
+endfn
+fn "fill<Pair>" 2 0
+local "out" 18 let
+local "bytes" 21 let
+local "$" 21 let
+local "$" 5 let
+local "value" 5 let
+local "$" 5 let
+local "$" 0 let
+local "$" 0 let
+local "$" 21 let
+local "$" 9 let
+local "value" 9 let
+local "$" 9 let
+local "$" 0 let
+local "$" 0 let
+local "$" 0 let
+local "$" 0 let
+@8:65 read 2 copy 1
+@8:54 call 3 2 2
+@8:34 assign 3 4
+@8:83 read 5 copy 4
+@8:73 assign 5 0 deref field 0
+@8:73 unit 6
+@8:34 drop 6
+@8:34 unit 7
+@8:34 drop 4
+@8:5 drop 7
+@8:65 read 8 copy 1
+@8:54 call 9 3 8
+@8:34 assign 9 10
+@8:83 read 11 copy 10
+@8:73 assign 11 0 deref field 0
+@8:73 unit 12
+@8:34 drop 12
+@8:34 unit 13
+@8:34 drop 10
+@8:5 drop 13
+@8:5 unit 14
+@7:1 drop 14
+@7:1 unit 15
+@7:1 drop 1
+@7:1 drop 0
+@7:1 return 15
+endfn
+fn "take$origin_3c753820617320576f72643e3a3a74616b65$f1<$family::implementation:0$origin_3c753820617320576f72643e=t5;Self=t5;>" 1 5
+local "bytes" 21 let
+local "$" 4 let
+local "$" 5 let
+@5:59 int 1 0
+@5:53 read 2 copy 0 deref index 1
+@5:20 drop 1
+@5:20 drop 0
+@5:20 return 2
+endfn
+fn "take$origin_3c75313620617320576f72643e3a3a74616b65$f2<$family::implementation:1$origin_3c75313620617320576f72643e=t9;Self=t9;>" 1 9
+local "bytes" 21 let
+local "$" 4 let
+local "$" 5 let
+local "$" 9 let
+@6:61 int 1 1
+@6:55 read 2 copy 0 deref index 1
+@6:55 intrinsic 3 "cast" 2
+@6:21 drop 1
+@6:21 drop 0
+@6:21 return 3
+endfn

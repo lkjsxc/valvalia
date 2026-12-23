@@ -44,6 +44,11 @@ fn main() -> usize {
     assert!(input.i32_le().is_err());
     assert!(input.position() == 5);
 
+    let mut signed = Cursor::new(b"\xff\xff\xff\xff!");
+    assert!(signed.i32_le().unwrap() == -1i32);
+    assert!(signed.position() == 4);
+    assert!(signed.take(1).unwrap() == b"!");
+
     let mut padded = Cursor::new(b"A..B");
     let first = padded.take(1).unwrap();
     assert!(padded.take_at(0, 1).is_err());

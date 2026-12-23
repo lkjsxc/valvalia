@@ -1,0 +1,132 @@
+//! Lists the largest symbols of a 64-bit ELF file read from stdin. The record
+//! layouts are ordinary field lists; their reader walks the fields at compile
+//! time. Section and symbol names borrow the file.
+use std::collections::BTreeMap;
+
+#[derive(Debug)]
+enum Error { Short { at: u64, size: u64, have: usize }, NotElf, Unsupported, BadName(usize), NoSymbols }
+
+/// A packed little-endian record.
+trait Record: Sized {
+    fn width() -> usize;
+    /// Reads from bytes of exactly this width.
+    fn read(bytes: &[u8]) -> Self;
+}
+
+macro_rules! record {
+    ($name:ident { $($field:ident: $ty:ty),* $(,)? }) => {
+        struct $name { $($field: $ty),* }
+        impl Record for $name {
+            fn width() -> usize {
+                let mut n = 0usize;
+                comptime for f in $name.fields() { n += f.width; }
+                n
+            }
+            fn read(bytes: &[u8]) -> $name {
+                let mut out = $name { $($field: 0),* };
+                let mut at = 0usize;
+                comptime for f in $name.fields() {
+                    let mut word = 0u64;
+                    for i in 0..f.width { word |= (bytes[at + i] as u64) << (8 * i); }
+                    out.(f) = word as f.ty;
+                    at += f.width;
+                }
+                out
+            }
+        }
+    };
+}
+
+record! { FileHeader {
+    magic: u32, class: u8, order: u8, version: u8, abi: u8, padding: u64,
+    kind: u16, machine: u16, revision: u32, entry: u64, segments: u64, sections: u64,
+    flags: u32, size: u16, segment_size: u16, segment_count: u16,
+    section_size: u16, section_count: u16, names: u16,
+} }
+
+record! { Section {
+    name: u32, kind: u32, flags: u64, address: u64, offset: u64, size: u64,
+    link: u32, info: u32, align: u64, entry_size: u64,
+} }
+
+record! { Symbol { name: u32, info: u8, other: u8, section: u16, value: u64, size: u64 } }
+
+/// The bytes at..at + size, wherever a damaged file says they are.
+fn part<'f>(file: &'f [u8], at: u64, size: u64) -> Result<&'f [u8], Error> {
+    let have = file.len();
+    if at > have as u64 || size > have as u64 - at { return Err(Error::Short { at, size, have }); }
+    Ok(&file[at as usize..(at + size) as usize])
+}
+
+fn table<T: Record>(file: &[u8], at: u64, count: usize) -> Result<Vec<T>, Error> {
+    let width = T::width();
+    let bytes = part(file, at, (count * width) as u64)?;
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count { out.push(T::read(&bytes[i * width..(i + 1) * width])); }
+    Ok(out)
+}
+
+struct Image<'f> { file: &'f [u8], sections: Vec<Section>, names: &'f [u8] }
+
+fn text<'f>(names: &'f [u8], at: usize) -> Result<&'f str, Error> {
+    if at > names.len() { return Err(Error::BadName(at)); }
+    let Some(length) = names[at..].iter().position(|b| *b == 0) else { return Err(Error::BadName(at)) };
+    std::str::from_utf8(&names[at..at + length]).map_err(|_| Error::BadName(at))
+}
+
+impl<'f> Image<'f> {
+    fn open(file: &'f [u8]) -> Result<Image<'f>, Error> {
+        let header = FileHeader::read(part(file, 0, FileHeader::width() as u64)?);
+        if header.magic != u32::from_le_bytes(*b"\x7fELF") { return Err(Error::NotElf); }
+        if header.class != 2 || header.order != 1 { return Err(Error::Unsupported); }
+        let sections: Vec<Section> = table(file, header.sections, header.section_count as usize)?;
+        let index = header.names as usize;
+        if index >= sections.len() { return Err(Error::NoSymbols); }
+        let names = part(file, sections[index].offset, sections[index].size)?;
+        Ok(Image { file, sections, names })
+    }
+
+    fn symbols(&self) -> Result<Vec<(&'f str, Symbol)>, Error> {
+        let listed = self.sections.iter().find(|s| s.kind == 2).ok_or(Error::NoSymbols)?;
+        let Some(names) = self.sections.get(listed.link as usize) else { return Err(Error::NoSymbols) };
+        let names = part(self.file, names.offset, names.size)?;
+        let count = listed.size as usize / Symbol::width();
+        let mut out: Vec<(&'f str, Symbol)> = Vec::with_capacity(count);
+        for symbol in table::<Symbol>(self.file, listed.offset, count)? {
+            out.push((text(names, symbol.name as usize)?, symbol));
+        }
+        Ok(out)
+    }
+}
+
+fn report(file: &[u8]) -> Result<String, Error> {
+    let image = Image::open(file)?;
+    let mut out = String::new();
+    let mut sizes: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut symbols = image.symbols()?;
+    for (_, s) in &symbols {
+        // Undefined, absolute and common symbols have no section here.
+        if s.section == 0 { continue; }
+        let Some(section) = image.sections.get(s.section as usize) else { continue };
+        let owner = text(image.names, section.name as usize)?;
+        *sizes.entry(owner).or_default() += s.size;
+    }
+    for (section, size) in &sizes {
+        if *size > 0 { out.push_str(&format!("{size:>10}  {section}\n")); }
+    }
+    symbols.sort_by(|a, b| (b.1.size, a.0).cmp(&(a.1.size, b.0)));
+    out.push('\n');
+    for (name, s) in symbols.iter().take(12) {
+        if s.size == 0 { break; }
+        out.push_str(&format!("{:>10}  {:#014x}  {name}\n", s.size, s.value));
+    }
+    Ok(out)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let file = input.read_to_end().unwrap();
+    match report(&file) {
+        Ok(text) => out.write(text.as_bytes()),
+        Err(e) => out.write(format!("elf: {e:?}\n").as_bytes()),
+    }
+}

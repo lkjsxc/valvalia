@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+trait Make: Sized { fn make() -> Self; }
+impl Make for u8 { fn make() -> u8 { 1 } }
+#[derive(Default)]
+struct S { a: u8, b: bool }
+fn new<comptime T: type>() -> T { let mut v = T::default(); comptime for f in T.fields() { v.(f) = f.ty::make(); } v }
+pub fn probe() -> usize { new::<S>().a as usize }

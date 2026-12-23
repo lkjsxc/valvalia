@@ -71,6 +71,7 @@ impl Compiler<'_> {
             let alias = matches!(self.source.declarations[index].item, a::Item::Alias(_));
             let (parameters, predicates, fields) = match self.source.declarations[index].item {
                 a::Item::Struct(index) => {
+                    if self.source.record_orders.contains_key(&index) { continue; }
                     let item = &self.source.structs[index];
                     (item.generics.clone(), item.predicates.clone(), item.fields.clone())
                 }

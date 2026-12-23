@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+fn pieces<'a>(text: &'a str) -> Result<Vec<&'a str>, &'a str> {
+    let mut out: Vec<&'a str> = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let copy = String::from(rest);
+        let word = &copy[..1];
+        if word == "+" { return Err(rest); }
+        out.push(word);
+        rest = &rest[1..];
+    }
+    Ok(out)
+}
+pub fn probe() -> usize { match pieces("abc") { Ok(v) => v.len(), Err(t) => t.len() } }

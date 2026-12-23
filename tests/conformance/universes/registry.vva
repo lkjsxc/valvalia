@@ -1,0 +1,16 @@
+// expect: value 42
+comptime struct Format { element: type, sentinel: usize }
+type Layout = Format;
+type Factory = fn(usize) -> Layout;
+comptime struct Registry { layout: type(_), factory: type(1), revision: usize }
+const fn registry() -> Registry {
+    Registry { layout: Layout, factory: Factory, revision: 2 }
+}
+const fn format(n: usize) -> Layout { Format { element: u8, sentinel: n } }
+comptime fn empty(comptime f: registry().layout) -> f.element {
+    f.sentinel as f.element
+}
+pub fn probe() -> usize {
+    let a: format(40).element = empty(format(40));
+    a as usize + registry().revision
+}

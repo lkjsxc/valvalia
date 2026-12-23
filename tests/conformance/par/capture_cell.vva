@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+use std::cell::Cell;
+fn main() {
+    let hits = Cell::new(0i32);
+    let shared = &hits;
+    let mut out = [1i32; 4];
+    std::slice::par_chunks_mut(&mut out, 2, |_start, chunk| { shared.set(shared.get() + chunk[0]); });
+}

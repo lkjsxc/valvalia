@@ -1,0 +1,4 @@
+// expect: reject E_UNSUPPORTED
+trait Width { fn width(&self) -> usize; }
+impl<const N: usize> Width for [u8; N + 1] { fn width(&self) -> usize { N } }
+pub fn probe() -> usize { [0u8; 3].width() }

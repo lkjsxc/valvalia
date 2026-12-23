@@ -1,0 +1,3 @@
+// expect: reject E_CONST_EVAL
+fn less<const N: usize>() -> usize { let cells = [0u8; N - 1]; cells.len() }
+pub fn probe() -> usize { less::<0>() }

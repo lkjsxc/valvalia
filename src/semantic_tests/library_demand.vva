@@ -25,7 +25,7 @@ fn checked(
     all_library: bool,
 ) -> Result<crate::check::CheckedProgram, Vec<ast::Diagnostic>> {
     let parsed = parsed(user, library);
-    let resolved = resolve::resolve(&parsed).map_err(|error| vec![error])?;
+    let resolved = crate::elaborate::resolve(&parsed).map_err(|error| vec![error])?;
     let definitions = if all_library {
         elaborate::infer_resolved_report_all_library(&resolved)?
     } else {
@@ -172,7 +172,7 @@ fn optional_command_library_is_closed_and_fully_checked() {
             let mut count = 0usize;
             for module in &parsed.modules { if module.name == "command" { count += 1; } }
             assert_eq!(count, 1usize);
-            let resolved = resolve::resolve(&parsed).unwrap();
+            let resolved = crate::elaborate::resolve(&parsed).unwrap();
             let checked: Result<crate::check::CheckedProgram, Vec<ast::Diagnostic>> =
                 match elaborate::infer_resolved_report_all_library(&resolved) {
                     Ok(definitions) => match elaborate::lower_definitions(definitions) {

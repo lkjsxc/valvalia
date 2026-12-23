@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+use std::cell::Cell;
+struct Hides<'a> { view: &'a Cell<i32> }
+fn static_cell<'a>(_x: &'a i32) -> Option<Hides<'a>> { None }
+fn main() { let n = 1i32; par { static_cell(&n), static_cell(&n) }; }

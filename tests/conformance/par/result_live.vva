@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+fn first<'a>(s: &'a [i32]) -> Vec<&'a i32> { vec![&s[0]] }
+fn main() -> i32 {
+    let mut data = [1i32, 2];
+    let (a, b) = par { first(&data), first(&data) };
+    data[0] = 3;
+    *a[0] + *b[0]
+}

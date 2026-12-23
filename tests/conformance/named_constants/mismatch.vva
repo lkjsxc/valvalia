@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+const SIZE: usize = 1 << 2;
+fn four(cells: [u8; SIZE]) -> usize { cells.len() }
+pub fn probe() -> usize { four([0u8; 5]) }

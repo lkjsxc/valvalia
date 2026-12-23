@@ -1,0 +1,8 @@
+// expect: value 3
+struct Token<'a> { text: &'a str }
+pub fn probe() -> usize {
+    let s = String::from("abc");
+    let mut v: Vec<Token> = Vec::new();
+    v.push(Token { text: &s });
+    v[0].text.len()
+}

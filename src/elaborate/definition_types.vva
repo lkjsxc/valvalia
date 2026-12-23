@@ -29,6 +29,7 @@ enum Shape {
     Constant(usize),
     ConstantRigid(String),
     ConstantProduct(Vec<Variable>),
+    ConstantCall(super::const_arguments::Dimension, Vec<Variable>, a::Span),
     Projected(a::DeclarationId, String),
     Projection(a::DeclarationId, String, Variable, Vec<Variable>),
     Source(a::TypeId),
@@ -60,7 +61,7 @@ impl Shape {
             Self::Projection(_, _, receiver, arguments) => {
                 let mut children = vec![*receiver]; children.extend_from_slice(arguments); children
             }
-            Self::ConstantProduct(v) | Self::Tuple(v) | Self::Nominal(_, v)
+            Self::ConstantProduct(v) | Self::ConstantCall(_, v, _) | Self::Tuple(v) | Self::Nominal(_, v)
             | Self::Closure(_, v) | Self::FunctionItem(_, v) | Self::Opaque(_, _, v) => v.clone(),
             _ => Vec::new(),
         }
@@ -222,8 +223,8 @@ impl DefinitionTypes {
             let right = self.materialize(*right, compiler, substitutions, &mut known, *span)?;
             match (left, right) {
                 (Some(left), Some(right)) if left == right => {}
-                (Some(_), Some(_)) => return Err(err(*span, "E_TYPE", "dimension products differ")),
-                _ => return Err(err(*span, "E_TYPE", "dimension product factors need explicit const arguments")),
+                (Some(_), Some(_)) => return Err(err(*span, "E_TYPE", "computed dimensions differ")),
+                _ => return Err(err(*span, "E_TYPE", "computed dimensions need explicit const arguments")),
             }
         }
         let mut result = Types::default();
@@ -365,6 +366,7 @@ impl DefinitionTypes {
                 Shape::Rigid(name) | Shape::ConstantRigid(name) => substitutions.get(&name).copied(),
                 Shape::Constant(value) => Some(compiler.constant(value)),
                 Shape::ConstantProduct(_) => Some(compiler.constant_product(&values, span)?),
+                Shape::ConstantCall(target, _, site) => Some(compiler.evaluate_dimension(&target, &values, site)?),
                 Shape::Projected(_, name) => {
                     if let Some(value) = substitutions.get(&name) { Some(*value) }
                     else {
@@ -677,7 +679,7 @@ impl Infer<'_, '_> {
                         err(span, "E_CONST_OVERFLOW", "dimension product exceeds usize"))?;
                 }
                 Some(Shape::ConstantProduct(children)) => pending.extend_from_slice(&children),
-                None | Some(Shape::ConstantRigid(_)) => {
+                None | Some(Shape::ConstantRigid(_) | Shape::ConstantCall(..)) => {
                     let value = self.root(value);
                     let count = variables.get(&value).copied().unwrap_or(0usize);
                     variables.insert(value, count + 1usize);
@@ -710,6 +712,20 @@ impl Infer<'_, '_> {
             None => "_".to_string(),
             Some(Shape::Atom(name) | Shape::Rigid(name) | Shape::ConstantRigid(name)) => name,
             Some(Shape::Constant(value)) => format!("{value}"),
+            Some(Shape::ConstantCall(target, values, _)) => {
+                let mut values = values;
+                let mut suffix = String::new();
+                if let Some(owner) = target.record(self.source) {
+                    if let Some(v) = values.pop() {
+                        if let Some(Shape::Constant(field)) = self.shape(v) {
+                            suffix = format!(".{}", self.source.structs[owner].fields[field].name);
+                        }
+                    }
+                }
+                let mut arguments = Vec::new();
+                for value in &values { arguments.push(self.display_variable(*value)); }
+                format!("{}{suffix}", target.display(self.source, &arguments))
+            }
             Some(Shape::ConstantProduct(values)) => format!("product({})", self.display_variables(&values)),
             Some(Shape::Dyn(owner)) => {
                 let declaration = &self.source.traits[owner];
@@ -834,7 +850,8 @@ impl Infer<'_, '_> {
             let sa = self.shape(a);
             let sb = self.shape(b);
             if sa.is_some() && sb.is_some()
-                && (matches!(sa, Some(Shape::ConstantProduct(_))) || matches!(sb, Some(Shape::ConstantProduct(_)))) {
+                && (matches!(sa, Some(Shape::ConstantProduct(_) | Shape::ConstantCall(..)))
+                    || matches!(sb, Some(Shape::ConstantProduct(_) | Shape::ConstantCall(..)))) {
                 // A product cannot determine its individual factors. Preserve the
                 // equation and discharge it using exact substituted identities.
                 self.definition.dimension_equations.push((a, b, span));
@@ -843,8 +860,11 @@ impl Infer<'_, '_> {
             if sa == Some(Shape::Never) || sb == Some(Shape::Never) {
                 continue;
             }
+            // Preserve a computed target until substitution. Literal typing
+            // and range checks need the selected concrete scalar.
+            let computed = matches!(sa, Some(Shape::ConstantCall(..))) || matches!(sb, Some(Shape::ConstantCall(..)));
             let numeric = self.definition.nodes[a].integer || self.definition.nodes[b].integer;
-            if numeric
+            if numeric && !computed
                 && sa
                     .as_ref()
                     .or(sb.as_ref())
@@ -867,7 +887,7 @@ impl Infer<'_, '_> {
                 ));
             }
             let float = self.definition.nodes[a].float || self.definition.nodes[b].float;
-            if float && (numeric || sa.as_ref().or(sb.as_ref()).is_some_and(|shape|
+            if float && !computed && (numeric || sa.as_ref().or(sb.as_ref()).is_some_and(|shape|
                 !matches!(shape, Shape::Atom(name) if matches!(name.as_str(), "f32" | "f64")))) {
                 if matches!(sa, Some(Shape::Rigid(_) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) | Shape::Source(_)))
                     || matches!(sb, Some(Shape::Rigid(_) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) | Shape::Source(_))) {
@@ -1866,6 +1886,18 @@ impl Infer<'_, '_> {
         }
         let node = self.source.exprs[id].clone();
         let span = node.span;
+        if let Some(projection) = super::const_arguments::projection(self.source, self.names, id)? {
+            if self.bindings.get(&projection.name).is_some() || self.bindings.get(&projection.value.name).is_some() {
+                return Err(a::Diagnostic::new(span, "E_STAGE", "a runtime binding cannot supply a compile-time function"));
+            }
+            let env = self.environment.clone();
+            self.dimension_call(&projection.value, &env, node.scope, span)?;
+            let result = if let Some(target) = projection.target {
+                self.staged_call(&target, &env, node.scope, span, true)?
+            } else { self.atom("usize") };
+            self.definition.expressions.insert(id, result);
+            return Ok(result);
+        }
         let value = match node.kind {
             a::Expr::Int(text) => match integer_suffix(&text) {
                 Some(suffix) => self.atom(suffix),
@@ -1921,6 +1953,12 @@ impl Infer<'_, '_> {
                                         else { self.environment.clone() };
                                     self.source_type(ty, &environment)?
                                 } else if let a::Item::Function(index) = self.source.declarations[declaration].item {
+                                    if !self.source.functions[index].comptime.is_empty() {
+                                return Err(err(span, "E_STAGE", &super::const_arguments::open_type(&self.source.functions[index])));
+                            }
+                            if self.source.staged(index) {
+                                        return Err(err(span, "E_STAGE", "compile-time declarations cannot appear as run-time values"));
+                                    }
                                     self.function_item(index, &path, span)?
                                 } else {
                                     let no_fields: Vec<(String, Variable)> = Vec::new();
@@ -1958,6 +1996,15 @@ impl Infer<'_, '_> {
             }
             a::Expr::Repeat { value, count } => {
                 let value = self.expr(value)?;
+                if matches!(self.source.exprs[count].kind, a::Expr::Call { .. } | a::Expr::Binary { .. }) {
+                    let node = &self.source.exprs[count];
+                    let call = super::const_arguments::repeat_call(self.source, count)?;
+                    let env = self.environment.clone();
+                    let length = self.dimension_call(&call, &env, node.scope, node.span)?;
+                    let array = self.shaped(Shape::Array(value, length));
+                    self.definition.expressions.insert(id, array);
+                    return Ok(array);
+                }
                 let count_value = self.expr(count)?;
                 let usize = self.atom("usize");
                 self.unify(count_value, usize, span)?;
@@ -2188,6 +2235,12 @@ impl Infer<'_, '_> {
                     } else if let Some(a::Item::Function(index)) =
                         path.declaration.map(|id| self.source.declarations[id].item)
                     {
+                        if !self.source.functions[index].comptime.is_empty() {
+                                return Err(err(span, "E_STAGE", &super::const_arguments::open_type(&self.source.functions[index])));
+                            }
+                            if self.source.staged(index) {
+                            return Err(err(span, "E_STAGE", "compile-time declarations cannot appear as run-time values"));
+                        }
                         self.call_signature(Some(id), index, &path.args, &values, span)?
                     } else if let Some(result) =
                         self.associated_header(id, &path, &values, callee_scope, span)?

@@ -28,7 +28,7 @@ trap 'exit 1' HUP INT TERM
 cd "$out"
 mkdir src deps
 modules='ReferentCut ReferentCutGhost ReferentCutSound ReferentCutLinks ReferentCutJoins
-    ReferentCutRecorded ReferentCutIndex ReferentCutSelection ReferentCutValues ReferentCutControls'
+    ReferentCutRecorded ReferentCutIndex ReferentCutSelection ReferentCutValues ReferentCutControls ReferentCutClasses'
 for module in $modules; do cp "$here/$module.lean" src/; done
 
 # The kernel functions the model transcribes, as text. A
@@ -163,12 +163,14 @@ block_text() {
         END { if (!done) print "unterminated block" }
     ' "$kernel"
 } >blocks.vva
+cp "$root/src/check/kernel/classes.vva" classes.vva
 sha256sum -c >/dev/null <<'PIN' || refuse 'a modeled kernel function changed'
-42e9f076670a7d206dd4829f4c7e6c29dff44afc8a28b161d8af9e1cdbd4c436  modeled.vva
+9b277320f7194438bede8b8bf9d674aa50fffb2c2ff580bd45f9bba0fd94e70c  modeled.vva
 e2e2cd9809748043fbdc3e99496e190c32949c88aa54bb2e0b6f469401530699  storage.vva
 d07643964a115ee8518563ed591fcbcad3b6840df8f7b9dab2d25c1c05468196  methods.vva
 3453bf17e96f24d2baf99febf0201c06eb2d2ee04589c9823c51d64dea147bfb  facts.vva
-0681229ec5512f210416214520c96f0a5cce7d561049f44ca678c8c6b4a54031  blocks.vva
+aab3254495fd0a3f7ffb553023d8484f5dc8a039b0818cff92a2dc8c1b068c20  blocks.vva
+5c34bd7baaf01daccde0447c6e3c82a2ec7f679ef7d9d9b76eea3e1c54450b97  classes.vva
 PIN
 # The other places the model relies on, each inside its function: the
 # sources of `access` and the roots it takes its candidates for, and that
@@ -224,7 +226,7 @@ awk '
 # those names. Only Loans::get and Facts::get are pinned for `get`.
 whole="$functions path_overlaps $methods eq at resize combined intersection union"
 partly='access check_function_body merge put forget validate_merge walk_origin'
-outside='carried_provenance rebase_parents loan_use resolve_copied_reference resolve_origin'
+outside='widen_loop carried_provenance rebase_parents loan_use resolve_copied_reference resolve_origin'
 words='exact storage value'
 for module in $modules; do cat "src/$module.lean"; done | cat - "$here/referent-cut/README.md" |
     grep -o '`[^`]*`' | tr -d '`' | grep -E '^([A-Za-z]+::)?[a-z_][a-z0-9_]*$' |
@@ -250,6 +252,7 @@ done <named
     printf '%s %s\n' "$out/src/ReferentCutSelection.lean" ReferentCutIndex
     printf '%s %s\n' "$out/src/ReferentCutValues.lean" ReferentCutSelection
     printf '%s %s\n' "$out/src/ReferentCutControls.lean" ReferentCutValues
+    printf '%s %s\n' "$out/src/ReferentCutClasses.lean" ReferentCutControls
 } >manifest
 "$LEAN" -j1 -DwarningAsError=true --run "$here/ProofSourcePolicy.lean" "$out/manifest"
 for module in $modules; do
@@ -265,7 +268,7 @@ for module in $modules; do
 done
 
 # Dependencies of every named result: within propext and Quot.sound.
-echo ReferentCutControls >audit.imports
+echo ReferentCutClasses >audit.imports
 cat >audit.names <<'NAMES'
 Vva.ReferentCut.holdsReference_storage
 Vva.ReferentCut.resolvePlace_wellCut
@@ -581,8 +584,18 @@ Vva.ReferentCut.static_join_unreached
 Vva.ReferentCut.static_join_recorded
 Vva.ReferentCut.static_join_untouched
 Vva.ReferentCut.unstatic_join_countermodel
+Vva.ReferentCut.class_stable
+Vva.ReferentCut.class_recursive
+Vva.ReferentCut.class_history
+Vva.ReferentCut.class_store_old
+Vva.ReferentCut.class_store_new
+Vva.ReferentCut.class_read
+Vva.ReferentCut.class_end
+Vva.ReferentCut.class_external
+Vva.ReferentCut.class_write_unread
+Vva.ReferentCut.class_retained
 NAMES
-[ "$(wc -l <audit.names)" -eq 314 ] || refuse 'expected 314 named results'
+[ "$(wc -l <audit.names)" -eq 324 ] || refuse 'expected 324 named results'
 sh "$here/check-axioms.sh" "$out/audit.imports" "$out/audit.names" "$out/audit"
 cat audit.log
 
@@ -623,7 +636,7 @@ cat audit.log
 # the loan of the arm the run skipped, that its holder is live after the
 # join, and that the test refuses the write of another field after it.
 wrong() {
-    printf 'import ReferentCutControls\nopen Vva.ReferentCut in\nexample : %s := by decide\n' "$2" >"$1.lean"
+    printf 'import ReferentCutClasses\nopen Vva.ReferentCut in\nexample : %s := by decide\n' "$2" >"$1.lean"
     status=0
     "$LEAN" -j1 -DwarningAsError=true "$1.lean" >"$1.log" 2>&1 || status=$?
     if [ "$status" -ne 1 ] ||
@@ -709,5 +722,11 @@ wrong UnownedStatic 'Static [armS, heldW.loan] [0]'
 wrong SkipDropsArm 'skipLedger.vacant = []'
 wrong SkipLive '12 ∈ skipLedger.live'
 wrong SkipWriteRefused 'skipTLedger.loans.any (fun g => refuses g (wholeW.place [Proj.field 2]) true) = true'
+# A weak store preserves old members, a recursive rebase preserves its exit,
+# a pop retains the other element, and a foreign input needs a declaration.
+wrong ClassReplace 'storageR ∈ (exclusiveAll.loan false).sources'
+wrong ClassRepeat 'classPath [.internalEdge, .knot 7, .field 1] = [.internalEdge, .knot 7, .field 1]'
+wrong ClassPop 'storageR ∈ ([] : List SourceBound)'
+wrong ClassFrom 'classAllows ⟨0, [], 0⟩ [] ⟨1, [], 0⟩ = true'
 for module in $modules; do cmp "src/$module.lean" "$here/$module.lean"; done
-echo 'Referent cut passed: 62 kernel functions and 15 blocks bound, 314 results audited, 66 weakened readings refuted'
+echo 'Referent cut passed: 62 kernel functions and 15 blocks bound, 324 results audited, 70 weakened readings refuted'

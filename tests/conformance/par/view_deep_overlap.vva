@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// The written slice is reached through three views and a vector.
+struct Held<'a> { views: Vec<&'a [i32]> }
+fn read(h: &&Held) -> i32 { h.views[0][0] }
+fn fill(items: &mut [i32]) { items[0] = 1; }
+fn both(items: &mut [i32]) {
+    let held = Held { views: vec![&items[..]] };
+    let outer = &held;
+    par { fill(items), read(&outer) };
+}
+fn main() { let mut data = [0i32; 2]; both(&mut data); }

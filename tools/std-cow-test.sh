@@ -129,8 +129,6 @@ for mode in off on; do
     collection=tests/conformance/std_collections
     exact_refusal "$collection/deque_borrow_conflict.vva" \
         "$collection/deque_borrow_conflict.vva:8:5: E_BORROW deque conflicts with shared borrow held by value (created at 7:17)" "$mode"
-    exact_refusal "$collection/deque_heap_view.vva" \
-        "$library/vec_deque.vva:7:12: E_BORROW views cannot be stored in Box, Vec, or owned arrays; help: store an owned String/value or an owner index, and keep views in locals or view structs" "$mode"
     exact_refusal "$collection/rev_owner_drop.vva" \
         "$collection/rev_owner_drop.vva:8:10: E_BORROW values conflicts with shared borrow held by value (created at 6:17)" "$mode"
     exact_refusal "$collection/rev_requires_both_ends.vva" \

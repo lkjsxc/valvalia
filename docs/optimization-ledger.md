@@ -355,3 +355,41 @@ of a single-threaded join.
 ```sh
 python3 bench/paired-log.py target/valvalia
 ```
+
+## Parallel slice chunks (2026-12-22)
+
+The [library traversal](../library/slice.vva) splits the output at chunk
+boundaries. [Llama matmul](../examples/llama/math.vva) keeps its four-row
+kernel and shares both read-only inputs across chunks of 256 rows. The
+[log example](../tests/par/log_chunks.vva) finds line endings at or after
+each 65,536-byte step and allocates one map per range. Each visitor fills
+one slot. The caller combines the maps in order.
+
+Median milliseconds on one shared Ryzen 9 9955HX, Linux x86-64, 32 logical
+CPUs available, compiler built from `0f60f550` with the working library
+supplied explicitly, inline limit 64. One warmup and six timed processes
+per cell, rotating and reversing order within each workload.
+
+| Workload | Width 1 | Width 2 | Width 8 |
+| --- | ---: | ---: | ---: |
+| Matmul, sequential halves at `07de34aa` | 21.588 | 21.793 | 21.808 |
+| Matmul, chunks | 19.867 | 14.174 | 6.386 |
+| Log, recursive pairs at `1031f917` | 414.019 | 244.364 | 115.696 |
+| Log, chunks | 406.253 | 222.807 | 115.499 |
+
+The [matrix driver](../bench/chunk-matmul.vva) times eight calls on a
+32,000 × 288 synthetic matrix and reports time per call. It checks all
+rows after each call against exact small-integer dot products. The log
+timing includes startup, input, output and cleanup for the same 400,000
+lines as [paired counting](#paired-log-counting-2026-12-22). All 84 runs
+passed their output checks.
+
+At width eight the chunked matrix kernel ran 3.41 times as fast as the
+sequential version. This measures one kernel in isolation. The log
+visitor removed handwritten recursion and matched the prior width-eight
+median within 0.2 ms. Shared-host variation exceeded that difference.
+Keep the recursive example as a control for owned results and nested joins.
+
+Run `python3 bench/chunks.py target/valvalia` in a checkout containing both
+baseline commits. The [driver](../bench/chunks.py) reads the old sources
+from Git and builds all variants with the same compiler.

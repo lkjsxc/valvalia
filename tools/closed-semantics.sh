@@ -29,7 +29,7 @@ if [[ "$action" == build ]]; then
         --artifact structure-source_0=closed_source_0 --artifact structure-source_1=closed_source_1 \
         --artifact structure-source_2=closed_source_2 --artifact structure-source_3=closed_source_3 "${reuse[@]}"
 elif [[ "$action" == run ]]; then
-    if ! run_closed cases 28 main; then
+    if ! run_closed cases 30 main; then
         "$compiler" run "$closed_directory/cases.vvair" --engine native "${reuse[@]}" >&2 || true
         exit 1
     fi
@@ -59,7 +59,7 @@ elif [[ "$action" == structure ]]; then
     for entry in main source_0 source_1 source_2 source_3; do
         while (( ${#closed_active[@]} >= closed_jobs )); do wait_closed; done
         count=134
-        if [[ "$entry" == main ]]; then count=212; fi
+        if [[ "$entry" == main ]]; then count=213; fi
         log="$closed_directory/structure-$entry.log"
         checked_entry="closed_$entry"
         if [[ "$entry" == main ]]; then checked_entry=closed_core; fi

@@ -1,0 +1,6 @@
+// expect: value 7
+struct P(u8, u16);
+struct U;
+fn n<comptime T: type>() -> usize { let mut n = 0usize; comptime for f in T.fields() { n += f.width + f.name.len(); } n }
+fn s<comptime T: type>(v: &T) -> usize { let mut n = 0usize; comptime for f in T.fields() { n += v.(f) as usize; } n }
+pub fn probe() -> usize { n::<P>() + n::<U>() + s::<P>(&P(1, 1)) }

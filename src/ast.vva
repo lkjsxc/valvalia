@@ -176,6 +176,14 @@ pub struct Param {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Function {
     pub const_qualified: bool,
+    /// Nonempty for a selector. Its checked scalar body selects one source type.
+    pub type_results: Vec<TypeId>,
+    /// Compile-time type parameters by name. A leading value-position
+    /// parameter is true, an angle-bracket parameter is false.
+    pub comptime: Vec<(String, bool)>,
+    /// The body of a function with compile-time type parameters. Resolution
+    /// copies it once per type; the declaration itself has no runtime body.
+    pub template: Option<BlockId>,
     pub name: String,
     pub module: String,
     pub generics: Vec<GenericParam>,
@@ -515,6 +523,25 @@ pub enum Expr {
     },
 }
 
+/// Field reflection appends its copies in one range of each arena and keeps
+/// the authored node of each. Copied originals have no meaning of their own.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Copies {
+    pub first_expression: ExprId,
+    pub expressions: Vec<ExprId>,
+    pub first_pattern: PatternId,
+    pub patterns: Vec<PatternId>,
+    pub originals: std::collections::BTreeSet<ExprId>,
+}
+impl Copies {
+    pub fn expression(&self, id: ExprId) -> Option<ExprId> {
+        if id < self.first_expression { None } else { self.expressions.get(id - self.first_expression).copied() }
+    }
+    pub fn pattern(&self, id: PatternId) -> Option<PatternId> {
+        if id < self.first_pattern { None } else { self.patterns.get(id - self.first_pattern).copied() }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct ExprNode {
     pub scope: ModuleId,
@@ -692,6 +719,12 @@ pub struct Program {
     pub resolved: bool,
     /// Populated once by resolution; later phases read this relation directly.
     pub function_owners: Vec<FunctionOwner>,
+    /// Resolved only. Keys are nominal struct and free function identities.
+    pub record_orders: std::collections::BTreeMap<usize, usize>,
+    pub record_results: std::collections::BTreeMap<usize, usize>,
+    /// Resolved only. A copied function keeps the template it came from.
+    pub reflected: std::collections::BTreeMap<usize, usize>,
+    pub copies: Copies,
     pub types: Vec<TypeNode>,
     pub impl_traits: std::collections::BTreeMap<TypeId, ImplTrait>,
     pub constant_arguments: std::collections::BTreeMap<TypeId, String>,
@@ -720,6 +753,12 @@ pub struct Program {
 }
 
 impl Program {
+    pub(crate) fn staged(&self, index: usize) -> bool {
+        let f = &self.functions[index];
+        !f.type_results.is_empty() || !f.comptime.is_empty() || self.record_results.contains_key(&index)
+            || f.attrs.iter().any(|attr| attr.name == "$project")
+    }
+
     pub fn core_prelude(&self, scope: ModuleId) -> bool {
         let root = self.scopes[scope].crate_root;
         self.no_std.iter().any(|(owner, _)| *owner == root)

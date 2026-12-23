@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// A callee stores the view that it reads behind the bounded result.
+struct In<'a> { v: &'a Vec<i64> }
+struct Out<'a> { own: In<'a>, far: &'a In<'a> }
+fn far<'x, 'a>(o: &'x Out<'a>) -> &'x In<'a> { o.far }
+fn put<'x, 'a>(i: &'x In<'a>, s: &mut Vec<&'a Vec<i64>>) { s.push(i.v); }
+pub fn probe() -> i64 {
+  let mut v1: Vec<i64> = Vec::new(); v1.push(1);
+  let mut v2: Vec<i64> = Vec::new(); v2.push(2);
+  let n2 = Box::new(In { v: &v2 });
+  let arr = [Out { own: In { v: &v1 }, far: &*n2 }];
+  let mut s: Vec<&Vec<i64>> = Vec::new(); put(far(&arr[0]), &mut s); let r: &Vec<i64> = s[0];
+  drop(arr); drop(n2); drop(v2);
+  r[0]
+}

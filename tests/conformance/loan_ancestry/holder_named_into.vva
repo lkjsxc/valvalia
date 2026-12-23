@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// A later view points into the holder's own storage.
+pub fn probe() -> usize {
+    let mut text = String::from("ab");
+    let slot = (&text[..], 1usize);
+    let inner = &slot;
+    text.push('x');
+    inner.0.len()
+}

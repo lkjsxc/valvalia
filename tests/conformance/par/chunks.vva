@@ -1,0 +1,22 @@
+// expect: value 42
+use std::slice::{par_chunks_mut, par_chunks_mut_with};
+
+fn mark(start: usize, chunk: &mut [usize]) {
+    for j in 0usize..chunk.len() { chunk[j] += start + chunk.len(); }
+}
+
+fn copy(start: usize, chunk: &mut [usize], input: &[usize], bias: &usize) {
+    for j in 0usize..chunk.len() { chunk[j] += input[start + j] + *bias; }
+}
+
+fn main(threads: Threads) -> usize {
+    let mut data = [0usize; 17];
+    let mut unused = [0usize; 0];
+    par_chunks_mut(&mut unused, 1, mark);
+    par_chunks_mut(&mut data, 4, mark);
+    par_chunks_mut(&mut data, usize::MAX, mark);
+    let extra = [2usize; 17];
+    par_chunks_mut_with(&mut data, 3, &extra[..], &6usize, copy);
+    for i in 0usize..16 { assert_eq!(data[i], (i / 4 + 1) * 4 + 25); }
+    data[16]
+}

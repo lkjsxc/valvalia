@@ -379,10 +379,208 @@ Trait const methods, generic trait calls, callable/closure invocation, try,
 intrinsic calls, allocation, mutable borrowing and mutation through references
 remain located limits. Source queries retain const qualification, and checked
 renames/body edits preserve it; changing a callee to non-const is rejected when
-a const caller depends on it. General function calls in module constant
-initializers remain a located compile-time-evaluation limit.
+a const caller depends on it. A module constant can call const functions when
+its type is an integer, `bool` or `char`. An aggregate from such a call and a
+call to an ordinary function refuse with `E_UNSUPPORTED`.
 [Const-function cases](../tests/conformance/pass/const_function_construct.vva),
 [queries and edits](../tools/const-functions-test.sh).
+
+### Computed dimensions
+
+A free `const fn` with `usize` inputs and result can supply an array length,
+a repeat count or a braced const argument. For example,
+
+```rust
+const fn pad<const K: usize>(n: usize) -> usize { n + K }
+fn row<const N: usize>() -> [u8; pad::<1>(N)] { [0u8; pad::<1>(N)] }
+fn count<const N: usize>() -> usize { N }
+fn example() -> usize { row::<20>().len() + count::<{pad::<1>(20)}>() }
+```
+
+Operands are decimal literals, in-scope const parameters and
+[named constants](#named-constants-and-length-expressions). A call occupies
+the whole dimension. The callee can use ordinary const control flow and call
+other const functions. During definition checking, the same resolved function
+applied to the same symbolic arguments gives the same dimension. No inverse
+is inferred. Computed dimensions cannot select an implementation.
+
+Once operands are concrete the compiler checks the demanded IR closure, then
+executes it in the interpreter with no grants or implicit World. Both
+stages use the target integer widths and the selected debug-assertion
+mode. A runtime arithmetic trap becomes a located compile-time error
+when the operation is needed for a dimension. Re-entering
+an active scalar call with the same arguments is a cycle. Each evaluation has
+a compiler work limit of 65,536 interpreter steps and 256 active calls.
+Compilation allows 32 nested dimension dependencies and 256 function
+instances per evaluation. Cycles, exhausted budgets and arithmetic traps
+report `E_CONST_EVAL` at the application.
+Const bodies participate in the frontend layout fingerprint, so even a
+same-width edit to a transitive helper forces fresh elaboration.
+[Examples and refusals](../tests/conformance/comptime/)
+
+### Named constants and length expressions
+
+A `usize` module or block constant works wherever a compile-time number does:
+as an array length, repeat count, const argument, or operand of a product or
+dimension call. Its initializer may use arithmetic, other constants in any
+order and const calls. The same places take arithmetic directly.
+
+```rust
+const WIDTH: usize = 1 << 4;
+const fn twice(n: usize) -> usize { n * 2 }
+const HEIGHT: usize = twice(WIDTH) + 1;
+struct Row<const N: usize> { cells: [u8; N] }
+fn image() -> [u8; WIDTH * HEIGHT] { [0u8; WIDTH * HEIGHT] }
+fn row() -> Row<{HEIGHT + 1}> { Row::<{HEIGHT + 1}> { cells: [0u8; HEIGHT + 1] } }
+fn grow<const N: usize>(cells: [u8; N]) -> [u8; N + 1] { [cells[0]; N + 1] }
+```
+
+A single name needs no braces as a const argument. An expression does. The
+operators are `+ - * / % << >> & | ^` and parentheses, with their usual
+precedence. A length containing both a call and an operator refuses: put the
+whole expression in a const fn.
+
+Every value comes from the interpreter used for [computed
+dimensions](#computed-dimensions), under the same limits. Overflow, division by
+zero and a cycle refuse with `E_CONST_EVAL`; an unrepresentable product keeps
+`E_CONST_OVERFLOW`. A constant of another type refuses with `E_TYPE`. The checked
+IR holds only the resulting number.
+
+While a parameter is unknown, two lengths are equal when their operations and
+operands are equal. `N + 1` and `1 + N` are therefore different, although
+products may be reordered. An implementation cannot be selected by an
+expression. Queries and checked renames follow each constant and parameter
+inside an expression.
+[Constants](../tests/conformance/named_constants/),
+[expressions](../tests/conformance/length_expressions/)
+
+### Compile-time types
+
+A free `const fn` returning `type` selects a named runtime type. Its tail
+can be a name or an `if` expression with a type in each branch. Conditions
+use ordinary const semantics. Each choice resolves in its declaration scope,
+including choices in unused branches. The inputs are `usize` operands.
+A call in a type position is resolved once its inputs are known.
+
+```rust
+const fn index(n: usize) -> type { if n <= 255 { u8 } else { usize } }
+struct Links<const N: usize> { next: [index(N); N] }
+```
+
+The [boundary program](../tests/conformance/comptime/selector.vva) stores a
+255 sentinel in a byte and a 256 sentinel in a machine word. Its sum is 511.
+A selector cannot be a runtime function or a source of integer tags.
+`type` classifies runtime types only. It cannot classify itself, even through
+an alias. A [compile-time record](#compile-time-records) can carry that
+choice alongside values and higher-order types.
+
+### Field reflection
+
+A free function can take `comptime T: type`. A field loop then visits the
+fields of `T` in declaration order. The body sees one field at a time:
+
+| Form | Meaning |
+|---|---|
+| `f.name` | the field name as a string literal |
+| `f.ty` | the field type, as in `let x: f.ty` or `f.ty::read(..)` |
+| `f.width` | packed bytes of a builtin `u8`, `u16`, `u32`, `u64` or `usize` |
+| `value.(f)` | the field itself, for reading, borrowing or assignment |
+
+```rust
+fn read<comptime T: type>(bytes: &[u8]) -> T {
+    let mut out = T::default();
+    let mut at = 0usize;
+    comptime for f in T.fields() {
+        out.(f) = f.ty::read(&bytes[at..at + f.width]);
+        at += f.width;
+    }
+    out
+}
+let header = read::<Header>(&file);
+```
+
+A `const fn` may take the type as its first argument instead, which suits an
+array length:
+
+```rust
+const fn packed(comptime T: type) -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() { n += f.width; }
+    n
+}
+fn bytes() -> [u8; packed(Header)] { [0u8; 5] }
+```
+
+Every use writes the type, because a template has no meaning without it. The
+ordinary type and constant arguments beside it can be left to inference. The
+compiler copies the function once for each type and the loop body once for each
+field, in the template's own scope. Each copy is checked as ordinary source and
+a diagnostic names the copy, such as `read<Header>`. A field whose type lacks
+the trait that the body calls is refused at that call. A template that nothing
+uses is only parsed.
+
+An ordinary `<T>` keeps its fields unknown. So does a private field when the
+loop stands outside the fields' scope, as for a
+[foreign sealed record](../tests/conformance/comptime/foreign_sealed.vva).
+Only structs have fields to visit. A loop can also name a concrete record, as in
+`Header.fields()`, and loops nest under distinct names. `break` and `continue`
+cannot leave a field loop, whose copies are not iterations; `return` can leave
+the function. Methods cannot take compile-time types yet. One program is limited
+to 4,096 copied functions, 1,048,576 copied expressions and type arguments 64
+levels deep.
+
+The [worker protocol](../library/workers.vva) uses these operations to encode
+and decode little-endian fields without padding, and an
+[independent byte fixture](../tests/conformance/pass/worker_packet_layout.vva)
+pins its bytes. [Reflection cases and forgeries](../tests/conformance/reflection/).
+
+### Compile-time records
+
+A module-level `comptime struct` groups type choices with `usize` values.
+A free, nongeneric `const fn` with `usize` inputs constructs one such record
+at the end of each branch. Initializers name each field once. A type
+initializer is a named type in the constructor's scope. Value initializers
+follow ordinary const rules. Project a call's field where a type, a value
+or an array length is required. Type and length projections can take
+literals or const parameters. A value projection in a function body
+needs concrete arguments when the body is checked. All fields of
+the selected constructor are evaluated in
+declaration order, even when the caller reads only one.
+
+```rust
+comptime struct Format { element: type, sentinel: usize }
+const fn format(n: usize) -> Format {
+    if n <= 255 { Format { element: u8, sentinel: 255 } }
+    else { Format { element: usize, sentinel: n } }
+}
+comptime fn empty(comptime f: Format) -> f.element {
+    f.sentinel as f.element
+}
+```
+
+The supported `comptime fn` takes one compile-time record and casts one
+of its `usize` fields to its projected result type, as above. The caller
+supplies a direct producer call of the declared nominal record type.
+Substitution produces an ordinary cast. Existing restrictions on casts
+inside `const fn` bodies apply. No record, producer or projection function
+can be used as a runtime value. The [boundary case](../tests/conformance/universes/format.vva)
+uses `format(255).element` and `format(256).element` and sums the results
+of the two calls to `empty` to get 511.
+
+`type` means `type(0)`. A field declared `type(k)` holds a type of
+exactly order k. Write `type(_)` to infer that order from every constructor
+branch, including unused branches. A field cannot mix orders or leave
+its order unresolved. A function type takes the maximum of the orders
+of its parameters and result. An alias has its target's order. Storing
+a type raises the required record order by one. This makes `Format`
+order one and the [registry](../tests/conformance/universes/registry.vva)
+that stores its type order two. A registry projection can name the
+input record of a `comptime fn`. The [level rules](direction.md#levels-for-compile-time-records)
+explain why a record cannot store its own type, even through aliases
+or function signatures. Only ordinary runtime types can determine
+concrete layouts.
+
+### Scalar sizes
 
 `std::mem::size_of::<T>()` and `core::mem::size_of::<T>()` produce a
 `usize` literal for unit and the builtin integer, bool, char and float types.
@@ -517,9 +715,9 @@ import precedes its globs and both precede inherited locals, including function
 parameters and macro-generated locals. A local declared in that block takes
 precedence only after its initializer; an inner block applies the same rules
 again. Definition inference, closure captures and lowering share this lookup.
-Const-generic value parameters follow the same rule, including supported literal
-module constants in array types. Module constants used as repeat counts or generic
-arguments remain unsupported; they cannot fall back to a hidden parameter.
+Const-generic value parameters follow the same rule: a module constant imported
+into a block replaces a parameter of the same name in lengths, repeat counts and
+const arguments.
 Type-only and module imports do not hide value locals. Binding patterns still
 distinguish declarations from constant/constructor patterns; the local-shadowing
 rule does not make an imported constant a freely shadowable binding.
@@ -677,11 +875,31 @@ owned receivers. Traps bypass all cleanup.
 
 References have local, parameter or immutable-static origins. Mutable references
 are exclusive; proven distinct fields may be borrowed together. View structs/enums
-may live in locals, parameters and results. Box, Vec and owned arrays of views,
-including nested view aggregates, reject: use owned values, indices or separate views.
+may live in locals, parameters and results. Box, Vec and owned arrays may store
+shared references, including nested view aggregates. Mutable references, guards,
+references obtained through guards and function references cannot be stored in
+these containers. Cell and RefCell payloads must stay free of views.
 Each reference leaf retains its own possible sources and parent dependencies.
 Moves, construction, assignment, clone and replacement preserve the complete leaf
 inventory; inactive enum alternatives carry checked absence evidence.
+
+A sequence shares one set of possible origins for each reference field across
+all slots. The same rule applies at every depth of a recursive owner, such as
+a boxed expression tree. A push, element replacement or branch can add sources.
+Popping, clearing or overwriting a slot keeps them. Drop or replace the whole
+container to release its loans. A copied element keeps its own loan, even after
+the container ends. Scope cleanup can release a container ahead of an earlier
+cleanup when it has no observable destructor or authority effect and no live
+dependent needs its storage.
+
+A named lifetime can link a setter's input to a stored view. For instance,
+`fn add<'a>(v: &mut Vec<&'a str>, s: &'a str) { v.push(s); }` keeps the source
+of `s` borrowed by the caller's vector. Independent elided lifetimes do not
+authorize that store. The compiler also derives contracts for generic value
+transport. A single borrowed receiver does not implicitly authorize exchanges
+between its own different reference fields. See [word splitting](../tests/conformance/container_views/words.vva),
+[map entries](../tests/conformance/container_views/map_before_text.vva) and
+[recursive storage](../tests/conformance/container_views/recursive_expr.vva).
 
 Whole-array/Vec slices, view aggregates and implicit mutable reborrows are supported.
 Declared &[T]/&mut [T] arguments can infer T from array/Vec references, including
@@ -698,9 +916,9 @@ coercion; inferred type equality alone never converts a move to a reborrow.
 | `disjoint_mut(i, j)` | Vec, arrays and slices return a tuple of two mutable element references from one checked exclusive slice operation. Affine payloads need no Copy bound. | Equal or out-of-bounds indices trap R0003. The owner cannot relocate, rebind or be accessed through overlapping loans until both results and descendants end. |
 | Returned views | Every leaf declares possible input leaves or static origin; exact maps retain selected referents, bounded maps permit descendants. Complete unique coverage and every candidate check at calls/returns. | Concrete type equality does not establish generic T-to-T origin transport. Bounded footprints do not create exact storage identities. |
 | Reference-bearing replacement | Returns old provenance and installs new provenance; initialized borrowed/indexed storage stays initialized while the separate old owner is destroyed. | Reference-field writes must preserve enclosing source/exclusivity contracts. |
-| External parameter writes | May preserve each leaf's exact symbolic origin, including projections, or clear it. | Changing origins is E_BORROW until cross-parameter mutation contracts exist. Use explicit local views/owned values. |
-| Writes through opaque results | Reference-free writes preserve sibling leaves/tag facts. Reference-bearing writes require an exact destination identity. | A conservative alias footprint cannot authorize clearing sibling reference evidence; mutate through the original exact place. |
-| Holder lifetime | A reference stored in a live view aggregate may retain its loan despite its last apparent source use. A temporary source view also lasts through a self-slice assignment. A match or `if let` on a computed scrutinee first ends its destructor-free loan holders, such as a slice argument or an iterator, unless the callee's contract lets the scrutinee depend on that temporary; owning temporaries and guards last through the arms. An owned result such as `find(&xs[..])` or `iter().position(..)` therefore frees its source in every arm, while a view-bearing payload keeps its loan in the arms that may use it ([cases](../tests/conformance/pass/match_scrutinee_holder.vva)). A reference result of a generic iterator adapter such as `iter().find(..)` keeps its iterator through arms that may bind its payload. In a flat, unguarded match an arm whose variant has no fields, such as `None`, first ends that result and then its iterator, in free and associated functions ([cases](../tests/conformance/pass/match_fieldless_arm.vva)). | End the carrier's lexical scope before exclusive access. Evaluate a to_vec copy as { let saved = expression; saved } to end its temporary source view first. The same form ends an iterator adapter's iterator before a later match on the saved result in the demonstrated associated, generic and generic-closure cases ([associated](../tests/conformance/pass/iterator_saved_in_impl.vva), [generic](../tests/conformance/pass/iterator_saved_generic_find.vva), [closure](../tests/conformance/pass/iterator_saved_generic_closure.vva)); a live payload still borrows the source ([refusal](../tests/conformance/fail/iterator_saved_live_payload.vva)). Mutable method receivers borrow before arguments: read a scalar self.field argument into a local before calling the method. Before returning a sliced owner, compute a scalar result inside { let view = &owner.bytes[range]; view.len() }, then assign it outside that scope. |
+| External parameter writes | May clear a leaf, keep its entry origin, move a shared view within its old referent, or store a shared view from its declared inputs. A parser can therefore advance its own remainder: `self.rest = &self.rest[1..]` ([case](../tests/conformance/container_views/cursor_words.vva)). Direct calls add declared origins to caller storage. | A different origin without a checked store contract gives E_BORROW. So does a step to an object behind another reference, such as the next node of a list of references ([refusal](../tests/conformance/container_views/cursor_list.vva)). An erased callable or dynamic method cannot carry a store contract. |
+| Writes through opaque results | Reference-free writes preserve sibling leaves/tag facts. Shared container writes add origins to every matching leaf under the bound. Other reference-bearing writes require an exact destination identity. | A conservative alias footprint cannot authorize clearing sibling reference evidence; mutate through the original exact place. |
+| Holder lifetime | A local whose destruction runs no code and frees nothing, such as `Option<&T>`, a tuple of views, an iterator or a parser over borrowed input, ends after its last use, like a plain reference ([case](../tests/conformance/loan_ancestry/holder_named_tuple.vva)). It keeps its loan while a live value derived from it does. The unnamed values of a `let` initializer and a match or `if let` scrutinee follow the same rule: what the bindings do not need ends before the arm body, and `let .. else` ends the rest with the last use of its bindings ([match](../tests/conformance/loan_ancestry/holder_match_move.vva), [let else](../tests/conformance/loan_ancestry/holder_let_else.vva)). A value with a destructor, an owned allocation or a guard keeps its lexical end, and owning scrutinee temporaries last through the arms. A temporary source view also lasts through a self-slice assignment. A reference result of a generic iterator adapter such as `iter().find(..)` keeps its iterator through arms that may bind its payload. | End the carrier's lexical scope before exclusive access. Evaluate a to_vec copy as { let saved = expression; saved } to end its temporary source view first. The same form ends an iterator adapter's iterator before a later match on the saved result in the demonstrated associated, generic and generic-closure cases ([associated](../tests/conformance/pass/iterator_saved_in_impl.vva), [generic](../tests/conformance/pass/iterator_saved_generic_find.vva), [closure](../tests/conformance/pass/iterator_saved_generic_closure.vva)); a live payload still borrows the source ([refusal](../tests/conformance/fail/iterator_saved_live_payload.vva)). Mutable method receivers borrow before arguments: read a scalar self.field argument into a local before calling the method. Before returning a sliced owner, compute a scalar result inside { let view = &owner.bytes[range]; view.len() }, then assign it outside that scope. |
 
 Use `split_at_mut` to update both sides of a cut. The cut is relative to
 the input slice, including when it starts partway through a larger buffer.
@@ -1338,9 +1556,10 @@ standalone dimensions from their fields or accept explicit arguments, such as
 Const parameters can appear as array lengths, repeat counts, ordinary `usize`
 expressions and explicit function/method arguments. Calls infer const values
 from array or nominal arguments or use decimal `usize` literals and in-scope
-const parameters. Mixed
-type/const parameters, borrowed array receivers, associated array results,
-recursive calls and opaque-result captures retain the same parameter identity.
+const parameters. A [computed argument](#computed-dimensions) uses braces
+around one const call or [expression](#named-constants-and-length-expressions). Mixed type/const parameters, borrowed array
+receivers, associated array results, recursive calls and opaque-result
+captures retain the same parameter identity.
 Static methods on non-generic receivers accept explicit method arguments.
 
 Definition checking keeps each symbolic count distinct from every literal and
@@ -1371,10 +1590,8 @@ A zero dimension supplied where a nonzero shape is required refuses with
 storage size. These rules do not introduce a checked-IR type or checker rule.
 
 Const parameter types must resolve to the builtin `usize`. Other const types,
-const defaults, arithmetic/braced const arguments, non-product dimension
-arithmetic, module constants inside products, const parameters on aliases/trait
-declarations or trait methods remain located source boundaries. A parenthesized
-standalone module constant uses ordinary constant lookup. General symbolic
+const defaults and const parameters on aliases/trait
+declarations or trait methods remain located source boundaries. General symbolic
 products in impl receiver or trait selection patterns also refuse: overlap and
 selection do not solve factor equations. Concrete products and products that
 normalize to one parameter are supported in those patterns. Selection validates
@@ -1391,13 +1608,11 @@ Ambiguous or capturing renames retain a located refusal. Checked body edits
 revalidate symbolic identities before committing source changes.
 
 A name in an array type length can refer to a visible module constant
-declared with the builtin `usize` type and initialized by an integer literal.
+declared with the builtin `usize` type.
 The name may use a module path or a lexical import. For a bare name, a const
-parameter of the same name takes precedence. Resolution uses the literal's value
+parameter of the same name takes precedence. Resolution uses the constant's value
 as an ordinary concrete length and retains the written reference for queries
 and checked rename.
-Module constants in repeat counts or const-generic arguments and calls or
-arithmetic in named length initializers remain located source boundaries.
 [Const array cases](../tests/conformance/pass/const_generic_arrays.vva),
 [const receiver cases](../tests/conformance/pass/const_generic_borrowed.vva),
 [distinct opaque captures](../tests/conformance/fail/const_generic_opaque_identity.vva).
@@ -1624,7 +1839,7 @@ function item whose call produced the result.
 
 Keep a lent result within the actual argument's lifetime, and end an exclusive
 result's loan before lending that referent again. Returning closure captures or
-local storage, placing views in heap containers, and declaring static lending
+local storage and declaring static lending
 results are refused. The binder cannot be shared by multiple inputs or placed
 inside tuple or struct results. Multiple binders, binder outlives predicates,
 erased callable view results and lending `FnOnce` are outside this form.
@@ -1863,9 +2078,7 @@ General method autodereferencing and `DerefMut` remain outside this surface.
 `Cow::from(value)`, qualified `From::from` and owned `into()`.
 A borrowed `From<&B>` trait implementation or borrowed `into()` needs a
 region-dependent result and a regional nominal receiver. The inherent
-constructor carries its ordinary input/result loan. Cow values containing views
-still cannot be stored in heap containers, including `Vec<Cow<'a, str>>`;
-these declarations do not certify such a consumer's whole program.
+constructor carries its ordinary input/result loan. Cow values that contain shared views obey the ordinary container loan rules.
 
 `std::vec::IntoIter` reexports the existing owning iterator. `std::iter::Rev`
 and `DoubleEndedIterator::next_back` reverse owning and shared slice iteration
@@ -2009,8 +2222,8 @@ heap-view permission is introduced.
 
 `std::collections::{HashMap<K, V, S = RandomState>, HashSet<T, S = RandomState>}`
 own entries in checked source storage. Buckets contain indices, and ordinary
-loans govern returned views. Hash implementations for references do not permit
-views in heap containers. Construction, length and iteration need no key
+loans govern returned views. Borrowed keys and values keep their referents
+live through the map's storage. Construction, length and iteration need no key
 comparison bounds; key operations require `Eq + Hash` and a `BuildHasher`.
 `Default` constructs the chosen builder through `S::default()`.
 
@@ -2094,6 +2307,11 @@ concatenations, empty input and trailing commas, into static text. Numeric, bool
 and byte literals are outside this bounded concatenation contract. Macro-produced
 format strings require explicit named arguments; implicit capture remains limited
 to literal tokens. Parenthesized format strings refuse as in Rust.
+
+`stringify!(name)` gives one identifier or number as static text, also inside
+`concat!` and for an `ident` or `tt` capture. Longer token lists and `expr`
+captures refuse with `E_UNSUPPORTED_MACRO`.
+[Example](../tests/conformance/pass/stringify_name.vva)
 
 Macro captures follow the format literal's syntax context, including forwarded
 literals. Exact origin replay binds the builtin kind, normalized arguments,
@@ -2179,7 +2397,9 @@ selects the destination for `collect`. This includes the type of a
 after evaluating a mapped iterator. The iterator item can supply the missing
 element type in [`Vec<_>`](../tests/conformance/pass/iterator_predicates.vva).
 [Vec and String](../tests/conformance/pass/iterator_collect_text.vva)
-preserve order. String accepts `char`. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
+preserve order. [Borrowed items](../tests/conformance/container_views/collect_lines.vva)
+in a Vec keep their source borrowed while the views are live.
+String accepts `char`. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
 discard duplicates. `BTreeSet::from_iter` also infers the set element type
 from its input. HashMap accepts key-value pairs and keeps the last value
 for a repeated key. Each destination implements `FromIterator<Item>` for
@@ -2530,6 +2750,14 @@ See [checked edits](structure.md#inspecting-function-specifications),
 [unit contracts](units.md#function-specifications) and
 the [IR representation](ir.md#function-specifications).
 
+[Library contracts](../tests/conformance/library_contracts/) include the
+returned view bounds of `std::text::trim` and `std::str::trim_ascii`. For
+`Vec::split_off`, `at` must be at most the entry length and the returned
+length equals that length minus `at`.
+`Duration::from_mins` and `Duration::from_hours` require the converted seconds
+to fit in `u64`. An unconditional direct call in the entry block needs a
+provable bound even when its argument is a variable.
+
 ## Paired calls
 
 `par { f(x), g(y) }` returns the tuple of results in source order. Both arms
@@ -2539,24 +2767,51 @@ then calls `f` followed by `g`. A trap in the first arm takes precedence.
 Scheduling cannot be observed by the program.
 
 The two argument lists borrow simultaneously. Shared views may overlap.
-Exclusive loans must be disjoint, including loans proved separate by
-`disjoint_mut`. An owner can move to only one arm and cannot move alongside
+Exclusive loans must be disjoint. Both `split_at_mut` and `disjoint_mut`
+can prove that separation. An owner can move to only one arm and cannot move alongside
 a loan of its storage. For example, [two blur rows](../tests/conformance/par/blur.vva)
 read one overlapping input and update separate output rows.
 
 Arguments and results can own ordinary scalar and aggregate data, including
 vectors and boxes. A top-level input may also borrow such data or a slice or
-string. Nested views, borrowed results, interior mutable storage, guards,
-capabilities and erased values cannot cross the boundary. Each arm must have
+string, and an input may [store shared views](../tests/conformance/par/stored_views.vva)
+at any depth: in fields, collections, trees and closure captures. A [result may store them](../tests/conformance/par/result_views.vva) too
+and keeps its inputs borrowed, as after an ordinary call. An exclusive
+view crosses only as a direct input. Interior mutable storage,
+guards, capabilities and erased values cannot cross the boundary, also not
+behind a view. Each arm must have
 empty host authority throughout its calls and cleanup. Calls through erased
 interfaces, opaque imports and operations that obtain a global arena
 incarnation are excluded, even behind a declared empty authority ceiling.
 
-For indexed work, `std::slice::par_for_each(&mut items, visit)` takes an
-`Fn(usize, &mut T)`. It visits consecutive disjoint pairs in index order and
-runs a final unpaired element alone. The [ordinary library loop](../library/slice.vva)
-uses `disjoint_mut` and paired direct calls, so its restrictions also apply
-when a particular input is empty or has one element. The visitor may make
+An arm may reach another `par`, including through recursion. In
+[merge sort and tree sum](../tests/conformance/par/merge_sort.vva), each
+sort borrows its own half until the join, then merges both halves. On
+Linux x86-64 a successful launch divides the remaining width between the
+two subtrees, counting the caller. A subtree with no spare thread runs in
+order. Joining returns its worker budget and allocator state to the caller.
+The first trap in left-to-right depth-first order wins among completed
+arms. A started sibling must finish before the trap propagates.
+
+For indexed work, `std::slice::par_chunks_mut(&mut items, size, visit)`
+calls `visit(start, chunk)` once per nonempty chunk, in increasing order
+of the starting element index. The last chunk can be short. Zero size
+traps even on empty input. The [library](../library/slice.vva) recursively
+divides the number of chunks in half and uses `split_at_mut` at a chunk
+boundary. For example, a size of four on nine elements gives starts
+0, 4 and 8 with lengths 4, 4 and 1.
+
+Use `par_chunks_mut_with(&mut items, size, a, b, visit)` to pass two
+shared inputs directly. The visitor receives `(start, chunk, a, b)`.
+The inputs can be slices or strings. Use `&()` for an unused input.
+[Working example](../tests/conformance/par/chunks.vva). The same
+rules apply to the visitor and its captures as to any other arm,
+even for an empty input. A visitor can also
+[capture shared views](../tests/conformance/par/capture_chunks.vva), so
+`par_chunks_mut` covers any number of shared inputs.
+
+`std::slice::par_for_each(&mut items, visit)` uses chunks of one element
+and passes the index and `&mut T` to the visitor. It supports
 [nested and recursive calls](../tests/conformance/par/for_each.vva).
 
 An entry can request scheduling permission through one affine `Threads`
@@ -2566,8 +2821,12 @@ run in order. Width is an upper bound on concurrency for the invocation.
 The program cannot read it. The prelude's `threads.run(|| work())` borrows
 the token and invokes the closure once. Plain calls in that closure may use
 the caller's capabilities. The restrictions above apply at each `par`.
-See the [recursive log counter](../tests/par/log.vva) and
-[execution checks](../tools/par-test.sh).
+Compare the [recursive log counter](../tests/par/log.vva) with
+[chunked counting](../tests/par/log_chunks.vva). The second passes text
+and line boundaries to each visitor and writes each map into a separate
+slot. [Llama matrix multiplication](../examples/llama/math.vva) passes
+two shared slices and splits only the output rows.
+[Execution checks](../tools/par-test.sh)
 
 ## Declared authority ceilings
 
@@ -2673,8 +2932,9 @@ view local or field can retain a choice of origins across iterations, as in
 [selecting the longest word](../tests/conformance/loan_ancestry/header_word.vva).
 Every possible owner stays borrowed. The checker revisits earlier accesses
 when another origin is added, so [a write before the assignment](../tests/conformance/loan_ancestry/header_write.vva)
-can conflict on the next iteration. Loans with parent dependencies, scoped
-permissions or split identities still require stable origins.
+can conflict on the next iteration. A shared cursor may
+[walk an owned list](../tests/conformance/loan_ancestry/loop_list_walk.vva); the
+whole list stays borrowed. An exclusive view needs stable origins.
 Definite initialization intersects
 at branches while possible owners/holes/loans union; reads need definite presence
 and every possible holder participates in borrow checks. Safe descriptor-only
@@ -2811,8 +3071,12 @@ compares status, scalar output and diagnostics and must end the trace.
 pass for this particular input. The [history cases](../tests/change-rules/history/README.md)
 exercise both preserved behavior and an intentional reply change.
 
-The binary format starts with `valvalia-trace 1` and a newline, followed by
-frames and a 32-byte SHA-256 digest of all preceding bytes. A frame contains
+The binary format starts with `valvalia-trace 2` and a newline, followed by
+the recording program's exact checked IR identity (64 lowercase hex bytes),
+frames and a 32-byte SHA-256 digest of all preceding bytes. Regenerate older
+traces. [Certificate replay](structure.md#certificate-replay) checks this
+identity against its parent. Ordinary replay compares calls across programs.
+A frame contains
 the method name, operands, failure operation, typed response and output buffer.
 Numbers and lengths use eight little-endian bytes. This records one interpreter
 host boundary. It gives no evidence for native runs, other schedules, child

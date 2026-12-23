@@ -7,7 +7,7 @@ mod associated_bindings;
 mod type_families;
 pub(crate) mod defaults;
 mod const_functions;
-pub(crate) use const_functions::const_data_constructor;
+pub(crate) use const_functions::{const_data_constructor, constant_call};
 pub(crate) mod const_arguments;
 pub(crate) mod dimensions;
 mod sized_bounds;
@@ -103,7 +103,7 @@ fn type_term(
             if let Some(text) = source.constant_arguments.get(&ty) {
                 let value = match crate::generics::const_arguments::literal(text) {
                     Some(value) => push(terms, Term::Constant(value)),
-                    None => 0usize,
+                    None => push(terms, Term::Named("$const-call".to_string(), Vec::new())),
                 };
                 done.insert(ty, value);
                 continue;
@@ -116,6 +116,10 @@ fn type_term(
                 continue;
             }
             if let Type::Path(p) = &source.types[ty].kind {
+                if crate::dimension_syntax::call(&p.name).is_some() {
+                    done.insert(ty, push(terms, Term::Named("$const-call".to_string(), Vec::new())));
+                    continue;
+                }
                 if p.qualification.is_none() && p.declaration.is_none() && p.args.is_empty() && p.bindings.is_empty() {
                     if let Some(value) = env.get(&p.name) {
                         done.insert(ty, *value);
@@ -1634,7 +1638,7 @@ fn trait_applications(source: &Program) -> Result<(), Diagnostic> {
 pub fn validate(source: &Program) -> Result<(), Diagnostic> {
     if !source.resolved {
         // Direct callers use the same recorded identities as compilation.
-        return validate(&crate::resolve::resolve(source)?);
+        return validate(&crate::elaborate::resolve(source)?);
     }
     declarations(source)?;
     dyn_traits::validate(source)?;
@@ -3664,7 +3668,7 @@ fn declarations(source: &Program) -> Result<(), Diagnostic> {
     }
     Ok(())
 }
-fn constant_cycles(source: &Program) -> Result<(), Diagnostic> {
+pub(crate) fn constant_cycles(source: &Program) -> Result<(), Diagnostic> {
     let names = crate::resolve::Resolver::new(source)?;
     let mut edges = Vec::new();
     for (from, constant) in source.constants.iter().enumerate() {

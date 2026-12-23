@@ -103,7 +103,7 @@ fn open_range_slices_need_no_range_library_and_local_names_cannot_supply_it() {
     let source = crate::syntax::parse(
         "mod range{pub fn range_from(start:usize)->usize{start}} pub fn probe()->usize{(1usize..)}"
     ).unwrap();
-    let problem = crate::resolve::resolve(&source).err().unwrap();
+    let problem = crate::elaborate::resolve(&source).err().unwrap();
     assert_eq!(problem.code, "E_UNSUPPORTED");
 }
 

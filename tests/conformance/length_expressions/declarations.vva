@@ -1,0 +1,8 @@
+// expect: value 22
+// Statics, aliases and enum payloads take the same expressions.
+const SIZE: usize = 4;
+static ROW: [u8; SIZE + 1] = [3; SIZE + 1];
+static TWO: [u8; SIZE * 2] = [1; SIZE * 2];
+type Line = [u8; SIZE + 3];
+enum Cell { Raw([u8; SIZE - 2]), One }
+pub fn probe() -> usize { let l: Line = [0; 7]; let c = Cell::Raw([1; 2]); let n = match c { Cell::Raw(x) => x.len(), Cell::One => 0 }; ROW.len() + TWO.len() + l.len() + n }

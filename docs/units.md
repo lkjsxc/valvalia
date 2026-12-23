@@ -461,14 +461,19 @@ require fresh admission.
 
 ## Source declarations and generic templates
 
-Dependents load authenticated declaration projections, not the original
-nongeneric bodies. Free functions and methods of nongeneric implementations
+Dependents load authenticated declaration projections. Ordinary free
+functions and methods of nongeneric implementations
 have opaque declarations and exact internal linkage bindings. The defining unit
 lowers retained nongeneric methods even without a local call site. Private helpers in ordinary unsealed units
 can be reached by a generic instantiation without copying their bodies. A unit
 exporting a sealed owner additionally withholds its private operations from
 consumer-emitted templates. Such an adapter must call a published owner
 operation. Internal linkage alone does not grant source or seal access.
+
+Compile-time selectors, record producers and projection consumers have no
+runtime linkage. Projections retain their source bodies so a dependent can
+evaluate them in types. Changing such a body changes the interface even when
+the written signatures stay the same.
 
 Generic functions outside the checked package fragment remain untrusted source
 templates. The dependent elaborates and independently checks each demanded

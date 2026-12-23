@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+use std::cell::RefCell;
+use std::slice::par_chunks_mut_with;
+fn bump(_i: usize, xs: &mut [i32], cell: &RefCell<i32>, _unused: &()) {
+    *cell.borrow_mut() += xs[0];
+}
+fn main() {
+    let mut data = [1i32; 3];
+    let shared = RefCell::new(0i32);
+    par_chunks_mut_with(&mut data, 2, &shared, &(), bump);
+}

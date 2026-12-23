@@ -182,16 +182,20 @@ impl Compiler<'_> {
             root.types
                 .insert("Self".to_string(), (implementation.target, 0));
         }
+        let root_ty = concrete;
+        let mut visited = BTreeSet::new();
         let mut environments = vec![root];
-        let mut pending = vec![(syntax, concrete, 0usize, Vec::new(), BorrowAccess::Owned)];
+        let mut pending = vec![(syntax, concrete, 0usize, Vec::new(), BorrowAccess::Owned, Vec::new())];
         let mut result = Vec::new();
-        while let Some((syntax, concrete, environment, path, access)) = pending.pop() {
+        while let Some((syntax, concrete, environment, path, access, referents)) = pending.pop() {
             let borrowed = access != BorrowAccess::Owned;
             let (syntax, environment) =
                 substituted(self.source, &environments, syntax, environment);
             if !self.has_view(concrete) {
                 continue;
             }
+            let key = crate::check::class_path(&self.types, root_ty, &path).unwrap_or_else(|| path.clone());
+            if !visited.insert((syntax, concrete, key)) { continue; }
             if let Some(name) = super::opaque::result_lifetime(self.source, syntax) {
                 let label = lifetime(&environments, environment, &name, syntax, 0);
                 for (relative, mutable) in crate::check::reference_paths(&self.types, concrete) {
@@ -222,7 +226,10 @@ impl Compiler<'_> {
                             mutable: *mutable,
                         });
                     }
-                    if purpose != LeafPurpose::Outputs && self.has_view(*inner) {
+                    // A type that views itself has a leaf at every depth. Behind a
+                    // referent of the same type the lifetimes repeat, and the leaf
+                    // that reaches it already borrows the storage holding them.
+                    if purpose != LeafPurpose::Outputs && self.has_view(*inner) && !referents.contains(inner) {
                         let mut nested = path;
                         nested.push(ir::Projection::Deref);
                         let access = if access == BorrowAccess::Shared || !mutable {
@@ -230,8 +237,22 @@ impl Compiler<'_> {
                         } else {
                             BorrowAccess::Mutable
                         };
-                        pending.push((*syntax_inner, *inner, environment, nested, access));
+                        let mut referents: Vec<usize> = referents;
+                        referents.push(*inner);
+                        pending.push((*syntax_inner, *inner, environment, nested, access, referents));
                     }
+                }
+                (a::Type::Slice(syntax_inner), ir::TypeKind::Slice { inner, .. })
+                | (a::Type::Array { inner: syntax_inner, .. }, ir::TypeKind::Array { inner, .. }) => {
+                    let mut nested = path;
+                    nested.push(ir::Projection::Each);
+                    pending.push((*syntax_inner, *inner, environment, nested, access, referents));
+                }
+                (a::Type::Path(named), ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner })
+                    if !named.args.is_empty() && (named.name == "Vec" || named.name == "Box") => {
+                    let mut nested = path;
+                    nested.push(if named.name == "Vec" { ir::Projection::Each } else { ir::Projection::Deref });
+                    pending.push((named.args[0], *inner, environment, nested, access, referents));
                 }
                 (a::Type::Tuple(syntax_fields), ir::TypeKind::Struct { fields, .. })
                     if syntax_fields.len() == fields.len() =>
@@ -239,7 +260,7 @@ impl Compiler<'_> {
                     for (index, (syntax, field)) in syntax_fields.iter().zip(fields).enumerate() {
                         let mut nested = path.clone();
                         nested.push(ir::Projection::Field(index));
-                        pending.push((*syntax, field.ty, environment, nested, access));
+                        pending.push((*syntax, field.ty, environment, nested, access, referents.clone()));
                     }
                 }
                 (a::Type::Path(named), _)
@@ -399,7 +420,7 @@ impl Compiler<'_> {
                         for projection in suffix {
                             nested_path.push(projection);
                         }
-                        pending.push((syntax, concrete, nested_id, nested_path, access));
+                        pending.push((syntax, concrete, nested_id, nested_path, access, referents.clone()));
                     }
                 }
                 _ => {
@@ -421,7 +442,118 @@ impl Compiler<'_> {
                 }
             }
         }
+        for index in 0..result.len() {
+            if let Some(path) = crate::check::class_path(&self.types, root_ty, &result[index].path) {
+                result[index].path = path;
+            }
+        }
         result
+    }
+
+    pub(super) fn store_contract(
+        &self, source_index: usize, source: &a::Function, locals: &[ir::Local],
+        result: usize, previous: Option<ir::ReturnSource>,
+    ) -> Option<ir::ReturnSource> {
+        // Only exclusive input descriptors can reach external storage.
+        if !source.params.iter().enumerate().any(|(index, _)| {
+            let ty = locals[index].ty;
+            match self.types[ty].kind {
+                ir::TypeKind::Ref { inner, mutable: true } => self.has_view(inner),
+                ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. } =>
+                    crate::check::reference_paths(&self.types, ty).iter().any(|(_, mutable)| *mutable),
+                _ => false,
+            }
+        }) { return previous; }
+        let mut inputs = Vec::new();
+        for (index, parameter) in source.params.iter().enumerate() {
+            if !self.has_view(locals[index].ty) { continue; }
+            for leaf in self.signature_leaves(source, source_index, parameter.ty, locals[index].ty, true) {
+                if !matches!(leaf.label, Label::Unknown | Label::Elided { .. }) {
+                    inputs.push((index, leaf));
+                }
+            }
+        }
+        let mut stores = Vec::new();
+        for (parameter, leaf) in &inputs {
+            if !leaf.mutable_storage || leaf.mutable { continue; }
+            let mut from = Vec::new();
+            for (index, other) in &inputs {
+                // Avoid inventing exchanges between fields of an opaque
+                // generic receiver. A by-value key next to &mut storage
+                // (e.g. Entry) still supplies an independent input.
+                if parameter == index && (other.mutable_storage || leaf.path == other.path) { continue; }
+                // A view inside the old referent is a new view only if it
+                // leads to one of the same type, as a list node leads to the
+                // next. A parser's tokens do not become a token's text.
+                if parameter == index && other.path.starts_with(&leaf.path)
+                    && !self.leads_to(self.leaf_type(locals[*index].ty, &other.path), self.leaf_type(locals[*index].ty, &leaf.path)) { continue; }
+                if other.label == leaf.label {
+                    from.push(ir::InputLeaf { index: *index, projections: other.path.clone() });
+                }
+            }
+            if !from.is_empty() {
+                stores.push(ir::ReturnLeaf { store: Some(*parameter), separated: false,
+                    projections: leaf.path.clone(), origin: ir::LeafOrigin::Inputs { inputs: from, exact: false } });
+            }
+        }
+        if stores.is_empty() { return previous; }
+        let mut leaves = Vec::new();
+        match previous {
+            None => {}
+            Some(ir::ReturnSource::Leaves(original)) => leaves = original,
+            Some(ir::ReturnSource::Static) => {
+                for (path, _) in crate::check::reference_paths(&self.types, result) {
+                    leaves.push(ir::ReturnLeaf { store: None, separated: false, projections: path, origin: ir::LeafOrigin::Static });
+                }
+            }
+            Some(ir::ReturnSource::Parameter { index, projections }) => {
+                let mut ty = locals[index].ty;
+                for _ in &projections {
+                    if let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind { ty = inner; }
+                }
+                let mut from = Vec::new();
+                for (path, _) in crate::check::reference_paths(&self.types, ty) {
+                    let mut selector = projections.clone();
+                    selector.extend_from_slice(&path);
+                    from.push(ir::InputLeaf { index, projections: selector });
+                }
+                for (path, _) in crate::check::reference_paths(&self.types, result) {
+                    leaves.push(ir::ReturnLeaf { store: None, separated: false, projections: path,
+                        origin: ir::LeafOrigin::Inputs { inputs: from.clone(), exact: false } });
+                }
+            }
+        }
+        for store in stores { leaves.push(store); }
+        Some(ir::ReturnSource::Leaves(leaves))
+    }
+
+    fn leaf_type(&self, root: usize, path: &[ir::Projection]) -> Option<usize> {
+        crate::check::projected_type(&self.types, root, path)
+    }
+    fn leads_to(&self, from: Option<usize>, to: Option<usize>) -> bool {
+        let (Some(from), Some(mut to)) = (from, to) else { return true; };
+        if let ir::TypeKind::Ref { inner, .. } = self.types[to].kind { to = inner; }
+        if let ir::TypeKind::Slice { inner, .. } = self.types[to].kind { to = inner; }
+        let mut pending = vec![from];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if ty == to || ty == ir::U8 && matches!(self.types[to].kind, ir::TypeKind::Str) { return true; }
+            if !seen.insert(ty) { continue; }
+            match &self.types[ty].kind {
+                ir::TypeKind::Dyn { .. } | ir::TypeKind::Function { .. } => return true,
+                ir::TypeKind::Str => pending.push(ir::U8),
+                ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Slice { inner, .. }
+                    | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Box { inner }
+                    | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner }
+                    | ir::TypeKind::Guard { reference: inner, .. } => pending.push(*inner),
+                ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     pub(super) fn return_elision(
@@ -503,7 +635,7 @@ impl Compiler<'_> {
         let exact = input == output && matches!(self.types[input].kind,
             ir::TypeKind::Unit | ir::TypeKind::Bool | ir::TypeKind::Char |
             ir::TypeKind::Int { .. } | ir::TypeKind::F32 | ir::TypeKind::F64);
-        Ok(Some(ir::ReturnLeaf { separated: false,
+        Ok(Some(ir::ReturnLeaf { store: None, separated: false,
             projections: Vec::new(),
             origin: ir::LeafOrigin::Inputs {
                 inputs: vec![ir::InputLeaf { index: position + 1usize, projections: Vec::new() }],
@@ -560,7 +692,7 @@ impl Compiler<'_> {
             }
             if selected.is_empty() { return None; }
             selected.sort();
-            leaves.push(ir::ReturnLeaf { separated: false,
+            leaves.push(ir::ReturnLeaf { store: None, separated: false,
                 projections: output.path,
                 origin: ir::LeafOrigin::Inputs { inputs: selected, exact },
             });
@@ -615,7 +747,7 @@ impl Compiler<'_> {
         let mut leaves = Vec::new();
         for output in outputs {
             leaves.push(ir::ReturnLeaf {
-                separated: true,
+                store: None, separated: true,
                 projections: output.path,
                 origin: ir::LeafOrigin::Inputs {
                     inputs: vec![ir::InputLeaf { index, projections: Vec::new() }], exact: false,
@@ -671,7 +803,10 @@ impl Compiler<'_> {
                 Label::Static => ir::LeafOrigin::Static,
                 Label::Unknown | Label::Elided { .. } => return Ok(None),
                 label => {
-                    let exact = matches!(label, Label::Parameter(_, _) | Label::Associated(_, _));
+                    let exact = matches!(label, Label::Parameter(_, _) | Label::Associated(_, _))
+                        && !leaf.path.iter().any(|step| matches!(step, ir::Projection::Each | ir::Projection::Knot(_) | ir::Projection::Deref))
+                        && !inputs.get(label).is_some_and(|items| items.iter().any(|item| item.input.projections.iter()
+                            .any(|step| matches!(step, ir::Projection::Each | ir::Projection::Knot(_)))));
                     let mut selected: Vec<ir::InputLeaf> = Vec::new();
                     for (input, candidates) in &inputs {
                         if !self.return_label_matches(source_index, input, label) { continue; }
@@ -683,15 +818,14 @@ impl Compiler<'_> {
                     }
                     let candidates = selected;
                     if candidates.is_empty() {
-                        return Ok(None);
-                    }
-                    ir::LeafOrigin::Inputs {
-                        inputs: candidates,
-                        exact,
+                        if leaf.mutable { return Ok(None); }
+                        ir::LeafOrigin::Static
+                    } else {
+                        ir::LeafOrigin::Inputs { inputs: candidates, exact }
                     }
                 }
             };
-            mappings.push(ir::ReturnLeaf { separated: false,
+            mappings.push(ir::ReturnLeaf { store: None, separated: false,
                 projections: leaf.path,
                 origin,
             });
@@ -833,7 +967,7 @@ impl Compiler<'_> {
                     return None;
                 }
             };
-            mappings.push(ir::ReturnLeaf { separated: false,
+            mappings.push(ir::ReturnLeaf { store: None, separated: false,
                 projections: leaf.path,
                 origin,
             });

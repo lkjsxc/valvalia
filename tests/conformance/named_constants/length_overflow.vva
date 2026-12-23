@@ -1,0 +1,3 @@
+// expect: reject E_CONST_EVAL
+const SIZE: usize = 3 - 4;
+pub fn probe() -> usize { [0u8; SIZE].len() }

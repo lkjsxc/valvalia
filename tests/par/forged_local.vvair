@@ -1,0 +1,45 @@
+valvalia-ir 1
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&i64" ref shared 3
+type "Held" struct move "view" 7
+fn "probe" 0 0
+local "a" 7 let
+local "b" 7 let
+local "first" 8 let
+local "second" 8 let
+local "done" 0 let
+local "x" 3 mut
+local "y" 3 mut
+@1 int 5 42
+@1 int 6 42
+@2 borrow 0 shared 5
+@2 borrow 1 shared 6
+@3 par
+@4 call 2 1 0
+@5 call 3 1 1
+@6 drop 2
+@6 drop 3
+@6 drop 5
+@6 drop 6
+@6 unit 4
+@7 return 4
+endfn
+fn "hold" 1 8
+return-leaf 0 field 0 bound 0
+local "input" 7 let
+local "own" 3 let
+local "view" 7 let
+local "held" 8 let
+@1 int 1 7
+@1 borrow 2 shared 1
+@2 struct 3 2
+@3 drop 0
+@3 drop 1
+@4 return 3
+endfn

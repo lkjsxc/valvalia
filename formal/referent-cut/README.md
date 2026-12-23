@@ -12,6 +12,25 @@ over the storage no longer covers the referent. The paragraph gives three
 facts for that. This is a model of the rule, with the links by which the
 kernel excuses an access, and a proof from those facts.
 
+## Container classes
+
+`ReferentCutClasses.lean` starts from typed paths with internal edges and
+component exits identified. It proves normalization commutes with a prefix,
+and rebasing a subtree inside the component keeps its exit. With both live
+holder sets identical the existing join proof applies to each member before
+and after a weak store. It yields source membership and link soundness for a
+read, the write and retained-footprint theorems for represented targets,
+and removal of records with their whole owner. A separate induction on
+writes and removals proves each external parameter source at exit is its
+entry source or under a permitted input with the same cut.
+
+The runner pins the class implementation and the extended walk. The original
+field/dereference model uses the restriction to paths without class steps
+and no cross-parameter stores. The new lemmas assume the type graph gave
+the right edge labels and the ordinary denotation, footprint and ancestry
+premises of that model. They do not verify graph discovery, widening an
+exact source to a bound, source inference or interpreter execution.
+
 ## What is modeled
 
 `ReferentCut.lean` transcribes the kernel test at a3d1f352:
@@ -113,6 +132,15 @@ for every borrow form. A dereference carries the kind of the reference it
 reads; the kernel takes it from the type of the place. A holder is a
 local, named by its number: a parameter that is a reference, or the
 destination of a borrow.
+
+One accepted write is outside the model. A callee may replace a stored shared
+view by an owned part of its entry referent, or by a static view, without a
+contract (`advances` in `classes.vva`). The slot then points elsewhere than at
+entry, so fact 2 does not hold for a read through it. The argument for this
+rule is informal: the loan is shared and stays live in the caller, so no
+exclusive loan or write reaches any part of the entry referent; a guard in it is
+excluded by its borrow word at run time; and the type condition keeps the views
+behind the new referent in the classes that the old name reads.
 
 `ReferentCutGhost.lean` is the independent side: logical cells, a memory that
 says which cells hold a reference, the cell a name denotes, and which loans a
@@ -910,7 +938,7 @@ The positives show the theorems are not vacuous.
   The untaken map passes `Static`. The join preserves that loan, while
   pushing it into a fresh table would change it.
 
-The runner has Lean refute 66 weakened readings. Two insert a nonexistent
+The runner has Lean refute 70 weakened readings. Two insert a nonexistent
 key into the holder or child snapshot. Each makes the corresponding
 removal fail, so silently skipping a missing key would fail the test.
 

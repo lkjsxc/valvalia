@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+comptime struct F { t: type }
+const fn f() -> F { F { t: u8 } }
+pub fn probe() -> usize { let x: f().t = 256; x as usize }

@@ -1,0 +1,17 @@
+// expect: value 42
+// witness: {}
+mod layout {
+    pub const fn width(n: usize) -> usize {
+        let mut size = 1usize;
+        while size < n { size *= 2; }
+        size
+    }
+}
+use layout::width as padded;
+struct Buffer<const N: usize> { bytes: [u8; N] }
+fn size<const N: usize>() -> usize { N }
+pub fn probe() -> usize {
+    let x: Buffer<{padded(9)}> = Buffer { bytes: [1u8; layout::width(14)] };
+    let y: [u8; padded(15)] = x.bytes;
+    y.len() + size::<{padded(6)}>() + padded(12) + 2
+}

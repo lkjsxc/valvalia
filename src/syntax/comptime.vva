@@ -1,0 +1,225 @@
+//! Keep the result alternatives as ordinary type nodes. The temporary checked
+//! function chooses a branch number, never a producer-supplied IR type ID.
+use super::{BlockId, Diagnostic, Expr, ExprId, Parser, Path, Span, Type, TypeId};
+
+fn selector_error(site: Span) -> Diagnostic {
+    Diagnostic::new(site, "E_STAGE", "a selector must end in a type on every branch")
+}
+
+impl Parser {
+    pub(super) fn stage_word(&mut self, span: Span) -> TypeId {
+        self.add_type(Type::Path(Path { qualification: None, declaration: None,
+            name: "usize".to_string(), args: Vec::new(), bindings: Vec::new() }), span)
+    }
+
+    pub(super) fn selector(&mut self, body: Option<BlockId>, span: Span) -> Result<Vec<TypeId>, Diagnostic> {
+        let Some(block) = body else { return Err(selector_error(span)); };
+        let extent = self.program.blocks[block].span;
+        for node in &self.program.exprs {
+            if node.span.file == extent.file && node.span.start >= extent.start && node.span.end <= extent.end
+                && matches!(node.kind, Expr::Return(_)) { return Err(selector_error(node.span)); }
+        }
+        let Some(tail) = self.program.blocks[block].tail else { return Err(selector_error(span)); };
+        let mut pending = vec![tail];
+        let mut results = Vec::new();
+        while let Some(id) = pending.pop() {
+            let site = self.program.exprs[id].span;
+            match self.program.exprs[id].kind.clone() {
+                Expr::If { then_block, otherwise: Some(other), .. } => {
+                    pending.push(other);
+                    let Some(tail) = self.program.blocks[then_block].tail else { return Err(selector_error(site)); };
+                    pending.push(tail);
+                }
+                Expr::Block(inner) => {
+                    let Some(tail) = self.program.blocks[inner].tail else { return Err(selector_error(site)); };
+                    pending.push(tail);
+                }
+                Expr::Path(path) if path.name != "type" && path.qualification.is_none() && path.args.is_empty() => {
+                    let option = self.add_type(Type::Path(path), site);
+                    self.program.types[option].block = self.program.exprs[id].block;
+                    self.program.types[option].scope = self.program.exprs[id].scope;
+                    self.program.exprs[id].kind = Expr::Int(format!("{}usize", results.len()));
+                    results.push(option);
+                }
+                _ => return Err(selector_error(site)),
+            }
+        }
+        Ok(results)
+    }
+}
+
+use crate::ast::macros::local_name;
+use super::{BlockPart, GenericParam, Pattern, QualifiedPath, Stmt, TokenKind};
+
+/// A field loop stays one ordinary for over this reserved member of its record
+/// type until resolution knows the record.
+pub(crate) const FIELDS: &str = "$fields";
+/// Prefixes for a name or width value, a field place and a field type.
+pub(crate) const FIELD: &str = "$field:";
+pub(crate) const FIELD_TYPE: &str = "$ty:";
+
+fn plain(name: String) -> Path {
+    Path { name, declaration: None, qualification: None, args: Vec::new(), bindings: Vec::new() }
+}
+
+impl Parser {
+    pub(super) fn stage_parameter_ahead(&self) -> bool {
+        self.is("comptime") && self.tokens[self.at + 1usize].kind == TokenKind::Ident
+    }
+
+    pub(super) fn stage_parameter(&mut self) -> Result<GenericParam, Diagnostic> {
+        let span = self.token().span;
+        if self.stage.is_none() { return Err(self.unsupported("a compile-time type parameter outside a function")); }
+        self.expect("comptime")?;
+        let name = self.ident()?;
+        self.expect(":")?;
+        if !self.is("type") {
+            return Err(Diagnostic::new(self.token().span, "E_STAGE", "a compile-time parameter has the kind type"));
+        }
+        self.expect("type")?;
+        self.stage.as_mut().unwrap().push(name.clone());
+        Ok(GenericParam { name, bounds: Vec::new(), default: None, lifetime: false, constant: false,
+            implicit: false, span: self.finish_span(span) })
+    }
+
+    pub(super) fn field_loop(&mut self) -> Result<BlockPart, Diagnostic> {
+        let span = self.token().span;
+        self.expect("comptime")?;
+        self.expect("for")?;
+        let site = self.token().span;
+        let context = self.token().context;
+        let binder = local_name(&self.ident()?, context);
+        if self.fields.contains(&binder) {
+            return Err(Diagnostic::new(site, "E_STAGE", "a nested field loop needs another name"));
+        }
+        let pattern = self.add_finished_pattern(Pattern::Bind { name: binder.clone(), mutable: false,
+            by_ref: false, ref_mut: false }, site);
+        self.expect("in")?;
+        let site = self.token().span;
+        let receiver = self.ty()?;
+        self.expect(".")?;
+        let member_span = self.token().span;
+        self.expect("fields")?;
+        self.expect("(")?;
+        self.expect(")")?;
+        let mut path = plain(FIELDS.to_string());
+        path.qualification = Some(QualifiedPath { receiver, trait_ty: None, member_span });
+        let iterator = self.add_finished_expr(Expr::Path(path), site);
+        self.fields.push(binder);
+        let body = self.block();
+        self.fields.pop();
+        let value = self.add_finished_expr(Expr::For { pattern, iterator, body: body? }, span);
+        Ok(BlockPart::Statement(Stmt::Expr { value, semicolon: true }))
+    }
+
+    fn field_ahead(&self, at: usize) -> bool {
+        self.tokens[at].kind == TokenKind::Ident && self.fields.contains(&self.field_name(at))
+    }
+
+    /// A macro's own binder and a caller's equal name stay distinct.
+    fn field_name(&self, at: usize) -> String {
+        local_name(&self.tokens[at].text, self.tokens[at].context)
+    }
+
+    /// Consume `f.ty` in a type position.
+    pub(super) fn field_type(&mut self) -> Option<Type> {
+        if !self.field_ahead(self.at) || self.tokens[self.at + 1usize].text != "."
+            || self.tokens[self.at + 2usize].text != "ty" { return None; }
+        let name = format!("{FIELD_TYPE}{}", self.field_name(self.at));
+        self.at += 3usize;
+        Some(Type::Path(plain(name)))
+    }
+
+    /// Consume `(f)` after the dot of a projection.
+    pub(super) fn projected_field(&mut self) -> Option<String> {
+        if !self.is("(") || !self.field_ahead(self.at + 1usize) || self.tokens[self.at + 2usize].text != ")" { return None; }
+        let name = format!("{FIELD}{}", self.field_name(self.at + 1usize));
+        self.at += 3usize;
+        Some(name)
+    }
+
+    pub(super) fn field_value(&mut self) -> Result<Option<ExprId>, Diagnostic> {
+        if !self.field_ahead(self.at) { return Ok(None); }
+        let span = self.token().span;
+        if let Some(ty) = self.field_type() {
+            if !self.take("::") {
+                let Type::Path(path) = ty else { return Ok(None); };
+                return Ok(Some(self.add_finished_expr(Expr::Path(path), span)));
+            }
+            let receiver = self.add_type(ty, span);
+            let member_span = self.token().span;
+            let mut path = plain(self.ident()?);
+            path.qualification = Some(QualifiedPath { receiver, trait_ty: None, member_span });
+            if self.take("::") { path.args = self.generic_args()?; }
+            return Ok(Some(self.add_finished_expr(Expr::Path(path), span)));
+        }
+        let binder = self.field_name(self.at);
+        self.at += 1usize;
+        if !self.take(".") {
+            return Err(Diagnostic::new(span, "E_STAGE", "a field is not a value, use its name, width or ty"));
+        }
+        let site = self.token().span;
+        let property = self.ident()?;
+        if !matches!(property.as_str(), "name" | "width") {
+            return Err(Diagnostic::new(site, "E_STAGE", "unknown field property"));
+        }
+        Ok(Some(self.add_finished_expr(Expr::Path(plain(format!("{FIELD}{binder}.{property}"))), span)))
+    }
+}
+
+use super::{Attribute, Function, Item, Param, Visibility};
+
+impl Parser {
+    pub(super) fn classifier(&mut self) -> Result<TypeId, Diagnostic> {
+        let span = self.token().span;
+        self.expect("type")?;
+        let mut order = "0".to_string();
+        if self.take("(") {
+            order = self.token().text.clone();
+            if order != "_" && order.parse::<usize>().is_err() {
+                return Err(Diagnostic::new(self.token().span, "E_STAGE", "expected a universe level or _"));
+            }
+            self.at += 1usize;
+            self.expect(")")?;
+        }
+        Ok(self.add_finished_type(Type::Path(Path { name: format!("$type:{order}"), declaration: None,
+            args: Vec::new(), bindings: Vec::new(), qualification: None }), span))
+    }
+
+    /// A projection is a source template. It has no independently callable
+    /// body or layout. Retain both field names and the input's lexical type.
+    pub(super) fn projection_function(&mut self, span: Span, mut attrs: Vec<Attribute>, public: Visibility)
+        -> Result<Item, Diagnostic> {
+        self.expect("fn")?;
+        let name = self.ident()?;
+        self.expect("(")?;
+        let site = self.token().span;
+        self.expect("comptime")?;
+        let binder = self.ident()?;
+        self.expect(":")?;
+        let ty = self.ty()?;
+        let param = Param { name: binder.clone(), ty, mutable: false, span: self.finish_span(site) };
+        self.take(",");
+        self.expect(")")?;
+        self.expect("->")?;
+        self.expect(&binder)?;
+        self.expect(".")?;
+        let target = self.ident()?;
+        self.expect("{")?;
+        self.expect(&binder)?;
+        self.expect(".")?;
+        let value = self.ident()?;
+        self.expect("as")?;
+        self.expect(&binder)?;
+        self.expect(".")?;
+        self.expect(&target)?;
+        self.expect("}")?;
+        attrs.push(Attribute { name: "$project".to_string(), args: vec![value, target], span });
+        let id = self.program.functions.len();
+        self.program.functions.push(Function { name, span: self.finish_span(span), module: self.module.clone(),
+            const_qualified: false, comptime: Vec::new(), template: None, type_results: Vec::new(), public, attrs,
+            generics: Vec::new(), outlives: Vec::new(), predicates: Vec::new(),
+            params: vec![param], result: 1usize, body: None });
+        Ok(Item::Function(id))
+    }
+}

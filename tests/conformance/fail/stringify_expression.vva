@@ -1,0 +1,3 @@
+// expect: reject E_UNSUPPORTED_MACRO
+macro_rules! text { ($value:expr) => { stringify!($value) }; }
+pub fn probe() -> usize { text!(x).len() }

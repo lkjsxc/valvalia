@@ -1,0 +1,16 @@
+// expect: value 9
+// The same function names the columns of two records.
+struct Trade { time: u64, symbol: u32 }
+struct Point { x: u8, y: u8 }
+fn heads<comptime T: type>(line: &str) -> bool {
+    let mut cells = line.split(',');
+    comptime for f in T.fields() { if cells.next() != Some(f.name) { return false; } }
+    cells.next().is_none()
+}
+fn letters<comptime T: type>() -> usize { let mut n = 0usize; comptime for f in T.fields() { n += f.name.len(); } n }
+pub fn probe() -> usize {
+    assert!(heads::<Trade>("time,symbol") && heads::<Point>("x,y"));
+    assert!(!heads::<Trade>("time") && !heads::<Trade>("symbol,time") && !heads::<Point>("x,y,z"));
+    assert!(letters::<Point>() == 2);
+    letters::<Trade>() - 1
+}

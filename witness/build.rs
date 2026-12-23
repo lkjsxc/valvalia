@@ -133,7 +133,7 @@ fn rust_bindings(input: &Path, text: String) -> String {
         out = out.replace("use std::collections::BTreeSet;",
             "use std::collections::BTreeSet;\nuse crate::host::{Directory, Entropy, File, World};");
     }
-    if input.ends_with("src/test_runner.vva") {
+    if input.ends_with("src/test_runner.vva") || input.ends_with("src/check/driver/trace.vva") {
         out = out.replace("\nuse std::json;\n", "\nuse crate::source_json as json;\n");
     }
     if input.ends_with("src/native/units.vva") {

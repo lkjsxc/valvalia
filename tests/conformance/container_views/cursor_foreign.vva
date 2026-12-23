@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// An unrelated view needs a named lifetime that links it to the field.
+struct Words<'a> { rest: &'a str }
+impl<'a> Words<'a> { fn set(&mut self, other: &str) { self.rest = other; } }
+pub fn probe() -> usize { let mut w = Words { rest: "abc" }; w.set("d"); w.rest.len() }

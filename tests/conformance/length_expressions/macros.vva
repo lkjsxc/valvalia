@@ -1,0 +1,7 @@
+// expect: value 23
+const SIZE: usize = 4;
+macro_rules! row { ($count:expr) => { [1usize; $count] }; }
+macro_rules! next { ($name:ident) => { [2usize; $name + 1] }; }
+macro_rules! buffer { ($name:ident, $extra:tt) => { struct $name { cells: [u8; SIZE + $extra] } }; }
+buffer!(Wide, 9);
+pub fn probe() -> usize { let wide = Wide { cells: [0; 13] }; row!(SIZE + 1).len() + next!(SIZE).len() + wide.cells.len() }

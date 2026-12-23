@@ -1,0 +1,14 @@
+// expect: value 42
+// Each field type chooses its own implementation and each value its own place.
+struct Pair { low: u8, high: u16 }
+trait Word: Sized { fn take(bytes: &[u8; 4]) -> Self; }
+impl Word for u8 { fn take(bytes: &[u8; 4]) -> u8 { bytes[0] } }
+impl Word for u16 { fn take(bytes: &[u8; 4]) -> u16 { bytes[1] as u16 } }
+fn fill<comptime T: type>(out: &mut T, bytes: &[u8; 4]) {
+    comptime for f in T.fields() { let value: f.ty = f.ty::take(bytes); out.(f) = value; }
+}
+pub fn probe() -> usize {
+    let mut pair = Pair { low: 0, high: 0 };
+    fill::<Pair>(&mut pair, &[2u8, 40, 0, 0]);
+    pair.low as usize + pair.high as usize
+}

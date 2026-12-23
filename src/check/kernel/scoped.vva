@@ -405,7 +405,7 @@ impl Retained {
             match &callee.return_source {
                 Some(ReturnSource::Leaves(leaves)) => {
                     for leaf in leaves {
-                        if leaf.projections == loan.holder.projections {
+                        if leaf.store.is_none() && leaf.projections == loan.holder.projections {
                             if let LeafOrigin::Inputs {
                                 inputs: declared, ..
                             } = &leaf.origin

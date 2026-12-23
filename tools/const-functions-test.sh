@@ -118,4 +118,159 @@ printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"value@readiness::
 grep -Fq 'const ORIGIN: Ready' "$fixture/source/main.vva"
 grep -Fq 'Self::ORIGIN' "$fixture/source/main.vva"
 execute 42
-printf 'ok const fn: qualified meaning, call references, checked rename/body edit, rejected nonconst edits, raw-header cache invalidation, warm cache and both engines\n'
+
+# A helper body now affects other declarations' concrete array layouts. A warm
+# query must retain the callee edge and editing the helper must retype the user.
+cat > "$fixture/source/main.vva" <<'SOURCE'
+const fn width(n: usize) -> usize { n + 1 }
+fn bytes() -> [u8; width(3)] { [0u8; width(3)] }
+fn main() -> i64 { bytes().len() as i64 }
+SOURCE
+publish dimension
+query references bytes > "$fixture/references"
+grep -Fq 'width' "$fixture/references"
+execute 4
+publish dimension-warm
+grep -Eq '"build_reused":1' "$fixture/dimension-warm.log"
+printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"width","source":"{ n + 2 }"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/width-edit.log"
+publish dimension-edited
+execute 5
+
+# Type-producing calls live in type syntax. They still participate in normal
+# definition queries and checked edits, as do their record reducers.
+cat > "$fixture/source/main.vva" <<'SOURCE'
+const fn index(n: usize) -> type { if n < 4 { u8 } else { usize } }
+struct Item { tag: u8, number: u64 }
+const fn packed(comptime T: type) -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() { n += f.width; }
+    n
+}
+fn bytes() -> [index(2); packed(Item)] { [0u8; 9] }
+fn main() -> i64 { (bytes().len() + packed(Item)) as i64 }
+SOURCE
+publish staged
+query type index > "$fixture/selector-type"
+grep -Fq 'const fn(usize) -> type' "$fixture/selector-type"
+query type packed > "$fixture/reducer-type"
+grep -Fq 'const fn(comptime T: type) -> usize' "$fixture/reducer-type"
+query references bytes > "$fixture/references"
+grep -Fq 'packed' "$fixture/references"
+grep -Fq 'index' "$fixture/references"
+execute 18
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"index","name":"select"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/selector-rename.log"
+grep -Fq 'select(2)' "$fixture/source/main.vva"
+execute 18
+
+# The packed length in a caller depends on a reflected record, even if the
+# reducer and the caller both keep their source bytes.
+sed -i 's/number: u64/number: u16/' "$fixture/source/main.vva"
+if "$compiler" check "${common[@]}" > "$fixture/stale-layout.log" 2>&1; then
+    echo 'stale nine-byte array accepted after narrowing a reflected field' >&2
+    exit 1
+fi
+grep -Fq 'E_TYPE' "$fixture/stale-layout.log"
+if "$compiler" check main.vva --source-dir "$fixture/source" --no-library --no-store > "$fixture/stale-cold.log" 2>&1; then
+    echo 'cold check accepted a stale layout' >&2
+    exit 1
+fi
+cmp "$fixture/stale-layout.log" "$fixture/stale-cold.log"
+sed -i 's/\[0u8; 9\]/[0u8; 3]/' "$fixture/source/main.vva"
+publish narrower
+execute 6
+for engine in native interpreter; do
+    [[ $("$compiler" run main.vva --source-dir "$fixture/source" --no-library --no-store --engine "$engine") == 6 ]]
+done
+
+# A template has one identity and one item however many copies it has. Its
+# callers are the copies' callers, and an edited record needs no template edit.
+cat > "$fixture/source/main.vva" <<'SOURCE'
+struct Pair { low: u8, high: u8 }
+struct Line { first: Pair, count: u16 }
+trait Total { fn total(&self) -> usize; }
+impl Total for u8 { fn total(&self) -> usize { *self as usize } }
+impl Total for u16 { fn total(&self) -> usize { *self as usize + 1 } }
+impl Total for Pair { fn total(&self) -> usize { sum::<Pair>(self) } }
+fn sum<comptime T: type>(value: &T) -> usize {
+    let mut n = 0usize;
+    comptime for f in T.fields() { let part = value.(f).total(); n += part; }
+    n
+}
+fn unused<comptime T: type>() -> usize { helper() }
+fn helper() -> usize { 1 }
+fn main() -> i64 { sum::<Line>(&Line { first: Pair { low: 1, high: 2 }, count: 3 }) as i64 }
+SOURCE
+publish template
+query type sum > "$fixture/template-type"
+grep -Fq 'fn<comptime T: type>(&T) -> usize' "$fixture/template-type"
+query instances sum > "$fixture/template-instances"
+grep -Fq '"ir:sum<Line>"' "$fixture/template-instances"
+grep -Fq '"ir:sum<Pair>"' "$fixture/template-instances"
+query references '<Pair as Total>::total' > "$fixture/references"
+grep -Fq '"value@sum"' "$fixture/references"
+execute 7
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"sum","name":"add"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/template-rename.log"
+grep -Fq 'fn add<comptime T: type>' "$fixture/source/main.vva"
+grep -Fq 'add::<Line>' "$fixture/source/main.vva"
+grep -Fq 'add::<Pair>' "$fixture/source/main.vva"
+execute 7
+publish template-renamed
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"helper","name":"assist"}]}' > "$fixture/request"
+if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/template-open.log" 2>&1; then
+    echo 'rename skipped a use inside an uninstantiated template' >&2; exit 1
+fi
+printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"add","source":"{ let mut n = 1usize; comptime for f in T.fields() { n += value.(f).total(); } n }"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/template-edit.log"
+execute 9
+sed -i 's/low: u8/low: u16/' "$fixture/source/main.vva"
+execute 10
+
+# Both projections depend on a single constructor. Check that changing just
+# its body invalidates the warm type and value, with no hidden parameter in
+# the source signatures.
+sed 's/pub fn probe()/fn main()/' tests/conformance/universes/format.vva > "$fixture/source/main.vva"
+publish record
+query type format > "$fixture/record-type"
+grep -Fq 'const fn(usize) -> Format' "$fixture/record-type"
+query type empty > "$fixture/projection-type"
+grep -Fq 'comptime fn(comptime f: Format) -> f.element' "$fixture/projection-type"
+execute 511
+publish record-warm
+grep -Eq '"build_reused":1' "$fixture/record-warm.log"
+sed -i 's/element: u8, sentinel: 255/element: u16, sentinel: 256/' "$fixture/source/main.vva"
+publish record-edit
+execute 512
+for engine in native interpreter; do
+    [[ $("$compiler" run main.vva --source-dir "$fixture/source" --no-library --no-store --engine "$engine") == 512 ]]
+done
+
+# The same wide operation must use the selected overflow mode when the
+# interpreter computes a dimension and when the ordinary program runs.
+cat > "$fixture/source/main.vva" <<'SOURCE'
+const fn width(n: usize) -> usize {
+    let wide = 340282366920938463463374607431768211455u128 + 1u128;
+    if wide == 0u128 { n + 1 } else { n }
+}
+fn main() -> usize { width(20) }
+SOURCE
+for engine in native interpreter; do
+    if "$compiler" run "${common[@]}" --debug-assertions on --engine "$engine" > "$fixture/overflow.log" 2>&1; then
+        echo 'debug runtime accepted wide overflow' >&2
+        exit 1
+    fi
+    grep -Fq ':2: R0001 integer overflow' "$fixture/overflow.log"
+    [[ $("$compiler" run "${common[@]}" --debug-assertions off --engine "$engine") == 21 ]]
+done
+sed -i 's/{ width(20) }/{ [0u8; width(20)].len() + width(20) }/' "$fixture/source/main.vva"
+for engine in native interpreter; do
+    [[ $("$compiler" run "${common[@]}" --debug-assertions off --engine "$engine") == 42 ]]
+done
+if "$compiler" check "${common[@]}" --debug-assertions on > "$fixture/dimension-overflow.log" 2>&1; then
+    echo 'debug dimension accepted wide overflow' >&2
+    exit 1
+fi
+grep -Fq ':5:28: E_CONST_EVAL integer overflow at line 2 in width' "$fixture/dimension-overflow.log"
+printf 'ok const fn: checked edits, references, qualification, warm cache, dimension and type dependencies, reflected layouts and overflow modes on both engines\n'

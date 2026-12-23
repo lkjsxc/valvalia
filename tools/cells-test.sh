@@ -67,7 +67,7 @@ immutable_guard_write|E_BORROW mutable borrow through an immutable place|M_CONFL
 exclusive_from_shared|E_TYPE invalid intrinsic or signature|M_INVALID_IR acquisition signature differs
 cell_get_affine|E_TYPE invalid intrinsic or signature|M_INVALID_IR non-Copy value copied
 guard_over_reference|E_TYPE guard requires a shared reference to a refcell|admitted-types
-guard_boxed|E_BORROW views cannot be stored in Box, Vec, or owned arrays|admitted-types
+guard_boxed|E_BORROW guards cannot be stored in containers|admitted-types
 view_in_cell|E_BORROW views cannot be stored in a cell|admitted-types
 copy_cell_struct|E_TYPE Copy type contains an affine field|admitted-types
 guard_origin|E_BORROW returned view differs from its declared source|M_CONFLICTING_ACCESS access to location

@@ -1,0 +1,5 @@
+// expect: value 5
+fn total(xs: &[&str]) -> usize { let mut n = 0usize; let mut i = 0usize; while i < xs.len() { n += xs[i].len(); i += 1; } n }
+pub fn probe() -> usize {
+    total(&["abc", "de"])
+}

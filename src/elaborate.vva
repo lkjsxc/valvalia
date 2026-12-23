@@ -37,6 +37,7 @@ pub(crate) mod numeric_operators;
 mod operators;
 mod opaque;
 mod const_arguments;
+pub use const_arguments::resolve;
 mod origins;
 mod output;
 mod pattern_choices;
@@ -141,6 +142,8 @@ struct Compiler<'a> {
     types: Vec<ir::Type>,
     type_names: BTreeMap<String, usize>,
     type_keys: BTreeMap<TypeKey, usize>,
+    dimensions: BTreeMap<(const_arguments::Dimension, Vec<usize>), usize>,
+    evaluating: Vec<usize>,
     declaration_names: BTreeMap<String, a::DeclarationId>,
     functions: Vec<ir::Function>,
     has_image_storage: bool,
@@ -257,7 +260,7 @@ pub fn elaborate(source: &a::Program) -> Result<ir::Program> {
 
 /// Resolve declarations before collecting independent definition diagnostics.
 pub fn elaborate_all(source: &a::Program) -> std::result::Result<ir::Program, Vec<a::Diagnostic>> {
-    let resolved = match crate::resolve::resolve(source) {
+    let resolved = match resolve(source) {
         std::result::Result::Ok(resolved) => resolved,
         std::result::Result::Err(error) => return std::result::Result::Err(vec![error]),
     };
@@ -386,6 +389,9 @@ pub(crate) fn infer_resolved_report_with_source_paths<'source>(
         std::result::Result::Ok(compiler) => compiler,
         std::result::Result::Err(error) => return std::result::Result::Err(vec![error]),
     };
+    if let std::result::Result::Err(error) = compiler.check_projections() {
+        return std::result::Result::Err(vec![error]);
+    }
     compiler.file_paths = paths.to_vec();
     compiler.unit_prefix = unit_prefix.map(|prefix| prefix.to_string());
     if let std::result::Result::Err(error) = compiler.check_associated_constants(all_library) {
@@ -721,7 +727,8 @@ fn instantiate_type_headers(
     all_library: bool,
 ) -> Result<()> {
     let empty: BTreeMap<String, usize> = BTreeMap::new();
-    for s in &source.structs {
+    for (index, s) in source.structs.iter().enumerate() {
+        if source.record_orders.contains_key(&index) { continue; }
         validate_seal(&s.attrs, !s.generics.is_empty())?;
         // Visibility belongs to the declaration, even for an unused generic.
         if s.attrs.iter().any(|attr| attr.name == "must_consume") {
@@ -811,7 +818,7 @@ fn elaborate_definitions(
     let empty: BTreeMap<String, usize> = BTreeMap::new();
     for i in 0..source.functions.len() {
         let f = &source.functions[i];
-        if f.body.is_some()
+        if f.body.is_some() && !source.staged(i)
             && (all_library || !library_definition(source, i))
             && f.generics.iter().all(|g| g.lifetime)
             && source.function_owner(a::FunctionId { index: i }) == a::FunctionOwner::Free
@@ -981,6 +988,8 @@ impl<'a> Compiler<'a> {
             types: ir::primitives(),
             type_names: BTreeMap::new(),
             type_keys: BTreeMap::new(),
+            dimensions: BTreeMap::new(),
+            evaluating: Vec::new(),
             declaration_names,
             functions: Vec::new(),
             has_image_storage: source.constants.iter().any(|constant| constant.image_storage),
@@ -1307,7 +1316,7 @@ impl Compiler<'_> {
                         }
                     }
                 }
-                ir::TypeKind::Array { inner, .. } => todo.push(*inner),
+                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } => todo.push(*inner),
                 _ => {}
             }
         }
@@ -1350,6 +1359,13 @@ impl Compiler<'_> {
         locals: &[ir::Local],
         result: usize,
         substitutions: &BTreeMap<String, usize>,
+    ) -> Result<(Option<ir::ReturnSource>, bool)> {
+        let (previous, infer) = self.result_contract(source_index, source, locals, result, substitutions)?;
+        Ok((self.store_contract(source_index, source, locals, result, previous), infer))
+    }
+    fn result_contract(
+        &self, source_index: usize, source: &a::Function, locals: &[ir::Local],
+        result: usize, substitutions: &BTreeMap<String, usize>,
     ) -> Result<(Option<ir::ReturnSource>, bool)> {
         if !self.has_view(result) {
             return Ok((None, false));
@@ -1515,6 +1531,11 @@ impl Compiler<'_> {
     }
 
     fn instantiate(&mut self, index: usize, mut sub: BTreeMap<String, usize>) -> Result<usize> {
+        let declaration = &self.source.functions[index];
+        if self.source.staged(index)
+            && self.contracts.is_none() && self.evaluating.last() != Some(&index) {
+            return Err(err(declaration.span, "E_STAGE", "compile-time declarations cannot be called at run time"));
+        }
         if self
             .diagnostic_functions
             .is_some_and(|functions| !functions.contains(&index))
@@ -1762,7 +1783,7 @@ impl Compiler<'_> {
                         &format!("{} in function {name}", problem.message),
                     )
                 } else {
-                    problem
+                    diagnostic_inference::instance_problem(self.source, instance.source, problem)
                 }
             })?;
         if let Some(problem) = unsized_local_problem(&self.types, &function, span) {
@@ -2165,10 +2186,7 @@ impl Builder<'_, '_> {
         let reference = live
             && !self.function.locals[local].name.starts_with('$')
             && !self.capture_locals.contains(&local)
-            && (matches!(
-                self.compiler.types[self.ty(local)].kind,
-                ir::TypeKind::Ref { .. }
-            ) || !self
+            && (self.carries_references(self.ty(local)) || !self
                 .compiler
                 .closure_reference_fields(self.ty(local))
                 .is_empty());
@@ -2358,11 +2376,22 @@ impl Builder<'_, '_> {
     }
     fn cleanup(&mut self, start: usize, except: Option<usize>, line: usize) {
         let locals = live_indices(&self.live, start);
+        let mut pending = Vec::new();
         for i in locals {
-            if Some(i) != except && !self.capture_locals.contains(&i) {
-                self.cleanup_place(ir::Place::local(i), line);
-            }
+            if Some(i) == except || self.capture_locals.contains(&i) { continue; }
+            if self.compiler.can_release_view_storage(self.ty(i)) {
+                // Move this release ahead of its possible backing owners,
+                // keeping every temporary borrow of the container ahead of it.
+                let mut at = pending.len();
+                while at > 0 {
+                    let other = pending[at - 1];
+                    if self.dependents.get(&i).is_some_and(|users| users.contains(&other)) { break; }
+                    at -= 1;
+                }
+                pending.insert(at, i);
+            } else { pending.push(i); }
         }
+        for i in pending { self.cleanup_place(ir::Place::local(i), line); }
     }
     fn cleanup_place(&mut self, place: ir::Place, line: usize) {
         let op = if place.projections.is_empty() && self.definite_live.at(place.local) {
@@ -2777,6 +2806,10 @@ impl Builder<'_, '_> {
             if !self.references.at(local) {
                 continue;
             }
+            if self.compiler.closure_reference_fields(self.ty(local)).is_empty() && !self.ends_silently(local) {
+                self.references.set(local, false);
+                continue;
+            }
             let name = &self.function.locals[local].name;
             let positions = match &self.compiler.expanded_order {
                 Some(order) => order.uses.get(name),
@@ -3000,13 +3033,37 @@ impl Builder<'_, '_> {
                 } => {
                     let expected = match ty {
                         Some(t) => Some(self.compiler.body_type(t, &self.sub, Some(&self.inferred.holes))?),
-                        None => None,
+                        None => {
+                            // A bare vector constructor can take the expected
+                            // type of a block that returns this binding.
+                            let mut hint = None;
+                            if let (Some(tail), Some(value), Some(result)) = (block.tail, value, expected) {
+                                let source = self.compiler.source;
+                                if let (a::Pattern::Bind { name, .. }, a::Expr::Path(path),
+                                    a::Expr::Call { callee, .. }, ir::TypeKind::Vec { .. }) =
+                                    (&source.patterns[pattern].kind, &source.exprs[tail].kind,
+                                     &source.exprs[value].kind, &self.compiler.types[result].kind) {
+                                    if name == &path.name && matches!(&source.exprs[*callee].kind,
+                                        a::Expr::Path(p) if p.name == "Vec::new" && p.args.is_empty()) {
+                                        hint = Some(result);
+                                    }
+                                }
+                            }
+                            hint
+                        }
                     };
                     if let Some(value) = value {
                         let before = self.live.len();
                         let extends = self.extends_temporary(value, pattern);
                         self.pattern_initializer(pattern, value, expected, ty, span.line)?;
-                        if !extends {
+                        if extends {
+                            // An extended temporary has no name to look up. It
+                            // ends once no live value points into it.
+                            for local in self.hidden_holders(before) {
+                                self.references.set(local, true);
+                                self.reference_updates.set(local, true);
+                            }
+                        } else {
                             self.cleanup_temporaries(before, span.line);
                         }
                     } else {
@@ -3348,6 +3405,31 @@ impl Builder<'_, '_> {
             return self.read(place, node.span.line);
         }
         let line = node.span.line;
+        if let Some(projection) = const_arguments::projection(self.compiler.source, &self.compiler.names, id)? {
+            if self.binding(&projection.value.name).is_some() || self.binding(&projection.name).is_some() {
+                return Err(err(node.span, "E_STAGE", "a runtime binding cannot supply a compile-time function"));
+            }
+            if let Some(consumer) = projection.consumer {
+                let owner = self.compiler.projection_owner(consumer)?;
+                if self.compiler.source.record_results.get(&projection.index) != Some(&owner) {
+                    return Err(err(node.span, "E_STAGE", "the argument must produce the declared compile-time record"));
+                }
+            }
+            let constant = self.compiler.dimension_call(&projection.value, &self.sub, node.scope, node.span)?;
+            let Some(crate::generics::const_arguments::Value::Known(n)) =
+                crate::generics::const_arguments::value(&self.compiler.types, constant) else {
+                return Err(err(node.span, "E_STAGE", "the record projection requires concrete arguments"));
+            };
+            self.const_calls.insert(projection.inner, projection.index);
+            if let Some(target) = projection.target {
+                let ty = self.compiler.staged_call(&target, &self.sub, node.scope, node.span, true)?;
+                let (src, _) = self.integer(&format!("{n}usize"), Some(ir::U64), false, node.span)?;
+                let dst = self.temp(ty);
+                self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::Cast, args: vec![src] }, line);
+                return Ok((dst, ty));
+            }
+            return self.integer(&format!("{n}usize"), expected, false, node.span);
+        }
         match node.kind {
             a::Expr::Int(text) => self.integer(&text, expected, false, node.span),
             a::Expr::Char(value) => {
@@ -3659,7 +3741,9 @@ impl Builder<'_, '_> {
                 );
                 Ok((dst, t))
             }
-            a::Expr::Call { callee, args } => self.call(id, callee, &args, context, node.span, None),
+            a::Expr::Call { callee, args } => {
+                self.call(id, callee, &args, context, node.span, None)
+            }
             a::Expr::Method {
                 receiver,
                 name,
@@ -3676,6 +3760,10 @@ impl Builder<'_, '_> {
             a::Expr::Repeat { value, count } => {
                 let count_node = self.compiler.source.exprs[count].clone();
                 let marker = match &count_node.kind {
+                    a::Expr::Call { .. } | a::Expr::Binary { .. } => {
+                        let call = const_arguments::repeat_call(self.compiler.source, count)?;
+                        self.compiler.dimension_call(&call, &self.sub, count_node.scope, count_node.span)?
+                    }
                     a::Expr::Int(text) => self.compiler.constant_length(text, &self.sub, count_node.scope, count_node.span)?,
                     a::Expr::Path(path) if path.qualification.is_none() && path.declaration.is_none()
                         && path.args.is_empty() => self.compiler.constant_length(&path.name, &self.sub, count_node.scope, count_node.span)?,
@@ -5888,15 +5976,22 @@ impl Builder<'_, '_> {
             a::Expr::Unary { op, .. } => op == "*",
             _ => false,
         };
-        let mut fieldless_cleanup = BTreeSet::new();
-        let original = if existing {
-            self.place(value)?
+        // Rust keeps scrutinee temporaries through the arms, but the silent
+        // destruction of a holder uses no loan. The tag tests and bindings still
+        // read the scrutinee; what they do not need ends before them, and the
+        // rest after each arm's bindings unless one points into it.
+        let before = self.live.len();
+        let (original, holders) = if existing {
+            let place = self.place(value)?;
+            (place, self.hidden_holders(before))
         } else {
-            let before = self.live.len();
             let (local, _) = self.expr(value, hint)?;
             self.function.locals[local].mutable = true;
-            fieldless_cleanup = self.end_scrutinee_holders(before, local, span.line);
-            ir::Place::local(local)
+            let mut holders = self.hidden_holders(before);
+            let scrutinee = holders.remove(&local);
+            holders = self.drop_unused_references(holders, span.line);
+            if scrutinee { holders.insert(local); }
+            (ir::Place::local(local), holders)
         };
         let ty = place_type(&self.compiler.types, self.function, &original)
             .ok_or_else(|| err(span, "E_TYPE", "invalid match scrutinee place"))?;
@@ -5991,11 +6086,6 @@ impl Builder<'_, '_> {
             let failure = self.snapshot();
             if flat {
                 self.bind_pattern_values(plan.bindings(pattern, original.clone()), arm.span.line)?;
-                // The tag succeeded. Keep the result and its holders intact on
-                // the failure edge, where another arm may still read a payload.
-                if !extends_scrutinee && !fieldless_cleanup.is_empty() && self.fieldless_variant(&plan, pattern) {
-                    self.drop_unused_references(fieldless_cleanup.clone(), arm.span.line);
-                }
             } else {
                 self.bind_pattern_choice(
                     &plan,
@@ -6006,6 +6096,8 @@ impl Builder<'_, '_> {
                     arm.span.line,
                 )?;
             }
+            // The failure edge keeps them: another arm may still read a payload.
+            self.drop_unused_references(holders.clone(), arm.span.line);
             let inferred = context.inferred.or(result.map(|id| self.ty(id)));
             let value = self.expr_with_inference(arm.value, context.expected, inferred)?;
             if self.reachable && !exhausted {
@@ -6092,7 +6184,7 @@ pub(crate) fn assert_reference_capture() {
             text: "fn target(value:i64)->i64 { let local=value; let (left,right)=(local,2i64); left+right } fn main()->i64 { target(40i64) }".to_string(),
         }],
     }).unwrap();
-    let source = crate::resolve::resolve(&parsed).unwrap();
+    let source = resolve(&parsed).unwrap();
     let target = source.functions.iter().position(|function| function.name == "target").unwrap();
     assert!(source.functions[target].generics.is_empty());
     definition_types::assert_reference_capture_deferred(&source, target);

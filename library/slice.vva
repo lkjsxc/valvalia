@@ -34,17 +34,47 @@ impl<T: Borrow<str>, const N: usize> Join<str> for [T; N] {
     }
 }
 
-fn apply_item<T, F: Fn(usize, &mut T)>(index: usize, item: &mut T, f: &F) {
-    f(index, item);
+fn visit_chunks<T, A: ?Sized, B: ?Sized, F: Fn(usize, &mut [T], &A, &B)>(
+    items: &mut [T], size: usize, start: usize, a: &A, b: &B, visit: &F,
+) {
+    if items.len() <= size {
+        if !items.is_empty() { visit(start, items, a, b); }
+        return;
+    }
+    // Round the number of chunks up without adding size - 1 to len.
+    // At least two chunks remain, so this product lies strictly inside items.
+    let cut = ((items.len() - 1) / size + 1) / 2 * size;
+    let (left, right) = items.split_at_mut(cut);
+    par {
+        visit_chunks::<T, A, B, F>(left, size, start, a, b, visit),
+        visit_chunks::<T, A, B, F>(right, size, start + cut, a, b, visit)
+    };
 }
 
-/// Visit each index once in increasing pairs and handle an odd tail in order.
-/// The same simultaneous-loan, data and authority rules as par apply to F.
+/// Like par_chunks_mut, passing two shared inputs directly to each arm.
+/// The inputs can be unsized, including slices and str.
+pub fn par_chunks_mut_with<T, A: ?Sized, B: ?Sized, F: Fn(usize, &mut [T], &A, &B)>(
+    items: &mut [T], size: usize, a: &A, b: &B, visit: F,
+) {
+    assert!(size != 0);
+    visit_chunks(items, size, 0, a, b, &visit);
+}
+
+fn apply_chunk<T, F: Fn(usize, &mut [T])>(start: usize, items: &mut [T], visit: &F, _unused: &()) {
+    visit(start, items);
+}
+
+/// Visit nonempty, disjoint chunks with their starting element indices.
+/// The last chunk may be short. A zero size traps even on an empty slice.
+pub fn par_chunks_mut<T, F: Fn(usize, &mut [T])>(items: &mut [T], size: usize, visit: F) {
+    par_chunks_mut_with(items, size, &visit, &(), apply_chunk::<T, F>);
+}
+
+fn apply_item<T, F: Fn(usize, &mut T)>(index: usize, items: &mut [T], f: &F, _unused: &()) {
+    f(index, &mut items[0]);
+}
+
+/// Visit each element once in index order under the same rules as par.
 pub fn par_for_each<T, F: Fn(usize, &mut T)>(items: &mut [T], f: F) {
-    let pairs = items.len() / 2;
-    for i in 0usize..pairs {
-        let (a, b) = items.disjoint_mut(2 * i, 2 * i + 1);
-        par { apply_item(2 * i, a, &f), apply_item(2 * i + 1, b, &f) };
-    }
-    if 2 * pairs < items.len() { f(2 * pairs, &mut items[2 * pairs]); }
+    par_chunks_mut_with(items, 1, &f, &(), apply_item::<T, F>);
 }

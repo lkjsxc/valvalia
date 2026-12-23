@@ -1,0 +1,272 @@
+//! Reads a formula, differentiates it symbolically and finds its lowest point
+//! on an interval. Tokens and tree leaves borrow the formula's own text. The
+//! samples run in parallel over a compiled form that owns its instructions.
+use std::fmt;
+use std::slice::par_chunks_mut_with;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Token<'a> { Number(f64), Name(&'a str), Symbol(char) }
+
+#[derive(Clone, PartialEq, Debug)]
+enum Expr<'a> {
+    Number(f64),
+    Name(&'a str),
+    Negate(Box<Expr<'a>>),
+    Binary(char, Box<Expr<'a>>, Box<Expr<'a>>),
+    Call(&'a str, Box<Expr<'a>>),
+}
+
+#[derive(Debug)]
+enum Error<'a> { Unexpected(&'a str), BadNumber(&'a str), Unknown(&'a str), Exponent, End }
+
+/// Length of the longest prefix whose characters all pass.
+fn prefix<F: Fn(char) -> bool>(text: &str, accept: F) -> usize {
+    for (i, c) in text.char_indices() { if !accept(c) { return i; } }
+    text.len()
+}
+
+fn tokens<'a>(text: &'a str) -> Result<Vec<(Token<'a>, &'a str)>, Error<'a>> {
+    let mut out: Vec<(Token<'a>, &'a str)> = Vec::new();
+    let mut at = 0usize;
+    while let Some(c) = text[at..].chars().next() {
+        let rest = &text[at..];
+        let end = if c.is_ascii_digit() {
+            prefix(rest, |c| c.is_ascii_digit() || c == '.')
+        } else if c.is_ascii_alphabetic() {
+            prefix(rest, |c| c.is_ascii_alphanumeric())
+        } else {
+            c.len_utf8()
+        };
+        let word = &rest[..end];
+        let token = match c {
+            '0'..='9' => match word.parse() { Ok(n) => Token::Number(n), Err(_) => return Err(Error::BadNumber(&text[at..at + end])) },
+            'a'..='z' | 'A'..='Z' => Token::Name(word),
+            ' ' | '+' | '-' | '*' | '/' | '^' | '(' | ')' => Token::Symbol(c),
+            _ => return Err(Error::Unexpected(&text[at..at + end])),
+        };
+        if c != ' ' { out.push((token, word)); }
+        at += end;
+    }
+    Ok(out)
+}
+
+/// Left and right binding power. `^` associates to the right.
+fn power(symbol: char) -> Option<(u8, u8)> {
+    match symbol {
+        '+' | '-' => Some((1, 2)),
+        '*' | '/' => Some((3, 4)),
+        '^' => Some((8, 7)),
+        _ => None,
+    }
+}
+
+struct Parser<'t, 'a> { tokens: &'t [(Token<'a>, &'a str)], at: usize }
+
+impl<'t, 'a> Parser<'t, 'a> {
+    fn next(&mut self) -> Result<(Token<'a>, &'a str), Error<'a>> {
+        let token = self.tokens.get(self.at).copied().ok_or(Error::End)?;
+        self.at += 1;
+        Ok(token)
+    }
+
+    fn eat(&mut self, symbol: char) -> Result<(), Error<'a>> {
+        match self.next()? {
+            (Token::Symbol(s), _) if s == symbol => Ok(()),
+            (_, text) => Err(Error::Unexpected(text)),
+        }
+    }
+
+    fn expr(&mut self, floor: u8) -> Result<Expr<'a>, Error<'a>> {
+        let mut left = match self.next()? {
+            (Token::Number(n), _) => Expr::Number(n),
+            (Token::Name(name), _) => match self.tokens.get(self.at) {
+                Some((Token::Symbol('('), _)) => {
+                    self.at += 1;
+                    let argument = self.expr(0)?;
+                    self.eat(')')?;
+                    Expr::Call(name, Box::new(argument))
+                }
+                _ => Expr::Name(name),
+            },
+            (Token::Symbol('('), _) => {
+                let inner = self.expr(0)?;
+                self.eat(')')?;
+                inner
+            }
+            (Token::Symbol('-'), _) => Expr::Negate(Box::new(self.expr(5)?)),
+            (_, text) => return Err(Error::Unexpected(text)),
+        };
+        while let Some((Token::Symbol(symbol), _)) = self.tokens.get(self.at).copied() {
+            let Some((l, r)) = power(symbol) else { break };
+            if l < floor { break; }
+            self.at += 1;
+            left = binary(symbol, left, self.expr(r)?);
+        }
+        Ok(left)
+    }
+}
+
+fn parse<'a>(text: &'a str) -> Result<Expr<'a>, Error<'a>> {
+    let tokens = tokens(text)?;
+    let mut parser = Parser { tokens: &tokens, at: 0 };
+    let expr = parser.expr(0)?;
+    match tokens.get(parser.at) {
+        None => Ok(expr),
+        Some((_, text)) => Err(Error::Unexpected(*text)),
+    }
+}
+
+/// Builds a node, folding the identities that differentiation produces.
+fn binary<'a>(symbol: char, l: Expr<'a>, r: Expr<'a>) -> Expr<'a> {
+    if let (Expr::Number(a), Expr::Number(b)) = (&l, &r) { return Expr::Number(apply(symbol, *a, *b)); }
+    let zero = |e: &Expr| matches!(e, Expr::Number(0.0));
+    let one = |e: &Expr| matches!(e, Expr::Number(1.0));
+    match symbol {
+        '+' if zero(&l) => r,
+        '*' if one(&l) => r,
+        '+' | '-' if zero(&r) => l,
+        '*' | '/' | '^' if one(&r) => l,
+        '*' if zero(&l) || zero(&r) => Expr::Number(0.0),
+        _ => Expr::Binary(symbol, Box::new(l), Box::new(r)),
+    }
+}
+
+fn apply(symbol: char, a: f64, b: f64) -> f64 {
+    match symbol { '+' => a + b, '-' => a - b, '*' => a * b, '/' => a / b, _ => a.powi(b as i32) }
+}
+
+fn derivative<'a>(e: &Expr<'a>, by: &str) -> Result<Expr<'a>, Error<'a>> {
+    Ok(match e {
+        Expr::Number(_) => Expr::Number(0.0),
+        Expr::Name(name) => Expr::Number(if *name == by { 1.0 } else { 0.0 }),
+        Expr::Negate(a) => Expr::Negate(Box::new(derivative(a, by)?)),
+        Expr::Binary(op @ ('+' | '-'), a, b) => binary(*op, derivative(a, by)?, derivative(b, by)?),
+        Expr::Binary('*', a, b) => binary('+',
+            binary('*', derivative(a, by)?, (**b).clone()),
+            binary('*', (**a).clone(), derivative(b, by)?)),
+        Expr::Binary('/', a, b) if matches!(&**b, Expr::Number(_)) => binary('/', derivative(a, by)?, (**b).clone()),
+        Expr::Binary('/', a, b) => binary('/',
+            binary('-',
+                binary('*', derivative(a, by)?, (**b).clone()),
+                binary('*', (**a).clone(), derivative(b, by)?)),
+            binary('^', (**b).clone(), Expr::Number(2.0))),
+        Expr::Binary(_, a, b) => {
+            let Expr::Number(n) = **b else { return Err(Error::Exponent) };
+            let outer = binary('*', Expr::Number(n), binary('^', (**a).clone(), Expr::Number(n - 1.0)));
+            binary('*', outer, derivative(a, by)?)
+        }
+        Expr::Call(name, a) => {
+            let outer = match *name {
+                "sin" => Expr::Call("cos", a.clone()),
+                "cos" => Expr::Negate(Box::new(Expr::Call("sin", a.clone()))),
+                "exp" => e.clone(),
+                "ln" => binary('/', Expr::Number(1.0), (**a).clone()),
+                _ => return Err(Error::Unknown(*name)),
+            };
+            binary('*', outer, derivative(a, by)?)
+        }
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Function { Sin, Cos, Exp, Ln }
+
+/// Postfix code for a stack of numbers.
+#[derive(Clone, Copy)]
+enum Step { Number(f64), X, Negate, Binary(char), Call(Function) }
+
+fn compile<'a>(e: &Expr<'a>, code: &mut Vec<Step>) -> Result<(), Error<'a>> {
+    match e {
+        Expr::Number(n) => code.push(Step::Number(*n)),
+        Expr::Name("x") => code.push(Step::X),
+        Expr::Name("pi") => code.push(Step::Number(std::f64::consts::PI)),
+        Expr::Name(name) => return Err(Error::Unknown(*name)),
+        Expr::Negate(a) => { compile(a, code)?; code.push(Step::Negate); }
+        Expr::Binary('^', _, b) if !matches!(&**b, Expr::Number(n) if n.fract() == 0.0) => return Err(Error::Exponent),
+        Expr::Binary(op, a, b) => { compile(a, code)?; compile(b, code)?; code.push(Step::Binary(*op)); }
+        Expr::Call(name, a) => {
+            compile(a, code)?;
+            code.push(Step::Call(match *name {
+                "sin" => Function::Sin, "cos" => Function::Cos, "exp" => Function::Exp, "ln" => Function::Ln,
+                _ => return Err(Error::Unknown(*name)),
+            }));
+        }
+    }
+    Ok(())
+}
+
+fn run(code: &[Step], x: f64, stack: &mut Vec<f64>) -> f64 {
+    stack.clear();
+    for step in code {
+        let value = match *step {
+            Step::Number(n) => n,
+            Step::X => x,
+            Step::Negate => -stack.pop().unwrap(),
+            Step::Binary(op) => { let b = stack.pop().unwrap(); apply(op, stack.pop().unwrap(), b) }
+            Step::Call(f) => {
+                let a = stack.pop().unwrap();
+                match f { Function::Sin => a.sin(), Function::Cos => a.cos(), Function::Exp => a.exp(), Function::Ln => a.ln() }
+            }
+        };
+        stack.push(value);
+    }
+    stack.pop().unwrap()
+}
+
+impl<'a> fmt::Display for Expr<'a> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Expr::Number(n) => write!(f, "{n}"),
+            Expr::Name(name) => write!(f, "{name}"),
+            Expr::Negate(a) => write!(f, "-{a}"),
+            Expr::Binary(op, a, b) => write!(f, "({a} {op} {b})"),
+            Expr::Call(name, a) => write!(f, "{name}({a})"),
+        }
+    }
+}
+
+const SAMPLES: usize = 1025;
+
+fn point(i: usize, range: &(f64, f64)) -> f64 { range.0 + (range.1 - range.0) * (i as f64 / (SAMPLES - 1) as f64) }
+
+fn sample(start: usize, out: &mut [f64], code: &[Step], range: &(f64, f64)) {
+    let mut stack = Vec::new();
+    for i in 0..out.len() { out[i] = run(code, point(start + i, range), &mut stack); }
+}
+
+fn lowest(code: &[Step], slope: &[Step], range: (f64, f64)) -> (f64, f64) {
+    let mut values = vec![0.0f64; SAMPLES];
+    par_chunks_mut_with(&mut values, 64, code, &range, sample);
+    let mut best = 0usize;
+    // An undefined value compares false.
+    for i in 1..SAMPLES { if values[i] < values[best] || values[best].is_nan() { best = i; } }
+    // The derivative changes sign beside the best sample. Bisect it.
+    let mut lo = point(best.saturating_sub(1), &range);
+    let mut hi = point((best + 1).min(SAMPLES - 1), &range);
+    let mut stack = Vec::new();
+    for _ in 0..60 {
+        let mid = (lo + hi) / 2.0;
+        if run(slope, mid, &mut stack) < 0.0 { lo = mid; } else { hi = mid; }
+    }
+    (lo, run(code, lo, &mut stack))
+}
+
+fn report<'a>(text: &'a str) -> Result<String, Error<'a>> {
+    let e = parse(text)?;
+    let slope = derivative(&e, "x")?;
+    let mut code = Vec::new();
+    let mut slope_code = Vec::new();
+    compile(&e, &mut code)?;
+    compile(&slope, &mut slope_code)?;
+    let (x, y) = lowest(&code, &slope_code, (-4.0, 4.0));
+    Ok(format!("f(x)  = {e}\nf'(x) = {slope}\nlowest {y:.9} at x = {x:.9}\n"))
+}
+
+pub fn main(mut out: Stdout, threads: Threads) {
+    for text in ["x^4 - 3*x^3 + 2", "sin(3*x) * exp(-x^2 / 4)", "2 * (x + $)", "sin(x) + y * tan(x)"] {
+        match report(text) {
+            Ok(lines) => out.write(lines.as_bytes()),
+            Err(e) => out.write(format!("{text}: {e:?}\n").as_bytes()),
+        }
+    }
+}

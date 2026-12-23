@@ -1,0 +1,5 @@
+// expect: value 42
+comptime struct Format { element: type, sentinel: usize }
+const fn format(n: usize) -> Format { Format { element: u8, sentinel: n } }
+const fn count() -> usize { format(2).sentinel }
+pub fn probe() -> usize { let xs: [usize; count()] = [21, 21]; xs[0] + xs[1] }

@@ -1,0 +1,5 @@
+// expect: reject E_UNSUPPORTED
+const fn width() -> usize { 2 }
+struct Buffer<const N: usize> { data: [u8; N] }
+impl Buffer<{width()}> { fn size() -> usize { 2 } }
+pub fn probe() -> usize { 2 }

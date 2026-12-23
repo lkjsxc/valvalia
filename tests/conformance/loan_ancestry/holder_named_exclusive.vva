@@ -1,0 +1,8 @@
+// expect: value 5
+pub fn probe() -> usize {
+    let mut x = 1usize;
+    let mut slot = Some(&mut x);
+    if let Some(v) = &mut slot { **v += 2; }
+    x += 2;
+    x
+}

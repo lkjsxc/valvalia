@@ -1,0 +1,4 @@
+// expect: value 10
+fn grow<const N: usize>(cells: [u8; N]) -> [u8; N + 1] { [cells[0]; N + 1] }
+fn sum(cells: [u8; 5]) -> usize { let mut n = 0usize; let mut at = 0usize; while at < 5 { n += cells[at] as usize; at += 1; } n }
+pub fn probe() -> usize { sum(grow([2u8; 4])) }

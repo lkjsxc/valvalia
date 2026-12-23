@@ -1,0 +1,6 @@
+// expect: value 47
+struct S { a: u8, b: u8 }
+macro_rules! add { ($n:ident, $e:expr) => { $n += $e; } }
+macro_rules! all { ($v:expr, $t:ident, $n:ident, $k:expr) => { comptime for f in $t.fields() { $n += $v.(f) as usize * $k; } } }
+fn n<comptime T: type>(v: &T) -> usize { let mut n = 0usize; comptime for f in T.fields() { add!(n, v.(f) as usize); add!(n, f.name.len()); } let f = 14usize; all!(v, T, n, f); n }
+pub fn probe() -> usize { n::<S>(&S { a: 1, b: 2 }) }

@@ -28,14 +28,73 @@ Diagnose direct-call overflow using exact operands and existing scalar semantics
 Infer brands for arena handles before publication. Keep runtime incarnation checks.
 Authority is explicit. Declared promises cover function calls, trait and erased
 dispatch, and owned dynamic cleanup. Prove each promise independently and retain
-it in interfaces and checked meaning. Views stay in locals, parameters, results
-and view aggregates in the current IR. Parallel processes use separate heaps
-and immutable transfers. Scoped parallel calls share ordinary storage under
-one checked loan set and empty host authority, with deterministic serial
-semantics. Foreign code runs in confined processes. Evaluate
-heap-retained views, in-image foreign calls,
+it in interfaces and checked meaning. Track shared references in containers
+by the [union of origins per leaf class](ir.md#ownership-loans-and-control).
+Require direct calls to declare every possible new source stored behind a
+mutable parameter. Parallel processes use separate heaps and immutable
+transfers. Scoped parallel calls share ordinary storage under one checked
+loan set and empty host authority, with deterministic serial semantics.
+Foreign code runs in confined processes. Evaluate mutable views in
+containers, in-image foreign calls,
 unwinding and compile-time evaluation with the formal stream as needs arise.
 Specify ownership, effects, failures, execution refinement and trust boundaries.
+
+## Levels for compile-time records
+
+A [compile-time record](language.md#compile-time-records) can choose
+an index and its sentinel together. The caller needs the element type
+for storage and the matching value for encoding. This
+[executable example](../tests/conformance/universes/format.vva) yields 511.
+
+```rust
+comptime struct Format { element: type, sentinel: usize }
+const fn format(n: usize) -> Format {
+    if n <= 255 { Format { element: u8, sentinel: 255 } }
+    else { Format { element: usize, sentinel: n } }
+}
+comptime fn empty(comptime f: Format) -> f.element {
+    f.sentinel as f.element
+}
+fn example() -> usize {
+    let a: format(255).element = empty(format(255));
+    let b: format(256).element = empty(format(256));
+    (a as usize) + b
+}
+```
+
+Assign order zero to runtime types. Write `U(k)` for the classifier
+of order-k types, with `type` denoting `U(0)`. The classifier `U(k)`
+has order k + 1. Infer the least order satisfying every field and
+every function input and result after resolving aliases. Storing a type
+of order k requires at least k + 1. Storing an ordinary value requires
+at least the order of its declared type. Use the maximum of these
+requirements. Thus `Format` and the signature of `format` require order
+one. A registry storing the type `Format` itself requires order two.
+A registry storing just a `Format` value can remain at order one.
+
+A compile-time function has the maximum order of its domain, result
+and captured environment. In the example, `empty` returns a runtime
+value but needs an order-one input to select its return type. A record
+containing the function `format` needs order one. Storing the type of
+that function in a field requires order two. Classifiers are exact.
+There is no implicit conversion from `U(k)` to `U(k + 1)`. Resolve
+projections such as `f.element` only after substituting a checked
+compile-time value. Reject a runtime-dependent choice of layout.
+
+Solve equalities before strict inequalities. Reject any cycle containing
+a strict increase at the offending field or alias. In particular,
+`U(k) : U(k)` requires k ≥ k + 1. Reject unsolved orders at public
+boundaries. Only order-zero layouts reach valvalia IR. Evaluation may
+select types and construct ordinary expressions, and the independent
+checker still verifies each concrete result. The
+[focused cases](../tests/conformance/universes/) cover direct, aliased,
+function-signature and mutually recursive failures.
+
+The implemented slice uses `type(k)` for an exact classifier and `type(_)`
+for inference. It constructs records of named types and `usize` values.
+A [two-level registry](../tests/conformance/universes/registry.vva)
+stores a record type and a function type. Storing whole record values,
+capturing environments and general function bodies remain future work.
 
 ## Interface-sufficient checking
 

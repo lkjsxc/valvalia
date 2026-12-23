@@ -218,6 +218,10 @@ impl Compiler<'_> {
                             };
                             work.values.push(ty);
                         }
+                        a::Type::Path(path) if crate::dimension_syntax::call(&path.name).is_some() => {
+                            let call = crate::dimension_syntax::call(&path.name).unwrap();
+                            work.values.push(self.staged_call(&call, &work.environments[environment], node.scope, node.span, true)?);
+                        }
                         a::Type::Path(path) => work.pending.push(Work::Named {
                             path: path.clone(),
                             environment,
@@ -244,7 +248,7 @@ impl Compiler<'_> {
                             work.pending.push(Work::Array {
                                 len: len.clone(),
                                 scope: node.scope,
-                                span: node.span,
+                                span: self.source.array_length_spans.get(&id).copied().unwrap_or(node.span),
                                 environment,
                             });
                             work.pending.push(Work::Source {
@@ -696,6 +700,9 @@ impl Compiler<'_> {
             .filter(|id| self.source.declarations[*id].name == path.name)
             .or_else(|| self.declaration_names.get(&path.name).copied());
         let item = declaration.map(|id| self.source.declarations[id].item);
+        if matches!(item, Some(a::Item::Struct(i)) if self.source.record_orders.contains_key(&i)) {
+            return Err(err(span, "E_STAGE", "a compile-time record has no runtime layout"));
+        }
         let parameters: Vec<a::GenericParam> = match item {
             Some(a::Item::Struct(index)) => self.source.structs[index].generics.clone(),
             Some(a::Item::Enum(index)) => self.source.enums[index].generics.clone(),

@@ -147,6 +147,16 @@ fn region_owner()->Program {
     program(types(),vec![local(10usize),local(17usize),local(19usize),local(UNIT),local(10usize)],1usize,UNIT,None,
         vec![Op::Borrow{dst:1usize,place:place(0usize),mutable:false},Op::Intrinsic{dst:2usize,name:IntrinsicOp::ReadRegionBytes,args:vec![1usize]},Op::Drop{place:place(2usize)},Op::Drop{place:place(0usize)},Op::Unit{dst:3usize},Op::Return{src:3usize}])
 }
+// A vector may hold the region's view. Dropping the region first leaves it dangling.
+fn region_heap(owner_first:bool)->Program {
+    let mut types=types();let list=add(&mut types,TypeKind::Vec{inner:19usize});let exclusive=add(&mut types,TypeKind::Ref{inner:list,mutable:true});
+    let (first,second)=if owner_first {(0usize,3usize)} else {(3usize,0usize)};
+    program(types,vec![local(10usize),local(17usize),local(19usize),local(list),local(exclusive),local(UNIT)],1usize,UNIT,None,vec![
+        Op::Borrow{dst:1usize,place:place(0usize),mutable:false},Op::Intrinsic{dst:2usize,name:IntrinsicOp::ReadRegionBytes,args:vec![1usize]},
+        Op::Intrinsic{dst:3usize,name:IntrinsicOp::VecNew,args:Vec::new()},Op::Borrow{dst:4usize,place:place(3usize),mutable:true},
+        Op::Intrinsic{dst:5usize,name:IntrinsicOp::VecPush,args:vec![4usize,2usize]},
+        Op::Drop{place:place(first)},Op::Drop{place:place(second)},Op::Return{src:5usize}])
+}
 fn regions(counts:&mut Counts,output:&mut Stdout) {
     accept(region_owner(),"region owner/view cleanup",counts,output);
     let mut p=region_owner();p.functions[0usize].body[2usize]=instruction(Op::Drop{place:place(0usize)});p.functions[0usize].body[3usize]=instruction(Op::Drop{place:place(2usize)});
@@ -161,8 +171,8 @@ fn regions(counts:&mut Counts,output:&mut Stdout) {
     accept(p.clone(),"region two owners correct origin",counts,output);
     let mut changed=p;changed.functions[0usize].return_source=Some(ReturnSource::Parameter{index:1usize,projections:Vec::new()});
     reject(changed,"region/wrong-owner-metadata",counts,output);
-    let mut p=region_owner();add(&mut p.types,TypeKind::Vec{inner:19usize});
-    reject(p,"region/view-in-heap",counts,output);
+    accept(region_heap(false),"region view in heap, view first",counts,output);
+    reject(region_heap(true),"region/view-in-heap-outlives-owner",counts,output);
 }
 pub fn main(mut output:Stdout) {
     let mut counts=Counts{accepted:0usize,rejected:0usize,properties:0usize,codes:BTreeMap::new()};

@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// The text read through the cursor still borrows its owner.
+struct Node<'a> { word: &'a str, next: Option<Box<Node<'a>>> }
+fn last<'a>(list: &Node<'a>) -> &'a str {
+    let mut at = list;
+    while let Some(next) = &at.next { at = next; }
+    at.word
+}
+pub fn probe() -> usize { let mut t = String::from("abc"); let w = { let l = Node { word: "x", next: Some(Box::new(Node { word: &t, next: None })) }; last(&l) }; t.clear(); w.len() }

@@ -1,0 +1,4 @@
+// expect: reject E_CONST_EVAL
+const fn next() -> usize { A + 1 }
+const A: usize = next();
+pub fn probe() -> usize { A }

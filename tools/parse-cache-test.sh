@@ -182,3 +182,46 @@ printf 'pub fn value() -> i64 { 31 }\n' > "$source/leaf.vva"
 export_pair relocation-shrink
 expect_parse relocation-shrink 1 2
 printf 'ok relocated body arenas (growing and shrinking prefixes, exact IR)\n'
+
+# A reflected copy and a folded repeat count carry body text into the replay.
+# Each edit keeps the arena counts and widths, so only the text can miss.
+cat > "$source/main.vva" <<'VVA'
+mod leaf;
+struct A { x: u8, y: u16 }
+struct B { x: u8, y: u32 }
+const N: usize = 2;
+const M: usize = 5;
+fn wide(comptime T: type, seed: usize) -> usize {
+    let mut n = seed;
+    comptime for field in T.fields() { n += field.width; }
+    n
+}
+fn loops() -> usize { let mut n = 0usize; comptime for field in A.fields() { n += 1usize; } n }
+fn picked() -> usize { wide(A, 0usize) }
+fn counted() -> usize { let row = [0u8; N]; row.len() }
+fn main() -> i64 { (loops() * 100usize + picked() * 10usize + counted()) as i64 + leaf::value() }
+VVA
+printf 'pub fn value() -> i64 { 1000 }\n' > "$source/leaf.vva"
+reflected() {
+    local label=$1 expected=$2 reused=$3
+    export_pair "$label"
+    [[ $(stat_value "$label" resolve_reused) == "$reused" ]] || fail "$label resolution reuse is not $reused"
+    "$compiler" run "$work/$label.warm.vvair" --no-store > "$work/value.out" 2> "$work/value.err"
+    [[ $(<"$work/value.out") == "$expected" ]] || fail "$label gave $(<"$work/value.out"), expected $expected"
+}
+reflected reflect-base 1232 0
+reflected reflect-same 1232 1
+[[ $(stat_value reflect-same front_definitions) == 0 && $(stat_value reflect-same front_reused) -gt 0 ]] ||
+    fail "reflected copies turned off front-end reuse"
+sed -i 's/1000/2000/' "$source/leaf.vva"
+reflected reflect-neutral 2232 1
+[[ $(stat_value reflect-neutral front_definitions) == 1 ]] || fail "a peer edit elaborated reflected copies again"
+sed -i 's/n += 1usize/n += 2usize/' "$source/main.vva"
+reflected reflect-loop 2432 0
+sed -i 's/wide(A,/wide(B,/' "$source/main.vva"
+reflected reflect-record 2452 0
+sed -i 's/\[0u8; N\]/[0u8; M]/' "$source/main.vva"
+reflected reflect-count 2455 0
+sed -i 's/y: u32/y: u64/' "$source/main.vva"
+reflected reflect-field 2495 0
+printf 'ok reflected copies (peer reuse, loop text, chosen record, repeat count, field type)\n'

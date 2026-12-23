@@ -16,7 +16,7 @@ mod cases {
     fn snapshot(text: &str) -> Result<Snapshot, String> {
         let mut parsed = syntax::parse(text).map_err(|problem| problem.message)?;
         parsed.files[0usize].path = "fixture.vva".to_string();
-        let resolved = resolve::resolve(&parsed).map_err(|problem| problem.message)?;
+        let resolved = crate::elaborate::resolve(&parsed).map_err(|problem| problem.message)?;
         let definitions = elaborate::infer_resolved_all(&resolved).map_err(|problems| -> String { problems[0usize].message.clone() })?;
         let mut evidence = Some(elaborate::semantic::Evidence::default());
         let raw = elaborate::lower_definitions_recorded_semantic(definitions, &mut None, &mut evidence)
@@ -330,7 +330,7 @@ fn associated_evidence() -> Result<usize, String> {
         };
         let mut parsed = syntax::parse(source).map_err(|problem| problem.message)?;
         parsed.files[0usize].path = "fixture.vva".to_string();
-        let resolved = resolve::resolve(&parsed).map_err(|problem| problem.message)?;
+        let resolved = crate::elaborate::resolve(&parsed).map_err(|problem| problem.message)?;
         let definitions = elaborate::infer_resolved_all(&resolved).map_err(|problems| -> String { problems[0usize].message.clone() })?;
         let mut evidence = Some(elaborate::semantic::Evidence::default());
         let raw = elaborate::lower_definitions_recorded_semantic(definitions, &mut None, &mut evidence)

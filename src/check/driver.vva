@@ -75,7 +75,7 @@ fn usage() -> &'static str {
 }
 
 fn delta() -> &'static str {
-    "valvalia: .vva source, .vvair checked IR; Rust-shaped syntax with its own library and authority.\n\nFrequent accepted forms, ordered by the retained diagnostic cases:\n1. Inference: annotate Option<T>, BTreeSet<T>, closure inputs/results and Vec elements; for empty ForeignCommand arguments, first bind a typed Vec<Vec<u8>> local, then borrow it. Use a typed empty array and explicit slices for unequal byte-array branches.\n2. Iteration and collections: borrow arrays as &values[..]; use vec![...] for owned iteration and an index loop with a fresh borrow for &mut Vec<T>. Array methods use values[..] or &mut values[..].\n3. Borrows: end a view in a lexical block before replacing or returning its owner; read receiver fields before a mutable call; use &mut *value for a repeated generic reborrow.\n4. Text: String offers its str methods directly, including trim (Unicode White_Space), split and parse; compare Vec<u8> with byte strings through value.as_slice().\n5. Source forms: keep literal const declarations at module scope, escape byte strings instead of br literals, and keep shared test helpers unconditional (cfg(test) is excluded). Selected trait defaults use their declared bodies; unsupported default forms require an explicit impl method.\n6. Views: keep views in locals, parameters, results or view aggregates; use owned Strings/indices instead of views in owned heap containers.\n7. Effects: name affine entry capabilities and grant each one; a path cannot authorize a foreign child. A sole World entry declares full host authority.\n8. Failures: match Result errors explicitly when errno and the caller site matter; generic unwrap has no error-formatting authority. Use char::from_u32 and handle invalid scalars.\n\ncheck prints the accepted rewrite at its rejection. VALVALIA_EDITS uses byte ranges in that exact input; apply one nonoverlapping set, then check again.\n"
+    "valvalia: .vva source, .vvair checked IR; Rust-shaped syntax with its own library and authority.\n\nFrequent accepted forms, ordered by the retained diagnostic cases:\n1. Inference: annotate Option<T>, BTreeSet<T>, closure inputs/results and Vec elements; for empty ForeignCommand arguments, first bind a typed Vec<Vec<u8>> local, then borrow it. Use a typed empty array and explicit slices for unequal byte-array branches.\n2. Iteration and collections: borrow arrays as &values[..]; use vec![...] for owned iteration and an index loop with a fresh borrow for &mut Vec<T>. Array methods use values[..] or &mut values[..].\n3. Borrows: end a view in a lexical block before replacing or returning its owner; read receiver fields before a mutable call; use &mut *value for a repeated generic reborrow.\n4. Text: String offers its str methods directly, including trim (Unicode White_Space), split and parse; compare Vec<u8> with byte strings through value.as_slice().\n5. Source forms: keep literal const declarations at module scope, escape byte strings instead of br literals, and keep shared test helpers unconditional (cfg(test) is excluded). Selected trait defaults use their declared bodies; unsupported default forms require an explicit impl method.\n6. Views: Box, Vec and arrays can hold shared views. Keep their owners live until the containers and copied views end.\n7. Effects: name affine entry capabilities and grant each one; a path cannot authorize a foreign child. A sole World entry declares full host authority.\n8. Failures: match Result errors explicitly when errno and the caller site matter; generic unwrap has no error-formatting authority. Use char::from_u32 and handle invalid scalars.\n\ncheck prints the accepted rewrite at its rejection. VALVALIA_EDITS uses byte ranges in that exact input; apply one nonoverlapping set, then check again.\n"
 }
 
 fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
@@ -2532,7 +2532,7 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
     }
     let selected = checked_entry(checked.original().program(), &options.entry)?;
     let outcome = if let Some(path) = &options.trace {
-        trace::run(world, path, options, checked.original().program(), selected, checked.native().checked())?
+        trace::run(world, path, options, checked.original().checked(), selected, checked.native().checked())?
     } else if options.engine == "interpreter" {
         interpret(
             world,
@@ -3081,7 +3081,7 @@ fn resolution_identity(loaded: &source::SourceReport, files: &[String],
         || !program.macro_providers.is_empty() || !program.macro_inputs.is_empty()
         || !program.source_includes.is_empty() || files.len() != program.files.len()
         || files.iter().any(|key| key.is_empty()) { return None; }
-    let mut data = b"valvalia-pre-resolution-3"[..].to_vec();
+    let mut data = b"valvalia-pre-resolution-4"[..].to_vec();
     let mut paths = BTreeMap::new();
     store::push_word(&mut data, files.len());
     for (id, file) in program.files.iter().enumerate() {
@@ -3107,6 +3107,18 @@ fn resolution_identity(loaded: &source::SourceReport, files: &[String],
     for (path, bytes) in inputs {
         store::push_bytes(&mut data, path.as_bytes());
         if !paths.contains_key(path) { store::push_bytes(&mut data, bytes); }
+    }
+    // Expansion copies a field loop and folding reads a repeat count, so the
+    // authored text of such a body decides what a replay appends.
+    let exact = crate::syntax::parse_cache::exact_bodies(program);
+    store::push_word(&mut data, exact.len());
+    for span in &exact {
+        let path = &program.files.get(span.file)?.path;
+        let raw = &inputs.iter().find(|input| input.0 == *path)?.1;
+        if span.start > span.end || span.end > raw.len() { return None; }
+        store::push_word(&mut data, span.file);
+        store::push_word(&mut data, span.start);
+        store::push_bytes(&mut data, &raw[span.start..span.end]);
     }
     // A selected include can name a parsed source file. Bind the actual
     // included value even when the authored file has a neutral text edit.
@@ -3369,7 +3381,7 @@ fn compile_snapshot(
     stats.count("resolve_reused", resolution_hit as usize);
     let resolution = match restored {
         Some(program) => Ok(program),
-        None => resolve::resolve(&loaded.program),
+        None => crate::elaborate::resolve(&loaded.program),
     };
     let resolved = match resolution {
         Ok(resolved) => resolved,

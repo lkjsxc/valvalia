@@ -1,0 +1,113 @@
+//! Reads a text on stdin and prints its concordance: every word with its
+//! count and the lines that use it. Runs of lines are indexed in parallel by
+//! maps whose keys borrow the text. Pairs of maps
+//! merge up a tree.
+use std::collections::BTreeMap;
+
+const GRAIN: usize = 1 << 15;
+
+#[derive(Default)]
+struct Entry { count: usize, lines: Vec<u32> }
+
+type Index<'a> = BTreeMap<&'a str, Entry>;
+
+/// The next word at or after `at`, as a span. Apostrophes join letters.
+fn word(bytes: &[u8], mut at: usize) -> Option<(usize, usize)> {
+    // Bytes above 127 belong to letters outside ASCII.
+    let letter = |b: u8| b.is_ascii_alphanumeric() || b > 127;
+    while at < bytes.len() && !letter(bytes[at]) { at += 1; }
+    if at == bytes.len() { return None; }
+    let start = at;
+    while at < bytes.len() && (letter(bytes[at])
+        || (bytes[at] == b'\'' && at + 1 < bytes.len() && letter(bytes[at + 1]))) { at += 1; }
+    Some((start, at))
+}
+
+fn lines(bytes: &[u8]) -> u32 { bytes.iter().filter(|b| **b == b'\n').count() as u32 }
+
+/// A run of whole lines and the number of the first.
+#[derive(Clone, Copy)]
+struct Run<'a> { text: &'a str, line: u32 }
+
+impl<'a> Run<'a> {
+    /// Cuts near the middle, just after a line end that leaves text on both sides.
+    fn split(self) -> Option<(Run<'a>, Run<'a>)> {
+        if self.text.len() <= GRAIN { return None; }
+        let bytes = self.text.as_bytes();
+        let middle = bytes.len() / 2;
+        let cut = middle + bytes[middle..].iter().position(|b| *b == b'\n')? + 1;
+        if cut == bytes.len() { return None; }
+        let (left, right) = (&self.text[..cut], &self.text[cut..]);
+        Some((Run { text: left, line: self.line }, Run { text: right, line: self.line + lines(left.as_bytes()) }))
+    }
+}
+
+fn scan<'a>(run: Run<'a>) -> Index<'a> {
+    let mut index = Index::new();
+    let bytes = run.text.as_bytes();
+    let (mut at, mut line, mut number) = (0, 0, run.line);
+    while let Some((start, end)) = word(bytes, at) {
+        number += lines(&bytes[line..start]);
+        at = end;
+        line = start;
+        let entry = index.entry(&run.text[start..end]).or_default();
+        entry.count += 1;
+        if entry.lines.last() != Some(&number) { entry.lines.push(number); }
+    }
+    index
+}
+
+/// The right map only holds later lines, so lists append in order.
+fn merge<'a>(mut left: Index<'a>, right: Index<'a>) -> Index<'a> {
+    for (word, more) in right {
+        let entry = left.entry(word).or_default();
+        entry.count += more.count;
+        entry.lines.extend(more.lines);
+    }
+    left
+}
+
+fn index<'a>(run: Run<'a>) -> Index<'a> {
+    match run.split() {
+        None => scan(run),
+        Some((a, b)) => {
+            let (left, right) = par { index(a), index(b) };
+            merge(left, right)
+        }
+    }
+}
+
+/// Consecutive lines print as ranges: 3-5, 9.
+fn ranges(lines: &[u32]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let first = i;
+        while i + 1 < lines.len() && lines[i + 1] == lines[i] + 1 { i += 1; }
+        parts.push(if first == i { format!("{}", lines[i]) } else { format!("{}-{}", lines[first], lines[i]) });
+        i += 1;
+    }
+    parts[..].join(", ")
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut errors: Stderr, threads: Threads) {
+    let bytes = input.read_to_end().unwrap();
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => { errors.write(b"concordance: the input is not UTF-8\n"); return; }
+    };
+    let index = index(Run { text, line: 1 });
+
+    let mut common: Vec<(&str, usize)> = Vec::new();
+    for (word, entry) in &index { common.push((*word, entry.count)); }
+    // The sort is stable, so equal counts stay in alphabetical order.
+    common.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut report = format!("{} distinct words\n", index.len());
+    for (word, count) in common.iter().take(10) {
+        report.push_str(&format!("{count:>7}  {word}\n"));
+    }
+    for (word, entry) in &index {
+        report.push_str(&format!("{word} ({}): {}\n", entry.count, ranges(&entry.lines)));
+    }
+    out.write(report.as_bytes());
+}

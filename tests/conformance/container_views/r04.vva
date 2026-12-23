@@ -1,0 +1,9 @@
+fn add(v: &mut Vec<&str>, s: &str) { v.push(s); }
+pub fn probe() -> usize {
+    let mut s = String::from("a");
+    let mut v: Vec<&str> = Vec::new();
+    add(&mut v, &s);
+    v.len()
+}
+// expect: reject E_BORROW
+// diagnostic: 1:38: E_BORROW write changes external view provenance without a declared mutation contract
