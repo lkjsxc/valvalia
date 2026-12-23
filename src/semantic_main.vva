@@ -43,7 +43,7 @@ pub fn main(mut world: World) {
         return;
     }
     let count = semantic_tests::live(&mut world, !args.is_empty());
-    assert_eq!(count, 26usize);
+    assert_eq!(count, 33usize);
     world.stdout().write(format!("ok live semantics {count} native-observation contracts\n").as_bytes());
 }
 

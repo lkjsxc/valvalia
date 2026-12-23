@@ -1,0 +1,213 @@
+//! A decided enum test leaves with its enum; everything observable stays.
+use super::*;
+
+const OPTION: &str = r#"
+    #[derive(Clone, Copy)]
+    enum Maybe { Nothing, Just(i64) }
+"#;
+
+/// The checked selection for `text` and how many tests left it.
+fn settled(text: &str) -> (crate::check::Selection, usize) {
+    let original = compiled(&format!("{OPTION}{text}"));
+    let before = ir_text::write(original.program());
+    let rewrite = optimizer::inline(original.program(), 32usize);
+    assert_eq!(ir_text::write(original.program()), before);
+    let tests = rewrite.tests;
+    let Some(candidate) = rewrite.program else { return (crate::check::Selection::unchanged(original), 0usize); };
+    let selected = crate::check::Selection::after_check(original, admitted(candidate));
+    assert!(!selected.rejected());
+    (selected, tests)
+}
+fn count(selected: &crate::check::Selection, name: &str, test: bool) -> usize {
+    let program = selected.native().program();
+    let mut count = 0usize;
+    for instruction in &program.functions[index(program, name)].body {
+        let found = match instruction.op {
+            ir::Op::TagTest { .. } => test,
+            ir::Op::Variant { .. } => !test,
+            _ => false,
+        };
+        if found { count += 1; }
+    }
+    count
+}
+fn an_item_built_beside_its_match_needs_no_enum(world: &mut World, runtime: &runtime::Runtime) {
+    let (selected, tests) = settled(r#"
+        fn next(at: &mut i64) -> Maybe {
+            if *at == 9 { Maybe::Nothing } else { *at += 1; Maybe::Just(*at) }
+        }
+        pub fn probe() -> i64 {
+            let mut at = 0i64;
+            let mut sum = 0i64;
+            loop {
+                match next(&mut at) {
+                    Maybe::Just(value) => { if value == 7 { continue; } sum = sum * 3 + value; }
+                    Maybe::Nothing => return sum,
+                }
+            }
+        }
+    "#);
+    assert_eq!(tests, 3usize);
+    assert_eq!(count(&selected, "probe", true), 0usize);
+    assert_eq!(count(&selected, "probe", false), 0usize);
+    assert!(equivalent(world, &selected, runtime));
+}
+fn an_undecided_branch_keeps_its_own_test(world: &mut World, runtime: &runtime::Runtime) {
+    let (selected, tests) = settled(r#"
+        fn unknown(value: i64) -> Maybe {
+            let mut at = value;
+            while at > 10 { at -= 10; }
+            if at > 4 { return Maybe::Just(at); }
+            Maybe::Nothing
+        }
+        fn one(value: i64) -> i64 {
+            let item = if value % 2 == 0 { Maybe::Nothing } else { unknown(value) };
+            match item { Maybe::Just(held) => held, Maybe::Nothing => 100 }
+        }
+        pub fn probe() -> i64 { one(1) * 10000 + one(2) * 100 + one(27) }
+    "#);
+    assert!(tests > 0usize);
+    assert!(count(&selected, "one", true) > 0usize);
+    assert!(equivalent(world, &selected, runtime));
+}
+fn long_sides_are_not_copied(world: &mut World, runtime: &runtime::Runtime) {
+    let (selected, tests) = settled(r#"
+        fn unknown(value: i64) -> Maybe {
+            let mut at = value;
+            while at > 10 { at -= 10; }
+            if at > 4 { Maybe::Just(at) } else { Maybe::Nothing }
+        }
+        fn one(value: i64) -> i64 {
+            let item = if value % 2 == 0 { Maybe::Nothing } else { unknown(value) };
+            match item {
+                Maybe::Just(held) => held,
+                Maybe::Nothing => {
+                    let mut sum = value;
+                    sum = sum * 3 + 1; sum = sum * 5 + 2; sum = sum * 7 + 3; sum = sum * 9 + 4;
+                    sum
+                }
+            }
+        }
+        pub fn probe() -> i64 { one(1) + one(2) * 7 }
+    "#);
+    assert_eq!(tests, 0usize);
+    assert!(equivalent(world, &selected, runtime));
+}
+fn a_changed_variant_is_tested_again(world: &mut World, runtime: &runtime::Runtime) {
+    let (selected, _) = settled(r#"
+        fn change(item: &mut Maybe, yes: bool) { if yes { *item = Maybe::Just(5); } }
+        fn one(yes: bool) -> i64 {
+            let mut item = Maybe::Nothing;
+            change(&mut item, yes);
+            let first = match item { Maybe::Just(held) => held, Maybe::Nothing => 1 };
+            if !yes { item = Maybe::Just(30); }
+            let mut turn = 0i64;
+            while turn < 2 {
+                match item { Maybe::Just(held) => { turn += held; item = Maybe::Nothing; } Maybe::Nothing => turn += 1 }
+            }
+            first * 100 + turn
+        }
+        pub fn probe() -> i64 { one(true) * 10000 + one(false) }
+    "#);
+    assert_eq!(value(selected.original().program()), 5050130i64);
+    assert!(equivalent(world, &selected, runtime));
+}
+fn cleanup_keeps_its_order(world: &mut World, runtime: &runtime::Runtime) {
+    let (selected, tests) = settled(r#"
+        struct Note<'a> { log: &'a mut i64, digit: i64 }
+        impl<'a> Drop for Note<'a> { fn drop(&mut self) { *self.log = *self.log * 10 + self.digit; } }
+        enum Kept { Empty, Full(i64) }
+        fn one(log: &mut i64, yes: bool) -> i64 {
+            let outer = Note { log: &mut *log, digit: 1 };
+            let kept = if yes { *outer.log += 2; Kept::Full(3) } else { Kept::Empty };
+            drop(outer);
+            match kept {
+                Kept::Full(held) => { *log = *log * 10 + held; *log }
+                Kept::Empty => { *log = *log * 10 + 9; *log }
+            }
+        }
+        pub fn probe() -> i64 {
+            let mut log = 0i64;
+            let first = one(&mut log, true);
+            first * 100000 + one(&mut log, false)
+        }
+    "#);
+    assert!(tests > 0usize);
+    assert!(equivalent(world, &selected, runtime));
+}
+// `alpha` leaves with the side that cannot run. `zeta` still ranks second.
+fn removed_traps_keep_the_other_codes(world: &mut World, runtime: &runtime::Runtime) {
+    let (selected, tests) = settled(r#"
+        pub fn probe() -> i64 {
+            let item = Maybe::Nothing;
+            match item { Maybe::Just(_) => panic!("alpha"), Maybe::Nothing => panic!("zeta") }
+        }
+    "#);
+    assert!(tests > 0usize);
+    let original = selected.original().program();
+    let arguments: Vec<u64> = Vec::new();
+    let mut output: Vec<u8> = Vec::new();
+    let error = crate::semantic_tests::residual::observed_run(
+        original, index(original, "probe"), &arguments, &mut output,
+    ).err().unwrap();
+    assert_eq!(error.message, "zeta");
+    let expected = format!("{}\n", crate::runtime_diagnostics::located(&original.sources[error.file], error.line, &error.code(), &error.message));
+    let (status, raw) = native_result(world, selected.native(), runtime);
+    assert_eq!(status, 1u8);
+    assert_eq!(format!("{}\n", crate::runtime_diagnostics::decode("optimizer.vva", selected.native().program(), runtime, &raw).unwrap().1), expected);
+}
+// A guarded match stores each test before it branches, and branches on some for
+// nothing. The checker must still see which variant the payload belongs to.
+fn a_guarded_match_is_decided(world: &mut World, runtime: &runtime::Runtime) {
+    let (selected, tests) = settled(r#"
+        #[derive(Clone, Copy)]
+        enum Shape { Dot, Holds(Maybe), Line(i64, u8) }
+        fn flat(item: Maybe, least: i64) -> i64 {
+            match item { Maybe::Just(held) if held > least => 5, Maybe::Nothing => 7, Maybe::Just(held) => held }
+        }
+        fn nested(shape: Shape, least: i64) -> i64 {
+            match shape {
+                Shape::Dot => 2,
+                Shape::Holds(Maybe::Just(held)) if held > least => held,
+                Shape::Holds(_) => 3,
+                Shape::Line(held, _) => held + 1,
+            }
+        }
+        pub fn probe() -> i64 {
+            let one = Maybe::Just(4);
+            let first = match one { Maybe::Just(held) if held > 6 => 5, Maybe::Nothing => 7, Maybe::Just(held) => held };
+            let line = Shape::Line(8, 1u8);
+            let second = match line {
+                Shape::Dot => 2,
+                Shape::Holds(Maybe::Just(held)) if held > first => held,
+                Shape::Holds(_) => 3,
+                Shape::Line(held, _) => held + 1,
+            };
+            let mut sum = first * 10 + second;
+            sum = sum * 10 + flat(Maybe::Just(9), 3);
+            sum = sum * 10 + flat(Maybe::Nothing, 3);
+            sum = sum * 10 + nested(Shape::Holds(Maybe::Just(6)), 5);
+            sum * 10 + nested(Shape::Holds(Maybe::Just(1)), 5)
+        }
+    "#);
+    assert!(tests > 0usize);
+    assert_eq!(value(selected.original().program()), 495763i64);
+    assert!(equivalent(world, &selected, runtime));
+}
+pub fn run(world: &mut World, runtime: &runtime::Runtime, trace: bool) -> usize {
+    if trace { world.stdout().write(b"settle_item_beside_its_match\n"); }
+    an_item_built_beside_its_match_needs_no_enum(world, runtime);
+    if trace { world.stdout().write(b"settle_undecided_branch\n"); }
+    an_undecided_branch_keeps_its_own_test(world, runtime);
+    if trace { world.stdout().write(b"settle_long_sides\n"); }
+    long_sides_are_not_copied(world, runtime);
+    if trace { world.stdout().write(b"settle_changed_variant\n"); }
+    a_changed_variant_is_tested_again(world, runtime);
+    if trace { world.stdout().write(b"settle_cleanup_order\n"); }
+    cleanup_keeps_its_order(world, runtime);
+    if trace { world.stdout().write(b"settle_trap_codes\n"); }
+    removed_traps_keep_the_other_codes(world, runtime);
+    if trace { world.stdout().write(b"settle_guarded_match\n"); }
+    a_guarded_match_is_decided(world, runtime);
+    7usize
+}

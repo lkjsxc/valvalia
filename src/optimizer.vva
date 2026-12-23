@@ -1,5 +1,6 @@
-//! Untrusted IR-to-IR inlining. This module grants no checked-program authority.
-use crate::ir::{Function, Instruction, Op, Place, Program, Projection};
+//! Untrusted IR-to-IR inlining and removal of decided enum tests. This module grants no checked-program authority.
+use std::collections::BTreeSet;
+use crate::ir::{Function, Instruction, Op, Place, Program, Projection, Type, TypeKind};
 
 /// The measured default is selected separately from the transformation itself.
 pub fn default_limit() -> usize { 0 }
@@ -10,6 +11,8 @@ pub fn build_limit() -> usize { 32 }
 pub struct Rewrite {
     pub program: Option<Program>,
     pub calls: usize,
+    /// Enum tests removed because every path to them already knew the variant.
+    pub tests: usize,
     pub functions: usize,
 }
 #[derive(Clone, Copy)]
@@ -148,9 +151,12 @@ struct CalleeSlot {
 }
 impl CalleeSlot {
     fn replace(&mut self, published: &mut Function, replacement: Function) {
+        self.changed();
+        *published = replacement;
+    }
+    fn changed(&mut self) {
         self.entry = None;
         self.version = self.version.checked_add(1).expect("inliner version overflow");
-        *published = replacement;
     }
     fn addressed(&mut self, callee: &Function) -> &[bool] {
         let current = match &self.entry {
@@ -451,21 +457,513 @@ fn rewrite(
     Some((rewritten, calls))
 }
 
+// A branch that ends by building `None`, followed by a test for `Some`, has
+// decided that test. The passes below drop a decided test and keep the side it
+// selects. Where only some branches of the preceding `if` decide it, they move
+// the test into each branch first. Every path keeps its other instructions, in
+// their order and with their locations, so no trap or cleanup moves.
+//
+// The recheck does not prove which side runs. `ways` alone answers for that.
+
+/// Most instructions that moving one test may add to a body.
+const DUPLICATED: usize = 16;
+/// Joins that one question looks into. Each doubles the paths to follow.
+const JOINS: usize = 6;
+/// Instructions that deciding the tests of a body may visit, for each one it holds.
+const VISITS: usize = 256;
+
+struct Settling {
+    /// The locals that hold an enum itself, not a reference to one.
+    enums: Vec<bool>,
+    removed: usize,
+    /// Visits left. Without any, every answer is unknown and nothing moves.
+    visits: usize,
+}
+
+/// Paths into a point, by what they know of "this local holds this variant".
+/// Paths that never arrive are not counted.
+#[derive(Clone, Copy)]
+struct Ways { yes: usize, no: usize, open: usize }
+impl Ways {
+    fn known(holds: bool) -> Ways {
+        if holds { Ways { yes: 1, no: 0, open: 0 } } else { Ways { yes: 0, no: 1, open: 0 } }
+    }
+    fn unknown() -> Ways { Ways { yes: 0, no: 0, open: 1 } }
+    fn holds(&self) -> bool { self.yes > 0 && self.no == 0 && self.open == 0 }
+    fn fails(&self) -> bool { self.no > 0 && self.yes == 0 && self.open == 0 }
+    fn arrives(&self) -> bool { self.yes + self.no + self.open > 0 }
+    /// Several paths that agree count once: nothing has to move into them.
+    fn settled(self) -> Ways {
+        if self.holds() { return Ways::known(true); }
+        if self.fails() { return Ways::known(false); }
+        if self.yes + self.no == 0 && self.open > 0 { return Ways::unknown(); }
+        self
+    }
+    /// A split decided before the enclosing branch cannot be used inside it.
+    fn outside(self) -> Ways {
+        if self.yes > 0 && self.no + self.open > 0 || self.no > 0 && self.open > 0 { Ways::unknown() } else { self }
+    }
+}
+/// The `if` or `loop` that the `else` or `end` at `close` belongs to, and the
+/// `else` between them.
+fn opening(body: &[Instruction], close: usize) -> (usize, Option<usize>) {
+    let mut depth = 0usize;
+    let mut middle = None;
+    let mut at = close;
+    while at > 0 {
+        at -= 1;
+        match body[at].op {
+            Op::End => depth += 1,
+            Op::Else => { if depth == 0 { middle = Some(at); } }
+            Op::If { .. } | Op::Loop => {
+                if depth == 0 { return (at, middle); }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    panic!("unbalanced branch")
+}
+/// The `else` and `end` of the `if` at `open`.
+fn closing(body: &[Instruction], open: usize) -> (Option<usize>, usize) {
+    let mut depth = 0usize;
+    let mut middle = None;
+    let mut at = open + 1;
+    while at < body.len() {
+        match body[at].op {
+            Op::If { .. } | Op::Loop => depth += 1,
+            Op::Else => { if depth == 0 { middle = Some(at); } }
+            Op::End => {
+                if depth == 0 { return (middle, at); }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    panic!("unbalanced branch")
+}
+/// Whether moving this test into the branches before it stays within bounds.
+fn worth_moving(ways: Ways, between: usize, held: usize, other: usize) -> bool {
+    if ways.yes + ways.no == 0 { return false; }
+    repeated(ways.yes + ways.no + ways.open, between) + repeated(ways.yes + ways.open, held)
+        + repeated(ways.no + ways.open, other) <= DUPLICATED
+}
+fn repeated(paths: usize, length: usize) -> usize {
+    if paths > 1 { (paths - 1) * length } else { 0 }
+}
+fn tail(body: &mut Vec<Instruction>, from: usize) -> Vec<Instruction> {
+    let mut result = Vec::new();
+    while body.len() > from { result.push(body.pop().unwrap()); }
+    result.reverse();
+    result
+}
+impl Settling {
+    /// Whether the budget still allows this many visits.
+    fn visit(&mut self, count: usize) -> bool {
+        if count > self.visits { self.visits = 0; return false; }
+        self.visits -= count;
+        true
+    }
+    /// A test of a whole local, used by the `if` after it. The recheck refuses any other use once it is gone.
+    fn tested(&self, body: &[Instruction], at: usize) -> Option<(usize, usize)> {
+        if at + 1 >= body.len() { return None; }
+        let Op::TagTest { dst, place, variant } = &body[at].op else { return None; };
+        if !place.projections.is_empty() || !self.enums[place.local] { return None; }
+        let Op::If { condition } = body[at + 1].op else { return None; };
+        if condition != *dst { return None; }
+        Some((place.local, *variant))
+    }
+    /// Follow `local` back from `end` to what last decided its variant.
+    fn ways(&mut self, body: &[Instruction], end: usize, local: usize, variant: usize, joins: usize) -> Ways {
+        let mut local = local;
+        let mut at = end;
+        while at > 0 {
+            if !self.visit(1) { return Ways::unknown(); }
+            at -= 1;
+            match &body[at].op {
+                Op::Return { .. } | Op::Trap { .. } | Op::Break | Op::Continue
+                    | Op::BreakTo { .. } | Op::ContinueTo { .. } => return Ways { yes: 0, no: 0, open: 0 },
+                Op::Loop => return Ways::unknown(),
+                Op::End => {
+                    let (open, middle) = opening(body, at);
+                    if !self.visit(at - open) { return Ways::unknown(); }
+                    if joins == 0 || matches!(body[open].op, Op::Loop) { return Ways::unknown(); }
+                    let last = self.ways(body, at, local, variant, joins - 1);
+                    let first = match middle {
+                        Some(middle) => self.ways(body, middle, local, variant, joins - 1),
+                        // Without an `else`, the other path skips from the `if`.
+                        None => self.skipped(body, open, local, variant, joins - 1),
+                    };
+                    return Ways {
+                        yes: first.yes + last.yes, no: first.no + last.no, open: first.open + last.open,
+                    }.settled();
+                }
+                Op::If { .. } => {
+                    if at > 0 {
+                        if let Some((seen, held)) = self.tested(body, at - 1) {
+                            if seen == local { return Ways::known(held == variant); }
+                        }
+                    }
+                    return self.ways(body, at, local, variant, joins).outside();
+                }
+                Op::Else => {
+                    let (open, _) = opening(body, at);
+                    if !self.visit(at - open) { return Ways::unknown(); }
+                    return self.skipped(body, open, local, variant, joins);
+                }
+                Op::Variant { dst, variant: built, .. } => {
+                    if *dst == local { return Ways::known(*built == variant); }
+                }
+                Op::Read { dst, place, .. } => {
+                    if *dst == local {
+                        if !place.projections.is_empty() { return Ways::unknown(); }
+                        local = place.local;
+                    }
+                }
+                Op::Assign { place, src } => {
+                    if place.local == local {
+                        if !place.projections.is_empty() { return Ways::unknown(); }
+                        local = *src;
+                    }
+                }
+                Op::Drop { place } | Op::DropIf { place } => {
+                    if place.local == local { return Ways::unknown(); }
+                }
+                Op::Borrow { place, mutable: true, .. } | Op::SliceBorrow { place, mutable: true, .. }
+                    | Op::ViewRange { place, mutable: true, .. } => {
+                    if place.local == local { return Ways::unknown(); }
+                }
+                op => { if op.destination() == Some(local) { return Ways::unknown(); } }
+            }
+        }
+        Ways::unknown()
+    }
+    /// What the path that fails the `if` at `open` knows.
+    fn skipped(&mut self, body: &[Instruction], open: usize, local: usize, variant: usize, joins: usize) -> Ways {
+        if open > 0 {
+            if let Some((seen, held)) = self.tested(body, open - 1) {
+                // Failing another variant's test says nothing certain about this one.
+                if seen == local { return if held == variant { Ways::known(false) } else { Ways::unknown() }; }
+            }
+        }
+        self.ways(body, open, local, variant, joins).outside()
+    }
+    /// Append `input` to a finished `output`, deciding each test against it.
+    fn settle(&mut self, output: &mut Vec<Instruction>, input: &[Instruction]) {
+        let mut at = 0usize;
+        while at < input.len() {
+            let Some((local, variant)) = self.tested(input, at) else {
+                at = self.settle_other(output, input, at);
+                continue;
+            };
+            let known = self.ways(output, output.len(), local, variant, JOINS);
+            if known.yes + known.no == 0 {
+                output.push(input[at].clone());
+                at += 1;
+                continue;
+            }
+            let (middle, close) = closing(input, at + 1);
+            let _ = self.visit(close - at);
+            let held = &input[at + 2..middle.unwrap_or(close)];
+            let other = match middle { Some(middle) => &input[middle + 1..close], None => &input[close..close] };
+            if known.holds() || known.fails() {
+                self.removed += 1;
+                self.settle(output, if known.holds() { held } else { other });
+                at = close + 1;
+                continue;
+            }
+            // A split answer comes from the nearest join, across straight code.
+            let mut join = output.len();
+            while !matches!(output[join - 1].op, Op::End) { join -= 1; }
+            let (open, split) = opening(output, join - 1);
+            if !worth_moving(known, output.len() - join, held.len(), other.len())
+                || !self.visit(output.len() - open + close - at) {
+                output.push(input[at].clone());
+                at += 1;
+                continue;
+            }
+            let between = tail(output, join);
+            let end = output.pop().unwrap();
+            let (separator, second) = match split {
+                Some(split) => {
+                    let second = tail(output, split + 1);
+                    (output.pop().unwrap(), second)
+                }
+                None => {
+                    let mut separator = output[open].clone();
+                    separator.op = Op::Else;
+                    (separator, Vec::new())
+                }
+            };
+            let moved = &input[at..close + 1];
+            self.rejoin(output, &between, moved, (local, variant));
+            output.push(separator);
+            for instruction in second { output.push(instruction); }
+            self.rejoin(output, &between, moved, (local, variant));
+            output.push(end);
+            at = close + 1;
+        }
+    }
+    /// Append what is not a test beside its `if`, and return where to go on.
+    fn settle_other(&mut self, output: &mut Vec<Instruction>, input: &[Instruction], at: usize) -> usize {
+        if let Op::If { condition } = input[at].op {
+            let unused = self::at(&input[at], Op::Drop { place: Place::local(condition) });
+            // An empty branch says nothing, but the checker would still take
+            // the variant it tests for the one that reaches its end.
+            if at + 1 < input.len() && matches!(input[at + 1].op, Op::End) {
+                output.push(unused);
+                return at + 2;
+            }
+            // A guarded match stores each result before it branches on it.
+            if let Some((test, local, variant)) = self.earlier_test(output, condition) {
+                let known = self.ways(output, test, local, variant, JOINS);
+                if known.holds() || known.fails() {
+                    let (middle, close) = closing(input, at);
+                    let _ = self.visit(close - at);
+                    self.removed += 1;
+                    output.push(unused);
+                    if known.holds() { self.settle(output, &input[at + 1..middle.unwrap_or(close)]); }
+                    else if let Some(middle) = middle { self.settle(output, &input[middle + 1..close]); }
+                    return close + 1;
+                }
+            }
+        }
+        output.push(input[at].clone());
+        at + 1
+    }
+    /// The test in the straight code at the end of `body` that set `condition`.
+    fn earlier_test(&mut self, body: &[Instruction], condition: usize) -> Option<(usize, usize, usize)> {
+        let mut at = body.len();
+        while at > 0 && self.visit(1) {
+            at -= 1;
+            match &body[at].op {
+                Op::TagTest { dst, place, variant } => {
+                    if *dst == condition {
+                        if !place.projections.is_empty() || !self.enums[place.local] { return None; }
+                        return Some((at, place.local, *variant));
+                    }
+                }
+                Op::Assign { place, .. } | Op::Borrow { place, .. } => { if place.local == condition { return None; } }
+                Op::If { .. } | Op::Else | Op::End | Op::Loop => return None,
+                op => { if op.destination() == Some(condition) { return None; } }
+            }
+        }
+        None
+    }
+    fn rejoin(
+        &mut self, output: &mut Vec<Instruction>, between: &[Instruction], moved: &[Instruction],
+        test: (usize, usize),
+    ) {
+        if !self.ways(output, output.len(), test.0, test.1, JOINS).arrives() { return; }
+        for instruction in between { output.push(instruction.clone()); }
+        self.settle(output, moved);
+    }
+}
+fn settle_function(types: &[Type], function: &mut Function) -> usize {
+    let mut enums = Vec::new();
+    for local in &function.locals { enums.push(matches!(types[local.ty].kind, TypeKind::Enum { .. })); }
+    let visits = VISITS * function.body.len();
+    let mut settling = Settling { enums, removed: 0, visits };
+    let mut possible = false;
+    for at in 0..function.body.len() {
+        if let Some((local, variant)) = settling.tested(&function.body, at) {
+            let known = settling.ways(&function.body, at, local, variant, JOINS);
+            if known.yes + known.no > 0 { possible = true; break; }
+        }
+    }
+    if !possible { return 0; }
+    settling.visits = visits;
+    let mut body = Vec::new();
+    settling.settle(&mut body, &function.body);
+    if settling.removed == 0 { return 0; }
+    function.body = body;
+    hand_over_payloads(types, function);
+    delete_unread_enums(types, function);
+    settling.removed
+}
+
+// Once its tests are gone, such an enum only carries a payload from the branch
+// that built it to the code beside it. Hand the payload over directly, then
+// delete the enums that nothing reads.
+fn copied_enum(types: &[Type], function: &Function, local: usize) -> bool {
+    matches!(types[function.locals[local].ty].kind, TypeKind::Enum { copy: true, .. })
+}
+/// The construction in this straight code whose payload `local` still holds.
+fn built(body: &[Instruction], end: usize, local: usize, variant: usize) -> Option<usize> {
+    let mut local = local;
+    let mut at = end;
+    while at > 0 {
+        at -= 1;
+        match &body[at].op {
+            Op::Variant { dst, variant: built, .. } => {
+                if *dst == local { return if *built == variant { Some(at) } else { None }; }
+            }
+            Op::Read { dst, place, .. } => {
+                if *dst == local {
+                    if !place.projections.is_empty() { return None; }
+                    local = place.local;
+                }
+            }
+            Op::Assign { place, src } => {
+                if place.local == local {
+                    if !place.projections.is_empty() { return None; }
+                    local = *src;
+                }
+            }
+            Op::Borrow { place, mutable: true, .. } | Op::SliceBorrow { place, mutable: true, .. }
+                | Op::ViewRange { place, mutable: true, .. } => {
+                if place.local == local { return None; }
+            }
+            Op::If { .. } | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue | Op::BreakTo { .. }
+                | Op::ContinueTo { .. } | Op::Return { .. } | Op::Trap { .. } => return None,
+            op => { if op.destination() == Some(local) { return None; } }
+        }
+    }
+    None
+}
+fn hand_over_payloads(types: &[Type], function: &mut Function) {
+    // For each construction, the payload copies to take before it.
+    let mut taken: Vec<Vec<Instruction>> = vec![Vec::new(); function.body.len()];
+    let mut changed = false;
+    for at in 0..function.body.len() {
+        let Op::Read { dst, place, moving: false } = &function.body[at].op else { continue; };
+        if place.projections.len() != 1 || !copied_enum(types, function, place.local) { continue; }
+        let Projection::VariantField(variant, field) = place.projections[0] else { continue; };
+        let Some(from) = built(&function.body, at, place.local, variant) else { continue; };
+        let Op::Variant { fields, .. } = &function.body[from].op else { continue; };
+        let (dst, source) = (*dst, fields[field]);
+        let carried = function.locals.len();
+        let mut local = function.locals[source].clone();
+        local.mutable = false;
+        function.locals.push(local);
+        taken[from].push(self::at(&function.body[from], Op::Read {
+            dst: carried, place: Place::local(source), moving: false,
+        }));
+        function.body[at].op = Op::Read { dst, place: Place::local(carried), moving: true };
+        changed = true;
+    }
+    if !changed { return; }
+    let mut body = Vec::new();
+    for (at, instruction) in function.body.iter().enumerate() {
+        for copy in &taken[at] { body.push(copy.clone()); }
+        body.push(instruction.clone());
+    }
+    function.body = body;
+}
+fn delete_unread_enums(types: &[Type], function: &mut Function) {
+    let mut uses = Uses {
+        first: vec![None; function.locals.len()],
+        last: vec![None; function.locals.len()],
+        addressed: vec![false; function.locals.len()],
+    };
+    // A whole transfer reads its source only if its destination is read.
+    let mut transfers: Vec<(usize, usize)> = Vec::new();
+    for (at, instruction) in function.body.iter().enumerate() {
+        match &instruction.op {
+            Op::Variant { fields, .. } => { for field in fields { uses.local(*field, at); } }
+            Op::Read { dst, place, .. } => {
+                if place.projections.is_empty() { transfers.push((*dst, place.local)); }
+                else { uses.instruction(&instruction.op, at); }
+            }
+            Op::Assign { place, src } => {
+                if place.projections.is_empty() { transfers.push((place.local, *src)); }
+                else { uses.instruction(&instruction.op, at); }
+            }
+            Op::Drop { place } | Op::DropIf { place } => {
+                if !place.projections.is_empty() { uses.place(place, at); }
+            }
+            op => uses.instruction(op, at),
+        }
+    }
+    let mut unread = Vec::new();
+    for local in 0..function.locals.len() {
+        unread.push(local >= function.params && uses.last[local].is_none() && copied_enum(types, function, local));
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (to, from) in &transfers {
+            if unread[*from] && !unread[*to] { unread[*from] = false; changed = true; }
+        }
+    }
+    if !unread.contains(&true) { return; }
+    let mut body = Vec::new();
+    for instruction in &function.body {
+        match &instruction.op {
+            Op::Variant { dst, fields, .. } => {
+                if unread[*dst] {
+                    for field in fields { body.push(self::at(instruction, Op::Drop { place: Place::local(*field) })); }
+                    continue;
+                }
+            }
+            Op::Read { dst, place, moving } => {
+                if unread[*dst] {
+                    if *moving && !unread[place.local] { body.push(self::at(instruction, Op::Drop { place: place.clone() })); }
+                    continue;
+                }
+            }
+            Op::Assign { place, src } => {
+                if unread[place.local] {
+                    if !unread[*src] { body.push(self::at(instruction, Op::Drop { place: Place::local(*src) })); }
+                    continue;
+                }
+            }
+            Op::Drop { place } | Op::DropIf { place } => { if unread[place.local] { continue; } }
+            _ => {}
+        }
+        body.push(instruction.clone());
+    }
+    function.body = body;
+}
+
 fn rewrite_at(
-    index: usize, functions: &mut [Function], eligible: &[Option<Shape>],
-    memberships: &[Vec<usize>], analyses: &mut [CalleeSlot], report: &mut Rewrite,
+    index: usize, types: &[Type], functions: &mut [Function], eligible: &[Option<Shape>],
+    memberships: &[Vec<usize>], analyses: &mut [CalleeSlot], settled: bool, report: &mut Rewrite,
 ) {
-    if let Some((function, calls)) = rewrite(index, functions, eligible, memberships, analyses) {
+    let mut calls = 0usize;
+    if let Some((function, expanded)) = rewrite(index, functions, eligible, memberships, analyses) {
         analyses[index].replace(&mut functions[index], function);
-        report.calls += calls;
-        report.functions += 1;
+        calls = expanded;
+    }
+    // Inlining puts most constructions next to their tests.
+    let tests = if settled { settle_function(types, &mut functions[index]) } else { 0 };
+    if tests > 0 { analyses[index].changed(); }
+    report.calls += calls;
+    report.tests += tests;
+    if calls + tests > 0 { report.functions += 1; }
+}
+
+// A custom trap's code is the rank of its message among all messages in the
+// program. Where the last trap with some message went with a decided test, leave
+// one behind the end of its function, which no path reaches.
+fn keep_messages(original: &Program, candidate: &mut Program) {
+    let mut kept: BTreeSet<String> = BTreeSet::new();
+    for function in &candidate.functions {
+        for instruction in &function.body {
+            if let Op::Trap { message } = &instruction.op {
+                if !kept.contains(message) { kept.insert(message.clone()); }
+            }
+        }
+    }
+    for (index, function) in original.functions.iter().enumerate() {
+        for instruction in &function.body {
+            if let Op::Trap { message } = &instruction.op {
+                if kept.contains(message) { continue; }
+                kept.insert(message.clone());
+                candidate.functions[index].body.push(instruction.clone());
+            }
+        }
     }
 }
 
-/// Threshold zero performs no transformation. Other thresholds bound each
+/// Threshold zero performs no transformation at all. Other thresholds bound each
 /// expanded call's IR instruction count, including parameter/result transfers.
-pub fn inline(program: &Program, threshold: usize) -> Rewrite {
-    let mut report = Rewrite { program: None, calls: 0, functions: 0 };
+pub fn inline(program: &Program, threshold: usize) -> Rewrite { rewritten(program, threshold, true) }
+/// Only the calls, for a program whose first candidate the recheck refused.
+pub fn inline_calls(program: &Program, threshold: usize) -> Rewrite { rewritten(program, threshold, false) }
+fn rewritten(program: &Program, threshold: usize, settled: bool) -> Rewrite {
+    let mut report = Rewrite { program: None, calls: 0, tests: 0, functions: 0 };
     if threshold == 0 { return report; }
     let count = program.functions.len();
     let mut callers = vec![Vec::new(); count];
@@ -480,14 +978,9 @@ pub fn inline(program: &Program, threshold: usize) -> Rewrite {
         }
     }
     let mut ready = Vec::new();
-    let mut possible = false;
     for index in 0..count {
         if remaining[index] == 0 { ready.push(index); }
-        if !callers[index].is_empty() && shape(&program.functions[index], threshold).is_some() {
-            possible = true;
-        }
     }
-    if !possible { return report; }
     let mut candidate = program.clone();
     let memberships = seal_memberships(program);
     let mut analyses = Vec::new();
@@ -500,7 +993,7 @@ pub fn inline(program: &Program, threshold: usize) -> Rewrite {
     while cursor < ready.len() {
         let index = ready[cursor];
         cursor += 1;
-        rewrite_at(index, &mut candidate.functions, &eligible, &memberships, &mut analyses, &mut report);
+        rewrite_at(index, &program.types, &mut candidate.functions, &eligible, &memberships, &mut analyses, settled, &mut report);
         eligible[index] = shape(&candidate.functions[index], threshold);
         processed[index] = true;
         for caller in &callers[index] {
@@ -512,9 +1005,10 @@ pub fn inline(program: &Program, threshold: usize) -> Rewrite {
     // use already processed acyclic bodies once; retained calls stay ordinary.
     for index in 0..count {
         if !processed[index] {
-            rewrite_at(index, &mut candidate.functions, &eligible, &memberships, &mut analyses, &mut report);
+            rewrite_at(index, &program.types, &mut candidate.functions, &eligible, &memberships, &mut analyses, settled, &mut report);
         }
     }
-    if report.calls != 0 { report.program = Some(candidate); }
+    if report.tests != 0 { keep_messages(program, &mut candidate); }
+    if report.calls + report.tests != 0 { report.program = Some(candidate); }
     report
 }

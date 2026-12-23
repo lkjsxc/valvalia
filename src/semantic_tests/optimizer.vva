@@ -1,5 +1,6 @@
 //! Independent admission, fallback and original-IR/native optimization contracts.
 use crate::{check, frontend, interpreter, ir, ir_text, native, optimizer, reuse, runtime, source};
+mod branches;
 mod forwarding;
 mod wrappers;
 
@@ -434,5 +435,5 @@ pub fn run(world: &mut World, trace: bool) -> usize {
     instruction_file_identity_and_rejection_location();
     if trace { world.stdout().write(b"inline_trap_message_identity\n"); }
     copied_trap_messages_keep_exact_codes(world, &runtime);
-    12usize + forwarding::run(world, &runtime, trace) + wrappers::run(world, &runtime, trace)
+    12usize + branches::run(world, &runtime, trace) + forwarding::run(world, &runtime, trace) + wrappers::run(world, &runtime, trace)
 }

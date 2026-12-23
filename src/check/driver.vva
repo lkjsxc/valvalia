@@ -2651,6 +2651,7 @@ struct Memo {
     test_shared_front: usize,
     build_reused: usize,
     inline_calls: usize,
+    inline_tests: usize,
     inline_functions: usize,
     inline_attempts: usize,
     inline_accepted: usize,
@@ -2683,7 +2684,7 @@ impl Memo {
             embedded_sources: Vec::new(),
             inputs: Vec::new(), source_inputs: Vec::new(), input_snapshot: BTreeMap::new(), front_reused: 0, front_definitions: 0, front_functions: 0, valid_inputs: true, runtime_input: None,
             check_attempts: 0, checked_reused: 0, checked_rechecked: 0, checked_local_reused: 0, emitted_reused: 0, test_reused: 0, test_rerun: 0, test_shared_front: 0, build_reused: 0,
-            inline_calls: 0, inline_functions: 0, inline_attempts: 0, inline_accepted: 0, inline_rejected: 0,
+            inline_calls: 0, inline_tests: 0, inline_functions: 0, inline_attempts: 0, inline_accepted: 0, inline_rejected: 0,
         }
     }
     fn stats(&self, stats: &mut Stats) {
@@ -2700,6 +2701,7 @@ impl Memo {
         stats.count("test_shared_front", self.test_shared_front);
         stats.count("build_reused", self.build_reused);
         stats.count("inline_calls", self.inline_calls);
+        stats.count("inline_tests", self.inline_tests);
         stats.count("inline_functions", self.inline_functions);
         stats.count("inline_attempts", self.inline_attempts);
         stats.count("inline_accepted", self.inline_accepted);
@@ -2901,16 +2903,20 @@ fn select_checked(
         None => optimizer::default_limit(),
     };
     if limit == 0 { return Ok(crate::check::Selection::unchanged(original)); }
-    let rewrite = optimizer::inline(original.program(), limit);
-    memo.inline_calls += rewrite.calls;
-    memo.inline_functions += rewrite.functions;
+    let mut rewrite = optimizer::inline(original.program(), limit);
     stats.mark("inline")?;
-    let Some(candidate) = rewrite.program else {
-        return Ok(crate::check::Selection::unchanged(original));
-    };
-    memo.inline_attempts += 1;
-    let result = check_reusing_with_prior(candidate, memo, options.roundtrip, Some(original.checked()), stats);
-    stats.mark("check_optimized")?;
+    let mut result = check_rewrite(&mut rewrite, &original, options, stats, memo)?;
+    if matches!(result, Some(Err(_))) && rewrite.tests > 0 {
+        // Removed enum tests are the likely cause. Calls alone gain far more.
+        memo.inline_rejected += 1;
+        rewrite = optimizer::inline_calls(original.program(), limit);
+        stats.mark("inline")?;
+        result = check_rewrite(&mut rewrite, &original, options, stats, memo)?;
+    }
+    memo.inline_calls += rewrite.calls;
+    memo.inline_tests += rewrite.tests;
+    memo.inline_functions += rewrite.functions;
+    let Some(result) = result else { return Ok(crate::check::Selection::unchanged(original)); };
     if let Err(problems) = &result {
         for problem in problems {
             if problem.code == "E_TEST" {
@@ -2922,6 +2928,17 @@ fn select_checked(
     if selected.rejected() { memo.inline_rejected += 1; }
     else { memo.inline_accepted += 1; }
     Ok(selected)
+}
+
+fn check_rewrite(
+    rewrite: &mut optimizer::Rewrite, original: &crate::check::Checked, options: &Options,
+    stats: &mut Stats, memo: &mut Memo,
+) -> Result<Option<Result<crate::check::Checked, Vec<ast::Diagnostic>>>, String> {
+    let Some(candidate) = rewrite.program.take() else { return Ok(None); };
+    memo.inline_attempts += 1;
+    let result = check_reusing_with_prior(candidate, memo, options.roundtrip, Some(original.checked()), stats);
+    stats.mark("check_optimized")?;
+    Ok(Some(result))
 }
 
 fn check_reusing(

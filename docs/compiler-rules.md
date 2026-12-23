@@ -377,6 +377,7 @@ admission and execution, and retain refusal controls for diagnostic changes.
 - Lower scalar Clone to Read. Inline small acyclic bodies with `--inline-limit` and forward
  dead temporaries. An ordinary `build` defaults to 32. Use the measured inline64 producer policy
  in bootstrap and the Rust witness. See the [13.466% result](../bench/compiler-native-inline64.md).
+ The same pass drops an enum test whose outcome every path to it already decides.
 - `build --profile` embeds function, operation-kind and copy-site maps and opts into
  OUTPUT.samples.PID. `--profile-ir PATH` exports the exact checked native selection. Explicit
  `--copy-sites` detail requires that companion and positive `--limit`/`--bytes` bounds.

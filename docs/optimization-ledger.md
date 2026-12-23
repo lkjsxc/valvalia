@@ -341,6 +341,51 @@ source at limit 0 side by side: 3,683.7 to 3,653.4 G user instructions and 419.6
 to 417.0 s of CPU time, which is within noise. The output shrank from 53,709,377
 to 50,928,193 bytes. Peak memory was 2.50 and 2.58 GB.
 
+## Enum tests that are already decided (2026-12-23)
+
+An iterator step builds `Some(x)` or `None`, and the caller tests it at once.
+After inlining, the pass in `src/optimizer.vva` drops a test when every path to
+it knows the variant. When only the branches of the preceding `if` know, it
+moves the test into them and copies at most 16 instructions. The payload then
+goes straight to its arm, and an enum that nothing reads is deleted. The
+candidate is rechecked like any other inlining. The recheck does not prove which
+arm runs, so random programs compare it with the original interpreter.
+
+A refused candidate used to lose every inlined call in the program without a
+word. The first version of this pass was refused for guarded matches, which
+includes the compiler itself. The pass now also decides a test that was stored
+before its branch. If the recheck still refuses, it checks a second candidate
+that has the calls but keeps the tests. `--stats` counts both. The pass visits
+at most 256 instructions for each one in a function, then leaves the remaining
+tests alone. Without that limit, one function with 640 tests of the same value
+spent 8.7 s in this pass. It now spends 0.09 s and keeps most of those tests.
+
+In a byte scan written with and without the enum, the two loops now take the
+same time: 4.98 and 5.20 ms, minimum of 18 trials each on devmain.
+
+The six programs gain little. User instructions of one run, with identical
+output bytes:
+
+| Program | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| particle fluid | 4.50 G | 4.40 G | −2.2% |
+| order report | 23.64 G | 23.63 G | 0.0% |
+| SAT solver, 150 variables | 9.22 G | 9.21 G | −0.1% |
+| SAT solver, 200 variables | 45.04 G | 45.02 G | 0.0% |
+| script interpreter | 6.05 G | 6.04 G | −0.2% |
+| ordered store | 1.44 G | 1.44 G | −0.1% |
+| state explorer | 19.44 G | 19.42 G | −0.1% |
+
+They keep 1,148 tests of a whole local. 655 of these start a block, such as a
+later arm of the same match, and 339 follow a call that stays a call. The six
+executables shrank from 1,577,632 to 1,565,344 bytes.
+
+The compiler reproduces itself at limits 0 and 64. Side by side on devmain, the
+compilers before and after built the same source at limit 64 in 640.5 and 629.3 s
+of CPU time, which is within noise. That output shrank from 75,780,725 to
+75,096,693 bytes. Peak memory was 2.35 and 2.37 GB. The rewrite itself, with the
+tests, took 8.9 s of elapsed time, up from 6.3 s.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux
