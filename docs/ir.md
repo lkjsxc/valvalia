@@ -1207,18 +1207,26 @@ parameter. The loan starts from a whole local, or reborrows such a loan. Its
 payload can be reborrowed, and `assign` can update a `Copy` part of a payload
 that is still present.
 At each reachable instruction the
-checker resolves descriptor origins and records writes, extraction of affine
-storage, and escaping aliases. `vec_push` writes and consumes its receiver
-descriptor. `vec_pop` also removes storage from the logical payload. Copies and
-releasing a descriptor leave the owner live. Destructive or escaping uses of
-a protected loan are refused at the instruction or direct call that performs
-them. A loan with a bounded source is protected if an owner lies in or behind
-the bound and the loan's referent type can occur in an owner's payload.
+checker resolves descriptor origins and records writes, extraction of the
+affine value at a place, removal of storage strictly inside a place, and
+escaping aliases. `vec_push` writes and consumes its receiver descriptor.
+`vec_pop` also removes from inside its receiver. Copies and releasing a
+descriptor leave the owner live. A protected loan is one whose referent is the
+payload of an owner or a part of it. Its aliases may not escape, and the
+payload itself may not be extracted. Parts may be extracted or removed. The
+checker refuses at the instruction or direct call that performs the operation.
+
+A loan with a bounded source is treated as a loan of the payload if an owner
+lies in or behind the bound and the referent type can occur in an owner's
+payload. If the bound is a payload without an owner in it, a referent of
+another type is a part, and one of the payload's own type may be the payload.
 
 Each summary is indexed by input reference leaf, with field and variant paths
 for affected storage. A path denotes its subtree. Dynamic or unresolved paths
 widen to their visible prefix, and paths longer than 16 steps widen to the
-first 16. The checker composes reachable calls to a fixed point using the
+first 16. An extraction whose path was widened becomes a removal at the prefix.
+A removal that a callee performs behind a loan stored in its input counts as
+extraction of that loan's referent, because the row does not name which part. The checker composes reachable calls to a fixed point using the
 numeric callee operand and the resolved argument origins at each site.
 Optimizer recheck recomposes these calls even when the caller body is reused.
 The same write paths support a frame check at a selected call site. Writing a

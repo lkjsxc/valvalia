@@ -1,0 +1,10 @@
+// expect: reject E_OBLIGATION
+// The helper replaces what lies behind a loan stored in its input.
+struct State { name: String, n: i64 }
+struct View<'a> { state: &'a mut State }
+linear struct Change { state: State }
+fn reset(v: &mut View<'_>) { *v.state = State { name: String::new(), n: 0i64 }; }
+fn again(v: &mut View<'_>) { reset(v); }
+impl Change { fn new() -> Change { Change { state: State { name: String::from("abc"), n: 1i64 } } } fn end(self) -> i64 { let s = self.state; s.n } fn f(&mut self) { let mut v = View { state: &mut self.state }; again(&mut v); } }
+
+pub fn probe() -> i64 { let mut c = Change::new(); c.f(); c.end() }

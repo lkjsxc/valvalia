@@ -1,5 +1,9 @@
-// expect: reject E_OBLIGATION
+// expect: value 312
 struct State { log: Vec<i64>, spare: Vec<i64> }
 linear struct Change { state: State }
-impl Change { fn take(&mut self) { let a = std::mem::replace(&mut self.state.log, Vec::new()); drop(std::mem::replace(&mut self.state.spare, a)); } }
-pub fn probe() -> i64 { 0i64 }
+impl Change {
+    fn new() -> Change { Change { state: State { log: vec![1i64, 2i64], spare: vec![7i64] } } }
+    fn take(&mut self) { let a = std::mem::replace(&mut self.state.log, vec![4i64, 5i64, 6i64]); drop(std::mem::replace(&mut self.state.spare, a)); }
+    fn end(self) -> i64 { let s = self.state; s.log.len() as i64 * 100i64 + s.spare[0usize] * 10i64 + s.spare[1usize] }
+}
+pub fn probe() -> i64 { let mut c = Change::new(); c.take(); c.end() }

@@ -1,7 +1,13 @@
-// expect: reject E_OBLIGATION 11
+// expect: value 45
 struct Node { value: i64, next: Option<Box<Node>> }
 linear struct Chain { head: Box<Node> }
 impl Chain {
+    fn new() -> Chain {
+        let c = Box::new(Node { value: 5i64, next: None });
+        let b = Box::new(Node { value: 4i64, next: Some(c) });
+        Chain { head: Box::new(Node { value: 1i64, next: Some(b) }) }
+    }
+    fn end(self) -> i64 { let h = self.head; let mut n = h.value; match &h.next { Some(b) => { n = b.value * 10i64; if b.next.is_some() { n += 100i64; } } None => {} } n }
     fn cut(&mut self) -> Option<Box<Node>> {
         let mut cur: &mut Node = &mut *self.head;
         loop {
@@ -11,4 +17,8 @@ impl Chain {
         std::mem::replace(&mut cur.next, None)
     }
 }
-pub fn probe() -> i64 { 0i64 }
+pub fn probe() -> i64 {
+    let mut c = Chain::new();
+    let cut = match c.cut() { Some(n) => n.value, None => 0i64 };
+    c.end() + cut
+}

@@ -1180,11 +1180,13 @@ impl Change {
 fn work(change: &mut Change) { change.write(1i64); change.write(2i64); }
 ```
 
-A borrower can read the payload, assign its `Copy` parts, append to a `Vec`
-and pass a loan of a part to a helper. It cannot move, replace or drop
-anything the payload owns, or return a reference into it. That includes
-`self.state.name = String::from("x")` and `pop`: both remove storage from the
-token. The checker follows the loan through helpers, branches and views whose
+A borrower can read the payload and change its parts: assign a field, push to
+and pop from a `Vec`, insert into a map, or pass a loan of a part to a helper
+that does so. It cannot move, replace or drop the payload itself, here
+`self.state`, or return a reference into it. When the payload is a `Vec`,
+`push` and `pop` change parts of it and `self.entries = Vec::new()` replaces
+it. A part can be replaced but not moved out without a replacement, as behind
+any other loan. The checker follows the loan through helpers, branches and views whose
 exact element it does not know. The loan of a token can only be a local or a
 parameter; it cannot be returned, stored in a value or captured by a closure.
 The payload type cannot

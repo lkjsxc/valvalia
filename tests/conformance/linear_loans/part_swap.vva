@@ -1,0 +1,7 @@
+// expect: value 6251
+fn swap(a: &mut Vec<i64>, b: &mut Vec<i64>) { let t = std::mem::replace(a, Vec::new()); let u = std::mem::replace(b, t); drop(std::mem::replace(a, u)); }
+struct S { a: Vec<i64>, b: Vec<i64> }
+linear struct T { s: S }
+impl T { fn new(n: i64) -> T { T { s: S { a: vec![n], b: vec![n + 1i64] } } } fn end(self) -> i64 { let l = self.s; l.a[0usize] * 10i64 + l.b[0usize] }
+ fn f(&mut self, o: &mut T) { swap(&mut self.s.a, &mut o.s.b); } }
+pub fn probe() -> i64 { let mut t = T::new(1i64); let mut o = T::new(5i64); t.f(&mut o); t.end() * 100i64 + o.end() }

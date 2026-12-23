@@ -1,0 +1,8 @@
+// expect: value 5
+struct S { a: String }
+linear struct T { s: Box<S> }
+fn put(b: &mut Box<S>) { **b = S { a: String::from("five5") }; }
+fn deep(b: &mut Box<S>) { put(b); }
+impl T { fn new() -> T { T { s: Box::new(S { a: String::new() }) } } fn end(self) -> i64 { let l = self.s; l.a.len() as i64 }
+ fn f(&mut self) { deep(&mut self.s); } }
+pub fn probe() -> i64 { let mut t = T::new(); t.f(); t.end() }

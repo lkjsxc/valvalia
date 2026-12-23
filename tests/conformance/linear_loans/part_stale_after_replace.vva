@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+struct State { name: String, n: i64 }
+linear struct Change { state: State }
+impl Change { fn f(&mut self) -> usize { let r = &self.state.name; self.state.name = String::from("x"); r.len() } }
+pub fn probe() -> i64 { 0i64 }

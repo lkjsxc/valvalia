@@ -1,5 +1,13 @@
-// expect: reject E_OBLIGATION
+// expect: value 32
 enum State { Open(Vec<i64>), Closed }
 linear struct Change { state: State }
-impl Change { fn take(&mut self) -> Vec<i64> { match &mut self.state { State::Open(v) => std::mem::replace(v, Vec::new()), State::Closed => Vec::new() } } }
-pub fn probe() -> i64 { 0i64 }
+impl Change {
+    fn begin() -> Change { Change { state: State::Open(vec![1i64, 2i64, 3i64]) } }
+    fn take(&mut self) -> Vec<i64> { match &mut self.state { State::Open(v) => std::mem::replace(v, vec![9i64, 9i64]), State::Closed => Vec::new() } }
+    fn end(self) -> i64 { let s = self.state; match s { State::Open(v) => v.len() as i64, State::Closed => 0i64 } }
+}
+pub fn probe() -> i64 {
+    let mut c = Change::begin();
+    let old = c.take();
+    old.len() as i64 * 10i64 + c.end()
+}

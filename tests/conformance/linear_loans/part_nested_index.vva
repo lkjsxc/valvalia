@@ -1,0 +1,6 @@
+// expect: reject E_OBLIGATION
+linear struct Inner { list: Vec<i64> }
+linear struct Outer { all: Vec<(Inner, i64)> }
+fn clear(v: &mut Vec<i64>) { *v = Vec::new(); }
+impl Outer { fn f(&mut self) { clear(&mut self.all[0usize].0.list); } }
+pub fn probe() -> i64 { 0i64 }

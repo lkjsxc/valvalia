@@ -5,8 +5,15 @@ use super::*;
 // place. Bound recursive call-path growth by the same prefix representation.
 pub(super) const PATH_LIMIT: usize = 16;
 
+// `Extract`: the affine value at the path left it. `Remove`: only storage
+// strictly inside the path, or behind a loan stored there, did.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Kind { Write, Extract, Escape }
+pub(super) enum Kind { Write, Extract, Escape, Remove }
+
+// Where a referent lies relative to the nearest must-consume owner around it.
+// `Payload` includes the owner itself and any referent that may be a payload.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Depth { Outside, Payload, Part }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Effect {
@@ -22,7 +29,12 @@ struct Target {
     input: Option<InputLeaf>,
     path: Vec<Projection>,
     exact: bool,
-    protected: bool,
+    // The referent lies strictly inside the storage that `path` names.
+    strict: bool,
+    // The callee holds this loan itself, not a loan stored behind its input.
+    direct: bool,
+    depth: Depth,
+    referent: Option<usize>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,33 +108,46 @@ pub(super) fn parameter_path(function: &Function, types: &[Type], index: usize,
     Some((InputLeaf { index, projections: selector.to_vec() }, inner, start))
 }
 
-// Where a path leaves the storage outside must-consume owners: `None` inside
-// an owner, otherwise the last type it names and whether it got to its end.
-fn outside_owner(types: &[Type], function: &Function, mut ty: usize, path: &[Projection]) -> Option<(usize, bool)> {
+fn descend(types: &[Type], depth: Depth, from: usize, to: usize) -> Depth {
+    if lent_owner(types, from) || lent_owner(types, to) { return Depth::Payload; }
+    if depth == Depth::Outside { Depth::Outside } else { Depth::Part }
+}
+
+// The last type a path names, its depth, and whether the path got to its end.
+fn locate(types: &[Type], function: &Function, mut ty: usize, path: &[Projection]) -> (usize, Depth, bool) {
+    let mut depth = if lent_owner(types, ty) { Depth::Payload } else { Depth::Outside };
     for step in path {
-        if lent_owner(types, ty) { return None; }
-        let Some(next) = place_step(types, function, ty, step) else { return Some((ty, false)); };
+        let Some(next) = place_step(types, function, ty, step) else { return (ty, depth, false); };
+        depth = descend(types, depth, ty, next);
         ty = next;
     }
-    if lent_owner(types, ty) { None } else { Some((ty, true)) }
+    (ty, depth, true)
 }
 
 pub(super) fn eligible_ancestor(types: &[Type], function: &Function, place: &Place) -> bool {
-    outside_owner(types, function, function.locals[place.local].ty, &place.projections).is_none()
+    let (_, depth, _) = locate(types, function, function.locals[place.local].ty, &place.projections);
+    depth != Depth::Outside
 }
 
-// A bound names storage around its referent. If an owner lies in or behind
-// that storage, a referent of a payload's type may be part of the payload.
-fn protected_source(facts: &TypeFacts, types: &[Type], function: &Function, ty: usize,
-    path: &[Projection], exact: bool, referent: Option<usize>) -> bool {
-    let Some((bound, complete)) = outside_owner(types, function, ty, path) else { return true; };
-    if (exact && complete) || !facts.linear_access.at(bound) { return false; }
-    let Some(referent) = referent else { return true; };
-    facts.linear_payload.at(match types[referent].kind {
-        TypeKind::Slice { inner, .. } => inner,
-        TypeKind::Str => U8,
-        _ => referent,
-    })
+// A bound names storage around its referent, or the referent itself. If an
+// owner lies in or behind that storage, a referent of a payload's type may be
+// a payload. Otherwise only a referent of the bound's own type can be the bound.
+fn source_depth(facts: &TypeFacts, types: &[Type], function: &Function, ty: usize,
+    path: &[Projection], exact: bool, referent: Option<usize>) -> Depth {
+    let (bound, depth, complete) = locate(types, function, ty, path);
+    if exact && complete { return depth; }
+    if facts.linear_access.at(bound) {
+        if depth != Depth::Outside { return Depth::Payload; }
+        let Some(referent) = referent else { return Depth::Payload; };
+        let stored = match types[referent].kind {
+            TypeKind::Slice { inner, .. } => inner,
+            TypeKind::Str => U8,
+            _ => referent,
+        };
+        return if facts.linear_payload.at(stored) { Depth::Payload } else { Depth::Outside };
+    }
+    if depth == Depth::Payload && referent.is_some_and(|ty| ty != bound) { return Depth::Part; }
+    depth
 }
 
 fn referent(types: &[Type], function: &Function, holder: &Place) -> Option<usize> {
@@ -135,18 +160,20 @@ fn referent(types: &[Type], function: &Function, holder: &Place) -> Option<usize
 fn target(facts: &TypeFacts, types: &[Type], function: &Function, source: &SourceBound,
     referent: Option<usize>, through_loan: bool) -> Target {
     let origin = &source.origin;
-    let mut result = Target { input: None, path: Vec::new(), exact: source.exact, protected: false };
+    let mut result = Target { input: None, path: Vec::new(), exact: source.exact, strict: false, direct: true,
+        depth: Depth::Outside, referent };
     match origin.root {
         Root::Static => {}
         Root::Local(local) => {
-            result.protected = through_loan
-                && protected_source(facts, types, function, function.locals[local].ty, &origin.projections,
+            if through_loan {
+                result.depth = source_depth(facts, types, function, function.locals[local].ty, &origin.projections,
                     source.exact, referent);
+            }
         }
         Root::Parameter(index) => {
             if let Some((input, mut ty, start)) = parameter_path(function, types, index, &origin.projections) {
                 let path = &origin.projections[start..];
-                result.protected = protected_source(facts, types, function, ty, path, source.exact, referent);
+                result.depth = source_depth(facts, types, function, ty, path, source.exact, referent);
                 result.input = Some(input);
                 for projection in path {
                     let Some(next) = field_step(types, ty, projection) else { break; };
@@ -154,7 +181,9 @@ fn target(facts: &TypeFacts, types: &[Type], function: &Function, source: &Sourc
                     result.path.push(projection.clone());
                     ty = next;
                 }
-                result.exact = result.exact && result.path.len() == path.len();
+                let cut = result.path.len() != path.len();
+                result.strict = cut || (!source.exact && referent.is_some_and(|referent| referent != ty));
+                result.exact = result.exact && !cut;
             }
         }
     }
@@ -170,7 +199,8 @@ pub(super) fn check_destructive(facts: &TypeFacts, types: &[Type], function: &Fu
     if state.reachable {
         let resolved = resolve_origin(state, place);
         for source in &resolved.sources {
-            if target(facts, types, function, source, place_type(types, function, place), !resolved.parents.is_empty()).protected {
+            let found = target(facts, types, function, source, place_type(types, function, place), !resolved.parents.is_empty());
+            if found.depth == Depth::Payload {
                 return Err(destructive(line));
             }
         }
@@ -217,7 +247,8 @@ fn exposed_targets(facts: &TypeFacts, types: &[Type], function: &Function, state
         }
         let mut found = target(facts, types, function, &source, ty, true);
         found.exact = found.exact && direct;
-        if found.input.is_some() || found.protected { result.insert(found); }
+        found.direct = direct;
+        if found.input.is_some() || found.depth != Depth::Outside { result.insert(found); }
     }
     result
 }
@@ -244,8 +275,16 @@ pub(super) fn actual_effects(state: &State, args: &[usize], row: &Summary) -> Ve
     effects.into_iter().collect()
 }
 
-fn record(body: &mut Body, target: Target, kind: Kind, line: usize) -> Result<(), Diagnostic> {
-    if target.protected && kind != Kind::Write { return Err(destructive(line)); }
+// A borrower may change, replace or remove parts of a payload. The payload
+// itself stays, and no alias of it or of a part outlives the borrower.
+fn record(body: &mut Body, target: Target, mut kind: Kind, line: usize) -> Result<(), Diagnostic> {
+    let refused = match kind {
+        Kind::Write | Kind::Remove => false,
+        Kind::Extract => target.depth == Depth::Payload,
+        Kind::Escape => target.depth != Depth::Outside,
+    };
+    if refused { return Err(destructive(line)); }
+    if kind == Kind::Extract && target.strict { kind = Kind::Remove; }
     if let Some(input) = target.input {
         body.effects.insert(Effect { input, path: target.path, kind });
     }
@@ -389,7 +428,12 @@ pub(super) fn observe(body: &mut Body, program: &Program, facts: &TypeFacts, fun
                 place_effect(body, facts, types, function, state, &place, Kind::Extract, line)?;
             }
         }
-        Op::Intrinsic { name: IntrinsicOp::VecPop | IntrinsicOp::CellReplace, args, .. } => {
+        Op::Intrinsic { name: IntrinsicOp::VecPop, args, .. } => {
+            let place = receiver(args[0]);
+            place_effect(body, facts, types, function, state, &place, Kind::Write, line)?;
+            place_effect(body, facts, types, function, state, &place, Kind::Remove, line)?;
+        }
+        Op::Intrinsic { name: IntrinsicOp::CellReplace, args, .. } => {
             let place = receiver(args[0]);
             place_effect(body, facts, types, function, state, &place, Kind::Write, line)?;
             place_effect(body, facts, types, function, state, &place, Kind::Extract, line)?;
@@ -418,11 +462,38 @@ fn from_call(call: &Transfer, effect: &Effect) -> Option<Effect> {
     if call.input != effect.input { return None; }
     let input = call.target.input.as_ref()?.clone();
     let mut path = call.target.path.clone();
+    let mut strict = call.target.strict;
     if call.target.exact {
         let count = effect.path.len().min(PATH_LIMIT - path.len());
         path.extend_from_slice(&effect.path[..count]);
+        strict = count != effect.path.len();
+    } else if call.target.direct && !effect.path.is_empty() {
+        strict = true;
     }
-    Some(Effect { input, path, kind: effect.kind })
+    let kind = match effect.kind {
+        Kind::Extract if strict => Kind::Remove,
+        // The callee may have reached this whole referent through its input.
+        Kind::Remove if !call.target.direct && !strict => Kind::Extract,
+        kind => kind,
+    };
+    Some(Effect { input, path, kind })
+}
+
+// Whether a callee's effect on a loan it was given breaks the rule in `record`.
+fn destroys(types: &[Type], target: &Target, effect: &Effect) -> bool {
+    if target.depth == Depth::Outside || effect.kind == Kind::Write { return false; }
+    if effect.kind == Kind::Escape { return true; }
+    // Behind a stored loan the row does not say which part was reached.
+    if !target.direct { return target.depth == Depth::Payload; }
+    if effect.kind == Kind::Remove { return false; }
+    let Some(mut ty) = target.referent else { return true; };
+    let mut depth = target.depth;
+    for step in &effect.path {
+        let Some(next) = field_step(types, ty, step) else { return true; };
+        depth = descend(types, depth, ty, next);
+        ty = next;
+    }
+    depth == Depth::Payload
 }
 
 // All rows grow monotonically over a finite prefix domain. Newly discovered
@@ -464,8 +535,9 @@ pub(super) fn finish(program: &Program, bodies: &[Body], imported: Vec<Summary>)
     for (index, body) in bodies.iter().enumerate() {
         let function = &program.functions[index];
         for call in &body.calls {
-            if !call.target.protected { continue; }
-            if summaries[call.callee].iter().any(|effect| effect.input == call.input && effect.kind != Kind::Write) {
+            if call.target.depth == Depth::Outside { continue; }
+            if summaries[call.callee].iter().any(|effect| effect.input == call.input
+                && destroys(&program.types, &call.target, effect)) {
                 let row = &function.body[call.site];
                 let mut problem = destructive(row.line);
                 problem.file = row.file.unwrap_or(function.file);
@@ -513,6 +585,7 @@ pub(super) fn opaque(types: &[Type], function: &Function, row: &[Effect]) -> Sum
             visible += 1usize;
             ty = next;
         }
+        if visible != effect.path.len() && effect.kind == Kind::Extract { effect.kind = Kind::Remove; }
         effect.path.truncate(visible);
         effects.insert(effect);
     }

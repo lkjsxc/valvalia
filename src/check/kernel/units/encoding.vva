@@ -207,6 +207,7 @@ fn mutation_row(out: &mut Vec<u8>, row: &[mutations::Effect]) {
             mutations::Kind::Write => 0usize,
             mutations::Kind::Extract => 1usize,
             mutations::Kind::Escape => 2usize,
+            mutations::Kind::Remove => 3usize,
         };
         word(out, kind);
     }
@@ -332,6 +333,7 @@ impl<'a> Reader<'a> {
                 0usize => mutations::Kind::Write,
                 1usize => mutations::Kind::Extract,
                 2usize => mutations::Kind::Escape,
+                3usize => mutations::Kind::Remove,
                 _ => return None,
             };
             row.push(mutations::Effect { input: ir::InputLeaf { index, projections }, path, kind });

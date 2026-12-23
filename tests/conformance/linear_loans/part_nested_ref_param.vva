@@ -1,0 +1,10 @@
+// expect: reject E_OBLIGATION
+// Two helpers deep, behind a loan of a loan.
+struct S { a: String }
+linear struct T { s: S }
+fn inner(v: &mut &mut S) { **v = S { a: String::new() }; }
+fn mid(v: &mut &mut S) { inner(v); }
+fn top(s: &mut S) { let mut r = s; mid(&mut r); }
+impl T { fn new() -> T { T { s: S { a: String::new() } } } fn end(self) -> i64 { let l = self.s; l.a.len() as i64 }
+ fn f(&mut self) { top(&mut self.s); } }
+pub fn probe() -> i64 { let mut t = T::new(); t.f(); t.end() }

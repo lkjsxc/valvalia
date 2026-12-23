@@ -1,0 +1,7 @@
+// expect: reject E_OBLIGATION
+// A bounded view of a list node may be the payload node itself.
+struct Node { name: String, kids: Vec<Node> }
+linear struct Tree { root: Node }
+fn find(n: &mut Node, deep: bool) -> &mut Node { if deep { &mut n.kids[0usize] } else { n } }
+impl Tree { fn f(&mut self, deep: bool) { let n = find(&mut self.root, deep); *n = Node { name: String::new(), kids: Vec::new() }; } }
+pub fn probe() -> i64 { 0i64 }

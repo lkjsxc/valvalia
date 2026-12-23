@@ -1,0 +1,12 @@
+// expect: reject E_OBLIGATION
+// One of the two referents is the payload.
+struct State { name: String, n: i64 }
+linear struct Change { state: State }
+fn pick<'a>(c: bool, a: &'a mut State, b: &'a mut State) -> &'a mut State { if c { a } else { b } }
+impl Change {
+    fn f(&mut self, other: &mut State, c: bool) {
+        let p = pick(c, &mut self.state, other);
+        *p = State { name: String::new(), n: 0i64 };
+    }
+}
+pub fn probe() -> i64 { 0i64 }

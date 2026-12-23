@@ -1,0 +1,8 @@
+// expect: reject E_OBLIGATION
+// The whole struct payload, through a helper that takes the struct.
+struct State { name: String, n: i64 }
+linear struct Change { state: State }
+fn reset(s: &mut State) { *s = State { name: String::new(), n: 0i64 }; }
+impl Change { fn new() -> Change { Change { state: State { name: String::from("abc"), n: 1i64 } } } fn end(self) -> i64 { let s = self.state; s.n } fn f(&mut self) { reset(&mut self.state); } }
+
+pub fn probe() -> i64 { let mut c = Change::new(); c.f(); c.end() }
