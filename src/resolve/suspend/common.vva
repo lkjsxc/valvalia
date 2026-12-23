@@ -20,6 +20,15 @@ pub(super) fn written(name: &str) -> Option<String> {
     if name.starts_with(COMMON) { Some(name[COMMON.len()..].to_string()) } else { None }
 }
 
+fn listed(texts: &Vec<String>) -> String {
+    let mut out = String::new();
+    for (at, text) in texts.iter().enumerate() {
+        if at > 0usize { out.push(','); }
+        out.push_str(text);
+    }
+    out
+}
+
 fn region(program: &Program, id: TypeId) -> bool {
     matches!(&program.types[id].kind, Type::Path(path) if path.name.starts_with('\''))
 }
@@ -131,7 +140,7 @@ impl Expansion<'_> {
                         name = format!("#{}", binding.declaration);
                     }
                 }
-                format!("{name}<{}>", args.join(","))
+                format!("{name}<{}>", listed(&args))
             }
             Type::Ref { mutable, inner, .. } => format!("&{}{}", if *mutable { "mut " } else { "" }, self.type_key(*inner, given)?),
             Type::Slice(inner) => format!("[{}]", self.type_key(*inner, given)?),
@@ -140,7 +149,7 @@ impl Expansion<'_> {
                 if parts.is_empty() { return Ok("()".to_string()); }
                 let mut texts = Vec::new();
                 for part in parts { texts.push(self.type_key(*part, given)?); }
-                format!("({},)", texts.join(","))
+                format!("({},)", listed(&texts))
             }
             _ => return Err(problem(node.span, "this type cannot cross a suspension yet")),
         })

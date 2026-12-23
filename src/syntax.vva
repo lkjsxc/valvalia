@@ -3425,7 +3425,8 @@ impl Parser {
                     }
                 }
                 TypeFrame::SuspendResult { span, mut path } => {
-                    path.name = format!("{}{}", suspend::COMMON, &path.name[suspend::SUSPEND.len()..]);
+                    let owner = path.name[suspend::SUSPEND.len()..].to_string();
+                    path.name = format!("{}{owner}", suspend::COMMON);
                     path.args.push(value);
                     value = self.add_finished_type(Type::Path(path), span);
                 }

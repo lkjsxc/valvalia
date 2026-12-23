@@ -260,9 +260,8 @@ impl Compiler<'_> {
         if self.contracts.is_some() || !definition.attrs.iter().any(|attr| attr.name == "$hashed") { return Ok(None); }
         let span = definition.span;
         let function = self.functions[index].clone();
-        let (ir::TypeKind::Ref { inner: receiver, .. }, ir::TypeKind::Ref { inner: hasher, .. }) =
-            (&self.types[function.locals[0usize].ty].kind, &self.types[function.locals[1usize].ty].kind) else { return Ok(None); };
-        let (receiver, hasher) = (*receiver, *hasher);
+        let ir::TypeKind::Ref { inner: receiver, .. } = self.types[function.locals[0usize].ty].kind else { return Ok(None); };
+        let ir::TypeKind::Ref { inner: hasher, .. } = self.types[function.locals[1usize].ty].kind else { return Ok(None); };
         let live = vec![true; function.params];
         let mut body = Generated { compiler: self, function, live, span };
         body.hash_value(receiver, hasher)?;

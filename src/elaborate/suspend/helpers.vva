@@ -112,9 +112,9 @@ struct Known<'a> { types: &'a Vec<ir::Type>, text: Vec<usize> }
 /// call. The copy ends after the call, or where control leaves before it.
 fn lent(function: &mut ir::Function, call: usize, end: usize, local: usize, known: &Known<'_>, added: &mut Added) -> Option<Loan> {
     let from = defined(&function.body, end, local)?;
-    if let ir::Op::Call { function: target, args, .. } = &function.body[from].op {
-        if !known.text.contains(target) { return None; }
-        let (target, given) = (*target, args[0usize]);
+    if let ir::Op::Call { function: target, args, .. } = function.body[from].op.clone() {
+        if !known.text.contains(&target) { return None; }
+        let given = args[0usize];
         let mut loan = lent(function, call, from, given, known, added)?;
         if loan.slice || loan.text.is_some() || !kept(&function.body, from, end, loan.place.local) { return None; }
         if loan.mutable { return None; }
@@ -133,7 +133,8 @@ fn lent(function: &mut ir::Function, call: usize, end: usize, local: usize, know
         _ => return None,
     };
     let source = function.body[from].clone();
-    if let Some(ir::Projection::Deref) = loan.place.projections.first() {
+    let through = matches!(loan.place.projections.first(), Some(ir::Projection::Deref));
+    if through {
         if let Some(outer) = lent(function, call, from, loan.place.local, known, added) {
             let rest = loan.place.projections[1usize..].to_vec();
             if outer.slice {
@@ -295,7 +296,7 @@ fn append(function: &mut ir::Function, body: &mut Vec<ir::Instruction>, call: &i
             ir::Op::Drop { place } | ir::Op::DropIf { place }
                 if place.projections.is_empty() && loans.contains_key(&place.local) => continue,
             ir::Op::Read { dst, place, .. } if place.projections.is_empty() && loans.contains_key(&place.local) => {
-                viewed(function, body, &instruction, &loans[&place.local], dst);
+                viewed(function, body, &instruction, loans.get(&place.local).unwrap(), dst);
                 continue;
             }
             ir::Op::Read { dst, mut place, moving } => { direct(&mut place, &loans); ir::Op::Read { dst, place, moving } }

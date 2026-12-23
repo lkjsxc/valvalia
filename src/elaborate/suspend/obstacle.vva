@@ -22,7 +22,7 @@ impl Compiler<'_> {
             }
             if let Some(a::Item::Enum(index)) = item {
                 if self.source.enums[index].name == "$Turn" {
-                    let ir::TypeKind::Enum { variants, .. } = &self.types[ty].kind else { continue; };
+                    let ir::TypeKind::Enum { variants, .. } = self.types[ty].kind.clone() else { continue; };
                     let result = variants[1usize].fields[0usize].ty;
                     if !self.satisfies_identity(result, identity) {
                         if let Some(reason) = self.turn_obstacle(result, identity, wanted) { return Some(reason); }

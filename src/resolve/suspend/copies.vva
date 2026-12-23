@@ -11,7 +11,9 @@ const HASHED: &str = "$hashed";
 impl Expansion<'_> {
     pub(super) fn copied(span: Span) -> Attribute {
         let mut args = Vec::new();
-        for name in ["Clone", "PartialEq", "Eq"] { args.push(name.to_string()); }
+        args.push("Clone".to_string());
+        args.push("PartialEq".to_string());
+        args.push("Eq".to_string());
         Attribute { name: "derive".to_string(), args, span }
     }
 
