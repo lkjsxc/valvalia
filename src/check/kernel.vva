@@ -5869,6 +5869,13 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
                 "destructor must have signature fn(&mut T) -> ()",
             ));
         }
+        // A drop applies no contract, so the caller's record would miss a view
+        // that the body leaves in storage which is still there afterwards.
+        if let Some(ReturnSource::Leaves(leaves)) = &function.return_source {
+            if leaves.iter().any(|leaf| leaf.store.is_some() && classes::leaves_owner(&program.types, *ty, &leaf.projections[1..])) {
+                return Err(error(1, "E_BORROW", "destructor stores a view in storage that outlives its value"));
+            }
+        }
     }
     let linear_access = obligation_containment(&program.types, false, true);
     for witness in &program.dyn_witnesses {
