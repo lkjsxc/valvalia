@@ -1592,6 +1592,11 @@ this is the referent named by the slot, with the cut after its last dereference.
   The holder keeps side zero, and each taken leaf gets a side of its own. This
   happens before any other leaf of the contract is resolved.
 
+A destructor may advance a slot behind a reference of its value. It declares
+nothing: what the slot keeps is part of what it held, which the caller's record
+still covers ([case](../tests/conformance/taken/drop_advance.vva),
+[refusal](../tests/conformance/taken/reject_drop_store.vva)).
+
 A path through a slot keeps its name without a cut and overlaps every view that
 left the slot. The cut is part of the identity of a source, so no join merges the
 two names. The contract needs a direct call: dynamic slots, witnesses and callable

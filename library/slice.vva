@@ -1,5 +1,5 @@
-//! The concrete shared slice iterator is the ordinary source iterator.
-pub use crate::iter::Iter;
+//! The concrete slice iterators are the ordinary source iterators.
+pub use crate::iter::{Iter, IterMut};
 
 use crate::{Option, String, borrow::Borrow};
 use crate::iter::{DoubleEndedIterator, ExactSizeIterator, IntoIterator, Iterator};

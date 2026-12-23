@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// The iterator still borrows the owner after a destructor advanced it.
+struct Skip<'v, 'a> { items: &'v mut std::slice::IterMut<'a, usize> }
+impl<'v, 'a> Drop for Skip<'v, 'a> { fn drop(&mut self) { self.items.next(); } }
+pub fn probe() -> usize {
+    let mut values = vec![1usize, 2usize, 3usize];
+    let mut items = values.iter_mut();
+    { let skip = Skip { items: &mut items }; }
+    values[1] = 9;
+    if let Some(item) = items.next() { *item } else { 0 }
+}
+// diagnostic: 9:5: E_BORROW values[$] conflicts with exclusive borrow held by items.rest::Some.0 (created at 7:21)

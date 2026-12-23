@@ -1,0 +1,12 @@
+// expect: value 34
+// A destructor advances an iterator that outlives it. What the slot keeps is part of what
+// it held, so the caller's record of the iterator still covers it.
+struct Skip<'v, 'a> { items: &'v mut std::slice::IterMut<'a, usize> }
+impl<'v, 'a> Drop for Skip<'v, 'a> { fn drop(&mut self) { if let Some(item) = self.items.next() { *item = 30; } } }
+pub fn probe() -> usize {
+    let mut values = vec![1usize, 2usize, 3usize];
+    let mut items = values.iter_mut();
+    { let skip = Skip { items: &mut items }; }
+    if let Some(item) = items.next() { *item = 1; }
+    values[0] + values[1] + values[2]
+}

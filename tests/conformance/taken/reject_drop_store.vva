@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// A destructor leaves an item behind another reference of its value.
+struct Keep<'v, 'a> { items: &'v mut std::slice::IterMut<'a, usize>, kept: &'v mut Option<&'a mut usize> }
+impl<'v, 'a> Drop for Keep<'v, 'a> { fn drop(&mut self) { *self.kept = self.items.next(); } }
+pub fn probe() -> usize {
+    let mut values = vec![1usize, 2usize]; let mut kept: Option<&mut usize> = None;
+    let mut items = values.iter_mut();
+    { let keep = Keep { items: &mut items, kept: &mut kept }; }
+    values[0] = 9;
+    if let Some(item) = kept { *item } else { 0 }
+}
+// diagnostic: 4:59: E_BORROW a view written into this slot must be part of the view that left it
