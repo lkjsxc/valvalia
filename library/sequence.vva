@@ -936,7 +936,6 @@ pub struct Chunks<'a, T> {
     items: &'a [T],
     size: usize,
     start: usize,
-    exact: bool,
 }
 impl<'a, T> crate::iter::Iterator for Chunks<'a, T> {
     type Item = &'a [T];
@@ -944,12 +943,30 @@ impl<'a, T> crate::iter::Iterator for Chunks<'a, T> {
         let items = self.items;
         let start = self.start;
         let remaining = items.len() - start;
-        if remaining == 0 || (self.exact && remaining < self.size) {
-            return Option::None;
-        }
+        if remaining == 0 { return Option::None; }
         let end = if remaining < self.size { items.len() } else { start + self.size };
         self.start = end;
         Option::Some(&items[start..end])
+    }
+}
+/// Groups of exactly `size` elements; `remainder` is the tail that fills none.
+pub struct ChunksExact<'a, T> {
+    items: &'a [T],
+    rest: &'a [T],
+    size: usize,
+    start: usize,
+}
+impl<'a, T> ChunksExact<'a, T> {
+    pub fn remainder(&self) -> &'a [T] { self.rest }
+}
+impl<'a, T> crate::iter::Iterator for ChunksExact<'a, T> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        let start = self.start;
+        if start == items.len() { return Option::None; }
+        self.start = start + self.size;
+        Option::Some(&items[start..start + self.size])
     }
 }
 pub struct Windows<'a, T> {
@@ -993,7 +1010,7 @@ impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::Iterator for ChunkBy<'a, T, F
 pub trait SliceViews<T> {
     fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]);
     fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T>;
-    fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T>;
+    fn chunks_exact<'a>(&'a self, size: usize) -> ChunksExact<'a, T>;
     fn windows<'a>(&'a self, size: usize) -> Windows<'a, T>;
     fn chunk_by<'a, F: FnMut(&T, &T) -> bool>(&'a self, together: F) -> ChunkBy<'a, T, F>;
     fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize>;
@@ -1007,11 +1024,12 @@ impl<T> SliceViews<T> for [T] {
     }
     fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T> {
         if size == 0 { panic!("chunk size must be non-zero"); }
-        Chunks { items: self, size, start: 0, exact: false }
+        Chunks { items: self, size, start: 0 }
     }
-    fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T> {
+    fn chunks_exact<'a>(&'a self, size: usize) -> ChunksExact<'a, T> {
         if size == 0 { panic!("chunk size must be non-zero"); }
-        Chunks { items: self, size, start: 0, exact: true }
+        let whole = self.len() - self.len() % size;
+        ChunksExact { items: &self[..whole], rest: &self[whole..], size, start: 0 }
     }
     fn windows<'a>(&'a self, size: usize) -> Windows<'a, T> {
         if size == 0 { panic!("window size must be non-zero"); }
@@ -1049,7 +1067,7 @@ impl<T> SliceViews<T> for [T] {
 impl<T> SliceViews<T> for Vec<T> {
     fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]) { self.as_slice().split_at(mid) }
     fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T> { self.as_slice().chunks(size) }
-    fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T> { self.as_slice().chunks_exact(size) }
+    fn chunks_exact<'a>(&'a self, size: usize) -> ChunksExact<'a, T> { self.as_slice().chunks_exact(size) }
     fn windows<'a>(&'a self, size: usize) -> Windows<'a, T> { self.as_slice().windows(size) }
     fn chunk_by<'a, F: FnMut(&T, &T) -> bool>(&'a self, together: F) -> ChunkBy<'a, T, F> { self.as_slice().chunk_by(together) }
     fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize> {
@@ -1121,7 +1139,7 @@ impl<T: Clone + Ord, const N: usize> SliceSort<T> for [T; N] {
 impl<T, const N: usize> SliceViews<T> for [T; N] {
     fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]) { self.as_slice().split_at(mid) }
     fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T> { self.as_slice().chunks(size) }
-    fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T> { self.as_slice().chunks_exact(size) }
+    fn chunks_exact<'a>(&'a self, size: usize) -> ChunksExact<'a, T> { self.as_slice().chunks_exact(size) }
     fn windows<'a>(&'a self, size: usize) -> Windows<'a, T> { self.as_slice().windows(size) }
     fn chunk_by<'a, F: FnMut(&T, &T) -> bool>(&'a self, together: F) -> ChunkBy<'a, T, F> { self.as_slice().chunk_by(together) }
     fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize> { self.as_slice().binary_search_by(compare) }

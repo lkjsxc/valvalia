@@ -1026,7 +1026,9 @@ one structurally matching implementation fixes unresolved integer literals in
 that implementation's trait arguments before numeric defaults, so `drain(..2)`
 reads `2` as usize. Slices and Vec share `split_at`, `chunks`, `chunks_exact`,
 `windows` and the `binary_search` family, which follows Rust 1.97's probe order,
-so duplicates return the same index. In-place slice permutation (`swap`,
+so duplicates return the same index. `chunks_exact(size)` returns
+[`ChunksExact`](../tests/conformance/library_slice4/chunks_exact_rest.vva), whose
+`remainder()` is the tail that fills no chunk. In-place slice permutation (`swap`,
 `reverse`, `fill`, `sort`, `sort_by`, `sort_by_key` and the unstable names)
 cannot vacate a slot: it clones each moved element once and requires
 `T: Clone` until a checked slot exchange exists. `chunks_exact_mut` and
@@ -2194,8 +2196,11 @@ drop the remaining payloads in forward order.
 
 `std::collections::VecDeque` is an ordinary ring over `Vec<Option<T>>` with
 front/back push and pop, checked access, reserve/capacity, clear, truncate,
-append, `rotate_left`/`rotate_right` (panicking past the length), `Index<usize>`,
-shared and owning iteration, Clone, Default and conversion from Vec.
+append, [`insert` and `remove`](../tests/conformance/library_slice4/deque_edit.vva)
+at any position (moving the shorter side; `insert` panics past the length and
+`remove` returns None), `rotate_left`/`rotate_right` (panicking past the length), `Index<usize>`,
+shared and owning iteration, Clone, Default and conversion from Vec, also as
+`VecDeque::from(vec)`.
 Growth and wraparound preserve logical order. Truncate and cleanup destroy
 removed elements in forward logical order. It shares the existing heap-element
 and view restrictions. The qualified intrinsic `std::vec::Vec<T>` path keeps
