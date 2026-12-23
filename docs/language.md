@@ -2295,9 +2295,11 @@ Vec/slice borrowed queries work through `get` and related methods; `map[slice]`
 remains a projected slice/positional trait-region witness boundary. Primitive array, Vec and slice
 indexing retain their existing paths. An untyped index whose receiver contract
 remains unresolved retains the existing `usize` context for those built-in
-sequences. If lowering instead finds a nominal receiver with candidate Index
-implementations at that defaulted site, it requires a receiver or key annotation
-rather than choosing an implementation from the sequence default. Other missing
+sequences. A nominal receiver whose type inference learns late, such as a clone,
+selects like an annotated one: its only Index implementation, or the `i32` one for
+an unsuffixed literal key when there are several. If the receiver is still unknown
+when that default applies, lowering requires a receiver or key annotation rather
+than choosing an implementation from the sequence default. Other missing
 Index implementations name the receiver in the refusal. Range syntax keeps the
 existing built-in view rules; nominal range indexing remains unsupported.
 `IndexMut` is not provided; use `get_mut` or an entry method. No hash-table

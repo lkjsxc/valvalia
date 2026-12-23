@@ -1,5 +1,5 @@
-// expect: reject E_TYPE
-// witness: {"rustAccept":true}
+// expect: value 20
+// witness: {}
 use std::ops::Index;
 #[derive(Clone)]
 struct Values { signed: i64, unsigned: i64 }
@@ -16,4 +16,3 @@ pub fn probe() -> i64 {
     let copied = original.clone();
     copied[0]
 }
-// exact: $SOURCE:17:5: E_TYPE nominal index type needs an annotation; help: annotate the receiver or key
