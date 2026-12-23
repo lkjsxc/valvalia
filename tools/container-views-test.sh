@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Class selectors round trip through the public grammar, and the interpreter
-# exercises the escape controls independently of the checker.
+# exercises the escape controls independently of the checker. Each refusal here
+# and among the taken views is compared with its exact diagnostic.
 set -euo pipefail
 [[ $# == 1 ]] || { echo "usage: $0 COMPILER" >&2; exit 2; }
 compiler=$(realpath "$1")
@@ -10,18 +11,21 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/container-views.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 fail() { echo "container-views: $*" >&2; exit 1; }
-refused=0
-for input in "$cases"/r*.vva "$cases"/r*.vvair; do
-    grep -q 'expect: reject ' "$input" || continue
+refusal() {
+    local input=$1 out expected status=0
+    out=$work/refusal.${input##*/}
     expected=$(sed -n -E 's@^(//|#) diagnostic: @@p' "$input")
     [[ -n $expected ]] || fail "$input missing diagnostic"
-    status=0
-    "$compiler" check "$input" --library-dir library --no-store >"$work/out" 2>"$work/error" || status=$?
-    [[ $status == 1 && ! -s $work/out ]] || fail "$input refusal status or output"
-    [[ $(head -n 1 "$work/error") == "$input:$expected" ]] ||
-        { head -n 1 "$work/error" >&2; fail "$input expected $expected"; }
-    refused=$((refused + 1))
-done
+    "$compiler" check "$input" --library-dir library --no-store >"$out.out" 2>"$out.error" || status=$?
+    [[ $status == 1 && ! -s $out.out ]] || fail "$input refusal status or output"
+    [[ $(head -n 1 "$out.error") == "$input:$expected" ]] ||
+        { head -n 1 "$out.error" >&2; fail "$input expected $expected"; }
+}
+export -f refusal fail
+export compiler work
+refusals=$(grep -l 'expect: reject ' "$cases"/r*.vva "$cases"/r*.vvair tests/conformance/taken/*.vva tests/conformance/taken/*.vvair)
+refused=$(wc -l <<<"$refusals")
+xargs -P 4 -I{} bash -euo pipefail -c 'refusal "$1"' _ {} <<<"$refusals" || fail 'a refusal differs'
 roundtrip() {
     local name=$1 value=$2 pattern=$3 engine
     "$compiler" ir "$cases/$name.vva" --entry probe --library-dir library --no-store -o "$work/$name.vvair"

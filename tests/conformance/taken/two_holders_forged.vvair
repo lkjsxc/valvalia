@@ -141,3 +141,4 @@ local "z" 4 let
 @36 int 24 0
 @37 return 24
 endfn
+# diagnostic: 135:1: E_BORROW a call that takes a view out of its input needs one exact holder

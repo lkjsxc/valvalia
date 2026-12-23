@@ -24,3 +24,4 @@ pub fn probe() -> usize {
     kk2 = 7;
     *k + kk2
 }
+// diagnostic: 11:5: E_BORROW c.*.at conflicts with exclusive borrow held by $::Some.0 (created at 8:20)

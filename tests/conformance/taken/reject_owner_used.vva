@@ -18,3 +18,4 @@ pub fn probe() -> usize {
     v[0] = 5;
     *a
 }
+// diagnostic: 18:5: E_BORROW v[$] conflicts with exclusive borrow held by m.rest::Some.0 (created at 16:32)

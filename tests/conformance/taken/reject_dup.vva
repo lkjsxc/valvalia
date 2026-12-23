@@ -19,3 +19,4 @@ pub fn probe() -> usize {
     *b += 20;
     v[0]
 }
+// diagnostic: 5:5: E_BORROW a taken result must be part of the view that left its slot

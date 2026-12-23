@@ -60,3 +60,4 @@ local "n" 4 let
 @1 int 0 0
 @2 return 0
 endfn
+# diagnostic: 51:1: E_BORROW a view written into this slot must be part of the view that left it

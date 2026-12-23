@@ -18,3 +18,4 @@ pub fn probe() -> u32 {
     *x = 9;
     *x + *it.last
 }
+// diagnostic: 10:9: E_BORROW write changes external view provenance without a declared mutation contract

@@ -152,3 +152,4 @@ local "j" 4 let
 @48 drop 4
 @49 return 20
 endfn
+# diagnostic: 1:1: E_BORROW invalid returned-view source contract

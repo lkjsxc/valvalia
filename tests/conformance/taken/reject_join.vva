@@ -15,3 +15,4 @@ fn delta<'a>(it: &mut M<'a>, c: bool) -> usize {
     after - before
 }
 pub fn probe() -> usize { let mut v = [1usize, 2]; let mut m = M { rest: Some(&mut v) }; delta(&mut m, false) }
+// diagnostic: 12:18: E_BORROW p.*[$] conflicts with exclusive borrow held by it (supplied by a function parameter)

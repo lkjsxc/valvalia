@@ -16,3 +16,4 @@ pub fn probe() -> usize {
     { let mut v = [1usize, 2, 3]; let mut m = M { rest: Some(&mut v) }; x = m.next().unwrap(); }
     *x
 }
+// diagnostic: 16:5: E_BORROW v conflicts with exclusive borrow held by x (created at 16:77)

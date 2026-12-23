@@ -56,3 +56,4 @@ local "n" 4 let
 @1 int 0 0
 @2 return 0
 endfn
+# diagnostic: 44:1: E_BORROW self.*.at conflicts with exclusive borrow held by nx::Some.0 (created at 42:1)

@@ -151,3 +151,4 @@ local "j" 4 let
 @48 drop 4
 @49 return 20
 endfn
+# diagnostic: 124:1: E_BORROW m conflicts with exclusive borrow held by a (created at 116:1)

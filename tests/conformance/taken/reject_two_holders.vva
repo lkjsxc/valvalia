@@ -24,3 +24,4 @@ pub fn probe() -> usize {
     }
     *x
 }
+// diagnostic: 23:13: E_BORROW a call that takes a view out of its input needs one exact holder

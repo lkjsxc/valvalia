@@ -13,3 +13,4 @@ pub fn probe() -> u32 {
     { let mut v2 = [7u32, 8]; let mut it2 = M { rest: Some(&mut v2) }; cross(&mut it1, &mut it2); }
     it1.rest.take().unwrap()[0]
 }
+// diagnostic: 7:5: E_BORROW a view written into this slot must be part of the view that left it

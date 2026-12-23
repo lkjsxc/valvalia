@@ -16,3 +16,4 @@ pub fn probe() -> u32 {
     w[0] = 9;
     *x
 }
+// diagnostic: 7:9: E_BORROW a view written into this slot must be part of the view that left it

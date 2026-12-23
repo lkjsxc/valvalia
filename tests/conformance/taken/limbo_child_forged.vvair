@@ -109,3 +109,4 @@ local "n" 4 let
 @1 int 0 0
 @2 return 0
 endfn
+# diagnostic: 90:1: E_BORROW a view written into this slot is still reachable through exclusive borrow held by u (created at 87:1)

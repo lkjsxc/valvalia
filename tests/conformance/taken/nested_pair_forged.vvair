@@ -55,3 +55,4 @@ local "n" 4 let
 @1 int 0 0
 @2 return 0
 endfn
+# diagnostic: 1:1: E_BORROW invalid returned-view source contract

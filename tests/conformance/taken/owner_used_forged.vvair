@@ -131,3 +131,4 @@ local "j" 4 let
 @28 drop 4
 @29 return 20
 endfn
+# diagnostic: 126:1: E_BORROW v[i] conflicts with exclusive borrow held by a (created at 116:1)

@@ -18,3 +18,4 @@ pub fn probe() -> usize {
     while let Some(x) = m.next() { keep = Some(x); }
     *keep.unwrap()
 }
+// diagnostic: 18:25: E_BORROW m.rest::Some.0 conflicts with exclusive borrow held by keep::Some.0 (created at 18:48)

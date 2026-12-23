@@ -112,3 +112,4 @@ local "x" 4 let
 @59 drop 4
 @60 return 18
 endfn
+# diagnostic: 51:1: E_BORROW c.*.at conflicts with exclusive borrow held by filled::Some.0 (created at 48:1)

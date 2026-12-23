@@ -22,3 +22,4 @@ pub fn probe() -> usize {
     kk2 = 7;
     *k + kk2
 }
+// diagnostic: 5:1: E_BORROW a returned view has one source lifetime
