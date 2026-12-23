@@ -1,0 +1,6 @@
+// expect: value 7
+fn main() -> usize {
+ let k = 2usize; let n = 3usize; let mut s = 0usize;
+ let mut w = 9; while w > k.min(n) { w -= 1; s += 1; }
+ s
+}

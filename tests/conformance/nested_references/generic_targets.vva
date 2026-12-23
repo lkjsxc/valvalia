@@ -1,0 +1,9 @@
+// expect: value 117
+fn first<T: Clone>(v: &[T]) -> T { v[0].clone() }
+fn both<T: PartialEq>(a: &Vec<T>, b: &Vec<T>) -> bool { a == b }
+fn opt<T>(o: &Option<T>) -> bool { o.is_some() }
+fn main() -> i64 {
+    let v = vec![7i64, 8i64]; let r = &v; let rr = &r;
+    let o = Some(3i64); let po = &o; let ppo = &po;
+    first(rr) + if both(rr, r) { 10i64 } else { 0i64 } + if opt(ppo) { 100i64 } else { 0i64 }
+}

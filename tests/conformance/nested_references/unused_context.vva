@@ -1,0 +1,14 @@
+// expect: value 33
+struct P { n: i64 }
+fn size(p: &P) -> i64 { p.n }
+fn grow(v: &mut Vec<i64>, k: i64) { v.push(k); }
+fn same<T>(x: &T) -> &T { x }
+fn main() -> i64 {
+    let v = vec![P { n: 3i64 }, P { n: 8i64 }];
+    let f = |p, k| { let s = size(p); s + p.n + k };
+    let g = |v, k| grow(v, k);
+    let h = |x| *same(x);
+    let mut t = vec![1i64];
+    g(&mut t, 4i64);
+    f(&v[1], 2i64) + f(&&v[0], 1i64) + h(&4i64) + t[1]
+}

@@ -1,0 +1,14 @@
+// expect: value 11
+use std::collections::BTreeMap;
+struct Job { start: i64, end: i64 }
+fn clash(a: &Job, b: &Job) -> bool { a.start < b.end && b.start < a.end }
+fn weight(m: &BTreeMap<String, i64>, k: &str) -> i64 { match m.get(k) { Some(v) => *v, None => 0i64 } }
+fn main() -> i64 {
+    let jobs = vec![Job { start: 0i64, end: 4i64 }, Job { start: 3i64, end: 6i64 }, Job { start: 7i64, end: 9i64 }];
+    let mut pairs = 0i64;
+    for (i, a) in jobs.iter().enumerate() { pairs += jobs.iter().skip(i + 1).filter(|b| clash(a, b)).count() as i64; }
+    let mut m = BTreeMap::new(); m.insert("a".to_string(), 5i64); m.insert("b".to_string(), 6i64);
+    let keys = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+    let heavy = keys.iter().filter(|k| weight(&m, k) > 5i64).count() as i64;
+    pairs * 10i64 + heavy
+}

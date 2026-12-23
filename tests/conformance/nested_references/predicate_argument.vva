@@ -1,0 +1,15 @@
+// expect: value 221113
+struct P { n: i64 }
+fn size(p: &P) -> i64 { p.n }
+fn text(s: &str) -> usize { s.len() }
+fn main() -> i64 {
+    let v = vec![P { n: 3i64 }, P { n: 8i64 }, P { n: 9i64 }];
+    let w = vec!["a".to_string(), "bcd".to_string()];
+    let a = v.iter().filter(|p| size(p) > 5i64).count() as i64;
+    let b = v.iter().filter(|p| { let q = p; size(q) > 5i64 }).count() as i64;
+    let c = w.iter().filter(|s| text(s) > 1usize).count() as i64;
+    let d = v.iter().filter(|p| v.iter().all(|q| size(q) <= size(p))).count() as i64;
+    let e = size(v.iter().min_by_key(|p| size(p)).unwrap());
+    let f = v.iter().position(|p| size(p) > 5i64).unwrap() as i64;
+    a * 100000i64 + b * 10000i64 + c * 1000i64 + d * 100i64 + f * 10i64 + e
+}

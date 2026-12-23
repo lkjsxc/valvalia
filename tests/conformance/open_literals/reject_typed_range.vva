@@ -1,0 +1,2 @@
+// expect: reject E_TYPE
+fn main() -> usize { let k = 2usize; let mut c = 0; for _ in 0i32..k.min(4) { c += 1; } c }

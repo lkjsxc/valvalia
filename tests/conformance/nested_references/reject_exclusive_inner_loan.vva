@@ -1,0 +1,2 @@
+// expect: reject E_BORROW
+fn main() -> i64 { let mut a = 5i64; let r: &i64; { let m = &mut a; let mm = &m; r = mm; } a = 6i64; *r }

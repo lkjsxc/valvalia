@@ -1,0 +1,7 @@
+// expect: value 425
+fn fill(v: &mut [i64]) -> i64 { v[0] = 5i64; v[0] }
+fn n(v: &[i64]) -> usize { v.len() }
+fn main() -> i64 {
+    let e: &[i64] = &Vec::<i64>::new();
+    fill(&mut vec![1i64, 2i64]) + e.len() as i64 + n(&vec![1i64, 2i64]) as i64 * 10i64 + n(&(0i64..4i64).collect::<Vec<i64>>()) as i64 * 100i64
+}

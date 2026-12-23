@@ -2292,6 +2292,13 @@ impl ImplementationIndex {
             None => Vec::new(),
         }
     }
+    /// Whether some written implementation of a builtin trait may cover this head.
+    pub(crate) fn implements_builtin(&self, bound: &str, head: &str) -> bool {
+        match self.by_trait.get(&TraitIdentity::Builtin(bound.to_string())) {
+            Some(candidates) => !candidates.matching(Some(head)).is_empty(),
+            None => false,
+        }
+    }
     /// A method name and nominal receiver exclude unrelated implementations;
     /// generic and structural targets still require the complete matcher.
     pub(crate) fn method_candidates(

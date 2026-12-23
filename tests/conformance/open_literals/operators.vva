@@ -1,0 +1,11 @@
+// expect: value 1425913
+fn main() -> u64 {
+    let k = 2u64; let n = 9u64;
+    let a = 1 + k.min(n);
+    let b = 100 - k.max(n);
+    let c = if 3 > k.min(n) { 5 } else { k.max(n) };
+    let mut s = 0;
+    s += k.min(n);
+    let mut t = 7; t = n.min(k) * t;
+    a + b * 10 + c * 1000 + s * 10000 + t * 100000
+}

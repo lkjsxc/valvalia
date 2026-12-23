@@ -1,0 +1,14 @@
+// expect: value 111111
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Level { Low, High }
+fn main() -> usize {
+    let v = vec![4usize, 9usize, 2usize]; let w = vec![3u8, 5u8];
+    let mut c = 0;
+    for _ in 0..v.iter().copied().max().unwrap() { c += 1; }
+    if 5 == *w.iter().max().unwrap() { c += 100; }
+    if 1 < w.iter().map(|x| *x as usize).min().unwrap() { c += 1000; }
+    let top = Level::Low.max(Level::High); if top == Level::High { c += 10000; }
+    let o = Some(3i32).max(Some(4i32)); if o == Some(4) { c += 100000; }
+    for _ in (0..v.len().min(w.len())).rev() { c += 1; }
+    c
+}

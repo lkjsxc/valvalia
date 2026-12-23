@@ -25,10 +25,14 @@ Tuples, arrays, structs, `_` and `..` nest on the left; a struct needs every fie
 [Assignment cases](../tests/conformance/destructuring_assignment/).
 A `[T; 0]` binding gives `[]` its element type. An expected `&[T]` or an
 explicit `&[] as &[T]` supplies the same context for a borrowed empty array.
-Without an element type the binding is rejected. Where `&str` is expected,
-shared references such as `&&str` and `&&String` supply the inner view.
-The view keeps the original borrow and cannot outlive its source.
-[Slice and text cases](../tests/conformance/trait_resolution/borrowed_context.vva).
+Without an element type the binding is rejected. Where `&T` is expected, a
+reference to a reference such as `&&T` supplies the inner view at any depth,
+also for slices, text and boxed values. The view keeps the original borrow and
+cannot outlive its source. `&mut T` needs every layer to be `&mut`.
+[Slice and text cases](../tests/conformance/trait_resolution/borrowed_context.vva) ·
+[nested references](../tests/conformance/nested_references/).
+An unsuffixed number takes the type of the operand beside it, also when that
+operand is a method call, as in `0..k.min(n)`. [Cases](../tests/conformance/open_literals/).
 Traps terminate without cleanup or recovery; there is no unwinding.
 Cases: [scalar bits](../tests/reference/scalar_bits.vva), [evaluation order](../tests/reference/evaluation_order.vva).
 

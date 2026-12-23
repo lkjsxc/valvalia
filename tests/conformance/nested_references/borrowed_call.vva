@@ -1,0 +1,8 @@
+// expect: value 4320
+fn n(v: &[String]) -> usize { v.len() }
+fn make() -> Vec<i64> { vec![1i64, 2i64] }
+fn s(v: &[i64]) -> usize { v.len() }
+fn t(v: &str) -> usize { v.len() }
+fn main() -> usize {
+    n(&Vec::<String>::new()) + s(&make()) * 10 + s(&vec![1i64, 2i64, 3i64]) * 100 + t(&String::from("abcd")) * 1000 + n(&Vec::new()) + s(&Vec::with_capacity(4)) + t(&String::new())
+}

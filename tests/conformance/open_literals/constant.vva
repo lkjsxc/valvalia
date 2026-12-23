@@ -1,0 +1,16 @@
+// expect: value 4295053587
+const MASK: u32 = 15 | !255;
+const DAY: i64 = 24 * (60 * 60);
+const WIDE: u64 = 1 + (1 << 40);
+const BYTE: u8 = 1 + (2 * 3);
+const HALF: f32 = 2.0 * (1.5 + 0.25);
+const FLOAT: f32 = 1.0 + (0.1 + 0.2);
+fn main() -> i64 {
+    const LOCAL: u64 = 3 * (1000 * 1000);
+    let mut t = MASK as i64 + DAY + BYTE as i64;
+    if WIDE == 1099511627777u64 { t += 100i64; }
+    if HALF == 3.5f32 { t += 20i64; }
+    if FLOAT as f64 != 1.3f64 { t += 4i64; }
+    if LOCAL == 3000000u64 { t += 1i64; }
+    t
+}

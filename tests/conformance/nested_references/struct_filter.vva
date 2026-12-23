@@ -1,0 +1,11 @@
+// expect: value 9
+struct P { n: i64, s: String }
+fn size(p: &P) -> i64 { p.n + p.s.len() as i64 }
+fn main() -> i64 {
+    let v = vec![P { n: 3i64, s: "ab".to_string() }, P { n: 8i64, s: "c".to_string() }];
+    let big: Vec<&P> = v.iter().filter(|p| size(p) > 5i64).collect();
+    let r = &big;
+    let mut t = 0i64;
+    for p in r.iter() { t += size(p); }
+    t
+}

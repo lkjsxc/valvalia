@@ -96,6 +96,8 @@ impl Infer<'_, '_> {
         let mut index = 0;
         while index < params.len() && index < patterns.len() {
             let value = self.source_type(params[index].ty, &environment)?;
+            let root = self.root(value);
+            if self.definition.nodes[root].shape.is_none() { self.definition.nodes[root].parameter = true; }
             arguments.push(value);
             self.definition.bindings.insert(patterns[index], value);
             self.bind_pattern(patterns[index], value, true)?;
@@ -248,7 +250,15 @@ impl Infer<'_, '_> {
             return Err(err(span, "E_TYPE", "callable argument count differs"));
         }
         for index in 0..arguments.len() {
-            self.coerce(arguments[index], parameters[index], span)?;
+            let parameter = self.root(parameters[index]);
+            let open = self.definition.nodes[parameter].parameter && self.definition.nodes[parameter].shape.is_none();
+            if !produced && open {
+                // The declared bound types an unannotated parameter, before
+                // any use of it in the closure body does.
+                self.unify(arguments[index], parameters[index], span)?;
+            } else {
+                self.coerce(arguments[index], parameters[index], span)?;
+            }
         }
         self.unify(result, output, span)?;
         Ok(true)

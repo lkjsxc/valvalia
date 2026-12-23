@@ -1,0 +1,12 @@
+// expect: value 117
+fn sum(v: &[i64]) -> i64 { let mut t = 0i64; for x in v.iter() { t += *x; } t }
+fn len(s: &str) -> i64 { s.len() as i64 }
+fn main() -> i64 {
+    let rows = vec![vec![1i64, 2i64], vec![3i64, 4i64, 5i64]];
+    let b = rows.iter().filter(|r| sum(r) > 5i64).count() as i64;
+    let names = vec!["a".to_string(), "bcd".to_string()];
+    let c = names.iter().filter(|n| len(n) > 1i64).count() as i64;
+    let bx = Box::new(7i64); let rb = &bx; let rrb = &rb;
+    let p: &i64 = rrb;
+    b * 100i64 + c * 10i64 + *p
+}

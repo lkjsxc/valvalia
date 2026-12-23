@@ -1,0 +1,7 @@
+// expect: value 5
+fn main() -> usize {
+    let k = 2usize; let n = 3usize; let mut sum = 0usize;
+    for _ in 0..k.min(n) { sum += 1; }
+    for i in 0..n.max(k) { sum += i; }
+    sum
+}

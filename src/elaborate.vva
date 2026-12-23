@@ -3087,6 +3087,28 @@ impl Builder<'_, '_> {
         let span = self.compiler.source.exprs[id].span;
         self.coerce_value(value, expected.or(inferred), span)
     }
+    /// Whether removing reference layers from `have` leads to `want`, directly
+    /// or by the conversions that `coerce_value` applies to a plain reference.
+    fn referent_reaches(&self, mut have: usize, want: usize, span: a::Span) -> bool {
+        while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[have].kind {
+            if have == want { return true; }
+            have = inner;
+        }
+        if have == want { return true; }
+        match self.compiler.types[want].kind {
+            ir::TypeKind::Str if self.library_string(have, span) => return true,
+            ir::TypeKind::Slice { inner: element, .. } if !self.compiler.applications.contains_key(&have) =>
+                if matches!(self.compiler.types[have].kind, ir::TypeKind::Vec { inner } | ir::TypeKind::Array { inner, .. } if inner == element) {
+                    return true;
+                },
+            _ => {}
+        }
+        while let ir::TypeKind::Box { inner } = self.compiler.types[have].kind {
+            if inner == want { return true; }
+            have = inner;
+        }
+        false
+    }
     // Apply a declared reference conversion after evaluating its operand once.
     // This does not reborrow a source binding that has already been moved.
     fn coerce_value(
@@ -3114,8 +3136,8 @@ impl Builder<'_, '_> {
                     self.compiler.types[value.1].kind.clone(),
                 ) {
                     if !want_mut || have_mut {
-                        if !want_mut && matches!(self.compiler.types[want].kind, ir::TypeKind::Str)
-                            && matches!(self.compiler.types[have].kind, ir::TypeKind::Ref { mutable: false, .. })
+                        if !want_mut && have != want && matches!(self.compiler.types[have].kind, ir::TypeKind::Ref { mutable: false, .. })
+                            && self.referent_reaches(have, want, span)
                         {
                             // Copy the inner view once, preserving its original loan.
                             let inner = self.read(ir::Place {
@@ -3125,16 +3147,29 @@ impl Builder<'_, '_> {
                             self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, span.line);
                             return self.coerce_value(inner, expected, span);
                         }
+                        let mut inner = have;
+                        let mut place = ir::Place {
+                            local: value.0,
+                            projections: vec![ir::Projection::Deref],
+                        };
+                        // Reborrow through the remaining reference layers. An
+                        // exclusive result needs every layer exclusive.
+                        if self.referent_reaches(have, want, span) {
+                            while inner != want {
+                                let ir::TypeKind::Ref { inner: next, mutable } = self.compiler.types[inner].kind else { break; };
+                                if want_mut && !mutable { break; }
+                                inner = next;
+                                place.projections.push(ir::Projection::Deref);
+                            }
+                        }
                         if !want_mut
                             && matches!(self.compiler.types[want].kind, ir::TypeKind::Str)
-                            && self.library_string(have, span)
+                            && self.library_string(inner, span)
                         {
-                            let argument = if have_mut {
+                            let reborrow = have_mut || inner != have;
+                            let argument = if reborrow {
                                 self.borrow(
-                                    ir::Place {
-                                        local: value.0,
-                                        projections: vec![ir::Projection::Deref],
-                                    },
+                                    place,
                                     false,
                                     span.line,
                                 )?
@@ -3149,7 +3184,7 @@ impl Builder<'_, '_> {
                                 vec![argument],
                                 span,
                             )?;
-                            if have_mut {
+                            if reborrow {
                                 self.emit(
                                     ir::Op::Drop {
                                         place: ir::Place::local(value.0),
@@ -3159,11 +3194,6 @@ impl Builder<'_, '_> {
                             }
                             return Ok(result);
                         }
-                        let mut inner = have;
-                        let mut place = ir::Place {
-                            local: value.0,
-                            projections: vec![ir::Projection::Deref],
-                        };
                         if let ir::TypeKind::Slice { inner: element, .. } =
                             self.compiler.types[want].kind
                         {
@@ -3527,8 +3557,15 @@ impl Builder<'_, '_> {
                 } else if let Some(place) = self.image_place(value, mutable)? {
                     place
                 } else {
+                    // No value has an unsized type. A slice still tells an
+                    // array literal its element type.
+                    let literal = matches!(self.compiler.source.exprs[value].kind, a::Expr::Array(_));
                     let inner = expected.and_then(|t| match self.compiler.types[t].kind {
-                        ir::TypeKind::Ref { inner, .. } if !matches!(self.compiler.types[inner].kind, ir::TypeKind::Dyn { .. }) => Some(inner),
+                        ir::TypeKind::Ref { inner, .. } if match self.compiler.types[inner].kind {
+                            ir::TypeKind::Dyn { .. } | ir::TypeKind::Str => false,
+                            ir::TypeKind::Slice { .. } => literal,
+                            _ => true,
+                        } => Some(inner),
                         _ => None,
                     });
                     // A declared type that reaches its target through Deref
@@ -3598,8 +3635,15 @@ impl Builder<'_, '_> {
                     .or_else(|| self.hint(right))
                     .or(expected)
                     .map(|ty| self.primitive_value_type(ty));
-                let (left, ty) = self.primitive_operand(left, operand, node.span)?;
-                let (right, rt) = self.primitive_operand(right, Some(ty), node.span)?;
+                let ((left, ty), (right, rt)) = if self.typed_by_other(left, right) {
+                    // A constant's initializer has no inferred types, so its
+                    // declared type still has to reach nested literals.
+                    let right = self.primitive_operand(right, operand, node.span)?;
+                    (self.primitive_operand(left, Some(right.1), node.span)?, right)
+                } else {
+                    let left = self.primitive_operand(left, operand, node.span)?;
+                    (left, self.primitive_operand(right, Some(left.1), node.span)?)
+                };
                 if ty != rt {
                     return Err(err(
                         node.span,
@@ -4301,8 +4345,13 @@ impl Builder<'_, '_> {
             _ => return Err(err(p.span, "E_UNSUPPORTED", "for requires a name binding")),
         };
         let expected = self.hint(end).or_else(|| self.hint(start));
-        let (s, t) = self.expr(start, expected)?;
-        let (e, _) = self.expr(end, Some(t))?;
+        let ((s, t), (e, _)) = if self.typed_by_other(start, end) {
+            let end = self.expr(end, None)?;
+            (self.expr(start, Some(end.1))?, end)
+        } else {
+            let start = self.expr(start, expected)?;
+            (start, self.expr(end, Some(start.1))?)
+        };
         let counter = self.local(t, "$counter", true);
         self.emit(
             ir::Op::Assign {
