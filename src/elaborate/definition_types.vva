@@ -158,7 +158,6 @@ struct Node {
     blocked: bool,
     // Expression operations establish their own result types before coercions.
     producers: usize,
-    method_result: bool,
 }
 
 pub(super) struct DefinitionTypes {
@@ -619,7 +618,6 @@ struct Infer<'a, 'b> {
     obligations: Vec<Option<Obligation>>,
     queue: Vec<usize>,
     fallback: Vec<usize>,
-    pending_equalities: Vec<(Variable, Variable, a::Span)>,
     // Question marks whose error types stayed unknown through the first
     // solve; they fall back to equal errors (no From conversion).
     settled_tries: BTreeSet<usize>,
@@ -676,7 +674,6 @@ impl Infer<'_, '_> {
             float: false,
             blocked,
             producers: if blocked { 1 } else { 0 },
-            method_result: false,
         });
         self.waiting.push(Vec::new());
         self.projections.push(BTreeMap::new());
@@ -864,7 +861,6 @@ impl Infer<'_, '_> {
         self.definition.nodes[a].float |= self.definition.nodes[b].float;
         self.definition.nodes[a].blocked |= self.definition.nodes[b].blocked;
         self.definition.nodes[a].producers += self.definition.nodes[b].producers;
-        self.definition.nodes[a].method_result |= self.definition.nodes[b].method_result;
         let waiting_a = std::mem::replace(&mut self.waiting[a], Vec::new());
         let waiting_b = std::mem::replace(&mut self.waiting[b], Vec::new());
         for id in waiting_a {
@@ -1044,10 +1040,6 @@ impl Infer<'_, '_> {
             }
         }
         Ok(())
-    }
-    fn pending_method(&self, variable: Variable) -> bool {
-        let node = &self.definition.nodes[self.definition.root(variable)];
-        node.method_result && node.shape.is_none()
     }
     fn equality(&mut self, left: Variable, right: Variable, span: a::Span) -> Result<()> {
         // Equality's trait/autoderef selection is not an inference rule.
@@ -1983,21 +1975,8 @@ impl Infer<'_, '_> {
     }
     // Assertions lower to the same comparisons as == and !=. Share their
     // type equations before defaulting literals inside generic arguments.
-    fn equal_operands(&mut self, left: Variable, right: Variable, span: a::Span) -> Result<()> {
-        // Method selection may return a reference. Pattern bindings
-        // still need immediate equality context to infer their types.
-        // Another pending operand can still be text of the other form.
-        let left_open = self.shape(left).is_none() && self.pending_operation(left);
-        let right_open = self.shape(right).is_none() && self.pending_operation(right);
-        if self.pending_method(left) || self.pending_method(right) {
-            self.pending_equalities.push((left, right, span));
-        } else if left_open && right_open || left_open && self.text_value(right, span)
-            || right_open && self.text_value(left, span) {
-            self.obligation(Obligation::Equality { left, right, span });
-        } else {
-            self.equality(left, right, span)?;
-        }
-        Ok(())
+    fn equal_operands(&mut self, left: Variable, right: Variable, span: a::Span) {
+        self.obligation(Obligation::Equality { left, right, span });
     }
 
     fn expr(&mut self, id: a::ExprId) -> Result<Variable> {
@@ -2185,7 +2164,7 @@ impl Infer<'_, '_> {
                     self.unify(right, boolean, span)?;
                     boolean
                 } else if op == "==" || op == "!=" {
-                    self.equal_operands(left, right, span)?;
+                    self.equal_operands(left, right, span);
                     self.atom("bool")
                 } else if matches!(op.as_str(), "<" | "<=" | ">" | ">=") {
                     self.unify(left, right, span)?;
@@ -2422,7 +2401,6 @@ impl Infer<'_, '_> {
                     arguments.push(self.expr(arg)?);
                 }
                 let result = self.operation_type();
-                self.definition.nodes[result].method_result = true;
                 self.obligation(Obligation::Method {
                     expression: id,
                     receiver,
@@ -2657,7 +2635,7 @@ impl Infer<'_, '_> {
                 if matches!(name.as_str(), "assert_eq" | "assert_ne") && args.len() >= 2 {
                     let left = self.expr(args[0])?;
                     let right = self.expr(args[1])?;
-                    self.equal_operands(left, right, span)?;
+                    self.equal_operands(left, right, span);
                     for index in 2..args.len() {
                         self.expr(args[index])?;
                     }
@@ -2905,12 +2883,10 @@ impl Infer<'_, '_> {
                 }
             }
             Obligation::Equality { left, right, span } => {
-                let left_open = self.shape(left).is_none();
-                let right_open = self.shape(right).is_none();
-                if left_open && right_open || left_open && self.text_value(right, span)
-                    || right_open && self.text_value(left, span) {
-                    if left_open { self.watch(left, id); }
-                    if right_open { self.watch(right, id); }
+                if self.equality_open(left, right, span) {
+                    let (left, right, _) = self.compared_referents(left, right);
+                    self.watch(left, id);
+                    self.watch(right, id);
                     return Ok(false);
                 }
                 self.equality(left, right, span)?;
@@ -3254,18 +3230,66 @@ impl Infer<'_, '_> {
             _ => false,
         }
     }
-    /// Operands whose producers never gave a type keep the old rule: they are equal.
-    fn settle_equalities(&mut self, text: bool) -> Result<()> {
+    /// The operands below the reference layers they share, and whether any was removed.
+    fn compared_referents(&self, mut left: Variable, mut right: Variable) -> (Variable, Variable, bool) {
+        let mut shared = false;
+        while let (Some(Shape::Ref(_, a)), Some(Shape::Ref(_, b))) = (self.shape(left), self.shape(right)) {
+            left = a;
+            right = b;
+            shared = true;
+        }
+        (left, right, shared)
+    }
+    /// Wait while an operand is open beside String, a reference or another open
+    /// operand: String compares with str and &str. A number or any other known
+    /// type compares only with itself.
+    fn equality_open(&self, left: Variable, right: Variable, span: a::Span) -> bool {
+        let (left, right, shared) = self.compared_referents(left, right);
+        match (self.shape(left), self.shape(right)) {
+            (None, None) => {
+                let left = &self.definition.nodes[self.definition.root(left)];
+                let right = &self.definition.nodes[self.definition.root(right)];
+                shared || (!left.integer && !left.float && !right.integer && !right.float)
+            }
+            (Some(known), None) | (None, Some(known)) => {
+                shared || matches!(known, Shape::Ref(..)) || matches!(&known, Shape::Atom(name) if name == "str")
+                    || self.owned_string(&known, span)
+            }
+            _ => false,
+        }
+    }
+    /// Text beside an open operand does not decide between String and str. The
+    /// referent of a reference must itself be known to decide.
+    fn undecided_text(&self, variable: Variable) -> bool {
+        let known = match self.shape(variable) {
+            Some(Shape::Ref(_, inner)) => self.shape(inner),
+            other => other,
+        };
+        match known {
+            Some(Shape::Atom(name)) => name == "str",
+            Some(_) => false,
+            None => true,
+        }
+    }
+    /// No other constraint typed these operands, so read them as the same type.
+    fn settle_equalities(&mut self) -> Result<bool> {
+        let mut changed = false;
         for id in 0..self.obligations.len() {
-            if let Some(Obligation::Equality { left, right, span }) = self.obligations[id].clone() {
-                if !text && (self.text_value(left, span) || self.text_value(right, span)) { continue; }
-                self.obligations[id] = None;
-                self.equality(left, right, span)?;
+            let Some(Obligation::Equality { left, right, span }) = self.obligations[id].clone() else { continue; };
+            self.obligations[id] = None;
+            let (left, right, _) = self.compared_referents(left, right);
+            let left_open = self.shape(left).is_none();
+            let right_open = self.shape(right).is_none();
+            if (left_open && right_open) || (left_open && !self.undecided_text(right))
+                || (right_open && !self.undecided_text(left)) {
+                self.unify(left, right, span)?;
                 self.solve()?;
+                changed = true;
             }
         }
-        Ok(())
+        Ok(changed)
     }
+
     fn solve(&mut self) -> Result<()> {
         let mut next = 0;
         while next < self.queue.len() {
@@ -3424,17 +3448,6 @@ impl Infer<'_, '_> {
 
     fn finish(mut self) -> Result<DefinitionTypes> {
         self.solve()?;
-        for index in 0..self.pending_equalities.len() {
-            let (left, right, span) = self.pending_equalities[index];
-            // Text against a type that is still open waits for its producer.
-            if self.shape(left).is_none() && self.text_value(right, span)
-                || self.shape(right).is_none() && self.text_value(left, span) {
-                self.obligation(Obligation::Equality { left, right, span });
-            } else {
-                self.equality(left, right, span)?;
-            }
-            self.solve()?;
-        }
         // A borrowed argument can still determine the source error of a
         // question mark (for example, &str converting to String). Only give
         // an unresolved error the enclosing result's type after that choice.
@@ -3446,10 +3459,8 @@ impl Infer<'_, '_> {
             }
         }
         self.solve()?;
-        self.settle_equalities(false)?;
         self.settle_coercions()?;
-        self.settle_equalities(true)?;
-        while self.settle_scalar_operands()? { self.settle_coercions()?; }
+        while self.settle_equalities()? || self.settle_scalar_operands()? { self.settle_coercions()?; }
         self.infer_integer_borrow_queries()?;
         // Preserve the existing usize context for unresolved builtin indices.
         // A known nominal receiver keeps ordinary integer/trait inference.
@@ -3555,7 +3566,6 @@ pub(super) fn infer(
         obligations: Vec::new(),
         queue: Vec::new(),
         fallback: Vec::new(),
-        pending_equalities: Vec::new(),
         settled_tries: BTreeSet::new(),
         ambiguous_operators: BTreeMap::new(),
         queued: Vec::new(),
@@ -3724,7 +3734,6 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             obligations: Vec::new(),
             queue: Vec::new(),
             fallback: Vec::new(),
-            pending_equalities: Vec::new(),
             settled_tries: BTreeSet::new(),
             ambiguous_operators: BTreeMap::new(),
             queued: Vec::new(),

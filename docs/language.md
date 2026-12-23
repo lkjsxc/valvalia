@@ -2396,9 +2396,12 @@ A shared borrow of an array iterates its elements.
 `for x in &mut xs` lends each element of a Vec, slice or array in turn. Any
 expression of type `&mut Vec<T>`, `&mut [T]` or `&mut [T; N]` works, including a
 `&mut [T]` parameter written as `for x in xs`, which moves it. The view is evaluated
-once. Each round holds one fresh exclusive element loan, so the owner cannot be
-used in the body and no element reference outlives its round; Rust permits the
-latter. It lowers to a counted index loop in ordinary checked IR and adds no
+once. Each round borrows one element exclusively. A later iteration can
+[replace the kept reference](../tests/conformance/mutable_iteration/element_kept.vva)
+when that ends the previous loan. The [owner stays borrowed](../tests/conformance/mutable_iteration/element_kept_owner_write.vva)
+while the saved reference remains live. A loop that [only sometimes replaces it](../tests/conformance/mutable_iteration/element_kept_sometimes.vva)
+is still refused, even though Rust accepts it.
+It lowers to a counted index loop in ordinary checked IR and adds no
 IntoIterator implementation: a generic `I: IntoIterator` parameter still refuses
 these types, and there is no `iter_mut()` yet. A nominal type's own implementation for `&mut Type`
 is used as written. [Mutable iteration cases](../tests/conformance/mutable_iteration/).
