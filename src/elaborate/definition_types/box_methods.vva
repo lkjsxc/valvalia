@@ -1,0 +1,68 @@
+//! Equations of a dot call through a plain `Box<T>`. The ordinary selector
+//! repeats the choice between the box and its contents and proves it.
+use super::*;
+use super::super::generic_check::BuiltinMethod;
+use super::super::primitive_methods::candidates;
+use super::super::reference_methods::authored;
+
+impl Infer<'_, '_> {
+    /// The receiver below every box that lacks this method. None while the
+    /// contents of a box are still unknown.
+    pub(super) fn box_contents(&mut self, mut receiver: Variable, name: &str,
+        location: (usize, a::ModuleId, a::Span)) -> Result<Option<Variable>> {
+        let (id, scope, span) = location;
+        loop {
+            let mut boxed = receiver;
+            while let Some(Shape::Ref(_, inner)) = self.shape(boxed) { boxed = inner; }
+            let Some(Shape::Box(inner)) = self.shape(boxed) else { return Ok(Some(receiver)); };
+            if super::super::box_methods::view(name).is_some() { return Ok(Some(receiver)); }
+            match self.shape(inner) {
+                None => { self.watch(inner, id); return Ok(None); }
+                Some(Shape::Dyn(_) | Shape::Function(_, _, a::CallableForm::Object(_))) => return Ok(Some(receiver)),
+                _ => {}
+            }
+            if BuiltinMethod::named(name).is_some() || self.box_has_method(receiver, boxed, name, scope, span)? {
+                return Ok(Some(receiver));
+            }
+            receiver = inner;
+        }
+    }
+
+    fn box_has_method(&mut self, receiver: Variable, boxed: Variable, name: &str, scope: a::ModuleId, span: a::Span)
+        -> Result<bool> {
+        let mut owners = vec![boxed];
+        if self.implementations.reference_method(name) {
+            let mut owner = receiver;
+            while let Some(Shape::Ref(_, inner)) = self.shape(owner) { owners.push(owner); owner = inner; }
+            for mutable in [false, true] { owners.push(self.shaped(Shape::Ref(mutable, boxed))); }
+        }
+        for at in 0..owners.len() {
+            let owner = owners[at];
+            let head = if at == 0usize { Some("Box") } else { None };
+            for candidate in candidates(self.source, self.implementations, head, name) {
+                if at != 0usize && !authored(self.source, candidate) { continue; }
+                if !self.visible_trait(candidate, scope, span) || self.blanket_excluded(candidate, owner)?
+                    || self.boxed_excluded(candidate, owner)? { continue; }
+                if matches!(self.implementation_environment(candidate, owner)?, projection_equations::Match::No) { continue; }
+                let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { continue; };
+                if self.source.functions[method].params.first().is_some_and(|parameter| parameter.name == "self") {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    pub(super) fn box_view(&mut self, receiver: Variable, name: &str, types: &[a::TypeId], arguments: &[Variable],
+        result: Variable, scope: a::ModuleId, span: a::Span) -> Result<bool> {
+        let Some(mutable) = super::super::box_methods::view(name) else { return Ok(false); };
+        let mut boxed = receiver;
+        while let Some(Shape::Ref(_, inner)) = self.shape(boxed) { boxed = inner; }
+        let Some(Shape::Box(inner)) = self.shape(boxed) else { return Ok(false); };
+        if !types.is_empty() || !arguments.is_empty()
+            || self.box_has_method(receiver, boxed, name, scope, span)? { return Ok(false); }
+        let view = self.shaped(Shape::Ref(mutable, inner));
+        self.unify(result, view, span)?;
+        Ok(true)
+    }
+}

@@ -1,0 +1,5 @@
+// expect: value 21214
+struct C { n: i32 }
+impl C { fn next(&mut self) -> i32 { self.n += 1; self.n } fn count(&self) -> i32 { self.n } fn sum(&self, o: i32) -> i32 { self.n + o }
+ fn to_string(&self) -> i32 { self.n * 100 } fn fmt(&self) -> i32 { 7 } fn into_iter(&self) -> i32 { 1000 } fn map(self, k: i32) -> i32 { self.n * k } }
+fn main() -> i32 { let mut b = Box::new(C { n: 1 }); b.next(); let t = b.count() + b.sum(3) + b.to_string() + b.fmt() + b.into_iter(); t + b.map(10000) }

@@ -1,0 +1,2 @@
+// expect: value 666
+fn main() -> i32 { let v: Box<Vec<i32>> = Box::new(vec![1, 2, 3]); let a: i32 = v.iter().sum(); let s = Box::new("abc".to_string()); let n = s.len() + s.chars().count(); let w: i32 = v.into_iter().map(|x| x * 100).sum(); a + n as i32 * 10 + w }

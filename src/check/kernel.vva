@@ -2529,7 +2529,7 @@ fn access(
                 "E_BORROW",
                 &format!(
                     "{} conflicts with {}",
-                    place_name(types, function, place),
+                    accessed_name(types, function, place),
                     loan_description(types, function, loan)
                 ),
             ));
@@ -2572,6 +2572,14 @@ fn access(
         }
     }
     Ok(())
+}
+/// The value that an access touches. A temporary has no name in the source.
+fn accessed_name(types: &[Type], function: &Function, place: &Place) -> String {
+    let name = &function.locals[place.local].name;
+    if place.projections.is_empty() && (name == "$" || name == "$constant") {
+        return "a temporary value".to_string();
+    }
+    place_name(types, function, place)
 }
 fn place_name(types: &[Type], function: &Function, place: &Place) -> String {
     let local = &function.locals[place.local];

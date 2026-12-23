@@ -1,0 +1,2 @@
+// expect: value 2
+fn main() -> i32 { let k = 2; let p = (Box::new(move |x: i32| x - k), 4); (p.0)(p.1) }

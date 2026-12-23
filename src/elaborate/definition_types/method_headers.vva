@@ -211,11 +211,26 @@ impl Infer<'_, '_> {
     /// `Vec::last` does not compete with `Iterator::last`, nor `Ord::min` with
     /// `Iterator::min` on a number or an iterator. Only written heads
     /// are compared: an unproved prerequisite never excludes a candidate.
-    fn blanket_excluded(&mut self, index: usize, receiver: Variable) -> Result<bool> {
+    pub(super) fn blanket_excluded(&mut self, index: usize, receiver: Variable) -> Result<bool> {
         if !self.universal_trait_receiver(index) { return Ok(false); }
+        let target = self.source.impls[index].target;
+        self.parameter_excluded(index, target, receiver)
+    }
+
+    /// The same for an implementation of `Box<T>`, whose bounds are on the contents.
+    pub(super) fn boxed_excluded(&mut self, index: usize, boxed: Variable) -> Result<bool> {
+        let Some(Shape::Box(contents)) = self.shape(boxed) else { return Ok(false); };
+        let target = self.source.impls[index].target;
+        let a::Type::Path(path) = &self.source.types[target].kind else { return Ok(false); };
+        if path.name != "Box" || path.declaration.is_some() || path.args.len() != 1usize { return Ok(false); }
+        let parameter = path.args[0];
+        self.parameter_excluded(index, parameter, contents)
+    }
+
+    fn parameter_excluded(&mut self, index: usize, parameter: a::TypeId, receiver: Variable) -> Result<bool> {
         let nominal = match self.shape(receiver) {
             Some(Shape::Nominal(_, _)) => true,
-            Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _) | Shape::Atom(_)) => false,
+            Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_)) => false,
             _ => return Ok(false),
         };
         let head = self.shape_head(receiver);
@@ -224,7 +239,7 @@ impl Infer<'_, '_> {
             None => None,
         };
         let implementation = self.source.impls[index].clone();
-        let a::Type::Path(target) = &self.source.types[implementation.target].kind else { return Ok(false); };
+        let a::Type::Path(target) = self.source.types[parameter].kind.clone() else { return Ok(false); };
         for parameter in &implementation.generics {
             if parameter.name != target.name { continue; }
             for bound in &parameter.bounds {
@@ -246,7 +261,8 @@ impl Infer<'_, '_> {
                 };
                 for candidate in self.implementations.trait_candidates_by_head(owner, head_view) {
                     if possible { break; }
-                    possible = !matches!(self.implementation_environment(candidate, receiver)?, projection_equations::Match::No);
+                    possible = !matches!(self.implementation_environment(candidate, receiver)?, projection_equations::Match::No)
+                        && !self.boxed_excluded(candidate, receiver)?;
                 }
                 if !possible { return Ok(true); }
             }
@@ -309,7 +325,7 @@ impl Infer<'_, '_> {
             if unavailable {
                 continue;
             }
-            if self.blanket_excluded(candidate, receiver)? { continue; }
+            if self.blanket_excluded(candidate, receiver)? || self.boxed_excluded(candidate, receiver)? { continue; }
             let environment = match self.implementation_environment(candidate, receiver)? {
                 projection_equations::Match::No => continue,
                 projection_equations::Match::Deferred => {

@@ -1,0 +1,71 @@
+//! Dot calls through a plain `Box<T>`. The box's own methods come first; every
+//! other name is looked up on the contents, as if the source wrote `(*b).m()`.
+//! A box of a dyn type keeps its existing lookup.
+use super::{Builder, Result, a, err, ir};
+use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
+use super::primitive_methods::{Receiver, adapted_rank};
+
+/// `as_ref` and `as_mut` borrow the contents of a box, whatever they are.
+pub(super) fn view(name: &str) -> Option<bool> {
+    match name {
+        "as_ref" => Some(false),
+        "as_mut" => Some(true),
+        _ => None,
+    }
+}
+
+/// Both are trait methods, so another trait's method in the same form is ambiguous.
+pub(super) fn form(mutable: bool) -> Receiver {
+    if mutable { Receiver::Mutable } else { Receiver::Shared }
+}
+
+pub(super) fn ambiguous(name: &str, span: a::Span) -> a::Diagnostic {
+    err(span, "E_TRAIT", &format!("method {name} is ambiguous between Box and a trait in scope"))
+}
+
+impl Builder<'_, '_> {
+    /// The dereferences to the contents of a box that lacks this method, and
+    /// their type.
+    pub(super) fn box_contents(&mut self, original: usize, name: &str, expression: a::ExprId, span: a::Span)
+        -> Result<Option<(usize, usize)>> {
+        let mut boxed = original;
+        let mut steps = 1usize;
+        while let Some(inner) = self.compiler.borrowed_pointee(boxed) { boxed = inner; steps += 1usize; }
+        let ir::TypeKind::Box { inner } = self.compiler.types[boxed].kind else { return Ok(None); };
+        if matches!(self.compiler.types[inner].kind, ir::TypeKind::Dyn { .. }) || view(name).is_some() { return Ok(None); }
+        if BuiltinMethod::named(name).is_some() && self.builtin_method_available(boxed, name, span)? { return Ok(None); }
+        if self.reference_method_selection(original, name, expression, span)?.is_some()
+            || self.referent_rank(boxed, &[false; 0], name, expression, span)?.is_some() { return Ok(None); }
+        Ok(Some((steps, inner)))
+    }
+
+    /// `b.as_ref()` is `&*b` and `b.as_mut()` is `&mut *b`. A method that the
+    /// program gives the box itself keeps the name.
+    pub(super) fn box_view(&mut self, expression: a::ExprId, place: &ir::Place, mut base: usize, crossed: usize,
+        name: &str, types: &[usize], args: &[usize], span: a::Span) -> Result<Option<(usize, usize)>> {
+        let Some(mutable) = view(name) else { return Ok(None); };
+        let original = base;
+        let mut target = place.clone();
+        let mut dereferences = crossed;
+        while let Some(inner) = self.compiler.borrowed_pointee(base) {
+            target.projections.push(ir::Projection::Deref);
+            base = inner;
+            dereferences += 1usize;
+        }
+        if !matches!(self.compiler.types[base].kind, ir::TypeKind::Box { .. })
+            || self.reference_method_selection(original, name, expression, span)?.is_some() { return Ok(None); }
+        if let Some((rank, _)) = self.referent_rank(base, &[false; 0], name, expression, span)? {
+            if rank < adapted_rank(&[false; 0], 0usize, None, form(mutable)).unwrap() { return Ok(None); }
+            return Err(ambiguous(name, span));
+        }
+        if !args.is_empty() || !types.is_empty() {
+            return Err(err(span, "E_TYPE", &format!("Box::{name} takes no arguments")));
+        }
+        if self.compiler.contracts.is_some() {
+            self.compiler.method_selections.insert(expression,
+                MethodSelection { autoref: None, dereferences, target: MethodTarget::Builtin });
+        }
+        target.projections.push(ir::Projection::Deref);
+        Ok(Some(self.borrow(target, mutable, span.line)?))
+    }
+}

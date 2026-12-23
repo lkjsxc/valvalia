@@ -1,0 +1,7 @@
+// expect: value 11835
+const FIVE: &i32 = &5;
+const LIST: &[i32] = &[1, 2, 3];
+const PAIR: (i32, i32) = (4, -6);
+fn id<'a>(x: &'a i32) -> &'a i32 { x }
+fn len<'a>(x: &'a [i32]) -> &'a [i32] { x }
+fn main() -> i32 { let a = id(FIVE); let b = len(LIST); let c = len(&[7, 8]); let v: Vec<&(i32, i32)> = vec![&(1, 2), &(3, -4), &PAIR]; let w: Vec<&i32> = vec![&-6]; *a + b[2] * 10 + c[1] * 100 + (v[1].0 + v[2].1 + *w[0] + 20) * 1000 }

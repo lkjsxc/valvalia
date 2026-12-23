@@ -1,0 +1,12 @@
+// expect: value 84941
+struct Hold<F: FnMut(i32) -> i32> { f: Box<F> }
+impl<F: FnMut(i32) -> i32> Hold<F> { fn go(&mut self, x: i32) -> i32 { (self.f)(x) + (self.f)(x) } }
+fn once<F: FnOnce() -> String>(f: Box<F>) -> String { f() }
+fn made(k: i32) -> impl FnMut(i32) -> i32 { let mut t = k; move |x| { t += x; t } }
+fn main() -> i32 {
+    let k = 2; let f = Box::new(move |x: i32| x - k); let u = Box::new(|x| x + 1);
+    let mut total = 0; let mut h = Hold { f: Box::new(move |x| { total += x; total }) }; let t = h.go(3);
+    let name = "abc".to_string(); let s = once(Box::new(move || name)); let mut m = Box::new(made(5)); m(1);
+    let p = (Box::new(move |x: i32| x * k), 4); let r = &f;
+    f(6) * 1000 + t * 100 + s.len() as i32 * 10 + (p.0)(p.1) + r(1) + u(3) + m(2) * 10000
+}

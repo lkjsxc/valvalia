@@ -1,0 +1,2 @@
+// expect: reject E_UNSUPPORTED
+struct S; fn main() -> i32 { let b = Box::new(S); b.missing(); 0 }

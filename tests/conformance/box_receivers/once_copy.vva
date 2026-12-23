@@ -1,0 +1,4 @@
+// expect: value 117
+fn go<F: FnOnce(i32) -> i32 + Copy>(b: Box<F>) -> i32 { let c = *b; b(1) + c(10) }
+fn deep<F: FnOnce() -> i32 + Copy>(b: Box<Box<F>>) -> i32 { b() }
+fn main() -> i32 { let k = 3; go(Box::new(move |x| x + k)) + deep(Box::new(Box::new(|| 100))) }

@@ -5,6 +5,7 @@ mod authority_contracts;
 mod spec_contracts;
 mod associated_bindings;
 mod borrow_cleanup;
+mod box_methods;
 mod loan_ends;
 mod brand;
 mod capabilities;
@@ -2910,12 +2911,37 @@ impl Builder<'_, '_> {
         for local in locals {
             let temporary = {
                 let name = &self.function.locals[local].name;
+                // Rust gives a borrowed constant static storage. Here it lives
+                // to the end of the block when the new binding still needs it.
                 name.starts_with('$') && self.binding(name) != Some(local)
+                    && !(name == "$constant" && self.dependents.contains_key(&local))
             };
             if temporary {
                 self.cleanup_place(ir::Place::local(local), line);
             }
         }
+    }
+    /// Whether an operand of `&` is a constant: a literal, a tuple or an array of
+    /// constants, a named Copy constant or function, or a closure without captures.
+    fn constant_operand(&self, value: usize, ty: usize) -> bool {
+        match &self.compiler.source.exprs[value].kind {
+            // A local is a place, so a path that supplies a value names a constant.
+            // A Copy type has neither a destructor nor interior mutability.
+            a::Expr::Path(_) => return is_copy(&self.compiler.types, ty),
+            a::Expr::Closure { .. } => return self.compiler.captures_nothing(ty),
+            _ => {}
+        }
+        let mut pending = vec![value];
+        while let Some(id) = pending.pop() {
+            match &self.compiler.source.exprs[id].kind {
+                a::Expr::Int(_) | a::Expr::Float(_) | a::Expr::Bool(_) | a::Expr::Char(_) | a::Expr::String(_) => {}
+                a::Expr::Unary { op, value } if op == "-"
+                    && matches!(self.compiler.source.exprs[*value].kind, a::Expr::Int(_) | a::Expr::Float(_)) => {}
+                a::Expr::Tuple(items) | a::Expr::Array(items) => pending.extend_from_slice(items),
+                _ => return false,
+            }
+        }
+        true
     }
     fn block(&mut self, id: usize, expected: Option<usize>) -> Result<(usize, usize)> {
         self.block_with_context(
@@ -3644,6 +3670,9 @@ impl Builder<'_, '_> {
                     let v = self.expr(value, inner)?;
                     if mutable {
                         self.function.locals[v.0].mutable = true;
+                    }
+                    if !mutable && self.function.locals[v.0].name == "$" && self.constant_operand(value, v.1) {
+                        self.function.locals[v.0].name = "$constant".to_string();
                     }
                     ir::Place::local(v.0)
                 };
@@ -5443,17 +5472,29 @@ impl Builder<'_, '_> {
         let place = self.addressable(receiver)?;
         let mut base = place_type(&self.compiler.types, self.function, &place)
             .ok_or_else(|| err(span, "E_TYPE", "invalid method receiver"))?;
-        let mut target = place.clone();
         let mut selection = if self.compiler.contracts.is_none() {
             self.compiler.method_selections.get(&expression).cloned()
         } else {
             None
         };
+        // A box is one more step of the receiver path: a method that the box
+        // does not have itself is looked up on its contents.
+        let mut target = place;
+        let mut dereferences = 0;
         if selection.is_none() {
+            while let Some((steps, inner)) = self.box_contents(base, name, expression, span)? {
+                for _ in 0..steps { target.projections.push(ir::Projection::Deref); }
+                dereferences += steps;
+                base = inner;
+            }
+            if let Some(value) = self.box_view(expression, &target, base, dereferences, name, _types, args, span)? {
+                return Ok(value);
+            }
             selection = self.primitive_method_selection(base, name, expression, span)?;
             if selection.is_none() {
                 selection = self.reference_method_selection(base, name, expression, span)?;
             }
+            if let Some(selected) = &mut selection { selected.dereferences += dereferences; }
             if let Some(selected) = &selection {
                 if let generic_check::MethodTarget::Source(index) = selected.target {
                     if let Some(evidence) = self.compiler.semantic_evidence.as_mut() { evidence.method(expression, index); }
@@ -5464,16 +5505,19 @@ impl Builder<'_, '_> {
             }
         }
         if selection.is_none() {
-            if let Some(result) = self.dyn_method(expression, &place, name, _types, args, span)? { return Ok(result); }
+            if let Some(result) = self.dyn_method(expression, &target, name, _types, args, span)? { return Ok(result); }
         }
-        let mut dereferences = 0;
-        while let Some(inner) = self.compiler.borrowed_pointee(base) {
+        loop {
             if selection
                 .as_ref()
                 .is_some_and(|selected| dereferences == selected.dereferences)
             {
                 break;
             }
+            // Only a recorded selection still has boxes ahead of it here.
+            let next = if selection.is_some() { self.compiler.pointee(base) }
+                else { self.compiler.borrowed_pointee(base) };
+            let Some(inner) = next else { break; };
             target.projections.push(ir::Projection::Deref);
             base = inner;
             dereferences += 1;
@@ -5515,6 +5559,11 @@ impl Builder<'_, '_> {
                     target: generic_check::MethodTarget::Builtin,
                 },
             );
+        }
+        if selection.as_ref().is_some_and(|selected| matches!(selected.target, generic_check::MethodTarget::Builtin)) {
+            if let Some(value) = self.box_view(expression, &target, base, dereferences, name, _types, args, span)? {
+                return Ok(value);
+            }
         }
         if let Some(value) = self.wrapping_method(&target, base, name, _types, args, span)? {
             return Ok(value);

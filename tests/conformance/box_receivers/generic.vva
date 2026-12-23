@@ -1,0 +1,7 @@
+// expect: value 10050
+trait Cost { fn cost(&self) -> i32; fn double(&self) -> i32 { self.cost() * 2 } }
+struct Fixed(i32); impl Cost for Fixed { fn cost(&self) -> i32 { self.0 } }
+struct Holder<T: Cost, F: Fn(i32) -> i32> { item: Box<T>, step: Box<F> }
+impl<T: Cost, F: Fn(i32) -> i32> Holder<T, F> { fn run(&self) -> i32 { (self.step)(self.item.cost()) + self.item.double() } }
+fn sum<T: Cost>(b: Box<T>, c: &Box<T>) -> i32 { b.cost() * 10 + c.double() }
+fn main() -> i32 { let h = Holder { item: Box::new(Fixed(3)), step: Box::new(|x| x + 1) }; h.run() * 1000 + sum(Box::new(Fixed(4)), &Box::new(Fixed(5))) }

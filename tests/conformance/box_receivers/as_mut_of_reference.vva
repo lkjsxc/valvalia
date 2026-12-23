@@ -1,0 +1,3 @@
+// expect: value 1
+trait V { fn as_mut(self) -> i32; } struct A; impl V for &Box<A> { fn as_mut(self) -> i32 { 1 } }
+fn main() -> i32 { let mut b = Box::new(A); let x: i32 = b.as_mut(); x }

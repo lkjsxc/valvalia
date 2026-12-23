@@ -1,0 +1,9 @@
+// expect: value 134678
+#[derive(Clone, PartialEq, PartialOrd, Debug)] struct P { x: i32 }
+impl P { fn shift(&mut self) -> i32 { self.x += 1; self.x } }
+fn main() -> i32 {
+    let b = Box::new(P { x: 3 }); let mut c = b.clone(); let same = b.eq(&c); let n = c.shift(); let less = b.lt(&c);
+    let v = Box::new(vec![3, 1, 2]); let t: i32 = v.iter().sum(); let mut w = v.clone(); w.push(9); w.sort();
+    let s = Box::new("héllo".to_string()); let i = Box::new(-5i32); let o = Box::new(Some(4));
+    same as i32 + less as i32 * 2 + n * 10 + t * 100 + w.len() as i32 * 1000 + *w.first().unwrap() * 10000 + s.len() as i32 * 20000 + i.abs() + i.pow(2) + o.unwrap_or(1) + o.is_some() as i32
+}

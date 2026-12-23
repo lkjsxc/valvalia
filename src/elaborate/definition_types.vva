@@ -4,6 +4,7 @@
 use super::{Bindings, Compiler, Result, a, err, ir, is_copy};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod box_methods;
 mod capabilities;
 mod closures;
 mod method_headers;
@@ -3174,6 +3175,8 @@ impl Infer<'_, '_> {
                 result,
                 span,
             } => {
+                let Some(receiver) = self.box_contents(receiver, &name, (id, scope, span))? else { return Ok(false); };
+                if self.box_view(receiver, &name, &types, &arguments, result, scope, span)? { return Ok(true); }
                 if let Some(complete) = self.primitive_method_header(receiver, &name, &types,
                     &arguments, result, (id, expression, scope, span))? { return Ok(complete); }
                 if let Some(complete) = self.reference_method_header(receiver, &name, &types,

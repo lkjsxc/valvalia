@@ -1,0 +1,5 @@
+// expect: value 17
+struct N { v: Vec<i32> }
+impl N { fn sum(&self) -> i32 { self.v.iter().sum() } }
+fn split(n: N) -> (Box<N>, usize) { let k = n.v.len(); (Box::new(n), k) }
+fn main() -> i32 { let t = (Box::new(N { v: vec![1, 2] }), 3); let a = t.0.sum() + t.1; let (b, k) = split(N { v: vec![4] }); let (c, d) = (Box::new(5), Box::new(vec![1u8])); a + b.sum() + k as i32 + *c + d.len() as i32 }

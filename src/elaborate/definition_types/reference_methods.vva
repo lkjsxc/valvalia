@@ -110,7 +110,7 @@ impl Infer<'_, '_> {
         Ok(Some(true))
     }
 
-    fn visible_trait(&self, implementation: usize, scope: a::ModuleId, span: a::Span) -> bool {
+    pub(super) fn visible_trait(&self, implementation: usize, scope: a::ModuleId, span: a::Span) -> bool {
         let Some(ty) = self.source.impls[implementation].trait_ty else { return true; };
         match &self.source.types[ty].kind {
             a::Type::Path(path) => path.declaration.is_none_or(|declaration| self.names.trait_in_scope(scope, declaration, span)),

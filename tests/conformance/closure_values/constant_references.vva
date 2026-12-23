@@ -1,0 +1,10 @@
+// expect: value 626462
+fn one(x: i32) -> i32 { x + 1 }
+fn id<'a>(x: &'a i32) -> &'a i32 { x }
+fn pick<'a>(f: &'a dyn Fn(i32) -> i32) -> &'a dyn Fn(i32) -> i32 { f }
+fn main() -> i32 {
+    let v: Vec<&dyn Fn(i32) -> i32> = vec![&|x| x + 1, &|x| x * 3, &one]; let w: Vec<&i32> = vec![&5, &-6];
+    let r = id(&7); let g = pick(&|x| x - 1); let mut t = 0;
+    for k in 0..3 { let q = id(&2); t += *q * k; }
+    (v[0])(1) + (v[1])(2) * 10 + (v[2])(3) * 100 + (*w[0] + *w[1] + *r) * 1000 + g(3) * 10000 + t * 100000
+}

@@ -1,0 +1,2 @@
+// expect: reject E_BORROW
+fn main() -> i32 { let c = |x: i32| x + 1; let v: Vec<&dyn Fn(i32) -> i32> = vec![&{ c }]; (v[0])(1) }

@@ -1,0 +1,2 @@
+// expect: value 36101
+fn main() -> i32 { let mut b = Box::new(vec![1, 2, 3].into_iter()); let a = b.next().unwrap(); let r: i32 = b.map(|x| x * 2).sum(); let q = Box::new([4, 5, 6]); let m = q.iter().max().unwrap(); a + r * 10 + *m * 1000 + q.len() as i32 * 10000 }

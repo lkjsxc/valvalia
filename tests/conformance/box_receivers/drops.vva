@@ -1,0 +1,16 @@
+// expect: value 13245679
+use std::cell::{Cell, RefCell};
+struct D<'a> { log: &'a RefCell<Vec<i32>>, n: i32 }
+impl<'a> Drop for D<'a> { fn drop(&mut self) { self.log.borrow_mut().push(self.n); } }
+impl<'a> D<'a> { fn eat(self) -> i32 { self.n } fn see(&self) -> i32 { self.n } }
+struct Once { gone: Cell<bool>, n: i32 }
+impl Drop for Once { fn drop(&mut self) { assert!(!self.gone.get()); self.gone.set(true); } }
+fn go<F: FnOnce() -> i32>(f: Box<F>) -> i32 { f() }
+fn main() -> i32 {
+    let log = RefCell::new(Vec::new());
+    { let a = Box::new(D { log: &log, n: 1 }); let b = Box::new(D { log: &log, n: 2 }); let _k = a.eat() + b.see(); log.borrow_mut().push(3); }
+    Box::new(D { log: &log, n: 4 }).eat(); log.borrow_mut().push(5); Box::new(D { log: &log, n: 6 }).see(); log.borrow_mut().push(7);
+    let one = Once { gone: Cell::new(false), n: 8 }; let mut last = go(Box::new(move || { let own = one; own.n }));
+    let two = Once { gone: Cell::new(false), n: 1 }; { let many = Box::new(move || two.n); last += many() * many(); }
+    let mut out = 0; for n in log.borrow().iter() { out = out * 10 + *n; } out * 10 + last
+}

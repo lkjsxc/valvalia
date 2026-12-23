@@ -1,0 +1,5 @@
+// expect: value 1171
+trait Show { fn show(self) -> i32; }
+struct A(i32); impl Show for &A { fn show(self) -> i32 { self.0 } }
+struct B(i32); impl Show for &Box<B> { fn show(self) -> i32 { self.0 + 100 } } impl Show for &B { fn show(self) -> i32 { self.0 } }
+fn main() -> i32 { let a = Box::new(A(5)); let b = Box::new(B(6)); a.show() + b.show() * 10 + (&b).show() }

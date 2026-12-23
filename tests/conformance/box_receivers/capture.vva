@@ -1,0 +1,5 @@
+// expect: value 33
+struct S { n: i32 } impl S { fn up(&mut self) { self.n += 1; } fn end(self) -> i32 { self.n } fn get(&self) -> i32 { self.n } }
+fn twice<F: FnMut()>(mut f: F) { f(); f(); }
+fn call<F: FnOnce() -> i32>(f: F) -> i32 { f() }
+fn main() -> i32 { let mut b = Box::new(S { n: 1 }); twice(|| b.up()); let g = || b.get(); let x = g(); let mut h = Box::new(move |k: i32| k + x); twice(|| { h(1); }); let y = call(|| b.end()); let z = Box::new(move || y); call(move || z()) * 10 + x }

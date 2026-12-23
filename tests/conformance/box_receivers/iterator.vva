@@ -1,0 +1,3 @@
+// expect: value 2664
+struct D(i32); impl Iterator for D { type Item = i32; fn next(&mut self) -> Option<i32> { if self.0 == 0 { None } else { self.0 -= 1; Some(self.0) } } }
+fn main() -> i32 { let mut b = Box::new(D(5)); let a = b.next().unwrap(); let mut t = a; for x in b { t += x * 10; } t + Box::new(D(4)).map(|x| x * 100).sum::<i32>() + Box::new(D(3)).filter(|x| *x > 0).count() as i32 * 1000 }

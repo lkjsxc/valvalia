@@ -1,0 +1,5 @@
+// expect: value 774
+struct P { x: i32 }
+fn read(p: &P) -> i32 { p.x }
+fn first<T>(b: &Box<T>) -> &T { b.as_ref() }
+fn main() -> i32 { let mut b = Box::new(P { x: 3 }); b.as_mut().x += 4; let a = read(b.as_ref()); let o: Option<Box<P>> = Some(Box::new(P { x: 2 })); let q = o.as_ref().unwrap().x; let f: Box<dyn Fn(i32) -> i32> = Box::new(|x| x + 1); let g: &dyn Fn(i32) -> i32 = f.as_ref(); a * 100 + first(&b).x * 10 + q + g(1) }

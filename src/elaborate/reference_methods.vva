@@ -4,7 +4,7 @@
 //! implementation for `&T` is weighed against the methods of `T` itself.
 //! Library implementations for references forward to their referent, so every
 //! form gives the same meaning and ordinary lookup keeps choosing among them.
-use super::{Builder, Result, a, err, ir, methods};
+use super::{Builder, Result, a, box_methods, err, ir, methods};
 use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
 use super::primitive_methods::{Receiver, adapted_rank, candidates};
 use std::collections::BTreeMap;
@@ -50,7 +50,7 @@ impl Builder<'_, '_> {
 
     /// The earliest form at which the referent's own methods apply, and
     /// whether an inherent method is among them.
-    fn referent_rank(&mut self, base: usize, references: &[bool], name: &str, expression: a::ExprId,
+    pub(super) fn referent_rank(&mut self, base: usize, references: &[bool], name: &str, expression: a::ExprId,
         span: a::Span) -> Result<Option<(usize, bool)>> {
         let mut best: Option<(usize, bool)> = None;
         let mut found = Vec::new();
@@ -145,6 +145,13 @@ impl Builder<'_, '_> {
             }
         }
         let Some((rank, depth, autoref, target)) = selected else { return Ok(None); };
+        if let (Some(mutable), ir::TypeKind::Box { .. }) = (box_methods::view(name), &self.compiler.types[base].kind) {
+            match adapted_rank(&references, references.len(), None, box_methods::form(mutable)) {
+                Some(earlier) if earlier < rank => return Ok(None),
+                Some(earlier) if earlier == rank => return Err(box_methods::ambiguous(name, span)),
+                _ => {}
+            }
+        }
         if let Supplied::Inherent(form) = builtin {
             if adapted_rank(&references, references.len(), None, form).is_some_and(|earlier| earlier <= rank) { return Ok(None); }
         }

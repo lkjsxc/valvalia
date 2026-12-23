@@ -1021,6 +1021,10 @@ every branch.
 Owned temporaries last through their statement; loop and `if` condition
 temporaries end before the body, branch or exit, including indexed locals and
 owned receivers. Traps bypass all cleanup.
+A borrowed constant in a `let` initializer lives to the end of the block when the
+new binding still refers to it, as in `let v: Vec<&dyn Fn(i32) -> i32> = vec![&|x| x + 1];`.
+Constants are literals, tuples and arrays of them, named constants of a `Copy`
+type, function names and closures without captures. Rust gives them static storage.
 
 In a `let`, the operand of a `&` that the initializer returns directly or inside a
 tuple, array, struct or constructor call such as `Some(&x())`, and a value bound by
@@ -2030,8 +2034,9 @@ is moved into a second allocation when it becomes `Box<dyn FnOnce>`.
 A boxed closure cannot hold a borrow, even where Rust would accept it with a
 lifetime: use `move` and owned captures. Calls and drops of erased closures
 promise no host operations, results contain no views, and an erased closure
-cannot be called in a `par` arm. A `Box::new(|x| ...)` whose type is not written as
-`Box<dyn Fn>` cannot be called directly yet. [Cases](../tests/conformance/closure_values/)
+cannot be called in a `par` arm. A `Box::new(|x| ...)` of an `Fn` closure can be
+called directly. As in Rust, one that changes or consumes its captures needs the
+written type `Box<dyn FnMut(..)>` or `Box<dyn FnOnce(..)>`. [Cases](../tests/conformance/closure_values/)
 
 ## Declared regions and closures
 
@@ -2182,8 +2187,14 @@ after each dereference. An implementation for `&T` thus wins over one for
 value is reborrowed, so it stays usable. Two traits at the same step are
 ambiguous (`E_TRAIT`).
 
-`String`, `Vec`, arrays and `Box` do not dereference to reach an implementation
-for `&str`, `&[T]` or `&T`; write `text.as_str().read()`.
+A `Box<T>` is one such dereference: a method that the box does not have itself
+is looked up on `T`, as if the call were `(*b).m()`. A `self` method consumes the
+box and a `&mut self` method needs a `mut` box. `as_ref` and `as_mut` borrow the
+contents. A box of an iterator is an iterator, and a box displays as its contents.
+[Cases](../tests/conformance/box_receivers).
+
+`String`, `Vec` and arrays do not dereference to reach an implementation
+for `&str` or `&[T]`; write `text.as_str().read()`.
 
 These forms are refused with their location: `'static` as a trait argument,
 bounds between trait lifetimes, `for<'x> T: Cell<'x>`, two applications of one

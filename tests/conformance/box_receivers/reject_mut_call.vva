@@ -1,0 +1,2 @@
+// expect: reject E_TRAIT
+fn main() -> i32 { let mut t = 0; let f = Box::new(move |x: i32| { t += x; t }); f(1) }

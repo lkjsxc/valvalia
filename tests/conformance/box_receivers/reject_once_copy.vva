@@ -1,0 +1,3 @@
+// expect: reject E_MOVE
+fn go<F: FnOnce() -> i32 + Copy>(b: Box<F>) -> i32 { b() + b() }
+fn main() -> i32 { go(Box::new(|| 1)) }

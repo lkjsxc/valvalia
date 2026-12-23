@@ -651,6 +651,21 @@ impl Compiler<'_> {
             .or_else(|| self.closures.assumptions.get(&ty).cloned())
     }
 
+    /// What a call through this type calls. A box of an erased closure is
+    /// callable itself.
+    fn callable_pointee(&self, ty: usize) -> Option<usize> {
+        match self.types[ty].kind {
+            ir::TypeKind::Ref { inner, .. } => Some(inner),
+            ir::TypeKind::Box { inner } if self.object_signature(ty).is_none() => Some(inner),
+            _ => None,
+        }
+    }
+
+    /// A function item, or a closure whose environment has no fields.
+    pub(super) fn captures_nothing(&self, ty: usize) -> bool {
+        self.closures.entries.get(&ty).is_some_and(|entry| entry.plans.as_ref().is_some_and(|plans| plans.is_empty()))
+    }
+
     pub(super) fn callable_type_signature(&self, mut ty: usize) -> Option<Signature> {
         while let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind {
             ty = inner;
@@ -1801,7 +1816,7 @@ impl Builder<'_, '_> {
             .ok_or_else(|| err(span, "E_TYPE", "invalid callable place"))?;
         let mut erased_place = place.clone();
         let mut erased_type = ty;
-        while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[erased_type].kind {
+        while let Some(inner) = self.compiler.callable_pointee(erased_type) {
             erased_place.projections.push(ir::Projection::Deref);
             erased_type = inner;
         }
@@ -1823,10 +1838,12 @@ impl Builder<'_, '_> {
         }
         let proved = self.compiler.closures.evidence.calls.get(&callee).copied();
         let mut dereferences = 0;
-        while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[ty].kind {
+        let mut owner: Option<ir::Place> = None;
+        while let Some(inner) = self.compiler.callable_pointee(ty) {
             if proved.is_some_and(|selection| selection.dereferences == dereferences) {
                 break;
             }
+            if owner.is_none() && matches!(self.compiler.types[ty].kind, ir::TypeKind::Box { .. }) { owner = Some(place.clone()); }
             place.projections.push(ir::Projection::Deref);
             ty = inner;
             dereferences += 1;
@@ -1835,6 +1852,15 @@ impl Builder<'_, '_> {
             .compiler
             .callable_signature(ty)
             .ok_or_else(|| err(span, "E_TYPE", "value has no checked callable contract"))?;
+        // Rust resolves this call before it knows what the closure does with its
+        // captures, and settles on Fn. A declared bound or dyn type says more.
+        if owner.is_some() && proved.is_none() && signature.kind != Kind::Shared
+            && self.compiler.closures.entries.get(&ty).is_some_and(|entry| entry.expression.is_some()
+                && self.source_function == Some(entry.source_function)) {
+            return Err(err(span, "E_TRAIT", &format!(
+                "closure is {} but a call through its box requires Fn; help: give the box the type Box<dyn {}(..)>",
+                signature.kind.name(), signature.kind.name())));
+        }
         let requested = proved
             .map(|selection| selection.kind)
             .unwrap_or(signature.kind);
@@ -1856,7 +1882,15 @@ impl Builder<'_, '_> {
         let receiver = match requested {
             Kind::Shared => self.borrow(place, false, span.line)?,
             Kind::Mutable => self.borrow(place, true, span.line)?,
-            Kind::Once => self.read(place, span.line)?,
+            Kind::Once => {
+                // The call consumes the box, even when the closure in it is Copy.
+                if let (Some(owner), true) = (&owner, is_copy(&self.compiler.types, ty)) {
+                    let moved = self.read(owner.clone(), span.line)?.0;
+                    let projections = place.projections[owner.projections.len()..].to_vec();
+                    place = ir::Place { local: moved, projections };
+                }
+                self.read(place, span.line)?
+            }
         };
         let mut values = vec![receiver.0];
         for (argument, ty) in args.iter().zip(&signature.arguments) {

@@ -1,0 +1,4 @@
+// expect: value 432
+struct Job { left: i32 } impl Job { fn step(&mut self) -> bool { self.left -= 1; self.left > 0 } }
+fn make(n: i32) -> Box<Job> { Box::new(Job { left: n }) }
+fn main() -> i32 { let mut j = make(5); let mut n = 0; while j.step() { n += 1; } let mut v = vec![make(2), make(3)]; v[0].step(); v[1].step(); let s: i32 = v.iter().map(|b| b.left).sum(); let f = |b: &Box<Job>| b.as_ref().left; n * 100 + s * 10 + f(&v[1]) + make(1).step() as i32 }

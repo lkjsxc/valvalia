@@ -287,6 +287,9 @@ impl Write for Formatter<'_> {
         crate::Result::Ok(())
     }
 }
+impl<T: Display> Display for Box<T> {
+    fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) }
+}
 impl Display for String {
     fn fmt(&self, f: &mut Formatter) -> Result {
         f.pad(self.as_str())

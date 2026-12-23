@@ -1,0 +1,5 @@
+// expect: value 1024
+trait L { fn l(&self) -> Vec<i32>; } trait N {} struct A; struct B; impl N for B {}
+impl<T: N> L for Box<T> { fn l(&self) -> Vec<i32> { vec![1] } }
+impl A { fn l(&self) -> Option<i32> { Some(20) } } impl B { fn l(&self) -> Option<i32> { Some(300) } }
+fn main() -> i32 { let a = Box::new(A); let b = Box::new(B); let x = a.l().map(|v| v + 4).unwrap(); x + b.l().iter().map(|v| v * 1000).sum::<i32>() }

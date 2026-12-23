@@ -1,0 +1,7 @@
+// expect: value 4208
+trait Pick { fn pick(self) -> i32; fn len(&self) -> usize { 40 } }
+struct A(i32); impl Pick for A { fn pick(self) -> i32 { self.0 } }
+impl A { fn hold(&self) -> i32 { self.0 } }
+fn deep<T: Pick>(b: Box<Box<T>>) -> i32 { let n = b.len() as i32; n + b.pick() }
+fn clone_len<T: Clone>(b: &Box<T>, f: &dyn Fn(Box<T>) -> i32) -> i32 { f(b.clone()) }
+fn main() -> i32 { deep(Box::new(Box::new(A(2)))) * 100 + clone_len(&Box::new(vec![1, 2, 3]), &|v| v.len() as i32) + Box::new(A(5)).hold() }

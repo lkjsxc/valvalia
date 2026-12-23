@@ -1,0 +1,4 @@
+// expect: value 126
+fn total<I: Iterator<Item = i32>>(b: Box<I>) -> i32 { let mut t = 0; for x in b { t += x; } t }
+fn two<I: Iterator<Item = i32>>(mut b: Box<I>) -> i32 { let a = b.next().unwrap(); a * 10 + b.next().unwrap() }
+fn main() -> i32 { let v = vec![1, 2, 3]; total(Box::new(v.iter().copied())) + two(Box::new(v.into_iter())) * 10 }

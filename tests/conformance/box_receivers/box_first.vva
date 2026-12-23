@@ -1,0 +1,8 @@
+// expect: value 3209732
+trait Name { fn name(&self) -> i32; }
+struct A; impl Name for A { fn name(&self) -> i32 { 1 } } impl Name for Box<A> { fn name(&self) -> i32 { 2 } }
+struct B; impl Name for B { fn name(&self) -> i32 { 3 } }
+trait Any2 { fn any(&self) -> i32; } impl<T> Any2 for T { fn any(&self) -> i32 { 7 } }
+struct C; impl C { fn any(&self) -> i32 { 9 } }
+trait Loud { fn loud(&self) -> i32; } impl<T: Name> Loud for T { fn loud(&self) -> i32 { self.name() * 10 } }
+fn main() -> i32 { let a = Box::new(A); let b = Box::new(B); let c = Box::new(C); a.name() + b.name() * 10 + c.any() * 100 + (*c).any() * 1000 + a.loud() * 10000 + b.loud() * 100000 }

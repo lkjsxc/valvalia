@@ -1,0 +1,4 @@
+// expect: value 714
+struct Count { hits: i32 }
+impl Count { fn add(&mut self, n: i32) -> i32 { self.hits += n; self.hits } fn read(&self) -> i32 { self.hits } fn take(self) -> i32 { self.hits * 2 } }
+fn main() -> i32 { let mut b = Box::new(Count { hits: 1 }); b.add(4); let r = &mut b; r.add(2); let s = &b; let seen = s.read(); let twice = b.take(); seen * 100 + twice }

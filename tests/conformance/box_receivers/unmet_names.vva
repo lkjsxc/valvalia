@@ -1,0 +1,4 @@
+// expect: value 352
+struct P { k: i32 } struct C { n: i32 }
+impl C { fn next(&mut self) -> Vec<P> { self.n += 1; vec![P { k: self.n }] } fn to_string(&self) -> Vec<P> { vec![P { k: 50 }] } }
+fn main() -> i32 { let mut b = Box::new(C { n: 1 }); let v = b.next(); let w = b.to_string(); let s: i32 = b.next().iter().map(|p| p.k * 100).sum(); v[0].k + w[0].k + s }
