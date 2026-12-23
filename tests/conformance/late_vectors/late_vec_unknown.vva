@@ -1,0 +1,2 @@
+// expect: reject E_TYPE
+fn main() -> usize { let kept = vec![]; kept.len() }

@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+use std::borrow::Cow;
+fn main() -> usize {
+    let mut text: Cow<str> = Cow::Owned(String::from("ab"));
+    let view: &str = &text;
+    text.to_mut().push('c');
+    view.len()
+}

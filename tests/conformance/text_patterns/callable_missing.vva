@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+trait Pat { fn hit(&mut self, c: char) -> bool; }
+impl Pat for char { fn hit(&mut self, c: char) -> bool { *self == c } }
+impl<F: FnMut(char) -> bool> Pat for F { fn hit(&mut self, c: char) -> bool { self(c) } }
+fn run<P: Pat>(mut p: P, c: char) -> bool { p.hit(c) }
+fn main() -> usize { if run(3u8, 'a') { 1 } else { 0 } }

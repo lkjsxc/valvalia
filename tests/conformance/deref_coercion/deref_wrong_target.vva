@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+use std::borrow::Cow;
+fn number(value: &u32) -> u32 { *value }
+fn main() -> usize { let text: Cow<str> = Cow::Borrowed("a"); number(&text) as usize }

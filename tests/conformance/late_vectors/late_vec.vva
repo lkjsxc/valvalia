@@ -1,0 +1,34 @@
+// expect: value 0
+// An empty vector takes a reference element type from its later use.
+fn distinct(text: &str) -> usize {
+    let mut seen = vec![];
+    for word in text.split(' ') { if !seen.contains(&word) { seen.push(word); } }
+    seen.len()
+}
+fn longest<'a>(words: &[&'a str]) -> &'a str {
+    let mut best = Vec::new();
+    let mut length = 0usize;
+    for word in words.iter() { if word.len() > length { length = word.len(); best.clear(); best.push(*word); } }
+    best[0]
+}
+struct Pair<'a> { left: &'a str, count: usize }
+pub fn probe() -> usize {
+    let mut bad = 0usize;
+    let text = String::from("a bb a ccc bb");
+    if distinct(&text) != 3 { bad += 1; }
+    if longest(&["a", "ccc", "bb"]) != "ccc" { bad += 2; }
+    let numbers = [1u32, 2, 3];
+    let mut big = vec![];
+    for n in numbers.iter() { if *n > 1 { big.push(n); } }
+    if big.len() != 2 || *big[1] != 3 { bad += 4; }
+    let mut pairs = Vec::with_capacity(2);
+    for word in text.split(' ') { pairs.push(Pair { left: word, count: word.len() }); }
+    if pairs[3].left != "ccc" || pairs[1].count != 2 { bad += 8; }
+    let mut rows = vec![];
+    for word in text.split(' ') { let mut row = vec![]; row.push(word); rows.push(row); }
+    if rows[1][0] != "bb" { bad += 16; }
+    let mut unused = vec![];
+    if bad > 100 { unused.push(text.as_str()); }
+    if unused.len() != 0 { bad += 32; }
+    bad
+}

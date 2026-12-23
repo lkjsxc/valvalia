@@ -3191,11 +3191,56 @@ impl Builder<'_, '_> {
                             );
                             return Ok(result);
                         }
+                        if !want_mut {
+                            if let Some(calls) = self.dereference_calls(inner, want, span)? {
+                                let mut result = self.borrow(place, false, span.line)?;
+                                self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, span.line);
+                                for function in calls {
+                                    let ty = self.compiler.functions[function].result;
+                                    let dst = self.temp(ty);
+                                    self.emit(ir::Op::Call { dst, function, args: vec![result.0] }, span.line);
+                                    result = (dst, ty);
+                                }
+                                return self.coerce_value(result, expected, span);
+                            }
+                        }
                     }
                 }
             }
         }
         Ok(value)
+    }
+    /// The Deref calls that lead from a declared type to `want`, or to a type
+    /// whose view is `want`. None when no chain of implementations gets there.
+    fn dereference_calls(&mut self, from: usize, want: usize, span: a::Span) -> Result<Option<Vec<usize>>> {
+        let path = self.compiler.names.library_type("ops", "Deref", span)?;
+        let Some(declaration) = path.declaration else { return Ok(None); };
+        let a::Item::Trait(owner) = self.compiler.source.declarations[declaration].item else { return Ok(None); };
+        let identity = crate::generics::TraitIdentity::Declared(owner);
+        let mut calls = Vec::new();
+        let mut seen = vec![from];
+        let mut at = from;
+        loop {
+            if !self.compiler.applications.contains_key(&at)
+                && !matches!(self.compiler.types[at].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. })
+                || !self.compiler.satisfies_identity(at, &identity) { return Ok(None); }
+            let function = self.compiler.deref_instance(at, span)?;
+            calls.push(function);
+            let result = self.compiler.functions[function].result;
+            let Some(next) = self.compiler.pointee(result) else { return Ok(None); };
+            if next == want { return Ok(Some(calls)); }
+            let viewed = match self.compiler.types[want].kind {
+                ir::TypeKind::Str => self.library_string(next, span),
+                ir::TypeKind::Slice { inner, .. } => !self.compiler.applications.contains_key(&next)
+                    && matches!(self.compiler.types[next].kind,
+                        ir::TypeKind::Vec { inner: element } | ir::TypeKind::Array { inner: element, .. } if element == inner),
+                _ => false,
+            };
+            if viewed { return Ok(Some(calls)); }
+            if seen.contains(&next) { return Ok(None); }
+            seen.push(next);
+            at = next;
+        }
     }
     fn integer(
         &mut self,
@@ -3469,6 +3514,11 @@ impl Builder<'_, '_> {
                         ir::TypeKind::Ref { inner, .. } if !matches!(self.compiler.types[inner].kind, ir::TypeKind::Dyn { .. }) => Some(inner),
                         _ => None,
                     });
+                    // A declared type that reaches its target through Deref
+                    // is built as itself; the coercion follows the borrow.
+                    let own = self.inferred.expressions.get(&value).copied();
+                    let inner = inner.filter(|want| !own.is_some_and(|own| own != *want
+                        && matches!(self.compiler.types[own].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. })));
                     let v = self.expr(value, inner)?;
                     if mutable {
                         self.function.locals[v.0].mutable = true;
@@ -3828,7 +3878,12 @@ impl Builder<'_, '_> {
                 name,
                 args,
                 separator,
-            } => self.macro_expr(&name, &args, &separator, expected, node.span),
+            } => {
+                let expected = if expected.is_none() && name == "vec" && args.is_empty() {
+                    self.solved_vector(context.inferred)
+                } else { expected };
+                self.macro_expr(&name, &args, &separator, expected, node.span)
+            }
             a::Expr::Closure { .. } => self.closure_expression(id, node.span),
             _ => Err(err(
                 node.span,
@@ -4657,6 +4712,11 @@ impl Builder<'_, '_> {
             // transfers its allocation into the erased owner.
             let expected = expected.filter(|ty| !matches!(self.compiler.types[*ty].kind,
                 ir::TypeKind::Box { inner } if boxed && matches!(self.compiler.types[inner].kind, ir::TypeKind::Dyn { .. })));
+            // An empty vector holds no view yet, so its solved element type
+            // needs no coercion or declared source.
+            let expected = if expected.is_none() && !boxed && path.args.is_empty() {
+                self.solved_vector(context.inferred)
+            } else { expected };
             let ty = if let Some(t) = expected {
                 t
             } else if !path.args.is_empty() {
@@ -5815,6 +5875,9 @@ impl Builder<'_, '_> {
             span.line,
         );
         Ok((dst, ty))
+    }
+    fn solved_vector(&self, inferred: Option<usize>) -> Option<usize> {
+        inferred.filter(|ty| matches!(self.compiler.types[*ty].kind, ir::TypeKind::Vec { .. }))
     }
     fn macro_expr(
         &mut self,

@@ -1236,7 +1236,24 @@ impl Infer<'_, '_> {
             }
             from = inner;
         }
+        if self.source_dereference(from, to, span) { return Ok(()); }
         self.unify(from, to, span)
+    }
+    /// A declared type with a Deref implementation can reach another referent
+    /// by calls. Construction makes those calls and checks where they end.
+    fn source_dereference(&self, from: Variable, to: Variable, span: a::Span) -> bool {
+        let Some(Shape::Nominal(source, _)) = self.shape(from) else { return false; };
+        match self.shape(to) {
+            None => return false,
+            Some(Shape::Nominal(target, _)) if target == source => return false,
+            _ => {}
+        }
+        let Ok(path) = self.names.library_type("ops", "Deref", span) else { return false; };
+        let Some(declaration) = path.declaration else { return false; };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return false; };
+        let head = self.shape_head(from);
+        let Some(head) = head else { return false; };
+        !self.implementations.trait_candidates_by_head(owner, Some(head.as_str())).is_empty()
     }
     fn obligation(&mut self, obligation: Obligation) {
         let id = self.obligations.len();

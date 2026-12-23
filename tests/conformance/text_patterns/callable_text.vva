@@ -1,0 +1,30 @@
+// expect: value 0
+// A closure or function is a text pattern: it matches one char of any width.
+fn semi(c: char) -> bool { c == ';' }
+fn same(bad: &mut usize, bit: usize, ok: bool) { if !ok { *bad += bit; } }
+pub fn probe() -> usize {
+    let mut bad = 0usize;
+    let text = "aé;ß;z";
+    same(&mut bad, 1, text.find(|c| c == ';') == Some(3usize) && text.find(semi) == Some(3usize) && text.find(|c| c == 'q') == None);
+    same(&mut bad, 2, text.rfind(|c: char| !c.is_ascii()) == Some(4usize) && text.rfind(semi) == Some(6usize) && "".find(|_c: char| true) == None);
+    let parts: Vec<&str> = text.split(|c: char| c == ';' || c == 'é').collect();
+    same(&mut bad, 4, parts == vec!["a", "", "ß", "z"]);
+    same(&mut bad, 8, text.split_once(|c| c == 'é') == Some(("a", ";ß;z")) && text.rsplit_once(|c| c == 'ß') == Some(("aé;", ";z")));
+    same(&mut bad, 16, "ééxéé".trim_start_matches(|c| c == 'é') == "xéé" && "ééxéé".trim_end_matches(|c| c == 'é') == "ééx");
+    same(&mut bad, 32, "éa".strip_prefix(|c| c == 'é') == Some("a") && "aé".strip_suffix(|c| c == 'é') == Some("a") && "".strip_suffix(|_c: char| true) == None);
+    same(&mut bad, 64, "éa".starts_with(|c| c == 'é') && !"éa".ends_with(|c| c == 'é') && "aé".contains(|c| c == 'é'));
+    same(&mut bad, 128, text.replace(|c| c == 'é' || c == 'ß', "--") == "a--;--;z");
+    let found: Vec<(usize, &str)> = text.match_indices(|c: char| !c.is_ascii()).collect();
+    same(&mut bad, 256, found == vec![(1, "é"), (4, "ß")]);
+    // Each search calls the closure once per char, in reading order from its end.
+    let mut seen = String::new();
+    let last = text.rfind(|c| { seen.push(c); c == 'é' });
+    same(&mut bad, 512, last == Some(1usize) && seen == "z;ß;é");
+    let mut calls = 0usize;
+    let cut = text.split_once(|c| { calls += 1; c == ';' });
+    same(&mut bad, 1024, cut == Some(("aé", "ß;z")) && calls == 3);
+    let limit = 'b';
+    let owned = String::from("abc");
+    same(&mut bad, 2048, owned.find(|c| c > limit) == Some(2usize) && owned.split(|c| c == limit).count() == 2);
+    bad
+}

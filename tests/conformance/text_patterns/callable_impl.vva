@@ -1,0 +1,20 @@
+// expect: value 63
+struct S { a: u8 }
+trait Pat { fn hit(&mut self, c: char) -> bool; }
+impl Pat for S { fn hit(&mut self, c: char) -> bool { self.a == 1 && c == 'x' } }
+impl Pat for char { fn hit(&mut self, c: char) -> bool { *self == c } }
+impl Pat for &str { fn hit(&mut self, c: char) -> bool { self.len() == c.len_utf8() } }
+impl<F: FnMut(char) -> bool> Pat for F { fn hit(&mut self, c: char) -> bool { self(c) } }
+fn semi(c: char) -> bool { c == ';' }
+fn run<P: Pat>(mut p: P, c: char) -> bool { p.hit(c) }
+pub fn probe() -> usize {
+    let mut n = 0usize; let mut calls = 0usize;
+    if 'b'.hit('b') { n += 1; }
+    if "é".hit('ß') { n += 2; }
+    if (S { a: 1 }).hit('x') { n += 4; }
+    let mut f = |c: char| { calls += 1; c == 'q' };
+    if f.hit('q') && !f.hit('r') { n += 8; }
+    if run(semi, ';') && !run(|c| c == 'a' || c == 'b', 'z') { n += 16; }
+    if calls == 2 && run(&mut |c: char| c == 'w', 'w') { n += 32; }
+    n
+}

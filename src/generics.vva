@@ -641,6 +641,42 @@ fn constant_receiver_nominal(source: &Program, target: TypeId) -> Option<bool> {
     None
 }
 
+/// `impl<F: FnMut(char) -> bool> Pattern for F` covers callable values only.
+pub(crate) fn callable_blanket(source: &Program, implementation: &Impl) -> bool {
+    let Type::Path(path) = &source.types[implementation.target].kind else { return false; };
+    if path.declaration.is_some() || path.qualification.is_some() || !path.args.is_empty() { return false; }
+    implementation.generics.iter().any(|parameter| !parameter.lifetime && !parameter.constant
+        && parameter.name == path.name && parameter.bounds.iter().any(|bound|
+            matches!(&source.types[*bound].kind, Type::Path(bound) if bound.declaration.is_none()
+                && matches!(bound.name.as_str(), "Fn" | "FnMut" | "FnOnce"))))
+}
+
+/// Types that no callable trait covers, now or later. A reference or a box
+/// forwards the calls of its referent, so only the referent can decide.
+fn never_callable(source: &Program, implementation: &Impl) -> bool {
+    let mut target = implementation.target;
+    while let Type::Ref { inner, .. } = &source.types[target].kind { target = *inner; }
+    match &source.types[target].kind {
+        Type::Slice(_) | Type::Array { .. } | Type::Tuple(_) => true,
+        Type::Path(path) => {
+            if path.qualification.is_some() { return false; }
+            if let Some(declaration) = path.declaration {
+                return matches!(source.declarations[declaration].item, Item::Struct(_) | Item::Enum(_));
+            }
+            !implementation.generics.iter().any(|parameter| parameter.name == path.name)
+                && matches!(path.name.as_str(), "str" | "Vec" | "bool" | "char" | "f32" | "f64"
+                    | "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
+                    | "i8" | "i16" | "i32" | "i64" | "i128" | "isize")
+        }
+        _ => false,
+    }
+}
+
+fn callable_disjoint(source: &Program, left: &Impl, right: &Impl) -> bool {
+    callable_blanket(source, left) && never_callable(source, right)
+        || callable_blanket(source, right) && never_callable(source, left)
+}
+
 fn inherent_member_overlap(source: &Program, left: &Impl, right: &Impl) -> Result<bool, Diagnostic> {
     if let (Some(a), Some(b)) = (constant_receiver_nominal(source, left.target), constant_receiver_nominal(source, right.target)) {
         if a != b { return Ok(false); }
@@ -749,7 +785,8 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
             for j in previous.matching(optional_name(&head)) {
                 let (b, bt, previous_index) = normalized[j];
                 let previous = &source.impls[previous_index];
-                if operator_domains::disjoint(source, implementation, previous, &identity) { continue; }
+                if operator_domains::disjoint(source, implementation, previous, &identity)
+                    || callable_disjoint(source, implementation, previous) { continue; }
                 if !implementation.constants.is_empty() && !previous.constants.is_empty() {
                     if let (Some(left), Some(right)) = (constant_receiver_nominal(source, implementation.target),
                         constant_receiver_nominal(source, previous.target)) {
@@ -2019,6 +2056,9 @@ pub(crate) struct ImplementationIndex {
     derived_bounds: BTreeMap<String, BTreeSet<String>>,
     /// Methods some implementation outside the library supplies for a reference.
     reference_methods: BTreeSet<String>,
+    /// Traits with an implementation for every callable, and those implementations.
+    callable_traits: BTreeSet<usize>,
+    callable_blankets: BTreeSet<usize>,
 }
 
 /// An implementation outside the library whose target is a reference.
@@ -2034,6 +2074,8 @@ impl ImplementationIndex {
             by_method: BTreeMap::new(),
             derived_bounds: BTreeMap::new(),
             reference_methods: BTreeSet::new(),
+            callable_traits: BTreeSet::new(),
+            callable_blankets: BTreeSet::new(),
         };
         for item in &source.structs {
             index.derive_attributes(qualified(&item.module, &item.name), &item.attrs);
@@ -2083,6 +2125,8 @@ impl ImplementationIndex {
         }
         Ok(index)
     }
+    pub(crate) fn accepts_callables(&self, trait_index: usize) -> bool { self.callable_traits.contains(&trait_index) }
+    pub(crate) fn callable_blanket(&self, implementation: usize) -> bool { self.callable_blankets.contains(&implementation) }
     pub(crate) fn reference_method(&self, name: &str) -> bool {
         !self.reference_methods.is_empty() && self.reference_methods.contains(&name.to_string())
     }
@@ -2114,6 +2158,12 @@ impl ImplementationIndex {
         if let Some(trait_type) = implementation.trait_ty {
             if let Type::Path(path) = &source.types[trait_type].kind {
                 let identity = bound_identity(source, path);
+                if callable_blanket(source, implementation) {
+                    if let TraitIdentity::Declared(owner) = &identity {
+                        self.callable_traits.insert(*owner);
+                        self.callable_blankets.insert(id);
+                    }
+                }
                 if !self.by_trait.contains_key(&identity) {
                     self.by_trait
                         .insert(identity.clone(), Candidates::default());
@@ -2335,8 +2385,12 @@ pub(crate) fn select_implementation(
                 }
             }
             if impossible { continue; }
+            // Coherence admits a callable blanket beside another header only when
+            // no type of that header is callable, so the other header applies.
             if selected.is_some() {
-                return None;
+                if index.callable_blanket(candidate) { continue; }
+                if !selected.as_ref().is_some_and(|previous: &ImplementationWitness|
+                    index.callable_blanket(previous.implementation)) { return None; }
             }
             selected = Some(ImplementationWitness {
                 implementation: candidate,

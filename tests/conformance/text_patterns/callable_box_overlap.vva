@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+trait Pat { fn hit(&self) -> usize; }
+impl<T> Pat for Box<T> { fn hit(&self) -> usize { 1 } }
+impl<F: Fn(char) -> bool> Pat for F { fn hit(&self) -> usize { 3 } }
+fn main() -> usize { 0 }

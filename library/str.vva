@@ -7,11 +7,18 @@ pub fn from_utf8(value: &[u8]) -> crate::Result<&str, Utf8Error> { std::str::fro
 
 use crate::Option;
 use crate::string::String;
-// A pattern is a read-only byte matcher with a known UTF-8 extent. Primitive
-// str methods and String methods share this source contract.
+// A pattern matches whole scalars of UTF-8 text. Primitive str methods and
+// String methods share this source contract.
 pub trait Pattern {
+    /// The length of the shortest match.
     fn byte_len(&self) -> usize;
-    fn matches_at(&self, value: &[u8], position: usize) -> bool;
+    /// The length of the match that starts at `position`.
+    fn match_at(&mut self, value: &[u8], position: usize) -> Option<usize>;
+    /// The length of the match that ends at `end`.
+    fn match_before(&mut self, value: &[u8], end: usize) -> Option<usize> {
+        let length = self.byte_len();
+        if length > end { Option::None } else { self.match_at(value, end - length) }
+    }
 }
 #[ensures(!result || position + needle.len() <= value.len())]
 fn matches_bytes(value: &[u8], needle: &[u8], position: usize) -> bool {
@@ -31,48 +38,60 @@ impl Pattern for &str {
     fn byte_len(&self) -> usize {
         self.len()
     }
-    fn matches_at(&self, value: &[u8], position: usize) -> bool {
-        matches_bytes(value, self.as_bytes(), position)
+    fn match_at(&mut self, value: &[u8], position: usize) -> Option<usize> {
+        if matches_bytes(value, self.as_bytes(), position) { Option::Some(self.len()) } else { Option::None }
     }
 }
 impl Pattern for &String {
     fn byte_len(&self) -> usize {
         self.len()
     }
-    fn matches_at(&self, value: &[u8], position: usize) -> bool {
-        matches_bytes(value, self.as_bytes(), position)
+    fn match_at(&mut self, value: &[u8], position: usize) -> Option<usize> {
+        if matches_bytes(value, self.as_bytes(), position) { Option::Some(self.len()) } else { Option::None }
     }
 }
 impl Pattern for char {
     fn byte_len(&self) -> usize {
         self.len_utf8()
     }
-    fn matches_at(&self, value: &[u8], position: usize) -> bool {
+    fn match_at(&mut self, value: &[u8], position: usize) -> Option<usize> {
         let mut text = String::new();
         text.push(*self);
-        matches_bytes(value, text.as_bytes(), position)
+        if matches_bytes(value, text.as_bytes(), position) { Option::Some(text.len()) } else { Option::None }
     }
 }
-pub fn __valvalia_starts_with<P: Pattern>(value: &str, pattern: P) -> bool {
-    pattern.matches_at(value.as_bytes(), 0usize)
-}
-pub fn __valvalia_ends_with<P: Pattern>(value: &str, pattern: P) -> bool {
-    let length = pattern.byte_len();
-    if length > value.len() {
-        false
-    } else {
-        pattern.matches_at(value.as_bytes(), value.len() - length)
+/// A callable matches one scalar and sees each scalar at most once per search.
+impl<F: FnMut(char) -> bool> Pattern for F {
+    fn byte_len(&self) -> usize { 1 }
+    fn match_at(&mut self, value: &[u8], position: usize) -> Option<usize> {
+        if position >= value.len() || value[position] & 0xc0u8 == 0x80u8 { return Option::None; }
+        let mut rest = Chars { value, index: position };
+        let scalar = rest.next().unwrap();
+        if self(scalar) { Option::Some(rest.index - position) } else { Option::None }
+    }
+    fn match_before(&mut self, value: &[u8], end: usize) -> Option<usize> {
+        if end == 0 { return Option::None; }
+        let mut start = end - 1;
+        while value[start] & 0xc0u8 == 0x80u8 { start -= 1; }
+        self.match_at(value, start)
     }
 }
-pub fn __valvalia_find<P: Pattern>(value: &str, pattern: P) -> Option<usize> {
+pub fn __valvalia_starts_with<P: Pattern>(value: &str, mut pattern: P) -> bool {
+    pattern.match_at(value.as_bytes(), 0usize).is_some()
+}
+pub fn __valvalia_ends_with<P: Pattern>(value: &str, mut pattern: P) -> bool {
+    pattern.match_before(value.as_bytes(), value.len()).is_some()
+}
+/// The start and length of the first match.
+fn first_match<P: Pattern>(value: &str, mut pattern: P) -> Option<(usize, usize)> {
     let length = pattern.byte_len();
     if length > value.len() {
         return Option::None;
     }
     let mut position = 0usize;
     loop {
-        if pattern.matches_at(value.as_bytes(), position) {
-            return Option::Some(position);
+        if let Option::Some(matched) = pattern.match_at(value.as_bytes(), position) {
+            return Option::Some((position, matched));
         }
         if position == value.len() - length {
             break;
@@ -81,15 +100,16 @@ pub fn __valvalia_find<P: Pattern>(value: &str, pattern: P) -> Option<usize> {
     }
     Option::None
 }
-pub fn __valvalia_rfind<P: Pattern>(value: &str, pattern: P) -> Option<usize> {
+/// The start and length of the last match.
+fn last_match<P: Pattern>(value: &str, mut pattern: P) -> Option<(usize, usize)> {
     let length = pattern.byte_len();
     if length > value.len() {
         return Option::None;
     }
     let mut position = value.len() - length;
     loop {
-        if pattern.matches_at(value.as_bytes(), position) {
-            return Option::Some(position);
+        if let Option::Some(matched) = pattern.match_at(value.as_bytes(), position) {
+            return Option::Some((position, matched));
         }
         if position == 0usize {
             break;
@@ -97,6 +117,18 @@ pub fn __valvalia_rfind<P: Pattern>(value: &str, pattern: P) -> Option<usize> {
         position = position - 1;
     }
     Option::None
+}
+pub fn __valvalia_find<P: Pattern>(value: &str, pattern: P) -> Option<usize> {
+    match first_match(value, pattern) {
+        Option::Some((position, _)) => Option::Some(position),
+        Option::None => Option::None,
+    }
+}
+pub fn __valvalia_rfind<P: Pattern>(value: &str, pattern: P) -> Option<usize> {
+    match last_match(value, pattern) {
+        Option::Some((position, _)) => Option::Some(position),
+        Option::None => Option::None,
+    }
 }
 pub fn __valvalia_contains<P: Pattern>(value: &str, pattern: P) -> bool {
     __valvalia_find(value, pattern).is_some()
@@ -171,7 +203,7 @@ pub fn __valvalia_repeat(value: &str, count: usize) -> String {
     }
     result
 }
-pub fn __valvalia_replace<P: Pattern>(value: &str, pattern: P, replacement: &str) -> String {
+pub fn __valvalia_replace<P: Pattern>(value: &str, mut pattern: P, replacement: &str) -> String {
     let bytes = value.as_bytes();
     let length = pattern.byte_len();
     let mut result: Vec<u8> = Vec::new();
@@ -183,9 +215,9 @@ pub fn __valvalia_replace<P: Pattern>(value: &str, pattern: P, replacement: &str
             }
             result.push(bytes[i]);
             i = i + 1;
-        } else if pattern.matches_at(bytes, i) {
+        } else if let Option::Some(matched) = pattern.match_at(bytes, i) {
             crate::bytes::append_bytes(&mut result, replacement.as_bytes());
-            i = i + length;
+            i = i + matched;
         } else {
             result.push(bytes[i]);
             i = i + 1;
@@ -362,8 +394,8 @@ impl<'a, P: Pattern> Iterator for Split<'a, P> {
         }
         let mut position = start;
         while length <= bytes.len() - position {
-            if self.pattern.matches_at(bytes, position) {
-                self.start = position + length;
+            if let Option::Some(matched) = self.pattern.match_at(bytes, position) {
+                self.start = position + matched;
                 return Option::Some(&self.value[start..position]);
             }
             position += 1;
@@ -393,9 +425,11 @@ impl<'a, P: Pattern> Iterator for MatchIndices<'a, P> {
         let bytes = self.value.as_bytes();
         let mut position = self.start;
         while position <= bytes.len() && length <= bytes.len() - position {
-            if self.value.is_char_boundary(position) && self.pattern.matches_at(bytes, position) {
-                self.start = position + if length == 0 { 1 } else { length };
-                return Option::Some((position, &self.value[position..position + length]));
+            if self.value.is_char_boundary(position) {
+                if let Option::Some(matched) = self.pattern.match_at(bytes, position) {
+                    self.start = position + if matched == 0 { 1 } else { matched };
+                    return Option::Some((position, &self.value[position..position + matched]));
+                }
             }
             position += 1;
         }
@@ -730,18 +764,15 @@ impl TextView for str {
             index: 0,
         }
     }
-    fn strip_prefix<'a, P: Pattern>(&'a self, prefix: P) -> Option<&'a str> {
-        let length = prefix.byte_len();
-        if prefix.matches_at(self.as_bytes(), 0usize) {
-            Option::Some(&self[length..])
-        } else {
-            Option::None
+    fn strip_prefix<'a, P: Pattern>(&'a self, mut prefix: P) -> Option<&'a str> {
+        match prefix.match_at(self.as_bytes(), 0usize) {
+            Option::Some(matched) => Option::Some(&self[matched..]),
+            Option::None => Option::None,
         }
     }
     fn split_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)> {
-        let length = pattern.byte_len();
-        match __valvalia_find(self, pattern) {
-            Option::Some(index) => Option::Some((&self[..index], &self[index + length..])),
+        match first_match(self, pattern) {
+            Option::Some((index, matched)) => Option::Some((&self[..index], &self[index + matched..])),
             Option::None => Option::None,
         }
     }
@@ -765,19 +796,16 @@ impl TextView for str {
         MatchIndices { value: self, pattern, start: 0 }
     }
     fn parse<T: FromStr>(&self) -> Result<T, T::Err> { T::from_str(self) }
-    fn strip_suffix<'a, P: Pattern>(&'a self, suffix: P) -> Option<&'a str> {
-        let length = suffix.byte_len();
+    fn strip_suffix<'a, P: Pattern>(&'a self, mut suffix: P) -> Option<&'a str> {
         let total = self.len();
-        if length <= total && suffix.matches_at(self.as_bytes(), total - length) {
-            Option::Some(&self[..total - length])
-        } else {
-            Option::None
+        match suffix.match_before(self.as_bytes(), total) {
+            Option::Some(matched) => Option::Some(&self[..total - matched]),
+            Option::None => Option::None,
         }
     }
     fn rsplit_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)> {
-        let length = pattern.byte_len();
-        match __valvalia_rfind(self, pattern) {
-            Option::Some(index) => Option::Some((&self[..index], &self[index + length..])),
+        match last_match(self, pattern) {
+            Option::Some((index, matched)) => Option::Some((&self[..index], &self[index + matched..])),
             Option::None => Option::None,
         }
     }
@@ -807,23 +835,21 @@ impl TextView for str {
         }
         &self[..end]
     }
-    fn trim_start_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str {
-        let length = pattern.byte_len();
+    fn trim_start_matches<'a, P: Pattern>(&'a self, mut pattern: P) -> &'a str {
         let bytes = self.as_bytes();
         let mut start = 0usize;
-        if length == 0 { return self; }
-        while length <= bytes.len() - start && pattern.matches_at(bytes, start) {
-            start += length;
+        if pattern.byte_len() == 0 { return self; }
+        while let Option::Some(matched) = pattern.match_at(bytes, start) {
+            start += matched;
         }
         &self[start..]
     }
-    fn trim_end_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str {
-        let length = pattern.byte_len();
+    fn trim_end_matches<'a, P: Pattern>(&'a self, mut pattern: P) -> &'a str {
         let bytes = self.as_bytes();
         let mut end = bytes.len();
-        if length == 0 { return self; }
-        while length <= end && pattern.matches_at(bytes, end - length) {
-            end -= length;
+        if pattern.byte_len() == 0 { return self; }
+        while let Option::Some(matched) = pattern.match_before(bytes, end) {
+            end -= matched;
         }
         &self[..end]
     }

@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+trait Pat { fn hit(&self) -> bool; }
+struct S { a: u8 }
+impl Pat for S { fn hit(&self) -> bool { true } }
+impl<T: Copy> Pat for &T { fn hit(&self) -> bool { true } }
+impl<F: FnMut(char) -> bool> Pat for F { fn hit(&self) -> bool { false } }
+fn main() -> usize { let s = S { a: 1 }; if s.hit() { 1 } else { 0 } }

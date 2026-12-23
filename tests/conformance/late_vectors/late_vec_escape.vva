@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+fn main() -> usize {
+    let mut kept = vec![];
+    { let text = String::from("ab"); kept.push(text.as_str()); }
+    kept.len()
+}

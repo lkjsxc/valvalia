@@ -285,7 +285,8 @@ impl Infer<'_, '_> {
                     }
                 } else { environment.insert(name, value); }
             }
-            if !rigid && (!arguments.is_empty() || !definition.associated.is_empty()) {
+            if !rigid && (!arguments.is_empty() || !definition.associated.is_empty()
+                || self.implementations.accepts_callables(index)) {
                 let span = self.source.types[bound].span;
                 self.obligation(Obligation::Predicate {
                     receiver, owner: index, arguments: arguments.clone(), span,
@@ -462,8 +463,13 @@ impl Infer<'_, '_> {
         }
         let head = self.shape_head(receiver);
         let head_view = match &head { Some(name) => Some(name.as_str()), None => None };
+        // An implementation for every callable applies to callable values and
+        // to nothing else, whatever its header alone would match.
+        let callable = self.callable_value(receiver);
         let mut selected = None;
         for candidate in self.implementations.trait_candidates_by_head(owner, head_view) {
+            if self.implementations.callable_blanket(candidate) != callable
+                && self.implementations.accepts_callables(owner) { continue; }
             let needs_equations = match self.implementation_application_environment(candidate, receiver, Some(arguments))? {
                 Match::No => continue,
                 Match::Yes(_) => false,
@@ -476,7 +482,8 @@ impl Infer<'_, '_> {
             }
             selected = Some((candidate, needs_equations));
         }
-        let Some((candidate, true)) = selected else { return Ok(true); };
+        let Some((candidate, needs_equations)) = selected else { return Ok(true); };
+        if !needs_equations && !self.implementations.callable_blanket(candidate) { return Ok(true); }
         // A pending projection may still rule this header out. Let its
         // producer determine the argument before equating it to an impl
         // parameter, so an inapplicable bound stays with the caller.
@@ -501,7 +508,21 @@ impl Infer<'_, '_> {
         for position in 0..arguments.len() {
             self.unify(arguments[position], provided[position], span)?;
         }
+        if self.implementations.callable_blanket(candidate) {
+            // The bound of that implementation is the only declared signature.
+            for parameter in &implementation.generics {
+                if parameter.lifetime || parameter.constant { continue; }
+                let value = *environment.get(&parameter.name).unwrap();
+                for bound in &parameter.bounds { self.callable_bound(value, *bound, &environment)?; }
+            }
+        }
         Ok(true)
+    }
+
+    fn callable_value(&self, receiver: Variable) -> bool {
+        let mut value = receiver;
+        while let Some(Shape::Ref(_, inner)) = self.shape(value) { value = inner; }
+        matches!(self.shape(value), Some(Shape::Closure(..) | Shape::FunctionItem(..) | Shape::Function(..)))
     }
 
     /// A `for` over `&mut` Vec, slice or array lends each element for one round,

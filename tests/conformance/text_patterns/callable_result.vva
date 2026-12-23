@@ -1,0 +1,2 @@
+// expect: reject E_TRAIT
+fn main() -> usize { "ab".find(|c: char| c.len_utf8()).unwrap_or(0) }

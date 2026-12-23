@@ -306,7 +306,10 @@ the standard operator. Existing coherence rejects overlapping implementations.
 Direct, nongeneric nominal receivers remain distinct from primitives even when
 they share a name such as i64, in both coherence and concrete selection. Alias,
 generic and projected headers retain the
-ordinary conservative overlap checks.
+ordinary conservative overlap checks. An implementation for every
+`F: FnMut(..)` (or `Fn`, `FnOnce`) may stand beside implementations for scalars,
+text, sequences, tuples, structs, enums and references to them, because none of
+those can be called. It overlaps one for `&T` or `Box<T>`.
 Operator traits assert no algebraic laws; see the [future client-law design](operator-laws.md).
 Constant blocks retain the existing primitive operand checks even when the RHS
 has no definition-wide inferred type. A known nominal RHS still requires its
@@ -1322,6 +1325,8 @@ Assignments/returns, signatures, composite literals, fields, aliases, projection
 `Option<u32>`. Unsuffixed integers default after known constraints propagate.
 Unequal byte-string branches passed to &[u8] need &b"..."[..] views. A later `insert("key".to_string())` supplies the element type of
 [`BTreeSet::new()`](../tests/diagnostics/set_constructor_inference.vva).
+An empty `vec![]`, `Vec::new()` or `Vec::with_capacity(n)` also takes a
+[reference element](../tests/conformance/late_vectors/) from a later use.
 A later [`Some` assignment](../tests/diagnostics/option_constructor_inference.vva)
 can do the same for `None`.
 Complete Rust inference is not promised. [Inference case](../tests/reference/inference.vva).
@@ -2150,7 +2155,7 @@ caller executes both arms in order.
 | --- | --- | --- |
 | Text/String | Literals are immutable module-long UTF-8 views; str is unsized and shared. len counts bytes; is_empty/as_bytes/to_string preserve origins. String privately owns Vec bytes; Clone/clone_from copy valid bytes and reuse target capacity; equality compares length/bytes. | Bare/mutable text rejects. String offers its str methods (parse, split, trim, chars, ...) directly, borrowing as text.as_str() does. as_str currently revalidates UTF-8. |
 | str::from_utf8 | Checked runtime validation returns source Result<&str, Utf8Error>, borrowing original bytes. Utf8Error is an opaque marker. | No unchecked conversion or error-position/length API. |
-| Text methods | Prefix/suffix, contains/find/rfind, ASCII case/comparison, repeat/replace, bytes/chars, LF/CRLF lines, strip_prefix/strip_suffix, split_once/rsplit_once, split and splitn (including empty patterns), is_char_boundary, trim_start_matches/trim_end_matches. `trim`, `trim_start`, `trim_end` and `split_whitespace` use Unicode White_Space, as `char::is_whitespace` and Rust do. `str::split_ascii_whitespace` borrows nonempty UTF-8 words from either end and splits only on bytes 9, 10, 12, 13 and 32. Pattern shares text/char needles. Integer decimal parse covers twelve types with validity/range checks; `ParseIntError` (also `std::num`) has Rust's `kind()`, `IntErrorKind`, Display text and derived Debug. An owned String offers every one of these views directly; each result borrows the String exactly as the `value.as_str()` form would. | General Unicode case conversion is unsupported. std::str::trim_ascii(value) strips bytes 9..13 and 32 (unlike Rust's method, it includes vertical tab 11), preserving Unicode spaces. Borrowed iterators retain owners. |
+| Text methods | Prefix/suffix, contains/find/rfind, ASCII case/comparison, repeat/replace, bytes/chars, LF/CRLF lines, strip_prefix/strip_suffix, split_once/rsplit_once, split and splitn (including empty patterns), is_char_boundary, trim_start_matches/trim_end_matches. `trim`, `trim_start`, `trim_end` and `split_whitespace` use Unicode White_Space, as `char::is_whitespace` and Rust do. `str::split_ascii_whitespace` borrows nonempty UTF-8 words from either end and splits only on bytes 9, 10, 12, 13 and 32. A needle is text, a char, or a function or closure from `char` to `bool` that sees each char once per search ([cases](../tests/conformance/text_patterns/)). Char arrays and slices are not needles. Integer decimal parse covers twelve types with validity/range checks; `ParseIntError` (also `std::num`) has Rust's `kind()`, `IntErrorKind`, Display text and derived Debug. An owned String offers every one of these views directly; each result borrows the String exactly as the `value.as_str()` form would. | General Unicode case conversion is unsupported. std::str::trim_ascii(value) strips bytes 9..13 and 32 (unlike Rust's method, it includes vertical tab 11), preserving Unicode spaces. Borrowed iterators retain owners. |
 | Character helpers | UTF-8/UTF-16 lengths, ASCII predicates/case, Unicode whitespace/control, to_digit and to_string. | Operate on Unicode scalars, never arbitrary code points. |
 | Formatting | Arguments evaluate once in order; macros call source String/Formatter traits. Display, Debug ?/#?, x/X/b/o, positional/named/captured arguments, escaped braces, fixed width, Unicode fill, alignment, sign/prefix/zero padding. Explicit zero width remains distinguishable. A literal precision `{:.N}` formats floats exactly and truncates text. Every Display value has `to_string()`. | write!/writeln! target String (Write in scope) or Formatter; arbitrary Write sinks, x?/X? debug modes and dynamic width/precision remain unsupported. Errors stop later formatting; format! traps on failure. |
 | Debug | The declared std::fmt::Debug trait formats integers, f32, f64, bool, char, str/String, references, Box, slices/arrays/Vec, BTreeMap/BTreeSet, HashMap/HashSet, Option/Result, unit and tuples of one through twelve fields. Source DebugStruct/DebugTuple/DebugList/DebugMap/DebugSet builders preserve field order, child options, lazy alternate indentation and partial output on errors; all support finish_non_exhaustive. Map key/value sequencing is checked, and an error suppresses later child formatting. Collection Debug requires Debug bounds without Ord. derive(Debug) generates ordinary checked struct/enum implementations, including generic field obligations before use. | Unicode escaping follows the library's Unicode 17.0.0 table. Builders retain the formatter's exclusive loan, not their entry arguments. No byte inspection, reflection intrinsic or opaque formatting authority is added. Iterator-based entries remain absent. |
@@ -2207,6 +2212,9 @@ contracts. Owned payloads that contain views retain those external origins.
 implementer calls the ordinary checked `deref` helper, while references and
 Box keep their existing behavior. `&*cow` and explicit `deref()` borrow the
 referent. Mutating through this shared view refuses; use `to_mut` first.
+A shared reference to an implementer also coerces where a reference to its
+target is declared: `&cow` serves as `&str`, through as many `deref` calls as
+the targets need. [Coercion cases](../tests/conformance/deref_coercion/).
 General method autodereferencing and `DerefMut` remain outside this surface.
 
 `Cow::from(&value)` uses the inherent borrowed constructor. Ordinary

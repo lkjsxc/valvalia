@@ -1,0 +1,42 @@
+// expect: value 0
+// A shared reference to a type with Deref reaches its target by calls.
+use std::borrow::Cow;
+use std::ops::Deref;
+struct Inner { value: i64 }
+struct Outer { inner: Inner }
+impl Deref for Inner { type Target = i64; fn deref(&self) -> &i64 { &self.value } }
+impl Deref for Outer { type Target = Inner; fn deref(&self) -> &Inner { &self.inner } }
+struct Name { text: String }
+impl Deref for Name { type Target = String; fn deref(&self) -> &String { &self.text } }
+struct Bytes { list: Vec<u8> }
+impl Deref for Bytes { type Target = Vec<u8>; fn deref(&self) -> &Vec<u8> { &self.list } }
+fn length(text: &str) -> usize { text.len() }
+fn sum(list: &[u8]) -> usize { let mut n = 0usize; for b in list { n += *b as usize; } n }
+fn number(value: &i64) -> i64 { *value }
+fn view<'a>(text: &'a Cow<'a, str>) -> &'a str { text }
+fn made<'a>(text: &'a str) -> Cow<'a, str> { Cow::Owned(text.to_string()) }
+struct Holder<'a> { text: &'a str }
+pub fn probe() -> usize {
+    let mut bad = 0usize;
+    let borrowed: Cow<str> = Cow::Borrowed("abc");
+    let owned: Cow<str> = Cow::Owned(String::from("abcd"));
+    if length(&borrowed) != 3 || length(&owned) != 4 { bad += 1; }
+    let text: &str = &owned;
+    if text != "abcd" || view(&borrowed) != "abc" { bad += 2; }
+    let mut out = String::new();
+    out.push_str(&borrowed); out.push_str(&made("four"));
+    if out != "abcfour" || length(&made("four")) != 4 { bad += 4; }
+    let list = [1u8, 2];
+    let bytes: Cow<[u8]> = Cow::Borrowed(&list[..]);
+    if sum(&bytes) != 3 || sum(&Bytes { list: vec![4, 5] }) != 9 { bad += 8; }
+    if number(&Outer { inner: Inner { value: 7 } }) != 7 { bad += 16; }
+    let mut name = Name { text: String::from("xy") };
+    if length(&name) != 2 { bad += 32; }
+    name.text.push('z');
+    if length(&mut name) != 3 { bad += 64; }
+    let held = Holder { text: &name };
+    if held.text != "xyz" { bad += 128; }
+    let boxed = Box::new(Inner { value: 9 });
+    if number(&boxed) != 9 { bad += 256; }
+    bad
+}

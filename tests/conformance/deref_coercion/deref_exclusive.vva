@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+use std::ops::Deref;
+struct Name { text: String }
+impl Deref for Name { type Target = String; fn deref(&self) -> &String { &self.text } }
+fn grow(text: &mut String) { text.push('a'); }
+fn main() -> usize { let mut name = Name { text: String::new() }; grow(&mut name); name.text.len() }
