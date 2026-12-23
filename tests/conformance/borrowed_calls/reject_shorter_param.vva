@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":null}
+// The bound may leave a view for 'a in storage declared for the longer 'b.
+struct P<'a> { rest: &'a str }
+trait Read<'a>: Sized { fn read(p: &mut P<'a>) -> Self; }
+impl<'a> Read<'a> for u8 { fn read(p: &mut P<'a>) -> u8 { p.rest = &p.rest[1..]; 1 } }
+fn go<'a, 'b: 'a, T: Read<'a>>(p: &mut P<'b>, s: &'a str) -> T { T::read(p) }
+pub fn probe() -> usize { let mut p = P { rest: "abc" }; go::<u8>(&mut p, "x") as usize }

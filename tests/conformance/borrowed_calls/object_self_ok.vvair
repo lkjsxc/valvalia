@@ -1,0 +1,72 @@
+valvalia-ir 1
+# expect: value 5
+# Accepted twin of object_self_forged.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&usize" ref shared 4
+type "P" struct move "rest" 7 "own" 4
+type "&P" ref shared 8
+type "&mut P" ref mut 8
+type "&mut &usize" ref mut 7
+type "&mut usize" ref mut 4
+type "S" struct copy "own" 4
+type "&S" ref shared 13
+type "Read" dyn
+slot "read" shared 7 10 7
+slot-return-leaf 0 bound 1 deref field 0
+endtype
+type "&Read" ref shared 15
+witness borrowed 15 13 none 0
+fn "read" 3 7
+return-leaf 0 bound 1 deref field 0
+local "l0" 14 let
+local "l1" 10 let
+local "l2" 7 let
+local "l3" 7 let
+local "l4" 11 let
+local "l5" 7 let
+@1 read 3 copy 1 deref field 0
+@2 drop 2
+@3 drop 1
+@4 drop 0
+@5 return 3
+endfn
+fn "probe" 0 4
+local "l0" 4 let
+local "l1" 7 let
+local "l2" 4 let
+local "l3" 8 mut
+local "l4" 10 let
+local "l5" 7 let
+local "l6" 7 let
+local "l7" 4 let
+local "l8" 4 let
+local "l9" 13 let
+local "l10" 14 let
+local "l11" 16 let
+local "l12" 4 let
+@1 int 0 5
+@2 borrow 1 shared 0
+@3 int 2 9
+@4 struct 3 1 2
+@5 int 7 1
+@6 borrow 5 shared 7
+@7 int 8 1
+@8 struct 9 8
+@9 borrow 10 shared 9
+@10 dyn-bind 11 0 10
+@11 borrow 4 mut 3
+@12 dyn-call 6 11 0 4 5
+@13 drop 3
+@14 read 12 copy 6 deref
+@15 drop 6
+@16 drop 9
+@17 drop 7
+@18 drop 0
+@19 return 12
+endfn

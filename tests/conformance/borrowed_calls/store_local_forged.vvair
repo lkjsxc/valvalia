@@ -1,0 +1,66 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# A parser may not keep a view that ends with the callee.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&usize" ref shared 4
+type "P" struct move "rest" 7 "own" 4
+type "&P" ref shared 8
+type "&mut P" ref mut 8
+type "&mut &usize" ref mut 7
+type "&mut usize" ref mut 4
+fn "set" 2 0
+store-leaf 0 deref field 0 from 1
+local "l0" 10 let
+local "l1" 7 let
+local "l2" 7 let
+local "l3" 11 let
+local "l4" 7 let
+local "l5" 0 let
+@1 read 2 copy 1
+@2 borrow 3 mut 0 deref field 0
+@3 intrinsic 4 "replace" 3 2
+@4 drop 4
+@5 unit 5
+@6 drop 1
+@7 drop 0
+@8 return 5
+endfn
+fn "outer" 1 0
+store-leaf 0 deref field 0 from static
+local "l0" 10 let
+local "l1" 4 let
+local "l2" 7 let
+local "l3" 10 let
+local "l4" 0 let
+@1 int 1 3
+@2 borrow 2 shared 1
+@3 borrow 3 mut 0 deref
+@4 call 4 0 3 2
+@5 drop 0
+@6 return 4
+endfn
+fn "probe" 0 4
+local "l0" 4 let
+local "l1" 7 let
+local "l2" 4 let
+local "l3" 8 mut
+local "l4" 10 let
+local "l5" 0 let
+local "l6" 4 let
+@1 int 0 5
+@2 borrow 1 shared 0
+@3 int 2 9
+@4 struct 3 1 2
+@5 borrow 4 mut 3
+@6 call 5 1 4
+@7 drop 5
+@8 read 6 copy 3 field 0 deref
+@9 drop 3
+@10 return 6
+endfn

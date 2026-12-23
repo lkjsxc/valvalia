@@ -1,0 +1,8 @@
+// expect: value 6
+// witness: {}
+// A recursive reader. The text lives on, the position is free again.
+trait Read<'a>: Sized { fn read(s: &'a str, at: &mut usize) -> Self; }
+struct Node<'a> { name: &'a str, kids: Vec<Node<'a>> }
+impl<'a, T: Read<'a>> Read<'a> for Vec<T> { fn read(s: &'a str, at: &mut usize) -> Vec<T> { let mut v: Vec<T> = Vec::new(); while *at < s.len() { v.push(T::read(s, at)); } v } }
+impl<'a> Read<'a> for Node<'a> { fn read(s: &'a str, at: &mut usize) -> Node<'a> { let i = *at; *at += 1; Node { name: &s[i..i + 1], kids: <Vec<Node<'a>> as Read<'a>>::read(s, at) } } }
+pub fn probe() -> usize { let s = String::from("abc"); let mut at = 0; let n = <Node as Read>::read(s.as_str(), &mut at); at += 1; n.name.len() + n.kids.len() + at }

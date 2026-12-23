@@ -1,0 +1,7 @@
+// expect: value 7
+// witness: {}
+// A function that calls itself keeps the contract of its signature.
+trait Read<'a>: Sized { fn read(s: &'a str) -> Self; }
+impl<'a> Read<'a> for &'a str { fn read(s: &'a str) -> &'a str { s } }
+fn go<'a, T: Read<'a>>(s: &'a str, at: &mut usize) -> T { if *at < 3 { *at += 1; return go::<T>(s, at); } T::read(s) }
+pub fn probe() -> usize { let s = String::from("abc"); let mut at = 0; let r: &str = go(s.as_str(), &mut at); at += 1; r.len() + at }

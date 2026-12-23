@@ -6036,9 +6036,11 @@ fn observed_return_contract(
 /// exists. Each body is fully validated before observation; this function never
 /// creates CheckedProgram. Shared graph validation and reference containment are
 /// computed once, and the ordinary final gate checks every refined contract.
+/// A fallback holds wider result origins for a body that its contract refuses.
 pub(crate) fn refine_return_contracts(
     program: &mut Program,
     functions: &BTreeSet<usize>,
+    fallbacks: &BTreeMap<usize, Vec<ReturnLeaf>>,
 ) -> Vec<Diagnostic> {
     let mut selected: BTreeSet<usize> = BTreeSet::new();
     for index in functions {
@@ -6080,7 +6082,11 @@ pub(crate) fn refine_return_contracts(
     }
     let mut problems = Vec::new();
     while let Some(index) = ready.pop_first() {
-        match observed_return_contract(program, index, &facts) {
+        let mut observed = observed_return_contract(program, index, &facts);
+        if observed.is_err() && widen_return(program, index, fallbacks) {
+            observed = observed_return_contract(program, index, &facts);
+        }
+        match observed {
             Ok(source) => program.functions[index].return_source = source,
             Err(problem) => problems.push(problem),
         }
@@ -6094,7 +6100,34 @@ pub(crate) fn refine_return_contracts(
             }
         }
     }
+    // The rest is recursive or calls a recursive group. A contract with a
+    // fallback stays only while every such body agrees with all of them. Each
+    // body falls back once, and only its callers can disagree because of it.
+    let mut open: BTreeSet<usize> = BTreeSet::new();
+    for (index, count) in &dependencies {
+        if *count != 0 && fallbacks.contains_key(index) { open.insert(*index); }
+    }
+    let mut pending = open.clone();
+    while let Some(index) = pending.pop_first() {
+        if observed_return_contract(program, index, &facts).is_ok() { continue; }
+        widen_return(program, index, fallbacks);
+        open.remove(&index);
+        if let Some(dependents) = callers.get(&index) {
+            for caller in dependents { if open.contains(caller) { pending.insert(*caller); } }
+        }
+    }
     problems
+}
+fn widen_return(program: &mut Program, index: usize, fallbacks: &BTreeMap<usize, Vec<ReturnLeaf>>) -> bool {
+    let Some(fallback) = fallbacks.get(&index) else { return false; };
+    let Some(ReturnSource::Leaves(leaves)) = &mut program.functions[index].return_source else { return false; };
+    for at in 0..leaves.len() {
+        if leaves[at].store.is_some() { continue; }
+        for wide in fallback {
+            if wide.projections == leaves[at].projections { leaves[at].origin = wide.origin.clone(); }
+        }
+    }
+    true
 }
 
 fn check_bind_effects(program: &Program, operations: &[Vec<String>]) -> Result<(), Diagnostic> {

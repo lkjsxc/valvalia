@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0505"}
+// The results keep the text borrowed after the parser is gone.
+struct P<'a> { rest: &'a str }
+trait Read<'a>: Sized { fn read(p: &mut P<'a>) -> Self; }
+impl<'a> Read<'a> for &'a str { fn read(p: &mut P<'a>) -> &'a str { let (a, b) = p.rest.split_at(1); p.rest = b; a } }
+fn first<'a, T: Read<'a>>(text: &'a str) -> T { let mut p = P { rest: text }; T::read(&mut p) }
+pub fn probe() -> usize { let s = String::from("abc"); let a: &str = first(s.as_str()); drop(s); a.len() }

@@ -148,21 +148,19 @@ impl super::Builder<'_, '_> {
                         sources.push(ir::Place { local: place.local, projections: place.projections[..position].to_vec() });
                     }
                 }
-                ir::Op::Call { dst, function, args } if *dst == view.local => match &self.compiler.functions[*function].return_source {
-                    Some(ir::ReturnSource::Leaves(leaves)) => for leaf in leaves {
-                        if leaf.store.is_some() || leaf.projections != view.projections { continue; }
-                        let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin else { continue; };
-                        for input in inputs {
-                            sources.push(ir::Place { local: args[input.index], projections: input.projections.clone() });
+                ir::Op::Call { dst, function, args } if *dst == view.local => {
+                    match &self.compiler.functions[*function].return_source {
+                        Some(ir::ReturnSource::Leaves(leaves)) => leaf_sources(leaves, view, args, &mut sources),
+                        Some(ir::ReturnSource::Parameter { index, projections }) => {
+                            let mut source = ir::Place { local: args[*index], projections: projections.clone() };
+                            source.projections.extend_from_slice(&view.projections);
+                            sources.push(source);
                         }
-                    },
-                    Some(ir::ReturnSource::Parameter { index, projections }) => {
-                        let mut source = ir::Place { local: args[*index], projections: projections.clone() };
-                        source.projections.extend_from_slice(&view.projections);
-                        sources.push(source);
+                        _ => {}
                     }
-                    _ => {}
-                },
+                    // The contract may still fall back to wider origins.
+                    if let Some(leaves) = self.compiler.return_fallbacks.get(function) { leaf_sources(leaves, view, args, &mut sources); }
+                }
                 _ => {}
             }
         }
@@ -175,6 +173,17 @@ impl super::Builder<'_, '_> {
         for requirement in self.compiler.trait_lifetime_requirements(called, method, receiver) {
             let instruction = self.function.body.len() - 1usize;
             self.require_input(instruction, requirement);
+        }
+    }
+}
+
+/// Add the arguments that a call's contract names as sources of one result view.
+fn leaf_sources(leaves: &[ir::ReturnLeaf], view: &ir::Place, args: &[usize], sources: &mut Vec<ir::Place>) {
+    for leaf in leaves {
+        if leaf.store.is_some() || leaf.projections != view.projections { continue; }
+        let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin else { continue; };
+        for input in inputs {
+            sources.push(ir::Place { local: args[input.index], projections: input.projections.clone() });
         }
     }
 }

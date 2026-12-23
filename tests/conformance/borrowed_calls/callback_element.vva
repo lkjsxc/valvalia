@@ -1,0 +1,5 @@
+// expect: value 2
+// witness: {}
+// A callback result may report the element that it was lent.
+fn pick<U, T>(v: &Vec<U>, f: impl Fn(&U) -> T) -> T { f(&v[0]) }
+pub fn probe() -> usize { let s = String::from("xy"); let t = vec![s.as_str()]; let r = pick(&t, |q| *q); r.len() }

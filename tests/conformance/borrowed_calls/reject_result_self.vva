@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":null}
+// The result may not borrow the parser itself.
+struct P<'a> { rest: &'a str, own: String }
+trait Read<'a>: Sized { fn read(p: &P<'a>) -> Self; }
+impl<'a> Read<'a> for &'a str { fn read(p: &P<'a>) -> &'a str { p.own.as_str() } }
+pub fn probe() -> usize { let p = P { rest: "abc", own: String::from("x") }; let t: &str = Read::read(&p); t.len() }

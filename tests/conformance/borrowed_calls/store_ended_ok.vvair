@@ -1,0 +1,60 @@
+valvalia-ir 1
+# expect: value 7
+# Accepted twin of store_ended_forged.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&usize" ref shared 4
+type "P" struct move "rest" 7 "own" 4
+type "&P" ref shared 8
+type "&mut P" ref mut 8
+type "&mut &usize" ref mut 7
+type "&mut usize" ref mut 4
+fn "set" 2 0
+store-leaf 0 deref field 0 from 1
+local "l0" 10 let
+local "l1" 7 let
+local "l2" 7 let
+local "l3" 11 let
+local "l4" 7 let
+local "l5" 0 let
+@1 read 2 copy 1
+@2 borrow 3 mut 0 deref field 0
+@3 intrinsic 4 "replace" 3 2
+@4 drop 4
+@5 unit 5
+@6 drop 1
+@7 drop 0
+@8 return 5
+endfn
+fn "probe" 0 4
+local "l0" 4 let
+local "l1" 7 let
+local "l2" 4 let
+local "l3" 8 mut
+local "l4" 10 let
+local "l5" 7 let
+local "l6" 0 let
+local "l7" 4 let
+local "l8" 4 mut
+local "l9" 4 let
+@1 int 0 5
+@2 borrow 1 shared 0
+@3 int 2 9
+@4 struct 3 1 2
+@5 int 9 7
+@6 assign 9 8
+@7 borrow 5 shared 8
+@8 borrow 4 mut 3
+@9 call 6 0 4 5
+@10 drop 6
+@11 read 7 copy 3 field 0 deref
+@12 drop 3
+@13 drop 8
+@14 drop 0
+@15 return 7
+endfn

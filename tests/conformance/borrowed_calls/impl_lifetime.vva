@@ -1,0 +1,11 @@
+// expect: value 623
+// witness: {}
+// The caller also fixes the `'_` of an impl header.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+trait Get: Sized { fn hand<T>(self, f: impl Fn(Self) -> T) -> T; }
+impl Get for &'_ str { fn hand<T>(self, f: impl Fn(Self) -> T) -> T { f(self) } }
+fn go<'a, T: Cell<'a>>(text: &'a str) -> Vec<T> { text.split(',').map(|part| T::parse(part.hand(|q| q))).collect() }
+fn app2<A, C, B>(a: A, c: C, f: impl Fn(A) -> B) -> B { f(a) }
+fn need<'a, T: Cell<'a>>(t: &'a str) -> T { let k = String::from("z"); T::parse(app2(t, &k, |x| x)) }
+pub fn probe() -> usize { let s = String::from("ab,cde"); let v: Vec<&str> = go(s.as_str()); let w: &str = need(s.as_str()); v[0].len() * 10 + v[1].len() + w.len() * 100 }

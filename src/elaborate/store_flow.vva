@@ -42,6 +42,11 @@ impl Families {
         family(input).is_some_and(|name: &str| -> bool { self.callables.contains(&name.to_string()) })
     }
 
+    /// Whether a callable result or an associated type fixes a family.
+    pub(super) fn determined(&self, label: &Label) -> bool {
+        family(label).is_some_and(|name: &str| -> bool { self.sources.contains_key(&name.to_string()) })
+    }
+
     /// Whether an input may supply a stored leaf of a produced family.
     pub(super) fn supplies(&self, input: &Label, mutable: bool, stored: &Label) -> bool {
         let (Some(from), Some(to)) = (family(input), family(stored)) else { return false; };

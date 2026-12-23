@@ -1,0 +1,10 @@
+// expect: value 3
+// witness: {}
+// A result type that no bound ties to &self borrows nothing from it.
+struct P<'a> { whole: &'a str }
+impl<'a> P<'a> {
+    fn fail<T>(&self) -> Result<T, u32> { Err(1) }
+    fn text(&self) -> Result<&'a str, u32> { if self.whole.len() > 9 { return self.fail(); } Ok(self.whole) }
+}
+fn read<'a>(s: &'a str) -> Result<&'a str, u32> { let p = P { whole: s }; p.text() }
+pub fn probe() -> usize { read("abc").unwrap().len() }

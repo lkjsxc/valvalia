@@ -179,6 +179,8 @@ struct Compiler<'a> {
     static_results: BTreeSet<usize>,
     trait_proofs: Option<trait_proofs::Session>,
     return_inference: BTreeSet<usize>,
+    /// Wider origins for an inferred result whose signature excludes inputs.
+    return_fallbacks: BTreeMap<usize, Vec<ir::ReturnLeaf>>,
     associated_queries: associated_types::Queries,
     diagnostic_functions: Option<&'a BTreeSet<usize>>,
 }
@@ -931,7 +933,7 @@ fn elaborate_definitions(
         destructors: c.destructors,
         dyn_witnesses: c.dyns.witnesses,
     };
-    for problem in crate::check::refine_return_contracts(&mut program, &refinement) {
+    for problem in crate::check::refine_return_contracts(&mut program, &refinement, &c.return_fallbacks) {
         problems.push(problem);
     }
     problems.extend_from_slice(&closures::check_callable_returns(&program, &c.closures));
@@ -1025,6 +1027,7 @@ impl<'a> Compiler<'a> {
             static_results: BTreeSet::new(),
             trait_proofs: None,
             return_inference: BTreeSet::new(),
+            return_fallbacks: BTreeMap::new(),
             associated_queries: associated_types::Queries::default(),
             diagnostic_functions: None,
         };
@@ -1363,35 +1366,41 @@ impl Compiler<'_> {
         locals: &[ir::Local],
         result: usize,
         substitutions: &BTreeMap<String, usize>,
-    ) -> Result<(Option<ir::ReturnSource>, bool)> {
+    ) -> Result<(Option<ir::ReturnSource>, Option<Vec<ir::ReturnLeaf>>)> {
         let (previous, infer) = self.result_contract(source_index, source, locals, result, substitutions)?;
         let previous = self.with_static_fields(source_index, source, locals, result, previous);
         Ok((self.store_contract(source_index, source, locals, result, previous), infer))
     }
+    fn infer_returns(&mut self, id: usize, inferred: Option<Vec<ir::ReturnLeaf>>) {
+        let Some(fallback) = inferred else { return; };
+        self.return_inference.insert(id);
+        if !fallback.is_empty() { self.return_fallbacks.insert(id, fallback); }
+    }
     fn result_contract(
         &self, source_index: usize, source: &a::Function, locals: &[ir::Local],
         result: usize, substitutions: &BTreeMap<String, usize>,
-    ) -> Result<(Option<ir::ReturnSource>, bool)> {
+    ) -> Result<(Option<ir::ReturnSource>, Option<Vec<ir::ReturnLeaf>>)> {
         if !self.has_view(result) {
-            return Ok((None, false));
+            return Ok((None, None));
         }
         if let Some((leaves, infer)) = self.suspended_contract(source, locals, result, substitutions) {
-            return Ok((Some(ir::ReturnSource::Leaves(leaves)), infer));
+            let inferred: Option<Vec<ir::ReturnLeaf>> = if infer { Some(Vec::new()) } else { None };
+            return Ok((Some(ir::ReturnSource::Leaves(leaves)), inferred));
         }
         if let Some(leaves) = self.disjoint_return_contract(source_index, source, locals, result)? {
-            return Ok((Some(ir::ReturnSource::Leaves(leaves)), false));
+            return Ok((Some(ir::ReturnSource::Leaves(leaves)), None));
         }
         self.return_elision(source_index, locals, result)?;
-        if let Some(leaves) =
+        if let Some((leaves, fallback)) =
             self.produced_return_leaf_contract(source_index, source, locals, result, substitutions)
         {
-            return Ok((Some(ir::ReturnSource::Leaves(leaves)), true));
+            return Ok((Some(ir::ReturnSource::Leaves(leaves)), Some(fallback)));
         }
         if let Some(leaves) = self.return_leaf_contract(source_index, source, locals, result)? {
-            return Ok((Some(ir::ReturnSource::Leaves(leaves)), false));
+            return Ok((Some(ir::ReturnSource::Leaves(leaves)), None));
         }
         if static_lifetimes::has_static(self.source, source.result) {
-            return Ok((Some(ir::ReturnSource::Static), false));
+            return Ok((Some(ir::ReturnSource::Static), None));
         }
         let lifetimes = self.lifetimes(source.result);
         if lifetimes.len() > 1 {
@@ -1431,9 +1440,9 @@ impl Compiler<'_> {
             // Every live shared leaf therefore needs static backing; inactive
             // enum leaves also satisfy this explicit IR contract.
             if !lifetimes.is_empty() && crate::check::shared_view(&self.types, result) {
-                return Ok((Some(ir::ReturnSource::Static), false));
+                return Ok((Some(ir::ReturnSource::Static), None));
             }
-            return Ok((None, false));
+            return Ok((None, None));
         };
         let mut dereferences = 0;
         let mut selected = locals[index].ty;
@@ -1482,7 +1491,7 @@ impl Compiler<'_> {
                 index,
                 projections: vec![ir::Projection::Deref; dereferences],
             }),
-            false,
+            None,
         ))
     }
     // Custom dereferencing is a call to an ordinary source contract. The
@@ -1604,9 +1613,7 @@ impl Compiler<'_> {
             (Vec::new(), Vec::new())
         } else { self.instance_specification(index, &source, &locals, result)? };
         let id = self.functions.len();
-        if infer_return {
-            self.return_inference.insert(id);
-        }
+        self.infer_returns(id, infer_return);
         self.instance_names.insert(key, id);
         self.pending_functions.push((
             id,
@@ -1763,7 +1770,7 @@ impl Compiler<'_> {
             let (return_source, infer_return) = self.return_source(instance.source, &source,
                 &function.locals, function.result, &instance.substitutions)?;
             function.return_source = return_source;
-            if infer_return { self.return_inference.insert(index); }
+            self.infer_returns(index, infer_return);
         }
         Ok(function)
     }

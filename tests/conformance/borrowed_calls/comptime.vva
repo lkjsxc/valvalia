@@ -1,0 +1,7 @@
+// expect: value 3
+// A compile-time type keeps the lifetime its caller wrote.
+#[derive(Default)]
+struct Row<'a> { a: &'a str, b: &'a str }
+fn read<'a, comptime T: type>(input: &mut &'a str) -> T { let mut out = T::default(); comptime for f in T.fields() { let (a, b) = input.split_at(1); *input = b; out.(f) = a; } out }
+fn go<'a>(s: &mut &'a str) -> Row<'a> { read::<Row<'a>>(s) }
+pub fn probe() -> usize { let mut s = "abc"; let r = go(&mut s); s = &s[0..]; r.a.len() + r.b.len() + s.len() }

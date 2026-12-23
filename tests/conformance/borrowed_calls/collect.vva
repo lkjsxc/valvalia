@@ -1,0 +1,9 @@
+// expect: value 6
+// witness: {}
+// A collected result borrows the text and not the position behind &mut.
+trait Read<'a>: Sized { fn read(s: &'a str, at: &mut usize) -> Option<Self>; }
+impl<'a> Read<'a> for &'a str { fn read(s: &'a str, at: &mut usize) -> Option<&'a str> { *at += 1; Some(&s[*at - 1..*at]) } }
+impl<'a, T: Read<'a>> Read<'a> for Vec<T> {
+    fn read(s: &'a str, at: &mut usize) -> Option<Vec<T>> { let mut v: Vec<T> = Vec::new(); while *at < s.len() { v.push(T::read(s, at)?); } Some(v) }
+}
+pub fn probe() -> usize { let mut at = 0; let v = <Vec<&str> as Read>::read("abc", &mut at).unwrap(); at += 1; at -= 1; at + v.len() }

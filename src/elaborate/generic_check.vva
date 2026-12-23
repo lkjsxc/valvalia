@@ -463,7 +463,7 @@ fn verify_batch(
         destructors: std::mem::replace(&mut compiler.destructors, Vec::new()),
         dyn_witnesses: std::mem::replace(&mut compiler.dyns.witnesses, Vec::new()),
     };
-    for problem in crate::check::refine_return_contracts(&mut program, &refinement) {
+    for problem in crate::check::refine_return_contracts(&mut program, &refinement, &compiler.return_fallbacks) {
         problems.push(problem);
     }
     problems.extend_from_slice(&super::closures::check_callable_returns(&program, &compiler.closures));
@@ -694,6 +694,7 @@ impl Compiler<'_> {
         self.scoped_bodies = BTreeMap::new();
         self.trait_proofs = None;
         self.return_inference = BTreeSet::new();
+        self.return_fallbacks = BTreeMap::new();
         self.associated_queries = super::associated_types::Queries::default();
         self.diagnostic_functions = None;
         self.initialize_primitive_names();

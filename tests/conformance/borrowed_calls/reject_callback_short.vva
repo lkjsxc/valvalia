@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0373"}
+// A callback may not leave a local view in the caller's parser.
+struct P<'a> { rest: &'a str }
+fn each<'a>(p: &mut P<'a>, mut f: impl FnMut(&mut P<'a>)) { f(p); }
+fn go<'a>(p: &mut P<'a>) { let s = String::from("abc"); each(p, |q| q.rest = s.as_str()); }
+pub fn probe() -> usize { let mut p = P { rest: "abc" }; go(&mut p); p.rest.len() }

@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// An omitted lifetime that the function itself wrote stays ambiguous.
+struct Row<'a> { a: &'a str }
+fn pick<'a, comptime T: type>(input: &'a str, row: &T) -> &str { comptime for f in T.fields() { if input.len() > 1 { return row.(f); } } input }
+pub fn probe() -> usize { pick::<Row>("abc", &Row { a: "x" }).len() }

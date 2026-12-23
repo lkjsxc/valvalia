@@ -1,0 +1,11 @@
+// expect: value 341531
+// witness: {}
+// The same with `match`.
+fn app<A, B>(a: A, at: &mut usize, f: impl Fn(A) -> B) -> B { *at += 1; f(a) }
+fn run(o: Option<usize>) -> usize {
+    let mut buf = String::from("abc"); let mut at = 0usize;
+    let x = &mut buf;
+    let r: &str = match o { Some(n) => { let r1 = app(&*x, &mut at, |q| "lit"); buf.push('z'); r1 }, None => app(&*x, &mut at, |q| "other") };
+    r.len() * 100 + buf.len() * 10 + at
+}
+pub fn probe() -> usize { run(Some(1)) * 1000 + run(None) }

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0505"}
+// The parser keeps what the callback captured.
+struct P<'a> { rest: &'a str }
+fn each<'a>(p: &mut P<'a>, mut f: impl FnMut(&mut P<'a>)) { f(p); }
+pub fn probe() -> usize { let s = String::from("abc"); let t = s.as_str(); let mut p = P { rest: "" }; each(&mut p, |q| q.rest = t); drop(s); p.rest.len() }

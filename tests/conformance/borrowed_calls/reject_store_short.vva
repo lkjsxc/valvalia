@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// After the call the parser may hold the local text it was given.
+struct P<'a> { rest: &'a str }
+trait Set<'a> { fn set(p: &mut P<'a>, s: &'a str); }
+struct S;
+impl<'a> Set<'a> for S { fn set(p: &mut P<'a>, s: &'a str) { p.rest = s; } }
+fn put<'a, T: Set<'a>>(p: &mut P<'a>) { let s = String::from("abc"); T::set(p, s.as_str()); }
+pub fn probe() -> usize { let mut p = P { rest: "abc" }; put::<S>(&mut p); p.rest.len() }

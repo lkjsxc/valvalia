@@ -223,14 +223,18 @@ impl Compiler<'_> {
                 scope.parameters.insert(input, region);
             }
         }
-        let elided_result = self
-            .return_elision(instance.source, &function.locals, function.result)?
-            .and_then(|label| input_regions.get(&label).cloned());
+        let elided_label = self.return_elision(instance.source, &function.locals, function.result)?;
+        // Without a label the caller's type argument owns the omitted lifetimes.
+        // The ordinary return contract binds them to what the body returns.
+        let supplied = elided_label.is_none();
+        let elided_result = elided_label.and_then(|label| input_regions.get(&label).cloned());
         // An opaque lifetime bounds the whole hidden value. It does not rename
         // an invariant reference stored inside that value to the bound's name.
         let opaque_result = super::opaque::result_lifetime(self.source, source.result).is_some();
         for leaf in self.region_leaves(instance.source, source.result, function.result) {
-            let required = if matches!(leaf.label, Label::Elided { .. }) {
+            let required = if matches!(leaf.label, Label::Elided { .. }) && supplied {
+                None
+            } else if matches!(leaf.label, Label::Elided { .. }) {
                 Some(elided_result.clone().ok_or_else(|| {
                     err(
                         self.source.types[source.result].span,

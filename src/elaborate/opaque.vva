@@ -158,7 +158,7 @@ impl Compiler<'_> {
         self.functions.push(ir::Function { requires: Vec::new(), ensures: Vec::new(), authority: None, file: source.span.file,
             name: format!("$opaque-definition:{source_index}:{index}"), params: locals.len(),
             locals, result: hidden, return_source, body: Vec::new(), test: false });
-        if infer_return { self.return_inference.insert(index); }
+        self.infer_returns(index, infer_return);
         let instance = Instance { source: source_index, substitutions };
         self.pending_functions.push((index, PendingFunction::Source(instance.clone())));
         let body = self.compile_function(index, &instance)?;

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// The record keeps the text it was read from borrowed.
+#[derive(Default)]
+struct Row<'a> { a: &'a str, b: &'a str }
+fn read<'a, comptime T: type>(input: &mut &'a str) -> T { let mut out = T::default(); comptime for f in T.fields() { let (a, b) = input.split_at(1); *input = b; out.(f) = a; } out }
+pub fn probe() -> usize { let s = String::from("abc"); let mut t = s.as_str(); let r = read::<Row>(&mut t); drop(s); r.a.len() }

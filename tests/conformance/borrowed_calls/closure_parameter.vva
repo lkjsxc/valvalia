@@ -1,0 +1,10 @@
+// expect: value 633
+// witness: {}
+// The unwritten lifetime of `|part|` follows the wider contract of `pick`.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'a str { fn parse(text: &'a str) -> Self { text } }
+fn pick<'s, U: Cell<'s>>(ks: &str, s: &'s str) -> U { let mut v: Vec<U> = ks.as_bytes().iter().copied().map(|b| U::parse(&s[1..])).collect(); v.pop().unwrap() }
+fn go<'a, T: Cell<'a>>(text: &'a str) -> Vec<T> { text.split(',').map(|part| T::parse(pick::<&str>(part, "xyzw"))).collect() }
+fn app2<A, C, B>(a: A, c: C, f: impl Fn(A) -> B) -> B { f(a) }
+fn need<'a, T: Cell<'a>>(t: &'a str) -> T { let k = String::from("z"); T::parse(app2(t, &k, |x| x)) }
+pub fn probe() -> usize { let s = String::from("ab,cde"); let v: Vec<&str> = go(s.as_str()); let w: &str = need(s.as_str()); v[0].len() * 10 + v[1].len() + w.len() * 100 }

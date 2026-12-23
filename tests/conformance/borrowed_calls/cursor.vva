@@ -1,0 +1,11 @@
+// expect: value 6
+// witness: {}
+// A trait call may move a parser stored behind &mut; each result borrows the text, not the parser.
+struct P<'a> { rest: &'a str }
+trait Read<'a>: Sized { fn read(p: &mut P<'a>) -> Self; }
+impl<'a> Read<'a> for &'a str { fn read(p: &mut P<'a>) -> &'a str { let (a, b) = p.rest.split_at(1); p.rest = b; a } }
+fn two<'a, T: Read<'a>>(p: &mut P<'a>) -> (T, T) { (T::read(p), T::read(p)) }
+fn first<'a, T: Read<'a>>(text: &'a str) -> T { let mut p = P { rest: text }; T::read(&mut p) }
+pub fn probe() -> usize { let mut p = P { rest: "abc" }; let (a, b) = two::<&str>(&mut p); let c: &str = first("xyz"); let d: &str = T1::go(&mut p); a.len() + b.len() + c.len() + d.len() + p.rest.len() + 2 }
+struct T1;
+impl T1 { fn go<'a, T: Read<'a>>(p: &mut P<'a>) -> T { T::read(p) } }

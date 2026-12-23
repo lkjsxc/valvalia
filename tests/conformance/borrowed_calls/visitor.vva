@@ -1,0 +1,9 @@
+// expect: value 3
+// witness: {}
+// A callback may move the parser it is lent.
+struct P<'a> { rest: &'a str }
+impl<'a> P<'a> {
+    fn step(&mut self) -> &'a str { let (a, b) = self.rest.split_at(1); self.rest = b; a }
+    fn each(&mut self, mut f: impl FnMut(&mut P<'a>)) { while !self.rest.is_empty() { f(self); } }
+}
+pub fn probe() -> usize { let mut n = 0; let mut p = P { rest: "abc" }; p.each(|p| n += p.step().len()); n }

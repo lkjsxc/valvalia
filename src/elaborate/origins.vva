@@ -80,6 +80,7 @@ pub(super) fn substituted(
     }
     (syntax, environment)
 }
+fn omitted(lifetime: &str) -> bool { lifetime.is_empty() || lifetime == "'_" }
 fn associated_parameter(name: &str, parameters: &BTreeSet<String>) -> bool {
     if let Some(end) = name.find("::") {
         let owner = &name[..end];
@@ -681,11 +682,122 @@ impl Compiler<'_> {
         if regions.len() == 1 {
             return Ok(regions.pop_first());
         }
+        if self.supplied_result(source_index) { return Ok(None); }
         Err(super::err(
             self.source.types[source.result].span,
             "E_BORROW",
             "elided output region needs one source region or a borrowed receiver",
         ))
+    }
+
+    /// The result's omitted lifetimes all belong to a compile-time type argument.
+    /// The caller chose them, so the copied body shows which inputs they select.
+    fn supplied_result(&self, source_index: usize) -> bool {
+        let Some(template) = self.source.reflected.get(&source_index) else { return false; };
+        let mut pending = vec![self.source.functions[*template].result];
+        while let Some(ty) = pending.pop() {
+            match &self.source.types[ty].kind {
+                a::Type::Ref { lifetime, inner, .. } => {
+                    if omitted(lifetime) { return false; }
+                    pending.push(*inner);
+                }
+                a::Type::Path(path) => {
+                    if path.name == "'_" { return false; }
+                    if let Some(declaration) = path.declaration {
+                        let generics = match self.source.declarations[declaration].item {
+                            a::Item::Struct(index) => &self.source.structs[index].generics,
+                            a::Item::Enum(index) => &self.source.enums[index].generics,
+                            a::Item::Alias(index) => &self.source.aliases[index].generics,
+                            _ => return false,
+                        };
+                        let declared = generics.iter().filter(|parameter| parameter.lifetime).count();
+                        let written = path.args.iter().filter(|argument| matches!(&self.source.types[**argument].kind,
+                            a::Type::Path(name) if name.name.starts_with('\''))).count();
+                        if written < declared { return false; }
+                    }
+                    pending.extend_from_slice(&path.args);
+                }
+                a::Type::Tuple(parts) => pending.extend_from_slice(parts),
+                a::Type::Slice(inner) | a::Type::Array { inner, .. } => pending.push(*inner),
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Whether the signature shows that an input cannot supply a value of a
+    /// produced family. The caller names T before the call. A lifetime that is
+    /// fresh for the call, or that no bound of T mentions, is therefore not in T.
+    /// The input's referent must name its own views, or this one stands for them.
+    fn unsupplied(&self, source_index: usize, families: &super::store_flow::Families, input: &Label, output: &Label,
+        candidate: &Candidate, inventory: &BTreeSet<ir::InputLeaf>, locals: &[ir::Local]) -> bool {
+        let fresh = match (input, output) {
+            (Label::Elided { .. }, Label::Elided { .. }) => {
+                // An omitted lifetime inside the type argument is the caller's.
+                let Some(template) = self.source.reflected.get(&source_index) else { return false; };
+                let written = self.source.functions[*template].params[candidate.input.index].ty;
+                candidate.input.projections.is_empty()
+                    && matches!(&self.source.types[written].kind, a::Type::Ref { lifetime, .. } if omitted(lifetime))
+            }
+            (Label::Elided { .. }, _) => true,
+            (Label::Lifetime(name), Label::Parameter(family, _)) => {
+                let applications = crate::generics::trait_lifetimes::applications(self.source, source_index);
+                let regions = crate::generics::trait_lifetimes::regions(&applications, family.as_str());
+                !regions.is_empty() && !regions.contains(name) && !families.determined(output)
+                    && !self.applied_outlives(source_index, family, name, false)
+            }
+            _ => false,
+        };
+        fresh && self.names_views(locals[candidate.input.index].ty, &candidate.input, inventory)
+    }
+
+    /// Whether every view behind an input reference is an input leaf itself.
+    fn names_views(&self, root: usize, input: &ir::InputLeaf, inventory: &BTreeSet<ir::InputLeaf>) -> bool {
+        let Some(reference) = self.leaf_type(root, &input.projections) else { return false; };
+        let ir::TypeKind::Ref { inner, .. } = self.types[reference].kind else { return false; };
+        if self.conceals(inner) { return false; }
+        let mut start = input.projections.clone();
+        start.push(ir::Projection::Deref);
+        let mut pending = vec![(inner, start)];
+        let mut seen: BTreeSet<Vec<ir::Projection>> = BTreeSet::new();
+        while let Some((ty, path)) = pending.pop() {
+            for (relative, _) in crate::check::reference_paths(&self.types, ty) {
+                let mut full = path.clone();
+                full.extend_from_slice(&relative);
+                let leaf = crate::check::class_path(&self.types, root, &full).unwrap_or(full);
+                if !seen.insert(leaf.clone()) { continue; }
+                if !inventory.contains(&ir::InputLeaf { index: input.index, projections: leaf.clone() }) { return false; }
+                let Some(view) = self.leaf_type(ty, &relative) else { return false; };
+                let ir::TypeKind::Ref { inner, .. } = self.types[view].kind else { return false; };
+                let mut next = leaf;
+                next.push(ir::Projection::Deref);
+                pending.push((inner, next));
+            }
+        }
+        true
+    }
+
+    /// Erased and abstract types, and cells, reach views that no leaf names.
+    fn conceals(&self, root: usize) -> bool {
+        let mut pending = vec![root];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            if self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty)) { return true; }
+            match &self.types[ty].kind {
+                ir::TypeKind::Dyn { .. } | ir::TypeKind::Function { .. } | ir::TypeKind::Guard { .. } => return true,
+                ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner } if self.has_view(*inner) => return true,
+                ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Slice { inner, .. }
+                    | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Box { inner }
+                    | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner } => pending.push(*inner),
+                ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// `T: Trait<'x>` lets a T hold borrows for 'x, and lets a T supply them.
@@ -1001,6 +1113,8 @@ impl Compiler<'_> {
     /// A produced type/associated family has no positional relationship to an
     /// unrelated input family. Enumerate admissible concrete input leaves as an
     /// upper bound; ordinary body checking will establish the actual selectors.
+    /// The second list is the bound without `unsupplied`, if that changed it: a
+    /// body can reach its result less precisely than its signature promises.
     pub(super) fn produced_return_leaf_contract(
         &self,
         source_index: usize,
@@ -1008,22 +1122,25 @@ impl Compiler<'_> {
         locals: &[ir::Local],
         result: usize,
         substitutions: &BTreeMap<String, usize>,
-    ) -> Option<Vec<ir::ReturnLeaf>> {
+    ) -> Option<(Vec<ir::ReturnLeaf>, Vec<ir::ReturnLeaf>)> {
         let outputs = self.signature_leaves(source, source_index, source.result, result, false);
-        if !outputs
-            .iter()
-            .any(|leaf| matches!(leaf.label, Label::Parameter(_, _) | Label::Associated(_, _)))
-            || outputs
-                .iter()
-                .any(|leaf| matches!(leaf.label, Label::Unknown | Label::Elided { .. }))
-        {
+        let open = outputs.iter().any(|leaf| matches!(leaf.label, Label::Elided { .. }))
+            && matches!(self.return_elision(source_index, locals, result), Ok(None));
+        let produces = |label: &Label| matches!(label, Label::Parameter(_, _) | Label::Associated(_, _))
+            || open && matches!(label, Label::Elided { .. });
+        if !outputs.iter().any(|leaf| produces(&leaf.label)) || outputs.iter().any(|leaf|
+            matches!(leaf.label, Label::Unknown) || matches!(leaf.label, Label::Elided { .. }) && !open) {
             return None;
         }
         let mut inputs = BTreeMap::<Label, Vec<Candidate>>::new();
+        let mut inventory: BTreeSet<ir::InputLeaf> = BTreeSet::new();
         for (index, parameter) in source.params.iter().enumerate() {
             for leaf in
                 self.signature_leaves(source, source_index, parameter.ty, locals[index].ty, true)
             {
+                if !matches!(leaf.label, Label::Unknown) {
+                    inventory.insert(ir::InputLeaf { index, projections: leaf.path.clone() });
+                }
                 insert_candidate(
                     &mut inputs,
                     leaf.label,
@@ -1051,11 +1168,12 @@ impl Compiler<'_> {
         let families = self.families(source_index);
         let mut widened = false;
         let mut mappings = Vec::new();
+        let mut fallback: Vec<ir::ReturnLeaf> = Vec::new();
         for leaf in outputs {
             let origin = if matches!(leaf.label, Label::Static) {
                 ir::LeafOrigin::Static
             } else {
-                let family = matches!(leaf.label, Label::Parameter(_, _) | Label::Associated(_, _));
+                let family = produces(&leaf.label);
                 let mut matching: Vec<ir::InputLeaf> = Vec::new();
                 for (input, candidates) in &inputs {
                     if !self.return_label_matches(source_index, input, &leaf.label) { continue; }
@@ -1074,7 +1192,8 @@ impl Compiler<'_> {
                         if name.as_str().starts_with(&format!("{owner}::")) { derived = true; }
                     }
                 }
-                if !matching.is_empty() && !produced.contains(&leaf.label) && !derived {
+                let elided = matches!(leaf.label, Label::Elided { .. });
+                if !matching.is_empty() && !produced.contains(&leaf.label) && !derived && !elided {
                     ir::LeafOrigin::Inputs {
                         inputs: matching,
                         exact: family,
@@ -1082,13 +1201,26 @@ impl Compiler<'_> {
                 } else if family {
                     widened = true;
                     let mut candidates: BTreeSet<ir::InputLeaf> = BTreeSet::new();
+                    let mut excluded: BTreeSet<ir::InputLeaf> = BTreeSet::new();
                     for (label, entries) in &inputs {
                         for candidate in entries {
                             if !leaf.mutable && candidate.mutable && families.withholds(label) { continue; }
+                            if !leaf.mutable && self.unsupplied(source_index, &families, label, &leaf.label,
+                                candidate, &inventory, locals) {
+                                excluded.insert(candidate.input.clone());
+                                continue;
+                            }
                             if !leaf.mutable || candidate.mutable {
                                 candidates.insert(candidate.input.clone());
                             }
                         }
+                    }
+                    if !excluded.is_empty() {
+                        for candidate in &candidates { excluded.insert(candidate.clone()); }
+                        let mut inputs = Vec::new();
+                        for candidate in excluded { inputs.push(candidate); }
+                        fallback.push(ir::ReturnLeaf { store: None, separated: false, projections: leaf.path.clone(),
+                            origin: ir::LeafOrigin::Inputs { inputs, exact: false } });
                     }
                     if candidates.is_empty() {
                         if leaf.mutable {
@@ -1114,6 +1246,6 @@ impl Compiler<'_> {
                 origin,
             });
         }
-        if widened { Some(mappings) } else { None }
+        if widened { Some((mappings, fallback)) } else { None }
     }
 }

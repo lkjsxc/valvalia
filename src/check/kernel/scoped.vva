@@ -324,12 +324,30 @@ impl InputRegions {
                         ),
                     ));
                 }
+                // An opaque callee given `&mut P<'a>` may leave in P any shared view
+                // that lives for 'a: the old one, a static one, or one from another
+                // argument that carries 'a. Each of those sources is proved to
+                // outlive 'a above and stays retained for 'a below. An exclusive
+                // view could be moved out and used beside its replacement.
                 if requirement.mutable_storage {
-                    return Err(error(
-                        line,
-                        "E_UNSUPPORTED",
-                        "opaque callable mutation of stored reference origins needs a checked mutation contract",
-                    ));
+                    if loan.mutable {
+                        return Err(error(
+                            line,
+                            "E_UNSUPPORTED",
+                            "opaque callable mutation of stored reference origins needs a checked mutation contract",
+                        ));
+                    }
+                    if !declares(state, types, function, scope, &place, &requirement.region) {
+                        return Err(error(
+                            line,
+                            "E_BORROW",
+                            &format!(
+                                "{} can be left holding a view for {} only, but its storage does not declare exactly that lifetime",
+                                place_name(types, function, &place),
+                                requirement.region.name,
+                            ),
+                        ));
+                    }
                 }
                 {
                     retained.values.push((
@@ -359,6 +377,22 @@ impl InputRegions {
         }
         Ok(retained)
     }
+}
+// A view stored behind a parameter keeps the lifetime its owner declared. A
+// callee that writes for 'a needs exactly 'a there: storage declared longer
+// would keep a shorter view. Local storage has no owner to mislead.
+fn declares(state: &State, types: &[Type], function: &Function, scope: &Scope, place: &Place, required: &Region) -> bool {
+    for source in resolve_origin(state, place).sources {
+        let Root::Parameter(index) = source.origin.root else { continue; };
+        let root = function.locals[index].ty;
+        let mut path = Vec::new();
+        if matches!(types[root].kind, TypeKind::Ref { .. }) { path.push(Projection::Deref); }
+        path.extend_from_slice(&source.origin.projections);
+        let projections = class_path(types, root, &path).unwrap_or(path);
+        let Some(region) = scope.parameters.get(&InputLeaf { index, projections }) else { return false; };
+        if !scope.outlives(region, required) || !scope.outlives(required, region) { return false; }
+    }
+    true
 }
 // A borrowed stored descriptor remains the current value after a read-only
 // call. Its parent reborrow remains suspended; no name/type coincidence can

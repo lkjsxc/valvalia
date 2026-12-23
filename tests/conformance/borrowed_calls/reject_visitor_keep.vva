@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {}
+// The call itself is allowed. The closure stores a view in a captured Vec, which
+// needs a contract for captured storage. Rust accepts this form.
+struct P<'a> { rest: &'a str }
+impl<'a> P<'a> {
+    fn step(&mut self) -> &'a str { let (a, b) = self.rest.split_at(1); self.rest = b; a }
+    fn each(&mut self, mut f: impl FnMut(&mut P<'a>)) { while !self.rest.is_empty() { f(self); } }
+}
+fn split<'a>(s: &'a str) -> Vec<&'a str> { let mut out: Vec<&'a str> = Vec::new(); let mut p = P { rest: s }; p.each(|p| out.push(p.step())); out }
+pub fn probe() -> usize { let v = split("abc"); v.len() + v[0].len() + v[1].len() + v[2].len() }

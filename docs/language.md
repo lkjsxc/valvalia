@@ -2055,6 +2055,25 @@ needs, also through `trim` or a subrange. A generic body that returns such a
 borrow under an unrelated lifetime, or hands a closure a value that is too
 short, is reported only where a borrowing type is supplied.
 
+The lifetimes in the signature are the contract of such a call:
+
+- A result of type `T` borrows only from arguments whose lifetime a `T` can
+  hold: one that `T: Cell<'a>` names, one that outlives it, or one that another
+  bound of `T` mentions. The caller names `T` before the call, so an omitted
+  lifetime, as in `&self` or `at: &mut usize`, is never part of it. A body that
+  reaches its result through a callback can be less precise. The inputs it
+  reports then stay borrowed, too.
+- A parser passed as `&mut P<'a>` may afterwards hold any shared view that lives
+  for `'a`. Every argument that carries `'a` therefore stays borrowed for `'a`.
+  A parser stored behind a parameter must be declared for exactly `'a`.
+  An exclusive view inside it (`P<'a>` with a `&'a mut` field) is still refused.
+- A compile-time type such as `Row<'a>` may omit the function's own lifetimes.
+  The body then decides which inputs its views come from.
+
+An input keeps its place in the contract if its type hides views: a trait
+object, a callable, or a cell that stores a reference.
+[Accepted, refused and forged cases](../tests/conformance/borrowed_calls/).
+
 A dot call tries the receiver type, then `&`, then `&mut`, and repeats this
 after each dereference. An implementation for `&T` thus wins over one for
 `T` when a by-value method is called on a reference. A `&mut` receiver taken by

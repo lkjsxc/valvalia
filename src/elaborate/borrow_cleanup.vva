@@ -117,29 +117,34 @@ impl Builder<'_, '_> {
     }
 
     /// Sources for each leaf of a declared result, and for the storage behind
-    /// each parameter that the contract says the call writes.
-    fn contract(&self, contract: &Option<ir::ReturnSource>, inputs: &[usize], dst: usize, flows: &mut Vec<Flow>) {
+    /// each parameter that the contract says the call writes. The cleanup order
+    /// is fixed before a contract can fall back to its wider origins, so the one
+    /// flow into the result holds those as well.
+    fn contract(&self, contract: &Option<ir::ReturnSource>, wider: Option<&Vec<ir::ReturnLeaf>>, inputs: &[usize],
+        dst: usize, flows: &mut Vec<Flow>) {
         let mut sources = Vec::new();
         match contract {
             Some(ir::ReturnSource::Parameter { index, projections }) =>
                 self.value(ir::Place { local: inputs[*index], projections: projections.clone() }, &mut sources),
-            Some(ir::ReturnSource::Leaves(leaves)) => {
-                for leaf in leaves {
-                    let ir::LeafOrigin::Inputs { inputs: origins, .. } = &leaf.origin else { continue; };
-                    let mut stored = Vec::new();
-                    for origin in origins {
-                        let place = ir::Place { local: inputs[origin.index], projections: origin.projections.clone() };
-                        self.value(place, if leaf.store.is_some() { &mut stored } else { &mut sources });
-                    }
-                    if let Some(index) = leaf.store {
-                        let target = ir::Place { local: inputs[index], projections: vec![ir::Projection::Deref] };
-                        if !stored.is_empty() { flows.push(Flow { target, sources: stored }); }
-                    }
-                }
-            }
+            Some(ir::ReturnSource::Leaves(leaves)) => self.leaves(leaves, inputs, &mut sources, flows),
             _ => {}
         }
+        if let Some(leaves) = wider { self.leaves(leaves, inputs, &mut sources, flows); }
         if !sources.is_empty() { flows.push(Flow { target: ir::Place::local(dst), sources }); }
+    }
+    fn leaves(&self, leaves: &[ir::ReturnLeaf], inputs: &[usize], sources: &mut Vec<Source>, flows: &mut Vec<Flow>) {
+        for leaf in leaves {
+            let ir::LeafOrigin::Inputs { inputs: origins, .. } = &leaf.origin else { continue; };
+            let mut stored = Vec::new();
+            for origin in origins {
+                let place = ir::Place { local: inputs[origin.index], projections: origin.projections.clone() };
+                if leaf.store.is_some() { self.value(place, &mut stored); } else { self.value(place, sources); }
+            }
+            if let Some(index) = leaf.store {
+                let target = ir::Place { local: inputs[index], projections: vec![ir::Projection::Deref] };
+                if !stored.is_empty() { flows.push(Flow { target, sources: stored }); }
+            }
+        }
     }
 
     /// Every reference that an operation copies into other storage.
@@ -156,11 +161,12 @@ impl Builder<'_, '_> {
                 let ir::TypeKind::Dyn { slots, .. } = &self.compiler.types[inner].kind else { unreachable!() };
                 let mut inputs = vec![*callee];
                 inputs.extend_from_slice(args);
-                self.contract(&slots[*slot].return_source, &inputs, *dst, &mut flows);
+                self.contract(&slots[*slot].return_source, None, &inputs, *dst, &mut flows);
                 return flows;
             }
             ir::Op::Call { dst, function, args } => {
-                self.contract(&self.compiler.functions[*function].return_source, args, *dst, &mut flows);
+                self.contract(&self.compiler.functions[*function].return_source, self.compiler.return_fallbacks.get(function),
+                    args, *dst, &mut flows);
                 return flows;
             }
             ir::Op::Borrow { dst, place, .. } | ir::Op::SliceBorrow { dst, place, .. } | ir::Op::ViewRange { dst, place, .. } => {
