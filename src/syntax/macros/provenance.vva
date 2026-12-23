@@ -178,6 +178,8 @@ pub(crate) fn validate_with<F: FnMut(&Program) -> Result<Program, Diagnostic>>(p
     let mut presented = program.clone();
     presented.macro_input = None;
     replay.macro_input = None;
+    // The driver marks the loaded program, never its authenticated input.
+    replay.library_unchanged = presented.library_unchanged;
     if presented != replay {
         return Err(failure(Span::default(),
             "macro origin differs from exact token matching, capture, expansion or resolved AST replay"));
