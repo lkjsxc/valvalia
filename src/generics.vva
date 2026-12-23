@@ -2631,6 +2631,16 @@ fn trait_requirements(
     }
     let env = &selected.substitutions;
     let mut children = Vec::new();
+    // A generated turn type has Hash where everything it stores does.
+    if implementation.methods.iter().any(|method| source.functions[*method].attrs.iter().any(|attr| attr.name == "$hashed")) {
+        let mut fields: Vec<&crate::ir::Field> = Vec::new();
+        match &ty.kind {
+            TypeKind::Struct { fields: stored, .. } => for field in stored { fields.push(field); },
+            TypeKind::Enum { variants, .. } => for variant in variants { for field in &variant.fields { fields.push(field); } },
+            _ => {}
+        }
+        for field in fields { children.push(Goal { ty: field.ty, bound: goal.bound.clone() }); }
+    }
     let mut parameterized = Vec::new();
     for param in &implementation.generics {
         if param.lifetime {

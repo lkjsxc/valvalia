@@ -3053,6 +3053,16 @@ arguments, and its region if the turns borrow, as in
 not part of it. If one of the functions holds an exclusive view, the common
 turn does too, and cannot wait in a `Vec`.
 
+A turn is `Clone`, `PartialEq`, `Eq` or `Hash` when everything it can hold is,
+so a program can [try each reply on a copy](../tests/conformance/suspend/copied.vva)
+and skip states it has seen. Equal turns wait at the same request with equal
+locals; locals that are no longer needed do not count. A copy clones what the
+turn holds and runs on by itself. A turn that holds
+[an owner without `Clone`](../tests/conformance/suspend/copied_owner.vva)
+cannot be copied, nor can the turns of a function that takes
+[an exclusive view](../tests/conformance/suspend/copied_exclusive.vva).
+What counts is every request of `f`, not only the one at which it waits.
+
 `f` cannot hold a turn of itself. `f` must be a free
 function without contracts. Its trait can have type parameters but no
 supertraits, associated items or generic operations, and a reply cannot borrow

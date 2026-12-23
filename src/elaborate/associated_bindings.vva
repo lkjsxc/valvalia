@@ -48,8 +48,11 @@ impl Compiler<'_> {
         let identity = self.trait_identity(ty, &path, substitutions, node.span)?;
         self.trait_argument_contract(ty, &identity, node.span)?;
         if !self.satisfies_identity(ty, &identity) {
-            return Err(err(span, "E_TRAIT", &format!("{} does not implement {}",
-                self.display_type(ty), path.name)));
+            let problem = match self.turn_obstacle(ty, &identity, &path.name) {
+                Some(reason) => reason,
+                None => format!("{} does not implement {}", self.display_type(ty), path.name),
+            };
+            return Err(err(span, "E_TRAIT", &problem));
         }
         self.check_associated_bindings(ty, &path, substitutions, span)
     }

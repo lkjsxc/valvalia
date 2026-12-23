@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// A float has no Hash, so a turn that holds one cannot be a key.
+use std::collections::HashSet;
+trait Ask { fn number(&mut self) -> f64; }
+fn f<A: Ask>(ops: &mut A) -> f64 { let a = ops.number(); a + ops.number() }
+fn main() -> usize { let mut seen = HashSet::new(); let Ask::number(k) = suspend f(_) else { return 0; }; seen.insert(k.resume(1.0)); seen.len() }

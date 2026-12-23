@@ -3,6 +3,7 @@
 //! and a start function. Their bodies only fix the types here. The elaborator
 //! fills them from the checked body of the function itself.
 mod common;
+mod copies;
 use super::{FunctionId, FunctionOwner, Namespace, Resolver, Result};
 use crate::ast::*;
 use crate::syntax::suspend::{COMMON, SUSPEND};
@@ -199,8 +200,9 @@ impl Expansion<'_> {
         let index = self.p.enums.len();
         self.p.enums.push(Enum { name: "$Turn".to_string(), module: module.to_string(),
             generics: vec![Self::parameter("$Q", span), Self::parameter("$R", span)], predicates: Vec::new(),
-            variants, attrs: Vec::new(), public: Visibility::Public, span });
+            variants, attrs: vec![Self::copied(span)], public: Visibility::Public, span });
         self.turn = Some(index);
+        self.hashed(Item::Enum(index));
         index
     }
 
@@ -261,8 +263,9 @@ impl Expansion<'_> {
         }
         let id = self.p.enums.len();
         self.p.enums.push(Enum { name: format!("$request:{}", owner.name), module: owner.module.clone(), generics,
-            predicates: Vec::new(), variants, attrs: Vec::new(), public: owner.public, span: owner.span });
+            predicates: Vec::new(), variants, attrs: vec![Self::copied(owner.span)], public: owner.public, span: owner.span });
         self.requests.insert(index, id);
+        self.hashed(Item::Enum(id));
         Ok(id)
     }
 
@@ -389,7 +392,9 @@ impl Expansion<'_> {
             let id = self.p.structs.len();
             self.p.structs.push(Struct { name: name.clone(), module: function.module.clone(), generics: generics.clone(),
                 predicates: Vec::new(), fields, tuple: true, unit: false, public: function.public, span: site,
-                attrs: vec![Attribute { name: "$suspended".to_string(), args: vec![format!("{index}"), format!("{at}")], span: site }] });
+                attrs: vec![Attribute { name: "$suspended".to_string(), args: vec![format!("{index}"), format!("{at}")], span: site },
+                    Self::copied(site)] });
+            self.hashed(Item::Struct(id));
             let ty = self.named(&name, arguments.clone(), scope, site);
             continuations.push((id, ty));
             selected.push(ty);

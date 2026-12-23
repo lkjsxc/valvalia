@@ -1754,6 +1754,7 @@ impl Compiler<'_> {
             return Ok(function);
         }
         if let Some(function) = self.suspended_body(index, instance) { return Ok(function); }
+        if let Some(function) = self.turn_hash(index, instance)? { return Ok(function); }
         let definition = match self.definition_types.remove(&instance.source) {
             Some(definition) => definition,
             None => definition_types::infer(

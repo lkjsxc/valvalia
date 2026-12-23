@@ -95,6 +95,9 @@ impl Compiler<'_> {
     ) -> Result<usize> {
         let identity = TraitIdentity::Builtin(method.required().to_string());
         if !self.satisfies_identity(receiver, &identity) {
+            if let Some(reason) = self.turn_obstacle(receiver, &identity, method.required()) {
+                return Err(err(span, "E_TRAIT", &reason));
+            }
             return Err(err(
                 span,
                 "E_TRAIT",
@@ -248,6 +251,50 @@ impl Compiler<'_> {
             }),
         ));
         Ok(index)
+    }
+
+    /// The body of `Hash::hash` for a generated turn type: which variant it is,
+    /// then every field, as a derived implementation would.
+    pub(super) fn turn_hash(&mut self, index: usize, instance: &super::Instance) -> Result<Option<ir::Function>> {
+        let definition = &self.source.functions[instance.source];
+        if self.contracts.is_some() || !definition.attrs.iter().any(|attr| attr.name == "$hashed") { return Ok(None); }
+        let span = definition.span;
+        let function = self.functions[index].clone();
+        let (ir::TypeKind::Ref { inner: receiver, .. }, ir::TypeKind::Ref { inner: hasher, .. }) =
+            (&self.types[function.locals[0usize].ty].kind, &self.types[function.locals[1usize].ty].kind) else { return Ok(None); };
+        let (receiver, hasher) = (*receiver, *hasher);
+        let live = vec![true; function.params];
+        let mut body = Generated { compiler: self, function, live, span };
+        body.hash_value(receiver, hasher)?;
+        Ok(Some(body.function))
+    }
+
+    /// The method that `receiver` has through a trait of the library's hash module.
+    fn hash_method(&mut self, receiver: usize, name: &str, method: &str, hasher: Option<usize>, span: a::Span) -> Result<usize> {
+        let missing = || err(span, "E_TRAIT", &format!("a turn cannot use {name}::{method} here"));
+        let declaration = self.names.library_type("hash", name, span)?.declaration.ok_or_else(missing)?;
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Err(missing()); };
+        let identity = TraitIdentity::Declared(owner);
+        let witness = self.implementation_witness(receiver, &identity).ok_or_else(missing)?;
+        let mut source: Option<usize> = None;
+        for index in &self.source.impls[witness.implementation].methods {
+            if self.source.functions[*index].name == method { source = Some(*index); }
+        }
+        let mut substitutions = witness.substitutions;
+        if source.is_none() {
+            for index in &self.source.traits[owner].methods {
+                if self.source.functions[*index].name == method { source = Some(*index); }
+            }
+            substitutions = self.trait_environment(receiver, &identity);
+        }
+        let source = source.ok_or_else(missing)?;
+        substitutions.insert("Self".to_string(), receiver);
+        if let Some(hasher) = hasher {
+            for parameter in &self.source.functions[source].generics {
+                if !parameter.lifetime { substitutions.insert(parameter.name.clone(), hasher); }
+            }
+        }
+        self.instantiate(source, substitutions)
     }
 
     /// Rust's Copy shortcut applies to a derived nominal declaration without
@@ -907,6 +954,43 @@ impl Generated<'_, '_> {
             self.require_equal(compared);
         }
         Ok(())
+    }
+
+    fn hash_value(&mut self, ty: usize, hasher: usize) -> Result<()> {
+        let ir::TypeKind::Enum { variants, .. } = self.compiler.types[ty].kind.clone() else {
+            return Err(err(self.span, "E_UNSUPPORTED", "Hash has no executable implementation for this turn"));
+        };
+        let write = self.compiler.hash_method(hasher, "Hasher", "write_usize", None, self.span)?;
+        for (variant, value) in variants.iter().enumerate() {
+            let condition = self.local(ir::BOOL);
+            self.emit(ir::Op::TagTest { dst: condition, place: ir::Place::local(0), variant });
+            self.emit(ir::Op::If { condition });
+            let outer = self.live.clone();
+            let state = self.hash_state(hasher);
+            let which = self.index(variant);
+            self.call(write, vec![state, which]);
+            for (index, field) in value.fields.iter().enumerate() {
+                let hash = self.compiler.hash_method(field.ty, "Hash", "hash", Some(hasher), self.span)?;
+                let place = Self::projected(0, ir::Projection::VariantField(variant, index));
+                let borrowed = self.borrow(place, field.ty);
+                let state = self.hash_state(hasher);
+                self.call(hash, vec![borrowed, state]);
+            }
+            let result = self.local(ir::UNIT);
+            self.emit(ir::Op::Unit { dst: result });
+            self.finish(result);
+            self.emit(ir::Op::End);
+            self.restored(outer);
+        }
+        self.emit(ir::Op::Trap { message: "invalid enum discriminant".to_string() });
+        Ok(())
+    }
+
+    fn hash_state(&mut self, hasher: usize) -> usize {
+        let reference = self.compiler.reference(hasher, true);
+        let dst = self.local(reference);
+        self.emit(ir::Op::Borrow { dst, place: Self::referent(1), mutable: true });
+        dst
     }
 
     fn equal_value(&mut self, ty: usize) -> Result<()> {

@@ -4,6 +4,7 @@
 //! ordinary enums, moves and branches, and judges every loan in them.
 mod flow;
 mod helpers;
+mod obstacle;
 use super::{Builder, Compiler, Instance, PendingFunction, Result, a, err, ir};
 use crate::optimizer::{reads, remap};
 use flow::{Flow, Step};

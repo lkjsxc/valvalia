@@ -1,0 +1,59 @@
+//! Why a turn cannot be copied, compared or hashed: the first thing it holds
+//! that cannot.
+use super::{Compiler, a, attribute, ir};
+use crate::generics::TraitIdentity;
+use std::collections::BTreeSet;
+
+impl Compiler<'_> {
+    /// `None` when `root` holds no turn, or none that lacks the trait.
+    pub(crate) fn turn_obstacle(&mut self, root: usize, identity: &TraitIdentity, wanted: &str) -> Option<String> {
+        if self.contracts.is_some() || !super::used(self.source) { return None; }
+        let mut pending = vec![root];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) || self.satisfies_identity(ty, identity) { continue; }
+            let item = self.nominal_declaration(ty).map(|owner| self.source.declarations[owner].item);
+            if let Some(a::Item::Struct(index)) = item {
+                if let Some((source, Some(operation))) = attribute(&self.source.structs[index].attrs) {
+                    return Some(self.held_obstacle(ty, source, operation, identity, wanted));
+                }
+            }
+            if let Some(a::Item::Enum(index)) = item {
+                if let Some(name) = self.source.enums[index].name.strip_prefix("$request:") {
+                    let ir::TypeKind::Enum { variants, .. } = self.types[ty].kind.clone() else { continue; };
+                    for variant in &variants {
+                        for field in &variant.fields[..variant.fields.len() - 1usize] {
+                            if self.satisfies_identity(field.ty, identity) { continue; }
+                            return Some(format!("this turn cannot use {wanted}: a request {name}::{} carries {}, which does not implement it",
+                                variant.name, self.display_type(field.ty)));
+                        }
+                    }
+                }
+            }
+            pending.extend_from_slice(&self.parts(ty));
+        }
+        None
+    }
+
+    fn held_obstacle(&mut self, ty: usize, source: usize, operation: usize, identity: &TraitIdentity, wanted: &str) -> String {
+        let name = self.source.functions[source].name.clone();
+        let args = match self.applications.get(&ty) { Some((_, args)) => args.clone(), None => Vec::new() };
+        let mut held: Vec<(String, usize, usize)> = Vec::new();
+        if let Some(split) = self.suspend.split.get(&(source, args)) {
+            for site in &split.sites {
+                if site.operation != operation { continue; }
+                for local in site.saved.iter().rev() {
+                    let local = &split.function.locals[*local];
+                    held.push((local.name.clone(), local.ty, site.line));
+                }
+            }
+        }
+        for (local, ty, line) in held {
+            if self.satisfies_identity(ty, identity) { continue; }
+            let subject = if local.is_empty() || local.starts_with('$') { "a value".to_string() } else { format!("`{local}`") };
+            return format!("a turn of {name} cannot use {wanted}: at the request on line {line} it holds {subject} of type {}, which does not implement it",
+                self.display_type(ty));
+        }
+        format!("a turn of {name} cannot use {wanted}: {name} takes an exclusive view")
+    }
+}

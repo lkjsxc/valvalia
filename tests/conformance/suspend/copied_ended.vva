@@ -1,0 +1,5 @@
+// expect: value 1
+// Only what is still needed is compared: a value that ended before the request is not.
+trait Ask { fn number(&mut self) -> usize; }
+fn f<A: Ask>(ops: &mut A, seed: usize) -> usize { let odd = seed % 2; let n = ops.number(); n + odd }
+fn main() -> usize { assert!(suspend f(_, 3) == suspend f(_, 5) && suspend f(_, 3) != suspend f(_, 4)); 1 }

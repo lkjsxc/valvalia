@@ -1,0 +1,55 @@
+//! Turns are ordinary enums, so they can be copied, compared and hashed when
+//! everything they hold can. Clone and Eq follow the stored fields already.
+//! Hash is a library trait: its implementation is declared here, holds where
+//! every stored field has it, and gets its body from the elaborator.
+use super::Expansion;
+use crate::ast::*;
+
+/// Marks a `hash` method that the elaborator fills.
+const HASHED: &str = "$hashed";
+
+impl Expansion<'_> {
+    pub(super) fn copied(span: Span) -> Attribute {
+        let mut args = Vec::new();
+        for name in ["Clone", "PartialEq", "Eq"] { args.push(name.to_string()); }
+        Attribute { name: "derive".to_string(), args, span }
+    }
+
+    pub(super) fn hashed(&mut self, item: Item) {
+        let (name, module, generics, span) = match item {
+            Item::Struct(index) => {
+                let definition = &self.p.structs[index];
+                (definition.name.clone(), definition.module.clone(), definition.generics.clone(), definition.span)
+            }
+            Item::Enum(index) => {
+                let definition = &self.p.enums[index];
+                (definition.name.clone(), definition.module.clone(), definition.generics.clone(), definition.span)
+            }
+            _ => return,
+        };
+        let scope = self.names.scope(&module);
+        let root = self.p.generated_library_root(scope);
+        let mut arguments = Vec::new();
+        for parameter in &generics { arguments.push(self.named(&parameter.name, Vec::new(), scope, span)); }
+        let target = match item {
+            Item::Enum(index) => self.named(&format!("{}{index}", super::REQUEST), arguments, scope, span),
+            _ => self.named(&name, arguments, scope, span),
+        };
+        let own = self.ty(Type::Ref { mutable: false, lifetime: String::new(), inner: target }, scope, span);
+        let hasher = self.named("$hash_hasher", Vec::new(), scope, span);
+        let state = self.ty(Type::Ref { mutable: true, lifetime: String::new(), inner: hasher }, scope, span);
+        let bound = self.named(&format!("{root}::hash::Hasher"), Vec::new(), scope, span);
+        let trait_ty = self.named(&format!("{root}::hash::Hash"), Vec::new(), scope, span);
+        let mut parameter = Self::parameter("$hash_hasher", span);
+        parameter.bounds.push(bound);
+        let body = self.body(scope, span);
+        let method = self.define(Function { const_qualified: false, type_results: Vec::new(), comptime: Vec::new(), template: None,
+            name: "hash".to_string(), module: module.clone(), generics: vec![parameter], predicates: Vec::new(),
+            outlives: Vec::new(), result: super::UNIT, body: Some(body), public: Visibility::Public, span,
+            params: vec![Param { name: "self".to_string(), ty: own, mutable: false, span },
+                Param { name: "$hash_state".to_string(), ty: state, mutable: false, span }],
+            attrs: vec![Attribute { name: HASHED.to_string(), args: Vec::new(), span }] });
+        self.p.impls.push(Impl { module, generics, predicates: Vec::new(), target, trait_ty: Some(trait_ty),
+            methods: vec![method], associated: Vec::new(), constants: Vec::new(), span, authored: None });
+    }
+}

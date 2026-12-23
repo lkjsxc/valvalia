@@ -194,8 +194,9 @@ impl Expansion<'_> {
             }
             let id = self.p.enums.len();
             self.p.enums.push(Enum { name: format!("$held:{number}:{operation}"), module: module.clone(),
-                generics: vec![Self::parameter(REGION, span)], predicates: Vec::new(), variants, attrs: Vec::new(),
+                generics: vec![Self::parameter(REGION, span)], predicates: Vec::new(), variants, attrs: vec![Self::copied(span)],
                 public: Visibility::Public, span });
+            self.hashed(Item::Enum(id));
             let own = self.named(REGION, Vec::new(), scope, span);
             let ty = self.named(&format!("{REQUEST}{id}"), vec![own], scope, span);
             held.push(id);
