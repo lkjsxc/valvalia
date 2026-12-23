@@ -1471,11 +1471,7 @@ impl Builder<'_, '_> {
             }
         }
         self.guard_shells.extend_from_slice(tested);
-        // An or-pattern can test its guard more than once.
-        let once = self.evaluation;
-        self.evaluation = None;
         let value = self.expr(guard, Some(ir::BOOL))?;
-        self.evaluation = once;
         self.guard_shells.truncate(shells);
         let reached = self.reachable;
         if reached {

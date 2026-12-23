@@ -5,7 +5,7 @@ mod authority_contracts;
 mod spec_contracts;
 mod associated_bindings;
 mod borrow_cleanup;
-mod borrow_order;
+mod loan_ends;
 mod brand;
 mod capabilities;
 mod cells;
@@ -159,8 +159,6 @@ struct Compiler<'a> {
     phantom_spans: BTreeMap<usize, a::Span>,
     destructors: Vec<(usize, usize)>,
     dyns: dyn_traits::Catalog,
-    uses: BTreeMap<(a::FileId, String), Vec<usize>>,
-    expanded_order: Option<borrow_order::Order>,
     contracts: Option<generic_check::Contracts>,
     method_selections: generic_check::MethodSelections,
     definition_types: BTreeMap<usize, definition_types::DefinitionTypes>,
@@ -1005,8 +1003,6 @@ impl<'a> Compiler<'a> {
             phantom_spans: BTreeMap::new(),
             destructors: Vec::new(),
             dyns: dyn_traits::Catalog::default(),
-            uses: BTreeMap::new(),
-            expanded_order: borrow_order::expanded(source),
             contracts: None,
             method_selections: BTreeMap::new(),
             definition_types: BTreeMap::new(),
@@ -1023,23 +1019,6 @@ impl<'a> Compiler<'a> {
             diagnostic_functions: None,
         };
         c.initialize_primitive_names();
-        if c.expanded_order.is_none() {
-            for node in &source.exprs {
-                if let a::Expr::Path(path) = &node.kind {
-                    let key = (node.span.file, path.name.clone());
-                    if !c.uses.contains_key(&key) {
-                        c.uses.insert(key.clone(), Vec::new());
-                    }
-                    c.uses.get_mut(&key).unwrap().push(node.span.start);
-                }
-            }
-            let mut sorted_uses = BTreeMap::new();
-            for (key, mut positions) in c.uses {
-                positions.sort();
-                sorted_uses.insert(key, positions);
-            }
-            c.uses = sorted_uses;
-        }
         c
     }
 }
@@ -1827,7 +1806,6 @@ impl Compiler<'_> {
         let mut function = self.functions[index].clone();
         let bindings = Bindings::from_locals(&function.locals, 0);
         let live = Facts::filled(function.locals.len(), true);
-        let references = Facts::new(live.len());
         let scope = self.names.scope(&source.module);
         let mut builder = Builder {
             source_function: Some(instance.source),
@@ -1848,10 +1826,6 @@ impl Compiler<'_> {
             active_expression: None,
             const_calls: BTreeMap::new(),
             const_constructors: BTreeSet::new(),
-            reference_updates: references.clone(),
-            reference_schedules: BTreeMap::new(),
-            evaluation: None,
-            references,
             carriers: BTreeMap::new(),
             dependents: BTreeMap::new(),
             assignment_types: BTreeMap::new(),
@@ -1896,12 +1870,13 @@ impl Compiler<'_> {
             builder.cleanup(0, Some(result.0), source.span.line);
             builder.emit(ir::Op::Return { src: result.0 }, source.span.line);
         }
-        let body = std::mem::replace(&mut builder.scoped_body, scoped_locals::Body::default());
+        builder.end_loans()?;
+        let mut body = std::mem::replace(&mut builder.scoped_body, scoped_locals::Body::default());
         let const_calls = std::mem::replace(&mut builder.const_calls, BTreeMap::new());
         let const_constructors = std::mem::replace(&mut builder.const_constructors, BTreeSet::new());
         drop(builder);
-        array_drop_order::refuse_optional_drop(&self.types, &function)?;
-        array_drop_order::lower(&self.types, &mut function);
+        let moved = array_drop_order::lower(&self.types, &mut function);
+        body.move_positions(&moved, &function.body);
         if let Some(problem) = unsized_local_problem(&self.types, &function, source.span) {
             return Err(problem);
         }
@@ -1999,7 +1974,6 @@ struct Snapshot {
     live: Facts,
     definite_live: Facts,
     written: Facts,
-    references: Facts,
     carriers: borrow_cleanup::Dependencies,
     dependents: borrow_cleanup::Dependencies,
 }
@@ -2043,10 +2017,6 @@ struct Builder<'a, 'b> {
     active_expression: Option<a::ExprId>,
     const_calls: BTreeMap<a::ExprId, usize>,
     const_constructors: BTreeSet<a::ExprId>,
-    references: Facts,
-    reference_updates: Facts,
-    reference_schedules: BTreeMap<(usize, usize), borrow_cleanup::ReferenceSchedule>,
-    evaluation: Option<borrow_cleanup::Evaluation>,
     carriers: borrow_cleanup::Dependencies,
     dependents: borrow_cleanup::Dependencies,
     assignment_types: BTreeMap<usize, usize>,
@@ -2166,8 +2136,6 @@ impl Builder<'_, '_> {
         self.live.push(false);
         self.definite_live.push(false);
         self.written.push(false);
-        self.references.push(false);
-        self.reference_updates.push(false);
         id
     }
     fn temp(&mut self, ty: usize) -> usize {
@@ -2188,17 +2156,6 @@ impl Builder<'_, '_> {
     fn set_live(&mut self, local: usize, live: bool) {
         self.live.set(local, live);
         self.definite_live.set(local, live);
-        let reference = live
-            && !self.function.locals[local].name.starts_with('$')
-            && !self.capture_locals.contains(&local)
-            && (self.carries_references(self.ty(local)) || !self
-                .compiler
-                .closure_reference_fields(self.ty(local))
-                .is_empty());
-        self.references.set(local, reference);
-        if reference {
-            self.reference_updates.set(local, true);
-        }
     }
     fn emit(&mut self, op: ir::Op, line: usize) {
         let const_expression = if self.source_function.is_some_and(|index| self.compiler.source.functions[index].const_qualified) {
@@ -2416,14 +2373,11 @@ impl Builder<'_, '_> {
             live: self.live.clone(),
             definite_live: self.definite_live.clone(),
             written: self.written.clone(),
-            references: self.references.clone(),
             carriers: self.carriers.clone(),
             dependents: self.dependents.clone(),
         }
     }
     fn restore(&mut self, state: &Snapshot) {
-        let changed = self.references.symmetric_difference(&state.references);
-        self.reference_updates = self.reference_updates.union(&changed);
         self.carriers = state.carriers.clone();
         self.dependents = state.dependents.clone();
         self.live = state.live.clone();
@@ -2432,8 +2386,6 @@ impl Builder<'_, '_> {
         self.definite_live.resize(self.function.locals.len(), false);
         self.written = state.written.clone();
         self.written.resize(self.function.locals.len(), false);
-        self.references = state.references.clone();
-        self.references.resize(self.function.locals.len(), false);
         self.reachable = true;
     }
     fn guard_write(&self, place: &ir::Place, span: a::Span) -> Result<()> {
@@ -2789,81 +2741,6 @@ impl Builder<'_, '_> {
             Ok(ir::Place::local(v.0))
         }
     }
-    fn end_unused_borrows(&mut self, start: usize, block: usize, statement: usize, position: usize, end: usize, line: usize) {
-        let (position, end) = match &self.compiler.expanded_order {
-            Some(order) => match order.boundary(block, statement) {
-                Some(boundary) => boundary,
-                None => return,
-            },
-            None => (position, end),
-        };
-        // Each named reference is scheduled at its last lexical use in this
-        // block. Changed bindings and restored branch states invalidate only
-        // their own entry; a statement never rescans all live references.
-        let key = (start, end);
-        let mut schedule = match self.reference_schedules.remove(&key) {
-            Some(schedule) => schedule,
-            None => borrow_cleanup::ReferenceSchedule::default(),
-        };
-        let updated = live_indices(&self.reference_updates, start);
-        for local in updated {
-            self.reference_updates.set(local, false);
-            if !self.references.at(local) {
-                continue;
-            }
-            if self.compiler.closure_reference_fields(self.ty(local)).is_empty() && !self.ends_silently(local) {
-                self.references.set(local, false);
-                continue;
-            }
-            let name = &self.function.locals[local].name;
-            let positions = match &self.compiler.expanded_order {
-                Some(order) => order.uses.get(name),
-                None => self.compiler.uses.get(&(self.file, name.clone())),
-            };
-            let last = match positions {
-                Some(positions) => {
-                    let at = borrow_cleanup::uses_before(positions, end);
-                    if at == 0 {
-                        None
-                    } else {
-                        Some(positions[at - 1])
-                    }
-                }
-                None => None,
-            };
-            let deadline = last.unwrap_or(0);
-            if !schedule.deadlines.contains_key(&deadline) {
-                schedule.deadlines.insert(deadline, BTreeSet::new());
-            }
-            schedule.deadlines.get_mut(&deadline).unwrap().insert(local);
-        }
-        while schedule
-            .deadlines
-            .first_key_value()
-            .is_some_and(|(last, _)| *last < position)
-        {
-            let (_, locals) = schedule.deadlines.pop_first().unwrap();
-            for local in locals {
-                schedule.pending.insert(local);
-            }
-        }
-        let mut pending = BTreeSet::new();
-        for local in schedule.pending {
-            if self.references.at(local) {
-                pending.insert(local);
-            }
-        }
-        schedule.pending = pending;
-        self.drop_unused_references(schedule.pending.clone(), line);
-        let mut pending = BTreeSet::new();
-        for local in schedule.pending {
-            if self.references.at(local) {
-                pending.insert(local);
-            }
-        }
-        schedule.pending = pending;
-        self.reference_schedules.insert(key, schedule);
-    }
     fn bind_name(
         &mut self,
         name: String,
@@ -3007,11 +2884,7 @@ impl Builder<'_, '_> {
         let imports = self.compiler.names.block_value_imports(id);
         self.bindings.enter_imports(&imports);
         let mut checking_dead = false;
-        let enclosing = self.evaluation;
-        let mut evaluation = borrow_cleanup::Evaluation {
-            locals: start, block: id, statement: 0, begin: block.span.start, end: block.span.end,
-        };
-        for (statement, stmt) in block.statements.into_iter().enumerate() {
+        for stmt in block.statements {
             if !self.reachable {
                 checking_dead = true;
                 self.reachable = true;
@@ -3019,13 +2892,6 @@ impl Builder<'_, '_> {
                     self.set_live(local, true);
                 }
             }
-            let end = match &stmt {
-                a::Stmt::Let { span, .. } => span.end,
-                a::Stmt::Expr { value, .. } => self.compiler.source.exprs[*value].span.end,
-                _ => 0,
-            };
-            evaluation.statement = statement;
-            self.evaluation = if checking_dead { None } else { Some(evaluation) };
             match stmt {
                 a::Stmt::Let {
                     pattern,
@@ -3058,16 +2924,7 @@ impl Builder<'_, '_> {
                         let before = self.live.len();
                         let extends = self.extends_temporary(value, pattern);
                         self.pattern_initializer(pattern, value, expected, ty, span.line)?;
-                        if extends {
-                            // An extended temporary has no name to look up. It
-                            // ends once no live value points into it.
-                            for local in self.hidden_holders(before) {
-                                self.references.set(local, true);
-                                self.reference_updates.set(local, true);
-                            }
-                        } else {
-                            self.cleanup_temporaries(before, span.line);
-                        }
+                        if !extends { self.cleanup_temporaries(before, span.line); }
                     } else {
                         let p = self.compiler.source.patterns[pattern].clone();
                         if let a::Pattern::Bind { name, mutable, .. } = p.kind {
@@ -3118,13 +2975,7 @@ impl Builder<'_, '_> {
             if checking_dead {
                 self.reachable = false;
             }
-            if self.reachable {
-                self.end_unused_borrows(start, id, statement, end, block.span.end, block.span.line);
-            }
-            if end > evaluation.begin { evaluation.begin = end; }
-            evaluation.statement = statement + 1;
         }
-        self.evaluation = if self.reachable { Some(evaluation) } else { None };
         if !self.reachable {
             if let Some(tail) = block.tail {
                 self.reachable = true;
@@ -3153,7 +3004,6 @@ impl Builder<'_, '_> {
         } else {
             self.unit(block.span.line)
         };
-        self.evaluation = enclosing;
         self.cleanup(start, Some(result.0), block.span.line);
         self.bindings.truncate(bindings);
         self.bindings.leave_imports(&imports);
@@ -4041,8 +3891,6 @@ impl Builder<'_, '_> {
         let (condition, _) = self.expr(left, Some(ir::BOOL))?;
         // Rust ends the temporaries of either operand with that operand.
         self.cleanup(temporaries, Some(condition), line);
-        let next = self.compiler.source.exprs[right].span.start;
-        self.end_operand_borrows(left, next, line);
         let result = self.local(ir::BOOL, "$if", true);
         self.emit(ir::Op::If { condition }, line);
         let state = self.snapshot();
@@ -4093,14 +3941,11 @@ impl Builder<'_, '_> {
     ) -> Result<(usize, usize)> {
         let expected = context.ty();
         let temporaries = self.live.len();
-        let test = condition;
-        let (condition, _) = self.expr(test, Some(ir::BOOL))?;
+        let (condition, _) = self.expr(condition, Some(ir::BOOL))?;
         // Condition temporaries finish before either branch, as for a loop
         // condition: a borrow guard taken to test a cell must be released
         // before the selected block acquires that cell again.
         self.cleanup(temporaries, Some(condition), line);
-        let next = self.compiler.source.blocks[then_block].span.start;
-        self.end_operand_borrows(test, next, line);
         self.emit(ir::Op::If { condition }, line);
         let state = self.snapshot();
         let before = self.live.len();
@@ -4261,11 +4106,7 @@ impl Builder<'_, '_> {
         });
         self.emit(ir::Op::Loop, line);
         if let Some(condition) = condition {
-            // The condition runs again after the body.
-            let once = self.evaluation;
-            self.evaluation = None;
             let (c, _) = self.expr(condition, Some(ir::BOOL))?;
-            self.evaluation = once;
             // Condition temporaries finish on both edges, before the body or
             // exit. In particular, index locals and owned method receivers
             // cannot remain live only in IR across the next loop iteration.
@@ -5995,22 +5836,10 @@ impl Builder<'_, '_> {
             a::Expr::Unary { op, .. } => op == "*",
             _ => false,
         };
-        // Rust keeps scrutinee temporaries through the arms, but the silent
-        // destruction of a holder uses no loan. The tag tests and bindings still
-        // read the scrutinee; what they do not need ends before them, and the
-        // rest after each arm's bindings unless one points into it.
-        let before = self.live.len();
-        let (original, holders) = if existing {
-            let place = self.place(value)?;
-            (place, self.hidden_holders(before))
-        } else {
+        let original = if existing { self.place(value)? } else {
             let (local, _) = self.expr(value, hint)?;
             self.function.locals[local].mutable = true;
-            let mut holders = self.hidden_holders(before);
-            let scrutinee = holders.remove(&local);
-            holders = self.drop_unused_references(holders, span.line);
-            if scrutinee { holders.insert(local); }
-            (ir::Place::local(local), holders)
+            ir::Place::local(local)
         };
         let ty = place_type(&self.compiler.types, self.function, &original)
             .ok_or_else(|| err(span, "E_TYPE", "invalid match scrutinee place"))?;
@@ -6115,8 +5944,6 @@ impl Builder<'_, '_> {
                     arm.span.line,
                 )?;
             }
-            // The failure edge keeps them: another arm may still read a payload.
-            self.drop_unused_references(holders.clone(), arm.span.line);
             let inferred = context.inferred.or(result.map(|id| self.ty(id)));
             let value = self.expr_with_inference(arm.value, context.expected, inferred)?;
             if self.reachable && !exhausted {

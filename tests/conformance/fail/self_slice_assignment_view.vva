@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// The view is still read after its owner was replaced.
+struct State { bytes: Vec<u8> }
+impl State { fn update(&mut self) -> usize { let view = &self.bytes[1usize..]; self.bytes = view.to_vec(); view.len() } }
+pub fn probe() -> usize { let mut state = State { bytes: vec![1u8, 2u8] }; state.update() }

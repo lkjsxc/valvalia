@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// The vector is dropped at the end of its scope, which needs its views. rustc accepts
+// this, because dropping references reads nothing.
+pub fn probe() -> i64 { let mut n = 3i64; let v = vec![&n]; let k = *v[0]; n = 4; k + n }

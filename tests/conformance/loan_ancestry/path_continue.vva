@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// Two turns reach the write with the reference still in use.
+pub fn probe() -> usize {
+    let mut n = String::from("ab");
+    let k = &mut n;
+    let mut i = 0usize;
+    while i < 3usize { i += 1usize; if i == 1usize { k.push('a'); continue; } if i == 2usize { n.push('b'); } } i
+}

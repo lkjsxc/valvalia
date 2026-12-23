@@ -1,0 +1,25 @@
+// expect: output 3132430a
+// witness: {}
+// The old elements are dropped in order when the new vector replaces them.
+struct Item { output: Option<Stdout>, value: u8 }
+impl Clone for Item {
+    fn clone(&self) -> Item { Item { output: None, value: self.value } }
+}
+impl Drop for Item {
+    fn drop(&mut self) {
+        if let Some(output) = self.output.as_mut() { output.write(&[self.value]); }
+    }
+}
+struct State { items: Vec<Item> }
+impl State {
+    fn update(&mut self) { self.items = self.items[1usize..].to_vec(); }
+}
+pub fn main(mut world: World) {
+    let mut state = State { items: vec![
+        Item { output: Some(world.stdout()), value: b'1' },
+        Item { output: Some(world.stdout()), value: b'2' },
+    ] };
+    state.update();
+    assert!(state.items.len() == 1usize && state.items[0].value == b'2');
+    world.stdout().write(b"C\n");
+}

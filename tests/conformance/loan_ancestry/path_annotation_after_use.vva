@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// A declared lifetime is checked even after the last read.
+fn f<'a>(s: &'a str) -> i64 { let l = String::from("abc"); let q: &str = &l; let n = q.len(); let r: &'a str = q; n as i64 }
+pub fn probe() -> i64 { f("q") }

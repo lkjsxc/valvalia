@@ -134,7 +134,6 @@ impl Builder<'_, '_> {
             place.local = local;
             guard_aliases.insert(name.clone(), (*entry, place));
         }
-        let references = Facts::new(function.locals.len());
         let mut loops = Vec::new();
         for scope in &self.loops {
             loops.push(LoopScope {
@@ -171,10 +170,6 @@ impl Builder<'_, '_> {
                 active_expression: self.active_expression,
                 const_calls: BTreeMap::new(),
                 const_constructors: BTreeSet::new(),
-                reference_updates: references.clone(),
-                reference_schedules: BTreeMap::new(),
-                evaluation: None,
-                references,
                 carriers: BTreeMap::new(),
                 dependents: BTreeMap::new(),
                 assignment_types,

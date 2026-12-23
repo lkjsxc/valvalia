@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// The next turn of the loop uses the reference.
+pub fn probe() -> usize {
+    let mut n = String::from("ab");
+    let k = &mut n;
+    let mut i = 0usize;
+    while i < 2usize { if n.len() == 9usize { break; } k.push('y'); i += 1usize; } i
+}
