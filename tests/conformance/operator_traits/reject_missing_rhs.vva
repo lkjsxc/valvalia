@@ -1,5 +1,5 @@
 // expect: reject E_TYPE
-// witness: {"rustCode":"E0277"}
+// witness: {"rustCode":"E0308"}
 // An implementation for one right operand grants no other.
 use std::ops::Mul;
 #[derive(Clone, Copy)] struct V { x: f64 }
