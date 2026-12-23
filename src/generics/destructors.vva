@@ -138,7 +138,7 @@ fn spelled(source: &Program, ty: TypeId, names: &BTreeMap<String, String>) -> St
         Type::Path(path) => {
             // A projection names its parameter before the first separator.
             let (head, rest) = match path.name.as_str().split_once("::") {
-                Some((head, rest)) if names.contains_key(head) => (head.to_string(), format!("::{rest}")),
+                Some((head, rest)) if names.contains_key(&head.to_string()) => (head.to_string(), format!("::{rest}")),
                 _ => (path.name.clone(), String::new()),
             };
             let head = names.get(&head).cloned().unwrap_or(head);
@@ -225,7 +225,7 @@ fn regions(source: &Program, implementation: &Impl, item: &Nominal, names: &BTre
         if !declared.insert((receiver.clone(), spelled(source, bound, &environment))) { continue; }
         let Type::Path(path) = &source.types[bound].kind else { continue; };
         let TraitIdentity::Declared(index) = bound_identity(source, path) else { continue; };
-        let mut inner = BTreeMap::new();
+        let mut inner: BTreeMap<String, String> = BTreeMap::new();
         for (parameter, argument) in source.traits[index].generics.iter().zip(&path.args) {
             // Only a plain name can stand for a parameter inside the supertrait.
             if let Type::Path(argument) = &source.types[*argument].kind {
