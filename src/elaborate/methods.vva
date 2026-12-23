@@ -6,6 +6,7 @@ use super::{a, ir};
 /// adds the same method spelling. Match the loaded declaration and its owner.
 pub(super) fn library_fallback(source: &a::Program, implementation: usize, name: &str) -> bool {
     let owner = &source.impls[implementation];
+    if name == "into_iter" { return crate::generics::iterator_conversion(source, owner); }
     if matches!(name, "then" | "then_with") && owner.module == "$std::cmp" {
         return owner.trait_ty.is_none() && matches!(&source.types[owner.target].kind,
             a::Type::Path(path) if path.declaration.is_some_and(|id|
@@ -145,6 +146,13 @@ pub(super) fn direct(receiver: Receiver, name: &str) -> Option<Direct> {
             | "is_ascii_whitespace"
             | "is_whitespace"
             | "is_control"
+            | "is_alphabetic"
+            | "is_numeric"
+            | "is_alphanumeric"
+            | "is_lowercase"
+            | "is_uppercase"
+            | "to_lowercase"
+            | "to_uppercase"
             | "to_digit"
             | "to_ascii_lowercase"
             | "to_ascii_uppercase"

@@ -1,0 +1,18 @@
+// expect: value 0
+use std::num::IntErrorKind;
+pub fn probe() -> i32 {
+    if 3u8.saturating_pow(5) != 243 || 3u8.saturating_pow(6) != 255 || 10u64.saturating_pow(30) != u64::MAX || 0u32.saturating_pow(0) != 1 { return 1; }
+    if (-3i8).saturating_pow(5) != i8::MIN || (-3i8).saturating_pow(6) != i8::MAX || (-2i8).saturating_pow(7) != -128 { return 2; }
+    if 5usize.checked_add_signed(-5) != Some(0) || 5usize.checked_add_signed(-6).is_some() || 250u8.checked_add_signed(6).is_some() { return 3; }
+    if 128u8.checked_add_signed(-128) != Some(0) || 250u8.saturating_add_signed(100) != 255 || 3u8.saturating_add_signed(-4) != 0 { return 4; }
+    if 3u8.wrapping_add_signed(-4) != 255 || u64::MAX.wrapping_add_signed(1) != 0 { return 5; }
+    if u32::from_str_radix("ff", 16) != Ok(255) || i64::from_str_radix("-1010", 2) != Ok(-10) || u8::from_str_radix("+Zz", 36).is_ok() { return 6; }
+    if i8::from_str_radix("-80", 16) != Ok(-128) || i128::from_str_radix("-80000000000000000000000000000000", 16) != Ok(i128::MIN) { return 7; }
+    if u128::from_str_radix("ffffffffffffffffffffffffffffffff", 16) != Ok(u128::MAX) || u16::from_str_radix("177777", 8) != Ok(65535) { return 8; }
+    match i8::from_str_radix("80", 16) { Err(e) => if *e.kind() != IntErrorKind::PosOverflow { return 9; }, Ok(_) => return 10 }
+    match i8::from_str_radix("-81", 16) { Err(e) => if *e.kind() != IntErrorKind::NegOverflow { return 11; }, Ok(_) => return 12 }
+    match u8::from_str_radix("", 10) { Err(e) => if *e.kind() != IntErrorKind::Empty { return 13; }, Ok(_) => return 14 }
+    match u8::from_str_radix("12", 2) { Err(e) => if *e.kind() != IntErrorKind::InvalidDigit { return 15; }, Ok(_) => return 16 }
+    if u8::from_str_radix("-1", 10).is_ok() || i32::from_str_radix("-", 10).is_ok() || i32::from_str_radix("é", 36).is_ok() { return 17; }
+    0
+}

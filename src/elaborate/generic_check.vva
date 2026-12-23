@@ -1246,11 +1246,7 @@ impl Compiler<'_> {
                 Some(ty) => *ty,
                 None => return Ok(()),
             };
-            if self
-                .contracts
-                .as_ref()
-                .is_some_and(|contracts| contracts.rigid.contains_key(&ty))
-            { return Ok(()); }
+            let rigid = self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty));
             let mut pending: Vec<(a::TypeId, BTreeMap<String, usize>)> = parameter.bounds.iter()
                 .map(|bound| (*bound, substitutions.clone())).collect();
             let mut seen = BTreeSet::<TraitIdentity>::new();
@@ -1267,6 +1263,16 @@ impl Compiler<'_> {
                     continue;
                 };
                 if !seen.insert(identity.clone()) { continue; }
+                if rigid {
+                    // A declared bound keeps its own abstract members. Only the
+                    // library's conversion gives a bare Iterator another trait's.
+                    if !self.implementations.converts(trait_index)
+                        || self.contracts.as_ref().unwrap().has_trait_assumption(ty, &identity) { continue; }
+                    let converted = self.implementation_witness(ty, &identity)
+                        .is_some_and(|witness| self.implementations.is_conversion(witness.implementation));
+                    if converted { members.insert("IntoIter".to_string(), Some(ty)); }
+                    continue;
+                }
                 self.record_family_bound(&parameter.name, ty, &identity, substitutions);
                 let declared_environment = self.trait_environment(ty, &identity);
                 for parent in &self.source.traits[trait_index].bounds { pending.push((*parent, declared_environment.clone())); }

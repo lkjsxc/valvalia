@@ -1,0 +1,4 @@
+// expect: trap R0004
+pub fn probe() -> i32 {
+    match i32::from_str_radix("1", 37) { Ok(value) => value, Err(_) => 0 }
+}

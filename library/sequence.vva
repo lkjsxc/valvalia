@@ -1,5 +1,5 @@
 //! Vec operations are ordinary source over checked element access.
-use crate::prelude::Option;
+use crate::prelude::{Default, Option};
 /// True exactly for primitive scalars, whose instance the compiler supplies.
 fn __valvalia_scalar<T>() -> bool {
     false
@@ -75,8 +75,42 @@ impl<T> SliceIndex<T> for crate::range::RangeFrom<usize> {
     }
 }
 
+impl<T> SliceIndex<T> for crate::range::Range<usize> {
+    type Output = [T];
+    fn lookup<'a>(self, items: &'a [T]) -> Option<&'a [T]> {
+        if self.start <= self.end && self.end <= items.len() { Option::Some(&items[self.start..self.end]) } else { Option::None }
+    }
+}
+impl<T> SliceIndex<T> for crate::range::RangeTo<usize> {
+    type Output = [T];
+    fn lookup<'a>(self, items: &'a [T]) -> Option<&'a [T]> {
+        if self.end <= items.len() { Option::Some(&items[..self.end]) } else { Option::None }
+    }
+}
+impl<T> SliceIndex<T> for crate::range::RangeToInclusive<usize> {
+    type Output = [T];
+    fn lookup<'a>(self, items: &'a [T]) -> Option<&'a [T]> {
+        if self.end < items.len() { Option::Some(&items[..self.end + 1]) } else { Option::None }
+    }
+}
+impl<T> SliceIndex<T> for crate::range::RangeFull {
+    type Output = [T];
+    fn lookup<'a>(self, items: &'a [T]) -> Option<&'a [T]> { Option::Some(items) }
+}
+impl<T> SliceIndex<T> for crate::range::RangeInclusive<usize> {
+    type Output = [T];
+    fn lookup<'a>(self, items: &'a [T]) -> Option<&'a [T]> {
+        let start = *self.start();
+        let end = *self.end();
+        if end >= items.len() || start > end + 1 { return Option::None; }
+        if self.is_empty() { Option::Some(&items[end + 1..end + 1]) } else { Option::Some(&items[start..end + 1]) }
+    }
+}
+
 /// Shared inspection does not require an element equality or copying contract.
 pub trait VecAccess<T> {
+    fn split_first<'a>(&'a self) -> Option<(&'a T, &'a [T])>;
+    fn split_last<'a>(&'a self) -> Option<(&'a T, &'a [T])>;
     fn is_empty(&self) -> bool;
     fn get<'a, I: SliceIndex<T>>(&'a self, index: I) -> Option<&'a I::Output>;
     fn first<'a>(&'a self) -> Option<&'a T>;
@@ -84,6 +118,8 @@ pub trait VecAccess<T> {
 }
 
 impl<T> VecAccess<T> for Vec<T> {
+    fn split_first<'a>(&'a self) -> Option<(&'a T, &'a [T])> { self.as_slice().split_first() }
+    fn split_last<'a>(&'a self) -> Option<(&'a T, &'a [T])> { self.as_slice().split_last() }
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -307,6 +343,13 @@ fn stable_sort<T, F: FnMut(&T, &T) -> bool>(target: &mut Vec<T>, mut before: F) 
 
 /// Slice inspection has the same borrowing contract as vector inspection.
 impl<T> VecAccess<T> for [T] {
+    fn split_first<'a>(&'a self) -> Option<(&'a T, &'a [T])> {
+        if self.len() == 0 { Option::None } else { Option::Some((&self[0usize], &self[1..])) }
+    }
+    fn split_last<'a>(&'a self) -> Option<(&'a T, &'a [T])> {
+        let len = self.len();
+        if len == 0 { Option::None } else { Option::Some((&self[len - 1], &self[..len - 1])) }
+    }
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -399,10 +442,18 @@ impl<T: Clone> SliceClone<T> for [T] {
 }
 
 pub trait SequencePrefix<T: PartialEq> {
+    fn strip_prefix<'a>(&'a self, prefix: &[T]) -> Option<&'a [T]>;
+    fn strip_suffix<'a>(&'a self, suffix: &[T]) -> Option<&'a [T]>;
     fn starts_with(&self, prefix: &[T]) -> bool;
     fn ends_with(&self, suffix: &[T]) -> bool;
 }
 impl<T: PartialEq> SequencePrefix<T> for [T] {
+    fn strip_prefix<'a>(&'a self, prefix: &[T]) -> Option<&'a [T]> {
+        if self.starts_with(prefix) { Option::Some(&self[prefix.len()..]) } else { Option::None }
+    }
+    fn strip_suffix<'a>(&'a self, suffix: &[T]) -> Option<&'a [T]> {
+        if self.ends_with(suffix) { Option::Some(&self[..self.len() - suffix.len()]) } else { Option::None }
+    }
     fn starts_with(&self, prefix: &[T]) -> bool {
         if prefix.len() > self.len() {
             return false;
@@ -421,6 +472,8 @@ impl<T: PartialEq> SequencePrefix<T> for [T] {
     }
 }
 impl<T: PartialEq> SequencePrefix<T> for Vec<T> {
+    fn strip_prefix<'a>(&'a self, prefix: &[T]) -> Option<&'a [T]> { self.as_slice().strip_prefix(prefix) }
+    fn strip_suffix<'a>(&'a self, suffix: &[T]) -> Option<&'a [T]> { self.as_slice().strip_suffix(suffix) }
     fn starts_with(&self, prefix: &[T]) -> bool {
         if prefix.len() > self.len() {
             return false;
@@ -546,12 +599,6 @@ impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SliceSplit<'a, T, F>
         Option::Some(&items[start..])
     }
 }
-impl<'a, T, F: FnMut(&T) -> bool> crate::iter::IntoIterator for SliceSplit<'a, T, F> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 pub trait SliceSplitSource<T> {
     fn split<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> SliceSplit<'a, T, F>;
 }
@@ -596,6 +643,8 @@ pub trait VecReshape<T> {
     #[ensures(result.len() == old(self.len()) - at)]
     fn split_off(&mut self, at: usize) -> Vec<T>;
     fn retain_mut<F: FnMut(&mut T) -> bool>(&mut self, predicate: F);
+    fn rotate_left(&mut self, mid: usize);
+    fn rotate_right(&mut self, count: usize);
     fn dedup_by_key<K: PartialEq, F: FnMut(&mut T) -> K>(&mut self, key: F);
     fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<T>;
     fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator>(&mut self, range: R, replace_with: I)
@@ -633,6 +682,17 @@ impl<T> VecReshape<T> for Vec<T> {
         }
         tail.reverse();
         tail
+    }
+    fn rotate_left(&mut self, mid: usize) {
+        if mid > self.len() { panic!("mid <= self.len()"); }
+        let mut tail = self.split_off(mid);
+        tail.append(self);
+        let _ = std::mem::replace(self, tail);
+    }
+    fn rotate_right(&mut self, count: usize) {
+        if count > self.len() { panic!("k <= self.len()"); }
+        let mid = self.len() - count;
+        self.rotate_left(mid);
     }
     fn retain_mut<F: FnMut(&mut T) -> bool>(&mut self, mut predicate: F) {
         let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
@@ -789,6 +849,8 @@ impl<T: Ord> VecSortUnstable<T> for Vec<T> {
 /// moved element once and replaces the original: these need `T: Clone`,
 /// unlike the Vec versions, until a checked slot exchange exists.
 pub trait SlicePermute<T: Clone> {
+    fn rotate_left(&mut self, mid: usize);
+    fn rotate_right(&mut self, count: usize);
     fn swap(&mut self, a: usize, b: usize);
     fn reverse(&mut self);
     fn fill(&mut self, value: T);
@@ -813,6 +875,18 @@ fn sort_slice<T: Clone, F: FnMut(&T, &T) -> bool>(target: &mut [T], before: F) {
     }
 }
 impl<T: Clone> SlicePermute<T> for [T] {
+    // Reversing both parts and then the whole moves the first part last.
+    fn rotate_left(&mut self, mid: usize) {
+        if mid > self.len() { panic!("mid <= self.len()"); }
+        self[..mid].reverse();
+        self[mid..].reverse();
+        self.reverse();
+    }
+    fn rotate_right(&mut self, count: usize) {
+        if count > self.len() { panic!("k <= self.len()"); }
+        let mid = self.len() - count;
+        self.rotate_left(mid);
+    }
     fn swap(&mut self, a: usize, b: usize) {
         if a == b {
             if a >= self.len() { panic!("swap index should be < len"); }
@@ -876,7 +950,6 @@ pub struct Chunks<'a, T> {
     items: &'a [T],
     size: usize,
     start: usize,
-    exact: bool,
 }
 impl<'a, T> crate::iter::Iterator for Chunks<'a, T> {
     type Item = &'a [T];
@@ -884,17 +957,31 @@ impl<'a, T> crate::iter::Iterator for Chunks<'a, T> {
         let items = self.items;
         let start = self.start;
         let remaining = items.len() - start;
-        if remaining == 0 || (self.exact && remaining < self.size) {
-            return Option::None;
-        }
+        if remaining == 0 { return Option::None; }
         let end = if remaining < self.size { items.len() } else { start + self.size };
         self.start = end;
         Option::Some(&items[start..end])
     }
 }
-impl<'a, T> crate::iter::IntoIterator for Chunks<'a, T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
+/// Groups of exactly `size` elements; `remainder` is the tail that fills none.
+pub struct ChunksExact<'a, T> {
+    items: &'a [T],
+    rest: &'a [T],
+    size: usize,
+    start: usize,
+}
+impl<'a, T> ChunksExact<'a, T> {
+    pub fn remainder(&self) -> &'a [T] { self.rest }
+}
+impl<'a, T> crate::iter::Iterator for ChunksExact<'a, T> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        let start = self.start;
+        if start == items.len() { return Option::None; }
+        self.start = start + self.size;
+        Option::Some(&items[start..start + self.size])
+    }
 }
 pub struct Windows<'a, T> {
     items: &'a [T],
@@ -912,10 +999,6 @@ impl<'a, T> crate::iter::Iterator for Windows<'a, T> {
         self.start = start + 1;
         Option::Some(&items[start..start + self.size])
     }
-}
-impl<'a, T> crate::iter::IntoIterator for Windows<'a, T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
 }
 
 /// Maximal runs in which every adjacent pair satisfies the predicate.
@@ -936,16 +1019,12 @@ impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::Iterator for ChunkBy<'a, T, F
         Option::Some(&items[start..end])
     }
 }
-impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::IntoIterator for ChunkBy<'a, T, F> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
-}
 
 /// Shared slicing helpers; Vec forwards to its whole-slice view.
 pub trait SliceViews<T> {
     fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]);
     fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T>;
-    fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T>;
+    fn chunks_exact<'a>(&'a self, size: usize) -> ChunksExact<'a, T>;
     fn windows<'a>(&'a self, size: usize) -> Windows<'a, T>;
     fn chunk_by<'a, F: FnMut(&T, &T) -> bool>(&'a self, together: F) -> ChunkBy<'a, T, F>;
     fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize>;
@@ -959,11 +1038,12 @@ impl<T> SliceViews<T> for [T] {
     }
     fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T> {
         if size == 0 { panic!("chunk size must be non-zero"); }
-        Chunks { items: self, size, start: 0, exact: false }
+        Chunks { items: self, size, start: 0 }
     }
-    fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T> {
+    fn chunks_exact<'a>(&'a self, size: usize) -> ChunksExact<'a, T> {
         if size == 0 { panic!("chunk size must be non-zero"); }
-        Chunks { items: self, size, start: 0, exact: true }
+        let whole = self.len() - self.len() % size;
+        ChunksExact { items: &self[..whole], rest: &self[whole..], size, start: 0 }
     }
     fn windows<'a>(&'a self, size: usize) -> Windows<'a, T> {
         if size == 0 { panic!("window size must be non-zero"); }
@@ -1001,7 +1081,7 @@ impl<T> SliceViews<T> for [T] {
 impl<T> SliceViews<T> for Vec<T> {
     fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]) { self.as_slice().split_at(mid) }
     fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T> { self.as_slice().chunks(size) }
-    fn chunks_exact<'a>(&'a self, size: usize) -> Chunks<'a, T> { self.as_slice().chunks_exact(size) }
+    fn chunks_exact<'a>(&'a self, size: usize) -> ChunksExact<'a, T> { self.as_slice().chunks_exact(size) }
     fn windows<'a>(&'a self, size: usize) -> Windows<'a, T> { self.as_slice().windows(size) }
     fn chunk_by<'a, F: FnMut(&T, &T) -> bool>(&'a self, together: F) -> ChunkBy<'a, T, F> { self.as_slice().chunk_by(together) }
     fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize> {
@@ -1026,4 +1106,89 @@ impl<T: Ord> SliceSearch<T> for Vec<T> {
     fn binary_search(&self, value: &T) -> crate::Result<usize, usize> {
         self.as_slice().binary_search_by(|item: &T| item.cmp(value))
     }
+}
+
+// Rust reaches the slice methods of an array through its unsized view. Each
+// method here takes that view and calls the slice implementation.
+impl<T, const N: usize> VecAccess<T> for [T; N] {
+    fn split_first<'a>(&'a self) -> Option<(&'a T, &'a [T])> { self.as_slice().split_first() }
+    fn split_last<'a>(&'a self) -> Option<(&'a T, &'a [T])> { self.as_slice().split_last() }
+    fn is_empty(&self) -> bool { self.as_slice().is_empty() }
+    fn get<'a, I: SliceIndex<T>>(&'a self, index: I) -> Option<&'a I::Output> { self.as_slice().get(index) }
+    fn first<'a>(&'a self) -> Option<&'a T> { self.as_slice().first() }
+    fn last<'a>(&'a self) -> Option<&'a T> { self.as_slice().last() }
+}
+impl<T, const N: usize> VecAccessMut<T> for [T; N] {
+    fn first_mut<'a>(&'a mut self) -> Option<&'a mut T> { self.as_mut_slice().first_mut() }
+    fn get_mut<'a>(&'a mut self, index: usize) -> Option<&'a mut T> { self.as_mut_slice().get_mut(index) }
+    fn last_mut<'a>(&'a mut self) -> Option<&'a mut T> { self.as_mut_slice().last_mut() }
+}
+impl<T: Clone, const N: usize> SliceClone<T> for [T; N] {
+    fn to_vec(&self) -> Vec<T> { self.as_slice().to_vec() }
+}
+impl<T: PartialEq, const N: usize> SequencePrefix<T> for [T; N] {
+    fn strip_prefix<'a>(&'a self, prefix: &[T]) -> Option<&'a [T]> { self.as_slice().strip_prefix(prefix) }
+    fn strip_suffix<'a>(&'a self, suffix: &[T]) -> Option<&'a [T]> { self.as_slice().strip_suffix(suffix) }
+    fn starts_with(&self, prefix: &[T]) -> bool { self.as_slice().starts_with(prefix) }
+    fn ends_with(&self, suffix: &[T]) -> bool { self.as_slice().ends_with(suffix) }
+}
+impl<T, const N: usize> SliceSplitSource<T> for [T; N] {
+    fn split<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> SliceSplit<'a, T, F> { self.as_slice().split(predicate) }
+}
+impl<T: Clone, const N: usize> SlicePermute<T> for [T; N] {
+    fn rotate_left(&mut self, mid: usize) { self.as_mut_slice().rotate_left(mid) }
+    fn rotate_right(&mut self, count: usize) { self.as_mut_slice().rotate_right(count) }
+    fn swap(&mut self, a: usize, b: usize) { self.as_mut_slice().swap(a, b) }
+    fn reverse(&mut self) { self.as_mut_slice().reverse() }
+    fn fill(&mut self, value: T) { self.as_mut_slice().fill(value) }
+    fn sort_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F) { self.as_mut_slice().sort_by(compare) }
+    fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F) { self.as_mut_slice().sort_by_key(key) }
+    fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F) { self.as_mut_slice().sort_unstable_by(compare) }
+    fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F) { self.as_mut_slice().sort_unstable_by_key(key) }
+}
+impl<T: Clone + Ord, const N: usize> SliceSort<T> for [T; N] {
+    fn sort(&mut self) { self.as_mut_slice().sort() }
+    fn sort_unstable(&mut self) { self.as_mut_slice().sort_unstable() }
+}
+impl<T, const N: usize> SliceViews<T> for [T; N] {
+    fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]) { self.as_slice().split_at(mid) }
+    fn chunks<'a>(&'a self, size: usize) -> Chunks<'a, T> { self.as_slice().chunks(size) }
+    fn chunks_exact<'a>(&'a self, size: usize) -> ChunksExact<'a, T> { self.as_slice().chunks_exact(size) }
+    fn windows<'a>(&'a self, size: usize) -> Windows<'a, T> { self.as_slice().windows(size) }
+    fn chunk_by<'a, F: FnMut(&T, &T) -> bool>(&'a self, together: F) -> ChunkBy<'a, T, F> { self.as_slice().chunk_by(together) }
+    fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize> { self.as_slice().binary_search_by(compare) }
+    fn binary_search_by_key<B: Ord, F: FnMut(&T) -> B>(&self, key: &B, extract: F) -> crate::Result<usize, usize> { self.as_slice().binary_search_by_key(key, extract) }
+    fn partition_point<F: FnMut(&T) -> bool>(&self, predicate: F) -> usize { self.as_slice().partition_point(predicate) }
+}
+impl<T: Ord, const N: usize> SliceSearch<T> for [T; N] {
+    fn binary_search(&self, value: &T) -> crate::Result<usize, usize> { self.as_slice().binary_search(value) }
+}
+
+/// The compiler takes array slots from a vector with this, last slot first.
+pub fn __valvalia_pop_slot<T>(items: &mut Vec<T>) -> T {
+    match items.pop() { Option::Some(item) => item, Option::None => panic!("array slot is missing") }
+}
+pub fn array_from_fn<T, const N: usize, F: FnMut(usize) -> T>(function: F) -> [T; N] {
+    let mut function = function;
+    let mut items: Vec<T> = Vec::with_capacity(N);
+    for index in 0usize..N { items.push(function(index)); }
+    Vec::__valvalia_into_array(items)
+}
+pub trait ArrayMap: Sized {
+    type Item;
+    type Mapped<U>;
+    fn map<U, F: FnMut(Self::Item) -> U>(self, function: F) -> Self::Mapped<U>;
+}
+impl<T, const N: usize> ArrayMap for [T; N] {
+    type Item = T;
+    type Mapped<U> = [U; N];
+    fn map<U, F: FnMut(T) -> U>(self, function: F) -> [U; N] {
+        let mut function = function;
+        let mut items: Vec<U> = Vec::with_capacity(N);
+        for item in self { items.push(function(item)); }
+        Vec::__valvalia_into_array(items)
+    }
+}
+impl<T: Default, const N: usize> Default for [T; N] {
+    fn default() -> [T; N] { array_from_fn(|_: usize| T::default()) }
 }

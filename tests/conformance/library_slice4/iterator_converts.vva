@@ -1,0 +1,38 @@
+// expect: value 0
+// A type that only implements Iterator is accepted wherever IntoIterator is.
+struct Count { left: i32 }
+impl Iterator for Count {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { if self.left == 0 { None } else { self.left -= 1; Some(self.left) } }
+}
+struct Pair<T> { first: Option<T>, second: Option<T> }
+impl<T> Iterator for Pair<T> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { match self.first.take() { Some(value) => Some(value), None => self.second.take() } }
+}
+fn total<I: IntoIterator>(values: I) -> i32 where I::IntoIter: Iterator<Item = i32> { let mut sum = 0; for value in values { sum += value; } sum }
+fn joined<I: Iterator<Item = i32>>(a: I, b: I) -> i32 { total(a.chain(b)) }
+fn dot<I: Iterator<Item = i32>, J: Iterator<Item = i32>>(a: I, b: J) -> i32 { a.zip(b).map(|(x, y)| x * y).sum() }
+fn listed<T, I>(values: I) -> Vec<T> where I: Iterator<Item = T> { let mut all = Vec::new(); all.extend(values); all }
+fn converted<I: Iterator>(values: I) -> Option<I::Item> { let mut values = values.into_iter(); values.next() }
+fn rising(end: i32) -> impl Iterator<Item = i32> { (0..end).map(|x| x + 1) }
+fn own<J: IntoIterator<IntoIter = std::vec::IntoIter<i32>>>(b: J) -> i32 { vec![1, 2].into_iter().zip(b).map(|(x, y)| x * y).sum() }
+fn count(left: i32) -> Count { Count { left } }
+fn pair<T>(first: Option<T>, second: Option<T>) -> Pair<T> { Pair { first, second } }
+pub fn probe() -> i32 {
+    if count(2).chain(count(3)).sum::<i32>() != 4 { return 1; }
+    if joined(count(3), count(4)) != 9 { return 2; }
+    if dot(count(3), vec![5, 6].into_iter()) != 16 { return 3; }
+    if listed(pair(Some("a"), Some("b"))) != vec!["a", "b"] { return 4; }
+    if converted(count(6)) != Some(5) { return 5; }
+    if [1, 2, 3].into_iter().zip(count(2)).count() != 2 { return 6; }
+    let nested: Vec<i32> = vec![2, 3].into_iter().flat_map(|left: i32| count(left)).collect();
+    if nested != vec![1, 0, 2, 1, 0] { return 7; }
+    if total(count(4).into_iter()) != 6 || total(vec![4, 5]) != 9 { return 8; }
+    let words = pair(Some(String::from("x")), None);
+    let mut text: Vec<String> = Vec::new();
+    for word in words { text.push(word); }
+    if text.len() != 1 || text[0] != "x" { return 9; }
+    if own(vec![5, 6]) != 17 || rising(2).zip(rising(3)).map(|(x, y)| x * y).sum::<i32>() != 5 { return 10; }
+    0
+}

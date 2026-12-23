@@ -18,6 +18,8 @@ impl<T> VecDeque<T> {
         while slots.len() < capacity { slots.push(None); }
         Self { slots, head: 0, length: 0 }
     }
+    /// The associated form of the `From<Vec<T>>` implementation below.
+    pub fn from(values: Vec<T>) -> Self { <Self as crate::convert::From<Vec<T>>>::from(values) }
     pub fn len(&self) -> usize { self.length }
     pub fn is_empty(&self) -> bool { self.length == 0 }
     pub fn capacity(&self) -> usize { self.slots.len() }
@@ -88,6 +90,39 @@ impl<T> VecDeque<T> {
         if self.length == 0 { return None; }
         let index = self.length - 1;
         self.get_mut(index)
+    }
+    fn swap_slots(&mut self, left: usize, right: usize) {
+        let left = self.physical(left);
+        let right = self.physical(right);
+        let value = self.slots[left].take();
+        self.slots[left] = self.slots[right].take();
+        self.slots[right] = value;
+    }
+    /// Place value before the element at index, moving the shorter side.
+    pub fn insert(&mut self, index: usize, value: T) {
+        if index > self.length { panic!("index out of bounds"); }
+        if index < self.length - index {
+            self.push_front(value);
+            let mut at = 0usize;
+            while at < index { self.swap_slots(at, at + 1); at += 1; }
+        } else {
+            self.push_back(value);
+            let mut at = self.length - 1;
+            while at > index { self.swap_slots(at, at - 1); at -= 1; }
+        }
+    }
+    /// Take the element at index and close the gap from the shorter side.
+    pub fn remove(&mut self, index: usize) -> Option<T> {
+        if index >= self.length { return None; }
+        if index < self.length - index {
+            let mut at = index;
+            while at > 0 { self.swap_slots(at, at - 1); at -= 1; }
+            self.pop_front()
+        } else {
+            let mut at = index;
+            while at + 1 < self.length { self.swap_slots(at, at + 1); at += 1; }
+            self.pop_back()
+        }
     }
     /// Move the first n elements to the back; n must not exceed the length.
     pub fn rotate_left(&mut self, n: usize) {
@@ -165,7 +200,6 @@ impl<T> crate::convert::From<Vec<T>> for VecDeque<T> {
         result
     }
 }
-
 pub struct Iter<'a, T> {
     deque: &'a VecDeque<T>,
     front: usize,
@@ -187,10 +221,6 @@ impl<'a, T> DoubleEndedIterator for Iter<'a, T> {
         self.deque.get(self.back)
     }
 }
-impl<'a, T> IntoIterator for Iter<'a, T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
-}
 impl<'a, T> IntoIterator for &'a VecDeque<T> {
     type IntoIter = Iter<'a, T>;
     fn into_iter(self) -> Iter<'a, T> { self.iter() }
@@ -203,10 +233,6 @@ impl<T> Iterator for IntoIter<T> {
 }
 impl<T> DoubleEndedIterator for IntoIter<T> {
     fn next_back(&mut self) -> Option<T> { self.deque.pop_back() }
-}
-impl<T> IntoIterator for IntoIter<T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
 }
 impl<T> IntoIterator for VecDeque<T> {
     type IntoIter = IntoIter<T>;

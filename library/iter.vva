@@ -14,6 +14,11 @@ pub trait IntoIterator {
     type IntoIter: Iterator;
     fn into_iter(self) -> Self::IntoIter;
 }
+// Selection visits this header last, so a sequence keeps its own conversion.
+impl<I: Iterator> IntoIterator for I {
+    type IntoIter = I;
+    fn into_iter(self) -> I { self }
+}
 
 pub struct Iter<'a, T> {
     items: &'a [T],
@@ -37,12 +42,6 @@ impl<'a, T> Iterator for Iter<'a, T> {
     }
 }
 
-impl<'a, T> IntoIterator for Iter<'a, T> {
-    type IntoIter = Iter<'a, T>;
-    fn into_iter(self) -> Iter<'a, T> {
-        self
-    }
-}
 impl<'a, T> IntoIterator for &'a [T] {
     type IntoIter = Iter<'a, T>;
     fn into_iter(self) -> Iter<'a, T> {
@@ -71,6 +70,11 @@ pub fn __valvalia_next<I: Iterator>(iterator: &mut I) -> Option<I::Item> {
     iterator.next()
 }
 
+// A cursor copies its position; the elements stay shared.
+impl<'a, T> Clone for Iter<'a, T> {
+    fn clone(&self) -> Self { Iter { items: self.items, index: self.index, end: self.end } }
+}
+
 /// A source extension for collections whose storage can be borrowed as a slice.
 /// The returned iterator borrows the collection for its declared lifetime.
 pub trait IterSource<T> {
@@ -92,7 +96,6 @@ impl<T, const N: usize> IterSource<T> for [T; N] {
     }
 }
 
-
 pub use crate::range::{RangeFrom, range_from};
 
 pub struct Successors<T, F> {
@@ -110,11 +113,8 @@ impl<T, F: FnMut(&T) -> Option<T>> Iterator for Successors<T, F> {
         Some(value)
     }
 }
-impl<T, F: FnMut(&T) -> Option<T>> IntoIterator for Successors<T, F> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
-}
 
+#[derive(Clone)]
 pub struct Enumerate<I> {
     iterator: I,
     index: usize,
@@ -135,13 +135,8 @@ impl<I: Iterator> Iterator for Enumerate<I> {
         }
     }
 }
-impl<I: Iterator> IntoIterator for Enumerate<I> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
+#[derive(Clone)]
 pub struct Take<I> {
     iterator: I,
     remaining: usize,
@@ -162,13 +157,8 @@ impl<I: Iterator> Iterator for Take<I> {
         self.iterator.next()
     }
 }
-impl<I: Iterator> IntoIterator for Take<I> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
+#[derive(Clone)]
 pub struct Skip<I> {
     iterator: I,
     remaining: usize,
@@ -195,13 +185,8 @@ impl<I: Iterator> Iterator for Skip<I> {
         self.iterator.next()
     }
 }
-impl<I: Iterator> IntoIterator for Skip<I> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
+#[derive(Clone)]
 pub struct Zip<I, J> {
     left: I,
     right: J,
@@ -224,43 +209,78 @@ impl<I: Iterator, J: Iterator> Iterator for Zip<I, J> {
         }
     }
 }
-impl<I: Iterator, J: Iterator> IntoIterator for Zip<I, J> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
+
+/// Every item of the left iterator, then every item of the right one. The left
+/// iterator is dropped at its end and never asked again.
+#[derive(Clone)]
+pub struct Chain<I, J> {
+    left: Option<I>,
+    right: Option<J>,
+}
+pub fn chain<T, I: Iterator<Item = T>, J: IntoIterator>(left: I, right: J) -> Chain<I, J::IntoIter>
+    where J::IntoIter: Iterator<Item = T>
+{
+    Chain { left: Some(left), right: Some(right.into_iter()) }
+}
+impl<T, I: Iterator<Item = T>, J: Iterator<Item = T>> Iterator for Chain<I, J> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> {
+        if let Some(left) = &mut self.left {
+            if let Some(value) = left.next() { return Some(value); }
+        }
+        self.left = None;
+        match &mut self.right {
+            Some(right) => right.next(),
+            None => None,
+        }
     }
 }
 
-// Until associated-type equality is available, two identical iterator types
-// establish Item equality without an unchecked conversion or hidden cast.
-pub struct Chain<I> {
-    left: Option<I>,
-    right: I,
+/// Repeat a cloneable iterator from its original position forever. An empty
+/// iterator stays empty.
+#[derive(Clone)]
+pub struct Cycle<I> {
+    // The original position, then the running one. Both views share one
+    // element class, so restarting stores no view that a caller cannot see.
+    positions: [I; 2],
+    running: usize,
 }
-pub fn chain<I: Iterator>(left: I, right: I) -> Chain<I> {
-    Chain {
-        left: Some(left),
-        right,
-    }
-}
-impl<I: Iterator> Iterator for Chain<I> {
+impl<I: Iterator + Clone> Iterator for Cycle<I> {
     type Item = I::Item;
-    fn next(&mut self) -> Option<Self::Item> {
-        match &mut self.left {
-            Some(left) => match left.next() {
-                Some(value) => return Some(value),
-                None => (),
-            },
-            None => (),
-        }
-        self.left = None;
-        self.right.next()
+    fn next(&mut self) -> Option<I::Item> {
+        let running = self.running;
+        if let Some(value) = self.positions[running].next() { return Some(value); }
+        let original = self.positions[1 - running].clone();
+        self.positions[running] = original;
+        self.positions[running].next()
     }
 }
-impl<I: Iterator> IntoIterator for Chain<I> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
+
+/// The two outcomes that `try_fold` and `try_for_each` accept. A failure keeps
+/// its complete value, so an Err leaves the loop with its error.
+pub trait Try: Sized {
+    type Output;
+    fn from_output(output: Self::Output) -> Self;
+    fn branch(self) -> Result<Self::Output, Self>;
+}
+impl<T> Try for Option<T> {
+    type Output = T;
+    fn from_output(output: T) -> Option<T> { Some(output) }
+    fn branch(self) -> Result<T, Option<T>> {
+        match self {
+            Some(value) => Result::Ok(value),
+            None => Result::Err(None),
+        }
+    }
+}
+impl<T, E> Try for Result<T, E> {
+    type Output = T;
+    fn from_output(output: T) -> Result<T, E> { Result::Ok(output) }
+    fn branch(self) -> Result<T, Result<T, E>> {
+        match self {
+            Result::Ok(value) => Result::Ok(value),
+            Result::Err(error) => Result::Err(Result::Err(error)),
+        }
     }
 }
 
@@ -272,7 +292,11 @@ pub trait IteratorExt<I: Iterator> {
     fn take(self, remaining: usize) -> Take<I>;
     fn skip(self, remaining: usize) -> Skip<I>;
     fn zip<J: IntoIterator>(self, right: J) -> Zip<I, J::IntoIter>;
-    fn chain(self, right: I) -> Chain<I>;
+    fn chain<J: IntoIterator>(self, right: J) -> Chain<I, J::IntoIter> where J::IntoIter: Iterator<Item = I::Item>;
+    fn cycle(self) -> Cycle<I> where I: Clone;
+    fn try_fold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(&mut self, initial: B, function: F) -> R;
+    fn try_for_each<R: Try<Output = ()>, F: FnMut(I::Item) -> R>(&mut self, function: F) -> R;
+    fn unzip<A, B, L: Default + Extend<A>, M: Default + Extend<B>>(self) -> (L, M) where I: Iterator<Item = (A, B)>;
     fn fold<B, F: FnMut(B, I::Item) -> B>(self, initial: B, function: F) -> B;
     fn for_each<F: FnMut(I::Item)>(self, function: F);
     fn map<B, F: FnMut(I::Item) -> B>(self, function: F) -> Map<I, F>;
@@ -325,8 +349,39 @@ impl<I: Iterator> IteratorExt<I> for I {
     fn zip<J: IntoIterator>(self, right: J) -> Zip<I, J::IntoIter> {
         zip(self, right)
     }
-    fn chain(self, right: I) -> Chain<I> {
-        chain(self, right)
+    fn chain<J: IntoIterator>(self, right: J) -> Chain<I, J::IntoIter> where J::IntoIter: Iterator<Item = I::Item> {
+        Chain { left: Some(self), right: Some(right.into_iter()) }
+    }
+    fn cycle(self) -> Cycle<I> where I: Clone {
+        Cycle { positions: [self.clone(), self], running: 1 }
+    }
+    fn try_fold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(&mut self, initial: B, function: F) -> R {
+        let mut function = function;
+        let mut accumulator = initial;
+        while let Some(value) = self.next() {
+            match function(accumulator, value).branch() {
+                Result::Ok(next) => accumulator = next,
+                Result::Err(stopped) => return stopped,
+            }
+        }
+        R::from_output(accumulator)
+    }
+    fn try_for_each<R: Try<Output = ()>, F: FnMut(I::Item) -> R>(&mut self, function: F) -> R {
+        let mut function = function;
+        while let Some(value) = self.next() {
+            if let Result::Err(stopped) = function(value).branch() { return stopped; }
+        }
+        R::from_output(())
+    }
+    fn unzip<A, B, L: Default + Extend<A>, M: Default + Extend<B>>(self) -> (L, M) where I: Iterator<Item = (A, B)> {
+        let mut iterator = self;
+        let mut left: L = L::default();
+        let mut right: M = M::default();
+        while let Some((a, b)) = iterator.next() {
+            left.extend(Some(a));
+            right.extend(Some(b));
+        }
+        (left, right)
     }
     fn fold<B, F: FnMut(B, I::Item) -> B>(self, initial: B, function: F) -> B {
         fold(self, initial, function)
@@ -480,12 +535,6 @@ impl<I: Iterator, F: FnMut(&I::Item) -> bool> Iterator for TakeWhile<I, F> {
         }
     }
 }
-impl<I: Iterator, F: FnMut(&I::Item) -> bool> IntoIterator for TakeWhile<I, F> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
 pub struct Scan<I, S, F> {
     iterator: I,
@@ -506,12 +555,6 @@ impl<I: Iterator, S, B, F: FnMut(&mut S, I::Item) -> Option<B>> Iterator for Sca
             Some(value) => (self.function)(&mut self.state, value),
             None => None,
         }
-    }
-}
-impl<I: Iterator, S, B, F: FnMut(&mut S, I::Item) -> Option<B>> IntoIterator for Scan<I, S, F> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
     }
 }
 
@@ -595,14 +638,6 @@ impl<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: Iterator> Iterator
         }
     }
 }
-impl<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: Iterator> IntoIterator for FlatMapState<I, F, J>
-    where U: IntoIterator<IntoIter = J>
-{
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
 /// Visit the items of each sequence that the iterator yields.
 pub struct FlattenState<I, J> {
@@ -625,14 +660,6 @@ impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> Iterator for FlattenSt
             let outer = self.iterator.next()?;
             self.inner = Some(outer.into_iter());
         }
-    }
-}
-impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> IntoIterator for FlattenState<I, J>
-    where U: IntoIterator<IntoIter = J>
-{
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
     }
 }
 
@@ -671,12 +698,6 @@ impl<T, I: Iterator<Item = T>> Iterator for PeekableState<I, T> {
         }
     }
 }
-impl<T, I: Iterator<Item = T>> IntoIterator for PeekableState<I, T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
 /// Drop a prefix. The predicate is not called again after its first refusal.
 pub struct SkipWhile<I, F> {
@@ -696,12 +717,6 @@ impl<I: Iterator, F: FnMut(&I::Item) -> bool> Iterator for SkipWhile<I, F> {
         }
     }
 }
-impl<I: Iterator, F: FnMut(&I::Item) -> bool> IntoIterator for SkipWhile<I, F> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
 pub struct MapWhile<I, F> {
     iterator: I,
@@ -714,14 +729,9 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> Option<B>> Iterator for MapWhile<I, F>
         (self.function)(value)
     }
 }
-impl<I: Iterator, B, F: FnMut(I::Item) -> Option<B>> IntoIterator for MapWhile<I, F> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
 /// Take the first item and then every step-th one. A zero step traps.
+#[derive(Clone)]
 pub struct StepBy<I> {
     iterator: I,
     gap: usize,
@@ -739,14 +749,9 @@ impl<I: Iterator> Iterator for StepBy<I> {
         self.iterator.next()
     }
 }
-impl<I: Iterator> IntoIterator for StepBy<I> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
 /// Yield clones of one value forever.
+#[derive(Clone)]
 pub struct Repeat<T> {
     value: T,
 }
@@ -757,12 +762,6 @@ impl<T: Clone> Iterator for Repeat<T> {
     type Item = T;
     fn next(&mut self) -> Option<T> {
         Some(self.value.clone())
-    }
-}
-impl<T: Clone> IntoIterator for Repeat<T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
     }
 }
 
@@ -786,35 +785,6 @@ impl<I: Iterator, F: FnMut(&I::Item)> Iterator for Inspect<I, F> {
     }
 }
 
-impl<I: Iterator, B, F: FnMut(I::Item) -> B> IntoIterator for Map<I, F> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
-
-impl<I: Iterator, F: FnMut(&I::Item) -> bool> IntoIterator for Filter<I, F> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
-
-impl<I: Iterator, B, F: FnMut(I::Item) -> Option<B>> IntoIterator for FilterMap<I, F> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
-
-impl<I: Iterator, F: FnMut(&I::Item)> IntoIterator for Inspect<I, F> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
-
-
 /// Consume every item in order, dropping each before requesting the next.
 pub fn count<I: Iterator>(mut iterator: I) -> usize {
     let mut total = 0usize;
@@ -824,7 +794,6 @@ pub fn count<I: Iterator>(mut iterator: I) -> usize {
     }
     total
 }
-
 
 /// Collect into Vec when no other destination is requested.
 pub fn collect<I: Iterator>(mut iterator: I) -> Vec<I::Item> {
@@ -889,6 +858,18 @@ pub fn owned<T>(mut values: Vec<T>) -> IntoIter<T> {
     let front = items.len();
     IntoIter { items, front, back: 0 }
 }
+// The remaining items are cloned in the order in which they will be yielded.
+impl<T: Clone> Clone for IntoIter<T> {
+    fn clone(&self) -> Self {
+        let mut values: Vec<T> = Vec::new();
+        let mut index = self.front;
+        while index > self.back {
+            index -= 1;
+            if let Some(value) = &self.items[index] { values.push(value.clone()); }
+        }
+        owned(values)
+    }
+}
 impl<T> Iterator for IntoIter<T> {
     type Item = T;
     fn next(&mut self) -> Option<T> {
@@ -898,12 +879,6 @@ impl<T> Iterator for IntoIter<T> {
             self.front -= 1;
             self.items[self.front].take()
         }
-    }
-}
-impl<T> IntoIterator for IntoIter<T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
     }
 }
 impl<T, const N: usize> IntoIterator for [T; N] {
@@ -1008,6 +983,7 @@ pub fn position<I: Iterator, F: FnMut(I::Item) -> bool>(
     }
 }
 
+#[derive(Clone)]
 pub struct OptionIter<T> {
     value: Option<T>,
 }
@@ -1027,14 +1003,9 @@ impl<T> IntoIterator for Option<T> {
         OptionIter { value: self }
     }
 }
-impl<T> IntoIterator for OptionIter<T> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self {
-        self
-    }
-}
 
 /// Copy each borrowed item, retaining the input borrow.
+#[derive(Clone)]
 pub struct Copied<I> { iterator: I }
 impl<'a, T: Copy, I: Iterator<Item = &'a T>> Iterator for Copied<I> {
     type Item = T;
@@ -1042,11 +1013,8 @@ impl<'a, T: Copy, I: Iterator<Item = &'a T>> Iterator for Copied<I> {
         match self.iterator.next() { Some(value) => Some(*value), None => None }
     }
 }
-impl<'a, T: Copy, I: Iterator<Item = &'a T>> IntoIterator for Copied<I> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
-}
 /// Clone each borrowed item once; the adapter owns only the iterator.
+#[derive(Clone)]
 pub struct Cloned<I> { iterator: I }
 impl<'a, T: Clone, I: Iterator<Item = &'a T>> Iterator for Cloned<I> {
     type Item = T;
@@ -1054,16 +1022,13 @@ impl<'a, T: Clone, I: Iterator<Item = &'a T>> Iterator for Cloned<I> {
         match self.iterator.next() { Some(value) => Some(value.clone()), None => None }
     }
 }
-impl<'a, T: Clone, I: Iterator<Item = &'a T>> IntoIterator for Cloned<I> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
-}
 
 /// Both ends share the same remaining sequence; consumed positions never repeat.
 pub trait DoubleEndedIterator: Iterator {
     fn next_back(&mut self) -> Option<<Self as Iterator>::Item>;
 }
 
+#[derive(Clone)]
 pub struct Rev<I> {
     iterator: I,
 }
@@ -1081,16 +1046,28 @@ impl<I: Iterator + DoubleEndedIterator> DoubleEndedIterator for Rev<I> {
         self.iterator.next()
     }
 }
-impl<I: DoubleEndedIterator> IntoIterator for Rev<I> {
-    type IntoIter = Self;
-    fn into_iter(self) -> Self { self }
-}
 pub trait DoubleEndedIteratorExt<I: DoubleEndedIterator> {
     fn rev(self) -> Rev<I>;
+    fn rfold<B, F: FnMut(B, I::Item) -> B>(self, initial: B, function: F) -> B;
+    fn rfind<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item>;
     fn rposition<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize> where I: ExactSizeIterator;
 }
 impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
     fn rev(self) -> Rev<I> { rev(self) }
+    fn rfold<B, F: FnMut(B, I::Item) -> B>(self, initial: B, function: F) -> B {
+        let mut iterator = self;
+        let mut function = function;
+        let mut accumulator = initial;
+        while let Some(value) = iterator.next_back() { accumulator = function(accumulator, value); }
+        accumulator
+    }
+    fn rfind<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item> {
+        let mut predicate = predicate;
+        while let Some(value) = self.next_back() {
+            if predicate(&value) { return Some(value); }
+        }
+        None
+    }
     fn rposition<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize> where I: ExactSizeIterator {
         let mut predicate = predicate;
         while let Some(value) = self.next_back() {
@@ -1163,6 +1140,87 @@ impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator 
             Some(value) => Some((self.index + self.iterator.len(), value)),
             None => None,
         }
+    }
+}
+
+impl<I: Iterator + DoubleEndedIterator, B, F: FnMut(I::Item) -> B> DoubleEndedIterator for Map<I, F> {
+    fn next_back(&mut self) -> Option<B> {
+        match self.iterator.next_back() {
+            Some(value) => Some((self.function)(value)),
+            None => None,
+        }
+    }
+}
+impl<I: ExactSizeIterator, B, F: FnMut(I::Item) -> B> ExactSizeIterator for Map<I, F> {
+    fn len(&self) -> usize { self.iterator.len() }
+}
+impl<I: Iterator + DoubleEndedIterator, F: FnMut(&I::Item) -> bool> DoubleEndedIterator for Filter<I, F> {
+    fn next_back(&mut self) -> Option<I::Item> {
+        while let Some(value) = self.iterator.next_back() {
+            if (self.predicate)(&value) { return Some(value); }
+        }
+        None
+    }
+}
+impl<I: Iterator + DoubleEndedIterator, B, F: FnMut(I::Item) -> Option<B>> DoubleEndedIterator for FilterMap<I, F> {
+    fn next_back(&mut self) -> Option<B> {
+        while let Some(value) = self.iterator.next_back() {
+            if let Some(output) = (self.function)(value) { return Some(output); }
+        }
+        None
+    }
+}
+impl<T, I: DoubleEndedIterator + Iterator<Item = T>, J: DoubleEndedIterator + Iterator<Item = T>> DoubleEndedIterator for Chain<I, J> {
+    fn next_back(&mut self) -> Option<T> {
+        if let Some(right) = &mut self.right {
+            if let Some(value) = right.next_back() { return Some(value); }
+        }
+        self.right = None;
+        match &mut self.left {
+            Some(left) => left.next_back(),
+            None => None,
+        }
+    }
+}
+// Items past the taken prefix are consumed from the back before its last item.
+impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator for Take<I> {
+    fn next_back(&mut self) -> Option<I::Item> {
+        if self.remaining == 0 { return None; }
+        while self.iterator.len() > self.remaining { self.iterator.next_back(); }
+        self.remaining -= 1;
+        self.iterator.next_back()
+    }
+}
+impl<I: ExactSizeIterator> ExactSizeIterator for Take<I> {
+    fn len(&self) -> usize {
+        let length = self.iterator.len();
+        if length < self.remaining { length } else { self.remaining }
+    }
+}
+impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator for Skip<I> {
+    fn next_back(&mut self) -> Option<I::Item> {
+        if self.iterator.len() > self.remaining { self.iterator.next_back() } else { None }
+    }
+}
+impl<I: ExactSizeIterator> ExactSizeIterator for Skip<I> {
+    fn len(&self) -> usize { self.iterator.len().saturating_sub(self.remaining) }
+}
+// The longer side first gives up its unpaired tail.
+impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator, J: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator for Zip<I, J> {
+    fn next_back(&mut self) -> Option<(I::Item, J::Item)> {
+        while self.left.len() > self.right.len() { self.left.next_back(); }
+        while self.right.len() > self.left.len() { self.right.next_back(); }
+        match (self.left.next_back(), self.right.next_back()) {
+            (Some(left), Some(right)) => Some((left, right)),
+            _ => None,
+        }
+    }
+}
+impl<I: ExactSizeIterator, J: ExactSizeIterator> ExactSizeIterator for Zip<I, J> {
+    fn len(&self) -> usize {
+        let left = self.left.len();
+        let right = self.right.len();
+        if left < right { left } else { right }
     }
 }
 
@@ -1388,6 +1446,12 @@ impl<T: TextPiece> FromIterator<T> for String {
         let mut result = String::new();
         for value in values { value.append_to(&mut result); }
         result
+    }
+}
+
+impl<T: TextPiece> Extend<T> for String {
+    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = T> {
+        for value in values { value.append_to(self); }
     }
 }
 

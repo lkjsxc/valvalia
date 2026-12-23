@@ -208,6 +208,10 @@ impl Infer<'_, '_> {
             }
         }
 
+        if candidates.len() > 1 && self.shared_self_result(&candidates, name) {
+            // Selection still waits for the arguments; only the result is known.
+            self.unify(result, receiver, span)?;
+        }
         if candidates.len() != 1 { return Ok(false); }
         let (candidate, method, mut environment) = candidates.pop().unwrap();
         let implementation = self.source.impls[candidate].clone();
@@ -220,6 +224,33 @@ impl Infer<'_, '_> {
         let output = self.header_signature(method, types, arguments, environment, 0, span)?;
         self.unify(result, output, span)?;
         Ok(true)
+    }
+
+    /// Implementations of one trait share its declared header, so a result
+    /// written `Self` is the receiver whichever of them is selected.
+    fn shared_self_result(&self, candidates: &[(usize, usize, BTreeMap<String, Variable>)], name: &str) -> bool {
+        let mut shared: Option<a::DeclarationId> = None;
+        for (candidate, _, _) in candidates {
+            let declaration = match self.source.impls[*candidate].trait_ty {
+                Some(bound) => match &self.source.types[bound].kind {
+                    a::Type::Path(path) => path.declaration,
+                    _ => None,
+                },
+                None => None,
+            };
+            if declaration.is_none() || (shared.is_some() && shared != declaration) { return false; }
+            shared = declaration;
+        }
+        let Some(declaration) = shared else { return false; };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return false; };
+        for method in &self.source.traits[owner].methods {
+            let function = &self.source.functions[*method];
+            if function.name == name {
+                return matches!(&self.source.types[function.result].kind, a::Type::Path(path)
+                    if path.declaration.is_none() && path.name == "Self" && path.args.is_empty());
+            }
+        }
+        false
     }
 
     pub(super) fn predicate_equations(

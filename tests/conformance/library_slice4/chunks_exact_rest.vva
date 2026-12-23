@@ -1,0 +1,24 @@
+// expect: value 0
+fn check(items: &[i32], size: usize, groups: usize, rest: &[i32]) -> bool {
+    let mut chunks = items.chunks_exact(size);
+    if chunks.remainder() != rest { return false; }
+    let mut count = 0usize;
+    while let Some(chunk) = chunks.next() {
+        if chunk.len() != size || chunk[0] != items[count * size] { return false; }
+        count += 1;
+    }
+    count == groups && chunks.next().is_none() && chunks.remainder() == rest
+}
+fn tail<'a>(items: &'a [i32]) -> &'a [i32] { items.chunks_exact(4).remainder() }
+pub fn probe() -> i32 {
+    let items = vec![1, 2, 3, 4, 5, 6, 7];
+    if !check(&items, 3, 2, &[7]) { return 1; }
+    if !check(&items, 7, 1, &[]) { return 2; }
+    if !check(&items, 1, 7, &[]) { return 3; }
+    if !check(&items, 8, 0, &items) { return 4; }
+    if !check(&items, usize::MAX, 0, &items) { return 5; }
+    if !check(&[], 2, 0, &[]) { return 6; }
+    if tail(&items) != &[5, 6, 7] { return 7; }
+    if items.chunks(3).count() != 3 { return 8; }
+    0
+}

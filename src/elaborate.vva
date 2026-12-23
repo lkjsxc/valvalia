@@ -4278,8 +4278,17 @@ impl Builder<'_, '_> {
     fn exclusive_element(&self, ty: usize) -> Option<usize> {
         match self.compiler.types[ty].kind {
             ir::TypeKind::Ref { inner, mutable: true } => self.sequence_element(inner),
+            ir::TypeKind::Struct { .. } => self.exclusive_view(ty),
             _ => None,
         }
+    }
+    /// The element of the library's `slice::IterMut`: an exclusive slice, then
+    /// the first and the end index of what is left of it.
+    fn exclusive_view(&self, ty: usize) -> Option<usize> {
+        let (_, arguments) = self.compiler.applications.get(&ty)?;
+        let declaration = self.compiler.nominal_declaration(ty)?;
+        let library = self.compiler.names.library_type("slice", "IterMut", a::Span::default()).ok()?;
+        if arguments.len() == 1 && library.declaration == Some(declaration) { Some(arguments[0]) } else { None }
     }
     /// `for PATTERN in &mut SEQUENCE`: evaluate the exclusive view once, then
     /// count its elements and lend each one for a single round.
@@ -4288,21 +4297,37 @@ impl Builder<'_, '_> {
         let line = span.line;
         let start = self.live.len();
         let bindings = self.bindings.len();
-        let (value, ty) = self.expr(authored.iterable, None)?;
+        let (mut value, mut ty) = self.expr(authored.iterable, None)?;
         let element = self.exclusive_element(ty).ok_or_else(||
             err(span, "E_TYPE", "mutable iteration requires an exclusive Vec, slice or array"))?;
+        let mut bounds = None;
+        if self.exclusive_view(ty).is_some() {
+            let owner = value;
+            let first = self.read(ir::Place { local: owner, projections: vec![ir::Projection::Field(1)] }, line)?.0;
+            let end = self.read(ir::Place { local: owner, projections: vec![ir::Projection::Field(2)] }, line)?.0;
+            bounds = Some((first, end));
+            let view = self.read(ir::Place { local: owner, projections: vec![ir::Projection::Field(0)] }, line)?;
+            value = view.0;
+            ty = view.1;
+        }
         let view = self.local(ty, &authored.iterator, false);
         self.emit(ir::Op::Assign { place: ir::Place::local(view), src: value }, line);
         self.bindings.push((authored.iterator.clone(), view));
         let sequence = ir::Place { local: view, projections: vec![ir::Projection::Deref] };
         let counter = self.local(ir::U64, "$counter", true);
-        let zero = self.temp(ir::U64);
-        self.emit(ir::Op::Int { dst: zero, value: 0 }, line);
-        self.emit(ir::Op::Assign { place: ir::Place::local(counter), src: zero }, line);
         let finish = self.local(ir::U64, "$end", false);
-        let input = self.borrow(sequence.clone(), false, line)?.0;
-        let length = self.temp(ir::U64);
-        self.emit(ir::Op::Intrinsic { dst: length, name: ir::IntrinsicOp::VecLen, args: vec![input] }, line);
+        let (first, length) = match bounds {
+            Some(bounds) => bounds,
+            None => {
+                let zero = self.temp(ir::U64);
+                self.emit(ir::Op::Int { dst: zero, value: 0 }, line);
+                let input = self.borrow(sequence.clone(), false, line)?.0;
+                let length = self.temp(ir::U64);
+                self.emit(ir::Op::Intrinsic { dst: length, name: ir::IntrinsicOp::VecLen, args: vec![input] }, line);
+                (zero, length)
+            }
+        };
+        self.emit(ir::Op::Assign { place: ir::Place::local(counter), src: first }, line);
         self.emit(ir::Op::Assign { place: ir::Place::local(finish), src: length }, line);
         let item = self.compiler.reference(element, true);
         self.counted_loop((counter, finish, false), Some(sequence), (authored.item.clone(), item, false),
@@ -4650,6 +4675,37 @@ impl Builder<'_, '_> {
                 self.emit(ir::Op::Drop { place: ir::Place::local(unit) }, line);
             }
             self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, line);
+            return Ok((dst, ty));
+        }
+        // The inverse: the source library's array constructors pop each slot.
+        if path.declaration.is_none() && path.name == "Vec::__valvalia_into_array" {
+            let message = "Vec::__valvalia_into_array requires one vector and a fixed array result";
+            if args.len() != 1 { return Err(err(span, "E_TYPE", message)); }
+            let Some(ty) = expected else { return Err(err(span, "E_TYPE", message)); };
+            let ir::TypeKind::Array { inner, len } = self.compiler.types[ty].kind else {
+                return Err(err(span, "E_TYPE", message));
+            };
+            let vector = self.compiler.intern(String::new(), ir::TypeKind::Vec { inner });
+            let value = self.expr(args[0], Some(vector))?;
+            if value.1 != vector { return Err(err(span, "E_TYPE", message)); }
+            let items = self.local(vector, "$array_items", true);
+            self.emit(ir::Op::Read { dst: items, place: ir::Place::local(value.0), moving: true }, line);
+            let source = self.compiler.names.library_function("sequence", "__valvalia_pop_slot", span)?;
+            let mut arguments = BTreeMap::new();
+            arguments.insert("T".to_string(), inner);
+            let function = self.compiler.instantiate(source, arguments)?;
+            // Slots arrive last first. The checker sees every transfer as ordinary IR.
+            let mut elements = Vec::new();
+            for _ in 0..len {
+                let receiver = self.borrow(ir::Place::local(items), true, line)?.0;
+                let slot = self.temp(inner);
+                self.emit(ir::Op::Call { dst: slot, function, args: vec![receiver] }, line);
+                elements.push(slot);
+            }
+            elements.reverse();
+            self.emit(ir::Op::Drop { place: ir::Place::local(items) }, line);
+            let dst = self.temp(ty);
+            self.emit(ir::Op::Array { dst, elements }, line);
             return Ok((dst, ty));
         }
         if path.declaration.is_none()

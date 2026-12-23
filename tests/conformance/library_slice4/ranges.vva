@@ -1,0 +1,9 @@
+// expect: value 0
+pub fn probe() -> i32 {
+    if !(1..4).contains(&3) || (1..4).contains(&4) || (1..4).contains(&0) { return 1; }
+    if !(1..=4).contains(&4) || !(2..).contains(&9) || (2..).contains(&1) || !(..5).contains(&4) || (..=5).contains(&6) { return 2; }
+    if !('a'..='f').contains(&'c') || !(0.0..1.0).contains(&0.5) || (0.0..1.0).contains(&1.0) || (0.0..1.0).contains(&f64::NAN) { return 3; }
+    if !(4..4).is_empty() || !(5..4).is_empty() || (3..4).is_empty() { return 4; }
+    if (2usize..7).len() != 5 || (7u8..2).len() != 0 || (-3i32..3).len() != 6 { return 5; }
+    0
+}

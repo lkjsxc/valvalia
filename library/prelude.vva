@@ -1,14 +1,15 @@
 //! The source prelude. These enums own their payloads and work with affine values.
 pub use crate::convert::{AsRef, From, Into};
 pub use crate::borrow::ToOwned;
+pub use crate::slice::SliceIterMut;
 pub use crate::string::ToString;
-pub use crate::integer::{ByteAscii, CheckedArithmetic, SaturatingArithmetic, ScalarOrder};
+pub use crate::integer::{ByteAscii, CheckedArithmetic, SaturatingArithmetic, ScalarOrder, ScalarPartialOrder};
 pub use crate::iter::{FromIterator, Extend, DoubleEndedIterator, DoubleEndedIteratorExt, ExactSizeIterator, IntoIterator, IterSource, Iterator, IteratorAggregate, IteratorExt};
 pub use crate::sequence::{
     SequencePrefix, SliceClone, SliceCopy, SliceSplitSource, VecAccess, VecAccessMut, VecClear,
     VecContains, VecExtend, VecMutate, VecRemove, VecSort, VecSortByKey,
     VecReshape, VecResize, VecDedup, VecSortBy, VecSortUnstable, SlicePermute, SliceSort,
-    SliceViews, SliceSearch,
+    SliceViews, ArrayMap, SliceSearch,
 };
 pub use crate::str::{ParseInteger, SplitAsciiWhitespaceSource, TextView};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -140,6 +141,30 @@ impl<T> Option<T> {
             Option::None => return default,
         }
     }
+
+    pub fn unwrap_or_default(self) -> T where T: Default {
+        match self {
+            Option::Some(value) => value,
+            Option::None => T::default(),
+        }
+    }
+
+    pub fn as_deref(&self) -> Option<&<T as crate::ops::Deref>::Target> where T: crate::ops::Deref {
+        match self {
+            Option::Some(value) => Option::Some(value.deref()),
+            Option::None => Option::None,
+        }
+    }
+
+    pub fn get_or_insert_with<F: FnOnce() -> T>(&mut self, function: F) -> &mut T {
+        if self.is_none() {
+            *self = Option::Some(function());
+        }
+        match self {
+            Option::Some(value) => value,
+            Option::None => unreachable!(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -211,6 +236,27 @@ impl<T, E> Result<T, E> {
         match self {
             Result::Ok(value) => return value,
             Result::Err(_) => return default,
+        }
+    }
+
+    pub fn unwrap_or_default(self) -> T where T: Default {
+        match self {
+            Result::Ok(value) => value,
+            Result::Err(_) => T::default(),
+        }
+    }
+
+    pub fn is_ok_and<F: FnOnce(T) -> bool>(self, predicate: F) -> bool {
+        match self {
+            Result::Ok(value) => predicate(value),
+            Result::Err(_) => false,
+        }
+    }
+
+    pub fn is_err_and<F: FnOnce(E) -> bool>(self, predicate: F) -> bool {
+        match self {
+            Result::Ok(_) => false,
+            Result::Err(error) => predicate(error),
         }
     }
 
@@ -499,6 +545,30 @@ impl<T> Default for Option<T> {
     fn default() -> Option<T> {
         Option::None
     }
+}
+impl Default for () {
+    fn default() -> () { () }
+}
+impl<'a, B: ?Sized + ToOwned> Default for crate::borrow::Cow<'a, B> where B::Owned: Default {
+    fn default() -> crate::borrow::Cow<'a, B> { crate::borrow::Cow::Owned(<B::Owned as Default>::default()) }
+}
+impl<A: Default> Default for (A,) {
+    fn default() -> Self { (A::default(),) }
+}
+impl<A: Default, B: Default> Default for (A, B) {
+    fn default() -> Self { (A::default(), B::default()) }
+}
+impl<A: Default, B: Default, C: Default> Default for (A, B, C) {
+    fn default() -> Self { (A::default(), B::default(), C::default()) }
+}
+impl<A: Default, B: Default, C: Default, D: Default> Default for (A, B, C, D) {
+    fn default() -> Self { (A::default(), B::default(), C::default(), D::default()) }
+}
+impl<A: Default, B: Default, C: Default, D: Default, E: Default> Default for (A, B, C, D, E) {
+    fn default() -> Self { (A::default(), B::default(), C::default(), D::default(), E::default()) }
+}
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default> Default for (A, B, C, D, E, F) {
+    fn default() -> Self { (A::default(), B::default(), C::default(), D::default(), E::default(), F::default()) }
 }
 impl<'a> Default for &'a str {
     fn default() -> &'a str { "" }

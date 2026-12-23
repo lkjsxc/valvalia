@@ -19,11 +19,13 @@ mod duration;
 pub mod net;
 pub mod text;
 mod text_lower;
+mod unicode;
 mod text_debug;
 pub mod bytes;
 pub mod char;
 pub mod fmt;
 mod float_text;
+mod float_math;
 pub mod integer;
 pub mod convert;
 pub mod ops;
@@ -65,6 +67,9 @@ pub use sequence::{SliceSplit, SliceSplitSource};
 pub mod vec {
     pub use crate::iter::IntoIter;
 }
+pub mod array {
+    pub use crate::sequence::array_from_fn as from_fn;
+}
 
 pub mod collections {
     pub use crate::{BTreeMap, BTreeSet};
@@ -83,7 +88,7 @@ pub mod collections {
         pub use crate::vec_deque::{IntoIter, Iter};
     }
     pub mod btree_map {
-        pub use crate::ordered_map::{Entry, IntoIter, Iter, Keys, OccupiedEntry, Range, VacantEntry, Values};
+        pub use crate::ordered_map::{Entry, IntoIter, Iter, IterMut, Keys, OccupiedEntry, Range, VacantEntry, Values, ValuesMut};
     }
     pub mod btree_set {
         pub use crate::ordered_set::{IntoIter, Iter};

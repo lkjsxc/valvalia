@@ -1,6 +1,9 @@
 //! Checked arithmetic returns an Option through ordinary guarded source code.
 use crate::prelude::Option;
 use crate::prelude::Option::{None, Some};
+use crate::prelude::Result;
+use crate::prelude::Result::Ok;
+use crate::str::ParseIntError;
 
 pub trait CheckedArithmetic: Copy {
     fn checked_add(self, other: Self) -> Option<Self>;
@@ -384,12 +387,24 @@ impl CheckedArithmetic for i128 {
 /// Ties follow Rust: min returns the first value; max returns the second.
 pub trait ScalarOrder: Ord {
     fn cmp(&self, other: &Self) -> crate::cmp::Ordering;
-    fn min(self, other: Self) -> Self;
-    fn max(self, other: Self) -> Self;
+    fn min(self, other: Self) -> Self where Self: Sized;
+    fn max(self, other: Self) -> Self where Self: Sized;
     /// Bring a value into an inclusive range. An empty range traps.
-    fn clamp(self, low: Self, high: Self) -> Self;
+    fn clamp(self, low: Self, high: Self) -> Self where Self: Sized;
 }
-impl<T: Ord> ScalarOrder for T {
+/// The named form of the comparison operators; None when none of them holds.
+pub trait ScalarPartialOrder: PartialOrd {
+    fn partial_cmp(&self, other: &Self) -> Option<crate::cmp::Ordering>;
+}
+impl<T: ?Sized + PartialOrd> ScalarPartialOrder for T {
+    fn partial_cmp(&self, other: &T) -> Option<crate::cmp::Ordering> {
+        if *self < *other { Some(crate::cmp::Ordering::Less) }
+        else if *self > *other { Some(crate::cmp::Ordering::Greater) }
+        else if *self == *other { Some(crate::cmp::Ordering::Equal) }
+        else { None }
+    }
+}
+impl<T: ?Sized + Ord> ScalarOrder for T {
     fn cmp(&self, other: &T) -> crate::cmp::Ordering {
         if *self < *other {
             crate::cmp::Ordering::Less
@@ -399,13 +414,13 @@ impl<T: Ord> ScalarOrder for T {
             crate::cmp::Ordering::Equal
         }
     }
-    fn min(self, other: T) -> T {
+    fn min(self, other: T) -> T where Self: Sized {
         if self <= other { self } else { other }
     }
-    fn max(self, other: T) -> T {
+    fn max(self, other: T) -> T where Self: Sized {
         if self > other { self } else { other }
     }
-    fn clamp(self, low: T, high: T) -> T {
+    fn clamp(self, low: T, high: T) -> T where Self: Sized {
         assert!(low <= high);
         if self < low { low } else if self > high { high } else { self }
     }
@@ -1791,6 +1806,7 @@ pub trait IntegerDistance: Sized {
 pub trait IntegerPower: Sized {
     fn pow(self, exponent: u32) -> Self;
     fn checked_pow(self, exponent: u32) -> Option<Self>;
+    fn saturating_pow(self, exponent: u32) -> Self;
 }
 pub trait SignedIntegerMagnitude: Sized {
     type Unsigned;
@@ -1801,6 +1817,15 @@ pub trait UnsignedIntegerMultiples: Sized {
     fn div_ceil(self, divisor: Self) -> Self;
     fn is_multiple_of(self, divisor: Self) -> bool;
     fn next_multiple_of(self, divisor: Self) -> Self;
+}
+pub trait UnsignedIntegerOffsets: Sized {
+    type Signed;
+    fn checked_add_signed(self, offset: Self::Signed) -> Option<Self>;
+    fn saturating_add_signed(self, offset: Self::Signed) -> Self;
+    fn wrapping_add_signed(self, offset: Self::Signed) -> Self;
+}
+pub trait IntegerRadix: Sized {
+    fn from_str_radix(text: &str, radix: u32) -> Result<Self, ParseIntError>;
 }
 impl IntegerDistance for u8 {
     type Unsigned = u8;
@@ -1831,6 +1856,9 @@ impl IntegerPower for u8 {
             base = base.checked_mul(base)?;
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
+    }
+    fn saturating_pow(self, exponent: u32) -> u8 {
+        match self.checked_pow(exponent) { Some(value) => value, None => u8::MAX }
     }
 }
 impl IntegerDistance for u16 {
@@ -1863,6 +1891,9 @@ impl IntegerPower for u16 {
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
     }
+    fn saturating_pow(self, exponent: u32) -> u16 {
+        match self.checked_pow(exponent) { Some(value) => value, None => u16::MAX }
+    }
 }
 impl IntegerDistance for u32 {
     type Unsigned = u32;
@@ -1893,6 +1924,9 @@ impl IntegerPower for u32 {
             base = base.checked_mul(base)?;
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
+    }
+    fn saturating_pow(self, exponent: u32) -> u32 {
+        match self.checked_pow(exponent) { Some(value) => value, None => u32::MAX }
     }
 }
 impl IntegerDistance for u64 {
@@ -1925,6 +1959,9 @@ impl IntegerPower for u64 {
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
     }
+    fn saturating_pow(self, exponent: u32) -> u64 {
+        match self.checked_pow(exponent) { Some(value) => value, None => u64::MAX }
+    }
 }
 impl IntegerDistance for u128 {
     type Unsigned = u128;
@@ -1955,6 +1992,9 @@ impl IntegerPower for u128 {
             base = base.checked_mul(base)?;
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
+    }
+    fn saturating_pow(self, exponent: u32) -> u128 {
+        match self.checked_pow(exponent) { Some(value) => value, None => u128::MAX }
     }
 }
 impl IntegerDistance for usize {
@@ -1987,6 +2027,9 @@ impl IntegerPower for usize {
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
     }
+    fn saturating_pow(self, exponent: u32) -> usize {
+        match self.checked_pow(exponent) { Some(value) => value, None => usize::MAX }
+    }
 }
 impl IntegerDistance for i8 {
     type Unsigned = u8;
@@ -2017,6 +2060,9 @@ impl IntegerPower for i8 {
             base = base.checked_mul(base)?;
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
+    }
+    fn saturating_pow(self, exponent: u32) -> i8 {
+        match self.checked_pow(exponent) { Some(value) => value, None => if self < 0 && exponent & 1 == 1 { i8::MIN } else { i8::MAX } }
     }
 }
 impl IntegerDistance for i16 {
@@ -2049,6 +2095,9 @@ impl IntegerPower for i16 {
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
     }
+    fn saturating_pow(self, exponent: u32) -> i16 {
+        match self.checked_pow(exponent) { Some(value) => value, None => if self < 0 && exponent & 1 == 1 { i16::MIN } else { i16::MAX } }
+    }
 }
 impl IntegerDistance for i32 {
     type Unsigned = u32;
@@ -2079,6 +2128,9 @@ impl IntegerPower for i32 {
             base = base.checked_mul(base)?;
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
+    }
+    fn saturating_pow(self, exponent: u32) -> i32 {
+        match self.checked_pow(exponent) { Some(value) => value, None => if self < 0 && exponent & 1 == 1 { i32::MIN } else { i32::MAX } }
     }
 }
 impl IntegerDistance for i64 {
@@ -2111,6 +2163,9 @@ impl IntegerPower for i64 {
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
     }
+    fn saturating_pow(self, exponent: u32) -> i64 {
+        match self.checked_pow(exponent) { Some(value) => value, None => if self < 0 && exponent & 1 == 1 { i64::MIN } else { i64::MAX } }
+    }
 }
 impl IntegerDistance for i128 {
     type Unsigned = u128;
@@ -2142,6 +2197,9 @@ impl IntegerPower for i128 {
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
     }
+    fn saturating_pow(self, exponent: u32) -> i128 {
+        match self.checked_pow(exponent) { Some(value) => value, None => if self < 0 && exponent & 1 == 1 { i128::MIN } else { i128::MAX } }
+    }
 }
 impl IntegerDistance for isize {
     type Unsigned = usize;
@@ -2172,6 +2230,9 @@ impl IntegerPower for isize {
             base = base.checked_mul(base)?;
         }
         if rest == 1u32 { result.checked_mul(base) } else { Some(result) }
+    }
+    fn saturating_pow(self, exponent: u32) -> isize {
+        match self.checked_pow(exponent) { Some(value) => value, None => if self < 0 && exponent & 1 == 1 { isize::MIN } else { isize::MAX } }
     }
 }
 impl SignedIntegerMagnitude for i8 {
@@ -2318,5 +2379,137 @@ impl BoolSelect for bool {
     }
     fn then<T, F: FnOnce() -> T>(self, function: F) -> Option<T> {
         if self { Some(function()) } else { None }
+    }
+}
+impl UnsignedIntegerOffsets for u8 {
+    type Signed = i8;
+    fn checked_add_signed(self, offset: i8) -> Option<u8> {
+        if offset < 0 { self.checked_sub(offset.unsigned_abs()) } else { self.checked_add(offset as u8) }
+    }
+    fn saturating_add_signed(self, offset: i8) -> u8 {
+        if offset < 0 { self.saturating_sub(offset.unsigned_abs()) } else { self.saturating_add(offset as u8) }
+    }
+    fn wrapping_add_signed(self, offset: i8) -> u8 { self.wrapping_add(offset as u8) }
+}
+impl UnsignedIntegerOffsets for u16 {
+    type Signed = i16;
+    fn checked_add_signed(self, offset: i16) -> Option<u16> {
+        if offset < 0 { self.checked_sub(offset.unsigned_abs()) } else { self.checked_add(offset as u16) }
+    }
+    fn saturating_add_signed(self, offset: i16) -> u16 {
+        if offset < 0 { self.saturating_sub(offset.unsigned_abs()) } else { self.saturating_add(offset as u16) }
+    }
+    fn wrapping_add_signed(self, offset: i16) -> u16 { self.wrapping_add(offset as u16) }
+}
+impl UnsignedIntegerOffsets for u32 {
+    type Signed = i32;
+    fn checked_add_signed(self, offset: i32) -> Option<u32> {
+        if offset < 0 { self.checked_sub(offset.unsigned_abs()) } else { self.checked_add(offset as u32) }
+    }
+    fn saturating_add_signed(self, offset: i32) -> u32 {
+        if offset < 0 { self.saturating_sub(offset.unsigned_abs()) } else { self.saturating_add(offset as u32) }
+    }
+    fn wrapping_add_signed(self, offset: i32) -> u32 { self.wrapping_add(offset as u32) }
+}
+impl UnsignedIntegerOffsets for u64 {
+    type Signed = i64;
+    fn checked_add_signed(self, offset: i64) -> Option<u64> {
+        if offset < 0 { self.checked_sub(offset.unsigned_abs()) } else { self.checked_add(offset as u64) }
+    }
+    fn saturating_add_signed(self, offset: i64) -> u64 {
+        if offset < 0 { self.saturating_sub(offset.unsigned_abs()) } else { self.saturating_add(offset as u64) }
+    }
+    fn wrapping_add_signed(self, offset: i64) -> u64 { self.wrapping_add(offset as u64) }
+}
+impl UnsignedIntegerOffsets for u128 {
+    type Signed = i128;
+    fn checked_add_signed(self, offset: i128) -> Option<u128> {
+        if offset < 0 { self.checked_sub(offset.unsigned_abs()) } else { self.checked_add(offset as u128) }
+    }
+    fn saturating_add_signed(self, offset: i128) -> u128 {
+        if offset < 0 { self.saturating_sub(offset.unsigned_abs()) } else { self.saturating_add(offset as u128) }
+    }
+    fn wrapping_add_signed(self, offset: i128) -> u128 { self.wrapping_add(offset as u128) }
+}
+impl UnsignedIntegerOffsets for usize {
+    type Signed = isize;
+    fn checked_add_signed(self, offset: isize) -> Option<usize> {
+        if offset < 0 { self.checked_sub(offset.unsigned_abs()) } else { self.checked_add(offset as usize) }
+    }
+    fn saturating_add_signed(self, offset: isize) -> usize {
+        if offset < 0 { self.saturating_sub(offset.unsigned_abs()) } else { self.saturating_add(offset as usize) }
+    }
+    fn wrapping_add_signed(self, offset: isize) -> usize { self.wrapping_add(offset as usize) }
+}
+impl IntegerRadix for u8 {
+    fn from_str_radix(text: &str, radix: u32) -> Result<u8, ParseIntError> {
+        let (magnitude, _) = crate::str::radix_magnitude(text, radix, u8::MAX as u128, false)?;
+        Ok(magnitude as u8)
+    }
+}
+impl IntegerRadix for u16 {
+    fn from_str_radix(text: &str, radix: u32) -> Result<u16, ParseIntError> {
+        let (magnitude, _) = crate::str::radix_magnitude(text, radix, u16::MAX as u128, false)?;
+        Ok(magnitude as u16)
+    }
+}
+impl IntegerRadix for u32 {
+    fn from_str_radix(text: &str, radix: u32) -> Result<u32, ParseIntError> {
+        let (magnitude, _) = crate::str::radix_magnitude(text, radix, u32::MAX as u128, false)?;
+        Ok(magnitude as u32)
+    }
+}
+impl IntegerRadix for u64 {
+    fn from_str_radix(text: &str, radix: u32) -> Result<u64, ParseIntError> {
+        let (magnitude, _) = crate::str::radix_magnitude(text, radix, u64::MAX as u128, false)?;
+        Ok(magnitude as u64)
+    }
+}
+impl IntegerRadix for u128 {
+    fn from_str_radix(text: &str, radix: u32) -> Result<u128, ParseIntError> {
+        let (magnitude, _) = crate::str::radix_magnitude(text, radix, u128::MAX as u128, false)?;
+        Ok(magnitude as u128)
+    }
+}
+impl IntegerRadix for usize {
+    fn from_str_radix(text: &str, radix: u32) -> Result<usize, ParseIntError> {
+        let (magnitude, _) = crate::str::radix_magnitude(text, radix, usize::MAX as u128, false)?;
+        Ok(magnitude as usize)
+    }
+}
+impl IntegerRadix for i8 {
+    fn from_str_radix(text: &str, radix: u32) -> Result<i8, ParseIntError> {
+        let (magnitude, negative) = crate::str::radix_magnitude(text, radix, i8::MAX as u128, true)?;
+        Ok(if negative { (0u128.wrapping_sub(magnitude)) as i8 } else { magnitude as i8 })
+    }
+}
+impl IntegerRadix for i16 {
+    fn from_str_radix(text: &str, radix: u32) -> Result<i16, ParseIntError> {
+        let (magnitude, negative) = crate::str::radix_magnitude(text, radix, i16::MAX as u128, true)?;
+        Ok(if negative { (0u128.wrapping_sub(magnitude)) as i16 } else { magnitude as i16 })
+    }
+}
+impl IntegerRadix for i32 {
+    fn from_str_radix(text: &str, radix: u32) -> Result<i32, ParseIntError> {
+        let (magnitude, negative) = crate::str::radix_magnitude(text, radix, i32::MAX as u128, true)?;
+        Ok(if negative { (0u128.wrapping_sub(magnitude)) as i32 } else { magnitude as i32 })
+    }
+}
+impl IntegerRadix for i64 {
+    fn from_str_radix(text: &str, radix: u32) -> Result<i64, ParseIntError> {
+        let (magnitude, negative) = crate::str::radix_magnitude(text, radix, i64::MAX as u128, true)?;
+        Ok(if negative { (0u128.wrapping_sub(magnitude)) as i64 } else { magnitude as i64 })
+    }
+}
+impl IntegerRadix for i128 {
+    fn from_str_radix(text: &str, radix: u32) -> Result<i128, ParseIntError> {
+        let (magnitude, negative) = crate::str::radix_magnitude(text, radix, i128::MAX as u128, true)?;
+        Ok(if negative { (0u128.wrapping_sub(magnitude)) as i128 } else { magnitude as i128 })
+    }
+}
+impl IntegerRadix for isize {
+    fn from_str_radix(text: &str, radix: u32) -> Result<isize, ParseIntError> {
+        let (magnitude, negative) = crate::str::radix_magnitude(text, radix, isize::MAX as u128, true)?;
+        Ok(if negative { (0u128.wrapping_sub(magnitude)) as isize } else { magnitude as isize })
     }
 }

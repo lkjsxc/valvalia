@@ -606,6 +606,8 @@ struct Infer<'a, 'b> {
     projection_headers: Vec<BTreeSet<(a::DeclarationId, Vec<Variable>, String)>>,
     projection_bindings: BTreeMap<Variable, a::Span>,
     trait_headers: Vec<(Variable, a::TypeId, Vec<Variable>, BTreeMap<String, Variable>)>,
+    /// Bounds the checked item states itself, not those a callee requires.
+    declared_bounds: Vec<(Variable, a::TypeId)>,
     projection_receivers: Vec<Variable>,
     projection_ancestry: BTreeMap<usize, Vec<(usize, String, Vec<Variable>)>>,
     source: &'a a::Program,
@@ -1460,11 +1462,21 @@ impl Infer<'_, '_> {
     // IntoIterator conversion, including a declared generic bound. Header
     // matching only chooses the expansion: the generated next call still
     // requires an ordinary Iterator proof for the exact receiver.
-    fn iteration_header(&mut self, receiver: Variable, name: &str, span: a::Span) -> Result<bool> {
+    pub(super) fn iteration_header(&mut self, receiver: Variable, name: &str, span: a::Span) -> Result<bool> {
         let Some(owner) = self.names.library_type("iter", name, span)?.declaration else {
             return Ok(false);
         };
         if matches!(self.shape(receiver), Some(Shape::Rigid(_) | Shape::Opaque(..))) {
+            // `zip<J: IntoIterator>` asks for a conversion; it does not give its argument one.
+            if name == "IntoIterator" {
+                for (target, bound) in &self.declared_bounds {
+                    if self.definition.root(*target) == self.definition.root(receiver)
+                        && matches!(&self.source.types[*bound].kind, a::Type::Path(path) if path.declaration == Some(owner)) {
+                        return Ok(true);
+                    }
+                }
+                return Ok(false);
+            }
             for (target, bound, _, _) in &self.trait_headers {
                 if self.definition.root(*target) == self.definition.root(receiver)
                     && matches!(&self.source.types[*bound].kind, a::Type::Path(path) if path.declaration == Some(owner)) {
@@ -1477,6 +1489,7 @@ impl Infer<'_, '_> {
         let head = self.shape_head(receiver);
         let head = match &head { Some(name) => Some(name.as_str()), None => None };
         for candidate in self.implementations.trait_candidates_by_head(index, head) {
+            if self.implementations.is_conversion(candidate) { continue; }
             match self.implementation_environment(candidate, receiver)? {
                 projection_equations::Match::Yes(_) => return Ok(true),
                 projection_equations::Match::Deferred => return Ok(name == "IntoIterator"),
@@ -2287,6 +2300,15 @@ impl Infer<'_, '_> {
                         let array = self.shaped(Shape::Array(inner, count));
                         self.coerce(values[0], array, span)?;
                         self.shaped(Shape::Vec(inner))
+                    } else if path.declaration.is_none() && path.name == "Vec::__valvalia_into_array" {
+                        if values.len() != 1 || !path.args.is_empty() {
+                            return Err(err(span, "E_TYPE", "Vec::__valvalia_into_array requires one vector"));
+                        }
+                        let inner = self.unknown();
+                        let count = self.unknown();
+                        let vector = self.shaped(Shape::Vec(inner));
+                        self.coerce(values[0], vector, span)?;
+                        self.shaped(Shape::Array(inner, count))
                     } else if path.declaration.is_none()
                         && matches!(path.name.as_str(), "Vec::new" | "Vec::with_capacity" | "Box::new")
                     {
@@ -2383,8 +2405,10 @@ impl Infer<'_, '_> {
                         for index in 0..values.len() {
                             fields.push((format!("{index}"), values[index]));
                         }
-                        self.constructor(&path, &fields, span)?
-                            .unwrap_or_else(|| self.blocked())
+                        match self.constructor(&path, &fields, span)? {
+                            Some(result) => result,
+                            None => self.trait_owner_header(&path, &values, callee_scope, span),
+                        }
                     }
                 } else {
                     let receiver = self.expr(callee)?;
@@ -3563,6 +3587,7 @@ pub(super) fn infer(
         projection_headers: Vec::new(),
         projection_bindings: BTreeMap::new(),
         trait_headers: Vec::new(),
+        declared_bounds: Vec::new(),
         projection_receivers: Vec::new(),
         projection_ancestry: BTreeMap::new(),
         source,
@@ -3729,6 +3754,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             projection_headers: Vec::new(),
             projection_bindings: BTreeMap::new(),
             trait_headers: Vec::new(),
+            declared_bounds: Vec::new(),
             projection_receivers: Vec::new(),
             projection_ancestry: BTreeMap::new(),
             source,

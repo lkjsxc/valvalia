@@ -1,0 +1,25 @@
+// expect: value 0
+// partial_cmp on scalars, floats, text and derived types; Box::as_ref.
+use std::cmp::Ordering;
+#[derive(PartialEq, PartialOrd, Clone, Debug)]
+struct Point { x: f64, y: i32 }
+pub fn probe() -> i32 {
+    if 1.5f64.partial_cmp(&2.0) != Some(Ordering::Less) || 0.0f64.partial_cmp(&-0.0) != Some(Ordering::Equal) { return 1; }
+    if f64::NAN.partial_cmp(&1.0).is_some() || 1.0f32.partial_cmp(&f32::NAN).is_some() || f64::NAN.partial_cmp(&f64::NAN).is_some() { return 2; }
+    if 3i32.partial_cmp(&2) != Some(Ordering::Greater) || 'a'.partial_cmp(&'b') != Some(Ordering::Less) { return 3; }
+    let mut values = vec![2.5f64, -1.0, f64::INFINITY, 0.25];
+    values.sort_by(|a, b| b.partial_cmp(a).unwrap());
+    if values != vec![f64::INFINITY, 2.5, 0.25, -1.0] { return 4; }
+    let best = values.iter().copied().enumerate().min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+    if best != Some((3, -1.0)) { return 5; }
+    let point = Point { x: 1.0, y: 2 };
+    if point.partial_cmp(&Point { x: 1.0, y: 1 }) != Some(Ordering::Greater) { return 6; }
+    if point.partial_cmp(&Point { x: f64::NAN, y: 1 }).is_some() { return 7; }
+    let (a, b) = ("abc".to_string(), "abd".to_string());
+    if a[..2].cmp(&b[..2]) != Ordering::Equal || a.as_str().partial_cmp(b.as_str()) != Some(Ordering::Less) { return 8; }
+    if a.cmp(&b) != Ordering::Less || 7i32.clamp(1, 5) != 5 || 3.min(4) != 3 { return 9; }
+    let boxed = Box::new(Point { x: 4.0, y: 5 });
+    let inner: &Point = boxed.as_ref();
+    if inner.y != 5 { return 10; }
+    0
+}

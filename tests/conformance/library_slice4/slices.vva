@@ -1,0 +1,42 @@
+// expect: value 0
+// Arrays reach the slice methods, and range indexes work through get.
+pub fn probe() -> i32 {
+    let values = [5i64, 3, 8, 1];
+    if values.to_vec() != vec![5i64, 3, 8, 1] || values.first() != Some(&5) || values.last() != Some(&1) { return 1; }
+    let sums: Vec<i64> = values.windows(2).map(|w: &[i64]| w[0] + w[1]).collect();
+    if sums != vec![8i64, 11, 9] { return 2; }
+    let mut sorted = values;
+    sorted.sort();
+    if sorted != [1i64, 3, 5, 8] || sorted.binary_search(&5) != Ok(2) || sorted.binary_search(&4) != Err(2) { return 3; }
+    sorted.sort_by(|a: &i64, b: &i64| b.cmp(a));
+    if sorted != [8i64, 5, 3, 1] { return 4; }
+    sorted.sort_unstable();
+    sorted.reverse();
+    sorted.swap(0, 3);
+    if sorted != [1i64, 5, 3, 8] || !sorted.contains(&3) || sorted.contains(&4) { return 5; }
+    if let Some((first, rest)) = values.split_first() { if *first != 5 || rest.len() != 3 { return 6; } } else { return 7; }
+    let list = vec![1i32, 2, 3];
+    if let Some((last, rest)) = list.split_last() { if *last != 3 || rest.len() != 2 { return 8; } } else { return 9; }
+    let none: &[i32] = &list[3..];
+    if none.split_first().is_some() || none.split_last().is_some() { return 10; }
+    if list.get(1..) != Some(&[2i32, 3][..]) || list.get(2..5).is_some() || list.get(..=1) != Some(&[1i32, 2][..]) { return 11; }
+    if list.get(..).map(|s: &[i32]| s.len()) != Some(3) || list.get(3..2).is_some() { return 12; }
+    if list.strip_prefix(&[1i32, 2]) != Some(&[3i32][..]) || list.strip_suffix(&[2i32]).is_some() { return 13; }
+    let mut turned = vec![1i32, 2, 3, 4, 5];
+    turned.rotate_left(2);
+    if turned != vec![3i32, 4, 5, 1, 2] { return 14; }
+    turned.rotate_right(4);
+    if turned != vec![4i32, 5, 1, 2, 3] { return 15; }
+    turned.rotate_left(5);
+    turned.rotate_right(0);
+    if turned != vec![4i32, 5, 1, 2, 3] { return 16; }
+    let mut words = vec![String::from("a"), String::from("b"), String::from("c")];
+    words.rotate_right(1);
+    if words.join("") != "cab" { return 17; }
+    let mut pieces = [1i32, 2, 3, 4];
+    pieces[1..].rotate_left(1);
+    if pieces != [1i32, 3, 4, 2] { return 18; }
+    let chunks: Vec<usize> = pieces.chunks(3).map(|c: &[i32]| c.len()).collect();
+    if chunks != vec![3usize, 1] || !pieces.starts_with(&[1i32]) { return 19; }
+    0
+}

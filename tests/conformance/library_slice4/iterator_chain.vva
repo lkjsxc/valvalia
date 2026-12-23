@@ -1,0 +1,38 @@
+// expect: value 0
+// Chain joins two different iterator types that yield the same item.
+struct Loud<'a> { left: usize, log: &'a std::cell::Cell<usize> }
+impl<'a> Iterator for Loud<'a> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.log.set(self.log.get() + 1);
+        if self.left == 0 { return None; }
+        self.left -= 1;
+        Some(self.left)
+    }
+}
+pub fn probe() -> i32 {
+    let ns: &[usize] = &[1, 2];
+    let members: Vec<usize> = ns.iter().copied().chain([0usize].into_iter()).collect();
+    if members != vec![1usize, 2, 0] { return 1; }
+    let doubled: Vec<usize> = ns.iter().map(|x: &usize| *x).chain(ns.iter().map(|x: &usize| *x * 2)).collect();
+    if doubled != vec![1usize, 2, 2, 4] { return 2; }
+    let three: Vec<&usize> = ns.iter().chain(ns.iter()).chain(ns.iter()).collect();
+    if three.len() != 6 || *three[5] != 2 { return 3; }
+    // The right side is anything that converts into an iterator.
+    let owned: Vec<i64> = (0i64..2).rev().chain(vec![7i64]).chain([8i64, 9]).chain(Some(10)).collect();
+    if owned != vec![1i64, 0, 7, 8, 9, 10] { return 4; }
+    // The left side is dropped at its end; the right side is asked again.
+    let left = std::cell::Cell::new(0usize);
+    let right = std::cell::Cell::new(0usize);
+    let mut both = Loud { left: 1, log: &left }.chain(Loud { left: 1, log: &right }.map(|x: usize| x + 5));
+    let mut seen = 0usize;
+    for _ in 0..5 { if both.next().is_some() { seen += 1; } }
+    if seen != 2 || left.get() != 2 || right.get() != 4 { return 5; }
+    let mut ends = [1i64, 2].into_iter().chain(vec![3i64, 4]);
+    if ends.next_back() != Some(4) || ends.next() != Some(1) || ends.next_back() != Some(3) { return 6; }
+    if ends.next_back() != Some(2) || ends.next_back() != None || ends.next() != None { return 7; }
+    let words = ["a", "b"];
+    let text: String = words.iter().copied().chain(std::iter::once("c")).rev().collect();
+    if text != "cba" { return 8; }
+    0
+}

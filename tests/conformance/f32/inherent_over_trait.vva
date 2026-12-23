@@ -1,0 +1,5 @@
+// expect: value f32:0x00000000
+// An implemented inherent method wins over a trait method of the same name.
+trait Unrelated { fn sin(self) -> f32; }
+impl Unrelated for f32 { fn sin(self) -> f32 { 42.0 } }
+fn main() -> f32 { (0.0f32).sin() }

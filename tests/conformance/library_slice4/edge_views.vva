@@ -1,0 +1,32 @@
+// expect: value 0
+// Inverted, exhausted and empty ranges; uneven reversal; terminators at the edges.
+pub fn probe() -> i32 {
+    let items = [1i32, 2, 3];
+    if items.get(1..=0) != Some(&items[1..1]) || items.get(2..=0).is_some() || items.get(0..=3).is_some() { return 1; }
+    if items.get(3..=2) != Some(&items[3..3]) || items.get(2..1).is_some() || items.get(3..3).is_none() { return 2; }
+    let mut spent = 0usize..=1;
+    if spent.next() != Some(0) || spent.next() != Some(1) || spent.next().is_some() { return 3; }
+    if items.get(spent.clone()) != Some(&items[2..2]) || "abc".get(spent) != Some("") { return 4; }
+    if "abc".get(2..=1) != Some("") || "abc".get(3..=1).is_some() || "é".get(0..=0).is_some() || "é".get(..=1) != Some("é") { return 5; }
+    if "abc".get(..=usize::MAX).is_some() || "abc".get(4..).is_some() || "abc".get(3..) != Some("") { return 6; }
+    let long = vec![1i32, 2, 3, 4, 5];
+    let pairs: Vec<(i32, char)> = long.iter().copied().zip("ab".chars().collect::<Vec<char>>()).rev().collect();
+    if pairs != vec![(2, 'b'), (1, 'a')] { return 7; }
+    let middle: Vec<i32> = long.iter().copied().skip(1).take(3).rev().collect();
+    if middle != vec![4, 3, 2] || long.iter().skip(9).rev().next().is_some() || long.iter().take(9).rev().count() != 5 { return 8; }
+    let mut both = long.iter().copied().chain([6i32, 7]);
+    if both.next_back() != Some(7) || both.next() != Some(1) || both.next_back() != Some(6) || both.next_back() != Some(5) { return 9; }
+    let kept: Vec<&str> = "a,b,,".split_inclusive(',').collect();
+    let ended: Vec<&str> = "a,b,,".split_terminator(',').collect();
+    if kept != vec!["a,", "b,", ","] || ended != vec!["a", "b", ""] || "".split_inclusive(',').count() != 0 || "".split_terminator(',').count() != 0 { return 10; }
+    let every: Vec<&str> = "ab".split_inclusive("").collect();
+    if every != vec!["", "a", "b"] { return 11; }
+    let mut none = Vec::<i32>::new().into_iter().cycle();
+    if none.next().is_some() || none.next().is_some() { return 12; }
+    let mut left = vec![String::from("a"), String::from("b"), String::from("c"), String::from("d")].into_iter();
+    left.next();
+    left.next_back();
+    let again: String = left.clone().chain(left).collect();
+    if again != "bcbc" { return 13; }
+    0
+}

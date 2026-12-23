@@ -232,7 +232,6 @@ impl<'a, K, V> Iterator for Iter<'a, K, V> {
         None
     }
 }
-impl<'a, K, V> IntoIterator for Iter<'a, K, V> { type IntoIter = Self; fn into_iter(self) -> Self { self } }
 impl<'a, K, V> crate::iter::ExactSizeIterator for Iter<'a, K, V> { fn len(&self) -> usize { self.remaining } }
 impl<'a, K, V, S> IntoIterator for &'a HashMap<K, V, S> {
     type IntoIter = Iter<'a, K, V>;
@@ -243,14 +242,12 @@ impl<'a, K, V> Iterator for Keys<'a, K, V> {
     type Item = &'a K;
     fn next(&mut self) -> Option<&'a K> { match self.inner.next() { Some((key, _)) => Some(key), None => None } }
 }
-impl<'a, K, V> IntoIterator for Keys<'a, K, V> { type IntoIter = Self; fn into_iter(self) -> Self { self } }
 impl<'a, K, V> crate::iter::ExactSizeIterator for Keys<'a, K, V> { fn len(&self) -> usize { self.inner.len() } }
 pub struct Values<'a, K, V> { inner: Iter<'a, K, V> }
 impl<'a, K, V> Iterator for Values<'a, K, V> {
     type Item = &'a V;
     fn next(&mut self) -> Option<&'a V> { match self.inner.next() { Some((_, value)) => Some(value), None => None } }
 }
-impl<'a, K, V> IntoIterator for Values<'a, K, V> { type IntoIter = Self; fn into_iter(self) -> Self { self } }
 impl<'a, K, V> crate::iter::ExactSizeIterator for Values<'a, K, V> { fn len(&self) -> usize { self.inner.len() } }
 
 pub struct IntoIter<K, V> { slots: crate::iter::IntoIter<Slot<K, V>>, remaining: usize }
@@ -263,7 +260,6 @@ impl<K, V> Iterator for IntoIter<K, V> {
         None
     }
 }
-impl<K, V> IntoIterator for IntoIter<K, V> { type IntoIter = Self; fn into_iter(self) -> Self { self } }
 impl<K, V> crate::iter::ExactSizeIterator for IntoIter<K, V> { fn len(&self) -> usize { self.remaining } }
 impl<K, V, S> IntoIterator for HashMap<K, V, S> {
     type IntoIter = IntoIter<K, V>;
@@ -274,7 +270,6 @@ impl<'a, K, V, S> Iterator for Drain<'a, K, V, S> {
     type Item = (K, V);
     fn next(&mut self) -> Option<(K, V)> { self.inner.next() }
 }
-impl<'a, K, V, S> IntoIterator for Drain<'a, K, V, S> { type IntoIter = Self; fn into_iter(self) -> Self { self } }
 impl<'a, K, V, S> crate::iter::ExactSizeIterator for Drain<'a, K, V, S> { fn len(&self) -> usize { self.inner.len() } }
 
 pub enum Entry<'a, K, V, S> {
@@ -325,6 +320,17 @@ impl<K: Eq + Hash, V, S: BuildHasher + crate::prelude::Default> crate::iter::Fro
 impl<K: Eq + Hash, V, S: BuildHasher> crate::iter::Extend<(K, V)> for HashMap<K, V, S> {
     fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = (K, V)> {
         for (key, value) in values { self.insert(key, value); }
+    }
+}
+
+impl<K: Eq + Hash, V> HashMap<K, V> {
+    // An implementation cannot yet take a length from its trait argument alone,
+    // so this is an inherent function and `.into()` does not reach it.
+    pub fn from<const N: usize>(entries: [(K, V); N]) -> Self { Self::from_iter(entries) }
+}
+impl<K: Eq + Hash, V, S: BuildHasher + crate::prelude::Default> HashMap<K, V, S> {
+    pub fn from_iter<I: IntoIterator>(entries: I) -> Self where I::IntoIter: Iterator<Item = (K, V)> {
+        <Self as crate::iter::FromIterator<(K, V)>>::from_iter(entries)
     }
 }
 

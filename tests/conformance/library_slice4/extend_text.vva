@@ -1,0 +1,14 @@
+// expect: value 0
+// String extends from the pieces it collects: characters, text and strings.
+pub fn probe() -> i32 {
+    let mut word = String::from("a");
+    word.extend(["b", "c"]);
+    word.extend(vec![String::from("d")]);
+    word.extend("ef".chars().rev());
+    word.extend('ß'.to_uppercase());
+    if word != "abcdfeSS" { return 1; }
+    let none: Vec<char> = Vec::new();
+    word.extend(none);
+    if word.len() != 8 { return 2; }
+    0
+}
