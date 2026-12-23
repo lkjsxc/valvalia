@@ -1810,7 +1810,7 @@ impl Compiler<'_> {
             return_annotated: true,
             scoped_body: scoped_locals::Body::default(),
             typed_bindings: Vec::new(),
-            static_values: Vec::new(),
+            static_values: Vec::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
             sub: instance.substitutions.clone(),
             bindings,
             guard_aliases: BTreeMap::new(),
@@ -2007,6 +2007,11 @@ struct Builder<'a, 'b> {
     scoped_body: scoped_locals::Body,
     typed_bindings: Vec<crate::check::scoped::Annotation>,
     static_values: Vec<(usize, a::Span)>,
+    /// Of the let statement being lowered: the expressions whose temporaries
+    /// outlive it, the locals that hold them, and its first local.
+    lasting: BTreeSet<a::ExprId>,
+    extended: BTreeSet<usize>,
+    initializer_start: usize,
     sub: BTreeMap<String, usize>,
     bindings: Bindings,
     guard_aliases: BTreeMap<String, (usize, ir::Place)>,
@@ -2814,11 +2819,25 @@ impl Builder<'_, '_> {
             )),
         }
     }
-    fn extends_temporary(&self, value: usize, pattern: usize) -> bool {
+    /// Expressions whose temporaries outlive this let statement. None means that
+    /// its initializer extends nothing and is not a let-else.
+    fn lasting_temporaries(&self, mut value: usize, mut pattern: usize) -> Option<BTreeSet<a::ExprId>> {
+        let source = self.compiler.source;
+        let mut lasting = BTreeSet::new();
+        let mut alternative = false;
+        // Only let-else generates a diverging arm. Its scrutinee is the initializer.
+        if let a::Expr::Match { value: scrutinee, arms } = &source.exprs[value].kind {
+            if arms.iter().any(|arm| matches!(source.exprs[arm.value].kind, a::Expr::Diverge(_))) {
+                alternative = true;
+                value = *scrutinee;
+                pattern = arms[0usize].pattern;
+            }
+        }
+        let mut operands = Vec::new();
         let mut patterns = vec![pattern];
         while let Some(pattern) = patterns.pop() {
-            match &self.compiler.source.patterns[pattern].kind {
-                a::Pattern::Bind { by_ref: true, .. } => return true,
+            match &source.patterns[pattern].kind {
+                a::Pattern::Bind { by_ref: true, .. } => operands.push(value),
                 a::Pattern::Tuple(fields) | a::Pattern::Slice(fields)
                 | a::Pattern::Variant { fields, .. }
                 | a::Pattern::Or(fields) => patterns.extend_from_slice(fields),
@@ -2834,19 +2853,13 @@ impl Builder<'_, '_> {
         }
         let mut todo = vec![value];
         while let Some(id) = todo.pop() {
-            match &self.compiler.source.exprs[id].kind {
-                a::Expr::Borrow { .. } => return true,
-                a::Expr::Macro { name, .. } if name == "format_args" => return true,
-                a::Expr::Match { arms, .. }
-                    if arms.iter().any(|arm| {
-                        matches!(
-                            self.compiler.source.exprs[arm.value].kind,
-                            a::Expr::Diverge(_)
-                        )
-                    }) =>
-                {
-                    return true;
+            match &source.exprs[id].kind {
+                a::Expr::Borrow { value, .. } => { operands.push(*value); todo.push(*value); }
+                a::Expr::Macro { name, args, .. } if name == "format_args" && !args.is_empty() => {
+                    operands.extend_from_slice(&args[1usize..]);
+                    todo.extend_from_slice(&args[1usize..]);
                 }
+                a::Expr::Call { callee, args } if self.extending_constructor(*callee) => todo.extend_from_slice(args),
                 a::Expr::Tuple(items) | a::Expr::Par(items) | a::Expr::Array(items) => todo.extend_from_slice(items),
                 a::Expr::Struct { fields, .. } => {
                     for (_, value) in fields {
@@ -2856,7 +2869,41 @@ impl Builder<'_, '_> {
                 _ => {}
             }
         }
-        false
+        // The storage below a borrowed place lasts as long as the borrow.
+        while let Some(id) = operands.pop() {
+            lasting.insert(id);
+            match &source.exprs[id].kind {
+                a::Expr::Borrow { value, .. } | a::Expr::Field { value, .. }
+                | a::Expr::Index { value, .. } => operands.push(*value),
+                a::Expr::Unary { op, value } if op == "*" => operands.push(*value),
+                _ => {}
+            }
+        }
+        if alternative || !lasting.is_empty() { Some(lasting) } else { None }
+    }
+    /// Rust extends through a tuple constructor named by its own type, but not
+    /// through `Self` or an alias.
+    fn extending_constructor(&self, callee: usize) -> bool {
+        let source = self.compiler.source;
+        let node = &source.exprs[callee];
+        let a::Expr::Path(path) = &node.kind else { return false; };
+        let Ok(path) = self.compiler.names.value_path(node.scope, path, node.span) else { return false; };
+        let Some(declaration) = path.declaration else { return false; };
+        !matches!(source.declarations[declaration].item, a::Item::Alias(_))
+            && crate::resolve::constants::const_data_constructor(source, &path)
+    }
+    /// End the statement's temporaries that no extended borrow keeps. One whose
+    /// destruction cannot be observed stays, since its loans end by last use.
+    fn cleanup_unextended(&mut self, start: usize, line: usize) {
+        for local in live_indices(&self.live, start) {
+            let temporary = {
+                let name = &self.function.locals[local].name;
+                name.starts_with('$') && self.binding(name) != Some(local)
+            };
+            if !temporary || self.extended.contains(&local) { continue; }
+            let ty = self.ty(local);
+            if self.compiler.drop_is_observable(ty) { self.cleanup_place(ir::Place::local(local), line); }
+        }
     }
     fn cleanup_temporaries(&mut self, start: usize, line: usize) {
         let locals = live_indices(&self.live, start);
@@ -2929,25 +2976,35 @@ impl Builder<'_, '_> {
                     };
                     if let Some(value) = value {
                         let before = self.live.len();
-                        let extends = self.extends_temporary(value, pattern);
+                        let lasting = self.lasting_temporaries(value, pattern);
+                        let extends = lasting.is_some();
+                        let lasting = match lasting { Some(lasting) => lasting, None => BTreeSet::new() };
+                        let outer = std::mem::replace(&mut self.lasting, lasting);
+                        let outer_extended = std::mem::replace(&mut self.extended, BTreeSet::new());
+                        let outer_start = std::mem::replace(&mut self.initializer_start, before);
                         self.pattern_initializer(pattern, value, expected, ty, span.line)?;
-                        if !extends { self.cleanup_temporaries(before, span.line); }
+                        if extends { self.cleanup_unextended(before, span.line); }
+                        else { self.cleanup_temporaries(before, span.line); }
+                        self.lasting = outer;
+                        self.extended = outer_extended;
+                        self.initializer_start = outer_start;
                     } else {
                         let p = self.compiler.source.patterns[pattern].clone();
                         if let a::Pattern::Bind { name, mutable, .. } = p.kind {
-                            let t = match expected {
+                            // Without a type, the first assignment decides it.
+                            let t = match expected.or_else(|| self.inferred.bindings.get(&pattern).copied()) {
                                 Some(ty) => ty,
                                 None => {
                                     return Err(err(
                                         span,
                                         "E_TYPE",
-                                        "uninitialized binding requires a type",
+                                        "cannot infer the type of this uninitialized binding; help: assign it or write its type",
                                     ));
                                 }
                             };
                             let local = self.local(t, &name, mutable);
                             self.bindings.push((name, local));
-                            self.annotation_uninitialized(ty.unwrap(), local)?;
+                            if let Some(ty) = ty { self.annotation_uninitialized(ty, local)?; }
                         } else {
                             return Err(err(span, "E_UNSUPPORTED", "uninitialized destructuring"));
                         }
@@ -3089,10 +3146,14 @@ impl Builder<'_, '_> {
         } else {
             self.expr_inner(id, ExpressionContext { expected, inferred })?
         };
+        let lasts = self.lasting.contains(&id);
+        if lasts { self.extended.insert(value.0); }
         // A solved target may require a conversion after evaluation. It does
         // not create the place reborrow above: an inferred &mut value moves.
         let span = self.compiler.source.exprs[id].span;
-        self.coerce_value(value, expected.or(inferred), span)
+        let value = self.coerce_value(value, expected.or(inferred), span)?;
+        if lasts { self.extended.insert(value.0); }
+        Ok(value)
     }
     /// Whether removing reference layers from `have` leads to `want`, directly
     /// or by the conversions that `coerce_value` applies to a plain reference.
@@ -6254,6 +6315,11 @@ impl Builder<'_, '_> {
                 )?;
             }
             let inferred = context.inferred.or(result.map(|id| self.ty(id)));
+            // let-else releases its initializer before the alternative runs.
+            if matches!(self.compiler.source.exprs[arm.value].kind, a::Expr::Diverge(_)) {
+                let start = self.initializer_start;
+                self.cleanup_temporaries(start, arm.span.line);
+            }
             let value = self.expr_with_inference(arm.value, context.expected, inferred)?;
             if self.reachable && !exhausted {
                 let target = if let Some(target) = result {

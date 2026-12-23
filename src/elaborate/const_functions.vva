@@ -44,7 +44,7 @@ impl Compiler<'_> {
             };
             let mut builder = Builder {
                 source_function: None, scope, file: constant.span.file, compiler: self, function: &mut scratch,
-                return_annotated: true, scoped_body: super::scoped_locals::Body::default(), typed_bindings: Vec::new(), static_values: Vec::new(),
+                return_annotated: true, scoped_body: super::scoped_locals::Body::default(), typed_bindings: Vec::new(), static_values: Vec::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
                 sub: BTreeMap::new(), bindings: Bindings::default(), guard_aliases: BTreeMap::new(),
                 guard_shells: Vec::new(), capture_aliases: BTreeMap::new(), capture_locals: BTreeSet::new(),
                 active_span: constant.span, active_expression: None, const_calls: BTreeMap::new(),
@@ -108,6 +108,38 @@ impl Compiler<'_> {
             }
         }
         stored
+    }
+
+    /// Whether destroying this value can run source code, release a guard or
+    /// give up an authority. Freed memory alone cannot be observed.
+    pub(super) fn drop_is_observable(&mut self, root: usize) -> bool {
+        let mut pending = vec![root];
+        let mut seen = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            let rigid = { self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty)) };
+            if rigid {
+                if !self.satisfies_bound(ty, "Copy") { return true; }
+                continue;
+            }
+            if self.has_destructor(ty) { return true; }
+            if is_copy(&self.types, ty) { continue; }
+            match &self.types[ty].kind {
+                ir::TypeKind::Ref { .. } | ir::TypeKind::Str => {}
+                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner }
+                | ir::TypeKind::Box { inner } | ir::TypeKind::Slice { inner, .. } => pending.push(*inner),
+                ir::TypeKind::Struct { fields, .. } => {
+                    for field in fields { pending.push(field.ty); }
+                }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants {
+                        for field in &variant.fields { pending.push(field.ty); }
+                    }
+                }
+                _ => return true,
+            }
+        }
+        false
     }
 
     pub(super) fn const_drop_trivial(&mut self, ty: usize) -> bool {

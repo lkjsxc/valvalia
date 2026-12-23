@@ -1,0 +1,16 @@
+// expect: value 0
+struct Item { id: i64 }
+fn queue(item: &Item) -> std::collections::VecDeque<&Item> { let mut queue = std::collections::VecDeque::new(); queue.push_back(item); queue }
+pub fn probe() -> i32 {
+    let a = Item { id: 1 };
+    let b = Item { id: 2 };
+    // A reference taken out of a temporary owner outlives that owner.
+    let Some(first) = vec![&a, &b].into_iter().next() else { return 1; };
+    let Some(found) = [&a, &b].iter().copied().find(|item| item.id == 2) else { return 2; };
+    let items = vec![Item { id: 3 }, Item { id: 4 }];
+    let Some(last) = items.iter().filter(|item| item.id > 3).next() else { return 3; };
+    let Some(word) = "x yy zzz".split(' ').max_by_key(|word| word.len()) else { return 4; };
+    let (Some(head), _) = (queue(&items[0]).pop_front(), &a) else { return 5; };
+    if first.id != 1 || found.id != 2 || last.id != 4 || word != "zzz" || head.id != 3 { return 6; }
+    0
+}

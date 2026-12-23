@@ -1,0 +1,27 @@
+// expect: value 0
+use std::cell::RefCell;
+struct Mark<'a> { id: i64, log: &'a RefCell<Vec<i64>> }
+impl Drop for Mark<'_> { fn drop(&mut self) { self.log.borrow_mut().push(-self.id); } }
+fn mark<'a>(log: &'a RefCell<Vec<i64>>, id: i64) -> Mark<'a> { log.borrow_mut().push(id); Mark { id, log } }
+fn id(value: &Mark<'_>) -> i64 { value.id }
+fn note(log: &RefCell<Vec<i64>>) { log.borrow_mut().push(0); }
+fn seen(log: &RefCell<Vec<i64>>, want: &[i64]) -> bool { let same = log.borrow().as_slice() == want; log.borrow_mut().clear(); same }
+fn next<'a>(value: &Mark<'_>, log: &'a RefCell<Vec<i64>>) -> Mark<'a> { mark(log, value.id + 1) }
+pub fn probe() -> i32 {
+    let log = RefCell::new(Vec::new());
+    // The borrowed result lasts for the block, the call's argument does not.
+    { let a = &next(&mark(&log, 1), &log); note(&log); if a.id != 2 { return 1; } }
+    if !seen(&log, &[1, 2, -1, 0, -2]) { return 2; }
+    { let ref a = next(&mark(&log, 1), &log); note(&log); if a.id != 2 { return 3; } }
+    if !seen(&log, &[1, 2, -1, 0, -2]) { return 4; }
+    { let a = (&mark(&log, 1), id(&mark(&log, 2))); note(&log); if a.0.id != 1 || a.1 != 2 { return 5; } }
+    if !seen(&log, &[1, 2, -2, 0, -1]) { return 6; }
+    // The storage below a borrowed field or element lasts as well.
+    { let a = &(mark(&log, 1), mark(&log, 2)).0; note(&log); if a.id != 1 { return 7; } }
+    if !seen(&log, &[1, 2, 0, -1, -2]) { return 8; }
+    { let a = &vec![mark(&log, 1), mark(&log, 2)][1]; note(&log); if a.id != 2 { return 9; } }
+    if !seen(&log, &[1, 2, 0, -1, -2]) { return 10; }
+    { let a = &mut *Box::new(mark(&log, 1)); a.id = 7; note(&log); }
+    if !seen(&log, &[1, 0, -7]) { return 11; }
+    0
+}

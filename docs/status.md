@@ -188,6 +188,8 @@
   [Cases](../tests/conformance/library_slice4/) ·
   [float witness](../tools/float-functions-witness.sh). Adapters on `iter_mut` and
   user iterators as the argument of `zip` or `chain` remain open.
+- [Let temporaries](../tests/conformance/let_temporaries/) drop when Rust drops them,
+  also beside a borrow and in let else, and `let a;` infers its type.
 
 ## Next
 

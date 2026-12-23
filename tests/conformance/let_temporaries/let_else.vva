@@ -1,0 +1,39 @@
+// expect: value 0
+use std::cell::RefCell;
+struct Mark<'a> { id: i64, log: &'a RefCell<Vec<i64>> }
+impl Drop for Mark<'_> { fn drop(&mut self) { self.log.borrow_mut().push(-self.id); } }
+fn mark<'a>(log: &'a RefCell<Vec<i64>>, id: i64) -> Mark<'a> { log.borrow_mut().push(id); Mark { id, log } }
+fn id(value: &Mark<'_>) -> i64 { value.id }
+fn note(log: &RefCell<Vec<i64>>) { log.borrow_mut().push(0); }
+fn seen(log: &RefCell<Vec<i64>>, want: &[i64]) -> bool { let same = log.borrow().as_slice() == want; log.borrow_mut().clear(); same }
+fn small(value: &Mark<'_>) -> Option<i64> { if value.id < 5 { Some(value.id) } else { None } }
+fn choose(log: &RefCell<Vec<i64>>, value: i64) -> i64 {
+    let Some(found) = small(&mark(log, value)) else { note(log); return -1; };
+    note(log);
+    found
+}
+fn owned(log: &RefCell<Vec<i64>>, some: bool) -> i64 {
+    let made = if some { Ok(mark(log, 1)) } else { Err(mark(log, 2)) };
+    let (Ok(found), _) = (made, mark(log, 3)) else { note(log); return -1; };
+    note(log);
+    found.id
+}
+fn pop(cell: &RefCell<Vec<i64>>) -> i64 {
+    // The guard is released before either path runs.
+    let Some(last) = cell.borrow().last().copied() else { cell.borrow_mut().push(9); return 0; };
+    cell.borrow_mut().clear();
+    last
+}
+pub fn probe() -> i32 {
+    let log = RefCell::new(Vec::new());
+    if choose(&log, 1) != 1 || !seen(&log, &[1, -1, 0]) { return 1; }
+    if choose(&log, 8) != -1 || !seen(&log, &[8, -8, 0]) { return 2; }
+    if owned(&log, true) != 1 || !seen(&log, &[1, 3, -3, 0, -1]) { return 3; }
+    if owned(&log, false) != -1 || !seen(&log, &[2, 3, -2, -3, 0]) { return 4; }
+    let cell = RefCell::new(Vec::new());
+    if pop(&cell) != 0 || pop(&cell) != 9 || pop(&cell) != 0 { return 5; }
+    // A borrowed scrutinee still lasts for the block.
+    { let Some(a) = &Some(mark(&log, 1)) else { return 6; }; note(&log); if a.id != 1 { return 7; } }
+    if !seen(&log, &[1, 0, -1]) { return 8; }
+    0
+}

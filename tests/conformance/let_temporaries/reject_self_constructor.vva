@@ -1,0 +1,6 @@
+// expect: reject E_BORROW 5
+struct Loud(i32);
+impl Drop for Loud { fn drop(&mut self) { self.0 = 0; } }
+struct View<'a>(&'a Loud);
+impl View<'_> { fn read() -> i32 { let view = Self(&Loud(2)); view.0.0 } }
+pub fn probe() -> i32 { View::read() }

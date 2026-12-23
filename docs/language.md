@@ -661,7 +661,7 @@ if let/while let lower to match/loop. A condition can chain them with `&&`, as i
 `if let Some(x) = a && x > 2 && let Ok(y) = b`: later parts see earlier bindings, and every
 way to fail reaches the one else after the earlier values drop.
 [Chain cases](../tests/conformance/let_chains/). let else requires a diverging failure branch
-and retains borrowed initializer temporaries through the binding scope. Option/Result
+and releases its initializer's temporaries before that branch runs. Option/Result
 ? lowers to early return; Result errors keep their type, convert &str through
 the canonical String constructor, or convert through `From<source error>` for the
 function's error type. The conversion applies only when both error types are known
@@ -951,6 +951,19 @@ every branch.
 Owned temporaries last through their statement; loop and `if` condition
 temporaries end before the body, branch or exit, including indexed locals and
 owned receivers. Traps bypass all cleanup.
+
+In a `let`, the operand of a `&` that the initializer returns directly or inside a
+tuple, array, struct or constructor call such as `Some(&x())`, and a value bound by
+`ref`, last for the block, with the storage below a borrowed field, element or
+dereference. Every other temporary ends with the statement, as in Rust: `let (a, _) =
+(&x(), y());` drops the result of `y` there. One exception keeps programs accepted:
+beside such a borrow, or in a let else, a temporary whose destruction runs no code and
+releases no guard or authority keeps its memory until the block ends.
+[Cases](../tests/conformance/let_temporaries/).
+
+`let a;` takes its type from the first assignment
+([case](../tests/conformance/let_temporaries/inferred.vva)). A pattern without an
+initializer, such as `let (a, b);`, is refused.
 
 References have local, parameter or immutable-static origins. Mutable references
 are exclusive; proven distinct fields may be borrowed together. View structs/enums

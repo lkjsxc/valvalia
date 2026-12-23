@@ -1,0 +1,31 @@
+// expect: value 0
+use std::cell::RefCell;
+struct Mark<'a> { id: i64, log: &'a RefCell<Vec<i64>> }
+impl Drop for Mark<'_> { fn drop(&mut self) { self.log.borrow_mut().push(-self.id); } }
+fn mark<'a>(log: &'a RefCell<Vec<i64>>, id: i64) -> Mark<'a> { log.borrow_mut().push(id); Mark { id, log } }
+fn id(value: &Mark<'_>) -> i64 { value.id }
+fn note(log: &RefCell<Vec<i64>>) { log.borrow_mut().push(0); }
+fn seen(log: &RefCell<Vec<i64>>, want: &[i64]) -> bool { let same = log.borrow().as_slice() == want; log.borrow_mut().clear(); same }
+struct View<'a>(&'a Mark<'a>);
+enum Choice<'a> { One(&'a Mark<'a>), None }
+pub fn probe() -> i32 {
+    use Choice::One;
+    let log = RefCell::new(Vec::new());
+    // A constructor call extends the borrows in its arguments.
+    { let a = Some(&mark(&log, 1)); note(&log); if a.unwrap().id != 1 { return 1; } }
+    if !seen(&log, &[1, 0, -1]) { return 2; }
+    { let a = &View(&mark(&log, 1)); note(&log); if a.0.id != 1 { return 3; } }
+    if !seen(&log, &[1, 0, -1]) { return 4; }
+    { let a = One(&mark(&log, 1)); note(&log); match a { Choice::One(value) => if value.id != 1 { return 5; }, Choice::None => return 5 } }
+    if !seen(&log, &[1, 0, -1]) { return 6; }
+    { let Some(View(a)) = Some(View(&mark(&log, 1))) else { return 7; }; note(&log); if a.id != 1 { return 7; } }
+    if !seen(&log, &[1, 0, -1]) { return 8; }
+    { let (Some(a), _) = (Some(&mark(&log, 1)), mark(&log, 2)) else { return 9; }; note(&log); if a.id != 1 { return 9; } }
+    if !seen(&log, &[1, 2, -2, 0, -1]) { return 10; }
+    // Its other arguments end with the statement.
+    { let a = Some((&mark(&log, 1), id(&mark(&log, 2)))); note(&log); if a.unwrap().1 != 2 { return 11; } }
+    if !seen(&log, &[1, 2, -2, 0, -1]) { return 12; }
+    { let a = format_args!("{}", format_args!("{}", mark(&log, 1).id)); note(&log); if format!("{}", a) != "1" { return 13; } }
+    if !seen(&log, &[1, 0, -1]) { return 14; }
+    0
+}

@@ -1,0 +1,2 @@
+// expect: reject E_TYPE 2
+pub fn probe() -> i32 { let a; 0 }

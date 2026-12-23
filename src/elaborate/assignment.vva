@@ -161,7 +161,7 @@ impl Builder<'_, '_> {
                 return_annotated: self.return_annotated,
                 scoped_body: super::scoped_locals::Body::default(),
                 typed_bindings: Vec::new(),
-                static_values: Vec::new(),
+                static_values: Vec::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
                 sub: self.sub.clone(),
                 bindings,
                 guard_aliases,

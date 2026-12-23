@@ -1,0 +1,34 @@
+// expect: value 0
+struct Point { x: i64, y: i64 }
+fn parse(text: &str) -> Option<u16> { text.parse().ok() }
+fn first<T>(items: Vec<T>) -> Option<T> { let found; found = items.into_iter().next(); found }
+pub fn probe() -> i32 {
+    // The first assignment decides the type.
+    let a;
+    a = String::from("a");
+    if a != "a" { return 1; }
+    let b;
+    let c;
+    if a.len() == 1 { b = 7u8; c = Point { x: 1, y: 2 }; } else { b = 8; c = Point { x: 3, y: 4 }; }
+    if b != 7 || c.x + c.y != 3 { return 2; }
+    let mut list;
+    list = Vec::new();
+    list.push(3u32);
+    list = vec![list[0], 4];
+    if list.as_slice() != &[3, 4] { return 3; }
+    let owner;
+    let view;
+    { owner = vec![5i64]; view = &owner; }
+    if view[0] != 5 { return 4; }
+    let port;
+    match parse("80") { Some(value) => port = value, None => return 5 }
+    if port != 80 { return 6; }
+    let turn;
+    loop { turn = 9; break; }
+    if turn != 9i64 { return 7; }
+    if first(vec![6u8]) != Some(6) { return 8; }
+    let swapped;
+    (swapped, _) = (2.5f64, "x");
+    if swapped != 2.5 { return 9; }
+    0
+}

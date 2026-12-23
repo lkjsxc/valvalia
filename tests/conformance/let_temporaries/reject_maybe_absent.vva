@@ -1,0 +1,2 @@
+// expect: reject E_MOVE 2
+pub fn probe() -> i32 { let a; if true { a = 1; } a }
