@@ -251,10 +251,6 @@ macro_rules! regular_expressions {
         }
 
         pub struct Matches<'r, 't> { regex: &'r Regex, text: &'t $text, at: usize, last: usize }
-        impl<'r, 't> crate::iter::IntoIterator for Matches<'r, 't> {
-            type IntoIter = Self;
-            fn into_iter(self) -> Self { self }
-        }
         impl<'r, 't> Iterator for Matches<'r, 't> {
             type Item = Match<'t>;
             fn next(&mut self) -> Option<Match<'t>> {
@@ -271,10 +267,6 @@ macro_rules! regular_expressions {
             }
         }
         pub struct CaptureMatches<'r, 't> { regex: &'r Regex, text: &'t $text, at: usize, last: usize }
-        impl<'r, 't> crate::iter::IntoIterator for CaptureMatches<'r, 't> {
-            type IntoIter = Self;
-            fn into_iter(self) -> Self { self }
-        }
         impl<'r, 't> Iterator for CaptureMatches<'r, 't> {
             type Item = Captures<'r, 't>;
             fn next(&mut self) -> Option<Captures<'r, 't>> {
@@ -291,10 +283,6 @@ macro_rules! regular_expressions {
             }
         }
         pub struct Split<'r, 't> { matches: Matches<'r, 't>, from: usize, left: usize }
-        impl<'r, 't> crate::iter::IntoIterator for Split<'r, 't> {
-            type IntoIter = Self;
-            fn into_iter(self) -> Self { self }
-        }
         impl<'r, 't> Iterator for Split<'r, 't> {
             type Item = &'t $text;
             fn next(&mut self) -> Option<&'t $text> {
@@ -313,10 +301,6 @@ macro_rules! regular_expressions {
             }
         }
         pub struct CaptureNames<'r> { plan: &'r Plan, at: usize }
-        impl<'r> crate::iter::IntoIterator for CaptureNames<'r> {
-            type IntoIter = Self;
-            fn into_iter(self) -> Self { self }
-        }
         impl<'r> Iterator for CaptureNames<'r> {
             type Item = Option<&'r str>;
             fn next(&mut self) -> Option<Option<&'r str>> {
