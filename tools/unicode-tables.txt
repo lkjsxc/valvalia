@@ -149,4 +149,3 @@ pub fn text_lowercase(value: &str) -> String {
     }
     result
 }
-
