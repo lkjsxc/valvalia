@@ -1,0 +1,136 @@
+// expect: value 21772239600
+// A comparison that decides a branch, plain and negated, with unordered floats,
+// and arms that only leave or repeat a loop.
+fn mix(hash: u64, value: u64) -> u64 { (hash % 1000000007) * 31 + value % 1000000009 }
+fn plain_0(a: f64, b: f64) -> u64 { if a < b { 3 } else { 5 } }
+fn negated_0(a: f64, b: f64) -> u64 { if !(a < b) { 7 } else { 11 } }
+fn twice_0(a: f32, b: f32) -> u64 { if !!(a < b) { 13 } else { 17 } }
+fn counted_0(values: &[i32], limit: i32) -> u64 {
+    let mut hash = 1u64; let mut at = 0usize;
+    while at < values.len() {
+        let value = values[at]; at += 1;
+        if !(value < limit) { continue; }
+        hash = mix(hash, value as u64);
+        if value == 9 { break; } else { }
+    }
+    hash
+}
+fn plain_1(a: f64, b: f64) -> u64 { if a <= b { 3 } else { 5 } }
+fn negated_1(a: f64, b: f64) -> u64 { if !(a <= b) { 7 } else { 11 } }
+fn twice_1(a: f32, b: f32) -> u64 { if !!(a <= b) { 13 } else { 17 } }
+fn counted_1(values: &[i32], limit: i32) -> u64 {
+    let mut hash = 1u64; let mut at = 0usize;
+    while at < values.len() {
+        let value = values[at]; at += 1;
+        if !(value <= limit) { continue; }
+        hash = mix(hash, value as u64);
+        if value == 9 { break; } else { }
+    }
+    hash
+}
+fn plain_2(a: f64, b: f64) -> u64 { if a > b { 3 } else { 5 } }
+fn negated_2(a: f64, b: f64) -> u64 { if !(a > b) { 7 } else { 11 } }
+fn twice_2(a: f32, b: f32) -> u64 { if !!(a > b) { 13 } else { 17 } }
+fn counted_2(values: &[i32], limit: i32) -> u64 {
+    let mut hash = 1u64; let mut at = 0usize;
+    while at < values.len() {
+        let value = values[at]; at += 1;
+        if !(value > limit) { continue; }
+        hash = mix(hash, value as u64);
+        if value == 9 { break; } else { }
+    }
+    hash
+}
+fn plain_3(a: f64, b: f64) -> u64 { if a >= b { 3 } else { 5 } }
+fn negated_3(a: f64, b: f64) -> u64 { if !(a >= b) { 7 } else { 11 } }
+fn twice_3(a: f32, b: f32) -> u64 { if !!(a >= b) { 13 } else { 17 } }
+fn counted_3(values: &[i32], limit: i32) -> u64 {
+    let mut hash = 1u64; let mut at = 0usize;
+    while at < values.len() {
+        let value = values[at]; at += 1;
+        if !(value >= limit) { continue; }
+        hash = mix(hash, value as u64);
+        if value == 9 { break; } else { }
+    }
+    hash
+}
+fn plain_4(a: f64, b: f64) -> u64 { if a == b { 3 } else { 5 } }
+fn negated_4(a: f64, b: f64) -> u64 { if !(a == b) { 7 } else { 11 } }
+fn twice_4(a: f32, b: f32) -> u64 { if !!(a == b) { 13 } else { 17 } }
+fn counted_4(values: &[i32], limit: i32) -> u64 {
+    let mut hash = 1u64; let mut at = 0usize;
+    while at < values.len() {
+        let value = values[at]; at += 1;
+        if !(value == limit) { continue; }
+        hash = mix(hash, value as u64);
+        if value == 9 { break; } else { }
+    }
+    hash
+}
+fn plain_5(a: f64, b: f64) -> u64 { if a != b { 3 } else { 5 } }
+fn negated_5(a: f64, b: f64) -> u64 { if !(a != b) { 7 } else { 11 } }
+fn twice_5(a: f32, b: f32) -> u64 { if !!(a != b) { 13 } else { 17 } }
+fn counted_5(values: &[i32], limit: i32) -> u64 {
+    let mut hash = 1u64; let mut at = 0usize;
+    while at < values.len() {
+        let value = values[at]; at += 1;
+        if !(value != limit) { continue; }
+        hash = mix(hash, value as u64);
+        if value == 9 { break; } else { }
+    }
+    hash
+}
+fn nested(limit: usize) -> u64 {
+    let mut hash = 1u64; let mut a = 0usize;
+    'outer: while a < limit {
+        a += 1; let mut b = 0usize;
+        loop {
+            b += 1;
+            if b == 4 { continue 'outer; }
+            if a * b == 12 { break 'outer; }
+            if (a + b) % 3 == 0 { continue; }
+            hash = mix(hash, (a * 100 + b) as u64);
+            if b > a { break; }
+        }
+        hash = mix(hash, a as u64);
+    }
+    mix(hash, a as u64)
+}
+pub fn probe() -> u64 {
+    let values = [0.0f64, -0.0f64, 1.5f64, -2.0f64, 0.0f64 / 0.0f64, 1.0f64 / 0.0f64];
+    let small = [0.0f32, -0.0f32, 1.5f32, -2.0f32, 0.0f32 / 0.0f32, 1.0f32 / 0.0f32];
+    let counts = [4i32, -7, 0, 2147483647, -2147483647, 3, 9, 1];
+    let mut hash = 1u64; let mut i = 0usize;
+    while i < 6 { let mut j = 0usize; while j < 6 {
+        hash = mix(hash, plain_0(values[i], values[j])); hash = mix(hash, negated_0(values[i], values[j])); hash = mix(hash, twice_0(small[i], small[j]));
+        hash = mix(hash, plain_1(values[i], values[j])); hash = mix(hash, negated_1(values[i], values[j])); hash = mix(hash, twice_1(small[i], small[j]));
+        hash = mix(hash, plain_2(values[i], values[j])); hash = mix(hash, negated_2(values[i], values[j])); hash = mix(hash, twice_2(small[i], small[j]));
+        hash = mix(hash, plain_3(values[i], values[j])); hash = mix(hash, negated_3(values[i], values[j])); hash = mix(hash, twice_3(small[i], small[j]));
+        hash = mix(hash, plain_4(values[i], values[j])); hash = mix(hash, negated_4(values[i], values[j])); hash = mix(hash, twice_4(small[i], small[j]));
+        hash = mix(hash, plain_5(values[i], values[j])); hash = mix(hash, negated_5(values[i], values[j])); hash = mix(hash, twice_5(small[i], small[j]));
+        j += 1; } i += 1; }
+    hash = mix(hash, counted_0(&counts, 0));
+    hash = mix(hash, counted_0(&counts, 3));
+    hash = mix(hash, counted_0(&counts, -7));
+    hash = mix(hash, counted_1(&counts, 0));
+    hash = mix(hash, counted_1(&counts, 3));
+    hash = mix(hash, counted_1(&counts, -7));
+    hash = mix(hash, counted_2(&counts, 0));
+    hash = mix(hash, counted_2(&counts, 3));
+    hash = mix(hash, counted_2(&counts, -7));
+    hash = mix(hash, counted_3(&counts, 0));
+    hash = mix(hash, counted_3(&counts, 3));
+    hash = mix(hash, counted_3(&counts, -7));
+    hash = mix(hash, counted_4(&counts, 0));
+    hash = mix(hash, counted_4(&counts, 3));
+    hash = mix(hash, counted_4(&counts, -7));
+    hash = mix(hash, counted_5(&counts, 0));
+    hash = mix(hash, counted_5(&counts, 3));
+    hash = mix(hash, counted_5(&counts, -7));
+    hash = mix(hash, nested(0));
+    hash = mix(hash, nested(1));
+    hash = mix(hash, nested(3));
+    hash = mix(hash, nested(5));
+    hash = mix(hash, nested(9));
+    hash
+}

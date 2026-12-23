@@ -1,4 +1,4 @@
-owner src/native.vva shared 2ab370d2172d88512a0b64bcf76443ea468962e3dceb442d51da6b37c3f7e6cd
+owner src/native.vva shared 632aa59130089f81b26582be6e9dd76c01ac6181496f804e704eb56c19e656c6
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -323,7 +323,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared 2b700fecd72ca4fe15500c3a63e8cce94372ac25de07bad47a3adf8f32dd5186
+owner src/native/intrinsics.vva shared 28b21dae056c2d80bfbb9a34995f051237675ce53e648f8bd7d69aad2033577c
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -406,6 +406,8 @@ src/native/intrinsics.vva intrinsic_readiness_wait
   .call(self.runtime.release)
 src/native/intrinsics.vva intrinsic_vec_push
   .call(self.runtime.reallocate)
+src/native/intrinsics.vva intrinsic_array_repeat
+  .raw(&[0xf3,0x48,0xab])
 src/native/intrinsics.vva intrinsic
   .call(self.runtime.allocate)
   .call(self.runtime.utf8_validate)
@@ -641,8 +643,8 @@ src/native/records.vva decode_node
 src/native/records.vva decode_value
   .word()
 owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02334f258a68bb85b9eacd9db9
-owner src/native/registers.vva shared aa3cde1f11614e6e5e6aacad24aabbf3c3bdd87d14763fa8e82dc8350c21981e
-owner src/native/scalar.vva shared 2555a05c9c7f81d65ba54a6ea50377ebefb567f36bfa8fde1c05d7dce681b22b
+owner src/native/registers.vva shared 8a4890d975a792acc1a145847e63b4783a3b93596f2628bde5ae951f018313d0
+owner src/native/scalar.vva shared 0467bbc8129eea975e5ffd672365505399d7cdbfeb14c710c69bbf2a5942714f
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
 owner src/native/spec_contracts.vva shared efcdac7400189a382fc27c4c56291145336553aa0823c342443a636100148c8c
@@ -672,7 +674,7 @@ src/native/storage.vva read_files
 src/native/storage.vva beneath
   prologue(a,p,256,Span::default())
   .raw(&[0xfc,0xf3,0xa4])
-owner src/native/storage_plan.vva shared fcc68efe8e34a5d0cfc4163feeb2d963e0323daa1626bd3fe30ba17c71014368
+owner src/native/storage_plan.vva shared 716b2200dc351892512be1b7c08567ee3069add024792ed4b7aae451cf5f1a22
 owner src/native/uefi.vva firmware 9aaa2a091efb8643b2fad3f7270db46c92fdf28493d9fcf5203ce9350fe9c644
 src/native/uefi.vva encode
   .raw(&[0])
@@ -942,11 +944,13 @@ src/native/workers.vva emit
   byte_io(a,p,ready,true)
   file_io(a,p,ready,false)
   file_io(a,p,ready,true)
-owner src/x86.vva encoder f4d18c6037cc56c59c51c023462f330db849675a9570521c06e144274e46cbdf
+owner src/x86.vva encoder ec7c7e5a95dcad38132f42f2d3066269e53f4f022378bd517655828412321a17
 src/x86.vva raw_bytes
   .bytes.extend_from_slice(bytes)
 src/x86.vva append_fragment
   .bytes.extend_from_slice(&fragment.bytes)
+src/x86.vva land
+  .bind(label)
 src/x86.vva raw
   .bytes.extend_from_slice(bytes)
 src/x86.vva word

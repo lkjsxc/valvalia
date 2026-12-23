@@ -274,6 +274,9 @@ pub struct Assembler {
     region_kind: u8,
     kinds: Vec<(usize, u8)>,
     copies: Vec<CopySite>,
+    /// Ends of the last jump and of the code before the last bound label.
+    departure: usize,
+    landing: usize,
 }
 impl Default for Assembler {
     fn default() -> Self {
@@ -305,6 +308,8 @@ impl Assembler {
             region_kind: KIND_UNKNOWN,
             kinds: Vec::new(),
             copies: Vec::new(),
+            departure: 0,
+            landing: 0,
         }
     }
 
@@ -624,8 +629,28 @@ impl Assembler {
         self.labels[label]
     }
     pub fn bind(&mut self, label: Label) {
+        self.landing = self.bytes.len();
         let offset = self.base + self.bytes.len();
         self.data_label(label, offset);
+    }
+    /// Whether control cannot reach the next byte: the last instruction jumps
+    /// away and no label is bound after it.
+    pub(crate) fn unreachable(&self) -> bool {
+        self.departure == self.bytes.len() && self.departure != 0 && self.landing != self.departure
+    }
+    /// Bind a label and drop a jump to it that would end right here.
+    pub(crate) fn land(&mut self, label: Label) {
+        let count = self.references.len();
+        if self.unreachable() && count != 0 && self.references[count - 1].label == label
+            && self.references[count - 1].at + 4 == self.bytes.len() {
+            self.references.pop();
+            let end = self.bytes.len() - 5;
+            // Vec::truncate visits every element, and this runs for most branches.
+            for _ in 0..5usize { self.bytes.pop(); }
+            self.departure = 0;
+            while self.kinds.len() != 0 && self.kinds[self.kinds.len() - 1].0 >= end { self.kinds.pop(); }
+        }
+        self.bind(label);
     }
     /// Bind a target at an offset relative to the first emitted code byte.
     pub fn data_label(&mut self, label: Label, offset: usize) {
@@ -1072,6 +1097,7 @@ impl Assembler {
         if self.profile { self.kind(KIND_BRANCH); }
         self.bytes.push(0xe9);
         self.relative(label);
+        self.departure = self.bytes.len();
     }
     pub fn condition(&mut self, condition: u8, label: Label) {
         if self.profile { self.kind(KIND_BRANCH); }

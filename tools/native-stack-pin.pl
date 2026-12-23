@@ -107,8 +107,8 @@ sub check_controls {
         ['src/native/parallel.vva', 'a.condition(4, joined);', 'a.condition(5, joined);'],
         ['src/x86.vva', 'self.encode_rr(0x89, BP, R11, true);', 'self.encode_rr(0x89, BP, SP, true);'],
         ['src/native/platform.vva', 'let arguments = [DI, SI, D, C, R8, R9];', 'let arguments = [DI, SI, D, C, R8];'],
-        ['src/native/registers.vva', 'let pool = [R8, R9, R10, DI, SI, B, R14, R15];',
-            'let pool = [R8, R9, R10, DI, SI, BP, R14, R15];'],
+        ['src/native/registers.vva', 'const POOL: [u8; 8] = [R8, R9, R10, DI, SI, B, R14, R15];',
+            'const POOL: [u8; 8] = [R8, R9, R10, DI, SI, BP, R14, R15];'],
         ['src/native/uefi/user.vva', 'const STACK_TOP: u64 = STACK + 4096;', 'const STACK_TOP: u64 = STACK + 8192;'],
         ['src/native/uefi/memory.vva', 'const IRQ_STACK_TOP: i64 = 0x4000;', 'const IRQ_STACK_TOP: i64 = 0x3000;'],
     );

@@ -692,6 +692,17 @@ impl Body<'_> {
         self.a.bind(done);
         self.mark(dst);
     }
+    /// The address of element `index` of the vector whose header `base` holds.
+    fn element_address(&mut self, register: u8, base: u8, index: u8, stride: u64) {
+        self.a.load(register, base, 0);
+        if stride == 1 || stride == 2 || stride == 4 || stride == 8 {
+            self.a.lea_index(register, register, index, stride as u8, 0);
+        } else {
+            if stride <= 2147483647u64 { self.a.multiply_constant(A, index, stride as i64); }
+            else { self.a.immediate(C, stride); self.a.mov(A, index); self.a.imul(A, C); }
+            self.a.rr(0x01, register, A, true);
+        }
+    }
     fn intrinsic_vec_push(&mut self, dst: usize, args: &[usize]) {
 
         let element = self.ty(args[1]);
@@ -699,12 +710,12 @@ impl Body<'_> {
         let ready = self.a.label();
         let grow = self.a.label();
         self.read(args[0], R8);
-        self.a.store(BP, self.scratch[0], R8);
         self.a.load(R9, R8, 8);
-        self.a.store(BP, self.scratch[1], R9);
         self.a.load(A, R8, 16);
         self.a.compare(R9, A);
         self.a.condition(5, ready);
+        self.a.store(BP, self.scratch[0], R8);
+        self.a.store(BP, self.scratch[1], R9);
         self.a.test(A, true);
         self.a.condition(5, grow);
         self.a.immediate(A, 2);
@@ -723,18 +734,12 @@ impl Body<'_> {
         self.a.store(R8, 0, A);
         self.a.load(C, BP, self.scratch[2]);
         self.a.store(R8, 16, C);
+        self.a.load(R9, BP, self.scratch[1]);
         self.a.bind(ready);
-        self.a.load(R8, BP, self.scratch[0]);
-        self.a.load(A, BP, self.scratch[1]);
-        self.a.immediate(C, stride);
-        self.a.imul(A, C);
-        self.a.load(DI, R8, 0);
-        self.a.rr(0x01, DI, A, true);
+        self.element_address(DI, R8, R9, stride);
+        // Storing the element leaves R8 and R9 alone.
         self.copy_from_local(DI, args[1], element, 0usize);
-        self.a.load(R8, BP, self.scratch[0]);
-        self.a.load(A, BP, self.scratch[1]);
-        self.a.immediate(C, 1);
-        self.a.rr(0x01, A, C, true);
+        self.a.lea(A, R9, 1);
         self.a.store(R8, 8, A);
         self.intrinsic_unit(dst);
     }
@@ -750,21 +755,15 @@ impl Body<'_> {
         let empty = self.a.label();
         let done = self.a.label();
         self.read(args[0], R8);
-        self.a.load(A, R8, 8);
-        self.a.test(A, true);
+        self.a.load(R9, R8, 8);
+        self.a.test(R9, true);
         self.a.condition(4, empty);
-        self.a.immediate(C, 1);
-        self.a.rr(0x29, A, C, true);
-        self.a.store(R8, 8, A);
-        self.a.immediate(C, stride);
-        self.a.imul(A, C);
-        self.a.load(SI, R8, 0);
-        self.a.rr(0x01, SI, A, true);
-        self.local_address(dst, DI);
-        self.a.immediate(C, 1);
-        self.a.store(DI, 0, C);
-        self.a.lea(DI, DI, field as i64);
-        self.copy_value(DI, SI, element, 0usize);
+        self.a.lea(R9, R9, -1);
+        self.a.store(R8, 8, R9);
+        self.element_address(SI, R8, R9, stride);
+        let to = self.local_memory(dst, DI);
+        self.a.store_constant(to.0, to.1, 1, 8);
+        self.copy_between((to.0, to.1 + field as i64), (SI, 0), element, 0usize);
         self.a.jump(done);
         self.a.bind(empty);
         self.a.immediate(A, 0);
@@ -782,13 +781,13 @@ impl Body<'_> {
             return;
         }
         if scalar {
-            self.read(args[0], R8);
-            self.read(args[1], C);
+            let base = self.operand(args[0], D);
+            let value = self.operand(args[1], C);
             let storage = self.layout.storage(self.ty(dst));
             self.a
-                .load_width(A, R8, 0, storage.bytes as u8, storage.signed);
-            self.a.store_width(R8, 0, C, storage.bytes as u8);
-            self.write(dst, A);
+                .load_width(A, base, 0, storage.bytes as u8, storage.signed);
+            self.a.store_width(base, 0, value, storage.bytes as u8);
+            self.write_normalized(dst, A);
             return;
         }
         // Swap piece by piece so dst may reuse the consumed replacement local.
@@ -845,6 +844,46 @@ impl Body<'_> {
             _ => return Err(self.problem("array_repeat result is not an array")),
         };
         let stride = self.layout.stride(inner);
+        let total = stride * len as u64;
+        if total == 0 { self.mark(dst); return Ok(()); }
+        let storage = self.layout.storage(inner);
+        if storage.scalar && storage.bytes == stride {
+            // Fill words with repeated copies of the element.
+            let lanes = match stride { 1 => 0x0101010101010101u64, 2 => 0x0001000100010001, 4 => 0x0000000100000001, _ => 1 };
+            let mask = if stride == 8 { !0u64 } else { (1u64 << (stride * 8)) - 1 };
+            if let Some(value) = self.constants[src] {
+                self.a.immediate(A, (value & mask).wrapping_mul(lanes));
+            } else {
+                self.read(src, A);
+                self.a.normalize(A, stride as u8, false);
+                if stride != 8 { self.a.immediate(C, lanes); self.a.imul(A, C); }
+            }
+            let (base, offset) = self.local_memory(dst, DI);
+            if total > DIRECT_COPY {
+                self.a.lea(DI, base, offset);
+                self.a.immediate(C, total / 8);
+                self.a.raw(&[0xf3, 0x48, 0xab]); // rep stosq leaves DI after the last word
+                let mut left = total % 8;
+                let mut at = 0i64;
+                let mut width = 4u64;
+                while left != 0 {
+                    if left < width { width /= 2; continue; }
+                    self.a.store_width(DI, at, A, width as u8);
+                    at += width as i64;
+                    left -= width;
+                }
+            } else {
+                let mut at = 0u64;
+                let mut width = 8u64;
+                while at < total {
+                    if total - at < width { width /= 2; continue; }
+                    self.a.store_width(base, offset + at as i64, A, width as u8);
+                    at += width;
+                }
+            }
+            self.mark(dst);
+            return Ok(());
+        }
         self.local_address(dst, A);
         self.a.store(BP, self.scratch[0], A);
         self.a.immediate(A, len as u64);
@@ -1057,34 +1096,36 @@ impl Body<'_> {
                     TypeKind::Ref { inner, .. } => inner,
                     _ => return Err(self.problem("vec_len input is not a reference")),
                 };
+                let register = self.registers[dst].unwrap_or(A);
                 match self.program.types[inner].kind {
                     TypeKind::Array { len, .. } => {
-                        self.a.immediate(A, len as u64);
+                        self.a.immediate(register, len as u64);
                     }
-                    TypeKind::Slice { .. } => self.read_word(args[0], 1, A),
+                    TypeKind::Slice { .. } => self.read_word(args[0], 1, register),
                     TypeKind::Vec { .. } => {
-                        self.read(args[0], A);
-                        self.a.load(A, A, 8);
+                        let base = self.operand(args[0], A);
+                        self.a.load(register, base, 8);
                     }
                     _ => return Err(self.problem("vec_len input is not a sequence")),
                 }
-                self.write(dst, A);
+                self.write_normalized(dst, register);
             }
             // cell_get copies the payload whole, as clone copies a Copy referent.
             IntrinsicOp::Clone | IntrinsicOp::CellGet => {
-                self.read(args[0], SI);
                 let ty = self.ty(dst);
                 let bytes = self.layout.storage(ty).bytes;
-                let scalar = self.layout.storage(ty).scalar;
                 let signed = self.layout.storage(ty).signed;
                 if bytes == 0 {
                     self.mark(dst);
-                } else if scalar {
-                    self.a.load_width(A, SI, 0, bytes as u8, signed);
-                    self.write(dst, A);
+                } else if self.layout.storage(ty).scalar {
+                    let base = self.operand(args[0], A);
+                    let register = self.registers[dst].unwrap_or(A);
+                    self.a.load_width(register, base, 0, bytes as u8, signed);
+                    self.write_normalized(dst, register);
                 } else {
-                    self.local_address(dst, DI);
-                    self.copy_value(DI, SI, ty, 0usize);
+                    let base = self.operand(args[0], SI);
+                    let to = self.local_memory(dst, DI);
+                    self.copy_between(to, (base, 0), ty, 0usize);
                     self.mark(dst);
                 }
             }

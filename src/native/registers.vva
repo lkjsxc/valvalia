@@ -1,6 +1,8 @@
 //! Scalar storage selection. Intervals preserve loop-carried values and addresses.
-//! Caller-saved registers are used only across scalar instructions; three saved
-//! registers also carry values through calls. This does not rewrite checked IR.
+//! A caller-saved register carries a value only across instructions that leave
+//! that register alone; three saved registers also carry values through calls.
+//! A copy shares the register of its source while neither changes. This does
+//! not rewrite checked IR.
 use super::*;
 
 struct Intervals {
@@ -8,11 +10,16 @@ struct Intervals {
     last: Vec<usize>,
     address: Vec<bool>,
     borrowed: Vec<bool>,
+    /// References to a sized place. The register itself is the base address.
+    pointer: Vec<bool>,
+    /// Accesses, each loop level counting eight times the one around it.
+    weight: Vec<u64>,
 }
 impl Intervals {
     fn access(&mut self, local: usize, point: usize, loops: &[usize], ends: &[usize]) {
         self.first[local] = self.first[local].min(point);
         self.last[local] = self.last[local].max(point);
+        self.weight[local] += 1u64 << (loops.len().min(8) * 3);
         for start in loops {
             if self.first[local] <= *start * 2 {
                 self.last[local] = self.last[local].max(ends[*start] * 2);
@@ -29,7 +36,8 @@ impl Intervals {
         address: bool,
     ) {
         self.access(place.local, point, loops, ends);
-        if address || !place.projections.is_empty() {
+        let based = self.pointer[place.local] && matches!(place.projections.first(), Some(Projection::Deref));
+        if !based && (address || !place.projections.is_empty()) {
             self.address[place.local] = true;
         }
         for projection in &place.projections {
@@ -57,7 +65,16 @@ impl Registers {
             last: vec![0; count],
             address: vec![false; count],
             borrowed: vec![false; count],
+            pointer: Vec::new(),
+            weight: vec![0; count],
         };
+        for local in 0..count {
+            spans.pointer.push(match program.types[function.locals[local].ty].kind {
+                TypeKind::Ref { inner, .. } => !matches!(program.types[inner].kind,
+                    TypeKind::Slice { .. } | TypeKind::Str | TypeKind::Function { .. } | TypeKind::Dyn { .. }),
+                _ => false,
+            });
+        }
         for local in 0..function.params {
             spans.first[local] = 0;
         }
@@ -76,7 +93,8 @@ impl Registers {
             }
         }
         let mut loops: Vec<usize> = Vec::new();
-        let mut blocked = vec![0usize];
+        // Instructions before each index that change each caller-saved register.
+        let mut blocked = vec![[0usize; 5]];
         for index in 0..function.body.len() {
             let op = &function.body[index].op;
             let read = index * 2;
@@ -196,58 +214,23 @@ impl Registers {
                     spans.access(*dst, write, &loops, &ends);
                 }
                 Op::TagTest { dst, place, .. } => {
-                    spans.place(place, read, &loops, &ends, true);
+                    let held = spans.pointer[place.local] && place.projections.is_empty();
+                    spans.place(place, read, &loops, &ends, !held);
                     spans.access(*dst, write, &loops, &ends);
                 }
                 Op::If { condition } => spans.access(*condition, read, &loops, &ends),
                 Op::Return { src } => spans.access(*src, read, &loops, &ends),
                 _ => {}
             }
-            let scalar = match op {
-                Op::Int { .. }
-                | Op::Float { .. }
-                | Op::Unit { .. }
-                | Op::Unary { .. }
-                | Op::Binary { .. }
-                | Op::If { .. }
-                | Op::Else
-                | Op::Loop
-                | Op::End
-                | Op::Break
-                | Op::Continue
-                | Op::BreakTo { .. }
-                | Op::ContinueTo { .. } => true,
-                Op::Read { dst, place, .. } => {
-                    place.projections.is_empty() && layout.storage(function.locals[*dst].ty).scalar
-                }
-                Op::Assign { place, src } => {
-                    place.projections.is_empty() && layout.storage(function.locals[*src].ty).scalar
-                }
-                Op::Drop { place } | Op::DropIf { place } => {
-                    place.projections.is_empty()
-                        && !layout.storage(function.locals[place.local].ty).cleanup
-                }
-                Op::Return { src } => layout.storage(function.locals[*src].ty).scalar,
-                Op::Intrinsic {
-                    name: IntrinsicOp::Assert | IntrinsicOp::Cast
-                        | IntrinsicOp::F32Sqrt | IntrinsicOp::F64Sqrt,
-                    ..
-                } => true,
-                _ => false,
-            };
-            // Wide arithmetic and casts use caller-saved limb registers. Values
-            // living across them must use the same preservation as across a call.
-            let wide = match op {
-                Op::Unary { src, .. } | Op::Binary { left: src, .. } =>
-                    matches!(program.types[function.locals[*src].ty].kind, TypeKind::Int { bits: 128, .. }),
-                Op::Intrinsic { dst, name: IntrinsicOp::Cast, args } =>
-                    matches!(program.types[function.locals[*dst].ty].kind, TypeKind::Int { bits: 128, .. })
-                    || args.iter().any(|src| matches!(program.types[function.locals[*src].ty].kind, TypeKind::Int { bits: 128, .. })),
-                _ => false,
-            };
-            blocked.push(blocked[index] + if scalar && !wide { 0 } else { 1 });
+            let changed = clobbers(program, function, layout, op);
+            let mut next = blocked[index];
+            for register in 0..5usize {
+                if changed & (1u8 << register) != 0 { next[register] += 1; }
+            }
+            blocked.push(next);
         }
         let constants = constants(program, function, layout, &spans.address);
+        let shared = copies(program, function, layout, &mut spans, &constants);
         let mut order = Vec::new();
         for local in 0..count {
             let ty = function.locals[local].ty;
@@ -261,9 +244,7 @@ impl Registers {
             }
         }
         order.sort();
-        let pool = [R8, R9, R10, DI, SI, B, R14, R15];
-        let mut occupied: Vec<Option<usize>> = vec![None; pool.len()];
-        let storage = storage_plan::alias(function, layout, &spans.first, &mut spans.last, &mut spans.borrowed);
+        let storage = storage_plan::alias(program, function, layout, &spans.first, &mut spans.last, &mut spans.borrowed);
         let storage = storage_plan::coalesce(function, layout, &spans.first, &spans.last, &spans.borrowed, storage);
         let mut indirect = storage_plan::results(program, function, layout, &storage, &spans.first, &spans.last, &spans.borrowed);
         let borrowed = storage_plan::parameters(function, layout, &spans.first, &spans.last, &spans.borrowed, &indirect);
@@ -271,29 +252,218 @@ impl Registers {
             if storage[local] < function.params { indirect[local] = borrowed[storage[local]]; }
         }
         let mut result = Self { locals: vec![None; count], constants, saved: Vec::new(), storage, indirect };
+        let mut occupied: Vec<Option<usize>> = vec![None; POOL.len()];
         for (first, local) in order {
+            if let Some(source) = shared.source[local] {
+                if result.locals[source].is_some() { result.locals[local] = result.locals[source]; continue; }
+            }
             let begin = first / 2 + first % 2;
             let end = (spans.last[local] / 2 + 1).min(function.body.len());
-            let volatile =
-                local >= function.params && (begin >= end || blocked[begin] == blocked[end]);
-            for index in 0..pool.len() {
-                let available = match occupied[index] {
-                    Some(previous) => spans.last[previous] < first,
-                    None => true,
-                };
-                if available && (index >= 5 || volatile) {
-                    result.locals[local] = Some(pool[index]);
-                    occupied[index] = Some(local);
-                    if index >= 5 && !result.saved.contains(&pool[index]) {
-                        result.saved.push(pool[index]);
+            let incoming = if local < function.params { arrival(function, layout, &result.indirect, local) } else { None };
+            // A saved register costs a store and a load, a value in the frame one per use.
+            let mut free = None;
+            let mut victim: Option<usize> = None;
+            for index in 0..POOL.len() {
+                if index < VOLATILE {
+                    if local < function.params && incoming != Some(POOL[index]) { continue; }
+                    if begin < end && blocked[begin][index] != blocked[end][index] { continue; }
+                } else if spans.weight[local] <= 2 && !result.saved.contains(&POOL[index]) { continue; }
+                match occupied[index] {
+                    Some(previous) if spans.last[previous] >= first => {
+                        let lighter = match victim {
+                            Some(other) => match occupied[other] {
+                                Some(held) => spans.weight[previous] < spans.weight[held],
+                                None => false,
+                            },
+                            None => spans.weight[previous] < spans.weight[local],
+                        };
+                        if lighter { victim = Some(index); }
                     }
-                    break;
+                    _ => {
+                        let wanted = match shared.hint[local] {
+                            Some(source) => result.locals[source] == Some(POOL[index]),
+                            None => false,
+                        };
+                        if free.is_none() || wanted { free = Some(index); }
+                        if wanted { break; }
+                    }
                 }
+            }
+            let index = match free { Some(index) => index, None => match victim { Some(index) => index, None => continue } };
+            if free.is_none() {
+                if let Some(previous) = occupied[index] {
+                    result.locals[previous] = None;
+                    for other in &shared.sharers[previous] { result.locals[*other] = None; }
+                }
+            }
+            result.locals[local] = Some(POOL[index]);
+            occupied[index] = Some(local);
+            if index >= VOLATILE && !result.saved.contains(&POOL[index]) { result.saved.push(POOL[index]); }
+        }
+        for local in 0..count {
+            if let Some(target) = shared.target[local] {
+                if result.locals[target].is_some() && result.constants[local].is_none() { result.locals[local] = result.locals[target]; }
             }
         }
         result
     }
 }
+
+const POOL: [u8; 8] = [R8, R9, R10, DI, SI, B, R14, R15];
+/// The caller-saved registers come first in the pool.
+const VOLATILE: usize = 5;
+const CHANGES_R8: u8 = 1;
+const CHANGES_R9: u8 = 2;
+const CHANGES_R10: u8 = 4;
+const CHANGES_DI: u8 = 8;
+const CHANGES_SI: u8 = 16;
+const CHANGES_ALL: u8 = 31;
+
+/// The caller-saved pool registers that emitting this operation may change.
+/// An operation not listed here may call, so it changes all of them. RAX, RCX,
+/// RDX and R11 are never in the pool.
+fn clobbers(program: &Program, function: &Function, layout: &Layouts, op: &Op) -> u8 {
+    let copied = |local: usize| {
+        let storage = layout.storage(function.locals[local].ty);
+        if storage.scalar || storage.bytes == 0 { 0u8 } else { CHANGES_DI | CHANGES_SI }
+    };
+    let wide = |local: usize| matches!(program.types[function.locals[local].ty].kind, TypeKind::Int { bits: 128, .. });
+    let selected = |place: &Place| if place.projections.is_empty() { 0u8 } else { CHANGES_R10 };
+    match op {
+        Op::Int { .. } | Op::Float { .. } | Op::Unit { .. } | Op::Text { .. } | Op::Discriminant { .. }
+        | Op::If { .. } | Op::Else | Op::Loop | Op::End | Op::Break | Op::Continue
+        | Op::BreakTo { .. } | Op::ContinueTo { .. } => 0,
+        // Wide arithmetic and casts use caller-saved limb registers.
+        Op::Unary { src, .. } | Op::Binary { left: src, .. } => if wide(*src) { CHANGES_ALL } else { 0 },
+        Op::Read { dst, place, .. } => copied(*dst) | selected(place),
+        Op::Assign { place, src } => copied(*src) | selected(place),
+        Op::Borrow { .. } | Op::SliceBorrow { .. } | Op::ViewRange { .. } | Op::TagTest { .. } => CHANGES_R10,
+        Op::Array { .. } | Op::Struct { .. } | Op::Variant { .. } => CHANGES_DI | CHANGES_SI,
+        Op::Drop { place } | Op::DropIf { place } =>
+            if place.projections.is_empty() && !layout.storage(function.locals[place.local].ty).cleanup { 0 } else { CHANGES_ALL },
+        Op::Return { src } => if layout.storage(function.locals[*src].ty).scalar { 0 } else { CHANGES_ALL },
+        Op::Intrinsic { dst, name, args } => match name {
+            IntrinsicOp::Assert | IntrinsicOp::F32Sqrt | IntrinsicOp::F64Sqrt | IntrinsicOp::VecLen
+            | IntrinsicOp::StrLen | IntrinsicOp::F32FromBits | IntrinsicOp::F32ToBits
+            | IntrinsicOp::F64FromBits | IntrinsicOp::F64ToBits => 0,
+            IntrinsicOp::Cast => if wide(*dst) || args.iter().any(|source| wide(*source)) { CHANGES_ALL } else { 0 },
+            IntrinsicOp::Clone | IntrinsicOp::CellGet | IntrinsicOp::StrAsBytes => copied(*dst),
+            IntrinsicOp::Replace | IntrinsicOp::CellReplace =>
+                if layout.storage(function.locals[*dst].ty).scalar { 0 }
+                else if layout.storage(function.locals[*dst].ty).bytes <= DIRECT_COPY { CHANGES_R8 | CHANGES_R9 | CHANGES_DI }
+                else { CHANGES_ALL },
+            IntrinsicOp::CharFromU32 => CHANGES_R8,
+            _ => CHANGES_ALL,
+        },
+        _ => CHANGES_ALL,
+    }
+}
+
+/// The register a scalar parameter arrives in, if nothing changes it on entry.
+fn arrival(function: &Function, layout: &Layouts, indirect: &[bool], local: usize) -> Option<u8> {
+    if !function.requires.is_empty() || !function.ensures.is_empty() { return None; }
+    let hidden = if layout.storage(function.result).scalar { 0usize } else { 1usize };
+    if local + hidden >= 6 { return None; }
+    let register = parameter_register(local + hidden);
+    // Copying an aggregate parameter on entry goes through these two.
+    if register == DI || register == SI {
+        for index in 0..function.params {
+            let storage = layout.storage(function.locals[index].ty);
+            if !storage.scalar && storage.bytes != 0 && !indirect[index] { return None; }
+        }
+    }
+    Some(register)
+}
+
+/// The two locals of an operation whose result is the bits of its operand: a
+/// plain read, a reborrow of a whole reference, or a cast that keeps the
+/// normalized register value.
+pub(super) fn repeated(program: &Program, function: &Function, layout: &Layouts, op: &Op) -> Option<(usize, usize)> {
+    match op {
+        Op::Read { dst, place, .. } if place.projections.is_empty() => Some((*dst, place.local)),
+        Op::Borrow { dst, place, .. } if place.projections.len() == 1
+            && matches!(place.projections[0], Projection::Deref)
+            && matches!(program.types[function.locals[place.local].ty].kind, TypeKind::Ref { .. }) => Some((*dst, place.local)),
+        Op::Intrinsic { dst, name: IntrinsicOp::Cast, args } => {
+            let from = function.locals[args[0]].ty;
+            let to = function.locals[*dst].ty;
+            let integer = |ty: usize| match program.types[ty].kind {
+                TypeKind::Int { bits, .. } => bits != 128,
+                TypeKind::Bool | TypeKind::Char => true,
+                _ => false,
+            };
+            if !integer(from) || !integer(to) { return None; }
+            let source = layout.storage(from);
+            let target = layout.storage(to);
+            // Registers hold a value extended to 64 bits by its own sign.
+            let kept = target.bytes == 8 || (source.signed == target.signed && target.bytes >= source.bytes)
+                || (!source.signed && target.bytes > source.bytes);
+            if kept { Some((*dst, args[0])) } else { None }
+        }
+        _ => None,
+    }
+}
+
+/// Scalar copies that need no register of their own.
+struct Copies {
+    /// The local whose value this one repeats for its whole life.
+    source: Vec<Option<usize>>,
+    sharers: Vec<Vec<usize>>,
+    /// The local assigned from this one by the only instruction that reads it.
+    target: Vec<Option<usize>>,
+    /// A local whose register is a good choice if it is free.
+    hint: Vec<Option<usize>>,
+}
+fn copies(program: &Program, function: &Function, layout: &Layouts, spans: &mut Intervals, constants: &[Option<u64>]) -> Copies {
+    let count = function.locals.len();
+    let mut result = Copies { source: vec![None; count], sharers: Vec::new(), target: vec![None; count], hint: vec![None; count] };
+    let mut writes: Vec<Vec<usize>> = Vec::new();
+    for local in 0..count {
+        result.sharers.push(Vec::new());
+        writes.push(if local < function.params { vec![0usize] } else { Vec::new() });
+    }
+    for index in 0..function.body.len() {
+        if let Some(local) = function.body[index].op.destination() { writes[local].push(index); }
+        if let Op::Assign { place, .. } = &function.body[index].op { writes[place.local].push(index); }
+    }
+    for index in 0..function.body.len() {
+        if let Some((copy, source)) = repeated(program, function, layout, &function.body[index].op) {
+            let root = match result.source[source] { Some(root) => root, None => source };
+            if copy < function.params || copy == root || constants[root].is_some()
+                || !layout.storage(function.locals[copy].ty).scalar || spans.address[copy] || spans.address[root]
+                || writes[copy].len() != 1 { continue; }
+            // The source keeps this value until the last read of the copy.
+            let end = spans.last[copy];
+            let mut changed = false;
+            for write in &writes[root] { if *write > index && *write * 2 + 1 < end { changed = true; } }
+            if changed { result.hint[copy] = Some(root); continue; }
+            spans.last[root] = spans.last[root].max(end);
+            spans.weight[root] += spans.weight[copy];
+            result.source[copy] = Some(root);
+            result.sharers[root].push(copy);
+            continue;
+        }
+        match &function.body[index].op {
+            Op::Assign { place, src } if place.projections.is_empty() => {
+                let value = *src;
+                if place.local == value || index == 0 || spans.address[value] || spans.address[place.local]
+                    || !layout.storage(function.locals[value].ty).scalar { continue; }
+                result.hint[place.local] = Some(value);
+                if writes[value].len() == 1 && writes[value][0] == index - 1 && value >= function.params
+                    && spans.first[value] == index * 2 - 1 && spans.last[value] == index * 2
+                    && result.source[value].is_none() && result.sharers[value].is_empty() {
+                    result.target[value] = Some(place.local);
+                }
+            }
+            Op::Unary { dst, src, .. } => result.hint[*dst] = Some(*src),
+            Op::Binary { dst, left, .. } => result.hint[*dst] = Some(*left),
+            Op::Intrinsic { dst, name: IntrinsicOp::Cast, args } => result.hint[*dst] = Some(args[0]),
+            _ => {}
+        }
+    }
+    result
+}
+
 /// Every operation consumes its operands, so a local with one definition holds
 /// that value at every read, in any iteration.
 fn constants(program: &Program, function: &Function, layout: &Layouts, address: &[bool]) -> Vec<Option<u64>> {
@@ -320,6 +490,11 @@ fn constants(program: &Program, function: &Function, layout: &Layouts, address: 
     }
     for local in 0..values.len() {
         if writes[local] != 1 || address[local] { values[local] = None; }
+    }
+    for instruction in &function.body {
+        if let Some((copy, source)) = repeated(program, function, layout, &instruction.op) {
+            if writes[copy] == 1 && !address[copy] { values[copy] = values[source]; }
+        }
     }
     values
 }

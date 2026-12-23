@@ -1,0 +1,44 @@
+// expect: value 24040909334
+// References and copies that share registers while their sources change later.
+fn mix(hash: u64, value: u64) -> u64 { (hash % 1000000007) * 31 + value % 1000000009 }
+struct Cell2 { left: u64, right: i32, tail: [u16; 3] }
+struct Tree { cells: [Cell2; 3], total: u64 }
+// More live references and counters than registers, with calls and writes between.
+fn walk(a: &mut Cell2, b: &mut Cell2, c: &Cell2, sums: &mut [u64; 4], total: &mut u64, steps: u64, scale: u64) -> u64 {
+    let mut old = steps; let mut hash = 1u64; let mut step = 0u64;
+    while step < steps {
+        let before = a.left; let kept = old;
+        a.left = b.left % 1000 + scale; b.left = before % 1000 + c.left;
+        old = step + a.left;
+        hash = mix(hash, kept); hash = mix(hash, before);
+        let slot = &mut sums[(step % 4) as usize];
+        *slot += a.left; let seen = &*slot; let again = seen;
+        *total = *total % 100000 + *again;
+        a.right = b.right - 1; b.right = a.right + c.tail[(step % 3) as usize] as i32;
+        a.tail[(step % 3) as usize] = (b.left % 65536) as u16;
+        step += 1;
+    }
+    mix(mix(hash, old), (a.tail[0] as u64) * 65536 + a.tail[2] as u64)
+}
+fn swap_values(count: usize) -> u64 {
+    let mut x = 1u64; let mut y = 2u64; let mut z = 3u64; let mut turn = 0usize;
+    while turn < count { let t = x; x = y; y = z; z = t; if turn % 2 == 0 { let u = y; y = x + 1; x = u; } turn += 1; }
+    x * 10000 + y * 100 + z
+}
+fn narrow(value: u64) -> u64 {
+    let a = value as u8; let b = a as u32; let c = value as i16; let d = c as i64; let e = d as u64; let f = c as u16; let g = f as u64;
+    mix(mix(mix(b as u64, e), g), (a as i8) as i64 as u64)
+}
+pub fn probe() -> u64 {
+    let mut tree = Tree { cells: [Cell2 { left: 5, right: 7, tail: [1, 2, 3] }, Cell2 { left: 11, right: -13, tail: [4, 5, 6] }, Cell2 { left: 17, right: 19, tail: [7, 8, 9] }], total: 1 };
+    let mut sums = [0u64; 4]; let c = Cell2 { left: 23, right: 0, tail: [10, 20, 30] };
+    let mut hash = 1u64; let mut round = 0u64;
+    while round < 5 {
+        let [one, two, _three] = &mut tree.cells;
+        hash = mix(hash, walk(one, two, &c, &mut sums, &mut tree.total, round * 3 + 1, round + 40));
+        hash = mix(hash, tree.total); hash = mix(hash, sums[1]); hash = mix(hash, tree.cells[1].right as i64 as u64);
+        hash = mix(hash, swap_values(round as usize + 4)); hash = mix(hash, narrow(round * 2654435761 + 65000));
+        round += 1;
+    }
+    hash
+}

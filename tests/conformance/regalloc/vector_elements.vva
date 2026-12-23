@@ -1,0 +1,161 @@
+// expect: value 17664135697
+// Push, growth and pop with elements of every copy size.
+fn mix(hash: u64, value: u64) -> u64 { (hash % 1000000007) * 31 + value % 1000000009 }
+#[derive(Clone, Copy)]
+struct E1 { bytes: [u8; 1] }
+fn grow_1(count: usize) -> u64 {
+    let mut stack: Vec<E1> = Vec::new(); let mut hash = 1u64; let mut at = 0usize;
+    while at < count {
+        let mut item = E1 { bytes: [at as u8; 1] }; item.bytes[0] = 200 - at as u8;
+        stack.push(item);
+        if at % 5 == 3 { if let Some(last) = stack.pop() { hash = mix(hash, last.bytes[0] as u64 * 256 + last.bytes[0] as u64); } }
+        at += 1;
+    }
+    while let Some(item) = stack.pop() { hash = mix(hash, item.bytes[0] as u64 * 256 + item.bytes[0] as u64); }
+    mix(hash, stack.len() as u64)
+}
+#[derive(Clone, Copy)]
+struct E2 { bytes: [u8; 2] }
+fn grow_2(count: usize) -> u64 {
+    let mut stack: Vec<E2> = Vec::new(); let mut hash = 1u64; let mut at = 0usize;
+    while at < count {
+        let mut item = E2 { bytes: [at as u8; 2] }; item.bytes[1] = 200 - at as u8;
+        stack.push(item);
+        if at % 5 == 3 { if let Some(last) = stack.pop() { hash = mix(hash, last.bytes[0] as u64 * 256 + last.bytes[1] as u64); } }
+        at += 1;
+    }
+    while let Some(item) = stack.pop() { hash = mix(hash, item.bytes[1] as u64 * 256 + item.bytes[1] as u64); }
+    mix(hash, stack.len() as u64)
+}
+#[derive(Clone, Copy)]
+struct E3 { bytes: [u8; 3] }
+fn grow_3(count: usize) -> u64 {
+    let mut stack: Vec<E3> = Vec::new(); let mut hash = 1u64; let mut at = 0usize;
+    while at < count {
+        let mut item = E3 { bytes: [at as u8; 3] }; item.bytes[2] = 200 - at as u8;
+        stack.push(item);
+        if at % 5 == 3 { if let Some(last) = stack.pop() { hash = mix(hash, last.bytes[0] as u64 * 256 + last.bytes[2] as u64); } }
+        at += 1;
+    }
+    while let Some(item) = stack.pop() { hash = mix(hash, item.bytes[1] as u64 * 256 + item.bytes[2] as u64); }
+    mix(hash, stack.len() as u64)
+}
+#[derive(Clone, Copy)]
+struct E4 { bytes: [u8; 4] }
+fn grow_4(count: usize) -> u64 {
+    let mut stack: Vec<E4> = Vec::new(); let mut hash = 1u64; let mut at = 0usize;
+    while at < count {
+        let mut item = E4 { bytes: [at as u8; 4] }; item.bytes[3] = 200 - at as u8;
+        stack.push(item);
+        if at % 5 == 3 { if let Some(last) = stack.pop() { hash = mix(hash, last.bytes[0] as u64 * 256 + last.bytes[3] as u64); } }
+        at += 1;
+    }
+    while let Some(item) = stack.pop() { hash = mix(hash, item.bytes[2] as u64 * 256 + item.bytes[3] as u64); }
+    mix(hash, stack.len() as u64)
+}
+#[derive(Clone, Copy)]
+struct E8 { bytes: [u8; 8] }
+fn grow_8(count: usize) -> u64 {
+    let mut stack: Vec<E8> = Vec::new(); let mut hash = 1u64; let mut at = 0usize;
+    while at < count {
+        let mut item = E8 { bytes: [at as u8; 8] }; item.bytes[7] = 200 - at as u8;
+        stack.push(item);
+        if at % 5 == 3 { if let Some(last) = stack.pop() { hash = mix(hash, last.bytes[0] as u64 * 256 + last.bytes[7] as u64); } }
+        at += 1;
+    }
+    while let Some(item) = stack.pop() { hash = mix(hash, item.bytes[4] as u64 * 256 + item.bytes[7] as u64); }
+    mix(hash, stack.len() as u64)
+}
+#[derive(Clone, Copy)]
+struct E12 { bytes: [u8; 12] }
+fn grow_12(count: usize) -> u64 {
+    let mut stack: Vec<E12> = Vec::new(); let mut hash = 1u64; let mut at = 0usize;
+    while at < count {
+        let mut item = E12 { bytes: [at as u8; 12] }; item.bytes[11] = 200 - at as u8;
+        stack.push(item);
+        if at % 5 == 3 { if let Some(last) = stack.pop() { hash = mix(hash, last.bytes[0] as u64 * 256 + last.bytes[11] as u64); } }
+        at += 1;
+    }
+    while let Some(item) = stack.pop() { hash = mix(hash, item.bytes[6] as u64 * 256 + item.bytes[11] as u64); }
+    mix(hash, stack.len() as u64)
+}
+#[derive(Clone, Copy)]
+struct E24 { bytes: [u8; 24] }
+fn grow_24(count: usize) -> u64 {
+    let mut stack: Vec<E24> = Vec::new(); let mut hash = 1u64; let mut at = 0usize;
+    while at < count {
+        let mut item = E24 { bytes: [at as u8; 24] }; item.bytes[23] = 200 - at as u8;
+        stack.push(item);
+        if at % 5 == 3 { if let Some(last) = stack.pop() { hash = mix(hash, last.bytes[0] as u64 * 256 + last.bytes[23] as u64); } }
+        at += 1;
+    }
+    while let Some(item) = stack.pop() { hash = mix(hash, item.bytes[12] as u64 * 256 + item.bytes[23] as u64); }
+    mix(hash, stack.len() as u64)
+}
+#[derive(Clone, Copy)]
+struct E40 { bytes: [u8; 40] }
+fn grow_40(count: usize) -> u64 {
+    let mut stack: Vec<E40> = Vec::new(); let mut hash = 1u64; let mut at = 0usize;
+    while at < count {
+        let mut item = E40 { bytes: [at as u8; 40] }; item.bytes[39] = 200 - at as u8;
+        stack.push(item);
+        if at % 5 == 3 { if let Some(last) = stack.pop() { hash = mix(hash, last.bytes[0] as u64 * 256 + last.bytes[39] as u64); } }
+        at += 1;
+    }
+    while let Some(item) = stack.pop() { hash = mix(hash, item.bytes[20] as u64 * 256 + item.bytes[39] as u64); }
+    mix(hash, stack.len() as u64)
+}
+#[derive(Clone, Copy)]
+struct E56 { bytes: [u8; 56] }
+fn grow_56(count: usize) -> u64 {
+    let mut stack: Vec<E56> = Vec::new(); let mut hash = 1u64; let mut at = 0usize;
+    while at < count {
+        let mut item = E56 { bytes: [at as u8; 56] }; item.bytes[55] = 200 - at as u8;
+        stack.push(item);
+        if at % 5 == 3 { if let Some(last) = stack.pop() { hash = mix(hash, last.bytes[0] as u64 * 256 + last.bytes[55] as u64); } }
+        at += 1;
+    }
+    while let Some(item) = stack.pop() { hash = mix(hash, item.bytes[28] as u64 * 256 + item.bytes[55] as u64); }
+    mix(hash, stack.len() as u64)
+}
+#[derive(Clone, Copy)]
+struct E257 { bytes: [u8; 257] }
+fn grow_257(count: usize) -> u64 {
+    let mut stack: Vec<E257> = Vec::new(); let mut hash = 1u64; let mut at = 0usize;
+    while at < count {
+        let mut item = E257 { bytes: [at as u8; 257] }; item.bytes[256] = 200 - at as u8;
+        stack.push(item);
+        if at % 5 == 3 { if let Some(last) = stack.pop() { hash = mix(hash, last.bytes[0] as u64 * 256 + last.bytes[256] as u64); } }
+        at += 1;
+    }
+    while let Some(item) = stack.pop() { hash = mix(hash, item.bytes[128] as u64 * 256 + item.bytes[256] as u64); }
+    mix(hash, stack.len() as u64)
+}
+#[derive(Clone, Copy)]
+struct E300 { bytes: [u8; 300] }
+fn grow_300(count: usize) -> u64 {
+    let mut stack: Vec<E300> = Vec::new(); let mut hash = 1u64; let mut at = 0usize;
+    while at < count {
+        let mut item = E300 { bytes: [at as u8; 300] }; item.bytes[299] = 200 - at as u8;
+        stack.push(item);
+        if at % 5 == 3 { if let Some(last) = stack.pop() { hash = mix(hash, last.bytes[0] as u64 * 256 + last.bytes[299] as u64); } }
+        at += 1;
+    }
+    while let Some(item) = stack.pop() { hash = mix(hash, item.bytes[150] as u64 * 256 + item.bytes[299] as u64); }
+    mix(hash, stack.len() as u64)
+}
+pub fn probe() -> u64 {
+    let mut hash = 1u64;
+    hash = mix(hash, grow_1(23));
+    hash = mix(hash, grow_2(23));
+    hash = mix(hash, grow_3(23));
+    hash = mix(hash, grow_4(23));
+    hash = mix(hash, grow_8(23));
+    hash = mix(hash, grow_12(23));
+    hash = mix(hash, grow_24(23));
+    hash = mix(hash, grow_40(23));
+    hash = mix(hash, grow_56(23));
+    hash = mix(hash, grow_257(23));
+    hash = mix(hash, grow_300(23));
+    hash
+}

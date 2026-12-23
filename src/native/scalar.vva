@@ -21,8 +21,9 @@ impl Body<'_> {
                 self.a.rr(0x31, register, C, true);
             }
             TypeKind::Bool => {
-                self.a.immediate(C, 1);
-                self.a.rr(0x31, register, C, true);
+                self.a.constant_op(6, register, 1, false);
+                self.write_normalized(dst, register);
+                return Ok(());
             }
             TypeKind::Int { bits, signed } => {
                 if op == UnaryOp::Not {
@@ -440,9 +441,17 @@ impl Body<'_> {
         if self.wide_type(self.ty(src)) || self.wide_type(self.ty(dst)) {
             return self.wide_cast(dst, src);
         }
-        self.read(src, A);
         let from = self.program.types[self.ty(src)].kind.clone();
         let to = self.program.types[self.ty(dst)].kind.clone();
+        let float = |kind: &TypeKind| matches!(kind, TypeKind::F32 | TypeKind::F64);
+        if !float(&from) && !float(&to) {
+            // Writing the result extends it from the width of its type.
+            let register = self.registers[dst].unwrap_or(A);
+            self.read(src, register);
+            self.write(dst, register);
+            return Ok(());
+        }
+        self.read(src, A);
         let from_single = from == TypeKind::F32;
         let to_single = to == TypeKind::F32;
         match (from, to) {

@@ -19,7 +19,7 @@ fn written(op: &Op) -> Option<usize> {
 /// empty, because the checker requires equal live locals at entry and backedge. The source then lives as long as its last alias, and a
 /// view of any alias counts as a view of the source.
 pub(super) fn alias(
-    function: &Function, layout: &Layouts, first: &[usize], last: &mut [usize], borrowed: &mut [bool],
+    program: &Program, function: &Function, layout: &Layouts, first: &[usize], last: &mut [usize], borrowed: &mut [bool],
 ) -> Vec<usize> {
     let mut storage = Vec::new();
     for local in 0..function.locals.len() { storage.push(local); }
@@ -38,18 +38,19 @@ pub(super) fn alias(
         }
     }
     for (index, instruction) in function.body.iter().enumerate() {
-        if let Op::Read { dst, place, .. } = &instruction.op {
-            let source = place.local;
+        if let Some((copy, source)) = registers::repeated(program, function, layout, &instruction.op) {
+            // A reborrow may change the type of the reference, not its words.
             let ty = function.locals[source].ty;
-            if place.projections.is_empty() && *dst != source && ty == function.locals[*dst].ty
+            let words = ty == function.locals[copy].ty || matches!(instruction.op, Op::Borrow { .. });
+            if copy != source && words
                 && !layout.storage(ty).scalar && layout.storage(ty).bytes != 0
-                && writes[*dst] == 1 && writes[source] == 1
-                && first[*dst] == index * 2 + 1 && first[source] < index * 2
+                && writes[copy] == 1 && writes[source] == 1
+                && first[copy] == index * 2 + 1 && first[source] < index * 2
             {
                 let root = storage[source];
-                storage[*dst] = root;
-                last[source] = last[source].max(last[*dst]);
-                last[root] = last[root].max(last[*dst]);
+                storage[copy] = root;
+                last[source] = last[source].max(last[copy]);
+                last[root] = last[root].max(last[copy]);
             }
         }
     }

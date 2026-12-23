@@ -1,0 +1,583 @@
+// expect: value 17977653351
+// Repeated elements of every scalar width, short and long, between neighbours.
+fn mix(hash: u64, value: u64) -> u64 { (hash % 1000000007) * 31 + value % 1000000009 }
+struct F_u8_1 { before: u8, body: [u8; 1], after: u8 }
+fn fill_u8_1(value: u8) -> u64 {
+    let mut one = F_u8_1 { before: 171, body: [value; 1], after: 205 };
+    let two: [u8; 1] = [253u8; 1];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 1 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 1];
+    at = 0; while at < 1 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u8_3 { before: u8, body: [u8; 3], after: u8 }
+fn fill_u8_3(value: u8) -> u64 {
+    let mut one = F_u8_3 { before: 171, body: [value; 3], after: 205 };
+    let two: [u8; 3] = [253u8; 3];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 3 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 3];
+    at = 0; while at < 3 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u8_7 { before: u8, body: [u8; 7], after: u8 }
+fn fill_u8_7(value: u8) -> u64 {
+    let mut one = F_u8_7 { before: 171, body: [value; 7], after: 205 };
+    let two: [u8; 7] = [253u8; 7];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 7 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 7];
+    at = 0; while at < 7 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u8_8 { before: u8, body: [u8; 8], after: u8 }
+fn fill_u8_8(value: u8) -> u64 {
+    let mut one = F_u8_8 { before: 171, body: [value; 8], after: 205 };
+    let two: [u8; 8] = [253u8; 8];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 8 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 8];
+    at = 0; while at < 8 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u8_33 { before: u8, body: [u8; 33], after: u8 }
+fn fill_u8_33(value: u8) -> u64 {
+    let mut one = F_u8_33 { before: 171, body: [value; 33], after: 205 };
+    let two: [u8; 33] = [253u8; 33];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 33 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 33];
+    at = 0; while at < 33 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u8_300 { before: u8, body: [u8; 300], after: u8 }
+fn fill_u8_300(value: u8) -> u64 {
+    let mut one = F_u8_300 { before: 171, body: [value; 300], after: 205 };
+    let two: [u8; 300] = [253u8; 300];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 300 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 300];
+    at = 0; while at < 300 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i8_1 { before: u8, body: [i8; 1], after: u8 }
+fn fill_i8_1(value: i8) -> u64 {
+    let mut one = F_i8_1 { before: 171, body: [value; 1], after: 205 };
+    let two: [i8; 1] = [(-127); 1];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 1 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 1];
+    at = 0; while at < 1 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i8_3 { before: u8, body: [i8; 3], after: u8 }
+fn fill_i8_3(value: i8) -> u64 {
+    let mut one = F_i8_3 { before: 171, body: [value; 3], after: 205 };
+    let two: [i8; 3] = [(-127); 3];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 3 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 3];
+    at = 0; while at < 3 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i8_7 { before: u8, body: [i8; 7], after: u8 }
+fn fill_i8_7(value: i8) -> u64 {
+    let mut one = F_i8_7 { before: 171, body: [value; 7], after: 205 };
+    let two: [i8; 7] = [(-127); 7];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 7 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 7];
+    at = 0; while at < 7 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i8_8 { before: u8, body: [i8; 8], after: u8 }
+fn fill_i8_8(value: i8) -> u64 {
+    let mut one = F_i8_8 { before: 171, body: [value; 8], after: 205 };
+    let two: [i8; 8] = [(-127); 8];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 8 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 8];
+    at = 0; while at < 8 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i8_33 { before: u8, body: [i8; 33], after: u8 }
+fn fill_i8_33(value: i8) -> u64 {
+    let mut one = F_i8_33 { before: 171, body: [value; 33], after: 205 };
+    let two: [i8; 33] = [(-127); 33];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 33 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 33];
+    at = 0; while at < 33 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i8_300 { before: u8, body: [i8; 300], after: u8 }
+fn fill_i8_300(value: i8) -> u64 {
+    let mut one = F_i8_300 { before: 171, body: [value; 300], after: 205 };
+    let two: [i8; 300] = [(-127); 300];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 300 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 300];
+    at = 0; while at < 300 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u16_1 { before: u8, body: [u16; 1], after: u8 }
+fn fill_u16_1(value: u16) -> u64 {
+    let mut one = F_u16_1 { before: 171, body: [value; 1], after: 205 };
+    let two: [u16; 1] = [65533u16; 1];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 1 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 1];
+    at = 0; while at < 1 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u16_3 { before: u8, body: [u16; 3], after: u8 }
+fn fill_u16_3(value: u16) -> u64 {
+    let mut one = F_u16_3 { before: 171, body: [value; 3], after: 205 };
+    let two: [u16; 3] = [65533u16; 3];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 3 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 3];
+    at = 0; while at < 3 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u16_7 { before: u8, body: [u16; 7], after: u8 }
+fn fill_u16_7(value: u16) -> u64 {
+    let mut one = F_u16_7 { before: 171, body: [value; 7], after: 205 };
+    let two: [u16; 7] = [65533u16; 7];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 7 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 7];
+    at = 0; while at < 7 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u16_8 { before: u8, body: [u16; 8], after: u8 }
+fn fill_u16_8(value: u16) -> u64 {
+    let mut one = F_u16_8 { before: 171, body: [value; 8], after: 205 };
+    let two: [u16; 8] = [65533u16; 8];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 8 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 8];
+    at = 0; while at < 8 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u16_33 { before: u8, body: [u16; 33], after: u8 }
+fn fill_u16_33(value: u16) -> u64 {
+    let mut one = F_u16_33 { before: 171, body: [value; 33], after: 205 };
+    let two: [u16; 33] = [65533u16; 33];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 33 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 33];
+    at = 0; while at < 33 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u16_300 { before: u8, body: [u16; 300], after: u8 }
+fn fill_u16_300(value: u16) -> u64 {
+    let mut one = F_u16_300 { before: 171, body: [value; 300], after: 205 };
+    let two: [u16; 300] = [65533u16; 300];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 300 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 300];
+    at = 0; while at < 300 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i16_1 { before: u8, body: [i16; 1], after: u8 }
+fn fill_i16_1(value: i16) -> u64 {
+    let mut one = F_i16_1 { before: 171, body: [value; 1], after: 205 };
+    let two: [i16; 1] = [(-32767); 1];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 1 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 1];
+    at = 0; while at < 1 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i16_3 { before: u8, body: [i16; 3], after: u8 }
+fn fill_i16_3(value: i16) -> u64 {
+    let mut one = F_i16_3 { before: 171, body: [value; 3], after: 205 };
+    let two: [i16; 3] = [(-32767); 3];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 3 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 3];
+    at = 0; while at < 3 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i16_7 { before: u8, body: [i16; 7], after: u8 }
+fn fill_i16_7(value: i16) -> u64 {
+    let mut one = F_i16_7 { before: 171, body: [value; 7], after: 205 };
+    let two: [i16; 7] = [(-32767); 7];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 7 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 7];
+    at = 0; while at < 7 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i16_8 { before: u8, body: [i16; 8], after: u8 }
+fn fill_i16_8(value: i16) -> u64 {
+    let mut one = F_i16_8 { before: 171, body: [value; 8], after: 205 };
+    let two: [i16; 8] = [(-32767); 8];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 8 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 8];
+    at = 0; while at < 8 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i16_33 { before: u8, body: [i16; 33], after: u8 }
+fn fill_i16_33(value: i16) -> u64 {
+    let mut one = F_i16_33 { before: 171, body: [value; 33], after: 205 };
+    let two: [i16; 33] = [(-32767); 33];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 33 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 33];
+    at = 0; while at < 33 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i16_300 { before: u8, body: [i16; 300], after: u8 }
+fn fill_i16_300(value: i16) -> u64 {
+    let mut one = F_i16_300 { before: 171, body: [value; 300], after: 205 };
+    let two: [i16; 300] = [(-32767); 300];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 300 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 300];
+    at = 0; while at < 300 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u32_1 { before: u8, body: [u32; 1], after: u8 }
+fn fill_u32_1(value: u32) -> u64 {
+    let mut one = F_u32_1 { before: 171, body: [value; 1], after: 205 };
+    let two: [u32; 1] = [4294967293u32; 1];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 1 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 1];
+    at = 0; while at < 1 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u32_3 { before: u8, body: [u32; 3], after: u8 }
+fn fill_u32_3(value: u32) -> u64 {
+    let mut one = F_u32_3 { before: 171, body: [value; 3], after: 205 };
+    let two: [u32; 3] = [4294967293u32; 3];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 3 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 3];
+    at = 0; while at < 3 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u32_7 { before: u8, body: [u32; 7], after: u8 }
+fn fill_u32_7(value: u32) -> u64 {
+    let mut one = F_u32_7 { before: 171, body: [value; 7], after: 205 };
+    let two: [u32; 7] = [4294967293u32; 7];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 7 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 7];
+    at = 0; while at < 7 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u32_8 { before: u8, body: [u32; 8], after: u8 }
+fn fill_u32_8(value: u32) -> u64 {
+    let mut one = F_u32_8 { before: 171, body: [value; 8], after: 205 };
+    let two: [u32; 8] = [4294967293u32; 8];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 8 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 8];
+    at = 0; while at < 8 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u32_33 { before: u8, body: [u32; 33], after: u8 }
+fn fill_u32_33(value: u32) -> u64 {
+    let mut one = F_u32_33 { before: 171, body: [value; 33], after: 205 };
+    let two: [u32; 33] = [4294967293u32; 33];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 33 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 33];
+    at = 0; while at < 33 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u32_300 { before: u8, body: [u32; 300], after: u8 }
+fn fill_u32_300(value: u32) -> u64 {
+    let mut one = F_u32_300 { before: 171, body: [value; 300], after: 205 };
+    let two: [u32; 300] = [4294967293u32; 300];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 300 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 300];
+    at = 0; while at < 300 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i32_1 { before: u8, body: [i32; 1], after: u8 }
+fn fill_i32_1(value: i32) -> u64 {
+    let mut one = F_i32_1 { before: 171, body: [value; 1], after: 205 };
+    let two: [i32; 1] = [(-2147483647); 1];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 1 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 1];
+    at = 0; while at < 1 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i32_3 { before: u8, body: [i32; 3], after: u8 }
+fn fill_i32_3(value: i32) -> u64 {
+    let mut one = F_i32_3 { before: 171, body: [value; 3], after: 205 };
+    let two: [i32; 3] = [(-2147483647); 3];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 3 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 3];
+    at = 0; while at < 3 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i32_7 { before: u8, body: [i32; 7], after: u8 }
+fn fill_i32_7(value: i32) -> u64 {
+    let mut one = F_i32_7 { before: 171, body: [value; 7], after: 205 };
+    let two: [i32; 7] = [(-2147483647); 7];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 7 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 7];
+    at = 0; while at < 7 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i32_8 { before: u8, body: [i32; 8], after: u8 }
+fn fill_i32_8(value: i32) -> u64 {
+    let mut one = F_i32_8 { before: 171, body: [value; 8], after: 205 };
+    let two: [i32; 8] = [(-2147483647); 8];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 8 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 8];
+    at = 0; while at < 8 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i32_33 { before: u8, body: [i32; 33], after: u8 }
+fn fill_i32_33(value: i32) -> u64 {
+    let mut one = F_i32_33 { before: 171, body: [value; 33], after: 205 };
+    let two: [i32; 33] = [(-2147483647); 33];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 33 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 33];
+    at = 0; while at < 33 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i32_300 { before: u8, body: [i32; 300], after: u8 }
+fn fill_i32_300(value: i32) -> u64 {
+    let mut one = F_i32_300 { before: 171, body: [value; 300], after: 205 };
+    let two: [i32; 300] = [(-2147483647); 300];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 300 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 300];
+    at = 0; while at < 300 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u64_1 { before: u8, body: [u64; 1], after: u8 }
+fn fill_u64_1(value: u64) -> u64 {
+    let mut one = F_u64_1 { before: 171, body: [value; 1], after: 205 };
+    let two: [u64; 1] = [18446744073709551613u64; 1];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 1 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 1];
+    at = 0; while at < 1 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u64_3 { before: u8, body: [u64; 3], after: u8 }
+fn fill_u64_3(value: u64) -> u64 {
+    let mut one = F_u64_3 { before: 171, body: [value; 3], after: 205 };
+    let two: [u64; 3] = [18446744073709551613u64; 3];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 3 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 3];
+    at = 0; while at < 3 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u64_7 { before: u8, body: [u64; 7], after: u8 }
+fn fill_u64_7(value: u64) -> u64 {
+    let mut one = F_u64_7 { before: 171, body: [value; 7], after: 205 };
+    let two: [u64; 7] = [18446744073709551613u64; 7];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 7 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 7];
+    at = 0; while at < 7 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u64_8 { before: u8, body: [u64; 8], after: u8 }
+fn fill_u64_8(value: u64) -> u64 {
+    let mut one = F_u64_8 { before: 171, body: [value; 8], after: 205 };
+    let two: [u64; 8] = [18446744073709551613u64; 8];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 8 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 8];
+    at = 0; while at < 8 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u64_33 { before: u8, body: [u64; 33], after: u8 }
+fn fill_u64_33(value: u64) -> u64 {
+    let mut one = F_u64_33 { before: 171, body: [value; 33], after: 205 };
+    let two: [u64; 33] = [18446744073709551613u64; 33];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 33 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 33];
+    at = 0; while at < 33 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_u64_300 { before: u8, body: [u64; 300], after: u8 }
+fn fill_u64_300(value: u64) -> u64 {
+    let mut one = F_u64_300 { before: 171, body: [value; 300], after: 205 };
+    let two: [u64; 300] = [18446744073709551613u64; 300];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 300 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 300];
+    at = 0; while at < 300 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i64_1 { before: u8, body: [i64; 1], after: u8 }
+fn fill_i64_1(value: i64) -> u64 {
+    let mut one = F_i64_1 { before: 171, body: [value; 1], after: 205 };
+    let two: [i64; 1] = [(-9223372036854775807); 1];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 1 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 1];
+    at = 0; while at < 1 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i64_3 { before: u8, body: [i64; 3], after: u8 }
+fn fill_i64_3(value: i64) -> u64 {
+    let mut one = F_i64_3 { before: 171, body: [value; 3], after: 205 };
+    let two: [i64; 3] = [(-9223372036854775807); 3];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 3 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 3];
+    at = 0; while at < 3 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i64_7 { before: u8, body: [i64; 7], after: u8 }
+fn fill_i64_7(value: i64) -> u64 {
+    let mut one = F_i64_7 { before: 171, body: [value; 7], after: 205 };
+    let two: [i64; 7] = [(-9223372036854775807); 7];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 7 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 7];
+    at = 0; while at < 7 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i64_8 { before: u8, body: [i64; 8], after: u8 }
+fn fill_i64_8(value: i64) -> u64 {
+    let mut one = F_i64_8 { before: 171, body: [value; 8], after: 205 };
+    let two: [i64; 8] = [(-9223372036854775807); 8];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 8 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 8];
+    at = 0; while at < 8 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i64_33 { before: u8, body: [i64; 33], after: u8 }
+fn fill_i64_33(value: i64) -> u64 {
+    let mut one = F_i64_33 { before: 171, body: [value; 33], after: 205 };
+    let two: [i64; 33] = [(-9223372036854775807); 33];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 33 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 33];
+    at = 0; while at < 33 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+struct F_i64_300 { before: u8, body: [i64; 300], after: u8 }
+fn fill_i64_300(value: i64) -> u64 {
+    let mut one = F_i64_300 { before: 171, body: [value; 300], after: 205 };
+    let two: [i64; 300] = [(-9223372036854775807); 300];
+    let mut hash = 7u64; let mut at = 0usize;
+    while at < 300 { hash = mix(hash, one.body[at] as u64); hash = mix(hash, two[at] as u64); at += 1; }
+    one.body = [0; 300];
+    at = 0; while at < 300 { assert!(one.body[at] == 0); at += 1; }
+    assert!(one.before == 171 && one.after == 205);
+    hash
+}
+pub fn probe() -> u64 {
+    let mut hash = 1u64;
+    hash = mix(hash, fill_u8_1(85));
+    hash = mix(hash, fill_u8_3(85));
+    hash = mix(hash, fill_u8_7(85));
+    hash = mix(hash, fill_u8_8(136));
+    hash = mix(hash, fill_u8_33(85));
+    hash = mix(hash, fill_u8_300(136));
+    hash = mix(hash, fill_i8_1(42));
+    hash = mix(hash, fill_i8_3(42));
+    hash = mix(hash, fill_i8_7(42));
+    hash = mix(hash, fill_i8_8((-123)));
+    hash = mix(hash, fill_i8_33(42));
+    hash = mix(hash, fill_i8_300((-123)));
+    hash = mix(hash, fill_u16_1(21845));
+    hash = mix(hash, fill_u16_3(21845));
+    hash = mix(hash, fill_u16_7(21845));
+    hash = mix(hash, fill_u16_8(32776));
+    hash = mix(hash, fill_u16_33(21845));
+    hash = mix(hash, fill_u16_300(32776));
+    hash = mix(hash, fill_i16_1(10922));
+    hash = mix(hash, fill_i16_3(10922));
+    hash = mix(hash, fill_i16_7(10922));
+    hash = mix(hash, fill_i16_8((-32763)));
+    hash = mix(hash, fill_i16_33(10922));
+    hash = mix(hash, fill_i16_300((-32763)));
+    hash = mix(hash, fill_u32_1(1431655765));
+    hash = mix(hash, fill_u32_3(1431655765));
+    hash = mix(hash, fill_u32_7(1431655765));
+    hash = mix(hash, fill_u32_8(2147483656));
+    hash = mix(hash, fill_u32_33(1431655765));
+    hash = mix(hash, fill_u32_300(2147483656));
+    hash = mix(hash, fill_i32_1(715827882));
+    hash = mix(hash, fill_i32_3(715827882));
+    hash = mix(hash, fill_i32_7(715827882));
+    hash = mix(hash, fill_i32_8((-2147483643)));
+    hash = mix(hash, fill_i32_33(715827882));
+    hash = mix(hash, fill_i32_300((-2147483643)));
+    hash = mix(hash, fill_u64_1(6148914691236517205));
+    hash = mix(hash, fill_u64_3(6148914691236517205));
+    hash = mix(hash, fill_u64_7(6148914691236517205));
+    hash = mix(hash, fill_u64_8(9223372036854775816));
+    hash = mix(hash, fill_u64_33(6148914691236517205));
+    hash = mix(hash, fill_u64_300(9223372036854775816));
+    hash = mix(hash, fill_i64_1(3074457345618258602));
+    hash = mix(hash, fill_i64_3(3074457345618258602));
+    hash = mix(hash, fill_i64_7(3074457345618258602));
+    hash = mix(hash, fill_i64_8((-9223372036854775803)));
+    hash = mix(hash, fill_i64_33(3074457345618258602));
+    hash = mix(hash, fill_i64_300((-9223372036854775803)));
+    hash
+}

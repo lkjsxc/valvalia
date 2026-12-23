@@ -619,7 +619,20 @@ impl<'a> Body<'a> {
             }
         }
         let start = if self.a.copy_sites_enabled() { self.a.bytes.len() } else { 0usize };
-        if direct { copy_direct(self.a, destination.0, destination.1, source.0, source.1, bytes); }
+        if direct && bytes > 32 && bytes <= 64 && destination.0 == BP && source.0 == BP
+            && (destination.1 + bytes as i64 <= source.1 || source.1 + bytes as i64 <= destination.1) {
+            // Two frame slots apart: a vector load of words just stored would wait for them.
+            let kind = self.a.scope_kind(KIND_COPY);
+            let mut offset = 0u64;
+            let mut width = 8u64;
+            while offset < bytes {
+                if bytes - offset < width { width /= 2; continue; }
+                self.a.load_width(A, BP, source.1 + offset as i64, width as u8, false);
+                self.a.store_width(BP, destination.1 + offset as i64, A, width as u8);
+                offset += width;
+            }
+            self.a.scope_kind(kind);
+        } else if direct { copy_direct(self.a, destination.0, destination.1, source.0, source.1, bytes); }
         else { copy_bytes(self.a, self.platform, bytes); }
         if self.a.copy_sites_enabled() {
             record_copy(self.a, self.program, self.function_index, self.instruction_index, subsite, start, bytes);
@@ -708,7 +721,12 @@ impl<'a> Body<'a> {
     fn place_memory(&mut self, place: &Place) -> Result<(usize, u8, i64), Diagnostic> {
         let mut ty = self.ty(place.local);
         let mut at = 0usize;
-        let (mut base, mut offset) = self.local_memory(place.local, R10);
+        let held = self.registers[place.local];
+        if (held.is_some() || self.constants[place.local].is_some())
+            && !matches!(place.projections.first(), Some(Projection::Deref)) {
+            return Err(self.problem("a value in a register has no address"));
+        }
+        let (mut base, mut offset) = if held.is_some() { (R10, 0) } else { self.local_memory(place.local, R10) };
         // The index register once the bounds of a borrowed slice are checked.
         let mut checked: Option<u8> = None;
         while at < place.projections.len() {
@@ -742,8 +760,10 @@ impl<'a> Body<'a> {
                             None => self.a.load(R11, base, offset + 8),
                         }
                     }
-                    self.a.load(R10, base, offset);
-                    base = R10;
+                    base = match held {
+                        Some(register) if at == 0 => register,
+                        _ => { self.a.load(R10, base, offset); R10 }
+                    };
                     offset = 0;
                     ty = inner;
                 }
@@ -1153,7 +1173,7 @@ impl<'a> Body<'a> {
         self.ownership.change(self.a, place, false);
         Ok(())
     }
-    fn emit(&mut self, instruction: &ir::Instruction, at: usize) -> Result<(), Diagnostic> {
+    fn locate(&mut self, instruction: &ir::Instruction, at: usize) {
         if self.a.copy_sites_enabled() { self.instruction_index = at; }
         self.site = Span {
             file: instruction.file.unwrap_or(self.function.file) + self.source_base,
@@ -1164,25 +1184,91 @@ impl<'a> Body<'a> {
         };
         self.a
             .location(self.site.file, self.site.line, self.site.column);
+    }
+    /// The label a break or continue goes to.
+    fn transfer(&mut self, op: &Op) -> Result<Label, Diagnostic> {
+        let mut depth = match op {
+            Op::BreakTo { depth } | Op::ContinueTo { depth } => *depth,
+            _ => 0,
+        };
+        let continuation = matches!(op, Op::Continue | Op::ContinueTo { .. });
+        let mut index = self.controls.len();
+        while index != 0 {
+            index -= 1;
+            if let Control::Loop { start, end } = self.controls[index] {
+                if depth == 0 { return Ok(if continuation { start } else { end }); }
+                depth -= 1;
+            }
+        }
+        Err(self.problem("checked loop transfer has no target"))
+    }
+    /// The end of an `else` arm at `at` that emits nothing.
+    fn empty_else(&self, at: usize) -> Option<usize> {
+        let mut next = at + 1;
+        while next < self.function.body.len() && matches!(self.function.body[next].op, Op::Unit { .. }) { next += 1; }
+        if next < self.function.body.len() && matches!(self.function.body[next].op, Op::End) { Some(next) } else { None }
+    }
+    /// Enter the `if` at `at` when `holds` is its condition. An arm that only
+    /// leaves or repeats a loop is one branch. Returns the next instruction.
+    fn branch(&mut self, holds: u8, at: usize) -> Result<usize, Diagnostic> {
+        let function = self.function;
+        if at + 2 < function.body.len() && matches!(function.body[at + 1].op,
+            Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. }) {
+            let end = match function.body[at + 2].op {
+                Op::End => Some(at + 2),
+                Op::Else => self.empty_else(at + 2),
+                _ => None,
+            };
+            if let Some(end) = end {
+                let target = self.transfer(&function.body[at + 1].op)?;
+                self.a.condition(holds, target);
+                return Ok(end + 1);
+            }
+        }
+        let otherwise = self.a.label();
+        let end = self.a.label();
+        self.a.condition(holds ^ 1, otherwise);
+        self.controls.push(Control::Conditional { otherwise, end, has_else: false });
+        Ok(at + 1)
+    }
+    fn emit(&mut self, instruction: &ir::Instruction, at: usize) -> Result<(), Diagnostic> {
+        self.locate(instruction, at);
         let call_kind = match instruction.op {
             Op::Call { .. } | Op::Invoke { .. } | Op::DynCall { .. } => Some(self.a.scope_kind(KIND_ARGUMENT)),
             Op::Return { .. } => Some(self.a.scope_kind(KIND_RETURN)),
             _ => None,
         };
         self.consume_inputs(&instruction.op);
+        if let Some(dst) = instruction.op.destination() {
+            if self.constants[dst].is_some() { self.mark(dst); return Ok(()); }
+        }
+        if let Some((dst, source)) = registers::repeated(self.program, self.function, self.layout, &instruction.op) {
+            if self.layout.storage(self.ty(dst)).scalar || !matches!(instruction.op, Op::Borrow { .. }) {
+                self.copy_local(dst, source);
+            } else {
+                if self.indirect[dst] != self.indirect[source] || self.slots[dst] != self.slots[source] {
+                    self.read_word(source, 0, A);
+                    self.write_word(dst, 0, A);
+                    self.read_word(source, 1, A);
+                    self.write_word(dst, 1, A);
+                }
+                self.mark(dst);
+            }
+            return Ok(());
+        }
         match &instruction.op {
             Op::Int { dst, value } => {
                 if self.wide_type(self.ty(*dst)) {
                     self.a.immediate(A, *value as u64);
                     self.a.immediate(D, if *value < 0 { !0u64 } else { 0u64 });
                     self.wide_write(*dst, A, D);
-                } else if self.constants[*dst].is_none() {
+                } else {
                     let register = self.registers[*dst].unwrap_or(A);
                     self.a.immediate(register, *value as u64);
                     self.write(*dst, register);
                 }
             }
-            Op::Float { dst, bits } => if self.constants[*dst].is_none() {
+            Op::Float { dst, bits } => {
                 let register = self.registers[*dst].unwrap_or(A);
                 self.a.immediate(register, *bits);
                 self.write(*dst, register);
@@ -1214,10 +1300,6 @@ impl<'a> Body<'a> {
                 self.write(*dst, A);
             }
             Op::Read { dst, place, .. } => {
-                if place.projections.is_empty() {
-                    self.copy_local(*dst, place.local);
-                    return Ok(());
-                }
                 let (ty, base, offset) = self.place_memory(place)?;
                 let scalar = self.layout.storage(ty).scalar;
                 if self.layout.storage(ty).bytes == 0 {
@@ -1236,17 +1318,20 @@ impl<'a> Body<'a> {
                 }
             }
             Op::Borrow { dst, place, .. } => {
-                let ty = self.place_address(place, A)?;
-                if matches!(
+                let (ty, base, offset) = self.place_memory(place)?;
+                let wide = matches!(
                     self.program.types[ty].kind,
                     TypeKind::Slice { .. } | TypeKind::Str | TypeKind::Function { .. } | TypeKind::Dyn { .. }
-                ) {
+                );
+                let register = if wide { A } else { self.registers[*dst].unwrap_or(A) };
+                if offset == 0 { self.a.mov(register, base); } else { self.a.lea(register, base, offset); }
+                if wide {
                     self.write_word(*dst, 0, A);
                     self.a.load(A, BP, self.scratch[7]);
                     self.write_word(*dst, 1, A);
                     self.mark(*dst);
                 } else {
-                    self.write(*dst, A);
+                    self.write_normalized(*dst, register);
                 }
             }
             Op::SliceBorrow { dst, place, .. } => {
@@ -1336,10 +1421,13 @@ impl<'a> Body<'a> {
                     TypeKind::Array { inner, .. } => inner,
                     _ => return Err(self.problem("checked array constructor has no array")),
                 };
+                // A direct copy never changes its base registers.
+                let reload = self.layout.storage(inner).bytes > DIRECT_COPY;
+                let mut target = self.local_memory(*dst, DI);
                 for index in 0..elements.len() {
-                    let (base, offset) = self.local_memory(*dst, DI);
-                    let to = offset + (index as u64 * self.layout.stride(inner)) as i64;
-                    self.store_local((base, to), elements[index], inner, index);
+                    if reload && index != 0 { target = self.local_memory(*dst, DI); }
+                    let to = target.1 + (index as u64 * self.layout.stride(inner)) as i64;
+                    self.store_local((target.0, to), elements[index], inner, index);
                 }
                 self.mark(*dst);
             }
@@ -1349,15 +1437,15 @@ impl<'a> Body<'a> {
                     _ => None,
                 };
                 let ty = self.ty(*dst);
+                let mut target = self.local_memory(*dst, DI);
                 if let Some(variant) = variant {
-                    let (base, offset) = self.local_memory(*dst, DI);
-                    self.a.store_constant(base, offset, variant as i64, 8);
+                    self.a.store_constant(target.0, target.1, variant as i64, 8);
                 }
                 for index in 0..fields.len() {
-                    let (base, offset) = self.local_memory(*dst, DI);
-                    let to = offset + self.layout.field_offset(ty, variant, index) as i64;
+                    let to = target.1 + self.layout.field_offset(ty, variant, index) as i64;
                     let field_ty = self.ty(fields[index]);
-                    self.store_local((base, to), fields[index], field_ty, index);
+                    self.store_local((target.0, to), fields[index], field_ty, index);
+                    if self.layout.storage(field_ty).bytes > DIRECT_COPY { target = self.local_memory(*dst, DI); }
                 }
                 self.mark(*dst);
             }
@@ -1375,18 +1463,7 @@ impl<'a> Body<'a> {
                 self.write_normalized(*dst, A);
             }
             Op::Intrinsic { dst, name, args } => self.intrinsic(*dst, *name, args)?,
-            Op::If { condition } => {
-                let otherwise = self.a.label();
-                let end = self.a.label();
-                let register = self.operand(*condition, A);
-                self.a.test(register, true);
-                self.a.condition(4, otherwise);
-                self.controls.push(Control::Conditional {
-                    otherwise,
-                    end,
-                    has_else: false,
-                });
-            }
+            Op::If { .. } => return Err(self.problem("a branch is selected with its test")),
             Op::Else => {
                 let control = self
                     .controls
@@ -1394,7 +1471,7 @@ impl<'a> Body<'a> {
                     .ok_or_else(|| self.problem("checked else has no region"))?;
                 match control {
                     Control::Conditional { otherwise, end, .. } => {
-                        self.a.jump(end);
+                        if !self.a.unreachable() && self.empty_else(at).is_none() { self.a.jump(end); }
                         self.a.bind(otherwise);
                         self.controls.push(Control::Conditional {
                             otherwise,
@@ -1425,34 +1502,16 @@ impl<'a> Body<'a> {
                         if !has_else {
                             self.a.bind(otherwise);
                         }
-                        self.a.bind(end);
+                        self.a.land(end);
                     }
                     Control::Loop { start, end } => {
-                        self.a.jump(start);
-                        self.a.bind(end);
+                        if !self.a.unreachable() { self.a.jump(start); }
+                        self.a.land(end);
                     }
                 }
             }
             Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. } => {
-                let mut depth = match instruction.op {
-                    Op::BreakTo { depth } | Op::ContinueTo { depth } => depth,
-                    _ => 0,
-                };
-                let continuation = matches!(instruction.op, Op::Continue | Op::ContinueTo { .. });
-                let mut index = self.controls.len();
-                let mut target = None;
-                while index != 0 {
-                    index -= 1;
-                    if let Control::Loop { start, end } = self.controls[index] {
-                        if depth == 0 {
-                            target = Some(if continuation { start } else { end });
-                            break;
-                        }
-                        depth -= 1;
-                    }
-                }
-                let target =
-                    target.ok_or_else(|| self.problem("checked loop transfer has no target"))?;
+                let target = self.transfer(&instruction.op)?;
                 self.a.jump(target);
             }
             Op::Return { src } => {
@@ -1491,6 +1550,12 @@ impl<'a> Body<'a> {
 impl Body<'_> {
     /// Compare the tag of an enum in memory with a variant.
     fn tag_test(&mut self, place: &Place, variant: usize) -> Result<(), Diagnostic> {
+        if let Some(register) = self.registers[place.local] {
+            if place.projections.is_empty() {
+                self.a.compare_word(register, 0, variant as i64);
+                return Ok(());
+            }
+        }
         let (ty, mut base, mut offset) = self.place_memory(place)?;
         if matches!(self.program.types[ty].kind, TypeKind::Ref { .. }) {
             self.a.load(R10, base, offset);
@@ -1500,34 +1565,48 @@ impl Body<'_> {
         self.a.compare_word(base, offset, variant as i64);
         Ok(())
     }
-    /// Branch on the flags of a test whose only use is the `if` after it. The
-    /// checker makes the `if` consume its condition, so the bool is not stored.
-    fn tested_branch(&mut self, test: &ir::Instruction, branch: &ir::Instruction, at: usize) -> Result<bool, Diagnostic> {
-        let Op::If { condition } = branch.op else { return Ok(false); };
-        if test.op.destination() != Some(condition) { return Ok(false); }
-        let comparable = match &test.op {
+    /// Branch on the flags of a test whose only use is the next `if`. The
+    /// checker makes that `if` and a negation consume it, so no bool is stored.
+    /// Returns the next instruction.
+    fn tested_branch(&mut self, at: usize) -> Result<Option<usize>, Diagnostic> {
+        let function = self.function;
+        let test = &function.body[at];
+        let testable = match &test.op {
             Op::TagTest { .. } => true,
+            Op::Unary { op: UnaryOp::Not, src, .. } => matches!(self.program.types[self.ty(*src)].kind, TypeKind::Bool),
             Op::Binary { op, left, .. } => self.comparable(*op, *left),
             _ => false,
         };
-        if !comparable { return Ok(false); }
-        if self.a.copy_sites_enabled() { self.instruction_index = at; }
-        self.site = Span {
-            file: test.file.unwrap_or(self.function.file) + self.source_base,
-            start: 0, end: 0, line: test.line, column: test.column,
-        };
-        self.a.location(self.site.file, self.site.line, self.site.column);
+        if !testable { return Ok(None); }
+        let Some(first) = test.op.destination() else { return Ok(None); };
+        // Drops that emit nothing keep the flags, and a negation inverts them.
+        let mut value = first;
+        let mut inverted = 0u8;
+        let mut next = at + 1;
+        loop {
+            if next >= function.body.len() || self.constants[value].is_some() { return Ok(None); }
+            match &function.body[next].op {
+                Op::Drop { place } | Op::DropIf { place } if place.projections.is_empty()
+                    && !self.layout.storage(self.ty(place.local)).cleanup => {}
+                Op::Unary { dst, op: UnaryOp::Not, src } if *src == value => { value = *dst; inverted ^= 1; }
+                Op::If { condition } if *condition == value => break,
+                _ => return Ok(None),
+            }
+            next += 1;
+        }
+        self.locate(test, at);
         self.consume_inputs(&test.op);
         let holds = match &test.op {
             Op::TagTest { place, variant, .. } => { self.tag_test(place, *variant)?; 4u8 }
+            Op::Unary { src, .. } => {
+                let register = self.operand(*src, A);
+                self.a.test(register, true);
+                4u8
+            }
             Op::Binary { op, left, right, .. } => self.compare_scalars(*op, *left, *right),
-            _ => return Ok(false),
+            _ => return Ok(None),
         };
-        let otherwise = self.a.label();
-        let end = self.a.label();
-        self.a.condition(holds ^ 1, otherwise);
-        self.controls.push(Control::Conditional { otherwise, end, has_else: false });
-        Ok(true)
+        Ok(Some(self.branch(holds ^ inverted, next)?))
     }
 }
 struct Selection<'a> {
@@ -1705,15 +1784,20 @@ fn emit_function(
         } else if let Some((source, destination, count, bits)) = scalar::rotation(program, function, at) {
             body.emit_rotation(&function.body[at + 6usize], source, destination, count, bits);
             at += 7usize;
-        } else if at + 1 < function.body.len()
-            && body.tested_branch(&function.body[at], &function.body[at + 1], at)? {
-            at += 2usize;
+        } else if let Some(next) = body.tested_branch(at)? {
+            at = next;
+        } else if let Op::If { condition } = &function.body[at].op {
+            body.locate(&function.body[at], at);
+            body.consume_inputs(&function.body[at].op);
+            let register = body.operand(*condition, A);
+            body.a.test(register, true);
+            at = body.branch(5, at)?;
         } else {
             body.emit(&function.body[at], at)?;
             at += 1usize;
         }
     }
-    body.a.bind(return_label);
+    body.a.land(return_label);
     let return_kind = body.a.scope_kind(KIND_PROLOGUE);
     for (register, slot) in &saved {
         body.a.load(*register, BP, *slot);
@@ -2498,7 +2582,7 @@ impl<'a> Body<'a> {
     // register value use this path. All other writes retain normalization.
     fn write_normalized(&mut self, local: usize, register: u8) {
         let storage = self.layout.storage(self.ty(local));
-        if storage.bytes != 0 {
+        if storage.bytes != 0 && self.constants[local].is_none() {
             if let Some(assigned) = self.registers[local] {
                 self.a.mov(assigned, register);
             } else {
