@@ -12,7 +12,61 @@ pub(super) struct ReferenceSchedule {
     pub(super) pending: BTreeSet<usize>,
 }
 
+/// The statement or tail under construction in the innermost block, in source
+/// offsets. Absent where code can run again within it, such as a loop condition.
+#[derive(Clone, Copy)]
+pub(super) struct Evaluation {
+    pub(super) locals: usize,
+    pub(super) block: usize,
+    pub(super) statement: usize,
+    pub(super) begin: usize,
+    pub(super) end: usize,
+}
+
+/// How many of the ascending positions lie before the limit.
+pub(super) fn uses_before(positions: &[usize], limit: usize) -> usize {
+    let mut at = 0;
+    let mut end = positions.len();
+    while at < end {
+        let middle = at + (end - at) / 2;
+        if positions[middle] < limit { at = middle + 1; } else { end = middle; }
+    }
+    at
+}
+
 impl Builder<'_, '_> {
+    /// A condition or left operand has become a plain bool. End the references
+    /// of this block that only it still used, before control flow divides. A use
+    /// elsewhere in the statement keeps its reference: evaluation order can
+    /// differ from lexical order, as for an assignment's destination.
+    pub(super) fn end_operand_borrows(&mut self, operand: usize, next: usize, line: usize) {
+        let Some(evaluation) = self.evaluation else { return; };
+        if !self.reachable { return; }
+        let (begin, end, first, next) = match &self.compiler.expanded_order {
+            Some(order) => match (order.remaining(evaluation.block, evaluation.statement), order.operand(operand)) {
+                (Some((begin, end)), Some((first, next))) => (begin, end, first, next),
+                _ => return,
+            },
+            None => (evaluation.begin, evaluation.end, self.compiler.source.exprs[operand].span.start, next),
+        };
+        let mut unused = BTreeSet::new();
+        for local in super::live_indices(&self.references, evaluation.locals) {
+            if self.compiler.closure_reference_fields(self.ty(local)).is_empty() && !self.ends_silently(local) { continue; }
+            let name = &self.function.locals[local].name;
+            let positions = match &self.compiler.expanded_order {
+                Some(order) => order.uses.get(name),
+                None => self.compiler.uses.get(&(self.file, name.clone())),
+            };
+            if let Some(positions) = positions {
+                let from = uses_before(positions, begin);
+                let to = uses_before(positions, end);
+                if from < to && (positions[from] < first || positions[to - 1] >= next) { continue; }
+            }
+            unused.insert(local);
+        }
+        self.drop_unused_references(unused, line);
+    }
+
     fn storage_dependencies(&self, place: &ir::Place) -> BTreeSet<usize> {
         let mut storage = BTreeSet::new();
         storage.insert(place.local);

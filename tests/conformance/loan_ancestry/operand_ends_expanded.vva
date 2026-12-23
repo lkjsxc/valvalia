@@ -1,0 +1,62 @@
+// expect: value 876534421
+// The same with occurrences ordered after macro expansion.
+macro_rules! or { ($a:expr, $b:expr) => { $a || $b } }
+fn look(k: &String) -> bool { k.len() == 1usize }
+fn grow(k: &mut String) -> bool { k.push('x'); k.len() > 5usize }
+fn part(k: &String) -> &str { &k[..] }
+fn either() -> usize {
+    let mut name = String::from("ab");
+    let key = &mut name;
+    if or!(look(key), name.len() == 2usize) { 1usize } else { 0usize }
+}
+fn both() -> usize {
+    let mut name = String::from("a");
+    let key = &mut name;
+    let hit = look(key) && { name.push('b'); name.len() == 2usize };
+    if hit { name.len() } else { 0usize }
+}
+fn chain(flag: bool) -> usize {
+    let mut name = String::from("ab");
+    let key = &mut name;
+    if flag || (grow(key) || name.len() == 3usize) && name.len() < 9usize { name.push('z'); }
+    name.len()
+}
+fn branch() -> usize {
+    let mut name = String::from("ab");
+    let key = &mut name;
+    if grow(key) { 0usize } else { name.push('y'); name.len() }
+}
+fn other_branch(flag: bool) -> usize {
+    let mut name = String::from("ab");
+    let key = &mut name;
+    if flag { 1usize } else if key.len() == 7usize { 2usize } else { name.push('y'); name.len() }
+}
+fn temporary() -> usize {
+    let mut name = String::from("ab");
+    let key = &mut name;
+    if part(key).len() == 1usize || { name.push('c'); name.len() == 3usize } { 5usize } else { 0usize }
+}
+fn derived() -> usize {
+    let mut name = String::from("ab");
+    let key = &mut name;
+    let view = part(key);
+    if or!(view.len() == 1usize, { name.push('c'); name.len() == 3usize }) { 6usize } else { 0usize }
+}
+fn captured() -> usize {
+    let mut name = String::from("ab");
+    let test = || name.len() == 1usize;
+    if test() || { name.push('c'); name.len() == 3usize } { 7usize } else { 0usize }
+}
+fn turns() -> usize {
+    let mut name = String::from("ab");
+    let mut n = 0usize;
+    for i in 0..3usize {
+        let key = &mut name;
+        if grow(key) || name.len() > i { n += 1usize; }
+    }
+    n + name.len()
+}
+pub fn probe() -> usize {
+    either() + both() * 10usize + chain(false) * 100usize + branch() * 1000usize + other_branch(false) * 10000usize
+        + temporary() * 100000usize + derived() * 1000000usize + captured() * 10000000usize + turns() * 100000000usize
+}

@@ -1,0 +1,18 @@
+// expect: value 1213
+// Temporaries of a left operand end before the right operand runs, as in Rust.
+use std::cell::RefCell;
+struct Mark<'a> { log: &'a RefCell<usize>, digit: usize }
+impl Mark<'_> { fn no(&self) -> bool { false } }
+impl Drop for Mark<'_> { fn drop(&mut self) { note(self.log, self.digit); } }
+fn note(log: &RefCell<usize>, digit: usize) -> bool {
+    let old = *log.borrow();
+    *log.borrow_mut() = old * 10usize + digit;
+    true
+}
+pub fn probe() -> usize {
+    let log = RefCell::new(0usize);
+    let hit = Mark { log: &log, digit: 1usize }.no() || note(&log, 2usize) && !Mark { log: &log, digit: 1usize }.no();
+    if hit { note(&log, 3usize); }
+    let n = *log.borrow();
+    n
+}
