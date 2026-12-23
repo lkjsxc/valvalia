@@ -25,14 +25,21 @@ impl Infer<'_, '_> {
             let right = self.definition.root(right);
             if left == right || !seen.insert((left, right)) { continue; }
             match (self.shape(left), self.shape(right)) {
-                (None, Some(shape)) => {
-                    let input = &self.definition.nodes[left];
+                // Either the operand or a generic call's bound can still be
+                // a literal. Its numeric kind already excludes a nominal type.
+                (None, Some(shape)) | (Some(shape), None) => {
+                    let open = if self.shape(left).is_none() { left } else { right };
+                    let input = &self.definition.nodes[open];
                     if input.integer && !shape.integer() { return false; }
                     if input.float && !matches!(shape, Shape::Atom(name) if matches!(name.as_str(), "f32" | "f64")) {
                         return false;
                     }
                 }
-                (_, None) => {}
+                (None, None) => {
+                    let a = &self.definition.nodes[left];
+                    let b = &self.definition.nodes[right];
+                    if a.integer && b.float || a.float && b.integer { return false; }
+                }
                 (Some(Shape::Vec(left)), Some(Shape::Vec(right)))
                 | (Some(Shape::Box(left)), Some(Shape::Box(right)))
                 | (Some(Shape::Slice(left)), Some(Shape::Slice(right))) => pending.push((left, right)),

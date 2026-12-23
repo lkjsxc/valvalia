@@ -1,0 +1,22 @@
+// expect: value 42
+// witness: {}
+// A literal in a generic call must not select its Mul bound for a later product.
+use std::ops::Mul;
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct V(i64);
+impl Mul<i32> for V {
+    type Output = V;
+    fn mul(self, k: i32) -> V { V(self.0 * (k as i64)) }
+}
+impl Mul<f64> for V { type Output = i64; fn mul(self, rhs: f64) -> i64 { self.0 * (rhs as i64) } }
+impl Mul for V {
+    type Output = i64;
+    fn mul(self, rhs: V) -> i64 { self.0 * rhs.0 }
+}
+fn scale<T: Mul<K, Output = T>, K>(value: T, by: K) -> T { value * by }
+pub fn probe() -> i64 {
+    let v = V(3);
+    let values = vec![V(6)];
+    assert_eq!(values[0], scale(v, 2));
+    values[0] * V(4) + values[0] * 3.0
+}
