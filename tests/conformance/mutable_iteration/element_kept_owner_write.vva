@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// The kept element is still borrowed when its owner changes.
+pub fn probe() -> usize {
+    let mut xs = vec![1usize, 2];
+    let mut kept: Option<&mut usize> = None;
+    for x in &mut xs { kept = Some(x); }
+    xs[1] = 5;
+    if let Some(last) = kept { *last = 7; }
+    xs[1]
+}

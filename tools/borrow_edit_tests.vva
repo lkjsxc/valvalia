@@ -84,7 +84,6 @@ impl State {
 }
 pub fn probe() { let mut state = State { started: 1usize }; state.update(); }
 "#.to_string()),
-"#.to_string()),
     ];
     for (name, source) in unchanged {
         write(directory, &name, source.as_bytes())?;
