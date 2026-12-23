@@ -375,9 +375,9 @@ impl Expansion<'_> {
             Type::Slice(inner) => Type::Slice(self.ty(inner, env)),
             Type::Array { inner, len } => Type::Array { inner: self.ty(inner, env), len },
             Type::Tuple(parts) => Type::Tuple(self.types(&parts, env)),
-            Type::Function { params, result, authority } => {
+            Type::Function { params, result, form } => {
                 let params = self.types(&params, env);
-                Type::Function { params, result: self.ty(result, env), authority }
+                Type::Function { params, result: self.ty(result, env), form }
             }
             Type::Infer => Type::Infer,
             Type::Never => Type::Never,

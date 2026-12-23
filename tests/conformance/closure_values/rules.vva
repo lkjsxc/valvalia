@@ -1,0 +1,40 @@
+// expect: value 909919
+// A rule table for log lines: each rule is a closure over its own settings.
+struct Line { level: u8, source: String, size: usize }
+struct Rule { name: String, weight: i32, test: Box<dyn Fn(&Line) -> bool> }
+struct Table { rules: Vec<Rule> }
+impl Table {
+    fn add(&mut self, name: &str, weight: i32, test: Box<dyn Fn(&Line) -> bool>) {
+        self.rules.push(Rule { name: name.to_string(), weight, test });
+    }
+    fn score(&self, line: &Line) -> i32 {
+        self.rules.iter().filter(|rule| (rule.test)(line)).map(|rule| rule.weight).sum()
+    }
+    fn first(&self, line: &Line) -> Option<&str> {
+        for rule in &self.rules { if (rule.test)(line) { return Some(rule.name.as_str()); } }
+        None
+    }
+}
+fn any(tests: Vec<Box<dyn Fn(&Line) -> bool>>) -> Box<dyn Fn(&Line) -> bool> {
+    Box::new(move |line| tests.iter().any(|test| test(line)))
+}
+fn line(level: u8, source: &str, size: usize) -> Line { Line { level, source: source.to_string(), size } }
+fn build(limit: usize, noisy: Vec<String>) -> Table {
+    let mut table = Table { rules: Vec::new() };
+    table.add("error", 100, Box::new(|line| line.level >= 3));
+    table.add("large", 10, Box::new(move |line| line.size > limit));
+    table.add("noisy", -5, Box::new(move |line| noisy.iter().any(|name| *name == line.source)));
+    table.add("odd", 1, any(vec![Box::new(|line| line.size == 0), Box::new(|line| line.source.is_empty())]));
+    table
+}
+fn main() -> i32 {
+    let table = build(512, vec!["cron".to_string(), "dhcp".to_string()]);
+    let lines = vec![line(3, "db", 900), line(1, "cron", 20), line(2, "", 0), line(4, "dhcp", 513), line(0, "web", 512)];
+    let mut total = 0;
+    let mut letters = 0;
+    for line in &lines {
+        total = total * 3 + table.score(line);
+        letters += table.first(line).unwrap_or("-").len() as i32;
+    }
+    total * 100 + letters
+}

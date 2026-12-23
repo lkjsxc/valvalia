@@ -1,0 +1,20 @@
+// expect: value 152
+// Tuple fields convert to their dyn type, and boxes without one keep their own.
+trait Cost { fn cost(&self) -> i32; }
+struct Fixed(i32);
+impl Cost for Fixed { fn cost(&self) -> i32 { self.0 } }
+type Op = Box<dyn Fn(i32, i32) -> i32>;
+fn made() -> (Op, i32) { (Box::new(|a, b| a - b), 4) }
+fn main() -> i32 {
+    let mut ops: Vec<(&str, Op)> = vec![("add", Box::new(|a, b| a + b)), ("mul", Box::new(|a, b| a * b))];
+    let k = 7;
+    ops.push(("shift", Box::new(move |a, b| a + b + k)));
+    let mut total = 1;
+    for (name, op) in &ops { if *name != "none" { total = op(total, 3); } }
+    let (less, by) = made();
+    total = less(total, by);
+    let named: (i32, &dyn Fn(i32) -> i32) = (2, &|x| x * k);
+    let priced: (i32, Box<dyn Cost>) = (1, Box::new(Fixed(100)));
+    let plain = (Box::new(Fixed(5)), Box::new(Fixed(20)));
+    total + (named.1)(named.0) + priced.0 + priced.1.cost() + (plain.0).0 + (plain.1).0 - by + k - 9
+}

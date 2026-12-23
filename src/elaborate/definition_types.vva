@@ -35,7 +35,7 @@ enum Shape {
     Projection(a::DeclarationId, String, Variable, Vec<Variable>),
     Source(a::TypeId),
     Dyn(usize),
-    Function(Vec<Variable>, Variable, Vec<String>),
+    Function(Vec<Variable>, Variable, a::CallableForm),
     Opaque(a::TypeId, Vec<String>, Vec<Variable>),
     Vec(Variable),
     Box(Variable),
@@ -384,10 +384,10 @@ impl DefinitionTypes {
                 }
                 Shape::Source(source) => compiler.resolve_if_known(source, substitutions)?,
                 Shape::Dyn(owner) => Some(compiler.dyn_interface(owner, span)?),
-                Shape::Function(params, _, authority) => {
+                Shape::Function(params, _, form) => {
                     let result = values[params.len()];
                     values.truncate(params.len());
-                    Some(compiler.borrowed_callable_type(values, result, authority, span)?)
+                    Some(compiler.callable_type(values, result, form, span)?)
                 }
                 Shape::Opaque(source, names, _) => {
                     let mut captured = BTreeMap::new();
@@ -776,10 +776,10 @@ impl Infer<'_, '_> {
                 let declaration = &self.source.traits[owner];
                 format!("dyn {}", crate::names::qualified(&declaration.module, &declaration.name))
             }
-            Some(Shape::Function(params, result, authority)) => {
+            Some(Shape::Function(params, result, form)) => {
                 let mut names = Vec::new();
                 for parameter in params { names.push(self.display_variable(parameter)); }
-                super::semantic::callable_type_name(&names, &self.display_variable(result), &authority)
+                super::semantic::callable_type_name(&names, &self.display_variable(result), &form)
             }
             Some(Shape::Vec(inner)) => format!("Vec<{}>", self.display_variable(inner)),
             Some(Shape::Box(inner)) => format!("Box<{}>", self.display_variable(inner)),
@@ -1158,7 +1158,7 @@ impl Infer<'_, '_> {
     }
     fn coerce_known(&mut self, from: Variable, to: Variable, span: a::Span) -> Result<()> {
         if let (Some(Shape::Box(payload)), Some(Shape::Box(interface))) = (self.shape(from), self.shape(to)) {
-            if matches!(self.shape(interface), Some(Shape::Dyn(_))) {
+            if matches!(self.shape(interface), Some(Shape::Dyn(_) | Shape::Function(_, _, a::CallableForm::Object(_)))) {
                 return self.coerce_referents(payload, interface, span);
             }
         }
@@ -1183,6 +1183,13 @@ impl Infer<'_, '_> {
         }
     }
     fn coerce_referents(&mut self, mut from: Variable, to: Variable, span: a::Span) -> Result<()> {
+        if let Some(Shape::Function(params, result, a::CallableForm::Object(_))) = self.shape(to) {
+            if self.root(from) == self.root(to) { return Ok(()); }
+            if matches!(self.shape(from), Some(Shape::Function(..))) { return self.unify(from, to, span); }
+            // Any callable can be erased. Its bound equations type the closure.
+            self.obligation(Obligation::Callable { receiver: from, arguments: params, result, span, produced: false, bound_call: None });
+            return Ok(());
+        }
         if let Some(Shape::Function(params, result, _)) = self.shape(to) {
             if matches!(self.shape(from), Some(Shape::Function(..))) { return self.unify(from, to, span); }
             if let Some(Shape::Closure(expression, _)) = self.shape(from) {
@@ -2076,7 +2083,19 @@ impl Infer<'_, '_> {
             a::Expr::Tuple(items) | a::Expr::Par(items) => {
                 let mut values = Vec::new();
                 for item in items {
-                    values.push(self.expr(item)?);
+                    let value = self.expr(item)?;
+                    // Only these fields can be erased to a dyn type. The rest
+                    // keep their direct equation with the tuple's context.
+                    let erasable = match self.shape(value) {
+                        Some(Shape::Box(_)) => true,
+                        Some(Shape::Ref(_, inner)) => matches!(self.shape(inner), Some(Shape::Closure(_, _))),
+                        _ => false,
+                    };
+                    if erasable {
+                        let field = self.unknown();
+                        self.coerce(value, field, span)?;
+                        values.push(field);
+                    } else { values.push(value); }
                 }
                 if values.is_empty() {
                     self.atom("()")

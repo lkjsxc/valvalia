@@ -71,6 +71,15 @@ impl Path {
     }
 }
 
+/// How a written callable type holds its target.
+#[derive(Clone, PartialEq, Eq)]
+pub enum CallableForm {
+    /// `fn[OP](A) -> R` behind a shared reference, with its advertised operations.
+    Pointer(Vec<String>),
+    /// `dyn Fn(A) -> R`, `dyn FnMut` or `dyn FnOnce`: an erased closure environment.
+    Object(String),
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub enum Type {
     Infer,
@@ -91,7 +100,7 @@ pub enum Type {
     Function {
         params: Vec<TypeId>,
         result: TypeId,
-        authority: Vec<String>,
+        form: CallableForm,
     },
     Never,
 }

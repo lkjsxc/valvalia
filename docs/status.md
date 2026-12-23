@@ -59,6 +59,8 @@
 - [World pipes and Unix listeners](language.md#world-and-capabilities) run on both engines.
 - Borrowed and owned dyn passed five IR refusals and 24 Rust drop-order comparisons.
   [Trait objects](language.md#owned-trait-objects)
+- Boxed and borrowed `dyn Fn`, `dyn FnMut` and `dyn FnOnce` matched Rust in 121 drop-order
+  selections. [Closures as values](language.md#closures-as-values)
 - Checked calls allow helper appends to `?Drop` batches and refuse payload
   extraction or alias escape. [IR](ir.md#linear-structs-and-containers)
 - Sealed derives link from defining units. Local generics check membership.

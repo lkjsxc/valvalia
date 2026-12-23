@@ -1,0 +1,4 @@
+// expect: value 42
+struct Rule<F: Fn(i32) -> bool> { name: i32, test: F }
+impl<F: Fn(i32) -> bool> Rule<F> { fn score(&self, x: i32) -> i32 { if (self.test)(x) { self.name } else { 0 } } }
+fn main() -> i32 { let k = 3; let r = Rule { name: 42, test: move |x| x > k }; r.score(4) + r.score(1) }

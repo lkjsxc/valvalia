@@ -1,0 +1,63 @@
+// expect: value 63665
+// An event list: handlers keep their own state, can be removed, and one-shot
+// handlers are consumed by their only call.
+enum Event { Key(u8), Tick(u32), Close }
+struct Handler { id: usize, run: Box<dyn FnMut(&Event, &mut Vec<String>) -> bool> }
+struct Bus { next: usize, handlers: Vec<Handler>, closing: Vec<Box<dyn FnOnce(&mut Vec<String>)>> }
+impl Bus {
+    fn new() -> Bus { Bus { next: 0, handlers: Vec::new(), closing: Vec::new() } }
+    fn on(&mut self, run: impl FnMut(&Event, &mut Vec<String>) -> bool) -> usize {
+        let id = self.next;
+        self.next += 1;
+        self.handlers.push(Handler { id, run: Box::new(run) });
+        id
+    }
+    fn at_close(&mut self, last: Box<dyn FnOnce(&mut Vec<String>)>) { self.closing.push(last); }
+    fn remove(&mut self, id: usize) {
+        let mut at = 0;
+        while at < self.handlers.len() {
+            if self.handlers[at].id == id { self.handlers.remove(at); } else { at += 1; }
+        }
+    }
+    fn send(&mut self, event: &Event, out: &mut Vec<String>) {
+        let mut at = 0;
+        while at < self.handlers.len() {
+            let keep = (self.handlers[at].run)(event, out);
+            if keep { at += 1; } else { self.handlers.remove(at); }
+        }
+        if let Event::Close = event {
+            while let Some(last) = self.closing.pop() { last(out); }
+        }
+    }
+}
+fn main() -> usize {
+    let mut bus = Bus::new();
+    let mut out: Vec<String> = Vec::new();
+    let mut typed = String::new();
+    bus.on(move |event, out| {
+        if let Event::Key(key) = event {
+            if *key == b'\n' { out.push(format!("line:{typed}")); typed.clear(); } else { typed.push(*key as char); }
+        }
+        true
+    });
+    let mut seen = 0;
+    let ticks = bus.on(move |event, out| {
+        if let Event::Tick(ms) = event { seen += *ms; out.push(format!("t{seen}")); }
+        true
+    });
+    let mut left = 2;
+    bus.on(move |event, out| { left -= 1; if left == 0 { out.push("done".to_string()); } left > 0 });
+    let saved = vec!["a".to_string(), "bc".to_string()];
+    bus.at_close(Box::new(|out| out.push("bye".to_string())));
+    bus.at_close(Box::new(move |out| { for name in saved { out.push(name); } }));
+    for key in &b"hi\n"[..] { bus.send(&Event::Key(*key), &mut out); }
+    bus.send(&Event::Tick(16), &mut out);
+    bus.send(&Event::Tick(17), &mut out);
+    bus.remove(ticks);
+    bus.send(&Event::Tick(99), &mut out);
+    bus.send(&Event::Close, &mut out);
+    let text = out.join(",");
+    let mut sum = 0;
+    for (at, byte) in text.bytes().enumerate() { sum = (sum * 31 + byte as usize + at) % 1000003; }
+    sum
+}

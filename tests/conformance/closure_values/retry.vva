@@ -1,0 +1,44 @@
+// expect: value 2141376
+// A retry policy: the delay rule and the give-up rule are values chosen at run time.
+#[derive(Clone, Copy, PartialEq)]
+enum Fault { Busy, Gone }
+struct Policy { delay: Box<dyn Fn(u32) -> u64>, retry: Box<dyn Fn(&Fault, u32) -> bool> }
+fn capped(rule: Box<dyn Fn(u32) -> u64>, most: u64) -> Box<dyn Fn(u32) -> u64> {
+    Box::new(move |attempt| { let wait = rule(attempt); if wait > most { most } else { wait } })
+}
+fn doubling(base: u64) -> Box<dyn Fn(u32) -> u64> { Box::new(move |attempt| base << attempt) }
+impl Policy {
+    fn run<T>(&self, clock: &mut u64, work: &mut dyn FnMut(u32) -> Result<T, Fault>) -> Result<T, (Fault, u32)> {
+        let mut attempt = 0;
+        loop {
+            match work(attempt) {
+                Ok(value) => return Ok(value),
+                Err(fault) => {
+                    if !(self.retry)(&fault, attempt) { return Err((fault, attempt)); }
+                    *clock += (self.delay)(attempt);
+                    attempt += 1;
+                }
+            }
+        }
+    }
+}
+fn policy(name: &str) -> Policy {
+    let delay: Box<dyn Fn(u32) -> u64> = match name {
+        "fast" => Box::new(|_| 1),
+        "slow" => capped(doubling(10), 50),
+        _ => doubling(3),
+    };
+    let most = name.len() as u32;
+    Policy { delay, retry: Box::new(move |fault, attempt| *fault == Fault::Busy && attempt < most) }
+}
+fn main() -> u64 {
+    let mut clock = 0;
+    let mut calls = 0;
+    let first = policy("slow").run(&mut clock, &mut |attempt| { calls += 1; if attempt < 4 { Err(Fault::Busy) } else { Ok(7u64) } });
+    let second = policy("other").run(&mut clock, &mut |_| { calls += 1; Err::<u64, Fault>(Fault::Busy) });
+    let third = policy("fast").run(&mut clock, &mut |attempt| { calls += 1; if attempt == 1 { Err::<u64, Fault>(Fault::Gone) } else { Err(Fault::Busy) } });
+    let kept = first.unwrap_or(0);
+    let gave_up = match second { Err((_, attempt)) => attempt as u64, Ok(_) => 99 };
+    let gone = match third { Err((Fault::Gone, attempt)) => attempt as u64, _ => 99 };
+    clock * 10000 + calls * 100 + kept * 10 + gave_up + gone
+}

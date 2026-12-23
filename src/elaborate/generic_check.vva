@@ -2132,7 +2132,8 @@ impl super::Builder<'_, '_> {
         }
         let mut value = self.expr(argument, expected)?;
         self.infer_argument(argument, ty, value.1, substitutions)?;
-        if written {
+        // The operand can complete a box or reference to an erased type.
+        if expected.is_none() || written {
             let parameter = self.compiler.resolve(ty, substitutions).ok();
             let span = self.compiler.source.exprs[argument].span;
             value = self.coerce_value(value, parameter, span)?;

@@ -1,0 +1,2 @@
+// expect: reject E_UNSUPPORTED
+fn main() -> usize { let f: Box<dyn Fn(&str) -> &str> = Box::new(|s| s); f("ab").len() }

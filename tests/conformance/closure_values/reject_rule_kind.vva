@@ -1,0 +1,3 @@
+// expect: reject E_TRAIT
+struct Rule<F: Fn() -> i32> { test: F }
+fn main() -> i32 { let mut n = 0; let r = Rule { test: move || { n += 1; n } }; n + 1 }

@@ -1,0 +1,172 @@
+//! `dyn Fn(A) -> R` is a sealed interface with one slot, and a closure's
+//! environment is its payload. Boxing, borrowing, calling and dropping it use
+//! the ordinary dyn operations; the checker sees no separate closure form.
+use super::closures::{Kind, Signature};
+use super::{Builder, Compiler, Result, a, err, ir};
+use std::collections::BTreeMap;
+
+/// `$` keeps these slot names apart from every source method.
+pub(super) fn object_kind(slot: &ir::DynSlot) -> Option<Kind> {
+    match slot.name.as_str() {
+        "$Fn" => Some(Kind::Shared),
+        "$FnMut" => Some(Kind::Mutable),
+        "$FnOnce" => Some(Kind::Once),
+        _ => None,
+    }
+}
+
+fn local(name: &str, ty: usize, mutable: bool) -> ir::Local {
+    ir::Local { name: name.to_string(), ty, mutable }
+}
+
+impl Compiler<'_> {
+    pub(super) fn closure_object(&mut self, kind: &str, params: Vec<usize>, result: usize) -> usize {
+        // Calls and cleanup advertise no host operation, as an undeclared trait does.
+        self.intern(String::new(), ir::TypeKind::Dyn {
+            slots: vec![ir::DynSlot { requires: Vec::new(), ensures: Vec::new(), authority: Vec::new(),
+                name: format!("${kind}"), mutable: kind != "Fn", params, result, return_source: None }],
+            drop_authority: Vec::new(),
+        })
+    }
+
+    /// The call contract of an erased closure, or of the box that owns one.
+    pub(super) fn object_signature(&self, ty: usize) -> Option<Signature> {
+        let object = match self.types[ty].kind { ir::TypeKind::Box { inner } => inner, _ => ty };
+        let ir::TypeKind::Dyn { slots, .. } = &self.types[object].kind else { return None; };
+        let slot = slots.first()?;
+        let kind = object_kind(slot)?;
+        Some(Signature { kind, arguments: slot.params.clone(), result: slot.result })
+    }
+
+    fn object_function(&mut self, name: String, params: usize, locals: Vec<ir::Local>, result: usize,
+        operations: Vec<ir::Op>, span: a::Span) -> Result<usize> {
+        let index = self.register_closure_function(ir::Function { requires: Vec::new(), ensures: Vec::new(), authority: None,
+            file: span.file, name, params, locals, result, return_source: None,
+            body: super::closures::instructions(operations, span), test: false }, span)?;
+        self.closures.checked_functions.insert(index);
+        Ok(index)
+    }
+
+    /// Lets an erased closure satisfy a callable bound like any other callable.
+    pub(super) fn object_entry(&mut self, ty: usize, requested: Kind, span: a::Span) -> Result<usize> {
+        if let Some(index) = self.closures.wrappers.get(&(ty, requested)) { return Ok(*index); }
+        let signature = self.object_signature(ty).unwrap();
+        if requested < signature.kind {
+            return Err(err(span, "E_TRAIT", "dyn closure does not provide the requested call contract"));
+        }
+        let mut projections = Vec::new();
+        let receiver = match requested {
+            Kind::Shared => self.reference(ty, false),
+            Kind::Mutable => self.reference(ty, true),
+            Kind::Once => ty,
+        };
+        if requested != Kind::Once { projections.push(ir::Projection::Deref); }
+        let object = match self.types[ty].kind {
+            ir::TypeKind::Box { inner } => { projections.push(ir::Projection::Deref); inner }
+            _ => ty,
+        };
+        let mutable = signature.kind != Kind::Shared;
+        let mut locals = vec![local("$self", receiver, true)];
+        let mut args = Vec::new();
+        for argument in &signature.arguments {
+            args.push(locals.len());
+            locals.push(local("$arg", *argument, false));
+        }
+        let params = locals.len();
+        let callee = locals.len();
+        let borrowed = self.reference(object, mutable);
+        locals.push(local("$borrow", borrowed, false));
+        let dst = locals.len();
+        locals.push(local("$result", signature.result, false));
+        // A consuming call ends by dropping the box and what the call left in it.
+        let operations = vec![
+            ir::Op::Borrow { dst: callee, place: ir::Place { local: 0, projections }, mutable },
+            ir::Op::DynCall { dst, callee, slot: 0, args },
+            ir::Op::Drop { place: ir::Place::local(0) },
+            ir::Op::Return { src: dst },
+        ];
+        let index = self.object_function(format!("$object-call:{ty}:{}", requested.name()), params, locals,
+            signature.result, operations, span)?;
+        self.closures.wrappers.insert((ty, requested), index);
+        Ok(index)
+    }
+
+    /// The consuming slot of `Option<F>`: take the closure out, then call it.
+    fn held_entry(&mut self, holder: usize, closure: usize, span: a::Span) -> Result<usize> {
+        if let Some(index) = self.closures.wrappers.get(&(holder, Kind::Once)) { return Ok(*index); }
+        let signature = self.callable_signature(closure).unwrap();
+        let take = self.names.library_function("mem", "__valvalia_take_once", span)?;
+        let mut substitutions = BTreeMap::new();
+        substitutions.insert("T".to_string(), closure);
+        let take = self.instantiate(take, substitutions)?;
+        let target = self.closure_entry(closure, Kind::Once, span)?;
+        let receiver = self.reference(holder, true);
+        let mut locals = vec![local("$self", receiver, false)];
+        let mut args = vec![signature.arguments.len() + 1usize];
+        for argument in &signature.arguments {
+            args.push(locals.len());
+            locals.push(local("$arg", *argument, false));
+        }
+        let params = locals.len();
+        locals.push(local("$closure", closure, false));
+        let dst = locals.len();
+        locals.push(local("$result", signature.result, false));
+        let operations = vec![
+            ir::Op::Call { dst: params, function: take, args: vec![0usize] },
+            ir::Op::Call { dst, function: target, args },
+            ir::Op::Return { src: dst },
+        ];
+        let index = self.object_function(format!("$object-once:{closure}"), params, locals, signature.result, operations, span)?;
+        self.closures.wrappers.insert((holder, Kind::Once), index);
+        Ok(index)
+    }
+
+    /// `closure` differs from `payload` only for a consuming closure held in an `Option`.
+    pub(super) fn object_method(&mut self, interface: usize, payload: usize, closure: usize, owned: bool, span: a::Span)
+        -> Result<usize> {
+        let required = self.object_signature(interface).unwrap();
+        let Some(available) = self.callable_signature(closure) else {
+            return Err(err(span, "E_TRAIT", &format!("value does not implement {}", required.kind.name())));
+        };
+        if available.arguments != required.arguments || available.result != required.result {
+            return Err(err(span, "E_TYPE", "closure signature differs from its dyn type"));
+        }
+        if available.kind > required.kind {
+            return Err(err(span, "E_TRAIT", &format!("closure is {} but its dyn type requires {}",
+                available.kind.name(), required.kind.name())));
+        }
+        if owned && self.has_view(closure) {
+            return Err(err(span, "E_BORROW", "a boxed closure cannot hold a borrow; capture owned values with move"));
+        }
+        if payload != closure { return self.held_entry(payload, closure, span); }
+        let slot = if required.kind == Kind::Shared { Kind::Shared } else { Kind::Mutable };
+        self.closure_entry(closure, slot, span)
+    }
+}
+
+impl Builder<'_, '_> {
+    /// A closure that consumes its captures cannot run through the exclusive
+    /// reference of a slot. Move it into an `Option` that the call empties.
+    pub(super) fn hold_once(&mut self, value: (usize, usize), closure: usize, interface: usize, span: a::Span)
+        -> Result<(usize, usize)> {
+        let consuming = self.compiler.object_signature(interface).is_some_and(|required| required.kind == Kind::Once)
+            && self.compiler.callable_signature(closure).is_some_and(|available| available.kind == Kind::Once);
+        if !consuming { return Ok((value.0, closure)); }
+        let environment = self.read(ir::Place { local: value.0, projections: vec![ir::Projection::Deref] }, span.line)?;
+        self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, span.line);
+        let option = self.compiler.names.library_type("prelude", "Option", span)?.declaration
+            .ok_or_else(|| err(span, "E_TYPE", "Option declaration is unavailable"))?;
+        let holder = self.compiler.nominal_type(option, vec![closure], span)?;
+        let mut some = None;
+        if let ir::TypeKind::Enum { variants, .. } = &self.compiler.types[holder].kind {
+            some = variants.iter().position(|variant| variant.name == "Some");
+        }
+        let variant = some.ok_or_else(|| err(span, "E_TYPE", "Option declaration is unavailable"))?;
+        let held = self.temp(holder);
+        self.emit(ir::Op::Variant { dst: held, variant, fields: vec![environment.0] }, span.line);
+        let boxed = self.compiler.intern(String::new(), ir::TypeKind::Box { inner: holder });
+        let dst = self.temp(boxed);
+        self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::BoxNew, args: vec![held] }, span.line);
+        Ok((dst, holder))
+    }
+}

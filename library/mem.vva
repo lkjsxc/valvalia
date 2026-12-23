@@ -4,3 +4,10 @@ pub fn replace<T>(destination: &mut T, value: T) -> T { std::mem::replace(destin
 pub fn take<T: crate::prelude::Default>(destination: &mut T) -> T {
     std::mem::replace(destination, T::default())
 }
+/// Empties the holder of a boxed `FnOnce`. The box is consumed by its only call.
+pub fn __valvalia_take_once<T>(holder: &mut crate::prelude::Option<T>) -> T {
+    match std::mem::replace(holder, crate::prelude::Option::None) {
+        crate::prelude::Option::Some(value) => value,
+        crate::prelude::Option::None => panic!("boxed FnOnce was already called"),
+    }
+}

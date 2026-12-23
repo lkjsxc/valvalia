@@ -1,0 +1,2 @@
+// expect: reject E_BORROW
+fn main() -> i32 { let k = 3; let f: Box<dyn Fn(i32) -> i32> = Box::new(|x| x + k); f(39) }
