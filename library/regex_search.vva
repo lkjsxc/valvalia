@@ -239,7 +239,8 @@ impl Automaton {
                 self.fresh.push(step.b);
             }
         }
-        if self.table.len() + self.alive.len() > ROOM {
+        // Each state also has its bounds and its places in `slots`: up to ten words.
+        if self.table.len() + self.alive.len() + self.states.len() * 10 > ROOM {
             self.clear(width);
             return self.enter(width, traits, matched);
         }

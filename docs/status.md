@@ -24,6 +24,9 @@
   matched all 65,536 binary16 dot inputs and 8,704 each of fused operations
   and narrowings on the interpreter and both native paths.
   [Dot benchmark](optimization-ledger.md#dense-slice-operations-2026-12-22)
+- [`std::regex`](language.md#regular-expressions) searches in linear time with the
+  syntax and results of Rust's `regex` crate. A pattern in the program is checked by
+  the compiler, and its number of groups is part of its type.
 - valvalia checks both the [change](structure.md#change-notes) and the program (council Post 314520).
 - [Paired gate tests](../bench/gate-cost/README.md) ran all 10,538 requests
   fresh. Conformance and generated cases used 44.5% less CPU across both

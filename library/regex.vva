@@ -1,9 +1,11 @@
 //! Regular expressions in linear time.
 //!
 //! The syntax and the results are those of Rust's regex crate 1.x: the leftmost match,
-//! alternatives in the order they are written. A search reads the text a fixed number of
+//! alternatives in the order they are written. One search reads the text at most three
 //! times, so its time is at most the pattern's steps times the length of the text for
-//! every pattern. Backreferences and lookaround would break that and are refused.
+//! every pattern. Walking over all matches repeats searches, and a pattern that must read
+//! to the end before it settles for a short match, such as `a[^z]*z|a`, makes that
+//! quadratic, as in Rust. Backreferences and lookaround have no such bound and are refused.
 use crate::prelude::Option::{self, None, Some};
 use crate::cell::RefCell;
 use crate::iter::Iterator;

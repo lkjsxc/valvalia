@@ -193,6 +193,8 @@ struct Tree {
     sets: Vec<Span>,
     raw: Vec<bool>,
     singles: BTreeMap<u32, u32>,
+    /// Sets of named classes, which have hundreds of ranges, by `class_key`.
+    classes: BTreeMap<u32, u32>,
     high_bytes: bool,
     names: Vec<Option<String>>,
 }
@@ -300,11 +302,14 @@ fn bracketed(tokens: &[Token], from: usize) -> (Vec<Range>, usize) {
     }
 }
 
+fn class_key(class: u32, negated: bool, unicode: bool, folded: bool) -> u32 {
+    class * 8 + (if negated { 4u32 } else { 0u32 }) + (if unicode { 2u32 } else { 0u32 }) + (if folded { 1u32 } else { 0u32 })
+}
 fn grow(pattern: &[u8], tokens: &[Token], groups: usize) -> (Tree, u32) {
     let mut names: Vec<Option<String>> = Vec::new();
     while names.len() < groups { names.push(None); }
     let mut tree = Tree { nodes: Vec::new(), children: Vec::new(), ranges: Vec::new(), sets: Vec::new(), raw: Vec::new(),
-        singles: BTreeMap::new(), high_bytes: false, names };
+        singles: BTreeMap::new(), classes: BTreeMap::new(), high_bytes: false, names };
     let mut frames: Vec<Frame> = Vec::new();
     let mut items: Vec<u32> = Vec::new();
     let mut branches: Vec<u32> = Vec::new();
@@ -331,10 +336,19 @@ fn grow(pattern: &[u8], tokens: &[Token], groups: usize) -> (Tree, u32) {
         } else if kind == LOOK {
             items.push(tree.node(Node { kind: ASKS, a: token.a, b: 0, c: 0, lazy: false, empty: true, bound: token.a == TEXT_START }));
         } else if kind == PERL || kind == PROPERTY {
-            let mut set = if kind == PERL { perl_class(token.a as usize, unicode) } else { unicode_class(token.a as usize) };
-            if kind == PROPERTY && caseless { set = fold(set, true); }
-            if token.b == 1 { set = negate(&set, if unicode { TOP } else { LAST_BYTE }); }
-            items.push(tree.takes(&set, !unicode));
+            let folded = kind == PROPERTY && caseless;
+            let key = class_key(token.a, token.b == 1, unicode, folded);
+            match tree.classes.get(&key).copied() {
+                Some(set) => { items.push(tree.node(Node { kind: TAKES, a: set, b: 0, c: 0, lazy: false, empty: false, bound: false })); }
+                None => {
+                    let mut set = if kind == PERL { perl_class(token.a as usize, unicode) } else { unicode_class(token.a as usize) };
+                    if folded { set = fold(set, true); }
+                    if token.b == 1 { set = negate(&set, if unicode { TOP } else { LAST_BYTE }); }
+                    let added = tree.takes(&set, !unicode);
+                    tree.classes.insert(key, tree.nodes[added as usize].a);
+                    items.push(added);
+                }
+            }
         } else if kind == CLASS_OPEN {
             let (set, after) = bracketed(tokens, at - 1);
             at = after;
@@ -780,7 +794,10 @@ pub(crate) fn plan(pattern: &[u8], flags: u32, bytes: bool) -> Result<Plan, Scan
     }
     let mut extra: Vec<Vec<Range>> = Vec::new();
     if asked[0] { extra.push(vec![Range { low: 10, high: 10 }]); }
-    if asked[1] && !over_bytes { extra.push(unicode_class(WORD)); }
+    // A \w or \W in the pattern already tells words from the rest.
+    let word_known = tree.classes.contains_key(&class_key(WORD as u32, false, true, false))
+        || tree.classes.contains_key(&class_key(WORD as u32, true, true, false));
+    if asked[1] && !over_bytes && !word_known { extra.push(unicode_class(WORD)); }
     if asked[2] { extra.push(ascii_class(13)); }
     for set in extra {
         let from = ranges.len();
