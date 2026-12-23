@@ -918,6 +918,12 @@ between its own different reference fields. See [word splitting](../tests/confor
 [map entries](../tests/conformance/container_views/map_before_text.vva) and
 [recursive storage](../tests/conformance/container_views/recursive_expr.vva).
 
+A destructor may store a view in the value it ends
+([case](../tests/conformance/container_views/drop_inside.vva)), but not behind a
+reference in that value: the code that drops it would not learn of the new borrow
+([refusal](../tests/conformance/container_views/drop_outside.vva)). rustc accepts
+the second form if the source outlives the storage.
+
 Whole-array/Vec slices, view aggregates and implicit mutable reborrows are supported.
 Declared &[T]/&mut [T] arguments can infer T from array/Vec references, including
 aliases; trait matching still uses exact equations. A bare generic T moves a

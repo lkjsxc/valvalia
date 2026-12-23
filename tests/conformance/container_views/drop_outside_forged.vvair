@@ -1,0 +1,66 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# The destructor declares its store, but a drop hands no contract to its caller.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&usize" ref shared 4
+type "&mut &usize" ref mut 7
+type "W" struct move "slot" 8 "name" 7
+type "&mut W" ref mut 9
+destructor 9 0
+fn "drop" 1 0
+store-leaf 0 deref field 0 deref from 0 deref field 1
+local "self" 10 let
+local "v" 7 let
+local "u" 0 let
+@1 read 1 copy 0 deref field 1
+@2 assign 1 0 deref field 0 deref
+@3 unit 2
+@4 drop 0
+@5 return 2
+endfn
+fn "probe" 0 4
+local "$" 4 let
+local "zero" 4 let
+local "$" 4 let
+local "x" 4 mut
+local "$" 7 let
+local "last" 7 mut
+local "$" 8 let
+local "$" 7 let
+local "$" 9 let
+local "w" 9 let
+local "$" 9 let
+local "$" 0 let
+local "$" 4 let
+local "$" 0 let
+local "$" 4 let
+@1 int 0 0
+@2 assign 0 1
+@3 int 2 5
+@4 assign 2 3
+@5 borrow 4 shared 1
+@6 assign 4 5
+@7 borrow 6 mut 5
+@8 borrow 7 shared 3
+@9 struct 8 6 7
+@10 assign 8 9
+@11 read 10 move 9
+@12 drop 10
+@13 unit 11
+@14 drop 11
+@15 int 12 9
+@16 assign 12 3
+@17 unit 13
+@18 drop 13
+@19 read 14 copy 5 deref
+@20 drop 5
+@21 drop 3
+@22 drop 1
+@23 return 14
+endfn

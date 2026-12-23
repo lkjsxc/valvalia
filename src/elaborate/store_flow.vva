@@ -187,7 +187,9 @@ impl Compiler<'_> {
         }
         if additions.is_empty() { return None; }
         let mut leaves: Vec<ir::ReturnLeaf> = Vec::new();
+        let drops = self.destructors.iter().any(|(_, id)| *id == caller);
         for (parameter, to, from) in additions {
+            if drops && self.outlives_owner(function.locals[parameter].ty, &to) { continue; }
             if !self.exchanges(function, source, parameter, &to, &from) { continue; }
             let input = ir::InputLeaf { index: parameter, projections: from };
             if supplied(&function.return_source, parameter, &to, &input) { continue; }
@@ -196,6 +198,14 @@ impl Compiler<'_> {
         }
         if leaves.is_empty() { return None; }
         self.with_stores(&function.locals, function.result, function.return_source.clone(), leaves)
+    }
+
+    /// No caller learns what a destructor leaves behind a reference of its value.
+    fn outlives_owner(&self, receiver: usize, path: &[ir::Projection]) -> bool {
+        (1usize..path.len()).any(|end| path[end] == ir::Projection::Deref
+            && crate::check::projected_type(&self.types, receiver, &path[..end]).is_none_or(|ty: usize| -> bool {
+                matches!(self.types[ty].kind, ir::TypeKind::Ref { .. })
+            }))
     }
 
     /// An authored signature keeps two distinct lifetimes apart.

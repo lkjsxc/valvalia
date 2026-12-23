@@ -1,0 +1,16 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// A drop tells its caller nothing, so its destructor may not leave a new view
+// in storage that is still there afterwards.
+struct Peek<I: Iterator> { iter: I, peeked: Option<<I as Iterator>::Item> }
+impl<I: Iterator> Peek<I> { fn fill(&mut self) { self.peeked = self.iter.next(); } }
+struct Filler<'v, 'a> { peek: &'v mut Peek<std::slice::Iter<'a, usize>> }
+impl<'v, 'a> Drop for Filler<'v, 'a> { fn drop(&mut self) { self.peek.fill(); } }
+pub fn probe() -> usize {
+    let zero = 0usize; let other = vec![1usize]; let mut items = vec![5usize, 6usize];
+    let mut peek = Peek { iter: items.iter(), peeked: Some(&zero) };
+    { let filler = Filler { peek: &mut peek }; }
+    peek.iter = other.iter();
+    items[0] = 9;
+    match peek.peeked { Some(item) => *item, None => 0 }
+}

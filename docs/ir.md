@@ -156,7 +156,10 @@ Scalars and shared references are Copy. Exclusive references and capability
 values are affine. Aggregate Copy declarations are independently checked.
 A custom destructor is declared `destructor TYPE FUNCTION`; it belongs to one
 non-Copy struct/enum and has signature `fn(&mut T) -> ()`. Ordinary calls cannot
-invoke destructor functions directly.
+invoke destructor functions directly. A drop applies no `store-leaf` contract, so
+a destructor may declare one only for storage that its value owns, not behind a
+reference in it
+([forged](../tests/conformance/container_views/drop_outside_forged.vvair)).
 
 ## Functions and places
 
