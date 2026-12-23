@@ -655,6 +655,9 @@ impl Infer<'_, '_> {
             return Err(err(span, "E_NAME", &format!("no enclosing loop or block in this function or closure has the label {}",
                 a::macros::source_name(&label))));
         }
+        // The block around a let chain is not written, so a jump passes it.
+        while index > 0usize && self.loops[index - 1usize].label.as_ref()
+            .is_some_and(|label| label.starts_with(crate::syntax::let_chain::CHAIN)) { index -= 1usize; }
         if index == 0usize { return Ok(None); }
         index -= 1usize;
         if self.loops[index].block {

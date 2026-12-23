@@ -4,6 +4,7 @@ mod debug;
 mod hash;
 pub(crate) mod parse_cache;
 pub(crate) mod comptime;
+pub(crate) mod let_chain;
 pub(crate) mod suspend;
 pub(crate) mod footprint;
 pub(crate) mod integer_literals;
@@ -5062,14 +5063,8 @@ impl Parser {
             return Ok(self.add_finished_expr(Expr::Block(block), span));
         }
         if self.take("if") {
-            let pattern = if self.take("let") {
-                let p = self.pattern()?;
-                self.expect("=")?;
-                Some(p)
-            } else {
-                None
-            };
-            let condition = self.expr(false)?;
+            let links = self.condition()?;
+            let (pattern, condition) = links[0];
             let then_block = self.block()?;
             let otherwise = if self.take("else") {
                 if self.is("if") || self.block_start() {
@@ -5080,6 +5075,7 @@ impl Parser {
             } else {
                 None
             };
+            if links.len() > 1usize { return Ok(self.if_chain(links, then_block, otherwise, span)); }
             let kind = match pattern {
                 Some(pattern) => {
                     let then_span = self.program.blocks[then_block].span;
@@ -5114,15 +5110,13 @@ impl Parser {
             return Ok(self.add_finished_expr(kind, span));
         }
         if self.take("while") {
-            let pattern = if self.take("let") {
-                let p = self.pattern()?;
-                self.expect("=")?;
-                Some(p)
-            } else {
-                None
-            };
-            let condition = self.expr(false)?;
+            let links = self.condition()?;
+            let (pattern, condition) = links[0];
             let body = self.block()?;
+            if links.len() > 1usize {
+                let kind = self.while_chain(links, body, span);
+                return Ok(self.add_finished_expr(kind, span));
+            }
             let kind = match pattern {
                 Some(pattern) => {
                     let body_span = self.program.blocks[body].span;

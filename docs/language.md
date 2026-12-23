@@ -629,7 +629,10 @@ Match arms follow this boundary and need commas after grouped/postfix expression
 Implicit block statements must return unit or diverge; a semicolon discards any
 value with normal cleanup. Unreachable statements, tails and definitions still check.
 
-if let/while let lower to match/loop. let else requires a diverging failure branch
+if let/while let lower to match/loop. A condition can chain them with `&&`, as in
+`if let Some(x) = a && x > 2 && let Ok(y) = b`: later parts see earlier bindings, and every
+way to fail reaches the one else after the earlier values drop.
+[Chain cases](../tests/conformance/let_chains/). let else requires a diverging failure branch
 and retains borrowed initializer temporaries through the binding scope. Option/Result
 ? lowers to early return; Result errors keep their type, convert &str through
 the canonical String constructor, or convert through `From<source error>` for the

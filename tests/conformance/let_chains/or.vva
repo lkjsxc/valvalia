@@ -1,0 +1,2 @@
+// expect: reject E_PARSE
+fn main() -> i32 { let v = Some(3); if let Some(x) = v || x > 2 { 1 } else { 0 } }

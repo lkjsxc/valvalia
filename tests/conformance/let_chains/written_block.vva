@@ -1,0 +1,2 @@
+// expect: reject E_CONTROL
+fn main() -> i32 { loop { 'a: { if let Some(x) = Some(3) && x > 2 { break; } } } 0 }

@@ -1,0 +1,103 @@
+//! `if let P = e && c && let Q = f { .. } else { .. }` has one else for every
+//! way to fail. Test the parts from the outside in and leave a labeled block
+//! with the value from the innermost place. A while chain is the same nest in
+//! a loop. Both are ordinary syntax for every later phase.
+use super::{Arm, Block, BlockId, Diagnostic, Expr, ExprId, Parser, Pattern, PatternId, Span, Stmt, TokenKind};
+
+/// Starts the label of a block that only a let chain has.
+pub(crate) const CHAIN: &str = "'$chain:";
+
+pub(super) type Link = (Option<PatternId>, ExprId);
+
+impl Parser {
+    /// Whether the condition ahead has a let after its first `&&`.
+    fn chain_ahead(&self) -> bool {
+        let mut at = self.at;
+        let mut depth = 0usize;
+        while let Some(token) = self.tokens.get(at) {
+            if token.kind == TokenKind::End { return false; }
+            match token.text.as_str() {
+                "(" | "[" if token.kind == TokenKind::Symbol => depth += 1usize,
+                ")" | "]" if token.kind == TokenKind::Symbol => {
+                    if depth == 0usize { return false; }
+                    depth -= 1usize;
+                }
+                "{" | "}" | ";" if token.kind == TokenKind::Symbol && depth == 0usize => return false,
+                "&&" if token.kind == TokenKind::Symbol && depth == 0usize
+                    && self.tokens.get(at + 1usize).is_some_and(|next| next.kind == TokenKind::Ident && next.text == "let") => return true,
+                _ => {}
+            }
+            at += 1usize;
+        }
+        false
+    }
+
+    /// Parse the condition of an if or while. One link is the ordinary form.
+    pub(super) fn condition(&mut self) -> Result<Vec<Link>, Diagnostic> {
+        if !self.is("let") && !self.chain_ahead() { return Ok(vec![(None, self.expr(false)?)]); }
+        let mut links = Vec::new();
+        loop {
+            let pattern = if self.take("let") {
+                let pattern = self.pattern()?;
+                self.expect("=")?;
+                Some(pattern)
+            } else { None };
+            // Each part binds tighter than the && between the parts.
+            links.push((pattern, self.expr_bp(5, false)?));
+            if !self.take("&&") { return Ok(links); }
+        }
+    }
+
+    fn chain_block(&mut self, statements: Vec<Stmt>, tail: Option<ExprId>, span: Span) -> BlockId {
+        let id = self.program.blocks.len();
+        let span = self.finish_span(span);
+        self.program.blocks.push(Block { scope: self.scope, parent: self.block, statements, tail, span });
+        id
+    }
+
+    fn chain_nest(&mut self, links: Vec<Link>, inner: ExprId, span: Span) -> ExprId {
+        let mut inner = inner;
+        let mut links = links;
+        while let Some((pattern, value)) = links.pop() {
+            let body = self.chain_block(vec![Stmt::Expr { value: inner, semicolon: true }], None, span);
+            let kind = match pattern {
+                None => Expr::If { condition: value, then_block: body, otherwise: None },
+                Some(pattern) => {
+                    let body = self.add_expr(Expr::Block(body), span);
+                    let wild = self.add_pattern(Pattern::Wild, span);
+                    let nothing = self.add_expr(Expr::Tuple(Vec::new()), span);
+                    Expr::Match { value, arms: vec![Arm { pattern, guard: None, value: body, span },
+                        Arm { pattern: wild, guard: None, value: nothing, span }] }
+                }
+            };
+            inner = self.add_expr(kind, span);
+        }
+        inner
+    }
+
+    pub(super) fn if_chain(&mut self, links: Vec<Link>, then_block: BlockId, otherwise: Option<ExprId>, span: Span) -> ExprId {
+        let label = format!("{CHAIN}{}:{}", span.file, span.start);
+        let site = self.program.blocks[then_block].span;
+        let value = self.add_expr(Expr::Block(then_block), site);
+        let leave = self.add_expr(Expr::Break(Some(value)), span);
+        let leave = self.add_expr(Expr::Labeled { label: label.clone(), value: leave }, span);
+        let nest = self.chain_nest(links, leave, span);
+        let block = self.chain_block(vec![Stmt::Expr { value: nest, semicolon: true }], otherwise, span);
+        let block = self.add_expr(Expr::Block(block), span);
+        self.add_finished_expr(Expr::Labeled { label, value: block }, span)
+    }
+
+    pub(super) fn while_chain(&mut self, links: Vec<Link>, body: BlockId, span: Span) -> Expr {
+        let site = self.program.blocks[body].span;
+        let value = self.add_expr(Expr::Block(body), site);
+        let again = self.add_expr(Expr::Continue, span);
+        let round = self.chain_block(vec![Stmt::Expr { value, semicolon: true },
+            Stmt::Expr { value: again, semicolon: true }], None, span);
+        let round = self.add_expr(Expr::Block(round), span);
+        let nest = self.chain_nest(links, round, span);
+        let leave = self.add_expr(Expr::Break(None), span);
+        let body = self.chain_block(vec![Stmt::Expr { value: nest, semicolon: true },
+            Stmt::Expr { value: leave, semicolon: true }], None, span);
+        Expr::Loop { body }
+    }
+}

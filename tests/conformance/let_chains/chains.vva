@@ -1,0 +1,28 @@
+// expect: value 41
+// Every way to fail reaches the one else. Later links see earlier bindings.
+fn pick(a: Option<usize>, b: Result<usize, usize>, on: bool) -> usize {
+    if on && let Some(x) = a && x > 2 && let Ok(y) = b && y != x { x + y } else if let Some(x) = a && x == 1 { 100 + x } else { 7 }
+}
+struct Noisy<'a> { log: &'a std::cell::RefCell<Vec<u8>>, id: u8 }
+impl<'a> Drop for Noisy<'a> { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+fn owned<'a>(log: &'a std::cell::RefCell<Vec<u8>>, second: bool) -> usize {
+    let first = Some(Noisy { log, id: 1 });
+    if let Some(a) = first && second && let Some(b) = Some(Noisy { log, id: 2 }) { (a.id + b.id) as usize } else { log.borrow_mut().push(9); 0 }
+}
+pub fn probe() -> usize {
+    let mut bad = 0usize;
+    bad += (pick(Some(3), Ok(4), true) != 7) as usize;
+    bad += (pick(Some(3), Ok(3), true) != 7) as usize;
+    bad += (pick(Some(1), Ok(3), true) != 101) as usize;
+    bad += (pick(None, Err(3), false) != 7) as usize;
+    let log = std::cell::RefCell::new(Vec::new());
+    bad += (owned(&log, true) != 3) as usize; bad += (log.borrow().as_slice() != &[2u8, 1]) as usize; log.borrow_mut().clear();
+    bad += (owned(&log, false) != 0) as usize; bad += (log.borrow().as_slice() != &[1u8, 9]) as usize;
+    let mut items = vec![5usize, 9, 20, 6, 30];
+    let mut sum = 0usize;
+    while let Some(x) = items.pop() && x != 5 { if let 6 = x && sum > 0 { continue; } sum += x; if x == 9 && let Some(5) = items.last().copied() { break; } }
+    let mut seen = 0usize;
+    for x in 0usize..10 { if let Some(y) = Some(x) && y > 3 { if y == 6 { break; } seen += 1; } }
+    if let Some(n) = Some(1usize) && n == 1 { seen += n; }
+    if bad == 0 { sum - 59 + seen + 39 - items.len() + 1 - 1 } else { bad * 1000 }
+}
