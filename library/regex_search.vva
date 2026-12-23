@@ -77,6 +77,8 @@ struct State { from: usize, to: usize, beside: u32 }
 
 /// States of one direction. A state is the steps still alive, best first, with what
 /// stood beside the last symbol. A row of the table holds the next state for each symbol.
+/// When the program asks about positions, a state keeps the steps right after the last
+/// symbol instead: what they reach, and in which order, needs both neighbours.
 struct Automaton {
     all: bool,
     table: Vec<u32>,
@@ -89,13 +91,11 @@ struct Automaton {
     stack: Vec<u32>,
     settled: Vec<u32>,
     fresh: Vec<u32>,
-    /// A step in `fresh` asks about its position.
-    asking: bool,
 }
 impl Automaton {
     fn new(all: bool) -> Automaton {
         Automaton { all, table: Vec::new(), states: Vec::new(), alive: Vec::new(), slots: Vec::new(), starts: Vec::new(),
-            marks: Vec::new(), mark: 0, stack: Vec::new(), settled: Vec::new(), fresh: Vec::new(), asking: false }
+            marks: Vec::new(), mark: 0, stack: Vec::new(), settled: Vec::new(), fresh: Vec::new() }
     }
     fn clear(&mut self, width: usize) {
         self.table.clear();
@@ -119,9 +119,9 @@ impl Automaton {
         }
         self.mark += 1;
     }
-    /// Adds every step reachable from `entry` without a symbol. Positions stay as steps
-    /// until both neighbours are known. True when a certain match hides the rest.
-    fn reach(&mut self, program: &Program, entry: u32, known: bool, before: u32, after: u32) -> bool {
+    /// Adds every step reachable from `entry` without a symbol to `settled`, or to `fresh`
+    /// for the next state. True when a match hides the rest.
+    fn reach(&mut self, program: &Program, entry: u32, now: bool, before: u32, after: u32) -> bool {
         self.stack.push(entry);
         while let Some(place) = self.stack.pop() {
             let mut at = place;
@@ -133,11 +133,11 @@ impl Automaton {
                     self.stack.push(step.b);
                     at = step.a;
                 } else if step.kind == KEEP { at = step.b; }
-                else if step.kind == ASK && known {
+                else if step.kind == ASK {
                     if !stands(step.a, before, after) { break; }
                     at = step.b;
                 } else {
-                    if known { self.settled.push(at); } else { self.fresh.push(at); if step.kind == ASK { self.asking = true; } }
+                    if now { self.settled.push(at); } else { self.fresh.push(at); }
                     if step.kind == DONE && !self.all { self.stack.clear(); return true; }
                     break;
                 }
@@ -150,7 +150,6 @@ impl Automaton {
         let note = if matched { NOTED } else { 0u32 };
         let count = self.fresh.len();
         if count == 0 { return if matched { width as u32 | NOTED } else { DEAD }; }
-        let beside = if self.asking { beside } else { 0u32 };
         let mut hash = 0x9e3779b9u32 ^ beside;
         for step in self.fresh.iter() { hash = (hash ^ *step).wrapping_mul(0x01000193u32); hash = hash ^ hash >> 15; }
         let mut slot = hash as usize & (self.slots.len() - 1);
@@ -190,14 +189,13 @@ impl Automaton {
             index += 1;
         }
     }
-    fn begin(&mut self, program: &Program, entry: u32, width: usize, beside: u32) -> u32 {
+    fn begin(&mut self, program: &Program, entry: u32, width: usize, beside: u32, asks: bool) -> u32 {
         if self.states.is_empty() { self.clear(width); }
         let known = self.starts[beside as usize];
         if known != UNKNOWN { return known; }
         self.turn(program.steps.len());
         self.fresh.clear();
-        self.asking = false;
-        self.reach(program, entry, false, 0, 0);
+        if asks { self.fresh.push(entry); } else { self.reach(program, entry, false, 0, 0); }
         let state = self.enter(width, beside, false);
         self.starts[beside as usize] = state;
         state
@@ -224,7 +222,6 @@ impl Automaton {
         }
         self.turn(program.steps.len());
         self.fresh.clear();
-        self.asking = false;
         let mut matched = false;
         let mut at = 0usize;
         while at < self.settled.len() {
@@ -235,7 +232,12 @@ impl Automaton {
                 if self.all { continue; }
                 break;
             }
-            if takes(alphabet, step, symbol) && self.reach(program, step.b, false, 0, 0) { break; }
+            if !takes(alphabet, step, symbol) { continue; }
+            if !asks { if self.reach(program, step.b, false, 0, 0) { break; } }
+            else if self.marks[step.b as usize] != self.mark {
+                self.marks[step.b as usize] = self.mark;
+                self.fresh.push(step.b);
+            }
         }
         if self.table.len() + self.alive.len() > ROOM {
             self.clear(width);
@@ -296,7 +298,7 @@ impl Memory {
         let alphabet = &plan.alphabet;
         let program = &plan.forward;
         let beside = self.beside_before(plan, text, from);
-        let mut state = self.ahead.begin(program, program.roam, alphabet.width, beside);
+        let mut state = self.ahead.begin(program, program.roam, alphabet.width, beside, plan.asks);
         let mut last: Option<usize> = None;
         let mut at = from;
         let count = text.len();
@@ -336,7 +338,7 @@ impl Memory {
         let alphabet = &plan.alphabet;
         let program = &plan.backward;
         let beside = self.beside_after(plan, text, end);
-        let mut state = self.back.begin(program, program.start, alphabet.width, beside);
+        let mut state = self.back.begin(program, program.start, alphabet.width, beside, plan.asks);
         let mut last = end;
         let mut at = end;
         loop {
