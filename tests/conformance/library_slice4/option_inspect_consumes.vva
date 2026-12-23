@@ -1,0 +1,7 @@
+// expect: reject E_MOVE
+// witness: {"rustAccept":false,"rustCode":"E0382"}
+pub fn probe() -> i64 {
+    let text = Some(String::from("own"));
+    let seen = text.inspect(|_| {});
+    if text.is_some() && seen.is_some() { 42 } else { 0 }
+}

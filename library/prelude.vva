@@ -135,6 +135,14 @@ impl<T> Option<T> {
         std::mem::replace(self, Option::None)
     }
 
+    pub fn take_if<P: FnOnce(&mut T) -> bool>(&mut self, predicate: P) -> Option<T> {
+        let selected = match self {
+            Option::Some(value) => predicate(value),
+            Option::None => false,
+        };
+        if selected { self.take() } else { Option::None }
+    }
+
     pub fn unwrap_or(self, default: T) -> T {
         match self {
             Option::Some(value) => return value,
@@ -164,6 +172,10 @@ impl<T> Option<T> {
             Option::Some(value) => value,
             Option::None => unreachable!(),
         }
+    }
+
+    pub fn get_or_insert_default(&mut self) -> &mut T where T: Default {
+        self.get_or_insert_with(|| T::default())
     }
 }
 
@@ -283,6 +295,14 @@ impl<T> Option<Option<T>> {
         }
     }
 }
+impl<T, E> Result<Result<T, E>, E> {
+    pub fn flatten(self) -> Result<T, E> {
+        match self {
+            Result::Ok(value) => value,
+            Result::Err(error) => Result::Err(error),
+        }
+    }
+}
 impl<T, E> Option<Result<T, E>> {
     pub fn transpose(self) -> Result<Option<T>, E> {
         match self {
@@ -358,6 +378,12 @@ impl<T> Option<T> {
             Option::None => Option::None,
         }
     }
+    pub fn inspect<F: FnOnce(&T)>(self, function: F) -> Option<T> {
+        if let Option::Some(value) = &self {
+            function(value);
+        }
+        self
+    }
 }
 
 impl<T, E> Result<T, E> {
@@ -372,6 +398,18 @@ impl<T, E> Result<T, E> {
             Result::Ok(value) => Result::Ok(value),
             Result::Err(error) => Result::Err(function(error)),
         }
+    }
+    pub fn inspect<F: FnOnce(&T)>(self, function: F) -> Result<T, E> {
+        if let Result::Ok(value) = &self {
+            function(value);
+        }
+        self
+    }
+    pub fn inspect_err<F: FnOnce(&E)>(self, function: F) -> Result<T, E> {
+        if let Result::Err(error) = &self {
+            function(error);
+        }
+        self
     }
     pub fn map_or<U, F: FnOnce(T) -> U>(self, default: U, function: F) -> U {
         match self {

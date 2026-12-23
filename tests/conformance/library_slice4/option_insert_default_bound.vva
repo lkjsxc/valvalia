@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+struct Plain { value: i64 }
+pub fn probe() -> i64 {
+    let mut slot: Option<Plain> = None;
+    slot.get_or_insert_default().value
+}

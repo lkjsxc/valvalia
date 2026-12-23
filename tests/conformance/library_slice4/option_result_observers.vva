@@ -1,0 +1,65 @@
+// expect: value 42
+// witness: {}
+struct Noisy<'a> { log: &'a std::cell::RefCell<Vec<i64>>, id: i64 }
+impl<'a> Drop for Noisy<'a> {
+    fn drop(&mut self) { self.log.borrow_mut().push(self.id); }
+}
+
+pub fn probe() -> i64 {
+    let mut seen = 0i64;
+    // inspect lends the selected payload and returns the whole value.
+    let owned = Some(String::from("own")).inspect(|text| seen += text.len() as i64);
+    assert!(owned.unwrap() == "own");
+    assert!(None::<i64>.inspect(|_| seen += 100).is_none());
+    let ok: Result<i64, String> = Ok(4);
+    let ok = ok.inspect(|value| seen += *value).inspect_err(|_| seen += 100);
+    let err: Result<i64, String> = Err(String::from("bad"));
+    let err = err.inspect(|_| seen += 100).inspect_err(|text| seen += text.len() as i64);
+    assert!(ok == Ok(4) && err.unwrap_err() == "bad" && seen == 10);
+
+    // take_if keeps a change made by a predicate that answers false.
+    let mut slot = Some(4i64);
+    assert!(slot.take_if(|value| { *value += 1; false }).is_none() && slot == Some(5));
+    assert!(slot.take_if(|value| { *value *= 2; *value == 10 }) == Some(10) && slot.is_none());
+    let mut calls = 0i64;
+    assert!(slot.take_if(|_| { calls += 1; true }).is_none() && calls == 0);
+
+    let mut items: Option<Vec<i64>> = None;
+    items.get_or_insert_default().push(3);
+    items.get_or_insert_default().push(4);
+    assert!(items == Some(vec![3i64, 4]));
+    let mut count = Some(9i64);
+    *count.get_or_insert_default() += 1;
+    assert!(count == Some(10));
+
+    // flatten removes one level and keeps either error.
+    let inner: Result<Result<i64, i64>, i64> = Ok(Err(1));
+    let outer: Result<Result<i64, i64>, i64> = Err(2);
+    let deep: Result<Result<Result<i64, i64>, i64>, i64> = Ok(Ok(Ok(6)));
+    assert!(inner.flatten() == Err(1) && outer.flatten() == Err(2));
+    assert!(deep.flatten().flatten() == Ok(6));
+
+    // Each payload is destroyed once, after its observers.
+    let log = std::cell::RefCell::new(Vec::new());
+    {
+        let mut slot = Some(Noisy { log: &log, id: 1 });
+        drop(slot.take_if(|value| { value.id = 2; false }));
+        log.borrow_mut().push(-1);
+        drop(slot.take_if(|value| value.id == 2));
+        log.borrow_mut().push(-2);
+        let failed: Result<Noisy, Noisy> = Err(Noisy { log: &log, id: 3 });
+        drop(failed.inspect(|_| log.borrow_mut().push(99)).inspect_err(|value| log.borrow_mut().push(value.id * 10)));
+        let nested: Result<Result<Noisy, Noisy>, Noisy> = Ok(Ok(Noisy { log: &log, id: 4 }));
+        let flat = nested.flatten();
+        log.borrow_mut().push(-3);
+        drop(flat);
+    }
+    assert!(*log.borrow() == vec![-1i64, 2, -2, 30, 3, -3, 4]);
+
+    // An iterator keeps its own inspect and flatten.
+    let mut touched = 0i64;
+    let sum: i64 = vec![1i64, 2].into_iter().inspect(|value| touched += *value).sum();
+    let flat: Vec<i64> = vec![Some(1i64), None, Some(3)].into_iter().flatten().collect();
+    assert!(sum == 3 && touched == 3 && flat == vec![1i64, 3]);
+    seen + 32
+}
