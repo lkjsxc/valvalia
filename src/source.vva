@@ -670,6 +670,7 @@ pub(crate) fn load_report_with_parser<F: FnMut(&str) -> std::result::Result<Opti
     let mut loaded: BTreeMap<ModuleId, String> = BTreeMap::new();
     let mut next_module = 0;
     let mut names_regex = false;
+    let mut names_antivalue = false;
     while let Some((path, scope, owner, alternate)) = pending.pop() {
         let text = match read_source(read, &path, Span::default()) {
             Ok(Some(text)) => text,
@@ -723,6 +724,7 @@ pub(crate) fn load_report_with_parser<F: FnMut(&str) -> std::result::Result<Opti
         }
         loaded.insert(scope, path.clone());
         if !path.starts_with("$std/") && text.contains("regex") { names_regex = true; }
+        if !path.starts_with("$std/") && text.contains("antivalue") { names_antivalue = true; }
         let file = program.files.len();
         program.files.push(SourceFile {
             path: path.clone(),
@@ -837,6 +839,25 @@ pub(crate) fn load_report_with_parser<F: FnMut(&str) -> std::result::Result<Opti
                     if !declared {
                         let extra = syntax::parse_file_report(
                             &mut program, "pub mod regex; mod regex_syntax; mod regex_unicode; mod regex_program; mod regex_search;", file, scope,
+                        );
+                        for item in extra.items { items.push(item); }
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => diagnostics.push(error),
+            }
+        }
+        // std::antivalue loads the same way, so other programs do not pay for reading it.
+        if names_antivalue && scope == 1 && path == "$std/lib.vva" {
+            match read_source(read, "$std/antivalue.vva", Span::default()) {
+                Ok(Some(_)) => {
+                    let mut declared = false;
+                    for module in &program.modules {
+                        if module.name == "antivalue" && program.scopes[module.scope].parent == Some(scope) { declared = true; }
+                    }
+                    if !declared {
+                        let extra = syntax::parse_file_report(
+                            &mut program, "pub mod antivalue;", file, scope,
                         );
                         for item in extra.items { items.push(item); }
                     }

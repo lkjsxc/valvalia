@@ -1,0 +1,128 @@
+//! A value placed before it is known. `Draft::later` gives a `Later<T>`, which
+//! marks places in the output, and a `Hole<T>`, which must be filled exactly once.
+//! A `Later` holds no number, so nothing can compute with it or branch on it.
+//! A `Hole` is linear: a path that returns without filling it is E_OBLIGATION.
+//! The bytes leave the draft only without open holes in them.
+use crate::arena::{Arena, Handle};
+use crate::Option;
+
+/// A value with a fixed number of bytes. `encode` receives exactly `width()` zeros.
+pub trait Field {
+    fn width() -> usize;
+    fn encode(&self, out: &mut [u8]);
+}
+/// Most significant byte first.
+#[derive(Clone, Copy)]
+pub struct Be<T>(pub T);
+/// Least significant byte first.
+#[derive(Clone, Copy)]
+pub struct Le<T>(pub T);
+
+macro_rules! fields {
+    ($($t:ty, $width:literal;)*) => {$(
+        impl Field for Be<$t> {
+            fn width() -> usize { $width }
+            fn encode(&self, out: &mut [u8]) { out.copy_from_slice(&self.0.to_be_bytes()); }
+        }
+        impl Field for Le<$t> {
+            fn width() -> usize { $width }
+            fn encode(&self, out: &mut [u8]) { out.copy_from_slice(&self.0.to_le_bytes()); }
+        }
+    )*};
+}
+fields! { u8, 1usize; u16, 2usize; u32, 4usize; u64, 8usize; u128, 16usize; }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Place;
+
+/// The value side. Copy, so one value can be placed several times.
+#[derive(Clone, Copy)]
+pub struct Later<T> { key: Handle<Place>, field: [T; 0] }
+
+struct Key { handle: Handle<Place> }
+linear struct Ticket { key: Key }
+/// The opposite side. Only `fill` and `give_up` end it.
+pub sealed struct Hole<T> { ticket: Ticket, field: [T; 0] }
+
+/// Bytes being written, with the places that still wait for a value.
+pub struct Draft {
+    bytes: Vec<u8>,
+    taken: usize,
+    open: Arena<Vec<usize>, Place>,
+    /// Every place since the last `take_settled`, in the order of the bytes.
+    placed: Vec<(usize, Handle<Place>)>,
+}
+
+impl Draft {
+    pub fn new() -> Draft { Draft::after(Vec::new()) }
+    /// Continue after bytes that already exist.
+    pub fn after(bytes: Vec<u8>) -> Draft { Draft { bytes, taken: 0usize, open: Arena::new(), placed: Vec::new() } }
+    /// Bytes written so far, including those already taken.
+    pub fn len(&self) -> usize { self.taken + self.bytes.len() }
+    /// Values not yet filled, placed or not.
+    pub fn open(&self) -> usize { self.open.len() }
+    pub fn write(&mut self, bytes: &[u8]) { self.bytes.extend_from_slice(bytes); }
+    pub fn put<T: Field>(&mut self, value: T) {
+        let at = self.reserve(T::width());
+        value.encode(&mut self.bytes[at..]);
+    }
+    /// A value to place now and the hole that waits for it.
+    pub fn later<T: Field>(&mut self) -> (Later<T>, Hole<T>) {
+        let key = self.open.insert(Vec::new());
+        (Later { key, field: [] }, Hole::issue(key))
+    }
+    /// Reserve the value's bytes here. Panics after the hole was filled.
+    pub fn place<T: Field>(&mut self, later: Later<T>) {
+        let at = self.len();
+        self.open.get_mut(&later.key).expect("this value is already filled or belongs to another draft").push(at);
+        self.placed.push((at, later.key));
+        self.reserve(T::width());
+    }
+    /// Take the bytes before the first open place, to hand them to any writer.
+    pub fn take_settled(&mut self) -> Vec<u8> {
+        let mut end = self.len();
+        let mut waiting: Vec<(usize, Handle<Place>)> = Vec::new();
+        for (at, key) in std::mem::take(&mut self.placed) {
+            if self.open.contains(&key) {
+                if at < end { end = at; }
+                waiting.push((at, key));
+            }
+        }
+        self.placed = waiting;
+        let rest = self.bytes[end - self.taken..].to_vec();
+        self.bytes.truncate(end - self.taken);
+        self.taken = end;
+        std::mem::replace(&mut self.bytes, rest)
+    }
+    /// All bytes not yet taken, or None while a hole is open or was given up.
+    pub fn finish(self) -> Option<Vec<u8>> {
+        if self.open.is_empty() { Option::Some(self.bytes) } else { Option::None }
+    }
+    fn reserve(&mut self, width: usize) -> usize {
+        let at = self.bytes.len();
+        for _ in 0usize..width { self.bytes.push(0u8); }
+        at
+    }
+}
+
+impl Ticket {
+    fn issue(handle: Handle<Place>) -> Ticket { Ticket { key: Key { handle } } }
+    fn end(self) -> Handle<Place> { let key = self.key; key.handle }
+}
+impl<T: Field> Hole<T> {
+    fn issue(key: Handle<Place>) -> Hole<T> { Hole { ticket: Ticket::issue(key), field: [] } }
+    /// Write the value into every place of its `Later`.
+    pub fn fill(self, draft: &mut Draft, value: T) {
+        let handle = self.ticket.end();
+        let places = draft.open.remove(&handle).expect("this hole belongs to another draft");
+        for at in places {
+            let start = at - draft.taken;
+            value.encode(&mut draft.bytes[start..start + T::width()]);
+        }
+    }
+    /// End the hole without a value, as on an error path. The draft never finishes.
+    pub fn give_up(self, draft: &mut Draft) {
+        let handle = self.ticket.end();
+        assert!(draft.open.contains(&handle), "this hole belongs to another draft");
+    }
+}

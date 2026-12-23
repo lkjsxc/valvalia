@@ -1,0 +1,14 @@
+// expect: trap R0004
+// Holes of two drafts in one Vec merge their brands, so the check happens while running.
+use std::antivalue::{Be, Draft, Hole};
+pub fn probe() -> usize {
+    let mut packet = Draft::new();
+    let mut other = Draft::new();
+    let mut holes: Vec<Hole<Be<u8>>> = Vec::new();
+    for _ in 0..3 { let (n, hole) = packet.later::<Be<u8>>(); packet.place(n); holes.push(hole); }
+    let (n, hole) = other.later::<Be<u8>>();
+    other.place(n);
+    holes.push(hole);
+    while let Some(hole) = holes.pop() { hole.fill(&mut packet, Be(1u8)); }
+    packet.finish().unwrap().len()
+}

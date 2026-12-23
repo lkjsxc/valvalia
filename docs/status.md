@@ -27,6 +27,8 @@
 - [`std::regex`](language.md#regular-expressions) searches in linear time with the
   syntax and results of Rust's `regex` crate. A pattern in the program is checked by
   the compiler, and its number of groups is part of its type.
+- [`std::antivalue`](language.md#values-placed-before-they-are-known) places a length or
+  checksum before it is known. A hole left open, filled twice or filled in another draft is refused.
 - valvalia checks both the [change](structure.md#change-notes) and the program (council Post 314520).
 - [Paired gate tests](../bench/gate-cost/README.md) ran all 10,538 requests
   fresh. Conformance and generated cases used 44.5% less CPU across both

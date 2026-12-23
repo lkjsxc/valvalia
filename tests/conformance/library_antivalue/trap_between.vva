@@ -1,0 +1,17 @@
+// expect: trap R0002 14
+// stdout: 6162
+// A trap ends the program without filling. Only bytes before the open place were handed out.
+use std::antivalue::{Be, Draft};
+pub fn main(mut world: World) {
+    let mut out = world.stdout();
+    let mut packet = Draft::new();
+    packet.write(b"ab");
+    let (len, hole) = packet.later::<Be<u32>>();
+    packet.place(len);
+    packet.write(b"cd");
+    out.write(&packet.take_settled());
+    let none = packet.open() - 1usize;
+    let size = 8usize / none;
+    hole.fill(&mut packet, Be(size as u32));
+    out.write(&packet.take_settled());
+}
