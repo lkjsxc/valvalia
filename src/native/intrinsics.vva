@@ -880,6 +880,8 @@ impl Body<'_> {
             | IntrinsicOp::F32DotF16 | IntrinsicOp::F32ToF16 =>
                 self.simd(dst, name, args),
             IntrinsicOp::Cast => self.scalar_cast(dst, args[0])?,
+            IntrinsicOp::F32Sqrt | IntrinsicOp::F64Sqrt =>
+                self.square_root(dst, name == IntrinsicOp::F32Sqrt, args[0]),
             IntrinsicOp::ArrayRepeat => self.intrinsic_array_repeat(dst, args[0])?,
             // A cell's address is its payload's address, so the exchange is
             // the same machine step as replace through an exclusive reference.

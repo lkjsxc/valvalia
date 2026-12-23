@@ -225,7 +225,8 @@ impl Registers {
                 }
                 Op::Return { src } => layout.storage(function.locals[*src].ty).scalar,
                 Op::Intrinsic {
-                    name: IntrinsicOp::Assert | IntrinsicOp::Cast,
+                    name: IntrinsicOp::Assert | IntrinsicOp::Cast
+                        | IntrinsicOp::F32Sqrt | IntrinsicOp::F64Sqrt,
                     ..
                 } => true,
                 _ => false,

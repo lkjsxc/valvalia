@@ -2549,6 +2549,17 @@ impl<H: Host> Interpreter<'_, H> {
                 };
                 Value::Bits(bits)
             }
+            ir::IntrinsicOp::F32Sqrt | ir::IntrinsicOp::F64Sqrt if values.len() == 1 => {
+                let single = name == ir::IntrinsicOp::F32Sqrt;
+                let kind = if single { TypeKind::F32 } else { TypeKind::F64 };
+                if *self.kind(values[0].0)? != kind || *self.kind(destination.ty)? != kind {
+                    return Err(self.invalid("square root signature differs"));
+                }
+                let Value::Bits(bits) = values[0].1 else {
+                    return Err(self.invalid("square root requires scalar bits"));
+                };
+                Value::Bits(scalar::square_root(bits, single))
+            }
             ir::IntrinsicOp::Assert if values.len() == 1 => {
                 if values[0].0 != ir::BOOL {
                     return Err(self.invalid("assert needs bool"));

@@ -313,7 +313,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared 64b0a250779b7910d74ec4cd2a88f5b99eb6b224d14f66ee48ed1a6cf34a3b7a
+owner src/native/intrinsics.vva shared 25cb3bcab55a2b627236ac1a33da2e2586d10a22342521943bd0736e810a2608
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -631,8 +631,8 @@ src/native/records.vva decode_node
 src/native/records.vva decode_value
   .word()
 owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02334f258a68bb85b9eacd9db9
-owner src/native/registers.vva shared 1979af3794fac332fbc38858f68eeff14cc27ee85f1d492ff3af900128d29b8c
-owner src/native/scalar.vva shared eba980b499bd286fa3fff70fc66a1af327f93b6358d52cdf8ba0bd8a6630fd05
+owner src/native/registers.vva shared 98a2ceababcb2ee6870fcffe8aacd34d9a3bbf3e54b10bb750b0d4ac6399d422
+owner src/native/scalar.vva shared 764d0704c08b4e9a9e74df3ddd7e0b9cd8af96c10b11f9993334a6088691f09d
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
 owner src/native/spec_contracts.vva shared efcdac7400189a382fc27c4c56291145336553aa0823c342443a636100148c8c

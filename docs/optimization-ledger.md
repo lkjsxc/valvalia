@@ -231,6 +231,24 @@ gcc's `-fopt-info-vec` reports the llama2.c matmul loop (run.c:224) vectorized
 at `-O3` and `-O3 -march=native` but not at `-O2`, and all three builds produce
 the same text. valvalia emits scalar code with per-element checks.
 
+## Hardware square root (2026-12-23)
+
+`f64::sqrt` was an integer root over u128 and `f32::sqrt` a binary search over
+bit patterns. Both are now the checked `f32_sqrt` and `f64_sqrt` operations,
+emitted as SQRTSS and SQRTSD followed by the usual NaN canonicalization. The
+interpreter keeps an integer rule, so the engines stay independent.
+
+Minimum user plus system time of five one-thread runs on devmain, load about 45,
+at inline limit 0. Output bytes were identical in every row.
+
+| Program | Before | After | Rust -O |
+| --- | ---: | ---: | ---: |
+| particle fluid, 400 particles, 150 steps | 2.930 s | 0.711 s | 0.120 s |
+
+Five other programs that take no square root stayed within run-to-run noise.
+Native results matched the software root on 12,000,000 random inputs and on every
+exponent, zero, subnormal, infinity, negative and NaN case.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux

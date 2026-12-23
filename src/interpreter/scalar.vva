@@ -87,6 +87,49 @@ fn narrow_float(value: u64) -> u64 {
     sign | (base + retained + rounding_bit as u64)
 }
 
+// The rule uses integers only, so it does not repeat the native instruction.
+// A binary32 root rounded through binary64 is exact: 53 >= 2 * 24 + 2.
+pub(super) fn square_root(value: u64, single: bool) -> u64 {
+    if !single { return root(value); }
+    let wide = root(widen_float(value));
+    if wide == 0x7ff8_0000_0000_0000 { 0x7fc0_0000 } else { narrow_float(wide) }
+}
+
+fn root(value: u64) -> u64 {
+    let infinity = 0x7ff0_0000_0000_0000u64;
+    let magnitude = value & !(1u64 << 63);
+    if magnitude == 0 || value == infinity { return value; }
+    if magnitude > infinity || value != magnitude { return 0x7ff8_0000_0000_0000; }
+    let field = magnitude >> 52;
+    let fraction = magnitude & 0x000f_ffff_ffff_ffff;
+    let mut significand = if field == 0 { fraction } else { fraction | (1u64 << 52) };
+    let mut power = if field == 0 { 1i64 } else { field as i64 } - 1075;
+    while significand >> 52 == 0 {
+        significand <<= 1;
+        power -= 1;
+    }
+    if power & 1 != 0 {
+        significand <<= 1;
+        power -= 1;
+    }
+    // Extract the 54-bit root of significand * 2^54, two input bits at a time.
+    let mut rest = 0u64;
+    let mut root = 0u64;
+    for step in 0u64..54 {
+        let pair = if step < 27 { (significand >> (52 - 2 * step)) & 3 } else { 0 };
+        rest = (rest << 2) | pair;
+        let trial = (root << 2) | 1;
+        root <<= 1;
+        if rest >= trial {
+            rest -= trial;
+            root |= 1;
+        }
+    }
+    // The low bit rounds. An exact tie would need an odd square of an even number.
+    let rounded = (root >> 1) + (root & 1);
+    ((((power - 54) / 2 + 1075) as u64) << 52) + rounded
+}
+
 fn arithmetic_bits(value: f64, single: bool) -> u64 {
     if single { narrow_float(float(value)) } else { float(value) }
 }
