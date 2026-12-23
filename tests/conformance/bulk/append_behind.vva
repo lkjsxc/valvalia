@@ -1,0 +1,24 @@
+// expect: value 47658
+// Appending behind existing elements keeps them, on both sides of the bulk threshold.
+fn appended(before: usize, count: usize) -> i64 {
+    let mut target: Vec<u16> = Vec::new();
+    let mut index: usize = 0;
+    while index < before { target.push(index as u16); index = index + 1; }
+    let mut values: Vec<u16> = Vec::new();
+    index = 0;
+    while index < count { values.push((1000 + index * 3) as u16); index = index + 1; }
+    target.extend_from_slice(values.as_slice());
+    assert!(target.len() == before + count);
+    index = 0;
+    while index < before { assert!(target[index] == index as u16); index = index + 1; }
+    index = 0;
+    while index < count { assert!(target[before + index] == values[index]); index = index + 1; }
+    target.len() as i64
+}
+pub fn probe() -> i64 {
+    let mut total: i64 = 0;
+    for before in [0usize, 1, 5, 33, 200] {
+        for count in [0usize, 1, 31, 32, 33, 100, 9000] { total = total + appended(before, count); }
+    }
+    total
+}

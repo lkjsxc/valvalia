@@ -264,7 +264,8 @@ done
 
 # A half-open range requires ordered endpoints and the original extent.
 slice_ranges=tests/fixtures/residual_slice_ranges.vva
-for entry in prefix suffix wrong_descriptor backwards nested; do
+for entry in prefix suffix wrong_descriptor backwards nested mutable_suffix mutable_between mutable_written \
+    mutable_unguarded mutable_wrong_descriptor mutable_narrowed mutable_replaced mutable_bound_written; do
     "$compiler" ir "$slice_ranges" --entry "$entry" --no-library \
         --no-store -o "$test_directory/range-$entry.vvair"
     "$compiler" residual "$test_directory/range-$entry.vvair" --entry "$entry" \
@@ -275,8 +276,10 @@ for entry in prefix suffix wrong_descriptor backwards nested; do
             if ($5=="discharged") proved++
         }
         END {
-            if (entry=="prefix" || entry=="suffix") exit !(count==1 && proved==1)
+            if (entry=="prefix" || entry=="suffix" || entry=="mutable_suffix" || entry=="mutable_between" ||
+                entry=="mutable_written") exit !(count==1 && proved==1)
             if (entry=="nested") exit !(count==2 && proved==1)
+            if (entry=="mutable_narrowed") exit !(count==2 && proved==0)
             exit !(count==1 && proved==0)
         }
     ' "$test_directory/range-$entry.report" || fail "$entry has the wrong slice-range disposition"

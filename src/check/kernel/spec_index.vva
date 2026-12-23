@@ -1,5 +1,6 @@
-//! Checker-private immutable slice descriptor and observed-length must facts.
-//! Report analysis retains order between immutable slice parameters at loops.
+//! Checker-private slice descriptor and observed-length must facts. Writing
+//! through a mutable view changes its elements, never its extent.
+//! Report analysis retains order between slice parameters at loops.
 use crate::facts::scalar::{Interval, Root, State, Storage, Term, Test, Value};
 use crate::ir::{self, BinaryOp, Function, IntrinsicOp, Op, Place, Program, Projection, TypeKind, UnaryOp};
 use std::collections::BTreeMap;
@@ -18,14 +19,22 @@ fn word_value(state: &State, program: &Program, function: &Function, eligible: &
 
 fn slice(program: &Program, function: &Function, slot: usize) -> bool {
     match program.types[function.locals[slot].ty].kind {
-        TypeKind::Ref { inner, mutable: false } =>
-            matches!(program.types[inner].kind, TypeKind::Slice { mutable: false, .. }),
+        TypeKind::Ref { inner, .. } => matches!(program.types[inner].kind, TypeKind::Slice { .. }),
         _ => false,
     }
 }
 
+fn exclusive(program: &Program, function: &Function, slot: usize) -> bool {
+    matches!(program.types[function.locals[slot].ty].kind, TypeKind::Ref { mutable: true, .. })
+}
+
 fn deref(place: &Place) -> bool {
     place.projections.len() == 1usize && place.projections[0] == Projection::Deref
+}
+
+// A place behind a view, so writing it leaves the view itself unchanged.
+fn element(program: &Program, function: &Function, place: &Place) -> bool {
+    place.projections.len() > 1usize && place.projections[0] == Projection::Deref && slice(program, function, place.local)
 }
 
 // Only the ordinary single-index slice place is in scope. No evidence
@@ -45,17 +54,20 @@ fn dependency(dependents: &mut BTreeMap<usize, Vec<usize>>, src: usize, dst: usi
 }
 
 // A descriptor slot can name only its own current extent, never the extent
-// of another slot. Restrict its producers to parameters, fresh shared slice
-// borrows and copies, and whole transfers or exact shared reborrows. Propagate
+// of another slot. Restrict its producers to parameters, fresh slice borrows
+// and copies, and whole transfers or exact reborrows. Propagate
 // disqualification through those producer dependencies. Storage address-taking
-// and any second syntactic writer disqualify even immutable locals.
+// and any second syntactic writer disqualify even immutable locals. A mutable
+// reborrow of the elements does not take the address of the descriptor. Only
+// report analysis follows mutable views; the proof query names shared ones.
 fn eligible_slots(program: &Program, function: &Function, report: bool) -> Vec<bool> {
     let mut eligible = Vec::new();
     let mut written = Vec::new();
     let mut addressed = vec![false; function.locals.len()];
     let mut dependents = BTreeMap::new();
     for (slot, local) in function.locals.iter().enumerate() {
-        eligible.push(!local.mutable && (local.ty == ir::U64 || local.ty == ir::BOOL || slice(program, function, slot)));
+        eligible.push(!local.mutable && (local.ty == ir::U64 || local.ty == ir::BOOL
+            || (slice(program, function, slot) && (report || !exclusive(program, function, slot)))));
         written.push(false);
     }
     for instruction in &function.body {
@@ -73,6 +85,7 @@ fn eligible_slots(program: &Program, function: &Function, report: bool) -> Vec<b
             }
             Op::Binary { dst, .. } =>
                 writer(function, &mut eligible, &mut written, *dst, function.locals[*dst].ty == ir::BOOL),
+            Op::Assign { place, .. } if report && element(program, function, place) => {}
             Op::Assign { place, src } => {
                 let supported = place.projections.is_empty();
                 writer(function, &mut eligible, &mut written, place.local, supported);
@@ -81,21 +94,24 @@ fn eligible_slots(program: &Program, function: &Function, report: bool) -> Vec<b
                 }
             }
             Op::Borrow { dst, place, mutable } => {
-                if *mutable || place.projections.is_empty() {
+                let elements = report && deref(place) && slice(program, function, place.local);
+                if (*mutable && !elements) || place.projections.is_empty() {
                     eligible[place.local] = false;
                     addressed[place.local] = true;
                 }
-                let supported = !*mutable && deref(place) && slice(program, function, place.local)
+                let supported = (report || !*mutable) && deref(place) && slice(program, function, place.local)
                     && slice(program, function, *dst);
                 writer(function, &mut eligible, &mut written, *dst, supported);
                 if supported { dependency(&mut dependents, place.local, *dst); }
             }
             Op::SliceBorrow { dst, place, mutable } => {
                 if *mutable || place.projections.is_empty() { eligible[place.local] = false; }
-                writer(function, &mut eligible, &mut written, *dst, !*mutable && slice(program, function, *dst));
+                writer(function, &mut eligible, &mut written, *dst,
+                    (report || !*mutable) && slice(program, function, *dst));
             }
             Op::ViewRange { dst, place, mutable, .. } => {
-                if *mutable || place.projections.is_empty() { eligible[place.local] = false; }
+                let elements = report && deref(place) && slice(program, function, place.local);
+                if (*mutable && !elements) || place.projections.is_empty() { eligible[place.local] = false; }
                 writer(function, &mut eligible, &mut written, *dst, false);
             }
             Op::Intrinsic { dst, name, .. } =>
@@ -213,13 +229,19 @@ fn transfer(state: &mut State, program: &Program, function: &Function, eligible:
             Some((*dst, Some(Value::Number(Interval::literal(*value as u64 as i128))))),
         Op::Read { dst, place, moving: false } =>
             Some((*dst, read_value(state, program, function, eligible, *dst, place, report))),
-        Op::Borrow { dst, place, mutable: false } if !place.projections.is_empty() => {
-            // A shared reborrow reads the referent and leaves its extent live.
+        Op::Borrow { dst, place, mutable } if !place.projections.is_empty()
+            && (!*mutable || (report && deref(place) && slice(program, function, place.local))) => {
+            // A reborrow of the elements leaves the extent of the view live.
             state.kill(eligible, *dst);
             if eligible[*dst] && eligible[place.local] && deref(place)
                 && slice(program, function, *dst) && slice(program, function, place.local) {
                 state.set(Place::local(*dst), Value::Descriptor(Storage::local(place.local)));
             }
+            return;
+        }
+        Op::Assign { place, src } if report && element(program, function, place) => {
+            // Writing an element leaves the extent of the view live.
+            state.kill(eligible, *src);
             return;
         }
         Op::Intrinsic { dst, name: IntrinsicOp::VecLen, args }
@@ -337,7 +359,7 @@ pub(super) fn proofs(checked: &crate::check::CheckedProgram, index: usize, inclu
     let has_slice_access = function.body.iter().any(|instruction| {
         index_place(&instruction.op).is_some_and(|place| slice(program, function, place.local))
             || (include_report_sites && matches!(&instruction.op,
-                Op::ViewRange { place, inclusive: false, mutable: false, .. }
+                Op::ViewRange { place, inclusive: false, .. }
                     if deref(place) && slice(program, function, place.local)))
     });
     let has_length = has_slice_access && function.body.iter().any(|instruction| {
@@ -407,7 +429,7 @@ pub(super) fn proofs(checked: &crate::check::CheckedProgram, index: usize, inclu
                         }
                     }
                 }
-                Op::ViewRange { place, start, end, inclusive: false, mutable: false, .. }
+                Op::ViewRange { place, start, end, inclusive: false, .. }
                     if deref(place) && eligible[place.local] && slice(program, function, place.local) => {
                     if bounded_range(&state, function, &eligible, place.local, *start, *end) {
                         proved.ranges.push(site);

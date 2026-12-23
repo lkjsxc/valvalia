@@ -23,3 +23,37 @@ pub fn nested(data: &[u8]) -> usize {
     let shortened = &data[..2];
     shortened[..4].len()
 }
+
+fn mutable_suffix(bytes: &mut [u8], start: usize) -> usize {
+    if start <= bytes.len() { (&mut bytes[start..]).len() } else { 0 }
+}
+
+fn mutable_between(bytes: &mut [u8], start: usize, end: usize) -> usize {
+    if end > bytes.len() { return 0; }
+    if start <= end { (&mut bytes[start..end]).len() } else { 0 }
+}
+
+// Writing an element does not change the extent of the view.
+fn mutable_written(bytes: &mut [u8], start: usize) -> usize {
+    if start < bytes.len() { bytes[start] = 1; (&mut bytes[start..]).len() } else { 0 }
+}
+
+fn mutable_unguarded(bytes: &mut [u8], start: usize) -> usize { (&mut bytes[start..]).len() }
+
+fn mutable_wrong_descriptor(bytes: &mut [u8], other: &mut [u8], start: usize) -> usize {
+    if start <= bytes.len() { (&mut other[start..]).len() } else { 0 }
+}
+
+fn mutable_narrowed(bytes: &mut [u8], start: usize) -> usize {
+    if start <= bytes.len() { let rest = &mut bytes[1..]; (&mut rest[start..]).len() } else { 0 }
+}
+
+fn mutable_replaced<'a>(first: &'a mut [u8], second: &'a mut [u8], start: usize) -> usize {
+    let mut view = first;
+    if start <= view.len() { view = second; (&mut view[start..]).len() } else { 0 }
+}
+
+fn mutable_bound_written(values: &mut [usize], first: usize) -> usize {
+    let mut start = first;
+    if start <= values.len() { start = values[0]; (&mut values[start..]).len() } else { 0 }
+}

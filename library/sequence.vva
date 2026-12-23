@@ -165,15 +165,19 @@ pub trait VecExtend<T: Clone> {
     fn extend_from_slice(&mut self, values: &[T]);
 }
 
+/// The target already has room for `values` from `start` on. Its length is
+/// compared here so that the checker can prove the bounds of the subrange.
+fn copy_behind<T: Clone>(target: &mut [T], start: usize, values: &[T]) {
+    if start <= target.len() { __valvalia_slice_copy(&mut target[start..], values); }
+}
 impl<T: Clone> VecExtend<T> for Vec<T> {
     fn extend_from_slice(&mut self, values: &[T]) {
         // The bulk operations have a start-up cost that a short append never repays.
-        // A copy behind existing elements needs a mutable subrange, whose bounds the
-        // checker cannot prove yet, so only an empty target takes this path.
-        if self.len() == 0 && values.len() >= 32 && __valvalia_scalar::<T>() {
+        if values.len() >= 32 && __valvalia_scalar::<T>() {
             if let Option::Some(first) = values.first() {
+                let start = self.len();
                 __valvalia_vec_fill(self, first.clone(), values.len());
-                __valvalia_slice_copy(self.as_mut_slice(), values);
+                copy_behind(self.as_mut_slice(), start, values);
                 return;
             }
         }

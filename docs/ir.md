@@ -2278,10 +2278,10 @@ of the consuming branch. No source exhaustiveness or diagnostic message enters
 this decision. A postcondition row is discharged when every normal return is
 excluded. Calls and owned cleanup retain the original conservative closure.
 The checker also supplies bounds evidence for an exact single-index read or
-shared borrow on an immutable slice descriptor. A checked guard relates
+shared borrow through a slice descriptor that is never replaced. A checked guard relates
 the current index to a length observed on that descriptor. Writes and
 consumption clear affected facts. A join retains facts common to its
-incoming states. A loop boundary retains only order between exact shared slice
+incoming states. A loop boundary retains only order between exact slice
 parameter extents whose descriptors can never be overwritten or addressed.
 Equality of observed lengths supplies both weak orders. An index below one
 extent is also below a second extent at least as long as the first.
@@ -2290,7 +2290,7 @@ The report uses the same arithmetic bounds for `usize` and `u64` because
 both are unsigned 64-bit integers. Binary operands still require identical
 checked types. A strict upper bound from another value of the same type
 proves a checked increment by one. A `usize` bound can also come from a live
-immutable slice length. Slice indexing still requires a `usize` index and
+slice length. Slice indexing still requires a `usize` index and
 the extent of its own descriptor.
 A guard can establish ordering or a literal bound on the current operand.
 Subtraction needs an ordered pair. Addition and multiplication need
@@ -2303,10 +2303,12 @@ can supply a result interval for the destination. A direct assignment carries
 that numerical bound to its destination after clearing old facts. The proof
 interprets an admitted 64-bit unsigned integer literal using its entire bit
 pattern.
-For a shared half-open view of an immutable slice, the checker can prove
+For a half-open view of a slice, shared or mutable, the checker can prove
 that the endpoints are ordered and the end is at most the exact slice
-length. A live exact shared reborrow or copy retains that length. Creating
-a narrower view gives the result a different extent.
+length. A live exact reborrow or shared copy retains that length. Creating
+a narrower view gives the result a different extent. Writing an element
+through a mutable view keeps its length. Replacing the view, or borrowing the
+variable that holds it, does not.
 
 For a closed sealed byte cursor, the checker replays the constructor and every
 function that can construct or write its exact two-field representation. The
