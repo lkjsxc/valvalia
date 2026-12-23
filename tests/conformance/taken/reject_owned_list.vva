@@ -1,5 +1,5 @@
-// expect: value 33
-// A cursor over an owned list takes the value and keeps the rest.
+// expect: reject E_BORROW
+// A node holds nodes, so a slot that moved on would make the name of the list stand for its tail.
 struct Node { value: usize, next: Option<Box<Node>> }
 struct Cursor<'a> { at: Option<&'a mut Node> }
 impl<'a> Iterator for Cursor<'a> {

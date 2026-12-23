@@ -1,0 +1,92 @@
+valvalia-ir 1
+# expect: value 7
+# The caller of owned_advance_forged with a callee that leaves the slot alone.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "T" enum move
+variant "Leaf" "0" 4
+variant "Node" "0" 8
+endtype
+type "Box<T>" box 7
+type "&mut T" ref mut 7
+type "At" enum move
+variant "None"
+variant "Some" "0" 9
+endtype
+type "Cur" struct move "at" 10
+type "&mut Cur" ref mut 11
+type "&mut At" ref mut 10
+type "&mut &mut T" ref mut 9
+fn "advance" 1 0
+local "c" 12 let
+local "slot" 13 let
+local "none" 10 let
+local "old" 10 let
+local "some" 1 let
+local "node" 9 let
+local "inside" 1 let
+local "b" 9 let
+local "filled" 10 let
+local "slot2" 13 let
+local "old2" 10 let
+local "$" 0 let
+@22 drop 0
+@23 unit 11
+@24 return 11
+endfn
+fn "probe" 0 4
+local "n" 4 let
+local "leaf" 7 let
+local "boxed" 8 let
+local "made" 7 let
+local "head" 7 mut
+local "view" 9 let
+local "at" 10 let
+local "made2" 11 let
+local "cur" 11 mut
+local "arg" 12 let
+local "$" 0 let
+local "slot" 13 let
+local "some" 1 let
+local "cell" 14 let
+local "q" 9 let
+local "seven" 4 let
+local "new" 7 let
+local "old" 7 let
+local "x" 4 let
+@31 int 0 65
+@32 variant 1 0 0
+@33 intrinsic 2 "box_new" 1
+@34 variant 3 1 2
+@35 assign 3 4
+@36 borrow 5 mut 4
+@37 variant 6 1 5
+@38 struct 7 6
+@39 assign 7 8
+@40 borrow 9 mut 8
+@41 call 10 0 9
+@42 drop 10
+@43 borrow 11 mut 8 field 0
+@44 tag-test-place 12 1 11 deref
+@45 if 12
+@46 borrow 13 mut 11 deref variant 1 0
+@47 drop 11
+@48 borrow 14 mut 13 deref deref
+@49 drop 13
+@50 int 15 7
+@51 variant 16 0 15
+@52 intrinsic 17 "replace" 14 16
+@53 drop 8
+@54 drop 17
+@55 else
+@56 trap "none"
+@57 end
+@58 read 18 copy 4 variant 0 0
+@59 drop 4
+@60 return 18
+endfn

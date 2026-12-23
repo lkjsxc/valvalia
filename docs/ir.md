@@ -1569,8 +1569,10 @@ return-leaf 0 variant 1 0 taken 0 deref field 0 variant 1 0
 The input is one slot: a path from an exclusive parameter to a `&mut` leaf,
 through exclusive references, struct fields and enum fields only. No type on the
 path contains itself. The slot's referent, or its element type, must not reach
-itself through a reference, a cell or an erased type. Two selected slots are
-equal, or neither is a prefix of the other. The leaf is no store and no
+itself through a reference, a cell or an erased type. A referent that is not a
+slice must not contain its own type at all: a slot may move on without a taken
+result, and the caller would then use the name of the whole for that part. Two
+selected slots are equal, or neither is a prefix of the other. The leaf is no store and no
 `disjoint` leaf. Binary origin tag 5 precedes the parameter index and selector.
 
 The slot has no holder in the body, so the checker records its content. At entry
