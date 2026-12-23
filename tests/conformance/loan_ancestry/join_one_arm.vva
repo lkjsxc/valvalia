@@ -1,0 +1,9 @@
+// expect: value 13
+// Only one arm borrows through the reference, so the other may use its owner.
+fn look(x: &usize) -> usize { *x }
+fn go(p: &mut (usize, usize), o: &mut usize, c: bool) {
+    let k = &mut *p;
+    let inner = if c { &mut k.0 } else { p.1 = 3usize; &mut *o };
+    *inner += 5usize;
+}
+pub fn probe() -> usize { let mut p = (0usize, 0usize); let mut o = 0usize; go(&mut p, &mut o, true); go(&mut p, &mut o, false); p.0 + p.1 + o }

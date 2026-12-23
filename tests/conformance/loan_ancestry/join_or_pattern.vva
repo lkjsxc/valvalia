@@ -1,0 +1,17 @@
+// expect: value 45
+// The binding of an or-pattern is a view joined from its alternatives.
+fn look(x: &usize) -> usize { *x }
+enum K { A { inner: usize, n: usize }, C { inner: usize }, D }
+fn go(v: &mut [K], m: &[usize]) {
+    let k = &mut v[1usize];
+    match k { K::A { inner, .. } | K::C { inner } => { let key = &*inner; let copy = key; *inner = m[look(copy)] + look(key); } K::D => {} }
+}
+pub fn probe() -> usize {
+    let mut v = vec![K::D, K::C { inner: 1usize }];
+    go(&mut v, &[7usize, 42usize]);
+    let mut w = vec![K::D, K::A { inner: 0usize, n: 2usize }];
+    go(&mut w, &[0usize]);
+    let a = match &v[1usize] { K::C { inner } => *inner, _ => 0usize };
+    let b = match &w[1usize] { K::A { inner, n } => *inner + *n, _ => 0usize };
+    a + b
+}

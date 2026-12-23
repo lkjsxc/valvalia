@@ -214,6 +214,27 @@ impl Builder<'_, '_> {
         (self.storage_dependencies(&flow.target), found)
     }
 
+    /// The local that a flow defines whole, and the locals that all its sources
+    /// were certainly borrowed through.
+    pub(super) fn through(&self, flow: &Flow, known: &BTreeMap<usize, super::loan_ends::View>) -> Option<(usize, BTreeSet<usize>)> {
+        if !flow.target.projections.is_empty() { return None; }
+        let mut common: Option<BTreeSet<usize>> = None;
+        for source in &flow.sources {
+            let (place, storage) = match source {
+                Source::Storage(place) => (place, true),
+                Source::Value(place) => (place, false),
+            };
+            let reborrows = storage && place.projections.contains(&ir::Projection::Deref);
+            let mut found = BTreeSet::new();
+            if reborrows || !storage && place.projections.is_empty() {
+                if let Some(view) = known.get(&place.local) { found = view.through.clone(); }
+            }
+            if reborrows { found.insert(place.local); }
+            common = Some(match common { Some(other) => super::loan_ends::shared(&other, &found), None => found });
+        }
+        common.map(|through| (flow.target.local, through))
+    }
+
     /// Record a flow beside what is known, and say whether it added anything.
     pub(super) fn add_flow(&mut self, flow: &Flow) -> bool {
         let (targets, found) = self.resolve_flow(flow);
