@@ -2968,6 +2968,8 @@ fn check_intrinsic(
             ts.len() == 1 && matches!(types[ts[0]].kind, TypeKind::F32)
                 && matches!(types[dt].kind, TypeKind::Int { bits: 32, signed: false })
         }
+        IntrinsicOp::F32Sqrt => ts.len() == 1 && single(ts[0]) && single(dt),
+        IntrinsicOp::F64Sqrt => ts.len() == 1 && ts[0] == F64 && dt == F64,
         IntrinsicOp::F64FromBits => {
             ts.len() == 1
                 && matches!(

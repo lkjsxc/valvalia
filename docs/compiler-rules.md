@@ -344,6 +344,11 @@ admission and execution, and retain refusal controls for diagnostic changes.
 - Emit no code for scalar drops, unit values and self-copies. Share aggregate slots only for
  same-block, unborrowed final-use transfers to new identical-type locals. Retain separate drop
  flags and original IR.
+- Build a returned aggregate in the caller's result storage, read an unwritten by-value
+ aggregate from the caller's storage, and let copies of a value that is never written again share
+ it. These rely on the checker: a call consumes its arguments, an argument cannot still be viewed,
+ and a destination holds no value and has no view. Keep the refusals in
+ `tests/conformance/regalloc` when changing the plan.
 - Keep aggregates and vector elements inline. Represent views by addresses or address/count
  pairs. Use machine-stack frames and retain bounds, arithmetic, division, UTF-8, tag and stack
  checks.
@@ -370,8 +375,8 @@ admission and execution, and retain refusal controls for diagnostic changes.
 - Recheck changed bodies. Exact original bodies under unchanged shared graphs retain their
  proof.
 - Lower scalar Clone to Read. Inline small acyclic bodies with `--inline-limit` and forward
- dead temporaries. Use the measured inline64 producer policy in bootstrap and the Rust
- witness. See the [13.466% result](../bench/compiler-native-inline64.md).
+ dead temporaries. An ordinary `build` defaults to 32. Use the measured inline64 producer policy
+ in bootstrap and the Rust witness. See the [13.466% result](../bench/compiler-native-inline64.md).
 - `build --profile` embeds function, operation-kind and copy-site maps and opts into
  OUTPUT.samples.PID. `--profile-ir PATH` exports the exact checked native selection. Explicit
  `--copy-sites` detail requires that companion and positive `--limit`/`--bytes` bounds.

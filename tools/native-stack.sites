@@ -1,4 +1,4 @@
-owner src/native.vva shared baccaf56b30842e3b89888fe873bd76e875f1215be64fbc02f11ee0b7c0dee53
+owner src/native.vva shared dbe0059bbdc079e7d7388ea2b7288ffe69d06e484e14944a793235637fd44943
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -203,13 +203,13 @@ src/native/bulk.vva vec_fill
   .raw(&[0xf3,0xa4])
 src/native/bulk.vva slice_copy
   .raw(&[0xf3,0xa4])
-owner src/native/cache.vva fragment/link 737a2e30be7a15b833e872c4b5523bafeede50d9a4671286a6058637fdbcd433
+owner src/native/cache.vva fragment/link 5783ed9a103f63751e0679bafffeb1d366c09ca2934bed044d4c1ad9473a3aa5
 src/native/cache.vva encode
   VVACODE4
 src/native/cache.vva decode
   VVACODE4
 src/native/cache.vva namespace
-  valvalia-native-functions-5
+  valvalia-native-functions-6
 src/native/cache.vva emit
   .append_fragment(&fragment,selection.functions[index],cache.prefix,literals)
 src/native/cache.vva fixture
@@ -319,7 +319,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared 359aa7f61882a5ff9f28f336df3400149bc5acfbd93ca66117eaa15c21dd2615
+owner src/native/intrinsics.vva shared c59922ad4287d8ccb339163ddad3c1c49eae641b455e4d00cdc11309b60a95cc
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -637,8 +637,8 @@ src/native/records.vva decode_node
 src/native/records.vva decode_value
   .word()
 owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02334f258a68bb85b9eacd9db9
-owner src/native/registers.vva shared 1979af3794fac332fbc38858f68eeff14cc27ee85f1d492ff3af900128d29b8c
-owner src/native/scalar.vva shared eba980b499bd286fa3fff70fc66a1af327f93b6358d52cdf8ba0bd8a6630fd05
+owner src/native/registers.vva shared 4cf51f13fba0f10a4b41d29754a03645460b2015fed5580451e37845a6584c59
+owner src/native/scalar.vva shared 764d0704c08b4e9a9e74df3ddd7e0b9cd8af96c10b11f9993334a6088691f09d
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
 owner src/native/spec_contracts.vva shared efcdac7400189a382fc27c4c56291145336553aa0823c342443a636100148c8c
@@ -668,7 +668,7 @@ src/native/storage.vva read_files
 src/native/storage.vva beneath
   prologue(a,p,256,Span::default())
   .raw(&[0xfc,0xf3,0xa4])
-owner src/native/storage_plan.vva shared ce7fd06da2040779c4d03e2810b037fd71abe91a79bf5160441112298310a33f
+owner src/native/storage_plan.vva shared fcc68efe8e34a5d0cfc4163feeb2d963e0323daa1626bd3fe30ba17c71014368
 owner src/native/uefi.vva firmware 9aaa2a091efb8643b2fad3f7270db46c92fdf28493d9fcf5203ce9350fe9c644
 src/native/uefi.vva encode
   .raw(&[0])

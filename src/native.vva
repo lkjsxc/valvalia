@@ -443,6 +443,8 @@ struct Body<'a> {
     platform: platform::Platform,
     runtime: RuntimeLabels,
     slots: Vec<i64>,
+    // The slot holds the address of storage owned by the caller.
+    indirect: Vec<bool>,
     registers: Vec<Option<u8>>,
     scratch: Vec<i64>,
     partial_scratch: Vec<i64>,
@@ -484,6 +486,11 @@ impl<'a> Body<'a> {
         }
     }
     fn read_word(&mut self, local: usize, word: usize, register: u8) {
+        if self.indirect[local] {
+            self.a.load(register, BP, self.slots[local]);
+            self.a.load(register, register, word as i64 * 8);
+            return;
+        }
         self.a
             .load(register, BP, self.slots[local] + word as i64 * 8);
     }
@@ -501,7 +508,13 @@ impl<'a> Body<'a> {
         }
         self.mark(local);
     }
+    // An indirect local needs R11 for its address, as a flag change does.
     fn write_word(&mut self, local: usize, word: usize, register: u8) {
+        if self.indirect[local] {
+            self.a.load(R11, BP, self.slots[local]);
+            self.a.store(R11, word as i64 * 8, register);
+            return;
+        }
         self.a
             .store(BP, self.slots[local] + word as i64 * 8, register);
     }
@@ -509,7 +522,8 @@ impl<'a> Body<'a> {
         self.ownership.change(self.a, &Place::local(local), true);
     }
     fn local_address(&mut self, local: usize, register: u8) {
-        self.a.lea(register, BP, self.slots[local]);
+        if self.indirect[local] { self.a.load(register, BP, self.slots[local]); }
+        else { self.a.lea(register, BP, self.slots[local]); }
     }
     fn trap(&mut self, code: u64) {
         let kind = self.a.scope_kind(KIND_CHECK);
@@ -1354,7 +1368,9 @@ impl<'a> Body<'a> {
             Op::Return { src } => {
                 let clauses = self.function.ensures.clone();
                 self.specifications(&clauses, Some(*src), true)?;
-                if let Some(slot) = self.result_slot {
+                if self.result_slot == Some(self.slots[*src]) {
+                    self.a.immediate(A, 0);
+                } else if let Some(slot) = self.result_slot {
                     self.a.load(DI, BP, slot);
                     self.local_address(*src, SI);
                     let result_ty = self.function.result;
@@ -1409,12 +1425,13 @@ fn emit_function(
     let function = &program.functions[function_index];
     let mut site = first_site(function); site.file += source_base;
     let registers = registers::Registers::new(program, function, layout);
+    let indirect = registers.indirect.clone();
     let mut frame = 0;
     let mut slots = Vec::new();
     for index in 0..function.locals.len() {
         let storage = layout.storage(function.locals[index].ty);
         slots.push(if registers.locals[index].is_some() || storage.bytes == 0
-            || registers.storage[index] != index {
+            || registers.storage[index] != index || indirect[index] {
             0
         } else {
             allocate_slot(&mut frame, storage.bytes, storage.alignment, site)?
@@ -1450,6 +1467,12 @@ fn emit_function(
     } else {
         Some(allocate_slot(&mut frame, 8, 8, site)?)
     };
+    for index in 0..slots.len() {
+        if indirect[index] {
+            let root = registers.storage[index];
+            slots[index] = if root < function.params { incoming[root] } else { result_slot.unwrap_or(0) };
+        }
+    }
     let spec = spec_contracts::Storage::new(function, &mut frame, site)?;
     let frame = frame_extent(frame, site)?;
     let return_label = a.label();
@@ -1497,7 +1520,7 @@ fn emit_function(
     }
     for index in 0..function.params {
         let storage = layout.storage(function.locals[index].ty);
-        if !storage.scalar {
+        if !storage.scalar && !indirect[index] {
             a.lea(DI, BP, slots[index]);
             a.load(SI, BP, incoming[index]);
             let start = if a.copy_sites_enabled() { a.bytes.len() } else { 0usize };
@@ -1520,6 +1543,7 @@ fn emit_function(
         platform: p,
         runtime,
         slots,
+        indirect,
         registers: registers.locals,
         scratch,
         partial_scratch,

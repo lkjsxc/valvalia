@@ -71,6 +71,15 @@ impl Body<'_> {
         self.a.immediate(A, if single { 0x7fc0_0000 } else { 0x7ff8_0000_0000_0000 });
         self.a.bind(ordinary);
     }
+    // SQRTSS and SQRTSD round to nearest, ties to even, and return -0 for -0.
+    pub(super) fn square_root(&mut self, dst: usize, single: bool, src: usize) {
+        self.read(src, A);
+        self.a.mov_to_xmm(0, A);
+        self.a.float_op(single, 0x51, 0, 0);
+        self.a.mov_from_xmm(A, 0);
+        self.canonicalize_float(single);
+        self.write(dst, A);
+    }
     fn floating_binary(
         &mut self,
         dst: usize,

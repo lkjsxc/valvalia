@@ -50,19 +50,20 @@ struct CopyRoleFrame { tag: u64, small: CopyRolePair, enabled: bool, wide: CopyW
 #[derive(Clone, Copy)]
 enum CopyRoleChoice { Empty, Value(u8, CopyRolePair, u64, CopyWide) }
 
-fn copy_role_byte(value: CopyRoleByte) -> CopyRoleByte { value }
+// A written parameter is copied in, and a returned one is copied out.
+fn copy_role_byte(mut spare: CopyRoleByte, value: CopyRoleByte) -> CopyRoleByte { spare.value = 4u8; value }
 
-fn copy_role_pair(value: CopyRolePair) -> CopyRolePair { value }
+fn copy_role_pair(mut spare: CopyRolePair, value: CopyRolePair) -> CopyRolePair { spare.left = 12u64; value }
 
-fn copy_role_wide(value: CopyWide) -> CopyWide { value }
+fn copy_role_wide(mut spare: CopyWide, value: CopyWide) -> CopyWide { spare.words[0usize] = 18u64; value }
 
-fn copy_role_text<'a>(value: &'a str) -> &'a str { value }
+fn copy_role_text<'a>(mut spare: &'a str, value: &'a str) -> &'a str { if value.len() == 0usize { spare = ""; return spare; } value }
 
 pub fn copy_roles() -> u64 {
-    let tiny = copy_role_byte(CopyRoleByte { value: 3u8 });
-    let pair = copy_role_pair(CopyRolePair { left: 11u64, right: 13u64 });
+    let tiny = copy_role_byte(CopyRoleByte { value: 3u8 }, CopyRoleByte { value: 3u8 });
+    let pair = copy_role_pair(CopyRolePair { left: 11u64, right: 13u64 }, CopyRolePair { left: 11u64, right: 13u64 });
     let local_copy = pair;
-    let wide = copy_role_wide(CopyWide { words: [17u64; 32] });
+    let wide = copy_role_wide(CopyWide { words: [17u64; 32] }, CopyWide { words: [17u64; 32] });
     let mut frame = CopyRoleFrame { tag: 5u64, small: pair, enabled: true, wide };
     let first = frame.small;
     frame.small = CopyRolePair { left: 19u64, right: 23u64 };
@@ -94,7 +95,7 @@ pub fn copy_roles() -> u64 {
         }
         CopyRoleChoice::Empty => CopyRolePair { left: 0u64, right: 0u64 },
     };
-    let text = copy_role_text("copy");
+    let text = copy_role_text("copy", "copy");
     let bytes = text.as_bytes();
     let old_wide = frame.wide;
     frame.wide = CopyWide { words: [31u64; 32] };

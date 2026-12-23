@@ -322,6 +322,8 @@ pub enum IntrinsicOp {
     F32ToBits,
     F64FromBits,
     F64ToBits,
+    F32Sqrt,
+    F64Sqrt,
     ArrayRepeat,
     StrLen,
     StrAsBytes,
@@ -467,6 +469,7 @@ impl IntrinsicOp {
     /// This is not a referential-transparency predicate. Unknown additions remain effectful.
     pub fn pure(self) -> bool {
         matches!(self, Self::CharFromU32 | Self::F32FromBits | Self::F32ToBits | Self::F64FromBits | Self::F64ToBits
+            | Self::F32Sqrt | Self::F64Sqrt
             | Self::ArrayRepeat | Self::StrLen | Self::StrAsBytes | Self::StrFromUtf8
             | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::VecFill | Self::SliceCopy | Self::DisjointMut | Self::SplitAtMut
             | Self::Replace | Self::BoxNew | Self::Cast | Self::Clone
@@ -484,6 +487,8 @@ impl IntrinsicOp {
             "f32_to_bits" => Some(IntrinsicOp::F32ToBits),
             "f64_from_bits" => Some(IntrinsicOp::F64FromBits),
             "f64_to_bits" => Some(IntrinsicOp::F64ToBits),
+            "f32_sqrt" => Some(IntrinsicOp::F32Sqrt),
+            "f64_sqrt" => Some(IntrinsicOp::F64Sqrt),
             "array_repeat" => Some(IntrinsicOp::ArrayRepeat),
             "str_len" => Some(IntrinsicOp::StrLen),
             "str_as_bytes" => Some(IntrinsicOp::StrAsBytes),
@@ -634,6 +639,8 @@ impl IntrinsicOp {
             IntrinsicOp::F32ToBits => "f32_to_bits",
             IntrinsicOp::F64FromBits => "f64_from_bits",
             IntrinsicOp::F64ToBits => "f64_to_bits",
+            IntrinsicOp::F32Sqrt => "f32_sqrt",
+            IntrinsicOp::F64Sqrt => "f64_sqrt",
             IntrinsicOp::ArrayRepeat => "array_repeat",
             IntrinsicOp::StrLen => "str_len",
             IntrinsicOp::StrAsBytes => "str_as_bytes",

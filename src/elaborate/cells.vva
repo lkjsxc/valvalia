@@ -144,6 +144,12 @@ impl Compiler<'_> {
             "$std::cell::__valvalia_refcell_try_borrow_mut" => {
                 ir::IntrinsicOp::RefCellTryBorrowMut
             }
+            // The two float traits' methods share this name and differ in receiver.
+            "$std::num::sqrt" => match self.types[self.functions[index].result].kind {
+                ir::TypeKind::F32 => ir::IntrinsicOp::F32Sqrt,
+                ir::TypeKind::F64 => ir::IntrinsicOp::F64Sqrt,
+                _ => return None,
+            },
             _ => return None,
         };
         Some(self.primitive_body(index, source.span,
