@@ -1,4 +1,4 @@
-// expect: reject E_UNSUPPORTED
+// expect: reject E_BORROW
 fn read<T>(_value: &'static T) -> i64 { 42 }
 pub fn probe() -> i64 {
     let item = read::<i64>;
