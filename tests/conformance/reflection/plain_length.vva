@@ -1,0 +1,8 @@
+// expect: reject E_STAGE
+trait Length { fn length() -> usize; }
+impl<const K: usize> Length for [u8; K] { fn length() -> usize { K } }
+const N: usize = 2;
+fn length<comptime T: type>() -> usize { T::length() }
+fn one() -> usize { length::<[u8; N]>() }
+fn two<const N: usize>() -> usize { length::<[u8; N]>() }
+pub fn probe() -> usize { one() + two::<7>() }

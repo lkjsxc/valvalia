@@ -17,3 +17,7 @@ could claim they came from the same loop.
 unknown. `missing_trait.vva`, `missing_method.vva` and `assign_type.vva` reach a
 field type that the body does not fit. `private.vva` keeps private fields closed
 to a loop outside their module.
+
+`lengths.vva` gives one written length a different value in two modules, and
+each value has its own copy. `plain_length.vva` refuses an ordinary const
+parameter there, because a module constant can have the same name.

@@ -9,7 +9,7 @@ mod import_scopes;
 mod iteration;
 pub(crate) mod records;
 mod primitive_limits;
-mod reflection;
+pub(crate) mod reflection;
 mod library_crates;
 use crate::ast::*;
 use crate::names::qualified;

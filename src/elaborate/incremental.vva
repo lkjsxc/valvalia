@@ -141,8 +141,6 @@ fn fingerprint_impl(source: &a::Program, inputs: &[(String, Vec<u8>)], included_
     // Expansion contexts/captures are not part of this delta-checkpoint schema.
     // Fresh source admission preserves hygiene and provenance after every macro edit.
     if !source.macro_expansions.is_empty() { return None; }
-    // Copies of one template share its spans and depend on each record's fields.
-    if !source.reflected.is_empty() { return None; }
     // Deferred formatting helpers are body-dependent and absent from this catalog.
     if source.exprs.iter().any(|expr| matches!(&expr.kind, a::Expr::Macro { name, .. } if name == "format_args")) { return None; }
     let mut data = if relative { b"valvalia-front-relative-width-1"[..].to_vec() } else { b"valvalia-front-topology-10"[..].to_vec() };
@@ -167,6 +165,8 @@ fn fingerprint_impl(source: &a::Program, inputs: &[(String, Vec<u8>)], included_
     // Do not inspect a body's block until its original per-file visit.
     // An out-of-range function FileId was ignored by the old scan.
     for (index, function) in source.functions.iter().enumerate() {
+        // A copy shares its template's bytes, which no body slot covers.
+        if source.reflected.contains_key(&index) { continue; }
         // Const bodies can determine a caller's layout. Preserve their full
         // bytes in the shape, including helpers reached by transitive calls.
         if function.span.file < file_functions.len() && function.body.is_some() && !function.const_qualified {
@@ -280,6 +280,17 @@ fn fingerprint_impl(source: &a::Program, inputs: &[(String, Vec<u8>)], included_
             a::FunctionOwner::Free => shape_word(&mut data, 0),
             a::FunctionOwner::Implementation(owner) => { shape_word(&mut data, 1); shape_word(&mut data, owner.index); }
             a::FunctionOwner::Trait(owner) => { shape_word(&mut data, 2); shape_word(&mut data, owner.index); }
+        }
+    }
+    // The canonical type label in a copy's name selects its fields. An edit
+    // from one record to another can keep every arena and count.
+    if !source.reflected.is_empty() {
+        shape_bytes(&mut data, b"valvalia-reflected-1");
+        shape_word(&mut data, source.reflected.len());
+        for (index, template) in &source.reflected {
+            shape_word(&mut data, *index); shape_word(&mut data, *template);
+            shape_bytes(&mut data, source.functions[*index].module.as_bytes());
+            shape_bytes(&mut data, source.functions[*index].name.as_bytes());
         }
     }
     // Local item declarations may affect peers; do not resume them.

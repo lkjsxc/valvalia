@@ -281,6 +281,7 @@ fn assert_case(case: usize) {
 fn fixed_topology_vectors() {
     lexical_topology();
     derived_topology();
+    reflected_topology();
     iteration_topology();
     for case in vec![0usize, 1usize, 6usize] {
         assert_case(case);
@@ -346,6 +347,25 @@ pub fn run() -> usize {
     region_and_type_refusals();
     expanded_include_vectors();
     4usize
+}
+
+fn reflected_topology() {
+    let before = reflected_fingerprint("u16", "A", "1");
+    let peer = reflected_fingerprint("u16", "A", "2");
+    assert_eq!(before.shape, peer.shape, "a peer body edit preserves reflected topology");
+    assert_ne!(before.bodies, peer.bodies, "the peer body edit changes its digest");
+    assert_ne!(before.shape, reflected_fingerprint("u32", "A", "1").shape, "a record field belongs to the topology");
+    assert_ne!(before.shape, reflected_fingerprint("u16", "B", "1").shape, "the chosen record belongs to the topology");
+}
+
+fn reflected_fingerprint(field: &str, record: &str, peer: &str) -> elaborate::incremental::Fingerprint {
+    let text: String = format!("struct A {{ x: {field} }} struct B {{ x: u64 }} fn w(comptime T: type) -> usize {{ let mut n = 0usize; comptime for f in T.fields() {{ n += f.width; }} n }} fn peer() -> usize {{ {peer}usize }} fn main() -> usize {{ w({record}) + peer() }}");
+    let inputs = vec![("reflected.vva".to_string(), text.as_bytes().to_vec())];
+    let (program, included) = resolved("reflected.vva", &inputs);
+    assert_eq!(program.reflected.len(), 1usize, "one record needs one copy");
+    let fingerprint = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
+    for (index, _) in &program.reflected { assert!(fingerprint.bodies[*index].is_empty(), "a copy has no editable slot"); }
+    fingerprint
 }
 
 fn derived_topology() {

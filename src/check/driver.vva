@@ -3059,7 +3059,7 @@ fn resolution_identity(loaded: &source::SourceReport, files: &[String],
         || !program.macro_providers.is_empty() || !program.macro_inputs.is_empty()
         || !program.source_includes.is_empty() || files.len() != program.files.len()
         || files.iter().any(|key| key.is_empty()) { return None; }
-    let mut data = b"valvalia-pre-resolution-3"[..].to_vec();
+    let mut data = b"valvalia-pre-resolution-4"[..].to_vec();
     let mut paths = BTreeMap::new();
     store::push_word(&mut data, files.len());
     for (id, file) in program.files.iter().enumerate() {
@@ -3085,6 +3085,18 @@ fn resolution_identity(loaded: &source::SourceReport, files: &[String],
     for (path, bytes) in inputs {
         store::push_bytes(&mut data, path.as_bytes());
         if !paths.contains_key(path) { store::push_bytes(&mut data, bytes); }
+    }
+    // Expansion copies a field loop and folding reads a repeat count, so the
+    // authored text of such a body decides what a replay appends.
+    let exact = crate::syntax::parse_cache::exact_bodies(program);
+    store::push_word(&mut data, exact.len());
+    for span in &exact {
+        let path = &program.files.get(span.file)?.path;
+        let raw = &inputs.iter().find(|input| input.0 == *path)?.1;
+        if span.start > span.end || span.end > raw.len() { return None; }
+        store::push_word(&mut data, span.file);
+        store::push_word(&mut data, span.start);
+        store::push_bytes(&mut data, &raw[span.start..span.end]);
     }
     // A selected include can name a parsed source file. Bind the actual
     // included value even when the authored file has a neutral text edit.

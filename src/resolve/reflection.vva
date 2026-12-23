@@ -21,8 +21,29 @@ fn problem(span: Span, message: &str) -> Diagnostic {
     Diagnostic::new(span, "E_STAGE", message)
 }
 
-fn is_field_loop(program: &Program, iterator: ExprId) -> bool {
+pub(crate) fn is_field_loop(program: &Program, iterator: ExprId) -> bool {
     matches!(&program.exprs[iterator].kind, Expr::Path(path) if path.name == FIELDS)
+}
+
+/// Last path segments that can select a template, including import aliases.
+pub(crate) fn candidates(source: &Program) -> BTreeSet<String> {
+    let mut candidates: BTreeSet<String> = BTreeSet::new();
+    for function in &source.functions {
+        if function.template.is_some() { candidates.insert(function.name.clone()); }
+    }
+    let mut changed = !candidates.is_empty();
+    while changed {
+        changed = false;
+        for import in &source.uses {
+            if candidates.contains(&last_name(&import.path).to_string()) && candidates.insert(import.alias.clone()) { changed = true; }
+        }
+    }
+    candidates
+}
+
+/// Whether a path can select a template. Lookup decides later.
+pub(crate) fn candidate(candidates: &BTreeSet<String>, name: &str) -> bool {
+    !candidates.is_empty() && candidates.contains(&last_name(source_name(name)).to_string())
 }
 
 pub(super) fn needed(program: &Program) -> bool {
@@ -73,7 +94,6 @@ struct Expansion<'a> {
 
 pub(super) fn expand(source: &Program) -> Result<Program> {
     let names = Resolver::new(source)?;
-    let mut candidates: BTreeSet<String> = BTreeSet::new();
     let mut dead = Vec::new();
     for (index, function) in source.functions.iter().enumerate() {
         let Some(body) = function.template else { continue; };
@@ -81,17 +101,7 @@ pub(super) fn expand(source: &Program) -> Result<Program> {
             return Err(Diagnostic::new(function.span, "E_UNSUPPORTED",
                 "compile-time type parameters are supported on free functions"));
         }
-        candidates.insert(function.name.clone());
         dead.push(body);
-    }
-    if !candidates.is_empty() {
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for import in &source.uses {
-                if candidates.contains(&last_name(&import.path).to_string()) && candidates.insert(import.alias.clone()) { changed = true; }
-            }
-        }
     }
     for node in &source.exprs {
         if let Expr::For { iterator, body, .. } = &node.kind {
@@ -101,7 +111,7 @@ pub(super) fn expand(source: &Program) -> Result<Program> {
     let mut unused: BTreeSet<ExprId> = BTreeSet::new();
     for body in dead { for id in walk::block_expressions(source, body) { unused.insert(id); } }
     let mut expansion = Expansion { names: &names, p: source.clone(), envs: vec![Env::default()], work: Vec::new(),
-        instances: BTreeMap::new(), candidates, limit: source.exprs.len() + NODE_LIMIT };
+        instances: BTreeMap::new(), candidates: candidates(source), limit: source.exprs.len() + NODE_LIMIT };
     expansion.p.copies = Copies { first_expression: source.exprs.len(), first_pattern: source.patterns.len(), ..Copies::default() };
     for id in 0usize..source.exprs.len() {
         if !unused.contains(&id) { expansion.in_place(id)?; }
@@ -438,7 +448,7 @@ impl Expansion<'_> {
     /// name keeps its ordinary diagnostic.
     fn template(&self, name: &str, site: Site) -> Option<usize> {
         let name = source_name(name);
-        if !self.candidates.contains(&last_name(name).to_string()) { return None; }
+        if !candidate(&self.candidates, name) { return None; }
         let resolved = self.names.path(self.scope(site), name, Namespace::Value, site.span, true).ok()??;
         let Item::Function(index) = self.names.declarations[resolved.binding?.declaration].item else { return None; };
         if self.p.functions[index].template.is_some() { Some(index) } else { None }
@@ -588,6 +598,23 @@ impl Expansion<'_> {
         self.p.functions.push(function);
     }
 
+    /// Two modules can give one written length different values. A constant is
+    /// labelled by its declaration, any other text also by its lexical scope.
+    fn length_text(&self, text: &str, site: Site) -> Result<String> {
+        let written = source_name(text);
+        if written.as_bytes().first().is_some_and(|byte| byte.is_ascii_digit())
+            && written.as_bytes().iter().all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_') { return Ok(written.to_string()); }
+        if written.as_bytes().iter().all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b':')) {
+            if self.names.generic_value(site.span, written) && !self.names.block_value_imported(self.scope(site), written, site.span) {
+                return Err(problem(site.span, &format!("{written} is an ordinary const parameter, a compile-time type needs a length known here")));
+            }
+            if let Some(resolved) = self.names.path(self.scope(site), written, Namespace::Value, site.span, true)? {
+                if let Some(binding) = resolved.binding { return Ok(format!("{}#{}", resolved.name, binding.declaration)); }
+            }
+        }
+        Ok(format!("{written}@{}", self.scope(site)))
+    }
+
     /// Canonical source identity of a closed type. Types that mention an
     /// ordinary parameter have no declaration to inspect.
     fn text(&self, id: TypeId, depth: usize) -> Result<String> {
@@ -597,7 +624,7 @@ impl Expansion<'_> {
             Type::Path(path) if path.qualification.is_none() && path.bindings.is_empty() => {
                 if path.name.starts_with('\'') { return Ok(path.name.clone()); }
                 if path.name == "type" { return Err(problem(site.span, "the kind of types is not a record")); }
-                if let Some(text) = self.p.constant_arguments.get(&id) { return Ok(text.clone()); }
+                if let Some(text) = self.p.constant_arguments.get(&id) { return self.length_text(text, site); }
                 if self.names.generic_path(path, site.span) {
                     return Err(problem(site.span, &format!("{} is an ordinary type parameter, only a concrete type or a comptime parameter has fields", path.name)));
                 }
@@ -618,7 +645,7 @@ impl Expansion<'_> {
                 Ok(format!("&{lifetime}{space}{}{inner}", if *mutable { "mut " } else { "" }))
             }
             Type::Slice(inner) => Ok(format!("[{}]", self.text(*inner, depth + 1usize)?)),
-            Type::Array { inner, len } => Ok(format!("[{};{len}]", self.text(*inner, depth + 1usize)?)),
+            Type::Array { inner, len } => Ok(format!("[{};{}]", self.text(*inner, depth + 1usize)?, self.length_text(len, site)?)),
             Type::Tuple(parts) => {
                 let mut out = "(".to_string();
                 for part in parts { out.push_str(&self.text(*part, depth + 1usize)?); out.push(','); }
