@@ -4,7 +4,7 @@
 //! continuation while the helper waits. The checker judges the result.
 use super::{Compiler, Instance, PendingFunction, Result, Use, a, err, ir, operations_use};
 use crate::optimizer::{reads, remap};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A body with its helpers in place has at most this many instructions.
 const EXPANDED: usize = 1048576usize;
@@ -47,10 +47,37 @@ fn defined(body: &[ir::Instruction], end: usize, local: usize) -> Option<usize> 
             ir::Op::Else => { if depth == 0usize { return None; } }
             _ => {}
         }
-        if op.destination() == Some(local) { return if depth == 0usize { Some(at) } else { None }; }
-        if replaces(op, local) { return None; }
+        if depth == 0usize && op.destination() == Some(local) {
+            return if kept(body, at, end, local) { Some(at) } else { None };
+        }
     }
     None
+}
+
+/// Whether `local` keeps its value from `from` to `end`. Code that only runs
+/// on the way out of their block does not count: it never reaches `end`.
+fn kept(body: &[ir::Instruction], from: usize, end: usize, local: usize) -> bool {
+    let mut skipped: BTreeSet<usize> = BTreeSet::new();
+    for exit in leaving(body, from, end) {
+        let mut at = exit;
+        let mut depth = 0usize;
+        while at > from + 1usize {
+            at -= 1usize;
+            match &body[at].op {
+                ir::Op::End => depth += 1usize,
+                ir::Op::If { .. } | ir::Op::Loop => { if depth == 0usize { break; } depth -= 1usize; }
+                ir::Op::Else => { if depth == 0usize { break; } }
+                // This jump can stay inside, so what comes before it counts.
+                ir::Op::Break | ir::Op::BreakTo { .. } | ir::Op::Continue | ir::Op::ContinueTo { .. } => break,
+                _ => {}
+            }
+            skipped.insert(at);
+        }
+    }
+    for at in from + 1usize..end {
+        if !skipped.contains(&at) && replaces(&body[at].op, local) { return false; }
+    }
+    true
 }
 
 /// The instructions between `from` and `end` that leave the block of both.
@@ -99,9 +126,7 @@ fn lent(function: &mut ir::Function, call: usize, end: usize, local: usize, adde
             loan.place = place;
         }
     }
-    for instruction in &function.body[from..end] {
-        if replaces(&instruction.op, loan.place.local) { return None; }
-    }
+    if !kept(&function.body, from, end, loan.place.local) { return None; }
     for step in 0usize..loan.place.projections.len() {
         let ir::Projection::Index(index) = loan.place.projections[step] else { continue; };
         let copy = function.locals.len();
