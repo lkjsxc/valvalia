@@ -1,0 +1,6 @@
+// expect: reject E_OBLIGATION 5
+// A cursor over boxed nodes may still name the payload.
+struct N { v: Vec<i64>, next: Option<Box<N>> }
+linear struct T { r: Box<N> }
+impl T { fn new() -> T { T { r: Box::new(N { v: vec![1i64], next: None }) } } fn f(&mut self) { let mut c = &mut self.r; let mut i = 0i64; while i < 3i64 { i += 1i64; if c.next.is_some() { c = c.next.as_mut().unwrap(); } } *c = Box::new(N { v: Vec::new(), next: None }); } fn end(self) -> i64 { let r = self.r; r.v.len() as i64 } }
+pub fn probe() -> i64 { let mut t = T::new(); t.f(); t.end() }

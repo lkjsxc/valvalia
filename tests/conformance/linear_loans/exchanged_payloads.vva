@@ -1,0 +1,8 @@
+// expect: reject E_OBLIGATION 6
+// A generic helper exchanges the payloads of two tokens.
+struct St { a: String, v: Vec<i64>, n: i64 }
+fn st(n: i64) -> St { St { a: String::from("abc"), v: vec![n], n } }
+linear struct T { s: St }
+impl T { fn new(n: i64) -> T { T { s: st(n) } } fn end(self) -> i64 { let s = self.s; s.n } fn f(&mut self, o: &mut T) { drop(sw(&mut self.s, &mut o.s, st(1i64))); } }
+fn sw<X>(a: &mut X, b: &mut X, z: X) -> X { let t = std::mem::replace(a, z); std::mem::replace(b, t) }
+pub fn probe() -> i64 { let mut t = T::new(5i64); let mut o = T::new(6i64); t.f(&mut o); t.end() * 10i64 + o.end() }

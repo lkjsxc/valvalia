@@ -1,0 +1,7 @@
+// expect: reject E_OBLIGATION 6
+// A helper replaces the payload of a token in a vector.
+struct St { a: String, v: Vec<i64>, n: i64 }
+fn st(n: i64) -> St { St { a: String::from("abc"), v: vec![n], n } }
+linear struct T { s: St }
+impl T { fn new(n: i64) -> T { T { s: st(n) } } fn end(self) -> i64 { let s = self.s; s.n } fn g(x: &mut St) { *x = st(1i64); } fn f(v: &mut Vec<T>) { T::g(&mut v[0usize].s); } }
+pub fn probe() -> i64 { let mut t = T::new(5i64); let mut o = T::new(6i64); let mut v: Vec<T> = Vec::new(); v.push(T::new(1i64)); T::f(&mut v); while let Some(x) = v.pop() { x.end(); } t.end() * 10i64 + o.end() }

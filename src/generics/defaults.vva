@@ -74,6 +74,8 @@ pub(super) fn application(source: &Program, first: TypeId) -> bool {
                     return true;
                 }
                 if let Item::Alias(index) = source.declarations[declaration].item {
+                    // The direct matcher expands only aliases without parameters.
+                    if !source.aliases[index].generics.is_empty() { return true; }
                     pending.push(source.aliases[index].ty);
                 }
             }

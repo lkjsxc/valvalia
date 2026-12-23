@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT 4
+// witness: {"rustAccept":false}
+struct Item { value: u8 }
+impl Drop for Vec<Item> { fn drop(&mut self) {} }
+pub fn probe() -> i64 { let _items = vec![Item { value: 1u8 }]; 1 }

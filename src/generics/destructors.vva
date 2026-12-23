@@ -1,0 +1,52 @@
+//! One Drop implementation covers every value of its nominal type. A narrower
+//! target would leave other applications without the destructor their source shows.
+use super::*;
+
+pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
+    for implementation in &source.impls {
+        let Some(trait_ty) = implementation.trait_ty else { continue; };
+        let Type::Path(path) = &source.types[trait_ty].kind else { continue; };
+        if bound_identity(source, path) != TraitIdentity::Builtin("Drop".to_string()) { continue; }
+        // Named lifetimes stay distinct variables here, also through aliases.
+        let mut terms = Vec::new();
+        let mut environment = BTreeMap::new();
+        for (index, parameter) in implementation.generics.iter().enumerate() {
+            let term = if parameter.constant { Term::ConstantVariable(index) } else { Term::Variable(index) };
+            environment.insert(parameter.name.clone(), push(&mut terms, term));
+        }
+        let target = signature_type(source, implementation.target, &environment, &mut terms)?;
+        let Term::Named(name, arguments) = terms[target].clone() else {
+            return Err(Diagnostic::new(implementation.span, "E_TRAIT", "Drop requires a nominal type"));
+        };
+        if !nominal(source, &name) {
+            return Err(Diagnostic::new(implementation.span, "E_TRAIT", "Drop requires a nominal type"));
+        }
+        // Each written '_ is one fresh region. Any further unnamed region is
+        // 'static, or an alias that repeats one argument.
+        let mut anonymous = 0usize;
+        if let Type::Path(written) = &source.types[implementation.target].kind {
+            for argument in &written.args {
+                if matches!(&source.types[*argument].kind, Type::Path(path) if path.name == "'_") { anonymous += 1usize; }
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for argument in arguments {
+            let general = match &terms[argument] {
+                Term::Variable(index) | Term::ConstantVariable(index) => seen.insert(*index),
+                Term::Named(name, _) if name == "lifetime" && anonymous > 0usize => { anonymous -= 1usize; true }
+                _ => false,
+            };
+            if !general {
+                return Err(Diagnostic::new(implementation.span, "E_TRAIT",
+                    "Drop implementations cannot specialize type arguments"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn nominal(source: &Program, name: &str) -> bool {
+    source.structs.iter().any(|item| qualified(&item.module, &item.name) == name)
+        || source.enums.iter().any(|item| qualified(&item.module, &item.name) == name)
+        || source.declarations.iter().any(|item| item.name == name && matches!(item.item, Item::Struct(_) | Item::Enum(_)))
+}

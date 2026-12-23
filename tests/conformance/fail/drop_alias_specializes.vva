@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustAccept":false}
+enum Choice<T> { Some(T), Nothing }
+type Number = Choice<usize>;
+impl Drop for Number { fn drop(&mut self) {} }
+pub fn probe() -> i64 { drop(Choice::Some(1usize)); 1 }

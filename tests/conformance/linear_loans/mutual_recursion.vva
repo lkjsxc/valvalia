@@ -1,0 +1,9 @@
+// expect: reject E_OBLIGATION 6
+// The replacement is two mutually recursive calls away.
+struct St { a: String, v: Vec<i64>, n: i64 }
+fn st(n: i64) -> St { St { a: String::from("abc"), v: vec![n], n } }
+linear struct T { s: St }
+impl T { fn new(n: i64) -> T { T { s: st(n) } } fn end(self) -> i64 { let s = self.s; s.n } fn f(&mut self) { a(&mut self.s, 4i64); } }
+fn a(s: &mut St, n: i64) { if n > 0i64 { b(s, n - 1i64); } }
+fn b(s: &mut St, n: i64) { if n == 0i64 { *s = st(1i64); } else { a(s, n - 1i64); } }
+pub fn probe() -> i64 { let mut t = T::new(5i64); let mut o = T::new(6i64); t.f(); t.end() * 10i64 + o.end() }

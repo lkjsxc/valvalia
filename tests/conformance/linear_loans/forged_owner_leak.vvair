@@ -1,0 +1,52 @@
+valvalia-ir 1
+# expect: reject E_OBLIGATION
+# The token is dropped while it still holds its payload.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Box" box 3
+type "Token" struct consume "count" 7
+seal-members 8 0 1 2
+type "&mut Token" ref mut 8
+type "&mut Box" ref mut 7
+fn "main" 0 3
+local "t" 8 mut
+local "loan" 9 let
+local "$" 0 let
+local "$" 3 let
+local "taken" 7 let
+@1:1 call 0 1
+@2:1 borrow 1 mut 0
+@2:2 call 2 2 1
+@2:3 drop 2
+@3:1 read 3 copy 0 field 0 deref
+@3:2 drop 0
+@3:5 return 3
+endfn
+fn "new" 0 8
+local "$" 3 let
+local "$" 7 let
+local "$" 8 let
+@5:1 int 0 41
+@5:2 intrinsic 1 "box_new" 0
+@5:3 struct 2 1
+@5:4 return 2
+endfn
+fn "more" 1 0
+local "self" 9 let
+local "$" 3 let
+local "$" 3 let
+local "$" 3 let
+local "$" 0 let
+@7:1 read 1 copy 0 deref field 0 deref
+@7:2 int 2 1
+@7:3 binary 3 "+" 1 2
+@7:4 assign 3 0 deref field 0 deref
+@7:5 drop 0
+@7:6 unit 4
+@7:7 return 4
+endfn

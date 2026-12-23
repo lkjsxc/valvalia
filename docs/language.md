@@ -871,7 +871,9 @@ zero still evaluates/destroys the seed.
 
 Partial moves can be reinitialized. Custom Drop excludes Copy/partial moves,
 runs before owned fields and executes on normal early return/break. Source cannot
-call Drop directly. Ordinary structural drops destroy fields/elements in
+call Drop directly. One Drop implementation covers every application of its struct
+or enum, also when named through an alias. Concrete or repeated arguments and
+non-nominal targets are refused. Ordinary structural drops destroy fields/elements in
 declaration order and skip moved fields. For a definitely present fixed-array
 owner with possible partial moves, source lowering partitions the array around moved
 slots and drops those partitions from right to left (while intact ranges drop

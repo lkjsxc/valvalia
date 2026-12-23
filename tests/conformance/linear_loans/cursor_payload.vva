@@ -1,0 +1,6 @@
+// expect: reject E_OBLIGATION 5
+// A cursor that may not have moved still names the payload.
+struct N { v: i64, next: Option<Box<N>> }
+linear struct T { r: Option<Box<N>> }
+impl T { fn new() -> T { T { r: Some(Box::new(N { v: 1i64, next: None })) } } fn f(&mut self) { let mut c = &mut self.r; while let Some(n) = c { if n.v == 1i64 { c = &mut n.next; } else { c = &mut n.next; } } *c = None; } fn end(self) -> i64 { let r = self.r; match r { Some(n) => n.v, None => 0i64 } } }
+pub fn probe() -> i64 { let mut t = T::new(); t.f(); t.end() }

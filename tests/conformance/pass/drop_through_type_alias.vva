@@ -1,0 +1,20 @@
+// expect: value 3742
+// witness: {}
+// An alias that forwards every parameter names the same nominal type.
+// A const parameter stays general in the same way.
+use std::cell::Cell;
+struct Plain<'l> { log: &'l Cell<usize> }
+struct Pair<'l, A, B> { log: &'l Cell<usize>, left: A, right: B }
+struct Fixed<'l, const N: usize> { log: &'l Cell<usize> }
+type PlainName<'l> = Plain<'l>;
+type Swapped<'l, A, B> = Pair<'l, B, A>;
+impl<'l> Drop for PlainName<'l> { fn drop(&mut self) { self.log.set(self.log.get() * 10 + 3); } }
+impl<'l, X, Y> Drop for Swapped<'l, X, Y> { fn drop(&mut self) { self.log.set(self.log.get() * 10 + 7); } }
+impl<'l, const N: usize> Drop for Fixed<'l, N> { fn drop(&mut self) { self.log.set(self.log.get() * 100 + N); } }
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    { let _value = Plain { log: &log }; }
+    { let _value = Pair { log: &log, left: 1u8, right: 2u64 }; }
+    { let _value = Fixed::<42> { log: &log }; }
+    log.get()
+}

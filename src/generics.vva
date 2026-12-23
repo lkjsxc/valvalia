@@ -17,6 +17,7 @@ mod lifetime_predicates;
 pub(crate) mod trait_regions;
 pub(crate) mod type_outlives;
 pub(crate) mod phantom;
+mod destructors;
 use crate::ast::*;
 use crate::ast::walk::type_children;
 use crate::names::qualified;
@@ -1658,6 +1659,7 @@ pub fn validate(source: &Program) -> Result<(), Diagnostic> {
     constant_cycles(source)?;
     finite_data(source)?;
     coherence(source)?;
+    destructors::validate(source)?;
     signatures(source)?;
     finite(source)
 }
