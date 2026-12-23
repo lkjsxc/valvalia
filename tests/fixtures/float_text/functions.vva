@@ -1,0 +1,83 @@
+// Compiled as both Rust and valvalia: one function table for the witness.
+fn double(operation: u8, x: f64, y: f64) -> f64 {
+    match operation {
+        0 => x.exp(),
+        1 => x.exp2(),
+        2 => x.exp_m1(),
+        3 => x.ln(),
+        4 => x.ln_1p(),
+        5 => x.log2(),
+        6 => x.log10(),
+        7 => x.powf(y),
+        8 => x.hypot(y),
+        9 => x.cbrt(),
+        10 => x.tan(),
+        11 => x.atan(),
+        12 => x.sinh(),
+        13 => x.cosh(),
+        14 => x.tanh(),
+        15 => x.asinh(),
+        16 => x.acosh(),
+        17 => x.atanh(),
+        18 => x.sin(),
+        19 => x.cos(),
+        20 => x.asin(),
+        21 => x.acos(),
+        22 => x.atan2(y),
+        _ => panic!("unknown operation"),
+    }
+}
+fn single(operation: u8, x: f32, y: f32) -> f32 {
+    match operation {
+        0 => x.exp(),
+        1 => x.exp2(),
+        2 => x.exp_m1(),
+        3 => x.ln(),
+        4 => x.ln_1p(),
+        5 => x.log2(),
+        6 => x.log10(),
+        7 => x.powf(y),
+        8 => x.hypot(y),
+        9 => x.cbrt(),
+        10 => x.tan(),
+        11 => x.atan(),
+        12 => x.sinh(),
+        13 => x.cosh(),
+        14 => x.tanh(),
+        15 => x.asinh(),
+        16 => x.acosh(),
+        17 => x.atanh(),
+        18 => x.sin(),
+        19 => x.cos(),
+        20 => x.asin(),
+        21 => x.acos(),
+        22 => x.atan2(y),
+        _ => panic!("unknown operation"),
+    }
+}
+fn operand(bytes: &[u8], start: usize) -> f64 {
+    let mut bits = 0u64;
+    let mut i = 0usize;
+    while i < 8 {
+        bits |= (bytes[start + i] as u64) << (8 * i);
+        i += 1;
+    }
+    f64::from_bits(bits)
+}
+fn evaluate(inputs: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    while i < inputs.len() {
+        let x = operand(inputs, i + 1);
+        let y = operand(inputs, i + 9);
+        let bits = if inputs[i] < 64 { double(inputs[i], x, y).to_bits() }
+            else { single(inputs[i] - 64, x as f32, y as f32).to_bits() as u64 };
+        let mut shift = 0u32;
+        while shift < 64 {
+            out.push((bits >> shift) as u8);
+            shift += 8;
+        }
+        i += 17;
+    }
+    out
+}
