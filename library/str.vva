@@ -65,7 +65,7 @@ impl<F: FnMut(char) -> bool> Pattern for F {
     fn byte_len(&self) -> usize { 1 }
     fn match_at(&mut self, value: &[u8], position: usize) -> Option<usize> {
         if position >= value.len() || value[position] & 0xc0u8 == 0x80u8 { return Option::None; }
-        let mut rest = Chars { value, index: position };
+        let mut rest = Chars { value, index: position, end: value.len() };
         let scalar = rest.next().unwrap();
         if self(scalar) { Option::Some(rest.index - position) } else { Option::None }
     }
