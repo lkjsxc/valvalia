@@ -1,0 +1,2 @@
+# Program inputs whose final blank line is part of the recorded result.
+examples/programs/cases/*.txt whitespace=-blank-at-eof
