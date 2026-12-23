@@ -433,7 +433,7 @@ pub fn load<F: FnMut(&str) -> std::result::Result<Option<Vec<u8>>, String>>(
 
 /// The program check-library checks. It must name every module mounted only for
 /// programs that name it: other commands rely on check-library's proofs of them.
-pub(crate) const LIBRARY_CHECK_ROOT: &str = "// Loads std::regex and std::antivalue.\nfn main() {}";
+pub(crate) const LIBRARY_CHECK_ROOT: &str = "// Loads std::regex, std::antivalue and, for unnoticed_by, std::unnoticed.\nfn main() {}";
 
 /// Load every independently discoverable file even after source errors. File
 /// reads and parsing use the same path rules as ordinary compilation.
@@ -671,6 +671,7 @@ pub(crate) fn load_report_with_parser<F: FnMut(&str) -> std::result::Result<Opti
     let mut next_module = 0;
     let mut names_regex = false;
     let mut names_antivalue = false;
+    let mut names_unnoticed = false;
     while let Some((path, scope, owner, alternate)) = pending.pop() {
         let text = match read_source(read, &path, Span::default()) {
             Ok(Some(text)) => text,
@@ -725,6 +726,7 @@ pub(crate) fn load_report_with_parser<F: FnMut(&str) -> std::result::Result<Opti
         loaded.insert(scope, path.clone());
         if !path.starts_with("$std/") && text.contains("regex") { names_regex = true; }
         if !path.starts_with("$std/") && text.contains("antivalue") { names_antivalue = true; }
+        if !path.starts_with("$std/") && text.contains("unnoticed_by") { names_unnoticed = true; }
         let file = program.files.len();
         program.files.push(SourceFile {
             path: path.clone(),
@@ -859,6 +861,23 @@ pub(crate) fn load_report_with_parser<F: FnMut(&str) -> std::result::Result<Opti
                         let extra = syntax::parse_file_report(
                             &mut program, "pub mod antivalue;", file, scope,
                         );
+                        for item in extra.items { items.push(item); }
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => diagnostics.push(error),
+            }
+        }
+        // The tests that #[unnoticed_by(..)] writes are the only callers of this module.
+        if names_unnoticed && scope == 1 && path == "$std/lib.vva" {
+            match read_source(read, "$std/unnoticed.vva", Span::default()) {
+                Ok(Some(_)) => {
+                    let mut declared = false;
+                    for module in &program.modules {
+                        if module.name == "unnoticed" && program.scopes[module.scope].parent == Some(scope) { declared = true; }
+                    }
+                    if !declared {
+                        let extra = syntax::parse_file_report(&mut program, "pub mod unnoticed;", file, scope);
                         for item in extra.items { items.push(item); }
                     }
                 }

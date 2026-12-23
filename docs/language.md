@@ -3318,6 +3318,72 @@ from the receiver or the arguments. A declared item named `Done` in scope keeps
 its own meaning. A program that uses `suspend` is elaborated in full after each
 edit. [Examples and refusals](../tests/conformance/suspend/)
 
+## Changes nobody may notice
+
+A type can hold more than it says: the paths of a union-find, the order of a
+bag, the common factor of a fraction. `#[unnoticed_by(..)]` on the function that
+makes such a change lists the functions that must answer the same before and
+after it, and the compiler writes the test.
+
+```rust
+#[valid(is_forest)]
+struct Sets { parent: Vec<Cell<usize>> }
+
+#[asked_when(a < s.parent.len() && b < s.parent.len())]
+fn same(s: &Sets, a: usize, b: usize) -> bool { find(s, a) == find(s, b) }
+
+#[unnoticed_by(same, find, peek when x < s.parent.len())]
+fn compress(s: &Sets, x: usize) { find(s, x); }
+```
+
+`valvalia test` then draws values, applies up to six moves to a copy, and asks
+the question about both:
+
+```text
+native: same / compress: not noticed in 2000 trials (seed 1224)
+  2000 trials: the moves changed the value in 1468, same was true before them in 1543
+  78632 draws: 60118 thrown away by valid, 16039 by asked_when, 475 without an allowed move
+```
+
+`peek` reads one parent, so it does notice, and its test fails with the smallest
+case found: `s = Sets { parent: [0, 0, 1] }; compress(s, 2); .. peek(s, 2): 1
+before, 0 after`.
+
+| Attribute | On | Meaning |
+|---|---|---|
+| `#[unnoticed_by(f, g when COND, h)]` | the move | `f`, `g` and `h` may not notice it. A condition covers the names before it, back to the previous condition: here `f` and `g`, not `h`. It reads the move's parameters and says when the move is allowed |
+| `#[asked_when(COND)]` | the question | which arguments it accepts |
+| `#[valid(p)]` | the struct | `p(&T) -> bool` says which values count |
+
+Conditions are ordinary Boolean code that the test runs. A question listed by
+several moves gets one test that mixes them.
+
+**This is a search, never a proof.** Vectors have at most 7 elements, `usize` is
+0 to 7 and `i64` is -6 to 6, so a fault that needs a larger value stays hidden: a
+fraction scaled far enough overflows, and no trial gets there. Read the counts. A
+move that changes nothing passes every question, and a question that was hardly
+ever true was hardly tested. If 100,000 draws do not give 2,000 trials the test
+fails, and the type needs a wider `#[valid]`. The seed is fixed, so a run repeats
+exactly. "Smallest" is what the shrinker found.
+
+A trap inside a trial (an index, an overflow, a `panic!`) ends the program,
+because nothing unwinds. The runner then repeats the same search with every case
+written down before it runs, and reports the draw, its seed and the case next to
+the trap's own location. That case is not made smaller. A trial that never ends
+is not a trap: the test hangs, as any other test would.
+
+The interpreter needs milliseconds per draw, so it stops after 1,000 draws and
+reports how many trials that gave.
+
+The move and its questions are free functions of the module that declares the
+struct. The struct has named fields of `usize`, `i64`, `bool`, `Vec` and `Cell`,
+other parameters are `usize`, `i64` or `bool`, and a question takes `&T` at least
+once. Methods, generic items, tuple structs, nested structs, enums and macro output are
+refused with `E_UNNOTICED`. The tests are ordinary checked functions over the
+library module `std::unnoticed`, which only a program that spells the attribute
+loads. The checker and the IR know nothing about them.
+[Examples](../tests/unnoticed/) · [refusals](../tests/conformance/unnoticed/)
+
 ## Declared authority ceilings
 
 A function can bound the host operations that it and every callee may reach:
@@ -3518,7 +3584,7 @@ reproduction without Rust or Node. The optional witness lives under witness/.
 | valvalia build-child SOURCE --entry NAME --image-key KEY -o IMAGE; valvalia image-authority IMAGE --image-key KEY | Checked transfer-only image and authenticated canonical authority; verification retains a sealed executable File. See [child image ABI](child-image.md). |
 | valvalia build PATH [-o FILE]; valvalia build-entries SOURCE -o DIR --artifact NAME=ENTRY ... | Static executable(s); build defaults to PATH.elf and preserves an existing destination on rejection. Multi-entry checks one source/runtime snapshot and every entry/grant before publishing each NAME and its matched NAME.authority report. |
 | valvalia run PATH [--entry NAME] | Execute main, else probe, with native default or --engine interpreter. |
-| valvalia test PATH | Discover expectation cases or execute #[test]/IR test functions across native/interpreter routes; details on failure. |
+| valvalia test PATH | Discover expectation cases or execute #[test]/IR test functions across native/interpreter routes; details on failure. Tests written by [`#[unnoticed_by]`](#changes-nobody-may-notice) also report when they pass. |
 | valvalia authority PATH | Entry grants and conservatively reachable operations/calls/owned cleanup, from checked IR alone. |
 | valvalia delta | Frequent accepted rewrites for a writer who knows Rust; ordered from retained diagnostic cases. |
 | valvalia build PATH --profile [--profile-ir IR]; valvalia profile FILE [--copy-sites --profile-ir IR --limit N --bytes B] | Sample CPU instruction/frame addresses to OUTPUT.samples.PID; optionally retain exact selected native IR. The default function/kind summary remains at most 40 lines. Explicit copy-site detail requires the matching companion and positive row/byte bounds; see [profile contract](ir.md#native-cpu-profiles-and-selected-ir). |

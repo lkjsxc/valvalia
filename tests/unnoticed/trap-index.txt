@@ -1,0 +1,11 @@
+FAIL tests/unnoticed/trap-index.vva largest$unnoticed native
+STOPPED by a trap inside a trial
+  draw 0 of seed 1224: b = Bag { items: [6] }; swap(b, 6, 2); <- here
+  this is the case as drawn: a case that traps is not made smaller
+tests/unnoticed/trap-index.vva:4: R0003 index out of bounds
+FAIL tests/unnoticed/trap-index.vva first$unnoticed native
+STOPPED by a trap inside a trial
+  draw 0 of seed 1224: b = Bag { items: [6] }; swap(b, 6, 2); <- here
+  this is the case as drawn: a case that traps is not made smaller
+tests/unnoticed/trap-index.vva:4: R0003 index out of bounds
+exit 1

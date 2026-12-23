@@ -1,0 +1,54 @@
+//! Running the tests that `#[unnoticed_by(..)]` writes. A `#[test]` has no
+//! output, so the runner calls the report beside it, which makes the same search
+//! and writes the smallest case and the counts. A trap ends a program without
+//! unwinding, so the runner then repeats the search with every case written down
+//! before it runs; the search is deterministic and stops at the same case.
+use super::{Options, Outcome};
+use crate::ir;
+
+/// The interpreter needs a few milliseconds per draw, native code microseconds.
+const INTERPRETED_DRAWS: usize = 1000usize;
+
+fn beside(program: &ir::Program, name: &str, suffix: &str) -> Option<usize> {
+    let wanted = format!("{name}{suffix}");
+    for index in 0usize..program.functions.len() {
+        if program.functions[index].name == wanted { return Some(index); }
+    }
+    None
+}
+
+/// The report and the trace written beside this test. No source can spell `$`.
+pub(super) fn written(program: &ir::Program, test: usize) -> Option<(usize, usize)> {
+    let name = &program.functions[test].name;
+    if !name.ends_with("$unnoticed") { return None; }
+    Some((beside(program, name, "$report")?, beside(program, name, "$trace")?))
+}
+
+/// The report writes to its own output and reads how many draws it may make.
+pub(super) fn granted(options: &Options, engine: &str) -> Options {
+    let mut granted = options.clone();
+    granted.program = None;
+    granted.grants = vec!["$out".to_string(), "$arguments".to_string()];
+    granted.arguments = Vec::new();
+    if engine == "interpreter" { granted.arguments.push(format!("{INTERPRETED_DRAWS}").into_bytes()); }
+    granted
+}
+
+/// A report always writes something, so an empty one means that a trial trapped.
+pub(super) fn trapped(outcome: &Outcome) -> bool {
+    !outcome.diagnostic.is_empty() && outcome.stdout.is_empty()
+}
+
+pub(super) fn located(outcome: &mut Outcome, repeated: &Outcome) {
+    let bytes = &repeated.stdout;
+    let mut start = bytes.len();
+    while start > 0usize && bytes[start - 1usize] != b'\n' { start -= 1usize; }
+    let case = String::from_utf8(bytes[start..].to_vec()).unwrap_or(String::new());
+    let mut text = "STOPPED by a trap inside a trial\n".to_string();
+    if repeated.diagnostic.is_empty() || case.is_empty() {
+        text.push_str("  the same search did not stop again, so its case is unknown\n");
+    } else {
+        text.push_str(&format!("  {case}<- here\n  this is the case as drawn: a case that traps is not made smaller\n"));
+    }
+    outcome.stdout = text.into_bytes();
+}

@@ -1,0 +1,23 @@
+// Two moves, a condition per question, two modules and a name that is a keyword.
+mod shelf {
+    pub struct Shelf { pub books: Vec<Vec<usize>>, r#type: i64 }
+    #[unnoticed_by(total when at < s.books.len(), first when at < s.books.len() && at > 0, r#type)]
+    fn turn(s: &mut Shelf, at: usize) {
+        if at < s.books.len() {
+            let mut turned: Vec<usize> = Vec::new();
+            let mut left = s.books[at].len();
+            while left > 0 { left -= 1; turned.push(s.books[at][left]); }
+            s.books[at] = turned;
+        }
+    }
+    #[unnoticed_by(total, r#type)]
+    fn append(s: &mut Shelf) { s.books.push(Vec::new()); }
+    fn total(s: &Shelf) -> usize {
+        let mut sum = 0usize;
+        for i in 0..s.books.len() { for j in 0..s.books[i].len() { sum += s.books[i][j]; } }
+        sum
+    }
+    fn first(s: &Shelf) -> Option<usize> { if s.books.len() == 0 || s.books[0].len() == 0 { None } else { Some(s.books[0][0]) } }
+    fn r#type(s: &Shelf) -> i64 { s.r#type }
+}
+fn main() {}

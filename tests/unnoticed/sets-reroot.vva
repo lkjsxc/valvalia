@@ -1,0 +1,45 @@
+// Union-find: the paths are nobody's business.
+use std::cell::Cell;
+#[valid(is_forest)]
+struct Sets { parent: Vec<Cell<usize>> }
+/// Every parent is a member, and every walk ends at a root.
+fn is_forest(s: &Sets) -> bool {
+    let n = s.parent.len();
+    for x in 0..n {
+        let mut at = x;
+        let mut steps = 0usize;
+        loop {
+            let next = s.parent[at].get();
+            if next >= n || steps > n { return false; }
+            if next == at { break; }
+            at = next;
+            steps += 1;
+        }
+    }
+    true
+}
+#[asked_when(x < s.parent.len())]
+fn find(s: &Sets, mut x: usize) -> usize {
+    let mut root = x;
+    while s.parent[root].get() != root { root = s.parent[root].get(); }
+    while s.parent[x].get() != root { let next = s.parent[x].get(); s.parent[x].set(root); x = next; }
+    root
+}
+#[asked_when(a < s.parent.len() && b < s.parent.len())]
+fn same(s: &Sets, a: usize, b: usize) -> bool { find(s, a) == find(s, b) }
+#[asked_when(x < s.parent.len())]
+fn peek(s: &Sets, x: usize) -> usize { s.parent[x].get() }
+
+/// The sets stay, `x` becomes the root of its set.
+#[unnoticed_by(same, find when x < s.parent.len())]
+fn reroot(s: &Sets, x: usize) {
+    let mut at = x;
+    let mut before = x;
+    loop {
+        let next = s.parent[at].get();
+        s.parent[at].set(before);
+        if next == at { break; }
+        before = at;
+        at = next;
+    }
+}

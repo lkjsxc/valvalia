@@ -1,0 +1,401 @@
+//! Draws values, makes failing cases smaller and writes the report for the
+//! tests that `#[unnoticed_by(..)]` asks for. The compiler writes one trial
+//! function per question; everything here is ordinary checked source.
+//! It searches. It never proves.
+use crate::cell::Cell;
+use crate::fmt::Debug;
+use crate::prelude::Option;
+use crate::string::String;
+
+const SEED: u64 = 1224u64;
+/// Cases in which something changed hands and the question was asked.
+const TRIALS: usize = 2000usize;
+/// Draws before the search gives up on conditions that refuse almost all of
+/// them. `valvalia test` passes a smaller number to the slower interpreter.
+const DRAWS: usize = 100000usize;
+/// Failing cases to shrink before the smallest is reported.
+const SHRUNK: usize = 5usize;
+const MOVES: usize = 6usize;
+const LONGEST: usize = 7usize;
+
+/// How one drawn case ended.
+#[derive(Clone, Copy, PartialEq)]
+pub enum End {
+    /// `#[valid(..)]` refused a value.
+    Invalid,
+    /// `#[asked_when(..)]` refused the arguments.
+    NotAsked,
+    /// No move was allowed.
+    Unmoved,
+    Unnoticed,
+    Noticed,
+}
+
+/// Every random decision is one number, so a case is its list of numbers and
+/// one shrinker serves every type.
+pub struct Trial {
+    given: Vec<u64>,
+    replay: bool,
+    state: u64,
+    made: Vec<u64>,
+    turns: usize,
+    moves: usize,
+    changed: bool,
+    yes: bool,
+    telling: bool,
+    text: String,
+    mark: usize,
+    /// Present only in the run that repeats a search that stopped by a trap.
+    out: Option<Stdout>,
+}
+
+impl Trial {
+    fn new(out: Option<Stdout>) -> Trial {
+        Trial { given: Vec::new(), replay: false, state: 0u64, made: Vec::new(), turns: 0usize, moves: 0usize,
+            changed: false, yes: false, telling: false, text: String::new(), mark: 0usize, out }
+    }
+    fn begin(&mut self, telling: bool) {
+        self.made = Vec::new();
+        self.turns = 0usize;
+        self.moves = 0usize;
+        self.changed = false;
+        self.yes = false;
+        self.telling = telling;
+        self.text = String::new();
+        self.mark = 0usize;
+    }
+    fn fresh(&mut self, draw: usize, telling: bool) {
+        self.begin(telling);
+        self.replay = false;
+        self.state = SEED.wrapping_add((draw as u64).wrapping_mul(0xD1342543DE82EF95u64));
+        if self.out.is_some() { self.say(&format!("\ndraw {draw} of seed {SEED}: ")); }
+    }
+    fn again(&mut self, given: Vec<u64>, telling: bool) {
+        self.begin(telling);
+        self.replay = true;
+        self.given = given;
+        if self.out.is_some() { self.say("\na smaller case: "); }
+    }
+    /// A number below `limit`. A replay past its end chooses 0, the simplest.
+    pub fn below(&mut self, limit: u64) -> u64 {
+        let word = if self.replay {
+            let at = self.made.len();
+            if at < self.given.len() { self.given[at] } else { 0u64 }
+        } else {
+            self.state = self.state.wrapping_add(0x9E3779B97F4A7C15u64);
+            let mut z = self.state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9u64);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EBu64);
+            z ^ (z >> 31)
+        };
+        let value = word % limit;
+        self.made.push(value);
+        value
+    }
+    fn more(&mut self) -> bool { self.below(6u64) != 0u64 }
+
+    pub fn say(&mut self, text: &str) {
+        if let Some(out) = &mut self.out { out.write(text.as_bytes()); }
+        else if self.telling { self.text.push_str(text); }
+    }
+    fn silent(&self) -> bool { !self.telling && self.out.is_none() }
+    fn say_value<T: Drawn>(&mut self, value: &T) {
+        if self.silent() { return; }
+        let mut text = String::new();
+        value.show(&mut text);
+        self.say(text.as_str());
+    }
+
+    /// A value of the type whose changes are tested.
+    pub fn value<T: Drawn>(&mut self, name: &str) -> T {
+        let value = T::draw(self);
+        self.say(name);
+        self.say(" = ");
+        self.say_value(&value);
+        self.say("; ");
+        value
+    }
+    pub fn argument<T: Drawn>(&mut self) -> T { T::draw(self) }
+    pub fn say_argument<T: Drawn>(&mut self, value: &T) { self.say_value(value); }
+    pub fn turn(&mut self) -> bool {
+        if self.turns == MOVES || !self.more() { return false; }
+        self.turns += 1usize;
+        self.mark = self.text.len();
+        true
+    }
+    /// The move just named was refused by its `when`.
+    pub fn refused(&mut self) {
+        if self.out.is_some() { self.say(") is not allowed; "); } else { self.text.truncate(self.mark); }
+    }
+    pub fn allowed(&mut self) {
+        self.say("); ");
+        self.moves += 1usize;
+    }
+    pub fn moved(&self) -> bool { self.moves != 0usize }
+    pub fn compare<T: Drawn>(&mut self, name: &str, before: &T, after: &T) {
+        if before.alike(after) { return; }
+        self.changed = true;
+        self.say("now ");
+        self.say(name);
+        self.say(" = ");
+        self.say_value(after);
+        self.say("; ");
+    }
+    pub fn answered(&mut self, yes: bool) { self.yes = yes; }
+    pub fn judge<R: PartialEq + Debug>(&mut self, before: &R, after: &R) -> End {
+        if !self.silent() { self.say(&format!("): {before:?} before, {after:?} after")); }
+        if *before == *after { End::Unnoticed } else { End::Noticed }
+    }
+}
+
+/// What a trial can make up, copy, compare and write down.
+pub trait Drawn {
+    fn draw(trial: &mut Trial) -> Self;
+    fn again(&self) -> Self;
+    fn alike(&self, other: &Self) -> bool;
+    fn show(&self, text: &mut String);
+}
+/// The calls that a struct's written `Drawn` makes once per field.
+pub fn draw<T: Drawn>(trial: &mut Trial) -> T { T::draw(trial) }
+pub fn again<T: Drawn>(value: &T) -> T { value.again() }
+pub fn alike<T: Drawn>(left: &T, right: &T) -> bool { left.alike(right) }
+pub fn show<T: Drawn>(name: &str, value: &T, text: &mut String) {
+    text.push_str(name);
+    value.show(text);
+}
+impl Drawn for usize {
+    fn draw(trial: &mut Trial) -> usize { trial.below(8u64) as usize }
+    fn again(&self) -> usize { *self }
+    fn alike(&self, other: &usize) -> bool { *self == *other }
+    fn show(&self, text: &mut String) { text.push_str(&format!("{}", *self)); }
+}
+impl Drawn for i64 {
+    /// 0, 1, -1, 2, -2, ..: a smaller choice is a simpler number.
+    fn draw(trial: &mut Trial) -> i64 {
+        let z = trial.below(13u64) as i64;
+        if z % 2i64 == 0i64 { -(z / 2i64) } else { (z + 1i64) / 2i64 }
+    }
+    fn again(&self) -> i64 { *self }
+    fn alike(&self, other: &i64) -> bool { *self == *other }
+    fn show(&self, text: &mut String) { text.push_str(&format!("{}", *self)); }
+}
+impl Drawn for bool {
+    fn draw(trial: &mut Trial) -> bool { trial.below(2u64) != 0u64 }
+    fn again(&self) -> bool { *self }
+    fn alike(&self, other: &bool) -> bool { *self == *other }
+    fn show(&self, text: &mut String) { text.push_str(if *self { "true" } else { "false" }); }
+}
+impl<T: Drawn + Copy> Drawn for Cell<T> {
+    fn draw(trial: &mut Trial) -> Cell<T> { Cell::new(T::draw(trial)) }
+    fn again(&self) -> Cell<T> { Cell::new(self.get()) }
+    fn alike(&self, other: &Cell<T>) -> bool { self.get().alike(&other.get()) }
+    fn show(&self, text: &mut String) { self.get().show(text); }
+}
+impl<T: Drawn> Drawn for Vec<T> {
+    fn draw(trial: &mut Trial) -> Vec<T> {
+        let mut items: Vec<T> = Vec::new();
+        while items.len() < LONGEST && trial.more() { items.push(T::draw(trial)); }
+        items
+    }
+    fn again(&self) -> Vec<T> {
+        let mut items: Vec<T> = Vec::new();
+        for index in 0usize..self.len() { items.push(self[index].again()); }
+        items
+    }
+    fn alike(&self, other: &Vec<T>) -> bool {
+        if self.len() != other.len() { return false; }
+        for index in 0usize..self.len() { if !self[index].alike(&other[index]) { return false; } }
+        true
+    }
+    fn show(&self, text: &mut String) {
+        text.push_str("[");
+        for index in 0usize..self.len() {
+            if index != 0usize { text.push_str(", "); }
+            self[index].show(text);
+        }
+        text.push_str("]");
+    }
+}
+
+fn smaller(left: &[u64], right: &[u64]) -> bool {
+    if left.len() != right.len() { return left.len() < right.len(); }
+    for index in 0usize..left.len() {
+        if left[index] != right[index] { return left[index] < right[index]; }
+    }
+    false
+}
+
+/// Try `given`; keep what it made when the question still notices and the case is smaller.
+fn better<F: Fn(&mut Trial) -> End>(run: &F, trial: &mut Trial, given: Vec<u64>, best: &mut Vec<u64>, runs: &mut usize) -> bool {
+    trial.again(given, false);
+    *runs += 1usize;
+    if run(trial) != End::Noticed || !smaller(&trial.made[..], &best[..]) { return false; }
+    *best = trial.made.clone();
+    true
+}
+
+/// Delete runs of choices, then lower single ones, then delete a list element
+/// and renumber the ones that pointed past it, until nothing helps.
+fn shrink<F: Fn(&mut Trial) -> End>(run: &F, trial: &mut Trial, first: Vec<u64>, runs: &mut usize) -> Vec<u64> {
+    let mut best = first;
+    loop {
+        let mut found = false;
+        let mut width = 8usize;
+        while width > 0usize {
+            let mut at = 0usize;
+            while at + width <= best.len() {
+                let mut given: Vec<u64> = Vec::new();
+                for index in 0usize..best.len() {
+                    if index < at || index >= at + width { given.push(best[index]); }
+                }
+                if better(run, trial, given, &mut best, runs) { found = true; } else { at += 1usize; }
+            }
+            width -= 1usize;
+        }
+        let mut at = 0usize;
+        while at < best.len() {
+            let mut low = 0u64;
+            while at < best.len() && low < best[at] && low < 16u64 {
+                let mut given = best.clone();
+                given[at] = low;
+                if better(run, trial, given, &mut best, runs) { found = true; } else { low += 1u64; }
+            }
+            at += 1usize;
+        }
+        let mut at = 0usize;
+        while at + 2usize <= best.len() {
+            let mut value = 2u64;
+            while value < 8u64 && at + 2usize <= best.len() {
+                let mut given: Vec<u64> = Vec::new();
+                for index in 0usize..best.len() {
+                    if index < at || index >= at + 2usize {
+                        given.push(if best[index] == value { value - 1u64 } else { best[index] });
+                    }
+                }
+                if better(run, trial, given, &mut best, runs) { found = true; } else { value += 1u64; }
+            }
+            at += 1usize;
+        }
+        if !found { return best; }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Verdict { Unnoticed, Noticed, TooFew }
+
+struct Tally {
+    draws: usize,
+    trials: usize,
+    invalid: usize,
+    unasked: usize,
+    unmoved: usize,
+    changed: usize,
+    yes: usize,
+    /// The first noticing draw, its choices and the smallest choices found.
+    noticed: Option<(usize, Vec<u64>, Vec<u64>)>,
+    runs: usize,
+}
+
+/// Stop at the first noticing case when `shrunk` is 0, else after shrinking that many.
+fn search<F: Fn(&mut Trial) -> End>(run: &F, trial: &mut Trial, shrunk: usize, draws: usize) -> Tally {
+    let mut tally = Tally { draws: 0usize, trials: 0usize, invalid: 0usize, unasked: 0usize, unmoved: 0usize,
+        changed: 0usize, yes: 0usize, noticed: None, runs: 0usize };
+    let mut fails = 0usize;
+    while tally.trials < TRIALS && tally.draws < draws {
+        let draw = tally.draws;
+        trial.fresh(draw, false);
+        let end = run(trial);
+        tally.draws += 1usize;
+        match end {
+            End::Invalid => { tally.invalid += 1usize; continue; }
+            End::NotAsked => { tally.unasked += 1usize; continue; }
+            End::Unmoved => { tally.unmoved += 1usize; continue; }
+            _ => {}
+        }
+        tally.trials += 1usize;
+        if trial.changed { tally.changed += 1usize; }
+        if trial.yes { tally.yes += 1usize; }
+        if end != End::Noticed { continue; }
+        let made = trial.made.clone();
+        if shrunk == 0usize {
+            tally.noticed = Some((draw, made.clone(), made));
+            return tally;
+        }
+        let mut runs = 0usize;
+        let small = shrink(run, trial, made.clone(), &mut runs);
+        tally.runs += runs;
+        fails += 1usize;
+        tally.noticed = match tally.noticed.take() {
+            None => Some((draw, made, small)),
+            Some((first, before, least)) =>
+                if smaller(&small[..], &least[..]) { Some((first, before, small)) } else { Some((first, before, least)) },
+        };
+        if fails == shrunk { return tally; }
+    }
+    tally
+}
+
+/// A smaller number of draws may leave fewer trials. None at all says nothing.
+fn judged(tally: &Tally, draws: usize) -> Verdict {
+    if tally.noticed.is_some() { return Verdict::Noticed; }
+    if tally.trials == TRIALS || draws < DRAWS && tally.trials != 0usize { Verdict::Unnoticed } else { Verdict::TooFew }
+}
+fn allowance(arguments: &mut Arguments) -> usize {
+    let words = arguments.args();
+    if words.is_empty() || words[0].is_empty() { return DRAWS; }
+    let mut value = 0usize;
+    for byte in words[0].iter() {
+        if *byte < b'0' || *byte > b'9' || value >= DRAWS { return DRAWS; }
+        value = value * 10usize + (*byte - b'0') as usize;
+    }
+    value
+}
+
+/// What the bare `#[test]` runs: it stops at the first case that notices.
+pub fn verdict<F: Fn(&mut Trial) -> End>(run: F) -> Verdict {
+    let mut trial = Trial::new(None);
+    let tally = search(&run, &mut trial, 0usize, DRAWS);
+    judged(&tally, DRAWS)
+}
+
+/// The same search with its smallest case and its counts written to `out`.
+pub fn report<F: Fn(&mut Trial) -> End>(mut out: Stdout, mut arguments: Arguments, question: &str, moves: &str, truth: bool, run: F) -> Verdict {
+    let draws = allowance(&mut arguments);
+    let mut trial = Trial::new(None);
+    let tally = search(&run, &mut trial, SHRUNK, draws);
+    let verdict = judged(&tally, draws);
+    let mut text = format!("{question} / {moves}: ");
+    match &tally.noticed {
+        Some((draw, first, small)) => {
+            text.push_str(&format!("NOTICED in draw {draw} (seed {SEED})\n"));
+            trial.again(first.clone(), true);
+            run(&mut trial);
+            text.push_str(&format!("  first:    {}\n", trial.text));
+            trial.again(small.clone(), true);
+            run(&mut trial);
+            text.push_str(&format!("  smallest: {}\n", trial.text));
+            text.push_str(&format!("  the smallest found in {} shrinking runs, perhaps not the smallest there is\n", tally.runs));
+        }
+        None => {
+            text.push_str(&format!("not noticed in {} trials (seed {SEED})\n", tally.trials));
+            if verdict == Verdict::TooFew { text.push_str("  TOO FEW TRIALS: the conditions refuse almost every draw\n"); }
+        }
+    }
+    text.push_str(&format!("  {} trials: the moves changed the value in {}", tally.trials, tally.changed));
+    if truth { text.push_str(&format!(", {question} was true before them in {}", tally.yes)); }
+    text.push_str(&format!("\n  {} draws: {} thrown away by valid, {} by asked_when, {} without an allowed move\n",
+        tally.draws, tally.invalid, tally.unasked, tally.unmoved));
+    if tally.trials != 0usize && tally.changed == 0usize {
+        text.push_str("  NOTHING CHANGED: a move that does nothing passes every question\n");
+    }
+    out.write(text.as_bytes());
+    verdict
+}
+
+/// Repeat the search of `report` and write each case down before it runs, so
+/// that the last line names the case that trapped.
+pub fn trace<F: Fn(&mut Trial) -> End>(out: Stdout, mut arguments: Arguments, run: F) {
+    let draws = allowance(&mut arguments);
+    let mut trial = Trial::new(Some(out));
+    search(&run, &mut trial, SHRUNK, draws);
+}

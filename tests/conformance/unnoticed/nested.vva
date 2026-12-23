@@ -1,0 +1,8 @@
+// expect: reject E_UNNOTICED 4
+// Nested structs are not drawn yet.
+struct Lid { open: bool }
+struct Bag { lid: Lid }
+#[unnoticed_by(open)]
+fn swap(b: &mut Bag) { b.lid.open = b.lid.open; }
+fn open(b: &Bag) -> bool { b.lid.open }
+fn main() {}

@@ -1,0 +1,12 @@
+native: largest / swap: not noticed in 2000 trials (seed 1224)
+  2000 trials: the moves changed the value in 1657
+  4786 draws: 0 thrown away by valid, 0 by asked_when, 2786 without an allowed move
+FAIL tests/unnoticed/bag.vva first$unnoticed native
+first / swap: NOTICED in draw 2 (seed 1224)
+  first:    b = Bag { items: [5, 4, -5, 6] }; swap(b, 2, 0); now b = Bag { items: [-5, 4, 5, 6] }; first(b): Some(5) before, Some(-5) after
+  smallest: b = Bag { items: [0, 1] }; swap(b, 0, 1); now b = Bag { items: [1, 0] }; first(b): Some(0) before, Some(1) after
+  the smallest found in 1921 shrinking runs, perhaps not the smallest there is
+  11 trials: the moves changed the value in 9
+  21 draws: 0 thrown away by valid, 0 by asked_when, 10 without an allowed move
+tests/unnoticed/bag.vva:3: R0018 first notices swap
+exit 1

@@ -1,0 +1,17 @@
+FAIL tests/unnoticed/bag-planted.vva largest$unnoticed native
+largest / swap: NOTICED in draw 20 (seed 1224)
+  first:    b = Bag { items: [-4, 5, -5, -2, 6, 2, -2] }; swap(b, 5, 3); swap(b, 0, 4); now b = Bag { items: [6, 5, -5, 2, -4, -2, -2] }; largest(b): Some(6) before, Some(5) after
+  smallest: b = Bag { items: [0, 1] }; swap(b, 0, 1); now b = Bag { items: [1, 0] }; largest(b): Some(1) before, Some(0) after
+  the smallest found in 2162 shrinking runs, perhaps not the smallest there is
+  46 trials: the moves changed the value in 36
+  114 draws: 0 thrown away by valid, 0 by asked_when, 68 without an allowed move
+tests/unnoticed/bag-planted.vva:3: R0021 largest notices swap
+FAIL tests/unnoticed/bag-planted.vva first$unnoticed native
+first / swap: NOTICED in draw 2 (seed 1224)
+  first:    b = Bag { items: [5, 4, -5, 6] }; swap(b, 2, 0); now b = Bag { items: [-5, 4, 5, 6] }; first(b): Some(5) before, Some(-5) after
+  smallest: b = Bag { items: [0, 1] }; swap(b, 0, 1); now b = Bag { items: [1, 0] }; first(b): Some(0) before, Some(1) after
+  the smallest found in 1921 shrinking runs, perhaps not the smallest there is
+  11 trials: the moves changed the value in 9
+  21 draws: 0 thrown away by valid, 0 by asked_when, 10 without an allowed move
+tests/unnoticed/bag-planted.vva:3: R0018 first notices swap
+exit 1

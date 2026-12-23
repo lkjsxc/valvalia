@@ -2,6 +2,7 @@
 mod default;
 mod debug;
 mod hash;
+mod unnoticed;
 pub(crate) mod parse_cache;
 pub(crate) mod comptime;
 pub(crate) mod let_chain;
@@ -2364,6 +2365,21 @@ impl Parser {
         Ok(Some(item))
     }
     fn items(&mut self, nested: bool) -> Result<Vec<Item>, Diagnostic> {
+        let mut items = self.item_list(nested)?;
+        // A refused declaration already stops compilation; its names may be missing here.
+        if self.diagnostics.is_empty() {
+            if let Err(error) = self.write_unnoticed(&mut items) {
+                self.recovery.push(Recovery {
+                    span: Span { file: error.file, line: error.line, column: error.column, ..Span::default() },
+                    scope: self.scope, block: None, kind: "written test".to_string(), names: Vec::new(),
+                    namespace: false, coherence: false, declarations: None, diagnostic: error.clone(),
+                });
+                self.record(error);
+            }
+        }
+        Ok(items)
+    }
+    fn item_list(&mut self, nested: bool) -> Result<Vec<Item>, Diagnostic> {
         let mut items = Vec::new();
         while self.token().kind != TokenKind::End && !(nested && self.is("}")) {
             if self.take(";") {
@@ -2453,6 +2469,7 @@ impl Parser {
         check_seal_placement(&attrs, self.is("struct"), self.is("enum"))?;
         if !self.is("fn") && !(self.is("const") && self.tokens[self.at + 1usize].text == "fn") {
             self.no_specification(&attrs)?;
+            self.no_unnoticed(&attrs)?;
             if self.is("trait") {
                 for attribute in &attrs {
                     if attribute.name == "authority" {
@@ -2475,6 +2492,7 @@ impl Parser {
         }
         if self.is("fn") || (self.is("const") && self.tokens[self.at + 1].text == "fn")
             || self.declaration_probe && self.declaration_probe_function() {
+            if self.block.is_some() || self.fragment { self.no_unnoticed(&attrs)?; }
             let require_body = self.block.is_some() && !self.probing;
             return Ok(Item::Function(self.function(attrs, public, require_body)?));
         }
@@ -3959,6 +3977,7 @@ impl Parser {
         }
         if self.is("fn") || (self.is("const") && self.tokens[self.at + 1].text == "fn")
             || self.declaration_probe && self.declaration_probe_function() {
+            self.no_unnoticed(&attrs)?;
             methods.push(self.function(attrs, Visibility::Private, false)?);
         } else if self.is("type") {
             associated.push(self.associated_type()?);
@@ -4059,6 +4078,7 @@ impl Parser {
                         "specification contracts require nongeneric or explicitly type-generic functions"));
                 }
             }
+            self.no_unnoticed(&attrs)?;
             Ok(Some(ImplementationMember::Method(self.function(attrs, public, false)?)))
         } else if self.is("type") {
             Ok(Some(ImplementationMember::Associated(self.associated_type()?)))

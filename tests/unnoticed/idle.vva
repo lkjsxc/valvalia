@@ -1,0 +1,5 @@
+// A move that does nothing passes, and the report says so.
+struct Bag { items: Vec<bool>, open: bool }
+#[unnoticed_by(count)]
+fn rest(b: &mut Bag) { b.open = b.open; }
+fn count(b: &Bag) -> usize { b.items.len() }

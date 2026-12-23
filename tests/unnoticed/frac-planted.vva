@@ -1,0 +1,14 @@
+// A fraction: the common factor is nobody's business.
+#[valid(has_value)]
+struct Frac { num: i64, den: i64 }
+fn has_value(f: &Frac) -> bool { f.den != 0 }
+#[unnoticed_by(equal, is_reduced when k != 0)]
+fn scale(f: &mut Frac, k: i64) { f.num *= k; f.den *= k; }
+fn equal(a: &Frac, b: &Frac) -> bool { a.num == b.num && a.den == b.den }  // planted bug
+fn gcd(a: i64, b: i64) -> i64 {
+    let mut x = if a < 0 { -a } else { a };
+    let mut y = if b < 0 { -b } else { b };
+    while y != 0 { let r = x % y; x = y; y = r; }
+    x
+}
+fn is_reduced(a: &Frac) -> bool { gcd(a.num, a.den) == 1 }

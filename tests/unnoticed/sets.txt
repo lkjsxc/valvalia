@@ -1,0 +1,15 @@
+native: same / compress: not noticed in 2000 trials (seed 1224)
+  2000 trials: the moves changed the value in 1468, same was true before them in 1543
+  78632 draws: 60118 thrown away by valid, 16039 by asked_when, 475 without an allowed move
+native: find / compress: not noticed in 2000 trials (seed 1224)
+  2000 trials: the moves changed the value in 1386
+  65718 draws: 50229 thrown away by valid, 12823 by asked_when, 666 without an allowed move
+FAIL tests/unnoticed/sets.vva peek$unnoticed native
+peek / compress: NOTICED in draw 136 (seed 1224)
+  first:    s = Sets { parent: [0, 6, 6, 3, 5, 0, 5] }; compress(s, 4); compress(s, 6); compress(s, 5); compress(s, 3); compress(s, 6); compress(s, 1); now s = Sets { parent: [0, 0, 6, 3, 0, 0, 0] }; peek(s, 6): 5 before, 0 after
+  smallest: s = Sets { parent: [0, 0, 1] }; compress(s, 2); now s = Sets { parent: [0, 0, 0] }; peek(s, 2): 1 before, 0 after
+  the smallest found in 2338 shrinking runs, perhaps not the smallest there is
+  17 trials: the moves changed the value in 14
+  529 draws: 400 thrown away by valid, 108 by asked_when, 4 without an allowed move
+tests/unnoticed/sets.vva:33: R0021 peek notices compress
+exit 1

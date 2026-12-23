@@ -1,0 +1,7 @@
+// expect: reject E_UNNOTICED 3
+// A field that cannot be drawn.
+struct Bag { weight: f64 }
+#[unnoticed_by(heavy)]
+fn swap(b: &mut Bag) { b.weight = b.weight; }
+fn heavy(b: &Bag) -> bool { b.weight > 1.0 }
+fn main() {}

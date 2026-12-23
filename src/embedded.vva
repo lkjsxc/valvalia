@@ -20,6 +20,7 @@ pub fn library(path: &str) -> Option<Vec<u8>> {
         "$std/io_values.vva" => include_str!("../library/io_values.vva"),
         "$std/text.vva" => include_str!("../library/text.vva"),
         "$std/text_lower.vva" => include_str!("../library/text_lower.vva"),
+        "$std/unnoticed.vva" => include_str!("../library/unnoticed.vva"),
         "$std/unicode.vva" => include_str!("../library/unicode.vva"),
         "$std/text_debug.vva" => include_str!("../library/text_debug.vva"),
         "$std/bytes.vva" => include_str!("../library/bytes.vva"),

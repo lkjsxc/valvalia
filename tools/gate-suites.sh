@@ -84,6 +84,7 @@ gate_parallel_suites() {
     parallel_step "$check_suite_jobs" collection-ordering timeout --kill-after=10s "${check_timeout[600]}" bash tools/collection-ordering-test.sh "$check_binary"
     parallel_step 1 std-values timeout --kill-after=10s "${check_timeout[300]}" bash tools/std-values-test.sh "$check_binary"
     parallel_step 1 wide-scalars timeout --kill-after=10s "${check_timeout[600]}" bash tools/wide-scalars-test.sh "$check_binary"
+    parallel_step 2 unnoticed timeout --kill-after=10s "${check_timeout[600]}" env VALVALIA_UNNOTICED_JOBS=2 bash tools/unnoticed-test.sh "$check_binary"
     parallel_step 1 f32 timeout --kill-after=10s "${check_timeout[300]}" bash tools/f32-test.sh "$check_binary"
     parallel_step 1 ir-effects-roles timeout --kill-after=10s "${check_timeout[600]}" bash tools/ir-effects-referee-test.sh "$check_binary"
     parallel_step 1 ir-effects-loans timeout --kill-after=10s "${check_timeout[600]}" bash tools/ir-loan-model-test.sh "$check_binary"

@@ -1,0 +1,12 @@
+native: same / reroot: not noticed in 2000 trials (seed 1224)
+  2000 trials: the moves changed the value in 1598, same was true before them in 1543
+  78632 draws: 60118 thrown away by valid, 16039 by asked_when, 475 without an allowed move
+FAIL tests/unnoticed/sets-reroot.vva find$unnoticed native
+find / reroot: NOTICED in draw 136 (seed 1224)
+  first:    s = Sets { parent: [0, 6, 6, 3, 5, 0, 5] }; reroot(s, 4); reroot(s, 6); reroot(s, 5); reroot(s, 3); reroot(s, 6); reroot(s, 1); now s = Sets { parent: [5, 1, 6, 3, 5, 6, 1] }; find(s, 6): 0 before, 1 after
+  smallest: s = Sets { parent: [0, 0] }; reroot(s, 1); now s = Sets { parent: [1, 1] }; find(s, 0): 0 before, 1 after
+  the smallest found in 1768 shrinking runs, perhaps not the smallest there is
+  7 trials: the moves changed the value in 5
+  242 draws: 186 thrown away by valid, 48 by asked_when, 1 without an allowed move
+tests/unnoticed/sets-reroot.vva:34: R0017 find notices reroot
+exit 1

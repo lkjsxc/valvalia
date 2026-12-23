@@ -1,0 +1,11 @@
+native: total / turn + append: not noticed in 2000 trials (seed 1224)
+  2000 trials: the moves changed the value in 1945
+  2588 draws: 0 thrown away by valid, 0 by asked_when, 588 without an allowed move
+native: first / turn: not noticed in 2000 trials (seed 1224)
+  2000 trials: the moves changed the value in 1439
+  4426 draws: 0 thrown away by valid, 0 by asked_when, 2426 without an allowed move
+native: type / turn + append: not noticed in 2000 trials (seed 1224)
+  2000 trials: the moves changed the value in 1799
+  2395 draws: 0 thrown away by valid, 0 by asked_when, 395 without an allowed move
+ok 3 tests
+exit 0

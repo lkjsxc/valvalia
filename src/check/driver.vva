@@ -3,6 +3,7 @@ mod structure;
 mod units;
 mod uefi;
 mod trace;
+mod unnoticed;
 use crate::{
     ast, backend, check, driver_host, elaborate, embedded, interpreter, ir, ir_text, json, runtime,
     source, reuse, store, sha256, optimizer,
@@ -1353,6 +1354,15 @@ fn invocation_grants(world: &mut World, grants: Vec<ir::EntryGrant>) -> Result<V
     Ok(values)
 }
 
+fn run_test(world: &mut World, checked: &crate::check::Selection, runtime: &mut Option<runtime::Runtime>,
+    index: usize, options: &Options, engine: &str, stats: &mut Stats, memo: &mut Memo) -> Result<Outcome, String> {
+    if engine == "interpreter" {
+        return Ok(interpret(world, checked.original().program(), index, options, true, Some(checked.native().checked())));
+    }
+    ensure_runtime(world, options, runtime, memo)?;
+    native_run(world, checked, runtime.as_ref().unwrap(), index, options, true, stats, memo)
+}
+
 fn native_run(
     world: &mut World,
     checked: &crate::check::Selection,
@@ -2489,28 +2499,19 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
                 continue;
             }
             validate_entry(checked.original().program(), index)?;
+            let written = unnoticed::written(checked.original().program(), index);
             for engine in &options.engines {
-                let outcome = if engine == "interpreter" {
-                    interpret(
-                        world,
-                        checked.original().program(),
-                        index,
-                        options,
-                        true,
-                        Some(checked.native().checked()),
-                    )
-                } else {
-                    ensure_runtime(world, options, &mut runtime, memo)?;
-                    native_run(
-                        world,
-                        &checked,
-                        runtime.as_ref().unwrap(),
-                        index,
-                        options,
-                        true,
-                        stats,
-                        memo,
-                    )?
+                let outcome = match written {
+                    None => run_test(world, &checked, &mut runtime, index, options, engine, stats, memo)?,
+                    Some((report, trace)) => {
+                        let granted = unnoticed::granted(options, engine);
+                        let mut outcome = run_test(world, &checked, &mut runtime, report, &granted, engine, stats, memo)?;
+                        if unnoticed::trapped(&outcome) {
+                            let repeated = run_test(world, &checked, &mut runtime, trace, &granted, engine, stats, memo)?;
+                            unnoticed::located(&mut outcome, &repeated);
+                        }
+                        outcome
+                    }
                 };
                 count += 1;
                 if outcome.status != 0 || !outcome.diagnostic.is_empty() {
@@ -2519,6 +2520,9 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
                         format!("FAIL {} {} {engine}\n", options.path, function.name).as_bytes(),
                     );
                     deliver(world, outcome, true);
+                } else if written.is_some() {
+                    world.stdout().write(format!("{engine}: ").as_bytes());
+                    world.stdout().write(&outcome.stdout);
                 }
             }
         }

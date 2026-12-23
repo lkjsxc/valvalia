@@ -1,0 +1,7 @@
+// expect: reject E_UNNOTICED 5
+// Generic moves are not drawn yet.
+struct Bag { items: Vec<i64> }
+#[unnoticed_by(empty)]
+fn put<T>(b: &mut Bag, _thing: T) { b.items.push(1); }
+fn empty(b: &Bag) -> bool { b.items.len() == 0 }
+fn main() {}

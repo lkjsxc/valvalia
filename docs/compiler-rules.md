@@ -397,7 +397,7 @@ admission and execution, and retain refusal controls for diagnostic changes.
  executable. Stages pass checked IR in memory. Text IR remains for exports, .vvair inputs,
  tests and mutation.
 - Check every user body and demanded library body. `check-library` checks every library body, including
- modules such as `std::regex` and `std::antivalue` that load only for programs that name them.
+ modules such as `std::regex`, `std::antivalue` and `std::unnoticed` that load only for programs that name them.
  It also proves the library's own implementation contracts and generic call flow. Other commands
  repeat those two proofs only when a library file differs from the embedded text. Coherence always
  compares authored implementations with the library's.

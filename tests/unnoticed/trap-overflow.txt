@@ -1,0 +1,6 @@
+FAIL tests/unnoticed/trap-overflow.vva sign$unnoticed native
+STOPPED by a trap inside a trial
+  draw 0 of seed 1224: m = Meter { reading: 6 }; stretch(m, -5); <- here
+  this is the case as drawn: a case that traps is not made smaller
+tests/unnoticed/trap-overflow.vva:4: R0001 integer overflow
+exit 1

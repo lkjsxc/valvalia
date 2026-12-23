@@ -1,0 +1,9 @@
+// expect: reject E_UNNOTICED 5
+// The attribute would do nothing on a method, so it is refused there.
+struct Bag { items: Vec<i64> }
+impl Bag {
+    #[unnoticed_by(first)]
+    fn clear(&mut self) { self.items = Vec::new(); }
+}
+fn first(b: &Bag) -> bool { b.items.len() == 0 }
+fn main() {}

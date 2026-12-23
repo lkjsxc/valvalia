@@ -1,0 +1,7 @@
+// A predicate that no drawn value meets leaves no trial, so the test fails.
+#[valid(never)]
+struct Bag { items: Vec<i64> }
+fn never(b: &Bag) -> bool { b.items.len() > 99 }
+#[unnoticed_by(count)]
+fn clear(b: &mut Bag) { b.items = Vec::new(); }
+fn count(b: &Bag) -> usize { b.items.len() }

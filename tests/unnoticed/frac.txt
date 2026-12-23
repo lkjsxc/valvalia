@@ -1,0 +1,12 @@
+native: equal / scale: not noticed in 2000 trials (seed 1224)
+  2000 trials: the moves changed the value in 1971, equal was true before them in 61
+  2852 draws: 397 thrown away by valid, 0 by asked_when, 455 without an allowed move
+FAIL tests/unnoticed/frac.vva is_reduced$unnoticed native
+is_reduced / scale: NOTICED in draw 1 (seed 1224)
+  first:    a = Frac { num: -1, den: 1 }; scale(a, -3); now a = Frac { num: 3, den: -3 }; is_reduced(a): true before, false after
+  smallest: a = Frac { num: 0, den: 1 }; scale(a, 2); now a = Frac { num: 0, den: 2 }; is_reduced(a): true before, false after
+  the smallest found in 903 shrinking runs, perhaps not the smallest there is
+  5 trials: the moves changed the value in 5, is_reduced was true before them in 5
+  6 draws: 0 thrown away by valid, 0 by asked_when, 1 without an allowed move
+tests/unnoticed/frac.vva:5: R0020 is_reduced notices scale
+exit 1

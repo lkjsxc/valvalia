@@ -1,0 +1,7 @@
+// expect: reject E_UNNOTICED 5
+// Enums are not drawn yet.
+enum Lamp { On, Off }
+#[unnoticed_by(lit)]
+fn flip(l: &mut Lamp) { *l = Lamp::Off; }
+fn lit(l: &Lamp) -> bool { match l { Lamp::On => true, Lamp::Off => false } }
+fn main() {}

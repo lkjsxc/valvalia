@@ -1,0 +1,7 @@
+// expect: reject E_TYPE 4
+// A condition is ordinary code and its errors point at it.
+struct Bag { items: Vec<i64> }
+#[unnoticed_by(empty when at < b.itms.len())]
+fn put(b: &mut Bag, at: usize) { b.items.push(at as i64); }
+fn empty(b: &Bag) -> bool { b.items.len() == 0 }
+fn main() {}

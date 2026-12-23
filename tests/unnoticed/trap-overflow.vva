@@ -1,0 +1,5 @@
+// The move multiplies a counter that starts near the largest i64.
+struct Meter { reading: i64 }
+#[unnoticed_by(sign)]
+fn stretch(m: &mut Meter, by: i64) { m.reading = (m.reading + 9223372036854775800) * by; }
+fn sign(m: &Meter) -> bool { m.reading < 0 }

@@ -1,0 +1,13 @@
+// A bag: the order is nobody's business. Swaps in sequence reach every order.
+struct Bag { items: Vec<i64> }
+#[unnoticed_by(largest, first)]
+fn swap(b: &mut Bag, i: usize, j: usize) { let t = b.items[i]; b.items[i] = b.items[j]; b.items[j] = t; }
+fn largest(b: &Bag) -> Option<i64> {
+    let mut best: Option<i64> = None;
+    for i in 0..b.items.len() {
+        let x = b.items[i];
+        best = match best { None => Some(x), Some(y) => if x > y { Some(x) } else { Some(y) } };
+    }
+    best
+}
+fn first(b: &Bag) -> Option<i64> { if b.items.len() == 0 { None } else { Some(b.items[0]) } }
