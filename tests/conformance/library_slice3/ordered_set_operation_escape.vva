@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"kind":"verdict"}
+use std::collections::BTreeSet;
+fn shared<'a>(a: &'a BTreeSet<i64>) -> Option<&'a i64> {
+    let b: BTreeSet<i64> = BTreeSet::new();
+    let mut both = a.union(&b);
+    both.next()
+}
+pub fn probe() -> i64 { let a: BTreeSet<i64> = BTreeSet::new(); shared(&a).is_none() as i64 }

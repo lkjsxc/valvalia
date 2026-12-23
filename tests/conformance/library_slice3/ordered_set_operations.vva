@@ -1,0 +1,26 @@
+// expect: value 0
+// witness: {}
+use std::collections::BTreeSet;
+fn text<'a, I: Iterator<Item = &'a i32>>(mut values: I) -> String {
+    let mut out = String::new();
+    while let Some(value) = values.next() { out.push_str(&format!("{value} ")); }
+    out
+}
+pub fn probe() -> i64 {
+    let a: BTreeSet<i32> = vec![5, 1, 3, 9].into_iter().collect();
+    let b: BTreeSet<i32> = vec![3, 4, 9, 12].into_iter().collect();
+    let none: BTreeSet<i32> = BTreeSet::new();
+    if text(a.intersection(&b)) != "3 9 " { return 1; }
+    if text(a.difference(&b)) != "1 5 " { return 2; }
+    if text(b.difference(&a)) != "4 12 " { return 3; }
+    if text(a.union(&b)) != "1 3 4 5 9 12 " { return 4; }
+    if text(a.symmetric_difference(&b)) != "1 4 5 12 " { return 5; }
+    if text(a.union(&none)) != "1 3 5 9 " || text(none.union(&a)) != "1 3 5 9 " { return 6; }
+    if text(a.symmetric_difference(&a)) != "" || text(none.union(&none)) != "" { return 7; }
+    let kept: BTreeSet<i32> = a.intersection(&b).copied().collect();
+    if kept.len() != 2 || !kept.is_subset(&a) || !b.is_superset(&kept) { return 8; }
+    if a.is_subset(&b) || a.is_disjoint(&b) || !none.is_subset(&a) || !none.is_disjoint(&a) { return 9; }
+    let mut walk = a.union(&b);
+    if walk.next() != Some(&1) || walk.next() != Some(&3) || walk.count() != 4 { return 10; }
+    0
+}

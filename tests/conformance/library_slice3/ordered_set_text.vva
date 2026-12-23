@@ -1,0 +1,22 @@
+// expect: value 0
+// witness: {}
+use std::collections::BTreeSet;
+pub fn probe() -> i64 {
+    let mut a: BTreeSet<String> = BTreeSet::new();
+    a.insert("pear".to_string());
+    a.insert("fig".to_string());
+    let mut b: BTreeSet<String> = BTreeSet::new();
+    b.insert("fig".to_string());
+    b.insert("kiwi".to_string());
+    if !a.contains("fig") || a.contains("kiwi") { return 1; }
+    let all: Vec<String> = a.union(&b).cloned().collect();
+    if all.join(",") != "fig,kiwi,pear" { return 2; }
+    {
+        let shared: Vec<&String> = a.intersection(&b).collect();
+        if shared.len() != 1 || shared[0] != "fig" { return 3; }
+    }
+    if a.first().unwrap() != "fig" || a.last().unwrap() != "pear" { return 4; }
+    if !a.remove("fig") || a.remove("fig") { return 5; }
+    if a.pop_last() != Some("pear".to_string()) || a.pop_last().is_some() || a.last().is_some() { return 6; }
+    0
+}
