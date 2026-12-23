@@ -2273,6 +2273,8 @@ pattern. A `Regex` fills up to 2 MiB with automaton states for each direction, p
 state, and up to 4.5 MiB for text outside ASCII; vectors can reserve twice that. It holds a `RefCell`, so give each
 worker its own. The module is loaded only for programs that spell `regex`. Tables come
 from [the generator](../tools/regex-unicode.py).
+Programs that use the library's Unicode tables carry Unicode data, so whoever distributes
+them must include the Unicode License V3 text from [NOTICE](../NOTICE).
 [Cases](../tests/conformance/library_regex/).
 
 ### Checked interior mutation
