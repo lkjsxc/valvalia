@@ -341,6 +341,9 @@ admission and execution, and retain refusal controls for diagnostic changes.
 - Use whole-function scalar linear scan across blocks and loops. Put aggregates and
  address-taken locals in frames. Keep volatile values across modeled non-clobbers only and
  save only selected callee-saved registers.
+- List in `clobbers` (`src/native/registers.vva`) every caller-saved pool register that emitting an
+ operation may change. An operation missing there changes all of them. Emission never modifies a
+ register that `operand` returns, because a live copy may share it.
 - Emit no code for scalar drops, unit values and self-copies. Share aggregate slots only for
  same-block, unborrowed final-use transfers to new identical-type locals. Retain separate drop
  flags and original IR.

@@ -441,6 +441,61 @@ and edge value, and checked IR over mixed aggregates, enums, references and
 slices. They found no difference. UEFI images now use the vector registers for
 copies too. No emulator was at hand, so only the hosted check runs those.
 
+## Registers across memory accesses (2026-12-24)
+
+A reference used to stay in the frame because it was dereferenced, and any
+memory access emptied all five caller-saved registers. Samples of the six
+programs showed 15% frame loads and stores and 14% register moves. Now:
+
+- A reference to a sized place stays in a register and is the base address.
+- Each operation names the caller-saved registers it changes. Operations that
+  may call still change all of them.
+- When registers run out, the value with the least use goes to the frame. A use
+  counts eight times as much in each deeper loop.
+- A copy, a whole reborrow or a cast that keeps the bits shares the register of
+  its source while neither changes. `i = i + 1` is one addition and its check.
+- A comparison reaches its `if` through `!` and through drops that emit nothing.
+  An arm that only leaves or repeats a loop is one branch.
+- `[x; n]` of scalars stores words. It was a loop over single elements, 15% of
+  the samples of the state explorer.
+
+No checker or interpreter rule changed. User instructions of one run on devmain,
+with identical output bytes:
+
+| Program | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| particle fluid | 2.53 G | 2.01 G | −20.7% |
+| order report | 17.69 G | 11.42 G | −35.4% |
+| SAT solver, 150 variables | 4.62 G | 3.38 G | −26.8% |
+| SAT solver, 200 variables | 22.11 G | 16.19 G | −26.8% |
+| script interpreter | 4.09 G | 2.99 G | −26.9% |
+| ordered store | 0.90 G | 0.55 G | −38.3% |
+| state explorer | 13.91 G | 7.36 G | −47.1% |
+
+Minimum user plus system time of interleaved rounds (60 for the ordered store)
+on devmain, load about 47:
+
+| Program | Before | After | Change | Rust -O | After / Rust |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| particle fluid | 0.325 s | 0.268 s | −18% | 0.204 s | 1.3 |
+| order report | 1.792 s | 1.220 s | −32% | 0.189 s | 6.5 |
+| SAT solver, 150 variables | 0.567 s | 0.448 s | −21% | 0.070 s | 6.4 |
+| SAT solver, 200 variables | 2.657 s | 2.039 s | −23% | 0.335 s | 6.1 |
+| script interpreter | 0.464 s | 0.363 s | −22% | 0.162 s | 2.2 |
+| ordered store | 0.055 s | 0.041 s | −25% | 0.011 s | 3.7 |
+| state explorer | 1.372 s | 0.831 s | −39% | none | |
+
+The six executables shrank from 1,279,782 to 984,870 bytes.
+
+Both compilers were built by themselves and compiled the same source at inline
+limit 64, side by side on devmain:
+
+| Self-build | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| User time | 368.0 s | 291.8 s | −20.7% |
+| Peak memory | 3.58 GB | 3.76 GB | +5.1% |
+| Compiler size | 64.6 MB | 53.9 MB | −16.6% |
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux
