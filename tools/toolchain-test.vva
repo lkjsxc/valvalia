@@ -465,6 +465,29 @@ pub fn probe() -> i64 {
     let value = text(&mut calls).parse::<u16>().unwrap();
     calls * 1000i64 + value as i64
 }"#.to_string(), "probe".to_string(), "1123\n".to_string()),
+        ("map-captures.vva".to_string(), r#"struct Marker { output: Stdout }
+impl Drop for Marker { fn drop(&mut self) { self.output.write(b"D"); } }
+fn consumed(mut marker: Marker) { marker.output.write(b"C"); }
+pub fn main(mut world: World) {
+    let marker = Marker { output: world.stdout() };
+    let _good = String::from_utf8(vec![255u8]).map_err(move |_| {
+        consumed(marker);
+        "invalid".to_string()
+    }).is_ok();
+}"#.to_string(), "main".to_string(), "CD".to_string()),
+        ("map-return.vva".to_string(), r#"pub fn probe() -> bool {
+    String::from_utf8(vec![255u8]).map_err(|_| {
+        if true { return "early".to_string(); }
+        "invalid".to_string()
+    }).is_ok()
+}"#.to_string(), "probe".to_string(), "false\n".to_string()),
+        ("map-question.vva".to_string(), r#"pub fn probe() -> bool {
+    String::from_utf8(vec![255u8]).map_err(|_| {
+        let input: Result<i64, i64> = Err(7i64);
+        let _value = input?;
+        Ok::<_, i64>("invalid".to_string())
+    }).is_ok()
+}"#.to_string(), "probe".to_string(), "false\n".to_string()),
         ("map-once.vva".to_string(), r#"fn scenario(world: &mut World, bad: bool) {
     let __valvalia_result_0 = 2i64;
     let __valvalia_value_0 = 5i64;
@@ -479,10 +502,12 @@ pub fn main(mut world: World) { scenario(&mut world, false); scenario(&mut world
     ];
     for (name, source, entry, expected) in cases {
         write(directory, &name, source.as_bytes())?;
-        // String now offers its str views, so these former rewrite specimens
-        // run directly; they keep their single-evaluation and value checks.
+        // Former rewrite cases now run directly. Check evaluation count,
+        // capture cleanup and the scope of return and ? in the closures.
         if matches!(name.as_str(), "split-edit.vva" | "split-custom-count-explicit.vva" | "split-once.vva"
-            | "parse-π.vva" | "string-edit.vva" | "string-once.vva") {
+            | "parse-π.vva" | "string-edit.vva" | "string-once.vva"
+            | "set-module-edit.vva" | "set-block-edit.vva"
+            | "map-edit.vva" | "map-once.vva" | "map-captures.vva" | "map-return.vva" | "map-question.vva") {
             run_value(world, executable, config, report, &name, &entry, &expected)?;
             continue;
         }
@@ -548,29 +573,6 @@ pub fn probe() -> usize { String { value: 1u64 }.split('\n').count() }
         ("borrowed-map.vva".to_string(), r#"pub fn probe() -> bool {
     let value = String::from_utf8(Vec::new());
     (&value).map_err(|_| "invalid".to_string()).is_ok()
-}"#.to_string()),
-        ("map-captures.vva".to_string(), r#"struct Marker { output: Stdout }
-impl Drop for Marker { fn drop(&mut self) { self.output.write(b"D"); } }
-fn consumed(mut marker: Marker) { marker.output.write(b"C"); }
-pub fn main(mut world: World) {
-    let marker = Marker { output: world.stdout() };
-    let _good = String::from_utf8(vec![255u8]).map_err(move |_| {
-        consumed(marker);
-        "invalid".to_string()
-    }).is_ok();
-}"#.to_string()),
-        ("map-return.vva".to_string(), r#"pub fn probe() -> bool {
-    String::from_utf8(vec![255u8]).map_err(|_| {
-        if true { return "early".to_string(); }
-        "invalid".to_string()
-    }).is_ok()
-}"#.to_string()),
-        ("map-question.vva".to_string(), r#"pub fn probe() -> bool {
-    String::from_utf8(vec![255u8]).map_err(|_| {
-        let input: Result<i64, i64> = Err(7i64);
-        let _value = input?;
-        Ok::<_, i64>("invalid".to_string())
-    }).is_ok()
 }"#.to_string()),
     ];
     for (name, source) in unchanged {

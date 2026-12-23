@@ -15,7 +15,7 @@ IR comments use `#` after the mandatory `valvalia-ir 1` first line.
 | --- | --- |
 | `expect: value 42` | Scalar return text, with its trailing newline ignored |
 | `expect: output 00ff0a` | Exact stdout bytes; an omitted hex value means empty |
-| `expect: reject E_BORROW` | The checker must reject with this diagnostic code |
+| `expect: reject E_BORROW 7` | The checker must reject with this diagnostic code, optionally on this line of the case |
 | `expect: trap R0003 12` | Runtime trap code and optional source line |
 | `expect: check` | Accept without executing |
 | `expect: compare` | Compare native and interpreter outcomes |

@@ -14,7 +14,6 @@ pub fn run(world: &mut World, executable: &File, directory: &mut Directory,
         case("array-copy-edit.vva", include_str!("../tests/diagnostics/array_copy_from_slice.vva"), "probe", "111\n", "array.copy_from_slice requires a mutable slice receiver"),
         case("byte-branches-edit.vva", include_str!("../tests/diagnostics/conditional_byte_slices.vva"), "probe", "4\n", "conditional byte strings have different array lengths"),
         case("reborrow-edit.vva", include_str!("../tests/diagnostics/mutable_generic_reborrow.vva"), "probe", "2\n", "generic mutable argument action is moved"),
-        case("set-context-edit.vva", include_str!("../tests/diagnostics/set_constructor_inference.vva"), "probe", "1\n", "BTreeSet::new needs its element type"),
         case("array-copy-once.vva", r#"fn bytes(calls: &mut usize) -> [u8; 2] { *calls += 1usize; [0u8; 2] }
 pub fn probe() -> usize { let mut calls = 0usize; bytes(&mut calls).copy_from_slice(b"ok"); calls }
 "#, "probe", "1\n", "array.copy_from_slice requires a mutable slice receiver"),
@@ -40,6 +39,22 @@ pub fn probe() -> usize {
         write(directory, &item.name, rewritten.as_bytes())?;
         values.push(ValueRequest { name: item.name.clone(), entry: item.entry.clone(), expected: item.expected.clone() });
     }
+    // The text conversion has a known result even with a same-named trait in scope.
+    for (name, source) in vec![
+        ("set-context.vva".to_string(), include_str!("../tests/diagnostics/set_constructor_inference.vva").to_string()),
+        ("set-other-method.vva".to_string(), r#"use std::collections::BTreeSet;
+trait NumberText { fn to_string(&self) -> usize; }
+impl NumberText for str { fn to_string(&self) -> usize { 7usize } }
+pub fn probe() -> usize {
+    let mut names = BTreeSet::new();
+    names.insert("key".to_string());
+    names.len()
+}
+"#.to_string()),
+    ] {
+        write(directory, &name, source.as_bytes())?;
+        values.push(ValueRequest { name, entry: "probe".to_string(), expected: "1\n".to_string() });
+    }
     let unchanged: Vec<(String, String)> = vec![
         ("byte-method-name.vva".to_string(), r#"fn length(bytes: &[u8; 4]) -> usize { bytes.len() }
 struct Other;
@@ -58,15 +73,6 @@ pub fn probe() -> usize {
         ("array-copy-noncopy.vva".to_string(), r#"pub fn probe() {
     let mut bytes = [String::new()];
     bytes.copy_from_slice(&["x".to_string()]);
-}
-"#.to_string()),
-        ("set-other-method.vva".to_string(), r#"use std::collections::BTreeSet;
-trait NumberText { fn to_string(&self) -> usize; }
-impl NumberText for str { fn to_string(&self) -> usize { 7usize } }
-pub fn probe() -> usize {
-    let mut names = BTreeSet::new();
-    names.insert("key".to_string());
-    names.len()
 }
 "#.to_string()),
         ("set-earlier-binding.vva".to_string(), r#"use std::collections::BTreeSet;
@@ -204,10 +210,11 @@ fn site_advice(world: &mut World, executable: &File, directory: &mut Directory,
         include_str!("../tests/diagnostics/scalar_char_cast.vva"));
     let vector = format!("{}\npub fn observed() -> usize {{ probe(); 1usize }}\n",
         include_str!("../tests/conformance/pass/vec_loop_element_inference.vva"));
+    let unknown = option.as_str().replace("value = Some(\"text/plain\".to_string());", "");
     let cases = vec![
         advice_case("site-cfg-advice.vva", include_str!("../tests/diagnostics/cfg_test_helper.vva"),
             "#[cfg(test)]", "", "probe", "1\n", "is excluded by #[cfg(test)]"),
-        advice_case("site-option-advice.vva", &option,
+        advice_case("site-option-advice.vva", &unknown,
             "let mut value = None", "let mut value: Option<String> = None", "observed", "1\n",
             "None leaves Option's element type unknown"),
         advice_case("site-raw-advice.vva", &raw,
@@ -235,13 +242,14 @@ fn site_advice(world: &mut World, executable: &File, directory: &mut Directory,
     let annotated = vector.as_str().replace("for value in vec![\"text\".to_string()]",
         "let values: Vec<String> = vec![\"text\".to_string()]; for value in values");
     for (name, source) in vec![
+        ("site-option-inferred.vva".to_string(), option),
         ("site-vector-inferred.vva".to_string(), vector),
         ("site-vector-annotated.vva".to_string(), annotated),
     ] {
         write(directory, &name, source.as_bytes())?;
         let admitted = invoke(world, executable, &command(config, "check", &name), b"")?;
         report.require(admitted.status == 0 && !contains(&admitted.errors, b"VALVALIA_EDITS "),
-            format!("owned Vec loop inference refused {name}: {}", display_bytes(&admitted.errors)));
+            format!("owned text inference refused {name}: {}", display_bytes(&admitted.errors)));
         values.push(ValueRequest { name, entry: "observed".to_string(), expected: "1\n".to_string() });
     }
     // String offers chars() directly, with the same borrow as value.as_str().chars().

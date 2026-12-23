@@ -1,0 +1,26 @@
+// expect: value 6312
+// The vector is the payload in one token and a field in the other.
+struct State { log: Vec<String>, n: i64 }
+linear struct Whole { entries: Vec<String> }
+linear struct Field { state: State }
+fn last(v: &mut Vec<String>) -> i64 { match v.pop() { Some(s) => s.len() as i64, None => 0i64 } }
+fn words() -> Vec<String> { vec![String::from("a"), String::from("bb"), String::from("ccc")] }
+impl Whole {
+    fn begin() -> Whole { Whole { entries: words() } }
+    fn drain(&mut self) -> i64 { let mut n = 0i64; while let Some(s) = self.entries.pop() { n += s.len() as i64; } n }
+    fn end(self) -> i64 { let e = self.entries; e.len() as i64 }
+}
+impl Field {
+    fn begin() -> Field { Field { state: State { log: words(), n: 0i64 } } }
+    fn back(&mut self) { self.state.n += last(&mut self.state.log); }
+    fn end(self) -> i64 { let s = self.state; s.n * 100i64 + s.log.len() as i64 * 6i64 }
+}
+fn twice(f: &mut Field) { f.back(); }
+pub fn probe() -> i64 {
+    let mut w = Whole::begin();
+    let a = w.drain();
+    let b = w.end();
+    let mut f = Field::begin();
+    twice(&mut f);
+    a * 1000i64 + b + f.end()
+}

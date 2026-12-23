@@ -171,22 +171,6 @@ impl CalleeSlot {
     }
 }
 
-fn destination(op: &Op) -> Option<usize> {
-    match op {
-        Op::Bind { dst, .. } | Op::Invoke { dst, .. } | Op::DynBind { dst, .. } | Op::DynCall { dst, .. } => Some(*dst),
-        Op::Text { dst, .. } | Op::ImageRef { dst, .. } | Op::Int { dst, .. } | Op::Float { dst, .. }
-            | Op::Unit { dst } | Op::Read { dst, .. } | Op::Borrow { dst, .. }
-            | Op::SliceBorrow { dst, .. } | Op::ViewRange { dst, .. }
-            | Op::Array { dst, .. } | Op::Unary { dst, .. } | Op::Binary { dst, .. }
-            | Op::Call { dst, .. } | Op::Struct { dst, .. } | Op::Variant { dst, .. }
-            | Op::Discriminant { dst, .. } | Op::TagTest { dst, .. }
-            | Op::Intrinsic { dst, .. } => Some(*dst),
-        Op::Assign { .. } | Op::Drop { .. } | Op::DropIf { .. } | Op::If { .. }
-            | Op::Par | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
-            | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. }
-            | Op::Trap { .. } => None,
-    }
-}
 fn place_reads(place: &Place, local: usize) -> bool {
     if place.local == local { return true; }
     for projection in &place.projections {
@@ -222,7 +206,7 @@ fn freshly_defined(function: &Function, local: usize, call: usize) -> bool {
     while at > 0 {
         at -= 1;
         let op = &function.body[at].op;
-        if destination(op) == Some(local) { return !reads(op, local); }
+        if op.destination() == Some(local) { return !reads(op, local); }
         match op {
             Op::If { .. } | Op::Par | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
                 | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. }

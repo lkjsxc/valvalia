@@ -1,0 +1,74 @@
+valvalia-ir 1
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "view" ref shared 2
+type "kept" enum copy
+variant "None"
+variant "Some" "0" 7
+endtype
+type "walk" struct move "from" 7 "other" 7 "kept" 8
+type "outer" struct move "walk" 9
+type "walk mut" ref mut 9
+type "outer mut" ref mut 10
+type "kept mut" ref mut 8
+fn "step" 1 0
+store-leaf 0 deref field 2 variant 1 0 from 0 deref field 0
+local "self" 11 let
+local "view" 7 let
+local "some" 8 let
+local "slot" 13 let
+local "old" 8 let
+local "unit" 0 let
+@5 read 1 copy 0 deref field 0
+@6 variant 2 1 1
+@7 borrow 3 mut 0 deref field 2
+@8 intrinsic 4 "replace" 3 2
+@9 drop 4
+@9 unit 5
+@10 drop 0
+@11 return 5
+endfn
+fn "forward" 1 0
+store-leaf 0 deref field 0 field 2 variant 1 0 from 0 deref field 0 field 1
+local "self" 12 let
+local "walk" 11 let
+local "unit" 0 let
+@12 borrow 1 mut 0 deref field 0
+@13 call 2 0 1
+@14 drop 0
+@15 return 2
+endfn
+fn "probe" 0 2
+local "number" 2 let
+local "from" 7 let
+local "other" 7 let
+local "none" 8 let
+local "walk" 9 let
+local "outer" 10 mut
+local "borrow" 12 let
+local "unit" 0 let
+local "view" 7 let
+local "result" 2 let
+@20 int 0 42
+@21 borrow 1 shared 0
+@22 borrow 2 shared 0
+@23 variant 3 0
+@24 struct 4 1 2 3
+@25 struct 5 4
+@26 borrow 6 mut 5
+@27 call 7 1 6
+@28 read 8 copy 5 field 0 field 0
+@29 read 9 copy 8 deref
+@30 drop 7
+@30 drop 8
+@30 drop 5
+@30 drop 0
+@31 return 9
+endfn
+# expect: reject E_BORROW
+# diagnostic: 42:1: E_BORROW write changes external view provenance without a declared mutation contract

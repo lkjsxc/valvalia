@@ -1,0 +1,13 @@
+// expect: reject E_OBLIGATION
+linear struct Token { count: Box<i64> }
+impl Token {
+    fn new() -> Token { Token { count: Box::new(20i64) } }
+    fn end(self) -> i64 { let c = self.count; *c }
+    fn f(&mut self) { put(&mut self.count); }
+}
+fn put(b: &mut Box<i64>) { *b = Box::new(3i64); }
+pub fn probe() -> i64 {
+    let mut t = Token::new();
+    t.f();
+    t.end()
+}

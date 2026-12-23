@@ -1,0 +1,15 @@
+struct Row<'a> { data: &'a [u8] }
+
+fn score<F: Fn() -> usize>(rows: &[Row], count: F) -> usize {
+    let mut total = count();
+    for row in rows { total += row.data.len(); }
+    total
+}
+
+pub fn probe() -> usize {
+    let names = vec![2usize, 7];
+    let rows = vec![Row { data: b"a" }, Row { data: b"bc" }];
+    score(&rows, || names[1])
+}
+// expect: value 10
+// witness: {}

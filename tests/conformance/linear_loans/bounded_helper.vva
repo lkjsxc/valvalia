@@ -1,0 +1,25 @@
+// expect: reject E_OBLIGATION
+// Extract the payload of a live token through a bounded view.
+linear struct Token { list: Vec<i64> }
+fn kids(v: &mut Vec<(Token, i64)>) -> &mut Vec<(Token, i64)> { v }
+fn take(p: &mut Vec<i64>) -> Vec<i64> { std::mem::replace(p, Vec::new()) }
+impl Token {
+    fn new() -> Token { Token { list: vec![1i64, 2i64] } }
+    fn steal(v: &mut Vec<(Token, i64)>) -> Vec<i64> {
+        let k = kids(v);
+        let p = &mut k[0usize].0.list;
+        take(p)
+    }
+    fn end(self) -> i64 { let l = self.list; l.len() as i64 }
+}
+fn close(mut v: Vec<(Token, i64)>) -> i64 {
+    let mut n = 0i64;
+    while let Some(s) = v.pop() { let (t, m) = s; n += t.end() + m; }
+    n
+}
+pub fn probe() -> i64 {
+    let mut v: Vec<(Token, i64)> = Vec::new();
+    v.push((Token::new(), 0i64));
+    let s = Token::steal(&mut v);
+    (s.len() as i64) * 10i64 + close(v)
+}

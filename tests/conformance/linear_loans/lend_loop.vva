@@ -1,0 +1,13 @@
+// expect: value 26
+linear struct Token { count: Box<i64> }
+impl Token {
+    fn new() -> Token { Token { count: Box::new(20i64) } }
+    fn end(self) -> i64 { let c = self.count; *c }
+    fn more(&mut self, n: i64) { *self.count += n; }
+}
+fn step(t: &mut Token, i: i64) { if i % 2i64 == 0i64 { return; } let r = &mut *t; r.more(i); t.more(1i64); }
+pub fn probe() -> i64 {
+    let mut t = Token::new();
+    for i in 0i64..4i64 { step(&mut t, i); }
+    t.end()
+}

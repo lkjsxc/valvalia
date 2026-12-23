@@ -1,0 +1,5 @@
+// expect: reject E_OBLIGATION
+struct State { name: String, n: i64 }
+linear struct Change { state: State }
+impl Change { fn f(&mut self) -> &mut String { &mut self.state.name } }
+pub fn probe() -> i64 { 0i64 }

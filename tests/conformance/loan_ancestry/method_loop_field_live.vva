@@ -1,0 +1,15 @@
+// expect: reject E_BORROW 8
+struct Word { text: String }
+struct Doc { words: Vec<Word> }
+impl Doc {
+    fn last(&mut self) -> usize {
+        let mut best: &str = "";
+        for w in &self.words { best = &w.text; }
+        self.words.clear();
+        best.len()
+    }
+}
+pub fn probe() -> usize {
+    let mut doc = Doc { words: vec![Word { text: String::from("ab") }, Word { text: String::from("abcd") }] };
+    doc.last()
+}

@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+fn fill<I: Iterator>(out: &mut Vec<I::Item>, mut from: I) {
+    while let Some(value) = from.next() { out.push(value); }
+}
+pub fn probe() -> usize {
+    let mut names = vec![String::from("ab")];
+    let mut views: Vec<&String> = Vec::new();
+    fill(&mut views, names.iter());
+    names.push(String::from("c"));
+    views.len()
+}

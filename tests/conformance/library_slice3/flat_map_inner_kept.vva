@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// An item outlives its adapter but not the row it came from.
+pub fn probe() -> usize {
+    let mut values = vec![vec![1usize, 2], vec![3usize]];
+    let first = {
+        let mut iter = values.iter().flat_map(|xs: &Vec<usize>| xs.iter());
+        iter.next().unwrap()
+    };
+    values.push(vec![4usize]);
+    *first
+}

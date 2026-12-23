@@ -1,0 +1,11 @@
+// expect: value 0
+// The last extent overflows, so an eager outer walk would trap.
+fn pages(extents: &[(usize, usize)], budget: usize) -> Vec<usize> {
+    extents.iter().flat_map(|e: &(usize, usize)| e.0..e.0 + e.1).take(budget).collect()
+}
+pub fn probe() -> i32 {
+    let runs = [(10usize, 2usize), (30, 0), (90, 5), (usize::MAX, 1)];
+    if pages(&runs, 4) != vec![10usize, 11, 90, 91] { return 1; }
+    if pages(&runs, 0).len() != 0 { return 2; }
+    0
+}

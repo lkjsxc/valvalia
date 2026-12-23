@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+linear struct Token { count: Box<i64> }
+impl Token {
+    fn new() -> Token { Token { count: Box::new(20i64) } }
+    fn end(self) -> i64 { let c = self.count; *c }
+    fn more(&mut self, n: i64) { *self.count += n; }
+}
+pub fn probe() -> i64 {
+    let mut t = Token::new();
+    let r = &mut t;
+    let n = t.end();
+    r.more(1i64);
+    n
+}

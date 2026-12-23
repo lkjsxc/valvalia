@@ -1,0 +1,22 @@
+// expect: reject E_BORROW 17
+// The kept view of the node before the cursor could free the cursor.
+struct Node { value: usize, next: Option<Box<Node>> }
+fn list(n: usize) -> Node {
+    let mut head = Node { value: n, next: None };
+    let mut i = n - 1usize;
+    while i > 0usize { head = Node { value: i, next: Some(Box::new(head)) }; i -= 1usize; }
+    head
+}
+fn go(head: &mut Node) -> usize {
+    let mut cur = head;
+    let mut prev: Option<&mut Node> = None;
+    loop {
+        if cur.next.is_none() { break; }
+        let p = cur;
+        cur = match &mut p.next { Some(n) => &mut **n, None => { return 0usize; } };
+        prev = Some(p);
+    }
+    if let Some(p) = prev { p.next = None; }
+    cur.value
+}
+pub fn probe() -> usize { let mut l = list(3usize); go(&mut l) }

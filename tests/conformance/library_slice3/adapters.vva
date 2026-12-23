@@ -1,0 +1,20 @@
+// expect: value 0
+pub fn probe() -> i32 {
+    let xs = vec![1i64, 2, 3, 4, 5];
+    let skipped: Vec<i64> = xs.iter().copied().skip_while(|x: &i64| *x < 3).collect();
+    if skipped != vec![3i64, 4, 5] { return 1; }
+    let taken: Vec<i64> = xs.iter().map_while(|x: &i64| if *x < 3 { Some(*x * 2) } else { None }).collect();
+    if taken != vec![2i64, 4] { return 2; }
+    let odd: Vec<usize> = (0usize..7).step_by(3).collect();
+    if odd != vec![0usize, 3, 6] { return 3; }
+    if xs.iter().nth(1) != Some(&2) || xs.iter().nth(5).is_some() || xs.iter().last() != Some(&5) { return 4; }
+    if xs.iter().copied().reduce(|a: i64, b: i64| a * 10 + b) != Some(12345) { return 5; }
+    let (even, rest): (Vec<i64>, Vec<i64>) = xs.iter().copied().partition(|x: &i64| *x % 2 == 0);
+    if even != vec![2i64, 4] || rest != vec![1i64, 3, 5] { return 6; }
+    if xs.iter().rposition(|x: &i64| *x < 4) != Some(2) || xs.iter().rposition(|x: &i64| *x > 9).is_some() { return 7; }
+    let ends: Vec<i64> = std::iter::once(0i64).chain(std::iter::once(9i64)).collect();
+    if ends != vec![0i64, 9] { return 8; }
+    let same: Vec<char> = std::iter::repeat('z').take(3).collect();
+    if same != vec!['z', 'z', 'z'] { return 9; }
+    0
+}

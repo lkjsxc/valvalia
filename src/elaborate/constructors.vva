@@ -46,12 +46,12 @@ impl Builder<'_, '_> {
             expected = hint;
         }
         let value = self.expr_with_inference(expression, expected, hint)?;
-        self.infer_type(declared, value.1, context)?;
+        self.infer_argument(expression, declared, value.1, context)?;
         Ok(value)
     }
 
     pub(super) fn infer_constructor_hint(
-        &mut self, declared: a::TypeId, hint: usize, substitutions: &mut BTreeMap<String, usize>,
+        &mut self, expression: a::ExprId, declared: a::TypeId, hint: usize, substitutions: &mut BTreeMap<String, usize>,
     ) -> Result<()> {
         if matches!(self.compiler.types[hint].kind, ir::TypeKind::Box { .. }) {
             if let Some(ty) = self.compiler.resolve_if_known(declared, substitutions)? {
@@ -62,7 +62,7 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        self.infer_type(declared, hint, substitutions)
+        self.infer_argument(expression, declared, hint, substitutions)
     }
 
     /// Transparent aliases preserve the outer reference constructor even when

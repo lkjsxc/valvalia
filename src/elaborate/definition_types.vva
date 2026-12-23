@@ -158,6 +158,7 @@ struct Node {
     blocked: bool,
     // Expression operations establish their own result types before coercions.
     producers: usize,
+    method_result: bool,
 }
 
 pub(super) struct DefinitionTypes {
@@ -610,6 +611,7 @@ struct Infer<'a, 'b> {
     obligations: Vec<Option<Obligation>>,
     queue: Vec<usize>,
     fallback: Vec<usize>,
+    pending_equalities: Vec<(Variable, Variable, a::Span)>,
     // Question marks whose error types stayed unknown through the first
     // solve; they fall back to equal errors (no From conversion).
     settled_tries: BTreeSet<usize>,
@@ -630,6 +632,7 @@ impl Infer<'_, '_> {
             float: false,
             blocked,
             producers: if blocked { 1 } else { 0 },
+            method_result: false,
         });
         self.waiting.push(Vec::new());
         self.projections.push(BTreeMap::new());
@@ -817,6 +820,7 @@ impl Infer<'_, '_> {
         self.definition.nodes[a].float |= self.definition.nodes[b].float;
         self.definition.nodes[a].blocked |= self.definition.nodes[b].blocked;
         self.definition.nodes[a].producers += self.definition.nodes[b].producers;
+        self.definition.nodes[a].method_result |= self.definition.nodes[b].method_result;
         let waiting_a = std::mem::replace(&mut self.waiting[a], Vec::new());
         let waiting_b = std::mem::replace(&mut self.waiting[b], Vec::new());
         for id in waiting_a {
@@ -996,6 +1000,20 @@ impl Infer<'_, '_> {
             }
         }
         Ok(())
+    }
+    fn pending_method(&self, variable: Variable) -> bool {
+        let node = &self.definition.nodes[self.definition.root(variable)];
+        node.method_result && node.shape.is_none()
+    }
+    fn equality(&mut self, left: Variable, right: Variable, span: a::Span) -> Result<()> {
+        // Equality's trait/autoderef selection is not an inference rule.
+        if matches!(self.shape(left), Some(Shape::Ref(..)))
+            || matches!(self.shape(right), Some(Shape::Ref(..)))
+        {
+            return Ok(());
+        }
+        self.unify(left, right, span)
+            .map_err(|problem| context(problem, "equality operand types differ"))
     }
     fn pending_operation(&self, mut variable: Variable) -> bool {
         loop {
@@ -2065,12 +2083,12 @@ impl Infer<'_, '_> {
                     self.unify(right, boolean, span)?;
                     boolean
                 } else if op == "==" || op == "!=" {
-                    // Equality's trait/autoderef selection is not an inference rule.
-                    if !matches!(self.shape(left), Some(Shape::Ref(..)))
-                        && !matches!(self.shape(right), Some(Shape::Ref(..)))
-                    {
-                        self.unify(left, right, span)
-                            .map_err(|problem| context(problem, "equality operand types differ"))?;
+                    // Method selection may return a reference. Pattern bindings
+                    // still need immediate equality context to infer their types.
+                    if self.pending_method(left) || self.pending_method(right) {
+                        self.pending_equalities.push((left, right, span));
+                    } else {
+                        self.equality(left, right, span)?;
                     }
                     self.atom("bool")
                 } else if matches!(op.as_str(), "<" | "<=" | ">" | ">=") {
@@ -2289,6 +2307,7 @@ impl Infer<'_, '_> {
                     arguments.push(self.expr(arg)?);
                 }
                 let result = self.operation_type();
+                self.definition.nodes[result].method_result = true;
                 self.obligation(Obligation::Method {
                     expression: id,
                     receiver,
@@ -3014,6 +3033,16 @@ impl Infer<'_, '_> {
                         let boolean = self.atom("bool");
                         self.unify(result, boolean, span)?;
                     }
+                    ("to_string", Shape::Atom(atom)) if atom == "str" && arguments.is_empty() => {
+                        // The direct text method calls the library's String::from_str.
+                        // Its result can determine a capture as well as a closure body.
+                        let path = self.names.library_type("string", "String", span)?;
+                        let Some(string) = path.declaration else {
+                            return Err(err(span, "E_TYPE", "String declaration is unavailable"));
+                        };
+                        let owned = self.shaped(Shape::Nominal(string, Vec::new()));
+                        self.unify(result, owned, span)?;
+                    }
                     ("as_bytes", Shape::Atom(atom)) => {
                         if atom != "str" || !arguments.is_empty() {
                             return Ok(false);
@@ -3134,6 +3163,11 @@ impl Infer<'_, '_> {
 
     fn finish(mut self) -> Result<DefinitionTypes> {
         self.solve()?;
+        for index in 0..self.pending_equalities.len() {
+            let (left, right, span) = self.pending_equalities[index];
+            self.equality(left, right, span)?;
+            self.solve()?;
+        }
         // Question marks whose errors never became known keep the old rule:
         // the error types are equal.
         for id in 0..self.obligations.len() {
@@ -3267,6 +3301,7 @@ pub(super) fn infer(
         obligations: Vec::new(),
         queue: Vec::new(),
         fallback: Vec::new(),
+        pending_equalities: Vec::new(),
         settled_tries: BTreeSet::new(),
         ambiguous_operators: BTreeMap::new(),
         queued: Vec::new(),
@@ -3433,6 +3468,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             obligations: Vec::new(),
             queue: Vec::new(),
             fallback: Vec::new(),
+            pending_equalities: Vec::new(),
             settled_tries: BTreeSet::new(),
             ambiguous_operators: BTreeMap::new(),
             queued: Vec::new(),

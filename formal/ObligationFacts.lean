@@ -103,10 +103,12 @@ theorem no_maybe_means_absent {f : Facts} {s : State} {i : Nat}
   by_cases whole : i ∈ s.whole <;> by_cases shell : i ∈ s.shell <;>
     simp_all [slot, Facts.represents]
 
-/-- The shape pass rejects exclusive access to any projection of a marked
-owner through Borrow, SliceBorrow or ViewRange. Assign applies the same
-root/path test on reachable writes. Whole assignments still require an empty
-destination. In particular no marked-token temporary is needed to detect the
+/-- This model rejects exclusive access to any projection of a marked owner
+through Borrow, SliceBorrow or ViewRange, and any Assign below one. The
+checker is wider: it follows a loan of the payload and refuses the row that
+replaces, moves, drops or returns owned storage, and it lets Assign update a
+Copy part. That wider rule has no proof here. Whole assignments still require
+an empty destination. In particular no marked-token temporary is needed to detect the
 loan that would otherwise let a helper replace an ordinary payload field. -/
 inductive PlaceAccess where
   | assign | borrow (mutable : Bool) | sliceBorrow (mutable : Bool) | viewRange (mutable : Bool)

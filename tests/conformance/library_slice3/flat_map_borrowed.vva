@@ -1,0 +1,33 @@
+// expect: value 0
+// Inner iterators borrow the rows that the outer iterator yields.
+fn flat(rows: &[Vec<char>]) -> Vec<char> {
+    rows.iter().flat_map(|row| row.iter().copied()).collect()
+}
+fn longest<'a>(rows: &'a [Vec<String>]) -> &'a str {
+    let mut best = "";
+    for word in rows.iter().flat_map(|row: &Vec<String>| row.iter()) {
+        if word.len() > best.len() { best = word.as_str(); }
+    }
+    best
+}
+fn dofs(nodes: &[i32]) -> Vec<i32> {
+    nodes.iter().flat_map(|j| (0..3).map(|axis| 3 * *j + axis)).collect()
+}
+// The wrappers forward the exchange that FlatMap makes inside one receiver.
+fn nested(rows: &[Vec<usize>]) -> usize {
+    let mut walk = rows.iter().flat_map(|row: &Vec<usize>| row.iter()).filter(|x: &&usize| **x != 2).enumerate().skip(1).take(2);
+    let mut total = 0usize;
+    while let Some((index, value)) = walk.next() { total += index * 10 + *value; }
+    total
+}
+pub fn probe() -> i32 {
+    if flat(&[vec!['a', 'b'], vec![], vec!['c']]) != vec!['a', 'b', 'c'] { return 1; }
+    let rows = vec![vec![String::from("a"), String::from("four")], vec![String::from("two")]];
+    if longest(&rows) != "four" { return 2; }
+    if dofs(&[2, 0]) != vec![6, 7, 8, 0, 1, 2] { return 3; }
+    if nested(&[vec![1usize, 2, 3], vec![4, 5]]) != 37 { return 4; }
+    let deep = vec![vec![vec![1usize, 2], vec![3usize]], vec![vec![4usize]]];
+    let sum: usize = deep.iter().flat_map(|a: &Vec<Vec<usize>>| a.iter()).flat_map(|b: &Vec<usize>| b.iter()).sum();
+    if sum != 10 { return 5; }
+    0
+}

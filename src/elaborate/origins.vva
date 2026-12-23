@@ -1,5 +1,6 @@
 //! Symbolic origin variables in signatures. A type parameter's variable is a
 //! map of reference-leaf paths, not one concrete allocation root.
+use super::projection_labels::Projected;
 use super::{Compiler, Result, a, ir};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,9 +14,9 @@ pub(super) enum Label {
     Unknown,
 }
 #[derive(Clone, Default)]
-struct Environment {
-    types: BTreeMap<String, (usize, usize)>,
-    lifetimes: BTreeMap<String, Label>,
+pub(super) struct Environment {
+    pub(super) types: BTreeMap<String, (usize, usize)>,
+    pub(super) lifetimes: BTreeMap<String, Label>,
 }
 type SignatureChild = (usize, usize, Vec<ir::Projection>);
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,7 +61,7 @@ fn insert_candidate(
         inputs.insert(label, vec![candidate]);
     }
 }
-fn substituted(
+pub(super) fn substituted(
     source: &a::Program,
     environments: &[Environment],
     mut syntax: usize,
@@ -87,7 +88,7 @@ fn associated_parameter(name: &str, parameters: &BTreeSet<String>) -> bool {
         false
     }
 }
-fn lifetime(
+pub(super) fn lifetime(
     environments: &[Environment],
     environment: usize,
     name: &str,
@@ -206,6 +207,20 @@ impl Compiler<'_> {
                 }
                 continue;
             }
+            let (syntax, environment) = match self.projected(&mut environments, &parameters, syntax, environment, 32) {
+                Projected::Definition(syntax, environment) => (syntax, environment),
+                Projected::Unknown => (syntax, environment),
+                Projected::Family(name) => {
+                    for (relative, mutable) in crate::check::reference_paths(&self.types, concrete) {
+                        if borrowed && mutable && purpose != LeafPurpose::Regions { continue; }
+                        let mut leaf_path = path.clone();
+                        leaf_path.extend_from_slice(&relative);
+                        result.push(Leaf { borrowed, mutable_storage: access == BorrowAccess::Mutable, path: leaf_path,
+                            label: Label::Associated(name.clone(), relative), transport: !borrowed, mutable });
+                    }
+                    continue;
+                }
+            };
             match (&self.source.types[syntax].kind, &self.types[concrete].kind) {
                 (
                     a::Type::Ref {
@@ -473,21 +488,24 @@ impl Compiler<'_> {
                 }
             }
         }
+        let families = self.families(source_index);
         let mut stores = Vec::new();
         for (parameter, leaf) in &inputs {
             if !leaf.mutable_storage || leaf.mutable { continue; }
             let mut from = Vec::new();
             for (index, other) in &inputs {
-                // Avoid inventing exchanges between fields of an opaque
-                // generic receiver. A by-value key next to &mut storage
-                // (e.g. Entry) still supplies an independent input.
-                if parameter == index && (other.mutable_storage || leaf.path == other.path) { continue; }
+                if parameter == index && leaf.path == other.path { continue; }
                 // A view inside the old referent is a new view only if it
                 // leads to one of the same type, as a list node leads to the
                 // next. A parser's tokens do not become a token's text.
                 if parameter == index && other.path.starts_with(&leaf.path)
                     && !self.leads_to(self.leaf_type(locals[*index].ty, &other.path), self.leaf_type(locals[*index].ty, &leaf.path)) { continue; }
-                if other.label == leaf.label {
+                // Avoid inventing exchanges between fields of an opaque
+                // generic receiver. A by-value key next to &mut storage
+                // (e.g. Entry) still supplies an independent input.
+                // A produced family instead names the inputs that determine it.
+                let same = other.label == leaf.label && !(parameter == index && other.mutable_storage);
+                if same || families.supplies(&other.label, other.mutable, &leaf.label) {
                     from.push(ir::InputLeaf { index: *index, projections: other.path.clone() });
                 }
             }
@@ -496,6 +514,13 @@ impl Compiler<'_> {
                     projections: leaf.path.clone(), origin: ir::LeafOrigin::Inputs { inputs: from, exact: false } });
             }
         }
+        self.with_stores(locals, result, previous, stores)
+    }
+
+    /// Append store leaves to a result contract, restating it leaf by leaf.
+    pub(super) fn with_stores(
+        &self, locals: &[ir::Local], result: usize, previous: Option<ir::ReturnSource>, stores: Vec<ir::ReturnLeaf>,
+    ) -> Option<ir::ReturnSource> {
         if stores.is_empty() { return previous; }
         let mut leaves = Vec::new();
         match previous {
@@ -523,7 +548,18 @@ impl Compiler<'_> {
                 }
             }
         }
-        for store in stores { leaves.push(store); }
+        // A destination occurs once, so a later claim widens the earlier one.
+        for store in stores {
+            let mut position = leaves.len();
+            for index in 0..leaves.len() {
+                if leaves[index].store == store.store && leaves[index].projections == store.projections { position = index; }
+            }
+            if position == leaves.len() { leaves.push(store); continue; }
+            if let (ir::LeafOrigin::Inputs { inputs, .. }, ir::LeafOrigin::Inputs { inputs: more, .. }) =
+                (&mut leaves[position].origin, &store.origin) {
+                for input in more { if !inputs.contains(input) { inputs.push(input.clone()); } }
+            }
+        }
         Some(ir::ReturnSource::Leaves(leaves))
     }
 
@@ -916,6 +952,7 @@ impl Compiler<'_> {
             }
         }
         let produced = self.callable_produced_labels(source_index, source, substitutions);
+        let families = self.families(source_index);
         let mut widened = false;
         let mut mappings = Vec::new();
         for leaf in outputs {
@@ -933,7 +970,15 @@ impl Compiler<'_> {
                         }
                     }
                 }
-                if !matching.is_empty() && !produced.contains(&leaf.label) {
+                // A value of the owner can produce its associated type through
+                // the trait, beside any input that already has that type.
+                let mut derived = false;
+                for input in inputs.keys() {
+                    if let (Label::Parameter(owner, _), Label::Associated(name, _)) = (input, &leaf.label) {
+                        if name.as_str().starts_with(&format!("{owner}::")) { derived = true; }
+                    }
+                }
+                if !matching.is_empty() && !produced.contains(&leaf.label) && !derived {
                     ir::LeafOrigin::Inputs {
                         inputs: matching,
                         exact: family,
@@ -941,8 +986,9 @@ impl Compiler<'_> {
                 } else if family {
                     widened = true;
                     let mut candidates: BTreeSet<ir::InputLeaf> = BTreeSet::new();
-                    for entries in inputs.values() {
+                    for (label, entries) in &inputs {
                         for candidate in entries {
+                            if !leaf.mutable && candidate.mutable && families.withholds(label) { continue; }
                             if !leaf.mutable || candidate.mutable {
                                 candidates.insert(candidate.input.clone());
                             }

@@ -1,0 +1,32 @@
+// expect: value 4214
+// Assign, through a helper, in a loop, and through a bounded element.
+struct State { name: String, words: Vec<String>, best: Option<String> }
+linear struct Change { state: State }
+fn set(slot: &mut String, text: &str) { *slot = String::from(text); }
+fn fill(all: &mut Vec<String>) { let mut i = 0usize; while i < all.len() { let w = &mut all[i]; *w = String::from("abc"); i += 1usize; } }
+impl Change {
+    fn begin() -> Change { Change { state: State { name: String::from("a"), words: vec![String::from("x"), String::from("y")], best: None } } }
+    fn rename(&mut self) { self.state.name = String::from("four"); }
+    fn rename_by_helper(&mut self) { set(&mut self.state.name, "four"); }
+    fn each(&mut self) {
+        fill(&mut self.state.words);
+        let mut i = 0usize;
+        while i < self.state.words.len() { self.state.words[i] = String::from("seven77"); i += 1usize; }
+        self.state.best = Some(String::from("no"));
+    }
+    fn best(&mut self) -> i64 { match self.state.best.take() { Some(s) => s.len() as i64, None => 0i64 } }
+    fn commit(self) -> i64 {
+        let s = self.state;
+        let mut n = 0i64;
+        for w in &s.words { n += w.len() as i64; }
+        s.name.len() as i64 * 1000i64 + n + if s.best.is_none() { 0i64 } else { 5000i64 }
+    }
+}
+pub fn probe() -> i64 {
+    let mut c = Change::begin();
+    c.rename();
+    c.rename_by_helper();
+    c.each();
+    let b = c.best();
+    b * 100i64 + c.commit()
+}

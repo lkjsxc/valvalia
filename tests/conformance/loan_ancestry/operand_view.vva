@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+fn grow(k: &mut String) -> bool { k.push('x'); k.len() > 5usize }
+fn part(k: &mut String) -> &str { &k[..] }
+pub fn probe() -> usize {
+    let mut name = String::from("ab");
+    let key = &mut name;
+    let view = part(key);
+    if view.len() == 1usize || { name.push('y'); true } { view.len() } else { 0usize }
+}

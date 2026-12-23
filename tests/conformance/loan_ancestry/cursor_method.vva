@@ -1,0 +1,26 @@
+// expect: value 7
+struct Cell<T> { item: T, next: Option<Box<Cell<T>>> }
+struct List<T> { head: Option<Box<Cell<T>>>, len: usize }
+impl<T> List<T> {
+    fn push_back(&mut self, item: T) {
+        let mut cur = &mut self.head;
+        while let Some(n) = cur { cur = &mut n.next; }
+        *cur = Some(Box::new(Cell { item, next: None }));
+        self.len += 1usize;
+    }
+    fn last_mut(&mut self) -> Option<&mut T> {
+        let mut cur = &mut self.head;
+        let mut i = 1usize;
+        while i < self.len {
+            match cur { Some(n) => { cur = &mut n.next; } None => { return None; } }
+            i += 1usize;
+        }
+        match cur { Some(n) => Some(&mut n.item), None => None }
+    }
+}
+pub fn probe() -> usize {
+    let mut l: List<String> = List { head: None, len: 0usize };
+    l.push_back(String::from("a")); l.push_back(String::from("bcd"));
+    if let Some(s) = l.last_mut() { s.push_str("efg"); }
+    match l.last_mut() { Some(s) => s.len() + 1usize, None => 0usize }
+}

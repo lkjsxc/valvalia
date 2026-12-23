@@ -679,14 +679,18 @@ impl Generated<'_, '_> {
         });
     }
 
-    fn order_fields(&mut self, fields: &[ir::Field], variant: Option<usize>) -> Result<()> {
+    // Source has no explicit Ord implementation yet. The library's Reverse
+    // therefore derives its order and exchanges the operands here.
+    fn order_fields(&mut self, fields: &[ir::Field], variant: Option<usize>, reversed: bool) -> Result<()> {
+        let left: usize = if reversed { 1 } else { 0 };
+        let right: usize = if reversed { 0 } else { 1 };
         for (index, field) in fields.iter().enumerate() {
             let projection = variant.map_or(ir::Projection::Field(index), |variant| {
                 ir::Projection::VariantField(variant, index)
             });
             let compared = self.order_places(
-                Self::projected(0, projection.clone()),
-                Self::projected(1, projection),
+                Self::projected(left, projection.clone()),
+                Self::projected(right, projection),
                 field.ty,
             )?;
             self.decisive_order(compared);
@@ -749,7 +753,9 @@ impl Generated<'_, '_> {
                 }
             }
             ir::TypeKind::Struct { fields, .. } => {
-                self.order_fields(&fields, None)?;
+                let reversed = self.compiler.nominal_declaration(ty).is_some_and(|id|
+                    self.compiler.source.declarations[id].name == "$std::cmp::Reverse");
+                self.order_fields(&fields, None, reversed)?;
                 self.finish_order(0);
             }
             ir::TypeKind::Enum { variants, .. } => {
@@ -785,7 +791,7 @@ impl Generated<'_, '_> {
                         variant,
                     });
                     self.emit(ir::Op::If { condition });
-                    self.order_fields(&value.fields, Some(variant))?;
+                    self.order_fields(&value.fields, Some(variant), false)?;
                     self.finish_order(0);
                     self.emit(ir::Op::End);
                     self.emit(ir::Op::End);

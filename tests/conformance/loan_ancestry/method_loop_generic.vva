@@ -1,0 +1,22 @@
+// expect: value 34
+// The element type is a parameter, so its own views are unknown at the
+// definition. Each instance is checked again.
+struct Bag<T> { items: Vec<T> }
+impl<T: PartialOrd> Bag<T> {
+    fn top(&self) -> &T {
+        let mut best = &self.items[0];
+        for t in &self.items { if *t > *best { best = t; } }
+        best
+    }
+}
+fn deepest<T: PartialOrd>(rows: &Vec<Vec<T>>) -> &T {
+    let mut best = &rows[0][0];
+    for row in rows { for t in row { if *t > *best { best = t; } } }
+    best
+}
+pub fn probe() -> i64 {
+    let text = String::from("a ccc bb");
+    let words: Bag<&str> = Bag { items: vec![&text[0..1], &text[2..5], &text[6..8]] };
+    let numbers = Bag { items: vec![3i64, 9i64, 4i64] };
+    words.top().len() as i64 + *numbers.top() + *deepest(&vec![vec![5i64, 22i64], vec![1i64]])
+}

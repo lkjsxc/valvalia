@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+linear struct Change { all: Vec<String> }
+impl Change { fn f(&mut self) -> usize { let r = &self.all[0usize]; drop(self.all.pop()); r.len() } }
+pub fn probe() -> i64 { 0i64 }

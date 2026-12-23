@@ -1,0 +1,154 @@
+//! Origin labels for associated type projections written in a signature.
+//! An alias such as `Peekable<I>` names `<I as Iterator>::Item`; the leaves of
+//! that type take their labels from the receiver. Whatever does not resolve to
+//! one definition stays unknown, which keeps the conservative contract.
+use super::{Compiler, a};
+use super::origins::{Environment, lifetime, substituted, Label};
+use std::collections::BTreeSet;
+
+pub(super) enum Projected {
+    /// A definition and the environment that binds its parameters.
+    Definition(usize, usize),
+    /// A projection from a parameter of the function, such as `U::IntoIter`.
+    Family(String),
+    Unknown,
+}
+
+fn member(name: &str) -> Option<(&str, &str)> {
+    let end = name.find("::")?;
+    Some((&name[..end], &name[end + 2..]))
+}
+
+impl Compiler<'_> {
+    /// Resolve a projection, or return other syntax unchanged. Fuel bounds
+    /// definitions that name further projections.
+    pub(super) fn projected(&self, environments: &mut Vec<Environment>, parameters: &BTreeSet<String>,
+        syntax: usize, environment: usize, fuel: usize) -> Projected {
+        if fuel == 0 { return Projected::Unknown; }
+        let (syntax, environment) = substituted(self.source, environments, syntax, environment);
+        let a::Type::Path(path) = &self.source.types[syntax].kind else { return Projected::Definition(syntax, environment); };
+        if let Some(qualification) = &path.qualification {
+            if !path.args.is_empty() { return Projected::Unknown; }
+            let receiver = self.projected(environments, parameters, qualification.receiver, environment, fuel - 1);
+            let found = self.projected_member(environments, parameters, receiver, qualification.trait_ty, &path.name, fuel - 1);
+            return self.definition(environments, parameters, found, fuel - 1);
+        }
+        // The root environment binds only Self, whose projections are families.
+        if environment != 0 && path.declaration.is_none() && path.args.is_empty() {
+            if let Some((owner, name)) = member(&path.name) {
+                // The stored seed ends this shared borrow only at a separate statement.
+                let bound = environments[environment].types.get(&owner.to_string()).copied();
+                if let Some((receiver, parent)) = bound {
+                    let receiver = self.projected(environments, parameters, receiver, parent, fuel - 1);
+                    let found = self.projected_member(environments, parameters, receiver, None, name, fuel - 1);
+                    return self.definition(environments, parameters, found, fuel - 1);
+                }
+            }
+        }
+        Projected::Definition(syntax, environment)
+    }
+
+    /// An associated definition can itself be a projection.
+    fn definition(&self, environments: &mut Vec<Environment>, parameters: &BTreeSet<String>, found: Projected, fuel: usize)
+        -> Projected {
+        match found {
+            Projected::Definition(syntax, environment) => self.projected(environments, parameters, syntax, environment, fuel),
+            _ => found,
+        }
+    }
+
+    fn projected_member(&self, environments: &mut Vec<Environment>, parameters: &BTreeSet<String>,
+        receiver: Projected, trait_ty: Option<usize>, name: &str, fuel: usize) -> Projected {
+        let (syntax, environment) = match receiver {
+            Projected::Family(owner) => return Projected::Family(format!("{owner}::{name}")),
+            Projected::Unknown => return Projected::Unknown,
+            Projected::Definition(syntax, environment) => (syntax, environment),
+        };
+        if fuel == 0 { return Projected::Unknown; }
+        let a::Type::Path(path) = &self.source.types[syntax].kind else { return Projected::Unknown; };
+        let Some(declaration) = path.declaration else {
+            let owner = if let Some((owner, _)) = member(&path.name) { owner } else { path.name.as_str() };
+            if path.args.is_empty() && parameters.contains(&owner.to_string()) {
+                return Projected::Family(format!("{}::{name}", path.name));
+            }
+            return Projected::Unknown;
+        };
+        if let a::Item::Alias(index) = self.source.declarations[declaration].item {
+            let definition = &self.source.aliases[index];
+            let Some(nested) = self.bound_arguments(environments, &definition.generics, path, environment)
+                else { return Projected::Unknown; };
+            environments.push(nested);
+            let id = environments.len() - 1;
+            let receiver = self.projected(environments, parameters, definition.ty, id, fuel - 1);
+            return self.projected_member(environments, parameters, receiver, trait_ty, name, fuel - 1);
+        }
+        self.associated_syntax(environments, declaration, syntax, environment, trait_ty, name)
+    }
+
+    /// Bind each declared parameter, or refuse an argument left to elision.
+    fn bound_arguments(&self, environments: &[Environment], generics: &[a::GenericParam], path: &a::Path, environment: usize)
+        -> Option<Environment> {
+        if generics.len() != path.args.len() { return None; }
+        let mut nested = Environment::default();
+        for index in 0..generics.len() {
+            let argument = path.args[index];
+            if generics[index].lifetime {
+                let a::Type::Path(region) = &self.source.types[argument].kind else { return None; };
+                if !region.name.starts_with('\'') { return None; }
+                nested.lifetimes.insert(generics[index].name.clone(), lifetime(environments, environment, &region.name, argument, 0));
+            } else { nested.types.insert(generics[index].name.clone(), (argument, environment)); }
+        }
+        Some(nested)
+    }
+
+    /// The one implementation of a nominal receiver that defines the member,
+    /// when its target only names distinct parameters.
+    fn associated_syntax(&self, environments: &mut Vec<Environment>, declaration: a::DeclarationId, syntax: usize,
+        environment: usize, trait_ty: Option<usize>, name: &str) -> Projected {
+        let a::Type::Path(actual) = &self.source.types[syntax].kind else { return Projected::Unknown; };
+        let mut wanted: Option<usize> = None;
+        if let Some(bound) = trait_ty {
+            let a::Type::Path(path) = &self.source.types[bound].kind else { return Projected::Unknown; };
+            wanted = crate::generics::bound_identity(self.source, path).declaration();
+            if wanted.is_none() { return Projected::Unknown; }
+        }
+        let mut found: Option<(usize, usize)> = None;
+        for (index, implementation) in self.source.impls.iter().enumerate() {
+            let Some(bound) = implementation.trait_ty else { continue; };
+            let a::Type::Path(target) = &self.source.types[implementation.target].kind else { continue; };
+            if target.declaration != Some(declaration) { continue; }
+            if wanted.is_some() {
+                let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
+                if crate::generics::bound_identity(self.source, path).declaration() != wanted { continue; }
+            }
+            for item in &implementation.associated {
+                if item.name != name { continue; }
+                let Some(value) = item.value else { return Projected::Unknown; };
+                if found.is_some() || !item.generics.is_empty() { return Projected::Unknown; }
+                found = Some((index, value));
+            }
+        }
+        let Some((index, value)) = found else { return Projected::Unknown; };
+        let implementation = &self.source.impls[index];
+        let a::Type::Path(target) = &self.source.types[implementation.target].kind else { return Projected::Unknown; };
+        if target.args.len() != actual.args.len() { return Projected::Unknown; }
+        let mut unbound: BTreeSet<String> = BTreeSet::new();
+        for parameter in &implementation.generics { unbound.insert(parameter.name.clone()); }
+        let mut nested = Environment::default();
+        for position in 0..target.args.len() {
+            let a::Type::Path(formal) = &self.source.types[target.args[position]].kind else { return Projected::Unknown; };
+            if formal.declaration.is_some() || !formal.args.is_empty() || !unbound.remove(&formal.name) { return Projected::Unknown; }
+            let argument = actual.args[position];
+            if formal.name.starts_with('\'') {
+                let a::Type::Path(region) = &self.source.types[argument].kind else { return Projected::Unknown; };
+                if !region.name.starts_with('\'') { return Projected::Unknown; }
+                nested.lifetimes.insert(formal.name.clone(), lifetime(environments, environment, &region.name, argument, 0));
+            } else { nested.types.insert(formal.name.clone(), (argument, environment)); }
+        }
+        // A parameter fixed only by a bound has no written argument here.
+        if !self.mentioned(&unbound, value).is_empty() { return Projected::Unknown; }
+        nested.types.insert("Self".to_string(), (syntax, environment));
+        environments.push(nested);
+        Projected::Definition(value, environments.len() - 1)
+    }
+}

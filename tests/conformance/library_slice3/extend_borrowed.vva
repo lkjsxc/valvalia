@@ -1,0 +1,15 @@
+// expect: value 0
+// An associated item type carries the origins of the iterator that supplies it.
+fn fill<I: Iterator>(out: &mut Vec<I::Item>, mut from: I) {
+    while let Some(value) = from.next() { out.push(value); }
+}
+pub fn probe() -> i32 {
+    let names = vec![String::from("ab"), String::from("c")];
+    let mut views: Vec<&String> = Vec::new();
+    fill(&mut views, names.iter());
+    views.extend(names.iter());
+    let mut total = 0;
+    for view in &views { total += view.len(); }
+    if total != 6 { return 1; }
+    0
+}

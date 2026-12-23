@@ -1,0 +1,6 @@
+// expect: reject E_OBLIGATION
+// Popping a token out of a lent token hands over its obligation.
+linear struct Inner { list: Vec<i64> }
+linear struct Outer { all: Vec<Inner> }
+impl Outer { fn f(&mut self) { let x = self.all.pop(); } }
+pub fn probe() -> i64 { 0i64 }

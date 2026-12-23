@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Order {
     pub(super) uses: BTreeMap<String, Vec<usize>>,
     statements: BTreeMap<(usize, usize), usize>,
-    blocks: BTreeMap<usize, usize>,
+    blocks: BTreeMap<usize, (usize, usize)>,
+    /// Conditions and left operands of `&&` and `||`; none when shared.
+    operands: BTreeMap<usize, Option<(usize, usize)>>,
     repeated: BTreeSet<usize>,
 }
 impl Order {
@@ -18,12 +20,23 @@ impl Order {
         // an early end from one of them; normal scope cleanup remains valid.
         if self.repeated.contains(&block) { return None; }
         let position = self.statements.get(&(block, statement)).copied()?;
-        let end = self.blocks.get(&block).copied()?;
+        let (_, end) = self.blocks.get(&block).copied()?;
         Some((position, end))
+    }
+    /// The extent from the start of a statement, or of the tail, to the block's end.
+    pub(super) fn remaining(&self, block: usize, statement: usize) -> Option<(usize, usize)> {
+        if self.repeated.contains(&block) { return None; }
+        let (begin, end) = self.blocks.get(&block).copied()?;
+        if statement == 0usize { return Some((begin, end)); }
+        let position = self.statements.get(&(block, statement - 1usize)).copied()?;
+        Some((position, end))
+    }
+    pub(super) fn operand(&self, id: usize) -> Option<(usize, usize)> {
+        self.operands.get(&id).copied()?
     }
 }
 
-enum Visit { Expression(usize), Block(usize), StatementEnd(usize, usize), BlockEnd(usize) }
+enum Visit { Expression(usize), Operand(usize), OperandEnd(usize, usize), Block(usize), StatementEnd(usize, usize), BlockEnd(usize, usize) }
 fn expressions(pending: &mut Vec<Visit>, values: &[usize]) {
     let mut remaining = values.len();
     while remaining > 0usize { remaining -= 1usize; pending.push(Visit::Expression(values[remaining])); }
@@ -49,14 +62,22 @@ pub(super) fn expanded(source: &a::Program) -> Option<Order> {
                 position += 1usize;
                 order.statements.insert((block, statement), position);
             }
-            Visit::BlockEnd(block) => {
+            Visit::BlockEnd(block, begin) => {
                 position += 1usize;
-                order.blocks.insert(block, position);
+                order.blocks.insert(block, (begin, position));
+            }
+            Visit::Operand(id) => {
+                pending.push(Visit::OperandEnd(id, position + 1usize));
+                pending.push(Visit::Expression(id));
+            }
+            Visit::OperandEnd(id, first) => {
+                let extent: Option<(usize, usize)> = if order.operands.contains_key(&id) { None } else { Some((first, position + 1usize)) };
+                order.operands.insert(id, extent);
             }
             Visit::Block(id) => {
                 if !seen.insert(id) { order.repeated.insert(id); }
                 let block = &source.blocks[id];
-                pending.push(Visit::BlockEnd(id));
+                pending.push(Visit::BlockEnd(id, position));
                 if let Some(tail) = block.tail { pending.push(Visit::Expression(tail)); }
                 let mut statement = block.statements.len();
                 while statement > 0usize {
@@ -85,8 +106,9 @@ pub(super) fn expanded(source: &a::Program) -> Option<Order> {
                     }
                     a::Expr::Unary { value, .. } | a::Expr::Borrow { value, .. } | a::Expr::Cast { value, .. }
                     | a::Expr::Field { value, .. } | a::Expr::Try(value) | a::Expr::Diverge(value) => pending.push(Visit::Expression(*value)),
-                    a::Expr::Binary { left, right, .. } => {
-                        pending.push(Visit::Expression(*right)); pending.push(Visit::Expression(*left));
+                    a::Expr::Binary { op, left, right } => {
+                        pending.push(Visit::Expression(*right));
+                        pending.push(if op == "&&" || op == "||" { Visit::Operand(*left) } else { Visit::Expression(*left) });
                     }
                     a::Expr::Assign { place, value, .. } => {
                         // The builder evaluates the right-hand side before its destination.
@@ -111,7 +133,7 @@ pub(super) fn expanded(source: &a::Program) -> Option<Order> {
                     a::Expr::Block(body) | a::Expr::Loop { body } => pending.push(Visit::Block(*body)),
                     a::Expr::If { condition, then_block, otherwise } => {
                         if let Some(otherwise) = otherwise { pending.push(Visit::Expression(*otherwise)); }
-                        pending.push(Visit::Block(*then_block)); pending.push(Visit::Expression(*condition));
+                        pending.push(Visit::Block(*then_block)); pending.push(Visit::Operand(*condition));
                     }
                     a::Expr::IfLet { value, then_block, otherwise, .. } => {
                         if let Some(otherwise) = otherwise { pending.push(Visit::Expression(*otherwise)); }

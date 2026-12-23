@@ -766,7 +766,7 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
     entry.loans.extend(widened);
     changed
 }
-// Shared views may carry a union of origins around a loop. The body must not
+// Views may carry a union of origins around a loop. The body must not
 // lengthen a path without end, so a source is kept as it is only with by-value
 // fields around at most one element and at most one stored reference of a
 // parameter, the cut. Any other becomes a bound: the storage before its first
@@ -774,18 +774,41 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
 //
 // A link follows a live holder or states the footprint of a copied reference.
 // A link to a loan that ended keeps the instruction that ended it, which would
-// name another loan in the next iteration. Only the entry may supply one.
+// name another loan in the next iteration. Only the entry may supply one. Any
+// other must be covered by the sources of the joined loan (`prune_covered`). An
+// exclusive view reached through a loan that ended is named by that loan's
+// storage, so a cursor may replace the loan it moves on through.
 fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &Loan) -> Option<Loan> {
-    if loan.mutable { return None; }
     let mut view = loan.clone();
-    let mut finite = loop_bounds(&mut view.sources);
+    let none: Vec<SourceBound> = Vec::new();
+    let mut outer: Vec<SourceBound> = Vec::new();
+    if loan.mutable {
+        for parent in &loan.parents {
+            if let Some(old) = &parent.retired {
+                if old.instruction.is_some() { outer.extend_from_slice(&old.sources); }
+            }
+        }
+        let _ = loop_bounds(&mut outer, &none);
+    }
+    let mut finite = loop_bounds(&mut view.sources, &outer);
     view.parents = Vec::new();
+    let mut joined = view.clone();
+    if let Some(entry) = entry { joined.sources.extend_from_slice(&entry.sources); }
     for parent in &loan.parents {
         let mut parent: Parent = parent.clone();
         if parent.retired.as_ref().is_some_and(|old| old.instruction.is_some()) {
+            if covered_retired(&joined, &parent) { continue; }
             if !links_to(entry?, &parent) { return None; }
         } else if let Some(old) = parent.retired.as_mut() {
-            finite &= loop_bounds(&mut old.sources);
+            finite &= loop_bounds(&mut old.sources, &none);
+        }
+        if parent.definite && !parent.only.is_empty() {
+            // Name the proven sources as the view does.
+            let (mut proven, mut unproven) = split_proven(Some(&parent), &loan.sources);
+            let _ = loop_bounds(&mut proven, &outer);
+            let _ = loop_bounds(&mut unproven, &outer);
+            parent.only = exclusive_bounds(&proven, &unproven);
+            parent.definite = !parent.only.is_empty();
         }
         inherit_parent(&mut view.parents, &parent);
     }
@@ -795,14 +818,25 @@ fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &L
 fn links_to(loan: &Loan, link: &Parent) -> bool {
     loan.parents.iter().any(|known| known.same_loan(link))
 }
+// Names each source by the widest of `outer` that covers it, or by itself.
 // Returns whether every source was kept.
-fn loop_bounds(sources: &mut Vec<SourceBound>) -> bool {
-    if sources.iter().all(loop_source) { return true; }
+fn loop_bounds(sources: &mut Vec<SourceBound>, outer: &[SourceBound]) -> bool {
+    let mut kept = true;
     for index in 0..sources.len() {
-        if !loop_source(&sources[index]) { classes::bound(&mut sources[index]); }
+        for wide in outer {
+            if wide.origin != sources[index].origin && bound_covers(wide, &sources[index]) {
+                sources[index] = wide.clone();
+                sources[index].exact = false;
+                kept = false;
+            }
+        }
+        if !loop_source(&sources[index]) {
+            classes::bound(&mut sources[index]);
+            kept = false;
+        }
     }
-    normalize_sources(sources);
-    false
+    if !kept { normalize_sources(sources); }
+    kept
 }
 fn loop_source(source: &SourceBound) -> bool {
     let mut elements = 0usize;
@@ -820,7 +854,7 @@ fn loop_source(source: &SourceBound) -> bool {
 // holder whose change stays finite. Presence, origins and permissions are all
 // compared with the entry as it was checked, then replaced together.
 // - A leaf may hold a view on one edge and be proven absent on the other. The
-//   entry keeps its own loan of any kind; it adopts one only as a loop view.
+//   entry keeps its own loan; it adopts one only as a loop view.
 // - Origins only grow.
 // - A permission survives where each edge has it, has no such retained call, or
 //   retains nothing the loan overlaps. Once refused, the sources that refused it
@@ -837,7 +871,7 @@ fn widen_loop(types: &[Type], function: &Function, entry: &mut State, back: &mut
             if back.absent_references.contains(holder) { covered.push(loan.clone()); }
             continue;
         };
-        if loan == other || loan.mutable { continue; }
+        if loan == other || loan.mutable != other.mutable { continue; }
         let Some(other) = &loop_view(types, function, Some(loan), other) else { continue; };
         let mut joined = loan.clone();
         joined.effects = scoped::join_permissions(&entry.effects, &back.effects, Some(loan), other);
@@ -3411,7 +3445,7 @@ fn check_shape(
                 return Err(error(line, "E_MOVE", "non-Copy value must move"));
             }
             if *moving && borrowed_projection(types, function, place) {
-                mutations::check_destructive(types, function, state, place, line)?;
+                mutations::check_destructive(facts, types, function, state, place, line)?;
                 return Err(error(
                     line,
                     "E_BORROW",
@@ -3425,8 +3459,9 @@ fn check_shape(
             mutable,
         } => {
             let source = place_ty(place)?;
-            if linear_vector_ref(types, ty(*dst)?) && !place.projections.is_empty() {
-                return Err(error(line, "E_OBLIGATION", "a linear owner loan must borrow a whole local directly"));
+            if owner_loan(types, ty(*dst)?) && !place.projections.is_empty()
+                && !(place.projections.len() == 1usize && place.projections[0usize] == Projection::Deref) {
+                return Err(error(line, "E_OBLIGATION", "a linear owner loan must borrow a whole local or reborrow a loan of one"));
             }
             if !matches!(types[ty(*dst)?].kind,
                 TypeKind::Ref { inner, mutable: kind_mut } if inner == source && kind_mut == *mutable)
@@ -3559,7 +3594,7 @@ fn check_shape(
         Op::Drop { place } | Op::DropIf { place } => {
             let dropped = place_ty(place)?;
             if borrowed_projection(types, function, place) {
-                mutations::check_destructive(types, function, state, place, line)?;
+                mutations::check_destructive(facts, types, function, state, place, line)?;
                 return Err(error(
                     line,
                     "E_BORROW",
@@ -4338,7 +4373,11 @@ fn check_function_body(
                 });
             }
             Op::Assign { place, src } => {
-                if obligation_ancestor(types, function, place) {
+                // Updating a Copy part leaves the owned payload in the token.
+                // A payload that was taken stays taken: no store revives it.
+                if obligation_ancestor(types, function, place)
+                    && (!is_copy(types, place_type(types, function, place).unwrap())
+                        || state.moved.iter().any(|moved| within(moved, place) || within(place, moved))) {
                     return Err(error(line, "E_OBLIGATION", "cannot replace an obligation payload"));
                 }
                 if !place.projections.is_empty() || state.maybe_live.at(place.local) {
@@ -5233,6 +5272,7 @@ struct TypeFacts {
     linear: Facts,
     linear_access: Facts,
     opaque_linear: Facts,
+    linear_payload: Facts,
     destructors: Vec<bool>,
     release_shells: Vec<bool>,
 }
@@ -5280,6 +5320,7 @@ impl TypeFacts {
             linear: obligation_containment(&program.types, false, false),
             linear_access: obligation_containment(&program.types, false, true),
             opaque_linear: obligation_containment(&program.types, true, true),
+            linear_payload: payload_storage(&program.types),
             destructors,
             release_shells,
         }
@@ -5290,13 +5331,14 @@ fn must_consume(types: &[Type], ty: usize) -> bool {
     matches!(types[ty].kind, TypeKind::Struct { must_consume: true, .. })
 }
 
-fn linear_vector_ref(types: &[Type], ty: usize) -> bool {
-    let TypeKind::Ref { inner, mutable: true } = types[ty].kind else { return false; };
-    linear_vector_owner(types, inner)
+// A visible payload lets the checker follow what a borrower does to it. An
+// opaque owner has none.
+fn owner_loan(types: &[Type], ty: usize) -> bool {
+    let TypeKind::Ref { inner, .. } = types[ty].kind else { return false; };
+    lent_owner(types, inner)
 }
-fn linear_vector_owner(types: &[Type], ty: usize) -> bool {
-    matches!(&types[ty].kind, TypeKind::Struct { must_consume: true, fields, .. }
-        if fields.len() == 1usize && matches!(types[fields[0usize].ty].kind, TypeKind::Vec { .. }))
+fn lent_owner(types: &[Type], ty: usize) -> bool {
+    must_consume(types, ty) && !opaque_obligation(&types[ty].kind)
 }
 
 fn opaque_obligation(kind: &TypeKind) -> bool {
@@ -5335,6 +5377,21 @@ fn obligation_containment(types: &[Type], opaque_only: bool, loans: bool) -> Fac
         }
     }
     contains
+}
+
+// Types that can lie inside the payload of a must-consume owner.
+fn payload_storage(types: &[Type]) -> Facts {
+    let mut inside = Facts::new(types.len());
+    let mut pending = Vec::new();
+    for (index, ty) in types.iter().enumerate() {
+        if lent_owner(types, index) { pending.extend_from_slice(&direct_children(&ty.kind)); }
+    }
+    while let Some(ty) = pending.pop() {
+        if inside.at(ty) { continue; }
+        inside.set(ty, true);
+        pending.extend_from_slice(&declared_children(&types[ty].kind));
+    }
+    inside
 }
 
 fn obligation_ancestor(types: &[Type], function: &Function, place: &Place) -> bool {
@@ -5436,7 +5493,42 @@ pub(crate) fn invalid_obligation_payload(types: &[Type]) -> Option<(usize, &'sta
     None
 }
 
-fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
+// The type table has no positions. Report a type that breaks a rule where the
+// program first makes a value of it, in its own source if possible.
+fn check_types(program: &Program) -> Result<(), Diagnostic> {
+    let mut at = None;
+    type_rules(&program.types, &mut at).map_err(|problem| match at {
+        Some(ty) => locate_type(program, ty, problem),
+        None => problem,
+    })
+}
+fn locate_type(program: &Program, ty: usize, mut problem: Diagnostic) -> Diagnostic {
+    let mut best = 4usize;
+    for function in &program.functions {
+        let signature = function.result == ty
+            || function.locals.iter().take(function.params).any(|local| local.ty == ty);
+        for (index, instruction) in function.body.iter().enumerate() {
+            let made = instruction.op.destination()
+                .is_some_and(|local| function.locals.get(local).is_some_and(|local| local.ty == ty));
+            if !made && !(signature && index == 0) { continue; }
+            let file = instruction.file.unwrap_or(function.file);
+            let library = program.sources.get(file).is_some_and(|path| path.starts_with("library/"));
+            let rank = if library { 2usize } else { 0usize } + if made { 0usize } else { 1usize };
+            if rank < best {
+                best = rank;
+                place_at(&mut problem, instruction, file);
+            }
+        }
+    }
+    problem
+}
+fn place_at(problem: &mut Diagnostic, instruction: &Instruction, file: usize) {
+    problem.line = instruction.line;
+    problem.column = instruction.column;
+    problem.file = file;
+}
+
+fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> {
     let expected = primitives();
     if types.len() < expected.len() {
         return Err(error(1, "E_IR", "primitive types are missing"));
@@ -5459,17 +5551,19 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
         }
     }
     let linear = obligation_containment(types, false, false);
-    if let Some((_, reason)) = invalid_obligation_payload(types) {
+    if let Some((owner, reason)) = invalid_obligation_payload(types) {
+        *at = Some(owner);
         return Err(error(1, "E_OBLIGATION", reason));
     }
     let has_obligations = linear.any();
     let linear_access = obligation_containment(types, false, true);
     for (index, ty) in types.iter().enumerate() {
+        *at = Some(index);
         if has_obligations && matches!(ty.kind, TypeKind::Function { .. } | TypeKind::Dyn { .. })
             && declared_children(&ty.kind).iter().any(|child| linear_access.at(*child)) {
             return Err(error(1, "E_OBLIGATION", "an indirect call cannot transfer or access a must-consume owner"));
         }
-        if has_obligations && declared_children(&ty.kind).iter().any(|child| linear_vector_ref(types, *child)) {
+        if has_obligations && declared_children(&ty.kind).iter().any(|child| owner_loan(types, *child)) {
             return Err(error(1, "E_OBLIGATION", "a linear owner loan may only be stored in a direct local or parameter"));
         }
         let carries_child = has_obligations && declared_children(&ty.kind).iter().any(|child| linear.at(*child));
@@ -5478,7 +5572,7 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
                 TypeKind::Struct { sealed, copy: false, must_consume: false, .. } => *sealed || tuple_fields(ty).is_some(),
                 TypeKind::Enum { copy: false, .. } | TypeKind::Vec { .. } => true,
                 TypeKind::Ref { inner, .. } => matches!(types[*inner].kind, TypeKind::Vec { .. })
-                    || linear_vector_ref(types, index),
+                    || owner_loan(types, index),
                 _ => false,
             };
             if !supported {
@@ -5534,6 +5628,7 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
         }
     }
     for index in 0..types.len() {
+        *at = Some(index);
         if matches!(types[index].kind, TypeKind::Guard { .. }) && guard_target(types, index).is_none() {
             return Err(error(
                 1,
@@ -5557,6 +5652,7 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
                 continue;
             }
             if colors[ty] == 1 {
+                *at = Some(ty);
                 return Err(error(
                     1,
                     "E_TYPE",
@@ -5572,6 +5668,7 @@ fn check_types(types: &[Type]) -> Result<(), Diagnostic> {
     }
     let contains_reference = reference_containment(types);
     for i in 0..types.len() {
+        *at = Some(i);
         if let TypeKind::Function { params, result, .. } = &types[i].kind {
             if contains_reference.at(*result) || matches!(types[*result].kind, TypeKind::Function { .. } | TypeKind::Dyn { .. } | TypeKind::Str | TypeKind::Slice { .. })
                 || params.iter().any(|ty| matches!(types[*ty].kind, TypeKind::Function { .. } | TypeKind::Dyn { .. } | TypeKind::Str | TypeKind::Slice { .. })) {
@@ -5610,7 +5707,7 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
     for path in &program.sources {
         if path.is_empty() { return Err(error(1, "E_IR", "source path is empty")); }
     }
-    check_types(&program.types)?;
+    check_types(program)?;
     for ty in &program.types {
         let Some(members) = &ty.seal_members else { continue; };
         let mut previous: Option<usize> = None;
@@ -5634,9 +5731,15 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
         if function.params > function.locals.len() || function.result >= program.types.len() {
             return Err(error(1, "E_IR", "invalid function signature"));
         }
-        if linear_vector_ref(&program.types, function.result) {
+        if owner_loan(&program.types, function.result) {
             let mut problem = error(1, "E_OBLIGATION", "a linear owner loan cannot be returned");
             problem.file = function.file;
+            for instruction in &function.body {
+                if matches!(instruction.op, Op::Return { .. }) {
+                    place_at(&mut problem, instruction, instruction.file.unwrap_or(function.file));
+                    break;
+                }
+            }
             return Err(problem);
         }
         for local in &function.locals {

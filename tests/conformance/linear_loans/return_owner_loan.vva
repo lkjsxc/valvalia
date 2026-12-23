@@ -1,4 +1,4 @@
-// expect: reject E_OBLIGATION
+// expect: reject E_OBLIGATION 4
 linear struct Batch { entries: Vec<i64> }
 impl Batch {
     fn leak(&mut self) -> &mut Batch { self }

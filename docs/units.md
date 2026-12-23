@@ -385,8 +385,8 @@ Changes to function ordering or diagnostic positions can conservatively miss.
 After import and package binding, the kernel constructs one
 `BoundDependencyInput`. For a projected body, the admission encoder and the
 ordinary checker share the compacted program and its `CanonicalTypeFacts`.
-Each retained type contributes six bits in order, each encoded as a
-little-endian 64-bit word in the `valvalia-opaque-admission-3` domain.
+Each retained type contributes seven bits in order, each encoded as a
+little-endian 64-bit word in the `valvalia-opaque-admission-4` domain.
 
 | Vector | Observation |
 | --- | --- |
@@ -394,10 +394,11 @@ little-endian 64-bit word in the `valvalia-opaque-admission-3` domain.
 | `linear` | Owned must-consume obligation |
 | `linear_access` | Obligation reachable through ownership or a loan |
 | `opaque_linear` | Reachable must-consume owner with no visible payload |
+| `linear_payload` | Storage that can lie inside a must-consume payload |
 | `destructors` | Registered destructor |
 | `release_shells` | Shell that can be released without additional cleanup |
 
-Compaction keeps surviving table order. The same map indexes all six
+Compaction keeps surviving table order. The same map indexes all seven
 vectors, including facts inherited from fields that disappeared. Seal
 origins retain their defining unit and slot. An absent member list and an
 explicit empty list have different encodings. Both deny access. The key

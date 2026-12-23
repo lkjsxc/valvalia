@@ -1,0 +1,7 @@
+// expect: reject E_OBLIGATION
+fn w() -> Vec<String> { vec![String::from("a"), String::from("bb")] }
+linear struct T { l: Vec<String> }
+fn put<X>(a: &mut X, b: X) { *a = b; }
+impl T { fn new() -> T { T { l: w() } } fn end(self) -> i64 { let l = self.l; l.len() as i64 }
+ fn f(&mut self) { put(&mut self.l, Vec::new()); } }
+pub fn probe() -> i64 { let mut t = T::new(); t.f(); t.end() }

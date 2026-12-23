@@ -1,0 +1,18 @@
+// expect: value 211
+struct Dir { name: u8, kids: Vec<Dir> }
+fn make(root: &mut Dir, path: &[u8]) {
+    let mut cur = root;
+    let mut i = 0usize;
+    while i < path.len() {
+        let mut k = 0usize;
+        while k < cur.kids.len() && cur.kids[k].name != path[i] { k += 1usize; }
+        if k == cur.kids.len() { cur.kids.push(Dir { name: path[i], kids: Vec::new() }); }
+        cur = &mut cur.kids[k];
+        i += 1usize;
+    }
+}
+pub fn probe() -> usize {
+    let mut r = Dir { name: 0u8, kids: Vec::new() };
+    make(&mut r, &[1u8, 2u8]); make(&mut r, &[1u8, 3u8, 4u8]);
+    r.kids[0usize].kids.len() * 100usize + r.kids.len() * 10usize + r.kids[0usize].kids[1usize].kids.len()
+}

@@ -1,0 +1,52 @@
+// expect: value 1037751
+// These run again, or are used outside the operand, and keep their reference.
+fn look(k: &String) -> bool { k.len() == 1usize }
+fn assigned() -> usize {
+    let mut flag = false;
+    let key = &mut flag;
+    *key = !*key || false;
+    if flag { 1usize } else { 0usize }
+}
+fn compound() -> usize {
+    let mut pair = (2usize, false);
+    let key = &mut pair;
+    key.0 += if key.0 == 2usize || key.1 { 3usize } else { 0usize };
+    pair.0
+}
+fn receiver() -> usize {
+    let mut flags: Vec<bool> = Vec::new();
+    let key = &mut flags;
+    key.push(key.len() == 0usize || false);
+    if flags[0usize] { 7usize } else { 0usize }
+}
+fn condition() -> usize {
+    let mut name = String::from("a");
+    let mut n = 0usize;
+    let key = &mut name;
+    while look(key) && n < 3usize || n < 5usize { n += 1usize; }
+    name.push('b');
+    n + name.len()
+}
+fn repeated() -> usize {
+    let mut name = String::from("a");
+    let key = &mut name;
+    let test = |n: usize| look(key) || n == 1usize;
+    let mut n = 0usize;
+    if test(0usize) { n += 1usize; }
+    if test(1usize) { n += 1usize; }
+    n + name.len()
+}
+fn guarded(value: Option<usize>) -> usize {
+    let mut name = String::from("ab");
+    let key = &mut name;
+    let n = match value {
+        Some(1usize) | Some(2usize) if look(key) || key.len() == 3usize => 1usize,
+        Some(n) if look(key) || n == 2usize => 8usize,
+        _ => 0usize,
+    };
+    n + name.len()
+}
+pub fn probe() -> usize {
+    assigned() + compound() * 10usize + receiver() * 100usize + condition() * 1000usize + repeated() * 10000usize
+        + guarded(Some(2usize)) * 100000usize
+}

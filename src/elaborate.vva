@@ -50,6 +50,8 @@ pub mod semantic;
 mod static_lifetimes;
 mod static_range;
 mod spec_discharge;
+mod projection_labels;
+mod store_flow;
 mod type_outlives;
 mod phantom;
 mod sugars;
@@ -916,6 +918,7 @@ fn elaborate_definitions(
     *footprint = container_replay::finish(&mut c);
     *structural = semantic::finish(&mut c);
     let inherited = spec_discharge::inherited_returns(&c);
+    c.propagate_stores();
     let mut program = ir::Program {
         sources: source_paths(source), types: c.types,
         functions: c.functions,
@@ -1847,6 +1850,7 @@ impl Compiler<'_> {
             const_constructors: BTreeSet::new(),
             reference_updates: references.clone(),
             reference_schedules: BTreeMap::new(),
+            evaluation: None,
             references,
             carriers: BTreeMap::new(),
             dependents: BTreeMap::new(),
@@ -2042,6 +2046,7 @@ struct Builder<'a, 'b> {
     references: Facts,
     reference_updates: Facts,
     reference_schedules: BTreeMap<(usize, usize), borrow_cleanup::ReferenceSchedule>,
+    evaluation: Option<borrow_cleanup::Evaluation>,
     carriers: borrow_cleanup::Dependencies,
     dependents: borrow_cleanup::Dependencies,
     assignment_types: BTreeMap<usize, usize>,
@@ -2817,16 +2822,7 @@ impl Builder<'_, '_> {
             };
             let last = match positions {
                 Some(positions) => {
-                    let mut at = 0;
-                    let mut limit = positions.len();
-                    while at < limit {
-                        let middle = at + (limit - at) / 2;
-                        if positions[middle] < end {
-                            at = middle + 1;
-                        } else {
-                            limit = middle;
-                        }
-                    }
+                    let at = borrow_cleanup::uses_before(positions, end);
                     if at == 0 {
                         None
                     } else {
@@ -3011,6 +3007,10 @@ impl Builder<'_, '_> {
         let imports = self.compiler.names.block_value_imports(id);
         self.bindings.enter_imports(&imports);
         let mut checking_dead = false;
+        let enclosing = self.evaluation;
+        let mut evaluation = borrow_cleanup::Evaluation {
+            locals: start, block: id, statement: 0, begin: block.span.start, end: block.span.end,
+        };
         for (statement, stmt) in block.statements.into_iter().enumerate() {
             if !self.reachable {
                 checking_dead = true;
@@ -3024,6 +3024,8 @@ impl Builder<'_, '_> {
                 a::Stmt::Expr { value, .. } => self.compiler.source.exprs[*value].span.end,
                 _ => 0,
             };
+            evaluation.statement = statement;
+            self.evaluation = if checking_dead { None } else { Some(evaluation) };
             match stmt {
                 a::Stmt::Let {
                     pattern,
@@ -3119,7 +3121,10 @@ impl Builder<'_, '_> {
             if self.reachable {
                 self.end_unused_borrows(start, id, statement, end, block.span.end, block.span.line);
             }
+            if end > evaluation.begin { evaluation.begin = end; }
+            evaluation.statement = statement + 1;
         }
+        self.evaluation = if self.reachable { Some(evaluation) } else { None };
         if !self.reachable {
             if let Some(tail) = block.tail {
                 self.reachable = true;
@@ -3148,6 +3153,7 @@ impl Builder<'_, '_> {
         } else {
             self.unit(block.span.line)
         };
+        self.evaluation = enclosing;
         self.cleanup(start, Some(result.0), block.span.line);
         self.bindings.truncate(bindings);
         self.bindings.leave_imports(&imports);
@@ -4031,7 +4037,12 @@ impl Builder<'_, '_> {
         right: usize,
         line: usize,
     ) -> Result<(usize, usize)> {
+        let temporaries = self.live.len();
         let (condition, _) = self.expr(left, Some(ir::BOOL))?;
+        // Rust ends the temporaries of either operand with that operand.
+        self.cleanup(temporaries, Some(condition), line);
+        let next = self.compiler.source.exprs[right].span.start;
+        self.end_operand_borrows(left, next, line);
         let result = self.local(ir::BOOL, "$if", true);
         self.emit(ir::Op::If { condition }, line);
         let state = self.snapshot();
@@ -4082,11 +4093,14 @@ impl Builder<'_, '_> {
     ) -> Result<(usize, usize)> {
         let expected = context.ty();
         let temporaries = self.live.len();
-        let (condition, _) = self.expr(condition, Some(ir::BOOL))?;
+        let test = condition;
+        let (condition, _) = self.expr(test, Some(ir::BOOL))?;
         // Condition temporaries finish before either branch, as for a loop
         // condition: a borrow guard taken to test a cell must be released
         // before the selected block acquires that cell again.
         self.cleanup(temporaries, Some(condition), line);
+        let next = self.compiler.source.blocks[then_block].span.start;
+        self.end_operand_borrows(test, next, line);
         self.emit(ir::Op::If { condition }, line);
         let state = self.snapshot();
         let before = self.live.len();
@@ -4247,7 +4261,11 @@ impl Builder<'_, '_> {
         });
         self.emit(ir::Op::Loop, line);
         if let Some(condition) = condition {
+            // The condition runs again after the body.
+            let once = self.evaluation;
+            self.evaluation = None;
             let (c, _) = self.expr(condition, Some(ir::BOOL))?;
+            self.evaluation = once;
             // Condition temporaries finish on both edges, before the body or
             // exit. In particular, index locals and owned method receivers
             // cannot remain live only in IR across the next loop iteration.
@@ -5750,6 +5768,7 @@ impl Builder<'_, '_> {
             }
             if let Some(hint) = self.hint(*expression) {
                 self.infer_constructor_hint(
+                    *expression,
                     definition.fields[*field].ty,
                     hint,
                     &mut target.substitutions,
@@ -5765,7 +5784,7 @@ impl Builder<'_, '_> {
                 &target.substitutions,
                 &mut coercion_substitutions,
             )?;
-            self.infer_type(pattern, value.1, &mut target.substitutions)?;
+            self.infer_argument(*expression, pattern, value.1, &mut target.substitutions)?;
             ordered[field] = Some(value);
         }
         let base_place = if let Some(base) = base {

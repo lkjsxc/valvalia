@@ -1554,6 +1554,7 @@ impl Builder<'_, '_> {
                 const_constructors: BTreeSet::new(),
                 reference_updates: references.clone(),
                 reference_schedules: BTreeMap::new(),
+                evaluation: None,
                 references,
                 carriers: BTreeMap::new(),
                 dependents: BTreeMap::new(),

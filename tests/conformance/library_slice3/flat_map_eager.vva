@@ -1,0 +1,7 @@
+// expect: trap R0001
+fn pages(extents: &[(usize, usize)], budget: usize) -> Vec<usize> {
+    extents.iter().flat_map(|e: &(usize, usize)| e.0..e.0 + e.1).take(budget).collect()
+}
+pub fn probe() -> i32 {
+    pages(&[(90usize, 1usize), (usize::MAX, 1)], 2).len() as i32
+}

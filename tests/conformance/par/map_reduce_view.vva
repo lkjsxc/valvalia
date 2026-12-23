@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+use std::slice::par_map_reduce;
+fn main() {
+    let data = [1i32, 2, 3];
+    par_map_reduce(&data, 2, |_start: usize, part: &[i32]| &part[0], |a: &i32, _b: &i32| a);
+}

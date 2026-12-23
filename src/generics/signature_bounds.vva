@@ -179,7 +179,7 @@ fn prerequisites(
                 implemented = push(terms, Term::DeclaredTrait(declaration, pattern));
             }
         }
-        let Some(mut substitutions) = match_terms(
+        let Some(substitutions) = match_terms(
             terms,
             vec![(target, ty), (implemented, query)],
             &flexible,
@@ -187,79 +187,8 @@ fn prerequisites(
         ) else {
             continue;
         };
-        // Callable output equations may determine an implementation parameter
-        // absent from its nominal target. Only implementation variables are
-        // flexible; the caller's type/region variables remain rigid.
-        loop {
-            let before = substitutions.len();
-            let mut current = BTreeMap::new();
-            for (name, id) in &environment {
-                let value = match terms[*id] {
-                    Term::Variable(variable) | Term::ConstantVariable(variable) => {
-                        substitutions.get(&variable).copied().unwrap_or(*id)
-                    }
-                    _ => *id,
-                };
-                current.insert(name.clone(), value);
-            }
-            // Callable equations use the same trait-qualified projection as
-            // the caller's known bound. Keep the parameter arena itself free
-            // of derived entries: only its original variables are flexible.
-            parameter_projection_terms(source, &implementation.generics, &mut current, terms);
-            for parameter in &implementation.generics {
-                if parameter.lifetime {
-                    continue;
-                }
-                let value = *current.get(&parameter.name).unwrap();
-                if matches!(terms[value], Term::Variable(variable) | Term::ConstantVariable(variable) if flexible.contains(&variable))
-                {
-                    continue;
-                }
-                for constraint in &parameter.bounds {
-                    if !matches!(&source.types[*constraint].kind, Type::Path(path)
-                        if path.declaration.is_none() && matches!(path.name.as_str(), "Fn" | "FnMut" | "FnOnce"))
-                    {
-                        continue;
-                    }
-                    let pattern = bound_type(source, *constraint, value, &current, terms)?;
-                    let mut found: Option<BTreeMap<usize, usize>> = None;
-                    let mut ambiguous = false;
-                    for (known_ty, known_bound) in known {
-                        if !equivalent(terms, value, *known_ty) {
-                            continue;
-                        }
-                        let Some(candidate) = match_terms(
-                            terms,
-                            vec![(pattern, *known_bound)],
-                            &flexible,
-                            substitutions.clone(),
-                        ) else {
-                            continue;
-                        };
-                        if found.as_ref().is_some_and(|prior| {
-                            prior.len() != candidate.len()
-                                || prior.iter().any(|(variable, previous)| {
-                                    candidate
-                                        .get(variable)
-                                        .is_none_or(|next| !equivalent(terms, *previous, *next))
-                                })
-                        }) {
-                            ambiguous = true;
-                            break;
-                        }
-                        found = Some(candidate);
-                    }
-                    if !ambiguous {
-                        if let Some(found) = found {
-                            substitutions = found;
-                        }
-                    }
-                }
-            }
-            if substitutions.len() == before {
-                break;
-            }
-        }
+        let substitutions = determined_parameters(
+            source, implementation, &environment, &flexible, substitutions, terms, known)?;
         let mut resolved = BTreeMap::new();
         let mut complete = true;
         for (name, id) in environment {
@@ -362,6 +291,87 @@ fn prerequisites(
     Ok(selected)
 }
 
+/// Callable output and associated type equations may determine an
+/// implementation parameter absent from its nominal target. Only implementation variables are
+/// flexible; the caller's type/region variables remain rigid.
+fn determined_parameters(
+    source: &Program, implementation: &Impl, environment: &BTreeMap<String, usize>,
+    flexible: &BTreeSet<usize>, mut substitutions: BTreeMap<usize, usize>, terms: &mut Vec<Term>, known: &[Goal],
+) -> Result<BTreeMap<usize, usize>, Diagnostic> {
+    loop {
+        let before = substitutions.len();
+        let mut current = BTreeMap::new();
+        for (name, id) in environment {
+            let value = match terms[*id] {
+                Term::Variable(variable) | Term::ConstantVariable(variable) => {
+                    substitutions.get(&variable).copied().unwrap_or(*id)
+                }
+                _ => *id,
+            };
+            current.insert(name.clone(), value);
+        }
+        // Callable equations use the same trait-qualified projection as
+        // the caller's known bound. Keep the parameter arena itself free
+        // of derived entries: only its original variables are flexible.
+        parameter_projection_terms(source, &implementation.generics, &mut current, terms);
+        for parameter in &implementation.generics {
+            if parameter.lifetime {
+                continue;
+            }
+            let value = *current.get(&parameter.name).unwrap();
+            if matches!(terms[value], Term::Variable(variable) | Term::ConstantVariable(variable) if flexible.contains(&variable))
+            {
+                continue;
+            }
+            for constraint in &parameter.bounds {
+                if !matches!(&source.types[*constraint].kind, Type::Path(path)
+                    if !path.bindings.is_empty() || path.declaration.is_none()
+                        && matches!(path.name.as_str(), "Fn" | "FnMut" | "FnOnce"))
+                {
+                    continue;
+                }
+                let pattern = bound_type(source, *constraint, value, &current, terms)?;
+                let mut found: Option<BTreeMap<usize, usize>> = None;
+                let mut ambiguous = false;
+                for (known_ty, known_bound) in known {
+                    if !equivalent(terms, value, *known_ty) {
+                        continue;
+                    }
+                    let Some(candidate) = match_terms(
+                        terms,
+                        vec![(pattern, *known_bound)],
+                        flexible,
+                        substitutions.clone(),
+                    ) else {
+                        continue;
+                    };
+                    if found.as_ref().is_some_and(|prior| {
+                        prior.len() != candidate.len()
+                            || prior.iter().any(|(variable, previous)| {
+                                candidate
+                                    .get(variable)
+                                    .is_none_or(|next| !equivalent(terms, *previous, *next))
+                            })
+                    }) {
+                        ambiguous = true;
+                        break;
+                    }
+                    found = Some(candidate);
+                }
+                if !ambiguous {
+                    if let Some(found) = found {
+                        substitutions = found;
+                    }
+                }
+            }
+        }
+        if substitutions.len() == before {
+            break;
+        }
+    }
+    Ok(substitutions)
+}
+
 // Parent membership alone does not establish a particular associated equation.
 // Replay only an exact implementation whose complete prerequisites follow from
 // the caller's assumptions. Rigid query parameters never become inference variables.
@@ -393,6 +403,8 @@ pub(super) fn inherited_projection_terms(source: &Program, index: &Implementatio
         let implemented = bound_type(source, trait_type, target, &environment, terms)?;
         let Some(substitutions) = match_terms(terms, vec![(target, receiver), (implemented, bound)],
             &flexible, BTreeMap::new()) else { continue; };
+        let substitutions = determined_parameters(
+            source, implementation, &environment, &flexible, substitutions, terms, known)?;
         let mut resolved = BTreeMap::<String, usize>::new();
         let mut complete = true;
         for (name, value) in environment {

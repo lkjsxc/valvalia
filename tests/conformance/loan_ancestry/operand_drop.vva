@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// The destructor still reads the reference at the end of the block.
+struct Hold<'a> { text: &'a mut String }
+impl Drop for Hold<'_> { fn drop(&mut self) { self.text.push('d'); } }
+pub fn probe() -> usize {
+    let mut name = String::from("ab");
+    let hold = Hold { text: &mut name };
+    if hold.text.len() == 1usize || name.len() == 2usize { 1usize } else { 0usize }
+}

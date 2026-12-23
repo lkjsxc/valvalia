@@ -1,0 +1,23 @@
+// expect: value 41239
+// The owner is usable again after the last use of the cursor.
+struct Node { value: usize, next: Option<Box<Node>> }
+fn list(n: usize) -> Node {
+    let mut head = Node { value: n, next: None };
+    let mut i = n - 1usize;
+    while i > 0usize { head = Node { value: i, next: Some(Box::new(head)) }; i -= 1usize; }
+    head
+}
+fn digits(list: &Node) -> usize {
+    let mut at = list; let mut t = at.value;
+    while let Some(next) = &at.next { at = next; t = t * 10usize + at.value; }
+    t
+}
+fn push(head: &mut Node, value: usize) -> usize {
+    let mut cur = &mut *head;
+    while cur.next.is_some() { cur = cur.next.as_mut().unwrap(); }
+    cur.next = Some(Box::new(Node { value, next: None }));
+    let mut n = 1usize; let mut at: &Node = &*head;
+    while let Some(next) = &at.next { at = next; n += 1usize; }
+    n
+}
+pub fn probe() -> usize { let mut l = list(3usize); push(&mut l, 9usize) * 10000usize + digits(&l) }

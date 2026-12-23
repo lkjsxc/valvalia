@@ -1,0 +1,16 @@
+// expect: value 5021
+use std::collections::BTreeMap;
+struct State { map: BTreeMap<i64, String>, n: i64 }
+linear struct Change { state: State }
+impl Change {
+    fn begin() -> Change { Change { state: State { map: BTreeMap::new(), n: 0i64 } } }
+    fn put(&mut self, k: i64, v: &str) { self.state.map.insert(k, String::from(v)); }
+    fn cut(&mut self, k: i64) { if let Some(s) = self.state.map.remove(&k) { self.state.n += s.len() as i64; } }
+    fn end(self) -> i64 { let s = self.state; s.map.len() as i64 * 1000i64 + s.n }
+}
+fn work(c: &mut Change) {
+    let mut i = 0i64;
+    while i < 40i64 { c.put(i % 8i64, "seven77"); i += 1i64; }
+    c.cut(1i64); c.cut(2i64); c.cut(3i64); c.cut(100i64);
+}
+pub fn probe() -> i64 { let mut c = Change::begin(); work(&mut c); c.end() }

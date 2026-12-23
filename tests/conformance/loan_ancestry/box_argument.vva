@@ -1,0 +1,9 @@
+// expect: reject E_TYPE 5
+// The mismatch is reported at the argument, not at the library's declaration.
+fn get(slot: &mut Option<Box<usize>>) -> Result<&mut usize, i64> {
+    match slot {
+        Some(node) => Ok(node),
+        None => Err(1i64),
+    }
+}
+pub fn probe() -> usize { let mut s = Some(Box::new(4usize)); match get(&mut s) { Ok(n) => *n, Err(_) => 0usize } }

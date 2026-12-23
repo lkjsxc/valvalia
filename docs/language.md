@@ -919,6 +919,7 @@ coercion; inferred type equality alone never converts a move to a reborrow.
 | External parameter writes | May clear a leaf, keep its entry origin, move a shared view within its old referent, or store a shared view from its declared inputs. A parser can therefore advance its own remainder: `self.rest = &self.rest[1..]` ([case](../tests/conformance/container_views/cursor_words.vva)). Direct calls add declared origins to caller storage. | A different origin without a checked store contract gives E_BORROW. So does a step to an object behind another reference, such as the next node of a list of references ([refusal](../tests/conformance/container_views/cursor_list.vva)). An erased callable or dynamic method cannot carry a store contract. |
 | Writes through opaque results | Reference-free writes preserve sibling leaves/tag facts. Shared container writes add origins to every matching leaf under the bound. Other reference-bearing writes require an exact destination identity. | A conservative alias footprint cannot authorize clearing sibling reference evidence; mutate through the original exact place. |
 | Holder lifetime | A local whose destruction runs no code and frees nothing, such as `Option<&T>`, a tuple of views, an iterator or a parser over borrowed input, ends after its last use, like a plain reference ([case](../tests/conformance/loan_ancestry/holder_named_tuple.vva)). It keeps its loan while a live value derived from it does. The unnamed values of a `let` initializer and a match or `if let` scrutinee follow the same rule: what the bindings do not need ends before the arm body, and `let .. else` ends the rest with the last use of its bindings ([match](../tests/conformance/loan_ancestry/holder_match_move.vva), [let else](../tests/conformance/loan_ancestry/holder_let_else.vva)). A value with a destructor, an owned allocation or a guard keeps its lexical end, and owning scrutinee temporaries last through the arms. A temporary source view also lasts through a self-slice assignment. A reference result of a generic iterator adapter such as `iter().find(..)` keeps its iterator through arms that may bind its payload. | End the carrier's lexical scope before exclusive access. Evaluate a to_vec copy as { let saved = expression; saved } to end its temporary source view first. The same form ends an iterator adapter's iterator before a later match on the saved result in the demonstrated associated, generic and generic-closure cases ([associated](../tests/conformance/pass/iterator_saved_in_impl.vva), [generic](../tests/conformance/pass/iterator_saved_generic_find.vva), [closure](../tests/conformance/pass/iterator_saved_generic_closure.vva)); a live payload still borrows the source ([refusal](../tests/conformance/fail/iterator_saved_live_payload.vva)). Mutable method receivers borrow before arguments: read a scalar self.field argument into a local before calling the method. Before returning a sliced owner, compute a scalar result inside { let view = &owner.bytes[range]; view.len() }, then assign it outside that scope. |
+| Operand lifetime | A reference that only an `if` condition or a left operand of `&&` or `\|\|` still uses ends there, with the temporaries, before the branches or the right operand ([case](../tests/conformance/loan_ancestry/operand_ends.vva)). | Loop conditions and match guards keep it, because they can run again. So does another use in the same statement, or in another branch or arm. Evaluate the operand into a `let` first ([kept](../tests/conformance/loan_ancestry/operand_keeps.vva)). |
 
 Use `split_at_mut` to update both sides of a cut. The cut is relative to
 the input slice, including when it starts partway through a larger buffer.
@@ -1167,14 +1168,29 @@ owner. [Authenticated package contract](units.md#checked-generic-families)
 The payload must be private to the defining module. `pub(self)` and a
 visibility path resolving to that module are allowed. Sibling and descendant
 modules may pass the whole token to a provider function, but only the defining
-module may access its field. This also applies to tuple patterns. An exclusive
-loan of a token with a `Vec` payload can cross direct function calls. A
-receiver such as `fn record(&mut self, value: i64)` can use
-`self.entries.push(value)` or pass `&mut self.entries` to a helper that only
-appends. The checker follows the loan and the selected callees through
-branches and forwarding. Copies and clean loan release leave the obligation
-on the token. Moving, replacing, dropping, or returning an alias of the
-borrowed payload is refused. The payload type cannot
+module may access its field. This also applies to tuple patterns. A token can be
+lent with `&` or `&mut` to direct function calls, and the borrower can lend
+it on. The token stays with its owner, who still has to consume it:
+
+```rust
+linear struct Change { state: State }
+impl Change {
+    fn write(&mut self, n: i64) { self.state.log.push(n); self.state.size += n; }
+    fn commit(self) -> i64 { let state = self.state; state.size }
+}
+fn work(change: &mut Change) { change.write(1i64); change.write(2i64); }
+```
+
+A borrower can read the payload and change its parts: assign a field, push to
+and pop from a `Vec`, insert into a map, or pass a loan of a part to a helper
+that does so. It cannot move, replace or drop the payload itself, here
+`self.state`, or return a reference into it. When the payload is a `Vec`,
+`push` and `pop` change parts of it and `self.entries = Vec::new()` replaces
+it. A part can be replaced but not moved out without a replacement, as behind
+any other loan. The checker follows the loan through helpers, branches and views whose
+exact element it does not know. The loan of a token can only be a local or a
+parameter; it cannot be returned, stored in a value or captured by a closure.
+The payload type cannot
 contain `Cell` or `RefCell` at any depth in its declared type graph because
 a shared reference to that storage can replace its contents. The same graph
 may not contain a trait object such as `Box<dyn Store>`: the concrete type
@@ -1238,7 +1254,10 @@ unsized alias defaults also retain located `E_UNSUPPORTED` boundaries.
 
 Definition checking solves structural constraints over lexical binding/expression identities using rigid generic parameters and declared assumptions; specialization uses the checked plan.
 Assignments/returns, signatures, composite literals, fields, aliases, projections and scalar patterns check. Expected types flow inward; unsuffixed integers default after known constraints propagate.
-Unequal byte-string branches passed to &[u8] need &b"..."[..] views. Generic/receiver context may require annotations: use BTreeSet::<String>::new() for owned text before later insert calls.
+Unequal byte-string branches passed to &[u8] need &b"..."[..] views. A later `insert("key".to_string())` supplies the element type of
+[`BTreeSet::new()`](../tests/diagnostics/set_constructor_inference.vva).
+A later [`Some` assignment](../tests/diagnostics/option_constructor_inference.vva)
+can do the same for `None`.
 Complete Rust inference is not promised. [Inference case](../tests/reference/inference.vva).
 
 A solved type is not a coercion site: Some(r), inferred generic fields and identity(r) move unconstrained mutable r; reuse is E_MOVE.
@@ -2332,7 +2351,11 @@ retain their existing boundaries. A literal precision applies to floats and
 truncates text to that many characters; integers ignore it, as in Rust.
 
 Option/Result also provide map, map_or/map_or_else, and_then/or_else/unwrap_or_else;
-Option has filter and Result map_err. A map_err closure needs known input/result types: annotate the missing type. For a literal.to_string() result use |_| -> std::String { literal.to_string() }; this supplies the result type while preserving receiver evaluation and the closure's capture/return/? scope. String ordering/from conversion, scalar
+Option has filter and Result map_err. The direct `str::to_string` method supplies
+the library `String` type during inference. A closure can borrow a local initialized
+with that method, or return its result as in `map_err(|_| "invalid".to_string())`.
+[Closure inference cases](../tests/conformance/pass/closure_text_result.vva).
+String ordering/from conversion, scalar
 ASCII helpers and min/max are ordinary source conveniences, not general trait evidence.
 [Formatting case](../tests/reference/formatting.vva).
 
@@ -2363,6 +2386,25 @@ calls the function once per item with a mutable borrow of the state and the item
 by value. It returns the function's `Option` directly. A later `next` can resume
 after a callback returns `None`. Both adapters also allow the source to resume
 after it returns `None`.
+
+[`flat_map`](../tests/conformance/library_slice3/flat_map_pages.vva) and
+[`flatten`](../tests/conformance/library_slice3/flatten_peekable.vva) are lazy:
+the next outer item is requested only after the current inner sequence ends and
+has been destroyed. The inner sequence may
+[borrow the outer item](../tests/conformance/library_slice3/flat_map_borrowed.vva)
+or the closure's captures. `peekable` remembers one item, including the end, for
+`peek` and `next_if`. `copied` and `cloned` follow any iterator of shared
+references. `FlatMap`, `Flatten` and `Peekable` take Rust's type parameters as
+aliases, because a field cannot yet name `I::Item`.
+`skip_while`, `map_while`, `step_by`, `nth`, `last`, `reduce`, `partition`,
+`rposition`, `std::iter::once` and `std::iter::repeat` follow Rust. `step_by(0)`
+traps. [Cases](../tests/conformance/library_slice3/adapters.vva)
+
+A type parameter fixed by an associated type or a callable result carries the
+origins of the inputs that determine it. In
+`fn fill<I: Iterator>(out: &mut Vec<I::Item>, from: I)` the vector may therefore
+[keep views from the iterator](../tests/conformance/library_slice3/extend_borrowed.vva),
+and the caller keeps those loans.
 
 [`std::iter::successors`](../tests/conformance/pass/iterator_successors.vva)
 starts with an optional item. Each successful poll computes the next option from
@@ -2447,6 +2489,17 @@ The facade reexports `borrow`, `cmp`, `fmt`, `iter`, `marker`, `mem`,
 `num`, `option`, `result`, `slice`, `str` and its prelude; its `ops`
 module exposes the admitted range contracts. This namespace is a source graph
 over the same library declarations used by `std`.
+
+Every integer width has `abs_diff`, `pow` and `checked_pow`. Signed widths add
+`unsigned_abs` and `signum`. Unsigned widths add `div_ceil`, `is_multiple_of`
+and `next_multiple_of`. `pow` multiplies with ordinary `*` and forms no unused
+square. `clamp` accepts any `Ord` value and traps on an empty range.
+`bool::then_some` and `then` return an `Option`.
+[Cases](../tests/conformance/library_slice3/integers.vva)
+
+`cmp::Reverse` exchanges the operands of its field's order, so a `BinaryHeap`
+of [reversed costs](../tests/conformance/library_slice3/reverse.vva) pops the
+least first.
 
 `Borrow<T>` and `BorrowMut<T>` provide same-value borrowed projections.
 `cmp::min/max` and the prelude's `ScalarOrder::cmp` use the ordinary `Ord`
@@ -2801,6 +2854,14 @@ divides the number of chunks in half and uses `split_at_mut` at a chunk
 boundary. For example, a size of four on nine elements gives starts
 0, 4 and 8 with lengths 4, 4 and 1.
 
+`par_map_reduce(&items, size, map, combine)` calls `map(start, chunk)` for the
+same chunks and joins the owned results with `combine(left, right)`. It returns
+`None` for empty input. The chunks split at half their count and join left
+first at every thread count, so the result never depends on threads. `size` is
+part of a floating-point result, which can differ from the left fold:
+[this f32 sum](../tests/conformance/par/map_reduce.vva) is 0 with two elements
+per chunk and 1 in one chunk.
+
 Use `par_chunks_mut_with(&mut items, size, a, b, visit)` to pass two
 shared inputs directly. The visitor receives `(start, chunk, a, b)`.
 The inputs can be slices or strings. Use `&()` for an unused input.
@@ -2934,7 +2995,12 @@ Every possible owner stays borrowed. The checker revisits earlier accesses
 when another origin is added, so [a write before the assignment](../tests/conformance/loan_ancestry/header_write.vva)
 can conflict on the next iteration. A shared cursor may
 [walk an owned list](../tests/conformance/loan_ancestry/loop_list_walk.vva); the
-whole list stays borrowed. An exclusive view needs stable origins.
+whole list stays borrowed. An exclusive cursor may walk the same way to
+[update](../tests/conformance/loan_ancestry/cursor_update.vva),
+[append](../tests/conformance/loan_ancestry/cursor_append.vva),
+[remove](../tests/conformance/loan_ancestry/cursor_remove.vva) or
+[insert](../tests/conformance/loan_ancestry/cursor_tree.vva) nodes. While it lives,
+neither the owner nor a view of a node it passed can be used.
 Definite initialization intersects
 at branches while possible owners/holes/loans union; reads need definite presence
 and every possible holder participates in borrow checks. Safe descriptor-only

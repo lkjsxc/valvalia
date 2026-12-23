@@ -1,0 +1,6 @@
+// expect: trap R0005
+use std::slice::par_map_reduce;
+fn main() {
+    let data = [0i32; 0];
+    par_map_reduce(&data, 0, |_start: usize, part: &[i32]| part.len(), |a: usize, b: usize| a + b);
+}

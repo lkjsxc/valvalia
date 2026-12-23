@@ -1,0 +1,22 @@
+// expect: value 0
+// Each inner sequence is destroyed before the next outer item is requested.
+use std::cell::RefCell;
+struct Mark<'a> { log: &'a RefCell<Vec<usize>>, id: usize }
+impl<'a> Drop for Mark<'a> { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+fn make(log: &RefCell<Vec<usize>>, id: usize) -> Vec<Mark> { vec![Mark { log, id }, Mark { log, id: id + 1 }] }
+pub fn probe() -> i32 {
+    let log: RefCell<Vec<usize>> = RefCell::new(Vec::new());
+    {
+        let mut iter = (0usize..3).flat_map(|i: usize| make(&log, i * 10));
+        let first = iter.next().unwrap();
+        let second = iter.next().unwrap();
+        if log.borrow().len() != 0 { return 1; }
+        drop(second);
+        let third = iter.next().unwrap();
+        drop(first);
+        if third.id != 10 { return 2; }
+    }
+    let seen = log.borrow().clone();
+    if seen != vec![1usize, 0, 10, 11] { return 3; }
+    0
+}

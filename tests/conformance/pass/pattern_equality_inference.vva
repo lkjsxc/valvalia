@@ -1,0 +1,25 @@
+// expect: value true
+// witness: {}
+use std::collections::BTreeMap;
+
+struct Entry { name: String, bytes: Vec<u8> }
+
+fn consistent(entries: &[Entry]) -> bool {
+    let mut seen = BTreeMap::new();
+    for entry in entries {
+        let Entry { name, bytes } = entry;
+        if let Some((_, prior)) = seen.get(name) {
+            if prior != bytes { return false; }
+            continue;
+        }
+        seen.insert(name.clone(), (0usize, bytes.clone()));
+    }
+    true
+}
+
+pub fn probe() -> bool {
+    !consistent(&[
+        Entry { name: "x".to_string(), bytes: vec![1] },
+        Entry { name: "x".to_string(), bytes: vec![2] },
+    ])
+}

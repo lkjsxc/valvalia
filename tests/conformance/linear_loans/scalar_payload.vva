@@ -1,0 +1,10 @@
+// expect: value 7
+linear struct Token { count: i64 }
+impl Token {
+    fn new() -> Token { Token { count: 5i64 } }
+    fn more(&mut self) { self.count += 1i64; }
+    fn seen(&self) -> i64 { self.count }
+    fn end(self) -> i64 { let Token { count } = self; count }
+}
+fn twice(t: &mut Token) { t.more(); t.more(); }
+pub fn probe() -> i64 { let mut t = Token::new(); twice(&mut t); let n = t.seen(); t.end() * n / n }

@@ -983,9 +983,8 @@ reference holders join the loop entry as they join after a branch, in four parts
 
 - **Presence.** An enum leaf may hold a view on one edge and be proven absent on
   the other. The entry then records both, and an access must be valid with the
-  view present. The entry keeps its own loan of any kind; it adopts one from a
-  backedge only if that is shared. A leaf with neither a loan nor evidence
-  of absence on one edge refuses.
+  view present. A leaf with neither a loan nor evidence of absence on one edge
+  refuses, and so does a leaf that is shared on one edge and exclusive on the other.
 - **Origins.** The entry takes the union, retaining a bound when both a bound and
   its exact counterpart occur. A subset on a backedge is covered. An origin is kept
   as it is if it has no partition and names static storage, or a local or parameter
@@ -997,8 +996,15 @@ reference holders join the loop entry as they join after a branch, in four parts
   [tree](../tests/conformance/loan_ancestry/loop_tree_walk.vva). There are finitely
   many such origins. A path through a guard is not widened.
 - **Links.** Links to live holders, and footprints of copied references, join as
-  after a branch. A link to a loan that ended must already be in the entry loan: its
-  name would mean another loan in the next iteration.
+  after a branch. A link to a loan that ended names its instruction, which would
+  mean another loan in the next iteration. It must already be in the entry loan, or
+  the joined origins must cover its footprint, which makes the link redundant.
+  An exclusive view reached through a loan that ended takes that loan's origins
+  where they cover its own. An [exclusive cursor](../tests/conformance/loan_ancestry/cursor_update.vva)
+  therefore replaces the loan it moves on through and claims the same storage:
+  [the owner](../tests/conformance/loan_ancestry/cursor_owner_cut.vva) and
+  [nodes behind it](../tests/conformance/loan_ancestry/cursor_behind.vva) stay unusable
+  while it lives.
 - **Permissions.** While a generic definition is verified, a call can retain an
   argument for a named region. A permission to use it survives where each edge
   grants it, has no such call, or retains nothing the loan overlaps.
@@ -1199,21 +1205,32 @@ through sealed structs, tuples, affine enums and vectors, including direct
 function parameters and results. It refuses unsupported storage edges,
 dynamic erasure, custom Drop and intrinsics other than the checked vector
 transfer operations. Indirect signatures and captured environments also
-exclude loans that provide access to a linear owner. An exclusive reference
-to a one-field linear owner with a `Vec` payload may live in a direct local or
-parameter. The loan starts from a whole local. Its payload can be reborrowed.
+exclude loans that provide access to a linear owner. A reference
+to a linear owner with a visible payload may live in a direct local or
+parameter. The loan starts from a whole local, or reborrows such a loan. Its
+payload can be reborrowed, and `assign` can update a `Copy` part of a payload
+that is still present.
 At each reachable instruction the
-checker resolves descriptor origins and records writes, extraction of affine
-storage, and escaping aliases. `vec_push` writes and consumes its receiver
-descriptor. `vec_pop` also removes storage from the logical payload. Copies and
-releasing a descriptor leave the owner live. Destructive or escaping uses of
-a protected loan are refused at the instruction or direct call that performs
-them.
+checker resolves descriptor origins and records writes, extraction of the
+affine value at a place, removal of storage strictly inside a place, and
+escaping aliases. `vec_push` writes and consumes its receiver descriptor.
+`vec_pop` also removes from inside its receiver. Copies and releasing a
+descriptor leave the owner live. A protected loan is one whose referent is the
+payload of an owner or a part of it. Its aliases may not escape, and the
+payload itself may not be extracted. Parts may be extracted or removed. The
+checker refuses at the instruction or direct call that performs the operation.
+
+A loan with a bounded source is treated as a loan of the payload if an owner
+lies in or behind the bound and the referent type can occur in an owner's
+payload. If the bound is a payload without an owner in it, a referent of
+another type is a part, and one of the payload's own type may be the payload.
 
 Each summary is indexed by input reference leaf, with field and variant paths
 for affected storage. A path denotes its subtree. Dynamic or unresolved paths
 widen to their visible prefix, and paths longer than 16 steps widen to the
-first 16. The checker composes reachable calls to a fixed point using the
+first 16. An extraction whose path was widened becomes a removal at the prefix.
+A removal that a callee performs behind a loan stored in its input counts as
+extraction of that loan's referent, because the row does not name which part. The checker composes reachable calls to a fixed point using the
 numeric callee operand and the resolved argument origins at each site.
 Optimizer recheck recomposes these calls even when the caller body is reused.
 The same write paths support a frame check at a selected call site. Writing a

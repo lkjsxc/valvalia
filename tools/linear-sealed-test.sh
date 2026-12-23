@@ -276,4 +276,47 @@ refuse summary-provider-widened E_OBLIGATION "$payload_reason" \
     "$compiler" build-units "${summary_options[@]}" --store "$work/summary-store"
 grep -Eq 'app.vva:7:[0-9]+: E_OBLIGATION ' "$work/summary-provider-widened.err"
 cmp "$work/summary-image" "$work/summary-before"
+
+# The provider's row hides its fields. Changing a field of a sealed payload is
+# a part operation; replacing the sealed value replaces the payload.
+mkdir "$work/parts" "$work/parts-store"
+cp "$effects/"{whole,units}.vva "$work/parts/"
+cat > "$work/parts/owner.vva" <<'VVA'
+pub sealed struct Log { name: String, n: i64 }
+impl Log {
+    pub fn new() -> Log { Log { name: String::from("a"), n: 1i64 } }
+    pub fn rename(&mut self) { self.name = String::from("three"); }
+    pub fn reset(&mut self) { *self = Log::new(); }
+    pub fn size(&self) -> i64 { self.name.len() as i64 + self.n }
+}
+VVA
+cat > "$work/parts/app.vva" <<'VVA'
+linear struct Change { log: crate::owner::Log }
+impl Change {
+    fn new() -> Change { Change { log: crate::owner::Log::new() } }
+    fn edit(&mut self) {
+        self.log.rename();
+    }
+    fn end(self) -> i64 { let log = self.log; log.size() * 7i64 }
+}
+pub fn main(mut out: Stdout) {
+    let mut change = Change::new();
+    change.edit();
+    out.write(format!("{}\n", change.end()).as_bytes());
+}
+VVA
+part_options=(units.vva --source-dir "$work/parts" --library-dir library --store-key "$work/key"
+    --store "$work/parts-store" --grant out -o "$work/parts-image")
+part_whole=(whole.vva --source-dir "$work/parts" --library-dir library --no-store --grant out)
+"$compiler" build-units "${part_options[@]}"
+"$work/parts-image" > "$work/parts.out"
+cmp "$work/42" "$work/parts.out"
+for engine in native interpreter; do
+    "$compiler" run "${part_whole[@]}" --engine "$engine" > "$work/parts.out"
+    cmp "$work/42" "$work/parts.out"
+done
+sed -i 's/log.rename/log.reset/' "$work/parts/app.vva"
+refuse parts-units E_OBLIGATION "$payload_reason" "$compiler" build-units "${part_options[@]}"
+refuse parts-whole E_OBLIGATION "$payload_reason" "$compiler" run "${part_whole[@]}"
+for label in parts-units parts-whole; do grep -Eq 'app.vva:5:[0-9]+: E_OBLIGATION ' "$work/$label.err"; done
 echo 'ok checked mutation summaries across source, raw IR, engines and cold and warm units'
