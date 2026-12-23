@@ -144,9 +144,9 @@ pub fn unsafe_footprint_predicate_tests() -> usize {
         "let result = unsafe { match value { 0 => 1, _ => 2 } };".to_string(),
         "let result = unsafe { function::<Vec<Vec<i64>>>(value) };".to_string(),
         "let result = unsafe { [\"impl unsafe #!\", r#\"macro_rules!\"#] };".to_string(),
+        "let result = unsafe { function::<{ 1 + 2 }>(value) };".to_string(),
     ] { count += unsafe_footprint_predicate_case(&text, true); }
     for text in vec![
-        "let result = unsafe { function::<{ 1 + 2 }>(value) };".to_string(),
         "let result: i64 = unsafe { 9 };".to_string(),
         "let (result,) = unsafe { (9,) };".to_string(),
         "let result = unsafe { 9 } else { 0 };".to_string(),
