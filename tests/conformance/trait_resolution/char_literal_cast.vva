@@ -1,0 +1,12 @@
+// expect: value 42
+// witness: {}
+type Scalar = char;
+pub fn probe() -> u32 {
+    assert_eq!(0 as char, '\0');
+    assert_eq!(255 as char, 'ÿ');
+    assert_eq!(0xff as Scalar, 'ÿ');
+    let words: Vec<&str> = "a b".split(32 as char).collect();
+    assert_eq!(words[1], "b");
+    let byte = 42u8;
+    byte as char as u32
+}

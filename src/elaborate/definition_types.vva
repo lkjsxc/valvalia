@@ -2134,9 +2134,18 @@ impl Infer<'_, '_> {
                 self.shaped(Shape::Ref(mutable, value))
             }
             a::Expr::Cast { value, ty } => {
-                self.expr(value)?;
+                let input = self.expr(value)?;
                 let environment = self.environment.clone();
-                self.source_type(ty, &environment)?
+                let target = self.source_type(ty, &environment)?;
+                // Only a literal receives the byte context. Names and computed
+                // operands keep their own types and the normal cast check.
+                if matches!(self.shape(target), Some(Shape::Atom(name)) if name == "char")
+                    && matches!(&self.source.exprs[value].kind, a::Expr::Int(text) if integer_suffix(text).is_none())
+                {
+                    let byte = self.atom("u8");
+                    self.unify(input, byte, span)?;
+                }
+                target
             }
             a::Expr::Call { callee, args } => {
                 let callee_scope = self.source.exprs[callee].scope;
