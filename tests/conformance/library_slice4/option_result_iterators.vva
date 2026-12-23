@@ -1,0 +1,63 @@
+// expect: value 42
+// witness: {}
+struct Noisy<'a> { log: &'a std::cell::RefCell<Vec<i64>>, id: i64 }
+impl<'a> Drop for Noisy<'a> {
+    fn drop(&mut self) { self.log.borrow_mut().push(self.id); }
+}
+
+pub fn probe() -> i64 {
+    // iter lends the payload once and leaves its owner in place.
+    let word = Some(String::from("own"));
+    let mut items = word.iter();
+    assert!(items.len() == 1);
+    assert!(items.next().unwrap() == "own" && items.next().is_none() && items.next().is_none());
+    assert!(word.iter().next_back().unwrap() == "own");
+    assert!(word.iter().rev().count() == 1 && None::<i64>.iter().count() == 0);
+    assert!(word.iter().chain(Some(String::from("er")).iter()).map(|text| text.len()).sum::<usize>() == 5);
+    assert!(word.unwrap() == "own");
+
+    // iter_mut changes the payload in place.
+    let mut slot = Some(3i64);
+    for value in slot.iter_mut() { *value += 2; }
+    if let Some(value) = slot.iter_mut().next() { *value *= 2; }
+    assert!(slot == Some(10));
+    let mut none: Option<i64> = None;
+    for value in none.iter_mut() { *value += 1; }
+    assert!(none.is_none());
+
+    // A Result yields its Ok payload and nothing for Err.
+    let mut ok: Result<i64, String> = Ok(3);
+    let mut err: Result<i64, String> = Err(String::from("bad"));
+    for value in ok.iter_mut() { *value += 1; }
+    for value in err.iter_mut() { *value += 1; }
+    assert!(ok.iter().copied().collect::<Vec<i64>>() == vec![4i64] && err.iter().count() == 0);
+
+    // References iterate in the same way.
+    let mut total = 0i64;
+    for value in &slot { total += *value; }
+    for value in &mut slot { *value += 1; }
+    for value in &ok { total += *value; }
+    for value in &mut ok { *value += 1; }
+    for value in &err { total += *value + 100; }
+    assert!(total == 14 && slot == Some(11) && ok == Ok(5));
+
+    let parsed: Vec<i64> = vec!["1", "x", "3"].into_iter().flat_map(|text| text.parse::<i64>()).collect();
+    assert!(parsed == vec![1i64, 3]);
+    for value in ok { total += value; }
+    assert!(err.into_iter().count() == 0);
+
+    // Owned iteration destroys the payload once.
+    let log = std::cell::RefCell::new(Vec::new());
+    {
+        let kept: Result<Noisy, i64> = Ok(Noisy { log: &log, id: 1 });
+        for value in kept.iter() { log.borrow_mut().push(value.id * 10); }
+        for value in kept { log.borrow_mut().push(value.id * 20); }
+        log.borrow_mut().push(-1);
+        let failed: Result<i64, Noisy> = Err(Noisy { log: &log, id: 2 });
+        let rest = failed.into_iter();
+        log.borrow_mut().push(-2);
+        drop(rest);
+    }
+    assert!(*log.borrow() == vec![10i64, 20, 1, -1, 2, -2]);
+    total + 23
+}

@@ -2673,6 +2673,9 @@ Option has filter and Result map_err. Option/Result inspect and Result inspect_e
 the selected payload to a callback and return the whole value; Result flatten removes one
 level when both error types agree
 ([case](../tests/conformance/library_slice4/option_result_observers.vva)).
+Option and Result iterate zero or one payload by value, through `iter`/`iter_mut`, or in a
+loop over a reference; an Err yields nothing
+([case](../tests/conformance/library_slice4/option_result_iterators.vva)).
 The direct `str::to_string` method supplies
 the library `String` type during inference. A closure can borrow a local initialized
 with that method, or return its result as in `map_err(|_| "invalid".to_string())`.

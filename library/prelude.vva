@@ -378,6 +378,8 @@ impl<T> Option<T> {
             Option::None => Option::None,
         }
     }
+    pub fn iter(&self) -> crate::iter::OptionIter<&T> { self.as_ref().into_iter() }
+    pub fn iter_mut(&mut self) -> crate::iter::OptionIter<&mut T> { self.as_mut().into_iter() }
     pub fn inspect<F: FnOnce(&T)>(self, function: F) -> Option<T> {
         if let Option::Some(value) = &self {
             function(value);
@@ -399,6 +401,8 @@ impl<T, E> Result<T, E> {
             Result::Err(error) => Result::Err(function(error)),
         }
     }
+    pub fn iter(&self) -> crate::iter::OptionIter<&T> { self.as_ref().ok().into_iter() }
+    pub fn iter_mut(&mut self) -> crate::iter::OptionIter<&mut T> { self.as_mut().ok().into_iter() }
     pub fn inspect<F: FnOnce(&T)>(self, function: F) -> Result<T, E> {
         if let Result::Ok(value) = &self {
             function(value);

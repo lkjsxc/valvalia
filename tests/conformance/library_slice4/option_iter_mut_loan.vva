@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+pub fn probe() -> i64 {
+    let mut slot = Some(40i64);
+    let mut items = slot.iter_mut();
+    let seen = slot.is_some();
+    *items.next().unwrap() += 2;
+    if seen { 42 } else { 0 }
+}

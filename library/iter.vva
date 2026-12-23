@@ -1003,6 +1003,26 @@ impl<T> IntoIterator for Option<T> {
         OptionIter { value: self }
     }
 }
+impl<T, E> IntoIterator for Result<T, E> {
+    type IntoIter = OptionIter<T>;
+    fn into_iter(self) -> OptionIter<T> { self.ok().into_iter() }
+}
+impl<'a, T> IntoIterator for &'a Option<T> {
+    type IntoIter = OptionIter<&'a T>;
+    fn into_iter(self) -> OptionIter<&'a T> { self.iter() }
+}
+impl<'a, T> IntoIterator for &'a mut Option<T> {
+    type IntoIter = OptionIter<&'a mut T>;
+    fn into_iter(self) -> OptionIter<&'a mut T> { self.iter_mut() }
+}
+impl<'a, T, E> IntoIterator for &'a Result<T, E> {
+    type IntoIter = OptionIter<&'a T>;
+    fn into_iter(self) -> OptionIter<&'a T> { self.iter() }
+}
+impl<'a, T, E> IntoIterator for &'a mut Result<T, E> {
+    type IntoIter = OptionIter<&'a mut T>;
+    fn into_iter(self) -> OptionIter<&'a mut T> { self.iter_mut() }
+}
 
 /// Copy each borrowed item, retaining the input borrow.
 #[derive(Clone)]
