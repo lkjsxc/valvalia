@@ -3269,8 +3269,10 @@ fn analyze_mode(source: &SourceReport, measurement: bool) -> Report {
             Ok(selected) => match inspector.container_closure_audit(&selected, &nominal_plans) {
                 Err(failure) => Err((failure.reason, true)),
                 Ok(audit) => {
-                    let whole_library = selected.iter().any(|index: &usize|
-                        complete_library(&program, nominal_plans[*index].as_ref().unwrap()));
+                    let mut whole_library = false;
+                    for index in &selected {
+                        if complete_library(&program, nominal_plans[*index].as_ref().unwrap()) { whole_library = true; }
+                    }
                     if whole_library && library_attempted && library_checked.is_none() {
                         let alone = match replay(source, &program, &[0usize; 0], &nominal_plans, derive_library.as_ref(), true) {
                             Ok(projected) => crate::frontend::check_item_replay(&projected, true).is_ok(),
