@@ -1,0 +1,76 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# The destructor lends its first field to its second, which reads it later.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&usize" ref shared 4
+type "&mut usize" ref mut 4
+type "Cellar" struct move "value" 4
+type "&mut Cellar" ref mut 9
+type "Reader" struct move "view" 7 "out" 8
+type "&mut Reader" ref mut 11
+type "Outer" struct move "own" 9 "reader" 11
+type "&mut Outer" ref mut 13
+destructor 9 0
+destructor 11 1
+destructor 13 2
+fn "drop_cellar" 1 0
+local "self" 10 let
+local "v" 4 let
+local "u" 0 let
+@1 int 1 99
+@2 assign 1 0 deref field 0
+@3 unit 2
+@4 drop 0
+@5 return 2
+endfn
+fn "drop_reader" 1 0
+local "self" 12 let
+local "v" 4 let
+local "u" 0 let
+@1 read 1 copy 0 deref field 0 deref
+@2 assign 1 0 deref field 1 deref
+@3 unit 2
+@4 drop 0
+@5 return 2
+endfn
+fn "drop_outer" 1 0
+store-leaf 0 deref field 1 field 0 from 0
+local "self" 14 let
+local "v" 7 let
+local "u" 0 let
+@1 borrow 1 shared 0 deref field 0 field 0
+@2 assign 1 0 deref field 1 field 0
+@3 unit 2
+@4 drop 0
+@5 return 2
+endfn
+fn "probe" 0 4
+local "zero" 4 let
+local "seen" 4 mut
+local "n" 4 let
+local "own" 9 let
+local "view" 7 let
+local "out" 8 let
+local "reader" 11 let
+local "outer" 13 let
+local "r" 4 let
+@1 int 0 7
+@2 int 1 0
+@3 int 2 5
+@4 struct 3 2
+@5 borrow 4 shared 0
+@6 borrow 5 mut 1
+@7 struct 6 4 5
+@8 struct 7 3 6
+@9 drop 7
+@10 read 8 copy 1
+@11 drop 1
+@12 drop 0
+@13 return 8
+endfn

@@ -937,7 +937,9 @@ A destructor may store a view in the value it ends
 ([case](../tests/conformance/container_views/drop_inside.vva)), but not behind a
 reference in that value: the code that drops it would not learn of the new borrow
 ([refusal](../tests/conformance/container_views/drop_outside.vva)). rustc accepts
-the second form if the source outlives the storage.
+the second form if the source outlives the storage. It may not lend one field to
+another either, because the fields are destroyed one by one afterwards
+([refusal](../tests/conformance/container_views/drop_lends_itself.vva)).
 
 Whole-array/Vec slices, view aggregates and implicit mutable reborrows are supported.
 Declared &[T]/&mut [T] arguments can infer T from array/Vec references, including

@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The fields go one by one after the body: `reader` would read `own` as it left it.
+struct Cellar { value: usize }
+impl Drop for Cellar { fn drop(&mut self) { self.value = 99usize; } }
+struct Reader<'a, 'v> { view: &'a usize, out: &'v mut usize }
+impl<'a, 'v> Drop for Reader<'a, 'v> { fn drop(&mut self) { *self.out = *self.view; } }
+struct Outer<'a, 'v> { own: Cellar, reader: Reader<'a, 'v> }
+impl<'a, 'v> Drop for Outer<'a, 'v> { fn drop(&'a mut self) { self.reader.view = &self.own.value; } }
+pub fn probe() -> usize {
+    let zero = 7usize; let mut seen = 0usize;
+    { let outer = Outer { own: Cellar { value: 5usize }, reader: Reader { view: &zero, out: &mut seen } }; }
+    seen
+}

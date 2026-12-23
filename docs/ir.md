@@ -159,7 +159,10 @@ non-Copy struct/enum and has signature `fn(&mut T) -> ()`. Ordinary calls cannot
 invoke destructor functions directly. A drop applies no `store-leaf` contract, so
 a destructor may declare one only for storage that its value owns, not behind a
 reference in it
-([forged](../tests/conformance/container_views/drop_outside_forged.vvair)).
+([forged](../tests/conformance/container_views/drop_outside_forged.vvair)). Each
+input must select a shared reference in the value. The value itself, `from 0`, is
+refused: its fields are destroyed one by one after the body
+([forged](../tests/conformance/container_views/drop_lends_itself_forged.vvair)).
 
 ## Functions and places
 

@@ -144,7 +144,6 @@ impl Compiler<'_> {
         for callee in callers.keys() {
             if ir::has_stores(&self.functions[*callee].return_source) { pending.insert(*callee); }
         }
-        if pending.is_empty() { return; }
         let mut sources: BTreeMap<usize, usize> = BTreeMap::new();
         for ((source, _), id) in &self.instance_names { sources.insert(*id, *source); }
         while let Some(callee) = pending.pop_first() {
@@ -156,6 +155,29 @@ impl Compiler<'_> {
                     pending.insert(*caller);
                 }
             }
+        }
+        self.settle_destructors();
+    }
+
+    /// No caller learns what a destructor stores, and the fields go after it one
+    /// by one. It may only move a shared view of the value within the value.
+    fn settle_destructors(&mut self) {
+        for at in 0usize..self.destructors.len() {
+            let id = self.destructors[at].1;
+            let function = &self.functions[id];
+            if !ir::has_stores(&function.return_source) { continue; }
+            let Some(ir::ReturnSource::Leaves(leaves)) = &function.return_source else { continue; };
+            let mut kept: Vec<ir::ReturnLeaf> = Vec::new();
+            for leaf in leaves {
+                if self.outlives_owner(function.locals[0].ty, &leaf.projections) { continue; }
+                let mut leaf = leaf.clone();
+                if let ir::LeafOrigin::Inputs { inputs, .. } = &mut leaf.origin {
+                    inputs.retain(|input| !input.projections.is_empty());
+                    if inputs.is_empty() { continue; }
+                }
+                kept.push(leaf);
+            }
+            self.functions[id].return_source = if kept.is_empty() { None } else { Some(ir::ReturnSource::Leaves(kept)) };
         }
     }
 
@@ -187,9 +209,7 @@ impl Compiler<'_> {
         }
         if additions.is_empty() { return None; }
         let mut leaves: Vec<ir::ReturnLeaf> = Vec::new();
-        let drops = self.destructors.iter().any(|(_, id)| *id == caller);
         for (parameter, to, from) in additions {
-            if drops && self.outlives_owner(function.locals[parameter].ty, &to) { continue; }
             if !self.exchanges(function, source, parameter, &to, &from) { continue; }
             let input = ir::InputLeaf { index: parameter, projections: from };
             if supplied(&function.return_source, parameter, &to, &input) { continue; }
@@ -200,7 +220,7 @@ impl Compiler<'_> {
         self.with_stores(&function.locals, function.result, function.return_source.clone(), leaves)
     }
 
-    /// No caller learns what a destructor leaves behind a reference of its value.
+    /// Whether a path from a borrowed receiver passes a reference stored in it.
     fn outlives_owner(&self, receiver: usize, path: &[ir::Projection]) -> bool {
         (1usize..path.len()).any(|end| path[end] == ir::Projection::Deref
             && crate::check::projected_type(&self.types, receiver, &path[..end]).is_none_or(|ty: usize| -> bool {

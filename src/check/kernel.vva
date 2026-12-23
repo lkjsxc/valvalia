@@ -5870,10 +5870,19 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             ));
         }
         // A drop applies no contract, so the caller's record would miss a view
-        // that the body leaves in storage which is still there afterwards.
+        // that the body leaves in storage which is still there afterwards. The
+        // fields are destroyed after the body, one by one, so it may not lend
+        // one to another either: an empty selector is storage of the value or
+        // behind its exclusive views. A shared view it holds outlives them all.
         if let Some(ReturnSource::Leaves(leaves)) = &function.return_source {
-            if leaves.iter().any(|leaf| leaf.store.is_some() && classes::leaves_owner(&program.types, *ty, &leaf.projections[1..])) {
-                return Err(error(1, "E_BORROW", "destructor stores a view in storage that outlives its value"));
+            for leaf in leaves {
+                if leaf.store.is_none() { continue; }
+                if classes::leaves_owner(&program.types, *ty, &leaf.projections[1..]) {
+                    return Err(error(1, "E_BORROW", "destructor stores a view in storage that outlives its value"));
+                }
+                if matches!(&leaf.origin, LeafOrigin::Inputs { inputs, .. } if inputs.iter().any(|input| input.projections.is_empty())) {
+                    return Err(error(1, "E_BORROW", "destructor stores a view of the value that ends with it"));
+                }
             }
         }
     }
