@@ -2444,7 +2444,12 @@ element type in [`Vec<_>`](../tests/conformance/pass/iterator_predicates.vva).
 [Vec and String](../tests/conformance/pass/iterator_collect_text.vva)
 preserve order. [Borrowed items](../tests/conformance/container_views/collect_lines.vva)
 in a Vec keep their source borrowed while the views are live.
-String accepts `char`. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
+String accepts `char`, [`&str` and `String`](../tests/conformance/library_slice3/collect_text.vva)
+items. `Option<C>` and `Result<C, E>` collect
+[optional](../tests/conformance/library_slice3/collect_option.vva) and
+[fallible](../tests/conformance/library_slice3/collect_result.vva) items into
+any destination `C`. The first `None` or `Err` is the result, and the source
+is not read past it. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
 discard duplicates. `BTreeSet::from_iter` also infers the set element type
 from its input. HashMap accepts key-value pairs and keeps the last value
 for a repeated key. Each destination implements `FromIterator<Item>` for

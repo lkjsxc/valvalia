@@ -1370,10 +1370,50 @@ impl<T> FromIterator<T> for Vec<T> {
     }
 }
 
-impl FromIterator<char> for String {
-    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = char> {
+/// A piece of text that String collects.
+pub trait TextPiece {
+    fn append_to(self, text: &mut String);
+}
+impl TextPiece for char {
+    fn append_to(self, text: &mut String) { text.push(self); }
+}
+impl<'a> TextPiece for &'a str {
+    fn append_to(self, text: &mut String) { text.push_str(self); }
+}
+impl TextPiece for String {
+    fn append_to(self, text: &mut String) { text.push_str(self.as_str()); }
+}
+impl<T: TextPiece> FromIterator<T> for String {
+    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
         let mut result = String::new();
-        for value in values { result.push(value); }
+        for value in values { value.append_to(&mut result); }
         result
+    }
+}
+
+// The first None or Err is the result, and the source is not read past it.
+// The result may hold views from the items, so they are read before it is built.
+impl<A, V: FromIterator<A>> FromIterator<Option<A>> for Option<V> {
+    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = Option<A>> {
+        let mut items: Vec<A> = Vec::new();
+        for value in values {
+            match value {
+                Option::Some(value) => items.push(value),
+                Option::None => return Option::None,
+            }
+        }
+        Option::Some(<V as FromIterator<A>>::from_iter(Items(owned(items))))
+    }
+}
+impl<A, E, V: FromIterator<A>> FromIterator<Result<A, E>> for Result<V, E> {
+    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = Result<A, E>> {
+        let mut items: Vec<A> = Vec::new();
+        for value in values {
+            match value {
+                Result::Ok(value) => items.push(value),
+                Result::Err(error) => return Result::Err(error),
+            }
+        }
+        Result::Ok(<V as FromIterator<A>>::from_iter(Items(owned(items))))
     }
 }

@@ -1,0 +1,25 @@
+// expect: value 0
+// Option collects until the first None and leaves the later items unread.
+fn main() -> i64 {
+    let whole: Option<String> = vec![Some('a'), Some('β')].into_iter().collect();
+    assert!(whole.unwrap() == "aβ");
+    let pieces: Option<String> = vec![Some("al"), Some("→pha")].into_iter().collect();
+    assert!(pieces.unwrap() == "al→pha");
+    let nothing: Option<String> = Vec::<Option<char>>::new().into_iter().collect();
+    assert!(nothing.unwrap().is_empty());
+    let mut seen = 0;
+    let early: Option<String> = vec![Some('a'), None, Some('b')].into_iter().map(|c| { seen += 1; c }).collect();
+    assert!(early.is_none());
+    assert!(seen == 2);
+    let mut counted = 0;
+    let numbers: Option<Vec<u64>> = vec![Some(1u64), None, Some(3u64)].into_iter().map(|n| { counted += 1; n }).collect();
+    assert!(numbers.is_none());
+    assert!(counted == 2);
+    let text = "a b".to_string();
+    let parts: Vec<&str> = text.split(' ').collect();
+    let words: Option<Vec<&str>> = parts.into_iter().map(|w| Some(w)).collect();
+    assert!(words.unwrap()[1] == "b");
+    let nested: Option<Option<String>> = vec![Some(Some('x')), Some(None)].into_iter().collect();
+    assert!(nested == Some(None));
+    0
+}

@@ -2546,6 +2546,9 @@ impl Infer<'_, '_> {
                     }
                     if name == "panic" || name == "unreachable" {
                         self.shaped(Shape::Never)
+                    } else if name == "format" {
+                        let declaration = self.names.library_type("string", "String", span)?.declaration.unwrap();
+                        self.shaped(Shape::Nominal(declaration, Vec::new()))
                     } else {
                         self.blocked()
                     }

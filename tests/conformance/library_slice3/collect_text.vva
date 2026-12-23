@@ -1,0 +1,15 @@
+// expect: value 0
+// String collects chars, borrowed text and owned text; no pieces give an empty String.
+fn main() -> i64 {
+    let words = vec!["alpha", "", "β→"];
+    let joined: String = words.iter().copied().collect();
+    assert!(joined == "alphaβ→");
+    let owned: String = (0u32..4).map(|n| n.to_string()).collect();
+    assert!(owned == "0123");
+    let formatted: String = (0u32..3).map(|n| format!("{n}→")).collect();
+    assert!(formatted == "0→1→2→");
+    assert!("aβ→".chars().collect::<String>() == "aβ→");
+    let empty: Vec<&str> = Vec::new();
+    assert!(empty.into_iter().collect::<String>().is_empty());
+    0
+}
