@@ -172,7 +172,7 @@ impl Builder<'_, '_> {
                 const_calls: BTreeMap::new(),
                 const_constructors: BTreeSet::new(),
                 carriers: BTreeMap::new(),
-                dependents: BTreeMap::new(),
+                dependents: BTreeMap::new(), narrowed: BTreeMap::new(),
                 assignment_types,
                 range_borrows: BTreeMap::new(),
                 inferred: self.inferred.clone(),

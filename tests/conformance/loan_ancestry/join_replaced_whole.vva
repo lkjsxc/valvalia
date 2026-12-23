@@ -1,0 +1,11 @@
+// expect: value 49
+// A whole new value replaces both fields.
+pub fn probe() -> i64 {
+    let mut value = 7i64; let spare = 9i64;
+    let first = &value; let second = &spare;
+    let mut carrier = (&first, &first);
+    let before = **carrier.0;
+    if before == 7i64 { carrier = (&second, &second); } else { carrier = (&second, &second); }
+    value = 33i64;
+    before + **carrier.1 + value
+}

@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 10
+// The loop may leave before it replaces the reference.
+pub fn probe() -> i64 {
+    let mut value = 7i64; let spare = 9i64;
+    let first = &value; let second = &spare;
+    let mut carrier = &first;
+    let before = **carrier;
+    let mut turn = 0i64;
+    while turn < before { if turn == 3i64 { carrier = &second; } else { carrier = &second; } turn += 1i64; }
+    value = 33i64;
+    before + **carrier + value
+}

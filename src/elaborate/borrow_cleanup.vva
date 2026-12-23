@@ -11,6 +11,13 @@ pub(super) enum Source { Storage(ir::Place), Value(ir::Place) }
 pub(super) struct Flow { target: ir::Place, sources: Vec<Source> }
 
 impl Builder<'_, '_> {
+    /// What a local can point into here, where the walk over the finished body
+    /// knows less than its whole-body union.
+    fn carried(&self, local: usize) -> Option<&BTreeSet<usize>> {
+        if let Some(parents) = self.narrowed.get(&local) { return Some(parents); }
+        self.carriers.get(&local)
+    }
+
     fn storage_dependencies(&self, place: &ir::Place) -> BTreeSet<usize> {
         let mut storage = BTreeSet::new();
         storage.insert(place.local);
@@ -18,7 +25,7 @@ impl Builder<'_, '_> {
             if matches!(projection, ir::Projection::Deref) {
                 let mut next = BTreeSet::new();
                 for local in storage {
-                    if let Some(parents) = self.carriers.get(&local) {
+                    if let Some(parents) = self.carried(local) {
                         for parent in parents {
                             next.insert(*parent);
                         }
@@ -52,7 +59,7 @@ impl Builder<'_, '_> {
         let mut dependencies = BTreeSet::new();
         for local in self.storage_dependencies(place) {
             if crossed { dependencies.insert(local); }
-            if let Some(parents) = self.carriers.get(&local) {
+            if let Some(parents) = self.carried(local) {
                 for parent in parents {
                     dependencies.insert(*parent);
                 }
@@ -212,6 +219,39 @@ impl Builder<'_, '_> {
             for local in part { found.insert(local); }
         }
         (self.storage_dependencies(&flow.target), found)
+    }
+
+    /// Storage that some flow writes through a path, over the whole body.
+    pub(super) fn written_through(&self, flows: &[Flow]) -> BTreeSet<usize> {
+        let mut written = BTreeSet::new();
+        for flow in flows {
+            if flow.target.projections.is_empty() { continue; }
+            for local in self.storage_dependencies(&flow.target) { written.insert(local); }
+        }
+        written
+    }
+
+    /// Follow one operation in the finished body: a whole definition replaces
+    /// what its local pointed into, any other write adds to it.
+    pub(super) fn narrow(&mut self, flows: &[Flow], defined: Option<usize>, gone: &[usize]) {
+        let mut resolved = Vec::new();
+        for flow in flows { resolved.push((flow.target.projections.is_empty(), self.resolve_flow(flow))); }
+        for local in gone { self.narrowed.remove(local); }
+        let mut fresh = BTreeSet::new();
+        for (whole, (targets, found)) in resolved {
+            if whole {
+                for local in found { fresh.insert(local); }
+                continue;
+            }
+            for target in &targets {
+                if let Some(parents) = self.narrowed.get_mut(target) {
+                    for local in &found { parents.insert(*local); }
+                }
+            }
+        }
+        let Some(local) = defined else { return; };
+        let all = self.carriers.get(&local).map_or(0usize, |parents: &BTreeSet<usize>| parents.len());
+        if fresh.len() < all { self.narrowed.insert(local, fresh); }
     }
 
     /// The local that a flow defines whole, and the locals that all its sources

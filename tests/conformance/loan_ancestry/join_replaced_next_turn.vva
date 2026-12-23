@@ -1,0 +1,15 @@
+// expect: reject E_BORROW 10
+// The next turn reads the reference that the end of this turn restored.
+pub fn probe() -> i64 {
+    let mut value = 7i64; let spare = 9i64;
+    let second = &spare; let mut carrier = &second; let mut sum = 0i64; let mut turn = 0i64;
+    let first = &value;
+    while turn < 3i64 {
+        sum += **carrier;
+        if turn == 1i64 { carrier = &second; } else { carrier = &second; }
+        value = 33i64;
+        carrier = &first;
+        turn += 1i64;
+    }
+    sum
+}
