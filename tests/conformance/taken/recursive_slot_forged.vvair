@@ -1,0 +1,32 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# A16. A declared taken leaf does not lift the type condition on its slot.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Node" struct move "key" 4 "next" 9
+type "&mut Node" ref mut 7
+type "At" enum move
+variant "None"
+variant "Some" "0" 8
+endtype
+type "Cur" struct move "at" 9
+type "&mut Cur" ref mut 10
+type "&mut At" ref mut 9
+fn "step" 1 9
+return-leaf 0 variant 1 0 taken 0 deref field 0 variant 1 0
+local "self" 11 let
+local "n" 9 let
+@1 variant 1 0
+@2 drop 0
+@3 return 1
+endfn
+fn "probe" 0 4
+local "n" 4 let
+@1 int 0 0
+@2 return 0
+endfn

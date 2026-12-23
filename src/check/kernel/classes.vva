@@ -283,13 +283,13 @@ fn passed_bounds(
     Ok(result)
 }
 
-fn entry(address: &Origin) -> SourceBound {
+pub(super) fn entry(address: &Origin) -> SourceBound {
     let mut origin = address.clone();
     origin.projections.push(Projection::Deref);
     SourceBound { cut: origin.projections.len(), origin, exact: true, partitions: Vec::new() }
 }
 
-fn join(left: &mut Loan, right: &Loan) {
+pub(super) fn join(left: &mut Loan, right: &Loan) {
     join_parents(&mut left.parents, &left.sources, &right.parents, &right.sources);
     left.sources.extend_from_slice(&right.sources);
     normalize_sources(&mut left.sources);
@@ -416,7 +416,7 @@ fn advanced(address: &Origin, loan: &Loan, source: &SourceBound) -> bool {
         || source.cut == original.cut && source.partitions.is_empty()
             && is_prefix(&original.origin.projections, &source.origin.projections) && source.origin.root == original.origin.root)
 }
-fn one_inventory(types: &[Type], function: &Function, address: &Origin) -> bool {
+pub(super) fn one_inventory(types: &[Type], function: &Function, address: &Origin) -> bool {
     let Some(mut ty) = base(types, function, &address.root) else { return false; };
     for projection in &entry(address).origin.projections {
         let Some(next) = concrete_step(types, ty, projection) else { return false; };
@@ -445,8 +445,12 @@ pub(super) fn external(
     state: &State, types: &[Type], function: &Function, address: &Origin, loan: &Loan, line: usize,
 ) -> Result<(), Diagnostic> {
     let original = entry(address);
+    // An exclusive view enters parameter storage only through `slots::enter`.
+    if loan.mutable {
+        return Err(error(line, "E_BORROW", "write changes external view provenance without a declared mutation contract"));
+    }
     for source in &loan.sources {
-        if source.origin == original.origin && source.exact { continue; }
+        if source.origin == original.origin && source.cut == original.cut && source.exact { continue; }
         if let Some(permitted) = state.stores.get(address) {
             if source.origin.root == Root::Static || permitted.iter().any(|input|
                 input.origin.root == source.origin.root && input.cut == source.cut
@@ -479,7 +483,7 @@ pub(super) fn write(
                 let own = entry(&address);
                 for source in &loan.sources {
                     // Restoring the entry referent lends nothing new.
-                    if source.origin == own.origin || source.origin.root == Root::Static { continue; }
+                    if source.origin == own.origin && source.cut == own.cut || source.origin.root == Root::Static { continue; }
                     let mut kept = loan.clone();
                     kept.sources = vec![source.clone()];
                     normal(&mut kept, types, function, line)?;

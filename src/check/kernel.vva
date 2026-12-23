@@ -89,6 +89,7 @@ mod spec_flow;
 mod spec_index;
 pub(crate) mod cursor_replay;
 mod separation;
+mod slots;
 mod classes;
 mod mutations;
 mod parallel;
@@ -397,19 +398,23 @@ struct SourceBound {
     // Checker-minted, function-local split identities. Alternatives retain
     // separate bounds; this path is a conjunction of nested partitions.
     partitions: Vec<(usize, usize)>,
-    exact: bool,
     // The root of a referent in parameter storage. When not zero, the first
-    // `cut` projections end in the dereference of a shared reference stored
-    // there: the first such dereference on the path. That reference has no
-    // loan of its own, and its referent is not part of the storage that holds
-    // it. The caller lent that storage while the stored loan was live, so no
-    // exclusive borrow or write of the storage reaches the referent.
+    // `cut` projections end in the dereference of a reference stored there.
+    // For a shared reference it is the first such dereference on the path.
+    // That reference has no loan of its own, and its referent is not part of
+    // the storage that holds it. The caller lent that storage while the stored
+    // loan was live, so no exclusive borrow or write of the storage reaches
+    // the referent. For an exclusive reference the view has left its slot
+    // (`slots`), while a path through the slot has no cut. One referent then
+    // has two names, so the cut is part of the identity of a source: names
+    // that differ in it never merge, cover one another or compare equal.
     // This name always denotes the entry referent. Read a declared store
     // destination with the union of its additional sources. A path short of
     // it names storage, never the referent. Paths that share the cut overlap
     // as before, so two stored references are separated no further than
     // their paths already were.
     cut: usize,
+    exact: bool,
 }
 // True when `storage` stops short of the cut of `referent`: it names storage
 // that holds the stored reference, or that reference itself.
@@ -723,6 +728,7 @@ fn remove_index<Key: Ord>(map: &mut BTreeMap<Key, BTreeSet<Place>>, key: &Key, p
 // (`SourceBound::cut`): an accessor of the referent does not meet it.
 fn bound_covers(outer: &SourceBound, inner: &SourceBound) -> bool {
     outer.origin.root == inner.origin.root
+        && outer.cut == inner.cut
         && is_prefix(&outer.origin.projections, &inner.origin.projections)
         && !holds_reference(outer, inner)
         && outer.partitions.len() <= inner.partitions.len()
@@ -865,6 +871,7 @@ fn widen_loop(types: &[Type], function: &Function, entry: &mut State, back: &mut
     if !entry.reachable || !back.reachable { return false; }
     if widen_exact(entry, back) { return true; }
     let mut changed = classes::widen(entry, back);
+    changed |= slots::widen(types, function, entry, back);
     let mut widened = Vec::new();
     let mut covered = Vec::new();
     for (holder, loan) in &entry.loans.values {
@@ -1100,6 +1107,9 @@ struct State {
     site: Option<(usize, usize)>,
     loans: Loans,
     stores: BTreeMap<Origin, Vec<SourceBound>>,
+    // What each slot behind an exclusive input holds, where that is no longer
+    // its entry view.
+    slots: BTreeMap<Origin, slots::Content>,
     // Referents of views written into parameter storage. The slot outlives
     // this body and has no holder here, so these shared loans never end: no
     // later write, exclusive use or exclusive result may reach them, however
@@ -1165,7 +1175,8 @@ fn normalize_sources(sources: &mut Vec<SourceBound>) {
     let mut distinct: Vec<SourceBound> = Vec::new();
     for source in original {
         if distinct.is_empty() || distinct[distinct.len() - 1].origin != source.origin
-            || distinct[distinct.len() - 1].partitions != source.partitions {
+            || distinct[distinct.len() - 1].partitions != source.partitions
+            || distinct[distinct.len() - 1].cut != source.cut {
             distinct.push(source);
         }
     }
@@ -1730,7 +1741,7 @@ fn store_destination(types: &[Type], function: &Function, parameter: usize, path
     Some(ty)
 }
 fn valid_leaf_contract(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) -> bool {
-    if !separation::valid(types, function, leaves) { return false; }
+    if !separation::valid(types, function, leaves) || !slots::valid(types, function, leaves) { return false; }
     let paths = reference_paths(types, function.result);
     let mut seen: BTreeSet<Vec<Projection>> = BTreeSet::new();
     let mut stores: BTreeSet<(usize, Vec<Projection>)> = BTreeSet::new();
@@ -1755,6 +1766,8 @@ fn valid_leaf_contract(types: &[Type], function: &Function, leaves: &[ReturnLeaf
             return false;
         };
         match &leaf.origin {
+            // `slots::valid` checks the slot and both permissions.
+            LeafOrigin::Taken(_) => {}
             LeafOrigin::Static => {
                 if output_mutable {
                     return false;
@@ -1986,6 +1999,7 @@ fn mapped_call_provenance(
     callee: &Function,
     args: &[usize],
     dst: usize,
+    taken: Provenance,
     line: usize,
     instruction: usize,
 ) -> Result<Provenance, Diagnostic> {
@@ -1993,12 +2007,9 @@ fn mapped_call_provenance(
     let Some(ReturnSource::Leaves(leaves)) = &callee.return_source else {
         unreachable!()
     };
-    let mut result = Provenance {
-        loans: Vec::new(),
-        absent: Vec::new(),
-    };
+    let mut result = taken;
     for leaf in leaves {
-        if leaf.store.is_some() { continue; }
+        if leaf.store.is_some() || matches!(leaf.origin, LeafOrigin::Taken(_)) { continue; }
         let ty = projected_type(types, callee.result, &leaf.projections).unwrap();
         let TypeKind::Ref { mutable, .. } = types[ty].kind else {
             unreachable!()
@@ -2145,7 +2156,8 @@ fn check_external_write(
             .projections
             .extend_from_slice(&loan.holder.projections[destination.projections.len()..]);
         expected.projections.push(Projection::Deref);
-        if loan.sources.len() != 1 || !loan.sources[0].exact || loan.sources[0].origin != expected {
+        if loan.mutable || loan.sources.len() != 1 || !loan.sources[0].exact || loan.sources[0].origin != expected
+            || loan.sources[0].cut != expected.projections.len() {
             return Err(error(
                 line,
                 "E_BORROW",
@@ -2155,7 +2167,8 @@ fn check_external_write(
     }
     Ok(())
 }
-/// A view that moves within its entry referent needs no check of its origin.
+/// A shared view that moves within its entry referent needs no check of its
+/// origin. `slots::enter` has decided each exclusive one.
 fn check_parameter_write(
     types: &[Type],
     function: &Function,
@@ -2166,6 +2179,7 @@ fn check_parameter_write(
 ) -> Result<(), Diagnostic> {
     let mut replaced = Provenance { loans: Vec::new(), absent: Vec::new() };
     for loan in &value.loans {
+        if loan.mutable { continue; }
         let mut address = target.clone();
         address
             .projections
@@ -2764,7 +2778,7 @@ fn validate_merge(
             ),
         ));
     }
-    if a.loans != b.loans || !same_set(&a.absent_references, &b.absent_references) {
+    if a.loans != b.loans || a.slots != b.slots || !same_set(&a.absent_references, &b.absent_references) {
         return Err(error(
             line,
             "E_BORROW",
@@ -2857,6 +2871,7 @@ fn merge(mut a: State, b: State, linear: bool) -> State {
     }
     a.definitely_moved
         .retain(|place| b.definitely_moved.contains(place));
+    slots::merge(&mut a, &b);
     a.effects.join(&b.effects);
     let _ = join_lent(&mut a, &b);
     a.tags.retain(|tag| b.tags.contains(tag));
@@ -3774,8 +3789,8 @@ fn check_shape(
             if program.destructors.iter().any(|entry| entry.1 == *called) {
                 return Err(error(line, "E_TYPE", "destructor cannot be bound"));
             }
-            if has_stores(&target.return_source) {
-                return Err(error(line, "E_BORROW", "store-leaf contracts require direct calls"));
+            if let Some(reason) = direct_only(&target.return_source) {
+                return Err(error(line, "E_BORROW", reason));
             }
             if target.params != params.len() + 1usize || target.result != *result
                 || target.locals[0].ty != environment_ty {
@@ -4054,6 +4069,7 @@ fn check_function_body(
         site: None,
         loans: Loans::default(),
         stores: BTreeMap::new(),
+        slots: BTreeMap::new(),
         lent: Vec::new(),
         effects: scoped::Effects::default(),
         absent_references: Vec::new(),
@@ -4480,8 +4496,10 @@ fn check_function_body(
                 }
                 let mut carried =
                     carried_provenance(&state, types, function, &source, &destination, line)?;
+                let entering = slots::enter(&state, types, function, &resolved, &destination, &source, &carried, line)?;
                 if weak {
                     for loan in &carried.loans {
+                        if loan.mutable && slots::external(&resolved) { continue; }
                         let mut leaf = place.clone();
                         leaf.projections.extend_from_slice(&loan.holder.projections[destination.projections.len()..]);
                         classes::write(&mut state, types, function, &leaf, loan, line)?;
@@ -4494,6 +4512,7 @@ fn check_function_body(
                 remap_parents(&mut state, &source, &destination);
                 remap_carried(&mut carried.loans, &source, &destination);
                 consume(&mut state, types, function, *src, line)?;
+                slots::commit(&mut state, entering);
                 invalidate(&mut state, &targets);
                 state.live.set(place.local, true);
                 state.maybe_live.set(place.local, true);
@@ -4661,7 +4680,10 @@ fn check_function_body(
                     let call = scoped::CallContext { state: &state, function, types, instruction: instruction_index, args: &inputs };
                     let retained = input_regions.before_call(scope, &call)?;
                     let mut returned = if matches!(formal.return_source, Some(ReturnSource::Leaves(_))) {
-                        mapped_call_provenance(&state, types, function, &formal, &inputs, *dst, line, instruction_index)?
+                        {
+                        let none = Provenance { loans: Vec::new(), absent: Vec::new() };
+                        mapped_call_provenance(&state, types, function, &formal, &inputs, *dst, none, line, instruction_index)?
+                    }
                     } else { Provenance { loans: Vec::new(), absent: Vec::new() } };
                     retained.permit_results(&call, &formal, &mut returned)?;
                     (retained, returned)
@@ -4689,7 +4711,20 @@ fn check_function_body(
                 function: called,
                 args,
             } => {
-                let (retained, returned) = {
+                let callee = &program.functions[*called];
+                let retained = {
+                    let call = scoped::CallContext { state: &state, function, types, instruction: instruction_index, args };
+                    input_regions.before_call(scope, &call)?
+                };
+                // The holders change before any other leaf is resolved, so the
+                // rest of the contract reads them as bounds.
+                let takes = has_taken(&callee.return_source);
+                let mut taken = Provenance { loans: Vec::new(), absent: Vec::new() };
+                if takes {
+                    call_borrows(&mut state, types, function, args, line)?;
+                    taken = slots::call(&mut state, types, function, callee, args, *dst, instruction_index, line)?;
+                }
+                let returned = {
                     let call = scoped::CallContext {
                         state: &state,
                         function,
@@ -4697,8 +4732,6 @@ fn check_function_body(
                         instruction: instruction_index,
                         args,
                     };
-                    let retained = input_regions.before_call(scope, &call)?;
-                    let callee = &program.functions[*called];
                     let mut returned = Provenance {
                         loans: Vec::new(),
                         absent: Vec::new(),
@@ -4740,7 +4773,7 @@ fn check_function_body(
                     };
                     if let Some(ReturnSource::Leaves(_)) = &callee.return_source {
                         returned = mapped_call_provenance(
-                            &state, types, function, callee, args, *dst, line, instruction_index,
+                            &state, types, function, callee, args, *dst, taken, line, instruction_index,
                         )?;
                     } else {
                         for (projections, mutable) in reference_paths(types, callee.result) {
@@ -4826,9 +4859,9 @@ fn check_function_body(
                         }
                     }
                     retained.permit_results(&call, callee, &mut returned)?;
-                    (retained, returned)
+                    returned
                 };
-                call_borrows(&mut state, types, function, args, line)?;
+                if !takes { call_borrows(&mut state, types, function, args, line)?; }
                 classes::call(&mut state, types, function, &program.functions[*called], args, &returned.loans, instruction_index, line)?;
                 consume_all(&mut state, types, function, args, line)?;
                 put(&mut state, *dst, line)?;
@@ -5028,13 +5061,17 @@ fn check_function_body(
                     let destination = Place::local(*dst);
                     let mut returned =
                         carried_provenance(&state, types, function, &place, &destination, line)?;
+                    let mut entering = Vec::new();
+                    if *name == IntrinsicOp::Replace { slots::leave(&state, types, function, &resolved, *dst, &mut returned); }
                     let old_tag = if indexed(&stored.projections) { None } else { tag_at(&state, &targets, &stored) };
                     let incoming = if *name == IntrinsicOp::Replace {
                         let source = Place::local(args[1]);
                         let value =
                             carried_provenance(&state, types, function, &source, &stored, line)?;
+                        entering = slots::enter(&state, types, function, &resolved, &stored, &source, &value, line)?;
                         if weak {
                             for loan in &value.loans {
+                                if loan.mutable && slots::external(&resolved) { continue; }
                                 let mut leaf = place.clone();
                                 leaf.projections.extend_from_slice(&loan.holder.projections[stored.projections.len()..]);
                                 classes::write(&mut state, types, function, &leaf, loan, line)?;
@@ -5059,6 +5096,7 @@ fn check_function_body(
                         remap_carried(&mut value.loans, &source, &stored);
                         remap_carried(&mut returned.loans, &source, &stored);
                         consume_all(&mut state, types, function, args, line)?;
+                        slots::commit(&mut state, entering);
                         if !weak && resolved.exact() && matches!(targets[0].root, Root::Local(_)) {
                             install_provenance(&mut state, value);
                             validate_stored_view(&state, &targets[0], line)?;
@@ -5092,6 +5130,7 @@ fn check_function_body(
                 let provenance =
                     carried_provenance(&state, types, function, &returned, &returned, line)?;
                 separation::returned(function, &provenance, line)?;
+                slots::returned(&state, types, function, &provenance, line)?;
                 for loan in &provenance.loans {
                     state
                         .effects
@@ -5105,6 +5144,8 @@ fn check_function_body(
                     };
                     let allowed = if let Some(leaf) = mapped {
                         match &leaf.origin {
+                            // Proved by `slots::returned` for all leaves together.
+                            LeafOrigin::Taken(_) => true,
                             LeafOrigin::Static => {
                                 !loan.mutable
                                     && loan.sources.iter().all(|source: &SourceBound| {
@@ -6130,7 +6171,7 @@ fn widen_return(program: &mut Program, index: usize, fallbacks: &BTreeMap<usize,
     let Some(fallback) = fallbacks.get(&index) else { return false; };
     let Some(ReturnSource::Leaves(leaves)) = &mut program.functions[index].return_source else { return false; };
     for at in 0..leaves.len() {
-        if leaves[at].store.is_some() { continue; }
+        if leaves[at].store.is_some() || matches!(leaves[at].origin, LeafOrigin::Taken(_)) { continue; }
         for wide in fallback {
             if wide.projections == leaves[at].projections { leaves[at].origin = wide.origin.clone(); }
         }

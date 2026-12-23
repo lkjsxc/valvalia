@@ -130,6 +130,7 @@ fn returns(out: &mut Vec<u8>, value: &Option<ir::ReturnSource>) {
                         for input in inputs { word(out, input.index); projections(out, &input.projections); }
                     }
                     ir::LeafOrigin::Static => out.push(if leaf.separated { 3 } else { 1 }),
+                    ir::LeafOrigin::Taken(input) => { out.push(5); word(out, input.index); projections(out, &input.projections); }
                 }
             }
         }
@@ -449,6 +450,7 @@ impl<'a> Reader<'a> {
                             ir::LeafOrigin::Inputs { inputs, exact }
                         }
                         1 | 3 => ir::LeafOrigin::Static,
+                        5 => ir::LeafOrigin::Taken(ir::InputLeaf { index: self.word()?, projections: self.projections()? }),
                         _ => return None,
                     };
                     leaves.push(ir::ReturnLeaf { store, separated, projections, origin });

@@ -579,9 +579,9 @@ fn return_leaf(words: &[String], line: usize) -> Result<ReturnLeaf> {
     let store = words[0] == "store-leaf";
     let pivot = words
         .iter()
-        .position(|word| if store { word == "from" } else { matches!(word.as_str(), "exact" | "bound" | "static" | "disjoint") })
+        .position(|word| if store { word == "from" } else { matches!(word.as_str(), "exact" | "bound" | "static" | "disjoint" | "taken") })
         .ok_or_else(|| {
-            error(line, "return leaf needs exact, bound, disjoint, or static origin")
+            error(line, "return leaf needs exact, bound, disjoint, taken, or static origin")
         })?;
     let result = parse_place(&words[..pivot], 1, line, true)?;
     if !store && result.local != 0 {
@@ -590,6 +590,9 @@ fn return_leaf(words: &[String], line: usize) -> Result<ReturnLeaf> {
     let origin = if words[pivot] == "static" || (store && word(words, pivot + 1, line)? == "static") {
         exact(words, if store { pivot + 2 } else { pivot + 1 }, line)?;
         LeafOrigin::Static
+    } else if words[pivot] == "taken" {
+        let input = parse_place(&words[pivot + 1..], 0, line, true)?;
+        LeafOrigin::Taken(InputLeaf { index: input.local, projections: input.projections })
     } else {
         let mut inputs = Vec::new();
         for words in words[pivot + 1..].split(|word| word == "or") {
@@ -1387,6 +1390,10 @@ fn write_return_leaf(text: &mut String, name: &str, leaf: &ReturnLeaf) {
     if leaf.store.is_some() { text.push_str(" from"); }
     match &leaf.origin {
         LeafOrigin::Static => text.push_str(" static"),
+        LeafOrigin::Taken(input) => {
+            text.push_str(&format!(" taken {}", input.index));
+            write_projections(text, &input.projections);
+        }
         LeafOrigin::Inputs { inputs, exact } => {
             text.push_str(if leaf.store.is_some() { " " } else if leaf.separated { " disjoint " } else if *exact { " exact " } else { " bound " });
             for (index, input) in inputs.iter().enumerate() {

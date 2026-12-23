@@ -1,0 +1,390 @@
+//! Exclusive views that leave a slot behind an exclusive input.
+//!
+//! A slot has no holder in this body, so `State::slots` records what it holds.
+//! A view that left is named by the slot's entry referent, with the cut after
+//! that dereference. The storage that holds the slot no longer includes it. A
+//! path through the slot keeps its own name without a cut, and the two overlap.
+//! At every point the content and each view that left are separate parts of the
+//! entry referent. A return proves this to the caller, which splits its holder.
+use super::*;
+
+/// Without a loan the slot is empty. `absent` says that it may be.
+#[derive(Clone, PartialEq)]
+pub(super) struct Content {
+    loan: Option<Loan>,
+    absent: bool,
+}
+enum Holder {
+    Local(Place),
+    Slot(Origin),
+}
+
+/// A path from an exclusive input to one `&mut X`, through exclusive references
+/// and fields only. A path across a recursive type can name another object once
+/// the view above it has moved on.
+fn slot(types: &[Type], function: &Function, address: &Origin) -> bool {
+    let Root::Parameter(index) = address.root else { return false; };
+    let mut ty = function.locals[index].ty;
+    let mut borrowed = false;
+    if let TypeKind::Ref { inner, mutable } = types[ty].kind {
+        if !mutable { return false; }
+        borrowed = true;
+        ty = inner;
+    }
+    for step in &address.projections {
+        if classes::same_knot(types, ty, ty) { return false; }
+        match (step, &types[ty].kind) {
+            (Projection::Deref, TypeKind::Ref { mutable: true, .. }) => borrowed = true,
+            (Projection::Field(_), TypeKind::Struct { .. })
+                | (Projection::VariantField(_, _), TypeKind::Enum { .. }) => {}
+            _ => return false,
+        }
+        let Some(next) = classes::step(types, ty, step) else { return false; };
+        ty = next;
+    }
+    borrowed && matches!(types[ty].kind, TypeKind::Ref { mutable: true, .. })
+        && classes::one_inventory(types, function, address)
+}
+fn selected(types: &[Type], function: &Function, input: &InputLeaf) -> Option<Origin> {
+    if input.index >= function.params { return None; }
+    let mut projections = input.projections.clone();
+    if matches!(types[function.locals[input.index].ty].kind, TypeKind::Ref { .. }) {
+        if projections.first() != Some(&Projection::Deref) { return None; }
+        projections = input.projections[1..].to_vec();
+    }
+    let address = Origin { root: Root::Parameter(input.index), projections };
+    if slot(types, function, &address) { Some(address) } else { None }
+}
+/// The slot at `path` below one exact place. A place with a cut was reached
+/// through a view that left, and no record describes its slots.
+fn below(types: &[Type], function: &Function, resolved: &ResolvedOrigin, path: &[Projection]) -> Option<Origin> {
+    if !resolved.exact() || resolved.absent || !resolved.crossed.is_empty() { return None; }
+    let source = &resolved.sources[0];
+    if source.cut != 0 || !source.partitions.is_empty() { return None; }
+    let mut address = source.origin.clone();
+    address.projections.extend_from_slice(path);
+    if slot(types, function, &address) { Some(address) } else { None }
+}
+pub(super) fn valid(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) -> bool {
+    let mut inputs: Vec<InputLeaf> = Vec::new();
+    for leaf in leaves {
+        let LeafOrigin::Taken(input) = &leaf.origin else { continue; };
+        if leaf.store.is_some() || leaf.separated || classes::grouped(&leaf.projections) { return false; }
+        let Some(output) = projected_type(types, function.result, &leaf.projections) else { return false; };
+        if !matches!(types[output].kind, TypeKind::Ref { mutable: true, .. }) { return false; }
+        if selected(types, function, input).is_none() { return false; }
+        inputs.push(input.clone());
+    }
+    // A slot inside the referent of another one would change its name with it.
+    !inputs.iter().any(|outer| inputs.iter().any(|inner| outer.index == inner.index
+        && outer.projections.len() < inner.projections.len() && is_prefix(&outer.projections, &inner.projections)))
+}
+
+/// Identifies the content of one slot. It is no place of this body.
+fn storage(address: &Origin) -> Place {
+    let Root::Parameter(local) = address.root else { unreachable!() };
+    Place { local, projections: address.projections.clone() }
+}
+fn original(address: &Origin) -> Content {
+    Content {
+        loan: Some(Loan {
+            created: Vec::new(),
+            holder: storage(address),
+            sources: vec![classes::entry(address)],
+            mutable: true,
+            parents: Vec::new(),
+            effects: BTreeSet::new(),
+        }),
+        absent: false,
+    }
+}
+fn content(state: &State, address: &Origin) -> Content {
+    match state.slots.get(address) {
+        Some(content) => content.clone(),
+        None => original(address),
+    }
+}
+/// The map omits a slot that holds its entry view, so equal states compare equal.
+fn record(state: &mut State, address: Origin, content: Content) {
+    let mut content = content;
+    if let Some(loan) = &mut content.loan { prune_covered(loan); }
+    if content == original(&address) {
+        state.slots.remove(&address);
+    } else {
+        state.slots.insert(address, content);
+    }
+}
+fn inside(own: &SourceBound, source: &SourceBound) -> bool {
+    own.cut == source.cut && own.origin.root == source.origin.root
+        && is_prefix(&own.origin.projections, &source.origin.projections)
+}
+
+/// `replace` moves the content of each slot it overwrites into its result.
+pub(super) fn leave(
+    state: &State, types: &[Type], function: &Function, resolved: &ResolvedOrigin, dst: usize, value: &mut Provenance,
+) {
+    for (path, mutable) in reference_paths(types, function.locals[dst].ty) {
+        if !mutable { continue; }
+        let Some(address) = below(types, function, resolved, &path) else { continue; };
+        let holder = Place { local: dst, projections: path };
+        value.loans.retain(|loan| loan.holder != holder);
+        value.absent.retain(|absent| *absent != holder);
+        let held = content(state, &address);
+        if held.absent || held.loan.is_none() { value.absent.push(holder.clone()); }
+        if let Some(mut loan) = held.loan {
+            loan.holder = holder;
+            loan.created = site_history(state.site);
+            value.loans.push(loan);
+        }
+    }
+}
+
+pub(super) fn external(resolved: &ResolvedOrigin) -> bool {
+    resolved.sources.iter().any(|source| matches!(source.origin.root, Root::Parameter(_)))
+}
+/// The only way for an exclusive view into storage behind a parameter. It must
+/// be part of what the slot held on entry, and no local view may still reach it:
+/// the slot keeps no loan that a later use of such a view would meet.
+pub(super) fn enter(
+    state: &State, types: &[Type], function: &Function, resolved: &ResolvedOrigin,
+    destination: &Place, source: &Place, value: &Provenance, line: usize,
+) -> Result<Vec<(Origin, Content)>, Diagnostic> {
+    let mut entering = Vec::new();
+    if !external(resolved) { return Ok(entering); }
+    let depth = destination.projections.len();
+    for loan in &value.loans {
+        if !loan.mutable { continue; }
+        let path = loan.holder.projections[depth..].to_vec();
+        let Some(address) = below(types, function, resolved, &path) else {
+            return Err(error(line, "E_BORROW",
+                "write changes external view provenance without a declared mutation contract"));
+        };
+        let own = classes::entry(&address);
+        if loan.sources.is_empty() || !loan.sources.iter().all(|part| inside(&own, part)) {
+            return Err(error(line, "E_BORROW",
+                "a view written into this slot must be part of the view that left it"));
+        }
+        let mut from = source.clone();
+        from.projections.extend_from_slice(&path);
+        free(state, types, function, loan, &from, line)?;
+        let mut held = loan.clone();
+        held.holder = storage(&address);
+        entering.push((address, Content { loan: Some(held), absent: value.absent.contains(&loan.holder) }));
+    }
+    for absent in &value.absent {
+        if value.loans.iter().any(|loan| loan.holder == *absent) { continue; }
+        if let Some(address) = below(types, function, resolved, &absent.projections[depth..]) {
+            entering.push((address, Content { loan: None, absent: true }));
+        }
+    }
+    Ok(entering)
+}
+fn free(
+    state: &State, types: &[Type], function: &Function, loan: &Loan, from: &Place, line: usize,
+) -> Result<(), Diagnostic> {
+    for parent in &loan.parents {
+        if parent.retired.is_none() {
+            return Err(error(line, "E_BORROW", &format!(
+                "a view written into this slot is still borrowed from {}", place_name(types, function, &parent.holder))));
+        }
+    }
+    let mut others: BTreeSet<Place> = BTreeSet::new();
+    for holder in state.loans.descendants(from.local) { others.insert(holder); }
+    for source in &loan.sources {
+        for holder in state.loans.for_target(&source.origin.root, false) { others.insert(holder); }
+    }
+    for holder in others {
+        if holder == *from { continue; }
+        let other = state.loans.get(&holder).unwrap();
+        if other.parents.iter().any(|parent| parent.live(from))
+            || loan_active(state, other) && overlaps_sources(&other.sources, &loan.sources) {
+            return Err(error(line, "E_BORROW", &format!(
+                "a view written into this slot is still reachable through {}", loan_description(types, function, other))));
+        }
+    }
+    Ok(())
+}
+pub(super) fn commit(state: &mut State, entering: Vec<(Origin, Content)>) {
+    for (address, content) in entering { record(state, address, content); }
+}
+
+/// Every return splits the entry referent between the slot and the results.
+pub(super) fn returned(
+    state: &State, types: &[Type], function: &Function, value: &Provenance, line: usize,
+) -> Result<(), Diagnostic> {
+    let Some(ReturnSource::Leaves(leaves)) = &function.return_source else { return Ok(()); };
+    let mut earlier: Vec<(InputLeaf, Vec<SourceBound>)> = Vec::new();
+    for leaf in leaves {
+        let LeafOrigin::Taken(input) = &leaf.origin else { continue; };
+        let Some(loan) = value.loans.iter().find(|loan| loan.holder.projections == leaf.projections) else { continue; };
+        let address = selected(types, function, input).unwrap();
+        let own = classes::entry(&address);
+        if !loan.mutable || loan.sources.is_empty() || !loan.sources.iter().all(|part| inside(&own, part)) {
+            return Err(error(line, "E_BORROW", "a taken result must be part of the view that left its slot"));
+        }
+        if loan.parents.iter().any(|parent| parent.retired.is_none()) {
+            return Err(error(line, "E_BORROW", "a taken result is still borrowed from another result"));
+        }
+        if let Some(kept) = content(state, &address).loan {
+            if overlaps_sources(&loan.sources, &kept.sources) {
+                return Err(error(line, "E_BORROW", "a taken result may overlap the view that its slot still holds"));
+            }
+        }
+        if earlier.iter().any(|(other, sources)| other == input && overlaps_sources(sources, &loan.sources)) {
+            return Err(error(line, "E_BORROW", "two taken results may overlap"));
+        }
+        earlier.push((input.clone(), loan.sources.clone()));
+    }
+    Ok(())
+}
+
+/// A direct call splits what each holder has: side zero stays, and each taken
+/// result gets a side of its own. No result borrows the argument. Every holder
+/// is found before the first one changes. The ordinary argument checks have
+/// shown that no other view uses what the holders reach.
+pub(super) fn call(
+    state: &mut State, types: &[Type], function: &Function, callee: &Function, args: &[usize],
+    dst: usize, site: usize, line: usize,
+) -> Result<Provenance, Diagnostic> {
+    let mut result = Provenance { loans: Vec::new(), absent: Vec::new() };
+    let Some(ReturnSource::Leaves(leaves)) = &callee.return_source else { return Ok(result); };
+    separation::fresh_site(state, site, line)?;
+    let mut inputs: Vec<InputLeaf> = Vec::new();
+    let mut holders: Vec<(Holder, Content)> = Vec::new();
+    let mut side = 0usize;
+    for leaf in leaves {
+        let LeafOrigin::Taken(input) = &leaf.origin else { continue; };
+        side += 1;
+        let mut at = inputs.len();
+        for index in 0..inputs.len() { if inputs[index] == *input { at = index; } }
+        if at == inputs.len() {
+            let found = holder(state, types, function, &Place { local: args[input.index], projections: input.projections.clone() }, line)?;
+            if holders.iter().any(|(other, _)| same(other, &found.0)) {
+                return Err(error(line, "E_BORROW", "two inputs of this call name one holder"));
+            }
+            inputs.push(input.clone());
+            holders.push(found);
+        }
+        let target = Place { local: dst, projections: leaf.projections.clone() };
+        let optional = leaf.projections.iter().any(|step| matches!(step, Projection::VariantField(_, _)));
+        let held = &holders[at].1;
+        if held.loan.is_none() && !optional {
+            return Err(error(line, "E_BORROW", "call cannot materialize a reference from absent input leaves"));
+        }
+        if optional && (held.absent || held.loan.is_none()) { result.absent.push(target.clone()); }
+        if let Some(loan) = &held.loan {
+            let mut part = loan.clone();
+            part.holder = target;
+            part.created = site_history(state.site);
+            divide(&mut part, site, side);
+            result.loans.push(part);
+        }
+    }
+    for (holder, held) in holders {
+        let absent = held.absent;
+        let Some(mut loan) = held.loan else { continue; };
+        divide(&mut loan, site, 0);
+        match holder {
+            Holder::Local(place) => {
+                let _ = state.loans.remove(&place);
+                state.loans.push(loan);
+            }
+            Holder::Slot(address) => record(state, address, Content { loan: Some(loan), absent }),
+        }
+    }
+    Ok(result)
+}
+fn divide(loan: &mut Loan, site: usize, side: usize) {
+    for index in 0..loan.sources.len() {
+        loan.sources[index].exact = false;
+        loan.sources[index].partitions.push((site, side));
+    }
+    normalize_sources(&mut loan.sources);
+}
+fn same(left: &Holder, right: &Holder) -> bool {
+    match (left, right) {
+        (Holder::Local(left), Holder::Local(right)) => left == right,
+        (Holder::Slot(left), Holder::Slot(right)) => left == right,
+        _ => false,
+    }
+}
+fn holder(
+    state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
+) -> Result<(Holder, Content), Diagnostic> {
+    let resolved = resolve_place(state, types, function, place);
+    let whole: Vec<Projection> = Vec::new();
+    if resolved.exact() && !resolved.absent && resolved.crossed.is_empty() {
+        if let Root::Local(local) = resolved.sources[0].origin.root {
+            let holder = Place { local, projections: resolved.sources[0].origin.projections.clone() };
+            let root = function.locals[local].ty;
+            let exclusive = projected_type(types, root, &holder.projections)
+                .is_some_and(|ty| matches!(types[ty].kind, TypeKind::Ref { mutable: true, .. }));
+            if exclusive && !classes::crosses(types, root, &holder.projections) {
+                let absent = state.absent_references.contains(&holder);
+                let loan = state.loans.get(&holder).cloned();
+                if loan.is_some() || absent { return Ok((Holder::Local(holder), Content { loan, absent })); }
+            }
+        } else if let Some(address) = below(types, function, &resolved, &whole) {
+            let held = content(state, &address);
+            return Ok((Holder::Slot(address), held));
+        }
+    }
+    Err(error(line, "E_BORROW", "a call that takes a view out of its input needs one exact holder"))
+}
+
+pub(super) fn has_partition(state: &State, site: usize) -> bool {
+    state.slots.values().any(|content| content.loan.as_ref().is_some_and(|loan|
+        named(&loan.sources, site) || loan.parents.iter().any(|parent|
+            parent.retired.as_ref().is_some_and(|old| named(&old.sources, site)))))
+}
+fn named(sources: &[SourceBound], site: usize) -> bool {
+    sources.iter().any(|source| source.partitions.iter().any(|part| part.0 == site))
+}
+
+fn joined(left: &Content, right: &Content) -> Content {
+    match (&left.loan, &right.loan) {
+        (Some(a), Some(b)) => {
+            let mut loan = a.clone();
+            classes::join(&mut loan, b);
+            Content { loan: Some(loan), absent: left.absent || right.absent }
+        }
+        (Some(loan), None) | (None, Some(loan)) => Content { loan: Some(loan.clone()), absent: true },
+        (None, None) => Content { loan: None, absent: true },
+    }
+}
+fn addresses(left: &State, right: &State) -> BTreeSet<Origin> {
+    let mut result: BTreeSet<Origin> = BTreeSet::new();
+    for address in left.slots.keys() { result.insert(address.clone()); }
+    for address in right.slots.keys() { result.insert(address.clone()); }
+    result
+}
+pub(super) fn merge(state: &mut State, other: &State) {
+    for address in addresses(state, other) {
+        let left = content(state, &address);
+        let right = content(other, &address);
+        if left != right { record(state, address, joined(&left, &right)); }
+    }
+}
+/// A backedge widens the entry content as `loop_view` widens a loan. A content
+/// that cannot be widened stays different, which `validate_merge` refuses.
+pub(super) fn widen(types: &[Type], function: &Function, entry: &mut State, back: &mut State) -> bool {
+    let mut changed = false;
+    for address in addresses(entry, back) {
+        let before = content(entry, &address);
+        let after = content(back, &address);
+        if before == after { continue; }
+        let mut view = after.clone();
+        if let Some(loan) = &after.loan {
+            let Some(wide) = loop_view(types, function, before.loan.as_ref(), loan) else { continue; };
+            view.loan = Some(wide);
+        }
+        let mut header = joined(&before, &view);
+        if let Some(loan) = &mut header.loan { prune_covered(loan); }
+        if header != before {
+            record(entry, address.clone(), header.clone());
+            changed = true;
+        }
+        record(back, address, header);
+    }
+    changed
+}

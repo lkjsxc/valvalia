@@ -944,6 +944,9 @@ pub enum LeafOrigin {
         exact: bool,
     },
     Static,
+    /// Part of the exclusive view that this slot behind an exclusive input held
+    /// on entry. The slot keeps another part, so the result does not borrow the input.
+    Taken(InputLeaf),
 }
 #[derive(Clone, PartialEq, Eq)]
 pub struct ReturnLeaf {
@@ -1037,6 +1040,16 @@ pub fn map_selector(path: &mut Vec<Projection>, types: &[Option<usize>]) -> bool
 }
 pub fn has_stores(source: &Option<ReturnSource>) -> bool {
     matches!(source, Some(ReturnSource::Leaves(leaves)) if leaves.iter().any(|leaf| leaf.store.is_some()))
+}
+pub fn has_taken(source: &Option<ReturnSource>) -> bool {
+    matches!(source, Some(ReturnSource::Leaves(leaves)) if leaves.iter().any(|leaf| matches!(leaf.origin, LeafOrigin::Taken(_))))
+}
+/// Why an unknown caller cannot use this contract: it would have to know which
+/// storage behind the arguments the call changes.
+pub fn direct_only(source: &Option<ReturnSource>) -> Option<&'static str> {
+    if has_stores(source) { return Some("store-leaf contracts require direct calls"); }
+    if has_taken(source) { return Some("taken result leaves require direct calls"); }
+    None
 }
 /// Monomorphic method contract. Input zero is the implicit borrowed receiver.
 #[derive(Clone, PartialEq)]

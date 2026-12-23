@@ -446,6 +446,7 @@ impl Retained {
                             {
                                 inputs = declared.clone();
                             }
+                            if let LeafOrigin::Taken(input) = &leaf.origin { inputs.push(input.clone()); }
                             break;
                         }
                     }

@@ -1,0 +1,120 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# A17. A store-leaf sends every other view write of this body to the declared-store check.
+# An exclusive view must not go that way.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "[usize]" slice shared 4
+type "&mut [usize]" ref mut 7
+type "Rest" enum move
+variant "None"
+variant "Some" "0" 8
+endtype
+type "M" struct move "rest" 9
+type "&mut M" ref mut 10
+type "&mut Rest" ref mut 9
+type "(h,t)" struct move "0" 8 "1" 8
+type "&mut usize" ref mut 4
+type "Item" enum move
+variant "None"
+variant "Some" "0" 14
+endtype
+type "[usize;3]" array 4 3
+type "&mut [usize;3]" ref mut 16
+type "&usize" ref shared 4
+type "Vec" vec 18
+type "&mut Vec" ref mut 19
+fn "bump" 1 0
+local "it" 11 let
+local "some" 1 let
+local "c" 4 let
+local "one" 4 let
+local "n" 4 let
+local "zero" 4 let
+local "u" 0 let
+@1 tag-test-place 1 1 0 deref field 0
+@2 if 1
+@3 int 5 0
+@4 read 2 copy 0 deref field 0 variant 1 0 deref index 5
+@5 int 3 1
+@6 binary 4 "+" 2 3
+@7 assign 4 0 deref field 0 variant 1 0 deref index 5
+@8 drop 5
+@9 else
+@10 end
+@11 unit 6
+@12 drop 0
+@13 return 6
+endfn
+fn "peek_delta" 3 4
+store-leaf 1 deref each from 2
+local "self" 11 let
+local "out" 20 let
+local "key" 18 let
+local "slot" 12 let
+local "none" 9 let
+local "old" 9 let
+local "some" 1 let
+local "r" 8 let
+local "one" 4 let
+local "whole" 8 let
+local "pair" 13 let
+local "h" 8 let
+local "t" 8 let
+local "filled" 9 let
+local "slot2" 12 let
+local "old2" 9 let
+local "u" 14 let
+local "i" 4 let
+local "before" 4 let
+local "again" 11 let
+local "$" 0 let
+local "after" 4 let
+local "d" 4 let
+@1 borrow 3 mut 0 deref field 0
+@2 variant 4 0
+@3 intrinsic 5 "replace" 3 4
+@4 tag-test-place 6 1 5
+@5 if 6
+@6 read 7 move 5 variant 1 0
+@7 drop 5
+@8 borrow 9 mut 7 deref
+@9 int 8 1
+@10 intrinsic 10 "split_at_mut" 9 8
+@11 read 11 move 10 field 0
+@12 read 12 move 10 field 1
+@13 drop 10
+@14 drop 11
+@15 variant 13 1 12
+@16 borrow 14 mut 0 deref field 0
+@17 intrinsic 15 "replace" 14 13
+@18 drop 15
+@19 int 17 1
+@20 borrow 16 mut 7 deref index 17
+@21 drop 17
+@22 read 18 copy 16 deref
+@23 borrow 19 mut 0 deref
+@24 call 20 0 19
+@25 drop 20
+@26 read 21 copy 16 deref
+@27 drop 16
+@28 drop 7
+@29 binary 22 "-" 21 18
+@30 drop 0
+@31 drop 1
+@32 drop 2
+@33 return 22
+@34 else
+@35 trap "empty"
+@36 end
+endfn
+fn "probe" 0 4
+local "n" 4 let
+@1 int 0 0
+@2 return 0
+endfn

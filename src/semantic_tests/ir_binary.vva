@@ -112,6 +112,8 @@ fn rich() -> ir::Program {
         ir::ReturnLeaf { store: None, separated: false, projections: vec![ir::Projection::Field(2)], origin: ir::LeafOrigin::Inputs {
             exact: false, inputs: vec![ir::InputLeaf { index: 1, projections: Vec::new() }],
         } },
+        ir::ReturnLeaf { store: None, separated: false, projections: vec![ir::Projection::Field(3)],
+            origin: ir::LeafOrigin::Taken(ir::InputLeaf { index: 0, projections: vec![ir::Projection::Deref, ir::Projection::Field(1)] }) },
     ];
     let mut functions = Vec::new();
     for contract in vec![

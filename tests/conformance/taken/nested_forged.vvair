@@ -1,0 +1,99 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# A18. The outer view has left, so its inner slot is no longer the recorded one.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "[usize]" slice shared 4
+type "&mut [usize]" ref mut 7
+type "Rest" enum move
+variant "None"
+variant "Some" "0" 8
+endtype
+type "M" struct move "rest" 9
+type "&mut M" ref mut 10
+type "&mut Rest" ref mut 9
+type "(h,t)" struct move "0" 8 "1" 8
+type "&mut usize" ref mut 4
+type "Item" enum move
+variant "None"
+variant "Some" "0" 14
+endtype
+type "[usize;3]" array 4 3
+type "&mut [usize;3]" ref mut 16
+type "Held" enum move
+variant "None"
+variant "Some" "0" 11
+endtype
+type "Outer" struct move "m" 18
+type "&mut Outer" ref mut 19
+type "&mut Held" ref mut 18
+fn "f" 1 15
+return-leaf 0 variant 1 0 taken 0 deref field 0 variant 1 0 deref field 0 variant 1 0
+local "self" 20 let
+local "slot" 12 let
+local "none" 9 let
+local "old" 9 let
+local "some" 1 let
+local "r" 8 let
+local "c" 8 let
+local "hole" 21 let
+local "gone" 18 let
+local "a" 18 let
+local "held" 11 let
+local "filled" 9 let
+local "u" 14 let
+local "i" 4 let
+local "result" 15 let
+local "back" 18 let
+@1 tag-test-place 4 1 0 deref field 0
+@2 if 4
+@3 borrow 1 mut 0 deref field 0 variant 1 0 deref field 0
+@4 variant 2 0
+@5 intrinsic 3 "replace" 1 2
+@6 tag-test-place 4 1 3
+@7 if 4
+@8 read 5 move 3 variant 1 0
+@9 drop 3
+@10 borrow 6 mut 5 deref
+@11 borrow 7 mut 0 deref field 0
+@12 variant 8 0
+@13 intrinsic 9 "replace" 7 8
+@14 tag-test-place 4 1 9
+@15 if 4
+@16 read 10 move 9 variant 1 0
+@17 drop 9
+@18 variant 11 1 6
+@19 borrow 1 mut 10 deref field 0
+@20 intrinsic 3 "replace" 1 11
+@21 drop 3
+@22 variant 15 1 10
+@23 borrow 7 mut 0 deref field 0
+@24 intrinsic 9 "replace" 7 15
+@25 drop 9
+@26 int 13 0
+@27 borrow 12 mut 5 deref index 13
+@28 drop 13
+@29 drop 5
+@30 variant 14 1 12
+@31 drop 0
+@32 return 14
+@33 else
+@34 trap "empty"
+@35 end
+@36 else
+@37 trap "empty"
+@38 end
+@39 else
+@40 trap "empty"
+@41 end
+endfn
+fn "probe" 0 4
+local "n" 4 let
+@1 int 0 0
+@2 return 0
+endfn

@@ -95,7 +95,8 @@ fn ending_alias(ownership: &State, function: &Function, place: &Place, row: &mut
                 if &holder == place { continue; }
                 let other = ownership.loans.get(&holder).unwrap();
                 if other.mutable && loan_active(ownership, other)
-                    && other.sources.iter().any(|candidate| candidate.exact && candidate.origin == source.origin) {
+                    && other.sources.iter().any(|candidate| candidate.exact
+                        && candidate.origin == source.origin && candidate.cut == source.cut) {
                     survives = true;
                 }
             }

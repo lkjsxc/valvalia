@@ -1,0 +1,47 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# A06. A part of another owner is written into the slot.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "[usize]" slice shared 4
+type "&mut [usize]" ref mut 7
+type "Rest" enum move
+variant "None"
+variant "Some" "0" 8
+endtype
+type "M" struct move "rest" 9
+type "&mut M" ref mut 10
+type "&mut Rest" ref mut 9
+type "(h,t)" struct move "0" 8 "1" 8
+type "&mut usize" ref mut 4
+type "Item" enum move
+variant "None"
+variant "Some" "0" 14
+endtype
+type "[usize;3]" array 4 3
+type "&mut [usize;3]" ref mut 16
+fn "graft" 2 0
+local "self" 11 let
+local "other" 8 let
+local "filled" 9 let
+local "slot" 12 let
+local "old" 9 let
+local "u" 0 let
+@1 variant 2 1 1
+@2 borrow 3 mut 0 deref field 0
+@3 intrinsic 4 "replace" 3 2
+@4 drop 4
+@5 unit 5
+@6 drop 0
+@7 return 5
+endfn
+fn "probe" 0 4
+local "n" 4 let
+@1 int 0 0
+@2 return 0
+endfn

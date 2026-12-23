@@ -865,11 +865,14 @@ impl<H: Host> Interpreter<'_, H> {
                     } else if self.seal_permitted(id, result)? {
                         self.check_origin_projection(id, result, &leaf.projections)?;
                     }
-                    if let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin {
-                        for input in inputs {
-                            let ty = params.get(input.index).ok_or_else(|| self.invalid("invalid origin parameter"))?;
-                            self.check_origin_projection(id, *ty, &input.projections)?;
-                        }
+                    let inputs = match &leaf.origin {
+                        ir::LeafOrigin::Inputs { inputs, .. } => inputs.clone(),
+                        ir::LeafOrigin::Taken(input) => vec![input.clone()],
+                        ir::LeafOrigin::Static => Vec::new(),
+                    };
+                    for input in &inputs {
+                        let ty = params.get(input.index).ok_or_else(|| self.invalid("invalid origin parameter"))?;
+                        self.check_origin_projection(id, *ty, &input.projections)?;
                     }
                 }
             }

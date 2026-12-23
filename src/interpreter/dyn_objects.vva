@@ -167,6 +167,7 @@ impl<H: Host> Interpreter<'_, H> {
                 return Err(self.invalid("dynamic returned origin names an unknown leaf"));
             }
             match &mut leaf.origin {
+                ir::LeafOrigin::Taken(_) => return Err(self.invalid("taken result leaves require direct calls")),
                 ir::LeafOrigin::Static => {
                     if output_mutable { return Err(self.invalid("dynamic static origin cannot supply an exclusive view")); }
                 }
@@ -284,9 +285,8 @@ impl<H: Host> Interpreter<'_, H> {
                     || !ir::same_spec_clauses(&slot.ensures, &function.ensures) {
                     return Err(self.invalid("dynamic witness specifications differ from the declared slot"));
                 }
-                if ir::has_stores(&slot.return_source) || ir::has_stores(&function.return_source) {
-                    return Err(self.invalid("store-leaf contracts require direct calls"));
-                }
+                if let Some(reason) = ir::direct_only(&slot.return_source) { return Err(self.invalid(reason)); }
+                if let Some(reason) = ir::direct_only(&function.return_source) { return Err(self.invalid(reason)); }
                 let expected = self.dyn_contract(witness.interface, slot.mutable, &slot.params, slot.result, &slot.return_source, true)?;
                 let actual = self.dyn_contract(witness.payload, slot.mutable, &slot.params, function.result, &function.return_source, false)?;
                 if !self.dyn_contract_matches(&expected, &actual) {

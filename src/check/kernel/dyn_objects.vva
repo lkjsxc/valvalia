@@ -130,8 +130,8 @@ pub(super) fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             if !sized(types, slot.result) || slot.params.iter().any(|ty| !sized(types, *ty)) {
                 return Err(error(1, "E_DYN", "dynamic interface requires sized parameters and result"));
             }
-            if has_stores(&slot.return_source) {
-                return Err(error(1, "E_DYN", "store-leaf contracts require direct calls"));
+            if let Some(reason) = direct_only(&slot.return_source) {
+                return Err(error(1, "E_DYN", reason));
             }
             if slot.return_source.is_some() != is_view(types, slot.result) {
                 return Err(error(1, "E_DYN", "dynamic slot returned-loan contract presence differs from result"));
@@ -188,8 +188,8 @@ pub(super) fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             let called = witness.methods[index];
             let Some(target) = program.functions.get(called) else { return Err(error(1, "E_DYN", "dynamic witness method is not declared")); };
             if program.destructors.iter().any(|entry| entry.1 == called) { return Err(error(1, "E_DYN", "dynamic witness method cannot be a destructor")); }
-            if has_stores(&target.return_source) {
-                return Err(error(1, "E_DYN", "store-leaf contracts require direct calls"));
+            if let Some(reason) = direct_only(&target.return_source) {
+                return Err(error(1, "E_DYN", reason));
             }
             if target.params != slot.params.len() + 1usize || target.result != slot.result {
                 return Err(error(1, "E_DYN", "dynamic witness method signature differs"));

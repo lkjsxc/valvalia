@@ -35,7 +35,7 @@ pub(super) fn fresh_site(state: &State, site: usize, line: usize) -> Result<(), 
     if state.loans.values.values().any(|loan| loan.sources.iter().any(|source|
         source.partitions.iter().any(|part| part.0 == site)))
         || state.lent.iter().any(|source| source.partitions.iter().any(|part| part.0 == site))
-        || state.effects.has_partition(site) {
+        || slots::has_partition(state, site) || state.effects.has_partition(site) {
         return Err(error(line, "E_BORROW", "disjoint loan site still has an earlier live partition"));
     }
     Ok(())
