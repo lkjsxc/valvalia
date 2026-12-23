@@ -3238,7 +3238,7 @@ fn compile_snapshot(
     let mut library_unchanged = options.command != "check-library";
     let mut loaded = source::load_report_with_parser(&root, standard, &options.macro_providers, options.configuration, &mut |path: &str| {
         let result = if options.command == "check-library" && path == "$toolchain/library-check.vva" {
-            Ok(Some("fn main() {}".as_bytes().to_vec()))
+            Ok(Some(source::LIBRARY_CHECK_ROOT.as_bytes().to_vec()))
         } else if path.starts_with("$std/") {
             match library.as_mut() {
                 Some(directory) => {
