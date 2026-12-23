@@ -70,6 +70,7 @@ jobs:
           sh tools/package-release.sh /bin/true "$(mktemp -d)"
   # Every other job of this run takes this compiler. Nothing else may supply it:
   # no cache, no other run. If this job fails, no shard starts and the gate fails.
+  # Consumers start at generation two. The fixed-point job proves that same file.
   bootstrap:
     if: needs.gate-plan.outputs.scope != 'docs' && needs.gate-plan.outputs.evidence == ''
     needs: gate-plan
@@ -87,7 +88,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build from the seed and prove the fixed point
+      - name: Build two generations from the seed
         id: build
         run: |
           for tool in cargo rustc curl node nodejs; do
@@ -110,6 +111,32 @@ jobs:
           path: target/valvalia
           if-no-files-found: error
           retention-days: 1
+  # The gate requires this proof, so shards that started earlier cannot make a run
+  # green for a compiler that does not reproduce itself.
+  fixed-point:
+    needs: bootstrap
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    container: debian:bookworm-slim
+    steps:
+      - name: Proof dependencies
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.bootstrap.outputs.artifact }}
+          path: target
+          merge-multiple: true
+      - name: Prove the fixed point of the shared compiler
+        env:
+          DIGESTS: ${{ needs.bootstrap.outputs.digests }}
+        run: |
+          printf '%s\n' "$GITHUB_SHA"
+          bash tools/bootstrap-shared.sh prove "$DIGESTS"
   gate-shard:
     needs: [gate-plan, bootstrap]
     runs-on: ubuntu-latest
@@ -158,29 +185,33 @@ jobs:
   # The release verifier and required checks keep the stable gate job name.
   gate:
     if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.full) }}
-    needs: [gate-plan, bootstrap, gate-shard]
+    needs: [gate-plan, bootstrap, fixed-point, gate-shard]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Require the partition and every native shard
+      - name: Require the partition, the fixed point and every native shard
         env:
           SCOPE: ${{ needs.gate-plan.outputs.scope }}
           EVIDENCE: ${{ needs.gate-plan.outputs.evidence }}
           PLAN_RESULT: ${{ needs.gate-plan.result }}
           BOOTSTRAP_RESULT: ${{ needs.bootstrap.result }}
+          PROOF_RESULT: ${{ needs.fixed-point.result }}
           SHARDS_RESULT: ${{ needs.gate-shard.result }}
         run: |
           test "$PLAN_RESULT" = success
           if [ -n "$EVIDENCE" ]; then
             test "$SCOPE" = full
             test "$BOOTSTRAP_RESULT" = skipped
+            test "$PROOF_RESULT" = skipped
             test "$SHARDS_RESULT" = skipped
             echo "Verified branch gate for $GITHUB_SHA from $EVIDENCE"
           elif [ "$SCOPE" = docs ]; then
             test "$BOOTSTRAP_RESULT" = skipped
+            test "$PROOF_RESULT" = skipped
             test "$SHARDS_RESULT" = skipped
           else
             test "$BOOTSTRAP_RESULT" = success
+            test "$PROOF_RESULT" = success
             test "$SHARDS_RESULT" = success
           fi
   real-program-host-tools:

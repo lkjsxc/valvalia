@@ -200,16 +200,21 @@ includes a generated-traffic harness with memory measurement and CPU profiling.
 
 The native gate bootstraps from the stored seed and runs without Rust or Node.
 A hosted [check](.github/workflows/check.yml) does this once per run. Its
-`bootstrap` job builds from the seed, proves the fixed point and passes the
-compiler's SHA-256 to the native shards and the host-tool job as a job output.
-Each of them [checks that digest](tools/bootstrap-shared.sh), and a digest of
-the source, library and seed, before it runs the file. If the bootstrap job
-fails, no shard starts and `gate` fails.
+`bootstrap` job builds two generations from the seed and passes the second one's
+SHA-256 to the native shards and the host-tool job as a job output. Each of them
+[checks that digest](tools/bootstrap-shared.sh), and a digest of the source,
+library and seed, before it runs the file. If the bootstrap job fails, no shard
+starts and `gate` fails.
+
+The shards do not wait for the fixed point. Beside them, the `fixed-point` job takes
+the same file by the same digests, builds the third generation with it and requires
+identical bytes. `gate` fails without that proof, so a single shard's success says
+nothing about the fixed point and only the whole run does.
 
 This trusts one runner's build, and GitHub's artifact and job outputs, for every
 shard. Before, each shard relied only on the build it had made itself, so a
-faulty runner could mislead one shard and now it could mislead them all. The compiler never comes from a cache,
-another run or a pull request. The release, the change certificate and the Rust
+faulty runner could mislead one shard and now it could mislead them all.
+The compiler never comes from a cache, another run or a pull request. The release, the change certificate and the Rust
 witness each still bootstrap on their own runner, so a published compiler never
 comes from the shared file. A local `tools/check.sh` bootstraps itself.
 
@@ -297,5 +302,5 @@ Rust is an optional witness under `witness/`. `bash witness/check.sh` compares
 compiler bytes and marked source cases using Rust, with a native coordinator.
 Its real-program comparison uses Node. The [advisory workflow](.github/workflows/witness.yml)
 shares one digest-verified compiler within the run and divides the comparisons
-among five runners. Only the producer shard builds the Cargo crate. Dispatch
+among seven runners. Only the producer shard builds the Cargo crate. Dispatch
 the workflow manually for all comparisons on a branch.

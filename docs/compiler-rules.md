@@ -426,7 +426,8 @@ admission and execution, and retain refusal controls for diagnostic changes.
  comparison matrix in witness/. Keep Cargo, bridge and the rustc shim there.
 - Bootstrap once per hosted check run and hand the compiler only to jobs of that run, checked
  against the SHA-256 in the bootstrap job's output before it runs. Never take it from a cache,
- another run or a pull request. Releases bootstrap independently.
+ another run or a pull request. Shards may start at generation two, but `gate` requires the
+ `fixed-point` job's proof for the same digests. Releases bootstrap independently.
 - Start each native gate runner with an empty store and without Cargo, rustc or Node. Some shell
  fixtures still invoke Perl.
 - Require the native and required real-program host-tool jobs on the same exact-commit attempt

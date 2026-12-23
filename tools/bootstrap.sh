@@ -3,12 +3,17 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p target
 # --handoff runs a local consumer while the private fixed-point record is live.
+# --unproved stops at generation two, and --prove later requires target/valvalia
+# to reproduce itself. Only tools/bootstrap-shared.sh uses this pair.
 handoff=
-if [ "$#" -ne 0 ]; then
-    [ "$1" = --handoff ] && [ "$#" -gt 1 ] || { echo "usage: bootstrap.sh [--handoff command ...]" >&2; exit 1; }
-    shift
-    handoff=1
-fi
+mode=full
+case "${1:-}:$#" in
+    :0) ;;
+    --unproved:1|--prove:1) mode=${1#--} ;;
+    --handoff:1) echo "usage: bootstrap.sh [--handoff command ... | --unproved | --prove]" >&2; exit 1 ;;
+    --handoff:*) shift; handoff=1 ;;
+    *) echo "usage: bootstrap.sh [--handoff command ... | --unproved | --prove]" >&2; exit 1 ;;
+esac
 # Measured producer policy; ordinary program builds still default to zero.
 bootstrap_inline_limit=64
 # The compiler recurses with source nesting, so it asks for more than the default
@@ -23,6 +28,18 @@ trap 'exit 1' HUP INT TERM
 if [ -n "$handoff" ]; then
     before=$(bash tools/bootstrap-handoff.sh inputs "$bootstrap_key" "$bootstrap_store")
 fi
+# generation COMPILER OUTPUT [store flags]: one current-emitter build.
+generation() {
+    generation_compiler=$1 generation_output=$2
+    shift 2
+    "$generation_compiler" build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit "$bootstrap_inline_limit" --stack-bytes "$bootstrap_stack_bytes" -o "$generation_output" "$@"
+}
+prove() {
+    # No store: every byte of this generation comes from the compiler under proof.
+    generation target/valvalia "$bootstrap_directory/confirmed" --no-store
+    cmp target/valvalia "$bootstrap_directory/confirmed"
+    printf 'ok bootstrap fixed point\n'
+}
 bootstrap() {
     set --
     if [ -n "$bootstrap_key" ]; then set -- --store "$bootstrap_store" --store-key "$bootstrap_key"; fi
@@ -38,14 +55,19 @@ bootstrap() {
     esac
     # shellcheck disable=SC2086 # Two words or none.
     "$bootstrap_directory/valvalia" build src/main.vva --runtime-source library/runtime.vva --inline-limit "$bootstrap_inline_limit" $bootstrap_seed_stack -o target/valvalia "$@"
-    target/valvalia build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit "$bootstrap_inline_limit" --stack-bytes "$bootstrap_stack_bytes" -o "$bootstrap_directory/reproduced" "$@"
+    generation target/valvalia "$bootstrap_directory/reproduced" "$@"
+    if [ "$mode" = unproved ]; then
+        cp "$bootstrap_directory/reproduced" target/valvalia
+        printf 'built generation two; its fixed point is not proved yet\n'
+        return
+    fi
     # A stored seed may predate a sealed-runtime change while still accepting all
     # compiler source. Require two consecutive current-emitter generations to agree;
     # a bridging generation does not refresh the seed or waive the fixed point.
     if ! cmp -s target/valvalia "$bootstrap_directory/reproduced"; then
         read -r bootstrap_load_before bootstrap_other < /proc/loadavg
         bootstrap_started=$(date +%s%N)
-        "$bootstrap_directory/reproduced" build src/main.vva --library-dir library --runtime-source library/runtime.vva --inline-limit "$bootstrap_inline_limit" --stack-bytes "$bootstrap_stack_bytes" -o "$bootstrap_directory/confirmed" "$@"
+        generation "$bootstrap_directory/reproduced" "$bootstrap_directory/confirmed" "$@"
         cmp "$bootstrap_directory/reproduced" "$bootstrap_directory/confirmed"
         cp "$bootstrap_directory/reproduced" target/valvalia
         read -r bootstrap_load_after bootstrap_other < /proc/loadavg
@@ -54,7 +76,7 @@ bootstrap() {
     target/valvalia check-library --library-dir library "$@"
     printf 'ok bootstrap\n'
 }
-bootstrap
+if [ "$mode" = prove ]; then prove; else bootstrap; fi
 if [ -n "$handoff" ]; then
     after=$(bash tools/bootstrap-handoff.sh inputs "$bootstrap_key" "$bootstrap_store")
     [ "$before" = "$after" ] || { echo 'FAIL bootstrap handoff: changed inputs during bootstrap' >&2; exit 1; }

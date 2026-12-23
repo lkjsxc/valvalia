@@ -18,19 +18,25 @@ echo "$1" >> ran
 while [ "$#" -gt 1 ]; do [ "$1" != -o ] || cp "$0" "$2"; shift; done
 SEED
 token=$(bash tools/bootstrap-shared.sh build 2> build.log)
-grep -Fx 'ok bootstrap' build.log > /dev/null
+grep -Fx 'built generation two; its fixed point is not proved yet' build.log > /dev/null
 [[ $token =~ ^[0-9a-f]{64}:[0-9a-f]{64}$ ]]
 cp target/valvalia good
 reset() { rm -rf target ran; mkdir target; cp good target/valvalia; chmod -x target/valvalia; }
 refuse() {
-    local reason=$1 value=$2
-    if bash tools/bootstrap-shared.sh verify "$value" > out 2>&1; then echo "FAIL accepted: $reason" >&2; exit 1; fi
-    grep -F "FAIL shared bootstrap: $reason" out
-    [[ ! -e ran ]] || { echo 'FAIL ran a refused compiler' >&2; exit 1; }
+    local reason=$1 value=$2 action
+    for action in verify prove; do
+        if bash tools/bootstrap-shared.sh "$action" "$value" > out 2>&1; then echo "FAIL accepted: $reason" >&2; exit 1; fi
+        grep -F "FAIL shared bootstrap: $reason" out
+        [[ ! -e ran ]] || { echo 'FAIL ran a refused compiler' >&2; exit 1; }
+    done
 }
 reset
 bash tools/bootstrap-shared.sh verify "$token"
 [[ $(<ran) == check-library ]]
+reset
+bash tools/bootstrap-shared.sh prove "$token" > prove.log
+grep -Fx "ok shared fixed point (compiler sha256=${token#*:})" prove.log
+[[ $(<ran) == build ]]
 reset; printf '\n' >> target/valvalia
 refuse 'compiler SHA-256 differs from the bootstrap job' "$token"
 reset; rm target/valvalia
@@ -45,7 +51,7 @@ printf 'fn main() {}\n' > src/main.vva
 printf 'new\n' > library/new.vva
 refuse 'bootstrap inputs differ from the bootstrap job' "$token"
 rm library/new.vva
-# A compiler that does not reproduce itself yields no token.
+# A compiler that does not reproduce itself gets a token but never a proof.
 rm -rf target
 cp seed/valvalia.gz stable
 gzip -c > seed/valvalia.gz <<'SEED'
@@ -54,8 +60,10 @@ gzip -c > seed/valvalia.gz <<'SEED'
 input=$0
 while [ "$#" -gt 1 ]; do [ "$1" != -o ] || { cat "$input"; echo '# drift'; } > "$2"; [ "$1" != -o ] || chmod +x "$2"; shift; done
 SEED
-if drift=$(bash tools/bootstrap-shared.sh build 2> drift.log); then echo 'FAIL accepted a drifting compiler' >&2; exit 1; fi
-[[ -z $drift ]]
+drift=$(bash tools/bootstrap-shared.sh build 2> build.log)
+if bash tools/bootstrap-shared.sh prove "$drift" > drift.log 2>&1; then echo 'FAIL proved a drifting compiler' >&2; exit 1; fi
+grep -E "(differ|EOF on)" drift.log
+if sh tools/bootstrap.sh > drift.log 2>&1; then echo 'FAIL accepted a drifting compiler' >&2; exit 1; fi
 grep -E "(differ|EOF on)" drift.log
 cp stable seed/valvalia.gz
 # The gate itself must stop at a wrong or empty digest and never fall back.

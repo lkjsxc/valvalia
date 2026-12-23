@@ -27,7 +27,7 @@ witness_step() {
 }
 
 # Contiguous groups preserve the local order. Only producer needs Cargo.
-# Hosted durations in run 50839092711 were about 28–35 minutes per group.
+# In hosted run 51314797615 the steps of each group took 36 to 47 minutes in all.
 witness_producer() {
     witness_step cargo-build cargo build --manifest-path witness/Cargo.toml --release --quiet
     mkdir -p target/witness
@@ -62,6 +62,9 @@ witness_fragments() {
     # Passing rustc requires the complete 120-control internal interpreter replay,
     # as well as native controls and the opt0/opt3, debug off/on Rust matrix.
     witness_step fragment-integrity-test bash tools/fragment-integrity-test.sh target/valvalia "$witness_rustc"
+}
+
+witness_footprints() {
     witness_step match-footprint-test bash tools/match-footprint-test.sh target/valvalia "$witness_rustc"
     witness_step literal-statics-test bash tools/literal-statics-test.sh target/valvalia "$witness_rustc"
 }
@@ -71,6 +74,9 @@ witness_types() {
     witness_step trait-default-test bash tools/trait-default-test.sh target/valvalia "$witness_rustc"
     witness_step trait-contract-test bash tools/trait-contract-test.sh target/valvalia "$witness_rustc"
     witness_step trait-regions-test bash tools/trait-regions-test.sh target/valvalia "$witness_rustc"
+}
+
+witness_nominals() {
     witness_step partial-nominal-test bash tools/partial-nominal-test.sh target/valvalia "$witness_rustc"
     witness_step nominal-derive-test bash tools/nominal-derive-test.sh target/valvalia "$witness_rustc"
     witness_step container-closure-test bash tools/container-closure-test.sh target/valvalia "$witness_rustc"
@@ -96,7 +102,7 @@ witness_library() {
     witness_step no-std-test bash tools/no-std-test.sh target/valvalia "$witness_rustc"
 }
 
-shards=(producer providers fragments types library)
+shards=(producer providers fragments footprints types nominals library)
 case $#:${1:-} in
     0:) selected=("${shards[@]}") ;;
     1:--matrix)
