@@ -1077,6 +1077,8 @@ impl<H: Host> Interpreter<'_, H> {
             self.cell(child)?;
             self.set_parent(child, Some(location));
             self.cells[child.index].parent_index = index;
+            // A part may arrive with a hole of its own, as a popped element does.
+            if self.cells[child.index].hollow { self.cells[location.index].hollow = true; self.mark_hollow(location); }
             index += 1;
         }
     }
@@ -1643,6 +1645,7 @@ impl<H: Host> Interpreter<'_, H> {
         if self.cells[access.cell.index].hollow {
             let mut pending = vec![access.cell];
             while let Some(location) = pending.pop() {
+                self.cells[location.index].hollow = false;
                 for child in Self::children(self.value(location)?) {
                     if !self.initialized(child)? {
                         return Err(self.error(InterpreterError::UseAfterMove,

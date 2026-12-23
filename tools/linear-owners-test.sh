@@ -31,9 +31,11 @@ CASES
 [[ $("$compiler" run "$cases/owner_loan.vvair" --unchecked-ir --engine interpreter --no-store) == 42 ]]
 # An ordinary owner that lost a part may not be handed on; its twin refills the part first.
 moves=tests/conformance/ir
-status=0
-error=$("$compiler" run "$moves/part_dropped_owner_returned.vvair" --unchecked-ir --engine interpreter --no-store 2>&1) || status=$?
-[[ $status == 1 && $error == *"M_USE_AFTER_MOVE moved a value after one of its parts was moved or dropped"* ]] || {
-    printf 'FAIL partly dropped owner: unchecked interpreter gave %s: %s\n' "$status" "$error" >&2; exit 1; }
+for name in part_dropped_owner_returned part_dropped_element_popped; do
+    status=0
+    error=$("$compiler" run "$moves/$name.vvair" --unchecked-ir --engine interpreter --no-store 2>&1) || status=$?
+    [[ $status == 1 && $error == *"M_USE_AFTER_MOVE moved a value after one of its parts was moved or dropped"* ]] || {
+        printf 'FAIL %s: unchecked interpreter gave %s: %s\n' "$name" "$status" "$error" >&2; exit 1; }
+done
 [[ $("$compiler" run "$moves/part_refilled_owner_returned.vvair" --unchecked-ir --engine interpreter --no-store) == 7 ]]
 printf 'ok linear owners: %s forgeries refused by the checker and by the interpreter alone\n' "$forged"

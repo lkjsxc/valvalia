@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustAccept":false}
+// The callable takes a view of another lifetime.
+struct G<'a, 'b, F: Fn(&'a i64)> { x: &'a i64, y: &'b i64, f: F }
+impl<'a, 'b, F: Fn(&'b i64)> Drop for G<'a, 'b, F> { fn drop(&mut self) {} }
+pub fn probe() -> i64 { 1 }

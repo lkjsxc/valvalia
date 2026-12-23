@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustAccept":false}
+// The only implementation needs both lifetimes to be equal.
+trait Q {} struct W<'a, 'b> { x: &'a i64, y: &'b i64 } impl<'a> Q for W<'a, 'a> {} struct G<'a, 'b> { x: W<'a, 'b> }
+impl<'a, 'b> Drop for G<'a, 'b> where W<'a, 'b>: Q { fn drop(&mut self) {} }
+pub fn probe() -> i64 { 1 }
