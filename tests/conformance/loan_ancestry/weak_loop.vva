@@ -5,6 +5,7 @@ fn f(base: &mut [u8]) -> u8 {
     let mut n = 0usize;
     while n < 2usize {
         x[0usize] = 1u8;
+        p[0usize] = 4u8;
         p = &mut x[1usize..];
         n += 1usize;
     }

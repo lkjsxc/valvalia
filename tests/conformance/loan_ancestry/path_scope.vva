@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// A view of a local cannot outlive its block, even unread storage.
+pub fn probe() -> usize {
+    let mut n = String::from("ab");
+    let r: &String;
+    { let k = &n; r = &*k; } let q: &&String;
+    { let k = &n; q = &k; } r.len() + q.len()
+}

@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// After a join, a reference may point to either owner.
+pub fn probe() -> usize {
+    let mut a = String::from("a");
+    let mut b = String::from("b");
+    let c = a.len() == 1usize;
+    let r = if c { &mut a } else { &mut b };
+    b.push('z');
+    r.push('q');
+    1usize
+}

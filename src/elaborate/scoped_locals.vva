@@ -26,6 +26,48 @@ impl Body {
             && self.results.is_empty()
             && self.calls.is_empty()
     }
+    /// The locals that a lifetime check reads, by the point where it runs.
+    pub(super) fn checked_locals(&self) -> BTreeMap<usize, Vec<usize>> {
+        let mut checked: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (point, entries) in &self.annotations.checkpoints {
+            let mut locals = Vec::new();
+            for entry in entries { locals.push(entry.place.local); }
+            checked.insert(*point, locals);
+        }
+        for (point, entries) in &self.constructions {
+            let mut locals = checked.remove(point).unwrap_or(Vec::new());
+            for entry in entries { locals.push(entry.place.local); }
+            checked.insert(*point, locals);
+        }
+        checked
+    }
+    /// Follow a pass that added or removed operations. Annotations and closure
+    /// constructions belong to a point between operations, requirements to a call.
+    pub(super) fn move_positions(&mut self, moved: &super::loan_ends::Moved, body: &[ir::Instruction]) {
+        let mut checkpoints: BTreeMap<usize, Vec<Annotation>> = BTreeMap::new();
+        for (point, mut entries) in std::mem::replace(&mut self.annotations.checkpoints, BTreeMap::new()) {
+            let point = moved.points[point];
+            let mut all = checkpoints.remove(&point).unwrap_or(Vec::new());
+            all.append(&mut entries);
+            checkpoints.insert(point, all);
+        }
+        self.annotations.checkpoints = checkpoints;
+        let mut constructions: BTreeMap<usize, Vec<Construction>> = BTreeMap::new();
+        for (point, mut entries) in std::mem::replace(&mut self.constructions, BTreeMap::new()) {
+            let point = moved.points[point];
+            let mut all = constructions.remove(&point).unwrap_or(Vec::new());
+            all.append(&mut entries);
+            constructions.insert(point, all);
+        }
+        self.constructions = constructions;
+        let mut calls: BTreeMap<usize, Requirement> = BTreeMap::new();
+        for (at, requirement) in std::mem::replace(&mut self.calls, BTreeMap::new()) {
+            let at = moved.operations[at];
+            assert!(matches!(body[at].op, ir::Op::Call { .. }), "a lifetime requirement left its call");
+            calls.insert(at, requirement);
+        }
+        self.calls = calls;
+    }
     pub(super) fn remap_places(&mut self, remap: &super::closures::CaptureRemap<'_>) -> Result<()> {
         let mut index = 0;
         while index < self.annotations.bindings.len() {

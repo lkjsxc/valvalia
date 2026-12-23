@@ -1,5 +1,5 @@
-// expect: reject E_BORROW 13
-// A shared view of an earlier iteration sees the write.
+// expect: reject E_BORROW 14
+// A shared view of an earlier turn is still read after the next one.
 struct Node { value: usize, next: Option<Box<Node>> }
 fn list(n: usize) -> Node {
     let mut head = Node { value: n, next: None };

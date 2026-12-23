@@ -203,7 +203,7 @@ fn split_drop(
     drop_if(template, place, body);
 }
 
-pub(super) fn lower(types: &[ir::Type], function: &mut ir::Function) {
+pub(super) fn lower(types: &[ir::Type], function: &mut ir::Function) -> super::loan_ends::Moved {
     // This is only a source-producer hint. Record projected moves reaching the
     // current drop, not every move in the function: replacing an entire array
     // resets its order boundary and must not reorder the previous array value.
@@ -211,7 +211,9 @@ pub(super) fn lower(types: &[ir::Type], function: &mut ir::Function) {
     let mut paths = Paths::new();
     let mut flow = Vec::new();
     let previous = std::mem::replace(&mut function.body, Vec::new());
+    let mut points = Vec::new();
     for instruction in previous {
+        points.push(function.body.len());
         match &instruction.op {
             ir::Op::If { .. } | ir::Op::Loop => {
                 flow.push(Flow {
@@ -268,4 +270,5 @@ pub(super) fn lower(types: &[ir::Type], function: &mut ir::Function) {
         }
         function.body.push(instruction);
     }
+    super::loan_ends::Moved { operations: points.clone(), points }
 }

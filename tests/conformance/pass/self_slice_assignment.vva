@@ -1,0 +1,13 @@
+// expect: value 42
+// The view of the old value ends once it is copied, before the owner is replaced.
+struct State { bytes: Vec<u8> }
+impl State {
+    fn update(&mut self) {
+        self.bytes = self.bytes[1usize..].to_vec();
+    }
+}
+pub fn probe() -> usize {
+    let mut state = State { bytes: vec![1u8, 2u8, 40u8] };
+    state.update();
+    state.bytes[0] as usize + state.bytes[1] as usize
+}

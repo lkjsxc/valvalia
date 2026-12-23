@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// The reference is used after the match.
+pub fn probe() -> usize {
+    let o = Some(1usize);
+    let mut n = String::from("ab");
+    let k = &mut n;
+    match o { Some(_) => { n.push('z'); } None => {} } k.push('y');
+    1usize
+}

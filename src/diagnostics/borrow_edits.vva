@@ -160,7 +160,7 @@ fn tight_place(program: &a::Program, expression: usize) -> bool {
     }
 }
 
-pub(super) fn same_place(program: &a::Program, first: usize, second: usize) -> bool {
+fn same_place(program: &a::Program, first: usize, second: usize) -> bool {
     let mut left = first;
     let mut right = second;
     loop {
@@ -177,28 +177,8 @@ pub(super) fn same_place(program: &a::Program, first: usize, second: usize) -> b
     }
 }
 
-pub(super) fn pure_range(program: &a::Program, expression: usize) -> bool {
-    let Expr::Range { start, end, .. } = &program.exprs[expression].kind else { return false; };
-    simple_bound(program, *start) && simple_bound(program, *end)
-}
-
-fn simple_bound(program: &a::Program, bound: Option<usize>) -> bool {
-    match bound {
-        None => true,
-        Some(value) => matches!(program.exprs[value].kind, Expr::Int(_)) || pure_place(program, value),
-    }
-}
-
 pub(super) fn qualified(module: &str, name: &str) -> String {
     if module.is_empty() { name.to_string() } else { format!("{module}::{name}") }
-}
-
-fn scoped_value(program: &a::Program, span: Span) -> Vec<Edit> {
-    let saved = fresh(program, "owned");
-    vec![
-        Edit { start: span.start, end: span.start, replacement: format!("{{ let {saved} = ") },
-        Edit { start: span.end, end: span.end, replacement: format!("; {saved} }}") },
-    ]
 }
 
 fn scalar_type(program: &a::Program, ty: usize) -> bool {
@@ -275,27 +255,6 @@ fn advice(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edi
             } else { Vec::new() };
             return Some((
                 "mutable method receiver is borrowed before its arguments; this scalar field read conflicts with that exclusive borrow; help: read the argument into a local before borrowing self for the call (docs/language.md, Ownership, storage and views)".to_string(),
-                edits,
-            ));
-        }
-        if let Expr::Assign { op, place, value } = &node.kind {
-            if op != "=" || !primary(problem, node.span) { continue; }
-            let Expr::Method { receiver, name, types, args } = &program.exprs[*value].kind else { continue; };
-            if name != "to_vec" || !types.is_empty() || !args.is_empty() { continue; }
-            let Expr::Index { value: base, index } = program.exprs[*receiver].kind else { continue; };
-            if !same_place(program, *place, base) || !pure_range(program, index)
-                || !origin(problem, program.exprs[*receiver].span) { continue; }
-            let base_span = program.exprs[base].span;
-            let range_span = program.exprs[index].span;
-            let slice_span = program.exprs[*receiver].span;
-            let result_span = program.exprs[*value].span;
-            let edits = if tight_place(program, base)
-                && range_span.start == base_span.end + 1usize
-                && slice_span.end == range_span.end + 1usize
-                && result_span.end == slice_span.end + name.len() + 3usize
-            { scoped_value(program, result_span) } else { Vec::new() };
-            return Some((
-                "self-slice assignment keeps the source view alive while replacing its owner; help: create the owned to_vec copy in a separate lexical block before the assignment (docs/language.md, Ownership, storage and views)".to_string(),
                 edits,
             ));
         }
