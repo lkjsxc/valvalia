@@ -51,8 +51,8 @@ def repair:
         $callers == ["ir:cut","ir:main"] and
         (.impact.unaffected.instances | index("ir:history_write::settle") != null)
     else
-        $definitions == [779,15,7,2] and $contracts == [18,9,9,9,16] and $types == [13,13,0] and
-        $partition == [29,772,0] and $sites == [57,21] and
+        $definitions == [776,15,7,2] and $contracts == [18,9,9,9,16] and $types == [13,13,0] and
+        $partition == [29,769,0] and $sites == [57,21] and
         any(.operation_sites[]; .identity=="ir:verify_records" and
             .removed==[] and .added==["reply(_, _)"]) and
         $callers == ["ir:birth::put","ir:cut_birth_v1","ir:join","ir:join_guarded_v1",
