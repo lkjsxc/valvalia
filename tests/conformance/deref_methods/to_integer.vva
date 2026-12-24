@@ -1,0 +1,6 @@
+// expect: value 123
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+fn main() -> usize { let w = Own { value: 40usize }; w.wrapping_add(1) + w.pow(1) + w.count_ones() as usize + w.max(3) }

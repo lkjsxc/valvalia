@@ -1,0 +1,11 @@
+// expect: value 21
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+trait Tag { fn tag(&self) -> usize; }
+struct Leaf;
+impl Tag for Leaf { fn tag(&self) -> usize { 2 } }
+impl Tag for Own<Leaf> { fn tag(&self) -> usize { 1 } }
+fn far<T: Tag>(w: &Own<T>) -> usize { w.tag() }
+fn main() -> usize { let w = Own { value: Leaf }; far(&w) * 10 + w.tag() }

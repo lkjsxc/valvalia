@@ -69,7 +69,14 @@ impl Infer<'_, '_> {
                 receiver = inner;
                 continue;
             }
-            let Some(Shape::Box(inner)) = self.shape(boxed) else { return Ok(Some(receiver)); };
+            let Some(Shape::Box(inner)) = self.shape(boxed) else {
+                match self.called_step(receiver, name, location)? {
+                    deref_methods::Step::Here => return Ok(Some(receiver)),
+                    deref_methods::Step::Wait => return Ok(None),
+                    deref_methods::Step::Target(target) => receiver = target,
+                }
+                continue;
+            };
             if super::super::box_methods::view(name).is_some() { return Ok(Some(receiver)); }
             match self.shape(inner) {
                 None => { self.watch(inner, id); return Ok(None); }
@@ -83,7 +90,7 @@ impl Infer<'_, '_> {
         }
     }
 
-    fn box_has_method(&mut self, receiver: Variable, boxed: Variable, name: &str, scope: a::ModuleId, span: a::Span)
+    pub(super) fn box_has_method(&mut self, receiver: Variable, boxed: Variable, name: &str, scope: a::ModuleId, span: a::Span)
         -> Result<bool> {
         let mut owners = vec![boxed];
         if self.implementations.reference_method(name) {
@@ -100,8 +107,17 @@ impl Infer<'_, '_> {
                     || super::super::box_methods::library_view(self.source, candidate, name) { continue; }
                 if !self.visible_trait(candidate, scope, span) || self.blanket_excluded(candidate, owner)?
                     || self.boxed_excluded(candidate, owner)? { continue; }
-                if matches!(self.implementation_environment(candidate, owner)?, projection_equations::Match::No) { continue; }
+                match self.implementation_environment(candidate, owner)? {
+                    projection_equations::Match::No => continue,
+                    projection_equations::Match::Deferred => {}
+                    projection_equations::Match::Yes(environment) => {
+                        if self.arguments_excluded(candidate, &environment)? { continue; }
+                    }
+                }
                 let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { continue; };
+                let function = &self.source.functions[method];
+                if self.source.impls[candidate].trait_ty.is_none()
+                    && !crate::resolve::visible(self.source, self.names.scope(&function.module), function.public, scope) { continue; }
                 if self.source.functions[method].params.first().is_some_and(|parameter| parameter.name == "self") {
                     return Ok(true);
                 }

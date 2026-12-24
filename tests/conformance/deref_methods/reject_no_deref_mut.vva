@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+use std::ops::Deref;
+struct Read { value: Vec<usize> }
+impl Deref for Read { type Target = Vec<usize>; fn deref(&self) -> &Vec<usize> { &self.value } }
+fn main() -> usize { let mut w = Read { value: vec![1] }; w.push(2); w.len() }

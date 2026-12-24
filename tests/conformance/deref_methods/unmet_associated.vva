@@ -1,0 +1,10 @@
+// expect: value 29
+use std::ops::Deref;
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+struct Bytes; struct Words;
+impl Iterator for Bytes { type Item = u8; fn next(&mut self) -> Option<u8> { None } }
+impl Iterator for Words { type Item = usize; fn next(&mut self) -> Option<usize> { None } }
+impl Bytes { fn tag(&self) -> usize { 2 } }
+impl<T: Iterator<Item = usize>> Own<T> { fn tag(&self) -> usize { 9 } }
+fn main() -> usize { Own { value: Bytes }.tag() * 10 + Own { value: Words }.tag() }

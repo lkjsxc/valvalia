@@ -2325,6 +2325,12 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
     }
     if options.command == "build-child" { return build_child(world, options, stats, memo); }
     if options.command == "image-authority" { return image_authority(world, options); }
+    // Read before this build writes: a full store evicts whatever the build has not used.
+    let previous_choices = match memo.store.as_mut() {
+        Some(store) if options.index => store.get("choices",
+            &crate::semantic_store::selector(&options.path, &options.source_directory, &options.library_directory, options.no_library, options.configuration)),
+        _ => None,
+    };
     let mut runtime = None;
     if options.command == "runtime-ir" {
         ensure_runtime(world, options, &mut runtime, memo)?;
@@ -2476,6 +2482,13 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
                 let store = memo.store.as_mut().ok_or("E_QUERY_STORE index needs an authenticated store")?;
                 crate::semantic_store::publish_emitted(store, &selector, &catalog, checked.original().checked(), &memo.native_sizes)?
             };
+            {
+                let store = memo.store.as_mut().ok_or("E_QUERY_STORE index needs an authenticated store")?;
+                store.put("choices", &selector, &crate::semantic::choices::encode(&catalog.choices));
+            }
+            if let Some(previous) = &previous_choices {
+                world.stderr().write(crate::semantic::choices::changed(previous, &catalog.choices).as_bytes());
+            }
             memo.catalog = Some(catalog);
             memo.remember(options, "semantic", snapshot.identity.as_bytes());
             // Later memo writes can evict the just-published producing generation.

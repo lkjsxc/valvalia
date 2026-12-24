@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod box_methods;
 mod capabilities;
 mod closures;
+mod deref_methods;
 mod method_headers;
 mod primitive_methods;
 mod reference_methods;

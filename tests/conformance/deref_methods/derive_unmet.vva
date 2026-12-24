@@ -1,0 +1,12 @@
+// expect: value 363
+use std::ops::Deref;
+use std::rc::Rc;
+#[derive(Clone)] struct Shared<T> { value: Rc<T> }
+impl<T> Deref for Shared<T> { type Target = Rc<T>; fn deref(&self) -> &Rc<T> { &self.value } }
+#[derive(PartialEq, Eq, PartialOrd, Ord)] struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+struct Plain(usize);
+impl Plain { fn cmp(&self, other: usize) -> usize { self.0 + other } }
+fn main() -> usize { let w = Shared { value: Rc::new(Plain(3)) }; let c: Rc<Plain> = w.clone();
+  let kept = Shared { value: Rc::new(3usize) }; let k: Shared<usize> = kept.clone();
+  c.0 * 100 + Own { value: Plain(4) }.cmp(2) * 10 + **k }

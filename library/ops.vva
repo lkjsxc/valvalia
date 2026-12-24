@@ -34,6 +34,9 @@ impl<T> DerefMut for Box<T> {
 pub fn __valvalia_deref<T: ?Sized + Deref>(value: &T) -> &T::Target {
     value.deref()
 }
+pub fn __valvalia_deref_mut<T: ?Sized + DerefMut>(value: &mut T) -> &mut <T as Deref>::Target {
+    value.deref_mut()
+}
 
 pub trait AddAssign<Rhs = Self>: Sized {
     fn add_assign(&mut self, rhs: Rhs);

@@ -1,0 +1,8 @@
+// expect: value 61
+use std::ops::Deref;
+struct Own<T> { value: T }
+impl<T: Clone> Clone for Own<T> { fn clone(&self) -> Own<T> { Own { value: self.value.clone() } } }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+struct Plain(usize);
+impl Plain { fn clone(&self) -> usize { self.0 } }
+fn main() -> usize { let k: Own<usize> = Own { value: 1usize }.clone(); Own { value: Plain(6) }.clone() * 10 + k.value }

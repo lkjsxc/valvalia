@@ -1,0 +1,6 @@
+// expect: value 33
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+fn main() -> usize { let w = Own { value: String::from("a,bc,def") }; let parts: Vec<&str> = w.split(',').collect(); parts.len() * 10 + parts[2].len() }

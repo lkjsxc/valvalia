@@ -1,0 +1,14 @@
+// expect: value 1
+use std::ops::Deref;
+#[derive(Clone, Copy)]
+struct Inner { n: usize }
+impl Inner { fn get(self) -> usize { 2 } }
+struct Wrapper { inner: Inner }
+impl Deref for Wrapper { type Target = Inner; fn deref(&self) -> &Inner { &self.inner } }
+trait Loud { fn get(&self) -> usize; }
+impl Loud for Wrapper { fn get(&self) -> usize { 1 } }
+fn probed() -> usize {
+    let w = Wrapper { inner: Inner { n: 0 } };
+    w.get()
+}
+fn main() -> usize { probed() }

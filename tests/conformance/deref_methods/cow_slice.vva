@@ -1,0 +1,3 @@
+// expect: value 37
+use std::borrow::Cow;
+fn main() -> usize { let list = [1u8, 2, 3]; let b: Cow<[u8]> = Cow::Borrowed(&list[..]); b.len() * 10 + b.iter().map(|x| *x as usize).sum::<usize>() + b.first().copied().unwrap() as usize }

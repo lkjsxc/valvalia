@@ -1,0 +1,8 @@
+// expect: value 24
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+trait Base { fn id(&self) -> usize; fn double(&self) -> usize { self.id() * 2 } }
+struct N(usize); impl Base for N { fn id(&self) -> usize { self.0 } }
+fn main() -> usize { let w = Own { value: N(8) }; w.double() + w.id() }

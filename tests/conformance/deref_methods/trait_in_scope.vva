@@ -1,0 +1,7 @@
+// expect: value 299
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+mod hidden { pub trait Len { fn len(&self) -> usize; } impl<T> Len for super::Own<T> { fn len(&self) -> usize { 99 } } }
+fn main() -> usize { let w = Own { value: vec![1u8, 2] }; let a = w.len(); let b = { use hidden::Len; w.len() }; a * 100 + b }

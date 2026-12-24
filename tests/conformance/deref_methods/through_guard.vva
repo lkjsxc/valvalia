@@ -1,0 +1,7 @@
+// expect: value 2
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+use std::cell::RefCell;
+fn main() -> usize { let c = RefCell::new(Own { value: vec![1usize] }); c.borrow_mut().push(4); let n = c.borrow().len(); n }

@@ -1,0 +1,11 @@
+// expect: value 712
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+struct Log { value: usize, shared: std::cell::Cell<usize>, unique: usize }
+impl Deref for Log { type Target = usize; fn deref(&self) -> &usize { self.shared.set(self.shared.get() + 1); &self.value } }
+impl DerefMut for Log { fn deref_mut(&mut self) -> &mut usize { self.unique += 1; &mut self.value } }
+trait Step { fn step(&mut self) -> usize; fn look(&self) -> usize; }
+impl Step for usize { fn step(&mut self) -> usize { *self += 1; *self } fn look(&self) -> usize { *self } }
+fn main() -> usize { let mut l = Log { value: 5, shared: std::cell::Cell::new(0), unique: 0 }; l.step(); l.step(); let v = l.look(); v * 100 + l.shared.get() * 10 + l.unique }

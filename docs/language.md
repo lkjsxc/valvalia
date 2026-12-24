@@ -2031,7 +2031,7 @@ them. Rigid verification types/functions never reach execution.
 | --- | --- | --- |
 | Clone / PartialEq methods | Typed receiver/argument/result contracts; Copy provides Clone evidence and Eq provides PartialEq. Explicit builtin nominal implementations validate required methods, modes and arity. | Ambiguous builtin/source methods reject. Same-spelled user traits are distinct. |
 | == / != | Evaluate operands once left-to-right. Read scalar left before RHS effects; borrow nominal owners. Same-type references compare referents. Beside a String, an operand of still unknown type may be text; it is read as String only when nothing else types it. Explicit ne executes, otherwise negate eq. | Inherent methods/user PartialEq spellings do not replace the selected builtin contract. |
-| Copy/Clone/PartialEq/Eq/PartialOrd/Ord derives | Validate structural fields, supertraits, conditional generic assumptions and coherence even when unused. Generated monomorphic functions use ordinary IR checking and memoized identities. | Duplicate/overlapping implementations and invalid fields reject. Other unsupported derives report E_UNSUPPORTED. |
+| Copy/Clone/PartialEq/Eq/PartialOrd/Ord derives | Validate structural fields, supertraits, conditional generic assumptions and coherence even when unused. A derived Clone or comparison also needs that trait for every type argument, as in Rust, so `Shared<T>` around an `Rc<T>` is Clone only where `T` is ([case](../tests/conformance/deref_methods/reject_derive_unmet.vva)). Generated monomorphic functions use ordinary IR checking and memoized identities. | Duplicate/overlapping implementations and invalid fields reject. Other unsupported derives report E_UNSUPPORTED. |
 | Clone derive | Visit fields in order, selecting builtin traits rather than inherent methods. Nongeneric Copy nominal derives copy wholesale, including lifetime-only declarations; type-generic derives call field Clone even if a specialization is Copy. Explicit Clone still wins. | Default view-bearing clone_from needs a mutation contract. |
 | Equality derive | Compare tags and short-circuit active fields in declaration order, including tuples/arrays/nested Vec/boxed recursion. Eq has no method. | Fields need the proper selected evidence. |
 | Ordering derive | Nominal fields and enum declaration order; arrays/slices/Vec lexicographic. A decisive unordered float stops comparison and makes all four relations false. str/String compare UTF-8 bytes. | Ordering does not use custom PartialEq as an equality oracle. |
@@ -2370,8 +2370,25 @@ contents. A box of an iterator is an iterator, and a box displays as its content
 or reference. Generic code chooses from its declared bounds, and every instance keeps that choice.
 [Cases](../tests/conformance/box_receivers).
 
-`String`, `Vec` and arrays do not dereference to reach an implementation
-for `&str` or `&[T]`; write `text.as_str().read()`.
+A type with a `Deref` implementation is another such step: a method that it does
+not have itself is looked up on its `Target`, and so on along the chain. The
+nearest type that has the method wins silently, as in Rust, so a wrapper that
+later gains a method of that name takes the call over. The step is an ordinary
+call of `deref`. It becomes `deref_mut` once the chosen method needs the target
+exclusively. If the type then has no `DerefMut`, that is an error at the call, not
+a reason to choose another method. A `self` method needs a `Copy` target. Generic
+code steps through `T: Deref` and every instance keeps that choice. A chain that
+returns to a type ends there, and one longer than 32 steps is `E_TYPE`.
+`String`, `Vec` and arrays reach a program's implementation for `str` or `[T]`
+the same way. An exclusive method on `str` is refused, because `&mut str` has no
+representation. Fields and operators do not follow `Deref`; write `(*w).field`.
+[Cases](../tests/conformance/deref_methods).
+
+A build with `--index` keeps the method that each call of the program chose. The
+next one names, as `VALVALIA_METHOD_CHANGED` on standard error, every call that
+now chooses another although its text and the type of its receiver are the same.
+The record belongs to one compiler: the first build after a compiler update
+reports nothing.
 
 These forms are refused with their location: `'static` as a trait argument,
 bounds between trait lifetimes, `for<'x> T: Cell<'x>`, two applications of one
@@ -2612,9 +2629,9 @@ target is declared: `&cow` serves as `&str`, through as many `deref` calls as
 the targets need. [Coercion cases](../tests/conformance/deref_coercion/).
 Vec, Box, String and Cow implement `Deref`. `DerefMut` adds `deref_mut`, implemented for
 Vec and Box; String has no exclusive form because `&mut str` has no representation.
-General method autodereferencing and writing through unary `*` on a source `DerefMut`
-remain outside this surface.
-A `Cow<str>` has the `str` methods [as its own](../tests/conformance/std_cow/text_methods.vva).
+A dot call [follows the chain](../tests/conformance/deref_methods), so a `Cow<str>` has the
+[`str` methods](../tests/conformance/std_cow/text_methods.vva) and a `Cow<[T]>` those of a slice.
+Assignment through unary `*` on a source `DerefMut` remains outside this surface.
 
 `Cow::from(&value)` uses the inherent borrowed constructor. Ordinary
 `From<String>` and `From<Vec<T>>` implementations support owned

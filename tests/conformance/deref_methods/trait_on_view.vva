@@ -1,0 +1,10 @@
+// expect: value 6619
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+trait Total { fn total(&self) -> usize; }
+impl Total for [usize] { fn total(&self) -> usize { self.iter().sum() } }
+trait Shout { fn shout(&self) -> usize; }
+impl Shout for str { fn shout(&self) -> usize { self.len() * 3 } }
+fn main() -> usize { let v = vec![1usize, 2, 3]; let s = String::from("ab"); let a = [4usize, 5]; let w = Own { value: vec![10usize] }; v.total() * 1000 + s.shout() * 100 + a.total() + w.total() }

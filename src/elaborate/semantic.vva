@@ -23,6 +23,8 @@ pub struct Evidence {
     pub bindings: BTreeMap<usize, String>,
     pub locals: BTreeMap<usize, LocalTarget>,
     pub methods: BTreeMap<usize, MethodTarget>,
+    /// The dereferences and the borrow before a dot call's own receiver form.
+    pub steps: BTreeMap<usize, (usize, Option<bool>)>,
     pub family_members: BTreeMap<a::TypeId, Option<usize>>,
     pub fields: BTreeMap<usize, usize>,
     pub builtin_fields: BTreeSet<usize>,

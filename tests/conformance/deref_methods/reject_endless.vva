@@ -1,0 +1,8 @@
+// expect: reject E_UNSUPPORTED
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+struct Ring { value: Vec<usize> }
+impl Deref for Ring { type Target = Ring; fn deref(&self) -> &Ring { self } }
+fn main() -> usize { let r = Ring { value: vec![1] }; r.missing() }

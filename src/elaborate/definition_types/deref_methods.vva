@@ -1,0 +1,229 @@
+//! Equations of a dot call through a written `Deref`. The ordinary selector
+//! repeats the choice of the step and proves it.
+use super::*;
+use super::super::deref_methods::{LIMIT, authored_view, endless};
+use super::super::generic_check::BuiltinMethod;
+use super::super::primitive_methods::candidates;
+use super::super::reference_methods::{Supplied, supplied};
+
+/// Where the lookup of a method goes on.
+pub(super) enum Step { Here, Wait, Target(Variable) }
+
+impl Infer<'_, '_> {
+    /// Below every reference and guard. The shape can still be unknown.
+    fn stripped(&self, receiver: Variable) -> Variable {
+        let mut base = receiver;
+        loop {
+            match self.shape(base) {
+                Some(Shape::Ref(_, inner)) => base = inner,
+                Some(Shape::Nominal(declaration, arguments)) if arguments.len() == 1usize
+                    && super::super::cells::guard_name(&self.source.declarations[declaration].name) => base = arguments[0usize],
+                _ => return base,
+            }
+        }
+    }
+
+    /// What one call of `deref` reaches from this type.
+    fn called_target(&mut self, base: Variable, span: a::Span) -> Result<Option<Variable>> {
+        if self.counted_payload(base).is_some() { return Ok(None); }
+        let Some(shape) = self.shape(base) else { return Ok(None); };
+        if let Shape::Array(inner, _) = shape { return Ok(Some(self.shaped(Shape::Slice(inner)))); }
+        let Ok(path) = self.names.library_type("ops", "Deref", span) else { return Ok(None); };
+        let Some(declaration) = path.declaration else { return Ok(None); };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(None); };
+        let implemented = match shape {
+            Shape::Vec(_) | Shape::Nominal(_, _) => {
+                let head = self.shape_head(base);
+                let head = match &head { Some(head) => Some(head.as_str()), None => None };
+                !self.implementations.trait_candidates_by_head(owner, head).is_empty()
+            }
+            Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) => {
+                let mut declared = false;
+                for (target, bound, _, _) in &self.trait_headers {
+                    if self.definition.root(*target) != self.definition.root(base) { continue; }
+                    declared |= matches!(&self.source.types[*bound].kind, a::Type::Path(path) if path.declaration == Some(declaration));
+                }
+                declared
+            }
+            _ => false,
+        };
+        if !implemented { return Ok(None); }
+        Ok(Some(self.qualified_projection(base, declaration, &[0usize; 0], "Target", span)))
+    }
+
+    /// Whether this type certainly lacks a trait that can be derived. A derive
+    /// asks the same of each type argument.
+    pub(super) fn lacks(&self, value: Variable, required: &str) -> bool {
+        if !matches!(required, "Clone" | "PartialEq" | "Eq" | "PartialOrd" | "Ord") { return false; }
+        match self.shape(value) {
+            Some(Shape::Nominal(declaration, arguments)) => {
+                let head = &self.source.declarations[declaration].name;
+                if crate::generics::phantom::is_name(head) || self.implementations.implements_builtin(required, head) { return false; }
+                if !self.implementations.derives(head, required) { return !head.starts_with("$std"); }
+                arguments.iter().any(|argument| self.lacks(*argument, required))
+            }
+            Some(Shape::Vec(inner) | Shape::Box(inner) | Shape::Slice(inner) | Shape::Array(inner, _)) => self.lacks(inner, required),
+            Some(Shape::Tuple(members)) => members.iter().any(|member| self.lacks(*member, required)),
+            Some(Shape::Ref(mutable, inner)) => if required == "Clone" { mutable } else { self.lacks(inner, required) },
+            Some(Shape::Rigid(name)) => self.parameter_lacks(&name, required),
+            _ => false,
+        }
+    }
+
+    /// Whether a type parameter of the checked item is declared without this
+    /// trait. A bound by a declared trait may still bring it.
+    fn parameter_lacks(&self, name: &str, required: &str) -> bool {
+        let function = &self.source.functions[self.source_function];
+        let mut generics = function.generics.clone();
+        let mut predicates = function.predicates.clone();
+        match self.source.function_owner(a::FunctionId { index: self.source_function }) {
+            a::FunctionOwner::Implementation(owner) => {
+                generics.extend_from_slice(&self.source.impls[owner.index].generics);
+                predicates.extend_from_slice(&self.source.impls[owner.index].predicates);
+            }
+            a::FunctionOwner::Trait(owner) => {
+                generics.extend_from_slice(&self.source.traits[owner.index].generics);
+                predicates.extend_from_slice(&self.source.traits[owner.index].predicates);
+            }
+            a::FunctionOwner::Free => {}
+        }
+        let mut bounds: Vec<a::TypeId> = Vec::new();
+        let mut found = false;
+        for parameter in &generics {
+            if parameter.name == name { found = true; bounds.extend_from_slice(&parameter.bounds); }
+        }
+        for predicate in &predicates {
+            if matches!(&self.source.types[predicate.target].kind, a::Type::Path(path) if path.name == name) {
+                bounds.extend_from_slice(&predicate.bounds);
+            }
+        }
+        found && bounds.iter().all(|bound| match &self.source.types[*bound].kind {
+            a::Type::Path(path) => path.declaration.is_none() && path.name != required
+                && !crate::generics::builtin_parents(&path.name).iter().any(|parent| parent == required),
+            _ => false,
+        })
+    }
+
+    /// Whether the only implementation of a bound such as `Iterator<Item = usize>`
+    /// gives the associated type another value.
+    pub(super) fn binding_excluded(&mut self, bound: a::TypeId, argument: Variable, environment: &BTreeMap<String, Variable>)
+        -> Result<bool> {
+        let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(false); };
+        if path.bindings.is_empty() { return Ok(false); }
+        let Some(declaration) = path.declaration else { return Ok(false); };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
+        let head = self.shape_head(argument);
+        let head = match &head { Some(head) => Some(head.as_str()), None => return Ok(false) };
+        let mut only = None;
+        for candidate in self.implementations.trait_candidates_by_head(owner, head) {
+            match self.implementation_environment(candidate, argument)? {
+                projection_equations::Match::No => {}
+                projection_equations::Match::Deferred => return Ok(false),
+                projection_equations::Match::Yes(inputs) => {
+                    if only.is_some() { return Ok(false); }
+                    only = Some((candidate, inputs));
+                }
+            }
+        }
+        let Some((candidate, mut inputs)) = only else { return Ok(false); };
+        inputs.insert("Self".to_string(), argument);
+        for binding in &path.bindings {
+            for item in self.source.impls[candidate].associated.clone() {
+                if item.name != binding.name || !item.generics.is_empty() { continue; }
+                let Some(value) = item.value else { continue; };
+                let given = self.source_type(value, &inputs)?;
+                let wanted = self.source_type(binding.value, environment)?;
+                if self.differs(given, wanted) { return Ok(true); }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether no later equation can make these two types equal.
+    fn differs(&self, left: Variable, right: Variable) -> bool {
+        match (self.shape(left), self.shape(right)) {
+            (Some(Shape::Atom(left)), Some(Shape::Atom(right))) => left != right,
+            (Some(Shape::Nominal(left, first)), Some(Shape::Nominal(right, second))) => left != right
+                || first.len() == second.len() && (0..first.len()).any(|index| self.differs(first[index], second[index])),
+            (Some(Shape::Vec(left)), Some(Shape::Vec(right))) | (Some(Shape::Box(left)), Some(Shape::Box(right)))
+            | (Some(Shape::Slice(left)), Some(Shape::Slice(right))) => self.differs(left, right),
+            (Some(Shape::Ref(first, left)), Some(Shape::Ref(second, right))) => first != second || self.differs(left, right),
+            (Some(Shape::Atom(_)), Some(Shape::Nominal(..) | Shape::Vec(_) | Shape::Box(_) | Shape::Ref(..) | Shape::Tuple(_)))
+            | (Some(Shape::Nominal(..) | Shape::Vec(_) | Shape::Box(_) | Shape::Ref(..) | Shape::Tuple(_)), Some(Shape::Atom(_))) => true,
+            _ => false,
+        }
+    }
+
+    fn has_method(&mut self, receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span) -> Result<bool> {
+        let base = self.stripped(receiver);
+        let Some(shape) = self.shape(base) else { return Ok(false); };
+        if matches!(shape, Shape::Dyn(_) | Shape::Function(..)) { return Ok(true); }
+        if matches!(shape, Shape::Box(_)) && super::super::box_methods::view(name).is_some() { return Ok(true); }
+        if let Shape::Atom(atom) = &shape {
+            if super::super::primitive_methods::method(atom.as_str(), name).is_some() { return Ok(true); }
+        }
+        if let Some(method) = BuiltinMethod::named(name) {
+            let referred = matches!(self.shape(receiver), Some(Shape::Ref(..)));
+            if referred && name == "clone" { return Ok(true); }
+            let supplied = match &shape {
+                Shape::Nominal(declaration, arguments) => {
+                    let head = self.source.declarations[*declaration].name.clone();
+                    // The bounds of a program's own `impl Clone` are compared below, with its method.
+                    let written = !head.starts_with("$std") && matches!(name, "clone" | "eq" | "partial_cmp");
+                    self.implementations.derives(&head, method.required())
+                        && !arguments.iter().any(|argument| self.lacks(*argument, method.required()))
+                        || !written && self.implementations.implements_builtin(method.required(), &head)
+                }
+                Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) => false,
+                _ => true,
+            };
+            if supplied { return Ok(true); }
+        } else if supplied(shape.primitive(), name) != Supplied::Never { return Ok(true); }
+        for (target, bound, _, _) in self.trait_headers.clone() {
+            if self.definition.root(target) != self.definition.root(base) { continue; }
+            let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
+            let Some(declaration) = path.declaration else { continue; };
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
+            if self.source.traits[owner].methods.iter().any(|method| self.source.functions[*method].name == name) { return Ok(true); }
+        }
+        self.box_has_method(receiver, base, name, scope, span)
+    }
+
+    /// The step from a type that lacks this method to the target of its
+    /// `Deref`, if a type further along has the method.
+    pub(super) fn called_step(&mut self, receiver: Variable, name: &str, location: (usize, a::ModuleId, a::Span))
+        -> Result<Step> {
+        let (id, scope, span) = location;
+        let base = self.stripped(receiver);
+        let Some(shape) = self.shape(base) else { return Ok(Step::Here); };
+        let viewed = match &shape {
+            Shape::Vec(_) | Shape::Array(_, _) => true,
+            Shape::Nominal(declaration, _) => self.source.declarations[*declaration].name == "$std::string::String",
+            _ => false,
+        };
+        if viewed {
+            if supplied(shape.primitive(), name) != Supplied::Never { return Ok(Step::Here); }
+            let head = if matches!(shape, Shape::Nominal(_, _)) { Some("str") } else { None };
+            if !authored_view(self.source, &candidates(self.source, self.implementations, head, name)) { return Ok(Step::Here); }
+        }
+        let Some(first) = self.called_target(base, span)? else { return Ok(Step::Here); };
+        if self.has_method(receiver, name, scope, span)? { return Ok(Step::Here); }
+        let mut seen = vec![base];
+        let mut target = first;
+        for _ in 0..LIMIT {
+            loop {
+                let below = self.stripped(target);
+                if self.shape(below).is_none() { self.watch(below, id); return Ok(Step::Wait); }
+                if self.has_method(target, name, scope, span)? { return Ok(Step::Target(first)); }
+                if let Some(inner) = self.counted_payload(below) { target = inner; continue; }
+                let Some(Shape::Box(inner)) = self.shape(below) else { target = below; break; };
+                target = inner;
+            }
+            for previous in &seen { if self.same_projection_receiver(*previous, target) { return Ok(Step::Here); } }
+            seen.push(target);
+            let Some(next) = self.called_target(target, span)? else { return Ok(Step::Here); };
+            target = next;
+        }
+        Err(endless("the receiver", span))
+    }
+}

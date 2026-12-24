@@ -1,0 +1,7 @@
+// expect: reject E_PRIVACY
+mod m {
+    pub struct Own { value: Vec<usize> }
+    impl Own { pub fn new() -> Own { Own { value: vec![1usize] } } fn secret(&self) -> usize { self.value.len() } }
+    impl std::ops::Deref for Own { type Target = Vec<usize>; fn deref(&self) -> &Vec<usize> { &self.value } }
+}
+fn main() -> usize { m::Own::new().secret() }

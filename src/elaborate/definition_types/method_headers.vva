@@ -222,7 +222,25 @@ impl Infer<'_, '_> {
         self.parameter_excluded(index, parameter, contents)
     }
 
+    /// Whether a known argument lacks an implementation that a bound asks for.
+    pub(super) fn arguments_excluded(&mut self, index: usize, environment: &BTreeMap<String, Variable>) -> Result<bool> {
+        for parameter in self.source.impls[index].generics.clone() {
+            if parameter.lifetime || parameter.bounds.is_empty() { continue; }
+            let Some(argument) = environment.get(&parameter.name).copied() else { continue; };
+            if self.bounds_excluded(index, parameter.name.as_str(), argument)? { return Ok(true); }
+            for bound in &parameter.bounds {
+                if self.binding_excluded(*bound, argument, environment)? { return Ok(true); }
+            }
+        }
+        Ok(false)
+    }
+
     fn parameter_excluded(&mut self, index: usize, parameter: a::TypeId, receiver: Variable) -> Result<bool> {
+        let a::Type::Path(target) = self.source.types[parameter].kind.clone() else { return Ok(false); };
+        self.bounds_excluded(index, target.name.as_str(), receiver)
+    }
+
+    fn bounds_excluded(&mut self, index: usize, parameter: &str, receiver: Variable) -> Result<bool> {
         let nominal = match self.shape(receiver) {
             Some(Shape::Nominal(_, _)) => true,
             Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_)) => false,
@@ -234,13 +252,13 @@ impl Infer<'_, '_> {
             None => None,
         };
         let implementation = self.source.impls[index].clone();
-        let a::Type::Path(target) = self.source.types[parameter].kind.clone() else { return Ok(false); };
-        for parameter in &implementation.generics {
-            if parameter.name != target.name { continue; }
-            for bound in &parameter.bounds {
+        for declared in &implementation.generics {
+            if declared.name != parameter { continue; }
+            for bound in &declared.bounds {
                 let a::Type::Path(path) = &self.source.types[*bound].kind else { continue; };
                 let Some(declaration) = path.declaration else {
                     // Only a derive or a written implementation orders a nominal type.
+                    if self.lacks(receiver, &path.name) { return Ok(true); }
                     if nominal && matches!(path.name.as_str(), "Ord" | "PartialOrd") {
                         if let Some(name) = head_view {
                             if !self.implementations.derives(name, &path.name)

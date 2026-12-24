@@ -1,0 +1,6 @@
+// expect: value 42
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+fn main() -> usize { let mut w = Own { value: Vec::new() }; w.push(3); w.push(4usize); let best = w.iter().max().copied().unwrap_or(0); let m = w.iter().map(|x| x + 1).collect::<Vec<_>>(); best * 10 + m.len() }
