@@ -1,0 +1,6 @@
+// expect: trap R0003 4
+// witness: {}
+// The guard would end the program with another code if it ran first.
+fn f(i: usize) -> i64 { let a = [100usize]; match a[i] { _ if late() => 1, x => x as i64 } }
+fn late() -> bool { panic!("the guard ran first") }
+pub fn main(_world: World) { f(1); }

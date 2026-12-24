@@ -1,0 +1,5 @@
+// expect: trap R0003 4
+// witness: {}
+// A wildcard reads nothing, but naming the element checks its index.
+fn f(i: usize) { let a = [100usize]; let _ = a[i]; }
+pub fn main(_world: World) { f(1); }

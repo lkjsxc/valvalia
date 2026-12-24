@@ -6143,6 +6143,8 @@ impl Builder<'_, '_> {
             return Err(err(span, "E_TYPE", "opaque unsized types have no owned constructor"));
         };
         if let Some(base) = base_place {
+            // A base whose fields are all written is still evaluated.
+            if ordered.iter().all(|field| field.is_some()) { self.check_element(&base, span.line)?; }
             for (index, field) in declared.iter().enumerate() {
                 if ordered[index].is_none() {
                     self.compiler
@@ -6334,6 +6336,9 @@ impl Builder<'_, '_> {
         }
         if !self.patterns_exhaustive(&plan, &coverage, ty)? {
             return Err(err(span, "E_TYPE", &self.nonexhaustive_message(&plan, &coverage, ty)));
+        }
+        if existing && !roots.is_empty() {
+            self.check_named_element(&plan, roots[0], &original, span.line)?;
         }
         let mut unique_places = BTreeSet::new();
         for root in &roots {

@@ -777,7 +777,9 @@ Nested tuple/struct/enum patterns, reference binding modes, or-patterns and guar
 run in source order. Failed tests/guards do not move payloads. Guard bindings,
 including Copy bindings, retain shared loans: guards cannot move affine bindings
 or mutate a tested place/ancestor; unrelated untested fields remain writable.
-A wildcard does not inspect storage. Pure tests are cached; overlapping alternatives
+A wildcard does not inspect storage, but naming an element checks its index:
+`let _ = v[i];`, `match v[i] { _ => .. }` and an unused `..v[i]` trap R0003 out of
+range ([cases](../tests/conformance/named_elements/)). Pure tests are cached; overlapping alternatives
 retry guards in order. Shared pattern trees/continuations avoid static Cartesian
 expansion, though effectful guards may visit many feasible choices.
 A guard may consume an unbound owner: later discriminant-only tests use cached facts,

@@ -1,0 +1,5 @@
+// expect: trap R0003 4
+// witness: {}
+// Assigning to `_` evaluates the place and reads nothing.
+fn f(i: usize) { let a = [1u8; 4]; _ = a[i]; }
+pub fn main(_world: World) { f(4); }

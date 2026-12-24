@@ -1,0 +1,5 @@
+// expect: trap R0003 4
+// witness: {}
+// The element is named through a captured variable.
+fn f(i: usize) { let a = [100usize]; let c = || { let _ = a[i]; }; c() }
+pub fn main(_world: World) { f(1); }

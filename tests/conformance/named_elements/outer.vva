@@ -1,0 +1,5 @@
+// expect: trap R0003 4
+// witness: {}
+// The inner index is in range and the outer one is not.
+fn f(i: usize, j: usize) { let a = [[1u8; 4]]; let _ = a[i][j]; }
+pub fn main(_world: World) { f(1, 0); }

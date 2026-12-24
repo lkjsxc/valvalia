@@ -1,0 +1,5 @@
+// expect: trap R0003 4
+// witness: {}
+// The index is not the last step, and the slice is a parameter.
+fn f(a: &[(i64, i64)], i: usize) { let _ = a[i].1; }
+pub fn main(_world: World) { f(&[(1, 2)], 1); }

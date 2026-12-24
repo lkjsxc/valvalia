@@ -1,0 +1,5 @@
+// expect: trap R0003 4
+// witness: {}
+// The scrutinee is evaluated before the arm runs.
+fn f(i: usize) -> i64 { let a = [100usize]; match a[i] { _ => 0 } }
+pub fn main(_world: World) { f(1); }
