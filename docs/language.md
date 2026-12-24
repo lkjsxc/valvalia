@@ -2899,12 +2899,31 @@ has been destroyed. After its first `None` the outer iterator is
 The inner sequence may
 [borrow the outer item](../tests/conformance/library_slice3/flat_map_borrowed.vva)
 or the closure's captures. `peekable` remembers one item, including the end, for
-`peek` and `next_if`. `copied` and `cloned` follow any iterator of shared
+`peek`, `next_if` and `next_if_eq`; from the back that item comes last. `copied` and `cloned` follow any iterator of shared
 references. `FlatMap`, `Flatten` and `Peekable` take Rust's type parameters as
 aliases, because a field cannot yet name `I::Item`.
 `skip_while`, `map_while`, `step_by`, `nth`, `last`, `reduce`, `partition`,
 `rposition`, `std::iter::once` and `std::iter::repeat` follow Rust. `step_by(0)`
 traps. [Cases](../tests/conformance/library_slice3/adapters.vva)
+
+`Iterator::size_hint` is a provided method that returns `(0, None)`. Library
+iterators and adapters give Rust's bounds, and a program's own `size_hint` passes
+through adapters. Some bounds are looser than Rust's but still correct: `flatten`
+and `flat_map` do not know the fixed size of arrays or options, and the set
+operations do not narrow by how the two sets overlap. `fuse` ends for good at the
+first `None` and drops its source there. `nth_back`, and `next_back` and `len` on
+`peekable`, `step_by` and `fuse`, need the same source traits as in Rust.
+`is_sorted`, `is_sorted_by` and `is_sorted_by_key` work on iterators, slices, Vec
+and arrays; a pair without an order, such as NaN, is not sorted.
+[Cases](../tests/conformance/library_slice4/iterator_bounds.vva)
+
+`eq`, `ne`, `cmp`, `partial_cmp`, `lt`, `le`, `gt` and `ge` compare two sequences
+item by item and stop at the first difference. Both sides need the same item type;
+Rust also accepts `PartialEq` and `PartialOrd` between two types here and in
+`next_if_eq`. A trait method that takes `self` comes before a builtin comparison,
+which borrows its receiver. So `(0..3).eq(0..3)` compares items, and `a.eq(b)`
+between two `&Range` values compares the ranges.
+[Cases](../tests/conformance/library_slice4/iterator_compare.vva)
 
 A type parameter fixed by an associated type or a callable result carries the
 origins of the inputs that determine it. In

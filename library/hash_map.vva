@@ -280,6 +280,7 @@ impl<'a, K, V> Iterator for Iter<'a, K, V> {
         }
         None
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.remaining) }
 }
 impl<'a, K, V> crate::iter::ExactSizeIterator for Iter<'a, K, V> { fn len(&self) -> usize { self.remaining } }
 impl<'a, K, V, S> IntoIterator for &'a HashMap<K, V, S> {
@@ -290,12 +291,14 @@ pub struct Keys<'a, K, V> { inner: Iter<'a, K, V> }
 impl<'a, K, V> Iterator for Keys<'a, K, V> {
     type Item = &'a K;
     fn next(&mut self) -> Option<&'a K> { match self.inner.next() { Some((key, _)) => Some(key), None => None } }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
 impl<'a, K, V> crate::iter::ExactSizeIterator for Keys<'a, K, V> { fn len(&self) -> usize { self.inner.len() } }
 pub struct Values<'a, K, V> { inner: Iter<'a, K, V> }
 impl<'a, K, V> Iterator for Values<'a, K, V> {
     type Item = &'a V;
     fn next(&mut self) -> Option<&'a V> { match self.inner.next() { Some((_, value)) => Some(value), None => None } }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
 impl<'a, K, V> crate::iter::ExactSizeIterator for Values<'a, K, V> { fn len(&self) -> usize { self.inner.len() } }
 
@@ -308,6 +311,7 @@ impl<K, V> Iterator for IntoIter<K, V> {
         }
         None
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.remaining) }
 }
 impl<K, V> crate::iter::ExactSizeIterator for IntoIter<K, V> { fn len(&self) -> usize { self.remaining } }
 impl<K, V, S> IntoIterator for HashMap<K, V, S> {
@@ -318,6 +322,7 @@ pub struct Drain<'a, K, V, S> { map: &'a mut HashMap<K, V, S>, inner: IntoIter<K
 impl<'a, K, V, S> Iterator for Drain<'a, K, V, S> {
     type Item = (K, V);
     fn next(&mut self) -> Option<(K, V)> { self.inner.next() }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
 impl<'a, K, V, S> crate::iter::ExactSizeIterator for Drain<'a, K, V, S> { fn len(&self) -> usize { self.inner.len() } }
 

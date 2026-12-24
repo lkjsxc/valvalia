@@ -245,6 +245,7 @@ impl<IR, V> BTreeMap<IR, V> {
         Iter {
             map: self,
             next: self.first_node(self.root),
+            remaining: self.count,
         }
     }
     pub fn keys<'a>(&'a self) -> Keys<'a, IR, V> {
@@ -650,6 +651,7 @@ impl<IR, V> Drop for BTreeMap<IR, V> {
 pub struct Iter<'a, IR, V> {
     map: &'a BTreeMap<IR, V>,
     next: usize,
+    remaining: usize,
 }
 impl<'a, IR, V> crate::iter::Iterator for Iter<'a, IR, V> {
     type Item = (&'a IR, &'a V);
@@ -659,11 +661,13 @@ impl<'a, IR, V> crate::iter::Iterator for Iter<'a, IR, V> {
         }
         let index = self.next;
         self.next = self.map.successor(index);
+        self.remaining -= 1;
         match &self.map.nodes[index].entry {
             Option::Some(entry) => Option::Some((&entry.key, &entry.value)),
             Option::None => unreachable!(),
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.remaining) }
 }
 impl<IR: Ord, V, I: crate::hash_map::IndexKey> crate::ops::Index<I> for BTreeMap<IR, V>
 where IR: Borrow<<I as crate::hash_map::IndexKey>::Target>, <I as crate::hash_map::IndexKey>::Target: Ord {
@@ -690,6 +694,7 @@ impl<'a, IR, V> crate::iter::Iterator for Keys<'a, IR, V> {
             Option::None => Option::None,
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
 
 /// Keys of two maps in one ascending walk, for the ordered set operations. An
@@ -699,10 +704,13 @@ pub struct MergedKeys<'a, IR, V> {
     second: &'a BTreeMap<IR, V>,
     left: usize,
     right: usize,
+    left_count: usize,
+    right_count: usize,
 }
 impl<'a, IR: Ord, V> MergedKeys<'a, IR, V> {
     pub fn new(first: &'a BTreeMap<IR, V>, second: &'a BTreeMap<IR, V>) -> MergedKeys<'a, IR, V> {
-        MergedKeys { first, second, left: first.iter().next, right: second.iter().next }
+        MergedKeys { first, second, left: first.iter().next, right: second.iter().next,
+            left_count: first.len(), right_count: second.len() }
     }
 }
 impl<'a, IR: Ord, V> crate::iter::Iterator for MergedKeys<'a, IR, V> {
@@ -714,13 +722,17 @@ impl<'a, IR: Ord, V> crate::iter::Iterator for MergedKeys<'a, IR, V> {
         let order = if right == 0 { crate::cmp::Ordering::Less }
             else if left == 0 { crate::cmp::Ordering::Greater }
             else { self.first.key_at(left).cmp(self.second.key_at(right)) };
-        if order != crate::cmp::Ordering::Greater { self.left = self.first.successor(left); }
-        if order != crate::cmp::Ordering::Less { self.right = self.second.successor(right); }
+        if order != crate::cmp::Ordering::Greater { self.left = self.first.successor(left); self.left_count -= 1; }
+        if order != crate::cmp::Ordering::Less { self.right = self.second.successor(right); self.right_count -= 1; }
         if order == crate::cmp::Ordering::Greater {
             Option::Some((self.second.key_at(right), false))
         } else {
             Option::Some((self.first.key_at(left), order == crate::cmp::Ordering::Equal))
         }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let more = if self.left_count > self.right_count { self.left_count } else { self.right_count };
+        (more, Option::Some(self.left_count + self.right_count))
     }
 }
 
@@ -735,6 +747,7 @@ impl<'a, IR, V> crate::iter::Iterator for Values<'a, IR, V> {
             Option::None => Option::None,
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
 
 impl<IR, V> crate::prelude::Default for BTreeMap<IR, V> {
@@ -803,6 +816,7 @@ impl<IR, V> crate::iter::Iterator for IntoIter<IR, V> {
         self.map.count = self.map.count - 1usize;
         Option::Some((entry.key, entry.value))
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.map.count) }
 }
 impl<IR, V> crate::iter::IntoIterator for BTreeMap<IR, V> {
     type IntoIter = IntoIter<IR, V>;

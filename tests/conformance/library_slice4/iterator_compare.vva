@@ -1,0 +1,32 @@
+// expect: value 0
+use std::cmp::Ordering;
+// A program's own method that takes self also comes before the builtin one.
+trait Limit { fn lt(self, bound: i32) -> bool; }
+#[derive(PartialEq, PartialOrd)]
+struct Size(i32);
+impl Limit for Size { fn lt(self, bound: i32) -> bool { self.0 * 10 < bound } }
+fn same<T: PartialEq>(a: T, b: T) -> bool { a.eq(&b) && !a.ne(&b) }
+fn items<I: Iterator<Item = i32>, J: Iterator<Item = i32>>(a: I, b: J) -> bool { a.eq(b) }
+pub fn probe() -> i32 {
+    // A range is a value and an iterator. By value it is compared item by item.
+    if !(0i32..3).eq(vec![0i32, 1, 2]) || !(0u8..=3).eq(0u8..4) || (0i32..3).ne(0i32..3) { return 1; }
+    if (0i32..3).cmp(1i32..2) != Ordering::Less || !(0i32..3).lt(0i32..4) || (0i32..3).ge(vec![0i32, 5]) { return 2; }
+    // Through a reference the method of the range itself comes first.
+    let left = 5i32..5;
+    let right = 7i32..7;
+    let a = &left;
+    let b = &right;
+    if a.eq(b) || !left.eq(right) || !same(0i32..3, 0i32..3) || !items(0i32..2, vec![0i32, 1].into_iter()) { return 3; }
+    // A prefix is less, and the longer side is not read further than one item.
+    if vec![1i32, 2].into_iter().cmp(vec![1i32]) != Ordering::Greater || vec![1i32].into_iter().eq(vec![1i32, 2]) { return 4; }
+    let mut read: Vec<i32> = Vec::new();
+    if vec![1i32, 2, 3].into_iter().eq(vec![1i32, 5, 3].into_iter().inspect(|x: &i32| read.push(*x))) { return 5; }
+    if read != vec![1i32, 5] { return 6; }
+    let nan = vec![1.0f64, f64::NAN];
+    if nan.iter().partial_cmp(nan.iter()) != None || nan.iter().le(nan.iter()) || nan.iter().eq(nan.iter()) { return 7; }
+    if !"abc".chars().eq("cba".chars().rev()) || "abc".chars().cmp("abd".chars()) != Ordering::Less { return 8; }
+    let small = &Size(1);
+    if Size(2).lt(3) || !Size(2).lt(21) || !small.lt(&Size(2)) { return 9; }
+    if !Box::new(0i32..3).eq(vec![0i32, 1, 2]) || Box::new(0i32..3).lt(vec![0i32, 1]) { return 10; }
+    0
+}

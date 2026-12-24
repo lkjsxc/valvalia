@@ -821,6 +821,7 @@ impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SliceSplit<'a, T, F>
         self.done = true;
         Option::Some(&items[start..])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { if self.done { crate::iter::exact(0) } else { (1, Option::Some(self.items.len() - self.start + 1)) } }
 }
 impl<'a, T, F: FnMut(&T) -> bool> crate::iter::DoubleEndedIterator for SliceSplit<'a, T, F> {
     fn next_back(&mut self) -> Option<&'a [T]> {
@@ -1489,6 +1490,10 @@ impl<'a, T> crate::iter::Iterator for Chunks<'a, T> {
         self.start = end;
         Option::Some(&items[start..end])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = self.items.len() - self.start;
+        crate::iter::exact(left / self.size + if left % self.size == 0 { 0 } else { 1 })
+    }
 }
 impl<'a, T> crate::iter::DoubleEndedIterator for Chunks<'a, T> {
     fn next_back(&mut self) -> Option<&'a [T]> {
@@ -1523,6 +1528,7 @@ impl<'a, T> crate::iter::Iterator for ChunksExact<'a, T> {
         self.start = start + self.size;
         Option::Some(&items[start..start + self.size])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact((self.items.len() - self.start) / self.size) }
 }
 impl<'a, T> crate::iter::DoubleEndedIterator for ChunksExact<'a, T> {
     fn next_back(&mut self) -> Option<&'a [T]> {
@@ -1552,6 +1558,7 @@ impl<'a, T> crate::iter::Iterator for Windows<'a, T> {
         self.start = start + 1;
         Option::Some(&items[start..start + self.size])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact((self.items.len() - self.start + 1).saturating_sub(self.size)) }
 }
 impl<'a, T> crate::iter::DoubleEndedIterator for Windows<'a, T> {
     fn next_back(&mut self) -> Option<&'a [T]> {
@@ -1586,6 +1593,10 @@ impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::Iterator for ChunkBy<'a, T, F
         self.start = end;
         Option::Some(&items[start..end])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = self.items.len() - self.start;
+        if left == 0 { crate::iter::exact(0) } else { (1, Option::Some(left)) }
+    }
 }
 impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::DoubleEndedIterator for ChunkBy<'a, T, F> {
     fn next_back(&mut self) -> Option<&'a [T]> {
@@ -1608,6 +1619,9 @@ pub trait SliceViews<T> {
     fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize>;
     fn binary_search_by_key<B: Ord, F: FnMut(&T) -> B>(&self, key: &B, extract: F) -> crate::Result<usize, usize>;
     fn partition_point<F: FnMut(&T) -> bool>(&self, predicate: F) -> usize;
+    fn is_sorted(&self) -> bool where T: PartialOrd;
+    fn is_sorted_by<F: FnMut(&T, &T) -> bool>(&self, ordered: F) -> bool;
+    fn is_sorted_by_key<K: PartialOrd, F: FnMut(&T) -> K>(&self, key: F) -> bool;
 }
 impl<T> SliceViews<T> for [T] {
     fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]) {
@@ -1655,6 +1669,18 @@ impl<T> SliceViews<T> for [T] {
             if predicate(value) { crate::cmp::Ordering::Less } else { crate::cmp::Ordering::Greater }
         }).unwrap_err()
     }
+    fn is_sorted(&self) -> bool where T: PartialOrd { self.is_sorted_by(|a: &T, b: &T| *a <= *b) }
+    fn is_sorted_by<F: FnMut(&T, &T) -> bool>(&self, mut ordered: F) -> bool {
+        let mut index = 1usize;
+        while index < self.len() {
+            if !ordered(&self[index - 1], &self[index]) { return false; }
+            index += 1;
+        }
+        true
+    }
+    fn is_sorted_by_key<K: PartialOrd, F: FnMut(&T) -> K>(&self, key: F) -> bool {
+        crate::iter::shared(self).is_sorted_by_key(key)
+    }
 }
 impl<T> SliceViews<T> for Vec<T> {
     fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]) { self.as_slice().split_at(mid) }
@@ -1671,6 +1697,9 @@ impl<T> SliceViews<T> for Vec<T> {
     fn partition_point<F: FnMut(&T) -> bool>(&self, predicate: F) -> usize {
         self.as_slice().partition_point(predicate)
     }
+    fn is_sorted(&self) -> bool where T: PartialOrd { self.as_slice().is_sorted() }
+    fn is_sorted_by<F: FnMut(&T, &T) -> bool>(&self, ordered: F) -> bool { self.as_slice().is_sorted_by(ordered) }
+    fn is_sorted_by_key<K: PartialOrd, F: FnMut(&T) -> K>(&self, key: F) -> bool { self.as_slice().is_sorted_by_key(key) }
 }
 pub trait SliceSearch<T: Ord> {
     fn binary_search(&self, value: &T) -> crate::Result<usize, usize>;
@@ -1746,6 +1775,9 @@ impl<T, const N: usize> SliceViews<T> for [T; N] {
     fn binary_search_by<F: FnMut(&T) -> crate::cmp::Ordering>(&self, compare: F) -> crate::Result<usize, usize> { self.as_slice().binary_search_by(compare) }
     fn binary_search_by_key<B: Ord, F: FnMut(&T) -> B>(&self, key: &B, extract: F) -> crate::Result<usize, usize> { self.as_slice().binary_search_by_key(key, extract) }
     fn partition_point<F: FnMut(&T) -> bool>(&self, predicate: F) -> usize { self.as_slice().partition_point(predicate) }
+    fn is_sorted(&self) -> bool where T: PartialOrd { self.as_slice().is_sorted() }
+    fn is_sorted_by<F: FnMut(&T, &T) -> bool>(&self, ordered: F) -> bool { self.as_slice().is_sorted_by(ordered) }
+    fn is_sorted_by_key<K: PartialOrd, F: FnMut(&T) -> K>(&self, key: F) -> bool { self.as_slice().is_sorted_by_key(key) }
 }
 impl<T: Ord, const N: usize> SliceSearch<T> for [T; N] {
     fn binary_search(&self, value: &T) -> crate::Result<usize, usize> { self.as_slice().binary_search(value) }

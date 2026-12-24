@@ -41,7 +41,7 @@ impl Builder<'_, '_> {
         while let Some(inner) = self.compiler.borrowed_pointee(boxed) { boxed = inner; steps += 1usize; }
         let ir::TypeKind::Box { inner } = self.compiler.types[boxed].kind else { return Ok(None); };
         if matches!(self.compiler.types[inner].kind, ir::TypeKind::Dyn { .. }) || view(name).is_some() { return Ok(None); }
-        if BuiltinMethod::named(name).is_some() && self.builtin_method_available(boxed, name, span)? { return Ok(None); }
+        if BuiltinMethod::named(name).is_some() && self.builtin_method_available(boxed, name, steps - 1usize, span)? { return Ok(None); }
         if self.reference_method_selection(original, name, expression, span)?.is_some()
             || self.referent_rank(boxed, &[false; 0], name, expression, span)?.is_some() { return Ok(None); }
         Ok(Some((steps, inner)))

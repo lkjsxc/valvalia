@@ -104,66 +104,80 @@ pub fn range_full() -> RangeFull { RangeFull }
 trait IntegerRangeStep: Copy + PartialOrd {
     fn __range_advance(self) -> Self;
     fn __range_retreat(self) -> Self;
+    // The distance to a later end, or None when usize cannot hold it.
+    fn __range_distance(self, end: Self) -> Option<usize>;
 }
 
 impl IntegerRangeStep for u8 {
     fn __range_advance(self) -> u8 { self + 1u8 }
     fn __range_retreat(self) -> u8 { self - 1u8 }
+    fn __range_distance(self, end: u8) -> Option<usize> { Option::Some((end - self) as usize) }
 }
 
 impl IntegerRangeStep for u16 {
     fn __range_advance(self) -> u16 { self + 1u16 }
     fn __range_retreat(self) -> u16 { self - 1u16 }
+    fn __range_distance(self, end: u16) -> Option<usize> { Option::Some((end - self) as usize) }
 }
 
 impl IntegerRangeStep for u32 {
     fn __range_advance(self) -> u32 { self + 1u32 }
     fn __range_retreat(self) -> u32 { self - 1u32 }
+    fn __range_distance(self, end: u32) -> Option<usize> { Option::Some((end - self) as usize) }
 }
 
 impl IntegerRangeStep for u64 {
     fn __range_advance(self) -> u64 { self + 1u64 }
     fn __range_retreat(self) -> u64 { self - 1u64 }
+    fn __range_distance(self, end: u64) -> Option<usize> { Option::Some((end - self) as usize) }
 }
 
 impl IntegerRangeStep for u128 {
     fn __range_advance(self) -> u128 { self + 1u128 }
     fn __range_retreat(self) -> u128 { self - 1u128 }
+    fn __range_distance(self, end: u128) -> Option<usize> { let distance = end - self; if distance > usize::MAX as u128 { Option::None } else { Option::Some(distance as usize) } }
 }
 
 impl IntegerRangeStep for usize {
     fn __range_advance(self) -> usize { self + 1usize }
     fn __range_retreat(self) -> usize { self - 1usize }
+    fn __range_distance(self, end: usize) -> Option<usize> { Option::Some(end - self) }
 }
 
 impl IntegerRangeStep for i8 {
     fn __range_advance(self) -> i8 { self + 1i8 }
     fn __range_retreat(self) -> i8 { self - 1i8 }
+    fn __range_distance(self, end: i8) -> Option<usize> { Option::Some((end as i64 - self as i64) as usize) }
 }
 
 impl IntegerRangeStep for i16 {
     fn __range_advance(self) -> i16 { self + 1i16 }
     fn __range_retreat(self) -> i16 { self - 1i16 }
+    fn __range_distance(self, end: i16) -> Option<usize> { Option::Some((end as i64 - self as i64) as usize) }
 }
 
 impl IntegerRangeStep for i32 {
     fn __range_advance(self) -> i32 { self + 1i32 }
     fn __range_retreat(self) -> i32 { self - 1i32 }
+    fn __range_distance(self, end: i32) -> Option<usize> { Option::Some((end as i64 - self as i64) as usize) }
 }
 
 impl IntegerRangeStep for i64 {
     fn __range_advance(self) -> i64 { self + 1i64 }
     fn __range_retreat(self) -> i64 { self - 1i64 }
+    fn __range_distance(self, end: i64) -> Option<usize> { Option::Some((end as i128 - self as i128) as usize) }
 }
 
 impl IntegerRangeStep for i128 {
     fn __range_advance(self) -> i128 { self + 1i128 }
     fn __range_retreat(self) -> i128 { self - 1i128 }
+    fn __range_distance(self, end: i128) -> Option<usize> { let distance = (end as u128).wrapping_sub(self as u128); if distance > usize::MAX as u128 { Option::None } else { Option::Some(distance as usize) } }
 }
 
 impl IntegerRangeStep for isize {
     fn __range_advance(self) -> isize { self + 1isize }
     fn __range_retreat(self) -> isize { self - 1isize }
+    fn __range_distance(self, end: isize) -> Option<usize> { Option::Some((end as i128 - self as i128) as usize) }
 }
 
 impl<T: IntegerRangeStep> Iterator for Range<T> {
@@ -173,6 +187,13 @@ impl<T: IntegerRangeStep> Iterator for Range<T> {
         let value = self.start;
         self.start = value.__range_advance();
         Option::Some(value)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end { return crate::iter::exact(0); }
+        match self.start.__range_distance(self.end) {
+            Option::Some(length) => crate::iter::exact(length),
+            Option::None => (usize::MAX, Option::None),
+        }
     }
 }
 impl<T: IntegerRangeStep> DoubleEndedIterator for Range<T> {
@@ -212,6 +233,13 @@ impl<T: IntegerRangeStep> Iterator for RangeInclusive<T> {
         if self.start == self.end { self.exhausted = true; } else { self.start = value.__range_advance(); }
         Option::Some(value)
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.exhausted || self.start > self.end { return crate::iter::exact(0); }
+        match self.start.__range_distance(self.end) {
+            Option::Some(length) => (length.saturating_add(1), length.checked_add(1)),
+            Option::None => (usize::MAX, Option::None),
+        }
+    }
 }
 impl<T: IntegerRangeStep> DoubleEndedIterator for RangeInclusive<T> {
     fn next_back(&mut self) -> Option<T> {
@@ -228,4 +256,5 @@ impl<T: IntegerRangeStep> Iterator for RangeFrom<T> {
         self.start = value.__range_advance();
         Option::Some(value)
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { (usize::MAX, Option::None) }
 }

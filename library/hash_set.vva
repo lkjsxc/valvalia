@@ -64,6 +64,7 @@ pub struct IntoIter<T> { inner: crate::hash_map::IntoIter<T, ()> }
 impl<T> Iterator for IntoIter<T> {
     type Item = T;
     fn next(&mut self) -> Option<T> { match self.inner.next() { Some((key, _)) => Some(key), None => None } }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
 impl<T> crate::iter::ExactSizeIterator for IntoIter<T> { fn len(&self) -> usize { self.inner.len() } }
 impl<T, S> IntoIterator for HashSet<T, S> { type IntoIter = IntoIter<T>; fn into_iter(self) -> IntoIter<T> { IntoIter { inner: self.entries.into_iter() } } }
@@ -71,6 +72,7 @@ pub struct Drain<'a, T, S> { inner: crate::hash_map::Drain<'a, T, (), S> }
 impl<'a, T, S> Iterator for Drain<'a, T, S> {
     type Item = T;
     fn next(&mut self) -> Option<T> { match self.inner.next() { Some((key, _)) => Some(key), None => None } }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
 impl<'a, T, S> crate::iter::ExactSizeIterator for Drain<'a, T, S> { fn len(&self) -> usize { self.inner.len() } }
 
@@ -81,6 +83,7 @@ impl<'a, T: Hash + Eq, S: BuildHasher> Iterator for Difference<'a, T, S> {
         while let Some(value) = self.iterator.next() { if !self.other.contains(value) { return Some(value); } }
         None
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { (0, self.iterator.size_hint().1) }
 }
 pub struct Intersection<'a, T, S> { iterator: Iter<'a, T>, other: &'a HashSet<T, S> }
 impl<'a, T: Hash + Eq, S: BuildHasher> Iterator for Intersection<'a, T, S> {
@@ -89,16 +92,29 @@ impl<'a, T: Hash + Eq, S: BuildHasher> Iterator for Intersection<'a, T, S> {
         while let Some(value) = self.iterator.next() { if self.other.contains(value) { return Some(value); } }
         None
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { (0, self.iterator.size_hint().1) }
 }
 pub struct Union<'a, T, S> { first: Iter<'a, T>, rest: Difference<'a, T, S> }
 impl<'a, T: Hash + Eq, S: BuildHasher> Iterator for Union<'a, T, S> {
     type Item = &'a T;
     fn next(&mut self) -> Option<&'a T> { match self.first.next() { Some(value) => Some(value), None => self.rest.next() } }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (first, first_upper) = self.first.size_hint();
+        let (rest, rest_upper) = self.rest.size_hint();
+        let upper = match (first_upper, rest_upper) { (Some(a), Some(b)) => Some(a + b), _ => None };
+        (first + rest, upper)
+    }
 }
 pub struct SymmetricDifference<'a, T, S> { first: Difference<'a, T, S>, rest: Difference<'a, T, S> }
 impl<'a, T: Hash + Eq, S: BuildHasher> Iterator for SymmetricDifference<'a, T, S> {
     type Item = &'a T;
     fn next(&mut self) -> Option<&'a T> { match self.first.next() { Some(value) => Some(value), None => self.rest.next() } }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (first, first_upper) = self.first.size_hint();
+        let (rest, rest_upper) = self.rest.size_hint();
+        let upper = match (first_upper, rest_upper) { (Some(a), Some(b)) => Some(a + b), _ => None };
+        (first + rest, upper)
+    }
 }
 impl<T: Eq + Hash, S: BuildHasher + crate::prelude::Default> crate::iter::FromIterator<T> for HashSet<T, S> {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {

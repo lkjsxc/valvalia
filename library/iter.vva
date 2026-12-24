@@ -6,7 +6,17 @@ use crate::cmp::Ordering;
 pub trait Iterator {
     type Item;
     fn next(&mut self) -> Option<Self::Item>;
+    /// Bounds on the number of remaining items. None is no known upper bound.
+    fn size_hint(&self) -> (usize, Option<usize>) { (0, None) }
 }
+pub fn exact(length: usize) -> (usize, Option<usize>) { (length, Some(length)) }
+// An adapter that can drop items keeps only the upper bound.
+fn at_most<I: Iterator>(iterator: &I) -> (usize, Option<usize>) { (0, iterator.size_hint().1) }
+fn add_hints(left: (usize, Option<usize>), right: (usize, Option<usize>)) -> (usize, Option<usize>) {
+    let upper = match (left.1, right.1) { (Some(a), Some(b)) => a.checked_add(b), _ => None };
+    (left.0.saturating_add(right.0), upper)
+}
+fn at_end(hint: (usize, Option<usize>)) -> bool { hint.0 == 0 && hint.1 == Some(0) }
 
 // Item is defined once, by the iterator. Associated equality syntax is not
 // needed to make the two protocols agree.
@@ -40,6 +50,7 @@ impl<'a, T> Iterator for Iter<'a, T> {
         self.index = index + 1;
         Some(&self.items[index])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { exact(self.end - self.index) }
 }
 
 impl<'a, T> IntoIterator for &'a [T] {
@@ -117,6 +128,7 @@ impl<T, F: FnMut(&T) -> Option<T>> Iterator for Successors<T, F> {
         self.next = (self.successor)(&value);
         Some(value)
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { if self.next.is_some() { (1, None) } else { exact(0) } }
 }
 
 #[derive(Clone)]
@@ -139,6 +151,7 @@ impl<I: Iterator> Iterator for Enumerate<I> {
             None => None,
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
 }
 
 #[derive(Clone)]
@@ -160,6 +173,12 @@ impl<I: Iterator> Iterator for Take<I> {
         }
         self.remaining = self.remaining - 1;
         self.iterator.next()
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.remaining == 0 { return exact(0); }
+        let (lower, upper) = self.iterator.size_hint();
+        let upper = match upper { Some(value) if value < self.remaining => value, _ => self.remaining };
+        (if lower < self.remaining { lower } else { self.remaining }, Some(upper))
     }
 }
 
@@ -189,6 +208,11 @@ impl<I: Iterator> Iterator for Skip<I> {
         }
         self.iterator.next()
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (lower, upper) = self.iterator.size_hint();
+        let upper = match upper { Some(value) => Some(value.saturating_sub(self.remaining)), None => None };
+        (lower.saturating_sub(self.remaining), upper)
+    }
 }
 
 #[derive(Clone)]
@@ -212,6 +236,16 @@ impl<I: Iterator, J: Iterator> Iterator for Zip<I, J> {
             },
             None => None,
         }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (left, left_upper) = self.left.size_hint();
+        let (right, right_upper) = self.right.size_hint();
+        let upper = match (left_upper, right_upper) {
+            (Some(a), Some(b)) => Some(if a < b { a } else { b }),
+            (Some(a), None) => Some(a),
+            (None, b) => b,
+        };
+        (if left < right { left } else { right }, upper)
     }
 }
 
@@ -239,6 +273,11 @@ impl<T, I: Iterator<Item = T>, J: Iterator<Item = T>> Iterator for Chain<I, J> {
             None => None,
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = match &self.left { Some(left) => left.size_hint(), None => exact(0) };
+        let right = match &self.right { Some(right) => right.size_hint(), None => exact(0) };
+        add_hints(left, right)
+    }
 }
 
 /// Repeat a cloneable iterator from its original position forever. An empty
@@ -258,6 +297,10 @@ impl<I: Iterator + Clone> Iterator for Cycle<I> {
         let original = self.positions[1 - running].clone();
         self.positions[running] = original;
         self.positions[running].next()
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let original = self.positions[1 - self.running].size_hint();
+        if at_end(original) { original } else if original.0 == 0 { (0, None) } else { (usize::MAX, None) }
     }
 }
 
@@ -331,6 +374,18 @@ pub trait IteratorExt<I: Iterator> {
     fn min_by_key<K: Ord, F: FnMut(&I::Item) -> K>(self, key: F) -> Option<I::Item>;
     fn max_by_key<K: Ord, F: FnMut(&I::Item) -> K>(self, key: F) -> Option<I::Item>;
     fn position<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize>;
+    fn fuse(self) -> Fuse<I>;
+    fn is_sorted(self) -> bool where I::Item: PartialOrd;
+    fn is_sorted_by<F: FnMut(&I::Item, &I::Item) -> bool>(self, ordered: F) -> bool;
+    fn is_sorted_by_key<K: PartialOrd, F: FnMut(I::Item) -> K>(self, key: F) -> bool;
+    fn cmp<J: IntoIterator>(self, other: J) -> Ordering where J::IntoIter: Iterator<Item = I::Item>, I::Item: Ord;
+    fn eq<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialEq;
+    fn ne<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialEq;
+    fn partial_cmp<J: IntoIterator>(self, other: J) -> Option<Ordering> where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd;
+    fn lt<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd;
+    fn le<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd;
+    fn gt<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd;
+    fn ge<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd;
 }
 impl<I: Iterator> IteratorExt<I> for I {
     fn count(self) -> usize {
@@ -493,6 +548,78 @@ impl<I: Iterator> IteratorExt<I> for I {
     fn position<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize> {
         position(self, predicate)
     }
+    fn fuse(self) -> Fuse<I> {
+        Fuse { iterator: Some(self) }
+    }
+    fn is_sorted(self) -> bool where I::Item: PartialOrd {
+        ordered_pairs(self, |a: &I::Item, b: &I::Item| *a <= *b)
+    }
+    fn is_sorted_by<F: FnMut(&I::Item, &I::Item) -> bool>(self, ordered: F) -> bool {
+        ordered_pairs(self, ordered)
+    }
+    fn is_sorted_by_key<K: PartialOrd, F: FnMut(I::Item) -> K>(self, key: F) -> bool {
+        ordered_pairs(map(self, key), |a: &K, b: &K| *a <= *b)
+    }
+    fn cmp<J: IntoIterator>(self, other: J) -> Ordering where J::IntoIter: Iterator<Item = I::Item>, I::Item: Ord {
+        let mut left = self;
+        let mut right = other.into_iter();
+        while let Some(a) = left.next() {
+            let order = match right.next() { Some(b) => a.cmp(&b), None => Ordering::Greater };
+            if order != Ordering::Equal { return order; }
+        }
+        if right.next().is_some() { Ordering::Less } else { Ordering::Equal }
+    }
+    fn eq<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialEq {
+        equal_items(self, other.into_iter())
+    }
+    fn ne<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialEq {
+        !equal_items(self, other.into_iter())
+    }
+    fn partial_cmp<J: IntoIterator>(self, other: J) -> Option<Ordering> where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd {
+        order_items(self, other.into_iter())
+    }
+    fn lt<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd {
+        match order_items(self, other.into_iter()) { Some(Ordering::Less) => true, _ => false }
+    }
+    fn le<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd {
+        match order_items(self, other.into_iter()) { Some(order) => order.is_le(), None => false }
+    }
+    fn gt<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd {
+        match order_items(self, other.into_iter()) { Some(order) => order.is_gt(), None => false }
+    }
+    fn ge<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd {
+        match order_items(self, other.into_iter()) { Some(order) => order.is_ge(), None => false }
+    }
+}
+
+// Each adjacent pair is compared once, so an unordered pair such as NaN is not sorted.
+fn ordered_pairs<I: Iterator, F: FnMut(&I::Item, &I::Item) -> bool>(iterator: I, ordered: F) -> bool {
+    let mut iterator = iterator;
+    let mut ordered = ordered;
+    let mut last = match iterator.next() { Some(value) => value, None => return true };
+    while let Some(value) = iterator.next() {
+        if !ordered(&last, &value) { return false; }
+        last = value;
+    }
+    true
+}
+// The left side is read first, and neither side is read past the first difference.
+fn equal_items<T: PartialEq, I: Iterator<Item = T>, J: Iterator<Item = T>>(left: I, right: J) -> bool {
+    let mut left = left;
+    let mut right = right;
+    while let Some(a) = left.next() {
+        match right.next() { Some(b) => if a != b { return false; }, None => return false }
+    }
+    right.next().is_none()
+}
+fn order_items<T: PartialOrd, I: Iterator<Item = T>, J: Iterator<Item = T>>(left: I, right: J) -> Option<Ordering> {
+    let mut left = left;
+    let mut right = right;
+    while let Some(a) = left.next() {
+        let order = match right.next() { Some(b) => a.partial_cmp(&b), None => Some(Ordering::Greater) };
+        if order != Some(Ordering::Equal) { return order; }
+    }
+    if right.next().is_some() { Some(Ordering::Less) } else { Some(Ordering::Equal) }
 }
 
 pub struct Map<I, F> {
@@ -510,6 +637,7 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> B> Iterator for Map<I, F> {
             None => None,
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
 }
 pub struct TakeWhile<I, F> {
     iterator: I,
@@ -539,6 +667,7 @@ impl<I: Iterator, F: FnMut(&I::Item) -> bool> Iterator for TakeWhile<I, F> {
             None => None,
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { if self.stopped { exact(0) } else { at_most(&self.iterator) } }
 }
 
 pub struct Scan<I, S, F> {
@@ -561,6 +690,7 @@ impl<I: Iterator, S, B, F: FnMut(&mut S, I::Item) -> Option<B>> Iterator for Sca
             None => None,
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { at_most(&self.iterator) }
 }
 
 pub struct Filter<I, F> {
@@ -587,6 +717,7 @@ impl<I: Iterator, F: FnMut(&I::Item) -> bool> Iterator for Filter<I, F> {
             }
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { at_most(&self.iterator) }
 }
 pub struct FilterMap<I, F> {
     iterator: I,
@@ -611,6 +742,7 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> Option<B>> Iterator for FilterMap<I, F
             }
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { at_most(&self.iterator) }
 }
 /// Visit the items of each produced sequence in turn. The next outer item is
 /// requested only after the current inner sequence ends.
@@ -647,6 +779,10 @@ impl<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: Iterator> Iterator
             }
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let inner = match &self.inner { Some(inner) => inner.size_hint(), None => exact(0) };
+        if at_end(self.iterator.size_hint()) { inner } else { (inner.0, None) }
+    }
 }
 
 /// Visit the items of each sequence that the iterator yields.
@@ -675,6 +811,10 @@ impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> Iterator for FlattenSt
             }
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let inner = match &self.inner { Some(inner) => inner.size_hint(), None => exact(0) };
+        if at_end(self.iterator.size_hint()) { inner } else { (inner.0, None) }
+    }
 }
 
 /// Look at the next item without consuming it. The end is remembered too, so
@@ -702,6 +842,10 @@ impl<T, I: Iterator<Item = T>> PeekableState<I, T> {
         };
         if accept { self.next() } else { None }
     }
+    /// Consume the next item only when it equals the expected one.
+    pub fn next_if_eq(&mut self, expected: &T) -> Option<T> where T: PartialEq {
+        self.next_if(|value: &T| *value == *expected)
+    }
 }
 impl<T, I: Iterator<Item = T>> Iterator for PeekableState<I, T> {
     type Item = T;
@@ -709,6 +853,13 @@ impl<T, I: Iterator<Item = T>> Iterator for PeekableState<I, T> {
         match self.peeked.take() {
             Some(value) => value,
             None => self.iterator.next(),
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match &self.peeked {
+            Some(None) => exact(0),
+            Some(Some(_)) => add_hints(exact(1), self.iterator.size_hint()),
+            None => self.iterator.size_hint(),
         }
     }
 }
@@ -730,6 +881,7 @@ impl<I: Iterator, F: FnMut(&I::Item) -> bool> Iterator for SkipWhile<I, F> {
             }
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { at_most(&self.iterator) }
 }
 
 pub struct MapWhile<I, F> {
@@ -742,6 +894,7 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> Option<B>> Iterator for MapWhile<I, F>
         let value = self.iterator.next()?;
         (self.function)(value)
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { at_most(&self.iterator) }
 }
 
 /// Take the first item and then every step-th one. A zero step traps.
@@ -750,6 +903,13 @@ pub struct StepBy<I> {
     iterator: I,
     gap: usize,
     started: bool,
+}
+impl<I> StepBy<I> {
+    // How many steps a source with this many remaining items still gives.
+    fn steps(&self, count: usize) -> usize {
+        if self.started { return if self.gap == usize::MAX { 0 } else { count / (self.gap + 1) }; }
+        if count == 0 { 0 } else if self.gap == usize::MAX { 1 } else { 1 + (count - 1) / (self.gap + 1) }
+    }
 }
 impl<I: Iterator> Iterator for StepBy<I> {
     type Item = I::Item;
@@ -761,6 +921,30 @@ impl<I: Iterator> Iterator for StepBy<I> {
             skipped -= 1;
         }
         self.iterator.next()
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (lower, upper) = self.iterator.size_hint();
+        let upper = match upper { Some(count) => Some(self.steps(count)), None => None };
+        (self.steps(lower), upper)
+    }
+}
+
+/// End for good at the first None. The source is then dropped, not asked again.
+#[derive(Clone)]
+pub struct Fuse<I> {
+    iterator: Option<I>,
+}
+impl<I: Iterator> Iterator for Fuse<I> {
+    type Item = I::Item;
+    fn next(&mut self) -> Option<I::Item> {
+        if let Some(iterator) = &mut self.iterator {
+            if let Some(value) = iterator.next() { return Some(value); }
+        }
+        self.iterator = None;
+        None
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match &self.iterator { Some(iterator) => iterator.size_hint(), None => exact(0) }
     }
 }
 
@@ -777,6 +961,7 @@ impl<T: Clone> Iterator for Repeat<T> {
     fn next(&mut self) -> Option<T> {
         Some(self.value.clone())
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { (usize::MAX, None) }
 }
 
 pub struct Inspect<I, F> {
@@ -797,6 +982,7 @@ impl<I: Iterator, F: FnMut(&I::Item)> Iterator for Inspect<I, F> {
             None => None,
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
 }
 
 /// Consume every item in order, dropping each before requesting the next.
@@ -894,6 +1080,7 @@ impl<T> Iterator for IntoIter<T> {
             self.items[self.front].take()
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { exact(self.front - self.back) }
 }
 impl<T, const N: usize> IntoIterator for [T; N] {
     type IntoIter = IntoIter<T>;
@@ -1010,6 +1197,7 @@ impl<T> Iterator for OptionIter<T> {
     fn next(&mut self) -> Option<T> {
         self.value.take()
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { exact(if self.value.is_some() { 1 } else { 0 }) }
 }
 impl<T> IntoIterator for Option<T> {
     type IntoIter = OptionIter<T>;
@@ -1046,6 +1234,7 @@ impl<'a, T: Copy, I: Iterator<Item = &'a T>> Iterator for Copied<I> {
     fn next(&mut self) -> Option<T> {
         match self.iterator.next() { Some(value) => Some(*value), None => None }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
 }
 /// Clone each borrowed item once; the adapter owns only the iterator.
 #[derive(Clone)]
@@ -1055,6 +1244,7 @@ impl<'a, T: Clone, I: Iterator<Item = &'a T>> Iterator for Cloned<I> {
     fn next(&mut self) -> Option<T> {
         match self.iterator.next() { Some(value) => Some(value.clone()), None => None }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
 }
 
 /// Both ends share the same remaining sequence; consumed positions never repeat.
@@ -1074,6 +1264,7 @@ impl<I: Iterator + DoubleEndedIterator> Iterator for Rev<I> {
     fn next(&mut self) -> Option<I::Item> {
         self.iterator.next_back()
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
 }
 impl<I: Iterator + DoubleEndedIterator> DoubleEndedIterator for Rev<I> {
     fn next_back(&mut self) -> Option<I::Item> {
@@ -1085,6 +1276,7 @@ pub trait DoubleEndedIteratorExt<I: DoubleEndedIterator> {
     fn rfold<B, F: FnMut(B, I::Item) -> B>(self, initial: B, function: F) -> B;
     fn rfind<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item>;
     fn rposition<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize> where I: ExactSizeIterator;
+    fn nth_back(&mut self, index: usize) -> Option<I::Item>;
 }
 impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
     fn rev(self) -> Rev<I> { rev(self) }
@@ -1108,6 +1300,14 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
             if predicate(value) { return Some(self.len()); }
         }
         None
+    }
+    fn nth_back(&mut self, index: usize) -> Option<I::Item> {
+        let mut rest = index;
+        while rest > 0 {
+            self.next_back()?;
+            rest -= 1;
+        }
+        self.next_back()
     }
 }
 impl<'a, T> DoubleEndedIterator for Iter<'a, T> {
@@ -1256,6 +1456,42 @@ impl<I: ExactSizeIterator, J: ExactSizeIterator> ExactSizeIterator for Zip<I, J>
         let right = self.right.len();
         if left < right { left } else { right }
     }
+}
+// The item already looked at is the last one that the back can reach.
+impl<T, I: DoubleEndedIterator + Iterator<Item = T>> DoubleEndedIterator for PeekableState<I, T> {
+    fn next_back(&mut self) -> Option<T> {
+        if let Some(None) = &self.peeked { return None; }
+        if let Some(value) = self.iterator.next_back() { return Some(value); }
+        match &mut self.peeked { Some(first) => first.take(), None => None }
+    }
+}
+impl<T, I: ExactSizeIterator + Iterator<Item = T>> ExactSizeIterator for PeekableState<I, T> {
+    fn len(&self) -> usize { self.size_hint().0 }
+}
+// Items after the last step are consumed from the back before it.
+impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator for StepBy<I> {
+    fn next_back(&mut self) -> Option<I::Item> {
+        let count = self.iterator.len();
+        let steps = self.steps(count);
+        if steps == 0 { return None; }
+        let used = if self.started { steps * (self.gap + 1) } else { (steps - 1) * (self.gap + 1) + 1 };
+        self.iterator.nth_back(count - used)
+    }
+}
+impl<I: ExactSizeIterator> ExactSizeIterator for StepBy<I> {
+    fn len(&self) -> usize { self.steps(self.iterator.len()) }
+}
+impl<I: Iterator + DoubleEndedIterator> DoubleEndedIterator for Fuse<I> {
+    fn next_back(&mut self) -> Option<I::Item> {
+        if let Some(iterator) = &mut self.iterator {
+            if let Some(value) = iterator.next_back() { return Some(value); }
+        }
+        self.iterator = None;
+        None
+    }
+}
+impl<I: ExactSizeIterator> ExactSizeIterator for Fuse<I> {
+    fn len(&self) -> usize { match &self.iterator { Some(iterator) => iterator.len(), None => 0 } }
 }
 
 /// `std::iter::Sum`: build a value from every item of an iterator.

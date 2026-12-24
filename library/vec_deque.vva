@@ -213,6 +213,7 @@ impl<'a, T> Iterator for Iter<'a, T> {
         self.front += 1;
         self.deque.get(index)
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.back - self.front) }
 }
 impl<'a, T> DoubleEndedIterator for Iter<'a, T> {
     fn next_back(&mut self) -> Option<&'a T> {
@@ -230,6 +231,7 @@ pub struct IntoIter<T> { deque: VecDeque<T> }
 impl<T> Iterator for IntoIter<T> {
     type Item = T;
     fn next(&mut self) -> Option<T> { self.deque.pop_front() }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.deque.len()) }
 }
 impl<T> DoubleEndedIterator for IntoIter<T> {
     fn next_back(&mut self) -> Option<T> { self.deque.pop_back() }
