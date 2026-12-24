@@ -1,0 +1,32 @@
+// expect: value 0
+// witness: {}
+// Literal operands at the edge words. Inlining turns each of them into a
+// constant that the bit operation reads, and a loop keeps others in registers.
+fn high(x: u64) -> u32 { x.leading_zeros() }
+fn low(x: u64) -> u32 { x.trailing_zeros() }
+fn swap(x: u64) -> u64 { x.swap_bytes() }
+pub fn probe() -> i64 {
+    let mut bad = 0i64;
+    if 0u64.leading_zeros() != 64 || 0u64.trailing_zeros() != 64 || 0u64.swap_bytes() != 0 { bad += 1; }
+    if 1u64.leading_zeros() != 63 || 1u64.trailing_zeros() != 0 || 1u64.swap_bytes() != 0x0100_0000_0000_0000 { bad += 2; }
+    if u64::MAX.leading_zeros() != 0 || u64::MAX.trailing_zeros() != 0 || u64::MAX.swap_bytes() != u64::MAX { bad += 4; }
+    if high(1u64 << 63u32) != 0 || low(1u64 << 63u32) != 63 || swap(1u64 << 63u32) != 0x80 { bad += 8; }
+    if high(0xffff_ffff) != 32 || low(0xffff_ffff_0000_0000) != 32 || swap(0x0102_0304_0506_0708) != 0x0807_0605_0403_0201 { bad += 16; }
+    if 0u8.leading_zeros() != 8 || 0u8.trailing_zeros() != 8 || 0x80u8.leading_zeros() != 0 || 0x80u8.trailing_zeros() != 7 { bad += 32; }
+    if 0u16.leading_zeros() != 16 || 0u16.trailing_zeros() != 16 || 0x0102u16.swap_bytes() != 0x0201 { bad += 64; }
+    if 0u32.leading_zeros() != 32 || 0u32.trailing_zeros() != 32 || 0x0102_0304u32.swap_bytes() != 0x0403_0201 { bad += 128; }
+    if (-1i64).leading_zeros() != 0 || i64::MIN.trailing_zeros() != 63 || (-2i32).swap_bytes() != -16777217 { bad += 256; }
+    if 0u128.leading_zeros() != 128 || 0u128.trailing_zeros() != 128 || (1u128 << 64u32).trailing_zeros() != 64 { bad += 512; }
+    // The operand stays readable after each operation.
+    let mut x = 1u64;
+    let mut place = 0u32;
+    while place < 64 {
+        let again = x;
+        if x.leading_zeros() + x.trailing_zeros() != 63 || x.trailing_zeros() != place || x != again { bad += 1024; }
+        if x.swap_bytes().trailing_zeros() != (7 - place / 8) * 8 + place % 8 { bad += 2048; }
+        x = x.wrapping_mul(2);
+        place += 1;
+    }
+    if x.leading_zeros() != 64 { bad += 4096; }
+    bad
+}

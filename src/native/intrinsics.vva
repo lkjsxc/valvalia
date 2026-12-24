@@ -1045,6 +1045,13 @@ impl Body<'_> {
             IntrinsicOp::Cast => self.scalar_cast(dst, args[0])?,
             IntrinsicOp::F32Sqrt | IntrinsicOp::F64Sqrt =>
                 self.square_root(dst, name == IntrinsicOp::F32Sqrt, args[0]),
+            IntrinsicOp::U64LeadingZeros | IntrinsicOp::U64TrailingZeros =>
+                self.count_zeros(dst, name == IntrinsicOp::U64LeadingZeros, args[0]),
+            IntrinsicOp::U64SwapBytes => {
+                self.read(args[0], A);
+                self.a.swap_bytes(A);
+                self.write_normalized(dst, A);
+            }
             IntrinsicOp::ArrayRepeat => self.intrinsic_array_repeat(dst, args[0])?,
             // A cell's address is its payload's address, so the exchange is
             // the same machine step as replace through an exclusive reference.

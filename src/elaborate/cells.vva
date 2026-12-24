@@ -172,6 +172,9 @@ impl Compiler<'_> {
             "$std::cell::__valvalia_refcell_try_borrow_mut" => {
                 ir::IntrinsicOp::RefCellTryBorrowMut
             }
+            "$std::integer::__valvalia_u64_leading_zeros" => ir::IntrinsicOp::U64LeadingZeros,
+            "$std::integer::__valvalia_u64_trailing_zeros" => ir::IntrinsicOp::U64TrailingZeros,
+            "$std::integer::__valvalia_u64_swap_bytes" => ir::IntrinsicOp::U64SwapBytes,
             // The two float traits' methods share this name and differ in receiver.
             "$std::num::sqrt" => match self.types[self.functions[index].result].kind {
                 ir::TypeKind::F32 => ir::IntrinsicOp::F32Sqrt,

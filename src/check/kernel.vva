@@ -3107,6 +3107,11 @@ fn check_intrinsic(
         }
         IntrinsicOp::F32Sqrt => ts.len() == 1 && single(ts[0]) && single(dt),
         IntrinsicOp::F64Sqrt => ts.len() == 1 && ts[0] == F64 && dt == F64,
+        IntrinsicOp::U64LeadingZeros | IntrinsicOp::U64TrailingZeros => ts.len() == 1
+            && matches!(types[ts[0]].kind, TypeKind::Int { bits: 64, signed: false })
+            && matches!(types[dt].kind, TypeKind::Int { bits: 32, signed: false }),
+        IntrinsicOp::U64SwapBytes => ts.len() == 1 && ts[0] == dt
+            && matches!(types[dt].kind, TypeKind::Int { bits: 64, signed: false }),
         IntrinsicOp::F64FromBits => {
             ts.len() == 1
                 && matches!(

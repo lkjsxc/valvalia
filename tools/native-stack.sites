@@ -325,7 +325,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared c59a2efd2d81bd19c356f07ca68fc7d87d0a9cffc251b579acc3f0084ba73970
+owner src/native/intrinsics.vva shared 608a714a1af988c1fb868374e8880036a6ada87a8b526c472df25729368feee6
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -650,8 +650,8 @@ src/native/records.vva decode_node
 src/native/records.vva decode_value
   .word()
 owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02334f258a68bb85b9eacd9db9
-owner src/native/registers.vva shared d832043192b37db6152b563cf0d716678df4cebe8453a7af8b4cbc27d6cc62ee
-owner src/native/scalar.vva shared 0467bbc8129eea975e5ffd672365505399d7cdbfeb14c710c69bbf2a5942714f
+owner src/native/registers.vva shared fcbddda540672dbd9286a72aab3c9a9d1c998626c57c3e9b5e7c5c1eb0565714
+owner src/native/scalar.vva shared 51a4c31b596d95a84635f37bbed37b3213aec615954e70d6086eb0fb3c2aaf75
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
 owner src/native/spec_contracts.vva shared efcdac7400189a382fc27c4c56291145336553aa0823c342443a636100148c8c
@@ -682,7 +682,7 @@ src/native/storage.vva beneath
   prologue(a,p,256,Span::default())
   .raw(&[0xfc,0xf3,0xa4])
 owner src/native/storage_plan.vva shared 81c9b920290797e9c0f3bee155322c635ae4dc6cafd4efe8f0eaef77123d963d
-owner src/native/uefi.vva firmware 9aaa2a091efb8643b2fad3f7270db46c92fdf28493d9fcf5203ce9350fe9c644
+owner src/native/uefi.vva firmware a2c8db928ca3f2dc53e80641eca125c3a1b7ff2608b0e28ca98bff30825fb13a
 src/native/uefi.vva encode
   .raw(&[0])
   .raw(user_code)
@@ -951,7 +951,7 @@ src/native/workers.vva emit
   byte_io(a,p,ready,true)
   file_io(a,p,ready,false)
   file_io(a,p,ready,true)
-owner src/x86.vva encoder ec7c7e5a95dcad38132f42f2d3066269e53f4f022378bd517655828412321a17
+owner src/x86.vva encoder 8f55a29afdddd189386b2c12ea904c58924dbd3957f89fadc7971f89e4dc5d23
 src/x86.vva raw_bytes
   .bytes.extend_from_slice(bytes)
 src/x86.vva append_fragment
@@ -1162,6 +1162,12 @@ src/x86.vva setcc
 src/x86.vva cmov
   .output(dst)
   .raw_bytes(&[0x0f,0x40|(condition&15),0xc0|((dst&7)<<3)|(src&7),])
+src/x86.vva bit_scan
+  .output(dst)
+  .raw_bytes(&[0x0f,ifhighest{0xbd}else{0xbc},0xc0|((dst&7)<<3)|(src&7)])
+src/x86.vva swap_bytes
+  .output(reg)
+  .raw_bytes(&[0x0f,0xc8|(reg&7)])
 src/x86.vva push
   fn push(&mut self, reg: u8) {
   if self.managed_stack { self.fail("unaccounted native push"); }

@@ -195,7 +195,8 @@ in the selected interface contract. Erased contracts default to the empty set.
 Pure intrinsics do not consume authority. Cleanup names such as `file_close` are host
 operations even though they are not intrinsic instructions.
 The capability-free intrinsic set is `char_from_u32`, `f32_from_bits`,
-`f32_to_bits`, `f64_from_bits`, `f64_to_bits`, `f32_sqrt`, `f64_sqrt`, `array_repeat`, `str_len`,
+`f32_to_bits`, `f64_from_bits`, `f64_to_bits`, `f32_sqrt`, `f64_sqrt`, `u64_leading_zeros`,
+`u64_trailing_zeros`, `u64_swap_bytes`, `array_repeat`, `str_len`,
 `str_as_bytes`, `str_from_utf8`, `assert`, `vec_new`, `vec_len`, `vec_push`,
 `vec_pop`, `vec_fill`, `slice_copy`, `disjoint_mut`, `split_at_mut`, `replace`, `swap`, `box_new`, `rc_new`, `rc_clone`, `rc_strong_count`, `rc_unique`, `rc_take`, `rc_downgrade`, `rc_upgrade`, `rc_weak_count`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
 `cell_get`, `cell_replace`, `refcell_try_borrow`, `refcell_try_borrow_mut`,
@@ -603,6 +604,8 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | `cast` | Checked scalar type combinations, including both 128-bit integers; references and capabilities cannot be cast. |
 | `f32_from_bits f32_to_bits`, `f64_from_bits f64_to_bits` | Bit-preserving conversion between floats and unsigned integers of the same width, including NaN payloads. |
 | `f32_sqrt f64_sqrt` | `(f32) -> f32` or `(f64) -> f64`: the IEEE 754 square root, rounded to nearest with ties to even. Negative zero returns itself. Any other negative operand and every NaN return the positive quiet NaN without payload, `0x7fc00000` or `0x7ff8000000000000`. |
+| `u64_leading_zeros u64_trailing_zeros` | `(u64) -> u32`: the zeros above the highest or below the lowest set bit, and 64 for zero. |
+| `u64_swap_bytes` | `(u64) -> u64`: the eight bytes in reverse order. |
 | `assert` | Consume bool, returning unit or trapping. |
 | `world_stdout world_stdin world_stderr world_process world_clock world_entropy` | Derive the named capability through an exclusive World reference; world_entropy returns owned entropy directly. |
 | `entropy_fill` | `(&mut entropy, &mut [u8]) -> Result<(), i64>`: fill the entire slice from the kernel random source. |

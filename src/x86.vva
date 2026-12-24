@@ -1075,6 +1075,20 @@ impl Assembler {
             0xc0 | ((dst & 7) << 3) | (src & 7),
         ]);
     }
+    /// BSR (highest set bit) or BSF (lowest). The zero flag says that `src` is
+    /// zero, and `dst` is then undefined.
+    pub fn bit_scan(&mut self, dst: u8, src: u8, highest: bool) {
+        self.output(dst);
+        if self.profile { self.kind(KIND_ARITHMETIC); }
+        self.rex_for(true, dst, src, false);
+        self.raw_bytes(&[0x0f, if highest { 0xbd } else { 0xbc }, 0xc0 | ((dst & 7) << 3) | (src & 7)]);
+    }
+    pub fn swap_bytes(&mut self, reg: u8) {
+        self.output(reg);
+        if self.profile { self.kind(KIND_ARITHMETIC); }
+        self.rex_for(true, 0, reg, false);
+        self.raw_bytes(&[0x0f, 0xc8 | (reg & 7)]);
+    }
     pub fn push(&mut self, reg: u8) {
         if self.managed_stack { self.fail("unaccounted native push"); }
         self.encode_push(reg)

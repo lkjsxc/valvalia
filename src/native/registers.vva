@@ -368,7 +368,8 @@ fn clobbers(program: &Program, function: &Function, layout: &Layouts, op: &Op) -
         Op::Intrinsic { dst, name, args } => match name {
             IntrinsicOp::Assert | IntrinsicOp::F32Sqrt | IntrinsicOp::F64Sqrt | IntrinsicOp::VecLen
             | IntrinsicOp::StrLen | IntrinsicOp::F32FromBits | IntrinsicOp::F32ToBits
-            | IntrinsicOp::F64FromBits | IntrinsicOp::F64ToBits => 0,
+            | IntrinsicOp::F64FromBits | IntrinsicOp::F64ToBits
+            | IntrinsicOp::U64LeadingZeros | IntrinsicOp::U64TrailingZeros | IntrinsicOp::U64SwapBytes => 0,
             IntrinsicOp::Cast => if wide(*dst) || args.iter().any(|source| wide(*source)) { CHANGES_ALL } else { 0 },
             IntrinsicOp::Clone | IntrinsicOp::CellGet | IntrinsicOp::StrAsBytes => copied(*dst),
             IntrinsicOp::Replace | IntrinsicOp::CellReplace =>

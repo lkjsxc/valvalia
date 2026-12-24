@@ -2718,6 +2718,21 @@ impl<H: Host> Interpreter<'_, H> {
                 };
                 Value::Bits(scalar::square_root(bits, single))
             }
+            ir::IntrinsicOp::U64LeadingZeros | ir::IntrinsicOp::U64TrailingZeros
+            | ir::IntrinsicOp::U64SwapBytes if values.len() == 1 => {
+                let word = TypeKind::Int { bits: 64, signed: false };
+                let result = if name == ir::IntrinsicOp::U64SwapBytes { word.clone() } else { TypeKind::Int { bits: 32, signed: false } };
+                if *self.kind(values[0].0)? != word || *self.kind(destination.ty)? != result {
+                    return Err(self.invalid("bit operation signature differs"));
+                }
+                let Value::Bits(bits) = values[0].1 else {
+                    return Err(self.invalid("bit operation requires scalar bits"));
+                };
+                Value::Bits(match name {
+                    ir::IntrinsicOp::U64SwapBytes => scalar::swapped_bytes(bits),
+                    _ => scalar::zeros(bits, name == ir::IntrinsicOp::U64LeadingZeros),
+                })
+            }
             ir::IntrinsicOp::Assert if values.len() == 1 => {
                 if values[0].0 != ir::BOOL {
                     return Err(self.invalid("assert needs bool"));

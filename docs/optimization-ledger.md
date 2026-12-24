@@ -615,6 +615,33 @@ executables grew from 1,022,422 to 1,046,998 bytes (+2.4%). A limit of 40
 gained less. At 64 the order report took 27% more instructions than at 32, so
 the limit stays below that. Keep. The bootstrap policy of 64 did not change.
 
+## Zero counts and byte swaps (2026-12-25)
+
+`u64_leading_zeros`, `u64_trailing_zeros` and `u64_swap_bytes` are checked IR
+operations. The emitter uses BSR or BSF with a conditional move for zero, and
+BSWAP, which every x86-64 processor has. The interpreter counts one place at a
+time and moves one byte at a time. Every width calls the u64 forms. No
+compile-time folding evaluates them. The checker grew by five lines for their
+types, and the list of operations in finite transition laws by one.
+
+Nanoseconds per call, best of five runs on devmain at load 54, equal results:
+
+| Operation | Rust | Before | After |
+| --- | ---: | ---: | ---: |
+| `u32::leading_zeros` | 0.84 | 6.19 | 1.20 |
+| `u32::trailing_zeros` | 0.85 | 4.69 | 1.20 |
+| `u32::swap_bytes` | 0.85 | 4.43 | 1.22 |
+| `u64::leading_zeros` | 0.94 | 7.92 | 1.15 |
+| `u64::trailing_zeros` | 0.85 | 5.63 | 1.11 |
+| `u64::swap_bytes` | 0.86 | 2.75 | 1.10 |
+| `u64::reverse_bits` | 1.53 | 8.75 | 7.24 |
+| `u128::leading_zeros` | 1.41 | 13.01 | 6.45 |
+| `u128::trailing_zeros` | 2.22 | 9.46 | 4.53 |
+
+The six larger programs do not use these methods and did not change. Keep.
+The u128 forms still branch and join two halves, and `reverse_bits` still uses
+three rounds of shifts and masks.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux
@@ -850,5 +877,5 @@ elements on it takes fewer. Starting the bulk copy at 32 elements, or after
 only eight, was slower than the loop up to about 128 elements.
 
 Keep. The remaining distance to Rust in the bit methods is one instruction
-against ten to twenty. Closing it needs checked IR operations for `bsr`, `bsf`
-and `bswap`. Short fills need a cheaper element loop.
+against ten to twenty. The next section adds checked operations for zero counts
+and byte swaps. Short fills need a cheaper element loop.

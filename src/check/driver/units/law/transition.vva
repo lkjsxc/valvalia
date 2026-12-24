@@ -60,7 +60,8 @@ pub(super) fn fragment(program: &ir::Program, roots: &[usize], model: bool) -> R
                 ir::Op::Int { .. } | ir::Op::Unit { .. } | ir::Op::Borrow { .. } | ir::Op::Assign { .. } |
                     ir::Op::Unary { .. } | ir::Op::Binary { .. } | ir::Op::Struct { .. } |
                     ir::Op::If { .. } | ir::Op::Else | ir::Op::End | ir::Op::Return { .. } | ir::Op::Trap { .. } |
-                    ir::Op::Intrinsic { name: ir::IntrinsicOp::Cast | ir::IntrinsicOp::Replace, .. } => true,
+                    ir::Op::Intrinsic { name: ir::IntrinsicOp::Cast | ir::IntrinsicOp::Replace | ir::IntrinsicOp::U64LeadingZeros
+                        | ir::IntrinsicOp::U64TrailingZeros | ir::IntrinsicOp::U64SwapBytes, .. } => true,
                 _ => false,
             };
             if !supported {

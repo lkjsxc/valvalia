@@ -144,6 +144,9 @@ fn effect(op: IntrinsicOp) -> bool {
             | IntrinsicOp::F64ToBits
             | IntrinsicOp::F32Sqrt
             | IntrinsicOp::F64Sqrt
+            | IntrinsicOp::U64LeadingZeros
+            | IntrinsicOp::U64TrailingZeros
+            | IntrinsicOp::U64SwapBytes
             | IntrinsicOp::ArrayRepeat
             | IntrinsicOp::StrLen
             | IntrinsicOp::StrAsBytes

@@ -37,7 +37,7 @@ boot() {
     printf 'ok %s QEMU exit %s\n' "$name" "$status"
 }
 
-for name in scalar stack; do
+for name in scalar bits stack; do
     input="tests/uefi/$name.vva"
     "$compiler" check "$input" --target x86_64-uefi --no-store
     build "$input" "$work/$name.efi"
@@ -94,4 +94,5 @@ grep -F 'E_TARGET local or result storage is outside the x86_64-uefi route' "$wo
 test ! -e "$work/refused.efi"
 
 boot scalar 85
+boot bits 85
 boot stack 255

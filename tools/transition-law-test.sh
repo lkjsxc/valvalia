@@ -48,6 +48,14 @@ for layout in counter remaining; do
     cmp "$tmp/expected" "$tmp/actual"
 done
 
+# A checked bit operation belongs to the finite instruction set of a law.
+sed 's/if s.digit == 255u8/if s.digit.trailing_ones() == 8u32/' "$fixtures/counter.vva" >"$provider"
+grep -F 'trailing_ones' "$provider" >/dev/null
+accept
+cp "$fixtures/remaining.vva" "$provider"
+accept
+cp "$tmp/image" "$tmp/previous"
+
 # The wrong provider is executable when the client removes its requirement.
 sed 's/s.full = true/s.full = false/' "$fixtures/counter.vva" >"$provider"
 sed '/TRANSITION_LAW/d' "$fixtures/units.vva" >"$tmp/src/units.vva"

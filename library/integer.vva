@@ -1078,38 +1078,24 @@ fn bit_count_ones(value: u64) -> u32 {
     (bytes.wrapping_mul(0x0101_0101_0101_0101u64) >> 56u32) as u32
 }
 
-// Copy the highest set bit to every lower place. The zeros above it remain.
-fn bit_leading_zeros(value: u64) -> u32 {
-    let value = value | (value >> 1u32);
-    let value = value | (value >> 2u32);
-    let value = value | (value >> 4u32);
-    let value = value | (value >> 8u32);
-    let value = value | (value >> 16u32);
-    bit_count_ones(!(value | (value >> 32u32)))
-}
-
-// Subtracting one sets exactly the zeros below the lowest set bit.
-fn bit_trailing_zeros(value: u64) -> u32 {
-    bit_count_ones(!value & value.wrapping_sub(1u64))
-}
-
-fn bit_swap_bytes(value: u64) -> u64 {
-    let value = ((value >> 8u32) & 0x00ff_00ff_00ff_00ffu64) | ((value & 0x00ff_00ff_00ff_00ffu64) << 8u32);
-    let value = ((value >> 16u32) & 0x0000_ffff_0000_ffffu64) | ((value & 0x0000_ffff_0000_ffffu64) << 16u32);
-    (value >> 32u32) | (value << 32u32)
-}
+// Each body is one checked operation, which the compiler supplies.
+/// 64 for zero.
+fn __valvalia_u64_leading_zeros(value: u64) -> u32 { panic!("unsealed leading zeros") }
+/// 64 for zero.
+fn __valvalia_u64_trailing_zeros(value: u64) -> u32 { panic!("unsealed trailing zeros") }
+fn __valvalia_u64_swap_bytes(value: u64) -> u64 { panic!("unsealed byte swap") }
 
 fn bit_reverse(value: u64) -> u64 {
     let value = ((value >> 1u32) & 0x5555_5555_5555_5555u64) | ((value & 0x5555_5555_5555_5555u64) << 1u32);
     let value = ((value >> 2u32) & 0x3333_3333_3333_3333u64) | ((value & 0x3333_3333_3333_3333u64) << 2u32);
-    bit_swap_bytes(((value >> 4u32) & 0x0f0f_0f0f_0f0f_0f0fu64) | ((value & 0x0f0f_0f0f_0f0f_0f0fu64) << 4u32))
+    __valvalia_u64_swap_bytes(((value >> 4u32) & 0x0f0f_0f0f_0f0f_0f0fu64) | ((value & 0x0f0f_0f0f_0f0f_0f0fu64) << 4u32))
 }
 
 impl IntegerBits for u8 {
     fn count_ones(self) -> u32 { bit_count_ones(self as u64) }
     fn count_zeros(self) -> u32 { (!self).count_ones() }
-    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u64) - 56u32 }
-    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u64 | 0x100u64) }
+    fn leading_zeros(self) -> u32 { __valvalia_u64_leading_zeros(self as u64).wrapping_sub(56u32) }
+    fn trailing_zeros(self) -> u32 { __valvalia_u64_trailing_zeros(self as u64 | 0x100u64) }
     fn leading_ones(self) -> u32 { (!self).leading_zeros() }
     fn trailing_ones(self) -> u32 { (!self).trailing_zeros() }
     fn reverse_bits(self) -> u8 { (bit_reverse(self as u64) >> 56u32) as u8 }
@@ -1121,12 +1107,12 @@ impl IntegerBits for u8 {
 impl IntegerBits for u16 {
     fn count_ones(self) -> u32 { bit_count_ones(self as u64) }
     fn count_zeros(self) -> u32 { (!self).count_ones() }
-    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u64) - 48u32 }
-    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u64 | 0x10000u64) }
+    fn leading_zeros(self) -> u32 { __valvalia_u64_leading_zeros(self as u64).wrapping_sub(48u32) }
+    fn trailing_zeros(self) -> u32 { __valvalia_u64_trailing_zeros(self as u64 | 0x10000u64) }
     fn leading_ones(self) -> u32 { (!self).leading_zeros() }
     fn trailing_ones(self) -> u32 { (!self).trailing_zeros() }
     fn reverse_bits(self) -> u16 { (bit_reverse(self as u64) >> 48u32) as u16 }
-    fn swap_bytes(self) -> u16 { (bit_swap_bytes(self as u64) >> 48u32) as u16 }
+    fn swap_bytes(self) -> u16 { (__valvalia_u64_swap_bytes(self as u64) >> 48u32) as u16 }
     fn rotate_left(self, count: u32) -> u16 { (self << (count & 15u32)) | (self >> (0u32.wrapping_sub(count) & 15u32)) }
     fn rotate_right(self, count: u32) -> u16 { (self >> (count & 15u32)) | (self << (0u32.wrapping_sub(count) & 15u32)) }
 }
@@ -1134,12 +1120,12 @@ impl IntegerBits for u16 {
 impl IntegerBits for u32 {
     fn count_ones(self) -> u32 { bit_count_ones(self as u64) }
     fn count_zeros(self) -> u32 { (!self).count_ones() }
-    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u64) - 32u32 }
-    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u64 | 0x100000000u64) }
+    fn leading_zeros(self) -> u32 { __valvalia_u64_leading_zeros(self as u64).wrapping_sub(32u32) }
+    fn trailing_zeros(self) -> u32 { __valvalia_u64_trailing_zeros(self as u64 | 0x100000000u64) }
     fn leading_ones(self) -> u32 { (!self).leading_zeros() }
     fn trailing_ones(self) -> u32 { (!self).trailing_zeros() }
     fn reverse_bits(self) -> u32 { (bit_reverse(self as u64) >> 32u32) as u32 }
-    fn swap_bytes(self) -> u32 { (bit_swap_bytes(self as u64) >> 32u32) as u32 }
+    fn swap_bytes(self) -> u32 { (__valvalia_u64_swap_bytes(self as u64) >> 32u32) as u32 }
     fn rotate_left(self, count: u32) -> u32 { (self << (count & 31u32)) | (self >> (0u32.wrapping_sub(count) & 31u32)) }
     fn rotate_right(self, count: u32) -> u32 { (self >> (count & 31u32)) | (self << (0u32.wrapping_sub(count) & 31u32)) }
 }
@@ -1147,12 +1133,12 @@ impl IntegerBits for u32 {
 impl IntegerBits for u64 {
     fn count_ones(self) -> u32 { bit_count_ones(self) }
     fn count_zeros(self) -> u32 { (!self).count_ones() }
-    fn leading_zeros(self) -> u32 { bit_leading_zeros(self) }
-    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self) }
+    fn leading_zeros(self) -> u32 { __valvalia_u64_leading_zeros(self) }
+    fn trailing_zeros(self) -> u32 { __valvalia_u64_trailing_zeros(self) }
     fn leading_ones(self) -> u32 { (!self).leading_zeros() }
     fn trailing_ones(self) -> u32 { (!self).trailing_zeros() }
     fn reverse_bits(self) -> u64 { bit_reverse(self) }
-    fn swap_bytes(self) -> u64 { bit_swap_bytes(self) }
+    fn swap_bytes(self) -> u64 { __valvalia_u64_swap_bytes(self) }
     fn rotate_left(self, count: u32) -> u64 { (self << (count & 63u32)) | (self >> (0u32.wrapping_sub(count) & 63u32)) }
     fn rotate_right(self, count: u32) -> u64 { (self >> (count & 63u32)) | (self << (0u32.wrapping_sub(count) & 63u32)) }
 }
@@ -1162,16 +1148,16 @@ impl IntegerBits for u128 {
     fn count_zeros(self) -> u32 { (!self).count_ones() }
     fn leading_zeros(self) -> u32 {
         let high = (self >> 64u32) as u64;
-        if high == 0 { 64u32 + bit_leading_zeros(self as u64) } else { bit_leading_zeros(high) }
+        if high == 0 { 64u32 + __valvalia_u64_leading_zeros(self as u64) } else { __valvalia_u64_leading_zeros(high) }
     }
     fn trailing_zeros(self) -> u32 {
         let low = self as u64;
-        if low == 0 { 64u32 + bit_trailing_zeros((self >> 64u32) as u64) } else { bit_trailing_zeros(low) }
+        if low == 0 { 64u32 + __valvalia_u64_trailing_zeros((self >> 64u32) as u64) } else { __valvalia_u64_trailing_zeros(low) }
     }
     fn leading_ones(self) -> u32 { (!self).leading_zeros() }
     fn trailing_ones(self) -> u32 { (!self).trailing_zeros() }
     fn reverse_bits(self) -> u128 { ((bit_reverse(self as u64) as u128) << 64u32) | (bit_reverse((self >> 64u32) as u64) as u128) }
-    fn swap_bytes(self) -> u128 { ((bit_swap_bytes(self as u64) as u128) << 64u32) | (bit_swap_bytes((self >> 64u32) as u64) as u128) }
+    fn swap_bytes(self) -> u128 { ((__valvalia_u64_swap_bytes(self as u64) as u128) << 64u32) | (__valvalia_u64_swap_bytes((self >> 64u32) as u64) as u128) }
     fn rotate_left(self, count: u32) -> u128 { (self << (count & 127u32)) | (self >> (0u32.wrapping_sub(count) & 127u32)) }
     fn rotate_right(self, count: u32) -> u128 { (self >> (count & 127u32)) | (self << (0u32.wrapping_sub(count) & 127u32)) }
 }
@@ -1179,12 +1165,12 @@ impl IntegerBits for u128 {
 impl IntegerBits for usize {
     fn count_ones(self) -> u32 { bit_count_ones(self as u64) }
     fn count_zeros(self) -> u32 { (!self).count_ones() }
-    fn leading_zeros(self) -> u32 { bit_leading_zeros(self as u64) }
-    fn trailing_zeros(self) -> u32 { bit_trailing_zeros(self as u64) }
+    fn leading_zeros(self) -> u32 { __valvalia_u64_leading_zeros(self as u64) }
+    fn trailing_zeros(self) -> u32 { __valvalia_u64_trailing_zeros(self as u64) }
     fn leading_ones(self) -> u32 { (!self).leading_zeros() }
     fn trailing_ones(self) -> u32 { (!self).trailing_zeros() }
     fn reverse_bits(self) -> usize { bit_reverse(self as u64) as usize }
-    fn swap_bytes(self) -> usize { bit_swap_bytes(self as u64) as usize }
+    fn swap_bytes(self) -> usize { __valvalia_u64_swap_bytes(self as u64) as usize }
     fn rotate_left(self, count: u32) -> usize { (self << (count & 63u32)) | (self >> (0u32.wrapping_sub(count) & 63u32)) }
     fn rotate_right(self, count: u32) -> usize { (self >> (count & 63u32)) | (self << (0u32.wrapping_sub(count) & 63u32)) }
 }

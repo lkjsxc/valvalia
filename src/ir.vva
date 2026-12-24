@@ -333,6 +333,9 @@ pub enum IntrinsicOp {
     F64ToBits,
     F32Sqrt,
     F64Sqrt,
+    U64LeadingZeros,
+    U64TrailingZeros,
+    U64SwapBytes,
     ArrayRepeat,
     StrLen,
     StrAsBytes,
@@ -488,6 +491,7 @@ impl IntrinsicOp {
     pub fn pure(self) -> bool {
         matches!(self, Self::CharFromU32 | Self::F32FromBits | Self::F32ToBits | Self::F64FromBits | Self::F64ToBits
             | Self::F32Sqrt | Self::F64Sqrt
+            | Self::U64LeadingZeros | Self::U64TrailingZeros | Self::U64SwapBytes
             | Self::ArrayRepeat | Self::StrLen | Self::StrAsBytes | Self::StrFromUtf8
             | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::VecFill | Self::SliceCopy | Self::DisjointMut | Self::SplitAtMut
             | Self::Replace | Self::Swap | Self::BoxNew | Self::RcNew | Self::RcClone | Self::RcStrongCount | Self::RcUnique | Self::RcTake
@@ -508,6 +512,9 @@ impl IntrinsicOp {
             "f64_to_bits" => Some(IntrinsicOp::F64ToBits),
             "f32_sqrt" => Some(IntrinsicOp::F32Sqrt),
             "f64_sqrt" => Some(IntrinsicOp::F64Sqrt),
+            "u64_leading_zeros" => Some(IntrinsicOp::U64LeadingZeros),
+            "u64_trailing_zeros" => Some(IntrinsicOp::U64TrailingZeros),
+            "u64_swap_bytes" => Some(IntrinsicOp::U64SwapBytes),
             "array_repeat" => Some(IntrinsicOp::ArrayRepeat),
             "str_len" => Some(IntrinsicOp::StrLen),
             "str_as_bytes" => Some(IntrinsicOp::StrAsBytes),
@@ -669,6 +676,9 @@ impl IntrinsicOp {
             IntrinsicOp::F64ToBits => "f64_to_bits",
             IntrinsicOp::F32Sqrt => "f32_sqrt",
             IntrinsicOp::F64Sqrt => "f64_sqrt",
+            IntrinsicOp::U64LeadingZeros => "u64_leading_zeros",
+            IntrinsicOp::U64TrailingZeros => "u64_trailing_zeros",
+            IntrinsicOp::U64SwapBytes => "u64_swap_bytes",
             IntrinsicOp::ArrayRepeat => "array_repeat",
             IntrinsicOp::StrLen => "str_len",
             IntrinsicOp::StrAsBytes => "str_as_bytes",

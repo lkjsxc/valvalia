@@ -134,7 +134,8 @@ pub(crate) fn admit<'a>(checked: &'a CheckedProgram, entry: usize, grants: &[Str
                 | Op::Binary { .. } | Op::If { .. } | Op::Else | Op::End | Op::Loop
                 | Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. }
                 | Op::Return { .. } | Op::Trap { .. } => {}
-                Op::Intrinsic { name: IntrinsicOp::Cast, .. } => {}
+                Op::Intrinsic { name: IntrinsicOp::Cast | IntrinsicOp::U64LeadingZeros
+                    | IntrinsicOp::U64TrailingZeros | IntrinsicOp::U64SwapBytes, .. } => {}
                 Op::Intrinsic { name: IntrinsicOp::ArrayRepeat | IntrinsicOp::VecLen, .. } if machine.is_some() => {}
                 Op::Read { place: value, .. } | Op::Assign { place: value, .. } | Op::Drop { place: value }
                 | Op::DropIf { place: value } if place(program, function, &machine, value) => {}

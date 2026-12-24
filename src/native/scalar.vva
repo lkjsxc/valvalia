@@ -91,6 +91,17 @@ impl Body<'_> {
         else { self.a.store_float(single, BP, self.slots[local], xmm); }
         self.mark(local);
     }
+    // BSR and BSF exist on every x86-64 processor. For zero they set the zero
+    // flag and leave no usable result, so both cases read 64 instead.
+    pub(super) fn count_zeros(&mut self, dst: usize, leading: bool, src: usize) {
+        let source = self.operand(src, D);
+        self.a.immediate(A, if leading { 127 } else { 64 });
+        self.a.bit_scan(C, source, leading);
+        self.a.cmov(C, A, 4);
+        // The place of the highest set bit becomes the zeros above it, and 127 becomes 64.
+        if leading { self.a.constant_op(6, C, 63, false); }
+        self.write_normalized(dst, C);
+    }
     // SQRTSS and SQRTSD round to nearest, ties to even, and return -0 for -0.
     pub(super) fn square_root(&mut self, dst: usize, single: bool, src: usize) {
         self.read_float(src, 0);

@@ -87,6 +87,28 @@ fn narrow_float(value: u64) -> u64 {
     sign | (base + retained + rounding_bit as u64)
 }
 
+// The zeros before the first set bit from either end, one place at a time. The
+// rule does not use a library bit method, which would repeat this operation.
+pub(super) fn zeros(value: u64, leading: bool) -> u64 {
+    let mut count = 0u64;
+    while count < 64 {
+        let place = if leading { 63 - count } else { count };
+        if (value >> place) & 1 != 0 { return count; }
+        count += 1;
+    }
+    count
+}
+
+pub(super) fn swapped_bytes(value: u64) -> u64 {
+    let mut rest = value;
+    let mut result = 0u64;
+    for _ in 0..8usize {
+        result = (result << 8) | (rest & 255);
+        rest >>= 8;
+    }
+    result
+}
+
 // The rule uses integers only, so it does not repeat the native instruction.
 // A binary32 root rounded through binary64 is exact: 53 >= 2 * 24 + 2.
 pub(super) fn square_root(value: u64, single: bool) -> u64 {

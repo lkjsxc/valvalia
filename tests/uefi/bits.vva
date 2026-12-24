@@ -1,0 +1,8 @@
+// Checked bit operations need no host interface, so firmware code may use them.
+fn count(value: u64) -> u32 {
+    value.leading_zeros() + value.trailing_zeros() + (value.swap_bytes() & 1u64) as u32
+}
+
+fn main() -> u8 {
+    (count(0u64) - count(1u64 << 56u32) - 22u32) as u8
+}
