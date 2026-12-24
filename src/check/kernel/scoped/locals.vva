@@ -58,6 +58,22 @@ fn storage(state: &State, place: &Place, line: usize) -> Result<Vec<Origin>, Dia
     }
     Ok(source_origins(&resolved.sources))
 }
+/// The storage a descriptor is read from. Behind a bounded result a shared view
+/// comes from the classes of its type below the bound, as `classes::read` takes
+/// its loans. That is refused if the view can also lie behind another reference.
+fn read_storage(
+    state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
+) -> Result<Vec<Origin>, Diagnostic> {
+    let exact = storage(state, place, line);
+    let shared = classes::place_type(types, function, place)
+        .is_some_and(|ty| matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. }));
+    if exact.is_ok() || !shared { return exact; }
+    match (classes::passed_bounds(state, types, function, place, false, line),
+        classes::addresses(state, types, function, place, line)) {
+        (Ok(passed), Ok(sources)) if passed.is_empty() => Ok(sources),
+        _ => exact,
+    }
+}
 impl Observation {
     pub(in super::super) fn new(scope: &Scope, types: &[Type], function: &Function) -> Self {
         let annotations = &scope.annotations;
@@ -140,12 +156,14 @@ impl Observation {
     fn edge(
         &mut self,
         state: &State,
+        types: &[Type],
+        function: &Function,
         from: &Place,
         to: &Place,
         line: usize,
     ) -> Result<(), Diagnostic> {
         self.views.transfer(from, to, false, false);
-        let sources = storage(state, from, line);
+        let sources = read_storage(state, types, function, from, line);
         for destination in storage(state, to, line)? {
             if let Ok(sources) = &sources {
                 let edges = get_or_default(&mut self.edges, destination);
@@ -179,7 +197,7 @@ impl Observation {
             }
         }
         for (path, _) in paths.iter() {
-            self.edge(state, &append(from, path), &append(to, path), line)?;
+            self.edge(state, types, function, &append(from, path), &append(to, path), line)?;
         }
         Ok(())
     }
@@ -220,7 +238,7 @@ impl Observation {
         // Reborrowing an exclusive stored descriptor also needs the issuing
         // carrier's region, up to that first independently copyable descriptor.
         while let Some((descriptor, mutable)) = descriptors.pop() {
-            self.edge(state, &descriptor, &Place::local(dst), line)?;
+            self.edge(state, types, function, &descriptor, &Place::local(dst), line)?;
             if !mutable {
                 break;
             }
@@ -366,6 +384,8 @@ impl Observation {
                                     );
                                     self.edge(
                                         state,
+                                        types,
+                                        function,
                                         &Place {
                                             local: args[input.index],
                                             projections: input.projections.clone(),
@@ -400,6 +420,8 @@ impl Observation {
                                 );
                                 self.edge(
                                     state,
+                                    types,
+                                    function,
                                     &append(&source, input),
                                     &Place {
                                         local: *dst,
@@ -439,6 +461,8 @@ impl Observation {
                                     );
                                     self.edge(
                                         state,
+                                        types,
+                                        function,
                                         &Place {
                                             local: args[input.index],
                                             projections: input.projections.clone(),
@@ -473,6 +497,8 @@ impl Observation {
                                 );
                                 self.edge(
                                     state,
+                                    types,
+                                    function,
                                     &append(&source, input),
                                     &Place {
                                         local: *dst,
@@ -510,7 +536,7 @@ impl Observation {
                 } else if *name == IntrinsicOp::DisjointMut || *name == IntrinsicOp::SplitAtMut {
                     for side in 0..2usize {
                         let to = Place { local: *dst, projections: vec![Projection::Field(side)] };
-                        self.edge(state, &Place::local(args[0]), &to, line)?;
+                        self.edge(state, types, function, &Place::local(args[0]), &to, line)?;
                     }
                 } else if *name == IntrinsicOp::StrAsBytes || *name == IntrinsicOp::StrFromUtf8
                     || *name == IntrinsicOp::RefCellTryBorrow || *name == IntrinsicOp::RefCellTryBorrowMut
@@ -525,7 +551,7 @@ impl Observation {
                             Vec::new()
                         },
                     };
-                    self.edge(state, &Place::local(args[0]), &to, line)?;
+                    self.edge(state, types, function, &Place::local(args[0]), &to, line)?;
                 }
                 Some(*dst)
             }

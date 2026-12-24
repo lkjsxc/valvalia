@@ -1,0 +1,30 @@
+// expect: value 0
+// A named lifetime on the result selects the stored view or the table's own loan.
+struct Names<'a> { names: Vec<&'a str>, own: Vec<String> }
+impl<'a> Names<'a> {
+    fn stored(&self) -> Vec<&'a str> { self.names.iter().map(|s| *s).collect() }
+    fn all(&self) -> Vec<&str> { self.names.iter().map(|s| *s).chain(self.own.iter().map(|s| s.as_str())).collect() }
+}
+struct Table<'a, 'b> { rows: &'a [&'b str] }
+fn same<'a>(t: &'a [&'a str]) -> Vec<&'a str> { t.iter().map(|p| *p).collect() }
+fn inner<'a, 'b>(t: &'b [&'a str]) -> Vec<&'a str> { t.iter().map(|p| *p).collect() }
+// A view stored behind 'a outlives 'a, as the type of the table requires.
+fn outer<'a, 'b>(t: &'a [&'b str]) -> Option<&'a str> { t.iter().map(|p| *p).next() }
+fn field<'a, 'b>(t: &Table<'a, 'b>) -> Vec<&'a str> { t.rows.iter().map(|p| *p).collect() }
+fn local<'a, 'b>(t: &'a [&'b str]) -> usize { let v: Vec<&'a str> = t.iter().map(|p| *p).collect(); v.len() }
+pub fn probe() -> i32 {
+    let text = String::from("ab");
+    let table = vec![&text[..], "c"];
+    if same(&table).len() != 2 || outer(&table).unwrap().len() != 2 || local(&table) != 2 { return 1; }
+    if field(&Table { rows: &table })[0].len() != 2 { return 2; }
+    let kept = inner(&table);
+    // The table ends here, and the text does not.
+    drop(table);
+    if kept[0] != "ab" || kept[1] != "c" { return 3; }
+    let names = Names { names: vec![&text[..]], own: vec![String::from("d")] };
+    if names.all().len() != 2 { return 4; }
+    let stored = names.stored();
+    drop(names);
+    if stored[0] != "ab" { return 5; }
+    0
+}

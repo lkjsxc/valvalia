@@ -88,6 +88,61 @@ impl Views {
             && produced.projections.len() > required.projections.len()
             && produced.projections.starts_with(&required.projections)
     }
+    /// Whether a view on the way to `place` is declared to outlive the region. A
+    /// view stored behind another outlives it, as the type of the outer one requires.
+    fn enclosed(&self, scope: &Scope, types: &[Type], function: &Function, place: &Place, required: &Region) -> bool {
+        let mut outer = Place::local(place.local);
+        let mut ty = function.locals[place.local].ty;
+        for step in &place.projections {
+            if matches!(types[ty].kind, TypeKind::Ref { .. }) {
+                if let Some(regions) = self.declarations.get(&outer) {
+                    if regions.keys().any(|region| scope.outlives(region, required)) { return true; }
+                }
+            }
+            let Some(next) = classes::concrete_step(types, ty, step) else { return false; };
+            ty = next;
+            outer.projections.push(step.clone());
+        }
+        false
+    }
+    /// The views that `place`, behind a result bounded by `from`, can be. The
+    /// result shows storage behind `from`, so the view is stored there with its
+    /// own type, directly or behind other views. None when that storage can hold
+    /// views without a name, or when the search would not end.
+    fn stored(&self, types: &[Type], function: &Function, from: &Place, place: &Place) -> Option<Vec<Place>> {
+        let find = |place: &Place| {
+            let root = function.locals[place.local].ty;
+            projected_type(types, root, &class_path(types, root, &place.projections)?)
+        };
+        let wanted = find(place)?;
+        let TypeKind::Ref { .. } = types[wanted].kind else { return None; };
+        let first = find(from)?;
+        let root = function.locals[from.local].ty;
+        let mut found = Vec::new();
+        let mut pending = vec![(from.projections.clone(), vec![first])];
+        while let Some((mut path, chain)) = pending.pop() {
+            let TypeKind::Ref { inner, .. } = types[chain[chain.len() - 1]].kind else { return None; };
+            if classes::unnamed_views(types, inner) { return None; }
+            path.push(Projection::Deref);
+            for (relative, _) in reference_paths(types, inner) {
+                let mut next = path.clone();
+                next.extend_from_slice(&relative);
+                let next = class_path(types, root, &next)?;
+                let ty = projected_type(types, root, &next)?;
+                if chain.contains(&ty) { return None; }
+                if ty == wanted {
+                    let source = Place { local: from.local, projections: next.clone() };
+                    // A parameter's view must have a region to compare with.
+                    if source.local < function.params && !self.declarations.contains_key(&source) { return None; }
+                    found.push(source);
+                }
+                let mut deeper = chain.clone();
+                deeper.push(ty);
+                pending.push((next, deeper));
+            }
+        }
+        Some(found)
+    }
     pub(super) fn check(
         &self,
         scope: &Scope,
@@ -145,6 +200,7 @@ impl Views {
                             .iter()
                             .find(|(region, _)| !scope.outlives(*region, required))
                         {
+                            if self.enclosed(scope, types, function, &place, required) { continue; }
                             return Err(problem(
                                 "E_BORROW",
                                 &format!(
@@ -166,13 +222,20 @@ impl Views {
                             continue;
                         };
                         let suffix = &place.projections[cut..];
+                        let mut unmatched = false;
+                        let mut matched = false;
                         for (route, id) in edges {
                             if !suffix.is_empty() && !route.descendants {
                                 if route.bounded {
-                                    return Err(problem(
+                                    unmatched = true;
+                                    let stored = self.stored(types, function, &route.from, &place).ok_or_else(|| problem(
                                         "E_UNSUPPORTED",
                                         "bounded call results need a projected typed-view contract",
-                                    ));
+                                    ))?;
+                                    for source in stored {
+                                        matched = true;
+                                        pending.push(Work::Follow { source, route: *id });
+                                    }
                                 }
                                 continue;
                             }
@@ -189,6 +252,12 @@ impl Views {
                                 ));
                             }
                             pending.push(Work::Follow { source, route: *id });
+                        }
+                        if unmatched && !matched {
+                            return Err(problem(
+                                "E_UNSUPPORTED",
+                                "bounded call results need a projected typed-view contract",
+                            ));
                         }
                     }
                 }

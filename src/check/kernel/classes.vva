@@ -20,6 +20,24 @@ pub(super) fn any_view(types: &[Type], root: usize) -> bool {
     false
 }
 
+/// Whether owned storage of this type can hold a view that no path names: in a
+/// cell, a guard, or a dynamic or callable value.
+pub(super) fn unnamed_views(types: &[Type], root: usize) -> bool {
+    let mut pending = vec![root];
+    let mut seen = BTreeSet::new();
+    while let Some(ty) = pending.pop() {
+        if !seen.insert(ty) { continue; }
+        match &types[ty].kind {
+            TypeKind::Dyn { .. } | TypeKind::Function { .. } | TypeKind::Guard { .. } => return true,
+            TypeKind::Cell { inner } | TypeKind::RefCell { inner } =>
+                if any_view(types, *inner) || unnamed_views(types, *inner) { return true; },
+            TypeKind::Ref { .. } => {}
+            kind => pending.extend_from_slice(&children(kind)),
+        }
+    }
+    false
+}
+
 pub(super) fn forbidden(types: &[Type], root: usize) -> Option<String> {
     let mut pending = vec![root];
     let mut seen = BTreeSet::new();
@@ -168,6 +186,12 @@ pub(super) fn concrete_step(types: &[Type], ty: usize, p: &Projection) -> Option
     }
 }
 
+pub(super) fn place_type(types: &[Type], function: &Function, place: &Place) -> Option<usize> {
+    let mut ty = function.locals[place.local].ty;
+    for step in &place.projections { ty = concrete_step(types, ty, step)?; }
+    Some(ty)
+}
+
 pub(super) fn class_storage(types: &[Type], function: &Function, address: &Origin) -> bool {
     let Some(root) = base(types, function, &address.root) else { return false; };
     if crosses(types, root, &address.projections) { return true; }
@@ -279,7 +303,7 @@ pub(super) fn leads(types: &[Type], from: usize, wanted: usize) -> bool {
     }
     false
 }
-fn passed_bounds(
+pub(super) fn passed_bounds(
     state: &State, types: &[Type], function: &Function, place: &Place, exclusive: bool, line: usize,
 ) -> Result<Vec<SourceBound>, Diagnostic> {
     let mut result = Vec::new();

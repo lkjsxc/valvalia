@@ -2135,7 +2135,10 @@ the input itself preserves its identity. Returning an array element
 borrows from the array. A closure or adapter that copies a stored view out,
 as `table.iter().map(|p| *p)` does, returns the stored view's own loan, so the
 result can outlive the table
-([case](../tests/conformance/nested_references/passed_on.vva)). A static result cannot satisfy a lending bound
+([case](../tests/conformance/nested_references/passed_on.vva)). A function that
+names the lifetimes can return such a view for the view's own lifetime, or for
+the shorter one of the table, because a view outlives every view it is stored behind
+([case](../tests/conformance/nested_references/passed_on_named.vva)). A static result cannot satisfy a lending bound
 even when the input and result have the same written lifetime.
 Static inputs, named inputs through aliases, nested views and tied inputs
 remain outside this form. A lifetime that occurs only on the result still

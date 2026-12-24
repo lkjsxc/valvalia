@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 8
+// The early return keeps the loan for 'a, also on the path that does not return it.
+fn early<'a>(m: &'a mut String, c: bool) -> Vec<&'a str> {
+    {
+        let v = vec![&m[..]];
+        if c { return v.iter().map(|p| *p).collect(); }
+    }
+    m.push('x');
+    Vec::new()
+}
+pub fn probe() -> usize { let mut s = String::from("ab"); early(&mut s, false).len() }

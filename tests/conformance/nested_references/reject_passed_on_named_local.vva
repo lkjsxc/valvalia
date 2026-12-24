@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 3
+// The local's type shortens the views to 'a, and 'a need not outlive 'b.
+fn back<'a, 'b>(t: &'a [&'b str]) -> Vec<&'b str> {
+    let v: Vec<&'a str> = t.iter().map(|p| *p).collect();
+    v
+}
+pub fn probe() -> usize { back(&["ab"]).len() }

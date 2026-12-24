@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 9
+// The result keeps the loan of the text that the table's view shows.
+fn inner<'a, 'b>(t: &'b [&'a str]) -> Vec<&'a str> { t.iter().map(|p| *p).collect() }
+pub fn probe() -> usize {
+    let text = String::from("ab");
+    let table = vec![&text[..]];
+    let kept = inner(&table);
+    // The text ends here.
+    drop(text);
+    kept[0].len()
+}

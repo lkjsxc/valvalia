@@ -260,6 +260,8 @@ impl InputRegions {
         }
         Ok(())
     }
+    /// A view stored behind another outlives it, as the type of the outer one
+    /// requires. So any region on the way to the source is enough.
     fn proves(&self, source: &SourceBound, required: &Region, scope: &Scope) -> bool {
         if source.origin.root == Root::Static {
             return true;
@@ -270,9 +272,7 @@ impl InputRegions {
         let mut path = source.origin.projections.clone();
         loop {
             if let Some(regions) = paths.get(&path) {
-                return regions
-                    .iter()
-                    .any(|region| scope.outlives(region, required));
+                if regions.iter().any(|region| scope.outlives(region, required)) { return true; }
             }
             if path.pop().is_none() {
                 return false;

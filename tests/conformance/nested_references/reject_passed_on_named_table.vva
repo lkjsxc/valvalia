@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// The result names the table's own lifetime, so it cannot outlive the table.
+fn outer<'a, 'b>(t: &'a [&'b str]) -> Vec<&'a str> { t.iter().map(|p| *p).collect() }
+pub fn probe() -> usize {
+    let table = vec!["ab"];
+    let kept = outer(&table);
+    // The table ends here.
+    drop(table);
+    kept[0].len()
+}
