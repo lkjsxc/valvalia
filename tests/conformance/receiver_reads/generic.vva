@@ -1,0 +1,16 @@
+// expect: value 25
+// witness: {}
+// A method of a bound, called on a generic value and from a provided method.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+trait Acc { fn get(&self) -> i32; fn put(&mut self, k: i32); fn twice(&mut self) { self.put(self.get()); } }
+impl Acc for S { fn get(&self) -> i32 { self.n } fn put(&mut self, k: i32) { self.n += k; } }
+fn f<A: Acc>(a: &mut A) { a.put(a.get()); a.twice(); }
+fn g<A: Acc>(mut a: A) -> i32 { a.put(a.get() + 1); a.get() }
+pub fn probe() -> i32 { let mut s = S::new(3); f(&mut s); g(s) }

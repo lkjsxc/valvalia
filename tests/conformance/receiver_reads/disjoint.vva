@@ -1,0 +1,9 @@
+// expect: value 1209
+// witness: {}
+// An argument may use a sibling field exclusively, also behind a stored reference.
+struct S { n: i32 }
+impl S { fn add(&mut self, k: i32) -> i32 { self.n += k; self.n } }
+struct P { a: S, b: S }
+struct G<'a> { r: &'a mut P }
+impl G<'_> { fn go(&mut self) { self.r.a.add(self.r.b.add(5)); } }
+pub fn probe() -> i32 { let mut p = P { a: S { n: 3 }, b: S { n: 4 } }; { let mut g = G { r: &mut p }; g.go(); } p.a.n * 100 + p.b.n }

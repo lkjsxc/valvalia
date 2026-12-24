@@ -1,0 +1,11 @@
+// expect: value 9
+// Rust refuses this one: IndexMut on a Vec is a call that runs before the arguments.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+pub fn probe() -> i32 { let mut v = vec![S::new(3), S::new(4)]; v[0].add(v.len() as i32 + v[1].n); v[0].n }

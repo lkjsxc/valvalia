@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0499"}
+// The same rule holds for a trait object.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+trait Acc { fn bump(&mut self) -> i32; fn put(&mut self, k: i32); }
+impl Acc for S { fn bump(&mut self) -> i32 { self.n += 1; self.n } fn put(&mut self, k: i32) { self.n += k; } }
+fn f(a: &mut dyn Acc) { a.put(a.bump()); }
+pub fn probe() -> i32 { let mut s = S::new(3); f(&mut s); s.n }

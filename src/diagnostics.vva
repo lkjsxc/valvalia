@@ -44,7 +44,6 @@ pub fn complete_unsupported(report: &mut SourceReport) {
 fn complete_lexical_unsupported(report: &mut SourceReport) {
     site_edits::complete(report);
     consumer_edits::complete(&report.program, &mut report.diagnostics);
-    borrow_edits::complete(&report.program, &mut report.diagnostics);
 }
 
 /// Machine-applicable replacements refer to byte offsets in this exact input,

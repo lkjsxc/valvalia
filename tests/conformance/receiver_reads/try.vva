@@ -1,0 +1,14 @@
+// expect: value 607
+// witness: {}
+// An argument may leave through `?` before the call.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+impl S { fn may(&self, ok: bool) -> Option<i32> { if ok { Some(self.n) } else { None } } }
+fn f(s: &mut S, ok: bool) -> Option<i32> { s.add(s.may(ok)?); Some(s.n) }
+pub fn probe() -> i32 { let mut s = S::new(3); f(&mut s, true).unwrap_or(0) * 100 + f(&mut s, false).unwrap_or(7) }

@@ -1,0 +1,15 @@
+// expect: value 12
+// witness: {}
+// An argument with a destructor, taken from the receiver.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+struct D { k: i32 }
+impl Drop for D { fn drop(&mut self) {} }
+impl S { fn made(&self) -> D { D { k: self.n } } fn eat(&mut self, d: D) { self.n += d.k; } }
+pub fn probe() -> i32 { let mut s = S::new(3); s.eat(s.made()); s.add(s.made().k); s.n }

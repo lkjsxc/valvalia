@@ -1,0 +1,4 @@
+// expect: value 8
+// witness: {}
+// String methods from the library.
+pub fn probe() -> usize { let mut s = String::from("ab"); s.push_str(&s.clone()); s.push_str(&format!("{}", s)); s.truncate(s.len() - 1); s.insert(s.len(), 'z'); s.len() }

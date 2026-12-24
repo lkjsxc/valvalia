@@ -1,0 +1,6 @@
+// expect: value 452
+// witness: {}
+// An argument that does not read the receiver may point its reference elsewhere. The method gets the old value.
+struct S { n: i32 }
+impl S { fn add(&mut self, k: i32) -> i32 { self.n += k; self.n } }
+pub fn probe() -> i32 { let mut s = S { n: 3 }; let mut t = S { n: 50 }; { let mut r = &mut s; r.add({ r = &mut t; 1 }); r.add(2); } s.n * 100 + t.n }

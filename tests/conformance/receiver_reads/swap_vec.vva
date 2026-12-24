@@ -1,0 +1,3 @@
+// expect: value 3
+// Rust refuses this one: swap is a slice method there, reached through DerefMut.
+pub fn probe() -> usize { let mut v = vec![1usize, 2, 3]; v.swap(0, v.len() - 1); v[0] }

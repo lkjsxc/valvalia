@@ -35,6 +35,7 @@ mod integers;
 mod image_data;
 mod methods;
 mod primitive_methods;
+mod receivers;
 mod reference_methods;
 pub(crate) mod numeric_operators;
 mod operators;

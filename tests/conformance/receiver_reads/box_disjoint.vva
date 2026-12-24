@@ -1,0 +1,14 @@
+// expect: value 1209
+// witness: {}
+// The same with a sibling box behind a reference variable.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+struct Q { a: Box<S>, b: Box<S> }
+fn f(mut q: &mut Q) -> i32 { q.a.add(q.b.add(5)); q.a.n * 100 + q.b.n }
+pub fn probe() -> i32 { let mut q = Q { a: Box::new(S::new(3)), b: Box::new(S::new(4)) }; f(&mut q) }

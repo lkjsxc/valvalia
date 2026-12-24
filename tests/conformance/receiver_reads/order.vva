@@ -1,0 +1,15 @@
+// expect: value 12107
+// witness: {}
+// The receiver's index is evaluated before the arguments, and they run left to right.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+struct L { v: Vec<i32> }
+impl L { fn note(&mut self, a: i32, b: i32) { self.v.push(a * 10 + b); } fn at(&self) -> i32 { self.v.len() as i32 } }
+fn pick(log: &mut Vec<i32>, i: usize) -> usize { log.push(i as i32); i }
+pub fn probe() -> i32 { let mut log = Vec::new(); let mut a = [L { v: vec![1] }, L { v: vec![1, 2] }]; a[pick(&mut log, 1)].note(a[pick(&mut log, 0)].at(), { log.push(7); a[1].at() }); a[1].v[2] * 1000 + log[0] * 100 + log[1] * 10 + log[2] }

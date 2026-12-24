@@ -5,7 +5,7 @@
 //! consults the explicit assumptions below before structural rules, and source
 //! cannot name or construct these IDs. Verification programs are consumed here;
 //! no abstract value, assumed method, or verification artifact reaches emission.
-use super::{Compiler, Instance, Result, a, err, ir};
+use super::{Compiler, Instance, Result, a, err, ir, receivers::Receiver};
 use crate::generics::TraitIdentity;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2187,7 +2187,7 @@ impl super::Builder<'_, '_> {
         let receiver = if first == base {
             // A by-value Self may itself be a reference. Reborrowing it would
             // change the declared receiver from Self to &Self (or &mut Self).
-            self.read(target.clone(), span.line)?
+            Receiver::value(self.read(target.clone(), span.line)?.0)
         } else if let ir::TypeKind::Ref { inner, mutable } = self.compiler.types[first].kind {
             if inner != base {
                 return Err(err(
@@ -2196,7 +2196,7 @@ impl super::Builder<'_, '_> {
                     "method receiver differs from its implementation target",
                 ));
             }
-            self.borrow(target.clone(), mutable, span.line)?
+            self.reserve_receiver(target.clone(), mutable, args, span.line)?
         } else {
             return Err(err(
                 span,
@@ -2204,11 +2204,12 @@ impl super::Builder<'_, '_> {
                 "method receiver differs from its implementation target",
             ));
         };
-        let mut values = vec![receiver.0];
+        let mut values = vec![0usize];
         for index in 0..args.len() {
             let ty = definition.params[index + 1].ty;
             values.push(self.method_argument(args[index], ty, &application, &mut substitutions)?);
         }
+        values[0] = self.claim_receiver(receiver, span.line)?;
         // The solved application proves candidate eligibility, but does not
         // turn an inferred reference argument into an authored coercion site.
         // Evaluate with the receiver/preceding arguments first, then complete
@@ -2346,15 +2347,16 @@ impl super::Builder<'_, '_> {
             .compiler
             .resolve(function.params[0].ty, &substitutions)?;
         let receiver = match self.compiler.types[first].kind {
-            ir::TypeKind::Ref { mutable, .. } => self.borrow(target.clone(), mutable, span.line)?,
-            _ => self.read(target.clone(), span.line)?,
+            ir::TypeKind::Ref { mutable, .. } => self.reserve_receiver(target.clone(), mutable, args, span.line)?,
+            _ => Receiver::value(self.read(target.clone(), span.line)?.0),
         };
-        let mut values = vec![receiver.0];
+        let mut values = vec![0usize];
         let solved: BTreeMap<String, usize> = BTreeMap::new();
         for index in 0..args.len() {
             let ty = function.params[index + 1].ty;
             values.push(self.method_argument(args[index], ty, &solved, &mut substitutions)?);
         }
+        values[0] = self.claim_receiver(receiver, span.line)?;
         let called = self.compiler.instantiate(index, substitutions.clone())?;
         self.compiler.contracts.as_mut().unwrap().methods.insert(
             called,

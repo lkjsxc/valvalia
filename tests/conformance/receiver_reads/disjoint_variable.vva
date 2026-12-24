@@ -1,0 +1,16 @@
+// expect: value 409
+// witness: {}
+// The same behind a reference variable, with an assignment.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn see(&self) -> &i32 { &self.n }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+struct P { a: S, b: S }
+struct H<'a> { r: &'a mut S }
+struct G<'a> { r: &'a mut P }
+pub fn probe() -> i32 { let mut x = P { a: S::new(3), b: S::new(4) }; let mut p = &mut x; p.a.add({ p.b.n = 9; 1 }); p.a.n * 100 + p.b.n }

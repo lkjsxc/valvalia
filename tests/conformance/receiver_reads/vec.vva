@@ -1,0 +1,4 @@
+// expect: value 802
+// witness: {}
+// Vec methods from the library.
+pub fn probe() -> usize { let mut v = vec![1usize, 2]; v.push(v.len()); v.insert(v.len(), 9); v.resize(v.len() + 1, v[1]); v.truncate(v.len() - 1); v.extend(v.clone()); v.len() * 100 + v[2] }

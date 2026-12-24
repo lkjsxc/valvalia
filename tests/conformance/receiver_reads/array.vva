@@ -1,0 +1,12 @@
+// expect: value 1411
+// witness: {}
+// An indexed array element is a receiver place like any other.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+pub fn probe() -> i32 { let mut a = [S::new(3), S::new(4)]; let i = 1; a[i].add(a[i].n + a[0].n); a[0].add(a[1].get()); a[0].n * 100 + a[1].n }

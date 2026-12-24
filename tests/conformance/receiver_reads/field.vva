@@ -1,0 +1,14 @@
+// expect: value 101
+// witness: {}
+// A field receiver, read whole and beside its sibling field.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+struct T { s: S, k: i32 }
+impl T { fn go(&mut self) { self.s.add(self.s.get() + self.k); self.s.two(self.s.n, self.s.m); } }
+pub fn probe() -> i32 { let mut t = T { s: S::new(3), k: 4 }; t.go(); t.s.n }

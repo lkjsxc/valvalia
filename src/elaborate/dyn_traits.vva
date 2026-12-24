@@ -211,9 +211,10 @@ impl Builder<'_, '_> {
                 evidence.methods.insert(expression, super::semantic::MethodTarget::Trait(owner));
             }
         }
-        let callee = self.borrow(target, signature.mutable, span.line)?.0;
+        let receiver = self.reserve_receiver(target, signature.mutable, args, span.line)?;
         let mut values = Vec::new();
         for index in 0usize..args.len() { values.push(self.expr(args[index], Some(signature.params[index]))?.0); }
+        let callee = self.claim_receiver(receiver, span.line)?;
         let dst = self.temp(signature.result);
         self.emit(ir::Op::DynCall { dst, callee, slot, args: values }, span.line);
         Ok(Some((dst, signature.result)))

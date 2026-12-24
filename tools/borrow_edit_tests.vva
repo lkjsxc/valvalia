@@ -1,17 +1,5 @@
-//! Exercise actual CLI edits, then admit and execute the rewritten source again.
-use super::{command, contains, diagnostic_edits, display_bytes, invoke, path, run_values, write, Config, Report, ValueRequest};
-
-struct Case {
-    name: String,
-    source: String,
-    entry: String,
-    expected: String,
-    construct: String,
-}
-fn case(name: &str, source: &str, entry: &str, expected: &str, construct: &str) -> Case {
-    Case { name: name.to_string(), source: source.to_string(), entry: entry.to_string(),
-        expected: expected.to_string(), construct: construct.to_string() }
-}
+//! Borrow refusals whose repair depends on context must not offer an edit.
+use super::{command, contains, display_bytes, invoke, write, Config, Report};
 
 pub fn run(
     world: &mut World,
@@ -20,36 +8,6 @@ pub fn run(
     config: &Config,
     report: &mut Report,
 ) -> Result<(), String> {
-    let mut values: Vec<ValueRequest> = Vec::new();
-    let cases = vec![
-        case("mutable-receiver-edit.vva", include_str!("../tests/diagnostics/mutable_receiver_argument.vva"), "probe", "", "mutable method receiver is borrowed before its arguments"),
-        case("mutable-receiver-hygiene.vva", r#"struct State { started: u64 }
-impl State {
-    fn set(&mut self, value: u64) { self.started = value + 1u64; }
-    fn update(&mut self) -> u64 {
-        let __valvalia_argument_0 = 7u64;
-        self.set(self.started);
-        self.started + __valvalia_argument_0
-    }
-}
-pub fn probe() -> u64 { let mut state = State { started: 34u64 }; state.update() }
-"#, "probe", "42\n", "mutable method receiver is borrowed before its arguments"),
-    ];
-    for item in cases {
-        write(directory, &item.name, item.source.as_bytes())?;
-        let checked = invoke(world, executable, &command(config, "check", &item.name), b"")?;
-        if checked.status != 1 {
-            return Err(format!("borrow edit fixture {} did not reject before rewriting: {}", item.name, display_bytes(&checked.errors)));
-        }
-        report.require(
-            contains(&checked.errors, item.construct.as_bytes()) && contains(&checked.errors, b"docs/language.md"),
-            format!("borrow edit fixture {} omitted its construct, rule or reference: {}", item.name, display_bytes(&checked.errors)),
-        );
-        let rewritten = diagnostic_edits::apply(&item.source, &checked.errors, &path(config, &item.name))
-            .map_err(|error: String| -> String { format!("{}: {error}; diagnostic {}", item.name, display_bytes(&checked.errors)) })?;
-        write(directory, &item.name, rewritten.as_bytes())?;
-        values.push(ValueRequest { name: item.name.clone(), entry: item.entry.clone(), expected: item.expected.clone() });
-    }
     let unchanged: Vec<(String, String)> = vec![
         ("match-returned-view.vva".to_string(), r#"fn parsed<'a>(bytes: &'a [u8]) -> Option<&'a [u8]> { Some(bytes) }
 struct State { bytes: Vec<u8> }
@@ -63,26 +21,12 @@ impl State {
 }
 pub fn probe() { let mut state = State { bytes: vec![1u8] }; state.update(); }
 "#.to_string()),
-        ("mutable-receiver-group.vva".to_string(), r#"struct State { started: usize }
-impl State {
-    fn set(&mut self, value: usize) { self.started = value; }
-    fn update(&mut self) { (self).set(self.started); }
-}
-pub fn probe() { let mut state = State { started: 1usize }; state.update(); }
-"#.to_string()),
         ("mutable-vec-tuple-shadow.vva".to_string(), r#"struct Other;
 pub fn probe() {
     let mut values = vec![1u64];
     let (mut values, _) = (Other, 0u64);
     for _value in &mut values {}
 }
-"#.to_string()),
-        ("mutable-receiver-computed.vva".to_string(), r#"struct State { started: usize }
-impl State {
-    fn set(&mut self, value: usize) { self.started = value; }
-    fn update(&mut self) { self.set(self.started + 0usize); }
-}
-pub fn probe() { let mut state = State { started: 1usize }; state.update(); }
 "#.to_string()),
     ];
     for (name, source) in unchanged {
@@ -93,5 +37,5 @@ pub fn probe() { let mut state = State { started: 1usize }; state.update(); }
             format!("unsafe or context-dependent borrow rewrite for {name}: {}", display_bytes(&rejected.errors)),
         );
     }
-    run_values(world, executable, config, report, &values)
+    Ok(())
 }

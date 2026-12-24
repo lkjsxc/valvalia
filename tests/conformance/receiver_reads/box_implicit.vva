@@ -1,0 +1,14 @@
+// expect: value 50
+// witness: {}
+// A method found through a Box, whose argument reads the contents the same way.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+struct T { b: Box<S>, k: i32 }
+impl T { fn go(&mut self) { self.b.add(self.b.get() + self.k); } }
+pub fn probe() -> i32 { let mut b = Box::new(S::new(3)); b.add(b.n); b.add(b.get()); let mut t = T { b: b, k: 1 }; t.go(); t.b.add(t.b.n); t.b.n }

@@ -1,0 +1,19 @@
+// expect: value 411
+// witness: {}
+// The same for a closure that changes the sibling field during the call.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn see(&self) -> &i32 { &self.n }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+struct P { a: S, b: S }
+struct H<'a> { r: &'a mut S }
+struct G<'a> { r: &'a mut P }
+impl S { fn slot(&mut self, k: i32) -> &mut i32 { self.m = k; &mut self.n } fn me(&mut self, k: i32) -> &mut S { self.n += k; self } }
+impl S { fn each<F: FnMut(i32)>(&mut self, mut f: F) { f(self.n); self.n += 1; f(self.n); } }
+impl G<'_> { fn go(&mut self) { self.r.a.each(|x: i32| { self.r.b.n += x; }); } }
+pub fn probe() -> i32 { let mut x = P { a: S::new(3), b: S::new(4) }; { let mut g = G { r: &mut x }; g.go(); } x.a.n * 100 + x.b.n }

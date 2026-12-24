@@ -1,0 +1,12 @@
+// expect: value 16
+// witness: {}
+// Both the receiver and the read are one captured variable.
+struct S { n: i32, m: i32 }
+impl S {
+    fn new(n: i32) -> S { S { n: n, m: 1 } }
+    fn get(&self) -> i32 { self.n }
+    fn add(&mut self, k: i32) -> i32 { self.n += k; self.n }
+    fn two(&mut self, a: i32, b: i32) { self.n = self.n * a + b; }
+    fn take(&mut self, k: &i32) { self.n += *k; }
+}
+pub fn probe() -> i32 { let mut s = S::new(3); let mut f = |k: i32| { s.add(s.get() + k); }; f(1); f(2); s.n }

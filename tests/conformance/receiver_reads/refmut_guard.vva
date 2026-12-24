@@ -1,0 +1,6 @@
+// expect: value 6
+// Rust refuses this one: DerefMut on the guard is a call that runs before the arguments.
+use std::cell::RefCell;
+struct S { n: i32 }
+impl S { fn add(&mut self, k: i32) -> i32 { self.n += k; self.n } }
+pub fn probe() -> i32 { let c = RefCell::new(S { n: 3 }); { let mut g = c.borrow_mut(); g.add(g.n); } let k = c.borrow().n; k }

@@ -1,0 +1,134 @@
+//! When a method call borrows its receiver. The written receiver comes first, but
+//! an implicit exclusive borrow is only needed from the call on, so an argument may
+//! still read the receiver: `self.add(self.get())`. Until then a shared borrow holds
+//! the place. It keeps the place's checks in their order, and the IR check refuses
+//! an argument that changes, moves or exclusively borrows what the call will borrow.
+//! The call follows the receiver's path again, so each reference on that path is
+//! held as well: otherwise `r.add({ let k = r.n; r = other; k })` would reach the
+//! new referent. Holding a reference also stops exclusive use of its other fields,
+//! so arguments that do not read the receiver keep the borrow that comes first.
+use super::{Builder, Result, a, ir, place_type};
+use std::collections::BTreeSet;
+
+pub(super) struct Receiver { borrowed: usize, held: Vec<usize>, exclusive: Option<ir::Place> }
+impl Receiver {
+    pub(super) fn value(local: usize) -> Self { Receiver { borrowed: local, held: Vec::new(), exclusive: None } }
+}
+
+impl Builder<'_, '_> {
+    pub(super) fn reserve_receiver(&mut self, target: ir::Place, mutable: bool, args: &[a::ExprId], line: usize) -> Result<Receiver> {
+        let read = mutable && args.iter().any(|argument| self.reads_receiver(*argument, &target));
+        if !read { return Ok(Receiver::value(self.borrow(target, mutable, line)?.0)); }
+        let mut held: Vec<usize> = Vec::new();
+        for at in 0..target.projections.len() {
+            if !matches!(target.projections[at], ir::Projection::Deref) { continue; }
+            // Nothing can assign to an immutable variable.
+            if at == 0usize && !self.function.locals[target.local].mutable { continue; }
+            let holder = ir::Place { local: target.local, projections: target.projections[..at].to_vec() };
+            let reference = place_type(&self.compiler.types, self.function, &holder)
+                .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. }));
+            if reference { held.push(self.borrow(holder, false, line)?.0); }
+        }
+        let borrowed = self.borrow(target.clone(), false, line)?.0;
+        held.push(borrowed);
+        Ok(Receiver { borrowed, held, exclusive: Some(target) })
+    }
+
+    /// The receiver operand, once every argument has its value.
+    pub(super) fn claim_receiver(&mut self, receiver: Receiver, line: usize) -> Result<usize> {
+        let Some(target) = receiver.exclusive else { return Ok(receiver.borrowed); };
+        // A use here is what keeps the shared borrows alive through the arguments.
+        for held in receiver.held { self.read(ir::Place::local(held), line)?; }
+        Ok(self.borrow(target, true, line)?.0)
+    }
+
+    /// Whether an argument names storage that overlaps the receiver, other than to
+    /// assign a reference on its path or a value that holds one.
+    fn reads_receiver(&self, argument: a::ExprId, target: &ir::Place) -> bool {
+        let source = self.compiler.source;
+        let nodes = a::walk::expressions(source, argument);
+        let mut inner: BTreeSet<usize> = BTreeSet::new();
+        let mut assigned: BTreeSet<usize> = BTreeSet::new();
+        for id in &nodes {
+            match &source.exprs[*id].kind {
+                a::Expr::Field { value, .. } | a::Expr::Index { value, .. } => { inner.insert(*value); }
+                a::Expr::Unary { op, value } if op == "*" => { inner.insert(*value); }
+                a::Expr::Assign { op, place, .. } if op == "=" => { assigned.insert(*place); }
+                _ => {}
+            }
+        }
+        let receiver = self.steps(target);
+        for id in nodes {
+            if inner.contains(&id) { continue; }
+            let Some(named) = self.named_steps(id, target.local) else { continue; };
+            let shared = if named.len() < receiver.len() { named.len() } else { receiver.len() };
+            let apart = (0..shared).any(|at| named[at].is_some() && receiver[at].is_some() && named[at] != receiver[at]);
+            if apart || (assigned.contains(&id) && self.crosses_reference(target, named.len())) { continue; }
+            return true;
+        }
+        false
+    }
+
+    /// The fields on a path without its dereferences. None is any element.
+    fn steps(&self, place: &ir::Place) -> Vec<Option<String>> {
+        let mut steps: Vec<Option<String>> = Vec::new();
+        for at in 0..place.projections.len() {
+            let ir::Projection::Field(field) = &place.projections[at] else {
+                if !matches!(place.projections[at], ir::Projection::Deref) { steps.push(None); }
+                continue;
+            };
+            let owner = ir::Place { local: place.local, projections: place.projections[..at].to_vec() };
+            let name = match place_type(&self.compiler.types, self.function, &owner) {
+                Some(ty) => match &self.compiler.types[ty].kind {
+                    ir::TypeKind::Struct { fields, .. } => Some(fields[*field].name.clone()),
+                    _ => None,
+                },
+                None => None,
+            };
+            steps.push(name);
+        }
+        steps
+    }
+
+    /// The same for a written path, if it starts at this local.
+    fn named_steps(&self, expression: a::ExprId, local: usize) -> Option<Vec<Option<String>>> {
+        let mut written: Vec<Option<String>> = Vec::new();
+        let mut at = expression;
+        let mut steps: Vec<Option<String>> = loop {
+            if let Some(place) = self.capture_aliases.get(&at) {
+                if place.local != local { return None; }
+                break self.steps(place);
+            }
+            match &self.compiler.source.exprs[at].kind {
+                a::Expr::Path(path) => {
+                    if let Some(place) = self.guard_binding(&path.name) {
+                        if place.local != local { return None; }
+                        break self.steps(place);
+                    }
+                    if self.binding(&path.name) != Some(local) { return None; }
+                    break Vec::new();
+                }
+                a::Expr::Field { value, name } => { written.push(Some(name.clone())); at = *value; }
+                a::Expr::Index { value, .. } => { written.push(None); at = *value; }
+                a::Expr::Unary { op, value } if op == "*" => at = *value,
+                _ => return None,
+            }
+        };
+        while let Some(step) = written.pop() { steps.push(step); }
+        Some(steps)
+    }
+
+    /// Whether the receiver lies behind a reference that is stored after this many
+    /// steps or more, so that a new value there leaves the receiver as it is.
+    fn crosses_reference(&self, target: &ir::Place, steps: usize) -> bool {
+        let mut passed = 0usize;
+        for at in 0..target.projections.len() {
+            if !matches!(target.projections[at], ir::Projection::Deref) { passed += 1usize; continue; }
+            if passed < steps { continue; }
+            let holder = ir::Place { local: target.local, projections: target.projections[..at].to_vec() };
+            if place_type(&self.compiler.types, self.function, &holder)
+                .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. })) { return true; }
+        }
+        false
+    }
+}

@@ -85,7 +85,6 @@ head -c 32 /dev/urandom >"$work/arena-unit-key"
     --engine interpreter >"$work/arena-unit-interpreter"
 printf 'ok arena identity across units\n' | cmp - "$work/arena-unit-native"
 cmp "$work/arena-unit-native" "$work/arena-unit-interpreter"
-"$compiler" test tests/diagnostics/graph_receiver_argument.vva --library-dir library --no-store --jobs 1
 "$compiler" test tests/diagnostics/graph_handle_kind.vva --library-dir library --no-store --jobs 1
 "$compiler" test tests/diagnostics/graph_immutable_arguments.vva --library-dir library --no-store --jobs 1
 "$compiler" test tests/diagnostics/graph_output_result.vva --library-dir library --no-store --jobs 1
