@@ -1098,7 +1098,7 @@ impl Compiler<'_> {
     /// leaf at the same path names the parameter or lifetime that owns it.
     fn defined_label(&self, source_index: usize, source: &a::Function, result: usize, leaf: &Leaf) -> Label {
         let original = leaf.label.clone();
-        let Label::Associated(name, relative) = &original else { return original; };
+        let Label::Associated(name, relative) = &leaf.label else { return original; };
         let Some(member) = name.as_str().strip_prefix("Self::") else { return original; };
         let a::FunctionOwner::Implementation(owner) = self.source.function_owner(a::FunctionId { index: source_index })
             else { return original; };
