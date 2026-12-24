@@ -14,6 +14,14 @@ pub(super) fn view(name: &str) -> Option<bool> {
     }
 }
 
+/// The library's `AsRef` for `Box<T>` is the same view written as a trait, for
+/// generic bounds. It never competes with the view itself.
+pub(super) fn library_view(source: &a::Program, implementation: usize, name: &str) -> bool {
+    let owner = &source.impls[implementation];
+    view(name).is_some() && owner.module == "$std::convert" && owner.trait_ty.is_some()
+        && matches!(&source.types[owner.target].kind, a::Type::Path(path) if path.name == "Box" && path.declaration.is_none())
+}
+
 /// Both are trait methods, so another trait's method in the same form is ambiguous.
 pub(super) fn form(mutable: bool) -> Receiver {
     if mutable { Receiver::Mutable } else { Receiver::Shared }

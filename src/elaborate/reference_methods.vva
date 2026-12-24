@@ -60,7 +60,8 @@ impl Builder<'_, '_> {
         let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
             &self.compiler.types, &self.compiler.applications, base, name);
         for index in implementations {
-            if authored(self.compiler.source, index) { continue; }
+            if authored(self.compiler.source, index)
+                || box_methods::library_view(self.compiler.source, index, name) { continue; }
             let implementation = self.compiler.source.impls[index].clone();
             let mut substitutions = BTreeMap::new();
             if !self.infer_type_matches(implementation.target, base, &mut substitutions)? { continue; }

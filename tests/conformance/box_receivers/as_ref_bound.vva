@@ -1,0 +1,4 @@
+// expect: value 44
+struct P { x: i32 }
+fn read<B: AsRef<P>>(b: B) -> i32 { b.as_ref().x }
+fn main() -> i32 { let b = Box::new(P { x: 4 }); let v = b.as_ref().x; v * 10 + read(b) }

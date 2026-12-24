@@ -40,7 +40,8 @@ impl Infer<'_, '_> {
             let owner = owners[at];
             let head = if at == 0usize { Some("Box") } else { None };
             for candidate in candidates(self.source, self.implementations, head, name) {
-                if at != 0usize && !authored(self.source, candidate) { continue; }
+                if at != 0usize && !authored(self.source, candidate)
+                    || super::super::box_methods::library_view(self.source, candidate, name) { continue; }
                 if !self.visible_trait(candidate, scope, span) || self.blanket_excluded(candidate, owner)?
                     || self.boxed_excluded(candidate, owner)? { continue; }
                 if matches!(self.implementation_environment(candidate, owner)?, projection_equations::Match::No) { continue; }
