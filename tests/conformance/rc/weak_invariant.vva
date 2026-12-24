@@ -1,0 +1,39 @@
+// expect: value 9060170
+// witness: {}
+// Exclusive access may break an invariant as long as it holds again before a handle is made.
+use std::marker::Invariant;
+use std::rc::{Rc, Weak};
+sealed struct Percent { value: usize, writes: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+impl Clone for Percent { fn clone(&self) -> Percent { Self { value: self.value, writes: self.writes } } }
+impl Percent {
+    pub fn shared(value: usize) -> Rc<Percent> { Rc::new(Self { value, writes: 0usize }) }
+    pub fn get(&self) -> usize { self.value }
+    pub fn writes(&self) -> usize { self.writes }
+    pub fn add(handle: &mut Rc<Percent>, by: usize) -> bool {
+        let Some(percent) = Rc::get_mut(handle) else { return false; };
+        percent.value += by;
+        percent.writes += 1usize;
+        if percent.value > 100usize { percent.value = 100usize; }
+        true
+    }
+    pub fn split(handle: &mut Rc<Percent>, to: usize) -> Weak<Percent> {
+        let percent = Rc::make_mut(handle);
+        percent.value = 200usize;
+        percent.value = to;
+        percent.writes += 1usize;
+        Rc::downgrade(handle)
+    }
+}
+pub fn probe() -> usize {
+    let mut a = Percent::shared(70usize);
+    let added = Percent::add(&mut a, 50usize);
+    let w = Rc::downgrade(&a);
+    let refused = !Percent::add(&mut a, 1usize);
+    let seen = w.upgrade().unwrap().get();
+    let v = Percent::split(&mut a, 60usize);
+    let gone = w.upgrade().is_none();
+    let after = v.upgrade().unwrap();
+    let count = added as usize + refused as usize + gone as usize;
+    (count * 3usize) * 1000000usize + after.get() * 1000usize + seen + after.writes() * 35usize
+}

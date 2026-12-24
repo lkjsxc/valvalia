@@ -1,0 +1,15 @@
+// expect: trap R0009
+// A weak handle would show the broken value after an upgrade, so the guard comes before the downgrade.
+use std::marker::Invariant;
+use std::rc::{Rc, Weak};
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+impl Percent {
+    pub fn broken(value: usize) -> usize {
+        let mut a = Rc::new(Self { value: 1usize });
+        Rc::get_mut(&mut a).unwrap().value = value;
+        let w: Weak<Percent> = Rc::downgrade(&a);
+        w.upgrade().unwrap().value
+    }
+}
+pub fn probe() -> usize { Percent::broken(100usize) + Percent::broken(250usize) }
