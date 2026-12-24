@@ -1,0 +1,19 @@
+// expect: value 42
+// witness: {}
+// These are functions of Rc and not methods, so a payload's own methods with
+// the same names stay reachable through a handle.
+use std::rc::Rc;
+struct Slot { value: i64 }
+impl Slot {
+    fn get_mut(&self) -> i64 { self.value }
+    fn try_unwrap(&self) -> i64 { self.value + 1 }
+    fn make_mut(&self) -> i64 { self.value + 2 }
+    fn ptr_eq(&self, other: &Slot) -> bool { self.value == other.value }
+}
+pub fn probe() -> i64 {
+    let mut a = Rc::new(Slot { value: 9 });
+    let b = Rc::new(Slot { value: 9 });
+    assert!(a.ptr_eq(&b) && !Rc::ptr_eq(&a, &b));
+    Rc::get_mut(&mut a).unwrap().value += 1;
+    a.get_mut() + a.try_unwrap() + a.make_mut() + b.get_mut()
+}

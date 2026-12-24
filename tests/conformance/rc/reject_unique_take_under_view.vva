@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+use std::rc::Rc;
+pub fn probe() -> usize {
+    let a = Rc::new("text".to_string());
+    let view: &str = a.as_str();
+    let whole = Rc::try_unwrap(a).unwrap();
+    view.len() + whole.len()
+}

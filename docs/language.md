@@ -2689,7 +2689,20 @@ the value; `&Rc<T>` converts to `&T`. `handle.clone()` clones the handle, and
 PartialEq, Eq, Hash, Debug and Display under Rust's bounds, and is neither Send nor
 Sync. Handles have no ordering: compare the values, as in `*a < *b`.
 
-No handle lends its value exclusively. Put a `Cell` or `RefCell` in it to change it:
+The value can be changed or taken while one handle is left. `Rc::get_mut(&mut handle)`
+returns `Some(&mut value)` then and `None` otherwise. `Rc::make_mut(&mut handle)`
+clones a shared value into a block of its own first. `Rc::try_unwrap(handle)`
+returns the value or gives the handle back, `Rc::into_inner(handle)` returns an
+Option and `Rc::unwrap_or_clone(handle)` clones a shared value.
+`Rc::ptr_eq(&a, &b)` tells whether two handles share one block. These are functions
+and not methods, so the value's own methods keep their names.
+
+`get_mut` and `make_mut` refuse a value that holds a type with a
+[sealed invariant](ir.md#mutable-sealed-invariants) with `E_SEAL`, because their
+result would carry the owner out of the function that checks it. The same holds for
+any function that returns such a view. The other functions accept these values.
+
+To change a value that stays shared, put a `Cell` or `RefCell` in it:
 
 ```rust
 use std::cell::RefCell;
@@ -2709,7 +2722,7 @@ fn main() -> usize {
 | Payloads | Any sized owned value without views, capabilities or linear values. | `Rc<&T>`, which Rust accepts, refuses with `E_BORROW`. Store an owned value or an owner index. `Rc<str>`, `Rc<[T]>` and `Rc<dyn Trait>` refuse: use `Rc<String>`, `Rc<Vec<T>>` or `Rc<Box<dyn Trait>>`. |
 | Cycles | A cell can close a cycle, which is never freed, as in Rust. | None. |
 | `par` | An arm may make and end its own handles. | A handle in an input or a result, at any depth, refuses. |
-| Other forms | None. | `Weak`, `get_mut`, `make_mut`, `try_unwrap`, `ptr_eq` and `new_cyclic` are not implemented. |
+| Other forms | None. | `Weak` and `new_cyclic` are not implemented. |
 
 [Cases](../tests/conformance/rc/). The [representation](ir.md#shared-owners) is part of
 the checked IR.

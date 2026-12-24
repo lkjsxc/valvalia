@@ -346,6 +346,8 @@ pub enum IntrinsicOp {
     RcNew,
     RcClone,
     RcStrongCount,
+    RcUnique,
+    RcTake,
     Cast,
     Clone,
     WorldStdout,
@@ -481,7 +483,7 @@ impl IntrinsicOp {
             | Self::F32Sqrt | Self::F64Sqrt
             | Self::ArrayRepeat | Self::StrLen | Self::StrAsBytes | Self::StrFromUtf8
             | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::VecFill | Self::SliceCopy | Self::DisjointMut | Self::SplitAtMut
-            | Self::Replace | Self::Swap | Self::BoxNew | Self::RcNew | Self::RcClone | Self::RcStrongCount | Self::Cast | Self::Clone
+            | Self::Replace | Self::Swap | Self::BoxNew | Self::RcNew | Self::RcClone | Self::RcStrongCount | Self::RcUnique | Self::RcTake | Self::Cast | Self::Clone
             | Self::CellNew | Self::CellIntoInner | Self::CellGet | Self::CellReplace
             | Self::RefCellTryBorrow | Self::RefCellTryBorrowMut | Self::ArenaIncarnation
             | Self::F32Dot | Self::F32Axpy | Self::F32Scale | Self::F32Add
@@ -517,6 +519,8 @@ impl IntrinsicOp {
         "rc_new" => Some(IntrinsicOp::RcNew),
         "rc_clone" => Some(IntrinsicOp::RcClone),
         "rc_strong_count" => Some(IntrinsicOp::RcStrongCount),
+        "rc_unique" => Some(IntrinsicOp::RcUnique),
+        "rc_take" => Some(IntrinsicOp::RcTake),
             "cast" => Some(IntrinsicOp::Cast),
             "clone" => Some(IntrinsicOp::Clone),
             "world_stdout" => Some(IntrinsicOp::WorldStdout),
@@ -673,6 +677,8 @@ impl IntrinsicOp {
         IntrinsicOp::RcNew => "rc_new",
         IntrinsicOp::RcClone => "rc_clone",
         IntrinsicOp::RcStrongCount => "rc_strong_count",
+        IntrinsicOp::RcUnique => "rc_unique",
+        IntrinsicOp::RcTake => "rc_take",
             IntrinsicOp::Cast => "cast",
             IntrinsicOp::Clone => "clone",
             IntrinsicOp::WorldStdout => "world_stdout",

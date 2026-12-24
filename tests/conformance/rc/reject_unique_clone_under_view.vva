@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// A second handle would share what the first one is writing.
+use std::rc::Rc;
+pub fn probe() -> i64 {
+    let mut a = Rc::new(1i64);
+    let view = Rc::get_mut(&mut a).unwrap();
+    let b = a.clone();
+    *view = 2;
+    *b
+}

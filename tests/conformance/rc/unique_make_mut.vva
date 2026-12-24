@@ -1,0 +1,53 @@
+// expect: value 42
+// witness: {}
+// make_mut writes in place while the handle is alone, and gives a shared
+// payload a block of its own first. Path copying rests on it.
+use std::cell::Cell;
+use std::rc::Rc;
+struct Counted { value: i64, clones: Rc<Cell<usize>> }
+impl Clone for Counted {
+    fn clone(&self) -> Counted {
+        self.clones.set(self.clones.get() + 1);
+        Counted { value: self.value, clones: self.clones.clone() }
+    }
+}
+#[derive(Clone)]
+struct Node { key: i64, left: Option<Rc<Node>>, right: Option<Rc<Node>> }
+fn insert(slot: &mut Option<Rc<Node>>, key: i64) {
+    match slot {
+        None => { *slot = Some(Rc::new(Node { key, left: None, right: None })); }
+        Some(handle) => {
+            if key == handle.key { return; }
+            let node = Rc::make_mut(handle);
+            if key < node.key { insert(&mut node.left, key); } else { insert(&mut node.right, key); }
+        }
+    }
+}
+fn sum(slot: &Option<Rc<Node>>) -> i64 {
+    match slot { None => 0, Some(node) => node.key + sum(&node.left) + sum(&node.right) }
+}
+pub fn probe() -> i64 {
+    let clones = Rc::new(Cell::new(0usize));
+    let mut a = Rc::new(Counted { value: 1, clones: clones.clone() });
+    Rc::make_mut(&mut a).value += 1;
+    assert!(clones.get() == 0 && a.value == 2);
+    let b = a.clone();
+    Rc::make_mut(&mut a).value += 5;
+    assert!(clones.get() == 1 && a.value == 7 && b.value == 2);
+    assert!(Rc::strong_count(&a) == 1 && Rc::strong_count(&b) == 1);
+    let c = a.clone();
+    assert!(Rc::unwrap_or_clone(a).value == 7 && clones.get() == 2);
+    assert!(Rc::unwrap_or_clone(c).value == 7 && clones.get() == 2);
+
+    let mut tree = None;
+    for key in [8i64, 4, 12, 2, 6] { insert(&mut tree, key); }
+    let before = tree.clone();
+    insert(&mut tree, 1);
+    assert!(sum(&before) == 32 && sum(&tree) == 33);
+    // Only the path from the root to the new key was copied.
+    let (old, new) = (before.as_ref().unwrap(), tree.as_ref().unwrap());
+    assert!(!Rc::ptr_eq(old, new));
+    assert!(Rc::ptr_eq(old.right.as_ref().unwrap(), new.right.as_ref().unwrap()));
+    assert!(!Rc::ptr_eq(old.left.as_ref().unwrap(), new.left.as_ref().unwrap()));
+    sum(&tree) + b.value + 7
+}

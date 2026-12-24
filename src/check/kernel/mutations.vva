@@ -600,7 +600,7 @@ pub(super) fn observe(body: &mut Body, program: &Program, facts: &TypeFacts, fun
         Op::Intrinsic { name: IntrinsicOp::StdoutWrite | IntrinsicOp::StderrWrite, .. } => {}
         Op::Intrinsic { name: IntrinsicOp::Clone | IntrinsicOp::RcClone | IntrinsicOp::RcStrongCount | IntrinsicOp::VecLen | IntrinsicOp::CellGet
             | IntrinsicOp::StrLen | IntrinsicOp::StrAsBytes | IntrinsicOp::StrFromUtf8
-            | IntrinsicOp::DisjointMut | IntrinsicOp::SplitAtMut | IntrinsicOp::ReadRegionBytes | IntrinsicOp::ReadRegionLen, .. } => {}
+            | IntrinsicOp::DisjointMut | IntrinsicOp::SplitAtMut | IntrinsicOp::RcUnique | IntrinsicOp::ReadRegionBytes | IntrinsicOp::ReadRegionLen, .. } => {}
         Op::Intrinsic { args, .. } => {
             for value in args { opaque_use(body, facts, types, function, state, *value, line)?; }
         }

@@ -1,0 +1,4 @@
+// expect: reject E_MOVE
+// witness: {"rustAccept":false,"rustCode":"E0382"}
+use std::rc::Rc;
+pub fn probe() -> usize { let a = Rc::new(1usize); let whole = Rc::try_unwrap(a).unwrap(); whole + *a }

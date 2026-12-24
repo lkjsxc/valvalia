@@ -1,0 +1,42 @@
+// expect: value 42
+// witness: {}
+// get_mut lends the payload while one handle is left, and nothing otherwise.
+use std::rc::Rc;
+struct Doc { title: String, lines: Vec<i64>, link: Option<Rc<i64>> }
+fn grow(lines: &mut Vec<i64>, by: i64) -> usize { lines.push(by); lines.len() }
+fn line<'a>(doc: &'a mut Rc<Doc>, at: usize) -> Option<&'a mut i64> {
+    match Rc::get_mut(doc) { Some(inner) => Some(&mut inner.lines[at]), None => None }
+}
+struct Shelf { docs: Vec<Rc<Doc>> }
+pub fn probe() -> i64 {
+    let mut a = Rc::new(Doc { title: "a".to_string(), lines: vec![1, 2], link: Some(Rc::new(5)) });
+    if let Some(doc) = Rc::get_mut(&mut a) {
+        doc.title.push('b');
+        assert!(grow(&mut doc.lines, 3) == 3);
+        doc.lines[0] += 10;
+    }
+    assert!(a.title == "ab" && a.lines == vec![11i64, 2, 3]);
+    let b = a.clone();
+    assert!(Rc::get_mut(&mut a).is_none() && line(&mut a, 0).is_none());
+    drop(b);
+    if let Some(at) = line(&mut a, 1) { *at = 7; }
+    assert!(a.lines[1] == 7);
+    // A handle inside the payload has a block and a count of its own.
+    let kept = a.link.clone();
+    let doc = Rc::get_mut(&mut a).unwrap();
+    let inner = doc.link.as_mut().unwrap();
+    assert!(Rc::get_mut(inner).is_none());
+    drop(kept);
+    *Rc::get_mut(inner).unwrap() += 1;
+    doc.link = match doc.link.take() { Some(link) => Some(Rc::new(*link * 2)), None => None };
+    assert!(*a.link.as_ref().unwrap().as_ref() == 12);
+    let mut shelf = Shelf { docs: vec![a] };
+    for doc in shelf.docs.iter_mut() { Rc::get_mut(doc).unwrap().lines.push(9); }
+    let first = &mut shelf.docs[0];
+    Rc::get_mut(first).unwrap().lines[0] = 1;
+    let mut sum = 0;
+    for value in first.lines.iter() { sum += *value; }
+    let mut deep = Rc::new(Rc::new(Rc::new(4i64)));
+    *Rc::get_mut(Rc::get_mut(Rc::get_mut(&mut deep).unwrap()).unwrap()).unwrap() += 1;
+    sum + ***deep + 17
+}

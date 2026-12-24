@@ -1,0 +1,32 @@
+// expect: value 42153703
+// witness: {}
+// Owned payloads of several shapes leave their block whole.
+use std::rc::Rc;
+use std::cell::Cell;
+struct N { id: u64, log: Rc<Cell<u64>> }
+impl Drop for N { fn drop(&mut self) { self.log.set(self.log.get().wrapping_mul(10) + self.id); } }
+fn mk(id: u64, log: &Rc<Cell<u64>>) -> N { N { id, log: log.clone() } }
+struct Pair { a: N, b: Box<N>, c: Vec<N>, d: Option<Rc<N>> }
+pub fn probe() -> u64 {
+    let log = Rc::new(Cell::new(0u64));
+    {
+        let p = Rc::new(Pair { a: mk(1, &log), b: Box::new(mk(2, &log)), c: vec![mk(3, &log), mk(4, &log)], d: Some(Rc::new(mk(5, &log))) });
+        let q = p.clone();
+        let p = match Rc::try_unwrap(p) { Ok(_) => return 0, Err(p) => p };
+        assert!(log.get() == 0);
+        drop(q);
+        let Pair { a, b, mut c, d } = Rc::try_unwrap(p).ok().unwrap();
+        drop(c.pop());
+        let d2 = Rc::into_inner(d.unwrap()).unwrap();
+        drop(b); drop(a); drop(d2);
+    }
+    let bx: Box<N> = Rc::try_unwrap(Rc::new(Box::new(mk(6, &log)))).ok().unwrap();
+    let _keep = bx;
+    let r = Rc::new(mk(7, &log));
+    let _ = Rc::into_inner(r);
+    let r = Rc::new(mk(8, &log)); let r2 = r.clone();
+    let _ = Rc::into_inner(r2);
+    let v = log.get();
+    let c = Rc::strong_count(&log) as u64;
+    v * 100 + c
+}

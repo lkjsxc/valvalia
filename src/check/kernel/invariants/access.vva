@@ -611,12 +611,16 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
             duplicate(types, function, ownership, &Place { local: args[0usize], projections: vec![Projection::Deref] }, &mut row),
         // The operand becomes the content of new storage, as a field does. An
         // array holds a copy of it in every element.
-        Op::Intrinsic { name: IntrinsicOp::BoxNew | IntrinsicOp::RcNew | IntrinsicOp::CellNew | IntrinsicOp::ArrayRepeat, args, .. } => {
+        Op::Intrinsic { name: IntrinsicOp::BoxNew | IntrinsicOp::RcNew | IntrinsicOp::CellNew | IntrinsicOp::ArrayRepeat
+            | IntrinsicOp::RcTake, args, .. } => {
             row.observed.insert(Origin::local(args[0usize]));
         }
+        // The new handle reaches the payload by a name that no open owner has.
+        Op::Intrinsic { name: IntrinsicOp::RcClone, args, .. } =>
+            visible(types, function, ownership, args[0usize], false, &mut row),
         // These only pass a loan on, or read through one.
         Op::Intrinsic { name: IntrinsicOp::SplitAtMut | IntrinsicOp::DisjointMut
-            | IntrinsicOp::RcClone | IntrinsicOp::RcStrongCount
+            | IntrinsicOp::RcStrongCount | IntrinsicOp::RcUnique
             | IntrinsicOp::VecLen | IntrinsicOp::CellGet | IntrinsicOp::StdoutWrite | IntrinsicOp::StderrWrite, .. } => {}
         // An input operation fills the exclusive views it receives.
         Op::Intrinsic { args, .. } => {

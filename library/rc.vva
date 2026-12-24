@@ -1,8 +1,8 @@
 //! Shared ownership in one thread. An Rc is one address of a counted block. The
 //! frontend authenticates this declaration, selects that sealed storage and
-//! supplies the bodies of the three private primitives. No method changes or
-//! moves the payload, so interior mutation needs a cell inside it. A cycle that
-//! a cell closes is never freed.
+//! supplies the bodies of the five private primitives. The payload changes or
+//! moves only while one handle is left; interior mutation needs a cell inside
+//! it. A cycle that a cell closes is never freed.
 use crate::prelude::Default;
 
 /// A shared owner of one payload, which the last handle destroys.
@@ -11,6 +11,9 @@ pub struct Rc<T> { value: T }
 fn __valvalia_rc_new<T>(_value: T) -> Rc<T> { panic!("unsealed rc primitive") }
 fn __valvalia_rc_clone<T>(_handle: &Rc<T>) -> Rc<T> { panic!("unsealed rc primitive") }
 fn __valvalia_rc_strong_count<T>(_handle: &Rc<T>) -> usize { panic!("unsealed rc primitive") }
+/// These two trap unless the count is one, so every caller below reads it first.
+fn __valvalia_rc_unique<T>(_handle: &mut Rc<T>) -> &mut T { panic!("unsealed rc primitive") }
+fn __valvalia_rc_take<T>(_handle: Rc<T>) -> T { panic!("unsealed rc primitive") }
 
 impl<T> Rc<T> {
     pub fn new(value: T) -> Rc<T> { __valvalia_rc_new(value) }
@@ -19,6 +22,41 @@ impl<T> Rc<T> {
     pub fn clone(this: &Rc<T>) -> Rc<T> { __valvalia_rc_clone(this) }
     /// How many handles share this block.
     pub fn strong_count(this: &Rc<T>) -> usize { __valvalia_rc_strong_count(this) }
+    /// The payload, if this is its only handle.
+    pub fn get_mut(this: &mut Rc<T>) -> Option<&mut T> {
+        if __valvalia_rc_strong_count(&*this) == 1 { Some(__valvalia_rc_unique(this)) } else { None }
+    }
+    /// The payload itself, or the handle again if others share it.
+    pub fn try_unwrap(this: Rc<T>) -> Result<T, Rc<T>> {
+        if __valvalia_rc_strong_count(&this) == 1 { Ok(__valvalia_rc_take(this)) } else { Err(this) }
+    }
+    /// The payload, if this was its last handle. The handle ends either way.
+    pub fn into_inner(this: Rc<T>) -> Option<T> {
+        if __valvalia_rc_strong_count(&this) == 1 { Some(__valvalia_rc_take(this)) } else { None }
+    }
+    /// Whether both handles share one block. A clone of one handle shows in the
+    /// count of the other exactly then, so no address leaves the library.
+    pub fn ptr_eq(this: &Rc<T>, other: &Rc<T>) -> bool {
+        let before = __valvalia_rc_strong_count(other);
+        let probe = __valvalia_rc_clone(this);
+        let shared = __valvalia_rc_strong_count(other) != before;
+        drop(probe);
+        shared
+    }
+}
+impl<T: Clone> Rc<T> {
+    /// The payload for writing. A shared payload is cloned into a block of its own first.
+    pub fn make_mut(this: &mut Rc<T>) -> &mut T {
+        if __valvalia_rc_strong_count(&*this) != 1 {
+            let own = Rc::new((**this).clone());
+            *this = own;
+        }
+        __valvalia_rc_unique(this)
+    }
+    /// The payload itself from the last handle, otherwise a clone of it.
+    pub fn unwrap_or_clone(this: Rc<T>) -> T {
+        if __valvalia_rc_strong_count(&this) == 1 { __valvalia_rc_take(this) } else { (*this).clone() }
+    }
 }
 impl<T> Clone for Rc<T> {
     fn clone(&self) -> Rc<T> { __valvalia_rc_clone(self) }

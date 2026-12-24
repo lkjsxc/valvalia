@@ -1156,6 +1156,46 @@ impl Body<'_> {
                 self.a.load(A, A, 0);
                 self.write(dst, A);
             }
+            IntrinsicOp::RcUnique => {
+                let inner = match self.program.types[self.ty(dst)].kind {
+                    TypeKind::Ref { inner, .. } => inner,
+                    _ => return Err(self.problem("rc_unique result is not a reference")),
+                };
+                self.read(args[0], R8);
+                self.a.load(R8, R8, 0);
+                self.a.load(A, R8, 0);
+                self.a.constant_op(7, A, 1, true);
+                self.trap_if(5, 9); // another handle shares the block
+                self.a.lea(A, R8, self.layout.rc_payload(inner) as i64);
+                self.write(dst, A);
+            }
+            IntrinsicOp::RcTake => {
+                let ty = self.ty(dst);
+                let bytes = self.layout.storage(ty).bytes;
+                self.read(args[0], R8);
+                self.a.load(A, R8, 0);
+                self.a.constant_op(7, A, 1, true);
+                self.trap_if(5, 9); // another handle shares the block
+                self.a.store(BP, self.scratch[0], R8);
+                self.a.lea(SI, R8, self.layout.rc_payload(ty) as i64);
+                let scalar = bytes != 0 && self.layout.storage(ty).scalar;
+                if scalar {
+                    self.a.load_width(A, SI, 0, bytes as u8, self.layout.storage(ty).signed);
+                    self.a.store(BP, self.scratch[1], A);
+                } else if bytes != 0 {
+                    self.local_address(dst, DI);
+                    self.copy_value(DI, SI, ty, 0usize);
+                }
+                self.a.load(DI, BP, self.scratch[0]);
+                self.a.call(self.runtime.release);
+                // The call changes every register that could hold a scalar result.
+                if scalar {
+                    self.a.load(A, BP, self.scratch[1]);
+                    self.write(dst, A);
+                } else {
+                    self.mark(dst);
+                }
+            }
             IntrinsicOp::VecNew => self.intrinsic_vec_new(dst, at),
             IntrinsicOp::VecPush => self.intrinsic_vec_push(dst, args),
             IntrinsicOp::VecPop => self.intrinsic_vec_pop(dst, args)?,

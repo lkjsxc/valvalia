@@ -1,0 +1,28 @@
+// expect: value 42
+// witness: {}
+// Identity of blocks, for payloads that are equal or have no size.
+use std::cell::RefCell;
+use std::rc::Rc;
+struct Person { name: String, friends: RefCell<Vec<Rc<Person>>> }
+fn knows(person: &Rc<Person>, other: &Rc<Person>) -> bool {
+    person.friends.borrow().iter().any(|friend| Rc::ptr_eq(friend, other))
+}
+fn same<T>(a: &Rc<T>, b: &Rc<T>) -> bool { Rc::ptr_eq(a, b) && Rc::ptr_eq(b, a) }
+pub fn probe() -> usize {
+    let a = Rc::new(5i64);
+    let b = a.clone();
+    let c = Rc::new(5i64);
+    assert!(same(&a, &b) && same(&a, &a) && !Rc::ptr_eq(&a, &c) && a == c);
+    assert!(Rc::strong_count(&a) == 2 && Rc::strong_count(&c) == 1);
+    let (u, v) = (Rc::new(()), Rc::new(()));
+    assert!(!same(&u, &v) && same(&v, &v.clone()));
+    let people: Vec<Rc<Person>> = ["ann", "ann", "bob"].iter()
+        .map(|name| Rc::new(Person { name: name.to_string(), friends: RefCell::new(Vec::new()) })).collect();
+    people[0].friends.borrow_mut().push(people[2].clone());
+    people[1].friends.borrow_mut().push(people[0].clone());
+    assert!(knows(&people[0], &people[2]) && !knows(&people[0], &people[1]) && !knows(&people[2], &people[2]));
+    assert!(people[0].name == people[1].name && !Rc::ptr_eq(&people[0], &people[1]));
+    let mut pairs = 0;
+    for x in &people { for y in &people { if Rc::ptr_eq(x, y) { pairs += 1; } } }
+    pairs * 14
+}

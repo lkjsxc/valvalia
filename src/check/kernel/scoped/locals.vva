@@ -538,6 +538,8 @@ impl Observation {
                         let to = Place { local: *dst, projections: vec![Projection::Field(side)] };
                         self.edge(state, types, function, &Place::local(args[0]), &to, line)?;
                     }
+                } else if *name == IntrinsicOp::RcUnique {
+                    self.edge(state, types, function, &Place::local(args[0]), &Place::local(*dst), line)?;
                 } else if *name == IntrinsicOp::StrAsBytes || *name == IntrinsicOp::StrFromUtf8
                     || *name == IntrinsicOp::RefCellTryBorrow || *name == IntrinsicOp::RefCellTryBorrowMut
                 {

@@ -67,7 +67,10 @@ while IFS='|' read -r name diagnostic refusal; do
     forged=$((forged + 1))
 done <<'CASES'
 broken_bounds|E_CONTRACT sealed invariant requires a live guard on this edge|R0001 integer overflow
+broken_clone|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
+broken_clone_read|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
 broken_invariant|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
+broken_take|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
 capability|E_TYPE Rc payload cannot contain a capability|admitted 42
 cell_get_handle|E_TYPE invalid intrinsic or signature|M_INVALID_IR non-Copy value copied
 clone_intrinsic|E_TYPE invalid intrinsic or signature|M_INVALID_IR non-Copy value copied
@@ -86,6 +89,13 @@ move_out|E_BORROW cannot move out of a borrow or indexed collection|M_CONFLICTIN
 move_under_view|E_BORROW a conflicts with shared borrow held by view|M_CONFLICTING_ACCESS access to location
 overwrite_live|E_IR replacement of an owned value needs an explicit drop|M_MISSING_DROP owned value requires structural destruction
 par|E_BORROW an Rc handle cannot cross par because its count is not atomic|M_INVALID_IR par value is not independently transferable
+take_reference|E_TYPE invalid intrinsic or signature|M_INVALID_IR rc_take requires a handle
+take_under|E_BORROW a conflicts with shared borrow held by view|M_CONFLICTING_ACCESS access to location
+unique_clone_under|E_BORROW a conflicts with exclusive borrow held by m|M_CONFLICTING_ACCESS access to location
+unique_drop_under|E_BORROW a conflicts with exclusive borrow held by m|M_CONFLICTING_ACCESS access to location
+unique_result|E_TYPE invalid intrinsic or signature|M_INVALID_IR rc_unique result type differs
+unique_shared|E_TYPE invalid intrinsic or signature|M_INVALID_IR rc_unique requires one exclusive reference
+unique_twice|E_BORROW a conflicts with exclusive borrow held by m|M_CONFLICTING_ACCESS access to location
 unsized_dyn|E_TYPE Rc payload must be a sized value|admitted 42
 unsized_function|E_TYPE Rc payload must be a sized value|admitted 42
 unsized_slice|E_TYPE Rc payload must be a sized value|admitted 42
@@ -93,7 +103,9 @@ unsized_str|E_TYPE Rc payload must be a sized value|admitted 42
 write_through|E_BORROW assignment through an immutable place|M_CONFLICTING_ACCESS assignment through an immutable place
 CASES
 [[ $forged == $(find "$cases" -name 'forged_*.vvair' | wc -l) ]]
-[[ $("$compiler" run "$cases/ir_handles.vvair" --unchecked-ir --engine interpreter --no-store) == 42 ]]
+for name in ir_handles ir_unique; do
+    [[ $("$compiler" run "$cases/$name.vvair" --unchecked-ir --engine interpreter --no-store) == 42 ]]
+done
 printf 'ok rc forged IR: %s checker refusals with independent interpreter verdicts\n' "$forged"
 
 # A sealed type gains a hidden handle while its user keeps an old receipt. The

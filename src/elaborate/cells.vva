@@ -149,6 +149,8 @@ impl Compiler<'_> {
             "$std::rc::__valvalia_rc_new" => ir::IntrinsicOp::RcNew,
             "$std::rc::__valvalia_rc_clone" => ir::IntrinsicOp::RcClone,
             "$std::rc::__valvalia_rc_strong_count" => ir::IntrinsicOp::RcStrongCount,
+            "$std::rc::__valvalia_rc_unique" => ir::IntrinsicOp::RcUnique,
+            "$std::rc::__valvalia_rc_take" => ir::IntrinsicOp::RcTake,
             "$std::arena::__valvalia_arena_incarnation" => ir::IntrinsicOp::ArenaIncarnation,
             "$std::simd::f32_dot" => ir::IntrinsicOp::F32Dot,
             "$std::simd::f32_axpy" => ir::IntrinsicOp::F32Axpy,

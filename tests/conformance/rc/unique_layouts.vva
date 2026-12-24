@@ -1,0 +1,29 @@
+// expect: value 5243616820072916650
+// witness: {}
+// Payloads of every size and alignment leave their block in a loop with many live scalars.
+use std::rc::Rc;
+#[derive(Clone, Copy, PartialEq, Debug)] enum Tri { A, B(u8), C { x: i64, y: u16 } }
+#[derive(Clone, PartialEq, Debug)] struct Big { a: [u64; 40], s: String, b: u8 }
+struct Z;
+fn t<T>(v: T) -> T { let r = Rc::new(v); Rc::try_unwrap(r).ok().unwrap() }
+fn u<T>(v: T) -> T { let r = Rc::new(v); let q = r.clone(); drop(r); Rc::into_inner(q).unwrap() }
+pub fn probe() -> u64 {
+    let mut acc = 0u64;
+    let mut i = 0u64;
+    while i < 40 {
+        let (p, q, r, s, w, x, y, z) = (i + 1, i * 3, i ^ 5, i + 7, i * i, i + 11, i * 2 + 1, i + 100);
+        let a = t((i as u8).wrapping_mul(9)); let b = u(i % 3 == 0); let c = t(-(i as i16) * 700);
+        let d = u(i as f32 * 0.5); let e = t((i as u128) << 90 | 7); let f = u(-(i as i128) * (1i128 << 80));
+        let g = t('q'); let h = u(i as f64 * 1.25); let k = t(-(i as i8)); let l = u(i as i32 * -70000);
+        t(()); let _z: Z = u(Z);
+        acc = acc.wrapping_mul(31).wrapping_add(p + q * 2 + r * 3 + s * 5 + w * 7 + x * 11 + y * 13 + z * 17);
+        for t in [a as u64, b as u64, c as i64 as u64, d as u64, (e >> 90) as u64, (e & 0xff) as u64, (f >> 80) as i64 as u64, g as u64, h as u64, k as i64 as u64, l as i64 as u64] { acc = acc.wrapping_mul(7).wrapping_add(t); }
+        let tri = match i % 3 { 0 => Tri::A, 1 => Tri::B(i as u8), _ => Tri::C { x: -(i as i64), y: 9 } };
+        assert!(t(tri) == tri && u(tri) == tri);
+        let big = Big { a: [i; 40], s: "xy".to_string(), b: i as u8 };
+        assert!(t(big.clone()) == big && u(big.clone()) == big);
+        acc = acc.wrapping_add(p ^ q ^ r ^ s ^ w ^ x ^ y ^ z);
+        i += 1;
+    }
+    acc
+}

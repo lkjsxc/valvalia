@@ -3271,6 +3271,20 @@ fn check_intrinsic(
                 && matches!(types[ts[0]].kind, TypeKind::Ref { inner, mutable: false }
                     if matches!(types[inner].kind, TypeKind::Rc { .. }))
         }
+        // The only exclusive path to a payload. The engine checks the count, and
+        // the loan on the handle keeps it at one for as long as the result lives.
+        IntrinsicOp::RcUnique => {
+            ts.len() == 1
+                && match (&types[ts[0]].kind, &types[dt].kind) {
+                    (TypeKind::Ref { inner: handle, mutable: true }, TypeKind::Ref { inner: payload, mutable: true }) =>
+                        matches!(types[*handle].kind, TypeKind::Rc { inner } if inner == *payload),
+                    _ => false,
+                }
+        }
+        // Ends the last handle and its block, and returns the payload whole.
+        IntrinsicOp::RcTake => {
+            ts.len() == 1 && matches!(types[ts[0]].kind, TypeKind::Rc { inner } if inner == dt)
+        }
         IntrinsicOp::ArenaIncarnation => ts.is_empty()
             && matches!(types[dt].kind, TypeKind::Int { bits: 64, signed: false }),
         IntrinsicOp::CellNew => {
@@ -3486,6 +3500,7 @@ fn seal_instruction(program: &Program, f: &Function, denied: &[bool], inst: &Ins
             // nominal payload or reveals a field of the element.
             IntrinsicOp::Replace | IntrinsicOp::Swap | IntrinsicOp::Clone | IntrinsicOp::ArrayRepeat
             | IntrinsicOp::BoxNew | IntrinsicOp::RcNew | IntrinsicOp::RcClone | IntrinsicOp::RcStrongCount
+            | IntrinsicOp::RcUnique | IntrinsicOp::RcTake
             | IntrinsicOp::VecNew | IntrinsicOp::VecLen
             | IntrinsicOp::VecPush | IntrinsicOp::VecFill | IntrinsicOp::SliceCopy
             | IntrinsicOp::CellNew | IntrinsicOp::CellIntoInner
@@ -5197,6 +5212,21 @@ fn check_function_body(
                             effects: resolved.effects.clone(),
                         });
                     }
+                } else if *name == IntrinsicOp::RcUnique {
+                    // A reborrow of the payload through the consumed reference.
+                    let place = Place { local: args[0], projections: vec![Projection::Deref, Projection::Deref] };
+                    call_borrows(&mut state, types, function, args, line)?;
+                    let mut resolved = resolve_place(&state, types, function, &place);
+                    let input = state.loans.get(&Place::local(args[0])).unwrap();
+                    retire_parent(&mut resolved.parents, input, instruction_index);
+                    consume_all(&mut state, types, function, args, line)?;
+                    put(&mut state, *dst, line)?;
+                    state.loans.push(Loan {
+                        created: site_history(state.site),
+                        holder: Place::local(*dst),
+                        sources: resolved.sources, mutable: true, parents: resolved.parents,
+                        effects: resolved.effects,
+                    });
                 } else if *name == IntrinsicOp::StrAsBytes || *name == IntrinsicOp::StrFromUtf8 || *name == IntrinsicOp::ReadRegionBytes || acquires {
                     let source = Place::local(args[0]);
                     let destination = Place {

@@ -1254,7 +1254,7 @@ impl<H: Host> Interpreter<'_, H> {
                 "write to immutable static storage",
             ));
         }
-        if write && self.blocks != 0usize && self.counted(access.cell)? {
+        if write && self.blocks != 0usize && self.counted(access.cell)? && !self.sole_loan(access)? {
             return Err(self.error(
                 InterpreterError::ConflictingAccess,
                 "write to the shared payload of an rc block",
@@ -2659,7 +2659,7 @@ impl<H: Host> Interpreter<'_, H> {
             | ir::IntrinsicOp::RefCellTryBorrow | ir::IntrinsicOp::RefCellTryBorrowMut =>
                 self.require_representation(frame.function, destination.ty)?,
             ir::IntrinsicOp::Replace | ir::IntrinsicOp::Swap | ir::IntrinsicOp::Clone | ir::IntrinsicOp::BoxNew
-            | ir::IntrinsicOp::RcNew | ir::IntrinsicOp::RcClone
+            | ir::IntrinsicOp::RcNew | ir::IntrinsicOp::RcClone | ir::IntrinsicOp::RcUnique | ir::IntrinsicOp::RcTake
             | ir::IntrinsicOp::VecNew | ir::IntrinsicOp::VecLen | ir::IntrinsicOp::VecPush
             | ir::IntrinsicOp::VecFill | ir::IntrinsicOp::SliceCopy
             | ir::IntrinsicOp::CellNew | ir::IntrinsicOp::CellIntoInner | ir::IntrinsicOp::CellGet
@@ -2791,7 +2791,8 @@ impl<H: Host> Interpreter<'_, H> {
             | ir::IntrinsicOp::RefCellTryBorrowMut => {
                 self.cell_intrinsic(destination.ty, name, &mut values)?
             }
-            ir::IntrinsicOp::RcNew | ir::IntrinsicOp::RcClone | ir::IntrinsicOp::RcStrongCount => {
+            ir::IntrinsicOp::RcNew | ir::IntrinsicOp::RcClone | ir::IntrinsicOp::RcStrongCount
+            | ir::IntrinsicOp::RcUnique | ir::IntrinsicOp::RcTake => {
                 self.rc_intrinsic(destination.ty, name, &mut values)?
             }
             ir::IntrinsicOp::BoxNew if values.len() == 1 => {

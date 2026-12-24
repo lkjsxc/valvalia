@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+use std::rc::Rc;
+fn write(handle: &Rc<i64>) { *Rc::get_mut(handle).unwrap() = 1; }
+pub fn probe() -> i64 { let a = Rc::new(0i64); write(&a); *a }

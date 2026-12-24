@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0596"}
+use std::rc::Rc;
+pub fn probe() -> i64 { let a = Rc::new(0i64); *Rc::get_mut(&mut a).unwrap() = 1; *a }

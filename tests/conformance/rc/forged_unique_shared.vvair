@@ -1,0 +1,32 @@
+valvalia-ir 1
+# expect: reject E_TYPE
+# A shared reference to a handle gives no exclusive loan.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Rc<i64>" rc 3
+type "&Rc<i64>" ref shared 7
+type "&mut Rc<i64>" ref mut 7
+type "&mut i64" ref mut 3
+type "&i64" ref shared 3
+fn "probe" 0 3
+local "v" 3 let
+local "a" 7 mut
+local "ra" 8 let
+local "m" 10 let
+local "w" 3 let
+@1 int 0 1
+@2 intrinsic 1 "rc_new" 0
+@3 borrow 2 shared 1
+@4 intrinsic 3 "rc_unique" 2
+@5 int 4 42
+@6 assign 4 3 deref
+@7 drop 3
+@8 read 4 copy 1 deref
+@9 drop 1
+@10 return 4
+endfn

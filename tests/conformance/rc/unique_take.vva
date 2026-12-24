@@ -1,0 +1,36 @@
+// expect: value 42
+// witness: {}
+// try_unwrap and into_inner return the payload whole. It is not destroyed on
+// the way, and a refused try_unwrap gives the same handle back.
+use std::cell::Cell;
+use std::rc::Rc;
+struct Noisy { id: usize, log: Rc<Cell<usize>> }
+impl Drop for Noisy { fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.id); } }
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Wide { a: u8, b: u128, c: [u64; 9] }
+struct Empty {}
+fn open(handle: Rc<Noisy>) -> Result<usize, usize> {
+    match Rc::try_unwrap(handle) { Ok(noisy) => Ok(noisy.id), Err(kept) => Err(Rc::strong_count(&kept)) }
+}
+pub fn probe() -> usize {
+    let log = Rc::new(Cell::new(0usize));
+    let a = Rc::new(Noisy { id: 1, log: log.clone() });
+    let b = a.clone();
+    assert!(open(a) == Err(2) && log.get() == 0 && Rc::strong_count(&b) == 1);
+    let whole = Rc::try_unwrap(b).ok().unwrap();
+    assert!(log.get() == 0 && whole.id == 1 && Rc::strong_count(&log) == 2);
+    drop(whole);
+    assert!(log.get() == 1 && Rc::strong_count(&log) == 1);
+    assert!(open(Rc::new(Noisy { id: 2, log: log.clone() })) == Ok(2) && log.get() == 12);
+    let c = Rc::new(Noisy { id: 3, log: log.clone() });
+    let d = c.clone();
+    assert!(Rc::into_inner(c).is_none() && log.get() == 12);
+    assert!(Rc::into_inner(d).unwrap().id == 3 && log.get() == 123);
+    let wide = Wide { a: 7, b: 1u128 << 100, c: [3; 9] };
+    assert!(Rc::try_unwrap(Rc::new(wide)).unwrap() == wide);
+    let _empty: Empty = Rc::into_inner(Rc::new(Empty {})).unwrap();
+    assert!(Rc::try_unwrap(Rc::new(200u8)).unwrap() == 200 && Rc::try_unwrap(Rc::new(-3i16)).unwrap() == -3);
+    let text = Rc::try_unwrap(Rc::new("moved".to_string())).unwrap();
+    let list = Rc::try_unwrap(Rc::new(vec![Rc::new(1usize), Rc::new(2)])).unwrap();
+    text.len() + list.len() + *list[1] + 33
+}

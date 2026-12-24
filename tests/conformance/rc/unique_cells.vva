@@ -1,0 +1,43 @@
+// expect: value 42
+// witness: {}
+// Handles in cells, payloads with cells, and an undo history that writes in
+// place unless a snapshot still shares the state.
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+#[derive(Clone)]
+struct State { text: String, marks: Vec<usize> }
+struct Editor { now: Rc<State>, past: Vec<Rc<State>> }
+impl Editor {
+    fn save(&mut self) { self.past.push(self.now.clone()); }
+    fn type_in(&mut self, text: &str) { let state = Rc::make_mut(&mut self.now); state.text.push_str(text); state.marks.push(state.text.len()); }
+    fn undo(&mut self) -> bool { match self.past.pop() { Some(state) => { self.now = state; true } None => false } }
+}
+pub fn probe() -> usize {
+    let mut editor = Editor { now: Rc::new(State { text: String::new(), marks: Vec::new() }), past: Vec::new() };
+    editor.type_in("one");
+    editor.save();
+    editor.type_in(" two");
+    editor.type_in(" six");
+    assert!(editor.now.text == "one two six" && editor.past[0].text == "one" && editor.past[0].marks.len() == 1);
+    assert!(editor.undo() && editor.now.text == "one" && !editor.undo());
+    editor.type_in("!");
+    assert!(editor.now.marks == vec![3usize, 4]);
+
+    let shared = Rc::new(RefCell::new(Rc::new(Cell::new(3usize))));
+    let other = shared.clone();
+    {
+        let mut guard = other.borrow_mut();
+        let cell = Rc::get_mut(&mut *guard).unwrap();
+        cell.set(cell.get() + 1);
+        *cell = Cell::new(cell.get() * 2);
+    }
+    assert!(shared.borrow().get() == 8);
+    let snapshot = shared.borrow().clone();
+    assert!(Rc::get_mut(&mut *shared.borrow_mut()).is_none());
+    snapshot.set(20);
+    let mut cells = Rc::new(RefCell::new(vec![1usize]));
+    Rc::get_mut(&mut cells).unwrap().borrow_mut().push(17);
+    let inner = Rc::try_unwrap(cells).ok().unwrap().into_inner();
+    let last = shared.borrow().get();
+    last + inner[1] + editor.now.text.len() + inner.len() - 1
+}

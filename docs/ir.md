@@ -196,7 +196,7 @@ operations even though they are not intrinsic instructions.
 The capability-free intrinsic set is `char_from_u32`, `f32_from_bits`,
 `f32_to_bits`, `f64_from_bits`, `f64_to_bits`, `f32_sqrt`, `f64_sqrt`, `array_repeat`, `str_len`,
 `str_as_bytes`, `str_from_utf8`, `assert`, `vec_new`, `vec_len`, `vec_push`,
-`vec_pop`, `vec_fill`, `slice_copy`, `disjoint_mut`, `split_at_mut`, `replace`, `swap`, `box_new`, `rc_new`, `rc_clone`, `rc_strong_count`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
+`vec_pop`, `vec_fill`, `slice_copy`, `disjoint_mut`, `split_at_mut`, `replace`, `swap`, `box_new`, `rc_new`, `rc_clone`, `rc_strong_count`, `rc_unique`, `rc_take`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
 `cell_get`, `cell_replace`, `refcell_try_borrow`, `refcell_try_borrow_mut`,
 `arena_incarnation` and the [dense slice operations](#dense-slice-intrinsics).
 Their native and interpreter implementations have no user allocator or trap
@@ -585,6 +585,8 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | `rc_new` | `(T) -> rc T`: a new block with count 1. |
 | `rc_clone` | `(&rc T) -> rc T`: add 1 to the count and return another handle. The largest count traps R0001 before writing. |
 | `rc_strong_count` | `(&rc T) -> u64` (unsigned 64-bit scalar): read the count. |
+| `rc_unique` | `(&mut rc T) -> &mut T`: consume the reference and lend the payload exclusively. A count other than 1 traps R0009. The loan on the handle lives on in the result, so nothing can clone, read or end that handle before the result ends. |
+| `rc_take` | `(rc T) -> T`: end the last handle and its block and return the payload whole, without destroying it. A count other than 1 traps R0009. |
 | `arena_incarnation` | `() -> u64` (unsigned 64-bit scalar): mint the next nonzero execution-local incarnation. One counter shared by all functions and linked units, initially zero; exhaustion traps R0001 before returning or wrapping. No host operation or grant. |
 | `cell_new cell_into_inner` | Consume a payload into `cell` or `refcell` storage of that exact type, with an unused borrow word; or consume the owned storage and return its payload. |
 | `cell_get cell_replace` | `(&cell T) -> T` copies a Copy payload; `(&cell T, T) -> T` exchanges it. Both take a shared reference. |
@@ -1411,8 +1413,12 @@ handle: the handle cannot be dropped, moved, overwritten or exclusively borrowed
 while the view or a refcell guard made from it lives, even if another handle
 keeps the block. Nothing below that `deref` is writable or may be moved out or
 dropped. Allowed are Copy reads, shared borrows and tag tests. A cell in the
-payload changes through its own operations. The payload's bytes outside cells
-therefore stay fixed from `rc_new` until the count is zero.
+payload changes through its own operations. `rc_unique` is the only exclusive
+path to a payload and `rc_take` the only way out of a block. Both need a count
+of 1. While two handles live, the payload's bytes outside cells therefore stay
+fixed. A payload can be open in the sense of its
+[sealed invariant](#mutable-sealed-invariants) after a write through `rc_unique`,
+so `rc_clone` and `rc_take` are boundaries for it.
 
 The payload is a sized value. At any depth it holds no reference, guard,
 must-consume owner or visible capability, and an owning `dyn` in it must have an
@@ -1431,7 +1437,7 @@ alignment if that is larger. A load inside a cell of a block must be repeated
 after any call, drop or cell operation: another handle may have changed it. The
 interpreter keeps the count and the payload as two storage roots. It refuses a
 handle that outlived its block, and any write, move, drop or exclusive borrow of
-a payload whose count is not zero.
+a payload whose count is not zero, except through a loan that `rc_unique` made.
 
 [Accepted handles](../tests/conformance/rc/ir_handles.vvair) and
 [forged programs](../tests/conformance/rc/).

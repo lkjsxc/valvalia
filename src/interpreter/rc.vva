@@ -2,6 +2,7 @@
 //! own storage root, so a view made through one handle is a loan on the block
 //! and not on that handle. `access` refuses every write at or below a payload
 //! while its block is counted: no move, drop, assignment or exclusive borrow.
+//! The one exception is a path through a loan that `rc_unique` made.
 use super::*;
 
 impl<H: Host> Interpreter<'_, H> {
@@ -10,6 +11,19 @@ impl<H: Host> Interpreter<'_, H> {
         let mut root = location;
         while let Some(parent) = self.cell(root)?.parent { root = parent; }
         Ok(self.cells[root.index].counted)
+    }
+    /// Whether this access goes through an exclusive loan of the whole payload.
+    /// Only `rc_unique` makes one, from a handle that nobody else shares, and
+    /// its exclusive loan of that handle lives on as a parent.
+    pub(super) fn sole_loan(&self, access: &Access) -> Result<bool, RunError> {
+        let mut root = access.cell;
+        while let Some(parent) = self.cell(root)?.parent { root = parent; }
+        for tag in self.permissions(&access.permissions) {
+            if let Some(loan) = self.loans.get(&tag) {
+                if loan.mutable && loan.target == root && self.same_occupant(loan.target, loan.identity) { return Ok(true); }
+            }
+        }
+        Ok(false)
     }
     /// The count of a live block. A handle that outlived its block finds the
     /// count's storage retired, or held by a later occupant.
@@ -68,6 +82,45 @@ impl<H: Host> Interpreter<'_, H> {
                 let (_, _, _, count) = self.rc_shared(values)?;
                 if destination != ir::U64 { return Err(self.invalid("rc_strong_count result is not usize")); }
                 Ok(Value::Bits(count))
+            }
+            ir::IntrinsicOp::RcUnique => {
+                let access = match values.as_slice() {
+                    [(ty, Value::Reference(reference))] if matches!(self.kind(*ty)?, TypeKind::Ref { mutable: true, .. }) =>
+                        self.reference_access(reference)?,
+                    _ => return Err(self.invalid("rc_unique requires one exclusive reference")),
+                };
+                self.access(&access, true, true)?;
+                let (handle, inner) = match (self.kind(access.ty)?, self.value(access.cell)?) {
+                    (TypeKind::Rc { inner }, Value::Rc(handle)) => (*handle, *inner),
+                    _ => return Err(self.invalid("rc_unique requires a handle")),
+                };
+                if !access.writable || self.reference_type(destination)? != (inner, true) {
+                    return Err(self.invalid("rc_unique result type differs"));
+                }
+                if self.rc_count(&handle, inner)? != 1u64 { return Err(self.trap(9, "precondition failed")); }
+                let payload = Access { callable: Slot::none(), witness: Slot::none(), extent: Span::none(),
+                    cell: handle.payload, ty: inner, permissions: access.permissions.clone(), writable: true };
+                // The block has one handle, and this loan holds it.
+                self.cells[handle.payload.index].counted = false;
+                let lent = self.borrow(&payload, inner, true);
+                self.cells[handle.payload.index].counted = true;
+                lent
+            }
+            ir::IntrinsicOp::RcTake if values.len() == 1 => {
+                let (ty, value) = values.pop().unwrap();
+                let (TypeKind::Rc { inner }, Value::Rc(handle)) = (self.kind(ty)?, value) else {
+                    return Err(self.invalid("rc_take requires a handle"));
+                };
+                let inner = *inner;
+                if inner != destination { return Err(self.invalid("rc_take result type differs")); }
+                if self.rc_count(&handle, inner)? != 1u64 { return Err(self.trap(9, "precondition failed")); }
+                let Some(payload) = self.release_rc(&handle)? else {
+                    return Err(self.invalid("the last rc handle must end its block"));
+                };
+                let access = self.payload_access(payload, inner);
+                let result = self.take(&access)?;
+                self.release(payload)?;
+                Ok(result)
             }
             _ => Err(self.invalid("invalid rc intrinsic or signature")),
         }

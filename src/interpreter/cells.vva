@@ -18,7 +18,7 @@ impl<H: Host> Interpreter<'_, H> {
         };
         Ok((*cell, *inner, *mutable))
     }
-    fn payload_access(&self, payload: Location, ty: usize) -> Access {
+    pub(super) fn payload_access(&self, payload: Location, ty: usize) -> Access {
         Access {
             callable: Slot::none(),
             witness: Slot::none(),

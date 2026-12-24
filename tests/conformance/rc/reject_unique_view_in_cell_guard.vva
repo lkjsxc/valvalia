@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+// The view came through the guard, so the guard cannot end first.
+use std::cell::RefCell;
+use std::rc::Rc;
+pub fn probe() -> i64 {
+    let slot = RefCell::new(Rc::new(1i64));
+    let mut guard = slot.borrow_mut();
+    let view = Rc::get_mut(&mut *guard).unwrap();
+    drop(guard);
+    *view = 2;
+    1
+}
