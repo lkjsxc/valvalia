@@ -146,14 +146,17 @@ impl Compiler<'_> {
         sources: Vec<(a::TypeId, BTreeMap<String, usize>, a::Span)>,
     ) -> Result<usize> {
         let (receiver, identity, name) = key;
-        let owner = identity.declaration().unwrap();
         let mut value = self.contracts.as_ref().unwrap().equalities.get(key).copied();
         let existing = value.is_some();
         for (source, substitutions, span) in &sources {
             let expected = self.resolve(*source, substitutions)?;
             if let Some(previous) = value {
                 if previous != expected {
-                    return Err(err(*span, "E_TRAIT", "conflicting associated-type equality bindings"));
+                    let Some(known) = self.equate_open_member(previous, expected, *span)? else {
+                        return Err(err(*span, "E_TRAIT", "conflicting associated-type equality bindings"));
+                    };
+                    value = Some(known);
+                    continue;
                 }
             }
             value = Some(expected);
@@ -173,6 +176,52 @@ impl Compiler<'_> {
         // Replaying an identical equation contributes no new assumptions. In
         // particular Next: Loop<Next = Self::Next> closes on this exact fact.
         if existing { return Ok(expected); }
+        self.settle_associated_member(key, expected, sources[0].2)?;
+        Ok(expected)
+    }
+
+    /// Two different types for one member agree when one of them is a member
+    /// that nothing else defines: with `type IntoIter: Iterator<Item = Self::Item>`,
+    /// `I::IntoIter: Iterator<Item = T>` says that `I::Item` is T.
+    fn equate_open_member(&mut self, first: usize, second: usize, span: a::Span) -> Result<Option<usize>> {
+        for (open, known) in [(first, second), (second, first)] {
+            let mut found: Option<(usize, TraitIdentity, String)> = None;
+            for (owner, members) in &self.contracts.as_ref().unwrap().traits {
+                for (name, member) in members {
+                    let key = (owner.0, owner.1.clone(), name.clone());
+                    if *member == open && !self.contracts.as_ref().unwrap().equalities.contains_key(&key) { found = Some(key); }
+                }
+            }
+            let Some(key) = found else { continue; };
+            // A type that contains the member cannot be the member.
+            if self.types[known].name.contains(self.types[open].name.as_str()) { return Ok(None); }
+            if self.contracts.as_ref().unwrap().equality_sources.contains_key(&key) {
+                let written = self.resolve_associated_equality(key)?;
+                return Ok(if written == known { Some(known) } else { None });
+            }
+            let contracts = self.contracts.as_mut().unwrap();
+            let mut stale: Vec<(usize, TraitIdentity, String)> = Vec::new();
+            for (owner, members) in &contracts.traits {
+                for (name, member) in members { if *member == open { stale.push((owner.0, owner.1.clone(), name.clone())); } }
+            }
+            // An equality is also the value of its member.
+            for (receiver, identity, name) in stale {
+                let owner = (receiver, identity.clone());
+                contracts.traits.get_mut(&owner).unwrap().insert(name.clone(), known);
+                let equality = (receiver, identity, name);
+                if contracts.equalities.contains_key(&equality) { contracts.equalities.insert(equality, known); }
+            }
+            contracts.equalities.insert(key.clone(), known);
+            self.settle_associated_member(&key, known, span)?;
+            return Ok(Some(known));
+        }
+        Ok(None)
+    }
+
+    /// The bounds that a trait declares for a member hold for the type it equals.
+    fn settle_associated_member(&mut self, key: &(usize, TraitIdentity, String), expected: usize, span: a::Span) -> Result<()> {
+        let (receiver, identity, name) = key;
+        let owner = identity.declaration().unwrap();
         // Equality does not supply a named RHS with an implicit Sized fact.
         // Concrete implementation definitions and owned uses check it separately.
         let declaration = self.source.traits[owner].associated.iter()
@@ -184,9 +233,9 @@ impl Compiler<'_> {
             if rigid {
                 self.assume_bound(expected, *bound, &declared_environment)?;
             } else {
-                self.check_type_bound(expected, *bound, &declared_environment, sources[0].2)?;
+                self.check_type_bound(expected, *bound, &declared_environment, span)?;
             }
         }
-        Ok(expected)
+        Ok(())
     }
 }

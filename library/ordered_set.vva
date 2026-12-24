@@ -15,7 +15,7 @@ impl<T: Ord> BTreeSet<T> {
         }
     }
     // Expose the input equation when the call has no expected set type.
-    pub fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
+    pub fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         <Self as crate::iter::FromIterator<T>>::from_iter(values)
     }
     pub fn len(&self) -> usize {
@@ -155,6 +155,7 @@ impl<T> BTreeSet<T> {
     }
 }
 impl<'a, T> crate::iter::IntoIterator for &'a BTreeSet<T> {
+    type Item = &'a T;
     type IntoIter = Iter<'a, T>;
     fn into_iter(self) -> Iter<'a, T> {
         self.iter()
@@ -196,6 +197,7 @@ impl<T> crate::iter::DoubleEndedIterator for IntoIter<T> {
 }
 impl<T> crate::iter::ExactSizeIterator for IntoIter<T> { fn len(&self) -> usize { self.inner.len() } }
 impl<T> crate::iter::IntoIterator for BTreeSet<T> {
+    type Item = T;
     type IntoIter = IntoIter<T>;
     fn into_iter(self) -> IntoIter<T> {
         IntoIter {
@@ -205,7 +207,7 @@ impl<T> crate::iter::IntoIterator for BTreeSet<T> {
 }
 
 impl<T: Ord> crate::iter::FromIterator<T> for BTreeSet<T> {
-    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
+    fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         let mut result = Self::new();
         for value in values { result.insert(value); }
         result
@@ -221,7 +223,7 @@ impl<T: Ord, const N: usize> crate::convert::From<[T; N]> for BTreeSet<T> {
     }
 }
 impl<T: Ord> crate::iter::Extend<T> for BTreeSet<T> {
-    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) {
         for value in values { self.insert(value); }
     }
 }

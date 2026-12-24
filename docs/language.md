@@ -3140,6 +3140,10 @@ ASCII helpers and min/max are ordinary source conveniences, not general trait ev
 [Formatting case](../tests/reference/formatting.vva).
 
 Iteration resolves source `Iterator::Item`, `next` and `IntoIterator` evidence.
+As in Rust, an `IntoIterator` implementation states `Item` and `IntoIter`, and the
+iterator must [yield that Item](../tests/conformance/trait_resolution/reject_iterator_item_mismatch.vva).
+`I: IntoIterator<Item = T>` works as a bound, a `where` clause, a supertrait and an
+`impl` argument, and `I::Item` names the item ([case](../tests/conformance/trait_resolution/iterator_item_bound.vva)).
 Every `Iterator` is an `IntoIterator` that converts to itself, including a user
 type and a parameter with only an `Iterator` bound
 ([case](../tests/conformance/library_slice4/iterator_converts.vva)). The library
@@ -3333,7 +3337,8 @@ discard duplicates. `BTreeSet::from_iter` also infers the set element type
 from its input. HashMap and [BTreeMap](../tests/conformance/pass/collect_ordered_map.vva)
 accept key-value pairs and keep the last value for a repeated key. Each destination implements `FromIterator<Item>` for
 the item it accepts. A [custom destination](../tests/conformance/trait_resolution/collect_borrowed.vva)
-can consume borrowed items without storing them. The iterator itself only
+can consume borrowed items without storing them; it writes
+`fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self` as in Rust. The iterator itself only
 needs `Iterator`. The free function `std::iter::collect`
 returns a Vec.
 

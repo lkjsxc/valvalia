@@ -51,7 +51,7 @@ impl<T: Eq + Hash, S: BuildHasher> HashSet<T, S> {
     pub fn is_superset(&self, other: &Self) -> bool { other.is_subset(self) }
 }
 pub type Iter<'a, T> = crate::hash_map::Keys<'a, T, ()>;
-impl<'a, T, S> IntoIterator for &'a HashSet<T, S> { type IntoIter = Iter<'a, T>; fn into_iter(self) -> Iter<'a, T> { self.iter() } }
+impl<'a, T, S> IntoIterator for &'a HashSet<T, S> { type Item = &'a T; type IntoIter = Iter<'a, T>; fn into_iter(self) -> Iter<'a, T> { self.iter() } }
 impl<T, S: crate::prelude::Default> crate::prelude::Default for HashSet<T, S> { fn default() -> Self { Self::with_hasher(S::default()) } }
 impl<T: Clone, S: Clone> Clone for HashSet<T, S> { fn clone(&self) -> Self { Self { entries: self.entries.clone() } } }
 impl<T: Hash + Eq, S: BuildHasher> PartialEq for HashSet<T, S> { fn eq(&self, other: &Self) -> bool { self.entries == other.entries } }
@@ -71,7 +71,7 @@ impl<T> Iterator for IntoIter<T> {
     fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
 impl<T> crate::iter::ExactSizeIterator for IntoIter<T> { fn len(&self) -> usize { self.inner.len() } }
-impl<T, S> IntoIterator for HashSet<T, S> { type IntoIter = IntoIter<T>; fn into_iter(self) -> IntoIter<T> { IntoIter { inner: self.entries.into_iter() } } }
+impl<T, S> IntoIterator for HashSet<T, S> { type Item = T; type IntoIter = IntoIter<T>; fn into_iter(self) -> IntoIter<T> { IntoIter { inner: self.entries.into_iter() } } }
 pub struct Drain<'a, T, S> { inner: crate::hash_map::Drain<'a, T, (), S> }
 impl<'a, T, S> Iterator for Drain<'a, T, S> {
     type Item = T;
@@ -121,14 +121,14 @@ impl<'a, T: Hash + Eq, S: BuildHasher> Iterator for SymmetricDifference<'a, T, S
     }
 }
 impl<T: Eq + Hash, S: BuildHasher + crate::prelude::Default> crate::iter::FromIterator<T> for HashSet<T, S> {
-    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
+    fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         let mut result = Self::default();
         for value in values { result.insert(value); }
         result
     }
 }
 impl<T: Eq + Hash, S: BuildHasher> crate::iter::Extend<T> for HashSet<T, S> {
-    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) {
         for value in values { self.insert(value); }
     }
 }
@@ -142,7 +142,7 @@ impl<T: Eq + Hash, const N: usize> crate::convert::From<[T; N]> for HashSet<T> {
     }
 }
 impl<T: Eq + Hash, S: BuildHasher + crate::prelude::Default> HashSet<T, S> {
-    pub fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
+    pub fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         <Self as crate::iter::FromIterator<T>>::from_iter(values)
     }
 }

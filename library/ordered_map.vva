@@ -737,6 +737,7 @@ impl<IR: Ord, V, I: IndexKey<IR>> crate::ops::Index<I> for BTreeMap<IR, V> {
     }
 }
 impl<'a, IR, V> crate::iter::IntoIterator for &'a BTreeMap<IR, V> {
+    type Item = (&'a IR, &'a V);
     type IntoIter = Iter<'a, IR, V>;
     fn into_iter(self) -> Iter<'a, IR, V> {
         self.iter()
@@ -834,14 +835,14 @@ impl<IR, V> crate::prelude::Default for BTreeMap<IR, V> {
 
 // A repeated key keeps its last value, as repeated insertion does.
 impl<IR: Ord, V> crate::iter::FromIterator<(IR, V)> for BTreeMap<IR, V> {
-    fn from_iter<I: crate::iter::IntoIterator>(values: I) -> Self where I::IntoIter: crate::iter::Iterator<Item = (IR, V)> {
+    fn from_iter<I: crate::iter::IntoIterator<Item = (IR, V)>>(values: I) -> Self {
         let mut map = BTreeMap::new();
         for (key, value) in values { map.insert(key, value); }
         map
     }
 }
 impl<IR: Ord, V> BTreeMap<IR, V> {
-    pub fn from_iter<I: crate::iter::IntoIterator>(entries: I) -> Self where I::IntoIter: crate::iter::Iterator<Item = (IR, V)> {
+    pub fn from_iter<I: crate::iter::IntoIterator<Item = (IR, V)>>(entries: I) -> Self {
         <Self as crate::iter::FromIterator<(IR, V)>>::from_iter(entries)
     }
 }
@@ -856,7 +857,7 @@ impl<IR: Ord, V, const N: usize> crate::convert::From<[(IR, V); N]> for BTreeMap
     }
 }
 impl<IR: Ord, V> crate::iter::Extend<(IR, V)> for BTreeMap<IR, V> {
-    fn extend<I: crate::iter::IntoIterator>(&mut self, values: I) where I::IntoIter: crate::iter::Iterator<Item = (IR, V)> {
+    fn extend<I: crate::iter::IntoIterator<Item = (IR, V)>>(&mut self, values: I) {
         for (key, value) in values { self.insert(key, value); }
     }
 }
@@ -914,6 +915,7 @@ impl<IR, V> crate::iter::DoubleEndedIterator for IntoIter<IR, V> {
 }
 impl<IR, V> crate::iter::ExactSizeIterator for IntoIter<IR, V> { fn len(&self) -> usize { self.map.count } }
 impl<IR, V> crate::iter::IntoIterator for BTreeMap<IR, V> {
+    type Item = (IR, V);
     type IntoIter = IntoIter<IR, V>;
     fn into_iter(self) -> IntoIter<IR, V> {
         let next = self.first_node(self.root);

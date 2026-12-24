@@ -6,6 +6,7 @@ impl Iterator for Both {
     fn next(&mut self) -> Option<i32> { None }
 }
 impl IntoIterator for Both {
+    type Item = i32;
     type IntoIter = std::iter::IntoIter<i32>;
     fn into_iter(self) -> Self::IntoIter { vec![7].into_iter() }
 }

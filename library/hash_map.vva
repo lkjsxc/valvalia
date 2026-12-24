@@ -291,6 +291,7 @@ impl<'a, K, V> Iterator for Iter<'a, K, V> {
 }
 impl<'a, K, V> crate::iter::ExactSizeIterator for Iter<'a, K, V> { fn len(&self) -> usize { self.remaining } }
 impl<'a, K, V, S> IntoIterator for &'a HashMap<K, V, S> {
+    type Item = (&'a K, &'a V);
     type IntoIter = Iter<'a, K, V>;
     fn into_iter(self) -> Iter<'a, K, V> { self.iter() }
 }
@@ -322,6 +323,7 @@ impl<K, V> Iterator for IntoIter<K, V> {
 }
 impl<K, V> crate::iter::ExactSizeIterator for IntoIter<K, V> { fn len(&self) -> usize { self.remaining } }
 impl<K, V, S> IntoIterator for HashMap<K, V, S> {
+    type Item = (K, V);
     type IntoIter = IntoIter<K, V>;
     fn into_iter(self) -> IntoIter<K, V> { IntoIter { slots: self.slots.into_iter(), remaining: self.length } }
 }
@@ -415,14 +417,14 @@ impl<'a, K, V, S> VacantEntry<'a, K, V, S> {
     }
 }
 impl<K: Eq + Hash, V, S: BuildHasher + crate::prelude::Default> crate::iter::FromIterator<(K, V)> for HashMap<K, V, S> {
-    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = (K, V)> {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(values: I) -> Self {
         let mut map = Self::default();
         for (key, value) in values { map.insert(key, value); }
         map
     }
 }
 impl<K: Eq + Hash, V, S: BuildHasher> crate::iter::Extend<(K, V)> for HashMap<K, V, S> {
-    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = (K, V)> {
+    fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, values: I) {
         for (key, value) in values { self.insert(key, value); }
     }
 }
@@ -438,7 +440,7 @@ impl<K: Eq + Hash, V, const N: usize> crate::convert::From<[(K, V); N]> for Hash
     }
 }
 impl<K: Eq + Hash, V, S: BuildHasher + crate::prelude::Default> HashMap<K, V, S> {
-    pub fn from_iter<I: IntoIterator>(entries: I) -> Self where I::IntoIter: Iterator<Item = (K, V)> {
+    pub fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
         <Self as crate::iter::FromIterator<(K, V)>>::from_iter(entries)
     }
 }

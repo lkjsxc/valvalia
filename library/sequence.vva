@@ -1421,7 +1421,7 @@ impl<T> VecReshape<T> for Vec<T> {
 }
 
 impl<T> crate::iter::Extend<T> for Vec<T> {
-    fn extend<I: crate::iter::IntoIterator>(&mut self, values: I) where I::IntoIter: crate::iter::Iterator<Item = T> {
+    fn extend<I: crate::iter::IntoIterator<Item = T>>(&mut self, values: I) {
         let mut incoming = values.into_iter();
         while let Option::Some(value) = crate::iter::__valvalia_next(&mut incoming) {
             self.push(value);

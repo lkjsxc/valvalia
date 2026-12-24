@@ -581,6 +581,7 @@ pub fn probe() -> usize { String { value: 1u64 }.split('\n').count() }
     // A manual array implementation overlaps the standard implementation.
     // Keep the original specimen as a coherence refusal, naming both sites.
     let implemented = r#"impl IntoIterator for [u64; 2] {
+    type Item = u64;
     type IntoIter = std::iter::IntoIter<u64>;
     fn into_iter(self) -> std::iter::IntoIter<u64> { vec![self[0], self[1]].into_iter() }
 }
@@ -609,6 +610,7 @@ pub fn probe() -> u64 {
     // resolution before any diagnostic rewrite is considered.
     write(directory, "source-implemented.vva", r#"struct Values([u64; 2]);
 impl IntoIterator for Values {
+    type Item = u64;
     type IntoIter = std::iter::IntoIter<u64>;
     fn into_iter(self) -> std::iter::IntoIter<u64> { vec![self.0[1], self.0[0]].into_iter() }
 }

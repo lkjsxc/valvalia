@@ -139,6 +139,10 @@ fn prerequisites(
         }
         _ => return Ok(None),
     };
+    // `<T as Iterator>::Item` is the Item of T wherever T is an Iterator.
+    if let Some((member, expected)) = &equality {
+        if own_member(terms, (ty, selected_bound), member, *expected) { return Ok(Some(vec![(ty, selected_bound)])); }
+    }
     let regional = arguments.iter().position(|argument: &usize| {
         matches!(&terms[*argument], Term::Named(name, _) if name.starts_with("$trait-region:"))
     });
@@ -517,6 +521,12 @@ fn projection(terms: &[Term], ty: usize) -> Option<(Goal, String)> {
         return None;
     }
     Some(((children[0], children[1]), member.to_string()))
+}
+
+/// Whether a type is written as this member of this goal's own type and trait.
+fn own_member(terms: &[Term], goal: Goal, member: &str, expected: usize) -> bool {
+    let Some(((receiver, owner), name)) = projection(terms, expected) else { return false; };
+    name == member && equivalent(terms, receiver, goal.0) && equivalent(terms, owner, goal.1)
 }
 
 fn declared_projection_bound(source: &Program, terms: &mut Vec<Term>, goal: Goal, known: &[Goal]) -> Result<bool, Diagnostic> {

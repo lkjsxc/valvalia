@@ -205,6 +205,10 @@ impl Infer<'_, '_> {
         Ok(())
     }
 
+    fn declared_projection(&self, value: Variable) -> bool {
+        matches!(self.shape(value), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _)))
+    }
+
     pub(super) fn binding_equations(
         &mut self,
         receiver: Variable,
@@ -230,11 +234,14 @@ impl Infer<'_, '_> {
                     self.projection_bindings.insert(previous, binding.span);
                     let previous = self.root(previous);
                     let value = self.root(value);
-                    if previous != value && rigid && matches!(self.shape(previous), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _))) {
-                        if self.occurs(previous, value) {
+                    // Either side can be the declared projection: `I::IntoIter: Iterator<Item = T>`
+                    // is written before or after the trait's own `Item = Self::Item`.
+                    let (projection, known) = if self.declared_projection(previous) { (previous, value) } else { (value, previous) };
+                    if previous != value && rigid && self.declared_projection(projection) {
+                        if self.occurs(projection, known) {
                             return Err(err(binding.span, "E_TYPE", "cyclic associated-type equality binding"));
                         }
-                        let shape = self.shape(value);
+                        let shape = self.shape(known);
                         let equations = self.join_roots(previous, value, shape);
                         for (left, right) in equations { self.unify(left, right, binding.span)?; }
                     } else {
@@ -900,8 +907,15 @@ impl Infer<'_, '_> {
             }
         }
         if let Err(problem) = self.unify(result, value, span) {
-            if let Some(binding) = self.projection_bindings.get(&result) {
-                return Err(err(*binding, "E_TRAIT",
+            // The item of `impl<I: Iterator> IntoIterator for I` is a second
+            // projection that the binding reaches through the first.
+            let root = self.definition.root(result);
+            let mut stated = self.projection_bindings.get(&result).copied();
+            for (variable, binding) in &self.projection_bindings {
+                if stated.is_none() && self.definition.root(*variable) == root { stated = Some(*binding); }
+            }
+            if let Some(binding) = stated {
+                return Err(err(binding, "E_TRAIT",
                     "associated-type equality binding does not match the selected implementation"));
             }
             return Err(problem);

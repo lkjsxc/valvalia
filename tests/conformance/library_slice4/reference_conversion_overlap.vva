@@ -3,6 +3,7 @@
 // An exclusive reference to an iterator is one too and already converts.
 struct Count(i32);
 impl<'a> IntoIterator for &'a mut Count {
+    type Item = i32;
     type IntoIter = std::ops::Range<i32>;
     fn into_iter(self) -> std::ops::Range<i32> { 0..self.0 }
 }

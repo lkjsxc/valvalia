@@ -1,0 +1,38 @@
+// expect: value 80
+// `IntoIterator<Item = T>` in every place that takes a bound, and a written
+// FromIterator and Extend with it.
+use std::collections::BTreeMap;
+struct Bag(u64);
+impl FromIterator<u64> for Bag {
+    fn from_iter<I: IntoIterator<Item = u64>>(items: I) -> Self { let mut sum = 0; for item in items { sum += item; } Bag(sum) }
+}
+impl Extend<u64> for Bag { fn extend<I: IntoIterator<Item = u64>>(&mut self, items: I) { for item in items { self.0 += item; } } }
+struct Stack<T>(Vec<T>);
+impl<T> FromIterator<T> for Stack<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self { let mut stack = Vec::new(); for item in items { stack.push(item); } Stack(stack) }
+}
+struct Row(Vec<u64>);
+impl IntoIterator for Row {
+    type Item = u64;
+    type IntoIter = std::vec::IntoIter<u64>;
+    fn into_iter(self) -> Self::IntoIter { self.0.into_iter() }
+}
+trait Series: IntoIterator<Item = u64> { }
+impl Series for Vec<u64> { }
+fn bound<I: IntoIterator<Item = u64>>(items: I) -> u64 { let mut sum = 0; for item in items { sum += item; } sum }
+fn clause<I>(items: I) -> u64 where I: IntoIterator<Item = u64> { items.into_iter().map(|item| item * 2).sum() }
+fn argument(items: impl IntoIterator<Item = u64>) -> u64 { items.into_iter().sum() }
+fn views<'a, I: IntoIterator<Item = &'a u64>>(items: I) -> u64 { let mut sum = 0; for item in items { sum += *item; } sum }
+fn first<I: IntoIterator>(items: I) -> Option<I::Item> { items.into_iter().next() }
+fn series<S: Series>(items: S) -> u64 { let mut sum = 0; for item in items { sum += item; } sum }
+fn pairs<K: Ord, I: IntoIterator<Item = (K, u64)>>(items: I) -> BTreeMap<K, u64> { items.into_iter().collect() }
+pub fn probe() -> u64 {
+    let row = vec![1u64, 2];
+    let mut bag: Bag = row.iter().map(|item| *item).collect();
+    bag.extend([3u64, 4]);
+    let stack: Stack<u64> = row.iter().map(|item| *item + 5).collect();
+    let wide = bound([1 << 40, 2]) >> 40;
+    bag.0 + stack.0[1] + bound(Row(vec![1, 2])) + bound(5u64..7) + clause(vec![1, 2]) + argument([1, 2])
+        + views(&row) + views(row.iter()) + first(vec![7u64]).unwrap() + series(vec![9, 10])
+        + pairs(vec![("a", 5u64), ("b", 6)])["b"] + wide + 1
+}

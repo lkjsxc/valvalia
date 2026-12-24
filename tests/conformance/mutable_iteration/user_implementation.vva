@@ -2,6 +2,7 @@
 // A nominal type's own exclusive implementation keeps the trait route.
 struct Bag { items: Vec<usize> }
 impl<'a> IntoIterator for &'a mut Bag {
+    type Item = &'a usize;
     type IntoIter = std::slice::Iter<'a, usize>;
     fn into_iter(self) -> std::slice::Iter<'a, usize> { self.items.push(3); self.items.iter() }
 }

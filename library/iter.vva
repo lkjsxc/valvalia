@@ -55,14 +55,15 @@ fn add_hints(left: (usize, Option<usize>), right: (usize, Option<usize>)) -> (us
 }
 fn at_end(hint: (usize, Option<usize>)) -> bool { hint.0 == 0 && hint.1 == Some(0) }
 
-// Item is defined once, by the iterator. Associated equality syntax is not
-// needed to make the two protocols agree.
+// As in Rust, an implementation states Item, and its iterator must yield it.
 pub trait IntoIterator {
-    type IntoIter: Iterator;
+    type Item;
+    type IntoIter: Iterator<Item = Self::Item>;
     fn into_iter(self) -> Self::IntoIter;
 }
 // Selection visits this header last, so a sequence keeps its own conversion.
 impl<I: Iterator> IntoIterator for I {
+    type Item = I::Item;
     type IntoIter = I;
     fn into_iter(self) -> I { self }
 }
@@ -98,18 +99,21 @@ impl<'a, T> Iterator for Iter<'a, T> {
 }
 
 impl<'a, T> IntoIterator for &'a [T] {
+    type Item = &'a T;
     type IntoIter = Iter<'a, T>;
     fn into_iter(self) -> Iter<'a, T> {
         shared(self)
     }
 }
 impl<'a, T, const N: usize> IntoIterator for &'a [T; N] {
+    type Item = &'a T;
     type IntoIter = Iter<'a, T>;
     fn into_iter(self) -> Iter<'a, T> {
         shared(self.as_slice())
     }
 }
 impl<'a, T> IntoIterator for &'a Vec<T> {
+    type Item = &'a T;
     type IntoIter = Iter<'a, T>;
     fn into_iter(self) -> Iter<'a, T> {
         shared(self.as_slice())
@@ -1214,12 +1218,14 @@ impl<T> Iterator for IntoIter<T> {
     fn size_hint(&self) -> (usize, Option<usize>) { exact(self.front - self.back) }
 }
 impl<T, const N: usize> IntoIterator for [T; N] {
+    type Item = T;
     type IntoIter = IntoIter<T>;
     fn into_iter(self) -> IntoIter<T> {
         owned(Vec::from_array(self))
     }
 }
 impl<T> IntoIterator for Vec<T> {
+    type Item = T;
     type IntoIter = IntoIter<T>;
     fn into_iter(self) -> IntoIter<T> {
         owned(self)
@@ -1331,28 +1337,34 @@ impl<T> Iterator for OptionIter<T> {
     fn size_hint(&self) -> (usize, Option<usize>) { exact(if self.value.is_some() { 1 } else { 0 }) }
 }
 impl<T> IntoIterator for Option<T> {
+    type Item = T;
     type IntoIter = OptionIter<T>;
     fn into_iter(self) -> OptionIter<T> {
         OptionIter { value: self }
     }
 }
 impl<T, E> IntoIterator for Result<T, E> {
+    type Item = T;
     type IntoIter = OptionIter<T>;
     fn into_iter(self) -> OptionIter<T> { self.ok().into_iter() }
 }
 impl<'a, T> IntoIterator for &'a Option<T> {
+    type Item = &'a T;
     type IntoIter = OptionIter<&'a T>;
     fn into_iter(self) -> OptionIter<&'a T> { self.iter() }
 }
 impl<'a, T> IntoIterator for &'a mut Option<T> {
+    type Item = &'a mut T;
     type IntoIter = OptionIter<&'a mut T>;
     fn into_iter(self) -> OptionIter<&'a mut T> { self.iter_mut() }
 }
 impl<'a, T, E> IntoIterator for &'a Result<T, E> {
+    type Item = &'a T;
     type IntoIter = OptionIter<&'a T>;
     fn into_iter(self) -> OptionIter<&'a T> { self.iter() }
 }
 impl<'a, T, E> IntoIterator for &'a mut Result<T, E> {
+    type Item = &'a mut T;
     type IntoIter = OptionIter<&'a mut T>;
     fn into_iter(self) -> OptionIter<&'a mut T> { self.iter_mut() }
 }
@@ -1869,15 +1881,16 @@ impl<A, E, V: Product<A>> Product<Result<A, E>> for Result<V, E> {
 
 /// Construct an owned collection through ordinary item equality.
 pub trait FromIterator<A> {
-    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = A>;
+    fn from_iter<I: IntoIterator<Item = A>>(values: I) -> Self;
 }
 pub trait Extend<A> {
-    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = A>;
+    fn extend<I: IntoIterator<Item = A>>(&mut self, values: I);
 }
 
 // An Iterator can be collected without implementing IntoIterator itself.
 struct Items<I>(I);
 impl<I: Iterator> IntoIterator for Items<I> {
+    type Item = I::Item;
     type IntoIter = I;
     fn into_iter(self) -> I { self.0 }
 }
@@ -1886,7 +1899,7 @@ impl<T, const N: usize> crate::convert::From<[T; N]> for Vec<T> {
     fn from(values: [T; N]) -> Vec<T> { Vec::from_array(values) }
 }
 impl<T> FromIterator<T> for Vec<T> {
-    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
+    fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         collect(values.into_iter())
     }
 }
@@ -1908,7 +1921,7 @@ impl TextPiece for String {
     fn append_to(self, text: &mut String) { text.push_str(self.as_str()); }
 }
 impl<T: TextPiece> FromIterator<T> for String {
-    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
+    fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         let mut result = String::new();
         for value in values { value.append_to(&mut result); }
         result
@@ -1916,7 +1929,7 @@ impl<T: TextPiece> FromIterator<T> for String {
 }
 
 impl<T: TextPiece> Extend<T> for String {
-    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) {
         for value in values { value.append_to(self); }
     }
 }
@@ -1924,7 +1937,7 @@ impl<T: TextPiece> Extend<T> for String {
 // The first None or Err is the result, and the source is not read past it.
 // The result may hold views from the items, so they are read before it is built.
 impl<A, V: FromIterator<A>> FromIterator<Option<A>> for Option<V> {
-    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = Option<A>> {
+    fn from_iter<I: IntoIterator<Item = Option<A>>>(values: I) -> Self {
         let mut items: Vec<A> = Vec::new();
         for value in values {
             match value {
@@ -1936,7 +1949,7 @@ impl<A, V: FromIterator<A>> FromIterator<Option<A>> for Option<V> {
     }
 }
 impl<A, E, V: FromIterator<A>> FromIterator<Result<A, E>> for Result<V, E> {
-    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = Result<A, E>> {
+    fn from_iter<I: IntoIterator<Item = Result<A, E>>>(values: I) -> Self {
         let mut items: Vec<A> = Vec::new();
         for value in values {
             match value {

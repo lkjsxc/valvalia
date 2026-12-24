@@ -1,5 +1,6 @@
 // expect: reject E_TRAIT
 impl IntoIterator for [u64; 2] {
+    type Item = u64;
     type IntoIter = std::iter::IntoIter<u64>;
     fn into_iter(self) -> std::iter::IntoIter<u64> { vec![self[0], self[1]].into_iter() }
 }
