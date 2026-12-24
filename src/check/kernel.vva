@@ -2122,6 +2122,17 @@ fn mapped_call_provenance(
                 // A returning shared leaf with no live selected input can only
                 // come from immutable static storage, as checked in the body.
                 static_source = true;
+            } else if !*exact && slice_reference(types, callee.result, &leaf.projections) {
+                // An exclusive one can only be a view of no storage.
+                result.loans.push(Loan {
+                    created: site_history(state.site),
+                    holder,
+                    sources: vec![nothing()],
+                    mutable,
+                    parents: Vec::new(),
+                    effects: BTreeSet::new(),
+                });
+                continue;
             } else if optional {
                 result.absent.push(holder);
                 continue;
@@ -2168,13 +2179,23 @@ fn install_provenance(state: &mut State, value: Provenance) {
         state.absent_references.push(absent);
     }
 }
+/// The source of a view of a zero-length array.
+fn nothing() -> SourceBound {
+    SourceBound { origin: Origin { root: Root::Nothing, projections: Vec::new() }, partitions: Vec::new(), exact: false, cut: 0 }
+}
+fn slice_reference(types: &[Type], ty: usize, path: &[Projection]) -> bool {
+    match projected_type(types, ty, path).map(|leaf| &types[leaf].kind) {
+        Some(TypeKind::Ref { inner, .. }) => matches!(types[*inner].kind, TypeKind::Slice { .. }),
+        _ => false,
+    }
+}
 fn storage_place(target: &Origin, fallback: &Place) -> Place {
     match target.root {
         Root::Local(local) => Place {
             local,
             projections: target.projections.clone(),
         },
-        Root::Parameter(_) | Root::Static => fallback.clone(),
+        Root::Parameter(_) | Root::Static | Root::Nothing => fallback.clone(),
     }
 }
 /// Exact writes outside a declared store retain only the entry referent.
@@ -4509,6 +4530,12 @@ fn check_function_body(
                     for index in 0..resolved.sources.len() {
                         resolved.sources[index].exact = false;
                     }
+                } else if matches!(instruction.op, Op::SliceBorrow { .. }) && matches!(
+                    types[place_type(types, function, place).unwrap()].kind, TypeKind::Array { len: 0usize, .. }) {
+                    // The view has no element, so it covers no part of the array
+                    // and depends on none of the loans that reach the array.
+                    resolved = ResolvedOrigin { sources: vec![nothing()], parents: Vec::new(), effects: BTreeSet::new(),
+                        absent: false, crossed: Vec::new() };
                 }
                 put(&mut state, *dst, line)?;
                 state.loans.push(Loan {
@@ -4940,6 +4967,17 @@ fn check_function_body(
                                     },
                                     effects: source.effects.clone(),
                                 });
+                            } else if mutable && callee.return_source.is_some()
+                                && slice_reference(types, callee.result, &holder.projections) {
+                                // An exclusive one can only be a view of no storage.
+                                returned.loans.push(Loan {
+                                    created: site_history(state.site),
+                                    holder,
+                                    sources: vec![nothing()],
+                                    mutable,
+                                    parents: Vec::new(),
+                                    effects: BTreeSet::new(),
+                                });
                             } else if !mutable && callee.return_source.is_some() {
                                 // With no live input reference leaves, an initialized
                                 // shared result can only come from immutable static
@@ -5280,7 +5318,7 @@ fn check_function_body(
                             LeafOrigin::Static => {
                                 !loan.mutable
                                     && loan.sources.iter().all(|source: &SourceBound| {
-                                        source.origin.root == Root::Static
+                                        matches!(source.origin.root, Root::Static | Root::Nothing)
                                     })
                             }
                             LeafOrigin::Inputs { exact, .. } => {
@@ -5296,7 +5334,8 @@ fn check_function_body(
                                 } else {
                                     !loan.sources.is_empty()
                                         && loan.sources.iter().all(|bound| {
-                                            (bound.origin.root == Root::Static && !loan.mutable)
+                                            bound.origin.root == Root::Nothing
+                                                || (bound.origin.root == Root::Static && !loan.mutable)
                                                 || expected.iter().any(|source| {
                                                     source.origin.root == bound.origin.root
                                                         && is_prefix(
@@ -5329,6 +5368,8 @@ fn check_function_body(
                                         Some(ReturnSource::Parameter { .. } | ReturnSource::Static),
                                         Root::Static,
                                     ) => !loan.mutable,
+                                    (Some(ReturnSource::Parameter { .. }), Root::Nothing) => true,
+                                    (Some(ReturnSource::Static), Root::Nothing) => !loan.mutable,
                                     _ => false,
                                 }
                             })
@@ -6271,8 +6312,11 @@ fn observed_return_contract(
             };
             if actual
                 .iter()
-                .all(|source: &SourceBound| source.origin.root == Root::Static)
+                .all(|source: &SourceBound| matches!(source.origin.root, Root::Static | Root::Nothing))
             {
+                // An exclusive leaf has no static form. Its declaration stays.
+                let output = projected_type(&program.types, function.result, &leaf.projections).unwrap();
+                if matches!(program.types[output].kind, TypeKind::Ref { mutable: true, .. }) { continue; }
                 Some(LeafOrigin::Static)
             } else {
                 let output =
@@ -6288,7 +6332,7 @@ fn observed_return_contract(
                 // A container's leaf stands for all its elements.
                 let mut exact = !classes::grouped(&leaf.projections);
                 for source in actual {
-                    if source.origin.root == Root::Static {
+                    if matches!(source.origin.root, Root::Static | Root::Nothing) {
                         exact = false;
                         continue;
                     }

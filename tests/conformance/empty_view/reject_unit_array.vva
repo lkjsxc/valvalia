@@ -1,0 +1,4 @@
+// expect: reject E_BORROW 3
+// One element of no size is still an element.
+fn pick(_: &mut i64) -> &mut [()] { let mut local = [()]; &mut local }
+pub fn probe() -> i64 { let mut base = 1i64; pick(&mut base).len() as i64 }

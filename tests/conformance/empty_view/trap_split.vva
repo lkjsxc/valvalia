@@ -1,0 +1,3 @@
+// expect: trap R0003
+fn empty(_: &i64) -> &[i64] { &[] }
+pub fn probe() -> i64 { let base = 1i64; empty(&base)[..1].len() as i64 }

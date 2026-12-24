@@ -872,6 +872,15 @@ value, and a path through the view never names a part of it. The element must
 be sized and may not hold an exclusive reference or a guard. An exclusive view
 of a non-Copy value is refused with `E_OBLIGATION` where a must-consume owner
 in the program can carry that type.
+A `slice-borrow` of a zero-length array covers no storage. The checker first
+checks the access to the array. The view's loan then names no part of the
+array and keeps no link to the loans that reach it, so the array may end or be
+borrowed again while the view lives. The view conflicts with nothing. It may be
+returned where a shared view of static storage may, and also as an exclusive
+view where the result declares an input. The length in the type decides: a view
+of an empty Vec and an empty `view-range` keep their owner's loan. A joined loan
+keeps the sources of every path, so a path with an empty view frees nothing that
+another path lends. See the [cases](../tests/conformance/empty_view/).
 A `read` that copies a shared reference gives the copy the loan stored with
 that reference. Where the reference is stored in a local place, the copy takes
 that loan alone, also when the place is one of several. It keeps no link to

@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 6
+// The empty arm does not free the value that the other arm lends.
+pub fn probe() -> i64 {
+    let mut value = 1i64;
+    let view: &mut [i64] = if value == 1 { std::slice::from_mut(&mut value) } else { &mut [] };
+    let seen = value;
+    view[0] = 42;
+    seen
+}

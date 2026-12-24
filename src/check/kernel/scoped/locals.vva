@@ -124,7 +124,7 @@ impl Observation {
     fn canonical_place(&self, node: &Origin) -> Option<Place> {
         let local = match node.root {
             Root::Local(local) | Root::Parameter(local) => local,
-            Root::Static => return None,
+            Root::Static | Root::Nothing => return None,
         };
         let mut projections = Vec::new();
         if matches!(node.root, Root::Parameter(_)) && self.parameter_references.contains(&local) {

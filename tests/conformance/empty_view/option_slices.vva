@@ -1,0 +1,29 @@
+// expect: value 42
+// witness: {}
+#[derive(Debug, PartialEq)]
+struct Item { name: String, count: i64 }
+
+fn total(items: &[Item]) -> i64 { let mut sum = 0; for item in items { sum += item.count; } sum }
+fn joined(first: &Option<i64>, second: &Option<i64>) -> Vec<i64> {
+    let mut all = first.as_slice().to_vec();
+    all.extend_from_slice(second.as_slice());
+    all
+}
+
+pub fn probe() -> i64 {
+    let mut some = Some(Item { name: String::from("a"), count: 40 });
+    let mut none: Option<Item> = None;
+    assert!(total(some.as_slice()) == 40 && total(none.as_slice()) == 0);
+    for item in some.as_mut_slice() { item.count += 1; item.name.push('b'); }
+    for item in none.as_mut_slice() { item.count += 1; }
+    assert!(none.as_mut_slice().is_empty() && none == None);
+    if let Some(item) = some.as_mut_slice().first_mut() { item.count += 1; }
+    assert!(some.as_slice()[0].name == "ab");
+
+    assert!(joined(&Some(1), &None) == vec![1] && joined(&None, &None).is_empty() && joined(&Some(1), &Some(2)) == vec![1, 2]);
+    let words = Some("one");
+    assert!(words.as_slice().len() == 1 && words.as_slice()[0] == "one");
+    let nested: Option<Option<i64>> = Some(None);
+    assert!(nested.as_slice().len() == 1 && nested.as_slice()[0].as_slice().is_empty());
+    some.unwrap().count
+}

@@ -183,7 +183,7 @@ fn target(facts: &TypeFacts, types: &[Type], function: &Function, source: &Sourc
     let mut result = Target { input: None, path: Vec::new(), exact: source.exact, strict: false, direct: true,
         depth: Depth::Outside, referent };
     match origin.root {
-        Root::Static => {}
+        Root::Static | Root::Nothing => {}
         Root::Local(local) => {
             if through_loan {
                 result.depth = source_depth(facts, types, function, function.locals[local].ty, &origin.projections,

@@ -1,0 +1,4 @@
+// expect: trap R0003
+// Choosing the empty array is checked, although the view covers none of it.
+fn view(rows: &[[i64; 0]], index: usize) -> &[i64] { &rows[index] }
+pub fn probe() -> i64 { let rows: [[i64; 0]; 2] = [[], []]; view(&rows, 1).len() as i64 + view(&rows, 2).len() as i64 }

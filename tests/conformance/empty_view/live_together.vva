@@ -1,0 +1,22 @@
+// expect: value 42
+// witness: {}
+// Empty views exclude nothing, and a value taken out of a loop leaves one.
+pub fn probe() -> i64 {
+    let first: &mut [String] = &mut [];
+    let second: &mut [String] = &mut [];
+    assert!(first.len() == 0 && second.len() == 0);
+    let (left, right) = first.split_at_mut(0);
+    assert!(left.is_empty() && right.is_empty() && second.is_empty());
+
+    let mut items = [20i64, 21, 1];
+    let mut rest: &mut [i64] = &mut items;
+    let mut total = 0;
+    while !rest.is_empty() {
+        let whole = std::mem::replace(&mut rest, &mut []);
+        let (first, tail) = whole.split_at_mut(1);
+        total += first[0];
+        rest = tail;
+    }
+    assert!(rest.is_empty());
+    total
+}

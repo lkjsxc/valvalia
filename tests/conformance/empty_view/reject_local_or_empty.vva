@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 4
+fn pick(flag: bool, _: &mut i64) -> &mut [i64] {
+    let mut local = [1i64];
+    if flag { return &mut local[..]; }
+    &mut []
+}
+pub fn probe() -> i64 { let mut base = 1i64; pick(true, &mut base).len() as i64 }

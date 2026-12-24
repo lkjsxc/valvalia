@@ -29,7 +29,7 @@ fn prefixes(program: &Program, function: &Function, origin: &Origin, declaration
                 else { return Vec::new(); };
             (ty, start)
         }
-        Root::Static => return Vec::new(),
+        Root::Static | Root::Nothing => return Vec::new(),
     };
     let mut owners = Vec::new();
     let mut next = start;
@@ -85,7 +85,7 @@ fn contains_invariant(types: &[Type], ty: usize, declarations: &BTreeMap<usize, 
 // owner at the origin or above it.
 fn enters_owner(program: &Program, function: &Function, write: &Enclosed, declarations: &BTreeMap<usize, Declaration>)
     -> bool {
-    if write.origin.root == Root::Static { return false; }
+    if matches!(write.origin.root, Root::Static | Root::Nothing) { return false; }
     let types = &program.types;
     let mut part = write.referent;
     while let Referent::Lent(ty) = part {
@@ -118,7 +118,7 @@ fn origin_type(program: &Program, function: &Function, origin: &Origin) -> Optio
             let (_, ty, start) = mutations::parameter_path(function, types, index, &origin.projections)?;
             (ty, start)
         }
-        Root::Static => return None,
+        Root::Static | Root::Nothing => return None,
     };
     for step in &origin.projections[start..] { ty = place_step(types, function, ty, step)?; }
     Some(ty)
@@ -244,7 +244,7 @@ impl Placement<'_> {
                 // Callers rely on this, so an origin with no known type counts as an owner.
                 let safe = match origin_type(self.program, self.function, &effect.origin) {
                     Some(ty) => !contains_invariant(&self.program.types, ty, self.declarations),
-                    None => effect.origin.root == Root::Static,
+                    None => matches!(effect.origin.root, Root::Static | Root::Nothing),
                 };
                 if !safe { return Err(failed_escape(self.function, site)); }
             }

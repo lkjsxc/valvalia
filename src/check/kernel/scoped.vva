@@ -263,7 +263,7 @@ impl InputRegions {
     /// A view stored behind another outlives it, as the type of the outer one
     /// requires. So any region on the way to the source is enough.
     fn proves(&self, source: &SourceBound, required: &Region, scope: &Scope) -> bool {
-        if source.origin.root == Root::Static {
+        if matches!(source.origin.root, Root::Static | Root::Nothing) {
             return true;
         }
         let Some(paths) = self.roots.get(&source.origin.root) else {

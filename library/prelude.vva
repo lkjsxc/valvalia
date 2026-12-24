@@ -31,6 +31,19 @@ impl<T> Option<T> {
             Option::None => Option::None,
         }
     }
+    /// View the payload as a slice of length one, or None as an empty one.
+    pub fn as_slice(&self) -> &[T] {
+        match self {
+            Option::Some(value) => crate::slice::from_ref(value),
+            Option::None => &[],
+        }
+    }
+    pub fn as_mut_slice(&mut self) -> &mut [T] {
+        match self {
+            Option::Some(value) => crate::slice::from_mut(value),
+            Option::None => &mut [],
+        }
+    }
     // A string-literal message becomes the call site's static trap text in
     // the producer; this body serves every other message expression.
     pub fn expect(self, _message: &str) -> T {

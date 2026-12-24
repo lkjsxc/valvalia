@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// A caller cannot know that the result was empty.
+fn pick(slot: &mut Option<i64>) -> &mut [i64] { match slot { Some(value) => std::slice::from_mut(value), None => &mut [] } }
+pub fn probe() -> i64 {
+    let mut slot: Option<i64> = None;
+    let view = pick(&mut slot);
+    slot = Some(42);
+    view.len() as i64
+}

@@ -116,6 +116,9 @@ pub(crate) enum Root {
     Static,
     Local(usize),
     Parameter(usize),
+    /// No storage: the referent of a view of a zero-length array. No access
+    /// reaches it, so nothing overlaps it, not even another such view.
+    Nothing,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -130,7 +133,7 @@ impl Storage {
     }
 
     pub(crate) fn overlaps(&self, other: &Self) -> bool {
-        self.root == other.root && path_overlaps(&self.projections, &other.projections)
+        self.root == other.root && self.root != Root::Nothing && path_overlaps(&self.projections, &other.projections)
     }
 
     pub(crate) fn project(&self, path: &[Projection]) -> Self {

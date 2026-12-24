@@ -169,7 +169,7 @@ fn base(types: &[Type], function: &Function, root: &Root) -> Option<usize> {
                 _ => Some(ty),
             }
         }
-        Root::Static => None,
+        Root::Static | Root::Nothing => None,
     }
 }
 
@@ -361,7 +361,7 @@ pub(super) fn read(
             };
             loan.clone()
         } else {
-            let mut sources = if address.root == Root::Static {
+            let mut sources = if matches!(address.root, Root::Static | Root::Nothing) {
                 vec![SourceBound { origin: address.clone(), exact: false, partitions: Vec::new(), cut: 0 }]
             } else { vec![entry(&address)] };
             if let Some(permitted) = state.stores.get(&address) {
@@ -461,7 +461,7 @@ pub(super) fn advances(types: &[Type], function: &Function, address: &Origin, lo
 }
 fn advanced(address: &Origin, loan: &Loan, source: &SourceBound) -> bool {
     let original = entry(address);
-    !loan.mutable && loan.parents.is_empty() && (source.origin.root == Root::Static
+    !loan.mutable && loan.parents.is_empty() && (matches!(source.origin.root, Root::Static | Root::Nothing)
         || source.cut == original.cut && source.partitions.is_empty()
             && is_prefix(&original.origin.projections, &source.origin.projections) && source.origin.root == original.origin.root)
 }
@@ -501,7 +501,7 @@ pub(super) fn external(
     for source in &loan.sources {
         if source.origin == original.origin && source.cut == original.cut && source.exact { continue; }
         if let Some(permitted) = state.stores.get(address) {
-            if source.origin.root == Root::Static || permitted.iter().any(|input|
+            if matches!(source.origin.root, Root::Static | Root::Nothing) || permitted.iter().any(|input|
                 input.origin.root == source.origin.root && input.cut == source.cut
                 && is_prefix(&input.origin.projections, &source.origin.projections)) { continue; }
         }
@@ -532,7 +532,8 @@ pub(super) fn write(
                 let own = entry(&address);
                 for source in &loan.sources {
                     // Restoring the entry referent lends nothing new.
-                    if source.origin == own.origin && source.cut == own.cut || source.origin.root == Root::Static { continue; }
+                    if source.origin == own.origin && source.cut == own.cut
+                        || matches!(source.origin.root, Root::Static | Root::Nothing) { continue; }
                     let mut kept = loan.clone();
                     kept.sources = vec![source.clone()];
                     normal(&mut kept, types, function, line)?;
@@ -543,6 +544,8 @@ pub(super) fn write(
                 }
             }
             Root::Static => return Err(error(line, "E_BORROW", "stored view requires writable storage")),
+            // A view with no element traps before the store.
+            Root::Nothing => {}
         }
     }
     Ok(())

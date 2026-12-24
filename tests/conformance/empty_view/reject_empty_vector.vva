@@ -1,0 +1,4 @@
+// expect: reject E_BORROW 3
+// A Vec with no element can still have storage.
+fn pick(_: &mut i64) -> &mut [i64] { let mut local: Vec<i64> = Vec::new(); local.as_mut_slice() }
+pub fn probe() -> i64 { let mut base = 1i64; pick(&mut base).len() as i64 }

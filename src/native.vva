@@ -1353,8 +1353,15 @@ impl<'a> Body<'a> {
                     self.mark(*dst);
                     return Ok(());
                 }
+                // This also emits the checks of the place itself.
                 self.collection(place)?;
-                self.a.load(A, BP, self.scratch[0]);
+                if matches!(self.program.types[source].kind, TypeKind::Array { len: 0usize, .. }) {
+                    // The view may outlive the array, so it never names it.
+                    // Sixteen is a multiple of every element's alignment.
+                    self.a.immediate(A, 16);
+                } else {
+                    self.a.load(A, BP, self.scratch[0]);
+                }
                 self.write_word(*dst, 0, A);
                 self.a.load(A, BP, self.scratch[1]);
                 self.write_word(*dst, 1, A);

@@ -1,0 +1,31 @@
+// expect: value 42
+// witness: {}
+// The element type runs no destructor and needs no size.
+struct Loud<'a> { log: &'a std::cell::Cell<i64> }
+impl Drop for Loud<'_> { fn drop(&mut self) { self.log.set(self.log.get() + 1); } }
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Mark;
+
+fn view<T>(slot: &Option<T>) -> &[T] { match slot { Some(value) => std::slice::from_ref(value), None => &[] } }
+fn change<T>(slot: &mut Option<T>) -> &mut [T] { match slot { Some(value) => std::slice::from_mut(value), None => &mut [] } }
+
+pub fn probe() -> i64 {
+    let log = std::cell::Cell::new(0i64);
+    {
+        let mut none: Option<Loud> = None;
+        assert!(change(&mut none).is_empty() && view(&none).len() == 0);
+        let some = Some(Loud { log: &log });
+        assert!(view(&some).len() == 1 && log.get() == 0);
+    }
+    assert!(log.get() == 1);
+
+    let mut unit: Option<()> = None;
+    let mut mark: Option<Mark> = None;
+    assert!(change(&mut unit).is_empty() && change(&mut mark).is_empty());
+    mark = Some(Mark);
+    assert!(change(&mut mark).len() == 1 && view(&mark)[0] == Mark);
+    let wide: Option<i128> = None;
+    let nested: Option<[i64; 0]> = Some([]);
+    assert!(view(&wide).iter().count() == 0 && view(&nested).len() == 1 && view(&nested)[0].is_empty());
+    42
+}

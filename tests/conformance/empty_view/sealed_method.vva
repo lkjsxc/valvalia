@@ -1,0 +1,17 @@
+// expect: value 12
+// An empty view lends no part of a sealed value, so a method may return one.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn none(&mut self) -> &mut [usize] { self.value = 12usize; &mut [] }
+}
+
+pub fn probe() -> usize {
+    let mut percent = Percent::new(3usize);
+    let length = percent.none().len();
+    percent.read() + length
+}

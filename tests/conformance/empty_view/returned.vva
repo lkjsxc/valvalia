@@ -1,0 +1,26 @@
+// expect: value 42
+// witness: {}
+struct Owner { name: String }
+
+fn shared<T>(slot: &Option<T>) -> &[T] { match slot { Some(value) => std::slice::from_ref(value), None => &[] } }
+fn exclusive<T>(slot: &mut Option<T>) -> &mut [T] { match slot { Some(value) => std::slice::from_mut(value), None => &mut [] } }
+fn after<'a>(items: &'a mut [i64], key: i64) -> &'a mut [i64] {
+    for index in 0..items.len() { if items[index] == key { return &mut items[index + 1..]; } }
+    &mut []
+}
+fn fallback(items: Option<&mut [i64]>) -> usize { items.unwrap_or(&mut []).len() }
+
+pub fn probe() -> i64 {
+    let mut some = Some(Owner { name: String::from("a") });
+    let mut none: Option<Owner> = None;
+    assert!(shared(&some).len() == 1 && shared(&none).is_empty());
+    for owner in exclusive(&mut some).iter_mut() { owner.name.push('b'); }
+    for owner in exclusive(&mut none).iter_mut() { owner.name.push('b'); }
+    assert!(some.unwrap().name == "ab" && none.is_none());
+
+    let mut items = [1i64, 2, 3];
+    after(&mut items, 1)[1] = 40;
+    assert!(after(&mut items, 9).is_empty());
+    assert!(fallback(None) == 0 && fallback(Some(&mut items)) == 3);
+    items[1] + items[2]
+}

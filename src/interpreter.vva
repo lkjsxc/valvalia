@@ -437,6 +437,13 @@ pub struct RunResult {
 struct Location {
     index: usize,
 }
+impl Location {
+    /// The target of a view of a zero-length array. It names no cell, so
+    /// every lookup through it fails.
+    fn nowhere() -> Location {
+        Location { index: usize::MAX }
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SequenceExtent {
     start: usize,
@@ -1235,6 +1242,8 @@ impl<H: Host> Interpreter<'_, H> {
         result
     }
     fn access(&self, access: &Access, write: bool, initialized: bool) -> Result<(), RunError> {
+        // A view of no storage reads and writes nothing, and conflicts with nothing.
+        if access.cell == Location::nowhere() { return self.sequence(access).map(|_| ()); }
         let cell = self.cell(access.cell)?;
         if initialized {
             self.value(access.cell)?;
@@ -1336,7 +1345,7 @@ impl<H: Host> Interpreter<'_, H> {
         {
             return Err(self.invalid("reference tag differs from its borrow"));
         }
-        if !self.same_occupant(reference.target, reference.identity) {
+        if reference.target != Location::nowhere() && !self.same_occupant(reference.target, reference.identity) {
             return Err(self.error(
                 InterpreterError::DanglingReference,
                 "reference points to a retired occupant of a reused slot",
@@ -1410,7 +1419,8 @@ impl<H: Host> Interpreter<'_, H> {
         for parent in &parents {
             self.loans.get_mut(parent).unwrap().children += 1;
         }
-        let identity = self.cell(access.cell)?.identity;
+        let stored = access.cell != Location::nowhere();
+        let identity = if stored { self.cell(access.cell)?.identity } else { 0 };
         self.loans.insert(
             tag,
             Loan {
@@ -1423,8 +1433,10 @@ impl<H: Host> Interpreter<'_, H> {
                 children: 0,
             },
         );
-        self.loan_targets[access.cell.index].push(tag);
-        self.adjust_walk(Some(access.cell), 1, true);
+        if stored {
+            self.loan_targets[access.cell.index].push(tag);
+            self.adjust_walk(Some(access.cell), 1, true);
+        }
         Ok(Value::Reference(Reference {
             callable: access.callable,
             witness: access.witness,
@@ -1464,10 +1476,12 @@ impl<H: Host> Interpreter<'_, H> {
             if self.loan_finished(tag) {
                 let loan = self.loans.remove(&tag).unwrap();
                 self.free_tags.push(tag);
-                let targets = &mut self.loan_targets[loan.target.index];
-                let position = targets.iter().position(|live| *live == tag).unwrap();
-                targets.swap_remove(position);
-                self.adjust_walk(Some(loan.target), 1, false);
+                if loan.target != Location::nowhere() {
+                    let targets = &mut self.loan_targets[loan.target.index];
+                    let position = targets.iter().position(|live| *live == tag).unwrap();
+                    targets.swap_remove(position);
+                    self.adjust_walk(Some(loan.target), 1, false);
+                }
                 for parent in loan.parents {
                     if !self.loans.contains_key(&parent) {
                         return Err(self.error(
@@ -1534,9 +1548,35 @@ impl<H: Host> Interpreter<'_, H> {
             if matches!(projection, Projection::Field(_) | Projection::VariantField(_, _)) {
                 self.require_representation(frame.function, access.ty)?;
             }
+            // Indexing reads its collection through `sequence`, which also covers
+            // a view of no storage. Every other step needs a stored value.
+            if let Projection::Index(index) = projection {
+                let index = self.local(frame, *index)?;
+                self.access(&index, false, true)?;
+                if index.ty != ir::U64 {
+                    return Err(self.invalid("collection index must be usize"));
+                }
+                let Value::Bits(index) = self.value(index.cell)? else {
+                    return Err(self.invalid("index is not scalar"));
+                };
+                let inner = match self.kind(access.ty)? {
+                    TypeKind::Vec { inner }
+                    | TypeKind::Array { inner, .. }
+                    | TypeKind::Slice { inner, .. } => *inner,
+                    _ => return Err(self.invalid("indexing requires a collection")),
+                };
+                let elements = self.sequence(&access)?;
+                access.cell = elements
+                    .get(*index as usize)
+                    .ok_or_else(|| self.trap(3, "index out of bounds"))?;
+                access.extent = Span::none();
+                access.ty = inner;
+                continue;
+            }
             let value = self.value(access.cell)?;
             match projection {
-                Projection::Each | Projection::Knot(_) => return Err(self.invalid("class selector in instruction place")),
+                Projection::Each | Projection::Knot(_) | Projection::Index(_) =>
+                    return Err(self.invalid("class selector in instruction place")),
                 Projection::Deref => match (self.kind(access.ty)?, value) {
                     (TypeKind::Ref { inner, mutable }, Value::Reference(reference))
                         if *inner == reference.referent && *mutable == reference.mutable =>
@@ -1638,31 +1678,9 @@ impl<H: Host> Interpreter<'_, H> {
                     }
                     _ => return Err(self.invalid("variant projection requires an enum")),
                 },
-                Projection::Index(index) => {
-                    let index = self.local(frame, *index)?;
-                    self.access(&index, false, true)?;
-                    if index.ty != ir::U64 {
-                        return Err(self.invalid("collection index must be usize"));
-                    }
-                    let Value::Bits(index) = self.value(index.cell)? else {
-                        return Err(self.invalid("index is not scalar"));
-                    };
-                    let inner = match self.kind(access.ty)? {
-                        TypeKind::Vec { inner }
-                        | TypeKind::Array { inner, .. }
-                        | TypeKind::Slice { inner, .. } => *inner,
-                        _ => return Err(self.invalid("indexing requires a collection")),
-                    };
-                    let elements = self.sequence(&access)?;
-                    access.cell = elements
-                        .get(*index as usize)
-                        .ok_or_else(|| self.trap(3, "index out of bounds"))?;
-                    access.extent = Span::none();
-                    access.ty = inner;
-                }
             }
         }
-        self.cell(access.cell)?;
+        if access.cell != Location::nowhere() { self.cell(access.cell)?; }
         Ok(access)
     }
     // These checks restate the must-consume rules on values, without using the
@@ -2456,6 +2474,12 @@ impl<H: Host> Interpreter<'_, H> {
         Ok(values)
     }
     fn sequence(&self, access: &Access) -> Result<Elements<'_>, RunError> {
+        if access.cell == Location::nowhere() {
+            if access.extent != Span::some(SequenceExtent { start: 0, count: 0, single: false }) {
+                return Err(self.invalid("a view of no storage has an element"));
+            }
+            return Ok(Elements { cells: None, single: access.cell, count: 0 });
+        }
         if let Some(extent) = access.extent.get() {
             if extent.single {
                 self.value(access.cell)?;
@@ -3201,6 +3225,16 @@ impl<H: Host> Interpreter<'_, H> {
                     if !matches!(self.kind(inner)?, TypeKind::Slice { inner, .. } if *inner == element)
                     {
                         return Err(self.invalid("slice element differs"));
+                    }
+                    if matches!(self.kind(source.ty)?, TypeKind::Array { len: 0usize, .. }) && !source.extent.is_some() {
+                        // The view covers no storage, so it keeps nothing of the array.
+                        if mutable && !source.writable {
+                            return Err(self.error(InterpreterError::ConflictingAccess, "mutable borrow through an immutable place"));
+                        }
+                        self.access(&source, mutable, true)?;
+                        source.cell = Location::nowhere();
+                        source.permissions = Vec::new();
+                        source.extent = Span::some(SequenceExtent { start: 0, count: 0, single: false });
                     }
                 } else if inner != source.ty {
                     return Err(self.invalid("borrow referent type differs"));
