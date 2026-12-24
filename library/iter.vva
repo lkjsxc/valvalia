@@ -413,7 +413,7 @@ impl<I: Iterator> IteratorExt<I> for I {
         flat_map(self, function)
     }
     fn flatten(self) -> Flatten<I> where I::Item: IntoIterator {
-        FlattenState { iterator: self, inner: None }
+        FlattenState { iterator: self, ended: false, inner: None }
     }
     fn peekable(self) -> Peekable<I> {
         PeekableState { iterator: self, peeked: None }
@@ -617,6 +617,8 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> Option<B>> Iterator for FilterMap<I, F
 pub struct FlatMapState<I, F, J> {
     iterator: I,
     function: F,
+    // The outer iterator is not asked again after its first None.
+    ended: bool,
     inner: Option<J>,
 }
 pub type FlatMap<I, U, F> = FlatMapState<I, F, <U as IntoIterator>::IntoIter>;
@@ -624,7 +626,7 @@ pub fn flat_map<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U>(
     iterator: I,
     function: F,
 ) -> FlatMap<I, U, F> {
-    FlatMapState { iterator, function, inner: None }
+    FlatMapState { iterator, function, ended: false, inner: None }
 }
 impl<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: Iterator> Iterator for FlatMapState<I, F, J>
     where U: IntoIterator<IntoIter = J>
@@ -638,8 +640,11 @@ impl<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: Iterator> Iterator
                 }
             }
             self.inner = None;
-            let outer = self.iterator.next()?;
-            self.inner = Some((self.function)(outer).into_iter());
+            if self.ended { return None; }
+            match self.iterator.next() {
+                Some(outer) => self.inner = Some((self.function)(outer).into_iter()),
+                None => self.ended = true,
+            }
         }
     }
 }
@@ -647,6 +652,7 @@ impl<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: Iterator> Iterator
 /// Visit the items of each sequence that the iterator yields.
 pub struct FlattenState<I, J> {
     iterator: I,
+    ended: bool,
     inner: Option<J>,
 }
 pub type Flatten<I> = FlattenState<I, <<I as Iterator>::Item as IntoIterator>::IntoIter>;
@@ -662,8 +668,11 @@ impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> Iterator for FlattenSt
                 }
             }
             self.inner = None;
-            let outer = self.iterator.next()?;
-            self.inner = Some(outer.into_iter());
+            if self.ended { return None; }
+            match self.iterator.next() {
+                Some(outer) => self.inner = Some(outer.into_iter()),
+                None => self.ended = true,
+            }
         }
     }
 }

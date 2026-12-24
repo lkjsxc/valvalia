@@ -2869,7 +2869,9 @@ after it returns `None`.
 [`flat_map`](../tests/conformance/library_slice3/flat_map_pages.vva) and
 [`flatten`](../tests/conformance/library_slice3/flatten_peekable.vva) are lazy:
 the next outer item is requested only after the current inner sequence ends and
-has been destroyed. The inner sequence may
+has been destroyed. After its first `None` the outer iterator is
+[not asked again](../tests/conformance/library_slice4/flatten_ended.vva).
+The inner sequence may
 [borrow the outer item](../tests/conformance/library_slice3/flat_map_borrowed.vva)
 or the closure's captures. `peekable` remembers one item, including the end, for
 `peek` and `next_if`. `copied` and `cloned` follow any iterator of shared
