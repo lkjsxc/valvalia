@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// The element's own destructor reads the view when the vector goes.
+struct Note<'a> { text: &'a String }
+impl Drop for Note<'_> { fn drop(&mut self) { let _ = self.text.len(); } }
+pub fn probe() -> usize {
+    let mut a = "x".to_string();
+    let v = vec![Note { text: &a }];
+    let n = v[0].text.len();
+    a.push('y');
+    n * 10 + a.len()
+}

@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+// The copied element outlives the vector's last use and still points into `a`.
+pub fn probe() -> usize {
+    let a = vec!["x".to_string()];
+    let v: Vec<&String> = a.iter().collect();
+    let w: &String = v[0];
+    drop(a);
+    w.len()
+}

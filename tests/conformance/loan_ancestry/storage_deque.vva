@@ -1,0 +1,11 @@
+// expect: value 12
+// witness: {}
+use std::collections::VecDeque;
+pub fn probe() -> usize {
+    let mut a = "x".to_string();
+    let mut m: VecDeque<&str> = VecDeque::new();
+    m.push_back(&a);
+    let n = m[0].len();
+    a.push('y');
+    n * 10 + a.len()
+}

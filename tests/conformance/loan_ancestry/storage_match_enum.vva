@@ -1,0 +1,12 @@
+// expect: value 1
+// witness: {}
+// The arms take the payload of `c`. What is left of it only frees memory.
+enum Text<'a> { Viewed(&'a [u8]), Owned(Vec<u8>) }
+fn make<'a>(a: &'a [u8]) -> Text<'a> { if a.len() > 9 { Text::Owned(a.to_vec()) } else { Text::Viewed(a) } }
+pub fn probe() -> usize {
+    let a = vec![65u8];
+    let c = make(&a);
+    let n = match c { Text::Viewed(x) => x.len(), Text::Owned(x) => x.len() };
+    let b = (a, n);
+    b.1
+}

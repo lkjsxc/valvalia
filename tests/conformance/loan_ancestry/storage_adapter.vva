@@ -1,0 +1,9 @@
+// expect: value 4
+// witness: {}
+// The iterator owns the array's items next to a closure that counts.
+pub fn probe() -> i32 {
+    let mut n = 0i32;
+    let mut it = [1i32, 2].into_iter().skip_while(|v| { n += 1; *v < 2 });
+    let x = it.next();
+    n + x.unwrap_or(0)
+}

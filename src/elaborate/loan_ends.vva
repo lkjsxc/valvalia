@@ -7,9 +7,9 @@ use super::{array_drop_order, borrow_cleanup::Dependencies, ir, live_indices, Bu
 use ir::Op;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Destruction of the whole value ends loans and nothing else.
+/// Destruction of the whole value ends loans, releases memory and does nothing else.
 const WHOLE: u8 = 1u8;
-/// A closure that also owns values: only its captured references end early.
+/// A closure that also owns values whose drop shows: only its captured references end early.
 const CAPTURES: u8 = 2u8;
 
 /// Locals that an operation reads, borrows, writes through or consumes.
@@ -686,7 +686,7 @@ impl Builder<'_, '_> {
             let kind = match seen {
                 Some(kind) => kind,
                 None => {
-                    let kind = if self.carries_references(ty) && self.compiler.const_drop_trivial(ty) { WHOLE }
+                    let kind = if self.carries_references(ty) && self.compiler.silent_drop(ty, true) { WHOLE }
                         else if !self.compiler.closure_reference_fields(ty).is_empty() { CAPTURES } else { 0u8 };
                     known.insert(ty, kind);
                     kind

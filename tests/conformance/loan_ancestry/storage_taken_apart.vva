@@ -1,0 +1,11 @@
+// expect: value 4
+// witness: {}
+struct Part<'a> { text: &'a str, bytes: Vec<u8> }
+pub fn probe() -> usize {
+    let a = "abc".to_string();
+    let p = Part { text: &a, bytes: vec![1] };
+    let Part { text, bytes } = p;
+    let n = text.len() + bytes.len();
+    let b = (a, n);
+    b.1
+}

@@ -1,0 +1,12 @@
+// expect: value 1
+// witness: {}
+// A guard ends its borrow visibly, so the struct keeps it to the end of the block.
+use std::cell::{RefCell, RefMut};
+struct Held<'a> { g: RefMut<'a, i32>, v: Vec<i32> }
+pub fn probe() -> i32 {
+    let c = RefCell::new(1i32);
+    let mut s = Held { g: c.borrow_mut(), v: vec![3] };
+    *s.g += s.v[0];
+    let e = c.try_borrow().is_err();
+    if e { 1 } else { 0 }
+}

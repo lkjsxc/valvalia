@@ -2904,7 +2904,7 @@ impl Builder<'_, '_> {
             };
             if !temporary || self.extended.contains(&local) { continue; }
             let ty = self.ty(local);
-            if self.compiler.drop_is_observable(ty) { self.cleanup_place(ir::Place::local(local), line); }
+            if !self.compiler.silent_drop(ty, true) { self.cleanup_place(ir::Place::local(local), line); }
         }
     }
     fn cleanup_temporaries(&mut self, start: usize, line: usize) {

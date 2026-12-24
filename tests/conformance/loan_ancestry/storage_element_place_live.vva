@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// A reference to the vector itself keeps the vector and all it holds.
+pub fn probe() -> usize {
+    let mut a = "x y".to_string();
+    let v: Vec<&str> = a.split(' ').collect();
+    let w: &Vec<&str> = &v;
+    a.push('z');
+    w.len()
+}

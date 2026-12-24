@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+pub fn probe() -> i32 {
+    let mut n = 0i32;
+    let mut it = [1i32, 2, 3].into_iter().skip_while(|v| { n += 1; *v < 2 });
+    let x = it.next();
+    let seen = n;
+    seen + x.unwrap_or(0) + it.next().unwrap_or(0)
+}

@@ -110,39 +110,12 @@ impl Compiler<'_> {
         stored
     }
 
-    /// Whether destroying this value can run source code, release a guard or
-    /// give up an authority. Freed memory alone cannot be observed.
-    pub(super) fn drop_is_observable(&mut self, root: usize) -> bool {
-        let mut pending = vec![root];
-        let mut seen = BTreeSet::new();
-        while let Some(ty) = pending.pop() {
-            if !seen.insert(ty) { continue; }
-            let rigid = { self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty)) };
-            if rigid {
-                if !self.satisfies_bound(ty, "Copy") { return true; }
-                continue;
-            }
-            if self.has_destructor(ty) { return true; }
-            if is_copy(&self.types, ty) { continue; }
-            match &self.types[ty].kind {
-                ir::TypeKind::Ref { .. } | ir::TypeKind::Str => {}
-                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner }
-                | ir::TypeKind::Box { inner } | ir::TypeKind::Slice { inner, .. } => pending.push(*inner),
-                ir::TypeKind::Struct { fields, .. } => {
-                    for field in fields { pending.push(field.ty); }
-                }
-                ir::TypeKind::Enum { variants, .. } => {
-                    for variant in variants {
-                        for field in &variant.fields { pending.push(field.ty); }
-                    }
-                }
-                _ => return true,
-            }
-        }
-        false
-    }
+    pub(super) fn const_drop_trivial(&mut self, ty: usize) -> bool { self.silent_drop(ty, false) }
 
-    pub(super) fn const_drop_trivial(&mut self, ty: usize) -> bool {
+    /// Whether the program cannot tell when the value is destroyed: no destructor
+    /// of its own runs, and no guard, count or authority ends. With `storage`, the
+    /// value may also release memory.
+    pub(super) fn silent_drop(&mut self, ty: usize, storage: bool) -> bool {
         let mut pending = vec![ty];
         let mut seen = BTreeSet::new();
         while let Some(ty) = pending.pop() {
@@ -153,7 +126,7 @@ impl Compiler<'_> {
                 if !self.satisfies_bound(ty, "Copy") { return false; }
                 continue;
             }
-            if self.has_destructor(ty) { return false; }
+            if self.has_destructor(ty) && !(storage && self.only_empties_storage(ty)) { return false; }
             if is_copy(&self.types, ty) { continue; }
             match &self.types[ty].kind {
                 ir::TypeKind::Unit | ir::TypeKind::Bool | ir::TypeKind::Char
@@ -167,10 +140,20 @@ impl Compiler<'_> {
                         for field in &variant.fields { pending.push(field.ty); }
                     }
                 }
+                ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner }
+                | ir::TypeKind::Slice { inner, .. } if storage => pending.push(*inner),
+                ir::TypeKind::Str if storage => {}
                 _ => return false,
             }
         }
         true
+    }
+
+    /// The library collections whose destructor only drops the elements in order.
+    /// The elements are fields of the type, so the caller judges them as well.
+    fn only_empties_storage(&self, ty: usize) -> bool {
+        self.applications.get(&ty).is_some_and(|(name, _)| matches!(name.as_str(),
+            "$std::iter::IntoIter" | "$std::vec_deque::VecDeque" | "$std::ordered_map::BTreeMap"))
     }
 
     pub(super) fn check_const_function(&mut self, source: usize, function: &ir::Function,

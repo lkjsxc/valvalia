@@ -1,0 +1,10 @@
+// expect: value 14
+// witness: {}
+pub fn probe() -> usize {
+    let mut a = "x y".to_string();
+    let v: Vec<&str> = a.split(' ').collect();
+    let w: &str = v[0];
+    let k = w.len();
+    a.push('z');
+    k * 10 + a.len()
+}

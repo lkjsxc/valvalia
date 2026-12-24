@@ -1,0 +1,10 @@
+// expect: value 24
+// witness: {}
+struct Step<F> { f: F, v: Vec<i32> }
+impl<F: FnMut(i32) -> i32> Step<F> { fn go(&mut self, k: i32) -> i32 { (self.f)(k) + self.v.len() as i32 } }
+pub fn probe() -> i32 {
+    let mut n = 0i32;
+    let mut s = Step { f: |k: i32| { n += k; n }, v: vec![1, 2] };
+    let a = s.go(2);
+    n * 10 + a
+}

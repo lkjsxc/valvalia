@@ -1,0 +1,10 @@
+// expect: value 14
+// witness: {}
+// One arm still reads the vector, the other one changes its source.
+pub fn probe() -> usize {
+    let mut a = "x y".to_string();
+    let v: Vec<&str> = a.split(' ').collect();
+    let n = if v.len() > 1 { v[0].len() } else { a.push('q'); 0 };
+    a.push('z');
+    n * 10 + a.len()
+}

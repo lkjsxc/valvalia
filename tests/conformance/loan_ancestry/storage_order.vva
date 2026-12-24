@@ -1,0 +1,17 @@
+// expect: value 321
+// witness: {}
+// Destructors that show keep their place at the end of the block, in reverse order.
+use std::cell::RefCell;
+struct Last<'a> { log: &'a RefCell<Vec<i32>>, k: i32 }
+impl Drop for Last<'_> { fn drop(&mut self) { self.log.borrow_mut().push(self.k); } }
+pub fn probe() -> i32 {
+    let log = RefCell::new(Vec::new());
+    {
+        let a = vec![Last { log: &log, k: 1 }];
+        let b = Last { log: &log, k: 2 };
+        let n = a[0].k + b.k;
+        log.borrow_mut().push(n);
+    }
+    let v = log.borrow();
+    v[0] * 100 + v[1] * 10 + v[2]
+}

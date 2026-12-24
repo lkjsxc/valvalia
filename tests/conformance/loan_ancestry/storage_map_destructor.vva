@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+use std::collections::BTreeMap;
+struct Note<'a> { text: &'a String }
+impl Drop for Note<'_> { fn drop(&mut self) { let _ = self.text.len(); } }
+pub fn probe() -> usize {
+    let mut a = "x".to_string();
+    let mut m: BTreeMap<i32, Note> = BTreeMap::new();
+    m.insert(1, Note { text: &a });
+    let n = m[&1].text.len();
+    a.push('y');
+    n * 10 + a.len()
+}
