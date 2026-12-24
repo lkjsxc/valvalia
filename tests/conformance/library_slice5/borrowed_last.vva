@@ -1,0 +1,15 @@
+// expect: value 0
+// `last` on a borrowed iterator asks for every item, so nothing remains for its owner.
+pub fn probe() -> i32 {
+    let mut letters = "abc".chars();
+    if letters.by_ref().last() != Some('c') { return 1; }
+    if letters.next().is_some() { return 2; }
+    let mut bytes = "abc".bytes();
+    if bytes.by_ref().skip(1).last() != Some(99u8) { return 3; }
+    if bytes.next().is_some() { return 4; }
+    let values = [1i32, 2, 3];
+    let mut items = values.iter().copied();
+    if items.by_ref().last() != Some(3) { return 5; }
+    if items.next().is_some() { return 6; }
+    0
+}

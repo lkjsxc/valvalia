@@ -27,12 +27,12 @@ pub trait Iterator {
     }
 }
 // A borrowed iterator lends its position: an adapter over it leaves the rest.
+// Its `last` must exhaust the owner's iterator, so it keeps the default walk.
 impl<I: Iterator> Iterator for &mut I {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
     fn size_hint(&self) -> (usize, Option<usize>) { (**self).size_hint() }
     fn __valvalia_advance(&mut self, count: usize) -> usize { (**self).__valvalia_advance(count) }
-    fn __valvalia_last(&mut self) -> Option<I::Item> { (**self).__valvalia_last() }
 }
 impl<I: DoubleEndedIterator> DoubleEndedIterator for &mut I {
     fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
