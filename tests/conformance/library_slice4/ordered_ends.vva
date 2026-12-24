@@ -1,0 +1,26 @@
+// expect: value 0
+// Ordered map and set iterators walk from both ends and meet once.
+use std::collections::{BTreeMap, BTreeSet};
+pub fn probe() -> i32 {
+    let mut map = BTreeMap::new();
+    for key in [5i32, 1, 4, 2, 3, 6] { map.insert(key, key * 10); }
+    map.remove(&4);
+    let mut ends = map.iter();
+    if ends.len() != 5 || ends.next_back() != Some((&6, &60)) || ends.next() != Some((&1, &10)) { return 1; }
+    if ends.next_back() != Some((&5, &50)) || ends.next_back() != Some((&3, &30)) || ends.len() != 1 { return 2; }
+    if ends.next() != Some((&2, &20)) || ends.next_back() != None || ends.next() != None { return 3; }
+    if map.keys().rev().copied().collect::<Vec<i32>>() != vec![6, 5, 3, 2, 1] { return 4; }
+    if map.values().rev().take(2).copied().collect::<Vec<i32>>() != vec![60, 50] { return 5; }
+    let mut middle = map.range(2..6);
+    if middle.next_back() != Some((&5, &50)) || middle.next() != Some((&2, &20)) { return 6; }
+    if middle.next_back() != Some((&3, &30)) || middle.next() != None || middle.next_back() != None { return 7; }
+    if map.range(10..).next_back() != None { return 8; }
+    let mut owned = map.into_iter();
+    if owned.next_back() != Some((6, 60)) || owned.next() != Some((1, 10)) || owned.len() != 3 { return 9; }
+    if owned.rev().map(|(key, _)| key).collect::<Vec<i32>>() != vec![5, 3, 2] { return 10; }
+    let mut set = BTreeSet::new();
+    for key in [3i32, 1, 2] { set.insert(key); }
+    if set.iter().len() != 3 || set.iter().next_back() != Some(&3) { return 11; }
+    if set.into_iter().rev().collect::<Vec<i32>>() != vec![3, 2, 1] { return 12; }
+    0
+}

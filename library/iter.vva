@@ -75,6 +75,13 @@ impl<'a, T> IntoIterator for &'a Vec<T> {
 impl<I: Iterator> Iterator for Box<I> {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
+    fn size_hint(&self) -> (usize, Option<usize>) { (**self).size_hint() }
+}
+impl<I: DoubleEndedIterator> DoubleEndedIterator for Box<I> {
+    fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
+}
+impl<I: ExactSizeIterator> ExactSizeIterator for Box<I> {
+    fn len(&self) -> usize { (**self).len() }
 }
 
 // Structural for lowering resolves these declarations by library identity.
