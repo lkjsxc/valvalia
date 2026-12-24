@@ -1,0 +1,86 @@
+//! `std::turn::Turn` for turns whose operations and result are `()`. Its request
+//! type is the turn type again with `()` for every continuation, so a program
+//! matches a request as it matches a turn. The body is ordinary source.
+use super::{Expansion, REGION, REQUEST, UNIT, plain};
+use super::super::Result;
+use crate::ast::*;
+
+/// One turn type: its operations with their type arguments, and its result.
+#[derive(Clone)]
+pub(super) struct Stepped { pub declaration: usize, pub module: String, pub generics: Vec<GenericParam>,
+    pub args: Vec<TypeId>, pub target: TypeId, pub result: TypeId, pub span: Span }
+
+impl Expansion<'_> {
+    fn unit(&self, id: TypeId) -> bool {
+        id == UNIT || matches!(&self.p.types[id].kind, Type::Tuple(parts) if parts.is_empty())
+    }
+
+    /// The library loads `turn` only for programs that name it.
+    pub(super) fn steps(&mut self) -> Result<()> {
+        if self.names.modules.get(&"$std::turn".to_string()).is_none() { return Ok(()); }
+        for turn in self.stepped.clone() {
+            let owner = self.p.traits[turn.declaration].clone();
+            let mut unit = self.unit(turn.result);
+            for method in &owner.methods { unit = unit && self.unit(self.p.functions[*method].result); }
+            if unit { self.step(&turn, &owner)?; }
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, given: &Stepped, owner: &Trait) -> Result<()> {
+        let (span, module) = (given.span, given.module.clone());
+        let scope = self.names.scope(&module);
+        let root = self.p.generated_library_root(scope);
+        let request = self.request(given.declaration)?;
+        let turn = self.turn.unwrap();
+        let mut selected = vec![self.named(REGION, Vec::new(), scope, span)];
+        for argument in &given.args { selected.push(*argument); }
+        for _ in &owner.methods { selected.push(UNIT); }
+        let requests = self.named(&format!("{REQUEST}{request}"), selected, scope, span);
+        let asked = self.named(&format!("{REQUEST}{turn}"), vec![requests, UNIT], scope, span);
+        let pair = self.ty(Type::Tuple(vec![asked, given.target]), scope, span);
+        let result = self.named(&format!("{root}::Option"), vec![pair], scope, span);
+
+        let mut arms = Vec::new();
+        for method in &owner.methods {
+            let carried = self.p.functions[*method].params.len() - 1usize;
+            let name = self.p.functions[*method].name.clone();
+            let mut fields = Vec::new();
+            let mut values = Vec::new();
+            for argument in 0usize..carried {
+                fields.push(self.bound(&format!("$a{argument}"), scope, span));
+                values.push(self.local(&format!("$a{argument}"), scope, span));
+            }
+            fields.push(self.bound("$k", scope, span));
+            values.push(self.value(Expr::Tuple(Vec::new()), scope, span));
+            let inner = self.pattern(Pattern::Variant { path: plain(format!("{REQUEST}{request}::{name}"), Vec::new()), fields }, scope, span);
+            let pattern = self.pattern(Pattern::Variant { path: plain(format!("{REQUEST}{turn}::Request"), Vec::new()),
+                fields: vec![inner] }, scope, span);
+            let alone = self.built(format!("{REQUEST}{request}::{name}"), values, scope, span);
+            let alone = self.built(format!("{REQUEST}{turn}::Request"), vec![alone], scope, span);
+            let receiver = self.local("$k", scope, span);
+            let reply = self.value(Expr::Tuple(Vec::new()), scope, span);
+            let next = self.value(Expr::Method { receiver, name: "resume".to_string(), types: Vec::new(), args: vec![reply] }, scope, span);
+            let pair = self.value(Expr::Tuple(vec![alone, next]), scope, span);
+            let value = self.built(format!("{root}::Option::Some"), vec![pair], scope, span);
+            arms.push(Arm { pattern, guard: None, value, span });
+        }
+        let ended = self.pattern(Pattern::Wild, scope, span);
+        let pattern = self.pattern(Pattern::Variant { path: plain(format!("{REQUEST}{turn}::Done"), Vec::new()), fields: vec![ended] }, scope, span);
+        let value = self.value(Expr::Path(plain(format!("{root}::Option::None"), Vec::new())), scope, span);
+        arms.push(Arm { pattern, guard: None, value, span });
+        let subject = self.local("self", scope, span);
+        let value = self.value(Expr::Match { value: subject, arms }, scope, span);
+        let body = self.finish(value, scope, span);
+        let method = self.define(Function { const_qualified: false, type_results: Vec::new(), comptime: Vec::new(), template: None,
+            name: "step".to_string(), module: module.clone(), generics: Vec::new(), predicates: Vec::new(),
+            outlives: Vec::new(), result, body: Some(body), public: Visibility::Public, span, attrs: Vec::new(),
+            params: vec![Param { name: "self".to_string(), ty: given.target, mutable: false, span }] });
+        let trait_ty = self.named(&format!("{root}::turn::Turn"), Vec::new(), scope, span);
+        self.p.impls.push(Impl { module, generics: given.generics.clone(), predicates: Vec::new(), target: given.target,
+            trait_ty: Some(trait_ty), methods: vec![method], constants: Vec::new(), span, authored: None,
+            associated: vec![AssociatedType { name: "Asked".to_string(), generics: Vec::new(), predicates: Vec::new(),
+                bounds: Vec::new(), value: Some(asked), span, member_expansion: None }] });
+        Ok(())
+    }
+}

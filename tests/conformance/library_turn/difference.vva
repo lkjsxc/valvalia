@@ -1,0 +1,34 @@
+// expect: value 0
+// 4,001 requests against 4,000 leave one fill, one send and one withdrawn fill.
+use std::turn::interfere;
+trait Host { fn fill(&mut self, button: usize, colour: u8); fn send(&mut self, what: u32); }
+#[derive(Clone, Copy)]
+struct App { clicked: Option<usize>, buttons: usize }
+fn draw<H: Host>(h: &mut H, app: &App) {
+    for b in 0..app.buttons { h.fill(b, if app.clicked == Some(b) { 2 } else { 1 }); }
+    if let Some(b) = app.clicked { h.send(b as u32 * 100); }
+}
+struct Screen { fills: Vec<(usize, u8)>, sends: Vec<u32> }
+impl Host for Screen {
+    fn fill(&mut self, button: usize, colour: u8) { self.fills.push((button, colour)); }
+    fn send(&mut self, what: u32) { self.sends.push(what); }
+}
+fn main() -> usize {
+    let app = App { clicked: Some(7), buttons: 4000 };
+    let mut all = Screen { fills: Vec::new(), sends: Vec::new() };
+    draw(&mut all, &app);
+    assert_eq!(all.fills.len() + all.sends.len(), 4001);
+    let had = App { clicked: None, ..app };
+    let heard = interfere(suspend draw(_, &app), suspend draw(_, &had));
+    let mut screen = Screen { fills: Vec::new(), sends: Vec::new() };
+    let mut withdrawn = Screen { fills: Vec::new(), sends: Vec::new() };
+    for (asked, sign) in heard {
+        let to = if sign > 0 { &mut screen } else { &mut withdrawn };
+        match asked { Host::fill(b, c, _) => to.fill(b, c), Host::send(w, _) => to.send(w), Done(_) => unreachable!() }
+    }
+    assert_eq!(screen.fills, vec![(7, 2)]);
+    assert_eq!(screen.sends, vec![700]);
+    assert_eq!(withdrawn.fills, vec![(7, 1)]);
+    assert_eq!(withdrawn.sends.len(), 0);
+    interfere(suspend draw(_, &app), suspend draw(_, &app)).len()
+}

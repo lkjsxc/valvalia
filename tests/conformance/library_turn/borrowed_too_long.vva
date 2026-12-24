@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// What is left borrows what its requests borrow.
+use std::turn::interfere;
+trait Host { fn put(&mut self, text: &str); }
+fn run<H: Host>(h: &mut H, t: &str) { h.put(t); }
+fn main() -> usize {
+    let kept = { let s = String::from("abc"); interfere(suspend run(_, &s), suspend run(_, "x")) };
+    kept.len()
+}

@@ -1280,13 +1280,14 @@ impl Compiler<'_> {
                 if self.source.traits[trait_index].associated.is_empty() {
                     continue;
                 }
-                let mut witness = self.implementation_witness(ty, &identity).ok_or_else(|| {
-                    err(
-                        parameter.span,
-                        "E_TRAIT",
-                        "associated projection needs its declared implementation witness",
-                    )
-                })?;
+                let Some(mut witness) = self.implementation_witness(ty, &identity) else {
+                    let owner = &self.source.traits[trait_index];
+                    let mut message = format!("{} does not implement {}", self.display_type(ty), owner.name);
+                    if owner.module == "$std::turn" && self.shown_turn(ty).is_some() {
+                        message.push_str(": each of its operations and its function have to return ()");
+                    }
+                    return Err(err(parameter.span, "E_TRAIT", &message));
+                };
                 witness.substitutions.insert("Self".to_string(), ty);
                 let associated =
                     self.implementation_associated(witness.implementation, witness.substitutions)?;

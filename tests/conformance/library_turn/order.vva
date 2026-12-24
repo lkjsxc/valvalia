@@ -1,0 +1,26 @@
+// expect: value 0
+// What is left keeps its order. Two equal requests are two requests, and the
+// oldest one goes first.
+use std::turn::interfere;
+trait Out { fn put(&mut self, text: &str, n: usize); fn end(&mut self); }
+fn all<O: Out>(out: &mut O, text: &str, end: bool) {
+    for i in 0..text.len() { out.put(&text[i..i + 1], 0); }
+    if end { out.end(); }
+}
+fn left(plus: &str, minus: &str, end: bool) -> String {
+    let mut line = String::new();
+    for (asked, sign) in interfere(suspend all(_, plus, end), suspend all(_, minus, false)) {
+        line.push(if sign == 1 { '+' } else { '-' });
+        match asked { Out::put(text, _, _) => line.push_str(text), Out::end(_) => line.push('.'), Done(_) => {} }
+    }
+    line
+}
+fn main() -> usize {
+    assert_eq!(left("abc", "abc", false), "");
+    assert_eq!(left("xabc", "abc", false), "+x");
+    assert_eq!(left("abc", "bcx", true), "+a-x+.");
+    assert_eq!(left("aab", "a", false), "+a+b");
+    assert_eq!(left("bab", "ccb", false), "-c+a-c+b");
+    assert_eq!(left("", "ab", true), "+.-a-b");
+    0
+}

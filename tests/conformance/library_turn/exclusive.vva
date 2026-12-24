@@ -1,0 +1,11 @@
+// expect: value 234
+// Each run can write to a place of its own while it is played.
+use std::turn::interfere;
+trait Host { fn put(&mut self, n: usize); }
+fn run<H: Host>(h: &mut H, log: &mut Vec<usize>) { for i in 0..3 { log.push(i); h.put(log.len()); } }
+fn main() -> usize {
+    let mut a = Vec::new();
+    let mut b = vec![9];
+    let left = interfere(suspend run(_, &mut a), suspend run(_, &mut b)).len();
+    left * 100 + a.len() * 10 + b.len()
+}

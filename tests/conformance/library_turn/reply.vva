@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// Without a host nobody can answer `ask`.
+use std::turn::interfere;
+trait Host { fn ask(&mut self) -> bool; }
+fn run<H: Host>(h: &mut H) { while h.ask() {} }
+fn main() -> usize { interfere(suspend run(_), suspend run(_)).len() }

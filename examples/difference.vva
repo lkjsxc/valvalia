@@ -1,0 +1,36 @@
+// Draw everything, and send to the screen only what one click changed.
+// `draw` runs twice: as it is (+), and as it would be if nobody had clicked (-).
+use std::turn::interfere;
+
+trait Host { fn fill(&mut self, button: usize, colour: u8); fn send(&mut self, what: u32); }
+#[derive(Clone, Copy)]
+struct App { clicked: Option<usize>, buttons: usize }
+
+fn draw<H: Host>(h: &mut H, app: &App) {
+    for b in 0..app.buttons { h.fill(b, if app.clicked == Some(b) { 2 } else { 1 }); }
+    if let Some(b) = app.clicked { h.send(b as u32 * 100); }
+}
+
+struct Screen { fills: usize, sends: usize }
+impl Host for Screen {
+    fn fill(&mut self, _button: usize, _colour: u8) { self.fills += 1; }
+    fn send(&mut self, _what: u32) { self.sends += 1; }
+}
+
+fn main(mut world: World) {
+    let mut out = world.stdout();
+    let app = App { clicked: Some(7), buttons: 4000 };
+    let mut all = Screen { fills: 0, sends: 0 };
+    draw(&mut all, &app);
+
+    let had = App { clicked: None, ..app };
+    let heard = interfere(suspend draw(_, &app), suspend draw(_, &had));
+    let mut screen = Screen { fills: 0, sends: 0 };
+    let mut withdrawn = 0;
+    for (asked, sign) in heard {
+        if sign < 0 { withdrawn += 1; continue; }
+        match asked { Host::fill(b, c, _) => screen.fill(b, c), Host::send(w, _) => screen.send(w), Done(_) => {} }
+    }
+    out.write(format!("full: {} fills {} sends; heard: {} fills {} sends, {} withdrawn\n",
+        all.fills, all.sends, screen.fills, screen.sends, withdrawn).as_bytes());
+}

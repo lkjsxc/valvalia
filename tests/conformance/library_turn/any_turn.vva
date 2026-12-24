@@ -1,0 +1,16 @@
+// expect: value 7
+// A function can take any turn without answers. Running it needs no authority.
+use std::turn::{interfere, Turn};
+trait Host { fn fill(&mut self, button: usize); }
+trait Bell { fn ring(&mut self); }
+fn draw<H: Host>(h: &mut H, n: usize) { for b in 0..n { h.fill(b); } }
+fn alarm<B: Bell>(b: &mut B, n: usize) { for _ in 0..n { b.ring(); } }
+fn count<T: Turn>(turn: T) -> usize {
+    let mut n = 0;
+    let mut turn = turn;
+    while let Some((_, rest)) = turn.step() { n += 1; turn = rest; }
+    n
+}
+#[authority()]
+fn changed(from: usize, to: usize) -> usize { interfere(suspend draw(_, to), suspend draw(_, from)).len() }
+fn main() -> usize { count(suspend draw(_, 3)) + count(suspend alarm(_, 2)) + changed(6, 4) }

@@ -95,6 +95,7 @@
   · [helpers that take the operations](../tests/conformance/suspend/helpers.vva)
   · [turns of several functions in one list](../tests/conformance/suspend/common.vva)
   · [turns as keys of visited states](../examples/programs/explore.vva)
+  · [only what one fact changed](language.md#what-one-fact-changed), with `std::turn::interfere`
 - [Changes nobody may notice](language.md#changes-nobody-may-notice): a function
   that rearranges a value lists the questions that must not see it, and the
   compiler writes the test. It searches 2,000 drawn cases and proves nothing.

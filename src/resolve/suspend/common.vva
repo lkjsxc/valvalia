@@ -2,6 +2,7 @@
 //! program suspends with these operations and this result. Its continuation of
 //! an operation is an enum over those functions. All of it is ordinary source,
 //! so the usual rules judge what a common turn borrows.
+use super::stepped::Stepped;
 use super::{Expansion, REGION, REQUEST, TURN, UNIT, plain, problem};
 use super::super::{Namespace, Result};
 use crate::ast::*;
@@ -155,25 +156,25 @@ impl Expansion<'_> {
         })
     }
 
-    fn value(&mut self, kind: Expr, scope: ModuleId, span: Span) -> ExprId {
+    pub(super) fn value(&mut self, kind: Expr, scope: ModuleId, span: Span) -> ExprId {
         self.p.exprs.push(ExprNode { scope, block: None, span, kind });
         self.p.exprs.len() - 1usize
     }
-    fn local(&mut self, name: &str, scope: ModuleId, span: Span) -> ExprId {
+    pub(super) fn local(&mut self, name: &str, scope: ModuleId, span: Span) -> ExprId {
         self.value(Expr::Path(plain(name.to_string(), Vec::new())), scope, span)
     }
-    fn built(&mut self, name: String, args: Vec<ExprId>, scope: ModuleId, span: Span) -> ExprId {
+    pub(super) fn built(&mut self, name: String, args: Vec<ExprId>, scope: ModuleId, span: Span) -> ExprId {
         let callee = self.value(Expr::Path(plain(name, Vec::new())), scope, span);
         self.value(Expr::Call { callee, args }, scope, span)
     }
-    fn pattern(&mut self, kind: Pattern, scope: ModuleId, span: Span) -> PatternId {
+    pub(super) fn pattern(&mut self, kind: Pattern, scope: ModuleId, span: Span) -> PatternId {
         self.p.patterns.push(PatternNode { exact: false, scope, block: None, kind, span });
         self.p.patterns.len() - 1usize
     }
-    fn bound(&mut self, name: &str, scope: ModuleId, span: Span) -> PatternId {
+    pub(super) fn bound(&mut self, name: &str, scope: ModuleId, span: Span) -> PatternId {
         self.pattern(Pattern::Bind { name: name.to_string(), mutable: false, by_ref: false, ref_mut: false }, scope, span)
     }
-    fn finish(&mut self, value: ExprId, scope: ModuleId, span: Span) -> BlockId {
+    pub(super) fn finish(&mut self, value: ExprId, scope: ModuleId, span: Span) -> BlockId {
         self.p.blocks.push(Block { scope, parent: None, statements: Vec::new(), tail: Some(value), span });
         self.p.blocks.len() - 1usize
     }
@@ -203,6 +204,7 @@ impl Expansion<'_> {
             selected.push(ty);
             at += 1usize;
         }
+        let operation_types = selected[1usize..].to_vec();
         let mut held: Vec<usize> = Vec::new();
         let mut held_types: Vec<TypeId> = Vec::new();
         for operation in 0usize..owner.methods.len() {
@@ -229,6 +231,9 @@ impl Expansion<'_> {
         let target = self.named(&format!("{REQUEST}{turn}"), vec![requests, result], scope, span);
         self.p.aliases.push(Alias { name: format!("$common:{number}"), module: module.clone(),
             generics: vec![Self::parameter(REGION, span)], predicates: Vec::new(), ty: target, public: Visibility::Public, span });
+
+        self.stepped.push(Stepped { declaration: written.declaration, module: module.clone(),
+            generics: vec![Self::parameter(REGION, span)], args: operation_types, target, result, span });
 
         let mut joins: Vec<usize> = Vec::new();
         for (position, member) in members.iter().enumerate() {

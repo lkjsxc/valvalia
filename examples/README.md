@@ -33,6 +33,16 @@ target/valvalia run examples/surface.vva
 target/valvalia test examples/surface.vva
 ```
 
+## Only what a click changed
+
+[`difference.vva`](difference.vva) draws 4,000 buttons twice, with and without the
+click. Equal requests cancel, and the screen gets one fill and one send.
+
+```sh
+target/valvalia run examples/difference.vva
+target/valvalia run examples/difference.vva --engine interpreter
+```
+
 ## Document revision
 
 [`document_tree`](document_tree/main.vva) revises a garden work plan in place.

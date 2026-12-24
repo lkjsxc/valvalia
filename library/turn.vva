@@ -1,0 +1,41 @@
+//! Tools over the turns of suspended functions whose operations reply `()`.
+//! The compiler implements `Turn` for them; nothing here can reach a host.
+use crate::Option;
+
+/// A turn that can go on without an answer.
+pub trait Turn: Sized {
+    /// The request alone. It is matched as a turn is, with `()` where the
+    /// continuation was, and it is never `Done`.
+    type Asked;
+    /// The request this turn waits at and the turn after it, or None at the end.
+    fn step(self) -> Option<(Self::Asked, Self)>;
+}
+
+/// Run both to their end. Equal requests of the two runs cancel in pairs; what is
+/// left keeps its order, with 1 for a request of `plus` and -1 for one of `minus`.
+/// No request is carried out: the caller decides what to do with the rest.
+pub fn interfere<T: Turn>(plus: T, minus: T) -> Vec<(T::Asked, i32)> where T::Asked: PartialEq {
+    let mut air = Vec::new();
+    let mut runs = (plus.step(), minus.step());
+    loop {
+        runs = match runs {
+            (Option::Some((asked, plus)), Option::Some((other, minus))) => {
+                sound(&mut air, asked, 1);
+                sound(&mut air, other, -1);
+                (plus.step(), minus.step())
+            }
+            (Option::Some((asked, plus)), Option::None) => { sound(&mut air, asked, 1); (plus.step(), Option::None) }
+            (Option::None, Option::Some((other, minus))) => { sound(&mut air, other, -1); (Option::None, minus.step()) }
+            (Option::None, Option::None) => break,
+        };
+    }
+    air
+}
+
+/// Add a request, or take away the oldest equal one of the other sign.
+fn sound<A: PartialEq>(air: &mut Vec<(A, i32)>, asked: A, sign: i32) {
+    for at in 0usize..air.len() {
+        if air[at].1 != sign && air[at].0 == asked { air.remove(at); return; }
+    }
+    air.push((asked, sign));
+}

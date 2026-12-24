@@ -3473,6 +3473,42 @@ from the receiver or the arguments. A declared item named `Done` in scope keeps
 its own meaning. A program that uses `suspend` is elaborated in full after each
 edit. [Examples and refusals](../tests/conformance/suspend/)
 
+### What one fact changed
+
+`std::turn::interfere(plus, minus)` runs two turns to their end and cancels equal
+requests in pairs. What is left is what the two runs do differently:
+
+```rust
+let had = App { clicked: None, ..app };
+for (asked, sign) in std::turn::interfere(suspend draw(_, &app), suspend draw(_, &had)) {
+    if sign < 0 { continue; }
+    match asked { Host::fill(b, c, _) => screen.fill(b, c), Host::send(w, _) => screen.send(w), Done(_) => {} }
+}
+```
+
+`draw` draws every button. Only the one that was clicked reaches the screen.
+The result is a `Vec` of each request with its sign, 1 for `plus` and -1 for
+`minus`, in the order in which they were made. The two runs take turns, `plus`
+first. A request is matched like a turn, with `()` in place of `k`. It is never
+`Done`, but the `match` still needs that arm or `_`.
+
+Neither run can reach a host: `interfere` carries out nothing, and the caller
+decides what a request that only `minus` made should mean. Every operation of
+the trait and the function itself must return `()`, written so or left out,
+because nobody is there to answer and a result would be lost. Anything else is
+`E_TRAIT`, as are requests without `PartialEq`. A run may
+[hold a `&mut` view](../tests/conformance/library_turn/exclusive.vva), if each has its own. Both turns have one type. For two
+functions, give both the [common type](../tests/conformance/library_turn/two_functions.vva)
+`suspend Trait -> ()`. Equal requests far apart are found by a search through
+everything not yet cancelled, so two long runs with little in common take
+quadratic time, and both runs still do all their own work.
+
+`std::turn::Turn` is the trait behind it, for functions that take
+[any such turn](../tests/conformance/library_turn/any_turn.vva). `turn.step()`
+gives the request and the next turn, or `None` at the end. The module is loaded
+only for programs that write `std::turn` or `turn::`.
+[Example](../examples/difference.vva) · [Cases](../tests/conformance/library_turn/)
+
 ## Changes nobody may notice
 
 A type can hold more than it says: the paths of a union-find, the order of a

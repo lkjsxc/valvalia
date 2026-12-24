@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// Requests cancel only if they can be compared.
+use std::turn::interfere;
+struct Blob(u8);
+trait Host { fn put(&mut self, blob: Blob); }
+fn run<H: Host>(h: &mut H) { h.put(Blob(1)); }
+fn main() -> usize { interfere(suspend run(_), suspend run(_)).len() }

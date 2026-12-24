@@ -1,0 +1,29 @@
+// expect: value 0
+// x = predict(x) has three solutions. Each speaks with the sign of its crossing,
+// two of them say the same, and the word that has the majority is not printed.
+use std::turn::interfere;
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Word { Stay, Move }
+trait Printer { fn say(&mut self, word: Word); }
+fn announce<P: Printer>(out: &mut P, futures: &[i64]) {
+    for tenths in futures { out.say(if *tenths < 25 { Word::Stay } else { Word::Move }); }
+}
+/// x - predict(x) = (x - 1)(x - 2)(x - 3), in tenths.
+fn gap(x: i64) -> i64 { (x - 10) * (x - 20) * (x - 30) }
+fn main() -> usize {
+    let mut up = Vec::new();
+    let mut down = Vec::new();
+    let mut x = 5;
+    while x < 40 {
+        if gap(x) < 0 && gap(x + 10) > 0 { up.push(x + 5); }
+        if gap(x) > 0 && gap(x + 10) < 0 { down.push(x + 5); }
+        x += 10;
+    }
+    assert_eq!((up.len(), down.len()), (2, 1));
+    let mut printed = Vec::new();
+    for (asked, sign) in interfere(suspend announce(_, &up), suspend announce(_, &down)) {
+        if let Printer::say(word, _) = asked { printed.push((word, sign)); }
+    }
+    assert_eq!(printed, vec![(Word::Move, 1)]);
+    0
+}

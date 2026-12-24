@@ -1,0 +1,21 @@
+// expect: value 0
+// Turns of different functions meet in their common type, and so do turns of a
+// function with a type parameter in their own.
+use std::turn::interfere;
+trait Log<T> { fn line(&mut self, value: T); }
+fn old<L: Log<u32>>(log: &mut L, n: u32) { for i in 0..n { log.line(i); } }
+fn new<L: Log<u32>>(log: &mut L, n: u32) { let mut i = 0; while i <= n { log.line(i); i += 1; } }
+fn each<T: Clone, L: Log<T>>(log: &mut L, values: &[T]) { for value in values { log.line(value.clone()); } }
+fn main() -> usize {
+    let plus: suspend Log<u32> -> () = suspend new(_, 5);
+    let minus: suspend Log<u32> -> () = suspend old(_, 5);
+    let mut seen = Vec::new();
+    for (asked, sign) in interfere(plus, minus) { if let Log::line(value, _) = asked { seen.push((value, sign)); } }
+    assert_eq!(seen, vec![(5, 1)]);
+    let one = vec!["a".to_string(), "b".to_string()];
+    let two = vec!["b".to_string()];
+    let mut words = Vec::new();
+    for (asked, sign) in interfere(suspend each(_, &one), suspend each(_, &two)) { if let Log::line(word, _) = asked { words.push((word, sign)); } }
+    assert_eq!(words, vec![("a".to_string(), 1)]);
+    0
+}

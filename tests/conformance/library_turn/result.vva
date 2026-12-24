@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// The result of a run would be lost.
+use std::turn::interfere;
+trait Host { fn fill(&mut self); }
+fn run<H: Host>(h: &mut H) -> Result<(), String> { h.fill(); Err("late".to_string()) }
+fn main() -> usize { interfere(suspend run(_), suspend run(_)).len() }
