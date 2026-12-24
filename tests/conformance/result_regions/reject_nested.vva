@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The inner view of the input need not outlive 'b.
+fn renamed<'a, 'b>(n: &'a &'a str) -> &'a &'b str { n }
+pub fn probe() -> i64 { let text = "abc"; renamed(&text).len() as i64 }

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// Behind an exclusive view the lifetimes must be equal.
+struct Word<'a> { text: &'a str }
+fn shorter<'a, 'b>(n: &'a mut Word<'b>) -> &'a mut Word<'a> { n }
+pub fn probe() -> i64 { let mut one = Word { text: "abc" }; shorter(&mut one).text.len() as i64 }

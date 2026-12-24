@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+struct Word<'a> { text: &'a str }
+fn same<'a, 'b>(n: &'a Word<'b>) -> &'a Word<'b> { n }
+fn renamed<'a, 'b>(n: &'a Word<'a>, _other: &'b str) -> &'a Word<'b> { same(n) }
+pub fn probe() -> i64 { let one = Word { text: "abc" }; renamed(&one, "").text.len() as i64 }

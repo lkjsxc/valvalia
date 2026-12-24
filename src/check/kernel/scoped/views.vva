@@ -7,6 +7,7 @@ struct Route {
     from: Place,
     descendants: bool,
     bounded: bool,
+    certain: bool,
 }
 #[derive(Default)]
 pub(super) struct Views {
@@ -14,15 +15,81 @@ pub(super) struct Views {
     demands: BTreeMap<Place, BTreeMap<Region, (usize, usize)>>,
     routes: BTreeMap<usize, BTreeMap<Vec<Projection>, BTreeMap<Route, usize>>>,
     records: Vec<(Place, Place)>,
+    // The routes recorded now keep the regions declared behind the view. A call
+    // may declare longer ones for its result than the input it names has.
+    pub(super) certain: bool,
+}
+/// The place that stands for every element of its sequences, as the declared
+/// leaves of a signature name it.
+fn class(types: &[Type], function: &Function, place: Place) -> Place {
+    match class_path(types, function.locals[place.local].ty, &place.projections) {
+        Some(projections) => Place { local: place.local, projections },
+        None => place,
+    }
+}
+/// Where a view of `wanted` can point inside `root`, by class. None when a type
+/// that views itself gives no finite answer, or a referent hides its contents.
+fn occurrences(types: &[Type], root: usize, wanted: usize) -> Option<Vec<Vec<Projection>>> {
+    let mut pending: Vec<(usize, Vec<Projection>)> = vec![(root, Vec::new())];
+    let mut seen: BTreeSet<(usize, Vec<Projection>)> = BTreeSet::new();
+    let mut result = Vec::new();
+    while let Some((ty, path)) = pending.pop() {
+        let path = class_path(types, root, &path)?;
+        if !seen.insert((ty, path.clone())) { continue; }
+        if seen.len() > 256usize || path.len() > 32usize { return None; }
+        let fits = match (&types[ty].kind, &types[wanted].kind) {
+            (TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. },
+                TypeKind::Slice { inner: element, .. }) => inner == element,
+            // One value can be viewed as a slice of its own type.
+            (_, TypeKind::Slice { inner: element, .. }) if ty == *element && path.last() != Some(&Projection::Each) => return None,
+            _ => ty == wanted,
+        };
+        if fits && !result.contains(&path) { result.push(path.clone()); }
+        let mut children: Vec<(Projection, usize)> = Vec::new();
+        match &types[ty].kind {
+            TypeKind::Ref { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner } => children.push((Projection::Deref, *inner)),
+            TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. } =>
+                children.push((Projection::Each, *inner)),
+            TypeKind::Struct { fields, .. } => {
+                for (index, field) in fields.iter().enumerate() { children.push((Projection::Field(index), field.ty)); }
+            }
+            TypeKind::Enum { variants, .. } => {
+                for (tag, variant) in variants.iter().enumerate() {
+                    for (index, field) in variant.fields.iter().enumerate() {
+                        children.push((Projection::VariantField(tag, index), field.ty));
+                    }
+                }
+            }
+            TypeKind::Dyn { .. } | TypeKind::Function { .. } | TypeKind::Guard { .. } => return None,
+            TypeKind::Cell { inner } | TypeKind::RefCell { inner } => if is_view(types, *inner) { return None; },
+            _ => {}
+        }
+        for (projection, child) in children {
+            if !is_view(types, child) { continue; }
+            let mut next = path.clone();
+            next.push(projection);
+            pending.push((child, next));
+        }
+    }
+    Some(result)
+}
+/// The one place a bounded view of type `to` comes from inside the input
+/// `from`: a view of a descendant has the regions declared where its type lies.
+fn descendant(types: &[Type], from: usize, to: usize) -> Option<Vec<Projection>> {
+    let (TypeKind::Ref { inner: root, .. }, TypeKind::Ref { inner: wanted, .. }) = (&types[from].kind, &types[to].kind) else {
+        return None;
+    };
+    let mut found = occurrences(types, *root, *wanted)?;
+    if found.len() == 1usize { found.pop() } else { None }
 }
 enum Work {
-    Visit(Place),
-    Follow { source: Place, route: usize },
+    Visit(Place, bool),
+    Follow { source: Place, route: usize, certain: bool },
     Leave(usize),
 }
 impl Views {
     pub(super) fn new(scope: &Scope) -> Self {
-        let mut result = Self::default();
+        let mut result = Self { certain: true, ..Self::default() };
         for (leaf, region) in &scope.parameters {
             result.declare(
                 Place {
@@ -57,6 +124,7 @@ impl Views {
             from: from.clone(),
             descendants,
             bounded,
+            certain: self.certain,
         };
         if !routes.contains_key(&route) {
             routes.insert(route, self.records.len());
@@ -143,13 +211,49 @@ impl Views {
         }
         Some(found)
     }
+    /// Name every place by its class before the routes are followed.
+    fn classed(self, types: &[Type], function: &Function) -> Self {
+        let mut result = Self::default();
+        for (place, regions) in self.declarations {
+            let place = class(types, function, place);
+            for (region, created) in regions {
+                get_or_insert(get_or_default(&mut result.declarations, place.clone()), region, created);
+            }
+        }
+        for (place, regions) in self.demands {
+            let place = class(types, function, place);
+            for (region, created) in regions { result.demand(place.clone(), region, created); }
+        }
+        for (local, paths) in self.routes {
+            for (projections, routes) in paths {
+                let to = class(types, function, Place { local, projections });
+                for (route, _) in routes {
+                    result.certain = route.certain;
+                    result.transfer(&class(types, function, route.from), &to, route.descendants, route.bounded);
+                }
+            }
+        }
+        result
+    }
+    /// Every requirement holds along every recorded route. With `signature` the
+    /// declarations cover every parameter and only a certain contradiction is
+    /// refused: the result is false where the routes leave a requirement open.
     pub(super) fn check(
-        &self,
+        self,
         scope: &Scope,
         types: &[Type],
         function: &Function,
-    ) -> Result<(), Diagnostic> {
-        let mut seen: BTreeSet<(Place, Region)> = BTreeSet::new();
+        signature: bool,
+    ) -> Result<bool, Diagnostic> {
+        // Only the proof of a signature names storage by its class.
+        if signature { self.classed(types, function).follow(scope, types, function, true) }
+        else { self.follow(scope, types, function, false) }
+    }
+    fn follow(
+        &self, scope: &Scope, types: &[Type], function: &Function, signature: bool,
+    ) -> Result<bool, Diagnostic> {
+        let mut named = true;
+        let mut seen: BTreeSet<(Place, Region, bool)> = BTreeSet::new();
         for (place, requirements) in &self.demands {
             for (required, created) in requirements {
                 let problem = |code, message: &str| {
@@ -159,16 +263,16 @@ impl Views {
                 };
                 let mut active = Vec::new();
                 let mut positions = BTreeMap::<usize, Vec<usize>>::new();
-                let mut pending = vec![Work::Visit(place.clone())];
+                let mut pending = vec![Work::Visit(place.clone(), true)];
                 while let Some(work) = pending.pop() {
-                    let place = match work {
+                    let (place, certain) = match work {
                         Work::Leave(route) => {
                             positions.get_mut(&route).unwrap().pop();
                             active.pop();
                             continue;
                         }
-                        Work::Follow { source, route } => {
-                            if seen.contains(&(source.clone(), required.clone())) {
+                        Work::Follow { source, route, certain } => {
+                            if seen.contains(&(source.clone(), required.clone(), certain)) {
                                 continue;
                             }
                             let prior: &mut Vec<usize> = get_or_default(&mut positions, route);
@@ -179,6 +283,7 @@ impl Views {
                                 .iter()
                                 .any(|start: &usize| self.grows(&active[*start..]))
                             {
+                                if signature { named = false; continue; }
                                 return Err(problem(
                                     "E_UNSUPPORTED",
                                     "recursive typed-view projection transport needs a region equation",
@@ -187,12 +292,12 @@ impl Views {
                             prior.push(active.len());
                             active.push(route);
                             pending.push(Work::Leave(route));
-                            pending.push(Work::Visit(source));
+                            pending.push(Work::Visit(source, certain));
                             continue;
                         }
-                        Work::Visit(place) => place,
+                        Work::Visit(place, certain) => (place, certain),
                     };
-                    if !seen.insert((place.clone(), required.clone())) {
+                    if !seen.insert((place.clone(), required.clone(), certain)) {
                         continue;
                     }
                     if let Some(declared) = self.declarations.get(&place) {
@@ -201,6 +306,7 @@ impl Views {
                             .find(|(region, _)| !scope.outlives(*region, required))
                         {
                             if self.enclosed(scope, types, function, &place, required) { continue; }
+                            if !certain && signature { named = false; continue; }
                             return Err(problem(
                                 "E_BORROW",
                                 &format!(
@@ -209,6 +315,25 @@ impl Views {
                                 ),
                             ));
                         }
+                    } else if signature && place.local < function.params {
+                        // A type that views itself declares its first depth. A deeper
+                        // one repeats lifetimes of the same parameter.
+                        let mut any = false;
+                        let mut holds = false;
+                        for (declared, regions) in &self.declarations {
+                            if declared.local != place.local { continue; }
+                            for region in regions.keys() {
+                                any = true;
+                                holds |= scope.outlives(region, required);
+                            }
+                        }
+                        if any && !holds && certain {
+                            return Err(problem(
+                                "E_BORROW",
+                                &format!("no declared view region of this parameter outlives {}", required.name),
+                            ));
+                        }
+                        named = false;
                     }
                     let Some(routes) = self.routes.get(&place.local) else {
                         continue;
@@ -225,8 +350,10 @@ impl Views {
                         let mut unmatched = false;
                         let mut matched = false;
                         for (route, id) in edges {
+                            let mut source = route.from.clone();
                             if !suffix.is_empty() && !route.descendants {
-                                if route.bounded {
+                                if !route.bounded { continue; }
+                                if !signature {
                                     unmatched = true;
                                     let stored = self.stored(types, function, &route.from, &place).ok_or_else(|| problem(
                                         "E_UNSUPPORTED",
@@ -234,24 +361,38 @@ impl Views {
                                     ))?;
                                     for source in stored {
                                         matched = true;
-                                        pending.push(Work::Follow { source, route: *id });
+                                        pending.push(Work::Follow { source, route: *id, certain });
                                     }
+                                    continue;
                                 }
+                                let from = projected_type(types, function.locals[source.local].ty, &source.projections);
+                                let to = projected_type(types, function.locals[place.local].ty, &prefix);
+                                let inside = match (from, to) {
+                                    (Some(from), Some(to)) => descendant(types, from, to),
+                                    _ => None,
+                                };
+                                let Some(inside) = inside else { named = false; continue; };
+                                source.projections.push(Projection::Deref);
+                                source.projections.extend_from_slice(&inside);
+                                source.projections.extend_from_slice(&suffix[1usize..]);
+                                pending.push(Work::Follow { source: class(types, function, source), route: *id,
+                                    certain: certain && route.certain });
                                 continue;
                             }
-                            let mut source = route.from.clone();
                             source.projections.extend_from_slice(suffix);
                             // Routes describe reference leaves, including the sealed
                             // guard owner; they are not executable instruction places.
                             if place_type(types, function, &source).is_none()
                                 && projected_type(types, function.locals[source.local].ty, &source.projections).is_none()
                             {
+                                if signature { named = false; continue; }
                                 return Err(problem(
                                     "E_UNSUPPORTED",
                                     "typed-view transport has no matching projected source",
                                 ));
                             }
-                            pending.push(Work::Follow { source, route: *id });
+                            pending.push(Work::Follow { source: if signature { class(types, function, source) } else { source }, route: *id,
+                                    certain: certain && route.certain });
                         }
                         if unmatched && !matched {
                             return Err(problem(
@@ -263,6 +404,6 @@ impl Views {
                 }
             }
         }
-        Ok(())
+        Ok(named)
     }
 }

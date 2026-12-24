@@ -167,6 +167,15 @@ pub(super) fn validate_demand(
     validate_selected(source, compiler, definitions, false, None)
 }
 
+/// Whether a definition is checked apart from its concrete instances.
+pub(super) fn verified_definition(source: &a::Program, index: usize) -> bool {
+    let function = &source.functions[index];
+    function.const_qualified || !function.predicates.is_empty() || !function.outlives.is_empty()
+        || function.generics.iter().any(|parameter| !parameter.lifetime || !parameter.bounds.is_empty())
+        || source.function_owner(a::FunctionId { index }) != a::FunctionOwner::Free
+        || source.impl_traits.values().any(|form| form.result.is_some())
+}
+
 fn validate_selected(
     source: &a::Program,
     compiler: &mut Compiler<'_>,
@@ -177,22 +186,7 @@ fn validate_selected(
     let mut roots = Vec::new();
     for index in definitions.keys() {
         let index = *index;
-        let function = &source.functions[index];
-        if function.body.is_none() {
-            continue;
-        }
-        let mut generic = false;
-        for parameter in &function.generics {
-            if !parameter.lifetime || !parameter.bounds.is_empty() {
-                generic = true;
-                break;
-            }
-        }
-        if function.const_qualified || generic || !function.predicates.is_empty() || !function.outlives.is_empty()
-            || source.function_owner(a::FunctionId { index }) != a::FunctionOwner::Free
-            || source.impl_traits.values().any(|form| form.result.is_some()) {
-            roots.push(index);
-        }
+        if source.functions[index].body.is_some() && verified_definition(source, index) { roots.push(index); }
     }
     let (mut evidence, problems) = verify_batch(source, compiler, definitions, validate_derives,
         unit_prefix, &roots, false)?;
@@ -431,7 +425,7 @@ fn verify_batch(
     for function in &compiler.return_inference {
         refinement.insert(*function);
     }
-    let (scopes, scoped_problems) = compiler.scoped_definitions(&checked_roots);
+    let (scopes, scoped_problems) = compiler.scoped_definitions(&checked_roots, &BTreeSet::new());
     for problem in scoped_problems {
         problems.push(problem);
     }

@@ -1,0 +1,35 @@
+// expect: value 66
+// witness: {}
+// The lifetimes behind a result's outer view hold along every way it moves.
+struct Node<'a> { word: &'a str, next: Option<&'a Node<'a>> }
+struct Word<'a> { text: &'a str }
+fn same<'a, 'b>(n: &'a Word<'b>) -> &'a Word<'b> { n }
+fn shorter<'a, 'b, Q>(_q: Q, n: &'a Word<'b>) -> &'a Word<'a> { same(n) }
+fn later<'a, 'b, Q>(_q: Q, n: &'a [Word<'b>]) -> &'a [Word<'b>] { let k = &n[1..]; if k.len() > 1 { k } else { n } }
+fn found<'a, 'b, Q>(_q: Q, n: &'a [Word<'b>], i: usize) -> Option<&'a Word<'b>> {
+    for (j, x) in n.iter().enumerate() { if i == j { return Some(x); } }
+    None
+}
+fn child<'a>(n: &'a Node<'a>) -> &'a Node<'a> { match n.next { Some(m) => m, None => n } }
+fn element<'a, 'b>(n: &'a Vec<&'b &'b str>, i: usize) -> &'b &'b str { n[i] }
+fn listed(text: &&str) -> usize { let list = vec![text]; element(&list, 0).len() }
+// Each depth of this type exchanges its lifetimes, so the two are equal.
+struct Turn<'a, 'b> { text: &'a str, next: Option<&'a Turn<'b, 'a>> }
+fn turned<'a, 'b>(n: &'a Turn<'a, 'b>) -> Option<&'a Turn<'b, 'a>> { n.next }
+fn swapped<'a, 'b>(n: &'a mut Word<'b>, text: &'b str) -> &'a mut Word<'b> { n.text = text; n }
+pub fn probe() -> i64 {
+    let long = String::from("abcdefg");
+    let words = [Word { text: &long }, Word { text: "ab" }, Word { text: "c" }];
+    let mut total = shorter(1i64, &words[0]).text.len() + later((), &words).len() * 10;
+    total += found("q", &words, 1).map_or(0, |w| w.text.len());
+    let b = Node { word: "abc", next: None };
+    let a = Node { word: "x", next: Some(&b) };
+    total += child(&a).word.len() * 10;
+    let text = "wxyz";
+    total += listed(&text) - 1;
+    let mut one = Word { text: "" };
+    total += swapped(&mut one, &long[..1]).text.len();
+    let last = Turn { text: "abc", next: None };
+    total += turned(&Turn { text: "", next: Some(&last) }).map_or(0, |turn| turn.text.len());
+    total as i64
+}

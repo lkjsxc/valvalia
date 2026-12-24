@@ -63,6 +63,15 @@ pub(crate) struct Scope {
     pub annotations: Annotations,
     pub constructions: BTreeMap<usize, Vec<Construction>>,
     pub environment: Option<Environment>,
+    // A function without other obligations. It is refused only for a declared
+    // region of its result that its body contradicts.
+    pub result_only: bool,
+    // A type of the signature returns to itself with other lifetimes, so its
+    // declared regions do not cover every depth.
+    pub exchanged: bool,
+    // Calls whose result declares, behind each view, the regions that the
+    // inputs of that view declare there.
+    pub faithful: BTreeSet<usize>,
 }
 impl Scope {
     fn outlives(&self, source: &Region, required: &Region) -> bool {
@@ -599,6 +608,24 @@ pub(super) fn common_permissions(values: &[BTreeSet<EffectId>]) -> BTreeSet<Effe
     result
 }
 
+/// Whether the declared regions of a result hold along every way a view moves
+/// in the body. False leaves the answer to the storage of each descriptor.
+fn proves_signature(program: &Program, function: &Function, facts: &TypeFacts, scope: &Scope) -> Result<bool, Diagnostic> {
+    if scope.exchanged || scope.results.is_empty() || !scope.calls.is_empty() || !scope.annotations.bindings.is_empty()
+        || !scope.annotations.checkpoints.is_empty() || !scope.constructions.is_empty() || scope.environment.is_some() {
+        return Ok(false);
+    }
+    let mut site = None;
+    let mut observation = locals::Observation::signature(scope, &program.types, function);
+    // The ordinary check reports any other problem of this body.
+    let checked = {
+        let mut observed = LocalPass::Observe(&mut observation);
+        check_function_body(program, function, facts, &mut site, None, None, Some(&mut observed), None, None).is_ok()
+    };
+    if !checked { return Ok(false); }
+    observation.proved(scope, &program.types, function)
+}
+
 /// The generic verifier consumes these diagnostics. This API never returns the
 /// capability required by an encoder, and ordinary IR cannot supply a Scope.
 pub(crate) fn check_definitions(
@@ -656,11 +683,19 @@ pub(crate) fn check_definitions(
                 }
             }
         }
-        let result = if scope.annotations.bindings.is_empty()
+        let mut settled = scope.annotations.bindings.is_empty()
             && scope.annotations.checkpoints.is_empty()
             && scope.results.is_empty()
-            && scope.calls.is_empty()
-        {
+            && scope.calls.is_empty();
+        match proves_signature(program, function, &facts, &scope) {
+            Ok(proved) => settled |= proved || scope.result_only,
+            Err(mut problem) => {
+                settled = true;
+                problem.file = function.file;
+                problems.push(problem);
+            }
+        }
+        let result = if settled {
             Ok(())
         } else {
             let mut site = None;

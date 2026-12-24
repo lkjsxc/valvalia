@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// An element read by its index has the region that the list declares.
+fn element<'a, 'b>(n: &'a Vec<&'a &'a str>, i: usize) -> &'a &'b str { n[i] }
+pub fn probe() -> i64 { let text = "abc"; let list = vec![&text]; element(&list, 0).len() as i64 }

@@ -2122,6 +2122,18 @@ Reference leaves through aliases/tuples/nominal fields must outlive required reg
 using input facts and declared/implied outlives edges; local storage cannot prove a
 universal input region. Helper calls transport fixed type-family leaf requirements.
 
+A result's declared lifetimes hold at every depth, not only for its outer view.
+`fn f<'a, 'b>(n: &'a Word<'a>) -> &'a Word<'b> { n }` is refused, as in Rust, whether or
+not the function has type parameters. The compiler follows each view
+[from the result back to the parameters](../tests/conformance/result_regions/kept.vva):
+through locals, fields, [elements](../tests/conformance/result_regions/reject_element.vva), pushes
+and [calls](../tests/conformance/result_regions/reject_through_call.vva), and into
+[a type that views itself](../tests/conformance/result_regions/reject_recursive.vva). Behind an
+exclusive view the lifetimes [must be equal](../tests/conformance/result_regions/reject_exclusive.vva).
+Where a view moves in a way this does not follow, such as through a closure, a function
+with type parameters needs one exact storage for each descriptor. A function without them
+is then accepted, and each call checks what its result borrows.
+
 An omitted lifetime in an implementation's header, as in `impl Part<'_>`, is
 [one lifetime for all its methods](../tests/conformance/trait_regions/header_lifetimes.vva), and
 [not that of another input](../tests/conformance/trait_regions/reject_header_record.vva).

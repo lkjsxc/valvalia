@@ -174,6 +174,10 @@ impl Compiler<'_> {
             outlives: self.region_edges(instance.source),
             ..Scope::default()
         };
+        scope.exchanged = self.exchanges_regions(instance.source, source.result, function.result);
+        for (index, parameter) in source.params.iter().enumerate() {
+            scope.exchanged |= self.exchanges_regions(instance.source, parameter.ty, function.locals[index].ty);
+        }
         let mut elisions: BTreeMap<Label, Region> = BTreeMap::new();
         let mut input_regions: BTreeMap<Label, Region> = BTreeMap::new();
         for (index, parameter) in source.params.iter().enumerate() {
@@ -220,6 +224,7 @@ impl Compiler<'_> {
                         }
                     }
                 }
+                scope.exchanged |= scope.parameters.get(&input).is_some_and(|known| known != &region);
                 scope.parameters.insert(input, region);
             }
         }
@@ -476,18 +481,164 @@ impl Compiler<'_> {
         Ok(normalize(requirements))
     }
 
+    /// Concrete functions whose declared result regions no definition check
+    /// has compared with their bodies.
+    pub(super) fn signature_roots(&self) -> BTreeSet<usize> {
+        let mut roots = BTreeSet::new();
+        for (function, pending) in &self.pending_functions {
+            let PendingFunction::Source(instance) = pending else { continue; };
+            if !super::generic_check::verified_definition(self.source, instance.source)
+                && self.has_view(self.functions[*function].result) { roots.insert(*function); }
+        }
+        roots
+    }
+
+    /// Whether a type of the signature orders two lifetimes by its own bounds,
+    /// or returns to itself through another type or with other arguments: then its
+    /// first depth shows neither every lifetime nor the order that all imply.
+    fn implies_outlives(&self, index: usize) -> bool {
+        let function = &self.source.functions[index];
+        // The declarations whose fields hold each other, each with the one around it.
+        let mut around: Vec<(usize, Option<usize>)> = Vec::new();
+        let mut pending: Vec<(usize, Option<usize>)> = vec![(function.result, None)];
+        for parameter in &function.params { pending.push((parameter.ty, None)); }
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some((ty, holder)) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            match &self.source.types[ty].kind {
+                a::Type::Ref { inner, .. } | a::Type::Slice(inner) | a::Type::Array { inner, .. } => pending.push((*inner, holder)),
+                a::Type::Tuple(parts) => { for part in parts { pending.push((*part, holder)); } }
+                a::Type::Path(path) => {
+                    if path.name.ends_with("PhantomData") { return true; }
+                    for argument in &path.args { pending.push((*argument, holder)); }
+                    let Some(declaration) = path.declaration else { continue; };
+                    let inside = Some(around.len());
+                    around.push((declaration, holder));
+                    let generics: &Vec<a::GenericParam> = match self.source.declarations[declaration].item {
+                        a::Item::Struct(index) => {
+                            for part in &self.source.structs[index].fields { pending.push((part.ty, inside)); }
+                            &self.source.structs[index].generics
+                        }
+                        a::Item::Enum(index) => {
+                            for variant in &self.source.enums[index].variants {
+                                for part in &variant.fields { pending.push((part.ty, inside)); }
+                            }
+                            &self.source.enums[index].generics
+                        }
+                        a::Item::Alias(index) => {
+                            pending.push((self.source.aliases[index].ty, holder));
+                            &self.source.aliases[index].generics
+                        }
+                        _ => continue,
+                    };
+                    if generics.iter().any(|parameter| parameter.lifetime && !parameter.bounds.is_empty()) { return true; }
+                    let mut next = holder;
+                    while let Some(at) = next {
+                        let (outer, further) = around[at];
+                        if outer == declaration && (next != holder || !self.names_itself(path, generics)) { return true; }
+                        next = further;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Whether these arguments are the parameters themselves, in their order.
+    fn names_itself(&self, path: &a::Path, generics: &Vec<a::GenericParam>) -> bool {
+        path.args.len() == generics.len() && path.args.iter().zip(generics.iter()).all(|(argument, parameter)| {
+            matches!(&self.source.types[*argument].kind, a::Type::Path(named) if named.name == parameter.name)
+        })
+    }
+
+    /// Whether each view a callee returns or stores declares behind it the
+    /// regions that the inputs of that view declare there.
+    fn faithful(&self, callee: &Instance, target: usize) -> bool {
+        let function = &self.functions[target];
+        let source = &self.source.functions[callee.source];
+        let Some(ir::ReturnSource::Leaves(contract)) = &function.return_source else {
+            return !self.has_view(function.result);
+        };
+        let Ok(elided) = self.return_elision(callee.source, &function.locals, function.result) else { return false; };
+        let result = self.region_leaves(callee.source, source.result, function.result);
+        let mut inputs = Vec::new();
+        for (index, parameter) in source.params.iter().enumerate() {
+            inputs.push(self.region_leaves(callee.source, parameter.ty, function.locals[index].ty));
+        }
+        for leaf in contract {
+            let outputs = match leaf.store { Some(parameter) => &inputs[parameter], None => &result };
+            for output in outputs {
+                if output.path.len() <= leaf.projections.len() || !output.path.starts_with(&leaf.projections) { continue; }
+                let label = match (&output.label, &elided) {
+                    (Label::Elided { .. }, Some(label)) if leaf.store.is_none() => label.clone(),
+                    (label, _) => label.clone(),
+                };
+                let whole = match label {
+                    Label::Lifetime(_) | Label::Elided { .. } => true,
+                    Label::Parameter(_, _) | Label::Associated(_, _) => false,
+                    _ => return false,
+                };
+                let ir::LeafOrigin::Inputs { inputs: from, .. } = &leaf.origin else { continue; };
+                for input in from {
+                    let mut same = false;
+                    let mut other = false;
+                    for candidate in &inputs[input.index] {
+                        if candidate.path.len() <= input.projections.len()
+                            || !candidate.path.starts_with(&input.projections) { continue; }
+                        if candidate.label == label { same = true; } else { other = true; }
+                    }
+                    if other && (whole || !same) { return false; }
+                }
+            }
+        }
+        true
+    }
+
+    /// `results` names functions of which only the result's regions are asked.
     pub(super) fn scoped_definitions(
         &self,
         checked: &BTreeSet<usize>,
+        results: &BTreeSet<usize>,
     ) -> (BTreeMap<usize, Scope>, Vec<a::Diagnostic>) {
-        if checked.is_empty() {
-            return (BTreeMap::new(), Vec::new());
-        }
+        let mut scopes = BTreeMap::new();
+        if checked.is_empty() && results.is_empty() { return (scopes, Vec::new()); }
         let mut instances: BTreeMap<usize, Instance> = BTreeMap::new();
         for (function, pending) in &self.pending_functions {
             if let PendingFunction::Source(instance) = pending {
                 instances.insert(*function, instance.clone());
             }
+        }
+        let mut faithful: BTreeMap<usize, bool> = BTreeMap::new();
+        for (function, pending) in &self.pending_functions {
+            if checked.contains(function) || !results.contains(function) { continue; }
+            let PendingFunction::Source(instance) = pending else { continue; };
+            let declared = &self.functions[*function];
+            // The ordinary contract reports a signature it cannot read.
+            let Ok(mut scope) = self.source_scope(instance, declared) else { continue; };
+            if !self.result_scope_required(declared, &scope) || self.implies_outlives(instance.source) { continue; }
+            // A caller proves the result type well formed as well.
+            let results = scope.results.clone();
+            for outer in &results {
+                for inner in &results {
+                    if inner.projections.len() > outer.projections.len() && inner.projections.starts_with(&outer.projections) {
+                        insert_outlives(&mut scope.outlives, inner.region.clone(), outer.region.clone());
+                    }
+                }
+            }
+            for (at, instruction) in declared.body.iter().enumerate() {
+                let ir::Op::Call { function: target, .. } = instruction.op else { continue; };
+                if !faithful.contains_key(&target) {
+                    let holds = match instances.get(&target) { Some(callee) => self.faithful(callee, target), None => false };
+                    faithful.insert(target, holds);
+                }
+                if faithful.get(&target) == Some(&true) { scope.faithful.insert(at); }
+            }
+            scope.result_only = true;
+            scopes.insert(*function, scope);
+        }
+        if checked.is_empty() {
+            return (scopes, Vec::new());
         }
         let mut opaque: BTreeMap<usize, usize> = BTreeMap::new();
         for (ty, function) in &self.closures.assumed_functions {
@@ -537,7 +688,6 @@ impl Compiler<'_> {
                 }
             }
         }
-        let mut scopes = BTreeMap::new();
         let mut problems = Vec::new();
         for function_index in checked {
             let function = &self.functions[*function_index];

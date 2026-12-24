@@ -63,6 +63,18 @@ fn insert_candidate(
         inputs.insert(label, vec![candidate]);
     }
 }
+/// Whether two environments give every name the same lifetimes.
+fn same_regions(source: &a::Program, environments: &[Environment], left: usize, right: usize, depth: usize) -> bool {
+    if left == right { return true; }
+    if depth == 0usize || environments[left].lifetimes != environments[right].lifetimes { return false; }
+    for (name, (syntax, environment)) in &environments[left].types {
+        let Some((other, around)) = environments[right].types.get(name) else { return false; };
+        let first = substituted(source, environments, *syntax, *environment);
+        let second = substituted(source, environments, *other, *around);
+        if first.0 != second.0 || !same_regions(source, environments, first.1, second.1, depth - 1usize) { return false; }
+    }
+    true
+}
 pub(super) fn substituted(
     source: &a::Program,
     environments: &[Environment],
@@ -176,6 +188,23 @@ impl Compiler<'_> {
         concrete: usize,
         purpose: LeafPurpose,
     ) -> Vec<Leaf> {
+        self.signature_leaf_walk(source, source_index, syntax, concrete, purpose).0
+    }
+
+    /// Whether a type inside this one returns to itself with other lifetimes.
+    /// The leaves then name one of them for storage that holds several.
+    pub(super) fn exchanges_regions(&self, source_index: usize, syntax: usize, concrete: usize) -> bool {
+        self.signature_leaf_walk(&self.source.functions[source_index], source_index, syntax, concrete, LeafPurpose::Regions).1
+    }
+
+    fn signature_leaf_walk(
+        &self,
+        source: &a::Function,
+        source_index: usize,
+        syntax: usize,
+        concrete: usize,
+        purpose: LeafPurpose,
+    ) -> (Vec<Leaf>, bool) {
         let mut parameters: BTreeSet<String> = BTreeSet::new();
         for parameter in &source.generics {
             if !parameter.lifetime {
@@ -201,7 +230,8 @@ impl Compiler<'_> {
             parameters.insert("Self".to_string());
         }
         let root_ty = concrete;
-        let mut visited = BTreeSet::new();
+        let mut visited: BTreeMap<(usize, usize, Vec<ir::Projection>), usize> = BTreeMap::new();
+        let mut exchanged = false;
         let mut environments = vec![root, Environment { header: true, ..Environment::default() }];
         let mut pending = vec![(syntax, concrete, 0usize, Vec::new(), BorrowAccess::Owned, Vec::new())];
         let mut result = Vec::new();
@@ -213,7 +243,12 @@ impl Compiler<'_> {
                 continue;
             }
             let key = crate::check::class_path(&self.types, root_ty, &path).unwrap_or_else(|| path.clone());
-            if !visited.insert((syntax, concrete, key)) { continue; }
+            let visit = (syntax, concrete, key);
+            if let Some(before) = visited.get(&visit) {
+                exchanged |= !same_regions(self.source, &environments, *before, environment, 16usize);
+                continue;
+            }
+            visited.insert(visit, environment);
             if let Some(name) = super::opaque::result_lifetime(self.source, syntax) {
                 let label = lifetime(self.source, &environments, environment, &name, syntax, 0);
                 for (relative, mutable) in crate::check::reference_paths(&self.types, concrete) {
@@ -483,7 +518,7 @@ impl Compiler<'_> {
                 result[index].path = path;
             }
         }
-        result
+        (result, exchanged)
     }
 
     pub(super) fn store_contract(

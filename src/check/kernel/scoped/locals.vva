@@ -41,6 +41,11 @@ pub(in super::super) struct Observation {
     parameter_references: BTreeSet<usize>,
     calls: BTreeMap<usize, Vec<Requirement>>,
     results: Vec<ResultLeaf>,
+    // Only the regions of the result are in question, and `complete` says that
+    // the routes hold every way a view moves in this body.
+    signature: bool,
+    complete: bool,
+    faithful: BTreeSet<usize>,
 }
 fn append(place: &Place, suffix: &[Projection]) -> Place {
     let mut result = place.clone();
@@ -74,6 +79,15 @@ fn read_storage(
         _ => exact,
     }
 }
+fn holds_view(types: &[Type], function: &Function, local: usize) -> bool {
+    is_view(types, function.locals[local].ty)
+}
+fn element(types: &[Type], ty: usize) -> Option<usize> {
+    match types[ty].kind {
+        TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. } => Some(inner),
+        _ => None,
+    }
+}
 impl Observation {
     pub(in super::super) fn new(scope: &Scope, types: &[Type], function: &Function) -> Self {
         let annotations = &scope.annotations;
@@ -97,6 +111,9 @@ impl Observation {
             parameter_references,
             calls: scope.calls.clone(),
             results: scope.results.clone(),
+            signature: false,
+            complete: true,
+            faithful: scope.faithful.clone(),
         };
         for annotation in &annotations.bindings {
             if annotation.place.projections.contains(&Projection::Deref) {
@@ -114,6 +131,98 @@ impl Observation {
             }
         }
         result
+    }
+    /// Follow declared regions of the result without a storage contract.
+    pub(in super::super) fn signature(scope: &Scope, types: &[Type], function: &Function) -> Self {
+        let mut result = Self::new(scope, types, function);
+        result.signature = true;
+        result
+    }
+    /// True when the routes alone prove every declared region of the result.
+    pub(in super::super) fn proved(self, scope: &Scope, types: &[Type], function: &Function) -> Result<bool, Diagnostic> {
+        let complete = self.complete;
+        let named = self.views.check(scope, types, function, true)?;
+        Ok(complete && named)
+    }
+    /// Record a view that a value or a call leaves in storage, under every
+    /// name of that storage.
+    fn stored(&mut self, state: &State, from: &Place, to: &Place, exact: bool, line: usize) -> Result<(), Diagnostic> {
+        self.views.transfer(from, to, exact, !exact);
+        for node in storage(state, to, line)? {
+            if let Some(place) = self.canonical_place(&node) { self.views.transfer(from, &place, exact, !exact); }
+        }
+        Ok(())
+    }
+    /// Add the routes that only the regions of a result need. False when this
+    /// operation can move a view that no route describes.
+    fn signature_routes(
+        &mut self, program: &Program, function: &Function, state: &State, index: usize,
+    ) -> Result<bool, Diagnostic> {
+        let types = &program.types;
+        let line = function.body[index].line;
+        match &function.body[index].op {
+            Op::Borrow { dst, place, .. } | Op::SliceBorrow { dst, place, .. } | Op::ViewRange { dst, place, .. } => {
+                let TypeKind::Ref { inner, .. } = types[function.locals[*dst].ty].kind else { return Ok(false); };
+                if !is_view(types, inner) { return Ok(true); }
+                let Some(ty) = place_type(types, function, place) else { return Ok(false); };
+                if ty == inner { return Ok(true); }
+                if element(types, ty).is_none() || element(types, ty) != element(types, inner) { return Ok(false); }
+                self.views.transfer(place, &Place { local: *dst, projections: vec![Projection::Deref] }, true, false);
+                Ok(true)
+            }
+            Op::Array { dst, elements } => {
+                if !holds_view(types, function, *dst) { return Ok(true); }
+                let to = Place { local: *dst, projections: vec![Projection::Each] };
+                for value in elements { self.views.transfer(&Place::local(*value), &to, true, false); }
+                Ok(true)
+            }
+            Op::Bind { .. } | Op::Invoke { .. } | Op::DynBind { .. } | Op::DynCall { .. } => Ok(false),
+            Op::Intrinsic { dst, name, args } => {
+                if *name == IntrinsicOp::Clone || *name == IntrinsicOp::Replace || *name == IntrinsicOp::VecNew
+                    || *name == IntrinsicOp::StrAsBytes || *name == IntrinsicOp::StrFromUtf8 { return Ok(true); }
+                if *name == IntrinsicOp::VecPush {
+                    if !holds_view(types, function, args[1]) { return Ok(true); }
+                    let to = Place { local: args[0], projections: vec![Projection::Deref, Projection::Each] };
+                    self.stored(state, &Place::local(args[1]), &to, true, line)?;
+                    return Ok(true);
+                }
+                if !holds_view(types, function, *dst) {
+                    return Ok(!args.iter().any(|arg| match types[function.locals[*arg].ty].kind {
+                        TypeKind::Ref { inner, mutable: true } => is_view(types, inner),
+                        _ => false,
+                    }));
+                }
+                let (from, step) = if *name == IntrinsicOp::BoxNew { (Place::local(args[0]), Projection::Deref) }
+                    else if *name == IntrinsicOp::ArrayRepeat { (Place::local(args[0]), Projection::Each) }
+                    else if *name == IntrinsicOp::VecPop {
+                        (Place { local: args[0], projections: vec![Projection::Deref, Projection::Each] }, Projection::VariantField(1, 0))
+                    } else { return Ok(false); };
+                self.views.transfer(&from, &Place { local: *dst, projections: vec![step] }, true, false);
+                Ok(true)
+            }
+            Op::Call { dst, function: target, args } => match &program.functions[*target].return_source {
+                Some(ReturnSource::Leaves(leaves)) => {
+                    for leaf in leaves {
+                        match &leaf.origin {
+                            LeafOrigin::Static => {}
+                            LeafOrigin::Taken(_) => return Ok(false),
+                            LeafOrigin::Inputs { inputs, exact } => {
+                                let Some(parameter) = leaf.store else { continue; };
+                                let to = Place { local: args[parameter], projections: leaf.projections.clone() };
+                                for input in inputs {
+                                    let from = Place { local: args[input.index], projections: input.projections.clone() };
+                                    self.stored(state, &from, &to, *exact, line)?;
+                                }
+                            }
+                        }
+                    }
+                    Ok(true)
+                }
+                Some(_) => Ok(true),
+                None => Ok(!holds_view(types, function, *dst)),
+            },
+            _ => Ok(true),
+        }
     }
     fn paths(&mut self, types: &[Type], ty: usize) -> Paths {
         if !self.paths.contains_key(&ty) {
@@ -139,7 +248,15 @@ impl Observation {
             annotation.region.clone(),
             annotation.created,
         );
-        for node in storage(state, &annotation.place, annotation.created.0)? {
+        let nodes = match storage(state, &annotation.place, annotation.created.0) {
+            Ok(nodes) => nodes,
+            Err(problem) => {
+                // Only an exclusive path binds the storage in both directions.
+                if self.signature && !annotation.invariant { return Ok(()); }
+                return Err(problem);
+            }
+        };
+        for node in nodes {
             if annotation.invariant {
                 get_or_default(&mut self.declared, node.clone()).insert(annotation.region.clone());
                 get_or_default(&mut self.invariant, node.clone()).insert(annotation.region.clone());
@@ -588,7 +705,7 @@ impl Observation {
         types: &[Type],
         function: &Function,
     ) -> Result<Requirements, Diagnostic> {
-        self.views.check(scope, types, function)?;
+        std::mem::take(&mut self.views).check(scope, types, function, false)?;
         let mut pending: Vec<(Origin, Region, (usize, usize))> = Vec::new();
         for (node, regions) in &self.demands {
             for (region, site) in regions {
@@ -929,7 +1046,15 @@ impl LocalPass<'_> {
         index: usize,
     ) -> Result<(), Diagnostic> {
         match self {
-            Self::Observe(observation) => observation.before(program, function, state, index),
+            Self::Observe(observation) => {
+                observation.views.certain = !matches!(function.body[index].op, Op::Call { .. })
+                    || observation.faithful.contains(&index);
+                let observed = observation.before(program, function, state, index);
+                if !observation.signature { return observed; }
+                let routed = observation.signature_routes(program, function, state, index);
+                observation.complete &= observed.is_ok() && matches!(routed, Ok(true));
+                Ok(())
+            }
             Self::Verify { changed, .. } => {
                 changed.clear();
                 let operation = &function.body[index].op;

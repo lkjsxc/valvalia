@@ -920,7 +920,7 @@ fn elaborate_definitions(
     for function in c.scoped_bodies.keys() {
         scoped_roots.insert(*function);
     }
-    let (scopes, scoped_problems) = c.scoped_definitions(&scoped_roots);
+    let (scopes, scoped_problems) = c.scoped_definitions(&scoped_roots, &c.signature_roots());
     for problem in scoped_problems {
         problems.push(problem);
     }

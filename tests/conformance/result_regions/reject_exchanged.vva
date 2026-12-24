@@ -1,0 +1,11 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustCode":""}
+// A list inside this type exchanges its lifetimes, so its child is not its equal.
+struct Tree<'a, 'b, T> { value: &'a T, children: Vec<Tree<'b, 'a, T>> }
+fn child<'x, 'a, 'b, T>(tree: &'x Tree<'a, 'b, T>) -> &'x Tree<'a, 'b, T> { &tree.children[0] }
+pub fn probe() -> i64 {
+    let long = 5i64;
+    let short = 7i64;
+    let tree = Tree { value: &long, children: vec![Tree { value: &short, children: vec![] }] };
+    *child(&tree).value
+}

@@ -594,7 +594,7 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
         || c.destructors != original_destructors || catalog(&c, &c.verification_targets) != saved { return None; }
     let mut roots = BTreeSet::new();
     for id in c.scoped_bodies.keys() { roots.insert(*id); }
-    let (scopes, problems) = c.scoped_definitions(&roots);
+    let (scopes, problems) = c.scoped_definitions(&roots, &c.signature_roots());
     if !problems.is_empty() { return None; }
     let inherited_returns = if count == 0 { BTreeSet::new() } else { super::spec_discharge::inherited_returns(&c) };
     let program = ir::Program { sources: super::source_paths(source), types: c.types, functions: c.functions, destructors: c.destructors, dyn_witnesses: c.dyns.witnesses };
