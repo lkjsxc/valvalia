@@ -2,7 +2,7 @@
 //! written for a reference. The ordinary selector repeats the choice and proves it.
 use super::*;
 use super::super::primitive_methods::{Receiver, adapted_rank, candidates};
-use super::super::reference_methods::{Supplied, authored, supplied};
+use super::super::reference_methods::{Supplied, authored, blanket_by_value, supplied};
 
 impl Infer<'_, '_> {
     fn receiver_form(&mut self, method: usize, owner: Variable, environment: &BTreeMap<String, Variable>) -> Option<Receiver> {
@@ -19,7 +19,8 @@ impl Infer<'_, '_> {
 
     pub(super) fn reference_method_header(&mut self, receiver: Variable, name: &str, types: &[a::TypeId],
         arguments: &[Variable], result: Variable, location: (usize, a::ExprId, a::ModuleId, a::Span)) -> Result<Option<bool>> {
-        if !self.implementations.reference_method(name) { return Ok(None); }
+        let blanket = matches!(self.shape(receiver), Some(Shape::Ref(..))) && self.implementations.blanket_method(name);
+        if !blanket && !self.implementations.reference_method(name) { return Ok(None); }
         let (id, expression, scope, span) = location;
         let mut owners = vec![receiver];
         let mut references = Vec::new();
@@ -44,7 +45,10 @@ impl Infer<'_, '_> {
         let mut uncertain = false;
         for (owner, depth, autoref) in variants {
             for candidate in candidates(self.source, self.implementations, None, name) {
-                if !authored(self.source, candidate) || !self.visible_trait(candidate, scope, span) { continue; }
+                if !self.visible_trait(candidate, scope, span) { continue; }
+                if !authored(self.source, candidate) && !(blanket && autoref.is_none() && references[depth]
+                    && blanket_by_value(self.source, candidate, name)
+                    && self.blanket_covers_reference(candidate, owner, owners[depth + 1])?) { continue; }
                 let mut environment = match self.implementation_environment(candidate, owner)? {
                     projection_equations::Match::No => continue,
                     projection_equations::Match::Deferred => { uncertain = true; continue; }

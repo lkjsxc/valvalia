@@ -1,0 +1,35 @@
+// expect: value 0
+// Yields 1, 2, None, 4, 5, None.
+struct Gap(i32);
+impl Iterator for Gap {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { self.0 += 1; if self.0 % 3 == 0 { None } else { Some(self.0) } }
+}
+fn first_two<I: Iterator<Item = i32>>(items: &mut I) -> Vec<i32> { items.take(2).collect() }
+fn nested() -> Vec<Vec<i32>> { vec![vec![1, 2], vec![], vec![3, 4, 5]] }
+pub fn probe() -> i32 {
+    // An adapter over a borrowed iterator leaves the rest to its owner.
+    let mut items = 1i32..9;
+    let head: Vec<i32> = items.by_ref().take(2).collect();
+    if head != vec![1, 2] || items.next() != Some(3) || first_two(&mut items) != vec![4, 5] { return 1; }
+    if items.by_ref().rev().next() != Some(8) || items.by_ref().map(|x: i32| x * 2).next() != Some(12) || items.len() != 1 { return 2; }
+    let mut sum = 0;
+    let mut rest = vec![1i32, 2, 3, 4].into_iter();
+    for item in rest.by_ref() { sum += item; if item == 2 { break; } }
+    for item in &mut rest { sum += item * 10; }
+    if sum != 73 || rest.next().is_some() { return 3; }
+    // Each end keeps its own inner sequence and the two meet in the middle.
+    if nested().into_iter().flatten().rev().collect::<Vec<i32>>() != vec![5, 4, 3, 2, 1] { return 4; }
+    if nested().into_iter().flat_map(|x: Vec<i32>| x.into_iter()).rev().collect::<Vec<i32>>() != vec![5, 4, 3, 2, 1] { return 5; }
+    let mut both = nested().into_iter().flatten();
+    if (both.next(), both.next_back(), both.size_hint()) != (Some(1), Some(5), (3, None)) { return 6; }
+    if (both.next_back(), both.next_back(), both.next_back(), both.next_back(), both.next()) != (Some(4), Some(3), Some(2), None, None) { return 7; }
+    // The outer iterator is not asked again after its first None.
+    let mut gap = Gap(0).flat_map(|x: i32| vec![x]);
+    if (gap.next(), gap.next(), gap.next(), gap.next()) != (Some(1), Some(2), None, None) { return 8; }
+    let mut seen = Vec::new();
+    let mut watched = (1i32..5).inspect(|x: &i32| seen.push(*x));
+    let ends = (watched.next_back(), watched.next(), watched.len());
+    if ends != (Some(4), Some(1), 2) || seen != vec![4, 1] { return 9; }
+    0
+}
