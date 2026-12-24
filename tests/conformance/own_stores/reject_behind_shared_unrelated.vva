@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The signature keeps the two lifetimes apart, the inner call joins them.
+struct Inner<'c> { s: &'c i64 }
+struct Trace<'t, 'u> { c: &'t Inner<'t>, f: &'u i64 }
+fn keep<'x>(c: &'x Inner<'x>, f: &mut &'x i64) { *f = c.s; }
+fn kept<'x, 'y>(t: &mut Trace<'x, 'y>) { keep(t.c, &mut t.f) }
+pub fn probe() -> i64 {
+    let v = 7;
+    let c = Inner { s: &v };
+    let w = 9;
+    let mut t = Trace { c: &c, f: &w };
+    kept(&mut t);
+    *t.f
+}

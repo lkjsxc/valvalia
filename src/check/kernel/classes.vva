@@ -338,6 +338,25 @@ pub(super) fn entry(address: &Origin) -> SourceBound {
     SourceBound { cut: origin.projections.len(), origin, exact: true, partitions: Vec::new() }
 }
 
+/// The entry referent of a view that is read. A plain path is named as the walk
+/// of a place names it: the first shared reference on the way is the cut, also
+/// where the view itself lies behind that reference. A path through a class is
+/// always read here, and the view stored there keeps its own name.
+fn referent(types: &[Type], function: &Function, address: &Origin) -> SourceBound {
+    let mut result = entry(address);
+    let Some(mut ty) = base(types, function, &address.root) else { return result; };
+    if crosses(types, ty, &address.projections) { return result; }
+    for (index, projection) in address.projections.iter().enumerate() {
+        if *projection == Projection::Deref && matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. }) {
+            result.cut = index + 1;
+            return result;
+        }
+        let Some(next) = concrete_step(types, ty, projection) else { return result; };
+        ty = next;
+    }
+    result
+}
+
 pub(super) fn join(left: &mut Loan, right: &Loan) {
     join_parents(&mut left.parents, &left.sources, &right.parents, &right.sources);
     left.sources.extend_from_slice(&right.sources);
@@ -363,7 +382,7 @@ pub(super) fn read(
         } else {
             let mut sources = if matches!(address.root, Root::Static | Root::Nothing) {
                 vec![SourceBound { origin: address.clone(), exact: false, partitions: Vec::new(), cut: 0 }]
-            } else { vec![entry(&address)] };
+            } else { vec![referent(types, function, &address)] };
             if let Some(permitted) = state.stores.get(&address) {
                 sources.extend_from_slice(permitted);
                 normalize_sources(&mut sources);

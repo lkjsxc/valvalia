@@ -1,0 +1,19 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// What the inner call keeps from behind the shared reference reaches the caller.
+struct Inner<'c> { s: &'c i64 }
+struct Trace<'t> { c: &'t Inner<'t>, f: &'t i64 }
+fn keep<'x>(t: &mut Trace<'x>) { t.f = t.c.s; }
+fn kept<'x>(t: &mut Trace<'x>) { keep(t) }
+pub fn probe() -> i64 {
+    let w = 9;
+    let mut f = &w;
+    {
+        let v = 7;
+        let c = Inner { s: &v };
+        let mut t = Trace { c: &c, f };
+        kept(&mut t);
+        f = t.f;
+    }
+    *f
+}

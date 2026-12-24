@@ -1,0 +1,33 @@
+// expect: value 66
+// witness: {}
+// A view behind a stored shared reference has one name in a contract and in
+// the calls that keep it, so a method may call another on the same receiver.
+struct Inner<'c> { s: &'c i64 }
+struct Trace<'t> { c: &'t Inner<'t>, f: &'t i64, n: i64 }
+impl<'x> Trace<'x> {
+    fn leaf(&mut self) -> i64 { self.n += 1; *self.c.s }
+    fn whole(&mut self) -> i64 { self.leaf() + self.leaf() }
+    fn keep(&mut self) { self.f = self.c.s; }
+    fn kept(&mut self) { self.keep(); self.keep() }
+}
+impl Trace<'_> {
+    fn down(&mut self, k: i64) -> bool { if k < 1 { return *self.f == 7; } self.up(k - 1) }
+    fn up(&mut self, k: i64) -> bool { self.n += k; let found = self.down(k); found }
+}
+struct Table<'t> { rows: &'t Vec<Inner<'t>>, now: &'t i64 }
+impl<'x> Table<'x> {
+    fn pick(&mut self, k: usize) -> i64 { self.now = self.rows[k].s; *self.now }
+    fn both(&mut self) -> i64 { self.pick(0) + self.pick(1) * 2 }
+}
+pub fn probe() -> i64 {
+    let v = 7;
+    let w = 9;
+    let c = Inner { s: &v };
+    let mut t = Trace { c: &c, f: &w, n: 0 };
+    let mut total = t.whole();
+    t.kept();
+    if t.down(5) { total += t.n + *t.f; }
+    let rows = vec![Inner { s: &v }, Inner { s: &w }];
+    let mut table = Table { rows: &rows, now: &w };
+    total + table.both() + *table.now - 1
+}
