@@ -1,0 +1,43 @@
+valvalia-ir 1
+# expect: reject E_TYPE
+# A value cannot be viewed as an array of two.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "u64" int 64 unsigned
+type "isize" int 64 signed
+type "u16" int 16 unsigned
+type "u32" int 32 unsigned
+type "i8" int 8 signed
+type "i16" int 16 signed
+type "char" char
+type "Pair" struct move "a" 3 "b" 3
+type "pairs" slice shared 14
+type "&pairs" ref shared 15
+type "&mut pairs" ref mut 15
+type "words" slice shared 3
+type "&words" ref shared 18
+type "&mut words" ref mut 18
+type "two" array 3 2
+type "twos" slice shared 21
+type "&twos" ref shared 22
+type "bytes" slice shared 5
+type "&bytes" ref shared 24
+type "&two" ref shared 21
+type "&mut i64" ref mut 3
+type "halves" struct move "0" 20 "1" 20
+fn "probe" 0 3
+local "v" 3 let
+local "value" 3 mut
+local "view" 26 let
+local "out" 3 let
+@1:1 int 0 1
+@2:1 assign 0 1
+@3:1 slice-borrow 2 shared 1
+@4:1 int 3 1
+@5:1 return 3
+endfn
