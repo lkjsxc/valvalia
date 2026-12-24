@@ -6,9 +6,8 @@
 //! loan around it has ended, and a later one has to pass this same name. The
 //! name is lost when its base or an index changes, so that is a boundary too.
 use super::super::*;
-use super::access::{Access, indexed_descriptor, slice_descriptor};
-use super::placement::Bound;
-use super::{Declaration, GuardSite, Observation, Predicate, failure, flow};
+use super::flow::Access;
+use super::{Bound, Declaration, GuardSite, Observation, Predicate, failure, flow};
 use crate::facts::scalar;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -175,6 +174,24 @@ fn resolved(lent: &BTreeMap<usize, Place>, place: &Place) -> Place {
 
 fn referent(local: usize) -> Place { Place { local, projections: vec![Projection::Deref] } }
 
+fn slice_descriptor(program: &Program, function: &Function, place: &Place) -> Option<Place> {
+    if place.projections.last() != Some(&Projection::Deref) { return None; }
+    let mut descriptor = place.clone();
+    descriptor.projections.pop();
+    let ty = place_type(&program.types, function, &descriptor)?;
+    let TypeKind::Ref { inner, mutable: false } = program.types[ty].kind else { return None; };
+    if !matches!(program.types[inner].kind, TypeKind::Slice { mutable: false, .. }) { return None; }
+    Some(descriptor)
+}
+
+fn indexed_descriptor(program: &Program, function: &Function, place: &Place) -> Option<(Place, usize)> {
+    let Some(Projection::Index(index)) = place.projections.last() else { return None; };
+    let mut slice = place.clone();
+    slice.projections.pop();
+    if slice.projections.iter().any(|projection: &Projection| matches!(projection, Projection::Index(_))) { return None; }
+    Some((slice_descriptor(program, function, &slice)?, *index))
+}
+
 // The scalar flow reads these names. It learns nothing through a loan about
 // the place the loan was taken from, and an exclusive loan ends every fact.
 fn access(program: &Program, function: &Function, op: &Op, touch: &Touch<'_>, lent: &BTreeMap<usize, Place>) -> Access {
@@ -191,13 +208,10 @@ fn access(program: &Program, function: &Function, op: &Op, touch: &Touch<'_>, le
             row.read = slice_descriptor(program, function, place).map(|slice| name(&slice));
             row.index = indexed_descriptor(program, function, place).map(|(slice, index)| (name(&slice), index));
         }
-        Op::Assign { place, .. } => row.write = Some(storage(place)),
         Op::Call { args, .. } => row.receiver = args.first().map(|actual| name(&referent(*actual))),
         _ => {}
     }
-    if let Some((place, Mode::Change)) = touch.place {
-        row.effects.insert(mutations::ActualEffect { kind: mutations::Kind::Write, origin: storage(place), mutable: true });
-    }
+    if let Some((place, Mode::Change)) = touch.place { row.write = Some(storage(place)); }
     row
 }
 
@@ -229,7 +243,7 @@ struct Opening<'a> {
     function: &'a Function,
     index: usize,
     declarations: &'a BTreeMap<usize, Declaration>,
-    trace: Observation<'a>,
+    trace: Observation,
     methods: &'a BTreeMap<usize, Predicate>,
     guards: Option<&'a mut BTreeSet<GuardSite>>,
 }
@@ -439,7 +453,7 @@ fn forward(inputs: &mut BTreeMap<usize, Incoming>, queued: &mut BTreeSet<usize>,
 }
 
 pub(super) fn check(program: &Program, index: usize, declarations: &BTreeMap<usize, Declaration>,
-    trace: Observation<'_>, methods: &BTreeMap<usize, Predicate>, guards: Option<&mut BTreeSet<GuardSite>>)
+    trace: Observation, methods: &BTreeMap<usize, Predicate>, guards: Option<&mut BTreeSet<GuardSite>>)
     -> Result<Vec<(usize, Bound)>, Diagnostic> {
     let function = &program.functions[index];
     let mut opening = Opening { program, function, index, declarations, trace, methods, guards };

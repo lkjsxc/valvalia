@@ -619,7 +619,7 @@ fn check_unit_inner(
         rows
     };
     let mut mutation_exports = Vec::new();
-    super::invariants::check_unit(name, &program, &facts, &mutation_rows, &imported, &mut seals)?;
+    super::invariants::check_unit(name, &program, &facts, &imported, &mut seals)?;
     for (index, function) in program.functions.iter().enumerate() {
         mutation_exports.push(mutations::opaque(&program.types, function, &mutation_rows[index]));
     }

@@ -4252,7 +4252,7 @@ fn check_function_body(
     scope: Option<&scoped::Scope>,
     mut locals: Option<&mut scoped::LocalPass<'_>>,
     mut mutations: Option<&mut mutations::Body>,
-    mut invariant_access: Option<&mut invariants::Observation<'_>>,
+    mut invariant_access: Option<&mut invariants::Observation>,
 ) -> Result<(), Diagnostic> {
     let types = &program.types;
     let linear = facts.linear.any();
@@ -6812,7 +6812,7 @@ fn check_reusing_proof(
         let imported = vec![Vec::new(); program.functions.len()];
         let mutation_summaries = mutations::finish(&program, &mutation_bodies, imported)
             .map_err(|problem| vec![problem])?;
-        let invariant_bounds = invariants::check(&program, &facts, &mutation_summaries, false)
+        let invariant_bounds = invariants::check(&program, &facts, false)
             .map_err(|problem| vec![problem])?.bounds;
         Ok((CheckedProgram { program, mutation_bodies, mutation_summaries, invariant_bounds }, reused))
     } else {
@@ -6824,15 +6824,11 @@ pub(crate) fn invariant_guards(program: &Program) -> Result<Vec<GuardSite>, Diag
     if !invariants::present(program) { return Ok(Vec::new()); }
     check_structure(program)?;
     let facts = TypeFacts::new(program);
-    let mut bodies = Vec::new();
     for (index, function) in program.functions.iter().enumerate() {
-        let mut body = mutations::Body::default();
-        check_function_observed(program, function, &facts, None, Some(&mut body))?;
+        check_function_observed(program, function, &facts, None, None)?;
         check_sealed_function(program, function, &seal_denials(program, index))?;
-        bodies.push(body);
     }
-    let summaries = mutations::finish(program, &bodies, vec![Vec::new(); program.functions.len()])?;
-    Ok(invariants::check(program, &facts, &summaries, true)?.guards)
+    Ok(invariants::check(program, &facts, true)?.guards)
 }
 
 #[authority()]

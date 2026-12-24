@@ -45,13 +45,6 @@ struct Transfer {
     target: Target,
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct ActualEffect {
-    pub(super) kind: Kind,
-    pub(super) origin: Origin,
-    pub(super) mutable: bool,
-}
-
 #[derive(Clone, Default)]
 pub(super) struct Body {
     effects: BTreeSet<Effect>,
@@ -110,7 +103,7 @@ pub(super) fn valid(types: &[Type], function: &Function, row: &[Effect]) -> bool
     true
 }
 
-pub(super) fn parameter_path(function: &Function, types: &[Type], index: usize,
+fn parameter_path(function: &Function, types: &[Type], index: usize,
     path: &[Projection]) -> Option<(InputLeaf, usize, usize)> {
     let root = function.locals[index].ty;
     if let TypeKind::Ref { inner, .. } = types[root].kind {
@@ -224,7 +217,7 @@ pub(super) fn check_destructive(facts: &TypeFacts, types: &[Type], function: &Fu
                 return Err(destructive(line));
             }
         }
-        for source in &nested(types, function, state, place, &resolved.sources, false) {
+        for source in &nested(types, function, state, place, &resolved.sources) {
             if target(facts, types, function, source, place_type(types, function, place), true).depth == Depth::Payload {
                 return Err(destructive(line));
             }
@@ -236,7 +229,7 @@ pub(super) fn check_destructive(facts: &TypeFacts, types: &[Type], function: &Fu
 // The loans of the references stored at or below a place, each with its path
 // from there. A reference in an array or a recursive value keeps its loan
 // under the class of its path.
-pub(super) fn held(state: &State, types: &[Type], function: &Function, origin: &Origin) -> Vec<(Place, Vec<Projection>)> {
+fn held(state: &State, types: &[Type], function: &Function, origin: &Origin) -> Vec<(Place, Vec<Projection>)> {
     let Root::Local(local) = origin.root else { return Vec::new(); };
     let holders = state.loans.for_holder(local);
     if holders.is_empty() { return Vec::new(); }
@@ -320,8 +313,8 @@ fn direct(types: &[Type], function: &Function, local: usize, seen: &mut BTreeSet
 
 // A bound names the storage around a referent. When the path goes on through
 // a reference stored there, the access reaches what that reference lends.
-pub(super) fn nested(types: &[Type], function: &Function, state: &State, place: &Place, sources: &[SourceBound],
-    shared: bool) -> BTreeSet<SourceBound> {
+fn nested(types: &[Type], function: &Function, state: &State, place: &Place, sources: &[SourceBound])
+    -> BTreeSet<SourceBound> {
     let mut result = BTreeSet::new();
     let mut pending: Vec<Origin> = Vec::new();
     for source in sources {
@@ -332,7 +325,7 @@ pub(super) fn nested(types: &[Type], function: &Function, state: &State, place: 
     let mut part = whole;
     while let TypeKind::Slice { inner, .. } | TypeKind::Array { inner, .. } = types[part].kind { part = inner; }
     // A shared reference to a cell lends it for writing too.
-    let shared = shared || matches!(types[part].kind, TypeKind::Cell { .. } | TypeKind::RefCell { .. });
+    let shared = matches!(types[part].kind, TypeKind::Cell { .. } | TypeKind::RefCell { .. });
     let mut seen: BTreeSet<Origin> = BTreeSet::new();
     while let Some(origin) = pending.pop() {
         if !seen.insert(origin.clone()) { continue; }
@@ -357,21 +350,8 @@ pub(super) fn nested(types: &[Type], function: &Function, state: &State, place: 
 }
 
 // A descriptor can address storage containing other descriptors. Preserve
-// where each actual points even if its owner is local to this body.
-pub(super) fn exposed_sources(types: &[Type], function: &Function, state: &State, mut pending: Vec<(SourceBound, bool, bool)>)
-    -> BTreeSet<(SourceBound, bool, bool)> {
-    let mut seen = BTreeSet::new();
-    while let Some((source, direct, mutable)) = pending.pop() {
-        if !seen.insert((source.clone(), direct, mutable)) { continue; }
-        for (holder, _) in held(state, types, function, &source.origin) {
-            let nested = state.loans.get(&holder).unwrap();
-            for source in &nested.sources { pending.push((source.clone(), false, mutable && nested.mutable)); }
-        }
-    }
-    seen
-}
-
-// As `exposed_sources`, with the referent type that each holder declares.
+// where each actual points even if its owner is local to this body, with the
+// referent type that each holder declares.
 fn exposed_targets(facts: &TypeFacts, types: &[Type], function: &Function, state: &State, loan: &Loan) -> BTreeSet<Target> {
     let mut result = BTreeSet::new();
     let mut seen: BTreeSet<(SourceBound, bool, Option<usize>)> = BTreeSet::new();
@@ -390,28 +370,6 @@ fn exposed_targets(facts: &TypeFacts, types: &[Type], function: &Function, state
         if found.input.is_some() || found.depth != Depth::Outside { result.insert(found); }
     }
     result
-}
-
-// Substitute the completed transitive row at the incoming call edge, before
-// transfer forgets the loans in the actual slots. Opaque origins keep their
-// enclosing prefix. The checked effect path has already been bounded.
-pub(super) fn actual_effects(types: &[Type], function: &Function, state: &State, args: &[usize], row: &Summary) -> Vec<ActualEffect> {
-    let mut effects = BTreeSet::new();
-    for effect in row {
-        let holder = Place { local: args[effect.input.index], projections: effect.input.projections.clone() };
-        let Some(loan) = state.loans.get(&holder) else { continue; };
-        if !loan_active(state, loan) { continue; }
-        let mut pending = Vec::new();
-        for source in &loan.sources {
-            let mut mapped = source.clone();
-            if mapped.exact { mapped.origin = mapped.origin.project(&effect.path); }
-            pending.push((mapped, true, loan.mutable));
-        }
-        for (source, _, mutable) in exposed_sources(types, function, state, pending) {
-            effects.insert(ActualEffect { kind: effect.kind, origin: source.origin, mutable });
-        }
-    }
-    effects.into_iter().collect()
 }
 
 // A borrower may change, replace or remove parts of a payload. The payload
@@ -438,7 +396,7 @@ fn place_effect(body: &mut Body, facts: &TypeFacts, types: &[Type], function: &F
         let target = target(facts, types, function, source, place_type(types, function, place), !resolved.parents.is_empty());
         record(body, target, kind, line)?;
     }
-    for source in &nested(types, function, state, place, &resolved.sources, false) {
+    for source in &nested(types, function, state, place, &resolved.sources) {
         record(body, target(facts, types, function, source, place_type(types, function, place), true), kind, line)?;
     }
     // A guard's payload dereference uses its hidden cell loan. Report a write

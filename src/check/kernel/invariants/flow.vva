@@ -1,8 +1,19 @@
 //! Replay scalar facts on checked incoming edges using resolved storage.
 use super::super::*;
-use super::access::Access;
-use super::{Declaration, Predicate};
+use super::Predicate;
 use crate::facts::scalar::{self, Integer, Interval, Term, Test, Value};
+
+// The storage that one operation names.
+#[derive(Default)]
+pub(super) struct Access {
+    pub(super) read: Option<Origin>,
+    // Written, moved, dropped or lent exclusively. Its facts end here.
+    pub(super) write: Option<Origin>,
+    // What the first argument of a call lends.
+    pub(super) receiver: Option<Origin>,
+    // The slice reference and the index of an indexed read.
+    pub(super) index: Option<(Origin, usize)>,
+}
 
 fn value(function: &Function, program: &Program, state: &scalar::State, local: usize) -> Option<Value> {
     if let Some(value) = state.value(&Place::local(local)) { return Some(value.clone()); }
@@ -125,9 +136,6 @@ fn write_facts(program: &Program, function: &Function, state: &scalar::State, op
         Op::Assign { src, .. } => {
             if let Some(storage) = &access.write { save(program, function, state, *src, storage, &mut facts); }
         }
-        Op::Intrinsic { name: IntrinsicOp::Replace, args, .. } => {
-            if let Some(storage) = &access.write { save(program, function, state, args[1usize], storage, &mut facts); }
-        }
         Op::SliceBorrow { dst, place, .. } => {
             let ty = place_type(&program.types, function, place).unwrap();
             if views_one_value(&program.types, ty, function.locals[*dst].ty) {
@@ -175,24 +183,19 @@ pub(super) fn transfer(program: &Program, function: &Function, state: &mut scala
     access: &Access, eligible: &[bool], predicates: &BTreeMap<usize, Predicate>) {
     let mut result = produced(program, function, state, op, access, predicates);
     let writes = write_facts(program, function, state, op, access);
-    let assignment = match op {
-        Op::Assign { src, .. } => Some(*src),
-        Op::Intrinsic { name: IntrinsicOp::Replace, args, .. } => Some(args[1usize]),
-        _ => None,
-    };
+    let assignment = if let Op::Assign { src, .. } = op { Some(*src) } else { None };
     let mut copied_bounds: Vec<(Term, Term)> = Vec::new();
     if let (Some(dst), Some(src)) = (&access.write, assignment) {
         if let Some(value) = value(function, program, state, src) {
             for upper in state.upper_bounds(&value, false) {
                 if upper.overlaps(dst) || upper.overlaps(&Origin::local(src)) { continue; }
-                if access.effects.iter().any(|effect: &mutations::ActualEffect| upper.overlaps(&effect.origin)) { continue; }
                 copied_bounds.push((Term::Value(dst.clone()), upper));
             }
         }
     }
-    for effect in &access.effects {
-        if result.as_ref().is_some_and(|(_, value): &(usize, Value)| value.depends_on(&effect.origin)) { result = None; }
-        state.invalidate(&effect.origin);
+    if let Some(written) = &access.write {
+        if result.as_ref().is_some_and(|(_, value): &(usize, Value)| value.depends_on(written)) { result = None; }
+        state.invalidate(written);
     }
     // Copies of live comparisons are useful only while the compared
     // dependencies survive the operand-consuming operation.
@@ -228,24 +231,5 @@ pub(super) fn condition(state: &mut scalar::State, slot: usize, edge: bool) -> b
         Some(Value::Test(test)) => (*test).assume(state, edge),
         Some(Value::Number(value)) => value.exact().map_or(true, |truth| (truth != 0i128) == edge),
         _ => true,
-    }
-}
-
-pub(super) fn assume_entry(program: &Program, function: &Function, declarations: &BTreeMap<usize, Declaration>,
-    state: &mut scalar::State) {
-    for index in 0usize..function.params {
-        let ty = function.locals[index].ty;
-        if let Some(declaration) = declarations.get(&ty) { declaration.predicate.assume(program, state, &Origin::local(index)); }
-        for (path, _) in reference_paths(&program.types, ty) {
-            let leaf = projected_type(&program.types, ty, &path).unwrap();
-            if let TypeKind::Ref { inner, .. } = program.types[leaf].kind {
-                if let Some(declaration) = declarations.get(&inner) {
-                    let mut projections = path;
-                    if !projections.is_empty() { projections.push(Projection::Deref); }
-                    let owner = Origin { root: Root::Parameter(index), projections };
-                    declaration.predicate.assume(program, state, &owner);
-                }
-            }
-        }
     }
 }
