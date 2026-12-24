@@ -1,0 +1,21 @@
+// expect: trap R0009
+// The row of the helper names the input that the write reaches through t.
+use std::marker::Invariant;
+#[derive(Clone, Copy)]
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+fn put(n: &mut usize, x: usize) {
+    let mut m = 0usize;
+    let mut s = &mut m;
+    let mut t = (0usize, n);
+    let mut q = &mut s;
+    let mut i = 0usize;
+    while i < 1usize { { let w = &mut t; q = &mut w.1; } i += 1usize; }
+    **q = x;
+}
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn change(&mut self, x: usize) { put(&mut self.value, x); }
+}
+pub fn probe() -> usize { let mut p = Percent::new(5usize); p.change(200usize); p.read() }

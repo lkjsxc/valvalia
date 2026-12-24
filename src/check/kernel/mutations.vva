@@ -224,24 +224,148 @@ pub(super) fn check_destructive(facts: &TypeFacts, types: &[Type], function: &Fu
                 return Err(destructive(line));
             }
         }
+        for source in &nested(types, function, state, place, &resolved.sources) {
+            if target(facts, types, function, source, place_type(types, function, place), true).depth == Depth::Payload {
+                return Err(destructive(line));
+            }
+        }
     }
     Ok(())
 }
 
+// The loans of the references stored at or below a place, each with its path
+// from there. A reference in an array or a recursive value keeps its loan
+// under the class of its path.
+fn held(state: &State, types: &[Type], function: &Function, origin: &Origin) -> Vec<(Place, Vec<Projection>)> {
+    let Root::Local(local) = origin.root else { return Vec::new(); };
+    let holders = state.loans.for_holder(local);
+    if holders.is_empty() { return Vec::new(); }
+    let class = class_path(types, function.locals[local].ty, &origin.projections);
+    let mut result = Vec::new();
+    for holder in holders {
+        let length = if is_prefix(&origin.projections, &holder.projections) { origin.projections.len() }
+            else if let Some(class) = &class {
+                if !is_prefix(class, &holder.projections) { continue; }
+                class.len()
+            } else { continue; };
+        let rest = holder.projections[length..].to_vec();
+        result.push((holder, rest));
+    }
+    result
+}
+
+// Whether a loan of `from` can lend a value of type `to` stored below it.
+fn lends(types: &[Type], from: usize, to: usize, shared: bool) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![from];
+    while let Some(ty) = pending.pop() {
+        let mut children = direct_children(&types[ty].kind);
+        match types[ty].kind {
+            TypeKind::Ref { inner, mutable } => if mutable || shared { children.push(inner); },
+            TypeKind::Slice { inner, .. } | TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } => children.push(inner),
+            // An exclusive guard writes through its shared reference to the cell.
+            TypeKind::Guard { reference, mutable } => {
+                children.push(reference);
+                if let TypeKind::Ref { inner, .. } = types[reference].kind { if mutable { children.push(inner); } }
+            }
+            _ => {}
+        }
+        for child in children {
+            if child == to { return true; }
+            if seen.insert(child) { pending.push(child); }
+        }
+    }
+    false
+}
+
+// Whether a path may pass a reference that the loan of its first one leaves
+// out. A loan keeps only its bound when a borrow passes a second reference.
+fn deep(types: &[Type], function: &Function, place: &Place, seen: &mut BTreeSet<usize>) -> bool {
+    let mut ty = function.locals[place.local].ty;
+    let mut through = false;
+    for (index, step) in place.projections.iter().enumerate() {
+        if *step == Projection::Deref && matches!(types[ty].kind, TypeKind::Ref { .. } | TypeKind::Guard { .. }) {
+            if index != 0usize { return true; }
+            through = true;
+        }
+        let Some(next) = place_step(types, function, ty, step) else { return true; };
+        ty = next;
+    }
+    through && !direct(types, function, place.local, seen)
+}
+
+// Whether every definition of a reference borrows storage by a path that
+// passes no stored reference. A cycle adds no path of its own.
+fn direct(types: &[Type], function: &Function, local: usize, seen: &mut BTreeSet<usize>) -> bool {
+    if local < function.params || !matches!(types[function.locals[local].ty].kind, TypeKind::Ref { .. }) { return false; }
+    if !seen.insert(local) { return true; }
+    for row in &function.body {
+        let known = match &row.op {
+            Op::Assign { place, src } if place.local == local && place.projections.is_empty() =>
+                direct(types, function, *src, seen),
+            // Another reference may replace this one.
+            Op::Borrow { place, mutable: true, .. } | Op::SliceBorrow { place, mutable: true, .. }
+                | Op::ViewRange { place, mutable: true, .. }
+                if place.local == local && place.projections.first() != Some(&Projection::Deref) => false,
+            _ if row.op.destination() != Some(local) => true,
+            Op::Borrow { place, .. } | Op::SliceBorrow { place, .. } | Op::ViewRange { place, .. } =>
+                !deep(types, function, place, seen),
+            Op::Read { place, .. } => place.projections.is_empty() && direct(types, function, place.local, seen),
+            _ => false,
+        };
+        if !known { return false; }
+    }
+    true
+}
+
+// A bound names the storage around a referent. When the path goes on through
+// a reference stored there, the access reaches what that reference lends.
+fn nested(types: &[Type], function: &Function, state: &State, place: &Place, sources: &[SourceBound])
+    -> BTreeSet<SourceBound> {
+    let mut result = BTreeSet::new();
+    let mut pending: Vec<Origin> = Vec::new();
+    for source in sources {
+        if !source.exact && matches!(source.origin.root, Root::Local(_)) { pending.push(source.origin.clone()); }
+    }
+    if pending.is_empty() || !deep(types, function, place, &mut BTreeSet::new()) { return result; }
+    let Some(whole) = place_type(types, function, place) else { return result; };
+    let mut part = whole;
+    while let TypeKind::Slice { inner, .. } | TypeKind::Array { inner, .. } = types[part].kind { part = inner; }
+    // A shared reference to a cell lends it for writing too.
+    let shared = matches!(types[part].kind, TypeKind::Cell { .. } | TypeKind::RefCell { .. });
+    let mut seen: BTreeSet<Origin> = BTreeSet::new();
+    while let Some(origin) = pending.pop() {
+        if !seen.insert(origin.clone()) { continue; }
+        for (holder, _) in held(state, types, function, &origin) {
+            let loan = state.loans.get(&holder).unwrap();
+            if !loan.mutable && !shared { continue; }
+            let mut whole_loan = false;
+            if let Some(ty) = referent(types, function, &holder) {
+                let below = lends(types, ty, part, shared);
+                if ty != part && !below { continue; }
+                whole_loan = ty == whole && !below;
+            }
+            for source in &loan.sources {
+                let mut source = source.clone();
+                source.exact = source.exact && whole_loan;
+                pending.push(source.origin.clone());
+                result.insert(source);
+            }
+        }
+    }
+    result
+}
+
 // A descriptor can address storage containing other descriptors. Preserve
 // where each actual points even if its owner is local to this body.
-pub(super) fn exposed_sources(state: &State, mut pending: Vec<(SourceBound, bool, bool)>)
+pub(super) fn exposed_sources(types: &[Type], function: &Function, state: &State, mut pending: Vec<(SourceBound, bool, bool)>)
     -> BTreeSet<(SourceBound, bool, bool)> {
     let mut seen = BTreeSet::new();
     while let Some((source, direct, mutable)) = pending.pop() {
         if !seen.insert((source.clone(), direct, mutable)) { continue; }
-        if let Root::Local(local) = source.origin.root {
-            for holder in state.loans.for_holder(local) {
-                if is_prefix(&source.origin.projections, &holder.projections) {
-                    let nested = state.loans.get(&holder).unwrap();
-                    for source in &nested.sources { pending.push((source.clone(), false, mutable && nested.mutable)); }
-                }
-            }
+        for (holder, _) in held(state, types, function, &source.origin) {
+            let nested = state.loans.get(&holder).unwrap();
+            for source in &nested.sources { pending.push((source.clone(), false, mutable && nested.mutable)); }
         }
     }
     seen
@@ -256,14 +380,9 @@ fn exposed_targets(facts: &TypeFacts, types: &[Type], function: &Function, state
     for source in &loan.sources { pending.push((source.clone(), true, ty)); }
     while let Some((source, direct, ty)) = pending.pop() {
         if !seen.insert((source.clone(), direct, ty)) { continue; }
-        if let Root::Local(local) = source.origin.root {
-            for holder in state.loans.for_holder(local) {
-                if is_prefix(&source.origin.projections, &holder.projections) {
-                    let nested = state.loans.get(&holder).unwrap();
-                    let ty = referent(types, function, &holder);
-                    for source in &nested.sources { pending.push((source.clone(), false, ty)); }
-                }
-            }
+        for (holder, _) in held(state, types, function, &source.origin) {
+            let ty = referent(types, function, &holder);
+            for source in &state.loans.get(&holder).unwrap().sources { pending.push((source.clone(), false, ty)); }
         }
         let mut found = target(facts, types, function, &source, ty, true);
         found.exact = found.exact && direct;
@@ -276,7 +395,7 @@ fn exposed_targets(facts: &TypeFacts, types: &[Type], function: &Function, state
 // Substitute the completed transitive row at the incoming call edge, before
 // transfer forgets the loans in the actual slots. Opaque origins keep their
 // enclosing prefix. The checked effect path has already been bounded.
-pub(super) fn actual_effects(state: &State, args: &[usize], row: &Summary) -> Vec<ActualEffect> {
+pub(super) fn actual_effects(types: &[Type], function: &Function, state: &State, args: &[usize], row: &Summary) -> Vec<ActualEffect> {
     let mut effects = BTreeSet::new();
     for effect in row {
         let holder = Place { local: args[effect.input.index], projections: effect.input.projections.clone() };
@@ -288,7 +407,7 @@ pub(super) fn actual_effects(state: &State, args: &[usize], row: &Summary) -> Ve
             if mapped.exact { mapped.origin = mapped.origin.project(&effect.path); }
             pending.push((mapped, true, loan.mutable));
         }
-        for (source, _, mutable) in exposed_sources(state, pending) {
+        for (source, _, mutable) in exposed_sources(types, function, state, pending) {
             effects.insert(ActualEffect { kind: effect.kind, origin: source.origin, mutable });
         }
     }
@@ -318,6 +437,9 @@ fn place_effect(body: &mut Body, facts: &TypeFacts, types: &[Type], function: &F
     for source in &resolved.sources {
         let target = target(facts, types, function, source, place_type(types, function, place), !resolved.parents.is_empty());
         record(body, target, kind, line)?;
+    }
+    for source in &nested(types, function, state, place, &resolved.sources) {
+        record(body, target(facts, types, function, source, place_type(types, function, place), true), kind, line)?;
     }
     // A guard's payload dereference uses its hidden cell loan. Report a write
     // on the cell because its interior is outside the summary path grammar.
@@ -366,15 +488,18 @@ fn cleanup_effects(body: &mut Body, facts: &TypeFacts, types: &[Type], function:
         return Ok(());
     }
     for source in &resolve_origin(state, place).sources {
-        if let Root::Local(local) = source.origin.root {
-            let prefix = &source.origin.projections;
-            for holder in state.loans.for_holder(local) {
-                if !is_prefix(prefix, &holder.projections) { continue; }
+        if let Root::Local(_) = source.origin.root {
+            for (holder, rest) in held(state, types, function, &source.origin) {
                 let mut selected = ty;
                 let mut custom = facts.destructors[selected];
-                for step in &holder.projections[prefix.len()..] {
+                for step in &rest {
                     if matches!(types[selected].kind, TypeKind::Guard { .. }) { break; }
-                    let Some(next) = field_step(types, selected, step) else { break; };
+                    // The class of a recursive value leaves out the types inside it.
+                    if matches!(step, Projection::Knot(_)) {
+                        custom = custom || (0usize..types.len()).any(|ty| facts.destructors[ty] && classes::same_knot(types, selected, ty));
+                    }
+                    let Some(next) = projected_type(types, selected, &[step.clone()]).or_else(|| field_step(types, selected, step))
+                        else { break; };
                     selected = next;
                     custom = custom || facts.destructors[selected];
                 }

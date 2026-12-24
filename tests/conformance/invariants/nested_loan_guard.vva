@@ -1,0 +1,30 @@
+// expect: trap R0009
+// A helper writes the cell through a loan of an exclusive guard that a loop picks.
+use std::marker::Invariant;
+use std::cell::{Cell, RefCell, RefMut};
+#[derive(Clone, Copy)]
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+fn put<'a>(g: &mut RefMut<'a, usize>, x: usize) {
+    let mut o: Option<&mut RefMut<'a, usize>> = None;
+    let mut t = (0usize, Some(g));
+    let mut q = &mut o;
+    let mut i = 0usize; while i < 1usize { { let w = &mut t; q = &mut w.1; } i += 1usize; }
+    if let Some(r) = q { ***r = x; }
+}
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn change(&mut self, x: usize) {
+        let mut n = 5usize;
+        {
+            let c = RefCell::new(0usize);
+            let mut g = c.borrow_mut();
+            *g = 5usize;
+            put(&mut g, x);
+            n = *g;
+        }
+        self.value = n;
+    }
+}
+pub fn probe() -> usize { let mut p = Percent::new(5usize); p.change(200usize); p.read() }

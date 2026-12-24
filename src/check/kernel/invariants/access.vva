@@ -319,12 +319,12 @@ fn effect(program: &Program, function: &Function, ownership: &State, place: &Pla
     }
 }
 
-fn visible(ownership: &State, value: usize, captured: bool, row: &mut Access) {
+fn visible(types: &[Type], function: &Function, ownership: &State, value: usize, captured: bool, row: &mut Access) {
     row.observed.insert(Origin::local(value));
-    expose(ownership, &Place::local(value), captured, row);
+    expose(types, function, ownership, &Place::local(value), captured, row);
 }
 
-fn expose(ownership: &State, value: &Place, captured: bool, row: &mut Access) {
+fn expose(types: &[Type], function: &Function, ownership: &State, value: &Place, captured: bool, row: &mut Access) {
     let mut pending = Vec::new();
     for holder in ownership.loans.for_holder(value.local) {
         if !within(&holder, value) { continue; }
@@ -332,7 +332,7 @@ fn expose(ownership: &State, value: &Place, captured: bool, row: &mut Access) {
         if !loan_active(ownership, loan) { continue; }
         for source in &loan.sources { pending.push((source.clone(), true, loan.mutable)); }
     }
-    for (source, _, mutable) in mutations::exposed_sources(ownership, pending) {
+    for (source, _, mutable) in mutations::exposed_sources(types, function, ownership, pending) {
         if captured && mutable {
             row.effects.insert(ActualEffect { kind: Kind::Escape, origin: source.origin.clone(), mutable });
         }
@@ -433,7 +433,7 @@ fn enclosed_calls(program: &Program, function: &Function, ownership: &State, arg
 fn cleanup(program: &Program, function: &Function, ownership: &State, place: &Place, row: &mut Access) {
     if !cleanup_observes(program, place_type(&program.types, function, place).unwrap()) { return; }
     let storage = resolve_origin(ownership, place).storage(place);
-    expose(ownership, &storage, false, row);
+    expose(&program.types, function, ownership, &storage, false, row);
     writable(program, function, ownership, &storage, row);
 }
 
@@ -525,7 +525,7 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
         Op::Assign { place, src } => {
             effect(program, function, ownership, place, Kind::Write, &mut row);
             if row.effects.iter().any(|effect: &mutations::ActualEffect| matches!(effect.origin.root, Root::Parameter(_))) {
-                visible(ownership, *src, true, &mut row);
+                visible(types, function, ownership, *src, true, &mut row);
             } else {
                 row.observed.insert(Origin::local(*src));
             }
@@ -547,12 +547,12 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
             if let Some(actual) = args.first() {
                 row.receiver = read(ownership, &Place { local: *actual, projections: vec![Projection::Deref] });
             }
-            for mapped in mutations::actual_effects(ownership, args, &summaries[*called]) {
+            for mapped in mutations::actual_effects(types, function, ownership, args, &summaries[*called]) {
                 row.effects.insert(mapped);
             }
             enclosed_calls(program, function, ownership, args, &summaries[*called], &mut row);
             for actual in args {
-                visible(ownership, *actual, false, &mut row);
+                visible(types, function, ownership, *actual, false, &mut row);
                 let ty = function.locals[*actual].ty;
                 for (mut path, _) in reference_paths(&program.types, ty) {
                     let leaf = projected_type(&program.types, ty, &path).unwrap();
@@ -565,20 +565,20 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
                 }
             }
         }
-        Op::Return { src } => visible(ownership, *src, true, &mut row),
+        Op::Return { src } => visible(types, function, ownership, *src, true, &mut row),
         Op::Struct { fields, .. } | Op::Variant { fields, .. } | Op::Array { elements: fields, .. } => {
             for field in fields { row.observed.insert(Origin::local(*field)); }
         }
         Op::Bind { environment, .. } | Op::DynBind { source: environment, .. } =>
-            visible(ownership, *environment, true, &mut row),
+            visible(types, function, ownership, *environment, true, &mut row),
         Op::Invoke { callee, args, .. } | Op::DynCall { callee, args, .. } => {
-            visible(ownership, *callee, true, &mut row);
-            for value in args { visible(ownership, *value, true, &mut row); }
+            visible(types, function, ownership, *callee, true, &mut row);
+            for value in args { visible(types, function, ownership, *value, true, &mut row); }
         }
         Op::Intrinsic { name: IntrinsicOp::Replace, args, .. } => {
             effect(program, function, ownership, &Place { local: args[0usize], projections: vec![Projection::Deref] }, Kind::Write, &mut row);
             if row.effects.iter().any(|effect: &ActualEffect| matches!(effect.origin.root, Root::Parameter(_))) {
-                visible(ownership, args[1usize], true, &mut row);
+                visible(types, function, ownership, args[1usize], true, &mut row);
             } else {
                 row.observed.insert(Origin::local(args[1usize]));
             }
@@ -587,7 +587,7 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
             | IntrinsicOp::CellReplace | IntrinsicOp::RefCellTryBorrow | IntrinsicOp::RefCellTryBorrowMut, args, .. } => {
             effect(program, function, ownership, &Place { local: args[0usize], projections: vec![Projection::Deref] }, Kind::Write, &mut row);
             row.write = None;
-            for value in args { visible(ownership, *value, false, &mut row); }
+            for value in args { visible(types, function, ownership, *value, false, &mut row); }
         }
         Op::Intrinsic { name: IntrinsicOp::Clone, args, .. } =>
             duplicate(types, function, ownership, &Place { local: args[0usize], projections: vec![Projection::Deref] }, &mut row),

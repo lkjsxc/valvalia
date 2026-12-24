@@ -1,0 +1,38 @@
+// expect: value 27
+// A bound that every borrow reaches without a stored reference names only the
+// storage itself, so these writes leave the owner behind t alone.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn beside(&mut self, x: usize) -> usize {
+        let mut t = (0usize, &mut self.value);
+        let mut i = 0usize;
+        while i < 3usize {
+            let w = &mut t;
+            let q = &mut w.0;
+            *q += x;
+            i += 1usize;
+        }
+        t.0
+    }
+    fn chosen(&mut self, x: usize) -> usize {
+        let mut m = 0usize;
+        let mut t = (0usize, &mut self.value);
+        let mut q = &mut m;
+        let mut i = 0usize;
+        while i < 1usize { { let w = &mut t; q = &mut w.0; } i += 1usize; }
+        *q = x;
+        t.0
+    }
+}
+
+pub fn probe() -> usize {
+    let mut p = Percent::new(5usize);
+    let a = p.beside(4usize);
+    let b = p.chosen(10usize);
+    a + b + p.read()
+}
