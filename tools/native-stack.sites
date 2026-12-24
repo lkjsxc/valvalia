@@ -324,7 +324,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared c3b102f03323fd7ea221b22f5ace17037d921e3a225436c6a702f802087cc41a
+owner src/native/intrinsics.vva shared a37472e5eb297842d0a952f02b8c8729da4db35ac87943691513c14b9b2fced7
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -414,6 +414,7 @@ src/native/intrinsics.vva intrinsic_array_repeat
 src/native/intrinsics.vva intrinsic
   .call(self.runtime.allocate)
   .call(self.runtime.allocate)
+  .call(self.runtime.release)
   .call(self.runtime.utf8_validate)
 owner src/native/layout.vva shared 280af6e3654557838d4ceb1959e7b4650993234c542f30782ed3bad1b9061f44
 owner src/native/lifecycle.vva linux 2b91309f7e88164929650d226248cf313a7052338f0f5f30fe8630f99f83acfa
