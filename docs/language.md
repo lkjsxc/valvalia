@@ -2221,6 +2221,12 @@ after each dereference. An implementation for `&T` thus wins over one for
 value is reborrowed, so it stays usable. Two traits at the same step are
 ambiguous (`E_TRAIT`).
 
+The same steps decide when a type and a trait both have a method of that name:
+the receiver's own type, then `&T`, then `&mut T`, then the same after each
+dereference. The type's own method wins only within one step. A trait's
+`count(self)` therefore comes before the type's own `count(&self)` on a value.
+[Cases](../tests/conformance/method_forms).
+
 A `Box<T>` is one such dereference: a method that the box does not have itself
 is looked up on `T`, as if the call were `(*b).m()`. A `self` method consumes the
 box and a `&mut self` method needs a `mut` box. `as_ref` and `as_mut` borrow the

@@ -1,0 +1,4 @@
+// expect: value 1
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)] struct S(i32);
+impl S { fn clone(&mut self) -> S { S(50) } }
+fn main() -> i32 { let mut s = S(1); s.clone().0 }

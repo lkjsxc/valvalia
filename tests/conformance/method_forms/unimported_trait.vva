@@ -1,0 +1,4 @@
+// expect: value 50
+mod m { pub trait L { fn go(self) -> i32; } impl L for super::S { fn go(self) -> i32 { 4 } } }
+struct S(i32); impl S { fn go(&self) -> i32 { 50 } }
+fn main() -> i32 { let s = S(1); s.go() }

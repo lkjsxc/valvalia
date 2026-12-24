@@ -1,0 +1,3 @@
+// expect: value 12
+struct D(i32); impl Drop for D { fn drop(&mut self) {} } trait A { fn go(self) -> i32; } impl A for D { fn go(self) -> i32 { self.0 } } impl D { fn go(&self) -> i32 { 50 } }
+fn main() -> i32 { let d = D(3); let a = d.go(); let e = D(9); let r = &e; a + (*r).0 }
