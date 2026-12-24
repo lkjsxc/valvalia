@@ -83,6 +83,14 @@ impl<T: PartialOrd> RangeBounds<T> for RangeInclusive<T> {
         if self.exhausted { Bound::Excluded(&self.end) } else { Bound::Included(&self.end) }
     }
 }
+impl<T: PartialOrd> RangeBounds<T> for (Bound<T>, Bound<T>) {
+    fn start_bound(&self) -> Bound<&T> {
+        match &self.0 { Bound::Included(start) => Bound::Included(start), Bound::Excluded(start) => Bound::Excluded(start), Bound::Unbounded => Bound::Unbounded }
+    }
+    fn end_bound(&self) -> Bound<&T> {
+        match &self.1 { Bound::Included(end) => Bound::Included(end), Bound::Excluded(end) => Bound::Excluded(end), Bound::Unbounded => Bound::Unbounded }
+    }
+}
 pub fn range<T>(start: T, end: T) -> Range<T> { Range { start, end } }
 pub fn range_from<T>(start: T) -> RangeFrom<T> { RangeFrom { start } }
 pub fn range_to<T>(end: T) -> RangeTo<T> { RangeTo { end } }

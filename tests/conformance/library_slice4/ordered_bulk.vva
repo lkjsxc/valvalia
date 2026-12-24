@@ -1,0 +1,73 @@
+// expect: value 42
+// witness: {}
+// Whole-map moves and ranged removal, each compared with a sorted Vec.
+use std::collections::BTreeMap;
+use std::ops::Bound;
+fn build(count: i64, stride: i64) -> BTreeMap<i64, i64> {
+    let mut map = BTreeMap::new();
+    for step in 0i64..count { let key = step * stride % count; map.insert(key, key * 10); }
+    map
+}
+fn pairs(map: &BTreeMap<i64, i64>) -> Vec<(i64, i64)> { map.iter().map(|(key, value)| (*key, *value)).collect() }
+fn check(map: &BTreeMap<i64, i64>, expected: Vec<(i64, i64)>) {
+    assert_eq!(pairs(map), expected);
+    assert_eq!(map.len(), expected.len());
+    for (key, value) in &expected { assert_eq!(map.get(key), Some(value)); }
+}
+fn extract(count: i64, stride: i64, start: i64, end: i64, period: i64) {
+    let mut map = build(count, stride);
+    let taken: Vec<(i64, i64)> = map.extract_if(start..end, |key, value| { *value += 1; *key % period != 0 }).collect();
+    let mut kept = Vec::new();
+    let mut removed = Vec::new();
+    for key in 0i64..count {
+        let inside = start <= key && key < end;
+        let value = if inside { key * 10 + 1 } else { key * 10 };
+        if inside && key % period != 0 { removed.push((key, value)); } else { kept.push((key, value)); }
+    }
+    assert_eq!(taken, removed);
+    check(&map, kept);
+}
+pub fn probe() -> i64 {
+    for count in [1i64, 2, 5, 13] {
+        for stride in [1i64, 3] {
+            for start in [0i64, 1, 4, 12] {
+                for end in [0i64, 2, 5, 13] { extract(count, stride, start, end, 1i64 + 20); extract(count, stride, start, end, 2); }
+            }
+            for at in 0i64..count + 1 {
+                let mut map = build(count, stride);
+                let upper = map.split_off(&at);
+                check(&map, (0i64..at).map(|key| (key, key * 10)).collect());
+                check(&upper, (at..count).map(|key| (key, key * 10)).collect());
+            }
+        }
+    }
+    // Entries not yet visited stay, and so does everything outside the range.
+    let mut map = build(13, 5);
+    {
+        let mut taken = map.extract_if(.., |key, _| *key % 2 == 0);
+        assert_eq!(taken.next(), Some((0, 0)));
+        assert_eq!(taken.next(), Some((2, 20)));
+    }
+    assert_eq!(map.keys().copied().collect::<Vec<i64>>(), vec![1i64, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    let mut other = build(4, 3);
+    map.append(&mut other);
+    assert!(other.is_empty());
+    other.insert(7, 1);
+    map.append(&mut other);
+    check(&map, (0i64..13).map(|key| (key, if key == 7 { 1 } else { key * 10 })).collect());
+    let mut empty = BTreeMap::new();
+    empty.append(&mut map);
+    assert_eq!((empty.len(), map.len()), (13, 0));
+    empty.range_mut(3..=5).for_each(|(key, value)| *value = *key);
+    let window = (Bound::Excluded(2i64), Bound::Included(7i64));
+    assert_eq!(empty.range(window).map(|(_, value)| *value).collect::<Vec<i64>>(), vec![3i64, 4, 5, 60, 1]);
+    assert_eq!(empty.range((Bound::Unbounded, Bound::Excluded(2i64))).count(), 2);
+    let mut names = BTreeMap::new();
+    names.insert("b".to_string(), 2i64);
+    names.insert("a".to_string(), 40i64);
+    assert_eq!(names.get_key_value("c"), None);
+    let (key, value) = names.get_key_value("a").unwrap();
+    assert_eq!((key.as_str(), *value), ("a", 40));
+    assert_eq!(names.clone().into_keys().collect::<Vec<String>>(), vec!["a".to_string(), "b".to_string()]);
+    names.into_values().sum()
+}
