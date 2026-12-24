@@ -1,0 +1,17 @@
+// expect: value 42
+// witness: {}
+// In range, a wildcard neither moves the element nor keeps a borrow of it.
+struct P { x: i64, name: String }
+fn index(log: &mut Vec<usize>, i: usize) -> usize { log.push(i); i }
+pub fn probe() -> i64 {
+    let mut log = Vec::new();
+    let mut v = vec![P { x: 40, name: String::from("a") }, P { x: 1, name: String::from("b") }];
+    let _ = v[index(&mut log, 0)];
+    let _ = v[index(&mut log, 1)].name;
+    match v[index(&mut log, 1)] { _ => v[1].x = 2 }
+    let P { .. } = v[index(&mut log, 0)];
+    if let _ = v[index(&mut log, 1)] { v.push(P { x: 0, name: String::new() }); }
+    assert_eq!(log, vec![0usize, 1, 1, 0, 1]);
+    assert_eq!(v[0].name.len() + v[1].name.len() + v.len(), 5);
+    v[0].x + v[1].x
+}

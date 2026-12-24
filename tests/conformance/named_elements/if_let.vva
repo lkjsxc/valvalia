@@ -1,0 +1,5 @@
+// expect: trap R0003 4
+// witness: {}
+// The macro and the conditional forms lower to a match.
+fn f(i: usize) -> bool { let a = [100usize]; matches!(a[i], _) }
+pub fn main(_world: World) { f(1); }

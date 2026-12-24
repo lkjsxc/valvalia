@@ -342,6 +342,7 @@ impl Builder<'_, '_> {
             ));
         }
         self.annotation_initializer(annotation, place.clone())?;
+        if existing { self.check_named_element(&plan, root, &place, line)?; }
         let result = self.bind_pattern_plan(&plan, root, place, line);
         self.typed_bindings.clear();
         result

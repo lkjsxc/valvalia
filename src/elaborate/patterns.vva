@@ -112,6 +112,27 @@ impl PatternPlan {
         }
         false
     }
+    /// Whether matching this pattern certainly reads or borrows its place.
+    /// A wildcard, and a product of wildcards, only name it.
+    fn inspects(&self, root: usize) -> bool {
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            match &self.nodes[id].kind {
+                PatternKind::Any => {}
+                PatternKind::Product(fields) => {
+                    for (_, child) in fields { pending.push(*child); }
+                }
+                PatternKind::Sequence { fields, length: Some(_), .. } => {
+                    for (_, child) in fields { pending.push(*child); }
+                }
+                PatternKind::Deref(inner) => pending.push(*inner),
+                // The first alternative is tried first and may match unread.
+                PatternKind::Or(roots) => pending.push(roots[0]),
+                _ => return true,
+            }
+        }
+        false
+    }
     pub(super) fn tested_places(&self, root: usize, place: ir::Place) -> Vec<ir::Place> {
         let mut tested = Vec::new();
         let mut pending = vec![(root, place)];
@@ -403,6 +424,22 @@ impl Builder<'_, '_> {
             node.span,
         )
         .map(|(value, _)| value)
+    }
+    /// Naming an element checks its index, also where the pattern then reads
+    /// nothing. The borrow ends at once and stops at the last index, so the
+    /// element itself may be of any type.
+    pub(super) fn check_named_element(&mut self, plan: &PatternPlan, root: usize, place: &ir::Place, line: usize) -> Result<()> {
+        if plan.inspects(root) { return Ok(()); }
+        self.check_element(place, line)
+    }
+    pub(super) fn check_element(&mut self, place: &ir::Place, line: usize) -> Result<()> {
+        let mut end = place.projections.len();
+        while end > 0usize && !matches!(place.projections[end - 1usize], ir::Projection::Index(_)) { end -= 1usize; }
+        if end == 0usize { return Ok(()); }
+        let element = ir::Place { local: place.local, projections: place.projections[..end].to_vec() };
+        let (view, _) = self.borrow(element, false, line)?;
+        self.emit(ir::Op::Drop { place: ir::Place::local(view) }, line);
+        Ok(())
     }
     pub(super) fn prepare_pattern(
         &mut self,

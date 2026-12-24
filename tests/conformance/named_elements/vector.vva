@@ -1,0 +1,5 @@
+// expect: trap R0003 4
+// witness: {}
+// The same on a Vec, whose element has a destructor and is not moved.
+fn f(i: usize) { let a = vec![String::from("x")]; let _ = a[i]; }
+pub fn main(_world: World) { f(1); }

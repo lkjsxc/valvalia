@@ -1,0 +1,5 @@
+// expect: trap R0003 4
+// witness: {}
+// Every part of the pattern is a wildcard.
+fn f(i: usize) { let a = [(1i64, 2i64)]; let (_, _) = a[i]; }
+pub fn main(_world: World) { f(1); }
