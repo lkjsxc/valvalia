@@ -2550,10 +2550,8 @@ impl Builder<'_, '_> {
                 }
             }
             a::Expr::Index { value, index } => {
-                let mut t = self.hint(value)?;
-                while let Some(inner) = self.compiler.indexed_pointee(t) {
-                    t = inner;
-                }
+                let receiver = self.hint(value)?;
+                let (_, t) = self.indexed_path(id, receiver);
                 if self.is_range(index) {
                     let span = self.compiler.source.exprs[id].span;
                     return self.range_referent(t, span).ok();
@@ -2658,14 +2656,13 @@ impl Builder<'_, '_> {
                     return self.range_place(value, index, mutable, node.span);
                 }
                 let mut place = self.project_addressable(value, mutable, borrowing)?;
-                let mut ty = match place_type(&self.compiler.types, self.function, &place) {
+                let receiver = match place_type(&self.compiler.types, self.function, &place) {
                     Some(ty) => ty,
                     None => return Err(err(node.span, "E_TYPE", "invalid index base")),
                 };
-                while let Some(inner) = self.compiler.indexed_pointee(ty) {
-                    place.projections.push(ir::Projection::Deref);
-                    ty = inner;
-                }
+                let (steps, ty) = self.indexed_path(id, receiver);
+                self.record_indexed_path(id, steps);
+                for _ in 0..steps { place.projections.push(ir::Projection::Deref); }
                 if self.compiler.applications.contains_key(&ty)
                     || !matches!(self.compiler.types[ty].kind, ir::TypeKind::Vec { .. }
                         | ir::TypeKind::Slice { .. } | ir::TypeKind::Array { .. }) {

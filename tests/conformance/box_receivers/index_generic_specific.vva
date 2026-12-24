@@ -1,0 +1,4 @@
+// expect: value 12
+use std::ops::Index; struct G<T>(Vec<T>, i64); impl Index<usize> for Box<G<bool>> { type Output = bool; fn index(&self, i: usize) -> &bool { &self.0[1] } } impl<T> Index<usize> for G<T> { type Output = T; fn index(&self, i: usize) -> &T { &self.0[i] } }
+fn f<T: Copy>(b: &Box<G<T>>) -> T { b[0] }
+fn main() -> i64 { let b = Box::new(G(vec![true, false], 1)); (if f(&b) { 10 } else { 20 }) + if b[0] { 1 } else { 2 } }
