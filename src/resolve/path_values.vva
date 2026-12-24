@@ -1,0 +1,213 @@
+//! A path to a method or a constructor, named as a value: `map(String::len)`,
+//! `map(Some)`, `unwrap_or_else(Vec::new)`. The value is the closure that calls
+//! the path, so selection, coercions and borrows follow the ordinary call. A
+//! plain function keeps its own function item.
+use super::*;
+
+/// The parameters of each method, by the head of its implementing type and by
+/// name. A name with several counts gives no answer.
+#[derive(Default)]
+struct Methods {
+    read: bool,
+    owned: BTreeMap<(String, String), Option<usize>>,
+    // Methods of implementations for every type, as `impl<I: Iterator> More for I`,
+    // with the traits that the type needs, and the traits of each named type.
+    blanket: BTreeMap<String, Vec<(Vec<String>, usize)>>,
+    implemented: BTreeSet<(String, String)>,
+    declared: BTreeSet<String>,
+    traits: BTreeMap<String, Option<usize>>,
+}
+
+fn record<K: Ord>(counts: &mut BTreeMap<K, Option<usize>>, key: K, count: usize) {
+    let known = match counts.get(&key) { Some(known) => *known, None => Some(count) };
+    counts.insert(key, if known == Some(count) { known } else { None });
+}
+
+/// The last word of a trait's name.
+fn trait_name(program: &Program, ty: TypeId) -> Option<String> {
+    let Type::Path(path) = &program.types[ty].kind else { return None; };
+    Some(match path.name.rfind("::") { Some(at) => path.name[at + 2usize..].to_string(), None => path.name.clone() })
+}
+
+fn head(program: &Program, ty: TypeId) -> Option<String> {
+    match &program.types[ty].kind {
+        Type::Path(path) if path.qualification.is_none() => Some(path.name.clone()),
+        Type::Slice(_) => Some("[]".to_string()),
+        _ => None,
+    }
+}
+
+impl Methods {
+    fn read(&mut self, program: &Program) {
+        self.read = true;
+        for implementation in &program.impls {
+            let Some(owner) = head(program, implementation.target) else { continue; };
+            if let Some(name) = implementation.trait_ty.and_then(|ty| trait_name(program, ty)) {
+                self.implemented.insert((owner.clone(), name));
+            }
+            let mut needed: Option<Vec<String>> = None;
+            for parameter in &implementation.generics {
+                if parameter.name.as_str() != owner.as_str() { continue; }
+                let mut names = Vec::new();
+                for bound in &parameter.bounds { if let Some(name) = trait_name(program, *bound) { names.push(name); } }
+                needed = Some(names);
+            }
+            for method in &implementation.methods {
+                let function = &program.functions[*method];
+                if let Some(needed) = &needed {
+                    let mut known = match self.blanket.get(&function.name) { Some(known) => known.clone(), None => Vec::new() };
+                    known.push((needed.clone(), function.params.len()));
+                    self.blanket.insert(function.name.clone(), known);
+                    continue;
+                }
+                record(&mut self.owned, (owner.clone(), function.name.clone()), function.params.len());
+            }
+        }
+        for declaration in &program.traits {
+            self.declared.insert(declaration.name.clone());
+            for method in &declaration.methods {
+                let function = &program.functions[*method];
+                record(&mut self.traits, function.name.clone(), function.params.len());
+            }
+        }
+    }
+
+    fn count(&mut self, program: &Program, owner: Option<String>, member: &str) -> Option<usize> {
+        if !self.read { self.read(program); }
+        if let Some(owner) = owner {
+            match (owner.as_str(), member) {
+                ("Vec", "new") => return Some(0usize),
+                ("Vec", "with_capacity") | ("Box", "new") => return Some(1usize),
+                _ => {}
+            }
+            if let Some(count) = self.owned.get(&(owner.clone(), member.to_string())) { return *count; }
+            let mut found: BTreeSet<usize> = BTreeSet::new();
+            if let Some(known) = self.blanket.get(&member.to_string()) {
+                for (needed, count) in known {
+                    let mut holds = true;
+                    for name in needed {
+                        holds &= !self.declared.contains(name) || self.implemented.contains(&(owner.clone(), name.clone()));
+                    }
+                    if holds { found.insert(*count); }
+                }
+            }
+            if found.len() == 1usize { return found.iter().next().copied(); }
+        }
+        if let Some(count) = self.traits.get(&member.to_string()) { return *count; }
+        match member {
+            "clone" => Some(1usize),
+            "clone_from" | "eq" | "ne" | "lt" | "le" | "gt" | "ge" => Some(2usize),
+            _ => None,
+        }
+    }
+}
+
+fn constructor(program: &Program, item: Item, member: Option<&str>) -> Option<usize> {
+    match (item, member) {
+        (Item::Struct(index), None) if program.structs[index].tuple => Some(program.structs[index].fields.len()),
+        (Item::Enum(index), Some(member)) => {
+            let variant = program.enums[index].variants.iter().find(|variant| variant.name == member)?;
+            if variant.style == VariantStyle::Tuple { Some(variant.fields.len()) } else { None }
+        }
+        _ => None,
+    }
+}
+
+/// The type or the trait whose body holds this place.
+fn enclosing(program: &Program, span: Span) -> Option<(Option<TypeId>, usize)> {
+    let mut found: Option<(Option<TypeId>, usize)> = None;
+    let mut width = 0usize;
+    for (index, implementation) in program.impls.iter().enumerate() {
+        let size = implementation.span.end - implementation.span.start;
+        if in_span(implementation.span, span) && (found.is_none() || size < width) {
+            found = Some((Some(implementation.target), index));
+            width = size;
+        }
+    }
+    for (index, declaration) in program.traits.iter().enumerate() {
+        let size = declaration.span.end - declaration.span.start;
+        if in_span(declaration.span, span) && (found.is_none() || size < width) {
+            found = Some((None, index));
+            width = size;
+        }
+    }
+    found
+}
+
+fn parameters(program: &Program, resolver: &Resolver<'_>, methods: &mut Methods, scope: ModuleId, path: &Path, span: Span)
+    -> Option<usize> {
+    if let Some(qualification) = &path.qualification {
+        return methods.count(program, if qualification.trait_ty.is_none() { head(program, qualification.receiver) } else { None },
+            path.name.as_str());
+    }
+    let resolved = resolver.value_path(scope, path, span).ok()?;
+    let name = resolved.name.as_str();
+    if let Some(declaration) = resolved.declaration {
+        let entry = &resolver.declarations[declaration];
+        if matches!(entry.item, Item::Function(_) | Item::Constant(_)) { return None; }
+        if name == entry.name.as_str() { return constructor(program, entry.item, None); }
+        let member = name.strip_prefix(entry.name.as_str())?.strip_prefix("::")?;
+        if let Some(count) = constructor(program, entry.item, Some(member)) { return Some(count); }
+        let owner = match entry.item {
+            Item::Trait(_) => None,
+            Item::Alias(index) => head(program, program.aliases[index].ty),
+            _ => Some(entry.name.clone()),
+        };
+        return methods.count(program, owner, member);
+    }
+    if matches!(name, "Some" | "Ok" | "Err") { return Some(1usize); }
+    let (owner, member) = match name.rfind("::") {
+        Some(at) => (&name[..at], Some(&name[at + 2usize..])),
+        None => (name, None),
+    };
+    if owner != "Self" { return methods.count(program, Some(owner.to_string()), member?); }
+    let Some(target) = enclosing(program, span)?.0 else { return methods.count(program, None, member?); };
+    if let Type::Path(written) = &program.types[target].kind {
+        if let Some(declaration) = written.declaration {
+            if let Some(count) = constructor(program, resolver.declarations[declaration].item, member) { return Some(count); }
+        }
+    }
+    methods.count(program, head(program, target), member?)
+}
+
+/// Whether this expression is a path that no local binding can take. A binding
+/// cannot have the name of a constructor, and a constructor that is one word
+/// starts with a capital letter.
+fn names_item(program: &Program, id: ExprId) -> bool {
+    let Expr::Path(path) = &program.exprs[id].kind else { return false; };
+    let word = crate::ast::macros::source_name(&path.name);
+    path.qualification.is_some() || word.contains("::")
+        || word.as_bytes().first().is_some_and(|byte| *byte >= b'A' && *byte <= b'Z')
+}
+
+pub(super) fn expand(program: &mut Program, resolver: &Resolver<'_>) {
+    let mut called = vec![false; program.exprs.len()];
+    for node in &program.exprs {
+        if let Expr::Call { callee, .. } = &node.kind { called[*callee] = true; }
+    }
+    let mut methods = Methods::default();
+    for id in 0usize..called.len() {
+        if called[id] || !names_item(program, id) { continue; }
+        let node = program.exprs[id].clone();
+        let Expr::Path(path) = node.kind else { continue; };
+        let Some(count) = parameters(program, resolver, &mut methods, node.scope, &path, node.span) else { continue; };
+        let mut params: Vec<Param> = Vec::new();
+        let mut patterns = Vec::new();
+        let mut args = Vec::new();
+        for index in 0usize..count {
+            let name = format!("$path_arg{index}");
+            patterns.push(program.patterns.len());
+            program.patterns.push(PatternNode { exact: false, scope: node.scope, block: node.block, span: node.span,
+                kind: Pattern::Bind { name: name.clone(), mutable: false, by_ref: false, ref_mut: false } });
+            args.push(program.exprs.len());
+            program.exprs.push(ExprNode { scope: node.scope, block: node.block, span: node.span,
+                kind: Expr::Path(Path { qualification: None, bindings: Vec::new(), declaration: None, name: name.clone(), args: Vec::new() }) });
+            params.push(Param { name, ty: 0usize, mutable: false, span: node.span });
+        }
+        let callee = program.exprs.len();
+        program.exprs.push(ExprNode { scope: node.scope, block: node.block, span: node.span, kind: Expr::Path(path) });
+        let body = program.exprs.len();
+        program.exprs.push(ExprNode { scope: node.scope, block: node.block, span: node.span, kind: Expr::Call { callee, args } });
+        program.exprs[id].kind = Expr::Closure { moved: false, params, patterns, result: None, body };
+    }
+}

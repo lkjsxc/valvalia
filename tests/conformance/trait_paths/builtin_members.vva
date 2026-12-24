@@ -1,0 +1,19 @@
+// expect: value 77
+// witness: {}
+// The members of Clone and PartialEq that types have without a written method.
+#[derive(Clone, PartialEq)]
+struct Pack { size: i64 }
+fn copied<T: Clone>(value: &T) -> T { T::clone(value) }
+fn qualified<T: Clone>(value: &T) -> T { <T as Clone>::clone(value) }
+fn differ<T: PartialEq>(a: &T, b: &T) -> bool { PartialEq::ne(a, b) }
+pub fn probe() -> i64 {
+    let words = vec![String::from("ab"), String::from("c")];
+    let mut total = Clone::clone(&words[0]).len() as i64 + Vec::clone(&words).len() as i64;
+    total += i64::clone(&4) + copied(&10i64) + qualified(&Pack { size: 20 }).size;
+    let pack = Pack { size: 30 };
+    total += Pack::clone(&pack).size;
+    if PartialEq::eq(&pack, &Pack { size: 30 }) && Pack::eq(&pack, &pack) { total += 5; }
+    if differ(&1i64, &2) && !String::eq(&words[0], &words[0].clone()) { total += 100; }
+    if differ(&1i64, &2) { total += 4; }
+    total
+}

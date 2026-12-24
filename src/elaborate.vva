@@ -5152,9 +5152,18 @@ impl Builder<'_, '_> {
             }
             return self.construct_struct(&path, &fields, None, context, span);
         }
+        if let Some((method, written)) = qualified_paths::builtin_member(self.compiler.source, &path) {
+            let receiver = match written {
+                Some(ty) if !qualified_paths::written_hole(self.compiler.source, ty) => Some(self.compiler.resolve(ty, &self.sub)?),
+                _ => self.inferred.owner_calls.get(&callee).map(|call| call.receiver),
+            };
+            let receiver = receiver.ok_or_else(|| err(span, "E_TYPE", "the implementing type of this trait path needs an annotation"))?;
+            return self.builtin_member_call(receiver, method, args, span);
+        }
         let mut initial_sub = BTreeMap::new();
         let mut associated = None;
         let mut associated_arguments = false;
+        let mut provided = None;
         let trait_call = self.inferred_trait_call(&path, callee, span)?;
         if let Some(instance) = trait_call {
             associated = Some(instance.source);
@@ -5227,9 +5236,10 @@ impl Builder<'_, '_> {
                     }
                     associated = Some(instance.source);
                     initial_sub = instance.substitutions;
-                }
+                } else if let Some(method) = generic_check::BuiltinMethod::named(method) { provided = Some((t, method)); }
             }
         }
+        if let Some((receiver, method)) = provided { return self.builtin_member_call(receiver, method, args, span); }
         let index = if let Some(index) = associated {
             index
         } else {

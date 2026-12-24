@@ -2470,6 +2470,26 @@ impl ImplementationIndex {
         self.provided_candidates_by_head(source, Self::receiver_head(types, applications, ty), name, true)
     }
 
+    /// The associated candidates that a type of this head can meet: a blanket
+    /// implementation also needs an implementation of each trait it requires.
+    pub(crate) fn supplied_by_head(&self, source: &Program, head: &str, name: &str) -> bool {
+        for candidate in self.associated_method_candidates_by_head(source, Some(head), name) {
+            let implementation = &source.impls[candidate];
+            let Some(parameter) = blanket_parameter(source, implementation) else { return true; };
+            let mut met = true;
+            for bound in &implementation.generics[parameter].bounds {
+                let Type::Path(path) = &source.types[*bound].kind else { continue; };
+                if let TraitIdentity::Declared(owner) = bound_identity(source, path) {
+                    // The index lists `&mut I` with the blankets: it has no name either.
+                    met &= self.trait_candidates_by_head(owner, Some(head)).iter().any(|found: &usize|
+                        matches!(source.types[source.impls[*found].target].kind, Type::Path(_)));
+                }
+            }
+            if met { return true; }
+        }
+        false
+    }
+
     pub(crate) fn provided_candidates_by_head(
         &self, source: &Program, head: Option<&str>, name: &str, receiver: bool,
     ) -> Vec<usize> {

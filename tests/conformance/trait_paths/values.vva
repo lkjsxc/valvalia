@@ -1,0 +1,32 @@
+// expect: value 143
+// witness: {}
+// A path to a method, an associated function or a constructor is a value.
+struct Word<'a>(&'a str);
+impl<'a> Word<'a> {
+    fn new(text: &'a str) -> Word<'a> { Word(text) }
+    fn size(&self) -> usize { self.0.len() }
+    fn all(list: Vec<&'a str>) -> Vec<Word<'a>> { list.into_iter().map(Self::new).collect() }
+}
+enum Shape { Line(i64), Dot }
+trait Read: Sized { fn read(text: &str) -> Self; }
+impl Read for i64 { fn read(text: &str) -> i64 { text.len() as i64 } }
+fn every<T: Read>(list: &[&str]) -> Vec<T> { list.iter().copied().map(T::read).collect() }
+fn twice<F: Fn(i64) -> i64>(f: F) -> i64 { f(f(3)) }
+pub fn probe() -> i64 {
+    let words = Word::all(vec!["abc", "de"]);
+    let mut total = words.iter().map(Word::size).sum::<usize>() as i64;
+    let shapes: Vec<Shape> = vec![7i64].into_iter().map(Shape::Line).collect();
+    total += match shapes[0] { Shape::Line(size) => size, Shape::Dot => 0 };
+    let read: Vec<i64> = every(&["wxyz"]);
+    total += read[0] + twice(i64::abs) + vec![3i64, 1, 2].into_iter().reduce(i64::max).unwrap();
+    let texts: Vec<String> = ["a", "bc"].iter().copied().map(String::from).collect();
+    let copies: Vec<String> = texts.iter().map(Clone::clone).collect();
+    let owned: Vec<String> = vec!["de"].into_iter().map(str::to_string).collect();
+    total += (owned[0].len() + ToString::to_string("f").len()) as i64;
+    total += copies.iter().map(String::len).sum::<usize>() as i64;
+    let none: Option<Vec<i64>> = None;
+    total += none.unwrap_or_else(Vec::new).len() as i64;
+    let make = Word::new;
+    total += make("abcdefghij").size() as i64 + make("x").size() as i64;
+    total + 104
+}

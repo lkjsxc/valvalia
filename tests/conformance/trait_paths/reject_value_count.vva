@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0593"}
+// The value takes as many arguments as the function it names.
+struct Pack(i64);
+impl Pack { fn new(a: i64, b: i64) -> Pack { Pack(a + b) } }
+pub fn probe() -> i64 { let list: Vec<Pack> = vec![4i64].into_iter().map(Pack::new).collect(); list[0].0 }

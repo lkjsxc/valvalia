@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+// A path to Clone::clone still needs a type that has it.
+struct Pack;
+pub fn probe() -> i64 { let list = vec![Pack]; let copy: Vec<Pack> = list.iter().map(Clone::clone).collect(); copy.len() as i64 }

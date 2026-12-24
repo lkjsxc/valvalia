@@ -342,7 +342,7 @@ pub fn __valvalia_precision(formatter: &mut Formatter, precision: usize) {
 pub fn __valvalia_literal(formatter: &mut Formatter, value: &str) -> Result {
     formatter.write_str(value)
 }
-pub fn __valvalia_display<T: Display>(formatter: &mut Formatter, value: &T) -> Result {
+pub fn __valvalia_display<T: ?Sized + Display>(formatter: &mut Formatter, value: &T) -> Result {
     value.fmt(formatter)
 }
 pub fn __valvalia_display_str(formatter: &mut Formatter, value: &str) -> Result {

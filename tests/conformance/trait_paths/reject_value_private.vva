@@ -1,0 +1,4 @@
+// expect: reject E_PRIVACY
+// witness: {"rustCode":"E0624"}
+mod inner { pub struct Pack(i64); impl Pack { fn new(a: i64) -> Pack { Pack(a) } pub fn get(&self) -> i64 { self.0 } } }
+pub fn probe() -> i64 { let list: Vec<inner::Pack> = vec![4i64].into_iter().map(inner::Pack::new).collect(); list[0].get() }

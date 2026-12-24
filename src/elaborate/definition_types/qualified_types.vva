@@ -1,5 +1,6 @@
 //! Qualified projections keep the receiver and declared trait through inference.
 use super::*;
+use super::super::generic_check::BuiltinMethod;
 
 impl Infer<'_, '_> {
     pub(super) fn qualified_projection(
@@ -42,6 +43,9 @@ impl Infer<'_, '_> {
         let a::Type::Path(bound) = self.source.types[trait_ty].kind.clone() else {
             return Ok(self.blocked());
         };
+        if let Some((method, _)) = super::super::qualified_paths::builtin_member(self.source, path) {
+            return self.builtin_member_header(callee, receiver, method, arguments, span);
+        }
         let Some(declaration) = bound.declaration else { return Ok(self.blocked()); };
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(self.blocked()); };
         let Some((_, trait_arguments, environment)) = self.trait_application(receiver, &bound, &outer)? else { return Ok(self.blocked()); };
@@ -60,6 +64,10 @@ impl Infer<'_, '_> {
     /// result and the surrounding constraints determine the implementing type.
     pub(super) fn trait_path_header(&mut self, callee: a::ExprId, path: &a::Path, arguments: &[Variable],
         span: a::Span) -> Result<Option<Variable>> {
+        if let Some((method, _)) = super::super::qualified_paths::builtin_member(self.source, path) {
+            let receiver = self.unknown();
+            return Ok(Some(self.builtin_member_header(callee, receiver, method, arguments, span)?));
+        }
         let Some((declaration, owner, member)) = super::super::qualified_paths::trait_path(self.source, path) else { return Ok(None); };
         let Some(method) = self.trait_member(owner, &member) else { return Ok(None); };
         let definition = self.source.traits[owner].clone();
@@ -90,6 +98,25 @@ impl Infer<'_, '_> {
         }
         self.definition.owner_calls.insert(callee, OwnerCall { selected: None, receiver, arguments: trait_arguments.clone() });
         Ok(Some(self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, &types), arguments, span)?))
+    }
+
+    /// The signature of a provided method: `&Self`, and another `&Self` for a
+    /// comparison. Only `clone_from` writes through its first argument.
+    pub(super) fn builtin_member_header(&mut self, callee: a::ExprId, receiver: Variable, method: BuiltinMethod,
+        arguments: &[Variable], span: a::Span) -> Result<Variable> {
+        if arguments.len() != method.arguments() + 1usize {
+            return Err(err(span, "E_TYPE", "builtin trait method argument count differs from its contract"));
+        }
+        for (index, argument) in arguments.iter().enumerate() {
+            let formal = self.shaped(Shape::Ref(index == 0usize && method == BuiltinMethod::CloneFrom, receiver));
+            self.coerce(*argument, formal, span)?;
+        }
+        self.definition.owner_calls.insert(callee, OwnerCall { selected: None, receiver, arguments: Vec::new() });
+        Ok(match method {
+            BuiltinMethod::Clone => receiver,
+            BuiltinMethod::CloneFrom => self.atom("()"),
+            _ => self.atom("bool"),
+        })
     }
 
     fn trait_member(&self, owner: usize, name: &str) -> Option<usize> {

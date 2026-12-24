@@ -1,7 +1,7 @@
 //! Qualified source paths select a declared trait, never a same-spelled member.
 //! These producer witnesses erase to the existing concrete types and calls.
 use super::{Compiler, Instance, Result, a, err};
-use super::generic_check::{MethodSelection, MethodTarget};
+use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
 use crate::generics::TraitIdentity;
 use std::collections::BTreeMap;
 
@@ -21,6 +21,22 @@ pub(super) fn trait_path_arguments(source: &a::Program, path: &a::Path) -> (Vec<
     let owned = !path.args.is_empty()
         && source.value_argument_lists.get(&path.args[0]).is_some_and(|arguments| !arguments.1);
     if owned { (path.args.clone(), Vec::new()) } else { (Vec::new(), path.args.clone()) }
+}
+
+/// A method of a trait that the language provides, named through the trait:
+/// `Clone::clone`, or `<T as Clone>::clone` with a written receiver.
+pub(super) fn builtin_member(source: &a::Program, path: &a::Path) -> Option<(BuiltinMethod, Option<a::TypeId>)> {
+    let (owner, member, receiver) = if let Some(qualification) = &path.qualification {
+        let a::Type::Path(bound) = &source.types[qualification.trait_ty?].kind else { return None; };
+        let TraitIdentity::Builtin(owner) = crate::generics::bound_identity(source, bound) else { return None; };
+        (owner, path.name.as_str(), Some(qualification.receiver))
+    } else {
+        if path.declaration.is_some() { return None; }
+        let at = path.name.as_str().rfind("::")?;
+        (path.name.as_str()[..at].to_string(), &path.name.as_str()[at + 2usize..], None)
+    };
+    let method = BuiltinMethod::named(member)?;
+    if method.required() == owner.as_str() { Some((method, receiver)) } else { None }
 }
 
 /// Whether a written type leaves a `_` for inference.
@@ -599,7 +615,11 @@ impl super::Builder<'_, '_> {
             }
             return Ok(Some(Instance { source, substitutions }));
         }
-        if let Some(problem) = prerequisite_problem { return Err(problem); }
+        if let Some(problem) = prerequisite_problem {
+            // Every iterator has an `eq`. Another type means the provided one.
+            if BuiltinMethod::named(name).is_some() { return Ok(None); }
+            return Err(problem);
+        }
         if fixed.is_some() {
             return Err(err(span, "E_GENERIC", "checked associated function no longer matches its receiver"));
         }

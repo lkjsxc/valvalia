@@ -2,6 +2,7 @@
 //! inherent heads have precedence; one visible structural candidate can also
 //! constrain a callable signature. Competing candidates stay with the selector.
 use super::*;
+use super::super::generic_check::BuiltinMethod;
 use std::collections::BTreeSet;
 
 impl Infer<'_, '_> {
@@ -635,10 +636,22 @@ impl Infer<'_, '_> {
                 self.shaped(if owner == "Vec" { Shape::Vec(inner) } else { Shape::Box(inner) })
             }
             None => {
+                let parameter = self.environment.get(&owner.to_string()).copied();
+                if let Some(receiver) = parameter {
+                    let Some(method) = BuiltinMethod::named(name) else { return Ok(result); };
+                    if !matches!(self.shape(receiver), Some(Shape::Rigid(_))) || self.source.traits.iter().any(|item: &a::Trait|
+                        item.methods.iter().any(|index| self.source.functions[*index].name.as_str() == name)) { return Ok(result); }
+                    return self.builtin_member_header(callee, receiver, method, arguments, span);
+                }
                 if !matches!(owner, "bool" | "char" | "f32" | "f64") && !integer_name(owner) { return Ok(result); }
                 self.atom(owner)
             }
         };
+        if let Some(method) = BuiltinMethod::named(name) {
+            if types.is_empty() && !self.implementations.supplied_by_head(self.source, owner, name) {
+                return self.builtin_member_header(callee, receiver, method, arguments, span);
+            }
+        }
         if !owned {
             self.definition.owner_calls.insert(callee, super::OwnerCall { selected: None, receiver, arguments: Vec::new() });
         }

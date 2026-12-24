@@ -1177,6 +1177,32 @@ impl Builder<'_, '_> {
         false
     }
 
+    /// `Clone::clone(value)`: the receiver is an ordinary first argument.
+    pub(super) fn builtin_member_call(&mut self, receiver: usize, method: BuiltinMethod, arguments: &[a::ExprId],
+        span: a::Span) -> Result<(usize, usize)> {
+        if arguments.len() != method.arguments() + 1usize {
+            return Err(err(span, "E_TYPE", "builtin trait method argument count differs from its contract"));
+        }
+        let function = self.compiler.builtin_operation(receiver, method, span)?;
+        let mut values = Vec::new();
+        for (index, argument) in arguments.iter().enumerate() {
+            let formal = self.compiler.reference(receiver, index == 0usize && method == BuiltinMethod::CloneFrom);
+            let value = self.expr(*argument, Some(formal))?;
+            if value.1 != formal {
+                return Err(err(self.compiler.source.exprs[*argument].span, "E_TYPE", &format!(
+                    "type mismatch: expected {}, found {}", self.compiler.display_type(formal), self.compiler.display_type(value.1))));
+            }
+            values.push(value.0);
+        }
+        if method == BuiltinMethod::Clone && clone_is_read(&self.compiler.types[receiver].kind) {
+            return self.read(ir::Place { local: values[0], projections: vec![ir::Projection::Deref] }, span.line);
+        }
+        let result = method.result(receiver);
+        let dst = self.temp(result);
+        self.emit(ir::Op::Call { dst, function, args: values }, span.line);
+        Ok((dst, result))
+    }
+
     pub(super) fn builtin_trait_method(
         &mut self,
         target: &ir::Place,

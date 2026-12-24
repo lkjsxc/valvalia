@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The result of a method named as a value keeps the borrow of its argument.
+pub fn probe() -> i64 {
+    let views: Vec<&str>;
+    { let list = vec![String::from("ab")]; views = list.iter().map(String::as_str).collect(); }
+    views[0].len() as i64
+}

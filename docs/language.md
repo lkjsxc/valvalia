@@ -1841,6 +1841,17 @@ A path also calls [a method with a receiver](../tests/conformance/trait_paths/me
 as in `Pack::size(&pack)`. The receiver is then an ordinary first argument, so
 [no reference is added](../tests/conformance/trait_paths/reject_method_value.vva).
 A destructor [cannot be called](../tests/conformance/trait_paths/reject_destructor.vva).
+`Clone::clone(&value)`, `T::clone(&value)`, `PartialEq::eq(&a, &b)` and their forms on
+a named type [work the same way](../tests/conformance/trait_paths/builtin_members.vva),
+also where the type derives the trait.
+
+The path of a method, an associated function or a tuple constructor
+[is a value](../tests/conformance/trait_paths/values.vva) where nothing calls it:
+`map(String::len)`, `map(Shape::Line)`, `unwrap_or_else(Vec::new)`. The value is the
+closure that calls the path. It takes
+[as many arguments](../tests/conformance/trait_paths/reject_value_count.vva) as the function,
+sees [no private one](../tests/conformance/trait_paths/reject_value_private.vva), and its result
+[borrows from its argument](../tests/conformance/trait_paths/reject_value_view.vva) as in the call.
 
 Const `usize` parameters are supported on structs, enums, free functions,
 inherent functions and implementation blocks whose receiver or trait arguments
