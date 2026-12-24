@@ -1,0 +1,7 @@
+// expect: reject E_MOVE
+// witness: {"rustCode":"E0382"}
+use std::marker::PhantomData;
+struct Z;
+#[derive(Clone, Copy)] struct W<T> { v: i64, t: PhantomData<T> }
+fn main_(w: W<Z>) -> i64 { let a = w; let b = w; a.v + b.v }
+pub fn probe() -> i64 { main_(W { v: 1, t: PhantomData }) }

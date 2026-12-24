@@ -498,6 +498,7 @@ impl Compiler<'_> {
                             ty,
                         });
                     }
+                    let arguments_copy = copy_arguments(&self.types, &definition.generics, &args);
                     let requested_copy = definition.attrs.iter().any(|attr| {
                         attr.name == "derive" && attr.args.iter().any(|name| name == "Copy")
                     });
@@ -529,7 +530,7 @@ impl Compiler<'_> {
                         self.types[id].kind = kind;
                     } else {
                         let sealed = !must_consume && definition.attrs.iter().any(|attr| attr.name == "sealed");
-                        self.types[id].kind = ir::TypeKind::Struct { sealed, must_consume, fields, copy: requested_copy && fields_copy };
+                        self.types[id].kind = ir::TypeKind::Struct { sealed, must_consume, fields, copy: requested_copy && fields_copy && arguments_copy };
                     }
                     self.applications.insert(
                         id,
@@ -569,6 +570,7 @@ impl Compiler<'_> {
                             fields,
                         });
                     }
+                    let arguments_copy = copy_arguments(&self.types, &definition.generics, &args);
                     let requested_copy = definition.attrs.iter().any(|attr| {
                         attr.name == "derive" && attr.args.iter().any(|name| name == "Copy")
                     });
@@ -590,7 +592,7 @@ impl Compiler<'_> {
                     self.types[id].kind = ir::TypeKind::Enum {
                         sealed: definition.attrs.iter().any(|attr| attr.name == "sealed"),
                         variants,
-                        copy: requested_copy && fields_copy,
+                        copy: requested_copy && fields_copy && arguments_copy,
                     };
                     self.applications.insert(
                         id,
@@ -895,4 +897,16 @@ impl Compiler<'_> {
         }
         Ok(())
     }
+}
+
+/// A derived Copy asks Copy of every type argument, as in Rust, also where no
+/// field stores one. The arguments leave out the lifetimes of the declaration.
+fn copy_arguments(types: &[ir::Type], parameters: &[a::GenericParam], arguments: &[usize]) -> bool {
+    let mut position = 0usize;
+    for parameter in parameters {
+        if parameter.lifetime { continue; }
+        if position < arguments.len() && !parameter.constant && !is_copy(types, arguments[position]) { return false; }
+        position += 1usize;
+    }
+    true
 }

@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0599"}
+struct Z(i64);
+#[derive(Clone)] struct In<'a, T> { t: &'a T }
+#[derive(Clone)] struct Out<'a, T> { i: Vec<In<'a, T>> }
+pub fn probe() -> i64 { let z = Z(3); let o = Out { i: vec![In { t: &z }] }; o.clone().i[0].t.0 }

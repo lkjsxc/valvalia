@@ -1,0 +1,5 @@
+// expect: reject E_MOVE
+// witness: {"rustCode":"E0382"}
+struct Z(i64);
+#[derive(Clone, Copy)] enum E<'a, T> { One(&'a T), Not }
+pub fn probe() -> i64 { let z = Z(4); let e = E::One(&z); let f = e; match e { E::One(x) => x.0, E::Not => 0 } }

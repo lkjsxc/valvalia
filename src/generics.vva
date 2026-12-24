@@ -2315,6 +2315,23 @@ impl ImplementationIndex {
         };
         self.derives(name, bound)
     }
+    /// The type arguments that a derived trait asks for the same trait, as in
+    /// Rust: `W<T>` with only a PhantomData<T> is Clone where T is. A generated
+    /// turn type has each trait where its fields do.
+    pub(crate) fn derived_arguments(&self, applications: &BTreeMap<usize, (String, Vec<usize>)>, ty: usize) -> Vec<usize> {
+        let mut found = Vec::new();
+        let Some((name, arguments)) = applications.get(&ty) else { return found; };
+        let own = match name.rfind("::") { Some(at) => at + 2usize, None => 0usize };
+        if name[own..].starts_with('$') { return found; }
+        let Some(types) = self.nominal_parameters.get(name) else { return found; };
+        // An application has no lifetimes, and those come first in a declaration.
+        if types.len() < arguments.len() { return found; }
+        let lifetimes = types.len() - arguments.len();
+        for position in 0..arguments.len() {
+            if types[lifetimes + position] { found.push(arguments[position]); }
+        }
+        found
+    }
     pub(crate) fn derives(&self, name: &str, bound: &str) -> bool {
         match self.derived_bounds.get(&name.to_string()) {
             Some(bounds) => bounds.contains(&bound.to_string()),
@@ -2884,6 +2901,11 @@ fn trait_requirements(
                     }
                 }
                 if automatic || tuple || index.derived(types, applications, goal.ty, bound) {
+                    if !automatic && !tuple {
+                        for argument in index.derived_arguments(applications, goal.ty) {
+                            children.push(Goal { ty: argument, bound: goal.bound.clone() });
+                        }
+                    }
                     for field in fields {
                         children.push(Goal {
                             ty: field.ty,
@@ -2896,6 +2918,11 @@ fn trait_requirements(
             }
             TypeKind::Enum { variants, .. } => {
                 if automatic || index.derived(types, applications, goal.ty, bound) {
+                    if !automatic {
+                        for argument in index.derived_arguments(applications, goal.ty) {
+                            children.push(Goal { ty: argument, bound: goal.bound.clone() });
+                        }
+                    }
                     for variant in variants {
                         for field in &variant.fields {
                             children.push(Goal {

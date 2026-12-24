@@ -1,0 +1,26 @@
+// expect: value 345
+// witness: {}
+use std::marker::PhantomData;
+struct Bare(i64);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)] struct Mark;
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)] struct Tagged<T> { v: i64, t: PhantomData<T> }
+#[derive(Clone, Copy)] struct View<'a> { of: &'a Bare }
+#[derive(Clone, Copy)] struct Open<'a, T: ?Sized> { of: &'a T }
+struct Own<T> { v: i64, t: PhantomData<T> }
+impl<T> Clone for Own<T> { fn clone(&self) -> Self { Own { v: self.v + 1, t: PhantomData } } }
+fn dup<T: Copy>(w: Tagged<T>) -> i64 { let a = w; let b = w; a.v * 10 + b.v }
+fn two<T: Copy + PartialEq>(x: T) -> bool { let y = x; x == y }
+pub fn probe() -> i64 {
+    let w = Tagged::<Mark> { v: 3, t: PhantomData };
+    let x = w;
+    let bare = Bare(3);
+    let view = View { of: &bare };
+    let again = view;
+    let text: Open<str> = Open { of: "abc" };
+    let once = Tagged::<Bare> { v: -3, t: PhantomData };
+    let moved = once;
+    let mut sum = dup(w) + view.of.0 + again.of.0 + text.of.len() as i64 + moved.v;
+    if w == x && w <= x { sum += 100; }
+    if two(PhantomData::<Bare>) { sum += 200; }
+    sum + Own::<Bare> { v: 5, t: PhantomData }.clone().v
+}

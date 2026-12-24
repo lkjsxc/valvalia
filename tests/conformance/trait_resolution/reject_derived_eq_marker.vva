@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0369"}
+use std::marker::PhantomData;
+struct Z;
+#[derive(PartialEq)] struct W<T> { v: i64, t: PhantomData<T> }
+pub fn probe() -> i64 { let a = W::<Z> { v: 1, t: PhantomData }; (a == a) as i64 }
