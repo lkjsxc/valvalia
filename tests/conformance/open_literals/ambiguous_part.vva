@@ -1,0 +1,9 @@
+// expect: value 107
+// witness: {}
+trait Take<A> { fn take(x: A) -> Self; }
+impl Take<u64> for u64 { fn take(x: u64) -> u64 { x } }
+impl Take<i32> for u64 { fn take(x: i32) -> u64 { x as u64 + 100 } }
+struct Held<V>(V);
+impl<A, V: Take<A>> Take<Option<A>> for Held<V> { fn take(x: Option<A>) -> Self { Held(V::take(x.unwrap())) } }
+fn take<A, V: Take<A>>(x: A) -> V { V::take(x) }
+pub fn probe() -> u64 { let held: Held<u64> = take(Some(7)); held.0 }

@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 4
+// witness: {"rustCode":"E0277"}
+pub fn probe() -> u64 {
+    let all: Result<Vec<u64>, String> = [1i32].iter().map(|x| if *x == 1 { Ok(1i32) } else { Err("no".to_string()) }).collect();
+    all.unwrap()[0]
+}

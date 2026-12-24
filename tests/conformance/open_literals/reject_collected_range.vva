@@ -1,0 +1,6 @@
+// expect: reject E_TYPE 4
+// witness: {"rustAccept":false}
+pub fn probe() -> u8 {
+    let all: Option<Vec<u8>> = [1i32].iter().map(|x| if *x > 0 { Some(300) } else { None }).collect();
+    all.unwrap()[0]
+}

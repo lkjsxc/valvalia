@@ -3149,6 +3149,9 @@ selects the destination for `collect`. This includes the type of a
 [field being assigned](../tests/conformance/trait_resolution/collect_mapped_assignment.vva)
 after evaluating a mapped iterator. The iterator item can supply the missing
 element type in [`Vec<_>`](../tests/conformance/pass/iterator_predicates.vva).
+The destination types the untyped numbers in the items, also through the
+implementations of `Result` and `Option`: with `Result<Vec<usize>, E>` a closure
+can return `Ok(0)` ([cases](../tests/conformance/open_literals/collected.vva)).
 [Vec and String](../tests/conformance/pass/iterator_collect_text.vva)
 preserve order. [Borrowed items](../tests/conformance/container_views/collect_lines.vva)
 in a Vec keep their source borrowed while the views are live.

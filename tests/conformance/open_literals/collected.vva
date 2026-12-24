@@ -1,0 +1,27 @@
+// expect: value 319
+// witness: {}
+use std::collections::BTreeMap;
+trait Take<A> { fn take(x: A) -> Self; }
+impl Take<u64> for u64 { fn take(x: u64) -> u64 { x } }
+struct Two<V>(V, V);
+impl<A, V> Take<(A, A)> for Two<V> where V: Take<A> { fn take(x: (A, A)) -> Self { Two(V::take(x.0), V::take(x.1)) } }
+fn take<A, V: Take<A>>(x: A) -> V { V::take(x) }
+fn bits(s: &str) -> Result<Vec<usize>, String> {
+    s.chars().map(|c| match c { '0' => Ok(0), '1' => Ok(1), _ => Err("bit".to_string()) }).collect()
+}
+pub fn probe() -> u64 {
+    let mut sum = 0;
+    if bits("01") == Ok(vec![0, 1]) && bits("x") == Err("bit".to_string()) { sum += 1; }
+    let bytes: Option<Vec<u8>> = "ab".chars().map(|c| if c == 'z' { None } else { Some(200) }).collect();
+    if bytes == Some(vec![200, 200]) { sum += 2; }
+    let map: Result<BTreeMap<u8, u64>, i64> = [1i32, 2].iter().map(|x| if *x < 5 { Ok((7, 1 << 33)) } else { Err(-3) }).collect();
+    if map.unwrap()[&7] >> 33 == 1 { sum += 4; }
+    let nested: Option<Result<Vec<u8>, i64>> = [1i32].iter().map(|x| if *x < 9 { Some(Ok(255)) } else { None }).collect();
+    if nested == Some(Ok(vec![255])) { sum += 8; }
+    let floats: Option<Vec<f32>> = [1i32].iter().map(|x| if *x > 0 { Some(0.1) } else { None }).collect();
+    if floats.unwrap()[0] == 0.1f32 { sum += 16; }
+    let pair: Two<u64> = take((1 << 40, 5));
+    if pair.0 >> 40 == 1 && pair.1 == 5 { sum += 32; }
+    let open: Vec<_> = [1i32].iter().map(|x| if *x > 0 { Some(256) } else { None }).collect();
+    sum + open[0].unwrap() as u64
+}

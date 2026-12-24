@@ -13,6 +13,14 @@ pub(super) enum Match {
     Yes(BTreeMap<String, Variable>),
 }
 
+/// The name a type is written with when it is a single name without arguments.
+fn bare_name(source: &a::Program, ty: a::TypeId) -> Option<String> {
+    match &source.types[ty].kind {
+        a::Type::Path(path) if path.qualification.is_none() && path.args.is_empty() => Some(path.name.clone()),
+        _ => None,
+    }
+}
+
 impl Infer<'_, '_> {
     // Equal receiver structure shares its projection result. This comparison
     // creates no equations: different unknowns and opaque projections remain
@@ -484,20 +492,25 @@ impl Infer<'_, '_> {
             if self.implementations.callable_blanket(candidate) != callable
                 && self.implementations.accepts_callables(owner) { continue; }
             if selected.is_some() && self.implementations.is_conversion(candidate) { break; }
-            let needs_equations = match self.implementation_application_environment(candidate, receiver, Some(arguments))? {
+            let matched = match self.implementation_application_environment(candidate, receiver, Some(arguments))? {
                 Match::No => continue,
-                Match::Yes(_) => false,
-                Match::Deferred => true,
+                Match::Yes(environment) => Some(environment),
+                Match::Deferred => None,
             };
             if selected.is_some() {
                 self.watch_shape(receiver, id);
                 for argument in arguments { self.watch_shape(*argument, id); }
                 return Ok(false);
             }
-            selected = Some((candidate, needs_equations));
+            selected = Some((candidate, matched));
         }
-        let Some((candidate, needs_equations)) = selected else { return Ok(true); };
-        if !needs_equations && !self.implementations.callable_blanket(candidate) { return Ok(true); }
+        let Some((candidate, matched)) = selected else { return Ok(true); };
+        if !self.implementations.callable_blanket(candidate) {
+            if let Some(environment) = matched {
+                self.part_predicates(candidate, &environment, span)?;
+                return Ok(true);
+            }
+        }
         // A pending projection may still rule this header out. Let its
         // producer determine the argument before equating it to an impl
         // parameter, so an inapplicable bound stays with the caller.
@@ -529,8 +542,36 @@ impl Infer<'_, '_> {
                 let value = *environment.get(&parameter.name).unwrap();
                 for bound in &parameter.bounds { self.callable_bound(value, *bound, &environment)?; }
             }
-        }
+        } else { self.part_predicates(candidate, &environment, span)?; }
         Ok(true)
+    }
+
+    // The chosen implementation's own bounds are equations too: through
+    // `V: FromIterator<A>`, collecting into Result<Vec<usize>, E> makes A usize.
+    // Only bounds on a part of the receiver are followed, so each step works on
+    // a smaller type and the steps end.
+    fn part_predicates(&mut self, candidate: usize, environment: &BTreeMap<String, Variable>, span: a::Span) -> Result<()> {
+        let implementation = self.source.impls[candidate].clone();
+        let whole = bare_name(self.source, implementation.target);
+        let mut bounds: Vec<(String, a::TypeId)> = Vec::new();
+        for parameter in &implementation.generics {
+            if parameter.lifetime || parameter.constant { continue; }
+            for bound in &parameter.bounds { bounds.push((parameter.name.clone(), *bound)); }
+        }
+        for predicate in &implementation.predicates {
+            let Some(name) = bare_name(self.source, predicate.target) else { continue; };
+            for bound in &predicate.bounds { bounds.push((name.clone(), *bound)); }
+        }
+        for (name, bound) in bounds {
+            if whole.as_ref() == Some(&name) || !crate::resolve::trait_regions::uses_parameter(self.source, implementation.target, &name) { continue; }
+            let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
+            if path.args.is_empty() { continue; }
+            let Some(part) = environment.get(&name).copied() else { continue; };
+            let Some((declaration, arguments, _)) = self.trait_application(part, &path, environment)? else { continue; };
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
+            self.obligation(Obligation::Predicate { receiver: part, owner, arguments, span });
+        }
+        Ok(())
     }
 
     fn callable_value(&self, receiver: Variable) -> bool {
