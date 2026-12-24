@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 5
+// diagnostic: 5:32: E_BORROW list conflicts with exclusive borrow held by the for loop (created at 5:5); help: finish the loop first, or read what the body needs before it
+pub fn probe() -> i32 {
+    let mut list = vec![1, 2, 3];
+    for x in &mut list { *x += list.len() as i32; }
+    list[0]
+}

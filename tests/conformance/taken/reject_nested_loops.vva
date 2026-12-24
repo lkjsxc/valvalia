@@ -7,4 +7,4 @@ pub fn probe() -> usize {
     for (i, row) in grid.iter_mut().enumerate() { for (j, cell) in row.iter_mut().enumerate() { *cell += i + j; } }
     grid[0][0]
 }
-// diagnostic: 7:51: E_BORROW $for:18:iterator.iterator.rest::Some.0 conflicts with exclusive borrow held by $for:19:iterator.iterator.rest::Some.0 (created at 7:21)
+// diagnostic: 7:51: E_BORROW the for loop conflicts with exclusive borrow held by the for loop (created at 7:21); help: finish the loop first, or read what the body needs before it

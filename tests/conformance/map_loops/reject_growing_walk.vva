@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 5
+// diagnostic: 5:34: E_BORROW list conflicts with shared borrow held by the for loop (created at 5:5); help: collect the changes and make them after the loop; iter_mut changes elements in place, retain removes them
+// The message names the loop, not the compiler's name for its iterator.
+pub fn probe() -> i32 { let mut list = vec![1, 2, 3];
+    for x in &list { if *x > 1 { list.push(*x); } }
+    list.len() as i32
+}
