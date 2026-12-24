@@ -1,0 +1,28 @@
+// expect: value 2532316
+// witness: {}
+use std::cell::Cell;
+struct Mark<'a> { n: i64, text: String, log: &'a Cell<i64> }
+impl Drop for Mark<'_> { fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.n); } }
+struct Outer<'a> { mark: Mark<'a>, rest: String }
+fn once<F: FnOnce() -> usize>(f: F) -> usize { f() }
+fn mark<'a>(n: i64, log: &'a Cell<i64>) -> Mark<'a> { Mark { n, text: "abc".to_string(), log } }
+pub fn probe() -> i64 {
+    let log = Cell::new(0i64);
+    // No String can leave a Mark, so the closure takes the Mark and drops it.
+    let a = mark(2, &log);
+    let read = once(move || a.text.len());
+    log.set(log.get() * 10 + read as i64 + 2);
+    // Only the Mark is taken: the other field of its owner stays.
+    let outer = Outer { mark: mark(3, &log), rest: "xy".to_string() };
+    let left = once(move || outer.mark.text.len()) + outer.rest.len();
+    log.set(log.get() * 10 + left as i64 - 3);
+    // A Copy field is copied, and its owner drops at the end of its own scope.
+    {
+        let b = mark(6, &log);
+        let copy = move || b.n;
+        log.set(log.get() * 10 + 3);
+        if copy() != 6 || b.text.len() != 3 { log.set(0); }
+        log.set(log.get() * 10 + 1);
+    }
+    log.get()
+}

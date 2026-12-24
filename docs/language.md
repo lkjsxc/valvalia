@@ -2104,7 +2104,10 @@ the closure's own type and needs no box.
 
 The type is a [trait interface](#owned-trait-objects) with one method, and the
 closure's captures are its payload. The checked IR has no separate form for it.
-Captured values drop once, in Rust's order. A closure that consumes its captures
+Captured values drop once, in Rust's order. No field can move out of a type with
+its own `Drop`, so a `move` closure that reads such a field takes the whole value;
+a `Copy` field is copied
+([case](../tests/conformance/closure_values/move_dropped_owner.vva)). A closure that consumes its captures
 is moved into a second allocation when it becomes `Box<dyn FnOnce>`.
 
 A boxed closure cannot hold a borrow, even where Rust would accept it with a

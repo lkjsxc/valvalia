@@ -1710,6 +1710,7 @@ impl Builder<'_, '_> {
                 projections.push(projection.clone());
             }
             let storage = if moved { Kind::Once } else { mode };
+            if storage == Kind::Once { self.compiler.keep_dropped_owner(&function, place.local, &mut projections); }
             add_capture_plan(&mut plans, source, projections, storage);
         }
         // Capture roots follow their first source use. Disjoint projections of
@@ -2002,6 +2003,24 @@ pub(super) fn instructions(operations: Vec<ir::Op>, span: a::Span) -> Vec<ir::In
         });
     }
     body
+}
+
+impl Compiler<'_> {
+    /// No field can move out of a type with its own Drop, so a closure that
+    /// takes such a field takes the outermost such owner whole. A Copy field
+    /// is copied and leaves its owner in place, as in Rust.
+    fn keep_dropped_owner(&mut self, function: &ir::Function, local: usize, projections: &mut Vec<ir::Projection>) {
+        let captured = ir::Place { local, projections: projections.clone() };
+        let Some(ty) = place_type(&self.types, function, &captured) else { return; };
+        if is_copy(&self.types, ty) || self.satisfies_bound(ty, "Copy") { return; }
+        for kept in 0usize..projections.len() {
+            let owner = ir::Place { local, projections: projections[..kept].to_vec() };
+            if place_type(&self.types, function, &owner).is_some_and(|ty| self.has_destructor(ty)) {
+                projections.truncate(kept);
+                return;
+            }
+        }
+    }
 }
 
 fn add_capture_plan(

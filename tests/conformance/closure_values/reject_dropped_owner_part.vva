@@ -1,0 +1,9 @@
+// expect: reject E_MOVE 7
+// witness: {"rustCode":"E0509"}
+struct Mark { text: String }
+impl Drop for Mark { fn drop(&mut self) {} }
+pub fn probe() -> usize {
+    let a = Mark { text: "abc".to_string() };
+    let take = move || { let text = a.text; text.len() };
+    take()
+}

@@ -1,0 +1,10 @@
+// expect: reject E_MOVE 9
+// witness: {"rustCode":"E0382"}
+struct Mark { n: i64, text: String }
+impl Drop for Mark { fn drop(&mut self) {} }
+pub fn probe() -> i64 {
+    let a = Mark { n: 2, text: "abc".to_string() };
+    let read = move || a.text.len();
+    let length = read() as i64;
+    length + a.n
+}
