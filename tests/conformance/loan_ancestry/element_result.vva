@@ -1,0 +1,42 @@
+// expect: value 33
+// witness: {}
+// A result that names an element's own reference points into what the element
+// was borrowed from, not into the list that held it.
+struct Node<'a> { text: &'a &'a str, next: Option<Box<Node<'a>>> }
+fn first<'b>(list: &Vec<&'b &'b str>) -> &'b &'b str { list[0] }
+fn apart<'b, 'c>(list: &Vec<&'b &'c str>) -> &'b &'c str { list[0] }
+fn fixed<'b>(list: &[&'b &'b str; 1]) -> &'b &'b str { list[0] }
+fn viewed<'b>(list: &[&'b &'b str]) -> &'b &'b str { list[0] }
+fn last<'b>(node: &Node<'b>) -> &'b &'b str {
+    match &node.next { Some(next) => next.text, None => node.text }
+}
+fn in_order() -> usize {
+    let text = "wxyz";
+    let list = vec![&text];
+    let found = first(&list);
+    let count = found.len();
+    count
+}
+fn direct() -> usize { let text = "wxyz"; let list = vec![&text]; apart(&list).len() }
+fn array() -> usize { let text = "wxyz"; let list = [&text]; fixed(&list).len() }
+fn slice() -> usize { let text = "wxyz"; let list = vec![&text]; viewed(&list).len() }
+fn inner() -> usize {
+    let text = "wxyz";
+    let mut count = 0usize;
+    { let list = vec![&text]; count = first(&list).len(); }
+    count
+}
+fn dropped() -> usize { let text = "wxyz"; let list = vec![&text]; let found = first(&list); drop(list); found.len() }
+fn node() -> usize {
+    let near = "ab";
+    let far = "wxyz";
+    let node = Node { text: &near, next: Some(Box::new(Node { text: &far, next: None })) };
+    last(&node).len()
+}
+fn turns() -> usize {
+    let text = "wxyz";
+    let mut count = 0usize;
+    for _ in 0..1 { let list = vec![&text]; let found = first(&list); count += found.len() + 1; }
+    count
+}
+pub fn probe() -> usize { in_order() + direct() + array() + slice() + inner() + dropped() + node() + turns() }

@@ -110,8 +110,12 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// A contract also names every element of a sequence or every level of a
+    /// recursive type. Such a path has no single place, so it has no type here,
+    /// but a contract names only references.
     fn value(&self, place: ir::Place, sources: &mut Vec<Source>) {
-        if place_type(&self.compiler.types, self.function, &place).is_some_and(|ty| self.carries_references(ty)) {
+        let selects = place.projections.iter().any(|step| matches!(step, ir::Projection::Each | ir::Projection::Knot(_)));
+        if selects || place_type(&self.compiler.types, self.function, &place).is_some_and(|ty| self.carries_references(ty)) {
             sources.push(Source::Value(place));
         }
     }

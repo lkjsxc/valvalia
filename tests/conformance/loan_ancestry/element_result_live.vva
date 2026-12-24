@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0506"}
+fn first<'b>(list: &Vec<&'b &'b str>) -> &'b &'b str { list[0] }
+pub fn probe() -> usize {
+    let mut text = "wxyz";
+    let list = vec![&text];
+    let found = first(&list);
+    // The list has ended here, but its element's reference has not.
+    text = "ab";
+    found.len()
+}
