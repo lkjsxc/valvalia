@@ -1,6 +1,6 @@
 // expect: trap R0004 5
 // witness: {}
-fn main(_world: World) {
+pub fn main(_world: World) {
     let value: Result<i64, i64> = Ok(1);
     let error = value.expect_err("no error here");
     assert!(error == 0);
