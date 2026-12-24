@@ -2238,8 +2238,8 @@ pub(crate) struct ImplementationIndex {
     /// Traits with an implementation for every callable, and those implementations.
     callable_traits: BTreeSet<usize>,
     callable_blankets: BTreeSet<usize>,
-    /// Methods that take self by value in a trait implemented for every type
-    /// with some bound. An exclusive reference can have the bound too.
+    /// Methods that take self by value in a trait implemented for every type, or
+    /// for every one with some bound. A reference can be such a type.
     blanket_methods: BTreeSet<String>,
     conversion: Option<usize>,
 }
@@ -2362,7 +2362,7 @@ impl ImplementationIndex {
     }
     fn insert(&mut self, source: &Program, id: usize) -> Result<(), Diagnostic> {
         let implementation = &source.impls[id];
-        if blanket_parameter(source, implementation).is_some_and(|index| !implementation.generics[index].bounds.is_empty()) {
+        if blanket_parameter(source, implementation).is_some() {
             if let Type::Path(path) = &source.types[implementation.trait_ty.unwrap()].kind {
                 if let TraitIdentity::Declared(owner) = bound_identity(source, path) {
                     for method in &source.traits[owner].methods {

@@ -1,4 +1,4 @@
-// expect: reject E_UNSUPPORTED
+// expect: value 42
 // witness: {"rustAccept":true}
 trait Make<T>: Sized { fn make(value: T) -> Self; }
 fn assumes<'a, T: Make<&'a i64>>() {}

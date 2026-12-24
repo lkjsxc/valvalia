@@ -172,8 +172,16 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
 }
 
 /// The implementation that a path names. A call on a value reaches some members
-/// of char directly, and the library declares those once more for a path.
+/// of char, text and vectors directly, and the library declares those once more
+/// for a path. They come before a trait's member, as a type's own members do.
 pub(super) fn path_provider(primitive: &str, name: &str) -> Option<(&'static str, &'static str)> {
+    if primitive == "Vec" {
+        return if matches!(name, "len" | "push" | "pop" | "as_slice") { Some(("sequence", "VecPaths")) } else { None };
+    }
+    if primitive == "str" {
+        return if matches!(name, "len" | "is_empty" | "as_bytes" | "is_ascii" | "eq_ignore_ascii_case"
+            | "to_ascii_lowercase" | "to_ascii_uppercase" | "repeat") { Some(("str", "TextPaths")) } else { None };
+    }
     let provider = provider(primitive, name);
     if provider.is_none() && primitive == "char" && method(primitive, name).is_some() { return Some(("char", "CharPaths")); }
     provider

@@ -3,7 +3,7 @@
 use super::*;
 use super::super::primitive_methods::{Receiver, adapted_rank, candidates};
 use super::super::generic_check::BuiltinMethod;
-use super::super::reference_methods::{Supplied, authored, blanket_by_value, builtin_form, competing, supplied};
+use super::super::reference_methods::{Supplied, authored, blanket_by_value, builtin_form, competing, supplied, universal_by_value};
 
 impl Infer<'_, '_> {
     fn receiver_form(&mut self, method: usize, owner: Variable, environment: &BTreeMap<String, Variable>) -> Option<Receiver> {
@@ -140,9 +140,9 @@ impl Infer<'_, '_> {
             for candidate in considered {
                 if self.source.impls[candidate].trait_ty.is_none() || !self.visible_trait(candidate, scope, span) { continue; }
                 if !contested && !authored(self.source, candidate) && !(blanket && autoref.is_none()
-                    && depth < references.len() && references[depth]
-                    && blanket_by_value(self.source, candidate, name)
-                    && self.blanket_covers_reference(candidate, owner, owners[depth + 1])?) { continue; }
+                    && depth < references.len() && (universal_by_value(self.source, candidate, name)
+                        || references[depth] && blanket_by_value(self.source, candidate, name)
+                            && self.blanket_covers_reference(candidate, owner, owners[depth + 1])?)) { continue; }
                 if contested && (self.blanket_excluded(candidate, owner)? || self.boxed_excluded(candidate, owner)?) { continue; }
                 // A library fallback only stands in when no other trait applies.
                 let fallback = contested && super::super::methods::library_fallback(self.source, candidate, name);

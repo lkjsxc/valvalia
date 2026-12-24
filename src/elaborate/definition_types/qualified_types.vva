@@ -234,7 +234,9 @@ impl Infer<'_, '_> {
             return Ok(true);
         }
         let provider_name = match &shape {
-            Shape::Atom(primitive) => super::super::primitive_methods::path_provider(primitive, name), _ => None,
+            Shape::Atom(primitive) => super::super::primitive_methods::path_provider(primitive, name),
+            Shape::Vec(_) => super::super::primitive_methods::path_provider("Vec", name),
+            _ => None,
         };
         let provider = match provider_name {
             Some((module, provider)) => match self.names.library_type(module, provider, span) {

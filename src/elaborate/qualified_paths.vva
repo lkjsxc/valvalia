@@ -451,8 +451,11 @@ impl super::Builder<'_, '_> {
                 _ => None,
             }
         } else { None };
-        let provider_name = match self.compiler.primitive_name(receiver) {
-            Some(primitive) => super::primitive_methods::path_provider(primitive, name), None => None,
+        let provider_name = match (self.compiler.primitive_name(receiver), &self.compiler.types[receiver].kind) {
+            (Some(primitive), _) => super::primitive_methods::path_provider(primitive, name),
+            (None, super::ir::TypeKind::Str) => super::primitive_methods::path_provider("str", name),
+            (None, super::ir::TypeKind::Vec { .. }) => super::primitive_methods::path_provider("Vec", name),
+            _ => None,
         };
         let provider = match provider_name {
             Some((module, provider)) => match self.compiler.names.library_type(module, provider, span) {

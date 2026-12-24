@@ -1,0 +1,11 @@
+// expect: value 3126
+// witness: {}
+// A path reaches the type's own member before a trait's member of that name, as a call does.
+trait Size { fn len(&self) -> usize; }
+impl Size for str { fn len(&self) -> usize { 100 } }
+impl<T> Size for Vec<T> { fn len(&self) -> usize { 100 } }
+pub fn probe() -> usize {
+    let texts: Vec<usize> = vec!["ab", "c"].into_iter().map(str::len).collect();
+    let rows: Vec<usize> = vec![vec![1i64, 2, 3, 4], vec![5, 6]].iter().map(Vec::len).collect();
+    str::len("abc") * 1000 + <str as Size>::len("abc") + texts[0] * 10 + rows[0] + rows[1]
+}

@@ -1863,7 +1863,8 @@ Members that the compiler provides
 [have paths too](../tests/conformance/trait_paths/provided_members.vva): `str::len`,
 `char::is_alphabetic`, `Vec::len`. They take
 [only their own type](../tests/conformance/trait_paths/reject_provided_owner.vva), and a view
-[keeps the loan](../tests/conformance/trait_paths/reject_provided_loan.vva).
+[keeps the loan](../tests/conformance/trait_paths/reject_provided_loan.vva). They come
+[before a trait's member](../tests/conformance/trait_paths/provided_first.vva) of the same name.
 
 Const `usize` parameters are supported on structs, enums, free functions,
 inherent functions and implementation blocks whose receiver or trait arguments
@@ -2358,6 +2359,9 @@ and results that depend on a borrowed trait argument, as in
 `impl<'a> From<&'a str> for Word<'a>`. A result that holds no view of the argument
 works, so [text converts by `into`](../tests/conformance/trait_paths/text_into.vva):
 `String` from `&str`, `&String` and `char`, and `Vec<u8>` from `&str` and `String`.
+A by-value method of a trait that every type implements, such as `into`,
+[takes a reference itself](../tests/conformance/trait_paths/into_receiver.vva) and
+[not what it points to](../tests/conformance/trait_paths/reject_into_reference.vva).
 [Borrowed implementation cases](../tests/conformance/borrowed_impls).
 
 Named lifetime predicates such as `where 'long: 'short + 'other` on free

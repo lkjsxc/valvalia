@@ -15,7 +15,7 @@ count=0
 for mode in off on; do
     "$compiler" test "$suite" --library-dir "$library" --debug-assertions "$mode" \
         --inline-limit 0 --jobs 1 --no-store
-    for name in inherited-lifetime-unbounded constructor-explicit-borrow; do
+    for name in inherited-lifetime-unbounded constructor-explicit-borrow constructor-reference-bound-only; do
         ir=$work/$name.$mode.vvair
         "$compiler" ir "$suite/$name.vva" --library-dir "$library" --debug-assertions "$mode" \
             --inline-limit 0 --no-store --entry probe -o "$ir"
@@ -47,8 +47,7 @@ associated-no-implicit-sized|4:1: E_TYPE this source position requires Sized; ?S
 associated-other-relaxation|3:27: E_UNSUPPORTED relaxed bounds require the builtin Sized trait
 associated-retain-default-sized|5:22: E_TRAIT associated type must establish its implicit Sized bound
 associated-self-boundary|3:13: E_UNSUPPORTED ?Sized is supported on named type parameters and plain trait associated types; other relaxations remain unsupported
-constructor-reference-impl-boundary|5:10: E_UNSUPPORTED regional trait arguments require independent trait parameters and no associated members or supertraits
-constructor-reference-bound-only|4:19: E_UNSUPPORTED regional trait arguments require independent trait parameters and no associated members or supertraits
+constructor-reference-impl-boundary|5:28: E_UNSUPPORTED regional trait implementations require a receiver with no nested regions
 constructor-missing-borrow|5:40: E_TYPE type mismatch: expected &i64, found i64; help: make the expression and its declared context use the same type
 inherited-associated-mismatch|7:25: E_TRAIT implementation method type differs from trait signature
 inherited-associated-wrong-application|8:25: E_TRAIT implementation method type differs from trait signature
@@ -62,6 +61,6 @@ overlap-shadow-str|6:1: E_TRAIT overlapping trait implementations; previous impl
 overlap-sized|5:1: E_TRAIT overlapping trait implementations; previous implementation at tests/conformance/std_cow_bounds/overlap-sized.vva:4:1
 CASES
 done
-[[ $count == 40 ]]
-printf 'ok standard library bounds: 40 exact refusal owners and causes, 8 additional native/interpreter IR values across both configurations\n'
+[[ $count == 38 ]]
+printf 'ok standard library bounds: 38 exact refusal owners and causes, 12 additional native/interpreter IR values across both configurations\n'
 rm -rf -- "$work"

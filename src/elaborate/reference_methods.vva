@@ -8,7 +8,8 @@
 //! referent, so they are weighed only when `T` has such a choice; otherwise
 //! ordinary lookup keeps choosing among them.
 //! A method that takes self by value is different: `iterator.by_ref().take(2)`
-//! consumes the exclusive reference, not the iterator behind it.
+//! consumes the exclusive reference, not the iterator behind it. A trait that
+//! every type implements, as Into, takes any reference itself: `"abc".into()`.
 use super::{Builder, Result, a, box_methods, err, ir, methods};
 use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
 use super::primitive_methods::{Receiver, adapted_rank, candidates};
@@ -45,6 +46,20 @@ pub(super) fn blanket_by_value(source: &a::Program, index: usize, name: &str) ->
     let implementation = &source.impls[index];
     let Some(parameter) = crate::generics::blanket_parameter(source, implementation) else { return false; };
     if implementation.generics[parameter].bounds.is_empty() { return false; }
+    match crate::generics::implementation_method(source, index, name) {
+        Some(method) => crate::generics::takes_self(source, method),
+        None => false,
+    }
+}
+
+/// An implementation for every type, whose method takes self by value. It
+/// applies to a reference as it does to what the reference points to.
+pub(super) fn universal_by_value(source: &a::Program, index: usize, name: &str) -> bool {
+    let implementation = &source.impls[index];
+    let Some(parameter) = crate::generics::blanket_parameter(source, implementation) else { return false; };
+    if !implementation.generics[parameter].bounds.is_empty()
+        || implementation.predicates.iter().any(|predicate| matches!(&source.types[predicate.target].kind,
+            a::Type::Path(path) if path.name == implementation.generics[parameter].name)) { return false; }
     match crate::generics::implementation_method(source, index, name) {
         Some(method) => crate::generics::takes_self(source, method),
         None => false,
@@ -220,7 +235,7 @@ impl Builder<'_, '_> {
     /// The trait method of the earliest receiver form, its rank, and whether
     /// another one shares that form. Unless the referent's own methods compete,
     /// only implementations that the program writes for references count, and a
-    /// blanket method that takes an exclusive reference by value.
+    /// blanket method that takes the reference by value.
     fn earliest_method(&mut self, owners: &[usize], references: &[bool], contested: bool, blanket: bool, fallback: bool, name: &str,
         expression: a::ExprId, span: a::Span) -> Result<Option<(usize, bool, MethodSelection)>> {
         let mut variants: Vec<(usize, usize, Option<bool>)> = Vec::new();
@@ -237,15 +252,16 @@ impl Builder<'_, '_> {
         let mut selected: Option<(usize, usize, Option<bool>, MethodTarget)> = None;
         let mut ambiguous = false;
         for (owner, depth, autoref) in variants {
-            let exclusive = blanket && autoref.is_none() && depth < references.len() && references[depth];
+            let by_value = blanket && autoref.is_none() && depth < references.len();
             let implementations = if depth == references.len() && autoref.is_none() {
                 self.compiler.implementations.receiver_method_candidates(self.compiler.source,
                     &self.compiler.types, &self.compiler.applications, owner, name)
             } else { candidates(self.compiler.source, &self.compiler.implementations, None, name) };
             for index in implementations {
+                let universal = by_value && universal_by_value(self.compiler.source, index, name);
                 if self.compiler.source.impls[index].trait_ty.is_none()
-                    || !contested && !authored(self.compiler.source, index)
-                        && !(exclusive && blanket_by_value(self.compiler.source, index, name))
+                    || !contested && !universal && !authored(self.compiler.source, index)
+                        && !(by_value && references[depth] && blanket_by_value(self.compiler.source, index, name))
                     || contested && methods::library_fallback(self.compiler.source, index, name) != fallback { continue; }
                 let implementation = self.compiler.source.impls[index].clone();
                 let mut substitutions = BTreeMap::new();
@@ -257,7 +273,9 @@ impl Builder<'_, '_> {
                 let Some(form) = self.receiver_form(method, owner, &substitutions) else { continue; };
                 let Some(rank) = adapted_rank(references, depth, autoref, form) else { continue; };
                 if !self.complete_method_application(expression, index, method, &mut substitutions)
-                    || self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }
+                    || !universal && self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }
+                // No bound of a universal implementation is on the receiver. One that
+                // fails refuses the call, and does not lead on to the referent.
                 let target = if matches!(self.compiler.source.function_owner(a::FunctionId { index: method }), a::FunctionOwner::Trait(_)) {
                     let bound = implementation.trait_ty.unwrap();
                     let a::Type::Path(path) = self.compiler.source.types[bound].kind.clone() else { unreachable!() };

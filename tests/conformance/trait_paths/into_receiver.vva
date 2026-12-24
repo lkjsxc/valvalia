@@ -1,0 +1,20 @@
+// expect: value 34457
+// witness: {}
+// A trait that every type implements takes a reference itself, not what it points to.
+trait Give { fn give(self) -> i64; }
+impl<T> Give for T { fn give(self) -> i64 { 5 } }
+trait Turn<U> { fn turn(self) -> U; }
+impl<T, U: From<T>> Turn<U> for T { fn turn(self) -> U { U::from(self) } }
+struct Name { text: String }
+impl From<&str> for Name { fn from(text: &str) -> Name { Name { text: text.into() } } }
+fn length(text: String) -> usize { text.len() }
+pub fn probe() -> i64 {
+    let first: String = "abc".into();
+    let word = String::from("word");
+    let second: String = (&word).into();
+    let third: String = "four".turn();
+    let name: Name = "seven77".into();
+    let give = (&word).give();
+    (first.len() * 10000 + second.len() * 1000 + third.len() * 100 + name.text.len()) as i64 + give * 10
+        + (length("".into()) + word.len() - 4) as i64
+}
