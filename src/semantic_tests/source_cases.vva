@@ -6421,7 +6421,7 @@ source_file("text_probe.vva", Some("fn leak()->&'static &'static str {let value=
         count += 1;
     }
     if 441usize % workers == shard {
-        record(source_case("source_static_constraints_without_leaf_contracts_are_named_unsupported_0000", "text_probe.vva", Some("$std/lib.vva"), vec![
+        record(source_case("source_static_parameters_refuse_a_local_view_0000", "text_probe.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
 source_file("$std/sequence.vva", None),
@@ -6444,11 +6444,11 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("text_probe.vva", Some("fn takes_static(value:&'static str)->usize{value.len()} fn probe()->usize{let owned=String::from_str(\"local\");takes_static(owned.as_str())}")),
-], "E_UNSUPPORTED"), errors);
+], "E_BORROW"), errors);
         count += 1;
     }
     if 442usize % workers == shard {
-        record(source_case("source_static_constraints_without_leaf_contracts_are_named_unsupported_0001", "text_probe.vva", Some("$std/lib.vva"), vec![
+        record(source_case("source_static_parameters_and_fields_are_accepted_0000", "text_probe.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
 source_file("$std/sequence.vva", None),
@@ -6471,7 +6471,7 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("text_probe.vva", Some("fn unused<T>(value:&'static str){}")),
-], "E_UNSUPPORTED"), errors);
+], ""), errors);
         count += 1;
     }
     if 443usize % workers == shard {
@@ -6529,7 +6529,7 @@ source_file("text_probe.vva", Some("fn mixed(value:&str)->(&'static str,&str){(v
         count += 1;
     }
     if 445usize % workers == shard {
-        record(source_case("source_static_constraints_without_leaf_contracts_are_named_unsupported_0004", "text_probe.vva", Some("$std/lib.vva"), vec![
+        record(source_case("source_static_parameters_and_fields_are_accepted_0001", "text_probe.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
 source_file("$std/sequence.vva", None),
@@ -6552,11 +6552,11 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("text_probe.vva", Some("struct Fixed{value:&'static str}")),
-], "E_UNSUPPORTED"), errors);
+], ""), errors);
         count += 1;
     }
     if 446usize % workers == shard {
-        record(source_case("source_static_constraints_without_leaf_contracts_are_named_unsupported_0005", "text_probe.vva", Some("$std/lib.vva"), vec![
+        record(source_case("source_static_parameters_and_fields_are_accepted_0002", "text_probe.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
 source_file("$std/sequence.vva", None),
@@ -6579,7 +6579,7 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("text_probe.vva", Some("enum Fixed{Value(&'static str),Empty}")),
-], "E_UNSUPPORTED"), errors);
+], ""), errors);
         count += 1;
     }
     if 447usize % workers == shard {
