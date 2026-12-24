@@ -120,8 +120,7 @@ pub(super) fn library_intrinsic(owner: &str, tail: &str) -> Option<Resolved> {
         "mem::replace" if std => "std::mem::replace",
         "mem::drop" if std => "std::mem::drop",
         "thread::scope" if std => "std::thread::scope",
-        // The core re-export resolves to the source wrapper, which calls this intrinsic.
-        "str::from_utf8" if std => "std::str::from_utf8",
+        "str::__valvalia_from_utf8" if std => "std::str::__valvalia_from_utf8",
         "char::from_u32" if std || core => "std::char::from_u32",
         "mem::size_of" if std || core => SCALAR_SIZE_OF,
         "marker::Sized" if std || core => "Sized",

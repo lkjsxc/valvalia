@@ -880,7 +880,7 @@ impl<'a> Resolver<'a> {
                 | "std::mem::drop"
                 | "mem::replace"
                 | "std::thread::scope"
-                | "std::str::from_utf8"
+                | "std::str::__valvalia_from_utf8"
                 | "std::char::from_u32"
         ) && self
             .lexical_path_reads(scope, parts[0].as_str(), Namespace::Type, span, reads)
@@ -1024,7 +1024,7 @@ impl<'a> Resolver<'a> {
                             | "std::mem::drop"
                             | "scope"
                             | "std::thread::scope"
-                            | "std::str::from_utf8"
+                            | "std::str::__valvalia_from_utf8"
                             | "std::char::from_u32"
                     ))
             {

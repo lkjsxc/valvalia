@@ -4785,7 +4785,7 @@ impl Builder<'_, '_> {
             );
             return Ok((destination, result));
         }
-        if path.declaration.is_none() && path.name == "std::str::from_utf8" {
+        if path.declaration.is_none() && path.name == "std::str::__valvalia_from_utf8" {
             if !path.args.is_empty() {
                 return Err(err(span, "E_TYPE", "from_utf8 takes no generic arguments"));
             }
@@ -4806,7 +4806,7 @@ impl Builder<'_, '_> {
             }
             let text_inner = self.compiler.intern(String::new(), ir::TypeKind::Str);
             let text = self.compiler.reference(text_inner, false);
-            let error_path = self.compiler.names.library_type("str", "Utf8Error", span)?;
+            let error_path = self.compiler.names.library_type("str", "InvalidUtf8", span)?;
             let error = self
                 .compiler
                 .named_type(&error_path, &BTreeMap::new(), span)?;

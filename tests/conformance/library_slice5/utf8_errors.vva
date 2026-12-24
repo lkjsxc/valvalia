@@ -1,0 +1,31 @@
+// expect: value 0
+// The position and length of the first invalid part, as rustc 1.97 reports them.
+use std::str::{from_utf8, Utf8Error};
+fn error(bytes: &[u8]) -> Utf8Error { from_utf8(bytes).unwrap_err() }
+fn at(bytes: &[u8], valid: usize, length: Option<usize>) -> bool {
+    let error = error(bytes);
+    let owned = String::from_utf8(bytes.to_vec()).unwrap_err();
+    error.valid_up_to() == valid && error.error_len() == length && owned.utf8_error() == error && owned.as_bytes() == bytes
+}
+pub fn probe() -> i32 {
+    // Bytes that never start a scalar, and one that is missing its continuation.
+    if !at(&[0x80], 0, Some(1)) || !at(&[97, 0xff], 1, Some(1)) || !at(&[0xc0, 0x80], 0, Some(1)) || !at(&[0xf5, 0x80, 0x80, 0x80], 0, Some(1)) { return 1; }
+    if !at(&[0xc3, 0x28], 0, Some(1)) || !at(&[0xe2, 0x82, 0x28], 0, Some(2)) || !at(&[0xf0, 0x9f, 0x98, 0x28], 0, Some(3)) { return 2; }
+    // Input that ends inside a scalar.
+    if !at(&[97, 0xc3], 1, None) || !at(&[0xe0, 0xa0], 0, None) || !at(&[0xf0, 0x9f, 0x98], 0, None) || !at(&[0xf4], 0, None) { return 3; }
+    // Overlong forms, surrogates and values past U+10FFFF end after their first byte.
+    if !at(&[0xe0, 0x80, 0x80], 0, Some(1)) || !at(&[0xed, 0xa0, 0x80], 0, Some(1)) || !at(&[0xf0, 0x80, 0x80, 0x80], 0, Some(1))
+        || !at(&[0xf4, 0x90, 0x80, 0x80], 0, Some(1)) { return 4; }
+    if !at(&[0xc3, 0xa9, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80, 0xfe, 98], 9, Some(1)) { return 5; }
+    if from_utf8(&[0xed, 0x9f, 0xbf]) != Ok("\u{d7ff}") || std::str::from_utf8(&[0xf4, 0x8f, 0xbf, 0xbf]) != Ok("\u{10ffff}") || from_utf8(&[]) != Ok("") { return 6; }
+    let cut = error(&[97, 0xc3]);
+    if format!("{} {:?}", cut, cut) != "incomplete utf-8 byte sequence from index 1 Utf8Error { valid_up_to: 1, error_len: None }" { return 7; }
+    let owned = String::from_utf8(vec![97, 0xff]).unwrap_err();
+    if format!("{} {:?}", owned, owned.clone()) != "invalid utf-8 sequence of 1 bytes from index 1 FromUtf8Error { bytes: [97, 255], error: Utf8Error { valid_up_to: 1, error_len: Some(1) } }" { return 8; }
+    if owned.into_bytes() != vec![97, 0xff] { return 9; }
+    let (good, bad) = ([111u8, 107], [0xffu8]);
+    let input = [&good[..], &bad[..]];
+    let parts: Vec<Result<&str, Utf8Error>> = input.iter().map(|part| std::str::from_utf8(part)).collect();
+    if format!("{:?}", parts) != "[Ok(\"ok\"), Err(Utf8Error { valid_up_to: 0, error_len: Some(1) })]" { return 10; }
+    0
+}
