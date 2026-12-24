@@ -1,0 +1,6 @@
+fn main(mut world: World) {
+    comptime for op in pp::T.operations() {
+        world.stdout().write(op.signature.as_bytes());
+        world.stdout().write("\n".as_bytes());
+    }
+}

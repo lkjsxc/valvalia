@@ -1,0 +1,82 @@
+// expect: value 15
+// The caller picks a type that receives the value, by a bound or by a generic
+// method. An alias ends in a projection of its own parameter. Other instances
+// hold this one. `steal` opens a holder that the listed `make` handed out.
+mod owner {
+    pub sealed struct T { n: u64 }
+    impl T { fn forge() -> T { T { n: 41 } } pub fn n(&self) -> u64 { self.n } }
+    pub trait Bound<X: From<T>> { fn bound(&self) -> X { X::from(T::forge()) } }
+    pub trait Clause<X> where X: From<T> { fn clause(&self) -> X { X::from(T::forge()) } }
+    pub trait Door { type O; }
+    impl Door for u8 { type O = T; }
+    pub type Get<D: Door> = D::O;
+    pub fn made() -> Get<u8> { T::forge() }
+    pub type Deep<D: Door> = Vec<(u8, D::O)>;
+    pub trait Sink { fn put<Y>(&mut self, y: Y); }
+    pub fn run<X: Sink>(x: &mut X) { x.put(T::forge()); }
+    pub fn feed<E: Extend<u8>>(e: &mut E, n: u8) { let mut v: Vec<u8> = Vec::new(); v.push(n); e.extend(v); }
+    pub fn deep() -> Deep<u8> { let mut v: Vec<(u8, T)> = Vec::new(); v.push((1u8, T::forge())); v }
+}
+mod a {
+    pub mod b {
+        pub sealed(Key) struct Safe { n: u64 }
+        impl Safe { pub fn n(&self) -> u64 { self.n } }
+        pub struct Key { pub(super) safe: Safe }
+        impl Key { pub fn make() -> Key { Key { safe: Safe { n: 41 } } } }
+    }
+    pub fn steal(k: b::Key) -> b::Safe { k.safe }
+}
+mod chain {
+    pub sealed struct V<X> { x: X }
+    impl V<bool> { pub fn n(&self) -> bool { self.x } fn force(&mut self) { self.x = false; } }
+    impl V<V<bool>> { pub fn wipe(&mut self) { self.x.force(); } }
+    pub struct Marker { v: V<bool> }
+    impl V<Marker> { pub fn wipe(&mut self) { self.x.v.force(); } }
+    impl V<u64> { pub fn stays_out(&self) -> u64 { self.x } }
+}
+mod kin {
+    pub sealed struct K<X> { x: X, kids: Vec<K<bool>> }
+    impl K<bool> { pub fn n(&self) -> bool { self.x } fn force(&mut self) { self.x = false; } }
+    impl K<u64> {
+        pub fn new() -> K<u64> { K { x: 1, kids: Vec::new() } }
+        pub fn kid(&mut self) -> Option<K<bool>> { self.kids.pop() }
+        pub fn wipe(&mut self) { self.kids[0usize].force(); }
+    }
+}
+fn list<comptime X: type>() -> String {
+    let mut out = String::new();
+    comptime for op in X.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    out
+}
+const WANT0: &str = "\
+fn owner::T::n(self: &owner::T) -> u64
+fn owner::Bound::bound(self: &Self) -> X
+fn owner::Clause::clause(self: &Self) -> X
+fn owner::made() -> owner::Get<u8>
+fn owner::run<X: owner::Sink>(x: &mut X)
+fn owner::feed<E: std::iter::Extend<u8>>(e: &mut E, n: u8)
+fn owner::deep() -> owner::Deep<u8>
+";
+const WANT1: &str = "\
+fn a::b::Safe::n(self: &a::b::Safe) -> u64
+fn a::b::Key::make() -> a::b::Key
+";
+const WANT2: &str = "\
+fn chain::V<bool>::n(self: &chain::V<bool>) -> bool
+fn chain::V<chain::V<bool>>::wipe(self: &mut chain::V<chain::V<bool>>)
+fn chain::V<chain::Marker>::wipe(self: &mut chain::V<chain::Marker>)
+";
+const WANT3: &str = "\
+fn kin::K<bool>::n(self: &kin::K<bool>) -> bool
+fn kin::K<u64>::new() -> kin::K<u64>
+fn kin::K<u64>::kid(self: &mut kin::K<u64>) -> std::prelude::Option<kin::K<bool>>
+fn kin::K<u64>::wipe(self: &mut kin::K<u64>)
+";
+pub fn probe() -> u64 {
+    let mut got = 0;
+    if list::<owner::T>() == WANT0.to_string() { got += 1; }
+    if list::<a::b::Safe>() == WANT1.to_string() { got += 2; }
+    if list::<chain::V<bool>>() == WANT2.to_string() { got += 4; }
+    if list::<kin::K<bool>>() == WANT3.to_string() { got += 8; }
+    got
+}

@@ -1,0 +1,5 @@
+fn owner::T::make() -> owner::T
+fn owner::T::read(self: &owner::T) -> u64
+fn owner::hold() -> owner::Holder
+fn owner::wipe(h: &mut owner::Holder)
+fn <owner::T as Clone>::clone(self: &owner::T) -> owner::T

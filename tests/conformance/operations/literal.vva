@@ -1,0 +1,5 @@
+// expect: reject E_STAGE
+struct Plain { n: u64 }
+sealed struct S { a: u64 }
+impl S { fn n(&self) -> u64 { self.a } }
+pub fn probe() -> u64 { let p = Plain { comptime for op in S.operations() { op: 1 } }; p.n }

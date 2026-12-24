@@ -1,0 +1,78 @@
+// expect: value 1
+// Every way here hides the type in something else. `none`, `unrelated`,
+// `inside_only`, `hidden` and the private members stay out.
+mod owner {
+    pub sealed struct T { n: u64 }
+    impl T {
+        pub fn make() -> T { T { n: 1 } }
+        pub fn read(&self) -> u64 { self.n }
+        fn reset(&mut self) { self.n = 0; }
+        fn forge(n: u64) -> T { T { n } }
+        const SECRET: T = T { n: 77 };
+    }
+    pub struct Holder { t: T }
+    impl Holder { pub fn wipe(&mut self) { self.t.reset(); } pub fn none() -> u64 { 0 } }
+    pub enum Maybe { Yes(T), No }
+    pub fn in_struct() -> Holder { Holder { t: T::forge(5) } }
+    pub fn in_enum() -> Maybe { Maybe::Yes(T::forge(5)) }
+    pub fn in_tuple(pair: &mut (u64, T)) { pair.1.reset(); }
+    pub fn in_vec(all: &mut Vec<T>) { all.push(T::forge(6)); }
+    pub fn in_array(all: &mut [Option<T>; 2]) { all[0] = Some(T::forge(6)); }
+    pub fn in_slice(all: &mut [T]) { all[0].reset(); }
+    pub fn callback(f: impl Fn(&T) -> u64) -> u64 { let t = T::forge(9); f(&t) }
+    pub fn named_callback<F>(f: F) -> u64 where F: Fn(&T) -> u64 { let t = T::forge(9); f(&t) }
+    pub fn closure() -> impl Fn() -> u64 { let t = T::forge(9); move || t.read() }
+    pub fn boxed() -> Box<dyn Fn() -> u64> { let t = T::forge(9); Box::new(move || t.read()) }
+    pub trait Show { fn show(&self) -> u64; }
+    impl Show for T { fn show(&self) -> u64 { self.n } }
+    pub fn erased() -> Box<dyn Show> { Box::new(T::forge(3)) }
+    pub trait Sink { fn put(&mut self, t: T); }
+    pub fn pour<S: Sink>(s: &mut S) { s.put(T::forge(8)); }
+    pub trait Maker { fn build(&self) -> T { T::forge(4) } }
+    impl Maker for u64 {}
+    pub fn generic<X: From<T>>() -> X { X::from(T::forge(2)) }
+    impl From<T> for u64 { fn from(t: T) -> u64 { t.read() } }
+    pub type Alias = Holder;
+    pub fn aliased(a: &mut Alias) { a.t.reset(); }
+    pub struct Steps { at: u64 }
+    impl Iterator for Steps { type Item = T; fn next(&mut self) -> Option<Self::Item> { Some(T::forge(self.at)) } }
+    pub fn unrelated(x: u64) -> u64 { x }
+    pub fn inside_only() -> u64 { T::forge(3).read() }
+    fn hidden(t: &mut T) { t.reset(); }
+    pub const ZERO: T = T { n: 0 };
+}
+pub use owner::T as Again;
+fn list<comptime X: type>() -> String {
+    let mut out = String::new();
+    comptime for op in X.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    out
+}
+const WANT0: &str = "\
+fn owner::T::make() -> owner::T
+fn owner::T::read(self: &owner::T) -> u64
+fn owner::Holder::wipe(self: &mut owner::Holder)
+fn owner::in_struct() -> owner::Holder
+fn owner::in_enum() -> owner::Maybe
+fn owner::in_tuple(pair: &mut (u64, owner::T))
+fn owner::in_vec(all: &mut Vec<owner::T>)
+fn owner::in_array(all: &mut [std::prelude::Option<owner::T>; 2])
+fn owner::in_slice(all: &mut [owner::T])
+fn owner::callback(f: impl Fn(&owner::T) -> u64) -> u64
+fn owner::named_callback<F: Fn(&owner::T) -> u64>(f: F) -> u64
+fn owner::closure() -> impl Fn() -> u64
+fn owner::boxed() -> Box<dyn Fn() -> u64>
+fn <owner::T as owner::Show>::show(self: &owner::T) -> u64
+fn owner::erased() -> Box<dyn owner::Show>
+fn owner::pour<S: owner::Sink>(s: &mut S)
+fn owner::Maker::build(self: &Self) -> owner::T
+fn owner::generic<X: std::convert::From<owner::T>>() -> X
+fn <u64 as std::convert::From<owner::T>>::from(t: owner::T) -> u64
+fn owner::aliased(a: &mut owner::Alias)
+fn <owner::Steps as std::iter::Iterator>::next(self: &mut owner::Steps) -> std::prelude::Option<Self::Item>
+const owner::ZERO: owner::T
+";
+pub fn probe() -> u64 {
+    let mut got = 0;
+    if list::<Again>() == WANT0.to_string() { got += 1; }
+    got
+}

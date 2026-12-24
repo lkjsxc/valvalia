@@ -594,6 +594,76 @@ and decode little-endian fields without padding, and an
 [independent byte fixture](../tests/conformance/pass/worker_packet_layout.vva)
 pins its bytes. [Reflection cases and forgeries](../tests/conformance/reflection/).
 
+### Operations of a sealed type
+
+An operation loop visits what code outside a [sealed type](#sealed-structs-and-enums)
+can do with it:
+
+```rust
+fn surface<comptime T: type>() -> String {
+    let mut text = String::new();
+    comptime for op in T.operations() {
+        text.push_str(op.signature);
+        text.push_str("\n");
+    }
+    text
+}
+```
+
+| Form | Meaning |
+|---|---|
+| `op.name` | the name of the function or constant |
+| `op.signature` | its full path, parameters and result as text |
+| `op.ty` | its result type, or the type of the constant |
+| `op.params()` | in a nested `comptime for p in op.params()`, each parameter as `p.name` and `p.ty` |
+
+Only a sealed or linear type can be listed. Any code that sees the fields of
+another type can change it without calling anything, so the loop refuses it.
+
+The list holds more than methods. A free function of the module can forward to
+a private method, so it counts as well. The loop visits:
+
+- every member of the type that the loop can name, and every trait
+  implementation for it, even of a private trait;
+- the members that `derive` writes. `Copy` is listed because it gives a second
+  value;
+- every function, constant and default trait method that sees a private member
+  of the type, or a private function that handles it, and whose declaration can
+  hold, lend or hand over a value of it.
+  That includes a value inside another struct, enum, tuple, array, `Vec`,
+  closure, `dyn` value or returned `impl Trait`, and a callback or a trait that
+  receives one, also through a generic method;
+- for `sealed(U)`, the members of `U` whose declaration can do the same;
+- every function with a compile-time type parameter that sees such a private
+  member or function.
+
+For one instance of a generic type, such as `V<bool>`, members of `V<u64>` stay
+out unless one can hold the other or their declaration names more than `Self`, as
+a conversion between the two does.
+
+A declaration the compiler cannot judge is listed. The list can therefore name
+something harmless, or something the loop's own code cannot call.
+
+Four things stay outside the list. Moving, dropping, swapping or forgetting a
+whole value needs no operation. A function that makes a value and keeps it to
+itself has nothing of the type in its declaration. A function that accepts
+every type, such as `fn same<X>(x: X) -> X`, can only do what the listed
+operations do. Code that only combines listed operations, in the client or
+another module, is not repeated.
+
+**A holder counts as its contents.** When a listed operation hands out a
+struct, enum or collection with a value inside, code elsewhere that takes the
+value out of that holder is not listed, even if the client could not open the
+holder itself. Read such an entry as giving away the value.
+
+An operation loop is a statement. A record literal and `map_fields` visit fields
+only, but the value they give a field can contain an operation loop.
+
+The loop sees the program it is compiled with. It also depends on where it
+stands: inside the module it visits the private members too.
+[Cases](../tests/conformance/operations/) and a
+[test that pins a public surface](../examples/surface.vva).
+
 ### Compile-time records
 
 A module-level `comptime struct` groups type choices with `usize` values.

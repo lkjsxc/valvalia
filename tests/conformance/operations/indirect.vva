@@ -1,0 +1,40 @@
+// expect: value 1
+// Private traits, a function value, a private function behind a generic one and
+// implementations whose target is an alias.
+mod owner {
+    pub sealed enum T { One(u64), Two }
+    impl T { pub fn make() -> T { T::One(1) } fn quiet(&mut self) { *self = T::Two; } }
+    trait Secret { fn clear(&mut self); }
+    impl Secret for T { fn clear(&mut self) { self.quiet(); } }
+    pub struct Pair { t: T }
+    impl Secret for Pair { fn clear(&mut self) { self.t.quiet(); } }
+    pub fn any<X: Secret>(x: &mut X) { x.clear(); }
+    pub fn same<X>(x: X) -> X { x }
+    pub const F: fn(&mut T) = hidden;
+    fn hidden(t: &mut T) { t.quiet(); }
+    pub fn template<comptime X: type>() -> u64 { 1 }
+}
+mod elsewhere {
+    pub trait Go { fn go(&mut self) -> u64; }
+    type Id<X> = X;
+    impl Go for Id<super::owner::T> { fn go(&mut self) -> u64 { 5 } }
+}
+fn list<comptime X: type>() -> String {
+    let mut out = String::new();
+    comptime for op in X.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    out
+}
+const WANT0: &str = "\
+fn owner::T::make() -> owner::T
+fn <owner::T as owner::Secret>::clear(self: &mut owner::T)
+fn <owner::Pair as owner::Secret>::clear(self: &mut owner::Pair)
+fn owner::any<X: owner::Secret>(x: &mut X)
+fn owner::template<comptime X: type>() -> u64
+fn <elsewhere::Id<owner::T> as elsewhere::Go>::go(self: &mut elsewhere::Id<owner::T>) -> u64
+const owner::F: fn(&mut owner::T)
+";
+pub fn probe() -> u64 {
+    let mut got = 0;
+    if list::<owner::T>() == WANT0.to_string() { got += 1; }
+    got
+}

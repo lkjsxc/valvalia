@@ -58,6 +58,10 @@ pub(crate) const FIELDS: &str = "$fields";
 pub(crate) const VALUES: &str = "$values";
 /// A literal of the record that has one slot for each visited field.
 pub(crate) const SLOTS: &str = "$slots";
+/// The same loop over the operations of a sealed type, and over the parameters
+/// of one operation.
+pub(crate) const OPERATIONS: &str = "$operations";
+pub(crate) const PARAMS: &str = "$params";
 /// Prefixes for a name or width value, a field place and a field type.
 pub(crate) const FIELD: &str = "$field:";
 pub(crate) const FIELD_TYPE: &str = "$ty:";
@@ -100,13 +104,22 @@ impl Parser {
             by_ref: false, ref_mut: false }, site);
         self.expect("in")?;
         let site = self.token().span;
-        let receiver = self.ty()?;
+        // `op.params()` visits one operation, `op.ty.fields()` its result type.
+        let params = self.field_ahead(self.at) && self.tokens[self.at + 1usize].text == "."
+            && self.tokens[self.at + 2usize].text == "params";
+        let receiver = if params {
+            let name = format!("{FIELD_TYPE}{}", self.field_name(self.at));
+            self.at += 1usize;
+            self.add_type(Type::Path(plain(name)), site)
+        } else { self.ty()? };
         self.expect(".")?;
         let member_span = self.token().span;
-        self.expect("fields")?;
+        let kind = if params { self.expect("params")?; PARAMS }
+            else if self.take("operations") { OPERATIONS }
+            else { self.expect("fields")?; FIELDS };
         self.expect("(")?;
         self.expect(")")?;
-        let mut path = plain(FIELDS.to_string());
+        let mut path = plain(kind.to_string());
         path.qualification = Some(QualifiedPath { receiver, trait_ty: None, member_span });
         let iterator = self.add_finished_expr(Expr::Path(path), site);
         self.fields.push(binder);
@@ -150,6 +163,9 @@ impl Parser {
         let receiver = self.ty()?;
         self.expect(".")?;
         let member_span = self.token().span;
+        if self.is("operations") || self.is("params") {
+            return Err(Diagnostic::new(member_span, "E_STAGE", "a record literal takes the fields of a record, not operations or parameters"));
+        }
         self.expect("fields")?;
         self.expect("(")?;
         self.expect(")")?;
@@ -261,7 +277,7 @@ impl Parser {
         }
         let site = self.token().span;
         let property = self.ident()?;
-        if !matches!(property.as_str(), "name" | "width") {
+        if !matches!(property.as_str(), "name" | "width" | "signature") {
             return Err(Diagnostic::new(site, "E_STAGE", "unknown field property"));
         }
         Ok(Some(self.add_finished_expr(Expr::Path(plain(format!("{FIELD}{binder}.{property}"))), span)))

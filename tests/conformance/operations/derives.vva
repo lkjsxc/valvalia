@@ -1,0 +1,46 @@
+// expect: value 3
+// Nobody writes the members of a derive. A trait gives its default members and
+// constants to the type as well.
+mod owner {
+    #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
+    pub sealed struct T { n: u64 }
+    pub sealed struct M { n: u64 }
+    impl Clone for M { fn clone(&self) -> M { M { n: self.n } } }
+    pub trait Zero { const ZERO: Self; fn again(&self) -> u64 { 7 } }
+    impl Zero for M { const ZERO: M = M { n: 0 }; }
+    trait Secret { fn clear(&mut self); }
+    impl Secret for M { fn clear(&mut self) { self.n = 0; } }
+    impl<X: Secret> Wipe for X { fn wipe(&mut self) { self.clear(); } }
+    pub trait Wipe { fn wipe(&mut self); }
+    impl std::ops::Add for T { type Output = T; fn add(self, other: T) -> T { T { n: self.n + other.n } } }
+}
+fn list<comptime X: type>() -> String {
+    let mut out = String::new();
+    comptime for op in X.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    out
+}
+const WANT0: &str = "\
+fn <owner::T as std::prelude::Default>::default() -> owner::T
+fn <owner::T as std::fmt::Debug>::fmt(self: &owner::T, debug_formatter: &mut std::fmt::Formatter) -> std::fmt::Result
+fn <owner::T as std::hash::Hash>::hash<hash_hasher: std::hash::Hasher>(self: &owner::T, hash_state: &mut hash_hasher)
+fn <X as owner::Wipe>::wipe(self: &mut X)
+fn <owner::T as std::ops::Add>::add(self: owner::T, other: owner::T) -> owner::T
+fn <owner::T as Clone>::clone(self: &owner::T) -> owner::T
+impl Copy for owner::T
+fn <owner::T as PartialEq>::eq(self: &owner::T, other: &owner::T) -> bool
+fn <owner::T as PartialOrd>::partial_cmp(self: &owner::T, other: &owner::T) -> std::prelude::Option<std::cmp::Ordering>
+fn <owner::T as Ord>::cmp(self: &owner::T, other: &owner::T) -> std::cmp::Ordering
+";
+const WANT1: &str = "\
+fn <owner::M as Clone>::clone(self: &owner::M) -> owner::M
+fn owner::Zero::again(self: &Self) -> u64
+fn <owner::M as owner::Secret>::clear(self: &mut owner::M)
+fn <X as owner::Wipe>::wipe(self: &mut X)
+const <owner::M as owner::Zero>::ZERO: owner::M
+";
+pub fn probe() -> u64 {
+    let mut got = 0;
+    if list::<owner::T>() == WANT0.to_string() { got += 1; }
+    if list::<owner::M>() == WANT1.to_string() { got += 2; }
+    got
+}

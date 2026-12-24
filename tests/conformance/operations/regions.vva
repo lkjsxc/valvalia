@@ -1,0 +1,67 @@
+// expect: value 7
+// A private member can be reached from the parent module, from a sibling
+// implementation and from the type that `sealed(Key)` names. `far` sees no more
+// than the loop does, `reset` is out of its sight, and `Key::count` cannot touch a
+// Safe.
+mod a {
+    pub mod b {
+        pub sealed struct T { n: u64 }
+        impl T { pub fn make() -> T { T { n: 1 } } pub(super) fn reset(&mut self) { self.n = 0; } }
+        pub struct Pot { pub(super) t: T }
+    }
+    pub fn forward(t: &mut b::T) { t.reset(); }
+    pub fn unpot(pot: b::Pot) -> b::T { pot.t }
+    pub mod deep { pub fn too(t: &mut super::b::T) { t.reset(); } }
+}
+mod far { use super::a::b::T; pub fn client(t: &T) -> u64 { let _ = t; 1 } }
+mod friend {
+    pub sealed(Key) struct Safe { n: u64 }
+    impl Safe { pub fn make() -> Safe { Safe { n: 1 } } }
+    pub struct Key { k: u64 }
+    impl Key {
+        pub fn make() -> Key { Key { k: 1 } }
+        pub fn open(&self, s: &mut Safe) -> u64 { s.n += self.k; s.n }
+        pub fn count(&self) -> u64 { self.k }
+    }
+}
+mod split {
+    pub sealed enum E { One(u64), Two }
+    impl E { pub fn one(n: u64) -> E { E::One(n) } }
+    pub mod other {
+        use super::E;
+        impl E { fn quiet(&mut self) { *self = E::Two; } pub fn loud(&mut self) { self.quiet(); } }
+        pub fn poke(e: &mut E) { e.quiet(); }
+    }
+    pub fn local() -> u64 {
+        impl E { pub fn buried(&self) -> bool { match self { E::One(_) => true, E::Two => false } } }
+        1
+    }
+}
+fn list<comptime X: type>() -> String {
+    let mut out = String::new();
+    comptime for op in X.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    out
+}
+const WANT0: &str = "\
+fn a::b::T::make() -> a::b::T
+fn a::forward(t: &mut a::b::T)
+fn a::unpot(pot: a::b::Pot) -> a::b::T
+fn a::deep::too(t: &mut a::b::T)
+";
+const WANT1: &str = "\
+fn friend::Safe::make() -> friend::Safe
+fn friend::Key::open(self: &friend::Key, s: &mut friend::Safe) -> u64
+";
+const WANT2: &str = "\
+fn split::E::one(n: u64) -> split::E
+fn split::E::loud(self: &mut split::E)
+fn split::other::poke(e: &mut split::E)
+fn split::E::buried(self: &split::E) -> bool
+";
+pub fn probe() -> u64 {
+    let mut got = 0;
+    if list::<a::b::T>() == WANT0.to_string() { got += 1; }
+    if list::<friend::Safe>() == WANT1.to_string() { got += 2; }
+    if list::<split::E>() == WANT2.to_string() { got += 4; }
+    got
+}

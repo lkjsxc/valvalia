@@ -1,0 +1,19 @@
+// expect: value 12
+// `new` has one parameter, `add` has two. The private one is not visited.
+mod owner {
+    pub sealed struct Meter { used: u64 }
+    impl Meter {
+        pub fn new(used: u64) -> Meter { Meter { used } }
+        pub fn add(&mut self, n: u64) -> u64 { self.used += n; self.used }
+        fn hidden(&mut self) { self.used = 0; }
+    }
+}
+fn shape<comptime T: type>() -> usize {
+    let mut n = 0usize;
+    comptime for op in T.operations() {
+        n *= 10;
+        comptime for p in op.params() { if p.name.len() > 0 { n += 1; } }
+    }
+    n
+}
+pub fn probe() -> usize { shape::<owner::Meter>() }

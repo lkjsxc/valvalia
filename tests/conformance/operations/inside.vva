@@ -1,0 +1,32 @@
+// expect: value 3
+// The same loop inside the module visits the private members too.
+mod owner {
+    pub sealed struct T { n: u64 }
+    impl T { pub fn make() -> T { T { n: 1 } } fn reset(&mut self) { self.n = 0; } }
+    pub fn wipe(t: &mut T) { t.reset(); }
+    pub fn own() -> String {
+        let mut out = String::new();
+        comptime for op in T.operations() { out.push_str(op.signature); out.push_str("\n"); }
+        out
+    }
+}
+fn list<comptime X: type>() -> String {
+    let mut out = String::new();
+    comptime for op in X.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    out
+}
+const WANT0: &str = "\
+fn owner::T::make() -> owner::T
+fn owner::T::reset(self: &mut owner::T)
+fn owner::wipe(t: &mut owner::T)
+";
+const WANT1: &str = "\
+fn owner::T::make() -> owner::T
+fn owner::wipe(t: &mut owner::T)
+";
+pub fn probe() -> u64 {
+    let mut got = 0;
+    if owner::own() == WANT0.to_string() { got += 1; }
+    if list::<owner::T>() == WANT1.to_string() { got += 2; }
+    got
+}

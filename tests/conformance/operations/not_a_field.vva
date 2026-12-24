@@ -1,0 +1,5 @@
+// expect: reject E_STAGE
+sealed struct S { a: u64 }
+impl S { fn a(&self) -> u64 { self.a } }
+fn sum(s: &S) -> u64 { let mut n = 0u64; comptime for op in S.operations() { n += s.(op); } n }
+pub fn probe() -> u64 { sum(&S { a: 1 }) }

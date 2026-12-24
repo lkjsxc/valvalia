@@ -1,0 +1,2 @@
+use crate::owner;
+pub fn twice(t: &owner::T) -> u64 { t.read() + t.read() }

@@ -1,0 +1,6 @@
+#[macro_export] macro_rules! seven { () => { 7u64 } }
+pub sealed struct T { n: u64 }
+impl T { fn forge() -> T { T { n: 41 } } pub fn n(&self) -> u64 { self.n } }
+pub struct Holder { pub t: T }
+pub fn mk() -> Holder { Holder { t: T::forge() } }
+pub fn direct() -> T { T::forge() }

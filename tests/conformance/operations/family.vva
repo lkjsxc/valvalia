@@ -1,0 +1,50 @@
+// expect: value 7
+// Members of another instance stay out, unless their declaration names an
+// instance besides Self, as a conversion does. So does a function of the module.
+mod family {
+    pub sealed struct V<X> { x: X }
+    pub type Flag = bool;
+    impl<X> V<X> { pub fn make(x: X) -> V<X> { V { x } } pub fn take(self) -> X { self.x } fn id(self) -> V<X> { self } }
+    impl V<Flag> { pub fn flip(&self) -> bool { !self.x } }
+    impl V<u64> { pub fn add(&self) -> u64 { self.x + 1 } }
+    impl<Y> V<Vec<Y>> { pub fn len(&self) -> usize { self.x.len() } }
+    impl V<u8> { pub fn plain(&self) -> u8 { self.x } pub fn cross(&self) -> V<bool> { V::<bool>::make(true).id() } }
+    impl From<V<bool>> for V<u8> { fn from(v: V<bool>) -> V<u8> { V { x: if v.id().take() { 1u8 } else { 0u8 } } } }
+    pub fn turn(v: V<bool>) -> V<u64> { V::make(if v.take() { 1u64 } else { 0u64 }).id() }
+}
+fn list<comptime X: type>() -> String {
+    let mut out = String::new();
+    comptime for op in X.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    out
+}
+const WANT0: &str = "\
+fn family::V<bool>::make(x: bool) -> family::V<bool>
+fn family::V<bool>::take(self: family::V<bool>) -> bool
+fn family::V<bool>::flip(self: &family::V<bool>) -> bool
+fn family::V<u8>::cross(self: &family::V<u8>) -> family::V<bool>
+fn <family::V<u8> as std::convert::From<family::V<bool>>>::from(v: family::V<bool>) -> family::V<u8>
+fn family::turn(v: family::V<bool>) -> family::V<u64>
+";
+const WANT1: &str = "\
+fn family::V<u64>::make(x: u64) -> family::V<u64>
+fn family::V<u64>::take(self: family::V<u64>) -> u64
+fn family::V<u64>::add(self: &family::V<u64>) -> u64
+fn family::V<u8>::cross(self: &family::V<u8>) -> family::V<bool>
+fn <family::V<u8> as std::convert::From<family::V<bool>>>::from(v: family::V<bool>) -> family::V<u8>
+fn family::turn(v: family::V<bool>) -> family::V<u64>
+";
+const WANT2: &str = "\
+fn family::V<Vec<u8>>::make(x: Vec<u8>) -> family::V<Vec<u8>>
+fn family::V<Vec<u8>>::take(self: family::V<Vec<u8>>) -> Vec<u8>
+fn family::V<Vec<u8>>::len(self: &family::V<Vec<u8>>) -> usize
+fn family::V<u8>::cross(self: &family::V<u8>) -> family::V<bool>
+fn <family::V<u8> as std::convert::From<family::V<bool>>>::from(v: family::V<bool>) -> family::V<u8>
+fn family::turn(v: family::V<bool>) -> family::V<u64>
+";
+pub fn probe() -> u64 {
+    let mut got = 0;
+    if list::<family::V<bool>>() == WANT0.to_string() { got += 1; }
+    if list::<family::V<u64>>() == WANT1.to_string() { got += 2; }
+    if list::<family::V<Vec<u8>>>() == WANT2.to_string() { got += 4; }
+    got
+}

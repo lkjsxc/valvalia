@@ -1,0 +1,13 @@
+// expect: value 1
+// A library type that has to be consumed: one way to get a hole, two to end it.
+use std::antivalue::{Be, Hole};
+const WANT: &str = "\
+fn std::antivalue::Draft::later<T: std::antivalue::Field>(self: &mut std::antivalue::Draft) -> (std::antivalue::Later<T>, std::antivalue::Hole<T>)
+fn std::antivalue::Hole<std::antivalue::Be<u32>>::fill(self: std::antivalue::Hole<std::antivalue::Be<u32>>, draft: &mut std::antivalue::Draft, value: std::antivalue::Be<u32>)
+fn std::antivalue::Hole<std::antivalue::Be<u32>>::give_up(self: std::antivalue::Hole<std::antivalue::Be<u32>>, draft: &mut std::antivalue::Draft)
+";
+pub fn probe() -> u64 {
+    let mut out = String::new();
+    comptime for op in Hole<Be<u32>>.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    if out == WANT.to_string() { 1 } else { 0 }
+}

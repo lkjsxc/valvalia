@@ -6,8 +6,10 @@ use super::{Namespace, Resolver, Result, last_name, visible};
 use crate::ast::*;
 use crate::ast::macros::source_name;
 
-use crate::syntax::comptime::{FIELD, FIELD_TYPE, FIELDS, SLOTS, VALUES};
+use crate::syntax::comptime::{FIELD, FIELD_TYPE, FIELDS, OPERATIONS, PARAMS, SLOTS, VALUES};
 use std::collections::{BTreeMap, BTreeSet};
+
+mod operations;
 
 pub(crate) const INSTANCE: &str = "$instance:";
 const RECORD: &str = "$record:";
@@ -22,7 +24,7 @@ fn problem(span: Span, message: &str) -> Diagnostic {
 }
 
 pub(crate) fn is_field_loop(program: &Program, iterator: ExprId) -> bool {
-    matches!(&program.exprs[iterator].kind, Expr::Path(path) if path.name == FIELDS || path.name == VALUES)
+    matches!(&program.exprs[iterator].kind, Expr::Path(path) if path.name == FIELDS || path.name == VALUES || path.name == OPERATIONS || path.name == PARAMS)
 }
 
 /// Whether a record literal still has a reflected part to write out.
@@ -75,7 +77,18 @@ pub(super) fn reserved(name: &str) -> Option<Item> {
 struct Field {
     name: String,
     ty: TypeId,
+    /// The environment that closes the type at its use.
+    env: usize,
     width: Option<usize>,
+    kind: Kind,
+}
+
+#[derive(Clone)]
+enum Kind {
+    Field,
+    Parameter,
+    /// Parameter names and types, and the signature as text.
+    Operation(Vec<(String, TypeId)>, String),
 }
 
 #[derive(Clone, Default)]
@@ -289,11 +302,13 @@ impl Expansion<'_> {
         let mut env = env;
         if let Type::Path(path) = &self.p.types[id].kind {
             if path.qualification.is_none() && path.args.is_empty() {
-                let mut selected = self.envs[env].types.get(&path.name).copied();
+                let selected = self.envs[env].types.get(&path.name).copied();
                 if let Some(binder) = path.name.as_str().strip_prefix(FIELD_TYPE) {
-                    selected = self.envs[env].fields.get(&binder.to_string()).map(|field: &Field| field.ty);
-                }
-                if let Some(selected) = selected { id = selected; env = 0usize; }
+                    if let Some(field) = self.envs[env].fields.get(&binder.to_string()) {
+                        id = field.ty;
+                        env = field.env;
+                    }
+                } else if let Some(selected) = selected { id = selected; env = 0usize; }
             }
         }
         if id < SHARED_TYPES { return id; }
@@ -690,41 +705,47 @@ impl Expansion<'_> {
 
     /// Follow aliases to a struct and bind its parameters to this type's arguments.
     fn record(&mut self, ty: TypeId, span: Span) -> Result<(usize, Env)> {
+        let (item, env) = self.nominal(ty, span, false)?;
+        let Item::Struct(index) = item else { return Err(problem(span, "only a struct has fields to visit")); };
+        Ok((index, env))
+    }
+
+    /// The same for any nominal type, whose operations a loop can visit.
+    fn nominal(&mut self, ty: TypeId, span: Span, operations: bool) -> Result<(Item, Env)> {
         let mut ty = ty;
         let mut aliases = BTreeSet::new();
+        let noun = if operations { "operations" } else { "fields" };
+        let only = if operations { "only a sealed struct or enum has operations to visit" } else { "only a struct has fields to visit" };
         loop {
             let site = self.type_site(ty);
-            let Type::Path(path) = self.p.types[ty].kind.clone() else {
-                return Err(problem(span, "only a struct has fields to visit"));
-            };
-            if path.qualification.is_some() { return Err(problem(span, "only a struct has fields to visit")); }
+            let Type::Path(path) = self.p.types[ty].kind.clone() else { return Err(problem(span, only)); };
+            if path.qualification.is_some() { return Err(problem(span, only)); }
             if self.names.generic_path(&path, site.span) {
-                return Err(problem(span, &format!("the fields of {} are unknown here, declare it as comptime {}: type", path.name, path.name)));
+                return Err(problem(span, &format!("the {noun} of {} are unknown here, declare it as comptime {}: type", path.name, path.name)));
             }
             let Some(resolved) = self.names.path(self.scope(site), &path.name, Namespace::Type, site.span, true)? else {
                 return Err(Diagnostic::new(site.span, "E_NAME", &format!("unresolved name {}", path.name)));
             };
-            let Some(binding) = resolved.binding else { return Err(problem(span, &format!("{} has no fields to visit", path.name))); };
+            let Some(binding) = resolved.binding else { return Err(problem(span, &format!("{} has no {noun} to visit", path.name))); };
             let item = self.names.declarations[binding.declaration].item;
             let (generics, target) = match item {
                 Item::Struct(index) => {
                     let record = &self.p.structs[index];
                     if record.attrs.iter().any(|attr| attr.name == "$comptime") {
-                        return Err(problem(span, "a compile-time record has no runtime fields"));
+                        return Err(problem(span, &format!("a compile-time record has no runtime {noun}")));
                     }
                     (record.generics.clone(), None)
                 }
+                Item::Enum(index) if operations => (self.p.enums[index].generics.clone(), None),
                 Item::Alias(index) => {
                     if !aliases.insert(index) { return Err(Diagnostic::new(site.span, "E_TYPE", "recursive type alias")); }
                     (self.p.aliases[index].generics.clone(), Some(self.p.aliases[index].ty))
                 }
+                _ if operations => return Err(problem(span, only)),
                 _ => return Err(problem(span, &format!("{} is not a struct, only a struct has fields to visit", path.name))),
             };
             let env = self.bind(&generics, &path.args, span)?;
-            let Some(target) = target else {
-                let Item::Struct(index) = item else { return Err(problem(span, "only a struct has fields to visit")); };
-                return Ok((index, env));
-            };
+            let Some(target) = target else { return Ok((item, env)); };
             let at = self.envs.len();
             self.envs.push(env);
             ty = self.closed(target, at, 0usize)?;
@@ -780,7 +801,7 @@ impl Expansion<'_> {
                     }
                 }
             }
-            result.push(Field { name: field.name.clone(), ty, width });
+            result.push(Field { name: field.name.clone(), ty, env: 0usize, width, kind: Kind::Field });
         }
         Ok(result)
     }
@@ -792,9 +813,13 @@ impl Expansion<'_> {
         let Expr::Path(path) = self.p.exprs[iterator].kind.clone() else { return Err(problem(site.span, "a field loop visits a record type")); };
         self.exits(body)?;
         let head = self.expr_site(iterator);
-        let ty = self.closed(path.qualification.unwrap().receiver, env, 0usize)?;
+        let receiver = path.qualification.unwrap().receiver;
+        let fields = if path.name == PARAMS { self.parameters(receiver, site.span, env)? } else {
+            let ty = self.closed(receiver, env, 0usize)?;
+            if path.name == OPERATIONS { self.operations(ty, head)? } else { self.record_fields(ty, head)? }
+        };
         let mut statements = Vec::new();
-        for field in self.record_fields(ty, head)? {
+        for field in fields {
             let mut inner = self.envs[env].clone();
             inner.fields.insert(binder.clone(), field);
             let at = self.envs.len();
@@ -910,6 +935,12 @@ impl Expansion<'_> {
                     let Some((binder, property)) = value.split_once('.') else { return Err(problem(site.span, "unknown field property")); };
                     let field = self.field(binder, site.span, env)?;
                     if property == "name" { return Ok(Expr::String(field.name)); }
+                    if property == "signature" {
+                        let Kind::Operation(_, signature) = field.kind else {
+                            return Err(problem(site.span, "only an operation has a signature"));
+                        };
+                        return Ok(Expr::String(signature));
+                    }
                     let Some(width) = field.width else {
                         return Err(problem(site.span, &format!("field {} has no width, which requires a builtin unsigned integer", field.name)));
                     };
@@ -943,7 +974,11 @@ impl Expansion<'_> {
             }
             Expr::Field { value, name } => {
                 let name = match name.as_str().strip_prefix(FIELD) {
-                    Some(binder) => self.field(binder, site.span, env)?.name,
+                    Some(binder) => {
+                        let field = self.field(binder, site.span, env)?;
+                        if !matches!(field.kind, Kind::Field) { return Err(problem(site.span, "only a field can be selected from a value")); }
+                        field.name
+                    }
                     None => name.clone(),
                 };
                 Expr::Field { value: self.expr(value, env), name }

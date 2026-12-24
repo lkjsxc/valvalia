@@ -1,0 +1,6 @@
+// expect: reject E_STAGE
+struct Plain { n: u64 }
+pub fn probe() -> u64 {
+    let slots = comptime Plain.map_fields(|f| { let mut n = 0u64; comptime for p in f.params() { n += 1; } n });
+    slots.n
+}

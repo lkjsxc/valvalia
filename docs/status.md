@@ -82,6 +82,9 @@
 - [Field reflection](language.md#field-reflection) lets one function read or
   write every record. `f.name`, `f.ty` and `value.(f)` work for any struct whose
   fields are in scope. [Cases](../tests/conformance/reflection/)
+- [Operation loops](language.md#operations-of-a-sealed-type) list what code
+  outside can do with a sealed type, free functions included. The language page
+  names what the list leaves out. [Cases](../tests/conformance/operations/)
 - [Traits for borrowed types](language.md#traits-for-borrowed-types) let a record
   hold `&str` and be read field by field. The
   [trades program](../examples/programs/trades.vva) does so.

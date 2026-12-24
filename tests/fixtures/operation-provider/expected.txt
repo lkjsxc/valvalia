@@ -1,0 +1,3 @@
+fn macro_provider0::T::n(self: &macro_provider0::T) -> u64
+fn macro_provider0::mk() -> macro_provider0::Holder
+fn macro_provider0::direct() -> macro_provider0::T

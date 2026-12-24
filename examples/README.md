@@ -21,6 +21,18 @@ target/valvalia run examples/antivalue.vva
 target/valvalia run examples/antivalue.vva --engine interpreter
 ```
 
+## Reviewed surface
+
+[`surface.vva`](surface.vva) prints the operations of a sealed `Ticket`, and its test
+compares that list with a reviewed one. The free function `reissue` is on it
+because it makes a ticket too. A new operation fails the test until someone
+reviews it.
+
+```sh
+target/valvalia run examples/surface.vva
+target/valvalia test examples/surface.vva
+```
+
 ## Document revision
 
 [`document_tree`](document_tree/main.vva) revises a garden work plan in place.

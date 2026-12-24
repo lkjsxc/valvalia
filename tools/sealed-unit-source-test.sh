@@ -369,4 +369,25 @@ for state in warm cold; do
     grep -E 'even.vva:6:[0-9]+: E_SEAL .*member of .*Even.*sibling' "$work/member.log" || { cat "$work/member.log" >&2; exit 1; }
     cmp "$work/member-good" "$work/member-image"
 done
+# The operation list crosses units. A new function of the owner reaches the
+# client's list even when the store already holds the client.
+mkdir "$work/operations" "$work/operation-store"
+cp tests/fixtures/operation-units/*.vva "$work/operations/"
+operations() {
+    "$compiler" build-units units.vva --source-dir "$work/operations" --library-dir library \
+        --store "$work/operation-store" --store-key "$work/key" --grant out -o "$work/operation-image"
+    "$work/operation-image" > "$work/operations.txt"
+}
+operations
+diff tests/fixtures/operation-units/expected.txt "$work/operations.txt"
+echo 'pub fn added(h: &mut Holder) -> T { h.t.reset(); T::make() }' >> "$work/operations/owner.vva"
+operations
+diff <(sort tests/fixtures/operation-units/expected.txt - <<< 'fn owner::added(h: &mut owner::Holder) -> owner::T') <(sort "$work/operations.txt")
+# A macro provider's marked root is not the library.
+for engine in native interpreter; do
+    "$compiler" run main.vva --source-dir tests/fixtures/operation-provider --library-dir library \
+        --macro-provider prv:pp=provider.vva --engine "$engine" > "$work/provider.txt"
+    diff tests/fixtures/operation-provider/expected.txt "$work/provider.txt"
+done
+echo 'ok operation lists across units'
 bash tools/opaque-unit-contract-test.sh "$compiler" "${2:-}"

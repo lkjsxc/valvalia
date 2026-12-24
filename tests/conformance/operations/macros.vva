@@ -1,0 +1,25 @@
+// expect: value 1
+// The type, its private member and a caller of that member all come from macros.
+macro_rules! accessor { ($name:ident, $ty:ty) => { pub fn $name(t: &$ty) -> u64 { t.peek() } } }
+macro_rules! member {
+    ($ty:ident) => { impl $ty { pub fn made() -> $ty { $ty { n: 3 } } fn peek(&self) -> u64 { self.n } } }
+}
+mod owner {
+    pub sealed struct T { n: u64 }
+    member!(T);
+    accessor!(look, T);
+}
+fn list<comptime X: type>() -> String {
+    let mut out = String::new();
+    comptime for op in X.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    out
+}
+const WANT0: &str = "\
+fn owner::T::made() -> owner::T
+fn owner::look(t: &owner::T) -> u64
+";
+pub fn probe() -> u64 {
+    let mut got = 0;
+    if list::<owner::T>() == WANT0.to_string() { got += 1; }
+    got
+}

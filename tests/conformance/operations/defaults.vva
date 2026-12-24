@@ -1,0 +1,47 @@
+// expect: value 1
+// The default of a type parameter, a compile-time selector and a projection carry
+// the type without naming it at the use.
+mod owner {
+    pub sealed struct T { n: u64 }
+    impl T { fn forge() -> T { T { n: 1 } } pub fn n(&self) -> u64 { self.n } }
+    pub struct Foo<X = T> { x: X }
+    pub fn from_struct() -> Foo { Foo { x: T::forge() } }
+    pub enum Opt<X = T> { Full(X), Empty }
+    pub fn from_enum() -> Opt { Opt::Full(T::forge()) }
+    pub type Many<X = T> = Vec<X>;
+    pub fn from_alias() -> Many { let mut v: Vec<T> = Vec::new(); v.push(T::forge()); v }
+    pub trait Get<X = T> { fn get(&self) -> X; }
+    impl Get for u64 { fn get(&self) -> T { T::forge() } }
+    pub fn from_trait<G: Get>(g: G) -> u64 { let t = g.get(); t.n() }
+    pub struct Outer { inner: Vec<Foo> }
+    pub fn nested() -> Outer { Outer { inner: Vec::new() } }
+    const fn pick(n: usize) -> type { if n == 0 { T } else { u64 } }
+    pub fn chosen() -> pick(0usize) { T::forge() }
+    pub trait Out { type O; fn out(&self) -> Self::O; }
+    impl Out for u8 { type O = T; fn out(&self) -> T { T::forge() } }
+    pub fn equal<G: Out<O = T>>(g: G) -> u64 { g.out().n() }
+    pub fn projected() -> <u8 as Out>::O { T::forge() }
+}
+fn list<comptime X: type>() -> String {
+    let mut out = String::new();
+    comptime for op in X.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    out
+}
+const WANT0: &str = "\
+fn owner::T::n(self: &owner::T) -> u64
+fn owner::from_struct() -> owner::Foo
+fn owner::from_enum() -> owner::Opt
+fn owner::from_alias() -> owner::Many
+fn <u64 as owner::Get>::get(self: &u64) -> owner::T
+fn owner::from_trait<G: owner::Get>(g: G) -> u64
+fn owner::nested() -> owner::Outer
+fn owner::chosen() -> pick(0usize)
+fn <u8 as owner::Out>::out(self: &u8) -> owner::T
+fn owner::equal<G: owner::Out<O = owner::T>>(g: G) -> u64
+fn owner::projected() -> <u8 as owner::Out>::O
+";
+pub fn probe() -> u64 {
+    let mut got = 0;
+    if list::<owner::T>() == WANT0.to_string() { got += 1; }
+    got
+}

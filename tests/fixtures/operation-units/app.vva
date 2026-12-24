@@ -1,0 +1,8 @@
+use crate::owner;
+use crate::middle;
+pub fn main(mut out: Stdout) {
+    let t = owner::T::make(); let _ = middle::twice(&t);
+    let mut text = String::new();
+    comptime for op in owner::T.operations() { text.push_str(op.signature); text.push_str("\n"); }
+    out.write(text.as_bytes());
+}

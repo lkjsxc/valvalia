@@ -1,0 +1,46 @@
+// The reviewed surface of a type, as a test. Anyone who adds, removes or
+// changes a way to reach a Ticket has to change the list below as well.
+//     valvalia run examples/surface.vva
+//     valvalia test examples/surface.vva
+mod office {
+    pub sealed struct Ticket { id: u64 }
+    pub sealed struct Office { next: u64 }
+    impl Office {
+        pub fn open() -> Office { Office { next: 1 } }
+        pub fn sell(&mut self) -> Ticket {
+            let id = self.next;
+            self.next += 1;
+            Ticket::numbered(id)
+        }
+    }
+    impl Ticket {
+        fn numbered(id: u64) -> Ticket { Ticket { id } }
+        pub fn id(&self) -> u64 { self.id }
+    }
+    /// Not a method of Ticket, but it makes one all the same.
+    pub fn reissue(lost: u64) -> Option<Ticket> {
+        if lost == 0 { None } else { Some(Ticket::numbered(lost)) }
+    }
+}
+
+const REVIEWED: &str = "\
+fn office::Office::sell(self: &mut office::Office) -> office::Ticket
+fn office::Ticket::id(self: &office::Ticket) -> u64
+fn office::reissue(lost: u64) -> std::prelude::Option<office::Ticket>
+";
+
+fn surface<comptime T: type>() -> String {
+    let mut text = String::new();
+    comptime for op in T.operations() {
+        text.push_str(op.signature);
+        text.push_str("\n");
+    }
+    text
+}
+
+#[test]
+fn surface_is_reviewed() { assert_eq!(surface::<office::Ticket>(), REVIEWED.to_string()); }
+
+fn main(mut world: World) {
+    world.stdout().write(surface::<office::Ticket>().as_bytes());
+}

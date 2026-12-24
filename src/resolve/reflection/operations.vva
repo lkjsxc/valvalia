@@ -1,0 +1,702 @@
+//! The operations of a sealed type are the functions and constants through
+//! which a value of it can be made, given, lent or taken. Only its members open
+//! its representation, and a function that sees a private member can forward to
+//! it. The list therefore holds every member, and every other declaration that
+//! sees a private member, or a private function that handles the type, and that
+//! can move a value of the type. Past these declarations a value, or a holder
+//! of one, is only passed on.
+//! Whatever is not understood here counts as an operation. A long list is a
+//! nuisance, a list that misses one is wrong.
+use super::{Env, Expansion, Field, Kind, Site, TYPE_DEPTH, problem};
+use super::super::{Namespace, Result, last_name, module, module_scope, region, visible, within};
+use crate::ast::*;
+use crate::ast::macros::source_name;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Where a declaration stands and who can name it.
+type Gate = (ModuleId, Visibility);
+
+impl Expansion<'_> {
+    /// The parameters of the operation that a loop visits.
+    pub(super) fn parameters(&self, receiver: TypeId, span: Span, env: usize) -> Result<Vec<Field>> {
+        let Type::Path(path) = &self.p.types[receiver].kind else { return Err(problem(span, "only an operation has parameters")); };
+        let Some(binder) = path.name.as_str().strip_prefix(super::FIELD_TYPE) else { return Err(problem(span, "only an operation has parameters")); };
+        let field = self.field(binder, span, env)?;
+        let Kind::Operation(params, _) = field.kind else { return Err(problem(span, "only an operation has parameters")); };
+        let mut result = Vec::new();
+        for (name, ty) in params { result.push(Field { name, ty, env: field.env, width: None, kind: Kind::Parameter }); }
+        Ok(result)
+    }
+
+    pub(super) fn operations(&mut self, ty: TypeId, site: Site) -> Result<Vec<Field>> {
+        let (item, bound) = self.nominal(ty, site.span, true)?;
+        let (name, place, attrs, generics) = match item {
+            Item::Struct(index) => {
+                let record = &self.p.structs[index];
+                (record.name.clone(), record.module.clone(), record.attrs.clone(), record.generics.clone())
+            }
+            Item::Enum(index) => {
+                let record = &self.p.enums[index];
+                (record.name.clone(), record.module.clone(), record.attrs.clone(), record.generics.clone())
+            }
+            _ => return Err(problem(site.span, "only a sealed struct or enum has operations to visit")),
+        };
+        let home = module(&self.p, &place);
+        let mut owners: BTreeSet<Item> = BTreeSet::new();
+        owners.insert(item);
+        let mut roots = vec![home];
+        let mut sealed = false;
+        for attr in &attrs {
+            if attr.name != "sealed" && attr.name != "must_consume" { continue; }
+            sealed = true;
+            for companion in &attr.args {
+                // Its members open this type too.
+                let friend = self.named_type(companion, Vec::new(), Site { scope: home, block: None, span: attr.span });
+                let Some(friend) = self.item(friend) else {
+                    return Err(Diagnostic::new(attr.span, "E_SEAL", "sealed companion must resolve to a nominal declaration in the same unit"));
+                };
+                owners.insert(friend);
+                match friend {
+                    Item::Struct(index) => roots.push(module(&self.p, &self.p.structs[index].module)),
+                    Item::Enum(index) => roots.push(module(&self.p, &self.p.enums[index].module)),
+                    _ => {}
+                }
+            }
+        }
+        if !sealed {
+            return Err(problem(site.span, &format!("{name} is not sealed, so any code that sees its fields can change it without an operation")));
+        }
+        let carriers = self.carriers(item);
+        let own = self.library(home);
+        let functions = self.names.program.functions.len();
+        // Classify every function once. Visibility then decides the rest.
+        let mut candidates: Vec<(usize, bool)> = Vec::new();
+        for at in 0usize..functions {
+            let function = &self.p.functions[at];
+            if function.name.starts_with('$') || (!own && self.library(module(&self.p, &function.module))) { continue; }
+            let (member, touches) = match self.names.function_owner(FunctionId { index: at }) {
+                FunctionOwner::Free => (false, self.touches(at, &carriers, None)),
+                FunctionOwner::Implementation(id) => {
+                    let form = &self.p.impls[id.index];
+                    let member = self.item(form.target) == Some(item);
+                    // An implementation for every type also serves this one.
+                    (member, member || self.parameter(form.target) || self.unnamed(form.target)
+                        || self.touches(at, &carriers, Some(id.index)))
+                }
+                FunctionOwner::Trait(id) => {
+                    if function.body.is_none() && function.template.is_none() { continue; }
+                    (false, carriers.contains(&Item::Trait(id.index)) || self.touches(at, &carriers, None))
+                }
+            };
+            if touches { candidates.push((at, member)); }
+        }
+        let mut constants: Vec<(usize, bool)> = Vec::new();
+        for at in 0usize..self.p.constants.len() {
+            let constant = &self.p.constants[at];
+            if constant.name.starts_with('$') || (!own && self.library(module(&self.p, &constant.module))) { continue; }
+            let implementation = self.constant_impl(at);
+            if !self.reaches(constant.ty, &carriers, implementation, 0usize) { continue; }
+            let member = constant.owner.is_some_and(|owner| self.item(owner) == Some(item));
+            constants.push((at, member));
+        }
+        // A declaration that sees more than this loop can forward to it, so
+        // its whole region belongs to the list. That can uncover another one.
+        loop {
+            let before = roots.len();
+            for (at, _) in &candidates {
+                let (place, public) = self.function_gate(*at);
+                let member = self.owned(*at, &owners);
+                if member || self.inside(&roots, place) { self.widen(&mut roots, place, public, site.scope); }
+            }
+            for (at, member) in &constants {
+                let (place, public) = self.constant_gate(*at);
+                if *member || self.inside(&roots, place) { self.widen(&mut roots, place, public, site.scope); }
+            }
+            if roots.len() == before { break; }
+        }
+        let shown = self.shown(ty, 0usize, None, 0usize);
+        let mut result = Vec::new();
+        for (at, member) in candidates {
+            let owner = self.names.function_owner(FunctionId { index: at });
+            let (place, public) = self.function_gate(at);
+            if !self.owned(at, &owners) && !self.inside(&roots, place) { continue; }
+            // A generic caller can reach a trait's member without naming it.
+            let mut implementation = None;
+            let mut through_trait = false;
+            match owner {
+                FunctionOwner::Implementation(id) => {
+                    implementation = Some(id.index);
+                    through_trait = self.p.impls[id.index].trait_ty.is_some();
+                }
+                FunctionOwner::Trait(_) => through_trait = true,
+                FunctionOwner::Free => {}
+            }
+            if !through_trait && !visible(&self.p, place, public, site.scope) { continue; }
+            let mut types: BTreeMap<String, TypeId> = BTreeMap::new();
+            if let Some(id) = implementation {
+                let target = self.p.impls[id].target;
+                types.insert("Self".to_string(), if member { ty } else { target });
+                if member && !self.instance_types(id, &generics, &bound, &mut types) {
+                    if !self.crosses(id, Some(at), None, item, &carriers) { continue; }
+                    types = BTreeMap::new();
+                    types.insert("Self".to_string(), target);
+                }
+            }
+            result.push(self.function_operation(at, implementation, types));
+        }
+        for (at, member) in constants {
+            let (place, public) = self.constant_gate(at);
+            if !member && !self.inside(&roots, place) { continue; }
+            let implementation = self.constant_impl(at);
+            let through_trait = implementation.is_some_and(|id: usize| self.p.impls[id].trait_ty.is_some());
+            if !through_trait && !visible(&self.p, place, public, site.scope) { continue; }
+            let constant = self.p.constants[at].clone();
+            let mut types: BTreeMap<String, TypeId> = BTreeMap::new();
+            if let Some(owner) = constant.owner { types.insert("Self".to_string(), if member { ty } else { owner }); }
+            if let Some(id) = implementation {
+                if member && !self.instance_types(id, &generics, &bound, &mut types) {
+                    if !self.crosses(id, None, Some(constant.ty), item, &carriers) { continue; }
+                    types = BTreeMap::new();
+                    types.insert("Self".to_string(), self.p.impls[id].target);
+                }
+            }
+            let env = self.envs.len();
+            self.envs.push(Env { types, lifetimes: Some(BTreeMap::new()), fields: BTreeMap::new() });
+            let owner = match (constant.owner, implementation) {
+                (Some(owner), Some(id)) => self.place(owner, id, env),
+                _ => constant.module.clone(),
+            };
+            let signature = format!("const {}: {}", joined(&owner, source_name(&constant.name)), self.shown(constant.ty, env, implementation, 0usize));
+            result.push(Field { name: source_name(&constant.name).to_string(), ty: constant.ty, env, width: None,
+                kind: Kind::Operation(Vec::new(), signature.replace("$", "")) });
+        }
+        // The compiler writes the members of these derives, so no function in
+        // the source shows them.
+        for attr in &attrs {
+            if attr.name != "derive" { continue; }
+            for written in &attr.args {
+                // The parser writes these as ordinary implementations. Eq has no operation.
+                if matches!(last_name(written), "Debug" | "Default" | "Hash" | "Eq") { continue; }
+                let derived = self.derived(written, ty, &shown, site);
+                result.push(derived);
+            }
+        }
+        Ok(result)
+    }
+
+    fn derived(&mut self, name: &str, ty: TypeId, shown: &str, site: Site) -> Field {
+        let base = last_name(name).to_string();
+        let shared = self.p.types.len();
+        let mut node = self.p.types[ty].clone();
+        node.kind = Type::Ref { mutable: false, lifetime: String::new(), inner: ty };
+        self.p.types.push(node);
+        let (member, output, text) = match base.as_str() {
+            "Clone" => ("clone", ty, shown.to_string()),
+            "PartialEq" => ("eq", self.named_type("bool", Vec::new(), site), "bool".to_string()),
+            "PartialOrd" => {
+                let order = self.named_type("std::cmp::Ordering", Vec::new(), site);
+                ("partial_cmp", self.named_type("Option", vec![order], site), "std::prelude::Option<std::cmp::Ordering>".to_string())
+            }
+            "Ord" => ("cmp", self.named_type("std::cmp::Ordering", Vec::new(), site), "std::cmp::Ordering".to_string()),
+            _ => return Field { name: base.clone(), ty, env: 0usize, width: None,
+                kind: Kind::Operation(Vec::new(), format!("impl {base} for {shown}")) },
+        };
+        let mut params = vec![("self".to_string(), shared)];
+        let mut written = format!("self: &{shown}");
+        if member != "clone" {
+            params.push(("other".to_string(), shared));
+            written.push_str(&format!(", other: &{shown}"));
+        }
+        Field { name: member.to_string(), ty: output, env: 0usize, width: None,
+            kind: Kind::Operation(params, format!("fn <{shown} as {base}>::{member}({written}) -> {text}")) }
+    }
+
+    fn function_operation(&mut self, at: usize, implementation: Option<usize>, types: BTreeMap<String, TypeId>) -> Field {
+        let function = self.p.functions[at].clone();
+        let env = self.envs.len();
+        self.envs.push(Env { types, lifetimes: Some(BTreeMap::new()), fields: BTreeMap::new() });
+        let place = match (self.names.function_owner(FunctionId { index: at }), implementation) {
+            (FunctionOwner::Trait(id), _) => {
+                let owner = &self.p.traits[id.index];
+                joined(&owner.module, &owner.name)
+            }
+            (_, Some(id)) => self.place(self.p.impls[id].target, id, env),
+            _ => function.module.clone(),
+        };
+        let mut generics = String::new();
+        let mut written = String::new();
+        for parameter in &function.generics {
+            if parameter.implicit { continue; }
+            let mut staged = None;
+            for (name, argument) in &function.comptime { if *name == parameter.name { staged = Some(*argument); } }
+            if staged == Some(true) { written.push_str(&format!("comptime {}: type", parameter.name)); continue; }
+            let mark = if generics.is_empty() { "<" } else { ", " };
+            generics.push_str(mark);
+            if parameter.constant { generics.push_str(&format!("const {}: usize", parameter.name)); continue; }
+            let shown = if staged.is_some() { format!("comptime {}: type", parameter.name) } else { source_name(&parameter.name).to_string() };
+            generics.push_str(&shown);
+            if !parameter.bounds.is_empty() { generics.push_str(&format!(": {}", self.bounds(&parameter.bounds, env, implementation, 0usize))); }
+        }
+        if !generics.is_empty() { generics.push('>'); }
+        let mut params = Vec::new();
+        for parameter in &function.params {
+            let name = source_name(&parameter.name).to_string();
+            if !written.is_empty() { written.push_str(", "); }
+            written.push_str(&format!("{name}: {}", self.shown(parameter.ty, env, implementation, 0usize)));
+            params.push((name, parameter.ty));
+        }
+        let name = source_name(&function.name).to_string();
+        let mut signature = format!("fn {}{generics}({written})", joined(&place, &name));
+        let output = self.shown(function.result, env, implementation, 0usize);
+        if output != "()" { signature.push_str(&format!(" -> {output}")); }
+        for (index, predicate) in function.predicates.iter().enumerate() {
+            signature.push_str(if index == 0usize { " where " } else { ", " });
+            signature.push_str(&format!("{}: {}", self.shown(predicate.target, env, implementation, 0usize),
+                self.bounds(&predicate.bounds, env, implementation, 0usize)));
+        }
+        // Compiler-made names carry a mark that no source can write.
+        Field { name, ty: function.result, env, width: None, kind: Kind::Operation(params, signature.replace("$", "")) }
+    }
+
+    /// Macro providers have marked roots too, but they are code of the program.
+    fn library(&self, scope: ModuleId) -> bool {
+        let root = self.p.scopes[module_scope(&self.p, scope)].crate_root;
+        self.p.scopes[root].path.starts_with("$std")
+    }
+
+    fn inside(&self, roots: &[ModuleId], place: ModuleId) -> bool {
+        roots.iter().any(|root| within(&self.p, place, *root))
+    }
+
+    fn widen(&self, roots: &mut Vec<ModuleId>, place: ModuleId, public: Visibility, from: ModuleId) {
+        if visible(&self.p, place, public, from) { return; }
+        let Some(root) = region(&self.p, place, public) else { return; };
+        if !self.inside(&roots[..], root) { roots.push(root); }
+    }
+
+    /// Whether the function is written in an implementation for one of these,
+    /// or for a type that only a later phase can name.
+    fn owned(&self, at: usize, owners: &BTreeSet<Item>) -> bool {
+        let FunctionOwner::Implementation(id) = self.names.function_owner(FunctionId { index: at }) else { return false; };
+        let target = self.p.impls[id.index].target;
+        self.unnamed(target) || self.item(target).is_some_and(|item: Item| owners.contains(&item))
+    }
+
+    /// A projection, or an alias that ends in one or in its own parameter.
+    fn unnamed(&self, id: TypeId) -> bool {
+        let mut id = id;
+        for step in 0usize..TYPE_DEPTH {
+            let site = self.type_site(id);
+            let Type::Path(path) = &self.p.types[id].kind else { return false; };
+            if path.qualification.is_some() { return true; }
+            if self.names.generic_path(path, site.span) { return step != 0usize || path.name.contains("::"); }
+            let Ok(Some(resolved)) = self.names.path(self.scope(site), &path.name, Namespace::Type, site.span, true) else { return true; };
+            let Some(binding) = resolved.binding else { return false; };
+            let Item::Alias(index) = self.names.declarations[binding.declaration].item else { return false; };
+            id = self.p.aliases[index].ty;
+        }
+        true
+    }
+
+    fn trait_gate(&self, trait_ty: TypeId) -> Gate {
+        match self.item(trait_ty) {
+            Some(Item::Trait(index)) => (module(&self.p, &self.p.traits[index].module), self.p.traits[index].public),
+            _ => (0usize, Visibility::Public),
+        }
+    }
+
+    /// The function's module, and who can name it. A trait's member is as
+    /// visible as the trait.
+    fn function_gate(&self, at: usize) -> Gate {
+        let function = &self.p.functions[at];
+        let place = module(&self.p, &function.module);
+        match self.names.function_owner(FunctionId { index: at }) {
+            FunctionOwner::Implementation(id) => match self.p.impls[id.index].trait_ty {
+                Some(trait_ty) => (place, self.outer(self.trait_gate(trait_ty))),
+                None => (place, function.public),
+            },
+            FunctionOwner::Trait(id) => (place, self.p.traits[id.index].public),
+            FunctionOwner::Free => (place, function.public),
+        }
+    }
+
+    fn constant_gate(&self, at: usize) -> Gate {
+        let constant = &self.p.constants[at];
+        let place = module(&self.p, &constant.module);
+        if let Some(id) = self.constant_impl(at) {
+            if let Some(trait_ty) = self.p.impls[id].trait_ty { return (place, self.outer(self.trait_gate(trait_ty))); }
+        }
+        (place, constant.public)
+    }
+
+    /// One visibility, seen from another module.
+    fn outer(&self, gate: Gate) -> Visibility {
+        match region(&self.p, gate.0, gate.1) {
+            Some(root) => Visibility::Restricted(root),
+            None => Visibility::Public,
+        }
+    }
+
+    fn constant_impl(&self, at: usize) -> Option<usize> {
+        self.p.impls.iter().position(|form| form.constants.contains(&at))
+    }
+
+    fn implemented(&self, index: usize, carriers: &BTreeSet<Item>) -> bool {
+        self.p.impls.iter().any(|form| form.trait_ty.is_some_and(|ty| self.item(ty) == Some(Item::Trait(index)))
+            && (self.parameter(form.target) || self.reaches(form.target, carriers, None, 0usize)))
+    }
+
+    fn parameter(&self, id: TypeId) -> bool {
+        matches!(&self.p.types[id].kind, Type::Path(path) if self.names.is_type_parameter(path, self.p.types[id].span))
+    }
+
+    /// The declaration behind a written type, through aliases.
+    fn item(&self, id: TypeId) -> Option<Item> {
+        let mut id = id;
+        for _ in 0usize..TYPE_DEPTH {
+            let site = self.type_site(id);
+            let Type::Path(path) = &self.p.types[id].kind else { return None; };
+            if path.qualification.is_some() || self.names.generic_path(path, site.span) { return None; }
+            let resolved = self.names.path(self.scope(site), &path.name, Namespace::Type, site.span, true).ok()??;
+            match self.names.declarations[resolved.binding?.declaration].item {
+                Item::Alias(index) => id = self.p.aliases[index].ty,
+                item => return Some(item),
+            }
+        }
+        None
+    }
+
+    /// Every type that can hold a value of the sealed one, and every trait
+    /// that such a type implements or whose members mention one.
+    fn carriers(&self, item: Item) -> BTreeSet<Item> {
+        let mut carriers: BTreeSet<Item> = BTreeSet::new();
+        carriers.insert(item);
+        loop {
+            let before = carriers.len();
+            for index in 0usize..self.p.structs.len() {
+                let form = &self.p.structs[index];
+                if carriers.contains(&Item::Struct(index)) || self.library(module(&self.p, &form.module)) { continue; }
+                if self.defaulted(&form.generics, &carriers) || form.fields.iter().any(|field| self.projects(field.ty, 0usize) || self.reaches(field.ty, &carriers, None, 0usize)) { carriers.insert(Item::Struct(index)); }
+            }
+            for index in 0usize..self.p.enums.len() {
+                let form = &self.p.enums[index];
+                if carriers.contains(&Item::Enum(index)) || self.library(module(&self.p, &form.module)) { continue; }
+                if self.defaulted(&form.generics, &carriers) || form.variants.iter().any(|variant| variant.fields.iter().any(|field| self.projects(field.ty, 0usize)
+                    || self.reaches(field.ty, &carriers, None, 0usize))) {
+                    carriers.insert(Item::Enum(index));
+                }
+            }
+            for index in 0usize..self.p.traits.len() {
+                let form = &self.p.traits[index];
+                if carriers.contains(&Item::Trait(index)) { continue; }
+                // An implementation for a library trait is public, so it is
+                // listed and a bound on the trait adds nothing.
+                let mut found = (!self.library(module(&self.p, &form.module)) && self.implemented(index, &carriers)) || self.defaulted(&form.generics, &carriers)
+                    || self.bounded(&form.generics, &form.predicates, &carriers, None) || form.bounds.iter().any(|bound| self.reaches(*bound, &carriers, None, 0usize))
+                    || form.constants.iter().any(|constant| self.reaches(constant.ty, &carriers, None, 0usize));
+                for member in &form.associated {
+                    if member.bounds.iter().any(|bound| self.reaches(*bound, &carriers, None, 0usize)) { found = true; }
+                }
+                for method in &form.methods {
+                    if self.touches(*method, &carriers, None) { found = true; }
+                    // The implementation can receive any value as this type.
+                    for parameter in &self.p.functions[*method].generics {
+                        if !parameter.lifetime && !parameter.constant { found = true; }
+                    }
+                }
+                if found { carriers.insert(Item::Trait(index)); }
+            }
+            if carriers.len() == before { return carriers; }
+        }
+    }
+
+    /// Whether a function's declaration can move a value of the type.
+    fn touches(&self, at: usize, carriers: &BTreeSet<Item>, implementation: Option<usize>) -> bool {
+        let function = &self.p.functions[at];
+        // The body of a template can do anything with the type it is given.
+        if function.template.is_some() || self.reaches(function.result, carriers, implementation, 0usize) { return true; }
+        if function.params.iter().any(|parameter| self.reaches(parameter.ty, carriers, implementation, 0usize)) { return true; }
+        if self.bounded(&function.generics, &function.predicates, carriers, implementation) { return true; }
+        match implementation {
+            Some(id) => self.bounded(&self.p.impls[id].generics, &self.p.impls[id].predicates, carriers, implementation),
+            None => false,
+        }
+    }
+
+    /// Whether a declaration's type holds a projection of its own parameter.
+    /// Only the use of the declaration decides what that is.
+    fn projects(&self, id: TypeId, depth: usize) -> bool {
+        if depth > TYPE_DEPTH { return true; }
+        let next = depth + 1usize;
+        if self.p.constant_arguments.contains_key(&id) { return false; }
+        match &self.p.types[id].kind {
+            Type::Path(path) => (path.name.contains("::") && self.names.generic_path(path, self.type_site(id).span))
+                || path.args.iter().any(|argument| self.projects(*argument, next))
+                || path.bindings.iter().any(|binding| self.projects(binding.value, next)),
+            Type::Ref { inner, .. } | Type::Slice(inner) | Type::Array { inner, .. } => self.projects(*inner, next),
+            Type::Tuple(parts) => parts.iter().any(|part| self.projects(*part, next)),
+            Type::Function { params, result, .. } => params.iter().any(|part| self.projects(*part, next)) || self.projects(*result, next),
+            _ => false,
+        }
+    }
+
+    /// Whether an implementation for another instance names something besides
+    /// Self that can hold a value of this one, as a conversion between two
+    /// instances does. A written `Name<..>` counts even if it is that instance.
+    fn crosses(&self, id: usize, function: Option<usize>, constant: Option<TypeId>, item: Item, carriers: &BTreeSet<Item>) -> bool {
+        let form = &self.p.impls[id];
+        // The other instance can hold this one, as an argument or in a field.
+        let Some(target) = self.unaliased(form.target) else { return true; };
+        let Type::Path(path) = &self.p.types[target].kind else { return true; };
+        for argument in &path.args { if self.reaches(*argument, carriers, None, 0usize) { return true; } }
+        match item {
+            Item::Struct(index) => {
+                for field in &self.p.structs[index].fields { if self.reaches(field.ty, carriers, None, 0usize) { return true; } }
+            }
+            Item::Enum(index) => {
+                for variant in &self.p.enums[index].variants {
+                    for field in &variant.fields { if self.reaches(field.ty, carriers, None, 0usize) { return true; } }
+                }
+            }
+            _ => return true,
+        }
+        let mut others = carriers.clone();
+        others.remove(&item);
+        let mut only: BTreeSet<Item> = BTreeSet::new();
+        only.insert(item);
+        // Without the implementation, Self is left to the caller and says nothing.
+        if form.associated.iter().any(|member| member.value.is_some_and(|ty: TypeId| self.reaches(ty, carriers, None, 0usize))) { return true; }
+        if self.bounded(&form.generics, &form.predicates, &only, None) { return true; }
+        if let Some(at) = function {
+            if self.touches(at, &others, Some(id)) || self.touches(at, &only, None) { return true; }
+        }
+        match constant {
+            Some(ty) => self.reaches(ty, &others, Some(id), 0usize) || self.reaches(ty, &only, None, 0usize),
+            None => false,
+        }
+    }
+
+    /// A use that leaves out an argument means the default without naming it.
+    fn defaulted(&self, generics: &[GenericParam], carriers: &BTreeSet<Item>) -> bool {
+        generics.iter().any(|parameter| parameter.default.is_some_and(|ty: TypeId| self.reaches(ty, carriers, None, 0usize)))
+    }
+
+    fn bounded(&self, generics: &[GenericParam], predicates: &[WherePredicate], carriers: &BTreeSet<Item>, implementation: Option<usize>) -> bool {
+        generics.iter().any(|parameter| parameter.bounds.iter().any(|bound| self.reaches(*bound, carriers, implementation, 0usize)))
+            || predicates.iter().any(|predicate| self.reaches(predicate.target, carriers, implementation, 0usize)
+                || predicate.bounds.iter().any(|bound| self.reaches(*bound, carriers, implementation, 0usize)))
+    }
+
+    /// Whether a written type can hold, lend or be handed a value of a carrier.
+    fn reaches(&self, id: TypeId, carriers: &BTreeSet<Item>, implementation: Option<usize>, depth: usize) -> bool {
+        if depth > TYPE_DEPTH { return true; }
+        let next = depth + 1usize;
+        // A returned `impl Trait` hides its type. As a parameter it is an
+        // ordinary generic, whose bounds are looked at there.
+        if self.p.impl_traits.get(&id).is_some_and(|form: &ImplTrait| !form.argument) { return true; }
+        if self.p.constant_arguments.contains_key(&id) { return false; }
+        let site = self.type_site(id);
+        match &self.p.types[id].kind {
+            Type::Path(path) => {
+                if path.name.starts_with('\'') { return false; }
+                if path.args.iter().any(|argument| self.reaches(*argument, carriers, implementation, next))
+                    || path.bindings.iter().any(|binding| self.reaches(binding.value, carriers, implementation, next)) { return true; }
+                if path.qualification.is_some() { return true; }
+                if path.name == "Self" || path.name.starts_with("Self::") {
+                    // In a trait the caller chooses Self.
+                    let Some(index) = implementation else { return false; };
+                    let form = &self.p.impls[index];
+                    if path.name == "Self" { return self.reaches(form.target, carriers, None, next); }
+                    let member = &path.name[6usize..];
+                    return match form.associated.iter().find(|associated| associated.name == member).and_then(|associated| associated.value) {
+                        Some(value) => self.reaches(value, carriers, implementation, next),
+                        None => true,
+                    };
+                }
+                if self.names.generic_path(path, site.span) { return false; }
+                let Ok(Some(resolved)) = self.names.path(self.scope(site), &path.name, Namespace::Type, site.span, true) else { return true; };
+                let Some(binding) = resolved.binding else { return false; };
+                match self.names.declarations[binding.declaration].item {
+                    Item::Alias(index) => self.projects(self.p.aliases[index].ty, 0usize)
+                        || self.defaulted(&self.p.aliases[index].generics, carriers)
+                        || self.reaches(self.p.aliases[index].ty, carriers, None, next),
+                    item => carriers.contains(&item),
+                }
+            }
+            Type::Ref { inner, .. } | Type::Slice(inner) | Type::Array { inner, .. } => self.reaches(*inner, carriers, implementation, next),
+            Type::Tuple(parts) => parts.iter().any(|part| self.reaches(*part, carriers, implementation, next)),
+            Type::Function { form: CallableForm::Pointer(_), params, result } =>
+                params.iter().any(|part| self.reaches(*part, carriers, implementation, next)) || self.reaches(*result, carriers, implementation, next),
+            // An erased value or environment can hold anything.
+            Type::Function { .. } | Type::Dyn(_) | Type::Infer => true,
+            Type::Never => false,
+        }
+    }
+
+    /// Bind an implementation's parameters through its target. False: it
+    /// certainly serves another instance of the family.
+    fn instance_types(&self, id: usize, generics: &[GenericParam], bound: &Env, types: &mut BTreeMap<String, TypeId>) -> bool {
+        let form = &self.p.impls[id];
+        let Some(target) = self.unaliased(form.target) else { return true; };
+        let Type::Path(target) = &self.p.types[target].kind else { return true; };
+        let args = target.non_lifetime_arguments(&self.p);
+        let mut position = 0usize;
+        for parameter in generics {
+            if parameter.lifetime { continue; }
+            let Some(written) = args.get(position).copied() else { return true; };
+            position += 1usize;
+            let Some(actual) = bound.types.get(&parameter.name).copied() else { continue; };
+            if self.apart(written, actual, 0usize) { return false; }
+            if let Type::Path(path) = &self.p.types[written].kind {
+                if form.generics.iter().any(|own| own.name == path.name) { types.insert(path.name.clone(), actual); }
+            }
+        }
+        true
+    }
+
+    /// The type behind plain aliases. None: an alias that takes arguments.
+    fn unaliased(&self, id: TypeId) -> Option<TypeId> {
+        let mut id = id;
+        for _ in 0usize..TYPE_DEPTH {
+            let site = self.type_site(id);
+            let Type::Path(path) = &self.p.types[id].kind else { return Some(id); };
+            if path.qualification.is_some() { return None; }
+            if self.names.generic_path(path, site.span) { return Some(id); }
+            let resolved = self.names.path(self.scope(site), &path.name, Namespace::Type, site.span, true).ok()??;
+            let Some(binding) = resolved.binding else { return Some(id); };
+            let Item::Alias(index) = self.names.declarations[binding.declaration].item else { return Some(id); };
+            if !self.p.aliases[index].generics.is_empty() { return None; }
+            id = self.p.aliases[index].ty;
+        }
+        None
+    }
+
+    /// Whether no choice of parameters makes two written types equal.
+    fn apart(&self, left: TypeId, right: TypeId, depth: usize) -> bool {
+        if depth > TYPE_DEPTH { return false; }
+        let next = depth + 1usize;
+        let (Some(left), Some(right)) = (self.unaliased(left), self.unaliased(right)) else { return false; };
+        if self.p.constant_arguments.contains_key(&left) || self.p.constant_arguments.contains_key(&right) { return false; }
+        match (&self.p.types[left].kind, &self.p.types[right].kind) {
+            (Type::Path(a), Type::Path(b)) => {
+                let (from, to) = (self.type_site(left), self.type_site(right));
+                if self.names.generic_path(a, from.span) || self.names.generic_path(b, to.span) { return false; }
+                let Ok(Some(first)) = self.names.path(self.scope(from), &a.name, Namespace::Type, from.span, true) else { return false; };
+                let Ok(Some(second)) = self.names.path(self.scope(to), &b.name, Namespace::Type, to.span, true) else { return false; };
+                if first.name != second.name { return true; }
+                let (a, b) = (a.non_lifetime_arguments(&self.p), b.non_lifetime_arguments(&self.p));
+                for at in 0usize..a.len() {
+                    if at < b.len() && self.apart(a[at], b[at], next) { return true; }
+                }
+                false
+            }
+            (Type::Ref { mutable: a, inner: left, .. }, Type::Ref { mutable: b, inner: right, .. }) => *a != *b || self.apart(*left, *right, next),
+            (Type::Slice(left), Type::Slice(right)) => self.apart(*left, *right, next),
+            (Type::Array { inner: left, .. }, Type::Array { inner: right, .. }) => self.apart(*left, *right, next),
+            (Type::Tuple(a), Type::Tuple(b)) => {
+                if a.len() != b.len() { return true; }
+                for at in 0usize..a.len() { if self.apart(a[at], b[at], next) { return true; } }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// `Type` or `<Type as Trait>` before a member's name.
+    fn place(&self, target: TypeId, id: usize, env: usize) -> String {
+        let owner = match self.envs[env].types.get(&"Self".to_string()) { Some(ty) => *ty, None => target };
+        // The bound type stands outside this implementation.
+        let owner = self.shown(owner, if owner == target { env } else { 0usize }, None, 0usize);
+        match self.p.impls[id].trait_ty {
+            Some(trait_ty) => format!("<{owner} as {}>", self.shown(trait_ty, env, Some(id), 0usize)),
+            None => owner,
+        }
+    }
+
+    fn bounds(&self, bounds: &[TypeId], env: usize, implementation: Option<usize>, depth: usize) -> String {
+        let mut out = String::new();
+        for bound in bounds {
+            if !out.is_empty() { out.push_str(" + "); }
+            out.push_str(&self.shown(*bound, env, implementation, depth));
+        }
+        out
+    }
+
+    fn list(&self, parts: &[TypeId], env: usize, implementation: Option<usize>, depth: usize) -> String {
+        let mut out = String::new();
+        for part in parts {
+            if !out.is_empty() { out.push_str(", "); }
+            out.push_str(&self.shown(*part, env, implementation, depth));
+        }
+        out
+    }
+
+    /// A type for people, with the full names of its declarations.
+    fn shown(&self, id: TypeId, env: usize, implementation: Option<usize>, depth: usize) -> String {
+        if id == 1usize { return "()".to_string(); }
+        if depth > TYPE_DEPTH { return "..".to_string(); }
+        let next = depth + 1usize;
+        if let Some(form) = self.p.impl_traits.get(&id) { return format!("impl {}", self.bounds(&form.bounds, env, implementation, next)); }
+        if let Some(text) = self.p.constant_arguments.get(&id) { return source_name(text).to_string(); }
+        let site = self.type_site(id);
+        match &self.p.types[id].kind {
+            Type::Path(path) => {
+                if path.qualification.is_none() && path.args.is_empty() {
+                    if let Some(ty) = self.envs[env].types.get(&path.name) {
+                        // Self can be the written target, whose parameters stay.
+                        return self.shown(*ty, if path.name == "Self" && *ty != id { 0usize } else { env }, None, next);
+                    }
+                }
+                let mut out = source_name(&path.name).to_string();
+                if let Some(written) = &path.qualification {
+                    let owner = self.shown(written.receiver, env, implementation, next);
+                    out = match written.trait_ty {
+                        Some(ty) => format!("<{owner} as {}>::{out}", self.shown(ty, env, implementation, next)),
+                        None => format!("<{owner}>::{out}"),
+                    };
+                } else if !self.names.generic_path(path, site.span) {
+                    if let Ok(Some(resolved)) = self.names.path(self.scope(site), &path.name, Namespace::Type, site.span, true) { out = resolved.name; }
+                }
+                if matches!(out.as_str(), "Fn" | "FnMut" | "FnOnce") && path.args.len() == 2usize {
+                    if let Type::Tuple(params) = &self.p.types[path.args[0]].kind {
+                        out.push_str(&format!("({})", self.list(params, env, implementation, next)));
+                        let result = self.shown(path.args[1], env, implementation, next);
+                        if result != "()" { out.push_str(&format!(" -> {result}")); }
+                        return out;
+                    }
+                }
+                let mut inner = self.list(&path.args, env, implementation, next);
+                for binding in &path.bindings {
+                    if !inner.is_empty() { inner.push_str(", "); }
+                    inner.push_str(&format!("{} = {}", binding.name, self.shown(binding.value, env, implementation, next)));
+                }
+                if !inner.is_empty() { out.push_str(&format!("<{inner}>")); }
+                out
+            }
+            Type::Ref { mutable, lifetime, inner } => {
+                let space = if lifetime.is_empty() { "" } else { " " };
+                format!("&{lifetime}{space}{}{}", if *mutable { "mut " } else { "" }, self.shown(*inner, env, implementation, next))
+            }
+            Type::Slice(inner) => format!("[{}]", self.shown(*inner, env, implementation, next)),
+            Type::Array { inner, len } => format!("[{}; {}]", self.shown(*inner, env, implementation, next), source_name(len)),
+            Type::Tuple(parts) => {
+                let inner = self.list(parts, env, implementation, next);
+                if parts.len() == 1usize { format!("({inner},)") } else { format!("({inner})") }
+            }
+            Type::Dyn(parts) => format!("dyn {}", self.bounds(parts, env, implementation, next)),
+            Type::Function { params, result, form } => {
+                let mut out = match form { CallableForm::Pointer(_) => "fn".to_string(), CallableForm::Object(name) => format!("dyn {name}") };
+                out.push_str(&format!("({})", self.list(params, env, implementation, next)));
+                let result = self.shown(*result, env, implementation, next);
+                if result != "()" { out.push_str(&format!(" -> {result}")); }
+                out
+            }
+            Type::Infer => "_".to_string(),
+            Type::Never => "!".to_string(),
+        }
+    }
+}
+
+fn joined(place: &str, name: &str) -> String {
+    if place.is_empty() { name.to_string() } else { format!("{place}::{name}") }
+}

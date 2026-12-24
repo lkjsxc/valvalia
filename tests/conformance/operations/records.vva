@@ -1,0 +1,38 @@
+// expect: value 7
+// `slotted`, `handed` and `built` let a value out through a slot record or a
+// record literal. `kept` drops its slots, so it stays out. A field value can
+// hold an operation loop.
+mod owner {
+    pub sealed struct T { n: u64 }
+    impl T { fn forge() -> T { T { n: 2 } } pub fn n(&self) -> u64 { self.n } }
+    pub struct Pair { pub left: u64, pub right: u64 }
+    pub struct Two { pub a: T, pub b: T }
+    pub trait Holds {}
+    impl<X> Holds for X {}
+    pub trait Sink { fn put<Y>(&mut self, y: Y); }
+    pub fn slotted() -> impl Holds { comptime Pair.map_fields(|f| T::forge()) }
+    pub fn handed<S: Sink>(s: &mut S) { s.put(comptime Pair.map_fields(|f| T::forge())); }
+    pub fn built() -> Two { Two { comptime for f in Two.fields() { f: T::forge() } } }
+    pub fn kept() -> u64 { let s = comptime Pair.map_fields(|f| T::forge()); s.left.n() + s.right.n() }
+}
+fn list<comptime X: type>() -> String {
+    let mut out = String::new();
+    comptime for op in X.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    out
+}
+const WANT: &str = "\
+fn owner::T::n(self: &owner::T) -> u64
+fn owner::slotted() -> impl owner::Holds
+fn owner::handed<S: owner::Sink>(s: &mut S)
+fn owner::built() -> owner::Two
+";
+pub fn probe() -> u64 {
+    let mut got = 0;
+    if list::<owner::T>() == WANT.to_string() { got += 1; }
+    let counts = owner::Pair { comptime for f in owner::Pair.fields() {
+        f: { let mut n = 0u64; comptime for op in owner::T.operations() { n += 1; } n }
+    } };
+    if counts.left == 4 && counts.right == 4 { got += 2; }
+    if owner::kept() == 4 { got += 4; }
+    got
+}
