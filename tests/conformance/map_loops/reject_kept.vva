@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// Rust accepts this: here an entry cannot outlive its round.
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let mut map: BTreeMap<i32, i32> = BTreeMap::new(); map.insert(1, 2); map.insert(2, 3);
+    let mut kept: Option<&mut i32> = None;
+    for value in map.values_mut() { if let Some(old) = kept { *old = 0; } kept = Some(value); }
+    0
+}

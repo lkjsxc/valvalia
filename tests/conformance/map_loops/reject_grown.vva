@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 7
+// The map stays lent to the loop.
+use std::collections::HashMap;
+pub fn probe() -> i32 {
+    let mut map: HashMap<i32, i32> = HashMap::new(); map.insert(1, 2);
+    for (key, value) in map.iter_mut() {
+        if *value > 1 { map.insert(*key + 1, 0); }
+        *value += 1;
+    }
+    0
+}

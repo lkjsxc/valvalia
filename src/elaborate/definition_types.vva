@@ -2528,6 +2528,7 @@ impl Infer<'_, '_> {
                         if self.source.functions[index].name == "__valvalia_into_iter"
                             && values.len() == 1 && self.source.exprs[callee].span == span
                             && self.names.library_function("iter", "__valvalia_into_iter", span).ok() == Some(index)
+                            && !self.may_lend_map(values[0])
                             && !self.iteration_header(values[0], "IntoIterator", span)?
                             && self.iteration_header(values[0], "Iterator", span)?
                         {

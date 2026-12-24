@@ -1,0 +1,42 @@
+// expect: value 0
+// `?`, nested loops over two maps, owners that drop, and a swap of two values.
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+fn halve(value: &mut u32) -> Result<u32, String> {
+    if *value % 2 == 1 { return Err(format!("odd {value}")); }
+    *value /= 2; Ok(*value)
+}
+fn all(map: &mut BTreeMap<String, u32>) -> Result<u32, String> {
+    let mut sum = 0;
+    for (name, value) in map.iter_mut() { sum += halve(value).map_err(|e| format!("{name}: {e}"))?; }
+    for value in map.values_mut() { sum += halve(value)?; }
+    Ok(sum)
+}
+struct Loud { id: u32, log: Rc<RefCell<Vec<u32>>> }
+impl Drop for Loud { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+pub fn probe() -> i32 {
+    let mut map: BTreeMap<String, u32> = BTreeMap::new();
+    map.insert("x".to_string(), 8); map.insert("y".to_string(), 4);
+    if all(&mut map) != Ok(9) || map["x"] != 2 || map["y"] != 1 { return 1; }
+    if all(&mut map) != Err("y: odd 1".to_string()) || map["x"] != 1 { return 2; }
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut owners: BTreeMap<u32, Loud> = BTreeMap::new();
+    for id in 1..4 { owners.insert(id, Loud { id, log: log.clone() }); }
+    for (key, owner) in &mut owners { if *key != 2 { *owner = Loud { id: *key * 10, log: log.clone() }; } }
+    if *log.borrow() != vec![1, 3] { return 3; }
+    let mut spare = Loud { id: 7, log: log.clone() };
+    for owner in owners.values_mut() { std::mem::swap(owner, &mut spare); }
+    if spare.id != 30 || owners[&1].id != 7 || owners[&2].id != 10 || owners[&3].id != 2 { return 4; }
+    if log.borrow().len() != 2 { return 5; }
+    let mut left: HashMap<u8, Vec<u8>> = HashMap::new();
+    let mut right: BTreeMap<u8, Vec<u8>> = BTreeMap::new();
+    for n in 1..3u8 { left.insert(n, vec![]); right.insert(n, vec![]); }
+    for (a, x) in left.iter_mut() { for (b, y) in right.iter_mut() { x.push(*b); y.push(*a); } }
+    if left[&1] != vec![1, 2] || left[&2] != vec![1, 2] || right[&1].len() != 2 { return 6; }
+    let mut deep: HashMap<u8, HashMap<u8, u8>> = HashMap::new();
+    deep.insert(1, HashMap::new());
+    for inner in deep.values_mut() { inner.insert(5, 6); for (key, value) in inner { *value += *key; } }
+    if deep[&1][&5] != 11 { return 7; }
+    0
+}

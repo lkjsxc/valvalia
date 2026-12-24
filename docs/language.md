@@ -1209,7 +1209,7 @@ They also share `split`, `split_inclusive`, `rsplit`, `rsplitn` and
 ([cases](../tests/conformance/library_slice5/slice_groups.vva)). Chunks, windows,
 splits and `chunk_by` run from both ends, and the ones of a fixed size have a
 `len`. `chunks_mut`, `split_mut`, `split_inclusive_mut` and `chunk_by_mut` lend
-one group at a time like `iter_mut`: use `while let` or `for_each`, not `for`
+one group at a time: use `while let` or `for_each`, not `for`
 ([cases](../tests/conformance/library_slice5/slice_groups_mut.vva)). Views of a
 slice as arrays (`as_chunks`, `first_chunk`, `array_windows`, `as_flattened`) are
 not available: no IR operation changes a slice view into an array view.
@@ -2815,10 +2815,27 @@ the new bucket array; clear and drain setup also visit the retained bucket array
 `iter_mut` and `values_mut` are lending cursors. `IterMut::next` returns one
 `ValueMut` with `key`, `get` and `get_mut`; `ValuesMut::next` returns one
 mutable value view. A result cannot remain live across the next mutable cursor
-call. These cursors do not implement `Iterator` or `IntoIterator`, so use
-`while let` or their consuming `for_each` methods. Map mutable `for_each`
-takes separate key and value arguments. Rust-style escaping mutable iterator
-pairs and `for` iteration over a mutable map remain unsupported. Explicit
+call. `for (key, value) in map.iter_mut()`, `for (key, value) in &mut map` and
+`for value in map.values_mut()` work on HashMap and BTreeMap, also with `?`,
+`break` and `return` in the body. The key is shared and the value exclusive. An
+entry cannot outlive its round, and the map stays borrowed until the loop ends.
+The map may be in a variable, a field, an element, a box, or behind a RefCell guard
+([cases](../tests/conformance/map_loops/holders.vva)). As over `&mut` Vec,
+`for .. in map` moves a variable `map: &mut HashMap`; `&mut *map` keeps it. Two forms
+that Rust takes are refused with E_BORROW:
+
+- An entry loop over an `iter_mut` stored in a variable first, or over a map whose
+  `&mut` came from a call, `get_mut` and an outer `iter_mut` included: use
+  `&mut maps` for the outer loop, or `values_mut` or `while let` for the inner one
+  ([case](../tests/conformance/map_loops/reject_bound_iterator.vva)).
+- Reading through a key that is itself a reference, such as `&str`, while the value
+  is still used: copy the key first, as in `for (&key, value) in &mut map`
+  ([case](../tests/conformance/map_loops/reject_reference_key.vva)).
+
+These cursors do not implement `Iterator` or `IntoIterator`, so adapters such as
+`enumerate` refuse them: use `for`, `while let` or their consuming `for_each`
+methods. HashMap's `for_each` takes separate key and value arguments.
+[Cases](../tests/conformance/map_loops/). Explicit
 entry, drain and mutable-cursor type annotations include the builder parameter;
 the existing lifetime-bearing default-type-parameter boundary remains.
 

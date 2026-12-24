@@ -1,0 +1,27 @@
+// expect: value 0
+// The maps are the elements of an outer loop, whose item type inference must know.
+use std::collections::{BTreeMap, HashMap};
+fn raise(maps: &mut Vec<BTreeMap<i32, i32>>) { for map in maps { let n = map.len() as i32; for value in map.values_mut() { *value += n; } } }
+fn pairs(maps: &mut [HashMap<i32, i32>]) { for map in maps { for (key, value) in map { *value += *key; } } }
+struct Shelf { name: i32, stock: BTreeMap<i32, i32> }
+fn sizes(lists: &mut Vec<Vec<i32>>) -> usize { let mut n = 0; for list in lists { let add = |k: usize| k + list.len(); n += add(1); } n }
+pub fn probe() -> i32 {
+    let mut maps: Vec<BTreeMap<i32, i32>> = vec![BTreeMap::new(), BTreeMap::new()];
+    maps[0].insert(1, 1); maps[1].insert(1, 2); maps[1].insert(2, 3);
+    raise(&mut maps); assert_eq!(maps[0][&1] * 100 + maps[1][&1] * 10 + maps[1][&2], 245);
+    for map in &mut maps { for (key, value) in map.iter_mut() { *value += *key; } }
+    for map in &mut maps { for (_, value) in &mut *map { *value += 1; } }
+    assert_eq!(maps[0][&1] * 100 + maps[1][&1] * 10 + maps[1][&2], 468);
+    for map in maps.iter_mut() { for value in map.values_mut() { *value += 1; } }
+    assert_eq!(maps[0][&1] * 100 + maps[1][&1] * 10 + maps[1][&2], 579);
+    let mut array: [(i32, BTreeMap<i32, i32>); 1] = [(7, BTreeMap::new())]; array[0].1.insert(1, 1);
+    for (n, map) in &mut array { for value in map.values_mut() { *value += *n; } }
+    assert_eq!(array[0].1[&1], 8);
+    let mut tables: Vec<HashMap<i32, i32>> = vec![HashMap::new()]; tables[0].insert(3, 4);
+    pairs(&mut tables); assert_eq!(tables[0][&3], 7);
+    let mut shelves = vec![Shelf { name: 5, stock: BTreeMap::new() }]; shelves[0].stock.insert(1, 1);
+    for shelf in &mut shelves { for (_, count) in &mut shelf.stock { *count += shelf.name; } }
+    assert_eq!(shelves[0].stock[&1], 6);
+    assert_eq!(sizes(&mut vec![vec![1, 2], vec![3]]), 5);
+    0
+}

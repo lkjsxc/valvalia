@@ -1,0 +1,5 @@
+// expect: reject E_BORROW 4
+// A shared map gives no exclusive entries.
+use std::collections::BTreeMap;
+fn f(map: &BTreeMap<i32, i32>) { for value in map.values_mut() { *value += 1; } }
+pub fn probe() -> i32 { let map: BTreeMap<i32, i32> = BTreeMap::new(); f(&map); 0 }

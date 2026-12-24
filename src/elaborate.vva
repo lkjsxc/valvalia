@@ -7,6 +7,7 @@ mod associated_bindings;
 mod borrow_cleanup;
 mod box_methods;
 mod loan_ends;
+mod map_loops;
 mod brand;
 mod capabilities;
 mod cells;
@@ -1833,6 +1834,7 @@ impl Compiler<'_> {
             live,
             loops: Vec::new(),
             label: None,
+            lent_call: None,
             reachable: true,
         };
         let result_ty = builder.function.result;
@@ -2036,6 +2038,8 @@ struct Builder<'a, 'b> {
     loops: Vec<LoopScope>,
     /// The label written on the expression about to be elaborated.
     label: Option<String>,
+    /// The iterable of a loop over a map, while it is elaborated.
+    lent_call: Option<a::ExprId>,
     reachable: bool,
 }
 impl Builder<'_, '_> {
@@ -5245,6 +5249,9 @@ impl Builder<'_, '_> {
             // surrounding match owns this value for the lifetime of the loop.
             return self.expr(args[0], None);
         }
+        if associated.is_none() {
+            if let Some(value) = self.map_iteration(index, expression, args, span)? { return Ok(value); }
+        }
         if associated.is_some()
             && !matches!(
                 self.compiler.source.function_owner(a::FunctionId { index }),
@@ -6069,6 +6076,7 @@ impl Builder<'_, '_> {
                         .unwrap()
                         .target = generic_check::MethodTarget::Source(index);
                 }
+                if let Some(cursor) = self.lent_cursor(expression, index, &target, base, span)? { return Ok(cursor); }
                 self.source_method_with_application(
                     &target,
                     base,

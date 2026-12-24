@@ -946,6 +946,14 @@ impl<'a, IR, V> IterMut<'a, IR, V> {
         }
     }
 }
+/// The parts of a `for` loop over exclusive entries, as in HashMap.
+pub fn __valvalia_first<IR, V>(map: &BTreeMap<IR, V>) -> usize { map.first_node(map.root) }
+pub fn __valvalia_step<'a, IR, V>(entries: &mut IterMut<'a, IR, V>) -> usize {
+    let index = entries.next;
+    if index == 0 { return entries.map.nodes.len(); }
+    entries.next = entries.map.successor(index);
+    index
+}
 impl<'a, IR, V> ValuesMut<'a, IR, V> {
     pub fn next(&mut self) -> Option<&mut V> {
         let index = self.inner.next;

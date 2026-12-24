@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// Rust accepts this. The first loop copies the key, which works here too.
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let mut map: BTreeMap<&str, i32> = BTreeMap::new(); map.insert("hey", 4);
+    for (&key, value) in &mut map { *value += key.len() as i32; }
+    for (key, value) in &mut map { *value += key.len() as i32; }
+    map["hey"]
+}

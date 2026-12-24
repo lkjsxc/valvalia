@@ -1,0 +1,212 @@
+//! `for` over the exclusive entries of a HashMap or BTreeMap.
+//! No `Iterator` can return a shared key and an exclusive value of one entry:
+//! a call result keeps one loan of its receiver. The library cursor therefore
+//! gives only the position of the next entry, and the loop's own `next` step
+//! borrows that entry's key and value here, as ordinary checked places.
+use super::{Builder, Compiler, Result, a, err, ir, place_type};
+use std::collections::BTreeMap;
+
+/// What a declaration of a map module means to a loop.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Role { Map, Entries, Values }
+
+/// The map module and role of a library declaration. Source text cannot spell `$std`.
+pub(super) fn role(source: &a::Program, declaration: a::DeclarationId) -> Option<(&'static str, Role)> {
+    match source.declarations[declaration].name.as_str() {
+        "$std::hash_map::HashMap" => Some(("hash_map", Role::Map)),
+        "$std::hash_map::IterMut" => Some(("hash_map", Role::Entries)),
+        "$std::hash_map::ValuesMut" => Some(("hash_map", Role::Values)),
+        "$std::ordered_map::BTreeMap" => Some(("ordered_map", Role::Map)),
+        "$std::ordered_map::IterMut" => Some(("ordered_map", Role::Entries)),
+        "$std::ordered_map::ValuesMut" => Some(("ordered_map", Role::Values)),
+        _ => None,
+    }
+}
+
+impl Compiler<'_> {
+    fn map_role(&self, ty: usize) -> Option<(&'static str, Role)> {
+        role(self.source, self.nominal_declaration(ty)?)
+    }
+}
+
+impl Builder<'_, '_> {
+    /// The generated conversion and `next` step of a loop over map entries.
+    pub(super) fn map_iteration(&mut self, function: usize, expression: usize, args: &[usize],
+        span: a::Span) -> Result<Option<(usize, usize)>> {
+        if args.len() != 1usize { return Ok(None); }
+        let name = self.compiler.source.functions[function].name.clone();
+        if name != "__valvalia_into_iter" && name != "__valvalia_next" { return Ok(None); }
+        if self.compiler.names.library_function("iter", &name, span).ok() != Some(function) { return Ok(None); }
+        if name == "__valvalia_next" { return self.next_entry(expression, args[0usize], span); }
+        let Some(ty) = self.known_type(args[0usize]) else { return Ok(None); };
+        if let ir::TypeKind::Ref { inner, mutable: true } = self.compiler.types[ty].kind {
+            let Some((module, Role::Map)) = self.compiler.map_role(inner) else { return Ok(None); };
+            let Some(cursor) = self.known_type(expression) else { return Ok(None); };
+            if !matches!(self.compiler.map_role(cursor), Some((_, Role::Entries))) { return Ok(None); }
+            // As over `&mut` Vec, a variable that holds the reference is moved.
+            let map = self.expr(args[0usize], None)?;
+            return Ok(Some(self.map_cursor(module, map, cursor, span)?));
+        }
+        match self.compiler.map_role(ty) {
+            Some((_, Role::Entries | Role::Values)) => {
+                let outer = std::mem::replace(&mut self.lent_call, Some(args[0usize]));
+                let value = self.expr(args[0usize], None);
+                self.lent_call = outer;
+                Ok(Some(value?))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// `map.iter_mut()` or `map.values_mut()` as the iterable of a loop, once method
+    /// lookup has selected the library's own method. A call would only bound the map
+    /// in its result, and then the key and the value of one entry could not be lent
+    /// side by side. The loop builds the same cursor itself.
+    pub(super) fn lent_cursor(&mut self, expression: usize, method: usize, target: &ir::Place, base: usize,
+        span: a::Span) -> Result<Option<(usize, usize)>> {
+        if self.lent_call != Some(expression) { return Ok(None); }
+        let Some((module, Role::Map)) = self.compiler.map_role(base) else { return Ok(None); };
+        let a::FunctionOwner::Implementation(owner) =
+            self.compiler.source.function_owner(a::FunctionId { index: method }) else { return Ok(None); };
+        let implementation = &self.compiler.source.impls[owner.index];
+        if implementation.trait_ty.is_some() || implementation.module != format!("$std::{module}") { return Ok(None); }
+        let wanted = match self.compiler.source.functions[method].name.as_str() {
+            "iter_mut" => Role::Entries,
+            "values_mut" => Role::Values,
+            _ => return Ok(None),
+        };
+        let Some(cursor) = self.known_type(expression) else { return Ok(None); };
+        if self.compiler.map_role(cursor) != Some((module, wanted)) { return Ok(None); }
+        let map = self.borrow(target.clone(), true, span.line)?;
+        Ok(Some(self.map_cursor(module, map, cursor, span)?))
+    }
+
+    /// The library's `IterMut` or `ValuesMut` over a borrowed map, built in place.
+    fn map_cursor(&mut self, module: &str, map: (usize, usize), cursor: usize, span: a::Span) -> Result<(usize, usize)> {
+        let line = span.line;
+        let ir::TypeKind::Ref { inner: owner, .. } = self.compiler.types[map.1].kind else {
+            return Err(err(span, "E_TYPE", "map loop requires a borrowed map"));
+        };
+        let ir::TypeKind::Struct { fields, .. } = self.compiler.types[cursor].kind.clone() else {
+            return Err(err(span, "E_TYPE", "map loop differs from the library's map"));
+        };
+        if matches!(self.compiler.map_role(cursor), Some((_, Role::Values))) {
+            let entries = self.map_cursor(module, map, fields[0usize].ty, span)?;
+            let dst = self.temp(cursor);
+            self.emit(ir::Op::Struct { dst, fields: vec![entries.0] }, line);
+            return Ok((dst, cursor));
+        }
+        let shared = self.borrow(ir::Place { local: map.0, projections: vec![ir::Projection::Deref] }, false, line)?.0;
+        let first = self.map_call(module, "__valvalia_first", owner, shared, span)?.0;
+        // Both cursors declare the map before the position of the next entry.
+        let dst = self.temp(cursor);
+        self.emit(ir::Op::Struct { dst, fields: vec![map.0, first] }, line);
+        Ok((dst, cursor))
+    }
+
+    fn known_type(&mut self, expression: usize) -> Option<usize> {
+        let inferred = self.inferred.expressions.get(&expression).copied();
+        match inferred { Some(ty) => Some(ty), None => self.hint(expression) }
+    }
+
+    /// A library helper takes the type arguments of the map or cursor it serves.
+    fn map_call(&mut self, module: &str, name: &str, owner: usize, argument: usize, span: a::Span) -> Result<(usize, usize)> {
+        let source = self.compiler.names.library_function(module, name, span)?;
+        let arguments = match self.compiler.applications.get(&owner) {
+            Some((_, arguments)) => arguments.clone(),
+            None => return Err(err(span, "E_TYPE", "map loop has no type arguments")),
+        };
+        let mut substitutions = BTreeMap::new();
+        let mut position = 0usize;
+        for parameter in &self.compiler.source.functions[source].generics {
+            if parameter.lifetime { continue; }
+            if position < arguments.len() { substitutions.insert(parameter.name.clone(), arguments[position]); }
+            position += 1usize;
+        }
+        self.source_library_call(module, name, substitutions, vec![argument], span)
+    }
+
+    fn map_field(&mut self, place: &mut ir::Place, name: &str, span: a::Span) -> Result<()> {
+        let owner = place_type(&self.compiler.types, self.function, place);
+        let field = owner.and_then(|owner| self.compiler.field_index(owner, name));
+        let Some(field) = field else { return Err(err(span, "E_TYPE", "map loop differs from the library's map")); };
+        place.projections.push(ir::Projection::Field(field));
+        Ok(())
+    }
+
+    fn next_entry(&mut self, expression: usize, argument: usize, span: a::Span) -> Result<Option<(usize, usize)>> {
+        let a::Expr::Borrow { mutable: true, value: iterator } = self.compiler.source.exprs[argument].kind else { return Ok(None); };
+        let Some(ty) = self.known_type(iterator) else { return Ok(None); };
+        let Some((module, role)) = self.compiler.map_role(ty) else { return Ok(None); };
+        if role == Role::Map { return Ok(None); }
+        let Some(option) = self.known_type(expression) else { return Ok(None); };
+        let ir::TypeKind::Enum { variants, .. } = self.compiler.types[option].kind.clone() else { return Ok(None); };
+        let some = variants.iter().position(|variant: &ir::Variant| variant.name == "Some").unwrap();
+        let item = variants[some].fields[0usize].ty;
+        let line = span.line;
+        let mut cursor = self.project_addressable(iterator, true, true)?;
+        if role == Role::Values { self.map_field(&mut cursor, "inner", span)?; }
+        let entries = place_type(&self.compiler.types, self.function, &cursor)
+            .ok_or_else(|| err(span, "E_TYPE", "invalid map iterator"))?;
+        let receiver = self.borrow(cursor.clone(), true, line)?.0;
+        let position = self.map_call(module, "__valvalia_step", entries, receiver, span)?.0;
+        let mut slots = cursor;
+        self.map_field(&mut slots, "map", span)?;
+        slots.projections.push(ir::Projection::Deref);
+        self.map_field(&mut slots, if module == "hash_map" { "slots" } else { "nodes" }, span)?;
+        let input = self.borrow(slots.clone(), false, line)?.0;
+        let length = self.temp(ir::U64);
+        self.emit(ir::Op::Intrinsic { dst: length, name: ir::IntrinsicOp::VecLen, args: vec![input] }, line);
+        let left = self.read(ir::Place::local(position), line)?.0;
+        let more = self.temp(ir::BOOL);
+        self.emit(ir::Op::Binary { dst: more, op: ir::BinaryOp::Lt, left, right: length }, line);
+        let result = self.local(option, "$entry", true);
+        self.emit(ir::Op::If { condition: more }, line);
+        let outside = self.snapshot();
+        let first = self.live.len();
+        slots.projections.push(ir::Projection::Index(position));
+        self.map_field(&mut slots, "entry", span)?;
+        let entry = self.borrow(slots, true, line)?.0;
+        // The kernel's messages describe these two by name.
+        self.function.locals[entry].name = "$for:entry".to_string();
+        let holder = ir::Place { local: entry, projections: vec![ir::Projection::Deref] };
+        let occupied = self.temp(ir::BOOL);
+        self.emit(ir::Op::TagTest { dst: occupied, place: holder.clone(), variant: some }, line);
+        self.emit(ir::Op::If { condition: occupied }, line);
+        let vacant = self.snapshot();
+        let mut pair = holder;
+        pair.projections.push(ir::Projection::VariantField(some, 0usize));
+        let mut value = pair.clone();
+        self.map_field(&mut value, "value", span)?;
+        let payload = if role == Role::Values { self.borrow(value, true, line)?.0 } else {
+            self.map_field(&mut pair, "key", span)?;
+            let key = self.borrow(pair, false, line)?.0;
+            self.function.locals[key].name = "$for:key".to_string();
+            let value = self.borrow(value, true, line)?.0;
+            let both = self.temp(item);
+            self.emit(ir::Op::Struct { dst: both, fields: vec![key, value] }, line);
+            both
+        };
+        self.finish_entry(option, some, vec![payload], result, first, line);
+        let found = self.snapshot();
+        self.emit(ir::Op::Else, line);
+        self.restore(&vacant);
+        self.finish_entry(option, 1usize - some, Vec::new(), result, first, line);
+        self.emit(ir::Op::End, line);
+        self.merge_carriers(&found);
+        let inside = self.snapshot();
+        self.emit(ir::Op::Else, line);
+        self.restore(&outside);
+        self.finish_entry(option, 1usize - some, Vec::new(), result, first, line);
+        self.emit(ir::Op::End, line);
+        self.merge_carriers(&inside);
+        Ok(Some((result, option)))
+    }
+
+    fn finish_entry(&mut self, option: usize, variant: usize, fields: Vec<usize>, result: usize, first: usize, line: usize) {
+        let value = self.temp(option);
+        self.emit(ir::Op::Variant { dst: value, variant, fields }, line);
+        self.emit(ir::Op::Assign { place: ir::Place::local(result), src: value }, line);
+        self.cleanup(first, Some(result), line);
+    }
+}

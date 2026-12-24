@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// Rust accepts this: only `for` takes these iterators, not an adapter.
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let mut map: BTreeMap<i32, i32> = BTreeMap::new(); map.insert(1, 2);
+    for (at, value) in std::iter::zip(0..9, map.values_mut()) { *value += at; }
+    map[&1]
+}

@@ -1,0 +1,52 @@
+// expect: value 0
+// `for` over the exclusive entries of both maps, in each written form.
+use std::collections::{BTreeMap, HashMap};
+fn bump(map: &mut HashMap<String, Vec<i32>>) { for (name, list) in map.iter_mut() { list.push(name.len() as i32); } }
+fn scale<K: Ord>(map: &mut BTreeMap<K, i64>, by: i64) { for value in map.values_mut() { *value *= by; } }
+fn double<K>(map: &mut BTreeMap<K, i64>) { for (_, value) in map { *value *= 2; } }
+struct Table { rows: BTreeMap<u32, Vec<u32>>, seen: usize }
+impl Table {
+    fn sort(&mut self) { for (key, row) in &mut self.rows { row.sort(); row.push(*key); self.seen += 1; } }
+}
+fn first_even(map: &mut BTreeMap<i32, i32>) -> Option<i32> {
+    for (key, value) in map.iter_mut() { if *value % 2 == 0 { *value = 1; return Some(*key); } *value += 10; }
+    None
+}
+pub fn probe() -> i32 {
+    let mut words: HashMap<String, Vec<i32>> = HashMap::new();
+    for word in ["a", "bcd", "ef"] { words.insert(word.to_string(), vec![0]); }
+    words.remove("ef");
+    bump(&mut words);
+    for list in words.values_mut() { list.push(7); }
+    for (_, list) in &mut words { list.remove(0); }
+    if words["a"] != vec![1, 7] || words["bcd"] != vec![3, 7] || words.len() != 2 { return 1; }
+    let mut prices: BTreeMap<String, i64> = BTreeMap::new();
+    for (at, name) in ["c", "a", "b"].iter().enumerate() { prices.insert(name.to_string(), at as i64 + 1); }
+    scale(&mut prices, 10);
+    double(&mut prices);
+    let mut order = String::new();
+    for (name, value) in prices.iter_mut() { order.push_str(name); *value += 1; }
+    if order != "abc" || prices["a"] != 41 || prices["b"] != 61 || prices["c"] != 21 { return 2; }
+    let mut table = Table { rows: BTreeMap::new(), seen: 0 };
+    table.rows.insert(9, vec![3, 1, 2]); table.rows.insert(4, vec![]);
+    table.sort();
+    if table.seen != 2 || table.rows[&9] != vec![1, 2, 3, 9] || table.rows[&4] != vec![4] { return 3; }
+    let mut small: BTreeMap<i32, i32> = BTreeMap::new();
+    for key in 0..5 { small.insert(key, key * 3 + 1); }
+    if first_even(&mut small) != Some(1) || small[&0] != 11 || small[&1] != 1 || small[&2] != 7 { return 4; }
+    // No entry, a removed root, and a loop that ends early under a label.
+    let mut empty: HashMap<u8, u8> = HashMap::new();
+    for (_, value) in empty.iter_mut() { *value = 1; }
+    small.remove(&1); small.remove(&3);
+    let mut visits = 0;
+    'outer: for (key, value) in &mut small {
+        for step in 0..3 { visits += 1; if *key == 2 && step == 1 { break 'outer; } if step == 1 { continue 'outer; } *value = 0; }
+    }
+    if visits != 4 || small[&0] != 0 || small[&2] != 0 || small[&4] != 13 { return 5; }
+    // The iterator can be bound first, and part of it used by hand.
+    let mut rest = small.values_mut();
+    if let Some(value) = rest.next() { *value = 100; }
+    for value in rest { *value += 1; }
+    if small[&0] != 100 || small[&2] != 1 || small[&4] != 14 { return 6; }
+    0
+}

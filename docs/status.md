@@ -192,7 +192,8 @@
   census: iterator `cycle`, `try_fold`, `unzip`, two-type `chain` and `rev`
   through adapters; lossless `From`; slice methods on arrays; array `map` and
   `std::array::from_fn`; Unicode casing and classes; every libm-style f64 and f32
-  method; `from_str_radix`; lending `iter_mut` and `values_mut`; iterator
+  method; `from_str_radix`; lending `iter_mut` and `values_mut`,
+  also in `for`; iterator
   `size_hint`, `fuse`, `nth_back`, `by_ref`, `is_sorted` and item-by-item comparison.
   [Cases](../tests/conformance/library_slice4/) ·
   [float witness](../tools/float-functions-witness.sh). Adapters on the mutable map

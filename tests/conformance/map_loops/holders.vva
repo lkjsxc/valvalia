@@ -1,0 +1,21 @@
+// expect: value 0
+// A map in a box, behind a RefCell guard, or returned by value from a call.
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+fn made() -> BTreeMap<i32, i32> { let mut map = BTreeMap::new(); map.insert(2, 3); map }
+pub fn probe() -> i32 {
+    let mut boxed: Box<HashMap<i32, i32>> = Box::new(HashMap::new()); boxed.insert(3, 4);
+    for (key, value) in boxed.iter_mut() { *value += *key; }
+    assert_eq!(*boxed.get(&3).unwrap(), 7);
+    let cell = RefCell::new(made());
+    for (key, value) in cell.borrow_mut().iter_mut() { *value += *key; }
+    let mut guard = cell.borrow_mut();
+    for (key, value) in guard.iter_mut() { *value += *key; }
+    for value in guard.values_mut() { *value += 1; }
+    drop(guard);
+    assert_eq!(cell.borrow()[&2], 8);
+    let mut sum = 0;
+    for (key, value) in made().iter_mut() { *value += *key; sum += *value; }
+    assert_eq!(sum, 5);
+    0
+}

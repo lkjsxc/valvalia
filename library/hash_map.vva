@@ -454,7 +454,7 @@ impl<'a, K, V> ValueMut<'a, K, V> {
 }
 impl<K, V, S> HashMap<K, V, S> {
     pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, K, V, S> { IterMut { map: self, index: 0 } }
-    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, K, V, S> { ValuesMut { map: self, index: 0 } }
+    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, K, V, S> { ValuesMut { inner: self.iter_mut() } }
 }
 impl<'a, K, V, S> IterMut<'a, K, V, S> {
     pub fn next(&mut self) -> Option<ValueMut<K, V>> {
@@ -471,18 +471,27 @@ impl<'a, K, V, S> IterMut<'a, K, V, S> {
         }
     }
 }
-pub struct ValuesMut<'a, K, V, S> { map: &'a mut HashMap<K, V, S>, index: usize }
+pub struct ValuesMut<'a, K, V, S> { inner: IterMut<'a, K, V, S> }
 impl<'a, K, V, S> ValuesMut<'a, K, V, S> {
     pub fn next(&mut self) -> Option<&mut V> {
-        while self.index < self.map.slots.len() {
-            let index = self.index; self.index += 1;
-            if self.map.slots[index].entry.is_some() { return Some(&mut self.map.pair_mut(index).value); }
-        }
-        None
+        let index = __valvalia_step(&mut self.inner);
+        if index == self.inner.map.slots.len() { return None; }
+        Some(&mut self.inner.map.pair_mut(index).value)
     }
     pub fn for_each<F: FnMut(&mut V)>(mut self, mut function: F) {
         while let Some(value) = self.next() { function(value); }
     }
+}
+
+/// A `for` over `&mut map`, `iter_mut` or `values_mut` takes these: the position where
+/// an iterator starts, and the slot of its next entry or the slot count. The loop
+/// builds an `IterMut` or `ValuesMut` from its fields and borrows each entry itself.
+pub fn __valvalia_first<K, V, S>(_map: &HashMap<K, V, S>) -> usize { 0 }
+pub fn __valvalia_step<'a, K, V, S>(entries: &mut IterMut<'a, K, V, S>) -> usize {
+    let mut index = entries.index;
+    while index < entries.map.slots.len() && entries.map.slots[index].entry.is_none() { index += 1; }
+    entries.index = if index < entries.map.slots.len() { index + 1 } else { index };
+    index
 }
 
 // This adapter, shared with BTreeMap, gives reference keys a uniform type parameter without

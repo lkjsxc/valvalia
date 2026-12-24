@@ -1,0 +1,6 @@
+// expect: reject E_MOVE 5
+// As over `&mut` Vec, the loop takes the variable that holds the reference.
+use std::collections::HashMap;
+fn raise(map: &mut HashMap<i32, i32>) -> usize { for (_, value) in map { *value += 1; }
+    map.len() }
+pub fn probe() -> usize { let mut map: HashMap<i32, i32> = HashMap::new(); map.insert(1, 1); raise(&mut map) }

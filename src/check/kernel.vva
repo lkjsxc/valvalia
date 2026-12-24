@@ -2322,7 +2322,9 @@ fn loan_description(types: &[Type], function: &Function, loan: &Loan) -> String 
         }
         location
     };
-    let help = if !function.locals[loan.holder.local].name.starts_with("$for:") { "" }
+    let holder = function.locals[loan.holder.local].name.as_str();
+    let help = if !holder.starts_with("$for:") { "" }
+        else if holder == "$for:key" { "; help: loop over the map itself, as in `for (key, value) in map.iter_mut()`, not over an iterator or a map reference that a call returned" }
         else if loan.mutable { "; help: finish the loop first, or read what the body needs before it" }
         else { "; help: collect the changes and make them after the loop; iter_mut changes elements in place, retain removes them" };
     format!(
@@ -2699,7 +2701,12 @@ fn place_name(types: &[Type], function: &Function, place: &Place) -> String {
     let local = &function.locals[place.local];
     // An expanded `for` keeps its iterator and item in locals that source cannot name.
     if local.name.starts_with("$for:") {
-        return if local.name.ends_with(":item") { "the item of the for loop" } else { "the for loop" }.to_string();
+        return match local.name.as_str() {
+            "$for:key" => "the key of the for loop",
+            "$for:entry" => "the map entry of the for loop",
+            name if name.ends_with(":item") => "the item of the for loop",
+            _ => "the for loop",
+        }.to_string();
     }
     let mut name = if local.name.is_empty() {
         format!("local {}", place.local)

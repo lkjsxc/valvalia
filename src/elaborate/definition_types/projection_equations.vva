@@ -4,6 +4,7 @@
 //! the implementation is eligible. These equations never become trait evidence:
 //! ordinary definition checking and concrete selection still prove every bound.
 use super::*;
+use super::super::map_loops;
 use std::collections::BTreeSet;
 
 pub(super) enum Match {
@@ -538,16 +539,52 @@ impl Infer<'_, '_> {
         matches!(self.shape(value), Some(Shape::Closure(..) | Shape::FunctionItem(..) | Shape::Function(..)))
     }
 
-    /// A `for` over `&mut` Vec, slice or array lends each element for one round,
-    /// so no Iterator value or implementation describes it. Only its item type
-    /// enters inference here. Any other use still needs an implementation when
-    /// the body is constructed.
+    /// Whether a value is, or may turn out to be, `&mut` HashMap or BTreeMap. The
+    /// library's Iterator for `&mut I` fits every `&mut` type until its bound is checked.
+    pub(super) fn may_lend_map(&self, value: Variable) -> bool {
+        let Some(Shape::Ref(true, map)) = self.shape(value) else { return false; };
+        match self.shape(map) {
+            Some(Shape::Nominal(declaration, _)) =>
+                matches!(map_loops::role(self.source, declaration), Some((_, map_loops::Role::Map))),
+            None => true,
+            _ => false,
+        }
+    }
+
+    /// A `for` over `&mut` Vec, slice, array or map, or over a map's `iter_mut` or
+    /// `values_mut`, lends each element for one round, so no implementation
+    /// describes it. Only its item type enters inference here. Any other use still
+    /// needs an implementation when the body is constructed.
     fn exclusive_iteration(&mut self, id: usize, receiver: Variable, trait_index: usize,
         result: Variable, span: a::Span) -> Result<bool> {
         let owner = &self.source.traits[trait_index];
         if owner.module != "$std::iter" { return Ok(false); }
         let element = match self.shape(receiver) {
+            Some(Shape::Nominal(declaration, arguments)) => {
+                let Some((_, role)) = map_loops::role(self.source, declaration) else { return Ok(false); };
+                if role == map_loops::Role::Map { return Ok(false); }
+                if owner.name == "IntoIterator" {
+                    self.unify(result, receiver, span)?;
+                    return Ok(true);
+                }
+                if owner.name != "Iterator" { return Ok(false); }
+                let value = self.shaped(Shape::Ref(true, arguments[1usize]));
+                let item = if role == map_loops::Role::Values { value } else {
+                    let key = self.shaped(Shape::Ref(false, arguments[0usize]));
+                    self.shaped(Shape::Tuple(vec![key, value]))
+                };
+                self.unify(result, item, span)?;
+                return Ok(true);
+            }
             Some(Shape::Ref(true, sequence)) => match self.shape(sequence) {
+                Some(Shape::Nominal(declaration, arguments)) => {
+                    let Some((module, map_loops::Role::Map)) = map_loops::role(self.source, declaration) else { return Ok(false); };
+                    if owner.name != "IntoIterator" { return Ok(false); }
+                    let Some(entries) = self.names.library_type(module, "IterMut", span)?.declaration else { return Ok(false); };
+                    let iterator = self.shaped(Shape::Nominal(entries, arguments));
+                    self.unify(result, iterator, span)?;
+                    return Ok(true);
+                }
                 Some(Shape::Vec(element) | Shape::Slice(element) | Shape::Array(element, _)) => element,
                 None => { self.watch(sequence, id); return Ok(false); }
                 _ => return Ok(false),
@@ -606,6 +643,15 @@ impl Infer<'_, '_> {
         let candidates = self
             .implementations
             .trait_candidates_by_head(trait_index, head_view);
+        // The library's Iterator for `&mut I` also fits an exclusive sequence.
+        if let Shape::Ref(true, sequence) = shape {
+            let owner = &self.source.traits[trait_index];
+            let iterator = owner.name == "Iterator";
+            if owner.module == "$std::iter" && (iterator || owner.name == "IntoIterator") {
+                if self.shape(sequence).is_none() { self.watch(sequence, id); return Ok(false); }
+                if iterator && self.exclusive_iteration(id, receiver, trait_index, result, span)? { return Ok(true); }
+            }
+        }
         let mut selected = None;
         for candidate in candidates {
             if self.implementations.is_conversion(candidate) {
