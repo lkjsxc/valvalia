@@ -53,6 +53,10 @@ does `T::scaled(3)` through the bound of `T` ([case](../tests/conformance/litera
 `calc(3)` with `fn calc<A: Number>(value: A)` the number takes the one number type that
 implements the program's trait `Number`; if several fit, it stays an i32
 ([cases](../tests/conformance/literal_bounds/)).
+Inside generic code the one bound that a parameter declares for a trait types the literal:
+`V: FromIterator<u64>` makes the items collected into `V` u64
+([case](../tests/conformance/open_literals/declared_bound.vva)); two bounds that
+[both fit](../tests/conformance/open_literals/reject_two_declared_bounds.vva) decide nothing.
 Traps terminate without cleanup or recovery; there is no unwinding.
 Cases: [scalar bits](../tests/reference/scalar_bits.vva), [evaluation order](../tests/reference/evaluation_order.vva).
 
@@ -3365,9 +3369,9 @@ is not read past it, and an overflow before it [still traps](../tests/conformanc
 An error type that holds a view, `&'static str` among them, is refused here
 (`E_BORROW`), though Rust accepts it: use an owned error, or collect into
 `Result<Vec<_>, _>` and sum that. Borrowed implementations such as
-`impl<'a> Sum<&'a M> for M` refuse under the regional trait argument rule, and an
-unsuffixed integer range such as `(1..6).sum::<i64>()` still defaults its item to
-i32 before the bound is solved; write `1i64..6`. [Sum cases](../tests/conformance/iterator_sum/).
+`impl<'a> Sum<&'a M> for M` refuse under the regional trait argument rule. The result type of a sum or product
+[types unsuffixed items](../tests/conformance/iterator_sum/open_items.vva), as in
+`(1..6).sum::<i64>()`. [Sum cases](../tests/conformance/iterator_sum/).
 
 any/all borrow the iterator mutably, pass items by value to FnMut and stop at a
 decisive result/None; empty answers are false/true. Iteration resumes after that

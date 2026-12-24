@@ -532,13 +532,15 @@ impl Infer<'_, '_> {
                 return Ok(false);
             }
             Some(Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _)
-                | Shape::Projection(_, _, _, _) | Shape::Source(_)) => return Ok(true),
+                | Shape::Projection(_, _, _, _) | Shape::Source(_)) =>
+                return self.solve_declared_predicate(id, receiver, owner, arguments, span),
             _ => {}
         }
+        let literal = self.open_literal(receiver);
         // A trait of the program without parameters only tells the type of a
         // number: `calc(3)` when usize alone implements the bound.
         if arguments.is_empty() && self.source.traits[owner].associated.is_empty()
-            && !self.implementations.accepts_callables(owner) && !self.open_number(receiver) { return Ok(true); }
+            && !self.implementations.accepts_callables(owner) && !literal { return Ok(true); }
         let head = self.shape_head(receiver);
         let head_view = match &head { Some(name) => Some(name.as_str()), None => None };
         // An implementation for every callable applies to callable values and
@@ -564,7 +566,8 @@ impl Infer<'_, '_> {
         let Some((candidate, matched)) = selected else { return Ok(true); };
         if !self.implementations.callable_blanket(candidate) {
             if let Some(environment) = &matched {
-                self.part_predicates(candidate, environment, span)?;
+                if !literal && self.undetermined_part(candidate, environment, id)? { return Ok(false); }
+                self.part_predicates(candidate, environment, literal, span)?;
                 self.literal_bounds(candidate, environment, receiver, arguments, span);
                 return Ok(true);
             }
@@ -600,15 +603,75 @@ impl Infer<'_, '_> {
                 let value = *environment.get(&parameter.name).unwrap();
                 for bound in &parameter.bounds { self.callable_bound(value, *bound, &environment)?; }
             }
-        } else { self.part_predicates(candidate, &environment, span)?; }
+        } else { self.part_predicates(candidate, &environment, literal, span)?; }
         Ok(true)
+    }
+
+    // A parameter has no implementation to ask. The one bound its declaration
+    // states for the trait types the caller's open arguments: with
+    // `V: FromIterator<u64>`, collecting into V makes the items u64. Two bounds
+    // that both fit decide nothing.
+    fn solve_declared_predicate(&mut self, id: usize, receiver: Variable,
+        owner: usize, arguments: &[Variable], span: a::Span) -> Result<bool> {
+        let mut bounds = self.associated_member_bounds(receiver, owner)?;
+        for (target, declared, stated) in self.declared_bounds.clone() {
+            if matches!(self.source.declarations[declared].item, a::Item::Trait(index) if index == owner)
+                && self.same_projection_receiver(target, receiver) { bounds.push(stated); }
+        }
+        let mut selected: Option<Vec<Variable>> = None;
+        for stated in bounds {
+            if !self.may_equal_arguments(arguments, &stated) { continue; }
+            if let Some(previous) = &selected {
+                if self.same_trait_arguments(previous, &stated) { continue; }
+                for argument in arguments { self.watch_shape(*argument, id); }
+                return Ok(false);
+            }
+            selected = Some(stated);
+        }
+        let Some(stated) = selected else { return Ok(true); };
+        // As with implementations, a pending operation types its result first.
+        for argument in arguments {
+            if self.shape(*argument).is_none() && self.pending_operation(*argument) {
+                self.watch(*argument, id);
+                return Ok(false);
+            }
+        }
+        for position in 0..arguments.len() {
+            self.unify(arguments[position], stated[position], span)?;
+        }
+        Ok(true)
+    }
+
+    /// The arguments of one trait in the bounds that `type Sink: FromIterator<u64>;`
+    /// states for `T::Sink`.
+    fn associated_member_bounds(&mut self, receiver: Variable, owner: usize) -> Result<Vec<Vec<Variable>>> {
+        let mut found = Vec::new();
+        let Some(Shape::Projection(declaration, member, base, arguments)) = self.shape(receiver) else { return Ok(found); };
+        let a::Item::Trait(index) = self.source.declarations[declaration].item else { return Ok(found); };
+        let definition = self.source.traits[index].clone();
+        if definition.generics.len() != arguments.len() { return Ok(found); }
+        let mut environment = BTreeMap::new();
+        environment.insert("Self".to_string(), base);
+        for position in 0..arguments.len() { environment.insert(definition.generics[position].name.clone(), arguments[position]); }
+        for associated in &definition.associated {
+            if associated.name != member || !associated.generics.is_empty() { continue; }
+            for bound in &associated.bounds {
+                let a::Type::Path(path) = self.source.types[*bound].kind.clone() else { continue; };
+                let named = path.declaration.map(|id| self.source.declarations[id].item);
+                if !matches!(named, Some(a::Item::Trait(named)) if named == owner) { continue; }
+                if let Some((_, stated, _)) = self.trait_application(receiver, &path, &environment)? { found.push(stated); }
+            }
+        }
+        Ok(found)
     }
 
     // The chosen implementation's own bounds are equations too: through
     // `V: FromIterator<A>`, collecting into Result<Vec<usize>, E> makes A usize.
     // Only bounds on a part of the receiver are followed, so each step works on
-    // a smaller type and the steps end.
-    fn part_predicates(&mut self, candidate: usize, environment: &BTreeMap<String, Variable>, span: a::Span) -> Result<()> {
+    // a smaller type and the steps end. A bound on a literal among the trait's
+    // arguments is one more last step: `A: NumericInput<u64>` types the items of
+    // `sum::<u64>()`. A literal receiver starts no such step again.
+    fn part_predicates(&mut self, candidate: usize, environment: &BTreeMap<String, Variable>, literal: bool, span: a::Span) -> Result<()> {
         let implementation = self.source.impls[candidate].clone();
         let whole = bare_name(self.source, implementation.target);
         let mut bounds: Vec<(String, a::TypeId)> = Vec::new();
@@ -621,10 +684,12 @@ impl Infer<'_, '_> {
             for bound in &predicate.bounds { bounds.push((name.clone(), *bound)); }
         }
         for (name, bound) in bounds {
-            if whole.as_ref() == Some(&name) || !crate::resolve::trait_regions::uses_parameter(self.source, implementation.target, &name) { continue; }
+            let Some(part) = environment.get(&name).copied() else { continue; };
+            if whole.as_ref() == Some(&name) { continue; }
+            if !crate::resolve::trait_regions::uses_parameter(self.source, implementation.target, &name)
+                && (literal || !self.open_literal(part)) { continue; }
             let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
             if path.args.is_empty() { continue; }
-            let Some(part) = environment.get(&name).copied() else { continue; };
             let Some((declaration, arguments, _)) = self.trait_application(part, &path, environment)? else { continue; };
             let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
             self.obligation(Obligation::Predicate { receiver: part, owner, arguments, span });
@@ -692,12 +757,34 @@ impl Infer<'_, '_> {
         false
     }
 
+    /// Whether a bounded argument may still turn out to be a literal, as the
+    /// result of a closure in `values.map(|_| 1).sum::<u64>()` does. The
+    /// predicate is then solved again once the argument is known. One that also
+    /// has a bound on a part of its receiver does not wait.
+    fn undetermined_part(&mut self, candidate: usize, environment: &BTreeMap<String, Variable>, id: usize) -> Result<bool> {
+        let implementation = self.source.impls[candidate].clone();
+        let mut open: Option<Variable> = None;
+        for parameter in &implementation.generics {
+            if parameter.lifetime || parameter.constant || parameter.bounds.is_empty() { continue; }
+            if crate::resolve::trait_regions::uses_parameter(self.source, implementation.target, &parameter.name) { return Ok(false); }
+            let stated = parameter.bounds.iter().any(|bound: &a::TypeId|
+                matches!(&self.source.types[*bound].kind, a::Type::Path(path) if !path.args.is_empty()));
+            if !stated { continue; }
+            let Some(mut part) = environment.get(&parameter.name).copied() else { continue; };
+            while let Some(Shape::Ref(_, inner)) = self.shape(part) { part = inner; }
+            if self.shape(part).is_none() && !self.open_literal(part) { open = Some(part); }
+        }
+        let Some(part) = open else { return Ok(false); };
+        self.watch(part, id);
+        Ok(true)
+    }
+
     /// A number, or a reference to one, whose type nothing has fixed yet.
-    fn open_number(&self, value: Variable) -> bool {
+    fn open_literal(&self, value: Variable) -> bool {
         let mut value = value;
         while let Some(Shape::Ref(_, inner)) = self.shape(value) { value = inner; }
         let node = &self.definition.nodes[self.definition.root(value)];
-        node.shape.is_none() && (node.integer || node.float)
+        self.shape(value).is_none() && (node.integer || node.float)
     }
 
     fn callable_value(&self, receiver: Variable) -> bool {

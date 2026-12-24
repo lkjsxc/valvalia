@@ -17,8 +17,14 @@ impl Infer<'_, '_> {
 
     fn operator_arguments_match(&self, operation: Operator, right: Variable, arguments: &[Variable]) -> bool {
         if !operation.rhs_parameter() { return arguments.is_empty(); }
-        if arguments.len() != 1usize { return false; }
-        let mut pending = vec![(right, arguments[0usize])];
+        self.may_equal_arguments(&[right], arguments)
+    }
+
+    /// Whether two argument lists are equal or can still become equal.
+    pub(super) fn may_equal_arguments(&self, left: &[Variable], right: &[Variable]) -> bool {
+        if left.len() != right.len() { return false; }
+        let mut pending = Vec::new();
+        for position in 0..left.len() { pending.push((left[position], right[position])); }
         let mut seen = std::collections::BTreeSet::new();
         while let Some((left, right)) = pending.pop() {
             let left = self.definition.root(left);
@@ -55,6 +61,7 @@ impl Infer<'_, '_> {
                     for index in 0..left.len() { pending.push((left[index], right[index])); }
                 }
                 (Some(left), Some(right)) if left == right => {}
+                (Some(Shape::Projection(..)), Some(Shape::Projection(..))) if self.same_projection_receiver(left, right) => {}
                 _ => return false,
             }
         }

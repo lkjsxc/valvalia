@@ -1,0 +1,5 @@
+// expect: reject E_TYPE 4
+// witness: {"rustAccept":false}
+// The bound makes the literal a u8. rustc refuses it by its overflow lint.
+fn all<V: FromIterator<u8>>(count: u32) -> V { (0..count).map(|_| 300).collect() }
+pub fn probe() -> u64 { all::<Vec<u8>>(3)[2] as u64 }

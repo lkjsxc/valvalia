@@ -1,0 +1,28 @@
+// expect: value 14
+// Inside generic code the bound that a parameter declares types the literal.
+trait Put<T> { fn put(&mut self, value: T); }
+trait Wide: Put<u64> { }
+struct Sum(u64);
+impl Put<u64> for Sum { fn put(&mut self, value: u64) { self.0 += value; } }
+impl Wide for Sum { }
+fn give<T, P: Put<T>>(place: &mut P, value: T) { place.put(value); }
+fn direct<P: Put<u64>>(place: &mut P) { give(place, 1 << 40); }
+fn inherited<P: Wide>(place: &mut P) { give(place, 1 << 40); }
+fn all<V: FromIterator<u64>>(count: u64) -> Option<V> { (0..count).map(|x| if x < 5 { Some(1 << 40) } else { None }).collect() }
+fn paired<V>(count: u8) -> V where V: FromIterator<(u64, u8)> { (0..count).map(|x| (1 << 40, x)).collect() }
+trait Holder { type Items: FromIterator<u64>; }
+impl Holder for Sum { type Items = Vec<u64>; }
+fn held<H: Holder>() -> H::Items { (0..2).map(|_| 1 << 40).collect() }
+fn made<T: From<u64>>() -> T { T::from(1 << 40) }
+fn next<T: From<u8> + std::ops::Add<Output = T>>(value: T) -> T { value + T::from(1) }
+struct Units(u64);
+impl From<u64> for Units { fn from(value: u64) -> Units { Units(value >> 40) } }
+pub fn probe() -> u64 {
+    let mut sum = Sum(0);
+    direct(&mut sum);
+    inherited(&mut sum);
+    let items = all::<Vec<u64>>(3).unwrap();
+    let pairs: Vec<(u64, u8)> = paired(3);
+    let none = if all::<Vec<u64>>(6).is_none() { 1 } else { 0 };
+    (sum.0 >> 40) + (items[2] >> 40) + (pairs[2].0 >> 40) + pairs[2].1 as u64 + none + made::<Units>().0 + next(4u64) + (held::<Sum>()[1] >> 40)
+}

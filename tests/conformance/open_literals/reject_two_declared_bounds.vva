@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT 4
+// witness: {"rustCode":"E0277"}
+// Two bounds that fit decide nothing, so the literal is an i32.
+fn made<T: From<u64> + From<u8>>() -> T { T::from(1) }
+struct Units(u64);
+impl From<u64> for Units { fn from(value: u64) -> Units { Units(value) } }
+impl From<u8> for Units { fn from(value: u8) -> Units { Units(value as u64) } }
+pub fn probe() -> u64 { made::<Units>().0 }

@@ -1,0 +1,15 @@
+// expect: value 109
+// The result of `sum` types unsuffixed items, through a range, a closure, a
+// reference, an Option and a Result.
+pub fn probe() -> i64 {
+    let items = vec![1, 2, 3];
+    let borrowed: i64 = items.iter().sum();
+    let mapped: i64 = (1..4).map(|x| x * 2).product();
+    let wide: u64 = [1i32, 2].iter().map(|_| 1 << 40).sum();
+    let float: f32 = [1i32].iter().map(|_| 0.1).sum();
+    let present: Option<i64> = vec![Some(1 << 40), Some(2)].into_iter().sum();
+    let successful: Result<u64, String> = (1..4).map(|x| Ok(x)).product();
+    let exact = if float == 0.1f32 { 10 } else { 0 };
+    borrowed + mapped + (wide >> 40) as i64 + (present.unwrap() >> 40) + successful.unwrap() as i64 + exact
+        + (1..6).sum::<i64>() + (1..=6).sum::<i32>() as i64
+}

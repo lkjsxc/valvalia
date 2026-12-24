@@ -1,0 +1,3 @@
+// expect: reject E_TYPE 3
+// witness: {"rustAccept":false}
+pub fn probe() -> u8 { (1..300).sum::<u8>() }

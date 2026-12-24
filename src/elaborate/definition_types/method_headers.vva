@@ -709,12 +709,11 @@ impl Infer<'_, '_> {
                 let parameter = self.environment.get(&owner.to_string()).copied();
                 if let Some(receiver) = parameter {
                     let Some(method) = BuiltinMethod::named(name) else {
-                        // `T::scaled(i)`: the bound that declares the function types the call.
-                        if matches!(self.shape(receiver), Some(Shape::Rigid(_))) {
-                            self.obligation(Obligation::Associated { callee, receiver, name: name.to_string(), types, scope,
-                                arguments: arguments.to_vec(), result, span });
-                        }
-                        return Ok(result);
+                        // `T::from(1 << 40)`: the bound that T declares has the signature.
+                        if !matches!(self.shape(receiver), Some(Shape::Rigid(_))) { return Ok(result); }
+                        let typed = self.unknown();
+                        let known = self.associated_receiver_header(receiver, name, &types, arguments, typed, (0usize, callee, scope, span))?;
+                        return Ok(if known { typed } else { result });
                     };
                     if !matches!(self.shape(receiver), Some(Shape::Rigid(_))) || self.source.traits.iter().any(|item: &a::Trait|
                         item.methods.iter().any(|index| self.source.functions[*index].name.as_str() == name)) { return Ok(result); }
