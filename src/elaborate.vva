@@ -3300,6 +3300,13 @@ impl Builder<'_, '_> {
                                 place.projections.push(ir::Projection::Deref);
                             }
                         }
+                        // `&mut RefMut<T>` reaches the borrowed value. A shared
+                        // guard lends its value only through its Deref call below.
+                        while want_mut && inner != want {
+                            let Some((_, payload, true)) = ir::guard_target(&self.compiler.types, inner) else { break; };
+                            inner = payload;
+                            place.projections.push(ir::Projection::Deref);
+                        }
                         if !want_mut
                             && matches!(self.compiler.types[want].kind, ir::TypeKind::Str)
                             && self.library_string(inner, span)

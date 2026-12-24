@@ -1,0 +1,8 @@
+// expect: reject E_BORROW 7
+// The coerced reference keeps the guard lent.
+fn both(left: &mut i64, right: &i64) -> i64 { *left += 1; *left + *right }
+pub fn probe() -> i64 {
+    let cell = std::cell::RefCell::new(1i64);
+    let mut guard = cell.borrow_mut();
+    both(&mut guard, &guard)
+}

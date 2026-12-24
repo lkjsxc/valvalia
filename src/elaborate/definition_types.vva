@@ -3235,6 +3235,11 @@ impl Infer<'_, '_> {
                     if let Some(inner) = self.counted_payload(source) { source = inner; continue; }
                     match self.shape(source) {
                         Some(Shape::Ref(_, inner) | Shape::Box(inner)) => source = inner,
+                        Some(Shape::Nominal(declaration, arguments)) if arguments.len() == 1usize
+                            && super::cells::guard_name(&self.source.declarations[declaration].name) =>
+                        {
+                            source = arguments[0usize]
+                        }
                         Some(shape) => break shape,
                         None => {
                             self.watch(source, id);

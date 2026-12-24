@@ -2675,8 +2675,9 @@ exclusive borrow is live.
 `Ref<'b, T>` and `RefMut<'b, T>` are affine guards. They dereference to the
 payload wherever a reference or Box would: `*guard`, field and index
 selection, method calls and formatting; a `RefMut` in a mutable binding or
-behind `&mut` also assigns. A reference to a guard does not become a reference to
-the payload: pass `&mut *cell.borrow_mut()`, not `&mut cell.borrow_mut()`.
+behind `&mut` also assigns. Where `&T` or `&mut T` is expected, `&guard`
+or `&mut guard` lends the payload
+([cases](../tests/conformance/cells/guard_argument.vva)).
 A guard releases its borrow when it is destroyed,
 at the same point Rust destroys it: the end of its binding's scope, the end of
 the statement that created a temporary guard, or `drop(guard)`. A match,

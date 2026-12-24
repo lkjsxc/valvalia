@@ -1,0 +1,40 @@
+// expect: value 0
+// `&mut` of a RefMut coerces to `&mut` of the value, a slice of it or a box's content.
+use std::cell::{RefCell, RefMut};
+use std::rc::Rc;
+struct Item { count: i64, log: Vec<i64> }
+impl Item {
+    fn take(&mut self, other: &mut Item) { self.count += other.count; other.count = 0; }
+}
+fn grow(item: &mut Item) { item.count += 1; item.log.push(item.count); }
+fn increase(value: &mut i64) { *value += 1; }
+fn first(values: &mut [i64]) { values[0] = 9; }
+fn push(values: &mut Vec<i64>) { values.push(3); }
+fn through(guard: &mut RefMut<i64>) { increase(guard); increase(guard); }
+fn store<T>(cell: &RefCell<T>, value: T) { let mut guard = cell.borrow_mut(); let slot: &mut T = &mut guard; *slot = value; }
+pub fn probe() -> i32 {
+    let item = RefCell::new(Item { count: 1, log: Vec::new() });
+    {
+        let mut guard = item.borrow_mut();
+        grow(&mut guard);
+        grow(&mut guard);
+        if guard.count != 3 || guard.log != [2, 3] { return 1; }
+    }
+    let other = RefCell::new(Item { count: 4, log: Vec::new() });
+    item.borrow_mut().take(&mut other.borrow_mut());
+    if item.borrow().count != 7 || other.borrow().count != 0 { return 2; }
+    let number = RefCell::new(1i64);
+    increase(&mut number.borrow_mut());
+    through(&mut number.borrow_mut());
+    if *number.borrow() != 4 { return 3; }
+    let list = Rc::new(RefCell::new(vec![1i64]));
+    push(&mut list.borrow_mut());
+    first(&mut list.borrow_mut());
+    if *list.borrow() != [9, 3] { return 4; }
+    let boxed = RefCell::new(Box::new(1i64));
+    increase(&mut boxed.borrow_mut());
+    if **boxed.borrow() != 2 { return 5; }
+    store(&number, 20);
+    if *number.borrow() != 20 { return 6; }
+    0
+}

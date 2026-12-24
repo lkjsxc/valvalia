@@ -1,0 +1,9 @@
+// expect: reject E_TYPE 7
+// A shared guard gives no exclusive access.
+fn increase(value: &mut i64) { *value += 1; }
+pub fn probe() -> i64 {
+    let cell = std::cell::RefCell::new(1i64);
+    let mut guard = cell.borrow();
+    increase(&mut guard);
+    1
+}
