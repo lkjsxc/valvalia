@@ -1977,10 +1977,17 @@ fn origin_within(actual: &ir::LeafOrigin, promised: &ir::LeafOrigin) -> bool {
         (ir::LeafOrigin::Static, _) => true,
         (ir::LeafOrigin::Inputs { inputs, exact },
          ir::LeafOrigin::Inputs { inputs: candidates, exact: required }) => {
-            (!required || *exact) && inputs.iter().all(|input| candidates.contains(input))
+            (!required || *exact) && inputs.iter().all(|input| candidates.iter().any(|candidate|
+                candidate == input || !required && stored_behind(candidate, input)))
         }
         _ => false,
     }
+}
+
+/// Whether a bound on the first leaf covers the second, a view stored in its referent.
+fn stored_behind(bound: &ir::InputLeaf, view: &ir::InputLeaf) -> bool {
+    bound.index == view.index && prefix(&bound.projections, &view.projections)
+        && view.projections.get(bound.projections.len()) == Some(&ir::Projection::Deref)
 }
 
 pub(super) fn instructions(operations: Vec<ir::Op>, span: a::Span) -> Vec<ir::Instruction> {

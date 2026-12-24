@@ -6042,16 +6042,77 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
     dyn_objects::check_structure(program)
 }
 
+/// Add the shared views that are stored behind an input leaf. A bound on the
+/// leaf covers them, but naming one lets a caller keep the view after the
+/// storage that held it. Exclusive views stay with their holder.
+fn stored_views(types: &[Type], function: &Function, leaf: &InputLeaf, found: &mut BTreeSet<InputLeaf>) {
+    let root = function.locals[leaf.index].ty;
+    let mut pending = vec![leaf.projections.clone()];
+    while let Some(mut behind) = pending.pop() {
+        behind.push(Projection::Deref);
+        let Some(ty) = projected_type(types, root, &behind) else { continue; };
+        for (relative, mutable) in reference_paths(types, ty) {
+            if mutable { continue; }
+            let mut path = behind.clone();
+            path.extend_from_slice(&relative);
+            let Some(projections) = class_path(types, root, &path) else { continue; };
+            if parameter_leaf_source(types, function, leaf.index, &projections).is_none() { continue; }
+            if found.insert(InputLeaf { index: leaf.index, projections: projections.clone() }) { pending.push(projections); }
+        }
+    }
+}
+
+/// Offer every shared result leaf the views stored behind its bounded inputs.
+fn with_stored_views(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) -> Vec<ReturnLeaf> {
+    let mut offered = leaves.to_vec();
+    for index in 0..offered.len() {
+        let leaf = &mut offered[index];
+        if leaf.store.is_some() || leaf.separated { continue; }
+        let output = projected_type(types, function.result, &leaf.projections).unwrap();
+        if !matches!(types[output].kind, TypeKind::Ref { mutable: false, .. }) { continue; }
+        if let LeafOrigin::Inputs { inputs, exact: false } = &mut leaf.origin {
+            let mut found: BTreeSet<InputLeaf> = BTreeSet::new();
+            for input in inputs.iter() { found.insert(input.clone()); }
+            for input in inputs.iter() { stored_views(types, function, input, &mut found); }
+            let mut all = Vec::new();
+            for input in found { all.push(input); }
+            *inputs = all;
+        }
+    }
+    offered
+}
+
+/// Observe a body against its contract with the stored views offered. The
+/// program keeps the declared contract; only the returned one can name them.
+fn refined_return_contract(
+    program: &mut Program,
+    index: usize,
+    facts: &TypeFacts,
+    erased: &BTreeSet<usize>,
+) -> Result<Option<ReturnSource>, Diagnostic> {
+    let declared = program.functions[index].return_source.clone();
+    let Some(ReturnSource::Leaves(leaves)) = &declared else { return Ok(declared); };
+    // An erased slot admits only the selectors that it declares.
+    if erased.contains(&index) { return observed_return_contract(program, index, facts, leaves); }
+    let offered = with_stored_views(&program.types, &program.functions[index], leaves);
+    program.functions[index].return_source = Some(ReturnSource::Leaves(offered));
+    let observed = observed_return_contract(program, index, facts, leaves);
+    program.functions[index].return_source = declared;
+    observed
+}
+
 /// Observe a fully validated function's return provenance to refine an
 /// already valid explicit leaf contract. This is inference data, never checked
 /// program authority. Emission still requires check/check_all on the final IR.
+/// A leaf without an observation keeps its `declared` origin.
 fn observed_return_contract(
     program: &Program,
     index: usize,
     facts: &TypeFacts,
+    declared: &[ReturnLeaf],
 ) -> Result<Option<ReturnSource>, Diagnostic> {
     let function = &program.functions[index];
-    let Some(ReturnSource::Leaves(original)) = &function.return_source else {
+    let Some(ReturnSource::Leaves(offered)) = &function.return_source else {
         return Ok(function.return_source.clone());
     };
     let mut site = None;
@@ -6077,11 +6138,11 @@ fn observed_return_contract(
         }
         problem
     })?;
-    let mut leaves: Vec<ReturnLeaf> = original.clone();
+    let mut leaves: Vec<ReturnLeaf> = declared.to_vec();
     for index in 0..leaves.len() {
         let replacement: Option<LeafOrigin> = {
-            let leaf = &leaves[index];
-            if leaf.store.is_some() || leaf.separated || classes::grouped(&leaf.projections) { continue; }
+            let leaf = &offered[index];
+            if leaf.store.is_some() || leaf.separated { continue; }
             let LeafOrigin::Inputs { inputs, .. } = &leaf.origin else {
                 continue;
             };
@@ -6104,7 +6165,8 @@ fn observed_return_contract(
                     unreachable!()
                 };
                 let mut selected: BTreeSet<InputLeaf> = BTreeSet::new();
-                let mut exact = true;
+                // A container's leaf stands for all its elements.
+                let mut exact = !classes::grouped(&leaf.projections);
                 for source in actual {
                     if source.origin.root == Root::Static {
                         exact = false;
@@ -6199,6 +6261,10 @@ pub(crate) fn refine_return_contracts(
         return vec![problem];
     }
     let facts = TypeFacts::new(program);
+    let mut erased: BTreeSet<usize> = BTreeSet::new();
+    for witness in &program.dyn_witnesses {
+        for method in &witness.methods { erased.insert(*method); }
+    }
     // A body may rely on a callee's validated mapping. Complete acyclic
     // dependencies first; recursive groups keep their conservative contracts.
     // The final independent gate still validates every function in the graph.
@@ -6226,9 +6292,9 @@ pub(crate) fn refine_return_contracts(
     }
     let mut problems = Vec::new();
     while let Some(index) = ready.pop_first() {
-        let mut observed = observed_return_contract(program, index, &facts);
+        let mut observed = refined_return_contract(program, index, &facts, &erased);
         if observed.is_err() && widen_return(program, index, fallbacks) {
-            observed = observed_return_contract(program, index, &facts);
+            observed = refined_return_contract(program, index, &facts, &erased);
         }
         match observed {
             Ok(source) => program.functions[index].return_source = source,
@@ -6253,7 +6319,7 @@ pub(crate) fn refine_return_contracts(
     }
     let mut pending = open.clone();
     while let Some(index) = pending.pop_first() {
-        if observed_return_contract(program, index, &facts).is_ok() { continue; }
+        if refined_return_contract(program, index, &facts, &erased).is_ok() { continue; }
         widen_return(program, index, fallbacks);
         open.remove(&index);
         if let Some(dependents) = callers.get(&index) {
