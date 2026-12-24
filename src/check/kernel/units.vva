@@ -286,6 +286,25 @@ fn mapped(mapping: &[Option<usize>], index: usize) -> Result<usize, Diagnostic> 
 fn map_contract(source: &mut Option<ir::ReturnSource>, types: &[Option<usize>]) -> Result<(), Diagnostic> {
     if ir::map_contract(source, types) { Ok(()) } else { Err(problem("import omits a type of a returned-view contract")) }
 }
+fn map_row(row: &[mutations::Effect], types: &[Option<usize>]) -> Result<mutations::Summary, Diagnostic> {
+    mutations::renumber(row, types).ok_or_else(|| problem("a mutation summary names an unmapped type"))
+}
+// A header orders its types by name. Rows of a prior header for the same
+// admission follow its names to this program. A name that several types have
+// maps to none of them.
+fn named_types(prior: &ir::Program, program: &ir::Program) -> Vec<Option<usize>> {
+    let mut places: BTreeMap<String, Option<usize>> = BTreeMap::new();
+    for (at, ty) in program.types.iter().enumerate() {
+        let place = if places.contains_key(&ty.name) { None } else { Some(at) };
+        places.insert(ty.name.clone(), place);
+    }
+    let mut result: Vec<Option<usize>> = Vec::new();
+    for ty in &prior.types {
+        let place: Option<usize> = match places.get(&ty.name) { Some(value) => *value, None => None };
+        result.push(place);
+    }
+    result
+}
 fn mapping(
     pairs: &[(usize, usize)], source_count: usize, target_count: usize,
 ) -> Result<Vec<Option<usize>>, Diagnostic> {
@@ -436,6 +455,14 @@ struct ProjectedBody {
     facts: CanonicalTypeFacts,
     slots: Vec<ProjectedSlot>,
 }
+impl ProjectedBody {
+    // The number in this program of every type that compaction kept.
+    fn numbers(&self, types: usize) -> Vec<Option<usize>> {
+        let mut result = vec![None; types];
+        for (target, slot) in self.slots.iter().enumerate() { result[slot.source] = Some(target); }
+        result
+    }
+}
 struct ProjectedSlot {
     source: usize,
     foreign: Option<ForeignFacts>,
@@ -497,8 +524,11 @@ fn check_unit_inner(
     let mut prior_rows: BTreeMap<String, mutations::Summary> = BTreeMap::new();
     if reused {
         let prior = previous.unwrap();
+        let types = named_types(&prior.program, &program);
         for (index, signature) in prior.program.functions.iter().enumerate() {
-            prior_rows.insert(signature.name.clone(), prior.mutations[index].clone());
+            if let Some(row) = mutations::renumber(&prior.mutations[index], &types) {
+                prior_rows.insert(signature.name.clone(), row);
+            }
         }
     }
     let restrict = seals.iter().any(|seal| seal.is_some());
@@ -543,7 +573,8 @@ fn check_unit_inner(
                     }
                     known_mutations[index] = row.clone();
                 } else {
-                    // A previous projection need not have exported this definition.
+                    // A previous projection need not have exported this definition,
+                    // or its row names a type that this program cannot tell apart.
                     known_mutations[index] = mutations::conservative(&program.types, &program.functions[index]);
                 }
             } else {
@@ -566,11 +597,14 @@ fn check_unit_inner(
         let rows = mutations::finish(&program, &mutation_bodies, known_mutations.clone())?;
         if let Some(candidate) = &projection {
             if transferable {
-                match mutations::finish(&candidate.program, &projected_bodies, known_mutations) {
+                let numbers = candidate.numbers(program.types.len());
+                let mut imported_rows = Vec::new();
+                for row in &known_mutations { imported_rows.push(map_row(row, &numbers)?); }
+                match mutations::finish(&candidate.program, &projected_bodies, imported_rows) {
                     Ok(projected) => {
                         for (index, function) in program.functions.iter().enumerate() {
-                            if mutations::opaque(&program.types, function, &rows[index])
-                                != mutations::opaque(&program.types, function, &projected[index]) {
+                            if map_row(&mutations::opaque(&program.types, function, &rows[index]), &numbers)?
+                                != mutations::opaque(&candidate.program.types, &candidate.program.functions[index], &projected[index]) {
                                 transferable = false;
                                 break;
                             }
@@ -690,16 +724,17 @@ pub fn unit_bindings(name: &str, program: &ir::Program, imports: &[Import]) -> R
                 return Err(problem("imported signature, function contract, returned-view contract or empty body differs"));
             }
             let binding = interface.binding(*source);
+            let row = map_row(&interface.mutations[*source], &types)?;
             if imported[*target] {
                 if origins[*target] != binding || known_effects[*target].as_slice() != interface.effects(*source)
-                    || known_mutations[*target] != interface.mutations[*source] {
+                    || known_mutations[*target] != row {
                     return Err(problem("repeated imported function has a different defining identity or effect summary"));
                 }
             } else {
                 imported[*target] = true;
                 origins[*target] = binding;
                 known_effects[*target] = interface.effects(*source).to_vec();
-                known_mutations[*target] = interface.mutations[*source].clone();
+                known_mutations[*target] = row;
                 if !mutations::valid(&program.types, &program.functions[*target], &known_mutations[*target]) {
                     return Err(problem("imported mutation summary differs from the authenticated signature"));
                 }

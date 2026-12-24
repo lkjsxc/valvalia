@@ -447,7 +447,13 @@ complete canonical encoding. Each bounded row must advertise exactly its declare
 host ceiling. Restoration derives the linkage identity from the canonical public header.
 Interface version 7 authenticates checked mutation summaries in function slot
 order alongside each signature. A consumer maps the row to the same numeric
-import slot as the signature. Private fields of a sealed referent widen to
+import slot as the signature. An input selector is the canonical
+[class path](ir.md#ownership-loans-and-control) to one reference that a parameter owns,
+so it can pass a box, every element of a sequence or an exit `knot TYPE` of a
+recursive type. That type is renumbered and the row sorted again whenever the
+row moves to another type table: into the interface, into a consumer, into the
+compacted projection and its admission key, and from a prior admission. The path
+below the referent has fields only. Private fields of a sealed referent widen to
 their nearest visible ancestor. Admission keys bind the imported rows and
 permit reuse of a prior checked projection only when its judgment and summary
 agree with concrete admission. A provider may change its implementation while

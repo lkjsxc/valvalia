@@ -137,7 +137,7 @@ pub(super) fn project(
         defined.push(interface.defined[*source]);
         origins.push(interface.origins[*source].clone());
         effects.push(interface.effects[*source].clone());
-        mutations.push(interface.mutations[*source].clone());
+        mutations.push(super::map_row(&interface.mutations[*source], &type_map)?);
     }
     let mut destructors = Vec::new();
     for (ty, function) in &program.destructors {

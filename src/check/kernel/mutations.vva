@@ -68,14 +68,30 @@ fn field_step(types: &[Type], ty: usize, projection: &Projection) -> Option<usiz
     }
 }
 
+// An input selector is the canonical class path to one reference that the
+// parameter owns, as `reference_paths` lists it.
 pub(super) fn input_referent(types: &[Type], function: &Function, input: &InputLeaf) -> Option<usize> {
     if input.index >= function.params { return None; }
+    let mut ty = function.locals[input.index].ty;
+    if class_path(types, ty, &input.projections)? != input.projections { return None; }
     for step in &input.projections {
-        if !matches!(step, Projection::Field(_) | Projection::VariantField(_, _)) { return None; }
+        if matches!(types[ty].kind, TypeKind::Ref { .. }) { return None; }
+        ty = classes::step(types, ty, step)?;
     }
-    let ty = projected_type(types, function.locals[input.index].ty, &input.projections)?;
     let TypeKind::Ref { inner, .. } = types[ty].kind else { return None; };
     Some(inner)
+}
+
+/// Renumber the types that the input selectors name. The order of a row
+/// follows its selectors, so it changes with the numbers.
+pub(super) fn renumber(row: &[Effect], types: &[Option<usize>]) -> Option<Summary> {
+    let mut effects: BTreeSet<Effect> = BTreeSet::new();
+    for effect in row {
+        let mut effect = effect.clone();
+        if !map_selector(&mut effect.input.projections, types) { return None; }
+        effects.insert(effect);
+    }
+    Some(effects.into_iter().collect())
 }
 
 pub(super) fn valid(types: &[Type], function: &Function, row: &[Effect]) -> bool {
@@ -96,16 +112,20 @@ pub(super) fn valid(types: &[Type], function: &Function, row: &[Effect]) -> bool
 
 pub(super) fn parameter_path(function: &Function, types: &[Type], index: usize,
     path: &[Projection]) -> Option<(InputLeaf, usize, usize)> {
-    let ty = function.locals[index].ty;
-    let start = if matches!(types[ty].kind, TypeKind::Ref { .. }) {
-        0usize
-    } else {
-        path.iter().position(|step| *step == Projection::Deref)? + 1usize
-    };
-    let selector = if start == 0usize { &path[..0usize] } else { &path[..start - 1usize] };
-    let leaf = projected_type(types, ty, selector)?;
-    let TypeKind::Ref { inner, .. } = types[leaf].kind else { return None; };
-    Some((InputLeaf { index, projections: selector.to_vec() }, inner, start))
+    let root = function.locals[index].ty;
+    if let TypeKind::Ref { inner, .. } = types[root].kind {
+        return Some((InputLeaf { index, projections: Vec::new() }, inner, 0usize));
+    }
+    // The first dereference can also open a box that the parameter owns.
+    let mut ty = root;
+    for (at, step) in path.iter().enumerate() {
+        if let TypeKind::Ref { inner, .. } = types[ty].kind {
+            let projections = class_path(types, root, &path[..at])?;
+            return Some((InputLeaf { index, projections }, inner, at + 1usize));
+        }
+        ty = classes::concrete_step(types, ty, step)?;
+    }
+    None
 }
 
 fn descend(types: &[Type], depth: Depth, from: usize, to: usize) -> Depth {

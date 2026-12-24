@@ -248,7 +248,7 @@ fn auth_mutations() -> usize {
 pub fn run() -> usize {
     checked_imports_and_local_mutants() + destructor_and_return_contracts()
         + private_changes_keep_public_identity() + inherited_effects_and_drop_layout() + auth_mutations() + shared_destructor_imports()
-        + restoration_semantic_spans() + sealed_type_bindings() + mutation_summaries() + contract_type_indices()
+        + restoration_semantic_spans() + sealed_type_bindings() + mutation_summaries() + contract_type_indices() + class_selectors()
 }
 
 // A returned-view contract names types by number, and every unit has its own
@@ -314,6 +314,157 @@ fn contract_type_indices() -> usize {
     exchanged[9usize] = None;
     assert!(units::mapped_type(&object, &exchanged).is_err());
     7usize
+}
+// A mutation summary selects the views of a parameter by class, so it can name
+// types as well: `keep` has one row for each exit of the recursion.
+fn class_selectors() -> usize {
+    let first = selected(false);
+    let interface = first.interface();
+    assert_restoration(interface);
+    // Exchanging M and N reverses the rows, `Unused` moves every number.
+    let (plain, _) = passing(interface, "", None);
+    let (exchanged, _) = passing(interface, "M", None);
+    let (padded, _) = passing(interface, "Unused", None);
+    assert_restoration(plain.interface());
+    assert_eq!(plain.interface().identity(), exchanged.interface().identity());
+    assert_eq!(plain.interface().identity(), padded.interface().identity());
+    // The compacted projection has the same numbers with and without `Unused`.
+    assert!(!plain.interface().admission_identity().is_empty());
+    assert_eq!(plain.interface().admission_identity(), padded.interface().admission_identity());
+    let (again, reused) = passing(interface, "Unused", Some(plain.interface()));
+    assert!(reused);
+    assert_eq!(again.interface().identity(), plain.interface().identity());
+    // Two providers with one signature: `pick` passes on the view of N, or that
+    // of M. N has the number here that M has in the padded consumer.
+    let second = selected(true);
+    assert!(second.interface().identity() != interface.identity());
+    let (other, reused) = passing(second.interface(), "Unused", Some(plain.interface()));
+    assert!(!reused);
+    assert!(other.interface().identity() != plain.interface().identity());
+
+    let bytes = interface.encode();
+    let place = |name: &str| interface.program().types.iter().position(|value| value.name == name).unwrap();
+    let (m, n) = (place("M"), place("N"));
+    let mut count = 6usize;
+    // The rows of `keep` are sorted and name both types. Field 0 follows.
+    let knot = last_words(&bytes, &[2usize, 4usize, m, 0usize, 0usize]) + 8usize;
+    for (at, value) in &[(8usize, n), (8usize, 0usize), (8usize, 9999usize), (0usize, 5usize), (0usize, 3usize), (24usize, 1usize)][..] {
+        assert!(forged(interface, &bytes, knot + *at, *value));
+        count += 1usize;
+    }
+    // `each` of a vector and `deref` of a box do not stand for one another.
+    let each = last_words(&bytes, &[1usize, 3usize]) + 8usize;
+    let deref = last_words(&bytes, &[1usize, 2usize]) + 8usize;
+    assert!(forged(interface, &bytes, each, 2usize));
+    assert!(forged(interface, &bytes, deref, 3usize));
+    count + 2usize
+}
+fn leaf(output: &[ir::Projection], inputs: &[Vec<ir::Projection>]) -> ir::ReturnLeaf {
+    let mut selected = Vec::new();
+    for projections in inputs { selected.push(ir::InputLeaf { index: 0usize, projections: projections.clone() }); }
+    ir::ReturnLeaf { store: None, separated: false, projections: output.to_vec(),
+        origin: ir::LeafOrigin::Inputs { inputs: selected, exact: false } }
+}
+fn exits() -> Vec<Vec<ir::Projection>> {
+    vec![vec![ir::Projection::Knot(8usize), ir::Projection::Field(0usize)],
+        vec![ir::Projection::Knot(9usize), ir::Projection::Field(0usize)]]
+}
+// The provider: 8 is M and 9 is N, both recursive through a vector of the other.
+fn selected(outer: bool) -> CheckedUnit {
+    let mut source = crate::ir_text::read(include_str!(
+        "../tests/fixtures/sealed-units/recursive_views.vvair")).unwrap();
+    // A foreign seal makes each consumer check its compacted projection too.
+    source.types.push(ir::Type { seal_members: None, name: "Seal".to_string(), kind: ir::TypeKind::Struct {
+        sealed: true, must_consume: false, fields: Vec::new(), copy: true } });
+    let vector = source.types.len();
+    source.types.push(ir::Type { seal_members: None, name: "Vec<&usize>".to_string(), kind: ir::TypeKind::Vec { inner: 7usize } });
+    source.types.push(ir::Type { seal_members: None, name: "Box<&usize>".to_string(), kind: ir::TypeKind::Box { inner: 7usize } });
+    let mut keep = function("tree::keep", 1usize, 8usize, vec![local("m", 8usize)], vec![ir::Op::Return { src: 0usize }]);
+    let mut leaves = Vec::new();
+    for exit in exits() { leaves.push(leaf(&exit, &[exit.clone()])); }
+    keep.return_source = Some(ir::ReturnSource::Leaves(leaves));
+    source.functions.push(keep);
+    for (name, ty, step) in [("tree::list", vector, ir::Projection::Each), ("tree::one", vector + 1usize, ir::Projection::Deref)] {
+        let mut whole = function(name, 1usize, ty, vec![local("v", ty)], vec![ir::Op::Return { src: 0usize }]);
+        whole.return_source = Some(ir::ReturnSource::Leaves(vec![leaf(&[step.clone()], &[vec![step.clone()]])]));
+        source.functions.push(whole);
+    }
+    let view = if outer { vec![ir::Projection::Field(0usize)] } else {
+        vec![ir::Projection::Field(1usize), ir::Projection::Index(1usize), ir::Projection::Field(0usize)]
+    };
+    let mut same = function("tree::same", 1usize, 7usize, vec![local("view", 7usize)], vec![ir::Op::Return { src: 0usize }]);
+    same.return_source = Some(ir::ReturnSource::Leaves(vec![leaf(&[], &[Vec::new()])]));
+    let position = source.functions.len();
+    source.functions.push(same);
+    source.functions.push(function("tree::pick", 1usize, ir::UNIT, vec![local("m", 8usize), local("at", 4usize),
+        local("view", 7usize), local("same", 7usize), local("unit", ir::UNIT)], vec![
+            ir::Op::Int { dst: 1usize, value: 0 },
+            ir::Op::Read { dst: 2usize, place: ir::Place { local: 0usize, projections: view }, moving: false },
+            ir::Op::Call { dst: 3usize, function: position, args: vec![2usize] },
+            ir::Op::Drop { place: ir::Place::local(3usize) }, ir::Op::Drop { place: ir::Place::local(1usize) },
+            ir::Op::Drop { place: ir::Place::local(0usize) },
+            ir::Op::Unit { dst: 4usize }, ir::Op::Return { src: 4usize },
+        ]));
+    units::check_unit("tree", "tree-v1", source, &no_imports()).unwrap()
+}
+// A consumer that passes every value on. `last` moves one imported type to the
+// end, or adds an unused type in front of the imported ones.
+fn passing(interface: &Interface, last: &str, previous: Option<&Interface>) -> (CheckedUnit, bool) {
+    let header = interface.program();
+    let primitives = ir::primitives().len();
+    let mut order: Vec<usize> = Vec::new();
+    for at in 0usize..header.types.len() { if header.types[at].name != last { order.push(at); } }
+    let padding = (last == "Unused") as usize;
+    for at in 0usize..header.types.len() { if header.types[at].name == last { order.push(at); } }
+    let mut numbers = vec![None; header.types.len()];
+    let mut types = Vec::new();
+    for (target, at) in order.iter().enumerate() {
+        let target = if target < primitives { target } else { target + padding };
+        numbers[*at] = Some(target);
+        types.push((*at, target));
+    }
+    let mut candidate = header.clone();
+    candidate.types = Vec::new();
+    for (target, at) in order.iter().enumerate() {
+        if target == primitives && padding == 1usize {
+            candidate.types.push(ir::Type { seal_members: None, name: "Unused".to_string(), kind: ir::TypeKind::Struct {
+                sealed: false, must_consume: false, fields: Vec::new(), copy: true } });
+        }
+        candidate.types.push(units::mapped_type(&header.types[*at], &numbers).unwrap());
+    }
+    let mut functions = Vec::new();
+    let mut exports = Vec::new();
+    for at in 0usize..header.functions.len() {
+        functions.push((at, at));
+        let declared = &mut candidate.functions[at];
+        assert!(ir::map_contract(&mut declared.return_source, &numbers));
+        declared.result = numbers[declared.result].unwrap();
+        for local in 0usize..declared.locals.len() { declared.locals[local].ty = numbers[declared.locals[local].ty].unwrap(); }
+        if declared.params != 1usize || declared.name == "tree::c_view" { continue; }
+        let mut caller = declared.clone();
+        caller.name = caller.name.replace("tree::", "user::");
+        caller.locals.push(local("result", caller.result));
+        caller.body = function("ignored", 0usize, ir::UNIT, Vec::new(), vec![
+            ir::Op::Call { dst: 1usize, function: at, args: vec![0usize] }, ir::Op::Return { src: 1usize },
+        ]).body;
+        exports.push(candidate.functions.len());
+        candidate.functions.push(caller);
+    }
+    assert_eq!(exports.len(), 5usize);
+    let import = Import { interface: interface.clone(), types, functions };
+    units::check_unit_with_receipt("user", "user-v1", candidate, &[import], &exports, &[0usize; 0], previous).unwrap()
+}
+fn last_words(bytes: &[u8], words: &[usize]) -> usize {
+    let mut at = bytes.len() - words.len() * 8usize;
+    loop {
+        if words.iter().enumerate().all(|(index, word)| encoded_word(bytes, at + index * 8usize) == *word) { return at; }
+        at -= 1usize;
+    }
+}
+fn forged(interface: &Interface, bytes: &[u8], at: usize, value: usize) -> bool {
+    let mut changed = bytes.to_vec();
+    for byte in 0usize..8usize { changed[at + byte] = (value >> (byte * 8usize)) as u8; }
+    restored_payload(interface, interface.dependencies(), &changed).is_none()
 }
 fn copied(import: &Import) -> Import {
     Import { interface: import.interface.clone(), types: import.types.clone(), functions: import.functions.clone() }

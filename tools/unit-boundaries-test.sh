@@ -94,6 +94,15 @@ unit_knots() {
         view)
             declaration="pub fn view<'a, 'x, 'y>(m: &'a M<'x, 'y>) -> &'y usize { m.kids[0usize].view }"
             call='let m = M { view: &other, kids: vec![N { view: &n, kids: Vec::new() }] }; let view = view(&m);' ;;
+        keep)
+            # Views of an argument passed by value: the write summary selects
+            # them by class too, through the recursion, a vector and a box.
+            declaration="pub fn keep<'x, 'y>(m: M<'x, 'y>) -> M<'x, 'y> { m }
+pub fn list<'a>(v: Vec<&'a usize>) -> Vec<&'a usize> { v }
+pub fn one<'a>(v: Box<&'a usize>) -> Box<&'a usize> { v }"
+            call='let v = crate::tree::list(vec![&n]); let b = crate::tree::one(Box::new(v[0usize]));
+    let m = keep(M { view: &other, kids: vec![N { view: *b, kids: Vec::new() }] }); let view: &usize = m.kids[0usize].view;
+    drop(v); drop(b);' ;;
     esac
     mkdir -p "$root/store"
     cat > "$root/units.vva" <<'SOURCE'
@@ -135,8 +144,10 @@ unit_lane() {
     while (( $# )); do unit_knots "$1" "$2" "$3" || result=1; shift 3; done
     return "$result"
 }
-unit_lane make 10 2 store 0 0 view 10 2 & unit_other=$!
+unit_lane make 10 2 store 0 0 & unit_first=$!
+unit_lane view 10 2 keep 10 2 & unit_second=$!
 unit_lane store 10 2 store 10 0 || unit_failed=1
-wait "$unit_other" || unit_failed=1
+wait "$unit_first" || unit_failed=1
+wait "$unit_second" || unit_failed=1
 (( unit_failed == 0 ))
 printf 'ok source unit boundaries: returned views, imported Drop, narrow effects, fresh implementations, contracts of recursive types\n'

@@ -129,6 +129,12 @@ pub(super) fn admission_key(input: &super::BoundDependencyInput) -> String {
     } else {
         text(&mut semantic, &input.body);
     }
+    // The digest above fixes the numbers of the checked program. A row must use
+    // the same ones: another type under an equal number would be another judgment.
+    let numbers: Option<Vec<Option<usize>>> = match &input.projection {
+        Some(candidate) => Some(candidate.numbers(bindings.seals.len())),
+        None => None,
+    };
     word(&mut semantic, bindings.imported.len());
     for at in 0usize..bindings.imported.len() {
         word(&mut semantic, bindings.imported[at] as usize);
@@ -137,7 +143,12 @@ pub(super) fn admission_key(input: &super::BoundDependencyInput) -> String {
             text(&mut semantic, &origin.unit); text(&mut semantic, &origin.name);
             word(&mut semantic, bindings.known_effects[at].len());
             for operation in &bindings.known_effects[at] { text(&mut semantic, operation); }
-            mutation_row(&mut semantic, &bindings.known_mutations[at]);
+            let row = &bindings.known_mutations[at];
+            match &numbers {
+                Some(numbers) => mutation_row(&mut semantic, &mutations::renumber(row, numbers)
+                    .expect("compaction keeps the types of every signature")),
+                None => mutation_row(&mut semantic, row),
+            }
         }
     }
     for (at, instance) in bindings.instances.iter().enumerate() {
@@ -193,7 +204,11 @@ fn mutation_path(out: &mut Vec<u8>, path: &[ir::Projection]) {
             ir::Projection::VariantField(tag, slot) => {
                 word(out, 1usize); word(out, *tag); word(out, *slot);
             }
-            _ => unreachable!("checked mutation path"),
+            // Input selectors only: a path below the referent has fields alone.
+            ir::Projection::Deref => word(out, 2usize),
+            ir::Projection::Each => word(out, 3usize),
+            ir::Projection::Knot(ty) => { word(out, 4usize); word(out, *ty); }
+            ir::Projection::Index(_) => unreachable!("checked mutation path"),
         }
     }
 }
@@ -310,12 +325,15 @@ impl<'a> Reader<'a> {
         Some(slots)
     }
     fn mutation_path(&mut self) -> Option<Vec<ir::Projection>> {
-        let count = self.count(16usize)?;
+        let count = self.count(8usize)?;
         let mut path = Vec::new();
         for _ in 0usize..count {
             let step = match self.word()? {
                 0usize => ir::Projection::Field(self.word()?),
                 1usize => ir::Projection::VariantField(self.word()?, self.word()?),
+                2usize => ir::Projection::Deref,
+                3usize => ir::Projection::Each,
+                4usize => ir::Projection::Knot(self.word()?),
                 _ => return None,
             };
             path.push(step);

@@ -988,7 +988,7 @@ pub fn map_contract(source: &mut Option<ReturnSource>, types: &[Option<usize>]) 
         Some(ReturnSource::Static) | None => true,
     }
 }
-fn map_selector(path: &mut Vec<Projection>, types: &[Option<usize>]) -> bool {
+pub fn map_selector(path: &mut Vec<Projection>, types: &[Option<usize>]) -> bool {
     for at in 0usize..path.len() {
         let Projection::Knot(ty) = path[at].clone() else { continue; };
         let Some(Some(mapped)) = types.get(ty) else { return false; };
