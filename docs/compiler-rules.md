@@ -438,7 +438,8 @@ admission and execution, and retain refusal controls for diagnostic changes.
  real-program witness.
 - Run the [optional Rust witness](../.github/workflows/witness.yml) independently of the
  release checks so its timeout cannot cancel their workflow. Remove it when it impedes
- needed forms or stops finding useful differences. Reserve .rs for actual Rust witness code.
+ needed forms or stops finding useful differences. The workflow pins an exact Rust version.
+ Raise it in its own commit, with any case whose Rust wording changed. Reserve .rs for actual Rust witness code.
 - Use the exact source names child.vva, child/mod.vva and program.vva. These forms have no .rs
  fallback.
 

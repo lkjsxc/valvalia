@@ -75,7 +75,8 @@ jobs:
       VALVALIA_MACRO_IMPORT_JOBS: '2'
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # An exact version: a new Rust release must not turn unrelated runs red. Raise it in its own commit.
+      - uses: dtolnay/rust-toolchain@1.101.0
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ needs.prepare.outputs.artifact }}
