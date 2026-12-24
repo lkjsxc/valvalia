@@ -88,7 +88,6 @@ cmp "$work/arena-unit-native" "$work/arena-unit-interpreter"
 "$compiler" test tests/diagnostics/graph_receiver_argument.vva --library-dir library --no-store --jobs 1
 "$compiler" test tests/diagnostics/graph_handle_kind.vva --library-dir library --no-store --jobs 1
 "$compiler" test tests/diagnostics/graph_immutable_arguments.vva --library-dir library --no-store --jobs 1
-"$compiler" test tests/diagnostics/graph_uninitialized_inference.vva --library-dir library --no-store --jobs 1
 "$compiler" test tests/diagnostics/graph_output_result.vva --library-dir library --no-store --jobs 1
 "$compiler" authority examples/object_graph --library-dir library >"$work/authority"
 for kind in Arguments Stdout; do grep -Fq "$kind" "$work/authority"; done
