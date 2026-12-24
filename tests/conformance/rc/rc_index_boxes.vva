@@ -16,4 +16,3 @@ pub fn probe() -> u64 {
     let nested = Rc::new(Rc::new([90u64, 9]));
     pick(&boxed, 0) + boxed[1] + first(&counted) + table[1] + nested[0] + boxed[1]
 }
-fn main() -> u64 { probe() }
