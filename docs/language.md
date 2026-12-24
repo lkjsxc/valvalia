@@ -1557,7 +1557,7 @@ Explicit Option<&mut T>, view-field or result expectations can authorize a rebor
 `&mut T`, in a [method](../tests/conformance/library_slice3/method_argument_reborrow.vva) as in a function.
 Pass &mut *argument repeatedly to a parameter written `T`. Aliases/nesting preserve this distinction.
 
-Traits specify methods/associated types; implementations must be unique. Signatures, prerequisites, supertraits and instantiated arguments check. A derived or written implementation of `Copy`, `Clone`, `PartialEq`, `Eq`, `PartialOrd` or `Ord` meets such a bound under its own conditions ([derived](../tests/conformance/trait_resolution/derived_supertrait.vva), [written](../tests/conformance/trait_resolution/written_supertrait.vva)). A bound of `Send` or `Sync` on a struct or enum does not check there yet.
+Traits specify methods/associated types; implementations must be unique. Signatures, prerequisites, supertraits and instantiated arguments check. A derived or written implementation of `Copy`, `Clone`, `PartialEq`, `Eq`, `PartialOrd` or `Ord` meets such a bound under its own conditions ([derived](../tests/conformance/trait_resolution/derived_supertrait.vva), [written](../tests/conformance/trait_resolution/written_supertrait.vva)). A bound of `Send` or `Sync` on a struct or enum [follows from its fields](../tests/conformance/trait_resolution/automatic_supertrait.vva), also when the type is recursive. A function pointer or `dyn` field does not check there.
 An inherent implementation belongs to the nominal type's defining crate. Any
 module of that crate can add inherent members, including through a type alias
 that resolves to the same nominal type. Primitive and structural receivers have

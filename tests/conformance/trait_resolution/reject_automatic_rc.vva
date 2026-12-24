@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT 8
+// witness: {"rustCode":"E0277"}
+// The counted handle lies two types deep.
+use std::rc::Rc;
+trait Movable: Send { }
+struct Tree { nodes: Vec<Node> }
+struct Node { tree: Option<Box<Tree>>, value: Option<Rc<i64>> }
+impl Movable for Tree { }
+pub fn probe() -> i64 { 1 }

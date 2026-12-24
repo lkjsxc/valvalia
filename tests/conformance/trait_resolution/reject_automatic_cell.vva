@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT 7
+// witness: {"rustCode":"E0277"}
+// A cell can be sent but not shared.
+use std::cell::Cell;
+trait Shared: Sync { }
+struct Slot { value: Cell<i64> }
+impl Shared for Slot { }
+pub fn probe() -> i64 { Slot { value: Cell::new(7) }.value.get() }

@@ -3484,7 +3484,18 @@ fn symbolic_bound(
     known: &[(usize, usize)],
 ) -> bool {
     let mut pending = vec![(ty, bound)];
+    // Send and Sync follow the fields, which can name their own type again. A goal
+    // that is already being shown adds nothing, and declared data stays finite.
+    let mut automatic: Vec<(usize, usize)> = Vec::new();
     while let Some((ty, bound)) = pending.pop() {
+        if matches!(&terms[bound], Term::Named(name, _) if name == "Send" || name == "Sync") {
+            let mut met = false;
+            for (met_ty, met_bound) in &automatic {
+                if equivalent(terms, bound, *met_bound) && equivalent(terms, ty, *met_ty) { met = true; break; }
+            }
+            if met { continue; }
+            automatic.push((ty, bound));
+        }
         let mut found = false;
         for (known_ty, known_bound) in known {
             if equivalent(terms, ty, *known_ty) && (equivalent(terms, bound, *known_bound)
@@ -3599,11 +3610,18 @@ fn builtin_children(
                 pending.push((child, bound));
             }
         }
+        "[]" if name == "Send" || name == "Sync" => {
+            for child in children { pending.push((child, bound)); }
+        }
         "$array" if children.len() == 2usize => {
             pending.push((children[0], bound));
         }
         _ => {
             let declared = declared_name(source, &type_name)?;
+            if name == "Send" || name == "Sync" {
+                for field in automatic_parts(source, declared, &children, &name, terms)? { pending.push((field, bound)); }
+                return Some(pending);
+            }
             if !index.derives(declared, &name) { return None; }
             let takes_type = index.nominal_parameters.get(&declared.to_string())?;
             if takes_type.len() != children.len() { return None; }
@@ -3613,6 +3631,49 @@ fn builtin_children(
         }
     }
     Some(pending)
+}
+/// The types that a declared type hands on for Send or Sync: its fields. The
+/// sealed storage of cells and counted handles has rules of its own.
+fn automatic_parts(source: &Program, declared: &str, arguments: &[usize], bound: &str,
+    terms: &mut Vec<Term>) -> Option<Vec<usize>> {
+    match declared {
+        "$std::cell::Cell" | "$std::cell::RefCell" => {
+            return if bound == "Send" { Some(arguments.to_vec()) } else { None };
+        }
+        "$std::cell::Ref" | "$std::cell::RefMut" | "$std::rc::Rc" | "$std::rc::RawWeak" | "$std::rc::Weak" => return None,
+        _ => {}
+    }
+    let mut generics: Vec<GenericParam> = Vec::new();
+    let mut fields: Vec<TypeId> = Vec::new();
+    let mut found = false;
+    for item in &source.structs {
+        if qualified(&item.module, &item.name) != declared { continue; }
+        // A generated turn type is a placeholder until its turns are known.
+        if item.attrs.iter().any(|attr: &Attribute| attr.name.starts_with('$')) { return None; }
+        generics = item.generics.clone();
+        for field in &item.fields { fields.push(field.ty); }
+        found = true;
+    }
+    for item in &source.enums {
+        if qualified(&item.module, &item.name) != declared { continue; }
+        generics = item.generics.clone();
+        for variant in &item.variants { for field in &variant.fields { fields.push(field.ty); } }
+        found = true;
+    }
+    if !found || generics.len() != arguments.len() { return None; }
+    let mut environment = BTreeMap::new();
+    for position in 0..generics.len() {
+        if !generics[position].lifetime { environment.insert(generics[position].name.clone(), arguments[position]); }
+    }
+    parameter_projection_terms(source, &generics, &mut environment, terms);
+    let mut parts = Vec::new();
+    for field in fields {
+        match signature_type(source, field, &environment, terms) {
+            Ok(part) => parts.push(part),
+            Err(_) => return None,
+        }
+    }
+    Some(parts)
 }
 fn associated_dependencies(source: &Program, ty: TypeId, env: &BTreeMap<String, usize>, terms: &mut Vec<Term>) -> bool {
     let mut work = vec![ty];

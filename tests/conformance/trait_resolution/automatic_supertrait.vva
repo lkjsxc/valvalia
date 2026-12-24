@@ -1,0 +1,35 @@
+// expect: value 31
+// Send and Sync supertraits follow from the fields, through nested, generic
+// and recursive types.
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
+use std::marker::PhantomData;
+trait Shared: Send + Sync { fn size(&self) -> usize; }
+trait Movable: Send { fn count(&self) -> usize; }
+struct List { value: usize, next: Option<Box<List>> }
+impl Shared for List { fn size(&self) -> usize { match &self.next { Some(next) => self.value + next.size(), None => self.value } } }
+enum Shape { Names(Vec<String>), Side { length: u8 }, Empty }
+impl Shared for Shape {
+    fn size(&self) -> usize { match self { Shape::Names(names) => names.len(), Shape::Side { length } => *length as usize, Shape::Empty => 0 } }
+}
+struct Views<'a> { items: &'a [i64], text: &'a str }
+impl<'a> Shared for Views<'a> { fn size(&self) -> usize { self.items.len() + self.text.len() } }
+struct Tables { ordered: BTreeMap<String, i64>, hashed: HashMap<u8, String>, last: Option<Result<i64, String>> }
+impl Shared for Tables { fn size(&self) -> usize { self.ordered.len() + self.hashed.len() + 1 } }
+struct Pair<T, const N: usize> { value: [T; N], marker: PhantomData<T> }
+impl<T: Send, const N: usize> Movable for Pair<T, N> { fn count(&self) -> usize { N } }
+struct Slot(Cell<usize>);
+impl Movable for Slot { fn count(&self) -> usize { self.0.get() } }
+struct Tree { nodes: Vec<Node> }
+struct Node { tree: Option<Box<Tree>>, value: usize }
+impl Movable for Tree { fn count(&self) -> usize { self.nodes[0].value } }
+fn shared<T: Shared>(value: T) -> usize { value.size() }
+fn moved<T: Movable>(value: T) -> usize { value.count() }
+pub fn probe() -> usize {
+    shared(List { value: 4, next: Some(Box::new(List { value: 1, next: None })) })
+        + shared(Shape::Names(vec!["a".to_string()])) + shared(Shape::Side { length: 4 }) + shared(Shape::Empty)
+        + shared(Views { items: &[1, 2], text: "abc" })
+        + shared(Tables { ordered: BTreeMap::new(), hashed: HashMap::new(), last: None })
+        + moved(Pair { value: [1u8, 2], marker: PhantomData }) + moved(Slot(Cell::new(6)))
+        + moved(Tree { nodes: vec![Node { tree: None, value: 7 }] })
+}

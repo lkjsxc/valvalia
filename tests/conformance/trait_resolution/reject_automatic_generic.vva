@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustCode":"E0277"}
+trait Movable: Send { }
+struct Wrap<T> { value: T }
+impl<T> Movable for Wrap<T> { }
+pub fn probe() -> i64 { Wrap { value: 7i64 }.value }
