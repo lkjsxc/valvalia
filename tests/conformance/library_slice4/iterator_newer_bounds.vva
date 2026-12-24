@@ -1,0 +1,19 @@
+// expect: value 0
+// Exclusive slice iterators and character escapes know their exact length.
+pub fn probe() -> i32 {
+    let mut items = vec![1i32, 2, 3, 4];
+    {
+        let mut each = items.iter_mut();
+        if each.size_hint() != (4, Some(4)) { return 1; }
+        if let Some(first) = each.next() { *first = 10; }
+        if let Some(last) = each.next_back() { *last = 40; }
+        if each.size_hint() != (2, Some(2)) || each.len() != 2 { return 2; }
+        if each.enumerate().size_hint() != (2, Some(2)) { return 3; }
+    }
+    if items != vec![10, 2, 3, 40] { return 4; }
+    let mut escape = '\n'.escape_default();
+    if escape.size_hint() != (2, Some(2)) || escape.next() != Some('\\') || escape.size_hint() != (1, Some(1)) { return 5; }
+    if escape.next() != Some('n') || escape.size_hint() != (0, Some(0)) || escape.next() != None { return 6; }
+    if 'a'.escape_unicode().size_hint() != (6, Some(6)) { return 7; }
+    0
+}

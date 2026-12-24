@@ -242,6 +242,7 @@ impl Iterator for Escape {
         self.index += 1;
         Option::Some(self.scalars[index])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.len()) }
 }
 impl ExactSizeIterator for Escape {
     fn len(&self) -> usize { self.end - self.index }

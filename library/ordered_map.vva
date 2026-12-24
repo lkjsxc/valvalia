@@ -62,6 +62,23 @@ impl<IR, V> BTreeMap<IR, V> {
         }
         parent
     }
+    fn predecessor(&self, mut index: usize) -> usize {
+        if self.nodes[index].left != 0 {
+            index = self.nodes[index].left;
+            while self.nodes[index].right != 0 { index = self.nodes[index].right; }
+            return index;
+        }
+        let mut parent = self.nodes[index].parent;
+        while parent != 0 && self.nodes[parent].left == index {
+            index = parent;
+            parent = self.nodes[index].parent;
+        }
+        parent
+    }
+    /// The node before a back cursor. Zero is the position behind the last node.
+    fn before(&self, index: usize) -> usize {
+        if index == 0 { self.last_node() } else { self.predecessor(index) }
+    }
     fn height(&self, index: usize) -> usize {
         if index == 0 {
             0
@@ -245,6 +262,7 @@ impl<IR, V> BTreeMap<IR, V> {
         Iter {
             map: self,
             next: self.first_node(self.root),
+            end: 0,
             remaining: self.count,
         }
     }
@@ -605,6 +623,14 @@ impl<'a, IR, V> crate::iter::Iterator for Range<'a, IR, V> {
         Option::Some((map.key_at(index), map.value_at(index)))
     }
 }
+impl<'a, IR, V> crate::iter::DoubleEndedIterator for Range<'a, IR, V> {
+    fn next_back(&mut self) -> Option<(&'a IR, &'a V)> {
+        if self.next == 0 || self.next == self.end { return Option::None; }
+        let map = self.map;
+        self.end = map.before(self.end);
+        Option::Some((map.key_at(self.end), map.value_at(self.end)))
+    }
+}
 
 pub struct RangeMut<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, next: usize, end: usize }
 impl<'a, IR, V> RangeMut<'a, IR, V> {
@@ -640,6 +666,7 @@ impl<'a, IR, V, F: FnMut(&IR, &mut V) -> bool> crate::iter::Iterator for Extract
         }
         Option::None
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { (0, Option::Some(self.map.count)) }
 }
 
 impl<IR, V> Drop for BTreeMap<IR, V> {
@@ -648,15 +675,18 @@ impl<IR, V> Drop for BTreeMap<IR, V> {
     }
 }
 
+/// `remaining` ends the walk from both sides. `end` is the last node taken from
+/// the back, or zero before the first.
 pub struct Iter<'a, IR, V> {
     map: &'a BTreeMap<IR, V>,
     next: usize,
+    end: usize,
     remaining: usize,
 }
 impl<'a, IR, V> crate::iter::Iterator for Iter<'a, IR, V> {
     type Item = (&'a IR, &'a V);
     fn next(&mut self) -> Option<(&'a IR, &'a V)> {
-        if self.next == 0 {
+        if self.remaining == 0 {
             return Option::None;
         }
         let index = self.next;
@@ -669,6 +699,16 @@ impl<'a, IR, V> crate::iter::Iterator for Iter<'a, IR, V> {
     }
     fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.remaining) }
 }
+impl<'a, IR, V> crate::iter::DoubleEndedIterator for Iter<'a, IR, V> {
+    fn next_back(&mut self) -> Option<(&'a IR, &'a V)> {
+        if self.remaining == 0 { return Option::None; }
+        let map = self.map;
+        self.end = map.before(self.end);
+        self.remaining -= 1;
+        Option::Some((map.key_at(self.end), map.value_at(self.end)))
+    }
+}
+impl<'a, IR, V> crate::iter::ExactSizeIterator for Iter<'a, IR, V> { fn len(&self) -> usize { self.remaining } }
 impl<IR: Ord, V, I: crate::hash_map::IndexKey> crate::ops::Index<I> for BTreeMap<IR, V>
 where IR: Borrow<<I as crate::hash_map::IndexKey>::Target>, <I as crate::hash_map::IndexKey>::Target: Ord {
     type Output = V;
@@ -696,6 +736,12 @@ impl<'a, IR, V> crate::iter::Iterator for Keys<'a, IR, V> {
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
+impl<'a, IR, V> crate::iter::DoubleEndedIterator for Keys<'a, IR, V> {
+    fn next_back(&mut self) -> Option<&'a IR> {
+        match self.inner.next_back() { Option::Some((key, _)) => Option::Some(key), Option::None => Option::None }
+    }
+}
+impl<'a, IR, V> crate::iter::ExactSizeIterator for Keys<'a, IR, V> { fn len(&self) -> usize { self.inner.len() } }
 
 /// Keys of two maps in one ascending walk, for the ordered set operations. An
 /// item says whether both maps hold the key; the view is then the first map's.
@@ -749,6 +795,12 @@ impl<'a, IR, V> crate::iter::Iterator for Values<'a, IR, V> {
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
+impl<'a, IR, V> crate::iter::DoubleEndedIterator for Values<'a, IR, V> {
+    fn next_back(&mut self) -> Option<&'a V> {
+        match self.inner.next_back() { Option::Some((_, value)) => Option::Some(value), Option::None => Option::None }
+    }
+}
+impl<'a, IR, V> crate::iter::ExactSizeIterator for Values<'a, IR, V> { fn len(&self) -> usize { self.inner.len() } }
 
 impl<IR, V> crate::prelude::Default for BTreeMap<IR, V> {
     fn default() -> BTreeMap<IR, V> {
@@ -810,11 +862,12 @@ impl<IR: Ord, V: Eq> Eq for BTreeMap<IR, V> {}
 pub struct IntoIter<IR, V> {
     map: BTreeMap<IR, V>,
     next: usize,
+    end: usize,
 }
 impl<IR, V> crate::iter::Iterator for IntoIter<IR, V> {
     type Item = (IR, V);
     fn next(&mut self) -> Option<(IR, V)> {
-        if self.next == 0 {
+        if self.map.count == 0 {
             return Option::None;
         }
         let index = self.next;
@@ -825,11 +878,22 @@ impl<IR, V> crate::iter::Iterator for IntoIter<IR, V> {
     }
     fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.map.count) }
 }
+impl<IR, V> crate::iter::DoubleEndedIterator for IntoIter<IR, V> {
+    fn next_back(&mut self) -> Option<(IR, V)> {
+        if self.map.count == 0 { return Option::None; }
+        let index = self.map.before(self.end);
+        self.end = index;
+        let entry = self.map.nodes[index].entry.take().unwrap();
+        self.map.count = self.map.count - 1usize;
+        Option::Some((entry.key, entry.value))
+    }
+}
+impl<IR, V> crate::iter::ExactSizeIterator for IntoIter<IR, V> { fn len(&self) -> usize { self.map.count } }
 impl<IR, V> crate::iter::IntoIterator for BTreeMap<IR, V> {
     type IntoIter = IntoIter<IR, V>;
     fn into_iter(self) -> IntoIter<IR, V> {
         let next = self.first_node(self.root);
-        IntoIter { map: self, next }
+        IntoIter { map: self, next, end: 0 }
     }
 }
 
@@ -839,14 +903,28 @@ impl<IR, V> crate::iter::Iterator for IntoKeys<IR, V> {
     fn next(&mut self) -> Option<IR> {
         match self.inner.next() { Option::Some((key, _)) => Option::Some(key), Option::None => Option::None }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
+impl<IR, V> crate::iter::DoubleEndedIterator for IntoKeys<IR, V> {
+    fn next_back(&mut self) -> Option<IR> {
+        match self.inner.next_back() { Option::Some((key, _)) => Option::Some(key), Option::None => Option::None }
+    }
+}
+impl<IR, V> crate::iter::ExactSizeIterator for IntoKeys<IR, V> { fn len(&self) -> usize { self.inner.len() } }
 pub struct IntoValues<IR, V> { inner: IntoIter<IR, V> }
 impl<IR, V> crate::iter::Iterator for IntoValues<IR, V> {
     type Item = V;
     fn next(&mut self) -> Option<V> {
         match self.inner.next() { Option::Some((_, value)) => Option::Some(value), Option::None => Option::None }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
+impl<IR, V> crate::iter::DoubleEndedIterator for IntoValues<IR, V> {
+    fn next_back(&mut self) -> Option<V> {
+        match self.inner.next_back() { Option::Some((_, value)) => Option::Some(value), Option::None => Option::None }
+    }
+}
+impl<IR, V> crate::iter::ExactSizeIterator for IntoValues<IR, V> { fn len(&self) -> usize { self.inner.len() } }
 impl<IR, V> BTreeMap<IR, V> {
     pub fn into_keys(self) -> IntoKeys<IR, V> { IntoKeys { inner: self.into_iter() } }
     pub fn into_values(self) -> IntoValues<IR, V> { IntoValues { inner: self.into_iter() } }

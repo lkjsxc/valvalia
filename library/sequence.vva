@@ -671,6 +671,7 @@ impl<'a, T, F: FnMut(&mut T) -> bool> crate::iter::Iterator for ExtractIf<'a, T,
         }
         Option::None
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { (0, Option::Some(self.left)) }
 }
 impl<'a, T, F> Drop for ExtractIf<'a, T, F> {
     fn drop(&mut self) {
@@ -857,6 +858,10 @@ impl<T> SliceSplitSource<T> for Vec<T> {
     fn split<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> SliceSplit<'a, T, F> { self.as_slice().split(predicate) }
 }
 
+fn limited(pieces: (usize, Option<usize>), left: usize) -> (usize, Option<usize>) {
+    let upper = match pieces.1 { Option::Some(most) if most < left => most, _ => left };
+    (if pieces.0 < left { pieces.0 } else { left }, Option::Some(upper))
+}
 /// Predicate split that stops after `left` pieces; the last one is the rest.
 pub struct SliceSplitN<'a, T, F> {
     pieces: SliceSplit<'a, T, F>,
@@ -873,6 +878,7 @@ impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SliceSplitN<'a, T, F
         let items = self.pieces.items;
         Option::Some(&items[self.pieces.start..])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { limited(self.pieces.size_hint(), self.left) }
 }
 /// Consecutive groups counted from the end; only the last one, at the front,
 /// can be shorter.
@@ -890,6 +896,7 @@ impl<'a, T> crate::iter::Iterator for RChunks<'a, T> {
         self.items = &items[..start];
         Option::Some(&items[start..])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.len()) }
 }
 impl<'a, T> crate::iter::DoubleEndedIterator for RChunks<'a, T> {
     fn next_back(&mut self) -> Option<&'a [T]> {
@@ -951,6 +958,7 @@ impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SplitInclusive<'a, T
         self.items = &items[end..];
         Option::Some(&items[..end])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { if self.items.len() == 0 { crate::iter::exact(0) } else { (1, Option::Some(self.items.len())) } }
 }
 impl<'a, T, F: FnMut(&T) -> bool> crate::iter::DoubleEndedIterator for SplitInclusive<'a, T, F> {
     fn next_back(&mut self) -> Option<&'a [T]> {
@@ -970,6 +978,7 @@ pub struct RSplit<'a, T, F> {
 impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for RSplit<'a, T, F> {
     type Item = &'a [T];
     fn next(&mut self) -> Option<&'a [T]> { self.pieces.next_back() }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.pieces.size_hint() }
 }
 impl<'a, T, F: FnMut(&T) -> bool> crate::iter::DoubleEndedIterator for RSplit<'a, T, F> {
     fn next_back(&mut self) -> Option<&'a [T]> { self.pieces.next() }
@@ -989,6 +998,7 @@ impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for RSplitN<'a, T, F> {
         self.pieces.done = true;
         Option::Some(self.pieces.items)
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { limited(self.pieces.size_hint(), self.left) }
 }
 /// Groups of exactly `size` elements counted from the end; `remainder` is the
 /// part at the front that fills none.
@@ -1001,6 +1011,7 @@ impl<'a, T> RChunksExact<'a, T> {
 impl<'a, T> crate::iter::Iterator for RChunksExact<'a, T> {
     type Item = &'a [T];
     fn next(&mut self) -> Option<&'a [T]> { self.groups.next_back() }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.groups.size_hint() }
 }
 impl<'a, T> crate::iter::DoubleEndedIterator for RChunksExact<'a, T> {
     fn next_back(&mut self) -> Option<&'a [T]> { self.groups.next() }
