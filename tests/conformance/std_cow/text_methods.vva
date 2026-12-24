@@ -1,0 +1,20 @@
+// expect: value 0
+// A text Cow has the methods of its str, borrowed and owned alike.
+use std::borrow::Cow;
+fn check(text: &Cow<str>) -> bool {
+    text.len() == 6 && !text.is_empty() && !text.is_ascii() && text.as_bytes()[0] == 97
+        && text.chars().rev().collect::<String>() == "b é,a" && text.char_indices().last() == Some((5usize, 'b'))
+        && text.starts_with("a,") && text.ends_with('b') && text.contains(|c: char| c == 'é') && text.find("é") == Some(2) && text.rfind('x').is_none()
+        && text.split(',').collect::<Vec<&str>>() == vec!["a", "é b"] && text.trim() == "a,é b" && text.get(0..1) == Some("a")
+        && text.to_uppercase() == "A,É B" && text.replace("a", "") == ",é b" && text.eq_ignore_ascii_case("A,é B")
+}
+fn word<'a>(text: &'a Cow<'a, str>) -> &'a str { text.split_whitespace().next().unwrap() }
+pub fn probe() -> i32 {
+    let mut text: Cow<str> = Cow::Borrowed("a,é b");
+    if !check(&text) || word(&text) != "a,é" { return 1; }
+    text.to_mut().push('!');
+    if text.len() != 7 || text.chars().count() != 6 { return 2; }
+    if !check(&Cow::Owned(String::from("a,é b"))) { return 3; }
+    if String::from_utf8_lossy(b"a\xff").chars().count() != 2 { return 4; }
+    0
+}

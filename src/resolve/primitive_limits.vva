@@ -22,15 +22,19 @@ impl Resolver<'_> {
                 "MIN" => ("integer", "min"), "MAX" => ("integer", "max"),
                 "BITS" => ("integer", "bits"), _ => return Ok(None),
             },
+            "char" => match parts[1].as_str() {
+                "MIN" => ("char", "min"), "MAX" => ("char", "max"),
+                "REPLACEMENT_CHARACTER" => ("char", "replacement_character"), _ => return Ok(None),
+            },
             _ => return Ok(None),
         };
         if self.lookup_lexical(scope, parts[0].as_str(), Namespace::Type, span).is_some()
             || self.generic(span, parts[0].as_str()) { return Ok(None); }
         let owner = self.modules.get(&format!("$std::{module}")).copied()
-            .ok_or_else(|| Diagnostic::new(span, "E_UNSUPPORTED", if module == "integer" { "primitive limits require the source integer library" } else { "primitive limits require the source numeric library" }))?;
+            .ok_or_else(|| Diagnostic::new(span, "E_UNSUPPORTED", &format!("primitive limits require the source {module} library")))?;
         let helper = format!("__valvalia_{}_{}", parts[0], suffix);
         let mut binding = self.lookup(owner, &helper, Namespace::Value)
-            .ok_or_else(|| Diagnostic::new(span, "E_NAME", if module == "integer" { "source integer limit declaration is missing" } else { "source float limit declaration is missing" }))?;
+            .ok_or_else(|| Diagnostic::new(span, "E_NAME", &format!("source {module} limit declaration is missing")))?;
         if !matches!(self.declarations[binding.declaration].item, Item::Constant(_)) {
             return Err(Diagnostic::new(span, "E_TYPE", "primitive limit provider must be an ordinary constant"));
         }

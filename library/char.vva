@@ -2,6 +2,12 @@
 use crate::iter::{ExactSizeIterator, Iterator};
 use crate::{Option, String};
 
+pub const MAX: char = '\u{10ffff}';
+pub const REPLACEMENT_CHARACTER: char = '\u{fffd}';
+#[doc(hidden)] pub const __valvalia_char_min: char = '\0';
+#[doc(hidden)] pub const __valvalia_char_max: char = '\u{10ffff}';
+#[doc(hidden)] pub const __valvalia_char_replacement_character: char = '\u{fffd}';
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum CharErrorKind { EmptyString, TooManyChars }
 #[derive(Clone, Debug, PartialEq, Eq)]

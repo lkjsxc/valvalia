@@ -1,0 +1,9 @@
+// expect: value 0
+const LAST: char = char::MAX;
+fn kind(value: char) -> i32 { match value { char::MIN => 1, char::REPLACEMENT_CHARACTER => 2, char::MAX => 3, _ => 4 } }
+pub fn probe() -> i32 {
+    if LAST as u32 != 0x10ffff || LAST != std::char::MAX || char::MIN != '\0' { return 1; }
+    if char::REPLACEMENT_CHARACTER != '\u{fffd}' || std::char::REPLACEMENT_CHARACTER != '\u{fffd}' { return 2; }
+    if kind('\0') != 1 || kind('\u{fffd}') != 2 || kind('\u{10ffff}') != 3 || kind('a') != 4 { return 3; }
+    0
+}
