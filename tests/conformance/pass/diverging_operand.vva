@@ -1,0 +1,18 @@
+// expect: value 36
+// witness: {}
+// An operand that never finishes takes the type its position declares. Rust agrees.
+struct T { a: u64 }
+impl T { fn add(&self, other: T) -> u64 { self.a + other.a } }
+fn take(t: T) -> u64 { t.a }
+fn middle(a: u64, t: T, b: bool) -> u64 { if b { a + t.a } else { a } }
+fn assigned() -> u64 { let mut got = T { a: 9 }; got = return 1; got.a }
+fn argument() -> u64 { take(return 2) }
+fn method(s: T) -> u64 { s.add(return 3) }
+fn payload() -> u64 { let p: Option<T> = Some(return 4); match p { Some(t) => t.a, None => 0 } }
+fn second() -> u64 { middle(1, return 5, true) }
+fn block() -> u64 { take({ return 6; }) }
+fn closure() -> u64 { let c = |t: T| t.a; c(return 7) }
+fn left() -> u64 { let mut n = 0; loop { n += 1; if n == 8 { take(break); } } n }
+pub fn probe() -> u64 {
+    assigned() + argument() + method(T { a: 1 }) + payload() + second() + block() + closure() + left()
+}
