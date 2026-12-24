@@ -40,10 +40,11 @@ pub fn probe() -> usize {
         ("set-context.vva".to_string(), include_str!("../tests/diagnostics/set_constructor_inference.vva").to_string()),
         ("set-other-method.vva".to_string(), r#"use std::collections::BTreeSet;
 trait NumberText { fn to_string(&self) -> usize; }
-impl NumberText for str { fn to_string(&self) -> usize { 7usize } }
+struct Key;
+impl NumberText for Key { fn to_string(&self) -> usize { 7usize } }
 pub fn probe() -> usize {
     let mut names = BTreeSet::new();
-    names.insert("key".to_string());
+    names.insert(Key.to_string());
     names.len()
 }
 "#.to_string()),

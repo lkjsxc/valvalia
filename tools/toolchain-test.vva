@@ -513,7 +513,7 @@ pub fn main(mut world: World) { scenario(&mut world, false); scenario(&mut world
             // Both the user's Count and Iterator::count apply, as in Rust; no rewrite is offered.
             report.require(
                 checked.status == 1
-                    && contains(&checked.errors, b"E_TRAIT method count on str::Split<char> has 2 applicable implementations")
+                    && contains(&checked.errors, b"E_TRAIT method count is ambiguous between traits")
                     && !contains(&checked.errors, b"VALVALIA_EDITS "),
                 format!("custom count ambiguity: {}", display_bytes(&checked.errors)),
             );
