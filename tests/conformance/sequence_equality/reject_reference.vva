@@ -1,0 +1,4 @@
+// expect: reject E_TYPE 3
+// A reference to a Vec does not compare with an array value.
+fn same(values: &Vec<u8>) -> bool { let ok = values == [1u8]; ok }
+pub fn probe() -> i32 { if same(&vec![1]) { 1 } else { 0 } }

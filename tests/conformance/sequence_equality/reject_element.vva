@@ -1,0 +1,6 @@
+// expect: reject E_TYPE 5
+pub fn probe() -> i32 {
+    let values = vec![1u8];
+    let other = [1u16];
+    if values == other { 1 } else { 0 }
+}

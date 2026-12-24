@@ -1,0 +1,22 @@
+// expect: value 0
+// Operands run left to right, eq runs up to the first difference, and owned
+// operands drop at the end of the statement.
+use std::cell::Cell;
+struct Item<'a> { value: i64, compared: &'a Cell<i64>, dropped: &'a Cell<i64> }
+impl PartialEq for Item<'_> {
+    fn eq(&self, other: &Self) -> bool { self.compared.set(self.compared.get() + 1); self.value == other.value }
+}
+impl Drop for Item<'_> { fn drop(&mut self) { self.dropped.set(self.dropped.get() + 1); } }
+fn list(trace: &mut Vec<u8>) -> Vec<u8> { trace.push(1); vec![7] }
+fn fixed(trace: &mut Vec<u8>) -> [u8; 1] { trace.push(2); [7] }
+pub fn probe() -> i32 {
+    let mut trace = Vec::new();
+    if list(&mut trace) != fixed(&mut trace) || trace != [1, 2] { return 1; }
+    let compared = Cell::new(0);
+    let dropped = Cell::new(0);
+    let item = |value: i64| Item { value, compared: &compared, dropped: &dropped };
+    let equal = vec![item(1), item(2), item(3)] == [item(1), item(5), item(3)];
+    if equal || compared.get() != 2 || dropped.get() != 6 { return 2; }
+    if vec![item(1)] == [item(1), item(2)] || compared.get() != 2 { return 3; }
+    0
+}

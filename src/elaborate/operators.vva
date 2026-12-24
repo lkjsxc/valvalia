@@ -2,6 +2,7 @@
 //! method-name search. Operand materialization is shared by scalar and nominal
 //! paths so a failed hint cannot cause a source expression to run twice.
 use super::generic_check::BuiltinMethod;
+use super::sequences::Sequence;
 use super::{Builder, Result, a, err, ir, place_type};
 
 impl Builder<'_, '_> {
@@ -234,6 +235,96 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// The kind and element type of a Vec, slice or array operand, or of a reference to one.
+    fn sequence(&self, mut ty: usize) -> Option<(Sequence, usize)> {
+        let mut layers: usize = 0;
+        let mut exclusive = false;
+        while let ir::TypeKind::Ref { inner, mutable } = self.compiler.types[ty].kind {
+            layers += 1;
+            exclusive = exclusive || mutable;
+            ty = inner;
+        }
+        match self.compiler.types[ty].kind {
+            ir::TypeKind::Vec { inner } => Some((if layers == 0 { Sequence::Vec } else { Sequence::Nested }, inner)),
+            ir::TypeKind::Slice { inner, .. } => Some((match layers {
+                0 => Sequence::Slice, 1 => Sequence::SliceReference, _ => Sequence::Nested }, inner)),
+            ir::TypeKind::Array { inner, .. } => Some((match (layers, exclusive) {
+                (0, _) => Sequence::Array, (1, false) => Sequence::ArrayReference, _ => Sequence::Nested }, inner)),
+            _ => None,
+        }
+    }
+    /// The one element type of two different sequence types that compare with each other.
+    fn mixed_sequences(&self, mut left: usize, mut right: usize) -> Option<usize> {
+        while let (ir::TypeKind::Ref { inner: a, .. }, ir::TypeKind::Ref { inner: b, .. }) =
+            (&self.compiler.types[left].kind, &self.compiler.types[right].kind)
+        {
+            let next = (*a, *b);
+            left = next.0;
+            right = next.1;
+        }
+        let (left, first) = self.sequence(left)?;
+        let (right, second) = self.sequence(right)?;
+        if first == second && left.compares_with(right) { Some(first) } else { None }
+    }
+    /// A shared slice reference to the elements of a sequence place.
+    fn sequence_view(&mut self, place: ir::Place, ty: usize, element: usize, span: a::Span) -> Result<usize> {
+        if matches!(self.compiler.types[ty].kind, ir::TypeKind::Slice { .. }) {
+            return Ok(self.borrow(place, false, span.line)?.0);
+        }
+        let slice = self.compiler.intern(String::new(), ir::TypeKind::Slice { inner: element, mutable: false });
+        let reference = self.compiler.reference(slice, false);
+        let dst = self.temp(reference);
+        self.emit(ir::Op::SliceBorrow { dst, place, mutable: false }, span.line);
+        Ok(dst)
+    }
+    /// Compare two sequences of one type, or two that Rust compares element by
+    /// element: a Vec with a slice or array, and a slice with an array.
+    fn sequence_equality(&mut self, operation: &str, left_place: ir::Place, left_type: usize, right: usize,
+        span: a::Span) -> Result<(usize, usize)> {
+        let (left_place, target) = self.equality_referent(left_place, left_type);
+        let left = self.borrow(left_place, false, span.line)?.0;
+        // The other operand's own type types its literals when the two differ.
+        let expected = match self.equality_hint(right) {
+            Some(hint) if self.mixed_sequences(left_type, hint).is_some() => hint,
+            _ => left_type,
+        };
+        let (right_place, right_type) = self.equality_operand(right, Some(expected), span)?;
+        let (right_place, right_target) = self.equality_referent(right_place, right_type);
+        if right_type == left_type {
+            let right = self.borrow(right_place, false, span.line)?.0;
+            if self.compiler.depends_on_rigid(target) {
+                let function = self.compiler.comparison_contract(target, operation, span)?;
+                return Ok(self.equality_call(function, false, left, right, span));
+            }
+            return match self.compiler.types[target].kind {
+                ir::TypeKind::Vec { inner } => self.vector_equality_values(operation, left, right, inner, span),
+                ir::TypeKind::Slice { inner, .. } => self.slice_equality(operation, left, right, inner, span),
+                _ => {
+                    let (function, negate) = self.equality_implementation(target, operation, span)?;
+                    Ok(self.equality_call(function, negate, left, right, span))
+                }
+            };
+        }
+        let Some(element) = self.mixed_sequences(left_type, right_type) else {
+            return Err(err(span, "E_TYPE", &format!("equality operand types differ: {} and {}",
+                self.compiler.display_type(left_type), self.compiler.display_type(right_type))));
+        };
+        let left = self.sequence_view(ir::Place { local: left, projections: vec![ir::Projection::Deref] },
+            target, element, span)?;
+        let right = self.sequence_view(right_place, right_target, element, span)?;
+        self.slice_equality(operation, left, right, element, span)
+    }
+    fn slice_equality(&mut self, operation: &str, left: usize, right: usize, element: usize,
+        span: a::Span) -> Result<(usize, usize)> {
+        if self.compiler.depends_on_rigid(element) {
+            let slice = self.compiler.intern(String::new(), ir::TypeKind::Slice { inner: element, mutable: false });
+            let function = self.compiler.comparison_contract(slice, operation, span)?;
+            return Ok(self.equality_call(function, false, left, right, span));
+        }
+        let function = self.compiler.sequence_instance("__valvalia_slice_equal", element, span)?;
+        Ok(self.equality_call(function, operation == "!=", left, right, span))
+    }
+
     pub(super) fn equality_expr(
         &mut self,
         operation: &str,
@@ -247,7 +338,9 @@ impl Builder<'_, '_> {
             .equality_hint(left)
             .or_else(|| self.equality_hint(right));
         let (left_place, operand_type) = self.equality_operand(left, expected, span)?;
-        let result = if self.compiler.depends_on_rigid(operand_type) {
+        let result = if self.sequence(operand_type).is_some() {
+            self.sequence_equality(operation, left_place, operand_type, right, span)?
+        } else if self.compiler.depends_on_rigid(operand_type) {
             // This also handles a rigid result of a call whose type was not
             // available to the definition checker's initial hint-based path.
             let function = self
@@ -375,8 +468,7 @@ impl Builder<'_, '_> {
                     | ir::TypeKind::Box { .. }
                     | ir::TypeKind::Rc { .. }
                     | ir::TypeKind::Cell { .. }
-                    | ir::TypeKind::RefCell { .. }
-                    | ir::TypeKind::Array { .. } => {
+                    | ir::TypeKind::RefCell { .. } => {
                         let (function, negate) =
                             self.equality_implementation(target, operation, span)?;
                         let left = self.borrow(left_place, false, span.line)?.0;
@@ -388,33 +480,6 @@ impl Builder<'_, '_> {
                         let (right_place, _) = self.equality_referent(right_place, right_type);
                         let right = self.borrow(right_place, false, span.line)?.0;
                         self.equality_call(function, negate, left, right, span)
-                    }
-                    ir::TypeKind::Slice { inner, .. } => {
-                        let function = self.compiler.sequence_instance(
-                            "__valvalia_slice_equal",
-                            inner,
-                            span,
-                        )?;
-                        let left = self.borrow(left_place, false, span.line)?.0;
-                        let (right_place, right_type) =
-                            self.equality_operand(right, Some(operand_type), span)?;
-                        if right_type != operand_type {
-                            return Err(err(span, "E_TYPE", "equality operand types differ"));
-                        }
-                        let (right_place, _) = self.equality_referent(right_place, right_type);
-                        let right = self.borrow(right_place, false, span.line)?.0;
-                        self.equality_call(function, operation == "!=", left, right, span)
-                    }
-                    ir::TypeKind::Vec { inner } => {
-                        let left = self.borrow(left_place, false, span.line)?.0;
-                        let (right_place, right_type) =
-                            self.equality_operand(right, Some(operand_type), span)?;
-                        if right_type != operand_type {
-                            return Err(err(span, "E_TYPE", "equality operand types differ"));
-                        }
-                        let (right_place, _) = self.equality_referent(right_place, right_type);
-                        let right = self.borrow(right_place, false, span.line)?.0;
-                        self.vector_equality_values(operation, left, right, inner, span)?
                     }
                     _ => {
                         return Err(err(

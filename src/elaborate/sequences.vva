@@ -2,6 +2,30 @@
 use super::{Builder, Compiler, Result, a, err, ir};
 use std::collections::BTreeMap;
 
+/// An operand of a comparison between a Vec, slice or array and another of them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sequence {
+    Vec,
+    Slice,
+    SliceReference,
+    Array,
+    ArrayReference,
+    /// Behind references that no mixed comparison looks through.
+    Nested,
+}
+impl Sequence {
+    /// The pairs of different types that implement PartialEq in Rust. An array
+    /// on the left does not compare with a Vec.
+    pub(super) fn compares_with(self, other: Self) -> bool {
+        match self {
+            Self::Vec => !matches!(other, Self::Vec | Self::Nested),
+            Self::Slice | Self::SliceReference => matches!(other, Self::Vec | Self::Array),
+            Self::Array => matches!(other, Self::Slice | Self::SliceReference),
+            Self::ArrayReference | Self::Nested => false,
+        }
+    }
+}
+
 impl Builder<'_, '_> {
     fn sequence_call(
         &mut self,

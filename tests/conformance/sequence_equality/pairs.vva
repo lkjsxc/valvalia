@@ -1,0 +1,59 @@
+// expect: value 0
+// A Vec compares with a slice or array, and a slice with an array, as in Rust.
+fn borrowed(values: &Vec<u8>) -> bool { values == &[1, 2, 3] && values != &[1, 2] }
+fn owned() -> i32 {
+    let values: Vec<u8> = vec![1, 2, 3];
+    let same = [1u8, 2, 3];
+    if values != same || values != &same || values != same[..] || values != &same[..] { return 1; }
+    if values == [1, 2, 4] || values == &[1, 2] || values == [] { return 2; }
+    if values[..] != same || same != values[..] || &values[..] != same || same != &values[..] { return 3; }
+    if values[..] != values || &values[..] != values { return 4; }
+    if values != b"\x01\x02\x03" || !borrowed(&values) { return 5; }
+    if values[..2] != [1; 2] { 0 } else { 6 }
+}
+fn exclusive() -> i32 {
+    let mut values: Vec<u16> = vec![4, 5];
+    let copy = values.clone();
+    let part = &mut values[..];
+    if part != [4, 5] || copy != part { return 1; }
+    part[0] = 6;
+    if part == [4, 5] || copy == part { return 2; }
+    0
+}
+struct Pair { list: Vec<u16>, fixed: [u16; 2] }
+fn elements() -> i32 {
+    let words: Vec<&str> = vec!["a", "b"];
+    assert_eq!(words, ["a", "b"]);
+    assert_ne!(words, ["a"]);
+    let text = vec![String::from("x")];
+    let other = [String::from("x")];
+    if text != other || text.len() != other.len() { return 1; }
+    let nested: Vec<Vec<u8>> = vec![vec![1]];
+    if nested != [vec![1]] { return 2; }
+    let options: Vec<Option<u16>> = vec![None, Some(3)];
+    if options != [None, Some(3)] { return 3; }
+    let pair = Pair { list: vec![1, 2], fixed: [1, 2] };
+    let view = &pair;
+    if view.list != view.fixed || view.fixed != view.list[..] { return 4; }
+    // The array types the elements of a list that nothing else does.
+    let mut open = Vec::new();
+    open.push(200);
+    if open != [200u8] { return 5; }
+    let nan = 0.0f64 / 0.0;
+    if vec![nan] == [nan] || vec![0.0f64] != [-0.0] { return 6; }
+    0
+}
+fn generic<T: PartialEq + Copy, const N: usize>(part: &[T], fixed: [T; N]) -> bool {
+    let list = part.to_vec();
+    let equal = list == fixed;
+    assert!(equal == (list == &fixed) && equal == (fixed == part) && part == list);
+    assert!(equal != (list != fixed) && equal != (fixed != *part) && equal != (*part != fixed));
+    equal
+}
+pub fn probe() -> i32 {
+    if owned() != 0 { return owned(); }
+    if exclusive() != 0 { return 10 + exclusive(); }
+    if elements() != 0 { return 20 + elements(); }
+    if !generic(&[1u8, 2], [1, 2]) || generic(&["a"], ["b"]) || generic(&[1i64], [1, 1]) { return 30; }
+    0
+}

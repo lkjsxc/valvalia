@@ -1,6 +1,7 @@
 //! Definition-local inference. The graph records structural type constraints
 //! before IR construction; integer fallback happens only after those constraints
 //! have propagated. Method selection and ownership remain checked separately.
+use super::sequences::Sequence;
 use super::{Bindings, Compiler, Result, a, err, ir, is_copy};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1101,7 +1102,32 @@ impl Infer<'_, '_> {
         }
         Ok(())
     }
+    /// The elements of two operands that compare although one is a Vec, slice or
+    /// array and the other is another of these.
+    fn mixed_sequences(&self, left: Variable, right: Variable) -> Option<(Variable, Variable)> {
+        let (left, right, _) = self.compared_referents(left, right);
+        let (left, first) = self.sequence(left)?;
+        let (right, second) = self.sequence(right)?;
+        if left.compares_with(right) { Some((first, second)) } else { None }
+    }
+    fn sequence(&self, value: Variable) -> Option<(Sequence, Variable)> {
+        match self.shape(value)? {
+            Shape::Vec(element) => Some((Sequence::Vec, element)),
+            Shape::Slice(element) => Some((Sequence::Slice, element)),
+            Shape::Array(element, _) => Some((Sequence::Array, element)),
+            Shape::Ref(mutable, inner) => match self.shape(inner)? {
+                Shape::Slice(element) => Some((Sequence::SliceReference, element)),
+                Shape::Array(element, _) if !mutable => Some((Sequence::ArrayReference, element)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     fn equality(&mut self, left: Variable, right: Variable, span: a::Span) -> Result<()> {
+        if let Some((left, right)) = self.mixed_sequences(left, right) {
+            return self.unify(left, right, span)
+                .map_err(|problem| context(problem, "equality element types differ"));
+        }
         // Equality's trait/autoderef selection is not an inference rule.
         if matches!(self.shape(left), Some(Shape::Ref(..)))
             || matches!(self.shape(right), Some(Shape::Ref(..)))
@@ -3093,8 +3119,10 @@ impl Infer<'_, '_> {
             Obligation::Equality { left, right, span } => {
                 if self.equality_open(left, right, span) {
                     let (left, right, _) = self.compared_referents(left, right);
-                    self.watch(left, id);
-                    self.watch(right, id);
+                    for side in [left, right] {
+                        self.watch(side, id);
+                        if let Some(Shape::Ref(_, inner)) = self.shape(side) { self.watch(inner, id); }
+                    }
                     return Ok(false);
                 }
                 self.equality(left, right, span)?;
@@ -3492,8 +3520,8 @@ impl Infer<'_, '_> {
         (left, right, shared)
     }
     /// Wait while an operand is open beside String, a reference or another open
-    /// operand: String compares with str and &str. A number or any other known
-    /// type compares only with itself.
+    /// operand: String compares with str and &str, and Vec, slices and arrays with
+    /// each other. A number or any other known type compares only with itself.
     fn equality_open(&self, left: Variable, right: Variable, span: a::Span) -> bool {
         let (left, right, shared) = self.compared_referents(left, right);
         match (self.shape(left), self.shape(right)) {
@@ -3503,9 +3531,11 @@ impl Infer<'_, '_> {
                 shared || (!left.integer && !left.float && !right.integer && !right.float)
             }
             (Some(known), None) | (None, Some(known)) => {
-                shared || matches!(known, Shape::Ref(..)) || matches!(&known, Shape::Atom(name) if name == "str")
-                    || self.owned_string(&known, span)
+                shared || matches!(known, Shape::Ref(..) | Shape::Vec(_) | Shape::Slice(_) | Shape::Array(..))
+                    || matches!(&known, Shape::Atom(name) if name == "str") || self.owned_string(&known, span)
             }
+            // `values == &other` with `other` still open.
+            (Some(Shape::Vec(_)), Some(Shape::Ref(_, inner))) => self.shape(inner).is_none(),
             _ => false,
         }
     }

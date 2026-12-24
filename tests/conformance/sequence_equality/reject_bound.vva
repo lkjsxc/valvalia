@@ -1,0 +1,3 @@
+// expect: reject E_TRAIT 2
+fn same<T>(values: &Vec<T>, other: [T; 1]) -> bool { *values == other }
+pub fn probe() -> i32 { if same(&vec![1], [1]) { 1 } else { 0 } }

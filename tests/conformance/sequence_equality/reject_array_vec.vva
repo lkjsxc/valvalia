@@ -1,0 +1,6 @@
+// expect: reject E_TYPE 5
+// Rust has no comparison of an array on the left with a Vec.
+pub fn probe() -> i32 {
+    let values = vec![1u8];
+    if [1u8] == values { 1 } else { 0 }
+}
