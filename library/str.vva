@@ -1258,7 +1258,7 @@ impl TextView for String {
     fn trim_end<'a>(&'a self) -> &'a str { self.as_str().trim_end() }
     fn trim_start_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str { self.as_str().trim_start_matches(pattern) }
     fn trim_end_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str { self.as_str().trim_end_matches(pattern) }
-    fn is_char_boundary(&self, index: usize) -> bool { self.as_str().is_char_boundary(index) }
+    fn is_char_boundary(&self, index: usize) -> bool { self.boundary(index) }
     fn to_lowercase(&self) -> String { crate::unicode::text_lowercase(self.as_str()) }
     fn to_uppercase(&self) -> String { crate::unicode::text_uppercase(self.as_str()) }
     fn encode_utf16<'a>(&'a self) -> EncodeUtf16<'a> { self.as_str().encode_utf16() }

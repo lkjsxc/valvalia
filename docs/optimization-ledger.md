@@ -962,3 +962,36 @@ only eight, was slower than the loop up to about 128 elements.
 Keep. The remaining distance to Rust in the bit methods is one instruction
 against ten to twenty. The section on zero counts and byte swaps closes it for
 those. Short fills need a cheaper element loop.
+
+## Text validation and String edits (2026-12-25)
+
+A String keeps its bytes valid, but every `as_str`, and so every coercion to
+`&str`, validates the whole text again. Two changes reduce that cost without a
+new IR operation. The validator in `library/runtime.vva` decodes one character
+per step and accepts eight ASCII bytes with one load at every eighth byte.
+`truncate`, `pop`, `remove`, `insert`, `insert_str`, `split_off`, `drain`,
+`replace_range` and `String::is_char_boundary` look at the bytes at the ends of
+their range and no longer validate the rest of the text.
+
+Instructions per call on a shared Linux x86-64 host, median of three runs, one
+compiler for both columns. Rust is 1.97 with `-O`. Edits are two bytes from the
+end. ASCII text is all one-byte characters; every third character of the mixed
+text has three bytes. All results equal Rust's.
+
+| Operation, characters | Rust | Before | After |
+| --- | ---: | ---: | ---: |
+| `as_str`, 16 ASCII | 20 | 462 | 214 |
+| `as_str`, 128 ASCII | 20 | 2,590 | 564 |
+| `as_str`, 1024 ASCII | 22 | 19,615 | 3,365 |
+| `as_str`, 16 mixed | 20 | 990 | 1,060 |
+| `as_str`, 1024 mixed | 21 | 49,711 | 53,939 |
+| `split_off`, 1024 mixed | 192 | 149,876 | 774 |
+| `remove`, 1024 mixed | 33 | 50,024 | 652 |
+| `insert`, 1024 mixed | 43 | 100,306 | 1,345 |
+
+Mixed text takes 7 to 9 percent more instructions and about the same cycles.
+Trying a word after every ASCII character instead of at every eighth byte cost
+mixed text 15 to 25 percent more instructions than before, so it was not kept.
+
+Keep. `as_str` still grows with the text. Removing that needs an owned text type
+whose guarantee the checker holds.

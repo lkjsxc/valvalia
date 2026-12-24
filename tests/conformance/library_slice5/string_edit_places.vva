@@ -1,0 +1,60 @@
+// expect: value 0
+// Edits at every place of a text with one- to four-byte characters give what
+// rebuilding the text from its characters gives.
+fn build(chars: &Vec<char>, from: usize, to: usize) -> String {
+    let mut text = String::new();
+    for index in from..to { text.push(chars[index]); }
+    text
+}
+pub fn probe() -> i32 {
+    let source = String::from("a\u{e9}\u{732b}\u{1f408}bc\u{7ff}\u{800}\u{ffff}\u{10000}z");
+    let chars: Vec<char> = source.chars().collect();
+    let count = chars.len();
+    let mut at = 0usize;
+    for index in 0usize..count + 1 {
+        let head = build(&chars, 0, index);
+        let tail = build(&chars, index, count);
+        if head.len() != at || !source.is_char_boundary(at) { return 1; }
+
+        let mut text = source.clone();
+        if text.split_off(at) != tail || text != head { return 2; }
+        let mut text = source.clone();
+        text.truncate(at);
+        if text != head { return 3; }
+        for added in ["", "x", "\u{732b}\u{e9}"] {
+            let mut text = source.clone();
+            text.insert_str(at, added);
+            if text != head.clone() + added + &tail { return 4; }
+            let mut text = source.clone();
+            text.replace_range(at.., added);
+            if text != head.clone() + added { return 5; }
+            let mut text = source.clone();
+            text.replace_range(..at, added);
+            if text != String::from(added) + &tail { return 6; }
+        }
+        let mut text = source.clone();
+        text.insert(at, '\u{1f408}');
+        if text != head.clone() + "\u{1f408}" + &tail { return 7; }
+        let mut text = source.clone();
+        let taken: String = text.drain(at..).collect();
+        if taken != tail || text != head { return 8; }
+
+        if index < count {
+            let rest = build(&chars, index + 1, count);
+            let next = at + chars[index].len_utf8();
+            let mut text = source.clone();
+            if text.remove(at) != chars[index] || text != head.clone() + &rest { return 9; }
+            let mut text = source.clone();
+            text.replace_range(at..next, "yy");
+            if text != head.clone() + "yy" + &rest { return 10; }
+            let mut text = build(&chars, 0, index + 1);
+            if text.pop() != Some(chars[index]) || text != head { return 11; }
+            for inside in at + 1..next {
+                if source.is_char_boundary(inside) { return 12; }
+            }
+            at = next;
+        }
+    }
+    if source.is_char_boundary(at + 1) { return 13; }
+    0
+}
