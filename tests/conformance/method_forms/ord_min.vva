@@ -1,0 +1,4 @@
+// expect: value 1
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)] struct S(i32);
+impl S { fn min(&self, o: S) -> S { S(50) } }
+fn main() -> i32 { let s = S(1); s.min(S(3)).0 }

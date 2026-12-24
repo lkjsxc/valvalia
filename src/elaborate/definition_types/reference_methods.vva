@@ -1,8 +1,9 @@
 //! Equations of a dot call whose earliest receiver form is an implementation
-//! written for a reference. The ordinary selector repeats the choice and proves it.
+//! written for a reference, or a trait's method before the type's own. The ordinary selector repeats the choice and proves it.
 use super::*;
 use super::super::primitive_methods::{Receiver, adapted_rank, candidates};
-use super::super::reference_methods::{Supplied, authored, blanket_by_value, supplied};
+use super::super::generic_check::BuiltinMethod;
+use super::super::reference_methods::{Supplied, authored, blanket_by_value, builtin_form, competing, supplied};
 
 impl Infer<'_, '_> {
     fn receiver_form(&mut self, method: usize, owner: Variable, environment: &BTreeMap<String, Variable>) -> Option<Receiver> {
@@ -17,10 +18,67 @@ impl Infer<'_, '_> {
         }
     }
 
+    /// The forms of the referent's methods and whether each is the type's own.
+    /// None while a match is undecided.
+    fn referent_methods(&mut self, base: Variable, implementations: &[usize], name: &str, scope: a::ModuleId, span: a::Span)
+        -> Result<Option<Vec<(Receiver, bool)>>> {
+        let mut found = Vec::new();
+        for index in implementations {
+            if authored(self.source, *index) || !self.visible_trait(*index, scope, span)
+                || self.blanket_excluded(*index, base)? || self.boxed_excluded(*index, base)? { continue; }
+            let mut own = match self.implementation_environment(*index, base)? {
+                projection_equations::Match::No => continue,
+                projection_equations::Match::Deferred => return Ok(None),
+                projection_equations::Match::Yes(own) => own,
+            };
+            own.insert("Self".to_string(), base);
+            let Some(method) = crate::generics::implementation_method(self.source, *index, name) else { continue; };
+            if let Some(form) = self.receiver_form(method, base, &own) {
+                found.push((form, self.source.impls[*index].trait_ty.is_none()));
+            }
+        }
+        Ok(Some(found))
+    }
+
+    /// A builtin trait's method in an earlier form than the type's own.
+    fn builtin_header(&mut self, base: Variable, references: &[bool], name: &str, arguments: &[Variable],
+        result: Variable, location: (usize, a::ModuleId, a::Span)) -> Result<Option<bool>> {
+        let (id, scope, span) = location;
+        let Some(method) = BuiltinMethod::named(name) else { return Ok(None); };
+        let Some(Shape::Nominal(_, _)) = self.shape(base) else { return Ok(None); };
+        let Some(head) = self.shape_head(base) else { return Ok(None); };
+        let implementations = candidates(self.source, self.implementations, Some(head.as_str()), name);
+        if !implementations.iter().any(|index| self.source.impls[*index].trait_ty.is_none()) { return Ok(None); }
+        let Some(found) = self.referent_methods(base, &implementations, name, scope, span)? else {
+            self.watch_shape(base, id);
+            return Ok(Some(false));
+        };
+        let mut own: Option<usize> = None;
+        for (form, inherent) in found {
+            if !inherent { continue; }
+            if let Some(rank) = adapted_rank(references, references.len(), None, form) {
+                own = Some(match own { Some(previous) => previous.min(rank), None => rank });
+            }
+        }
+        let Some(own) = own else { return Ok(None); };
+        if !adapted_rank(references, references.len(), None, builtin_form(method)).is_some_and(|rank| rank < own)
+            || !self.implementations.derives(&head, method.required())
+                && !self.implementations.implements_builtin(method.required(), &head) { return Ok(None); }
+        if arguments.len() != method.arguments() { return Ok(Some(false)); }
+        match method {
+            BuiltinMethod::Clone => self.unify(result, base, span)?,
+            BuiltinMethod::CloneFrom => return Ok(Some(false)),
+            _ => {
+                let output = self.atom("bool");
+                self.unify(result, output, span)?;
+            }
+        }
+        Ok(Some(true))
+    }
+
     pub(super) fn reference_method_header(&mut self, receiver: Variable, name: &str, types: &[a::TypeId],
         arguments: &[Variable], result: Variable, location: (usize, a::ExprId, a::ModuleId, a::Span)) -> Result<Option<bool>> {
         let blanket = matches!(self.shape(receiver), Some(Shape::Ref(..))) && self.implementations.blanket_method(name);
-        if !blanket && !self.implementations.reference_method(name) { return Ok(None); }
         let (id, expression, scope, span) = location;
         let mut owners = vec![receiver];
         let mut references = Vec::new();
@@ -28,12 +86,44 @@ impl Infer<'_, '_> {
         while let Some(Shape::Ref(mutable, inner)) = self.shape(base) {
             references.push(mutable); owners.push(inner); base = inner;
         }
-        let Some(shape) = self.shape(base) else { self.watch(base, id); return Ok(Some(false)); };
+        let written = blanket || self.implementations.reference_method(name);
+        let Some(shape) = self.shape(base) else {
+            if !written { return Ok(None); }
+            self.watch(base, id);
+            return Ok(Some(false));
+        };
         let builtin = supplied(shape.primitive(), name);
-        if builtin == Supplied::Always { return Ok(None); }
+        if builtin == Supplied::Always { return self.builtin_header(base, &references, name, arguments, result, (id, scope, span)); }
+        let head = self.shape_head(base);
+        let implementations = candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), name);
+        // The rank of the type's own method when a trait's method of the same
+        // name may also apply, as the ordinary selector decides it.
+        let mut own: Option<usize> = None;
+        if !matches!(shape, Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) | Shape::Dyn(_))
+            && competing(self.source, &implementations, builtin) {
+            let Some(found) = self.referent_methods(base, &implementations, name, scope, span)? else {
+                self.watch_shape(receiver, id);
+                return Ok(Some(false));
+            };
+            let mut inherent = match builtin {
+                Supplied::Inherent(form) => adapted_rank(&references, references.len(), None, form),
+                _ => None,
+            };
+            let mut traits = false;
+            for (form, owned) in found {
+                if !owned { traits = true; continue; }
+                if let Some(rank) = adapted_rank(&references, references.len(), None, form) {
+                    inherent = Some(match inherent { Some(previous) => previous.min(rank), None => rank });
+                }
+            }
+            // Between traits alone the bounds decide, which only the selector proves.
+            if traits { own = inherent; }
+        }
+        let contested = own.is_some();
+        if !contested && !written { return Ok(None); }
         let mut variants: Vec<(Variable, usize, Option<bool>)> = Vec::new();
         for depth in 0..owners.len() {
-            if depth < references.len() { variants.push((owners[depth], depth, None)); }
+            if depth < references.len() || contested { variants.push((owners[depth], depth, None)); }
             for mutable in [false, true] {
                 let borrowed = self.shaped(Shape::Ref(mutable, owners[depth]));
                 let mut existing = false;
@@ -42,13 +132,21 @@ impl Infer<'_, '_> {
             }
         }
         let mut selected: Option<(usize, usize, usize, BTreeMap<String, Variable>)> = None;
+        let mut selected_fallback = false;
         let mut uncertain = false;
         for (owner, depth, autoref) in variants {
-            for candidate in candidates(self.source, self.implementations, None, name) {
-                if !self.visible_trait(candidate, scope, span) { continue; }
-                if !authored(self.source, candidate) && !(blanket && autoref.is_none() && references[depth]
+            let direct = depth == references.len() && autoref.is_none();
+            let considered = if direct { implementations.clone() } else { candidates(self.source, self.implementations, None, name) };
+            for candidate in considered {
+                if self.source.impls[candidate].trait_ty.is_none() || !self.visible_trait(candidate, scope, span) { continue; }
+                if !contested && !authored(self.source, candidate) && !(blanket && autoref.is_none()
+                    && depth < references.len() && references[depth]
                     && blanket_by_value(self.source, candidate, name)
                     && self.blanket_covers_reference(candidate, owner, owners[depth + 1])?) { continue; }
+                if contested && (self.blanket_excluded(candidate, owner)? || self.boxed_excluded(candidate, owner)?) { continue; }
+                // A library fallback only stands in when no other trait applies.
+                let fallback = contested && super::super::methods::library_fallback(self.source, candidate, name);
+                if fallback && selected.is_some() && !selected_fallback { continue; }
                 let mut environment = match self.implementation_environment(candidate, owner)? {
                     projection_equations::Match::No => continue,
                     projection_equations::Match::Deferred => { uncertain = true; continue; }
@@ -60,15 +158,23 @@ impl Infer<'_, '_> {
                 let Some(rank) = adapted_rank(&references, depth, autoref, form) else { continue; };
                 let previous = match &selected { Some((previous, _, _, _)) => Some(*previous), None => None };
                 match previous {
+                    Some(_) if selected_fallback && !fallback => {
+                        selected = Some((rank, candidate, method, environment));
+                        selected_fallback = false;
+                    }
                     Some(previous) if previous < rank => {}
                     Some(previous) if previous == rank => uncertain = true,
-                    _ => selected = Some((rank, candidate, method, environment)),
+                    _ => {
+                        selected = Some((rank, candidate, method, environment));
+                        selected_fallback = fallback;
+                    }
                 }
             }
         }
         if uncertain { self.watch_shape(receiver, id); return Ok(Some(false)); }
         let Some((rank, candidate, method, mut environment)) = selected else { return Ok(None); };
         // Any method of the referent at an earlier or equal form keeps ordinary lookup.
+        if own.is_some_and(|own| own <= rank) { return Ok(None); }
         let mut found = Vec::new();
         if let Supplied::Inherent(form) = builtin { found.push(form); }
         for (target, bound, _, _) in self.trait_headers.clone() {
@@ -84,8 +190,8 @@ impl Infer<'_, '_> {
                 }
             }
         }
-        let head = self.shape_head(base);
-        for index in candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), name) {
+        for index in implementations {
+            if contested { break; }
             if authored(self.source, index) || !self.visible_trait(index, scope, span) { continue; }
             let mut own = match self.implementation_environment(index, base)? {
                 projection_equations::Match::No => continue,

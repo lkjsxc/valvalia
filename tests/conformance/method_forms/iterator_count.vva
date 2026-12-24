@@ -1,0 +1,4 @@
+// expect: value 4
+struct It(i32); impl Iterator for It { type Item = i32; fn next(&mut self) -> Option<i32> { if self.0 > 0 { self.0 -= 1; Some(self.0) } else { None } } }
+impl It { fn count(&self) -> usize { 50 } }
+fn main() -> i32 { let b = It(4); let x = b.count() as i32; x }

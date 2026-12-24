@@ -1,0 +1,3 @@
+// expect: value 4
+trait L { fn len(self) -> usize; } impl L for String { fn len(self) -> usize { 4 } }
+fn main() -> i32 { let s = "ab".to_string(); s.len() as i32 }
