@@ -592,6 +592,29 @@ The six larger programs took 0.4% more to 4.8% fewer instructions. Keep.
 `for x in v.iter()` gains nothing: its cost is the call to `next` and the
 `Option` in memory. Rust also uses vector instructions in these loops.
 
+## Inline limit of an ordinary build (2026-12-25)
+
+An ordinary `build` now inlines bodies up to 48 operations instead of 32. The
+limit covers `next` of a slice iterator, so `for x in v.iter()` no longer calls
+it for each element. User instructions of one run on devmain, one compiler with
+two values of `--inline-limit`, identical output bytes:
+
+| Program | 32 | 48 | Change |
+| --- | ---: | ---: | ---: |
+| particle fluid | 2.01 G | 1.80 G | −10.6% |
+| order report | 11.63 G | 10.78 G | −7.3% |
+| SAT solver, 150 variables | 2.76 G | 2.58 G | −6.6% |
+| SAT solver, 200 variables | 12.99 G | 12.18 G | −6.2% |
+| script interpreter | 3.03 G | 2.87 G | −5.3% |
+| ordered store | 0.43 G | 0.38 G | −9.7% |
+| state explorer | 7.00 G | 6.66 G | −4.9% |
+| `for x in v.iter()` over 64 u64, per element | 50.8 | 32.4 | −36.2% |
+
+The compiler used 0.5% more instructions for the six programs, and their
+executables grew from 1,022,422 to 1,046,998 bytes (+2.4%). A limit of 40
+gained less. At 64 the order report took 27% more instructions than at 32, so
+the limit stays below that. Keep. The bootstrap policy of 64 did not change.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux
