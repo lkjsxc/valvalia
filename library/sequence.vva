@@ -651,6 +651,74 @@ impl<T: Copy> SliceCopy<T> for Vec<T> {
     }
 }
 
+/// Lazily removes the accepted elements of a range. The vector holds the elements
+/// already kept; the rest returns to it, in order, when the iterator is dropped.
+pub struct ExtractIf<'a, T, F> {
+    kept: &'a mut Vec<T>,
+    rest: crate::iter::IntoIter<T>,
+    left: usize,
+    predicate: F,
+}
+impl<'a, T, F: FnMut(&mut T) -> bool> crate::iter::Iterator for ExtractIf<'a, T, F> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> {
+        while self.left > 0 {
+            self.left -= 1;
+            if let Option::Some(mut value) = crate::iter::__valvalia_next(&mut self.rest) {
+                if (self.predicate)(&mut value) { return Option::Some(value); }
+                self.kept.push(value);
+            }
+        }
+        Option::None
+    }
+}
+impl<'a, T, F> Drop for ExtractIf<'a, T, F> {
+    fn drop(&mut self) {
+        while let Option::Some(value) = crate::iter::__valvalia_next(&mut self.rest) { self.kept.push(value); }
+    }
+}
+pub trait VecExtract<T> {
+    fn extract_if<'a, R: crate::range::RangeBounds<usize>, F: FnMut(&mut T) -> bool>(&'a mut self, range: R, predicate: F) -> ExtractIf<'a, T, F>;
+}
+impl<T> VecExtract<T> for Vec<T> {
+    fn extract_if<'a, R: crate::range::RangeBounds<usize>, F: FnMut(&mut T) -> bool>(&'a mut self, range: R, predicate: F) -> ExtractIf<'a, T, F> {
+        let (start, end) = checked_range(&range, self.len());
+        let rest = crate::iter::owned(self.split_off(start));
+        ExtractIf { kept: self, rest: rest, left: end - start, predicate: predicate }
+    }
+}
+
+/// Bytes without the ASCII whitespace at their ends.
+pub trait SliceAsciiTrim {
+    fn trim_ascii_start<'a>(&'a self) -> &'a [u8];
+    fn trim_ascii_end<'a>(&'a self) -> &'a [u8];
+    fn trim_ascii<'a>(&'a self) -> &'a [u8];
+}
+fn ascii_space(byte: u8) -> bool { byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 12u8 || byte == 13u8 }
+impl SliceAsciiTrim for [u8] {
+    fn trim_ascii_start<'a>(&'a self) -> &'a [u8] {
+        let mut start = 0usize;
+        while start < self.len() && ascii_space(self[start]) { start += 1; }
+        &self[start..]
+    }
+    fn trim_ascii_end<'a>(&'a self) -> &'a [u8] {
+        let mut end = self.len();
+        while end > 0 && ascii_space(self[end - 1]) { end -= 1; }
+        &self[..end]
+    }
+    fn trim_ascii<'a>(&'a self) -> &'a [u8] { self.trim_ascii_start().trim_ascii_end() }
+}
+impl SliceAsciiTrim for Vec<u8> {
+    fn trim_ascii_start<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii_start() }
+    fn trim_ascii_end<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii_end() }
+    fn trim_ascii<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii() }
+}
+impl<const N: usize> SliceAsciiTrim for [u8; N] {
+    fn trim_ascii_start<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii_start() }
+    fn trim_ascii_end<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii_end() }
+    fn trim_ascii<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii() }
+}
+
 pub trait VecClear<T> {
     fn clear(&mut self);
     fn truncate(&mut self, length: usize);

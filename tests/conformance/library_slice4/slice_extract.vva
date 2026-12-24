@@ -1,0 +1,20 @@
+// expect: value 0
+// extract_if is lazy: elements that were not visited stay. trim_ascii on bytes.
+pub fn probe() -> i32 {
+    let mut values = vec![1i32, 2, 3, 4, 5, 6];
+    let even: Vec<i32> = values.extract_if(1..5, |x| *x % 2 == 0).collect();
+    if even != vec![2i32, 4] || values != vec![1i32, 3, 5, 6] { return 1; }
+    let mut calls = 0;
+    {
+        let mut some = values.extract_if(.., |x| { calls += 1; *x += 10; *x == 13 });
+        if some.next() != Some(13) { return 2; }
+    }
+    if calls != 2 || values != vec![11i32, 5, 6] { return 3; }
+    let mut words = vec![String::from("a"), String::from("bb"), String::from("c")];
+    { let _ = words.extract_if(.., |_| true); }
+    if words.concat() != "abbc" { return 4; }
+    let text = b" \t\r\na b\n ";
+    if text.trim_ascii() != b"a b" || text.trim_ascii_start() != b"a b\n " || text.trim_ascii_end() != b" \t\r\na b" { return 5; }
+    if b"\x0Bx".trim_ascii().len() != 2 || vec![32u8, 32].trim_ascii().len() != 0 { return 6; }
+    0
+}
