@@ -24,6 +24,9 @@ pub(super) fn matches(pattern: Option<&Argument>, actual: Option<&Argument>) -> 
         (Some(pattern), Some(actual)) if pattern.position == actual.position => {
             matches!(pattern.region, TraitRegion::Implementation(_, _)) || pattern.region == actual.region
         }
+        // A concrete type records no lifetime. Such an implementation holds for
+        // every one, as its receiver cannot name it.
+        (Some(pattern), None) => matches!(pattern.region, TraitRegion::Implementation(_, _)),
         _ => false,
     }
 }

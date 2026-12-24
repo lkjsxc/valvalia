@@ -85,12 +85,17 @@ fn standard_operator(source: &Program, owner: usize, position: usize) -> bool {
         && position == 0usize
 }
 
+/// Sized adds no members and no lifetimes to a trait.
+fn sized(source: &Program, bound: TypeId) -> bool {
+    matches!(&source.types[bound].kind, Type::Path(path) if path.name == "Sized" && path.declaration.is_none())
+}
+
 fn check_trait(source: &Program, owner: usize, position: usize, span: Span) -> Result<(), Diagnostic> {
     let declaration = &source.traits[owner];
     let name = declaration.generics[position].name.as_str();
     if !standard_operator(source, owner, position)
         && (!declaration.associated.is_empty() || !declaration.constants.is_empty()
-            || !declaration.bounds.is_empty() || !declaration.predicates.is_empty()
+            || !declaration.bounds.iter().all(|bound| sized(source, *bound)) || !declaration.predicates.is_empty()
             || declaration.generics.iter().any(|p: &GenericParam| !p.bounds.is_empty() || p.default.is_some())) {
         return Err(Diagnostic::new(span, "E_UNSUPPORTED",
             "regional trait arguments require independent trait parameters and no associated members or supertraits"));

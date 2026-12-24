@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// No conversion takes a number to text.
+pub fn probe() -> usize { let text: String = 5i64.into(); text.len() }

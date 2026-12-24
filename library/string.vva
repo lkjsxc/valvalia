@@ -331,6 +331,21 @@ impl crate::ops::AddAssign<&String> for String {
     }
 }
 
+impl crate::convert::From<&str> for String {
+    fn from(value: &str) -> String { String::from_str(value) }
+}
+impl crate::convert::From<&String> for String {
+    fn from(value: &String) -> String { value.clone() }
+}
+impl crate::convert::From<char> for String {
+    fn from(value: char) -> String { let mut result = String::new(); result.push(value); result }
+}
+impl crate::convert::From<&str> for Vec<u8> {
+    fn from(value: &str) -> Vec<u8> { value.as_bytes().to_vec() }
+}
+impl crate::convert::From<String> for Vec<u8> {
+    fn from(value: String) -> Vec<u8> { value.into_bytes() }
+}
 impl Clone for String {
     fn clone(&self) -> Self { String::from_str(self.as_str()) }
 

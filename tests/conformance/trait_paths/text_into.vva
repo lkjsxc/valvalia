@@ -1,0 +1,21 @@
+// expect: value 48
+// witness: {}
+// Conversions of borrowed and owned text by `into`, `from` and a bound.
+struct Name { text: String }
+impl From<&str> for Name { fn from(text: &str) -> Name { Name { text: text.into() } } }
+fn named(text: impl Into<String>) -> usize { let text: String = text.into(); text.len() }
+fn owned<T: Into<String>>(value: T) -> String { value.into() }
+fn length(text: String) -> usize { text.len() }
+pub fn probe() -> usize {
+    let word = String::from("word");
+    let first: String = "abc".into();
+    let second: String = (&word).into();
+    let letter: String = 'é'.into();
+    let bytes: Vec<u8> = "xy".into();
+    let moved: Vec<u8> = word.clone().into();
+    let name: Name = "seven77".into();
+    let total = first.len() + second.len() + letter.len() + bytes.len() + moved.len() + name.text.len();
+    let total = total + named("abcd") + named(word.clone()) + named(&word) + owned("a").len() + owned('b').len();
+    let words: Vec<String> = vec!["one", "three"].into_iter().map(Into::into).collect();
+    total + length("ab".into()) + words[1].len() + String::from(&word).len() + <String as From<char>>::from('c').len()
+}
