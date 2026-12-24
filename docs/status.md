@@ -185,6 +185,7 @@
   on every width as checked source providers; Rust 1.97 agrees with debug
   assertions on and off.
   [Bits](../tests/conformance/pass/integer_bits.vva) ·
+  [bit places](../tests/conformance/pass/integer_bits_places.vva) ·
   [arithmetic](../tests/conformance/pass/integer_extended_signed.vva).
 
 - The library gains what ordinary programs reached for most in the Meeting 20

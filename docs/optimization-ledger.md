@@ -750,3 +750,48 @@ both from `check-library` and from checking an empty program.
 
 Keep. Comparing an explicit `--library-dir` with the embedded text costs about
 0.4 of the saving.
+
+## Slice fill and bit counting (2026-12-24)
+
+Programs ported from C and Rust spent most of their time in these library
+functions. Every bit method widened its receiver to u128 and looped over bits,
+bytes or halves. `fill` cloned and bounds-checked each element.
+
+Bit counting, zero counts, reversal and byte swaps now use fixed sequences of
+u64 shifts and masks for every width up to 64, and u128 joins two halves.
+Rotation uses two shifts in the receiver's own type. Filling 64 or more
+primitive scalars writes 32 elements, then copies the filled prefix after
+itself in rounds of at most 2048 elements with the existing checked bulk copy.
+Shorter fills and other element types keep the loop. No IR operation was added.
+
+Nanoseconds per call or per filled element, best of several runs, on a busy
+shared Ryzen 9 9955HX, Linux x86-64. The same compiler built both valvalia
+columns with the old and new library, at the default inline limit. Rust is
+1.97 with `-O` for baseline x86-64. Each bit row reads 4096 words of mixed
+magnitude 256 times and chains the results. Every receipt matched Rust's.
+
+| Operation | Rust | Before | After |
+| --- | ---: | ---: | ---: |
+| `u32::count_ones` | 1.42 | 38.3 | 2.61 |
+| `u64::count_ones` | 1.58 | 53.1 | 2.57 |
+| `u64::leading_zeros` | 0.83 | 33.1 | 4.95 |
+| `u64::trailing_zeros` | 0.83 | 34.9 | 2.95 |
+| `u32::reverse_bits` | 1.24 | 196 | 4.92 |
+| `u64::reverse_bits` | 1.32 | 355 | 4.91 |
+| `u128::reverse_bits` | 1.68 | 657 | 10.3 |
+| `u64::swap_bytes` | 0.89 | 33.7 | 2.47 |
+| `u64::rotate_left` | 0.86 | 5.50 | 0.97 |
+| fill 1 u64 | 1.61 | 3.89 | 4.94 |
+| fill 16 u64 | 0.111 | 0.695 | 0.617 |
+| fill 64 u64 | 0.073 | 0.564 | 0.520 |
+| fill 256 u64 | 0.071 | 0.595 | 0.346 |
+| fill 1024 u64 | 0.079 | 0.591 | 0.133 |
+| fill 256 u8 | 0.008 | 0.632 | 0.219 |
+
+A fill of one element takes about 19 more instructions than before. From 32
+elements on it takes fewer. Starting the bulk copy at 32 elements, or after
+only eight, was slower than the loop up to about 128 elements.
+
+Keep. The remaining distance to Rust in the bit methods is one instruction
+against ten to twenty. Closing it needs checked IR operations for `bsr`, `bsf`
+and `bswap`. Short fills need a cheaper element loop.

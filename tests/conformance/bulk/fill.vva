@@ -1,0 +1,23 @@
+// expect: value 0
+// witness: {}
+// A slice fill writes a short prefix by element and copies it after itself in
+// rounds. Lengths around each step keep the elements outside the slice.
+fn fills<T: Clone + PartialEq>(old: T, new: T) -> i64 {
+    let mut wrong = 0i64;
+    for n in [0usize, 1, 31, 32, 33, 63, 64, 65, 127, 128, 129, 2047, 2048, 2049, 4097] {
+        let mut values = vec![old.clone(); n + 5];
+        values[3..n + 3].fill(new.clone());
+        for i in 0usize..n + 5 {
+            let inside = i >= 3 && i < n + 3;
+            if (values[i] == new) != inside || (values[i] == old) == inside { wrong += 1; }
+        }
+        values.fill(old.clone());
+        for value in values.iter() { if *value != old { wrong += 1; } }
+    }
+    wrong
+}
+pub fn probe() -> i64 {
+    fills(1u8, 2u8) + fills(-1i16, 300i16) + fills(0u64, u64::MAX) + fills(1u128, 1u128 << 100u32)
+        + fills(false, true) + fills('a', '\u{10ffff}') + fills(0.5f64, -2.0f64)
+        + fills(String::from("old"), String::from("new"))
+}

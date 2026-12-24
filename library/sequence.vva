@@ -1316,13 +1316,7 @@ impl<T: Clone> VecResize<T> for Vec<T> {
         }
         self.push(value);
     }
-    fn fill(&mut self, value: T) {
-        let mut index = 0usize;
-        while index < self.len() {
-            self[index] = value.clone();
-            index += 1;
-        }
-    }
+    fn fill(&mut self, value: T) { self.as_mut_slice().fill(value) }
 }
 
 /// Remove consecutive equal elements, keeping the first of each run.
@@ -1434,10 +1428,18 @@ impl<T: Clone> SlicePermute<T> for [T] {
         }
     }
     fn fill(&mut self, value: T) {
+        // As in extend_from_slice, a short fill never repays the bulk copy.
+        let bulk = self.len() >= 64 && __valvalia_scalar::<T>();
+        let mut filled = if bulk { 32usize } else { self.len() };
         let mut index = 0usize;
-        while index < self.len() {
-            self[index] = value.clone();
-            index += 1;
+        while index < filled { self[index] = value.clone(); index += 1; }
+        // Copy the filled prefix after itself, doubling it up to a size that
+        // stays in the nearest cache.
+        while filled < self.len() {
+            let round = if filled < 2048 { filled } else { 2048usize };
+            let (front, rest) = self.split_at_mut(filled);
+            __valvalia_slice_copy(rest, &front[..round]);
+            filled += round;
         }
     }
     fn sort_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, mut compare: F) {
