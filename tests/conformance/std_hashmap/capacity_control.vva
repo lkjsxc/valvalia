@@ -1,0 +1,44 @@
+// expect: value 42
+// witness: {}
+// Shrinking keeps every entry and the asked-for capacity; an impossible size is an error.
+use std::collections::{HashMap, TryReserveError};
+fn holds(map: &HashMap<i64, i64>, from: i64, to: i64) {
+    assert_eq!(map.len() as i64, to - from);
+    for key in from..to { assert_eq!(map.get(&key).copied(), Some(key * 3)); }
+    assert_eq!(map.get(&to), None);
+}
+fn grow(map: &mut HashMap<i64, i64>, by: usize) -> Result<usize, TryReserveError> { map.try_reserve(by)?; Ok(map.capacity()) }
+pub fn probe() -> i64 {
+    let mut map: HashMap<i64, i64> = HashMap::with_capacity(500);
+    map.shrink_to(1000);
+    assert!(map.capacity() >= 500);
+    for key in 0i64..60 { map.insert(key, key * 3); }
+    map.shrink_to(100);
+    assert!(map.capacity() >= 100 && map.capacity() < 500);
+    holds(&map, 0, 60);
+    for key in 0i64..20 { map.remove(&key); }
+    map.shrink_to(1);
+    assert!(map.capacity() >= 40);
+    holds(&map, 20, 60);
+    for key in 20i64..57 { map.remove(&key); }
+    let before = map.capacity();
+    map.shrink_to_fit();
+    assert!(map.capacity() >= 3 && map.capacity() < before);
+    holds(&map, 57, 60);
+    for key in 60i64..90 { map.insert(key, key * 3); }
+    holds(&map, 57, 90);
+    map.clear();
+    map.shrink_to_fit();
+    assert_eq!(map.capacity(), 0);
+    assert_eq!(map.get(&1), None);
+    assert_eq!(map.remove(&1), None);
+    map.insert(1, 3);
+    holds(&map, 1, 2);
+    assert!(grow(&mut map, 200).unwrap() >= 201);
+    let error = grow(&mut map, usize::MAX).unwrap_err();
+    assert_eq!(format!("{:?}", error), "TryReserveError { kind: CapacityOverflow }");
+    assert_eq!(error.to_string(), "memory allocation failed because the computed capacity exceeded the collection's maximum");
+    assert!(map.try_reserve(usize::MAX / 2).is_err());
+    holds(&map, 1, 2);
+    42
+}
