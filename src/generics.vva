@@ -2453,7 +2453,8 @@ impl ImplementationIndex {
 
     /// A provided associated function belongs to each implementation that does
     /// not override it. This only supplies candidates; callers still prove the
-    /// implementation and enforce trait scope before selecting a function.
+    /// implementation and enforce trait scope before selecting a function. A
+    /// path reaches a method with a receiver as well as one without.
     pub(crate) fn associated_method_candidates_by_head(
         &self, source: &Program, head: Option<&str>, name: &str,
     ) -> Vec<usize> {
@@ -2480,7 +2481,7 @@ impl ImplementationIndex {
             let provided = declaration.methods.iter().any(|method| {
                 let function = &source.functions[*method];
                 function.name == name && function.body.is_some()
-                    && function.params.first().is_some_and(|parameter| parameter.name == "self") == receiver
+                    && (!receiver || function.params.first().is_some_and(|parameter| parameter.name == "self"))
             });
             if !provided { continue; }
             for candidate in self.trait_candidates_by_head(owner, head) {

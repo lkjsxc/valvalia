@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0308"}
+// A path adds no reference to the receiver.
+struct Count(i64);
+impl Count { fn get(&self) -> i64 { self.0 } }
+pub fn probe() -> i64 { let count = Count(4); Count::get(count) }

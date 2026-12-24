@@ -382,8 +382,6 @@ impl super::Builder<'_, '_> {
         }
         let mut candidates = Vec::new();
         for candidate in self.compiler.declared_methods(receiver, name)? {
-            if self.compiler.source.functions[candidate.method].params.first()
-                .is_some_and(|parameter| parameter.name == "self") { continue; }
             let mut visible = false;
             for (declaration, item) in self.compiler.source.declarations.iter().enumerate() {
                 if matches!(item.item, a::Item::Trait(index) if index == candidate.declaration) {
@@ -462,14 +460,10 @@ impl super::Builder<'_, '_> {
             let canonical = provider.is_some() && declaration == provider;
             let mut methods = Vec::new();
             if let Some(candidate) = crate::generics::implementation_method(self.compiler.source, index, name) {
-                let function = &self.compiler.source.functions[candidate];
+                // `Owner::method(value)` passes the receiver as an ordinary first
+                // argument, without the references that a method call adds.
                 let selected = match fixed { Some(source) => source == candidate, None => true };
-                if function.name == name
-                    && (canonical || function.params.first().is_none_or(|parameter| parameter.name != "self"))
-                    && selected
-                {
-                    methods.push(candidate);
-                }
+                if self.compiler.source.functions[candidate].name == name && selected { methods.push(candidate); }
             }
             if methods.is_empty() { continue; }
             let mut substitutions = BTreeMap::new();

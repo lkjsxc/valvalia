@@ -195,8 +195,7 @@ impl Infer<'_, '_> {
                 let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
                 for method in &self.source.traits[owner].methods {
                     let function = &self.source.functions[*method];
-                    if function.name == name && function.params.len() == arguments.len()
-                        && function.params.first().is_none_or(|parameter| parameter.name != "self") {
+                    if function.name == name && function.params.len() == arguments.len() {
                         if selected.is_some() { return Ok(false); }
                         selected = Some((*method, environment.clone()));
                     }
@@ -246,10 +245,7 @@ impl Infer<'_, '_> {
             };
             if let Some(method) = crate::generics::implementation_method(self.source, candidate, name) {
                 let function = &self.source.functions[method];
-                if function.name != name || function.params.len() != arguments.len()
-                    || (!canonical && function.params.first().is_some_and(|parameter| parameter.name == "self")) {
-                    continue;
-                }
+                if function.name != name || function.params.len() != arguments.len() { continue; }
                 if implementation.trait_ty.is_none() {
                     if crate::resolve::visible(self.source, self.names.scope(&function.module), function.public, scope) {
                         inherent.push((candidate, method, environment.clone()));

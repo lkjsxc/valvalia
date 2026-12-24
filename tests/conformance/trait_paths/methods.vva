@@ -1,0 +1,27 @@
+// expect: value 1250
+// witness: {}
+// A method called through its type takes the receiver as its first argument.
+// An inherent method comes before a trait's; a provided one counts as well.
+trait Size {
+    fn size(&self) -> i64;
+    fn twice(&self) -> i64 { self.size() * 2 }
+}
+struct Pack<T> { items: Vec<T> }
+impl<T> Pack<T> {
+    fn size(&self) -> i64 { self.items.len() as i64 }
+    fn put(&mut self, item: T) { self.items.push(item); }
+    fn first(&self) -> &T { &self.items[0] }
+    fn open(self) -> Vec<T> { self.items }
+}
+impl<T> Size for Pack<T> { fn size(&self) -> i64 { 100 } }
+fn doubled<T: Size>(value: &T) -> i64 { T::twice(value) }
+pub fn probe() -> i64 {
+    let mut pack = Pack { items: vec![4i64, 5] };
+    Pack::put(&mut pack, 6);
+    let inherent = Pack::size(&pack) + Pack::<i64>::size(&pack);
+    let through = Size::size(&pack) + <Pack<i64> as Size>::size(&pack);
+    let provided = Pack::twice(&pack) + doubled(&pack);
+    let first = *Pack::first(&pack);
+    let last = Pack::open(pack)[2];
+    inherent + through + provided * 2 + first + last * 40
+}

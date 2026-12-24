@@ -514,7 +514,6 @@ impl Infer<'_, '_> {
             for method in &implementation.methods {
                 let function = &self.source.functions[*method];
                 if function.name == name
-                    && function.params.first().is_none_or(|p| p.name != "self")
                     && function.params.len() == arguments.len()
                     && crate::resolve::visible(
                         self.source,
@@ -547,10 +546,7 @@ impl Infer<'_, '_> {
                     if self.source.impls[candidate].trait_ty.is_none() { continue; }
                     let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { continue; };
                     let alternative = &self.source.functions[method];
-                    if alternative.params.len() == arguments.len()
-                        && alternative.params.first().is_none_or(|parameter| parameter.name != "self") {
-                        return Ok(None);
-                    }
+                    if alternative.params.len() == arguments.len() { return Ok(None); }
                 }
                 break;
             }

@@ -1835,8 +1835,12 @@ an annotation, a parameter, a field or the function's result. `_` also stands fo
 as in `<Vec<_> as From<_>>::from(values)`. If nothing fixes the type, the call
 [needs an annotation](../tests/conformance/trait_paths/reject_open.vva). The chosen
 type must [implement the trait](../tests/conformance/trait_paths/reject_bound.vva).
-Such a path is only a call: naming the function as a value is refused, and so is
-a call on a bound whose inferred trait arguments hold borrows.
+A call on a bound whose inferred trait arguments hold borrows is refused.
+
+A path also calls [a method with a receiver](../tests/conformance/trait_paths/methods.vva),
+as in `Pack::size(&pack)`. The receiver is then an ordinary first argument, so
+[no reference is added](../tests/conformance/trait_paths/reject_method_value.vva).
+A destructor [cannot be called](../tests/conformance/trait_paths/reject_destructor.vva).
 
 Const `usize` parameters are supported on structs, enums, free functions,
 inherent functions and implementation blocks whose receiver or trait arguments
@@ -2106,6 +2110,7 @@ Fixed callable input regions create private definition-verification obligations.
 Reference leaves through aliases/tuples/nominal fields must outlive required regions
 using input facts and declared/implied outlives edges; local storage cannot prove a
 universal input region. Helper calls transport fixed type-family leaf requirements.
+
 A fixed closure input cannot satisfy a fresh higher-ranked input.
 On a function type parameter, `F: for<'a> Fn(&'a T) -> U` accepts one named
 binder used once on a direct input reference. `FnMut` and `FnOnce` follow the

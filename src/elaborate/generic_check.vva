@@ -1694,16 +1694,7 @@ impl Compiler<'_> {
             None
         };
         if self.contracts.is_some() {
-            let mut candidates = Vec::new();
-            for candidate in self.declared_methods(base, name)? {
-                if self.source.functions[candidate.method]
-                    .params
-                    .first()
-                    .is_none_or(|p| p.name != "self")
-                {
-                    candidates.push(candidate);
-                }
-            }
+            let mut candidates = self.declared_methods(base, name)?;
             if candidates.len() > 1 {
                 return Err(err(
                     span,

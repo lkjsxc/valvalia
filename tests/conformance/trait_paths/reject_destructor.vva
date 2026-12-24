@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0040"}
+struct Guard(i64);
+impl Drop for Guard { fn drop(&mut self) { self.0 = 0; } }
+pub fn probe() -> i64 { let mut guard = Guard(1); Guard::drop(&mut guard); guard.0 }

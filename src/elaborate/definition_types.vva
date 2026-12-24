@@ -2512,7 +2512,7 @@ impl Infer<'_, '_> {
                             return Err(err(span, "E_TYPE", "Option declaration is unavailable"));
                         };
                         self.shaped(Shape::Nominal(option, vec![character]))
-                    } else if path.declaration.is_none()
+                    } else if path.declaration.is_none() && path.qualification.is_none()
                         && matches!(path.name.as_str(), "drop" | "std::mem::drop")
                     {
                         self.atom("()")

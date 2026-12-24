@@ -4945,7 +4945,7 @@ impl Builder<'_, '_> {
         if path.declaration.is_none() && path.name == "std::fmt::__valvalia_invoke" {
             return self.invoke_format_arguments(args, span);
         }
-        if path.declaration.is_none() && (path.name == "drop" || path.name == "std::mem::drop") {
+        if path.declaration.is_none() && path.qualification.is_none() && (path.name == "drop" || path.name == "std::mem::drop") {
             if args.len() != 1 {
                 return Err(err(span, "E_TYPE", "drop requires one argument"));
             }

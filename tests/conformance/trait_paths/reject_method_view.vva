@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The result borrows the receiver, as with a method call.
+struct Text { text: String }
+impl Text { fn view(&self) -> &str { self.text.as_str() } }
+pub fn probe() -> i64 {
+    let view: &str;
+    { let text = Text { text: String::from("abc") }; view = Text::view(&text); }
+    view.len() as i64
+}
