@@ -108,10 +108,11 @@ impl<H: Host> Interpreter<'_, H> {
             }
             ir::IntrinsicOp::RcTake if values.len() == 1 => {
                 let (ty, value) = values.pop().unwrap();
-                let (TypeKind::Rc { inner }, Value::Rc(handle)) = (self.kind(ty)?, value) else {
-                    return Err(self.invalid("rc_take requires a handle"));
+                let inner = match self.kind(ty)? {
+                    TypeKind::Rc { inner } => *inner,
+                    _ => return Err(self.invalid("rc_take requires a handle")),
                 };
-                let inner = *inner;
+                let Value::Rc(handle) = value else { return Err(self.invalid("rc_take requires a handle")); };
                 if inner != destination { return Err(self.invalid("rc_take result type differs")); }
                 if self.rc_count(&handle, inner)? != 1u64 { return Err(self.trap(9, "precondition failed")); }
                 let Some(payload) = self.release_rc(&handle)? else {
