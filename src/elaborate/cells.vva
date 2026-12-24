@@ -87,8 +87,8 @@ impl Compiler<'_> {
             _ => None,
         }
     }
-    /// Referent selected implicitly for methods and indexing: references and
-    /// guards, but not Box, which keeps its existing explicit rules.
+    /// Referent selected implicitly for methods: references and guards. A box
+    /// has methods of its own, so `box_methods` decides when to go through it.
     pub(super) fn borrowed_pointee(&self, ty: usize) -> Option<usize> {
         match self.types[ty].kind {
             ir::TypeKind::Ref { inner, .. } => Some(inner),

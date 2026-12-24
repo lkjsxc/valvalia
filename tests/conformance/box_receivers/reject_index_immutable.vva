@@ -1,0 +1,2 @@
+// expect: reject E_BORROW
+fn main() -> i64 { let b = Box::new(vec![1i64]); b[0] = 2; b[0] }

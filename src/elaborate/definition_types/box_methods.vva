@@ -6,6 +6,29 @@ use super::super::primitive_methods::candidates;
 use super::super::reference_methods::authored;
 
 impl Infer<'_, '_> {
+    /// What an index applies to: below every reference, and below every box
+    /// for which the program does not implement Index. A range has no trait.
+    pub(super) fn indexed_receiver(&mut self, source: Variable, range: bool, location: (usize, a::Span))
+        -> Result<Option<(Variable, Shape)>> {
+        let (id, span) = location;
+        let mut current = source;
+        loop {
+            let Some((receiver, shape)) = self.strip_references(current, id) else { return Ok(None); };
+            let Shape::Box(inner) = shape else { return Ok(Some((receiver, shape))); };
+            if !range && self.box_indexed(receiver, span)? { return Ok(Some((receiver, shape))); }
+            current = inner;
+        }
+    }
+
+    fn box_indexed(&mut self, boxed: Variable, span: a::Span) -> Result<bool> {
+        let Ok((_, owner)) = super::super::numeric_operators::declaration(self.source, self.names,
+            super::super::numeric_operators::Operator::Index, span) else { return Ok(false); };
+        for candidate in self.implementations.trait_candidates_by_head(owner, Some("Box")) {
+            if !matches!(self.implementation_environment(candidate, boxed)?, projection_equations::Match::No) { return Ok(true); }
+        }
+        Ok(false)
+    }
+
     /// The receiver below every box that lacks this method. None while the
     /// contents of a box are still unknown.
     pub(super) fn box_contents(&mut self, mut receiver: Variable, name: &str,

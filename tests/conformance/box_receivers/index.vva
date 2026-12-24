@@ -1,0 +1,13 @@
+// expect: value 1234567
+struct P { x: Vec<i64>, y: Vec<i64> }
+fn get(b: &Box<Vec<i64>>) -> i64 { b[1] }
+fn set(b: &mut Box<Vec<i64>>) { b[1] = 2; }
+fn main() -> i64 {
+    let mut array = Box::new(Box::new([1i64, 9])); let mut list = Box::new(vec![9i64, 9]); set(&mut list);
+    let mut rows = vec![Box::new(vec![1i64, 2]), Box::new(vec![3i64])]; rows[0][1] += 1; rows[1][0] = 4;
+    let mut pair = Box::new(P { x: vec![1], y: vec![2] }); let r = &mut pair.x[0]; pair.y[0] = 5; *r += 5;
+    let mut add = |i: usize| { array[i] -= 2; }; add(1); let words = Box::new(vec![String::from("seventy")]);
+    let n = words[0].len() as i64;
+    let digits = [array[0], get(&list), rows[0][1], rows[1][0], pair.y[0], pair.x[0], n];
+    digits.iter().fold(0i64, |t, d| t * 10 + *d) + array[1] - 7
+}

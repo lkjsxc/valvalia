@@ -3102,7 +3102,7 @@ impl Infer<'_, '_> {
                 range,
                 span,
             } => {
-                let Some((receiver, shape)) = self.strip_references(source, id) else {
+                let Some((receiver, shape)) = self.indexed_receiver(source, range, (id, span))? else {
                     return Ok(false);
                 };
                 match shape {
@@ -3586,7 +3586,7 @@ impl Infer<'_, '_> {
             let a::Expr::Index { value, index } = self.source.exprs[*expression].kind else { continue; };
             let (Some(receiver), Some(query)) = (expressions.get(&value), expressions.get(&index)) else { continue; };
             let mut receiver = *receiver;
-            while let Some(Shape::Ref(_, inner)) = self.shape(receiver) { receiver = inner; }
+            while let Some(Shape::Ref(_, inner) | Shape::Box(inner)) = self.shape(receiver) { receiver = inner; }
             let Some(Shape::Nominal(nominal, arguments)) = self.shape(receiver) else { continue; };
             if Some(nominal) != map.declaration || arguments.is_empty() { continue; }
             let Some(Shape::Ref(_, inner)) = self.shape(*query) else { continue; };
@@ -3644,7 +3644,7 @@ impl Infer<'_, '_> {
         for id in 0..self.obligations.len() {
             if let Some(Obligation::Index { expression, source, index, span, .. }) = self.obligations[id].clone() {
                 let mut receiver = source;
-                while let Some(Shape::Ref(_, inner)) = self.shape(receiver) { receiver = inner; }
+                while let Some(Shape::Ref(_, inner) | Shape::Box(inner)) = self.shape(receiver) { receiver = inner; }
                 if !matches!(self.shape(receiver), Some(Shape::Nominal(_, _)))
                     && self.shape(index).is_none() {
                     let usize = self.atom("usize");

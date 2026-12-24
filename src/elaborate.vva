@@ -2551,7 +2551,7 @@ impl Builder<'_, '_> {
             }
             a::Expr::Index { value, index } => {
                 let mut t = self.hint(value)?;
-                while let Some(inner) = self.compiler.borrowed_pointee(t) {
+                while let Some(inner) = self.compiler.indexed_pointee(t) {
                     t = inner;
                 }
                 if self.is_range(index) {
@@ -2662,7 +2662,7 @@ impl Builder<'_, '_> {
                     Some(ty) => ty,
                     None => return Err(err(node.span, "E_TYPE", "invalid index base")),
                 };
-                while let Some(inner) = self.compiler.borrowed_pointee(ty) {
+                while let Some(inner) = self.compiler.indexed_pointee(ty) {
                     place.projections.push(ir::Projection::Deref);
                     ty = inner;
                 }
@@ -5827,6 +5827,7 @@ impl Builder<'_, '_> {
                     name,
                 );
                 for index in impls {
+                    if box_methods::library_view(self.compiler.source, index, name) { continue; }
                     let im = self.compiler.source.impls[index].clone();
                     let mut sub = BTreeMap::new();
                     if !self.infer_type_matches(im.target, base, &mut sub)? {

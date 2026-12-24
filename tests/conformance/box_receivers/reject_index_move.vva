@@ -1,0 +1,2 @@
+// expect: reject E_BORROW
+fn main() -> usize { let b = Box::new(vec![String::from("a")]); let s = b[0]; s.len() }

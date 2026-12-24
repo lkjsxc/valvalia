@@ -2,6 +2,7 @@
 //! other name is looked up on the contents, as if the source wrote `(*b).m()`.
 //! A box of a dyn type keeps its existing lookup.
 use super::{Builder, Result, a, err, ir};
+use std::collections::BTreeMap;
 use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
 use super::primitive_methods::{Receiver, adapted_rank};
 
@@ -29,6 +30,27 @@ pub(super) fn form(mutable: bool) -> Receiver {
 
 pub(super) fn ambiguous(name: &str, span: a::Span) -> a::Diagnostic {
     err(span, "E_TRAIT", &format!("method {name} is ambiguous between Box and a trait in scope"))
+}
+
+impl super::Compiler<'_> {
+    /// The next type an index looks at: through references and guards, and
+    /// through a box unless the program implements Index for that box.
+    pub(super) fn indexed_pointee(&mut self, ty: usize) -> Option<usize> {
+        let ir::TypeKind::Box { inner } = self.types[ty].kind else { return self.borrowed_pointee(ty); };
+        let span = a::Span::default();
+        let Ok((_, owner)) = super::numeric_operators::declaration(self.source, &self.names,
+            super::numeric_operators::Operator::Index, span) else { return Some(inner); };
+        let candidates = self.implementations.candidates(&self.types, &self.applications, ty,
+            &crate::generics::TraitIdentity::Declared(owner));
+        for index in candidates {
+            let target = self.source.impls[index].target;
+            let mut substitutions = BTreeMap::new();
+            if !self.infer_type_bindings(target, ty, &mut substitutions).unwrap_or(false) { continue; }
+            // Matching only binds the parameters; the target must also be this type.
+            if self.resolve(target, &substitutions).ok() == Some(ty) { return None; }
+        }
+        Some(inner)
+    }
 }
 
 impl Builder<'_, '_> {

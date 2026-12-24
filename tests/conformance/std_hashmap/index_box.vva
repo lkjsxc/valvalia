@@ -1,0 +1,6 @@
+// expect: value 42
+// witness: {}
+pub fn probe() -> i64 {
+    let value: Box<[i64; 2]> = Box::new([42, 0]);
+    value[0]
+}
