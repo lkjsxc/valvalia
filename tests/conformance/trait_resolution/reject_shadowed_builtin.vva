@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustCode":"E0277"}
+struct Vec<T>(T);
+trait Copies: Clone {}
+impl Copies for Vec<i64> {}
+pub fn probe() -> i64 { 7 }

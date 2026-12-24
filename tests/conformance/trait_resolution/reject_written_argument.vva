@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT 7
+// witness: {"rustCode":"E0277"}
+struct G<T>(T);
+struct Bare;
+impl<T> Clone for G<T> where T: Clone { fn clone(&self) -> Self { G(self.0.clone()) } }
+trait Copies: Clone {}
+impl Copies for G<Bare> {}
+pub fn probe() -> i64 { 7 }

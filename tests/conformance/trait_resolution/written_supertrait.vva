@@ -1,0 +1,19 @@
+// expect: value 19
+// witness: {}
+struct Count<T>(T, i64);
+impl<T: Clone> Clone for Count<T> { fn clone(&self) -> Self { Count(self.0.clone(), self.1 + 1) } }
+struct Digit(i64);
+impl PartialEq for Digit { fn eq(&self, other: &Digit) -> bool { self.0 % 10 == other.0 % 10 } }
+impl Eq for Digit {}
+trait Copies: Clone {}
+impl<T: Clone> Copies for Count<T> {}
+impl Copies for (Count<String>, i64) {}
+trait Equal: Eq {}
+impl Equal for Digit {}
+fn copy<T: Copies>(x: &T) -> T { x.clone() }
+fn equal<T: Equal>(x: &T, y: &T) -> bool { x == y }
+pub fn probe() -> i64 {
+    let pair = copy(&(Count("a".to_string(), 2), 4));
+    let sum = copy(&Count(1u8, 1)).1 + pair.0 .1 + pair.1;
+    if equal(&Digit(7), &Digit(17)) && !equal(&Digit(7), &Digit(8)) { sum + 10 } else { sum }
+}

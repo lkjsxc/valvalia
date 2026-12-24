@@ -1,0 +1,32 @@
+// expect: value 64
+// witness: {}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)] struct Word(i64);
+#[derive(Clone, Copy, PartialEq)] enum Maybe<T> { Some(T), None }
+#[derive(Clone, Copy)] struct View<'a, T> { of: &'a T, by: i64 }
+trait Plain: Copy {}
+impl Plain for Word {}
+impl<T: Copy> Plain for Maybe<T> {}
+impl<'a, T: Copy> Plain for View<'a, T> {}
+impl Plain for (Word, Maybe<Word>) {}
+trait Ranked where Self: Ord {}
+impl Ranked for Word {}
+trait Same: PartialEq {}
+impl Same for Maybe<f64> {}
+trait Source { type Item: Copy; fn item(&self) -> Self::Item; }
+struct Held(Word);
+impl Source for Held { type Item = Word; fn item(&self) -> Word { self.0 } }
+fn twice<T: Plain>(x: T) -> (T, T) { (x, x) }
+fn less<T: Ranked>(x: &T, y: &T) -> bool { x < y }
+fn same<T: Same>(x: &T) -> bool { x == x }
+pub fn probe() -> i64 {
+    let (a, b) = twice(Word(7));
+    let n = 5i64;
+    let (v, w) = twice(View { of: &n, by: 2 });
+    let (p, _) = twice((Word(3), Maybe::Some(Word(4))));
+    let inner = match p.1 { Maybe::Some(x) => x.0, Maybe::None => 0 };
+    let mut sum = a.0 + b.0 + *v.of + w.by + p.0 .0 + inner;
+    if less(&Word(1), &Word(2)) { sum += 10; }
+    if same(&Maybe::Some(1.5f64)) { sum += 20; }
+    if !same(&Maybe::Some(f64::NAN)) { sum += Held(Word(6)).item().0; }
+    sum
+}

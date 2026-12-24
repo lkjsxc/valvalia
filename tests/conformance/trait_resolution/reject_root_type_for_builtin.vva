@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT 7
+// witness: {"rustCode":"E0277"}
+struct Vec<T>(T);
+mod builtin {
+    pub trait Size { fn size(&self) -> i64 { 5 } }
+    fn size<T: Size>(x: &T) -> i64 { x.size() }
+    pub fn two() -> i64 { let v: Vec<i64> = vec![1, 2]; size(&v) }
+}
+impl builtin::Size for Vec<i64> {}
+pub fn probe() -> i64 { builtin::two() }

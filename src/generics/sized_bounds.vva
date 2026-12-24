@@ -145,8 +145,10 @@ pub(super) fn symbolic_goal(source: &Program, terms: &[Term], ty: usize, bound: 
             | "bool" | "char" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
             | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "f32" | "f64")
             || name.starts_with("$opaque:") { continue; }
-        if source.structs.iter().any(|item| qualified(&item.module, &item.name) == *name)
-            || source.enums.iter().any(|item| qualified(&item.module, &item.name) == *name) { continue; }
+        if let Some(declared) = declared_name(source, name) {
+            if source.structs.iter().any(|item| qualified(&item.module, &item.name) == declared)
+                || source.enums.iter().any(|item| qualified(&item.module, &item.name) == declared) { continue; }
+        }
         if let Some(member) = name.as_str().strip_prefix("$projection:") {
             if children.len() == 2usize {
                 if let Term::DeclaredTrait(owner, arguments) = &terms[children[1]] {

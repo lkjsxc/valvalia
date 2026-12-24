@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustCode":"E0277"}
+#[derive(Clone, Copy)] struct G<T>(T);
+trait Plain: Copy {}
+impl<T> Plain for G<T> {}
+pub fn probe() -> i64 { 7 }

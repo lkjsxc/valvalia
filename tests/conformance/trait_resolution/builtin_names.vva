@@ -1,0 +1,21 @@
+// expect: value 215
+// witness: {}
+struct Vec<T>(T);
+struct bool(i64);
+struct tuple(i64, i64);
+mod builtin {
+    pub trait Size { fn size(&self) -> i64; }
+    impl Size for Vec<i64> { fn size(&self) -> i64 { self.len() as i64 } }
+    impl Size for bool { fn size(&self) -> i64 { if *self { 1 } else { 2 } } }
+    impl Size for (i64, i64) { fn size(&self) -> i64 { self.0 } }
+    pub trait Copies: Clone {}
+    impl Copies for Vec<i64> {}
+    pub fn copy<T: Copies>(x: &T) -> T { x.clone() }
+    pub fn sizes() -> i64 { let v: Vec<i64> = vec![1, 2, 3]; copy(&v).size() + true.size() + (4i64, 5i64).size() }
+}
+use builtin::Size;
+impl Size for Vec<i64> { fn size(&self) -> i64 { self.0 } }
+impl Size for bool { fn size(&self) -> i64 { self.0 } }
+impl Size for tuple { fn size(&self) -> i64 { self.1 } }
+fn size<T: Size>(x: &T) -> i64 { x.size() }
+pub fn probe() -> i64 { size(&Vec(100i64)) + size(&bool(7)) + size(&tuple(0, 100)) + builtin::sizes() }

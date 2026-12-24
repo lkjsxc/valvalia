@@ -144,7 +144,7 @@ pub(super) fn impl_arguments(source: &Program, types: &[crate::ir::Type],
                     if !matches!(&terms[child], Term::Named(name, _) if name == "lifetime") { arguments.push(child); }
                 }
                 if let Some((actual_name, actual_arguments)) = applications.get(&actual) {
-                    if *actual_name != name || actual_arguments.len() != arguments.len() { return None; }
+                    if declared_name(source, &name) != Some(actual_name.as_str()) || actual_arguments.len() != arguments.len() { return None; }
                     for index in 0..arguments.len() { pending.push((arguments[index], actual_arguments[index])); }
                     continue;
                 }

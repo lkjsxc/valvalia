@@ -1,0 +1,10 @@
+// expect: value 9
+// witness: {}
+type Vec<T> = (T, T);
+mod builtin {
+    pub trait Size { fn size(&self) -> i64; }
+    impl Size for Vec<i64> { fn size(&self) -> i64 { self.len() as i64 } }
+    pub fn two() -> i64 { let v: Vec<i64> = vec![1, 2]; v.size() }
+}
+fn sum(x: Vec<i64>) -> i64 { x.0 + x.1 }
+pub fn probe() -> i64 { sum((3, 4)) + builtin::two() }

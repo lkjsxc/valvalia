@@ -131,8 +131,12 @@ fn prerequisites(
             equality = Some((member.to_string(), constraints[2]));
         }
     }
-    let (declaration, arguments) = match &terms[selected_bound] {
-        Term::DeclaredTrait(declaration, arguments) => (*declaration, arguments.clone()),
+    let (declaration, arguments) = match terms[selected_bound].clone() {
+        Term::DeclaredTrait(declaration, arguments) => (declaration, arguments),
+        Term::Named(name, arguments) if arguments.is_empty() && builtin_trait(&name) => {
+            if let Some(children) = builtin_children(source, index, terms, ty, selected_bound) { return Ok(Some(children)); }
+            return written_builtin(source, index, terms, ty, &name);
+        }
         _ => return Ok(None),
     };
     let regional = arguments.iter().position(|argument: &usize| {
@@ -287,6 +291,59 @@ fn prerequisites(
         if selected.is_some() {
             return Ok(None);
         }
+        selected = Some(children);
+    }
+    Ok(selected)
+}
+
+/// The bounds of the one written implementation of a builtin trait, such as
+/// `impl<T: Clone> Clone for G<T>`, that covers this type.
+fn written_builtin(source: &Program, index: &ImplementationIndex, terms: &mut Vec<Term>,
+    ty: usize, name: &str) -> Result<Option<Vec<Goal>>, Diagnostic> {
+    let Some(candidates) = index.by_trait.get(&TraitIdentity::Builtin(name.to_string())) else { return Ok(None); };
+    let head = term_head(terms, ty);
+    let mut selected = None;
+    for candidate in candidates.matching(optional_name(&head)) {
+        let implementation = &source.impls[candidate];
+        let Some(trait_ty) = implementation.trait_ty else { continue; };
+        // `PartialEq<Other>` compares with another type.
+        if !matches!(&source.types[trait_ty].kind, Type::Path(path) if path.args.is_empty()) { continue; }
+        let mut next = terms.len();
+        let environment = variables(source, &implementation.generics, terms, &mut next);
+        let mut flexible = BTreeSet::new();
+        for id in environment.values() {
+            if let Term::Variable(variable) | Term::ConstantVariable(variable) = terms[*id] { flexible.insert(variable); }
+        }
+        let target = signature_type(source, implementation.target, &environment, terms)?;
+        let Some(substitutions) = match_terms(terms, vec![(target, ty)], &flexible, BTreeMap::new()) else { continue; };
+        let mut resolved = BTreeMap::new();
+        for (name, id) in environment {
+            let value = match terms[id] {
+                Term::Variable(variable) | Term::ConstantVariable(variable) => substitutions.get(&variable).copied(),
+                _ => Some(id),
+            };
+            let Some(value) = value else { return Ok(None); };
+            resolved.insert(name, value);
+        }
+        let mut environment = resolved;
+        environment.insert("Self".to_string(), ty);
+        parameter_projection_terms(source, &implementation.generics, &mut environment, terms);
+        let mut children = Vec::new();
+        for parameter in &implementation.generics {
+            if parameter.lifetime { continue; }
+            let value = *environment.get(&parameter.name).unwrap();
+            if parameter_requires_sized(source, parameter) {
+                children.push((value, push(terms, Term::Named("Sized".to_string(), Vec::new()))));
+            }
+            for bound in &parameter.bounds {
+                if !source.relaxed_bounds.contains(bound) { children.push((value, bound_type(source, *bound, value, &environment, terms)?)); }
+            }
+        }
+        for predicate in &implementation.predicates {
+            let receiver = signature_type(source, predicate.target, &environment, terms)?;
+            for bound in &predicate.bounds { children.push((receiver, bound_type(source, *bound, receiver, &environment, terms)?)); }
+        }
+        if selected.is_some() { return Ok(None); }
         selected = Some(children);
     }
     Ok(selected)
@@ -547,7 +604,7 @@ pub(super) fn prove(
     bound: usize,
     known: &[Goal],
 ) -> Result<bool, Diagnostic> {
-    if sized_bounds::symbolic_goal(source, terms, ty, bound, known) || symbolic_bound(terms, ty, bound, known) {
+    if sized_bounds::symbolic_goal(source, terms, ty, bound, known) || symbolic_bound(source, index, terms, ty, bound, known) {
         return Ok(true);
     }
     let mut canonical = Canonical::default();
@@ -579,7 +636,7 @@ pub(super) fn prove(
             continue;
         }
         if sized_bounds::symbolic_goal(source, terms, goal.0, goal.1, known)
-            || symbolic_bound(terms, goal.0, goal.1, known)
+            || symbolic_bound(source, index, terms, goal.0, goal.1, known)
             || declared_projection_bound(source, terms, goal, known)? {
             state.insert(goal, 2);
             continue;

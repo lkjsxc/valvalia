@@ -40,6 +40,22 @@ fn push(terms: &mut Vec<Term>, term: Term) -> usize {
     terms.push(term);
     n
 }
+/// Whether a path names a struct, enum or alias that some source declares.
+fn declares_type(source: &Program, path: &Path) -> bool {
+    path.declaration.is_some_and(|declaration|
+        matches!(source.declarations[declaration].item, Item::Struct(_) | Item::Enum(_) | Item::Alias(_)))
+}
+/// The term name of a declared type. A type at the crate root can be spelled
+/// like a builtin (`Vec`, `bool`) or like the term of a tuple; the prefix keeps
+/// the two apart. Any other declared name already contains its module.
+fn declared_term(source: &Program, name: &str) -> String {
+    if source.resolved && !name.contains("::") { format!("crate::{name}") } else { name.to_string() }
+}
+/// The declared name behind a term name, or None for a builtin.
+fn declared_name<'a>(source: &Program, name: &'a str) -> Option<&'a str> {
+    if let Some(root) = name.strip_prefix("crate::") { return Some(root); }
+    if source.resolved && !name.contains("::") { None } else { Some(name) }
+}
 fn projection_name(member: &str) -> String {
     format!("$projection:{member}")
 }
@@ -230,7 +246,8 @@ fn type_term(
                         arguments.push(push(terms, Term::Named("lifetime".to_string(), Vec::new())));
                     }
                     arguments.extend_from_slice(&values);
-                    Term::Named(p.name.clone(), arguments)
+                    let name = if declares_type(source, p) { declared_term(source, &p.name) } else { p.name.clone() };
+                    Term::Named(name, arguments)
                 }
             }
             Type::Ref { mutable, .. } => {
@@ -651,7 +668,9 @@ fn optional_name(value: &Option<String>) -> Option<&str> {
 }
 fn term_head(terms: &[Term], term: usize) -> Option<String> {
     match &terms[term] {
-        Term::Named(name, _) => Some(if name == "$primitive:str" { "str".to_string() } else { name.clone() }),
+        // Heads only filter candidates, so a root type shares the head of its spelling.
+        Term::Named(name, _) => Some(if name == "$primitive:str" { "str" }
+            else { name.as_str().strip_prefix("crate::").unwrap_or(name.as_str()) }.to_string()),
         Term::DeclaredTrait(id, _) => Some(format!("trait#{id}")),
         Term::Variable(_) | Term::ConstantVariable(_) | Term::Constant(_) | Term::Unknown => None,
     }
@@ -1186,6 +1205,7 @@ fn infer(
         let expected = match &source.types[p].kind {
             Type::Path(path) => {
                 if path.qualification.is_some() { projection_name(&path.name) }
+                else if declares_type(source, path) { declared_term(source, &path.name) }
                 else { path.name.as_str().to_string() }
             }
             Type::Ref { mutable, .. } => if *mutable { "&mut" } else { "&" }.to_string(),
@@ -1728,7 +1748,9 @@ impl Analysis<'_> {
                             for t in &path.args {
                                 ts.push(type_term(self.source, *t, &env, &mut self.terms));
                             }
-                            self.term(Term::Named(path.name.as_str().to_string(), ts))
+                            let name = if declares_type(self.source, path) { declared_term(self.source, &path.name) }
+                                else { path.name.clone() };
+                            self.term(Term::Named(name, ts))
                         }
                         _ => 0,
                     };
@@ -1914,9 +1936,11 @@ fn impl_arguments(
                         args.push(*arg);
                     }
                 }
+                // A builtin and a type of the same spelling at the crate root differ.
+                let declared = !source.resolved || declares_type(source, path);
                 let mut expanded = false;
                 for alias in &source.aliases {
-                    if qualified(&alias.module, &alias.name) == name
+                    if declared && qualified(&alias.module, &alias.name) == name
                         && alias.generics.is_empty()
                         && args.is_empty()
                     {
@@ -1932,13 +1956,14 @@ fn impl_arguments(
                     continue;
                 }
                 if let Some((concrete_name, concrete_args)) = applications.get(&actual) {
-                    if concrete_name.as_str() != name || args.len() != concrete_args.len() {
+                    if !declared || concrete_name.as_str() != name || args.len() != concrete_args.len() {
                         return None;
                     }
                     for i in 0..args.len() {
                         work.push((args[i], concrete_args[i]));
                     }
                 } else {
+                    if source.resolved && declared && !name.contains("::") { return None; }
                     match (&actual_type.kind, name) {
                         (TypeKind::Vec { inner }, "Vec") | (TypeKind::Box { inner }, "Box") => {
                             if args.len() != 1 {
@@ -2157,7 +2182,7 @@ pub(crate) fn derived_coherence(
         let environment = variables(source, &implementation.generics, &mut terms, &mut next);
         let target = signature_type(source, implementation.target, &environment, &mut terms)?;
         let overlaps = match &terms[target] {
-            Term::Named(name, _) => *name == owner.name,
+            Term::Named(name, _) => *name == declared_term(source, &owner.name),
             Term::Variable(_) | Term::Unknown => true,
             Term::DeclaredTrait(_, _) | Term::ConstantVariable(_) | Term::Constant(_) => false,
         };
@@ -2205,6 +2230,8 @@ pub(crate) struct ImplementationIndex {
     by_trait: BTreeMap<TraitIdentity, Candidates>,
     by_method: BTreeMap<String, Candidates>,
     derived_bounds: BTreeMap<String, BTreeSet<String>>,
+    /// For each struct and enum, which of its parameters are types.
+    nominal_parameters: BTreeMap<String, Vec<bool>>,
     /// Methods some implementation outside the library supplies for a reference.
     reference_methods: BTreeSet<String>,
     /// Traits with an implementation for every callable, and those implementations.
@@ -2244,6 +2271,7 @@ impl ImplementationIndex {
             by_trait: BTreeMap::new(),
             by_method: BTreeMap::new(),
             derived_bounds: BTreeMap::new(),
+            nominal_parameters: BTreeMap::new(),
             reference_methods: BTreeSet::new(),
             callable_traits: BTreeSet::new(),
             callable_blankets: BTreeSet::new(),
@@ -2251,14 +2279,17 @@ impl ImplementationIndex {
             conversion: None,
         };
         for item in &source.structs {
-            index.derive_attributes(qualified(&item.module, &item.name), &item.attrs);
+            index.derive_attributes(qualified(&item.module, &item.name), &item.attrs, &item.generics);
         }
         for item in &source.enums {
-            index.derive_attributes(qualified(&item.module, &item.name), &item.attrs);
+            index.derive_attributes(qualified(&item.module, &item.name), &item.attrs, &item.generics);
         }
         index
     }
-    fn derive_attributes(&mut self, name: String, attrs: &[Attribute]) {
+    fn derive_attributes(&mut self, name: String, attrs: &[Attribute], generics: &[GenericParam]) {
+        let mut types = Vec::new();
+        for parameter in generics { types.push(!parameter.lifetime && !parameter.constant); }
+        self.nominal_parameters.insert(name.clone(), types);
         for attr in attrs {
             if attr.name == "derive" {
                 if !self.derived_bounds.contains_key(&name) {
@@ -3142,7 +3173,8 @@ fn normalize(source: &Program, term: usize, terms: &mut Vec<Term>) -> Result<usi
                             tasks.push(Normalize::Enter(expanded));
                             continue;
                         }
-                        if let Some(parameters) = defaults.get(&name) {
+                        let declared = declared_name(source, &name).map(|name| name.to_string());
+                        if let Some(parameters) = declared.as_ref().and_then(|name| defaults.get(name)) {
                             if kids.len() < parameters.len() {
                                 if let Some(default) = parameters[kids.len()].default {
                                     let mut environment = BTreeMap::new();
@@ -3160,10 +3192,12 @@ fn normalize(source: &Program, term: usize, terms: &mut Vec<Term>) -> Result<usi
                             }
                         }
                         let mut alias = None;
-                        for a in &source.aliases {
-                            if qualified(&a.module, &a.name) == name {
-                                alias = Some(a);
-                                break;
+                        if let Some(name) = &declared {
+                            for a in &source.aliases {
+                                if qualified(&a.module, &a.name) == *name {
+                                    alias = Some(a);
+                                    break;
+                                }
                             }
                         }
                         if let Some(a) = alias {
@@ -3381,6 +3415,8 @@ fn prove_where_bounds(
     Ok(())
 }
 fn symbolic_bound(
+    source: &Program,
+    index: &ImplementationIndex,
     terms: &mut Vec<Term>,
     ty: usize,
     bound: usize,
@@ -3405,95 +3441,117 @@ fn symbolic_bound(
                 continue;
             }
         }
-        let (name, args) = match terms[bound].clone() {
-            Term::Named(n, a) => (n, a),
-            _ => return false,
-        };
-        if !args.is_empty() {
-            return false;
-        }
-        let (type_name, children) = match terms[ty].clone() {
-            Term::Named(n, a) => (n, a),
-            _ => return false,
-        };
-        let marker = name == "Copy"
-            || name == "Clone"
-            || name == "Data"
-            || name == "Send"
-            || name == "Sync"
-            || name == "Eq"
-            || name == "Ord"
-            || name == "PartialEq"
-            || name == "PartialOrd";
-        if !marker {
-            return false;
-        }
-        match type_name.as_str() {
-            "bool" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "i8" | "i16" | "i32"
-            | "i64" | "i128" | "isize" | "char" => {}
-            "f64" | "f32" => {
-                if name == "Eq" || name == "Ord" {
-                    return false;
-                }
-            }
-            "str" | "$primitive:str" => {
-                if !matches!(
-                    name.as_str(),
-                    "PartialEq" | "Eq" | "PartialOrd" | "Ord" | "Send" | "Sync"
-                ) {
-                    return false;
-                }
-            }
-            "$std::marker::PhantomData" if children.len() == 1usize => {
-                if name == "Send" || name == "Sync" { pending.push((children[0], bound)); }
-            }
-            // The library String's canonical identity, never a same-spelled
-            // user nominal: structurally it has every marker except Copy.
-            "$std::string::String" => {
-                if name == "Copy" {
-                    return false;
-                }
-            }
-            "Vec" | "Box" => {
-                if name == "Copy" {
-                    return false;
-                }
-                for child in children {
-                    pending.push((child, bound));
-                }
-            }
-            "tuple" => {
-                for child in children {
-                    pending.push((child, bound));
-                }
-            }
-            "&" => {
-                if name != "Copy" && name != "Clone" {
-                    let required = if name == "Send" {
-                        push(terms, Term::Named("Sync".to_string(), Vec::new()))
-                    } else {
-                        bound
-                    };
-                    for child in children {
-                        pending.push((child, required));
-                    }
-                }
-            }
-            "&mut" => {
-                if name == "Copy" || name == "Clone" {
-                    return false;
-                }
-                for child in children {
-                    pending.push((child, bound));
-                }
-            }
-            "$array" if children.len() == 2usize => {
-                pending.push((children[0], bound));
-            }
-            _ => return false,
-        }
+        let Some(children) = builtin_children(source, index, terms, ty, bound) else { return false; };
+        pending.extend_from_slice(&children);
     }
     true
+}
+/// What a builtin trait of this type rests on: the parts of a builtin type, or
+/// the type arguments of a nominal that derives the trait.
+fn builtin_children(
+    source: &Program,
+    index: &ImplementationIndex,
+    terms: &mut Vec<Term>,
+    ty: usize,
+    bound: usize,
+) -> Option<Vec<(usize, usize)>> {
+    let mut pending = Vec::new();
+    let (name, args) = match terms[bound].clone() {
+        Term::Named(n, a) => (n, a),
+        _ => return None,
+    };
+    if !args.is_empty() {
+        return None;
+    }
+    let (type_name, children) = match terms[ty].clone() {
+        Term::Named(n, a) => (n, a),
+        _ => return None,
+    };
+    let marker = name == "Copy"
+        || name == "Clone"
+        || name == "Data"
+        || name == "Send"
+        || name == "Sync"
+        || name == "Eq"
+        || name == "Ord"
+        || name == "PartialEq"
+        || name == "PartialOrd";
+    if !marker {
+        return None;
+    }
+    match type_name.as_str() {
+        "bool" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "i8" | "i16" | "i32"
+        | "i64" | "i128" | "isize" | "char" => {}
+        "f64" | "f32" => {
+            if name == "Eq" || name == "Ord" {
+                return None;
+            }
+        }
+        "str" | "$primitive:str" => {
+            if !matches!(
+                name.as_str(),
+                "PartialEq" | "Eq" | "PartialOrd" | "Ord" | "Send" | "Sync"
+            ) {
+                return None;
+            }
+        }
+        "$std::marker::PhantomData" if children.len() == 1usize => {
+            if name == "Send" || name == "Sync" { pending.push((children[0], bound)); }
+        }
+        // The library String's canonical identity, never a same-spelled
+        // user nominal: structurally it has every marker except Copy.
+        "$std::string::String" => {
+            if name == "Copy" {
+                return None;
+            }
+        }
+        "Vec" | "Box" => {
+            if name == "Copy" {
+                return None;
+            }
+            for child in children {
+                pending.push((child, bound));
+            }
+        }
+        "tuple" => {
+            for child in children {
+                pending.push((child, bound));
+            }
+        }
+        "&" => {
+            if name != "Copy" && name != "Clone" {
+                let required = if name == "Send" {
+                    push(terms, Term::Named("Sync".to_string(), Vec::new()))
+                } else {
+                    bound
+                };
+                for child in children {
+                    pending.push((child, required));
+                }
+            }
+        }
+        "&mut" => {
+            if name == "Copy" || name == "Clone" {
+                return None;
+            }
+            for child in children {
+                pending.push((child, bound));
+            }
+        }
+        "$array" if children.len() == 2usize => {
+            pending.push((children[0], bound));
+        }
+        _ => {
+            let declared = declared_name(source, &type_name)?;
+            if !index.derives(declared, &name) { return None; }
+            let takes_type = index.nominal_parameters.get(&declared.to_string())?;
+            if takes_type.len() != children.len() { return None; }
+            for position in 0..children.len() {
+                if takes_type[position] { pending.push((children[position], bound)); }
+            }
+        }
+    }
+    Some(pending)
 }
 fn associated_dependencies(source: &Program, ty: TypeId, env: &BTreeMap<String, usize>, terms: &mut Vec<Term>) -> bool {
     let mut work = vec![ty];
@@ -4100,7 +4158,8 @@ fn finite_data(source: &Program) -> Result<(), Diagnostic> {
             let mut pending = vec![first];
             while let Some(term) = pending.pop() {
                 if let Term::Named(name, args) = terms[term].clone() {
-                    if let Some(target) = names.get(&name) {
+                    let declared = declared_name(source, &name).map(|name| name.to_string());
+                    if let Some(target) = declared.as_ref().and_then(|name| names.get(name)) {
                         let mut concrete = Vec::new();
                         for arg in &args {
                             if !matches!(&terms[*arg],Term::Named(name,_) if name=="lifetime") {

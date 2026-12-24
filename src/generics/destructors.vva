@@ -61,7 +61,8 @@ struct Nominal<'a> {
     fields: Vec<TypeId>,
 }
 
-fn nominal<'a>(source: &'a Program, name: &str) -> Option<Nominal<'a>> {
+fn nominal<'a>(source: &'a Program, term: &str) -> Option<Nominal<'a>> {
+    let name: &str = declared_name(source, term)?;
     for item in &source.structs {
         if qualified(&item.module, &item.name) != name { continue; }
         let mut fields = Vec::new();
