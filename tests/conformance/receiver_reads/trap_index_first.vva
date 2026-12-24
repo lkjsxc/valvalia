@@ -10,4 +10,4 @@ impl S {
     fn take(&mut self, k: &i32) { self.n += *k; }
 }
 fn boom() -> i32 { panic!("argument") }
-pub fn probe() -> i32 { let mut a = [S::new(3), S::new(4)]; let i = a.len(); a[i].add(a[0].n + boom()); a[0].n }
+pub fn main(_world: World) { let mut a = [S::new(3), S::new(4)]; let i = a.len(); a[i].add(a[0].n + boom()); }
