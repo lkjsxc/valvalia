@@ -6542,10 +6542,13 @@ fn observed_return_contract(
 /// creates CheckedProgram. Shared graph validation and reference containment are
 /// computed once, and the ordinary final gate checks every refined contract.
 /// A fallback holds wider result origins for a body that its contract refuses.
+/// The signature ties the `named` inputs to the result, so the refined contract
+/// keeps them even where the body does not return them.
 pub(crate) fn refine_return_contracts(
     program: &mut Program,
     functions: &BTreeSet<usize>,
     fallbacks: &BTreeMap<usize, Vec<ReturnLeaf>>,
+    named: &BTreeMap<usize, Vec<ReturnLeaf>>,
 ) -> Vec<Diagnostic> {
     let mut selected: BTreeSet<usize> = BTreeSet::new();
     for index in functions {
@@ -6607,7 +6610,10 @@ pub(crate) fn refine_return_contracts(
                     observed = refined_return_contract(program, index, &facts, &erased);
                 }
                 match observed {
-                    Ok(source) => program.functions[index].return_source = source,
+                    Ok(source) => {
+                        program.functions[index].return_source = source;
+                        if let Some(inputs) = named.get(&index) { keep_named(program, index, inputs); }
+                    }
                     Err(problem) => problems.push(locate_caller(program, index, problem)),
                 }
             } else {
@@ -6652,6 +6658,42 @@ fn complete(index: usize, callers: &BTreeMap<usize, Vec<usize>>, dependencies: &
         *remaining -= 1;
         if *remaining == 0 { ready.insert(*caller); }
     }
+}
+/// Add the inputs that the signature ties to a result leaf. The leaf stays exact
+/// where each of them can be the very view that it holds.
+fn keep_named(program: &mut Program, index: usize, named: &[ReturnLeaf]) {
+    let Some(ReturnSource::Leaves(mut leaves)) = program.functions[index].return_source.clone() else { return; };
+    let function = &program.functions[index];
+    for at in 0..leaves.len() {
+        if leaves[at].store.is_some() { continue; }
+        let mut found: Option<Vec<InputLeaf>> = None;
+        for leaf in named {
+            if leaf.projections != leaves[at].projections { continue; }
+            if let LeafOrigin::Inputs { inputs, .. } = &leaf.origin { found = Some(inputs.clone()); }
+            break;
+        }
+        let Some(tied) = found else { continue; };
+        let mut all: BTreeSet<InputLeaf> = BTreeSet::new();
+        let mut exact = false;
+        match &leaves[at].origin {
+            LeafOrigin::Inputs { inputs, exact: same } => {
+                for input in inputs { all.insert(input.clone()); }
+                exact = *same;
+            }
+            LeafOrigin::Static => {}
+            _ => continue,
+        }
+        let output = projected_type(&program.types, function.result, &leaves[at].projections).unwrap();
+        for input in tied {
+            if !all.insert(input.clone()) { continue; }
+            let ty = projected_type(&program.types, function.locals[input.index].ty, &input.projections).unwrap();
+            exact &= ty == output && !classes::grouped(&input.projections);
+        }
+        let mut inputs = Vec::new();
+        for input in all { inputs.push(input); }
+        leaves[at].origin = LeafOrigin::Inputs { inputs, exact };
+    }
+    program.functions[index].return_source = Some(ReturnSource::Leaves(leaves));
 }
 fn widen_return(program: &mut Program, index: usize, fallbacks: &BTreeMap<usize, Vec<ReturnLeaf>>) -> bool {
     let Some(fallback) = fallbacks.get(&index) else { return false; };

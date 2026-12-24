@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The rest of the list exchanges the lifetimes, so each place holds both.
+struct Chain<'a, 'b> { left: &'a str, right: &'b str, rest: Option<Box<Chain<'b, 'a>>> }
+fn start<I: IntoIterator>(values: I) -> I::IntoIter { values.into_iter() }
+fn wrong<'a, 'b>(all: Vec<Chain<'a, 'b>>) -> &'a str {
+    let mut found: &'a str = "";
+    for chain in all { if let Some(rest) = chain.rest { found = rest.left; } }
+    found
+}
+pub fn probe() -> usize { wrong(vec![Chain { left: "a", right: "b", rest: None }]).len() }

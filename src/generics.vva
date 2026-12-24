@@ -16,6 +16,7 @@ mod lifetime_predicates;
 pub(crate) mod trait_regions;
 pub(crate) mod trait_lifetimes;
 pub(crate) mod type_outlives;
+pub(crate) mod implied_outlives;
 pub(crate) mod phantom;
 mod destructors;
 use crate::ast::*;

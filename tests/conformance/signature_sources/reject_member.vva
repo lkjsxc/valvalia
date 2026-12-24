@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The implementation ties Out to the view in G, and both arguments are a G.
+trait Give { type Out; fn give(self) -> Self::Out; }
+impl<'a> Give for &'a String { type Out = &'a str; fn give(self) -> &'a str { self.as_str() } }
+fn first<G: Give>(v: G, w: G) -> G::Out { let unused = w.give(); v.give() }
+pub fn probe() -> usize {
+    let a = String::from("abc");
+    let kept: &str;
+    { let b = String::from("de"); kept = first(&a, &b); }
+    kept.len()
+}

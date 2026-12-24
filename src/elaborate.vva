@@ -44,6 +44,7 @@ mod opaque;
 mod suspend;
 mod const_arguments;
 pub use const_arguments::resolve;
+mod implementation_regions;
 mod origins;
 mod output;
 mod pattern_choices;
@@ -140,6 +141,11 @@ enum PendingFunction {
     Source(Instance),
     Derived(derive_methods::DerivedInstance),
 }
+/// What a body's inferred result contract keeps from its signature: a wider
+/// bound for a body that the first one refuses, and the inputs it cannot drop.
+#[derive(Clone, Default)]
+struct Inferred { fallback: Vec<ir::ReturnLeaf>, named: Vec<ir::ReturnLeaf> }
+
 struct Compiler<'a> {
     source: &'a a::Program,
     file_paths: Vec<String>,
@@ -184,6 +190,8 @@ struct Compiler<'a> {
     return_inference: BTreeSet<usize>,
     /// Wider origins for an inferred result whose signature excludes inputs.
     return_fallbacks: BTreeMap<usize, Vec<ir::ReturnLeaf>>,
+    /// Inputs that share a region with an inferred result. Its body cannot drop them.
+    return_named: BTreeMap<usize, Vec<ir::ReturnLeaf>>,
     associated_queries: associated_types::Queries,
     diagnostic_functions: Option<&'a BTreeSet<usize>>,
 }
@@ -937,7 +945,7 @@ fn elaborate_definitions(
         destructors: c.destructors,
         dyn_witnesses: c.dyns.witnesses,
     };
-    for problem in crate::check::refine_return_contracts(&mut program, &refinement, &c.return_fallbacks) {
+    for problem in crate::check::refine_return_contracts(&mut program, &refinement, &c.return_fallbacks, &c.return_named) {
         problems.push(problem);
     }
     problems.extend_from_slice(&closures::check_callable_returns(&program, &c.closures));
@@ -1032,6 +1040,7 @@ impl<'a> Compiler<'a> {
             trait_proofs: None,
             return_inference: BTreeSet::new(),
             return_fallbacks: BTreeMap::new(),
+            return_named: BTreeMap::new(),
             associated_queries: associated_types::Queries::default(),
             diagnostic_functions: None,
         };
@@ -1370,35 +1379,36 @@ impl Compiler<'_> {
         locals: &[ir::Local],
         result: usize,
         substitutions: &BTreeMap<String, usize>,
-    ) -> Result<(Option<ir::ReturnSource>, Option<Vec<ir::ReturnLeaf>>)> {
+    ) -> Result<(Option<ir::ReturnSource>, Option<Inferred>)> {
         let (previous, infer) = self.result_contract(source_index, source, locals, result, substitutions)?;
         let previous = self.with_static_fields(source_index, source, locals, result, previous);
         Ok((self.store_contract(source_index, source, locals, result, previous), infer))
     }
-    fn infer_returns(&mut self, id: usize, inferred: Option<Vec<ir::ReturnLeaf>>) {
-        let Some(fallback) = inferred else { return; };
+    fn infer_returns(&mut self, id: usize, inferred: Option<Inferred>) {
+        let Some(Inferred { fallback, named }) = inferred else { return; };
         self.return_inference.insert(id);
         if !fallback.is_empty() { self.return_fallbacks.insert(id, fallback); }
+        if !named.is_empty() { self.return_named.insert(id, named); }
     }
     fn result_contract(
         &self, source_index: usize, source: &a::Function, locals: &[ir::Local],
         result: usize, substitutions: &BTreeMap<String, usize>,
-    ) -> Result<(Option<ir::ReturnSource>, Option<Vec<ir::ReturnLeaf>>)> {
+    ) -> Result<(Option<ir::ReturnSource>, Option<Inferred>)> {
         if !self.has_view(result) {
             return Ok((None, None));
         }
         if let Some((leaves, infer)) = self.suspended_contract(source, locals, result, substitutions) {
-            let inferred: Option<Vec<ir::ReturnLeaf>> = if infer { Some(Vec::new()) } else { None };
+            let inferred: Option<Inferred> = if infer { Some(Inferred::default()) } else { None };
             return Ok((Some(ir::ReturnSource::Leaves(leaves)), inferred));
         }
         if let Some(leaves) = self.disjoint_return_contract(source_index, source, locals, result)? {
             return Ok((Some(ir::ReturnSource::Leaves(leaves)), None));
         }
         self.return_elision(source_index, locals, result)?;
-        if let Some((leaves, fallback)) =
+        if let Some((leaves, inferred)) =
             self.produced_return_leaf_contract(source_index, source, locals, result, substitutions)
         {
-            return Ok((Some(ir::ReturnSource::Leaves(leaves)), Some(fallback)));
+            return Ok((Some(ir::ReturnSource::Leaves(leaves)), Some(inferred)));
         }
         if let Some(leaves) = self.return_leaf_contract(source_index, source, locals, result)? {
             return Ok((Some(ir::ReturnSource::Leaves(leaves)), None));

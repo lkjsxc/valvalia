@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The implementation orders its lifetimes, and a generic caller keeps the value.
+trait Low<'a> { fn low(&self, o: &'a i64) -> &'a i64; }
+struct Two<'a, 'b> { x: &'a i64, y: &'b i64 }
+impl<'a, 'b: 'a> Low<'a> for Two<'a, 'b> { fn low(&self, o: &'a i64) -> &'a i64 { if *o < 3 { self.y } else { o } } }
+fn both<'a, T: Low<'a>>(t: &T, o: &'a i64) -> &'a i64 { t.low(o) }
+pub fn probe() -> i64 {
+    let v = 7;
+    let w = 1;
+    let r;
+    { let z = 5; let a = Two { x: &v, y: &z }; r = both(&a, &w); }
+    *r
+}

@@ -1,0 +1,41 @@
+// expect: value 38
+// witness: {}
+// A loop over pairs keeps the two lifetimes of a pair apart, because the
+// implementation for Vec<T> gives its iterator the same T.
+struct Entry<'a, 'b> { key: &'a str, value: &'b str }
+fn start<I: IntoIterator>(values: I) -> I::IntoIter { values.into_iter() }
+fn longest<'a, 'b>(pairs: Vec<(&'a str, &'b str)>) -> &'a str {
+    let mut best: &'a str = "";
+    for (key, value) in pairs { if key.len() + value.len() > best.len() { best = key; } }
+    best
+}
+fn first<'a, 'b>(pairs: Vec<(&'a str, &'b str)>) -> &'a str {
+    let mut all = start(pairs);
+    match all.next() { Some((key, _)) => key, None => "" }
+}
+fn keys<'a, 'b>(entries: Vec<Entry<'a, 'b>>) -> Vec<&'a str> {
+    let mut found: Vec<&'a str> = Vec::new();
+    for entry in entries { if entry.value.len() > 0 { found.push(entry.key); } }
+    found
+}
+fn behind<'x, 'a, 'b>(pairs: &'x Vec<(&'a str, &'b str)>) -> &'a str {
+    let mut last: &'a str = "";
+    for pair in pairs { last = pair.0; }
+    last
+}
+pub fn probe() -> usize {
+    let a = String::from("alpha");
+    let longest_key;
+    let first_key;
+    let all;
+    let last;
+    {
+        let b = String::from("b");
+        longest_key = longest(vec![(a.as_str(), b.as_str())]);
+        first_key = first(vec![(a.as_str(), b.as_str())]);
+        all = keys(vec![Entry { key: a.as_str(), value: b.as_str() }]);
+        let pairs = vec![(a.as_str(), b.as_str())];
+        last = behind(&pairs);
+    }
+    longest_key.len() + first_key.len() * 2 + all[0].len() * 2 + last.len() * 2 + all.len() + 2
+}

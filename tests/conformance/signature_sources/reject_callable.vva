@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A callable makes the result here, but every T has the region of the result.
+fn pick<T: Copy, F: Fn(T) -> T>(f: F, v: T, w: T) -> T { f(v) }
+pub fn probe() -> i64 {
+    let a = 1i64;
+    let kept: &i64;
+    { let b = 5i64; kept = pick(|x| x, &a, &b); }
+    *kept
+}

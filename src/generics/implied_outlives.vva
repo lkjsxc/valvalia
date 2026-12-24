@@ -1,0 +1,171 @@
+//! Outlives facts that hold wherever a type is well formed, as pairs of a
+//! longer and a shorter name: `&'a &'b T` needs 'b and T to outlive 'a. The
+//! longer name is a lifetime or a type parameter, the shorter one a lifetime.
+use super::*;
+
+pub(crate) type Edges = BTreeSet<(String, String)>;
+
+fn named(name: &str) -> bool {
+    name.len() > 1usize && name.starts_with('\'') && name != "'_"
+}
+
+/// The lifetimes and type parameters written in a type.
+fn names(source: &Program, first: TypeId) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut pending = vec![first];
+    while let Some(ty) = pending.pop() {
+        match &source.types[ty].kind {
+            Type::Ref { lifetime, .. } => if named(lifetime) { found.insert(lifetime.clone()); },
+            Type::Path(path) => if path.declaration.is_none() && path.args.is_empty()
+                && (named(&path.name) || !path.name.starts_with('\'')) { found.insert(path.name.clone()); },
+            _ => {}
+        }
+        for child in type_children(source, ty) { pending.push(child); }
+    }
+    found
+}
+
+fn declaration(source: &Program, id: DeclarationId) -> Option<(&[GenericParam], Vec<TypeId>)> {
+    let mut fields = Vec::new();
+    match source.declarations[id].item {
+        Item::Struct(index) => {
+            for field in &source.structs[index].fields { fields.push(field.ty); }
+            Some((source.structs[index].generics.as_slice(), fields))
+        }
+        Item::Enum(index) => {
+            for variant in &source.enums[index].variants { for field in &variant.fields { fields.push(field.ty); } }
+            Some((source.enums[index].generics.as_slice(), fields))
+        }
+        Item::Alias(index) => {
+            fields.push(source.aliases[index].ty);
+            Some((source.aliases[index].generics.as_slice(), fields))
+        }
+        _ => None,
+    }
+}
+
+/// What each declaration that `types` reach implies about its own parameters:
+/// the least solution, so a type that returns to itself with its lifetimes
+/// exchanged adds both orders.
+fn summaries(source: &Program, types: &[TypeId]) -> BTreeMap<DeclarationId, Edges> {
+    let mut known: BTreeMap<DeclarationId, Edges> = BTreeMap::new();
+    let mut reached: Vec<DeclarationId> = Vec::new();
+    let mut seen: BTreeSet<TypeId> = BTreeSet::new();
+    let mut pending = types.to_vec();
+    while let Some(ty) = pending.pop() {
+        if !seen.insert(ty) { continue; }
+        for child in type_children(source, ty) { pending.push(child); }
+        let Type::Path(path) = &source.types[ty].kind else { continue; };
+        let Some(id) = path.declaration else { continue; };
+        if known.contains_key(&id) { continue; }
+        let Some((generics, fields)) = declaration(source, id) else { continue; };
+        // Without a lifetime of its own a declaration orders nothing.
+        if !generics.iter().any(|parameter| parameter.lifetime) { continue; }
+        known.insert(id, written(source, generics));
+        reached.push(id);
+        pending.extend_from_slice(&fields);
+    }
+    loop {
+        let mut changed = false;
+        for id in &reached {
+            let (generics, fields) = declaration(source, *id).unwrap();
+            let found = edges(source, &fields, &known);
+            let own = known.get_mut(id).unwrap();
+            for (longer, shorter) in found {
+                let kept = |name: &String| name == "'static" || generics.iter().any(|parameter| parameter.name == *name);
+                if kept(&longer) && kept(&shorter) { changed |= own.insert((longer, shorter)); }
+            }
+        }
+        if !changed { return known; }
+    }
+}
+
+/// The bounds written on the lifetimes of a header.
+fn written(source: &Program, generics: &[GenericParam]) -> Edges {
+    let mut result = Edges::new();
+    for parameter in generics {
+        if !parameter.lifetime { continue; }
+        for bound in &parameter.bounds {
+            if let Some(shorter) = type_outlives::lifetime(source, *bound) { result.insert((parameter.name.clone(), shorter)); }
+        }
+    }
+    result
+}
+
+fn edges(source: &Program, types: &[TypeId], known: &BTreeMap<DeclarationId, Edges>) -> Edges {
+    let mut result = Edges::new();
+    let mut pending = types.to_vec();
+    while let Some(ty) = pending.pop() {
+        match &source.types[ty].kind {
+            // The lifetimes inside belong to the callable or to its own binder.
+            Type::Function { .. } | Type::Dyn(_) => continue,
+            Type::Ref { lifetime, inner, .. } => if named(lifetime) {
+                for longer in names(source, *inner) {
+                    if longer != *lifetime { result.insert((longer, lifetime.clone())); }
+                }
+            },
+            Type::Path(path) => if let Some(id) = path.declaration {
+                if let Some(own) = known.get(&id) {
+                    let (generics, _) = declaration(source, id).unwrap();
+                    let arguments = applied(source, path, generics);
+                    for (longer, shorter) in own {
+                        let (Some(from), Some(to)) = (arguments.get(longer), arguments.get(shorter)) else { continue; };
+                        for shorter in to {
+                            for longer in from {
+                                if longer != shorter { result.insert((longer.clone(), shorter.clone())); }
+                            }
+                        }
+                    }
+                }
+            },
+            _ => {}
+        }
+        for child in type_children(source, ty) { pending.push(child); }
+    }
+    result
+}
+
+/// What an application writes for each parameter. An omitted lifetime has no name.
+fn applied(source: &Program, path: &Path, generics: &[GenericParam]) -> BTreeMap<String, BTreeSet<String>> {
+    let mut result: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut fixed = BTreeSet::new();
+    fixed.insert("'static".to_string());
+    result.insert("'static".to_string(), fixed);
+    let mut at = 0usize;
+    for parameter in generics {
+        let mut found = BTreeSet::new();
+        if at < path.args.len() && (!parameter.lifetime || type_outlives::lifetime(source, path.args[at]).is_some()) {
+            found = names(source, path.args[at]);
+            at += 1usize;
+        }
+        result.insert(parameter.name.clone(), found);
+    }
+    result
+}
+
+/// What a declaration with these parameters and fields implies about them.
+pub(super) fn nominal(source: &Program, generics: &[GenericParam], fields: &[TypeId]) -> Edges {
+    let mut result = written(source, generics);
+    for edge in edges(source, fields, &summaries(source, fields)) { result.insert(edge); }
+    result
+}
+
+/// The same for a struct or an enum.
+pub(crate) fn declared(source: &Program, id: DeclarationId) -> Edges {
+    match declaration(source, id) {
+        Some((generics, fields)) => nominal(source, generics, &fields),
+        None => Edges::new(),
+    }
+}
+
+/// What the types of a signature, and of the implementation around it, imply.
+pub(crate) fn signature(source: &Program, index: usize) -> Edges {
+    let function = &source.functions[index];
+    let mut types = vec![function.result];
+    for parameter in &function.params { types.push(parameter.ty); }
+    if let FunctionOwner::Implementation(owner) = source.function_owner(FunctionId { index }) {
+        types.push(source.impls[owner.index].target);
+        if let Some(trait_ty) = source.impls[owner.index].trait_ty { types.push(trait_ty); }
+    }
+    edges(source, &types, &summaries(source, &types))
+}

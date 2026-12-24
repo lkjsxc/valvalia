@@ -67,6 +67,19 @@ fn normalize(requirements: Vec<Requirement>) -> Vec<Requirement> {
     normalized
 }
 
+fn reaches(edges: &BTreeMap<Region, BTreeSet<Region>>, long: Region, short: &Region) -> bool {
+    let mut pending = vec![long];
+    let mut seen: BTreeSet<Region> = BTreeSet::new();
+    while let Some(current) = pending.pop() {
+        if !seen.insert(current.clone()) { continue; }
+        if let Some(next) = edges.get(&current) {
+            if next.contains(short) { return true; }
+            for region in next { pending.push(region.clone()); }
+        }
+    }
+    false
+}
+
 impl Compiler<'_> {
     pub(super) fn scoped_parameters(&self, index: usize) -> Vec<a::GenericParam> {
         let mut parameters = self.source.functions[index].generics.clone();
@@ -85,8 +98,10 @@ impl Compiler<'_> {
         }
         parameters
     }
+    /// Every order of two lifetimes that the function may assume: written in its
+    /// header, or implied by the types of its signature.
     fn region_edges(&self, index: usize) -> BTreeMap<Region, BTreeSet<Region>> {
-        let mut edges = BTreeMap::<Region, BTreeSet<Region>>::new();
+        let mut edges = self.implied_edges(index);
         for parameter in self.scoped_parameters(index) {
             if !parameter.lifetime {
                 continue;
@@ -111,20 +126,40 @@ impl Compiler<'_> {
         }
         edges
     }
+    fn implied_edges(&self, index: usize) -> BTreeMap<Region, BTreeSet<Region>> {
+        let mut edges = BTreeMap::<Region, BTreeSet<Region>>::new();
+        if self.scoped_parameters(index).iter().filter(|parameter| parameter.lifetime).count() < 2usize { return edges; }
+        for (long, short) in crate::generics::implied_outlives::signature(self.source, index) {
+            if long.starts_with('\'') { insert_outlives(&mut edges, region(index, &long), region(index, &short)); }
+        }
+        edges
+    }
     pub(super) fn declared_outlives(&self, index: usize, long: &str, short: &str) -> bool {
-        if long == short { return true; }
-        let edges = self.region_edges(index);
-        let required = region(index, short);
-        let mut pending = vec![region(index, long)];
-        let mut seen: BTreeSet<Region> = BTreeSet::new();
-        while let Some(current) = pending.pop() {
-            if !seen.insert(current.clone()) { continue; }
-            if let Some(next) = edges.get(&current) {
-                if next.contains(&required) { return true; }
-                for region in next { pending.push(region.clone()); }
+        if long == short || long == "'static" { return true; }
+        reaches(&self.region_edges(index), region(index, long), &region(index, short))
+    }
+    /// The same for the contract that a trait and its implementations share: a
+    /// bound that only the method of one implementation writes adds nothing.
+    pub(super) fn promised_outlives(&self, index: usize, long: &str, short: &str) -> bool {
+        if long == short || long == "'static" { return true; }
+        let header = match self.source.function_owner(a::FunctionId { index }) {
+            a::FunctionOwner::Free => return self.declared_outlives(index, long, short),
+            a::FunctionOwner::Implementation(owner) => {
+                if self.source.impls[owner.index].trait_ty.is_none() { return self.declared_outlives(index, long, short); }
+                &self.source.impls[owner.index].generics
+            }
+            a::FunctionOwner::Trait(owner) => &self.source.traits[owner.index].generics,
+        };
+        let mut edges = self.implied_edges(index);
+        for parameter in header {
+            if !parameter.lifetime { continue; }
+            for bound in &parameter.bounds {
+                if let Some(short) = crate::generics::type_outlives::lifetime(self.source, *bound) {
+                    insert_outlives(&mut edges, region(index, &parameter.name), region(index, &short));
+                }
             }
         }
-        false
+        reaches(&edges, region(index, long), &region(index, short))
     }
     fn result_scope_required(&self, function: &ir::Function, scope: &Scope) -> bool {
         // The ordinary returned-view contract already checks surface reference
@@ -493,65 +528,6 @@ impl Compiler<'_> {
         roots
     }
 
-    /// Whether a type of the signature orders two lifetimes by its own bounds,
-    /// or returns to itself through another type or with other arguments: then its
-    /// first depth shows neither every lifetime nor the order that all imply.
-    fn implies_outlives(&self, index: usize) -> bool {
-        let function = &self.source.functions[index];
-        // The declarations whose fields hold each other, each with the one around it.
-        let mut around: Vec<(usize, Option<usize>)> = Vec::new();
-        let mut pending: Vec<(usize, Option<usize>)> = vec![(function.result, None)];
-        for parameter in &function.params { pending.push((parameter.ty, None)); }
-        let mut seen: BTreeSet<usize> = BTreeSet::new();
-        while let Some((ty, holder)) = pending.pop() {
-            if !seen.insert(ty) { continue; }
-            match &self.source.types[ty].kind {
-                a::Type::Ref { inner, .. } | a::Type::Slice(inner) | a::Type::Array { inner, .. } => pending.push((*inner, holder)),
-                a::Type::Tuple(parts) => { for part in parts { pending.push((*part, holder)); } }
-                a::Type::Path(path) => {
-                    if path.name.ends_with("PhantomData") { return true; }
-                    for argument in &path.args { pending.push((*argument, holder)); }
-                    let Some(declaration) = path.declaration else { continue; };
-                    let inside = Some(around.len());
-                    around.push((declaration, holder));
-                    let generics: &Vec<a::GenericParam> = match self.source.declarations[declaration].item {
-                        a::Item::Struct(index) => {
-                            for part in &self.source.structs[index].fields { pending.push((part.ty, inside)); }
-                            &self.source.structs[index].generics
-                        }
-                        a::Item::Enum(index) => {
-                            for variant in &self.source.enums[index].variants {
-                                for part in &variant.fields { pending.push((part.ty, inside)); }
-                            }
-                            &self.source.enums[index].generics
-                        }
-                        a::Item::Alias(index) => {
-                            pending.push((self.source.aliases[index].ty, holder));
-                            &self.source.aliases[index].generics
-                        }
-                        _ => continue,
-                    };
-                    if generics.iter().any(|parameter| parameter.lifetime && !parameter.bounds.is_empty()) { return true; }
-                    let mut next = holder;
-                    while let Some(at) = next {
-                        let (outer, further) = around[at];
-                        if outer == declaration && (next != holder || !self.names_itself(path, generics)) { return true; }
-                        next = further;
-                    }
-                }
-                _ => {}
-            }
-        }
-        false
-    }
-
-    /// Whether these arguments are the parameters themselves, in their order.
-    fn names_itself(&self, path: &a::Path, generics: &Vec<a::GenericParam>) -> bool {
-        path.args.len() == generics.len() && path.args.iter().zip(generics.iter()).all(|(argument, parameter)| {
-            matches!(&self.source.types[*argument].kind, a::Type::Path(named) if named.name == parameter.name)
-        })
-    }
-
     /// Whether each view a callee returns or stores declares behind it the
     /// regions that the inputs of that view declare there.
     fn faithful(&self, callee: &Instance, target: usize) -> bool {
@@ -616,7 +592,7 @@ impl Compiler<'_> {
             let declared = &self.functions[*function];
             // The ordinary contract reports a signature it cannot read.
             let Ok(mut scope) = self.source_scope(instance, declared) else { continue; };
-            if !self.result_scope_required(declared, &scope) || self.implies_outlives(instance.source) { continue; }
+            if !self.result_scope_required(declared, &scope) { continue; }
             // A caller proves the result type well formed as well.
             let results = scope.results.clone();
             for outer in &results {

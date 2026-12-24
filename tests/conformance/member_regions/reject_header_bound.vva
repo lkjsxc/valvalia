@@ -1,0 +1,20 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The implementation orders the lifetimes, so the right side feeds the left.
+struct Pair<'a, 'b> { left: &'a i64, right: &'b i64 }
+struct One<'a> { item: &'a i64 }
+trait Start { type Out; fn start(self) -> Self::Out; }
+impl<'a, 'b: 'a> Start for Pair<'a, 'b> {
+    type Out = One<'a>;
+    fn start(self) -> One<'a> { One { item: if *self.left > 5 { self.left } else { self.right } } }
+}
+fn start<I: Start>(value: I) -> I::Out { value.start() }
+pub fn probe() -> i64 {
+    let a = 1;
+    let found;
+    {
+        let b = 2;
+        found = start(Pair { left: &a, right: &b });
+    }
+    *found.item
+}

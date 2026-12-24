@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The type makes both lifetimes equal, so the result may be the second input.
+struct Link<'a, 'b> { v: &'a i64, next: Option<&'a Link<'b, 'a>> }
+fn get<'a, 'b>(l: &Link<'a, 'b>, o: &'b i64) -> &'a i64 { if l.next.is_some() { l.v } else { o } }
+pub fn probe() -> i64 {
+    let v = 7;
+    let r;
+    { let w = 8; r = get(&Link { v: &v, next: None }, &w); }
+    *r
+}

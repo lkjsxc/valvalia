@@ -1,0 +1,32 @@
+// expect: value 74
+// witness: {}
+// An input that only outlives a result supplies it where its type can hold it.
+trait Size { fn size(&self) -> usize; }
+struct In<'a> { text: &'a str }
+impl<'a> Size for In<'a> { fn size(&self) -> usize { self.text.len() } }
+struct Out<'a> { own: In<'a>, far: &'a In<'a>, rows: &'a [In<'a>] }
+fn far<'x, 'a>(o: &'x Out<'a>) -> &'x In<'a> { o.far }
+fn row<'x, 'a>(o: &'x Out<'a>) -> &'x In<'a> { &o.rows[1] }
+fn erased<'x, 'a>(o: &'x Out<'a>) -> &'x dyn Size { o.far }
+fn bytes<'x, 'a>(o: &'x Out<'a>) -> &'x [u8] { o.own.text.as_bytes() }
+fn either<'x, 'a, T: Size>(o: &'x &'a T, _p: &'x Out<'a>) -> &'x T { *o }
+pub fn probe() -> usize {
+    let long = String::from("abcdefg");
+    let rows = [In { text: "" }, In { text: &long[..3] }];
+    let n = In { text: &long[..4] };
+    let kept: usize;
+    {
+        let out = Out { own: In { text: "xy" }, far: &n, rows: &rows };
+        kept = far(&out).text.len();
+        let total = row(&out).text.len() * 10 + erased(&out).size() * 10 + bytes(&out).len() + either(&&n, &out).size();
+        if total != 76 { return total; }
+    }
+    let (one, two) = (4usize, 6usize);
+    let made = *later(&Made { from: &one }, &Made { from: &two }).from;
+    kept + 60 + made + shorter(1u8, &["a", "bcde"])[0].len()
+}
+struct Made<'a, T> { from: &'a T }
+fn last<'x, 'a, T>(_u: &'x Made<'a, T>, v: &'x Made<'a, T>) -> &'x Made<'a, T> { v }
+fn later<'x, 'a, T>(u: &'x Made<'a, T>, v: &'x Made<'a, T>) -> &'x Made<'a, T> { last(u, v) }
+fn rest<'x, 'a>(s: &'x [&'a str]) -> &'x [&'a str] { &s[1..] }
+fn shorter<'a, Q>(_q: Q, s: &'a [&'a str]) -> &'a [&'a str] { rest(s) }

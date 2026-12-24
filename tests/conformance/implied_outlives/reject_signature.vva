@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// The body returns the first input. The signature lets the result hold both.
+fn get<'a, 'b>(x: &'a &'b i64, _y: &'b i64) -> &'a i64 { *x }
+pub fn probe() -> i64 { let v = 7; let r = &v; let mut w = 3; let g = get(&r, &w); w = 4; *g + w }

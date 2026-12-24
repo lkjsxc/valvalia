@@ -1,0 +1,27 @@
+// expect: value 4943
+// witness: {}
+// An input with a region of its own can end before the result does.
+fn iter<I: IntoIterator>(v: I) -> I::IntoIter { v.into_iter() }
+fn with<T, U, F: Fn(&T) -> U>(f: F, v: &T) -> U { f(v) }
+trait Give { type Out; fn give(self) -> Self::Out; }
+impl<'a> Give for &'a String { type Out = &'a str; fn give(self) -> &'a str { self.as_str() } }
+fn beside<G: Give, H: Give>(v: G, w: H) -> G::Out { let unused = w.give(); v.give() }
+pub fn probe() -> i64 {
+    let a = 4i64;
+    let text = String::from("abc");
+    let first: &i64;
+    let mut second = 0i64;
+    let third: &i64;
+    let fourth: &str;
+    {
+        let b = 9i64;
+        let mut pairs = iter(vec![(&a, &b)]);
+        let (x, y) = pairs.next().unwrap();
+        first = x;
+        second = *y;
+        third = with(|x: &i64| &a, &b);
+        let other = String::from("de");
+        fourth = beside(&text, &other);
+    }
+    *first * 1000 + second * 100 + *third * 10 + fourth.len() as i64
+}

@@ -1,0 +1,41 @@
+// expect: value 1234
+// witness: {}
+// A signature orders two lifetimes by the types it names, without a bound.
+struct Tie<'a, 'b: 'a> { x: &'a i64, y: &'b i64 }
+fn tied<'a, 'b>(t: Tie<'a, 'b>, first: bool) -> &'a i64 { if first { t.x } else { t.y } }
+struct Link<'a, 'b> { v: &'a i64, next: Option<&'a Link<'b, 'a>> }
+fn linked<'a, 'b>(l: &Link<'a, 'b>, o: &'b i64) -> &'a i64 { if l.next.is_some() { l.v } else { o } }
+struct Kids<'a, 'b> { t: &'a i64, kids: Vec<Kids<'b, 'a>> }
+fn kid<'a, 'b>(v: &'a Kids<'a, 'b>, o: &'b i64) -> &'a i64 { if v.kids.len() > 9 { v.t } else { o } }
+struct Held<'a, T> { x: &'a T }
+fn held<'a, 'b>(r: Held<'a, &'b i64>, o: &'b i64) -> &'a i64 { if *o > 5 { *r.x } else { o } }
+struct Two<'a, 'b> { x: &'a i64, y: &'b i64 }
+type Seen<'p, 'q> = &'p Two<'p, 'q>;
+fn seen<'a, 'b>(r: Seen<'a, 'b>, o: &'b i64) -> &'a i64 { if *o > 5 { r.x } else { o } }
+struct Deep<'a, 'b> { x: &'a &'b i64 }
+impl<'a, 'b> Deep<'a, 'b> { fn low(&self, o: &'b i64) -> &'a i64 { if **self.x < 3 { *self.x } else { o } } }
+fn fixed<'a>(x: &'a str, y: &'static str) -> &'a str { if x.len() > 3 { x } else { y } }
+fn set<'a, 'b: 'a>(t: &mut &'a i64, y: &'b i64) { *t = y; }
+fn push<'a, 'b>(t: &mut Vec<&'a i64>, k: &'a &'b i64, y: &'b i64) { t.push(*k); t.push(y); }
+trait Low<'a> { fn low(&self, o: &'a i64) -> &'a i64; }
+impl<'a, 'b: 'a> Low<'a> for Two<'a, 'b> { fn low(&self, o: &'a i64) -> &'a i64 { if *o < 3 { self.y } else { o } } }
+fn both<'a, T: Low<'a>>(t: &T, o: &'a i64) -> &'a i64 { t.low(o) }
+pub fn probe() -> i64 {
+    let one = 1;
+    let two = 2;
+    let r = &two;
+    let mut total = *tied(Tie { x: &one, y: &two }, false) * 100;
+    total += *linked(&Link { v: &one, next: None }, &two) * 100;
+    total += *kid(&Kids { t: &one, kids: Vec::new() }, &two) * 100;
+    total += *held(Held { x: &r }, &one) * 100;
+    total += *seen(&Two { x: &two, y: &two }, &one) * 100;
+    total += *Deep { x: &r }.low(&one) * 100;
+    total += fixed("ab", "wxyz").len() as i64 * 50;
+    let mut slot = &one;
+    set(&mut slot, &two);
+    total += *slot * 5;
+    let mut list: Vec<&i64> = Vec::new();
+    push(&mut list, &r, &one);
+    total += *list[0] * 6 + *list[1] * 8;
+    total + *both(&Two { x: &one, y: &two }, &one) * 2
+}

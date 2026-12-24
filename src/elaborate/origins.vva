@@ -583,7 +583,9 @@ impl Compiler<'_> {
                 // generic receiver. A by-value key next to &mut storage
                 // (e.g. Entry) still supplies an independent input.
                 // A produced family instead names the inputs that determine it.
-                let same = other.label == leaf.label && !(parameter == index && other.mutable_storage);
+                let same = !(parameter == index && other.mutable_storage)
+                    && (other.label == leaf.label || self.label_outlives(source_index, &other.label, &leaf.label)
+                        && self.holds(self.leaf_type(locals[*index].ty, &other.path), self.leaf_type(locals[*parameter].ty, &leaf.path)));
                 if same || families.supplies(&other.label, other.mutable, &leaf.label)
                     || self.applied_lifetime(&applications, &other.label, &leaf.label) {
                     from.push(ir::InputLeaf { index: *index, projections: other.path.clone() });
@@ -876,13 +878,43 @@ impl Compiler<'_> {
         crate::generics::trait_lifetimes::regions(applications, family.as_str()).contains(lifetime)
     }
 
+    /// Whether the signature proves that views of one region live as long as
+    /// another region asks.
+    fn label_outlives(&self, source_index: usize, long: &Label, short: &Label) -> bool {
+        match (long, short) {
+            (Label::Static, Label::Lifetime(_)) => true,
+            (Label::Lifetime(long), Label::Lifetime(short)) => self.promised_outlives(source_index, long, short),
+            _ => long == short,
+        }
+    }
+
+    /// Whether an input shares the region of an output, and does not only
+    /// outlive it.
+    fn names_region(&self, source_index: usize, input: &Label, output: &Label) -> bool {
+        input == output || self.applied_lifetime(
+            &crate::generics::trait_lifetimes::applications(self.source, source_index), input, output)
+    }
+
+    /// Whether a view of the second type can lie behind one of the first. An
+    /// input that only outlives a result says nothing about what it holds: the
+    /// text of a word is no word, and a T holds nothing that is made of a T.
+    fn holds(&self, from: Option<usize>, to: Option<usize>) -> bool {
+        let (Some(from), Some(to)) = (from, to) else { return true; };
+        let ir::TypeKind::Ref { inner: storage, .. } = self.types[from].kind else { return true; };
+        let ir::TypeKind::Ref { inner: wanted, .. } = self.types[to].kind else { return true; };
+        if matches!(self.types[wanted].kind, ir::TypeKind::Dyn { .. } | ir::TypeKind::Function { .. }) { return true; }
+        if self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&storage)) {
+            return storage == wanted || !self.leads_to(Some(wanted), Some(storage));
+        }
+        self.conceals(storage) || self.leads_to(Some(storage), Some(to))
+    }
+
     fn return_label_matches(&self, source_index: usize, input: &Label, output: &Label) -> bool {
-        if input == output { return true; }
-        if self.applied_lifetime(&crate::generics::trait_lifetimes::applications(self.source, source_index),
-            input, output) { return true; }
-        // Trait agreement does not yet prove lifetime-bound implication. Keep
-        // its existing exact-label contract; an implementation-only inline
-        // edge must not widen the origins promised by the trait declaration.
+        if self.names_region(source_index, input, output) { return true; }
+        if self.label_outlives(source_index, input, output) { return true; }
+        // Trait agreement does not yet prove the bounds of a type parameter. Keep
+        // its exact-label contract there; an implementation-only inline edge must
+        // not widen the origins promised by the trait declaration.
         let supported = match self.source.function_owner(a::FunctionId { index: source_index }) {
             a::FunctionOwner::Free => true,
             a::FunctionOwner::Implementation(owner) => self.source.impls[owner.index].trait_ty.is_none(),
@@ -890,8 +922,6 @@ impl Compiler<'_> {
         };
         if !supported { return false; }
         match (input, output) {
-            (Label::Lifetime(long), Label::Lifetime(short)) =>
-                self.declared_outlives(source_index, long, short),
             (Label::Parameter(name, _), Label::Lifetime(short)) =>
                 self.declared_type_outlives(source_index, name, short)
                     || self.applied_outlives(source_index, name, short, true),
@@ -1125,7 +1155,10 @@ impl Compiler<'_> {
                     let mut selected: Vec<ir::InputLeaf> = Vec::new();
                     for (input, candidates) in &inputs {
                         if !self.return_label_matches(source_index, input, label) { continue; }
+                        let named = self.names_region(source_index, input, label);
                         for candidate in candidates {
+                            if !named && !self.holds(self.leaf_type(locals[candidate.input.index].ty, &candidate.input.projections),
+                                self.leaf_type(result, &leaf.path)) { continue; }
                             if (!exact || candidate.transport) && (!leaf.mutable || candidate.mutable) {
                                 selected.push(candidate.input.clone());
                             }
@@ -1238,8 +1271,11 @@ impl Compiler<'_> {
     /// A produced type/associated family has no positional relationship to an
     /// unrelated input family. Enumerate admissible concrete input leaves as an
     /// upper bound; ordinary body checking will establish the actual selectors.
-    /// The second list is the bound without `unsupplied`, if that changed it: a
-    /// body can reach its result less precisely than its signature promises.
+    /// The fallback is the bound without `unsupplied` and `member_regions`, if
+    /// they changed it: a body can reach its result less precisely than its
+    /// signature promises. The named list holds the inputs that share a region with
+    /// the result. The body cannot narrow the contract below them: a caller relies
+    /// on the signature, and an edit inside the body must not break it.
     pub(super) fn produced_return_leaf_contract(
         &self,
         source_index: usize,
@@ -1247,7 +1283,7 @@ impl Compiler<'_> {
         locals: &[ir::Local],
         result: usize,
         substitutions: &BTreeMap<String, usize>,
-    ) -> Option<(Vec<ir::ReturnLeaf>, Vec<ir::ReturnLeaf>)> {
+    ) -> Option<(Vec<ir::ReturnLeaf>, super::Inferred)> {
         let outputs = self.signature_leaves(source, source_index, source.result, result, false);
         let open = outputs.iter().any(|leaf| matches!(leaf.label, Label::Elided { .. }))
             && matches!(self.return_elision(source_index, locals, result), Ok(None));
@@ -1291,22 +1327,35 @@ impl Compiler<'_> {
             }
         }
         let families = self.families(source_index);
+        let mut wanted: Vec<Label> = Vec::new();
+        for leaf in &outputs {
+            if !leaf.mutable && matches!(leaf.label, Label::Associated(_, _)) { wanted.push(leaf.label.clone()); }
+        }
+        let members: Option<super::implementation_regions::MemberRegions> = if wanted.is_empty() { None } else { self.member_regions(source_index, source, &wanted, substitutions) };
         let mut widened = false;
         let mut taken = false;
         let mut mappings = Vec::new();
         let mut fallback: Vec<ir::ReturnLeaf> = Vec::new();
+        let mut named_inputs: Vec<ir::ReturnLeaf> = Vec::new();
         for leaf in outputs {
+            let mut tied: BTreeSet<ir::InputLeaf> = BTreeSet::new();
             let origin = if matches!(leaf.label, Label::Static) {
                 ir::LeafOrigin::Static
             } else {
                 let family = produces(&leaf.label);
                 let mut matching: Vec<ir::InputLeaf> = Vec::new();
+                let shares = |label: &Label| -> bool { !matches!(label, Label::Static | Label::Elided { .. })
+                    && self.label_outlives(source_index, label, &leaf.label) };
                 for (input, candidates) in &inputs {
                     if !self.return_label_matches(source_index, input, &leaf.label) { continue; }
+                    let named = self.names_region(source_index, input, &leaf.label);
                     for candidate in candidates {
+                        if !named && !self.holds(self.leaf_type(locals[candidate.input.index].ty, &candidate.input.projections),
+                            self.leaf_type(result, &leaf.path)) { continue; }
                         if (!family || candidate.transport) && (!leaf.mutable || candidate.mutable)
                         {
                             matching.push(candidate.input.clone());
+                            if shares(input) { tied.insert(candidate.input.clone()); }
                         }
                     }
                 }
@@ -1332,18 +1381,27 @@ impl Compiler<'_> {
                     }
                 } else if family {
                     widened = true;
+                    tied = BTreeSet::new();
                     let mut candidates: BTreeSet<ir::InputLeaf> = BTreeSet::new();
                     let mut excluded: BTreeSet<ir::InputLeaf> = BTreeSet::new();
                     for (label, entries) in &inputs {
                         for candidate in entries {
                             if !leaf.mutable && candidate.mutable && families.withholds(label) { continue; }
-                            if !leaf.mutable && self.unsupplied(source_index, &families, label, &leaf.label,
+                            let (supplied, ties) = match &members {
+                                Some(members) => (members.supplies(label, &leaf.label), members.ties(label, &leaf.label)),
+                                None => (true, false),
+                            };
+                            let apart = !leaf.mutable && !supplied;
+                            if apart || !leaf.mutable && self.unsupplied(source_index, &families, label, &leaf.label,
                                 candidate, &inventory, locals) {
                                 excluded.insert(candidate.input.clone());
                                 continue;
                             }
                             if !leaf.mutable || candidate.mutable {
                                 candidates.insert(candidate.input.clone());
+                                if ties || shares(label) {
+                                    tied.insert(candidate.input.clone());
+                                }
                             }
                         }
                     }
@@ -1373,11 +1431,17 @@ impl Compiler<'_> {
                     return None;
                 }
             };
+            if !tied.is_empty() {
+                let mut inputs = Vec::new();
+                for input in tied { inputs.push(input); }
+                named_inputs.push(ir::ReturnLeaf { store: None, separated: false, projections: leaf.path.clone(),
+                    origin: ir::LeafOrigin::Inputs { inputs, exact: false } });
+            }
             mappings.push(ir::ReturnLeaf { store: None, separated: false,
                 projections: leaf.path,
                 origin,
             });
         }
-        if widened || taken { Some((mappings, fallback)) } else { None }
+        if widened || taken { Some((mappings, super::Inferred { fallback, named: named_inputs })) } else { None }
     }
 }

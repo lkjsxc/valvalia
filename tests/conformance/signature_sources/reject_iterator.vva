@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The iterator belongs to both arguments, because both have the type I. The body returns only the first.
+fn first<I: IntoIterator>(v: I, w: I) -> I::IntoIter { v.into_iter() }
+pub fn probe() -> i64 {
+    let a: Vec<i64> = vec![1, 2];
+    let mut kept;
+    { let b: Vec<i64> = vec![5, 6]; kept = first(&a, &b); }
+    *kept.next().unwrap()
+}

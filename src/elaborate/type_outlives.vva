@@ -22,26 +22,8 @@ impl Compiler<'_> {
                 return true;
             }
         }
-        let mut pending = Vec::new();
-        for input in &self.source.functions[index].params { pending.push(input.ty); }
-        while let Some(ty) = pending.pop() {
-            match &self.source.types[ty].kind {
-                a::Type::Ref { lifetime, inner, .. } => {
-                    if let a::Type::Path(path) = &self.source.types[*inner].kind {
-                        if path.declaration.is_none() && path.args.is_empty() && path.name == parameter
-                            && !lifetime.is_empty() && lifetime != "'_"
-                            && (lifetime == short || self.declared_outlives(index, lifetime, short)) {
-                            return true;
-                        }
-                    }
-                    pending.push(*inner);
-                }
-                a::Type::Tuple(fields) | a::Type::Dyn(fields) => pending.extend_from_slice(fields),
-                a::Type::Array { inner, .. } | a::Type::Slice(inner) => pending.push(*inner),
-                _ => {}
-            }
-        }
-        false
+        crate::generics::implied_outlives::signature(self.source, index).iter().any(|(name, long)|
+            name.as_str() == parameter && self.declared_outlives(index, long, short))
     }
     fn proves_type_region(&self, ty: usize, required: &Region) -> bool {
         let Some(contracts) = &self.contracts else { return false; };

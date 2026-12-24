@@ -2153,6 +2153,12 @@ A shared view copied out of such a result, as in `let text = self.peek().text;`,
 receiver](../tests/conformance/copied_views/values.vva). It keeps the loans of the views of its type stored there. Where the
 result can lie [behind a stored reference](../tests/conformance/copied_views/reject_behind.vva), or in a cell, the receiver stays borrowed.
 
+A generic result borrows from every argument whose region it shares, whatever the body returns. In
+`fn first<I: IntoIterator>(v: I, w: I) -> I::IntoIter { v.into_iter() }` the iterator
+[keeps `w` borrowed too](../tests/conformance/signature_sources/reject_iterator.vva), so an edit inside the body cannot break a
+caller. An argument [with a region of its own](../tests/conformance/signature_sources/values.vva) can end first. For a member such as
+`G::Out` the implementation [decides which regions are shared](../tests/conformance/signature_sources/reject_member.vva).
+
 A recursive type can give the next node its lifetimes [in the other order](../tests/conformance/exchanged_regions/values.vva).
 The checker does not tell its nodes apart. A function that keeps the two lifetimes separate can read
 such a value, but it cannot [store](../tests/conformance/exchanged_regions/reject_store.vva),

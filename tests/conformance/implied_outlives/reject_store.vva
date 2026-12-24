@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A longer view may be stored, and the slot then holds it.
+fn set<'a, 'b: 'a>(t: &mut &'a i64, y: &'b i64) { *t = y; }
+pub fn probe() -> i64 { let v = 7; let mut r = &v; { let w = 8; set(&mut r, &w); } *r }

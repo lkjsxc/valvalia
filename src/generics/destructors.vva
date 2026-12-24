@@ -254,71 +254,13 @@ fn regions(source: &Program, implementation: &Impl, item: &Nominal, names: &BTre
     Ok(())
 }
 
-/// Outlives edges that hold wherever this type is well formed, in its own names.
-/// `&'a &'b T` needs 'b to outlive 'a; a named field type brings its own edges.
-fn implied(source: &Program, generics: &[GenericParam], fields: &[TypeId],
-    known: &mut BTreeMap<String, Vec<(String, String)>>) -> Vec<(String, String)> {
-    let mut edges: Vec<(String, String)> = Vec::new();
-    for parameter in generics {
-        if !parameter.lifetime { continue; }
-        for bound in &parameter.bounds {
-            if let Some(shorter) = type_outlives::lifetime(source, *bound) { edges.push((parameter.name.clone(), shorter)); }
-        }
-    }
-    let mut pending = fields.to_vec();
-    while let Some(ty) = pending.pop() {
-        match &source.types[ty].kind {
-            Type::Ref { lifetime, inner, .. } => {
-                let mut inside = vec![*inner];
-                while let Some(part) = inside.pop() {
-                    match &source.types[part].kind {
-                        Type::Ref { lifetime: longer, .. } => edges.push((longer.clone(), lifetime.clone())),
-                        Type::Path(path) if path.name.starts_with('\'') => edges.push((path.name.clone(), lifetime.clone())),
-                        _ => {}
-                    }
-                    for child in type_children(source, part) { inside.push(child); }
-                }
-            }
-            Type::Path(path) if path.args.iter().any(|argument| type_outlives::lifetime(source, *argument).is_some()) => {
-                let found = match nominal(source, &path.name) {
-                    Some(item) => Some((item.generics, item.fields)),
-                    None => source.aliases.iter().find(|alias| qualified(&alias.module, &alias.name) == path.name)
-                        .map(|alias| (alias.generics.as_slice(), vec![alias.ty])),
-                };
-                if let Some((parameters, inner)) = found {
-                    if !known.contains_key(&path.name) {
-                        // A recursive type adds nothing on its back edge.
-                        known.insert(path.name.clone(), Vec::new());
-                        let own = implied(source, parameters, &inner, known);
-                        known.insert(path.name.clone(), own);
-                    }
-                    let mut names: BTreeMap<String, String> = BTreeMap::new();
-                    names.insert("'static".to_string(), "'static".to_string());
-                    for (parameter, argument) in parameters.iter().zip(&path.args) {
-                        if let Some(name) = type_outlives::lifetime(source, *argument) { names.insert(parameter.name.clone(), name); }
-                    }
-                    for (longer, shorter) in known.get(&path.name).unwrap() {
-                        if let (Some(longer), Some(shorter)) = (names.get(longer), names.get(shorter)) {
-                            edges.push((longer.clone(), shorter.clone()));
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-        for child in type_children(source, ty) { pending.push(child); }
-    }
-    edges
-}
-
 /// Every outlives edge of the implementation follows from the declaration.
 fn lifetimes(source: &Program, implementation: &Impl, item: &Nominal, declared: &BTreeMap<String, String>)
     -> Result<(), Diagnostic> {
     if !implementation.generics.iter().any(|parameter| parameter.lifetime && !parameter.bounds.is_empty()) { return Ok(()); }
     let mut names = declared.clone();
     names.insert("'static".to_string(), "'static".to_string());
-    let mut known = BTreeMap::new();
-    let edges = implied(source, item.generics, &item.fields, &mut known);
+    let edges = implied_outlives::nominal(source, item.generics, &item.fields);
     for parameter in &implementation.generics {
         if !parameter.lifetime { continue; }
         for bound in &parameter.bounds {

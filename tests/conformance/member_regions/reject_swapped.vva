@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The value of a pair is not its key.
+fn wrong<'a, 'b>(pairs: Vec<(&'a str, &'b str)>) -> &'a str {
+    let mut best: &'a str = "";
+    for (_, value) in pairs { best = value; }
+    best
+}
+pub fn probe() -> usize { wrong(vec![("a", "b")]).len() }

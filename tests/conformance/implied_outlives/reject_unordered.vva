@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// Nothing in these types makes 'b outlive 'a.
+struct Two<'a, 'b> { x: &'a i64, y: &'b i64 }
+fn get<'a, 'b>(t: Two<'a, 'b>, first: bool) -> &'a i64 { if first { t.x } else { t.y } }
+pub fn probe() -> i64 { let v = 7; let w = 8; *get(Two { x: &v, y: &w }, false) }

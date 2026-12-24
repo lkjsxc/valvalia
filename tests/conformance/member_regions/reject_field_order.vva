@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// A field orders the two lifetimes: a reference for 'a to one for 'b.
+struct Entry<'a, 'b> { key: &'a str, value: &'b str, tie: Option<&'a &'b str> }
+fn start<I: IntoIterator>(values: I) -> I::IntoIter { values.into_iter() }
+pub fn probe() -> usize {
+    let a = String::from("alpha");
+    let key;
+    {
+        let b = String::from("b");
+        let mut all = start(vec![Entry { key: a.as_str(), value: b.as_str(), tie: None }]);
+        key = match all.next() { Some(entry) => entry.key, None => "" };
+    }
+    key.len()
+}
