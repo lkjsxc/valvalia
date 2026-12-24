@@ -1023,65 +1023,124 @@ impl<'a, T> crate::iter::ExactSizeIterator for RChunks<'a, T> {
 }
 fn group_count(length: usize, size: usize) -> usize { if length == 0 { 0 } else { (length - 1) / size + 1 } }
 
-/// Lends each group in turn. A group borrows the iterator for one step, as with
-/// iter_mut, so these are not Iterators and `for` does not take them.
-pub struct ChunksMut<'a, T> { items: &'a mut [T], size: usize, start: usize }
-impl<'a, T> ChunksMut<'a, T> {
-    pub fn next(&mut self) -> Option<&mut [T]> {
-        let start = self.start;
-        let remaining = self.items.len() - start;
-        if remaining == 0 { return Option::None; }
-        self.start = if remaining < self.size { self.items.len() } else { start + self.size };
-        Option::Some(&mut self.items[start..self.start])
-    }
-    pub fn len(&self) -> usize { group_count(self.items.len() - self.start, self.size) }
-    pub fn for_each<G: FnMut(&mut [T])>(mut self, mut function: G) {
-        while let Option::Some(group) = self.next() { function(group); }
-    }
-}
-pub struct SplitMut<'a, T, F> { items: &'a mut [T], predicate: F, start: usize, done: bool }
-impl<'a, T, F: FnMut(&T) -> bool> SplitMut<'a, T, F> {
-    pub fn next(&mut self) -> Option<&mut [T]> {
-        if self.done { return Option::None; }
-        let start = self.start;
-        let mut end = start;
-        while end < self.items.len() && !(self.predicate)(&self.items[end]) { end += 1; }
-        if end == self.items.len() { self.done = true; } else { self.start = end + 1; }
-        Option::Some(&mut self.items[start..end])
-    }
-    pub fn for_each<G: FnMut(&mut [T])>(mut self, mut function: G) {
-        while let Option::Some(group) = self.next() { function(group); }
+/// Exclusive groups. As in `iter_mut`, an iterator holds the elements that it has
+/// not handed out, so the groups can live side by side. A direct `for` instead
+/// leaves the elements in place: `step` finds the next group, and the loop borrows
+/// `rest[start..end]` itself.
+trait GroupStep { fn step(&mut self) -> bool; }
+pub fn __valvalia_next_group<G: GroupStep>(groups: &mut G) -> bool { groups.step() }
+
+pub struct ChunksMut<'a, T> { rest: Option<&'a mut [T]>, start: usize, end: usize, size: usize }
+impl<'a, T> GroupStep for ChunksMut<'a, T> {
+    fn step(&mut self) -> bool {
+        let Option::Some(rest) = &self.rest else { return false; };
+        let left = rest.len() - self.end;
+        self.start = self.end;
+        self.end = self.start + if left < self.size { left } else { self.size };
+        left != 0
     }
 }
-pub struct SplitInclusiveMut<'a, T, F> { items: &'a mut [T], predicate: F, start: usize }
-impl<'a, T, F: FnMut(&T) -> bool> SplitInclusiveMut<'a, T, F> {
-    pub fn next(&mut self) -> Option<&mut [T]> {
-        let start = self.start;
-        if start == self.items.len() { return Option::None; }
-        let mut end = start;
-        while end < self.items.len() {
-            end += 1;
-            if (self.predicate)(&self.items[end - 1]) { break; }
+impl<'a, T> crate::iter::Iterator for ChunksMut<'a, T> {
+    type Item = &'a mut [T];
+    fn next(&mut self) -> Option<&'a mut [T]> {
+        let rest = self.rest.take()?;
+        if rest.is_empty() { return Option::None; }
+        let count = if rest.len() < self.size { rest.len() } else { self.size };
+        let (group, tail) = rest.split_at_mut(count);
+        self.rest = Option::Some(tail);
+        Option::Some(group)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.len()) }
+}
+impl<'a, T> crate::iter::DoubleEndedIterator for ChunksMut<'a, T> {
+    fn next_back(&mut self) -> Option<&'a mut [T]> {
+        let rest = self.rest.take()?;
+        let count = rest.len();
+        if count == 0 { return Option::None; }
+        let (head, group) = rest.split_at_mut((count - 1) / self.size * self.size);
+        self.rest = Option::Some(head);
+        Option::Some(group)
+    }
+}
+impl<'a, T> crate::iter::ExactSizeIterator for ChunksMut<'a, T> {
+    fn len(&self) -> usize {
+        match &self.rest { Option::Some(rest) => group_count(rest.len(), self.size), Option::None => 0 }
+    }
+}
+/// `from` is where the next group starts, one past the end after the last group.
+pub struct SplitMut<'a, T, F> { rest: Option<&'a mut [T]>, start: usize, end: usize, from: usize, predicate: F }
+impl<'a, T, F: FnMut(&T) -> bool> GroupStep for SplitMut<'a, T, F> {
+    fn step(&mut self) -> bool {
+        let Option::Some(rest) = &self.rest else { return false; };
+        if self.from > rest.len() { return false; }
+        self.start = self.from;
+        self.end = self.from;
+        while self.end < rest.len() && !(self.predicate)(&rest[self.end]) { self.end += 1; }
+        self.from = self.end + 1;
+        true
+    }
+}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SplitMut<'a, T, F> {
+    type Item = &'a mut [T];
+    fn next(&mut self) -> Option<&'a mut [T]> {
+        let rest = self.rest.take()?;
+        let mut end: usize = 0;
+        while end < rest.len() && !(self.predicate)(&rest[end]) { end += 1; }
+        if end == rest.len() { return Option::Some(rest); }
+        let (group, tail) = rest.split_at_mut(end);
+        let (_separator, tail) = tail.split_at_mut(1);
+        self.rest = Option::Some(tail);
+        Option::Some(group)
+    }
+}
+pub struct SplitInclusiveMut<'a, T, F> { rest: Option<&'a mut [T]>, start: usize, end: usize, predicate: F }
+impl<'a, T, F: FnMut(&T) -> bool> GroupStep for SplitInclusiveMut<'a, T, F> {
+    fn step(&mut self) -> bool {
+        let Option::Some(rest) = &self.rest else { return false; };
+        self.start = self.end;
+        while self.end < rest.len() {
+            self.end += 1;
+            if (self.predicate)(&rest[self.end - 1]) { break; }
         }
-        self.start = end;
-        Option::Some(&mut self.items[start..end])
-    }
-    pub fn for_each<G: FnMut(&mut [T])>(mut self, mut function: G) {
-        while let Option::Some(group) = self.next() { function(group); }
+        self.start < self.end
     }
 }
-pub struct ChunkByMut<'a, T, F> { items: &'a mut [T], together: F, start: usize }
-impl<'a, T, F: FnMut(&T, &T) -> bool> ChunkByMut<'a, T, F> {
-    pub fn next(&mut self) -> Option<&mut [T]> {
-        let start = self.start;
-        if start == self.items.len() { return Option::None; }
-        let mut end = start + 1;
-        while end < self.items.len() && (self.together)(&self.items[end - 1], &self.items[end]) { end += 1; }
-        self.start = end;
-        Option::Some(&mut self.items[start..end])
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SplitInclusiveMut<'a, T, F> {
+    type Item = &'a mut [T];
+    fn next(&mut self) -> Option<&'a mut [T]> {
+        let rest = self.rest.take()?;
+        if rest.is_empty() { return Option::None; }
+        let mut end: usize = 0;
+        while end < rest.len() {
+            end += 1;
+            if (self.predicate)(&rest[end - 1]) { break; }
+        }
+        let (group, tail) = rest.split_at_mut(end);
+        self.rest = Option::Some(tail);
+        Option::Some(group)
     }
-    pub fn for_each<G: FnMut(&mut [T])>(mut self, mut function: G) {
-        while let Option::Some(group) = self.next() { function(group); }
+}
+pub struct ChunkByMut<'a, T, F> { rest: Option<&'a mut [T]>, start: usize, end: usize, together: F }
+impl<'a, T, F: FnMut(&T, &T) -> bool> GroupStep for ChunkByMut<'a, T, F> {
+    fn step(&mut self) -> bool {
+        let Option::Some(rest) = &self.rest else { return false; };
+        self.start = self.end;
+        if self.start == rest.len() { return false; }
+        self.end += 1;
+        while self.end < rest.len() && (self.together)(&rest[self.end - 1], &rest[self.end]) { self.end += 1; }
+        true
+    }
+}
+impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::Iterator for ChunkByMut<'a, T, F> {
+    type Item = &'a mut [T];
+    fn next(&mut self) -> Option<&'a mut [T]> {
+        let rest = self.rest.take()?;
+        if rest.is_empty() { return Option::None; }
+        let mut end: usize = 1;
+        while end < rest.len() && (self.together)(&rest[end - 1], &rest[end]) { end += 1; }
+        let (group, tail) = rest.split_at_mut(end);
+        self.rest = Option::Some(tail);
+        Option::Some(group)
     }
 }
 
@@ -1107,11 +1166,11 @@ impl<T> SliceGroups<T> for [T] {
     }
     fn chunks_mut<'a>(&'a mut self, size: usize) -> ChunksMut<'a, T> {
         if size == 0 { panic!("chunk size must be non-zero"); }
-        ChunksMut { items: self, size, start: 0 }
+        ChunksMut { rest: Option::Some(self), start: 0, end: 0, size }
     }
-    fn split_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitMut<'a, T, F> { SplitMut { items: self, predicate, start: 0, done: false } }
-    fn split_inclusive_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitInclusiveMut<'a, T, F> { SplitInclusiveMut { items: self, predicate, start: 0 } }
-    fn chunk_by_mut<'a, F: FnMut(&T, &T) -> bool>(&'a mut self, together: F) -> ChunkByMut<'a, T, F> { ChunkByMut { items: self, together, start: 0 } }
+    fn split_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitMut<'a, T, F> { SplitMut { rest: Option::Some(self), start: 0, end: 0, from: 0, predicate } }
+    fn split_inclusive_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitInclusiveMut<'a, T, F> { SplitInclusiveMut { rest: Option::Some(self), start: 0, end: 0, predicate } }
+    fn chunk_by_mut<'a, F: FnMut(&T, &T) -> bool>(&'a mut self, together: F) -> ChunkByMut<'a, T, F> { ChunkByMut { rest: Option::Some(self), start: 0, end: 0, together } }
 }
 impl<T> SliceGroups<T> for Vec<T> {
     fn split_inclusive<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> SplitInclusive<'a, T, F> { self.as_slice().split_inclusive(predicate) }

@@ -1,0 +1,71 @@
+// expect: value 0
+// A `for` directly over exclusive slice groups borrows each group in place, so
+// such loops nest, and the elements may be of any kind.
+fn chunks() -> i32 {
+    let mut v = vec![1, 2, 3, 4, 5];
+    for chunk in v.chunks_mut(2) { chunk[0] *= 10; }
+    if v != vec![10, 2, 30, 4, 50] { return 1; }
+    let mut steps = 0;
+    for chunk in v[1..].chunks_mut(3) {
+        steps += 1;
+        if chunk.len() == 1 { continue; }
+        for value in chunk { *value += steps; }
+        if steps == 9 { break; }
+    }
+    if v != vec![10, 3, 31, 5, 50] || steps != 2 { return 2; }
+    let mut grid = [0u8; 12];
+    let mut next = 0;
+    for row in grid.chunks_mut(6) {
+        for pixel in row.chunks_mut(2) { next += 1; pixel[1] = next; }
+        for (column, value) in row.iter_mut().enumerate() { if column % 2 == 0 { *value = 9; } }
+    }
+    if grid != [9, 1, 9, 2, 9, 3, 9, 4, 9, 5, 9, 6] { return 3; }
+    let mut stored = grid.chunks_mut(5);
+    stored.next();
+    for chunk in stored { chunk.fill(0); }
+    if grid != [9, 1, 9, 2, 9, 0, 0, 0, 0, 0, 0, 0] { return 4; }
+    0
+}
+fn splits() -> i32 {
+    let mut calls = 0;
+    let mut v = vec![1, 0, 2, 3, 0];
+    let mut pieces = 0;
+    for piece in v.split_mut(|value| { calls += 1; *value == 0 }) {
+        pieces += 1;
+        for value in piece { *value += 10 * pieces; }
+    }
+    if v != vec![11, 0, 22, 23, 0] || pieces != 3 || calls != 5 { return 1; }
+    for piece in v.split_inclusive_mut(|value| *value == 0) { piece.reverse(); }
+    if v != vec![0, 11, 0, 23, 22] { return 2; }
+    for run in v.chunk_by_mut(|a, b| a < b) { run[0] = run.len() as i32; }
+    if v != vec![2, 11, 2, 23, 1] { return 3; }
+    let mut empty: Vec<i32> = Vec::new();
+    let mut seen = 0;
+    for _ in empty.chunks_mut(2) { seen += 1; }
+    for piece in empty.split_mut(|_| true) { seen += 10 + piece.len(); }
+    for _ in empty.split_inclusive_mut(|_| true) { seen += 100; }
+    for _ in empty.chunk_by_mut(|_, _| true) { seen += 1000; }
+    if seen != 10 { return 4; }
+    0
+}
+fn owners() -> i32 {
+    let mut calls: Vec<Box<dyn Fn(i32) -> i32>> = vec![Box::new(|x| x + 1), Box::new(|x| x * 2)];
+    for pair in calls.chunks_mut(2) { pair.swap(0, 1); }
+    if calls[0](5) != 10 || calls[1](5) != 6 { return 1; }
+    let mut names = vec![String::from("a"), String::from("b"), String::from("c")];
+    for pair in names.chunks_mut(2) { pair.reverse(); pair[0].push('!'); }
+    if names[0] != "b!" || names[1] != "a" || names[2] != "c!" { return 2; }
+    0
+}
+fn add<T: Copy + std::ops::AddAssign>(values: &mut [T], width: usize, step: T) {
+    for row in values.chunks_mut(width) { row[0] += step; }
+}
+pub fn probe() -> i32 {
+    if chunks() != 0 { return chunks(); }
+    if splits() != 0 { return 10 + splits(); }
+    if owners() != 0 { return 20 + owners(); }
+    let mut values = [1i64, 2, 3];
+    add(&mut values, 2, 5);
+    if values != [6, 2, 8] { return 30; }
+    0
+}

@@ -1209,9 +1209,11 @@ They also share `split`, `split_inclusive`, `rsplit`, `rsplitn` and
 `rchunks_exact`
 ([cases](../tests/conformance/library_slice5/slice_groups.vva)). Chunks, windows,
 splits and `chunk_by` run from both ends, and the ones of a fixed size have a
-`len`. `chunks_mut`, `split_mut`, `split_inclusive_mut` and `chunk_by_mut` lend
-one group at a time: use `while let` or `for_each`, not `for`
-([cases](../tests/conformance/library_slice5/slice_groups_mut.vva)). Views of a
+`len`. `chunks_mut`, `split_mut`, `split_inclusive_mut` and `chunk_by_mut` give
+`&mut [T]` groups as [Iterators](../tests/conformance/group_loops/iterator.vva),
+with the limits of [`iter_mut`](../tests/conformance/taken/); `chunks_mut` also has
+`rev` and `len`. A `for` directly over one borrows each group in place, so such
+[loops nest](../tests/conformance/group_loops/loops.vva). Views of a
 slice as arrays (`as_chunks`, `first_chunk`, `array_windows`, `as_flattened`) are
 not available: no IR operation changes a slice view into an array view.
 Slices and Vec share `split_at`, `chunks`, `chunks_exact`,

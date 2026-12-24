@@ -1,0 +1,6 @@
+// expect: reject E_BORROW 4
+pub fn probe() -> i32 {
+    let mut v = vec![1, 2];
+    for group in v.chunks_mut(1) { let x = v.len(); group[0] = x as i32; }
+    v[0]
+}

@@ -1,8 +1,11 @@
-//! `for` over the exclusive entries of a HashMap or BTreeMap.
+//! `for` over the exclusive entries of a HashMap or BTreeMap, and over the
+//! exclusive groups of a slice.
 //! No `Iterator` can return a shared key and an exclusive value of one entry:
 //! a call result keeps one loan of its receiver. The library cursor therefore
 //! gives only the position of the next entry, and the loop's own `next` step
 //! borrows that entry's key and value here, as ordinary checked places.
+//! Slice groups are Iterators, but an item that `next` split off keeps the whole
+//! slice lent. A direct loop borrows each group in place, so such loops nest.
 use super::{Builder, Compiler, Result, a, err, ir, place_type};
 use std::collections::BTreeMap;
 
@@ -37,8 +40,13 @@ impl Builder<'_, '_> {
         let name = self.compiler.source.functions[function].name.clone();
         if name != "__valvalia_into_iter" && name != "__valvalia_next" { return Ok(None); }
         if self.compiler.names.library_function("iter", &name, span).ok() != Some(function) { return Ok(None); }
-        if name == "__valvalia_next" { return self.next_entry(expression, args[0usize], span); }
+        if name == "__valvalia_next" {
+            if let Some(group) = self.next_group(expression, args[0usize], span)? { return Ok(Some(group)); }
+            return self.next_entry(expression, args[0usize], span);
+        }
         let Some(ty) = self.known_type(args[0usize]) else { return Ok(None); };
+        // Their conversion is the identity.
+        if self.group_cursor(ty) { return Ok(Some(self.expr(args[0usize], None)?)); }
         if let ir::TypeKind::Ref { inner, mutable: true } = self.compiler.types[ty].kind {
             let Some((module, Role::Map)) = self.compiler.map_role(inner) else { return Ok(None); };
             let Some(cursor) = self.known_type(expression) else { return Ok(None); };
@@ -132,6 +140,70 @@ impl Builder<'_, '_> {
         let Some(field) = field else { return Err(err(span, "E_TYPE", "map loop differs from the library's map")); };
         place.projections.push(ir::Projection::Field(field));
         Ok(())
+    }
+
+    /// Whether a type is one of the library's exclusive slice group iterators.
+    fn group_cursor(&self, ty: usize) -> bool {
+        let Some(declaration) = self.compiler.nominal_declaration(ty) else { return false; };
+        matches!(self.compiler.source.declarations[declaration].name.as_str(), "$std::sequence::ChunksMut"
+            | "$std::sequence::SplitMut" | "$std::sequence::SplitInclusiveMut" | "$std::sequence::ChunkByMut")
+    }
+
+    /// The next group of a loop: the library finds its bounds, and the loop borrows
+    /// that range of the elements that the iterator holds.
+    fn next_group(&mut self, expression: usize, argument: usize, span: a::Span) -> Result<Option<(usize, usize)>> {
+        let a::Expr::Borrow { mutable: true, value: iterator } = self.compiler.source.exprs[argument].kind else { return Ok(None); };
+        let Some(cursor) = self.known_type(iterator) else { return Ok(None); };
+        if !self.group_cursor(cursor) { return Ok(None); }
+        let Some(option) = self.known_type(expression) else { return Ok(None); };
+        let ir::TypeKind::Enum { variants, .. } = self.compiler.types[option].kind.clone() else { return Ok(None); };
+        let some = variants.iter().position(|variant: &ir::Variant| variant.name == "Some").unwrap();
+        let line = span.line;
+        let groups = self.project_addressable(iterator, true, true)?;
+        let receiver = self.borrow(groups.clone(), true, line)?.0;
+        let mut substitutions = BTreeMap::new();
+        substitutions.insert("G".to_string(), cursor);
+        let more = self.source_library_call("sequence", "__valvalia_next_group", substitutions, vec![receiver], span)?.0;
+        let result = self.local(option, "$group", true);
+        self.emit(ir::Op::If { condition: more }, line);
+        let outside = self.snapshot();
+        let first = self.live.len();
+        let mut rest = groups.clone();
+        self.map_field(&mut rest, "rest", span)?;
+        let holder = place_type(&self.compiler.types, self.function, &rest)
+            .ok_or_else(|| err(span, "E_TYPE", "invalid group iterator"))?;
+        let ir::TypeKind::Enum { variants: slots, .. } = self.compiler.types[holder].kind.clone() else {
+            return Err(err(span, "E_TYPE", "group loop differs from the library's groups"));
+        };
+        let held = slots.iter().position(|variant: &ir::Variant| variant.name == "Some").unwrap();
+        let occupied = self.temp(ir::BOOL);
+        self.emit(ir::Op::TagTest { dst: occupied, place: rest.clone(), variant: held }, line);
+        self.emit(ir::Op::If { condition: occupied }, line);
+        let empty = self.snapshot();
+        let mut bound = groups.clone();
+        self.map_field(&mut bound, "start", span)?;
+        let start = self.read(bound, line)?.0;
+        let mut bound = groups;
+        self.map_field(&mut bound, "end", span)?;
+        let end = self.read(bound, line)?.0;
+        rest.projections.push(ir::Projection::VariantField(held, 0usize));
+        rest.projections.push(ir::Projection::Deref);
+        let group = self.temp(variants[some].fields[0usize].ty);
+        self.emit(ir::Op::ViewRange { dst: group, place: rest, start, end, inclusive: false, mutable: true }, line);
+        self.finish_entry(option, some, vec![group], result, first, line);
+        let found = self.snapshot();
+        self.emit(ir::Op::Else, line);
+        self.restore(&empty);
+        self.finish_entry(option, 1usize - some, Vec::new(), result, first, line);
+        self.emit(ir::Op::End, line);
+        self.merge_carriers(&found);
+        let inside = self.snapshot();
+        self.emit(ir::Op::Else, line);
+        self.restore(&outside);
+        self.finish_entry(option, 1usize - some, Vec::new(), result, first, line);
+        self.emit(ir::Op::End, line);
+        self.merge_carriers(&inside);
+        Ok(Some((result, option)))
     }
 
     fn next_entry(&mut self, expression: usize, argument: usize, span: a::Span) -> Result<Option<(usize, usize)>> {

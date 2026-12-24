@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// Not implemented: a group kept across a pass of the loop. rustc accepts this.
+pub fn probe() -> i32 {
+    let mut v = vec![1, 2, 3];
+    let mut best: Option<&mut [i32]> = None;
+    for group in v.chunks_mut(1) { if group[0] == 2 { best = Some(group); } }
+    best.unwrap()[0] = 7;
+    v[1]
+}

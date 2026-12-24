@@ -1,0 +1,35 @@
+// expect: value 0
+// Exclusive slice groups are Iterators: two groups side by side, adapters, both ends.
+fn second(values: &mut [i32]) -> &mut [i32] {
+    let mut groups = values.chunks_mut(2);
+    groups.next();
+    groups.next().unwrap()
+}
+pub fn probe() -> i32 {
+    let mut v = [1, 2, 3, 4, 5];
+    {
+        let mut groups = v.chunks_mut(2);
+        let first = groups.next().unwrap();
+        let other = groups.next().unwrap();
+        std::mem::swap(&mut first[0], &mut other[1]);
+        if groups.len() != 1 || groups.size_hint() != (1, Some(1)) { return 1; }
+    }
+    if v != [4, 2, 3, 1, 5] { return 2; }
+    for (row, group) in v.chunks_mut(2).enumerate() { for value in group { *value += 10 * row as i32; } }
+    if v != [4, 2, 13, 11, 25] { return 3; }
+    for (index, group) in v.chunks_mut(2).rev().enumerate() { group[0] = index as i32; }
+    if v != [2, 2, 1, 11, 0] { return 4; }
+    let mut both = v.chunks_mut(2);
+    both.next_back();
+    both.next();
+    if both.len() != 1 { return 5; }
+    if both.next_back().is_none() || both.next().is_some() { return 5; }
+    v.chunks_mut(3).zip([7, 8]).for_each(|(group, value)| group[1] = value);
+    if v != [2, 7, 1, 11, 8] { return 6; }
+    if v.split_mut(|value| *value == 1).map(|part| part.len()).sum::<usize>() != 4 { return 7; }
+    if v.split_inclusive_mut(|value| *value == 1).count() != 2 { return 8; }
+    if v.chunk_by_mut(|a, b| a < b).count() != 3 { return 9; }
+    second(&mut v)[0] = 100;
+    if v[2] != 100 { return 10; }
+    0
+}
