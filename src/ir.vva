@@ -832,6 +832,8 @@ pub enum Op {
         place: Place,
         mutable: bool,
     },
+    /// Borrow array or Vec storage as a slice of its elements, or one value of
+    /// the element type as a slice of length one. `views_one_value` tells which.
     SliceBorrow {
         dst: usize,
         place: Place,
@@ -1334,6 +1336,17 @@ pub(crate) fn image_marker(bytes: &[u8], at: &mut usize) -> bool {
     *at += 1usize;
     true
 }
+
+/// Whether a slice borrow of a `source` value into `reference` views the whole
+/// value as its only element. No finite type is its own element type, so a
+/// collection never also reads as one element of the same slice.
+pub fn views_one_value(types: &[Type], source: usize, reference: usize) -> bool {
+    match types[reference].kind {
+        TypeKind::Ref { inner, .. } => matches!(types[inner].kind, TypeKind::Slice { inner: item, .. } if item == source),
+        _ => false,
+    }
+}
+
 /// Storage reached by dereferencing a guard: its RefCell type, that cell's
 /// payload type, and whether the guard is exclusive. This is table navigation
 /// only; each consumer still validates the instructions that use it.

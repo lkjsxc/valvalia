@@ -269,7 +269,9 @@ fn passes_reference(types: &[Type], storage: usize, wanted: usize, exclusive: bo
         if crossed && (ty == wanted || match (&types[ty].kind, &types[wanted].kind) {
             (TypeKind::Dyn { .. } | TypeKind::Function { .. }, _) => true,
             (TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. },
-                TypeKind::Slice { inner: element, .. }) => inner == element,
+                TypeKind::Slice { inner: element, .. }) if inner == element => true,
+            // One value can be viewed as a slice of its own type.
+            (_, TypeKind::Slice { inner: element, .. }) => ty == *element,
             _ => false,
         }) { return true; }
         match &types[ty].kind {

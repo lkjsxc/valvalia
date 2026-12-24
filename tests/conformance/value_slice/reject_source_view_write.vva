@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// witness: {"rustAccept":true}
+// The slice bounds the value, so it is no exact destination for a new view.
+pub fn probe() -> i64 {
+    let one = 1i64;
+    let two = 42i64;
+    let mut chosen: &i64 = &one;
+    std::slice::from_mut(&mut chosen)[0] = &two;
+    *chosen
+}

@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 6
+// witness: {"rustCode":"E0597"}
+// The slice cannot outlive the value.
+pub fn probe() -> i64 {
+    let view: &[i64];
+    {
+        let value = 1i64;
+        view = std::slice::from_ref(&value);
+    }
+    view[0]
+}

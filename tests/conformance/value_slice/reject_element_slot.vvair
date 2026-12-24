@@ -1,0 +1,65 @@
+valvalia-ir 1
+# expect: reject E_BORROW 62
+# `view[zero].0` is the first row of the grid, and `grid[zero].1` is in that row.
+# The path through the view has one index step more, so the paths may not be compared.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "u64" int 64 unsigned
+type "isize" int 64 signed
+type "u16" int 16 unsigned
+type "u32" int 32 unsigned
+type "i8" int 8 signed
+type "i16" int 16 signed
+type "char" char
+type "Pair" struct move "a" 3 "b" 3
+type "pairs" slice shared 14
+type "&pairs" ref shared 15
+type "&mut pairs" ref mut 15
+type "words" slice shared 3
+type "&words" ref shared 18
+type "&mut words" ref mut 18
+type "two" array 3 2
+type "twos" slice shared 21
+type "&twos" ref shared 22
+type "bytes" slice shared 5
+type "&bytes" ref shared 24
+type "&two" ref shared 21
+type "&mut i64" ref mut 3
+type "halves" struct move "0" 20 "1" 20
+type "Row" array 3 2
+type "Grid" array 29 2
+type "[Grid]" slice shared 30
+type "&mut [Grid]" ref mut 31
+type "&mut Row" ref mut 29
+fn "probe" 0 3
+local "a" 3 let
+local "b" 3 let
+local "c" 3 let
+local "d" 3 let
+local "first" 29 let
+local "second" 29 let
+local "grid" 30 mut
+local "zero" 4 let
+local "view" 32 let
+local "row" 33 let
+local "x" 3 let
+@1:1 int 0 1
+@1:1 int 1 2
+@1:1 int 2 3
+@1:1 int 3 4
+@2:1 array 4 0 1
+@2:1 array 5 2 3
+@3:1 array 6 4 5
+@4:1 int 7 0
+@5:1 slice-borrow 8 mut 6
+@6:1 borrow 9 mut 8 deref index 7 field 0
+@7:1 drop 8
+@8:1 read 10 copy 6 index 7 field 1
+@9:1 drop 9
+@10:1 return 10
+endfn

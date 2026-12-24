@@ -4,6 +4,11 @@ pub use crate::iter::Iter;
 use crate::{Option, String, borrow::Borrow};
 use crate::iter::{DoubleEndedIterator, ExactSizeIterator, Iterator};
 
+/// View one value as a slice of length one.
+pub fn from_ref<T>(value: &T) -> &[T] { Vec::__valvalia_one_element(value) }
+/// View one value as an exclusive slice of length one.
+pub fn from_mut<T>(value: &mut T) -> &mut [T] { Vec::__valvalia_one_element(value) }
+
 /// Join a sequence using a borrowed separator.
 pub trait Join<Separator: ?Sized> {
     type Output;

@@ -2435,6 +2435,16 @@ impl Infer<'_, '_> {
                         let vector = self.shaped(Shape::Vec(inner));
                         self.coerce(values[0], vector, span)?;
                         self.shaped(Shape::Array(inner, count))
+                    } else if path.declaration.is_none() && path.name == "Vec::__valvalia_one_element" {
+                        if values.len() != 1 || !path.args.is_empty() {
+                            return Err(err(span, "E_TYPE", "Vec::__valvalia_one_element requires one reference"));
+                        }
+                        let inner = self.unknown();
+                        let mutable = matches!(self.shape(values[0]), Some(Shape::Ref(true, _)));
+                        let reference = self.shaped(Shape::Ref(mutable, inner));
+                        self.coerce(values[0], reference, span)?;
+                        let slice = self.shaped(Shape::Slice(inner));
+                        self.shaped(Shape::Ref(mutable, slice))
                     } else if path.declaration.is_none()
                         && matches!(path.name.as_str(), "Vec::new" | "Vec::with_capacity" | "Box::new")
                     {

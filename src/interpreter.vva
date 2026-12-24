@@ -441,6 +441,8 @@ struct Location {
 struct SequenceExtent {
     start: usize,
     count: usize,
+    /// The elements are the one value in the cell itself, not its children.
+    single: bool,
 }
 /// An optional table index without an enum tag. Function and witness indices
 /// address in-memory tables, so `usize::MAX` is never a real index.
@@ -464,24 +466,55 @@ impl Slot {
 }
 /// An optional sequence extent without an enum tag. An empty extent
 /// (`count == 0`) is real and differs from none (the whole sequence), so none
-/// is `start == usize::MAX`, which no in-memory sequence can begin at.
+/// is `start == usize::MAX`, which no in-memory sequence can begin at. The top
+/// bit of any other start marks a view of one value: its start is zero or one.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Span {
     start: usize,
     count: usize,
 }
+const SINGLE: usize = 1usize << 63;
 impl Span {
     fn none() -> Span {
         Span { start: usize::MAX, count: 0 }
     }
     fn some(extent: SequenceExtent) -> Span {
-        Span { start: extent.start, count: extent.count }
+        Span { start: if extent.single { extent.start | SINGLE } else { extent.start }, count: extent.count }
     }
     fn get(self) -> Option<SequenceExtent> {
-        if self.start == usize::MAX { None } else { Some(SequenceExtent { start: self.start, count: self.count }) }
+        if self.start == usize::MAX { return None; }
+        let single = self.start & SINGLE != 0;
+        Some(SequenceExtent { start: self.start & !SINGLE, count: self.count, single })
     }
     fn is_some(self) -> bool {
         self.start != usize::MAX
+    }
+    /// A view of one value that selects no element.
+    fn empty_single(self) -> bool {
+        self.get().is_some_and(|extent| extent.single && extent.count == 0)
+    }
+}
+/// The element cells of a view. A view of one value names that value's cell,
+/// which no sequence stores.
+struct Elements<'a> {
+    cells: Option<&'a [Location]>,
+    single: Location,
+    count: usize,
+}
+impl Elements<'_> {
+    fn len(&self) -> usize {
+        self.count
+    }
+    fn get(&self, index: usize) -> Option<Location> {
+        if index >= self.count { return None; }
+        match self.cells {
+            Some(cells) => cells.get(index).copied(),
+            None => Some(self.single),
+        }
+    }
+    /// An element inside the count that the caller has compared with `len`.
+    fn at(&self, index: usize) -> Location {
+        self.get(index).expect("view element inside its extent")
     }
 }
 #[derive(Clone)]
@@ -1164,6 +1197,8 @@ impl<H: Host> Interpreter<'_, H> {
     // sequence matters. Whole-owner access also conflicts with empty views.
     fn covers_child(&self, owner: Location, extent: Span, mut child: Location) -> bool {
         let Some(range) = extent.get() else { return self.ancestor(owner, child); };
+        // The one element is the whole owner. An empty part of it covers nothing.
+        if range.single { return range.count != 0 && self.ancestor(owner, child); }
         loop {
             let Ok(cell) = self.cell(child) else { return false; };
             let Some(parent) = cell.parent else { return false; };
@@ -1175,9 +1210,12 @@ impl<H: Host> Interpreter<'_, H> {
     }
     fn overlaps(&self, access: &Access, loan: &Loan) -> bool {
         if access.cell == loan.target {
+            // An element of a view of one value is the viewed cell itself, so
+            // the empty side of a split must not cover the other side.
+            if access.extent.empty_single() || loan.extent.empty_single() { return false; }
             return match (access.extent.get(), loan.extent.get()) {
                 (Some(a), Some(b)) => a.count != 0 && b.count != 0
-                    && a.start < b.start + b.count && b.start < a.start + a.count,
+                    && (a.single || b.single || a.start < b.start + b.count && b.start < a.start + a.count),
                 _ => true,
             };
         }
@@ -1352,7 +1390,7 @@ impl<H: Host> Interpreter<'_, H> {
         self.access(access, mutable, true)?;
         let extent = if matches!(self.kind(referent)?, TypeKind::Slice { .. } | TypeKind::Str) {
             let count = self.sequence(access)?.len();
-            Span::some(access.extent.get().unwrap_or(SequenceExtent { start: 0, count }))
+            Span::some(access.extent.get().unwrap_or(SequenceExtent { start: 0, count, single: false }))
         } else {
             Span::none()
         };
@@ -1616,7 +1654,7 @@ impl<H: Host> Interpreter<'_, H> {
                         _ => return Err(self.invalid("indexing requires a collection")),
                     };
                     let elements = self.sequence(&access)?;
-                    access.cell = *elements
+                    access.cell = elements
                         .get(*index as usize)
                         .ok_or_else(|| self.trap(3, "index out of bounds"))?;
                     access.extent = Span::none();
@@ -2018,7 +2056,10 @@ impl<H: Host> Interpreter<'_, H> {
         Ok(self.cell(location)?.value.is_some())
     }
     fn sequence_cells(&self, access: &Access) -> Result<Vec<Location>, RunError> {
-        Ok(self.sequence(access)?.to_vec())
+        let elements = self.sequence(access)?;
+        let mut cells = Vec::new();
+        for index in 0..elements.len() { cells.push(elements.at(index)); }
+        Ok(cells)
     }
     fn inline_cells(&mut self, ty: usize) -> Result<(usize, bool), RunError> {
         while self.stack.types.len() < self.program.types.len() { self.stack.types.push(None); }
@@ -2414,7 +2455,16 @@ impl<H: Host> Interpreter<'_, H> {
         }
         Ok(values)
     }
-    fn sequence(&self, access: &Access) -> Result<&[Location], RunError> {
+    fn sequence(&self, access: &Access) -> Result<Elements<'_>, RunError> {
+        if let Some(extent) = access.extent.get() {
+            if extent.single {
+                self.value(access.cell)?;
+                if extent.start > 1 || extent.count > 1 - extent.start {
+                    return Err(self.invalid("reference extent exceeds its one value"));
+                }
+                return Ok(Elements { cells: None, single: access.cell, count: extent.count });
+            }
+        }
         let elements = match self.value(access.cell)? {
             Value::Sequence(elements) | Value::ReadRegion {bytes:elements,..} => elements,
             _ => return Err(self.invalid("view requires sequence storage")),
@@ -2422,6 +2472,7 @@ impl<H: Host> Interpreter<'_, H> {
         let extent = access.extent.get().unwrap_or(SequenceExtent {
             start: 0,
             count: elements.len(),
+            single: false,
         });
         let end = extent
             .start
@@ -2430,27 +2481,28 @@ impl<H: Host> Interpreter<'_, H> {
         if end > elements.len() {
             return Err(self.invalid("reference extent exceeds sequence storage"));
         }
-        Ok(&elements[extent.start..end])
+        Ok(Elements { cells: Some(&elements[extent.start..end]), single: access.cell, count: extent.count })
     }
     fn bytes(&self, access: &Access) -> Result<Vec<u8>, RunError> {
         self.access(access, false, true)?;
         let elements = self.sequence(access)?;
         let mut bytes = Vec::new();
-        for element in elements {
+        for index in 0..elements.len() {
+            let element = elements.at(index);
             let element_access = Access {
                 callable: Slot::none(),
                 witness: Slot::none(),
                 extent: Span::none(),
-                cell: *element,
+                cell: element,
                 ty: ir::U8,
                 permissions: access.permissions.clone(),
                 writable: false,
             };
             self.access(&element_access, false, true)?;
-            if self.cell(*element)?.ty != ir::U8 {
+            if self.cell(element)?.ty != ir::U8 {
                 return Err(self.invalid("byte view contains a non-byte element"));
             }
-            let Value::Bits(value) = self.value(*element)? else {
+            let Value::Bits(value) = self.value(element)? else {
                 return Err(self.invalid("byte is not scalar"));
             };
             if *value > 255 {
@@ -2821,12 +2873,12 @@ impl<H: Host> Interpreter<'_, H> {
                     if left > count {
                         return Err(self.trap(3, "split index out of bounds"));
                     }
-                    let start = access.extent.start;
+                    let (start, single) = access.extent.get().map_or((0, false), |extent| (extent.start, extent.single));
                     for side in 0usize..2 {
                         access.extent = Span::some(if side == 0 {
-                            SequenceExtent { start, count: left }
+                            SequenceExtent { start, count: left, single }
                         } else {
-                            SequenceExtent { start: start + left, count: count - left }
+                            SequenceExtent { start: start + left, count: count - left, single }
                         });
                         let value = self.borrow(&access, slice, true)?;
                         fields.push(self.allocate(reference, Some(value), false)?);
@@ -2839,7 +2891,7 @@ impl<H: Host> Interpreter<'_, H> {
                         if left == right || left >= elements.len() || right >= elements.len() {
                             return Err(self.trap(3, "disjoint indices must differ and be in bounds"));
                         }
-                        [elements[left], elements[right]]
+                        [elements.at(left), elements.at(right)]
                     };
                     for child in selected.as_slice() {
                         let place = Access { callable: Slot::none(), witness: Slot::none(), extent: Span::none(),
@@ -3134,10 +3186,17 @@ impl<H: Host> Interpreter<'_, H> {
                 if expected != mutable {
                     return Err(self.invalid("borrow mutability differs"));
                 }
+                let mut source = source;
                 if matches!(instruction.op, Op::SliceBorrow { .. }) {
                     let element = match self.kind(source.ty)? {
+                        TypeKind::Slice { .. } | TypeKind::Str | TypeKind::Function { .. } | TypeKind::Dyn { .. } =>
+                            return Err(self.invalid("slice element must be sized")),
+                        _ if matches!(self.kind(inner)?, TypeKind::Slice { inner, .. } if *inner == source.ty) => {
+                            source.extent = Span::some(SequenceExtent { start: 0, count: 1, single: true });
+                            source.ty
+                        }
                         TypeKind::Vec { inner } | TypeKind::Array { inner, .. } => *inner,
-                        _ => return Err(self.invalid("slice borrow requires Vec or array")),
+                        _ => return Err(self.invalid("slice borrow requires Vec, array or one element")),
                     };
                     if !matches!(self.kind(inner)?, TypeKind::Slice { inner, .. } if *inner == element)
                     {
@@ -3187,8 +3246,7 @@ impl<H: Host> Interpreter<'_, H> {
                 let (_, Value::Bits(mut end)) = self.take_local(&frame, end)? else {
                     return Err(self.invalid("range end is not scalar"));
                 };
-                let elements = self.sequence(&source)?;
-                let count = elements.len() as u64;
+                let count = self.sequence(&source)?.len() as u64;
                 if inclusive {
                     if end >= count {
                         return Err(self.trap(3, "range out of bounds"));
@@ -3202,7 +3260,7 @@ impl<H: Host> Interpreter<'_, H> {
                     for side in 0usize..2 {
                         let endpoint = if side == 0 { start } else { end };
                         if endpoint != 0 && endpoint < count {
-                            let cell = elements[endpoint as usize];
+                            let cell = self.sequence(&source)?.at(endpoint as usize);
                             let Value::Bits(byte) = self.value(cell)? else {
                                 return Err(self.invalid("text boundary is not a byte"));
                             };
@@ -3215,6 +3273,7 @@ impl<H: Host> Interpreter<'_, H> {
                 source.extent = Span::some(SequenceExtent {
                     start: source.extent.get().map_or(0, |extent| extent.start) + start as usize,
                     count: (end - start) as usize,
+                    single: source.extent.get().map_or(false, |extent| extent.single),
                 });
                 let reference = self.borrow(&source, inner, mutable)?;
                 self.put_local(&frame, dst, reference)?;

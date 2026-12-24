@@ -287,10 +287,12 @@ fn check_body(program: &ir::Program, caller: &ir::Function, inherited: bool, pat
                 let ty = caller.locals[place.local].ty;
                 if *mutable && place.projections.is_empty() { slots[place.local] = order.fresh(types, ty); }
                 if *mutable { fields.forget(place.local, &[0usize; 0]); }
+                let one = matches!(op, Op::SliceBorrow { .. }) && crate::check::place_type(types, caller, place)
+                    .is_some_and(|source| ir::views_one_value(types, source, caller.locals[*dst].ty));
                 let reborrow = place.projections.len() == 1 && place.projections[0] == ir::Projection::Deref;
                 let fixed = matches!(types[ty].kind, TypeKind::Array { .. })
                     || matches!(types[ty].kind, TypeKind::Ref { inner, .. } if matches!(types[inner].kind, TypeKind::Array { .. }));
-                slots[*dst] = if !*mutable && length(types, caller.locals[*dst].ty)
+                slots[*dst] = if one { Value::Literal(1) } else if !*mutable && length(types, caller.locals[*dst].ty)
                     && ((reborrow && (length(types, ty) || fixed)) || (place.projections.is_empty() && fixed)) {
                     slots[place.local]
                 } else { order.fresh(types, caller.locals[*dst].ty) };

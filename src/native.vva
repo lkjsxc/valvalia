@@ -1343,6 +1343,16 @@ impl<'a> Body<'a> {
                 }
             }
             Op::SliceBorrow { dst, place, .. } => {
+                let source = crate::check::place_type(&self.program.types, self.function, place)
+                    .ok_or_else(|| self.problem("checked slice borrow has no place"))?;
+                if crate::ir::views_one_value(&self.program.types, source, self.ty(*dst)) {
+                    self.place_address(place, A)?;
+                    self.write_word(*dst, 0, A);
+                    self.a.immediate(A, 1);
+                    self.write_word(*dst, 1, A);
+                    self.mark(*dst);
+                    return Ok(());
+                }
                 self.collection(place)?;
                 self.a.load(A, BP, self.scratch[0]);
                 self.write_word(*dst, 0, A);

@@ -1,5 +1,5 @@
 valvalia-ir 1
-# expect: reject E_TYPE
+# expect: reject E_TYPE 40
 # The result is a slice, not a reference to the value.
 type "()" unit
 type "bool" bool

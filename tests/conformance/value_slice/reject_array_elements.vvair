@@ -1,5 +1,5 @@
 valvalia-ir 1
-# expect: reject E_TYPE
+# expect: reject E_TYPE 44
 # Two arrays are not in one array.
 type "()" unit
 type "bool" bool

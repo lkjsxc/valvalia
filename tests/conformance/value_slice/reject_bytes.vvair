@@ -1,5 +1,5 @@
 valvalia-ir 1
-# expect: reject E_TYPE
+# expect: reject E_TYPE 40
 # A value cannot be viewed as eight elements of another type.
 type "()" unit
 type "bool" bool

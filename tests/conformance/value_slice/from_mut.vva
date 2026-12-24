@@ -1,0 +1,49 @@
+// expect: value 42
+// witness: {}
+#[derive(Clone, PartialEq, Debug)]
+enum Shape { Dot, Line(i64), Named(String) }
+struct Holder { count: i64, name: String }
+
+fn bump(items: &mut [i64]) { for item in items.iter_mut() { *item += 1; } }
+fn rename(items: &mut [String]) { items[0] = String::from("new"); }
+fn swap_in(items: &mut [Shape], shape: Shape) -> Shape { std::mem::replace(&mut items[0], shape) }
+fn grow(items: &mut [Vec<i64>]) { items[0].push(9); }
+
+pub fn probe() -> i64 {
+    let mut number = 1i64;
+    bump(std::slice::from_mut(&mut number));
+    assert!(number == 2);
+    std::slice::from_mut(&mut number)[0] = 5;
+    assert!(number == 5);
+
+    // Only the viewed field changes, and its old owner is dropped once.
+    let mut holder = Holder { count: 10, name: String::from("old") };
+    rename(std::slice::from_mut(&mut holder.name));
+    bump(std::slice::from_mut(&mut holder.count));
+    assert!(holder.name == "new" && holder.count == 11);
+
+    // A write through the view replaces the tag that was known before it.
+    let mut shape = Shape::Line(3);
+    let known = if let Shape::Line(value) = &shape { *value } else { 0 };
+    let old = swap_in(std::slice::from_mut(&mut shape), Shape::Named(String::from("n")));
+    assert!(known == 3 && old == Shape::Line(3) && shape == Shape::Named(String::from("n")));
+    std::slice::from_mut(&mut shape)[0] = Shape::Dot;
+    assert!(match shape { Shape::Dot => true, _ => false });
+
+    let mut list = vec![1i64];
+    grow(std::slice::from_mut(&mut list));
+    assert!(list == vec![1i64, 9]);
+
+    // One half of a split is empty.
+    let view = std::slice::from_mut(&mut number);
+    let (left, right) = view.split_at_mut(0);
+    assert!(left.is_empty() && right.len() == 1);
+    right[0] = 7;
+    assert!(number == 7);
+
+    // A stored view can be read through the exclusive slice.
+    let other = 24i64;
+    let mut chosen: &i64 = &other;
+    let read = *std::slice::from_mut(&mut chosen)[0];
+    number + holder.count + read
+}

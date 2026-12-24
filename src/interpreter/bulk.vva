@@ -62,9 +62,9 @@ impl<H: Host> Interpreter<'_, H> {
         self.access(&source, false, true)?;
         let count = self.sequence(&target)?.len().min(self.sequence(&source)?.len());
         for index in 0..count {
-            let from = self.sequence(&source)?[index];
+            let from = self.sequence(&source)?.at(index);
             let value = self.value(from)?.clone();
-            let to = self.sequence(&target)?[index];
+            let to = self.sequence(&target)?.at(index);
             if self.cell(from)?.ty != element || self.cell(to)?.ty != element {
                 return Err(self.invalid("wrong slice element type"));
             }

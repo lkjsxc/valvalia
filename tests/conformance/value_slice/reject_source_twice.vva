@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":"E0499"}
+// Two exclusive slices of one value conflict.
+pub fn probe() -> i64 {
+    let mut value = 1i64;
+    let first = std::slice::from_mut(&mut value);
+    let second = std::slice::from_mut(&mut value);
+    first[0] = 2;
+    second[0] = 3;
+    value
+}

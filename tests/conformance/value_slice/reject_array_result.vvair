@@ -1,5 +1,5 @@
 valvalia-ir 1
-# expect: reject E_TYPE
+# expect: reject E_TYPE 40
 # A value cannot be viewed as an array of two.
 type "()" unit
 type "bool" bool

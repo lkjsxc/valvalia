@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 10
+// witness: {"rustCode":"E0502"}
+// A view read from the slice still borrows what it names.
+pub fn probe() -> i64 {
+    let mut text = String::from("a");
+    let seen = {
+        let word: &String = &text;
+        std::slice::from_ref(&word)[0]
+    };
+    text.push_str("b");
+    seen.len() as i64
+}

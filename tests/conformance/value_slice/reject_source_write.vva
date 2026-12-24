@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":"E0506"}
+// A shared slice excludes a write to the value.
+pub fn probe() -> i64 {
+    let mut value = 1i64;
+    let view = std::slice::from_ref(&value);
+    value = 2;
+    view[0]
+}

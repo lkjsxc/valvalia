@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 8
+// witness: {"rustCode":"E0503"}
+// A field loan taken through the slice covers the field of the value.
+struct Pair { left: i64, right: i64 }
+pub fn probe() -> i64 {
+    let mut pair = Pair { left: 1, right: 2 };
+    let right = &mut std::slice::from_mut(&mut pair)[0].right;
+    let seen = pair.right;
+    *right = 3;
+    seen + pair.left
+}

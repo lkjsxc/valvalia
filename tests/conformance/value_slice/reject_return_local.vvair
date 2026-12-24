@@ -1,5 +1,5 @@
 valvalia-ir 1
-# expect: reject E_BORROW
+# expect: reject E_BORROW 40
 # A view of a local cannot leave its function.
 type "()" unit
 type "bool" bool

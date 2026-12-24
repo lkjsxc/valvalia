@@ -1,5 +1,5 @@
 valvalia-ir 1
-# expect: trap R0003 6
+# expect: trap R0003 45
 # The only index is zero.
 type "()" unit
 type "bool" bool
@@ -43,5 +43,9 @@ local "pad" 3 let
 @4:1 slice-borrow 3 shared 1
 @5:1 int 5 0
 @6:1 read 4 copy 3 deref index 2
+@7:1 drop 5
+@7:1 drop 3
+@7:1 drop 2
+@7:1 drop 1
 @7:1 return 4
 endfn

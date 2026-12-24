@@ -1,5 +1,5 @@
 valvalia-ir 1
-# expect: trap R0003 6
+# expect: trap R0003 46
 # A range cannot widen the view.
 type "()" unit
 type "bool" bool
@@ -45,5 +45,7 @@ local "n" 4 let
 @5:1 slice-borrow 4 shared 1
 @6:1 view-range 5 shared exclusive 2 3 4 deref
 @7:1 intrinsic 6 vec_len 5
+@8:1 drop 4
+@8:1 drop 1
 @8:1 return 6
 endfn

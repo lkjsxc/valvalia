@@ -4947,6 +4947,21 @@ impl Builder<'_, '_> {
             self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, line);
             return Ok((dst, ty));
         }
+        // The source library's slice::from_ref and from_mut view one value.
+        if path.declaration.is_none() && path.name == "Vec::__valvalia_one_element" {
+            let message = "Vec::__valvalia_one_element requires one reference";
+            if args.len() != 1 { return Err(err(span, "E_TYPE", message)); }
+            let value = self.expr(args[0], None)?;
+            let ir::TypeKind::Ref { inner, mutable } = self.compiler.types[value.1].kind else {
+                return Err(err(span, "E_TYPE", message));
+            };
+            let slice = self.compiler.intern(String::new(), ir::TypeKind::Slice { inner, mutable: false });
+            let ty = self.compiler.reference(slice, mutable);
+            let dst = self.temp(ty);
+            self.emit(ir::Op::SliceBorrow { dst,
+                place: ir::Place { local: value.0, projections: vec![ir::Projection::Deref] }, mutable }, line);
+            return Ok((dst, ty));
+        }
         // The inverse: the source library's array constructors pop each slot.
         if path.declaration.is_none() && path.name == "Vec::__valvalia_into_array" {
             let message = "Vec::__valvalia_into_array requires one vector and a fixed array result";

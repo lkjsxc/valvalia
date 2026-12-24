@@ -1,0 +1,55 @@
+// expect: value 42
+// witness: {}
+#[derive(Clone, PartialEq, Debug)]
+struct Pair { left: i64, right: String }
+
+fn total(items: &[i64]) -> i64 {
+    let mut sum = 0i64;
+    for item in items { sum += *item; }
+    sum
+}
+fn longest<'a>(items: &[&'a str]) -> &'a str {
+    let mut best = "";
+    for item in items { if item.len() > best.len() { best = *item; } }
+    best
+}
+fn first<T>(items: &[T]) -> &T { &items[0] }
+
+pub fn probe() -> i64 {
+    let number = 30i64;
+    let view = std::slice::from_ref(&number);
+    assert!(view.len() == 1 && !view.is_empty() && view[0] == 30 && number == 30);
+    assert!(view.first() == Some(&30) && view.get(1).is_none());
+    assert!(view == &[30i64][..]);
+
+    // Narrow scalars, a unit and an owned aggregate keep their own layout.
+    let byte = 200u8;
+    assert!(std::slice::from_ref(&byte) == &[200u8][..]);
+    let flag = true;
+    assert!(std::slice::from_ref(&flag)[0]);
+    let nothing = ();
+    assert!(std::slice::from_ref(&nothing).len() == 1);
+    let pair = Pair { left: 5, right: String::from("five") };
+    let pairs = std::slice::from_ref(&pair);
+    assert!(pairs[0].right == "five" && pairs.to_vec() == vec![pair.clone()]);
+
+    // An array and a Vec are each one element here.
+    let array = [1i64, 2, 3];
+    let arrays: &[[i64; 3]] = std::slice::from_ref(&array);
+    assert!(arrays.len() == 1 && arrays[0].len() == 3 && arrays[0][2] == 3);
+    let list = vec![4i64, 5];
+    let lists: &[Vec<i64>] = std::slice::from_ref(&list);
+    assert!(lists.len() == 1 && total(&lists[0]) == 9);
+
+    // The element can be a view. It outlives the slice.
+    let text = String::from("borrowed");
+    let kept = {
+        let word: &str = &text;
+        longest(std::slice::from_ref(&word))
+    };
+    assert!(kept == "borrowed");
+
+    // Empty and full ranges of the view.
+    assert!(view[1..].is_empty() && view[..0].is_empty() && total(&view[0..1]) == 30);
+    total(view) + *first(std::slice::from_ref(&pair.left)) + 7
+}

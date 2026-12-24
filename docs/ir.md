@@ -506,7 +506,7 @@ use `read ... copy` to retain a value. Destinations must be uninitialized.
 | `text DST HEX_BYTES` | Immutable module-lifetime str or exact-length u8-array reference; str bytes must be UTF-8. |
 | `read DST copy\|move PLACE` | Copy a Copy value or transfer ownership from PLACE. |
 | `borrow DST shared\|mut PLACE` | Create a checked reference and its loan. |
-| `slice-borrow DST shared\|mut PLACE` | Borrow array/vector storage as a slice. |
+| `slice-borrow DST shared\|mut PLACE` | Borrow array/vector storage as a slice, or one value of the element type as a slice of length one. |
 | `view-range DST shared\|mut exclusive\|inclusive START END PLACE` | Consume usize bounds and borrow a range; preserve source/parent loans. |
 | `array DST ELEMENT ...` | Build an array of exactly the declared length. |
 | `struct DST FIELD ...` | Build fields in declaration order. |
@@ -865,6 +865,13 @@ The checker refuses a shared borrow form with `E_BORROW` where it cannot copy
 a shared reference on its path: one that lies inside a recorded source, which
 a path that returned to its first holder leaves there, or one whose place is
 not a readable `&T`.
+A `slice-borrow` whose place has the element type of the result views that one
+value. The types alone select this form, so no operand states a length: it is
+one, also when the value is itself an array or Vec. The loan bounds the whole
+value, and a path through the view never names a part of it. The element must
+be sized and may not hold an exclusive reference or a guard. An exclusive view
+of a non-Copy value is refused with `E_OBLIGATION` where a must-consume owner
+in the program can carry that type.
 A `read` that copies a shared reference gives the copy the loan stored with
 that reference. Where the reference is stored in a local place, the copy takes
 that loan alone, also when the place is one of several. It keeps no link to

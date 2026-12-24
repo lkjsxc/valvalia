@@ -59,12 +59,13 @@ impl<H: Host> Interpreter<'_, H> {
         ) {
             return Err(self.invalid("I/O buffer must be a byte slice"));
         }
-        for element in self.sequence(&access)? {
+        let elements = self.sequence(&access)?;
+        for index in 0..elements.len() {
             let child = Access {
                 callable: Slot::none(),
                 witness: Slot::none(),
                 extent: Span::none(),
-                cell: *element,
+                cell: elements.at(index),
                 ty: ir::U8,
                 permissions: access.permissions.clone(),
                 writable: mutable,

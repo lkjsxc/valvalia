@@ -44,5 +44,6 @@ local "n" 4 let
 @5:1 slice-borrow 4 shared 2
 @6:1 intrinsic 5 vec_len 4
 @7:1 drop 2
+@8:1 drop 3
 @8:1 return 5
 endfn

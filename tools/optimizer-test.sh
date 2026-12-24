@@ -285,6 +285,16 @@ for entry in prefix suffix wrong_descriptor backwards nested mutable_suffix muta
     ' "$test_directory/range-$entry.report" || fail "$entry has the wrong slice-range disposition"
 done
 
+# A write through a view of one word changes the word that a guard compared.
+value_slice=tests/fixtures/residual_value_slice.vvair
+for check in kept:discharged changed:residual; do
+    entry=${check%%:*}
+    "$compiler" residual "$value_slice" --entry "$entry" --no-store -o "$test_directory/value-$entry.report"
+    disposition=$(awk -F '\t' '$1=="site" && $4=="index-bounds" { last=$5 } END { print last }' \
+        "$test_directory/value-$entry.report")
+    [ "$disposition" = "${check#*:}" ] || fail "$entry has the wrong value-slice disposition"
+done
+
 # A strict scalar bound proves a successor but conveys no slice extent.
 word_advance=tests/fixtures/residual_word_advance.vva
 for check in count_until:checked-arithmetic:1 reversed:checked-arithmetic:1 \

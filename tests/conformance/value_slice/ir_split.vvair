@@ -49,5 +49,7 @@ local "out" 3 let
 @8:1 assign 6 5 field 0 deref index 2
 @9:1 drop 5
 @10:1 read 7 copy 1
+@11:1 drop 2
+@11:1 drop 1
 @11:1 return 7
 endfn

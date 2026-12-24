@@ -1,5 +1,5 @@
 valvalia-ir 1
-# expect: reject E_BORROW
+# expect: reject E_BORROW 46
 # The value cannot move while a view is used.
 type "()" unit
 type "bool" bool

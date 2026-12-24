@@ -3640,13 +3640,16 @@ fn check_shape(
             place,
             mutable,
         } => {
-            let inner = match types[place_ty(place)?].kind {
+            let source = place_ty(place)?;
+            let one = views_one_value(types, source, ty(*dst)?);
+            let inner = match types[source].kind {
+                _ if one => source,
                 TypeKind::Array { inner, .. } | TypeKind::Vec { inner } => inner,
                 _ => {
                     return Err(error(
                         line,
                         "E_TYPE",
-                        "slice borrow requires an array or Vec",
+                        "slice borrow requires an array, a Vec or one value of the element type",
                     ));
                 }
             };
@@ -3668,6 +3671,24 @@ fn check_shape(
             }
             if *mutable && !place_writable(types, function, place) {
                 return Err(error(line, "E_BORROW", "mutable slice of immutable place"));
+            }
+            if one {
+                // Only a collection could supply elements before, and its type
+                // was checked. The value brings no such type of its own.
+                if matches!(types[source].kind, TypeKind::Slice { .. } | TypeKind::Str
+                    | TypeKind::Function { .. } | TypeKind::Dyn { .. }) {
+                    return Err(error(line, "E_TYPE", "a slice element must be sized"));
+                }
+                if let Some(message) = classes::forbidden(types, source) {
+                    return Err(error(line, "E_BORROW", &message));
+                }
+                // An effect on an element of a slice counts as one on a part of
+                // the storage it bounds. Here the element is all of it, so a
+                // callee could take a payload out of its owner unseen.
+                if *mutable && facts.linear_payload.at(source) && !is_copy(types, source) {
+                    return Err(error(line, "E_OBLIGATION",
+                        "a value that a must-consume owner can carry cannot be lent as an exclusive slice"));
+                }
             }
         }
         Op::ViewRange {
@@ -4476,11 +4497,19 @@ fn check_function_body(
                 mutable,
             } => {
                 access(&state, types, function, place, *mutable, 0, line)?;
-                let resolved = if *mutable {
+                let mut resolved = if *mutable {
                     resolve_place(&state, types, function, place)
                 } else {
                     resolve_shared_borrow(&state, types, function, place, line)?
                 };
+                // The value has no index step, so a path through the view
+                // names no part of it. The view bounds the whole value.
+                if matches!(instruction.op, Op::SliceBorrow { .. }) && views_one_value(types,
+                    place_type(types, function, place).unwrap(), function.locals[*dst].ty) {
+                    for index in 0..resolved.sources.len() {
+                        resolved.sources[index].exact = false;
+                    }
+                }
                 put(&mut state, *dst, line)?;
                 state.loans.push(Loan {
                     created: site_history(state.site),

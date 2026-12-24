@@ -1,5 +1,5 @@
 valvalia-ir 1
-# expect: reject E_IR_TEXT
+# expect: reject E_IR_TEXT 40
 # The instruction has no place for a length.
 type "()" unit
 type "bool" bool

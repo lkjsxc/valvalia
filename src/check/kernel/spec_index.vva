@@ -105,7 +105,11 @@ fn eligible_slots(program: &Program, function: &Function, report: bool) -> Vec<b
                 if supported { dependency(&mut dependents, place.local, *dst); }
             }
             Op::SliceBorrow { dst, place, mutable } => {
-                if *mutable || place.projections.is_empty() { eligible[place.local] = false; }
+                // The place may be one word viewed as a slice of words.
+                if *mutable || place.projections.is_empty() {
+                    eligible[place.local] = false;
+                    addressed[place.local] = true;
+                }
                 writer(function, &mut eligible, &mut written, *dst,
                     (report || !*mutable) && slice(program, function, *dst));
             }

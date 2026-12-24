@@ -65,7 +65,7 @@ fn fused(a: f32, b: f32, c: f32) -> f32 {
 
 impl<H: Host> Interpreter<'_, H> {
     fn lane(&self, view: &Access, index: usize) -> Result<u32, RunError> {
-        let cell = self.sequence(view)?[index];
+        let cell = self.sequence(view)?.at(index);
         let TypeKind::Slice { inner, .. } = self.kind(view.ty)? else {
             return Err(self.invalid("expected a slice"));
         };
@@ -154,7 +154,7 @@ impl<H: Host> Interpreter<'_, H> {
                 IntrinsicOp::F32Fma => arithmetic_bits(fused(y, f32::from_bits(self.lane(&views[2], i)?), x)),
                 _ => return Err(self.invalid("unknown dense operation")),
             };
-            let cell = self.sequence(&views[if encode { 1 } else { 0 }])?[i];
+            let cell = self.sequence(&views[if encode { 1 } else { 0 }])?.at(i);
             self.cells[cell.index].value = Some(Value::Bits(value));
         }
         if dot { Ok(Value::Bits(arithmetic_bits(lanes[0]))) } else { Ok(Value::Unit) }

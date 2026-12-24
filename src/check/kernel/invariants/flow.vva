@@ -130,7 +130,9 @@ fn write_facts(program: &Program, function: &Function, state: &scalar::State, op
         }
         Op::SliceBorrow { dst, place, .. } => {
             let ty = place_type(&program.types, function, place).unwrap();
-            if let TypeKind::Array { len, .. } = program.types[ty].kind {
+            if views_one_value(&program.types, ty, function.locals[*dst].ty) {
+                facts.push((Term::Length(Origin::local(*dst)), Interval::literal(1i128)));
+            } else if let TypeKind::Array { len, .. } = program.types[ty].kind {
                 facts.push((Term::Length(Origin::local(*dst)), Interval::literal(len as i128)));
             }
         }
