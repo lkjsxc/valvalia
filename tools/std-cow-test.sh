@@ -14,6 +14,9 @@ if [[ $# == 2 ]]; then
     [[ -f $witness && -x $witness ]] || usage
 fi
 library=$PWD/library
+# The refusal of `rev` points at this library line, which moves with edits above it.
+rev_line=$(grep -nF 'impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {' "$library/iter.vva" | cut -d: -f1 || true)
+[[ $rev_line =~ ^[0-9]+$ ]] || { printf 'std-cow: DoubleEndedIteratorExt implementation not found once in library/iter.vva\n' >&2; exit 1; }
 mkdir -p target
 umask 077
 work=$(mktemp -d "$PWD/target/std-cow.XXXXXX")
@@ -132,7 +135,7 @@ for mode in off on; do
     exact_refusal "$collection/rev_owner_drop.vva" \
         "$collection/rev_owner_drop.vva:8:10: E_BORROW values conflicts with shared borrow held by value (created at 6:17)" "$mode"
     exact_refusal "$collection/rev_requires_both_ends.vva" \
-        "$library/iter.vva:1055:6: E_TRAIT Forward does not implement \$std::iter::DoubleEndedIterator" "$mode"
+        "$library/iter.vva:$rev_line:6: E_TRAIT Forward does not implement \$std::iter::DoubleEndedIterator" "$mode"
     cow=tests/conformance/std_cow
     exact_refusal "$cow/reject_borrow_escape.vva" \
         "$cow/reject_borrow_escape.vva:5:17: E_UNSUPPORTED mixed static and dynamic result constraints need reference-leaf contracts" "$mode"
