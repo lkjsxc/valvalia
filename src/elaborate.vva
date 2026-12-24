@@ -3146,6 +3146,7 @@ impl Builder<'_, '_> {
             matches!(self.compiler.types[target].kind, ir::TypeKind::Ref { .. })
         });
         let place_expression = self.names_place(id);
+        let reached = self.reachable;
         let value = if reference_context && place_expression {
             // A declared reference context reborrows a mutable reference held
             // in any checked place. Resolve the projection only once: an index
@@ -3172,6 +3173,14 @@ impl Builder<'_, '_> {
             }
         } else {
             self.expr_inner(id, ExpressionContext { expected, inferred })?
+        };
+        // An operand that never finishes leaves no value. What follows it is
+        // still checked, against the type its position declares.
+        let leaves = !self.reachable && (reached || matches!(self.compiler.source.exprs[id].kind,
+            a::Expr::Return(_) | a::Expr::Break(_) | a::Expr::Continue));
+        let value = match expected {
+            Some(ty) if leaves && ty != value.1 => (self.local(ty, "$never", false), ty),
+            _ => value,
         };
         let lasts = self.lasting.contains(&id);
         if lasts { self.extended.insert(value.0); }
