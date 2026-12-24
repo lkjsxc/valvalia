@@ -1,0 +1,7 @@
+// expect: reject E_MOVE
+// witness: {"rustCode":"E0382"}
+// The bound of the written Copy is not met by String, so the pair moves.
+struct Pair<T> { left: T }
+impl<T: Clone> Clone for Pair<T> { fn clone(&self) -> Self { Pair { left: self.left.clone() } } }
+impl<T: Copy> Copy for Pair<T> { }
+pub fn probe() -> usize { let pair = Pair { left: "x".to_string() }; let other = pair; pair.left.len() + other.left.len() }

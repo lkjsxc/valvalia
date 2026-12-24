@@ -203,6 +203,10 @@ fn implementation_contracts(compiler: &mut Compiler<'_>) -> Result<()> {
             };
             (bound, !path.args.is_empty())
         };
+        if bound == "Copy" && !has_type_arguments {
+            super::copy_impls::contract(compiler, implementation_index)?;
+            continue;
+        }
         if !matches!(bound.as_str(), "Clone" | "PartialEq" | "Eq") {
             if matches!(
                 bound.as_str(),

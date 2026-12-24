@@ -2500,6 +2500,12 @@ impl ImplementationIndex {
             None => Vec::new(),
         }
     }
+    pub(crate) fn builtin_candidates(&self, bound: &str, head: &str) -> Vec<usize> {
+        match self.by_trait.get(&TraitIdentity::Builtin(bound.to_string())) {
+            Some(candidates) => candidates.matching(Some(head)),
+            None => Vec::new(),
+        }
+    }
     /// Whether some written implementation of a builtin trait may cover this head.
     pub(crate) fn implements_builtin(&self, bound: &str, head: &str) -> bool {
         match self.by_trait.get(&TraitIdentity::Builtin(bound.to_string())) {

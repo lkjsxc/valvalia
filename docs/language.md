@@ -1028,7 +1028,7 @@ support.
 and atomics, and `thread_local!` are refused. Pass mutable module state
 explicitly through function signatures.
 
-Scalars/shared references are Copy. Nominal types require a valid Copy derive; a derived trait asks for the same trait of every type argument, also where no field stores one ([cases](../tests/conformance/trait_resolution/derived_arguments.vva));
+Scalars/shared references are Copy. Nominal types require a valid Copy derive or [implementation](../tests/conformance/trait_resolution/written_copy.vva); a derived trait asks for the same trait of every type argument, also where no field stores one ([cases](../tests/conformance/trait_resolution/derived_arguments.vva));
 otherwise even scalar-only aggregates move. Box/Vec own contents. Arrays have fixed
 length: repeats evaluate the seed once, copy it without Clone for counts >=2,
 move it for one, and evaluate/destroy it for zero. Repetition is compact IR/native
@@ -2075,7 +2075,8 @@ them. Rigid verification types/functions never reach execution.
 | Ordering derive | Nominal fields and enum declaration order; arrays/slices/Vec lexicographic. A decisive unordered float stops comparison and makes all four relations false. str/String compare UTF-8 bytes. | Ordering does not use custom PartialEq as an equality oracle. |
 | Default derive | Ordinary generated implementation using field defaults under declared bounds. | Unsupported field evidence rejects. |
 | Hash derive | Ordinary generated struct/enum implementation with qualified field calls in declaration order and conditional generic Hash bounds; enum tags precede fields when multiple variants exist. | Every field must implement the canonical Hash trait even when the generated method is unused. Existing heap-view field boundaries remain; const-nominal structs and enums are supported. |
-| Explicit Copy/Ord/PartialOrd/Data/Send/Sync | Not implemented as source impls. | Use supported derives/structural predicates, or ordinary methods. |
+| Explicit Copy | `impl Copy for T { }` beside a [written or derived Clone](../tests/conformance/trait_resolution/written_copy.vva), in the package of the type. Each field must be Copy under the written bounds. A value that does not meet them moves. | The target takes every parameter as its own; `impl Copy for Pair<i64>` is E_UNSUPPORTED, and so are bounds other than Copy, Clone, Sized and those of the declaration. |
+| Explicit Data/Send/Sync | Not implemented as source impls. | Use structural predicates, or ordinary methods. |
 
 Default nominal/tuple/scalar clone_from uses clone, replacement and old-owner cleanup; default ne negates eq and scalar eq/ne execute.
 `clone` on a reference follows Rust. On `&&T` it copies the inner reference

@@ -1,0 +1,50 @@
+// expect: value 69
+// A written Copy counts as the derived one where its bounds are met.
+use std::marker::PhantomData;
+struct Plain(i64);
+impl Clone for Plain { fn clone(&self) -> Plain { Plain(self.0 + 1) } }
+impl Copy for Plain { }
+struct Id<T> { number: i64, marker: PhantomData<T> }
+impl<T> Clone for Id<T> { fn clone(&self) -> Self { *self } }
+impl<T> Copy for Id<T> { }
+struct View<'a, T> { target: &'a T }
+impl<'a, T> Clone for View<'a, T> { fn clone(&self) -> Self { *self } }
+impl<'a, T> Copy for View<'a, T> { }
+struct Pair<T> { left: T, right: T }
+impl<T: Clone> Clone for Pair<T> { fn clone(&self) -> Self { Pair { left: self.left.clone(), right: self.right.clone() } } }
+impl<T: Copy> Copy for Pair<T> { }
+enum Maybe<T> { Some(T), None }
+impl<T: Copy> Clone for Maybe<T> { fn clone(&self) -> Self { *self } }
+impl<T> Copy for Maybe<T> where T: Copy { }
+struct Row<const N: usize> { cells: [i64; N] }
+impl<const N: usize> Clone for Row<N> { fn clone(&self) -> Self { *self } }
+impl<const N: usize> Copy for Row<N> { }
+#[derive(Clone, Copy)] struct Outer { plain: Plain }
+trait Small: Copy { }
+impl Small for Plain { }
+fn twice<T: Copy>(value: T) -> (T, T) { (value, value) }
+fn small<T: Small>(value: T) -> T { let copy = value; let _ = copy; value }
+pub fn probe() -> i64 {
+    let plain = Plain(7);
+    let copy = plain;
+    let id: Id<String> = Id { number: 4, marker: PhantomData };
+    let (one, two) = twice(id);
+    let text = "abc".to_string();
+    let view = View { target: &text };
+    let other = view;
+    let numbers = Pair { left: 1, right: 2 };
+    let again = numbers;
+    let words = Pair { left: "x".to_string(), right: "yz".to_string() };
+    let cloned = words.clone();
+    let some = Maybe::Some(5);
+    let none: Maybe<i64> = Maybe::None;
+    let empty = none;
+    let kept = match (some, some, none, empty) { (Maybe::Some(a), Maybe::Some(b), Maybe::None, Maybe::None) => a + b, _ => 0 };
+    let row = Row { cells: [1, 5] };
+    let same = row;
+    let outer = Outer { plain };
+    let moved = outer;
+    small(plain).0 + copy.0 + plain.clone().0 + one.number + two.number + id.number
+        + (view.target.len() + other.target.len() + words.left.len() + cloned.right.len()) as i64
+        + numbers.left + again.right + kept + row.cells[1] + same.cells[0] + outer.clone().plain.0 + moved.plain.0 - 7
+}

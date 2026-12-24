@@ -1,0 +1,7 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustCode":"E0184"}
+struct Plain(i64);
+impl Clone for Plain { fn clone(&self) -> Plain { Plain(self.0) } }
+impl Copy for Plain { }
+impl Drop for Plain { fn drop(&mut self) { } }
+pub fn probe() -> i64 { 1 }

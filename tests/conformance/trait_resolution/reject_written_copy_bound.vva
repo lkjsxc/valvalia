@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0204"}
+// Clone of the parameter does not make its field Copy.
+struct Pair<T> { left: T }
+impl<T: Clone> Clone for Pair<T> { fn clone(&self) -> Self { Pair { left: self.left.clone() } } }
+impl<T: Clone> Copy for Pair<T> { }
+pub fn probe() -> i64 { 1 }

@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0204"}
+struct Name(String);
+impl Clone for Name { fn clone(&self) -> Name { Name(self.0.clone()) } }
+impl Copy for Name { }
+pub fn probe() -> i64 { 1 }

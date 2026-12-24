@@ -1,0 +1,176 @@
+//! A written `impl Copy` gives a declared type the layout that `derive(Copy)`
+//! gives it, but asks only what the implementation states of the type arguments.
+//! So `struct R<'a, T> { v: &'a T }` can be Copy for every T, as in Rust.
+//!
+//! The layout asks for Copy fields and for Copy arguments where the implementation
+//! has that bound. The contract refuses whatever this does not describe, so no
+//! layout is ever Copy where the implementation would not apply.
+use super::{Compiler, Result, a, err, ir};
+use crate::generics::{ImplementationIndex, TraitIdentity, bound_identity, parameter_may_be_linear, parameter_requires_sized};
+use std::collections::BTreeMap;
+
+fn plain_name(source: &a::Program, ty: a::TypeId) -> Option<String> {
+    match &source.types[ty].kind {
+        a::Type::Path(path) if path.qualification.is_none() && path.declaration.is_none()
+            && path.args.is_empty() && path.bindings.is_empty() => Some(path.name.clone()),
+        _ => None,
+    }
+}
+
+fn builtin(source: &a::Program, bound: a::TypeId) -> Option<TraitIdentity> {
+    match &source.types[bound].kind {
+        a::Type::Path(path) if path.args.is_empty() && path.bindings.is_empty() => Some(bound_identity(source, path)),
+        _ => None,
+    }
+}
+
+/// The bounds that a declaration or an implementation writes on one type parameter.
+fn written_bounds(generics: &[a::GenericParam], predicates: &[a::WherePredicate], source: &a::Program, name: &str) -> Vec<a::TypeId> {
+    let mut found = Vec::new();
+    for parameter in generics {
+        if parameter.name == name { found.extend_from_slice(&parameter.bounds); }
+    }
+    for predicate in predicates {
+        if plain_name(source, predicate.target).is_some_and(|target: String| target == name) { found.extend_from_slice(&predicate.bounds); }
+    }
+    found
+}
+
+/// The names of the implementation's parameters at the type arguments of its target.
+fn argument_names(source: &a::Program, implementation: &a::Impl) -> Option<Vec<String>> {
+    let a::Type::Path(path) = &source.types[implementation.target].kind else { return None; };
+    let mut names: Vec<String> = Vec::new();
+    for argument in path.non_lifetime_arguments(source) {
+        let name = plain_name(source, argument)?;
+        if names.contains(&name) { return None; }
+        let mut declared = false;
+        for parameter in &implementation.generics {
+            if !parameter.lifetime && parameter.name == name { declared = true; }
+        }
+        if !declared { return None; }
+        names.push(name);
+    }
+    Some(names)
+}
+
+/// The one written `impl Copy` whose target is this declaration.
+pub(super) fn written(source: &a::Program, index: &ImplementationIndex, name: &str) -> Option<usize> {
+    for candidate in index.builtin_candidates("Copy", name) {
+        let a::Type::Path(path) = &source.types[source.impls[candidate].target].kind else { continue; };
+        let Some(declaration) = path.declaration else { continue; };
+        if source.declarations[declaration].name == name { return Some(candidate); }
+    }
+    None
+}
+
+/// For each type argument whether a written `impl Copy` asks Copy of it, or
+/// None where the declaration has no such implementation.
+pub(super) fn requested(source: &a::Program, index: &ImplementationIndex, name: &str) -> Option<Vec<bool>> {
+    let implementation = &source.impls[written(source, index, name)?];
+    let mut asked = Vec::new();
+    for parameter in argument_names(source, implementation)? {
+        let mut copy = false;
+        for bound in written_bounds(&implementation.generics, &implementation.predicates, source, &parameter) {
+            if builtin(source, bound) == Some(TraitIdentity::Builtin("Copy".to_string())) { copy = true; }
+        }
+        asked.push(copy);
+    }
+    Some(asked)
+}
+
+fn narrower(span: a::Span) -> a::Diagnostic {
+    err(span, "E_UNSUPPORTED",
+        "a written Copy implementation covers every application; it can ask only Copy, Clone with it, or a bound of the declaration")
+}
+
+pub(super) fn contract(compiler: &mut Compiler<'_>, implementation_index: usize) -> Result<()> {
+    let implementation = compiler.source.impls[implementation_index].clone();
+    let span = implementation.span;
+    if !implementation.methods.is_empty() || !implementation.associated.is_empty() || !implementation.constants.is_empty() {
+        return Err(err(span, "E_TRAIT", "Copy declares no members"));
+    }
+    let a::Type::Path(target) = compiler.source.types[implementation.target].kind.clone() else {
+        return Err(err(span, "E_TRAIT", "Copy can be implemented only for a struct or enum"));
+    };
+    let Some(declaration) = target.declaration else {
+        return Err(err(span, "E_TRAIT", "Copy can be implemented only for a struct or enum"));
+    };
+    let (generics, predicates, declared_at) = match compiler.source.declarations[declaration].item {
+        a::Item::Struct(index) => {
+            let item = &compiler.source.structs[index];
+            (item.generics.clone(), item.predicates.clone(), item.span)
+        }
+        a::Item::Enum(index) => {
+            let item = &compiler.source.enums[index];
+            (item.generics.clone(), item.predicates.clone(), item.span)
+        }
+        _ => return Err(narrower(span)),
+    };
+    let name = compiler.source.declarations[declaration].name.clone();
+    if compiler.source.files[span.file].crate_root != compiler.source.files[declared_at.file].crate_root {
+        return Err(err(span, "E_TRAIT", "Copy can be implemented only in the package that declares the type"));
+    }
+    if compiler.implementations.implements_builtin("Drop", &name) {
+        return Err(err(span, "E_TYPE", "a type with its own Drop cannot be Copy"));
+    }
+    // Every lifetime of the declaration stays free.
+    let mut lifetimes: Vec<String> = Vec::new();
+    for argument in &target.args {
+        let Some(lifetime) = plain_name(compiler.source, *argument) else { continue; };
+        if !lifetime.starts_with('\'') || lifetime == "'_" { continue; }
+        if lifetime == "'static" || lifetimes.contains(&lifetime) { return Err(narrower(span)); }
+        lifetimes.push(lifetime);
+    }
+    let source = compiler.source;
+    let Some(names) = argument_names(source, &implementation) else { return Err(narrower(span)); };
+    for parameter in &implementation.generics {
+        if parameter.lifetime && !parameter.bounds.is_empty() { return Err(narrower(parameter.span)); }
+    }
+    for predicate in &implementation.predicates {
+        let Some(target) = plain_name(source, predicate.target) else { return Err(narrower(predicate.span)); };
+        if !names.contains(&target) { return Err(narrower(predicate.span)); }
+    }
+    let mut position = 0usize;
+    for parameter in &generics {
+        if parameter.lifetime { continue; }
+        if position >= names.len() { return Err(narrower(span)); }
+        let supplied = &names[position];
+        position += 1usize;
+        for own in &implementation.generics {
+            if own.lifetime || own.name != *supplied { continue; }
+            if own.constant != parameter.constant
+                || parameter_requires_sized(source, own) && !parameter_requires_sized(source, parameter)
+                || parameter_may_be_linear(source, parameter) && !parameter_may_be_linear(source, own) { return Err(narrower(own.span)); }
+        }
+        let mut allowed: Vec<TraitIdentity> = vec![TraitIdentity::Builtin("Sized".to_string())];
+        for bound in written_bounds(&generics, &predicates, source, &parameter.name) {
+            if let Some(identity) = builtin(source, bound) { allowed.push(identity); }
+        }
+        let asked = written_bounds(&implementation.generics, &implementation.predicates, source, supplied);
+        for bound in &asked {
+            if builtin(source, *bound) == Some(TraitIdentity::Builtin("Copy".to_string())) {
+                allowed.push(TraitIdentity::Builtin("Copy".to_string()));
+                allowed.push(TraitIdentity::Builtin("Clone".to_string()));
+            }
+        }
+        for bound in &asked {
+            if source.relaxed_bounds.contains(bound) { continue; }
+            let Some(identity) = builtin(source, *bound) else { return Err(narrower(source.types[*bound].span)); };
+            if !allowed.contains(&identity) { return Err(narrower(source.types[*bound].span)); }
+        }
+    }
+    if position != names.len() { return Err(narrower(span)); }
+    let mut environment = BTreeMap::new();
+    let bounds = compiler.parameter_where_predicates(&implementation.predicates);
+    compiler.declare_parameters_with_predicates(&implementation.generics, &bounds, &mut environment)?;
+    let receiver = compiler.resolve(implementation.target, &environment)?;
+    environment.insert("Self".to_string(), receiver);
+    compiler.assume_where_predicates(&implementation.predicates, &environment)?;
+    if !matches!(compiler.types[receiver].kind, ir::TypeKind::Struct { copy: true, .. } | ir::TypeKind::Enum { copy: true, .. }) {
+        return Err(err(span, "E_TYPE", "Copy requires Copy fields"));
+    }
+    if !compiler.satisfies_bound(receiver, "Clone") {
+        return Err(err(span, "E_TRAIT", "builtin Copy implementation requires Clone"));
+    }
+    Ok(())
+}

@@ -183,6 +183,7 @@ pub(super) fn extract(compiler: &Compiler<'_>, program: &ir::Program, function: 
     let a::Item::Struct(owner) = compiler.source.declarations[nominal].item else { return None; };
     let owner = &compiler.source.structs[owner];
     if !compiler.source.files[owner.span.file].path.starts_with(prefix)
+        || super::copy_impls::written(compiler.source, &compiler.implementations, &compiler.source.declarations[nominal].name).is_some()
         || !supported_header(compiler.source, owner) { return None; }
     if program.destructors.iter().any(|(ty, _)| parameters.contains(ty) || *ty == representation) { return None; }
 

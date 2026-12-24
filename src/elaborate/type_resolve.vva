@@ -110,6 +110,22 @@ impl Resolution {
 }
 
 impl Compiler<'_> {
+    /// Whether a declaration asks for the Copy layout, by derive or by a written
+    /// implementation, and whether its type arguments meet what that asks.
+    fn requested_copy(&self, module: &str, name: &str, attrs: &[a::Attribute],
+        generics: &[a::GenericParam], arguments: &[usize]) -> (bool, bool) {
+        for attr in attrs {
+            if attr.name == "derive" && attr.args.iter().any(|name| name == "Copy") {
+                return (true, copy_arguments(&self.types, generics, arguments));
+            }
+        }
+        let declared = super::qualified(module, name);
+        match super::copy_impls::requested(self.source, &self.implementations, &declared) {
+            Some(asked) => (true, asked_arguments(&self.types, &asked, arguments)),
+            None => (false, false),
+        }
+    }
+
     pub(super) fn callable_type(
         &mut self, params: Vec<usize>, result: usize, form: a::CallableForm, span: a::Span,
     ) -> Result<usize> {
@@ -500,10 +516,8 @@ impl Compiler<'_> {
                             ty,
                         });
                     }
-                    let arguments_copy = copy_arguments(&self.types, &definition.generics, &args);
-                    let requested_copy = definition.attrs.iter().any(|attr| {
-                        attr.name == "derive" && attr.args.iter().any(|name| name == "Copy")
-                    });
+                    let (requested_copy, arguments_copy) = self.requested_copy(
+                        &definition.module, &definition.name, &definition.attrs, &definition.generics, &args);
                     let fields_copy = fields.iter().all(|field| is_copy(&self.types, field.ty));
                     if requested_copy
                         && !fields_copy
@@ -572,10 +586,8 @@ impl Compiler<'_> {
                             fields,
                         });
                     }
-                    let arguments_copy = copy_arguments(&self.types, &definition.generics, &args);
-                    let requested_copy = definition.attrs.iter().any(|attr| {
-                        attr.name == "derive" && attr.args.iter().any(|name| name == "Copy")
-                    });
+                    let (requested_copy, arguments_copy) = self.requested_copy(
+                        &definition.module, &definition.name, &definition.attrs, &definition.generics, &args);
                     let fields_copy = variants.iter().all(|variant| {
                         variant
                             .fields
@@ -899,6 +911,15 @@ impl Compiler<'_> {
         }
         Ok(())
     }
+}
+
+/// The type arguments that a written `impl Copy` asks for Copy have it.
+fn asked_arguments(types: &[ir::Type], asked: &[bool], arguments: &[usize]) -> bool {
+    if asked.len() != arguments.len() { return false; }
+    for position in 0..arguments.len() {
+        if asked[position] && !is_copy(types, arguments[position]) { return false; }
+    }
+    true
 }
 
 /// A derived Copy asks Copy of every type argument, as in Rust, also where no

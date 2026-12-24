@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+struct Plain(i64);
+impl Copy for Plain { }
+pub fn probe() -> i64 { 1 }

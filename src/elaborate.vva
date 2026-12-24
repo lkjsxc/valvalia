@@ -11,6 +11,7 @@ mod map_loops;
 mod brand;
 mod capabilities;
 mod cells;
+mod copy_impls;
 mod closures;
 mod constructors;
 pub(crate) mod container_replay;
