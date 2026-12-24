@@ -1,0 +1,3 @@
+// expect: value 5502
+use std::ops::Index; struct G(Vec<i64>, i64); impl Index<usize> for &Box<G> { type Output = i64; fn index(&self, i: usize) -> &i64 { &self.1 } } impl Index<usize> for G { type Output = i64; fn index(&self, i: usize) -> &i64 { &self.0[i] } }
+fn main() -> i64 { let g = Box::new(G(vec![1, 2, 3], 55)); let r = &g; r[1] * 100 + g[1] }

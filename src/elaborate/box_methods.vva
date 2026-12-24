@@ -34,27 +34,73 @@ pub(super) fn ambiguous(name: &str, span: a::Span) -> a::Diagnostic {
 }
 
 impl super::Compiler<'_> {
-    /// The next type an index looks at: through references and guards, and
-    /// through a box unless the program implements Index for that box.
-    pub(super) fn indexed_pointee(&mut self, ty: usize) -> Option<usize> {
-        let ir::TypeKind::Box { inner } = self.types[ty].kind else { return self.pointee(ty); };
+    /// The next type an index looks at: through references, guards, boxes and
+    /// Rc, unless the program implements Index for that reference or box.
+    fn indexed_pointee(&mut self, ty: usize) -> Option<usize> {
+        let inner = self.pointee(ty)?;
+        let boxed = matches!(self.types[ty].kind, ir::TypeKind::Box { .. });
+        if !boxed && !matches!(self.types[ty].kind, ir::TypeKind::Ref { .. }) { return Some(inner); }
         let span = a::Span::default();
         let Ok((_, owner)) = super::numeric_operators::declaration(self.source, &self.names,
             super::numeric_operators::Operator::Index, span) else { return Some(inner); };
         let candidates = self.implementations.candidates(&self.types, &self.applications, ty,
             &crate::generics::TraitIdentity::Declared(owner));
         for index in candidates {
+            if !boxed && !super::reference_methods::authored(self.source, index) { continue; }
             let target = self.source.impls[index].target;
             let mut substitutions = BTreeMap::new();
             if !self.infer_type_bindings(target, ty, &mut substitutions).unwrap_or(false) { continue; }
             // Matching only binds the parameters; the target must also be this type.
-            if self.resolve(target, &substitutions).ok() == Some(ty) { return None; }
+            if self.resolve(target, &substitutions).ok() != Some(ty) { continue; }
+            // An implementation whose bounds fail does not count. A key type that
+            // the receiver leaves open is decided at the call.
+            let Some(bound) = self.source.impls[index].trait_ty else { continue; };
+            let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
+            match self.trait_identity(ty, &path, &substitutions, span) {
+                Ok(identity) => if self.satisfies_identity(ty, &identity) { return None; },
+                Err(_) => return None,
+            }
         }
         Some(inner)
     }
 }
 
 impl Builder<'_, '_> {
+    /// How many dereferences an index expression takes from `from`, and the
+    /// type it applies to. A generic definition makes this choice from its
+    /// declared bounds, and every instance repeats it.
+    pub(super) fn indexed_path(&mut self, expression: a::ExprId, from: usize) -> (usize, usize) {
+        let mut ty = from;
+        let mut steps = 0usize;
+        if self.compiler.contracts.is_none() {
+            let saved = match self.compiler.method_selections.get(&expression) {
+                Some(selection) => Some(selection.dereferences),
+                None => None,
+            };
+            if let Some(saved) = saved {
+                while steps < saved {
+                    let Some(inner) = self.compiler.pointee(ty) else { break; };
+                    ty = inner;
+                    steps += 1usize;
+                }
+                return (steps, ty);
+            }
+        }
+        while let Some(inner) = self.compiler.indexed_pointee(ty) {
+            ty = inner;
+            steps += 1usize;
+        }
+        (steps, ty)
+    }
+
+    /// Keep the choice of `indexed_path` for the instances of this definition.
+    pub(super) fn record_indexed_path(&mut self, expression: a::ExprId, dereferences: usize) {
+        if self.compiler.contracts.is_some() {
+            self.compiler.method_selections.insert(expression,
+                MethodSelection { autoref: None, dereferences, target: MethodTarget::Builtin });
+        }
+    }
+
     /// The dereferences to the contents of a box that lacks this method, and
     /// their type.
     pub(super) fn box_contents(&mut self, original: usize, name: &str, expression: a::ExprId, span: a::Span)

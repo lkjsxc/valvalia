@@ -6,19 +6,43 @@ use super::super::primitive_methods::candidates;
 use super::super::reference_methods::authored;
 
 impl Infer<'_, '_> {
-    /// What an index applies to: below every reference, and below every box
-    /// for which the program does not implement Index. A range has no trait.
+    /// What an index applies to: below every reference and box for
+    /// which the program does not implement Index. A range has no trait.
     pub(super) fn indexed_receiver(&mut self, source: Variable, range: bool, location: (usize, a::Span))
         -> Result<Option<(Variable, Shape)>> {
         let (id, span) = location;
         let mut current = source;
         loop {
+            if let Some(Shape::Ref(mutable, inner)) = self.shape(current) {
+                match if range { projection_equations::Match::No } else { self.reference_indexed(current, span)? } {
+                    projection_equations::Match::No => current = inner,
+                    projection_equations::Match::Deferred => { self.watch(inner, id); return Ok(None); }
+                    projection_equations::Match::Yes(_) => return Ok(Some((current, Shape::Ref(mutable, inner)))),
+                }
+                continue;
+            }
             let Some((receiver, shape)) = self.strip_references(current, id) else { return Ok(None); };
             if let Some(inner) = self.counted_payload(receiver) { current = inner; continue; }
             let Shape::Box(inner) = shape else { return Ok(Some((receiver, shape))); };
             if !range && self.box_indexed(receiver, span)? { return Ok(Some((receiver, shape))); }
             current = inner;
         }
+    }
+
+    /// Whether the program implements Index for this reference type itself.
+    fn reference_indexed(&mut self, reference: Variable, span: a::Span) -> Result<projection_equations::Match> {
+        let Ok((_, owner)) = super::super::numeric_operators::declaration(self.source, self.names,
+            super::super::numeric_operators::Operator::Index, span) else { return Ok(projection_equations::Match::No); };
+        let mut open = false;
+        for candidate in self.implementations.trait_candidates_by_head(owner, None) {
+            if !authored(self.source, candidate) { continue; }
+            match self.implementation_environment(candidate, reference)? {
+                projection_equations::Match::No => {}
+                projection_equations::Match::Deferred => open = true,
+                found => return Ok(found),
+            }
+        }
+        Ok(if open { projection_equations::Match::Deferred } else { projection_equations::Match::No })
     }
 
     fn box_indexed(&mut self, boxed: Variable, span: a::Span) -> Result<bool> {

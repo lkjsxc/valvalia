@@ -1,0 +1,4 @@
+// expect: value 1
+use std::ops::Index; trait A { fn at(&self, i: usize) -> i64; } struct G(Vec<i64>, i64); impl Index<usize> for G { type Output = i64; fn index(&self, i: usize) -> &i64 { &self.0[i] } } impl Index<usize> for Box<G> { type Output = i64; fn index(&self, i: usize) -> &i64 { &self.1 } }
+impl<T: Index<usize, Output = i64>> A for Box<T> { fn at(&self, i: usize) -> i64 { self[i] } }
+fn main() -> i64 { Box::new(G(vec![1], 2)).at(0) }

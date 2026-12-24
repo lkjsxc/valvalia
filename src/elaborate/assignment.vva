@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 enum HintStep {
     Deref,
     Field(String),
-    Index,
+    Index(usize),
 }
 
 impl Builder<'_, '_> {
@@ -31,7 +31,7 @@ impl Builder<'_, '_> {
                     expression = *value;
                 }
                 a::Expr::Index { value, .. } => {
-                    steps.push(HintStep::Index);
+                    steps.push(HintStep::Index(expression));
                     expression = *value;
                 }
                 _ => return None,
@@ -58,10 +58,8 @@ impl Builder<'_, '_> {
                         _ => return None,
                     }
                 }
-                HintStep::Index => {
-                    while let Some(inner) = self.compiler.indexed_pointee(ty) {
-                        ty = inner;
-                    }
+                HintStep::Index(indexed) => {
+                    let (_, ty) = self.indexed_path(indexed, ty);
                     match self.compiler.types[ty].kind {
                         ir::TypeKind::Vec { inner }
                         | ir::TypeKind::Slice { inner, .. }

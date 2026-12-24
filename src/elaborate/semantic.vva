@@ -54,6 +54,8 @@ pub(super) fn finish(compiler: &mut Compiler<'_>) -> Option<Evidence> {
     }
     // Definition-site choices are stronger than the sampled concrete instances.
     for (expression, selection) in &compiler.method_selections {
+        // An index keeps only its dereference count here, not a method.
+        if matches!(compiler.source.exprs[*expression].kind, a::Expr::Index { .. }) { continue; }
         let target = match &selection.target {
             generic_check::MethodTarget::Builtin => MethodTarget::Builtin,
             generic_check::MethodTarget::Source(source) => MethodTarget::Source(*source),

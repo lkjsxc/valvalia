@@ -1,0 +1,19 @@
+// expect: value 231
+// witness: {}
+// An index looks through Rc, Box and references in any order.
+use std::rc::Rc;
+struct Table { rows: Vec<u64> }
+impl std::ops::Index<usize> for Table {
+    type Output = u64;
+    fn index(&self, at: usize) -> &u64 { &self.rows[at] }
+}
+fn pick(row: &Rc<Box<Vec<u64>>>, at: usize) -> u64 { row[at] }
+fn first<T: Copy>(row: &Box<Rc<Vec<T>>>) -> T { row[0] }
+pub fn probe() -> u64 {
+    let boxed = Rc::new(Box::new(vec![1u64, 10]));
+    let counted = Box::new(Rc::new(vec![20u64, 2]));
+    let table = Rc::new(Box::new(Table { rows: vec![0u64, 100] }));
+    let nested = Rc::new(Rc::new([90u64, 9]));
+    pick(&boxed, 0) + boxed[1] + first(&counted) + table[1] + nested[0] + boxed[1]
+}
+fn main() -> u64 { probe() }
