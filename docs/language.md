@@ -2937,6 +2937,10 @@ meet when the outer iterator ends; it is not asked again after its first `None`.
 adapter and the rest stays with its owner. A method that takes `self` by value,
 from a trait implemented for every type with some bound, consumes such a
 reference and not the iterator behind it.
+A borrowed `iter_mut` can be [consumed](../tests/conformance/library_slice4/by_ref_iter_mut.vva)
+by `count` or a `map` to values, but it cannot hand its exclusive items on:
+`for x in it.by_ref()`, `take` and `next_back` through `by_ref` are
+[refused](../tests/conformance/library_slice4/reject_by_ref_iter_mut.vva), though Rust accepts them.
 A type that is not an iterator can still define `IntoIterator` for `&mut` of
 itself; [one that is](../tests/conformance/library_slice4/reference_conversion_overlap.vva) cannot, as in Rust.
 [Cases](../tests/conformance/library_slice4/iterator_ends.vva) ·

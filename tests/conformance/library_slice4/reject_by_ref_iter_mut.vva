@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// Rust accepts this. A borrowed iter_mut cannot hand its items on yet.
+pub fn probe() -> i32 {
+    let mut items = vec![1i32, 2, 3];
+    {
+        let mut each = items.iter_mut();
+        for item in each.by_ref() { *item += 1; }
+    }
+    items[0]
+}

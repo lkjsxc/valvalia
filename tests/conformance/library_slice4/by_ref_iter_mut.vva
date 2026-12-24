@@ -1,0 +1,10 @@
+// expect: value 0
+// A borrowed iter_mut can be consumed when no item leaves the call.
+pub fn probe() -> i32 {
+    let mut items = vec![1i32, 2, 3];
+    if items.iter_mut().by_ref().count() != 3 { return 1; }
+    let mut each = items.iter_mut();
+    let total: i32 = each.by_ref().map(|item| *item).sum();
+    if total != 6 || each.next().is_some() { return 2; }
+    0
+}
