@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 9
+// witness: {"rustAccept":false}
+// The stored view was reborrowed from `x`, so it keeps the exclusive loan of `s`.
+struct S<'a> { r: &'a i64, k: i64 }
+pub fn probe() -> i64 {
+    let a = 7i64;
+    let mut s = S { r: &a, k: 42 };
+    { let x = &mut s; x.r = &x.k; }
+    s.r = &a;
+    *s.r
+}

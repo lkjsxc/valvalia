@@ -1078,7 +1078,10 @@ transport. A method may store one shared view of its receiver in another field o
 the same or a shorter declared lifetime, as in `self.now = &self.source[a..b]` or
 `self.names.push(name)`. The body shows which fields it exchanges. The caller then
 keeps the source borrowed for as long as the stored view lives, also after
-`source` itself is replaced ([cases](../tests/conformance/own_stores/)). See
+`source` itself is replaced ([cases](../tests/conformance/own_stores/)). A view of
+an owned field stored through an exclusive reference keeps that reference's loan:
+the owner's name can neither read nor replace the view
+([refusal](../tests/conformance/own_stores/reject_owner_write.vva)). See
 [word splitting](../tests/conformance/container_views/words.vva),
 [map entries](../tests/conformance/container_views/map_before_text.vva) and
 [recursive storage](../tests/conformance/container_views/recursive_expr.vva).

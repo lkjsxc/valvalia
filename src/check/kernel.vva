@@ -2625,6 +2625,42 @@ fn access(
             }
         }
     }
+    check_own_store(state, types, function, place, line)
+}
+// A view stored into the owner it was reborrowed from keeps that exclusive
+// loan. The loop above skips the holder's own loan, and a link in the view
+// excuses its referent, but neither lets the owner's name reach the storage
+// that holds the view: only a path through the exclusive reference may.
+fn check_own_store(state: &State, types: &[Type], function: &Function, place: &Place, line: usize) -> Result<(), Diagnostic> {
+    let mut head = Place::local(place.local);
+    for projection in &place.projections {
+        if matches!(projection, Projection::Deref)
+            && matches!(types[place_type(types, function, &head).unwrap()].kind,
+                TypeKind::Ref { .. } | TypeKind::Guard { .. }) { break; }
+        head.projections.push(projection.clone());
+    }
+    // A whole local cannot lie in storage that its own view was taken from.
+    if head.projections.is_empty() { return Ok(()); }
+    let root = function.locals[head.local].ty;
+    let mut holder = head.clone();
+    if classes::crosses(types, root, &holder.projections) {
+        if let Some(path) = class_path(types, root, &holder.projections) { holder.projections = path; }
+    }
+    let Some(loan) = state.loans.get(&holder) else { return Ok(()); };
+    if !loan_active(state, loan) { return Ok(()); }
+    let storage = SourceBound { origin: holder_origin(&head), partitions: Vec::new(), exact: true, cut: 0 };
+    for parent in &loan.parents {
+        let kept = match &parent.retired {
+            Some(old) => old.mutable && overlaps_bound(&storage, &old.sources),
+            None => state.loans.get(&parent.holder)
+                .is_some_and(|other| other.mutable && overlaps_bound(&storage, &other.sources)),
+        };
+        if kept {
+            return Err(error(line, "E_BORROW", &format!(
+                "{} is still exclusively borrowed by the view it holds, {}",
+                accessed_name(types, function, place), loan_description(types, function, loan))));
+        }
+    }
     Ok(())
 }
 /// The value that an access touches. A temporary has no name in the source.

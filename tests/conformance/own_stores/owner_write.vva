@@ -1,0 +1,17 @@
+// expect: value 49
+// witness: {}
+// Without an exclusive reference in between, the owner's name may read the view and
+// replace it. A view of something else does not keep the exclusive loan either.
+struct S<'a> { r: &'a i64, k: i64 }
+pub fn probe() -> i64 {
+    let a = 7i64;
+    let mut s = S { r: &a, k: 42 };
+    s.r = &s.k;
+    let own = *s.r;
+    s.r = &a;
+    let mut t = S { r: &a, k: 0 };
+    { let x = &mut t; x.r = &a; }
+    t.r = s.r;
+    t.k = own;
+    t.k + *t.r
+}
